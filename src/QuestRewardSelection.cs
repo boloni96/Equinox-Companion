@@ -4,6 +4,27 @@ using Lumina.Excel.Sheets;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
+    private unsafe bool HandleQuestJournal(uint questId,bool accepting,bool completing,ref bool acceptSent,
+        ref bool resultSent,ref DateTimeOffset actionAt,ref string status,DateTimeOffset now)
+    {
+        if(VisibleFollowAddon("JournalAccept")){
+            var addon=(AddonJournalAccept*)KeyboundAddon("JournalAccept");
+            if(accepting && !acceptSent && NativeEventTitle((AtkUnitBase*)addon,questId) &&
+                NativeEventButton((AtkUnitBase*)addon,addon->AcceptButton)){
+                acceptSent=true;actionAt=now;status="Accept sent · waiting for the quest journal";
+            }
+            return true;
+        }
+        if(!VisibleFollowAddon("JournalResult"))return false;
+        var result=(AddonJournalResult*)KeyboundAddon("JournalResult");
+        if(completing && !resultSent && NativeEventTitle((AtkUnitBase*)result,questId)){
+            if(!PrepareQuestReward(result,questId,out var rewardStatus)){status=rewardStatus;return true;}
+            if(NativeEventButton((AtkUnitBase*)result,result->CompleteButton)){
+                resultSent=true;actionAt=now;status="Complete sent · waiting for confirmed completion";
+            }
+        }
+        return true;
+    }
     private string questRewardAttempt="";
     private unsafe bool PrepareQuestReward(AddonJournalResult* addon,uint questId,out string status){
         status="Waiting for quest rewards";

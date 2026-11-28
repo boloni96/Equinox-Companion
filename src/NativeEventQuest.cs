@@ -8,21 +8,21 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private bool nativeEventActive,nativeEventFromAccount,nativeEventSceneOwned,nativeEventAcceptSent,nativeEventResultSent,nativeEventYesSent,nativeEventPromptLoaded,nativeEventKeyboardChecked;
+    private bool nativeEventActive,nativeEventFromAccount,nativeEventFromChain,nativeEventSceneOwned,nativeEventAcceptSent,nativeEventResultSent,nativeEventYesSent,nativeEventPromptLoaded,nativeEventKeyboardChecked;
     private ulong nativeEventCharacter;
     private uint nativeEventNpc;
     private NativeEventStep nativeEventStep;
     private DateTimeOffset nativeEventNext,nativeEventStepAt,nativeEventActionAt,nativeEventInteractionAt,nativeEventUnavailableAt;
     private string nativeEventStatus="Keyward Bound · Companion runner",nativeEventPrompt="";
-    private unsafe bool StartNativeEventQuest(bool fromAccount=false){
+    private unsafe bool StartNativeEventQuest(bool fromAccount=false,bool fromChain=false){
         try{
             if(nativeEventActive)throw new InvalidOperationException("The event quest is already running.");
             if(!Player.IsLoaded||QuestManager.Instance()==null)throw new InvalidOperationException("Log in first.");
-            if(questChainActive||independentQuestId!=0||questRecorderActive||QuestToolsOtherOperation()||(!fromAccount&&eventAccountActive))throw new InvalidOperationException("Stop the other helper first.");
+            if((questChainActive&&!fromChain)||independentQuestId!=0||questRecorderActive||QuestToolsOtherOperation()||(!fromAccount&&eventAccountActive))throw new InvalidOperationException("Stop the other helper first.");
             if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue]||Conditions[ConditionFlag.InCombat]||QuestConversationVisible())throw new InvalidOperationException("Finish the current duty, queue, combat or conversation first.");
             if(OptionalQuestRunning()||LifestreamBusy())throw new InvalidOperationException("Another quest or travel task is running.");
             if(QuestManager.IsQuestComplete(NativeEventPolicy.Quest)){nativeEventStatus="Keyward Bound is complete. Missing rewards are checked separately.";return true;}
-            questRewardAttempt="";ResetQuestCutscene();StopIndependentWalk(resetFailure:true);nativeEventActive=true;nativeEventFromAccount=fromAccount;nativeEventCharacter=Player.ContentId;
+            questRewardAttempt="";ResetQuestCutscene();StopIndependentWalk(resetFailure:true);nativeEventActive=true;nativeEventFromAccount=fromAccount;nativeEventFromChain=fromChain;nativeEventCharacter=Player.ContentId;
             nativeEventStep=NativeEventStep.Unsupported;nativeEventStepAt=DateTimeOffset.UtcNow;nativeEventNext=nativeEventActionAt=nativeEventUnavailableAt=default;
             nativeEventNpc=0;nativeEventSceneOwned=nativeEventAcceptSent=nativeEventResultSent=nativeEventYesSent=false;
             nativeEventSceneIdentity=nativeEventSkipAttempt=nativeEventSkipConfirmed=nativeEventEscapeScene="";nativeEventPrompt="";nativeEventPromptLoaded=nativeEventKeyboardChecked=false;eventSaucerTravelAt=default;
@@ -32,7 +32,7 @@ public sealed partial class Plugin
     private void StopNativeEventQuest(string reason){
         if(!nativeEventActive)return;
         ResetQuestCutscene();
-        nativeEventActive=false;CancelEventAccountMovement();nativeEventSceneOwned=false;nativeEventNpc=0;
+        nativeEventActive=nativeEventFromChain=false;CancelEventAccountMovement();nativeEventSceneOwned=false;nativeEventNpc=0;
         nativeEventStatus=reason;questToolsStatus=reason;
         PrintEquinox("Event quest · "+reason);
     }
@@ -77,21 +77,9 @@ public sealed partial class Plugin
             }
             nativeEventStatus="Waiting for a verified Keyward Bound conversation; other windows are left alone.";return true;
         }
-        if(VisibleFollowAddon("JournalAccept")){
-            var addon=(AddonJournalAccept*)KeyboundAddon("JournalAccept");
-            if(nativeEventStep==NativeEventStep.Accept&&!nativeEventAcceptSent&&NativeEventTitle((AtkUnitBase*)addon)&&NativeEventButton((AtkUnitBase*)addon,addon->AcceptButton)){
-                nativeEventAcceptSent=true;nativeEventActionAt=now;nativeEventStatus="Accept sent · waiting for the quest journal";
-            }return true;
-        }
-        if(VisibleFollowAddon("JournalResult")){
-            var addon=(AddonJournalResult*)KeyboundAddon("JournalResult");
-            if(nativeEventStep==NativeEventStep.Complete&&!nativeEventResultSent&&NativeEventTitle((AtkUnitBase*)addon)){
-                if(!PrepareQuestReward(addon,NativeEventPolicy.Quest,out var rewardStatus)){nativeEventStatus=rewardStatus;return true;}
-                if(!NativeEventButton((AtkUnitBase*)addon,addon->CompleteButton))return true;
-                nativeEventResultSent=true;nativeEventActionAt=now;nativeEventStatus="Complete sent · waiting for confirmed completion";
-            }else nativeEventStatus="Quest reward window · waiting for Complete to become available";
-            return true;
-        }
+        if(HandleQuestJournal(NativeEventPolicy.Quest,nativeEventStep==NativeEventStep.Accept,
+            nativeEventStep==NativeEventStep.Complete,ref nativeEventAcceptSent,ref nativeEventResultSent,
+            ref nativeEventActionAt,ref nativeEventStatus,now))return true;
         if(VisibleFollowAddon("SelectYesno")){
             var addon=(AddonSelectYesno*)KeyboundAddon("SelectYesno");
             var place=DataManager.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>().GetRowOrDefault(1360)?.PlaceName.Value.Name.ToString()??"";
@@ -140,7 +128,7 @@ public sealed partial class Plugin
             nativeEventUnavailableAt=default;
             if(Player.ContentId!=nativeEventCharacter)throw new InvalidOperationException("Character changed.");
             if(QuestManualMovementHeld(now)){independentLease.Revoke();independentMoving=false;nativeEventStepAt=now;nativeEventStatus="Paused for your movement · resumes when released";return;}
-            if(QuestToolsOtherOperation()||questChainActive||questRecorderActive||OptionalQuestRunning())throw new InvalidOperationException("Another helper started; the event quest was stopped.");
+            if(QuestToolsOtherOperation()||(questChainActive&&!nativeEventFromChain)||questRecorderActive||OptionalQuestRunning())throw new InvalidOperationException("Another helper started; the event quest was stopped.");
             if(Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51])return;
             if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue])throw new InvalidOperationException("Duty or queue detected; complete it manually.");
             var manager=QuestManager.Instance();if(manager==null)return;

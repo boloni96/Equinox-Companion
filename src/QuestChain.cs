@@ -57,6 +57,7 @@ public sealed partial class Plugin
         questChainStatus="Checking the selected quest route before starting.";
     }
     private void StopQuestChain(string reason){
+        if(nativeEventFromChain && nativeEventActive)StopNativeEventQuest(reason);
         if(infernalFlow)infernalNotice=reason;
         infernalFlow=false;questChainActive=false;questChainStartedQuest=false;questChainCandidate=0;
         StopIndependentQuest(reason);questChainStatus=reason;
@@ -98,7 +99,8 @@ public sealed partial class Plugin
             if(!Player.IsLoaded||Player.ContentId!=questChainCharacter){StopQuestChain("Stopped: character changed.");return;}
             if(!infernalFlow&&questLeveling&&Objects.LocalPlayer?.ClassJob.RowId!=questLevelingJob){StopQuestChain("Job changed; restart leveling to select quests for this job.");return;}
             if(QuestToolsOtherOperation()||eventAccountActive||questRecorderActive){StopQuestChain("Stopped: another helper started.");return;}
-            if(infernalFlow && infernalDutyPending && independentQuestId==4798){questChainStatus=questToolsStatus;return;}
+            if(nativeEventFromChain && nativeEventActive){questChainStatus=nativeEventStatus;return;}
+            if(infernalDutyPending && independentQuestId==4798){questChainStatus=questToolsStatus;return;}
             if(Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty]||Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InDutyQueue]){StopQuestChain("Duty / queue detected; continue it manually.");return;}
             if(independentQuestId!=0){questChainStatus=questToolsStatus;return;}
             if(QuestProviderRunning()){StopQuestChain("Another quest task is active.");return;}
@@ -127,6 +129,11 @@ public sealed partial class Plugin
             var id=questChainCandidate;
             if(QuestManager.IsQuestComplete(id)){
                 questChainVisited.Add(id);questChainLast=id;questChainCandidate=0;return;
+            }
+            if(id==NativeEventPolicy.Quest){
+                questChainVisited.Add(id); independentDeferred=false;
+                if(!StartNativeEventQuest(fromChain:true)){StopQuestChain(nativeEventStatus);return;}
+                questChainStartedQuest=true;return;
             }
             if(!questRouteReviews.TryGetValue(id,out var review)){
                 questChainStatus="Checking duty requirements: "+QuestTitle(id);

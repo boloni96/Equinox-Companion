@@ -17,6 +17,7 @@ public sealed partial class Plugin
     private DateTimeOffset independentQuestNext,independentStepSince,independentActionAt;
     private string independentQuestRun="",independentQuestSceneIdentity="";
     private string independentQuestBookError="",independentWorkBefore="";
+    private bool independentAcceptSent,independentResultSent;
     private bool QuestProviderRunning()=>independentQuestId!=0;
     private void InitializeIndependentQuests(string? directory)
     {
@@ -34,7 +35,7 @@ public sealed partial class Plugin
             foreach(var property in route.Definition.EnumerateObject())
                 if(property.Name is not ("$schema" or "$" or "Author" or "LastChecked" or "Comment" or "Disabled" or "Interruptible" or "QuestSequence")&&IndependentStepPolicy.Meaningful(property.Value))
                     throw new InvalidOperationException("Unknown route condition: "+property.Name);
-            questRewardAttempt="";ResetQuestCutscene();independentQuestSceneIdentity="";
+            independentAcceptSent=independentResultSent=false;questRewardAttempt="";ResetQuestCutscene();independentQuestSceneIdentity="";
             independentRoute=route;independentQuestId=id;independentQuestCharacter=Player.ContentId;independentSequence=-1;independentDeferred=false;independentQuestNext=default;
             independentQuestRun=Guid.NewGuid().ToString("N");TraceKeyboundRun(independentQuestRun,"quest-started",$"Quest {id}","companion-quest",false);
             StopIndependentWalk(resetFailure:true);questToolsStatus="Companion starting: "+QuestTitle(id);return true;
@@ -103,6 +104,7 @@ public sealed partial class Plugin
             var sequence=QuestManager.GetQuestSequence(independentQuestId);
             if(sequence!=independentSequence){independentSequence=sequence;independentStep=0;ResetIndependentStep(now,HelperInCutscene()||QuestConversationVisible());}
             var sequences=independentRoute!.Definition.GetProperty("QuestSequence").EnumerateArray().Where(s=>IndependentStepPolicy.Number(s,"Sequence",999)==sequence).ToArray();
+            if(sequences.Length==0 && now-independentStepSince<TimeSpan.FromSeconds(15)){questToolsStatus="Waiting for the quest journal to settle";return;}
             if(sequences.Length!=1){StopIndependentQuest("No unique route for current quest sequence "+sequence,true);return;}
             if(!sequences[0].TryGetProperty("Steps",out var steps)){StopIndependentQuest("Sequence has no executable steps; continue manually.",true);return;}
             if(independentStep>=steps.GetArrayLength()){
@@ -111,7 +113,7 @@ public sealed partial class Plugin
             }
             var step=steps[independentStep];var kind=IndependentStepPolicy.Text(step,"InteractionType");
             if(step.TryGetProperty("Disabled",out var disabled)&&disabled.ValueKind==JsonValueKind.True){NextIndependentStep(now);return;}
-            var eventDuty=infernalFlow && independentQuestId==4798 && sequence==1 && kind=="SinglePlayerDuty" &&
+            var eventDuty=independentQuestId==4798 && sequence==1 && kind=="SinglePlayerDuty" &&
                 IndependentStepPolicy.Number(step,"DataId")==1046055;
             infernalDutyPending=eventDuty;
             var reason=eventDuty?"":IndependentStepPolicy.Review(step);if(reason.Length>0){StopIndependentQuest(reason,true);return;}

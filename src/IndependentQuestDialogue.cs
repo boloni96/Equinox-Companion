@@ -42,20 +42,8 @@ public sealed partial class Plugin
                 }
             questToolsStatus+=" · waiting for a verified quest conversation";return true;
         }
-        if(VisibleFollowAddon("JournalAccept")){
-            var a=(AddonJournalAccept*)KeyboundAddon("JournalAccept");
-            if(kind=="AcceptQuest"&&NativeEventTitle((AtkUnitBase*)a,independentQuestId)&&NativeEventButton((AtkUnitBase*)a,a->AcceptButton))independentActionAt=now;
-            return true;
-        }
-        if(VisibleFollowAddon("JournalResult")){
-            var a=(AddonJournalResult*)KeyboundAddon("JournalResult");
-            if(kind=="CompleteQuest"&&NativeEventTitle((AtkUnitBase*)a,independentQuestId)){
-                if(!PrepareQuestReward(a,independentQuestId,out var rewardStatus)){questToolsStatus=rewardStatus;return true;}
-                if(NativeEventButton((AtkUnitBase*)a,a->CompleteButton))independentActionAt=now;
-            }
-            else questToolsStatus+=" · choose any required quest reward manually";
-            return true;
-        }
+        if(HandleQuestJournal(independentQuestId,kind=="AcceptQuest",kind=="CompleteQuest",
+            ref independentAcceptSent,ref independentResultSent,ref independentActionAt,ref questToolsStatus,now))return true;
         if(VisibleFollowAddon("Talk")){helperReplaying=true;try{ClickVisibleTalk();}finally{helperReplaying=false;}independentActionAt=now;return true;}
         if(step.TryGetProperty("DialogueChoices",out var definitions)&&definitions.ValueKind==JsonValueKind.Array)
             foreach(var definition in definitions.EnumerateArray()){
