@@ -43,7 +43,6 @@ public sealed partial class Plugin
                     if(main==0||!RequestNativePublicTeleport(main))throw new InvalidOperationException("No available teleport to this aethernet group.");trip.Teleported=true;return;
                 }
                 if(!TargetWithinInteractionRange(crystal)){
-                    var offset=self.Position-crystal.Position;offset.Y=0;if(offset.LengthSquared()<.01f)throw new InvalidOperationException("Aethernet crystal is on another floor.");
                     try{IndependentWalk(crystal.Position,InteractionLimit(crystal),now,allowFlight:false,interactionTarget:crystal,useInteractionRegion:true);}
                     catch(InvalidOperationException ex) when(AethernetRecoveryPolicy.ReturnToMain(trip.Teleported,trip.Stage,ex.Message)){
                         // Keep the selected destination; a failed nearby approach must not require another map click.

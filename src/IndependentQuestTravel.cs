@@ -7,8 +7,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private bool independentTravelOwned;
-    private uint independentTravelDestination,independentTravelSourceTerritory;
-    private Vector3 independentTravelSourcePosition;
+    private uint independentTravelDestination;
     private DateTimeOffset independentTravelAt;
     private unsafe bool IndependentSkip(JsonElement step,string group)=>Objects.LocalPlayer is {} player&&IndependentSkipPolicy.Matches(step,group,Client.TerritoryType,player.Position,IndependentWork(),id=>QuestManager.Instance()!=null&&QuestManager.Instance()->IsQuestAccepted(id),id=>QuestManager.IsQuestComplete(id),IndependentCrystalUnlocked);
     private void CancelIndependentQuestTravel(){
@@ -31,12 +30,12 @@ public sealed partial class Plugin
     {
         var sheet=DataManager.GetExcelSheet<Aetheryte>();
         if(independentTravelOwned){
-            questToolsStatus+=" · waiting for aethernet arrival";
-            if(now-independentTravelAt>TimeSpan.FromSeconds(90))throw new InvalidOperationException("Aethernet arrival timed out.");
+            questToolsStatus+=" · "+nativeAethernetStatus;
+            if(now-independentTravelAt>TimeSpan.FromSeconds(195))throw new InvalidOperationException("Aethernet arrival timed out.");
             if(nativeAethernetTrip!=null||LifestreamBusy()||now-independentTravelAt<TimeSpan.FromSeconds(3))return false;
+            if(!nativeAethernetSucceeded)throw new InvalidOperationException(nativeAethernetStatus);
             var expected=sheet.GetRowOrDefault(independentTravelDestination)?.Territory.RowId??0;
             if(expected!=0&&Client.TerritoryType!=expected)return false;
-            if(Client.TerritoryType==independentTravelSourceTerritory&&Objects.LocalPlayer is {} arriving&&Vector3.Distance(arriving.Position,independentTravelSourcePosition)<8){questToolsStatus+=" · waiting for destination position";return false;}
             var destinationPosition=IndependentCrystalPosition(independentTravelDestination);
             if(destinationPosition==null||Objects.LocalPlayer is not {} arrived||Vector3.Distance(arrived.Position,destinationPosition.Value)>30){questToolsStatus+=" · waiting for the requested shard's position";return false;}
             independentTravelOwned=false;independentTravelDestination=0;independentAethernetSent=true;
@@ -73,20 +72,9 @@ public sealed partial class Plugin
                 .Where(o=>sheet.GetRowOrDefault(o.BaseId) is {} row&&row.AethernetGroup==group&&group!=0)
                 .OrderBy(o=>Vector3.DistanceSquared(o.Position,self.Position)).FirstOrDefault();
             if(crystal!=null&&Vector3.Distance(crystal.Position,self.Position)<100){
-                if(!TargetWithinInteractionRange(crystal)&&Vector3.Distance(crystal.Position,self.Position)>8){
-                    var offset=self.Position-crystal.Position;offset.Y=0;
-                    if(offset.LengthSquared()<.01f)throw new InvalidOperationException("Aethernet crystal is on another floor.");
-                    var approach=crystal.Position+Vector3.Normalize(offset)*4;
-                    Vector3? floor=(independentSearch!=null||independentPath!=null)&&Vector3.Distance(independentGoal,crystal.Position)<8?independentGoal:null;
-                    for(var drop=0;floor==null&&drop<=4;drop+=2)if(independentCollision.Ground(approach-new Vector3(0,drop,0),out var ground)){floor=ground;break;}
-                    if(floor==null)throw new InvalidOperationException("No supported approach beside the aethernet crystal.");
-                    if(!IndependentWalk(floor.Value,.75f,now,interactionTarget:crystal)){questToolsStatus+=" · approaching aethernet · "+independentWalkStatus;return false;}
-                    if(!TargetWithinInteractionRange(crystal)&&Vector3.Distance(crystal.Position,self.Position)>8)throw new InvalidOperationException("Aethernet approach arrived outside interaction range.");
-                }
                 if(LifestreamBusy())throw new InvalidOperationException("Another travel operation is running.");
                 StopIndependentWalk();
                 if(!RequestUnlockedAethernet(netId,out var travelReason))throw new InvalidOperationException(travelReason);
-                independentTravelSourceTerritory=Client.TerritoryType;independentTravelSourcePosition=self.Position;
                 independentTravelOwned=true;independentTravelDestination=netId;independentTravelAt=now;return false;
             }
             var main=sheet.FirstOrDefault(a=>a.IsAetheryte&&a.AethernetGroup==group&&group!=0).RowId;
