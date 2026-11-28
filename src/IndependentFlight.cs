@@ -20,6 +20,8 @@ public sealed partial class Plugin
     private readonly GameFlightCollision flightCollision=new();
     private readonly WalkingRecoveryBudget flightRecovery=new();
     private FlightRouteSearch? flightSearch;
+    private int flightEscapeCount;
+    private Vector3? flightRecoveryPoint;
     private Vector3[]? flightPath;private int flightWaypoint;
     private Vector3 flightGoal,flightLanding,flightTarget,flightLastProgress;
     private float flightRange;private ulong flightCharacter;private uint flightTerritory;
@@ -45,7 +47,7 @@ public sealed partial class Plugin
         }catch{flightFailed=true;flightLease.Revoke();}
     }
     private void StopIndependentFlight(){
-        flightLease.Revoke();independentFlightHook?.Disable();flightPhase="";flightSearch=null;flightPath=null;flightHeading=null;flightManual=flightFailed=false;
+        flightLease.Revoke();independentFlightHook?.Disable();flightPhase="";flightSearch=null;flightPath=null;flightRecoveryPoint=null;flightEscapeCount=0;flightHeading=null;flightManual=flightFailed=false;
     }
     private unsafe bool StartIndependentFlight(Vector3 goal,float range,DateTimeOffset now,bool requestedFlight){
         var self=Objects.LocalPlayer;if(self==null)return false;
@@ -105,7 +107,8 @@ public sealed partial class Plugin
                     var horizontal=new Vector3(deltaToGoal.X,0,deltaToGoal.Z);
                     flightFinalApproach=horizontal.Length()<=60;
                     Vector3 next;
-                    if(flightFinalApproach){
+                    if(flightRecoveryPoint is {} escape){next=escape;flightFinalApproach=false;flightRecoveryPoint=null;}
+                    else if(flightFinalApproach){
                         if(!independentCollision.Ground(flightGoal,out flightLanding)||!flightCollision.Clear(flightLanding+Vector3.UnitY*4,flightLanding))
                             throw new InvalidOperationException("No clear landing at the quest destination.");
                         next=flightLanding+Vector3.UnitY*4;
@@ -131,6 +134,12 @@ public sealed partial class Plugin
             if(!flightCollision.Clear(self.Position,flightTarget)||now-flightProgressAt>TimeSpan.FromSeconds(4)){
                 if(flightPhase=="land")throw new InvalidOperationException("Landing corridor became blocked; flight input released.");
                 if(!flightRecovery.Try(self.Position))throw new InvalidOperationException("Flight remained blocked after four route checks.");
+                // Gain clearance before attempting the same horizontal corridor again.
+                if(flightEscapeCount>=4)throw new InvalidOperationException("Could not reconnect the flight corridor after four clearance detours.");
+                foreach(var offset in new[]{new Vector3(0,6,0),new Vector3(4,4,0),new Vector3(-4,4,0),new Vector3(0,4,4),new Vector3(0,4,-4)}){
+                    if(!flightCollision.Clear(self.Position,self.Position+offset))continue;
+                    flightRecoveryPoint=self.Position+offset;flightEscapeCount++;break;
+                }
                 flightPath=null;flightSearch=null;flightPhase="plan";flightProgressAt=now;return;
             }
             var delta=flightTarget-self.Position;var desired=MathF.Atan2(delta.X,delta.Z);

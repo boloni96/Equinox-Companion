@@ -7,6 +7,40 @@ public sealed partial class Plugin
     private readonly Queue<Vector3> escortTrail=new();
     private Vector3? escortLastSample;
     private ulong escortActor;
+    private static readonly Vector3 TorgalStart=new(433.423f,7.74111f,151.393f);
+    private bool torgalDeparted,torgalRestarting;
+    private int torgalRetries;
+    private DateTimeOffset torgalRetryAt;
+    private void ResetTorgalRecovery(){torgalDeparted=torgalRestarting=false;torgalRetries=0;torgalRetryAt=default;}
+    private unsafe bool CloseFollowingTutorial(){
+        var manager=FFXIVClientStructs.FFXIV.Client.UI.RaptureAtkUnitManager.Instance();
+        if(manager==null)return false;
+        var addon=manager->AtkUnitManager.FocusedAddon;
+        if(addon==null||!addon->IsReady||!addon->IsVisible)return false;
+        var lines=TravelNodeText(&addon->UldManager);
+        if(!lines.Any(t=>t.Contains("What Following Entails",StringComparison.Ordinal))||
+           !lines.Any(t=>t.Contains("follow an NPC to a designated location",StringComparison.Ordinal)))return false;
+        HoldEscort("Closing the Following tutorial");addon->Close(true);return true;
+    }
+    private unsafe bool RecoverTorgal(IGameObject? leader,DateTimeOffset now){
+        if(leader?.BaseId!=1046053)return false;
+        var distance=Vector3.Distance(leader.Position,TorgalStart);
+        if(distance>16){torgalDeparted=true;torgalRestarting=false;return false;}
+        if(distance>7||!torgalDeparted)return false;
+        if(!torgalRestarting){
+            ClearEscortTrail();StopIndependentWalk("Torgal returned to the start");
+            independentStep=0;ClearQuestCheckpoint();torgalRetryAt=now.AddSeconds(2);torgalRestarting=true;
+        }
+        if(now<torgalRetryAt){HoldEscort("Waiting for Torgal to start moving");return true;}
+        var npc=leader.IsTargetable?leader:Objects.FirstOrDefault(o=>o.BaseId==1046052&&o.IsTargetable&&Vector3.Distance(o.Position,TorgalStart)<7);
+        if(npc==null){HoldEscort("Waiting for the escort restart interaction");return true;}
+        if(!IndependentWalk(npc.Position,InteractionLimit(npc),now,allowFlight:false,interactionTarget:npc,useInteractionRegion:true))return true;
+        if(torgalRetries>=3){StopIndependentQuest("Escort restart was not confirmed. Speak to the NPC at the starting point and resume.",true);return true;}
+        var system=FFXIVClientStructs.FFXIV.Client.Game.Control.TargetSystem.Instance();if(system==null)return true;
+        Targets.Target=npc;independentNpc=npc.BaseId;independentActionAt=now;
+        system->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)npc.Address,true);
+        torgalRetries++;torgalRetryAt=now.AddSeconds(8);questToolsStatus="Restarting the Torgal escort";return true;
+    }
     private void ClearEscortTrail(){escortTrail.Clear();escortLastSample=null;escortActor=0;}
     private void HoldEscort(string status){
         if(independentPath!=null||independentSearch!=null||independentMoving)StopIndependentWalk(status);

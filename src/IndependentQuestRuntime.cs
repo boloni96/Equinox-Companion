@@ -38,6 +38,7 @@ public sealed partial class Plugin
                 if(property.Name is not ("$schema" or "$" or "Author" or "LastChecked" or "Comment" or "Disabled" or "Interruptible" or "QuestSequence")&&IndependentStepPolicy.Meaningful(property.Value))
                     throw new InvalidOperationException("Unknown route condition: "+property.Name);
             independentAcceptSent=independentResultSent=false;questRewardAttempt="";ResetQuestCutscene();independentQuestSceneIdentity="";
+            ResetTorgalRecovery();
             independentRoute=route;independentQuestId=id;independentQuestCharacter=Player.ContentId;independentSequence=-1;independentDeferred=false;independentQuestNext=default;
             independentQuestRun=Guid.NewGuid().ToString("N");TraceKeyboundRun(independentQuestRun,"quest-started",$"Quest {id}","companion-quest",false);
             StopIndependentWalk(resetFailure:true);questToolsStatus="Companion starting: "+QuestTitle(id);return true;
@@ -124,6 +125,8 @@ public sealed partial class Plugin
             var journal=QuestManager.Instance();
             if(journal==null)return;
             var sequence=QuestManager.GetQuestSequence(independentQuestId);
+            if(independentQuestId==4798&&Client.TerritoryType==145&&sequence is 4 or 5&&CloseFollowingTutorial())return;
+            if(sequence!=5)ResetTorgalRecovery();
             if(sequence==0 && journal->IsQuestAccepted(independentQuestId)){
                 questToolsStatus="Waiting for the accepted quest objective to load";return;
             }
@@ -171,8 +174,16 @@ public sealed partial class Plugin
             if(independentStepSent&&independentNpc!=0&&kind is ("AcceptQuest" or "CompleteQuest")&&
                 HandleQuestJournal(independentQuestId,kind=="AcceptQuest",true,ref independentAcceptSent,
                     ref independentResultSent,ref independentActionAt,ref questToolsStatus,now))return;
-            if(UpdateOwnedQuestCutscene(now,false,()=>IndependentQuestDialogue(step,kind,now)))return;
-            if(IndependentQuestDialogue(step,kind,now))return;
+            var dialogueStep=step;
+            if(torgalRestarting && independentQuestId==4798 && sequence==5 && independentNpc==1046052){
+                foreach(var section in independentRoute.Definition.GetProperty("QuestSequence").EnumerateArray()){
+                    if(IndependentStepPolicy.Number(section,"Sequence")!=4)continue;
+                    foreach(var restart in section.GetProperty("Steps").EnumerateArray())
+                        if(IndependentStepPolicy.Number(restart,"DataId")==independentNpc)dialogueStep=restart;
+                }
+            }
+            if(UpdateOwnedQuestCutscene(now,false,()=>IndependentQuestDialogue(dialogueStep,kind,now)))return;
+            if(IndependentQuestDialogue(dialogueStep,kind,now))return;
             if(VisibleFollowAddon("TelepotTown")){questToolsStatus+=" · close the open aethernet window to continue";return;}
             if(Conditions[ConditionFlag.OccupiedInEvent]||Conditions[ConditionFlag.OccupiedInQuestEvent]||HelperInCutscene()||Conditions[ConditionFlag.Casting]){questToolsStatus+=" · waiting for the current game interaction / cast";return;}
             var territory=IndependentStepPolicy.Number(step,"TerritoryId");
@@ -219,6 +230,8 @@ public sealed partial class Plugin
             var allowFlight=(!step.TryGetProperty("Mount",out var mountPreference)||mountPreference.ValueKind!=JsonValueKind.False) && (!step.TryGetProperty("Fly",out var flightPreference)||flightPreference.ValueKind!=JsonValueKind.False);
             if(followingTorgal&&position is {} escortMarker&&Objects.LocalPlayer is {} player){
                 var leader=FindTorgal(player.Position);
+                if(torgalDeparted&&leader==null)leader=Objects.FirstOrDefault(o=>o.BaseId==1046053&&Vector3.Distance(o.Position,TorgalStart)<7);
+                if(RecoverTorgal(leader,now))return;
                 var last=steps[steps.GetArrayLength()-1];
                 var endPoint=last.GetProperty("Position");
                 var end=new Vector3(endPoint.GetProperty("X").GetSingle(),endPoint.GetProperty("Y").GetSingle(),endPoint.GetProperty("Z").GetSingle());
