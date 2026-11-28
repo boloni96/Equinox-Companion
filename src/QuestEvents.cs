@@ -113,9 +113,9 @@ public sealed partial class Plugin
                 foreach(var wish in roster?.KeyboundWishlist??[])if(wish.Wanted)ImGui.TextUnformatted(wish.Name+(wish.Obtained?" · obtained":""));
                 if(keyboundBuying)DrawKeyboundBuyButton();
                 else if(rewardRun?.Key=="keybound"){if(ImGui.SmallButton("Stop reward trip"))EndRewardRun("Stopped.");}
-                else if(ImGui.SmallButton("Go buy & use wishlist")&&rewardRun==null&&config.EnableKeyboundBrawler&&config.KeyboundUseJournalWishlist&&roster?.KeyboundWishlist?.Any(w=>w.Wanted)==true)
+                else if(ImGui.SmallButton("Go buy & use")&&rewardRun==null&&config.EnableKeyboundBrawler)
                     StartRewardRun("keybound",[],[],true);
-                if(!config.EnableKeyboundBrawler||!config.KeyboundUseJournalWishlist)ImGui.TextDisabled("Enable Keybound Brawler and its Journal wishlist to shop.");
+                if(!config.EnableKeyboundBrawler)ImGui.TextDisabled("Enable Keybound Brawler to shop.");
                 ImGui.TextWrapped(keyboundBuying?keyboundBuyStatus:rewardNotice);ImGui.TreePop();
             }
         }

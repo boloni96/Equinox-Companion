@@ -49,50 +49,71 @@ public sealed partial class Plugin
                 var selected=config.EventRewardWishes.GetValueOrDefault(identity)??[];
                 var offers=eventOffers.Value[key].ToArray();
                 var rewards=(grants??[]).Select(r=>r.ItemId).Concat(offers.Select(o=>o.Item)).Distinct().ToArray();
-                if(ImGui.SmallButton("Import adventure wishlist")){
+                uint[] PairedWishes(){
                     var character=config.SharedRoster?.People.SelectMany(p=>p.Characters).FirstOrDefault(c=>c.ContentId==Player.ContentId.ToString());
                     var known=rewards.ToHashSet();
                     var wishes=adventureBoards.SelectMany(b=>b.Stops).SelectMany(s=>s.Tasks)
                         .Where(t=>!t.Done && t.Rule is {Kind:"reward",ItemId:>0} rule && rule.Cid==character?.Id &&
                             t.Label.StartsWith(title+" · ",StringComparison.OrdinalIgnoreCase) && known.Contains(rule.ItemId))
                         .Select(t=>t.Rule!.ItemId).Distinct().ToArray();
-                    selected.UnionWith(wishes);config.EventRewardWishes[identity]=selected;SaveConfiguration();
-                    rewardNotice=$"Imported {wishes.Length} wanted reward(s) from paired adventures for this character.";
+                    return wishes;
                 }
-                if(rewards.Length==0)ImGui.TextDisabled("Reward sources have not been identified for this event.");
-                if(rewards.Length>25)ImGui.InputTextWithHint("##filter","Filter rewards",ref rewardFilter,80);
-                var visible=rewards.Where(i=>rewardFilter.Length==0||rewards.Length<=25||ExchangeItemName(i).Contains(rewardFilter,StringComparison.OrdinalIgnoreCase)).ToArray();
-                if(visible.Length>12)ImGui.BeginChild("reward rows",new Vector2(0,220),false);
-                var clip=ImGui.ImGuiListClipper();
-                clip.Begin(visible.Length);
-                while(clip.Step())for(int i=clip.DisplayStart;i<clip.DisplayEnd;i++){
-                    var item=visible[i];
-                    var wanted=selected.Contains(item);
-                    if(ImGui.Checkbox(ExchangeItemName(item)+"###reward"+item,ref wanted)){
-                        if(wanted)selected.Add(item);else selected.Remove(item);
-                        config.EventRewardWishes[identity]=selected;SaveConfiguration();
-                    }
-                    if(ImGui.IsItemHovered()){
-                        var offer=offers.FirstOrDefault(o=>o.Item==item);
-                        ImGui.SetTooltip(offer==null?"Quest reward":$"{offer.Cost:N0} {ExchangeItemName(offer.Currency)} · {DataManager.GetExcelSheet<ENpcResident>().GetRowOrDefault(offer.Npc)?.Singular}");
-                    }
-                }
-                clip.End();clip.Destroy();
-                if(visible.Length>12)ImGui.EndChild();
                 if(rewardRun?.Key==key){
                     if(ImGui.SmallButton("Stop reward run"))EndRewardRun("Stopped.");
                 }else{
-                    ImGui.BeginDisabled(!active||selected.Count==0||rewardRun!=null);
-                    if(ImGui.SmallButton("Buy missing"))StartRewardRun(key,selected,offers,false);
-                    ImGui.SameLine();if(ImGui.SmallButton("Buy & use"))StartRewardRun(key,selected,offers,true);
+                    ImGui.BeginDisabled(!active||rewards.Length==0||rewardRun!=null);
+                    bool buy=ImGui.SmallButton("Buy missing");
+                    ImGui.SameLine();bool use=ImGui.SmallButton("Buy & use");
+                    if(buy||use){
+                        var wanted=(grants??[]).Select(r=>r.ItemId).ToHashSet();
+                        wanted.UnionWith(PairedWishes());
+                        wanted.UnionWith(selected);
+                        foreach(var id in offers.Select(o=>o.Item).Distinct()){
+                            var action=DataManager.GetExcelSheet<Item>().GetRowOrDefault(id)?.ItemAction;
+                            if(action is {} reference&&reference.RowId!=0&&IsEventUnlockAction(reference.Value.Action.RowId))wanted.Add(id);
+                        }
+                        foreach(var entry in (collectionGroups??catalogueBase??[]).SelectMany(g=>g))
+                            if(entry.Category is "framerkit" or "ornament"&&rewards.Contains(entry.ItemId))wanted.Add(entry.ItemId);
+                        wanted.IntersectWith(rewards);
+                        if(wanted.Count>0)StartRewardRun(key,wanted,offers,use);
+                        else rewardNotice="No collectible rewards or saved wishes for this event.";
+                    }
                     ImGui.EndDisabled();
                 }
                 if(rewardNotice.Length>0)ImGui.TextWrapped(rewardNotice);
+                if(ImGui.TreeNode("Customize wishlist")){
+                    if(rewards.Length==0)ImGui.TextDisabled("Reward sources have not been identified for this event.");
+                    if(rewards.Length>25)ImGui.InputTextWithHint("##filter","Filter rewards",ref rewardFilter,80);
+                    var visible=rewards.Where(i=>rewardFilter.Length==0||rewards.Length<=25||ExchangeItemName(i).Contains(rewardFilter,StringComparison.OrdinalIgnoreCase)).ToArray();
+                    if(visible.Length>12)ImGui.BeginChild("reward rows",new Vector2(0,220),false);
+                    var clip=ImGui.ImGuiListClipper();
+                    clip.Begin(visible.Length);
+                    while(clip.Step())for(int i=clip.DisplayStart;i<clip.DisplayEnd;i++){
+                        var item=visible[i];
+                        var wanted=selected.Contains(item);
+                        var label=ExchangeItemName(item)+(RewardState(item).State==1?" · learned":KeyboundBagCount(item)>0?" · in bags":"");
+                        if(ImGui.Checkbox(label+"###reward"+item,ref wanted)){
+                            if(wanted)selected.Add(item);else selected.Remove(item);
+                            config.EventRewardWishes[identity]=selected;SaveConfiguration();
+                        }
+                        if(ImGui.IsItemHovered()){
+                            var offer=offers.FirstOrDefault(o=>o.Item==item);
+                            ImGui.SetTooltip(offer==null?"Quest reward":$"{offer.Cost:N0} {ExchangeItemName(offer.Currency)} · {DataManager.GetExcelSheet<ENpcResident>().GetRowOrDefault(offer.Npc)?.Singular}");
+                        }
+                    }
+                    clip.End();clip.Destroy();
+                    if(visible.Length>12)ImGui.EndChild();
+                    ImGui.BeginDisabled(!active||selected.Count==0||rewardRun!=null);
+                    if(ImGui.SmallButton("Buy & use selected only"))StartRewardRun(key,selected,offers,true);
+                    ImGui.EndDisabled();
+                    ImGui.TreePop();
+                }
             }
             ImGui.TreePop();
         }
         ImGui.PopID();
     }
+    private static bool IsEventUnlockAction(uint action)=>action is 3357 or 1322 or 853 or 1013 or 2633 or 25183;
     private void StartRewardRun(string key,HashSet<uint> selected,EventOffer[] offers,bool use)
     {
         if(!Player.IsLoaded||rewardRun!=null||QuestToolsOtherOperation()||questChainActive||independentQuestId!=0||nativeEventActive||eventAccountActive||purchasePending!=null||helperExchangePending!=null){
@@ -201,7 +222,7 @@ public sealed partial class Plugin
                 var trader=Objects.FirstOrDefault(KeyboundIsTrader);
                 if(trader==null){rewardNotice="Waiting for the MGC trader";return;}
                 if(!EventAccountWalk(trader.Position,trader.HitboxRadius+2.5f,now,trader)){rewardNotice=independentWalkStatus;return;}
-                rewardRun=null;StartKeyboundBuying(true);rewardNotice=keyboundBuyStatus;return;
+                rewardRun=null;StartKeyboundBuying(true,"event-rewards");rewardNotice=keyboundBuyStatus;return;
             }
             if(run.Grants.TryPeek(out var grant)){
                 if(KeyboundBagCount(grant.Item)>0||RewardState(grant.Item).State==1||QuestManager.IsQuestComplete(grant.Quest)){run.Grants.Dequeue();return;}
@@ -237,7 +258,7 @@ public sealed partial class Plugin
             if(gate==4798)gate=NextInfernalQuest();
             if((gate!=0&&!QuestManager.IsQuestComplete(gate)||run.Vendor!=0&&(Targets.Target?.BaseId!=offer.Npc||run.Menu!=offer.Menu))&&!CloseRewardShop(run))return;
             if(!RewardQuestReady(run,gate))return;
-            if(state.State==3 && state.Action is 3357 or 1322 or 853 or 1013 or 2633 or 25183){rewardNotice="Waiting for ownership · "+ExchangeItemName(offer.Item);return;}
+            if(state.State==3 && IsEventUnlockAction(state.Action)){rewardNotice="Waiting for ownership · "+ExchangeItemName(offer.Item);return;}
             if(balance<offer.Cost)throw new InvalidOperationException($"Need {offer.Cost:N0} {ExchangeItemName(offer.Currency)} for {ExchangeItemName(offer.Item)}.");
             if(!EventExchangeHasSpace(1))throw new InvalidOperationException("Free a bag slot before buying rewards.");
         }
@@ -292,7 +313,7 @@ public sealed partial class Plugin
             if(held>=run.UsedBefore||state.State!=1)return;
             run.PendingUse=0;run.UseItems.Dequeue();run.Deadline=now.AddMinutes(5);RequestStorageRefresh();return;
         }
-        if(held==0||state.State==1||state.Action is not (3357 or 1322 or 853 or 1013 or 2633 or 25183) &&
+        if(held==0||state.State==1||!IsEventUnlockAction(state.Action) &&
             !(collectionGroups??catalogueBase??[]).SelectMany(g=>g).Any(e=>e.ItemId==id&&e.Category is "framerkit" or "ornament")){
             run.UseItems.Dequeue();return;
         }

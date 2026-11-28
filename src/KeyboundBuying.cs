@@ -51,7 +51,8 @@ public sealed partial class Plugin
         if(offers.Count!=prizes.Count||offers.Select(o=>o.Key).Distinct().Count()!=prizes.Count)throw new InvalidOperationException("Reward catalogue does not match the current game.");
         LoadArmoireCatalogue();keyboundOffers=offers.ToArray();
     }
-    private unsafe void RefreshKeyboundBuyPlan()
+    private bool keyboundAllEventRewards;
+    private unsafe void RefreshKeyboundBuyPlan(bool allEventRewards=false)
     {
         var measured=System.Diagnostics.Stopwatch.GetTimestamp();
         keyboundUseCandidates.Clear();keyboundUseReady=0;keyboundMissingPlan=null;keyboundReadyPlan=null;keyboundPlanError="";keyboundPlanDataPending=false;keyboundHeldRewards.Clear();
@@ -60,9 +61,10 @@ public sealed partial class Plugin
             LoadKeyboundOffers();keyboundPurchases!.Reload();var character=Player.ContentId;keyboundOwned.Clear();
             var roster=(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters).Where(c=>c.ContentId==character.ToString()).DistinctBy(c=>c.Id).Take(2).ToArray();
             var wishes=roster.Length==1?roster[0].KeyboundWishlist:null;
-            if(config.KeyboundUseJournalWishlist&&wishes==null)throw new InvalidOperationException("Waiting for Journal wishlist sync.");
+            var useWishlist=config.KeyboundUseJournalWishlist&&!(allEventRewards||keyboundBuying&&keyboundAllEventRewards);
+            if(useWishlist&&wishes==null)throw new InvalidOperationException("Waiting for Journal wishlist sync.");
             Dictionary<string,int>? plan=null;
-            if(config.KeyboundUseJournalWishlist){plan=KeyboundShoppingPolicy.WishlistPlan(wishes!.Select(w=>(w.Name,w.Wanted,w.Obtained)),out var unmatched);if(unmatched>0)throw new InvalidOperationException($"{unmatched} wishlist reward(s) could not be matched; nothing purchased.");}
+            if(useWishlist){plan=KeyboundShoppingPolicy.WishlistPlan(wishes!.Select(w=>(w.Name,w.Wanted,w.Obtained)),out var unmatched);if(unmatched>0)throw new InvalidOperationException($"{unmatched} wishlist reward(s) could not be matched; nothing purchased.");}
             var state=UIState.Instance();if(state==null||!state->PlayerState.IsLoaded)throw new InvalidOperationException("Waiting for character collections.");
             // Positive storage observations also protect items moved into storage
             // that is not currently open. Never borrow another character's stock.
@@ -80,7 +82,7 @@ public sealed partial class Plugin
                 if(!owned&&armoireRows!.TryGetValue(offer.Item,out var cabinet)&&state->Cabinet.IsCabinetLoaded())owned=state->Cabinet.IsItemInCabinet(cabinet);
                 var dresser=MirageManager.Instance();if(!owned&&dresser!=null&&dresser->PrismBoxLoaded)owned=GearInDresser(offer.Item);
                 if(owned)keyboundOwned.Add(offer.Item);
-                var selectedForUse=!config.KeyboundUseJournalWishlist||wishes!.Any(w=>w.Wanted&&KeyboundShoppingPolicy.PrizeKey(w.Name)==offer.Key);
+                var selectedForUse=!useWishlist||wishes!.Any(w=>w.Wanted&&KeyboundShoppingPolicy.PrizeKey(w.Name)==offer.Key);
                 if(KeyboundUsePolicy.IsEventCoffer(offer.Key)){
                     keyboundUseCandidates.Add(offer.Item);
                     if(KeyboundBagCount(offer.Item)>0)keyboundUseReady++;
@@ -127,7 +129,8 @@ public sealed partial class Plugin
         try{
             if(keyboundBuying&&retry is null){TraceKeyboundRun(requestedRun,"start-rejected","Another reward run is active",source);return;}
             if(!config.EnableKeyboundBrawler||!Player.IsLoaded||Player.ContentId==0||Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51])throw new InvalidOperationException("Character unavailable for buying.");
-            RefreshKeyboundBuyPlan();
+            keyboundAllEventRewards=source=="event-rewards";
+            RefreshKeyboundBuyPlan(keyboundAllEventRewards);
             if(KeyboundPlanWait.Decide(keyboundReadyPlan!=null,keyboundPlanDataPending)==KeyboundPlanDecision.Wait){
                 keyboundStartRequest=retry??new(useRewards,source,requestedRun,Player.ContentId,Player.CurrentWorld.RowId,Client.TerritoryType,Targets.Target?.GameObjectId??0,DateTimeOffset.UtcNow.AddSeconds(45));
                 StopKeybound("Waiting for reward ownership checks");keyboundBuyerRun=requestedRun;keyboundBuying=true;keyboundUsingRewards=false;keyboundBuyAndUse=useRewards;
