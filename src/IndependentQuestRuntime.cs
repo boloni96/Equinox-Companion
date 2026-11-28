@@ -11,6 +11,8 @@ public sealed partial class Plugin
     private IndependentQuestBook? independentBook;
     private IndependentQuestBook.Route? independentRoute;
     private int independentSequence=-1,independentStep,independentEquipPhase;
+    private bool independentCancellationSeen,independentSurveySeen;
+    private int independentCancelRetries;
     private uint independentQuestId,independentNpc;
     private ulong independentQuestCharacter;
     private bool independentStepSent,independentScene,independentSceneSeen,independentDeferred,independentTravelSent,independentAethernetSent;
@@ -52,6 +54,8 @@ public sealed partial class Plugin
     }
     private void ResetIndependentStep(DateTimeOffset now,bool preserveScene=false)
     {
+        independentCancellationSeen=independentSurveySeen=false;
+        independentCancelRetries=0;
         // Acceptance may advance the sequence before its dialogue/cutscene ends.
         var owned=preserveScene&&independentScene;
         var sceneIdentity=independentQuestSceneIdentity;var sceneNpc=independentNpc;var actionAt=independentActionAt;
@@ -153,6 +157,12 @@ public sealed partial class Plugin
             if(independentTravelOwned){IndependentQuestTravel(step,IndependentStepPolicy.Number(step,"TerritoryId"),now);return;}
             if(kind is "AttuneAetheryte" or "AttuneAethernetShard"){UpdateIndependentAttunement(step,kind,now);return;}
             if(eventDuty && ConfirmInfernalDuty(now))return;
+            if(independentQuestId==4796&&Client.TerritoryType==145&&BurningWallSurveyVisible()){
+                if(!independentSurveySeen)ResetQuestCutscene();
+                independentSurveySeen=true;independentStepSince=independentActionAt=now;
+                questToolsStatus="Burning Wall survey · center the Strange Man and click to execute the survey";
+                return;
+            }
             if(UpdateOwnedQuestCutscene(now,false,()=>IndependentQuestDialogue(step,kind,now)))return;
             if(IndependentQuestDialogue(step,kind,now))return;
             if(VisibleFollowAddon("TelepotTown")){questToolsStatus+=" · close the open aethernet window to continue";return;}
@@ -165,8 +175,21 @@ public sealed partial class Plugin
                     return;
                 }
                 var changed=Convert.ToHexString(IndependentWork())!=independentWorkBefore;
+                var surveyMarker=independentQuestId==4796&&sequence==2&&independentNpc==2013582;
+                if(!changed&&kind=="Interact"&&(independentCancellationSeen||independentSurveySeen||
+                    surveyMarker&&now-independentActionAt>TimeSpan.FromSeconds(30))){
+                    if(now-independentActionAt<TimeSpan.FromSeconds(3)){questToolsStatus="Checking quest progress after the event";return;}
+                    var retries=independentCancelRetries+1;
+                    if(retries>3){StopIndependentQuest("Interaction canceled repeatedly. Resume the quest to try again.",true);return;}
+                    var traveled=independentTravelSent;var usedShard=independentAethernetSent;
+                    ResetIndependentStep(now);
+                    independentTravelSent=traveled;independentAethernetSent=usedShard;
+                    independentCancelRetries=retries;independentQuestNext=now.AddSeconds(retries);
+                    questToolsStatus=$"Event unfinished · retrying this interaction ({retries}/3)";
+                    return;
+                }
                 var targetTerritory=IndependentStepPolicy.Number(step,"TargetTerritoryId");
-                if(targetTerritory!=0&&Client.TerritoryType==targetTerritory||changed||kind=="Interact"&&independentSceneSeen&&now-independentActionAt>TimeSpan.FromSeconds(2))NextIndependentStep(now);
+                if(targetTerritory!=0&&Client.TerritoryType==targetTerritory||changed||kind=="Interact"&&!surveyMarker&&independentSceneSeen&&now-independentActionAt>TimeSpan.FromSeconds(2))NextIndependentStep(now);
                 else if(kind=="AcceptQuest"&&QuestManager.Instance()->IsQuestAccepted(independentQuestId))NextIndependentStep(now);
                 else if(now-independentActionAt>TimeSpan.FromSeconds(30))StopIndependentQuest("Action was sent once but progress was not confirmed. "+kind,true);
                 return;

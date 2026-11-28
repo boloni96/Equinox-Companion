@@ -4,6 +4,13 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
+    private static unsafe bool BurningWallSurveyVisible(){
+        var framework=FFXIVClientStructs.FFXIV.Client.Game.Event.EventFramework.Instance();
+        if(framework==null)return false;
+        foreach(var task in framework->EventSceneModule.TaskManager.Tasks)
+            if(task.Value!=null&&task.Value->Type==FFXIVClientStructs.FFXIV.Client.Game.Event.EventSceneTaskType.Snipe)return true;
+        return false;
+    }
     private string nativeEventSceneIdentity="",nativeEventSkipAttempt="",nativeEventSkipConfirmed="",nativeEventEscapeScene="";
     private int nativeEventSkipPulses;
     private DateTimeOffset nativeEventSkipLastPulse;

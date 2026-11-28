@@ -164,7 +164,7 @@ public sealed partial class Plugin
         var requestedFlight=preferFlight&&allowFlight&&distance>12;
         var airborne=Conditions[ConditionFlag.InFlight];
         if(requestedFlight||FlightNavigationPolicy.Prefer(Control.CanFly,allowFlight,airborne,distance)){
-            if(StartIndependentFlight(destination,range,now))return false;
+            if(StartIndependentFlight(destination,range,now,requestedFlight))return false;
             if(requestedFlight)throw new InvalidOperationException("Quest flight could not start here. Move to open ground and resume.");
         }
         if(Conditions[ConditionFlag.InFlight])throw new InvalidOperationException("No supported landing corridor at this destination; flight remains under your control.");

@@ -867,6 +867,10 @@ public sealed partial class Plugin : IDalamudPlugin
             Interlocked.Exchange(ref followCommandRejected,1);
         if(config.EnableFollowThem&&followSession.Armed&&(pendingTransport!=null||receivedPortal!=null||travelAwaitingArrival!=null)&&message.LogKind is XivChatType.ErrorMessage or XivChatType.SystemError&&message.OriginalMessage.ExtractText().Contains("Unable to execute action from this location",StringComparison.Ordinal))
             TravelDiagnostic("The game rejected the interaction position. Move closer to the doorway on the same floor; the trip is not complete.");
+        if(independentQuestId!=0&&independentStepSent&&independentNpc!=0&&
+            message.LogKind is (XivChatType.SystemMessage or XivChatType.Notice or XivChatType.ErrorMessage or XivChatType.SystemError)&&
+            message.OriginalMessage.ExtractText().Trim() is ("Event canceled." or "Event cancelled."))
+            independentCancellationSeen=true;
         ObserveHarvestChat(message);
         if (!ObservingGardens || cropChats.Count >= 128 || !Player.IsLoaded ||
             Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||

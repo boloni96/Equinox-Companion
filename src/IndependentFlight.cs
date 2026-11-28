@@ -47,8 +47,10 @@ public sealed partial class Plugin
     private void StopIndependentFlight(){
         flightLease.Revoke();independentFlightHook?.Disable();flightPhase="";flightSearch=null;flightPath=null;flightHeading=null;flightManual=flightFailed=false;
     }
-    private unsafe bool StartIndependentFlight(Vector3 goal,float range,DateTimeOffset now){
+    private unsafe bool StartIndependentFlight(Vector3 goal,float range,DateTimeOffset now,bool requestedFlight){
         var self=Objects.LocalPlayer;if(self==null)return false;
+        if((!requestedFlight||CollisionRouteSearch.Horizontal(self.Position,goal)<=60)&&
+            (!independentCollision.Ground(goal,out var landing)||!flightCollision.Clear(landing+Vector3.UnitY*4,landing)))return false;
         if(!Conditions[ConditionFlag.InFlight]&&!flightCollision.Clear(self.Position,self.Position+Vector3.UnitY*4))return false;
         StopIndependentWalk("Preparing flight");
         independentGoal=flightGoal=goal;flightLanding=default;flightRange=range;flightCharacter=Player.ContentId;flightTerritory=Client.TerritoryType;
