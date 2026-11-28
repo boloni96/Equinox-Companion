@@ -146,7 +146,7 @@ public sealed partial class Plugin
     private unsafe bool IndependentWalk(Vector3 destination,float range,DateTimeOffset now,bool allowFlight=true,bool preferFlight=false,bool directOnly=false,float directDistance=4,Dalamud.Game.ClientState.Objects.Types.IGameObject? interactionTarget=null,bool geometryOnly=false,bool useInteractionRegion=false,bool objectRangeArrival=false,bool escortWaypoint=false)
     {
         if(Objects.LocalPlayer is not {} self)return false;
-        if(interactionTarget!=null&&GameWalkingCollision.Available()&&StopAtInteractionTarget(interactionTarget))return true;
+        if(!FlightActive&&interactionTarget!=null&&GameWalkingCollision.Available()&&StopAtInteractionTarget(interactionTarget))return true;
         var interactionRegion=(geometryOnly||useInteractionRegion)&&interactionTarget!=null;
         if(interactionRegion){destination=interactionTarget!.Position;range=InteractionLimit(interactionTarget)-.25f;}
         independentInteractionTarget=interactionTarget?.GameObjectId??0;
@@ -160,7 +160,13 @@ public sealed partial class Plugin
             if(Vector3.DistanceSquared(independentGoal,destination)<1&&independentTerritory==Client.TerritoryType)return false;
             StopIndependentWalk("Destination changed");
         }
-        if(FlightNavigationPolicy.Prefer(Control.CanFly,allowFlight,preferFlight||Conditions[ConditionFlag.InFlight],Vector3.Distance(self.Position,destination))&&StartIndependentFlight(destination,range,now))return false;
+        var distance=Vector3.Distance(self.Position,destination);
+        var requestedFlight=preferFlight&&allowFlight&&distance>12;
+        var airborne=Conditions[ConditionFlag.InFlight];
+        if(requestedFlight||FlightNavigationPolicy.Prefer(Control.CanFly,allowFlight,airborne,distance)){
+            if(StartIndependentFlight(destination,range,now))return false;
+            if(requestedFlight)throw new InvalidOperationException("Quest flight could not start here. Move to open ground and resume.");
+        }
         if(Conditions[ConditionFlag.InFlight])throw new InvalidOperationException("No supported landing corridor at this destination; flight remains under your control.");
         // Geometry can report loaded before support at the teleport landing is queryable.
         // Retry fresh collision reads without sending movement or caching a failed origin.
@@ -200,10 +206,11 @@ public sealed partial class Plugin
             TraceKeyboundRun(independentNavigationRun,"entrance-forward-attempt",$"Collision model rejected entry; normal game movement from {self.Position} toward {destination}; max 3 yalms, stall limit 1.5s","estate-entry",false);
             independentWalkStatus="Trying the short entrance step · watching actual movement";return false;
         }
-        var cached=!escortWaypoint&&independentBlockedTargets.Count==0?(objectRangeArrival?RecallWorkshopRoute(self.Position,destination,range):!interactionRegion?RecallIndependentRoute(self.Position,destination,range):null):null;
+        var useRoadOpening=!geometryOnly&&independentRoadRoute is {Points.Length:>1}&&CollisionRouteSearch.Horizontal(self.Position,destination)>=12;
+        var cached=!useRoadOpening&&!escortWaypoint&&independentBlockedTargets.Count==0?(objectRangeArrival?RecallWorkshopRoute(self.Position,destination,range):!interactionRegion?RecallIndependentRoute(self.Position,destination,range):null):null;
         if(cached!=null){independentPath=cached;independentWaypoint=1;independentCheckedWaypoint=-1;independentPhaseTimer.SetPlanning(false,now);independentWalkStatus="Using a saved route · checking the next section";return false;}
         // The opening is fully checked; the remainder starts at its fixed endpoint.
-        var opening=escortWaypoint||interactionRegion||objectRangeArrival?Array.Empty<Vector3>():RecallIndependentPrefix(self.Position,destination)??(independentBlockedTargets.Count==0?VerifiedWalkingOpening.Build(independentCollision,self.Position,destination,range):[]);
+        var opening=useRoadOpening||escortWaypoint||interactionRegion||objectRangeArrival?Array.Empty<Vector3>():RecallIndependentPrefix(self.Position,destination)??(independentBlockedTargets.Count==0?VerifiedWalkingOpening.Build(independentCollision,self.Position,destination,range):[]);
         if(opening.Length>1){independentPath=opening;independentWaypoint=1;independentCheckedWaypoint=-1;}
         independentSearch=CreateIndependentSearch(opening.Length>1?opening[^1]:self.Position,destination,range);
         independentWalkStatus=opening.Length>1?"Opening route ready · calculating ahead":"Checking collision geometry and finding a route";return false;

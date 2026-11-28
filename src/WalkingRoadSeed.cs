@@ -5,7 +5,16 @@ namespace EquinoxCompanion;
 internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,IReadOnlyList<Vector3> guide)
 {
     private readonly List<Vector3> points=[start];
-    private int next;
+    private const int MaxSamples=4097;
+    private int next,published;
+    public bool HasPublished=>published>0;
+    public Vector3[]? TakeSection(bool final){
+        var available=points.Count-1-published;
+        if(available<=0||(!final&&available<24))return null;
+        var section=points.GetRange(published,available+1).ToArray();
+        published=points.Count-1;
+        return section;
+    }
     private int shortcutIndex=-1,shortcutAttempt=-1;
     private List<Vector3>? shortcut;
     private bool TryShortcut(){
@@ -24,7 +33,7 @@ internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,
         }
         var from=shortcut[^1];var delta=guide[shortcutIndex]-from;delta.Y=0;
         if(delta.Length()<.1f){
-            if(points.Count+shortcut.Count-1>257){shortcut=null;return false;}
+            if(points.Count+shortcut.Count-1>MaxSamples){shortcut=null;return false;}
             points.AddRange(shortcut.Skip(1));next=shortcutIndex+1;shortcut=null;return true;
         }
         var probe=from+Vector3.Normalize(delta)*MathF.Min(.5f,delta.Length());
@@ -42,7 +51,7 @@ internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,
     public int Count=>points.Count;
     public void Step(){
         if(Finished)return;
-        if(next>=guide.Count||points.Count>=257){StopReason=next>=guide.Count?"Guide completed":"Step limit reached";Finished=true;return;}
+        if(next>=guide.Count||points.Count>=MaxSamples){StopReason=next>=guide.Count?"Guide completed":"Step limit reached";Finished=true;return;}
         if(TryShortcut())return;
         var current=points[^1];var delta=guide[next]-current;delta.Y=0;
         if(delta.Length()<.1f){next++;return;}
@@ -59,7 +68,7 @@ internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,
         points.Add(floor);
     }
     private bool TrySidePass(Vector3 current,Vector3 guidePoint){
-        if(points.Count>255)return false;
+        if(points.Count>MaxSamples-2)return false;
         var delta=guidePoint-current;delta.Y=0;var distance=delta.Length();
         if(distance<.2f)return false;
         var direction=delta/distance;var side=new Vector3(-direction.Z,0,direction.X);

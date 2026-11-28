@@ -195,6 +195,8 @@ public sealed class CollisionRouteSearch
                 }
                 if(roadSeed is {} seed){
                     seed.Step();roadSeedPoints=seed.Count;roadSeedStop=seed.StopReason;
+                    if(!seed.Finished&&seed.TakeSection(false) is {} ready)
+                        verifiedPrefix=verifiedPrefix==null?ready:verifiedPrefix.Concat(ready.Skip(1)).ToArray();
                     if(seed.Finished){
                         var points=seed.Points;Node? parent=committedRoadEnd;var cost=0f;
                         foreach(var point in points){
@@ -202,13 +204,14 @@ public sealed class CollisionRouteSearch
                             if(parent!=null)cost+=Vector3.Distance(parent.Point,point);
                             parent=new(Address(point),point,cost,parent,true);
                         }
-                        if(points.Length>=5&&parent!=null&&Horizontal(points[0],points[^1])>=2){
+                        if(parent!=null&&(seed.HasPublished||points.Length>=5&&Horizontal(points[0],points[^1])>=2)){
                             // Commit the checked prefix instead of leaving a long
                             // stair detour behind cheaper, unproductive origin nodes.
                             // Keep its chain for the complete returned path, but
                             // price the remaining search from the new walking end.
                             // Append if two sections finish inside the same frame.
-                            verifiedPrefix=verifiedPrefix==null?points:verifiedPrefix.Concat(points.Skip(1)).ToArray();
+                            if(seed.TakeSection(true) is {} last)
+                                verifiedPrefix=verifiedPrefix==null?last:verifiedPrefix.Concat(last.Skip(1)).ToArray();
                             CommitPrefix(parent);
                         }
                         else if(points.Length>2&&parent!=null)forward.Open.Enqueue(parent,cost+heuristicWeight*Heuristic(parent.Point,false));

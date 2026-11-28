@@ -25,6 +25,7 @@ public sealed partial class Plugin
     private float flightRange;private ulong flightCharacter;private uint flightTerritory;
     private DateTimeOffset flightStarted,flightActionAt,flightProgressAt;
     private string flightPhase="";private bool flightManual,flightFailed;
+    private bool flightFinalApproach;
     private int flightActions;private float? flightHeading;
     private DateTimeOffset flightHeadingAt;
     private bool FlightActive=>flightPhase.Length>0;
@@ -48,13 +49,9 @@ public sealed partial class Plugin
     }
     private unsafe bool StartIndependentFlight(Vector3 goal,float range,DateTimeOffset now){
         var self=Objects.LocalPlayer;if(self==null)return false;
-        if(!independentCollision.Ground(goal,out var ground))return false;
-        // Flight needs a supported landing and a clear final descent. Indoor targets
-        // remain ground routes; do not take off toward an unverified roof/interior.
-        if(!flightCollision.Clear(ground+Vector3.UnitY*4,ground))return false;
         if(!Conditions[ConditionFlag.InFlight]&&!flightCollision.Clear(self.Position,self.Position+Vector3.UnitY*4))return false;
         StopIndependentWalk("Preparing flight");
-        independentGoal=flightGoal=goal;flightLanding=ground;flightRange=range;flightCharacter=Player.ContentId;flightTerritory=Client.TerritoryType;
+        independentGoal=flightGoal=goal;flightLanding=default;flightRange=range;flightCharacter=Player.ContentId;flightTerritory=Client.TerritoryType;
         independentCharacter=flightCharacter;independentTerritory=flightTerritory;independentArrived=false;independentLastWalkFailure=independentWalkFailure="";
         flightStarted=flightProgressAt=now;flightActionAt=default;flightActions=0;flightRecovery.Reset();flightLastProgress=self.Position;
         flightPhase=Conditions[ConditionFlag.InFlight]?"plan":"mount";independentWalkStatus="Preparing flight · checking mount and take-off";return true;
@@ -100,14 +97,29 @@ public sealed partial class Plugin
                 throw new InvalidOperationException("Flight ended before the landing point was reached.");
             }
             if(flightPhase=="plan"){
-                flightSearch??=new(flightCollision,self.Position,flightLanding+Vector3.UnitY*4);
+                if(flightSearch==null){
+                    // Distant terrain can be outside the loaded collision scene after teleport.
+                    var deltaToGoal=flightGoal-self.Position;
+                    var horizontal=new Vector3(deltaToGoal.X,0,deltaToGoal.Z);
+                    flightFinalApproach=horizontal.Length()<=60;
+                    Vector3 next;
+                    if(flightFinalApproach){
+                        if(!independentCollision.Ground(flightGoal,out flightLanding)||!flightCollision.Clear(flightLanding+Vector3.UnitY*4,flightLanding))
+                            throw new InvalidOperationException("No clear landing at the quest destination.");
+                        next=flightLanding+Vector3.UnitY*4;
+                    }else{
+                        next=self.Position+Vector3.Normalize(horizontal)*40;
+                        next.Y=MathF.Max(self.Position.Y,MathF.Min(self.Position.Y+12,flightGoal.Y+12));
+                    }
+                    flightSearch=new(flightCollision,self.Position,next);
+                }
                 flightSearch.Advance();independentLastExpanded=flightSearch.Expanded;independentWalkStatus=$"Calculating flight corridor · {flightSearch.Expanded} areas checked";
                 if(flightSearch.Error.Length>0)throw new InvalidOperationException(flightSearch.Error);
                 if(flightSearch.Path==null)return;flightPath=flightSearch.Path;flightWaypoint=1;flightSearch=null;flightPhase="cruise";flightLastProgress=self.Position;flightProgressAt=now;
             }
             if(flightPhase=="cruise"){
                 while(flightPath!=null&&flightWaypoint<flightPath.Length&&Vector3.Distance(self.Position,flightPath[flightWaypoint])<1)flightWaypoint++;
-                if(flightPath==null||flightWaypoint>=flightPath.Length){flightPhase="land";flightProgressAt=now;return;}
+                if(flightPath==null||flightWaypoint>=flightPath.Length){flightPhase=flightFinalApproach?"land":"plan";flightProgressAt=now;return;}
                 flightTarget=flightPath[flightWaypoint];independentWalkStatus=$"Flying · point {flightWaypoint}/{flightPath.Length-1}";
             }else {flightTarget=flightLanding;independentWalkStatus="Landing · checking ground contact";}
             if(Vector3.Distance(self.Position,flightLastProgress)>.4f){flightLastProgress=self.Position;flightProgressAt=now;}
