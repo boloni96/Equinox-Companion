@@ -15,7 +15,7 @@ public sealed partial class Plugin
     private DateTimeOffset catalogueRetry;
     private void PrepareCollectionCatalogue(DateTimeOffset now)
     {
-        if(collectionGroups is not null || !config.SyncCollections || now < characterReadyAt || now < catalogueRetry) return;
+        if(collectionGroups is not null || (!config.SyncCollections && !keyboundWindow.IsOpen && !questToolsWindow.IsOpen) || now < characterReadyAt || now < catalogueRetry) return;
         if(catalogueLoad is null)
         {
             var path = Path.Combine(Pi.AssemblyLocation.DirectoryName!, "collection-ids.json");
@@ -71,6 +71,7 @@ public sealed partial class Plugin
                 ordinaryQuestGroups = ordinaryQuestIds.Where(id => !existing.Contains(id)).Order()
                     .GroupBy(id => (id & 0xffff) / 128).Select(group => group.ToArray()).ToArray();
                 ordinaryQuestIds.Clear();
+                festivalQuestGroups=catalogueSeasonal.Select(e=>e.Quest!).GroupBy(q=>q.FestivalId).Select(g=>g.OrderBy(q=>q.Id).ToArray()).ToArray();
                 catalogueSeasonal.Clear(); catalogueHairLinks.Clear(); catalogueBase = null;
                 collectionStatus = "Collection catalogue ready."; return;
             }

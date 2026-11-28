@@ -51,7 +51,7 @@ public sealed partial class Plugin
     }
     private void UpdateLevelingGoal(DateTimeOffset now)
     {
-        if(!questChainActive||!questLeveling||Player.ContentId!=questChainCharacter||Objects.LocalPlayer?.ClassJob.RowId!=questLevelingJob)return;
+        if(infernalFlow||!questChainActive||!questLeveling||Player.ContentId!=questChainCharacter||Objects.LocalPlayer?.ClassJob.RowId!=questLevelingJob)return;
         if(!ReadLevelingExperience(out var level,out var xp))return;
         // Run before navigation/dialogue dispatch: no further quest action after reaching the goal.
         if(level>=LevelingTarget(level)){StopQuestChain($"Target level {LevelingTarget(level)} reached — good job!");return;}

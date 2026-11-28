@@ -10,8 +10,8 @@ root, pack = map(Path, sys.argv[1:])
 with zipfile.ZipFile(pack) as z:
     paths = sorted((root/'QuestPaths').rglob('*.json'))
     manifest = json.loads(z.read('manifest.json'))
-    assert manifest['jsonFiles'] == len(paths) == 4392
-    assert manifest['routeCount'] == 4388
+    assert manifest['jsonFiles'] == len(paths) == 4396
+    assert manifest['routeCount'] == 4392
     for path in paths:
         assert z.read(path.relative_to(root).as_posix()) == path.read_bytes(), path
     assert z.read('LICENSE') == (root/'LICENSE').read_bytes()

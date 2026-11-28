@@ -17,7 +17,7 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Verify pinned source and preserve all quest data
         run: |
-          test "$(git -C vendor/questionable-data-source rev-parse HEAD)" = f737a0865627bc6fa70fb7024ab403b3e4881736
+          test "$(git -C vendor/questionable-data-source rev-parse HEAD)" = 270da3ab8aeed16873e344e0b21e91a8a71883ef
           python3 scripts/import_quest_routes.py vendor/questionable-data-source independent-tests/quest-routes.zip
           python3 independent-tests/verify_pack.py vendor/questionable-data-source independent-tests/quest-routes.zip
       - name: Test standalone reader and 3D graph search

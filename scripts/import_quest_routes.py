@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 SOURCE = 'https://github.com/PunishXIV/Questionable'
-REVISION = 'f737a0865627bc6fa70fb7024ab403b3e4881736'
+REVISION = '270da3ab8aeed16873e344e0b21e91a8a71883ef'
 
 def build(root, destination):
     root, destination = Path(root), Path(destination)
@@ -86,4 +86,12 @@ if __name__ == '__main__':
     parser.add_argument('output')
     args = parser.parse_args()
     manifest = build(args.source, args.output)
+    catalogue = []
+    for route in manifest['routes']:
+        path = Path(route['path'])
+        key, _, name = path.stem.partition('_')
+        if key.isdecimal():
+            catalogue.append(dict(Id=int(key), Name=name, Group=path.parent.relative_to('QuestPaths').as_posix()))
+    Path(args.output).with_name('questionable-quests.json').write_text(
+        json.dumps(catalogue, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     print(f"Imported {manifest['routeCount']} routes / {manifest['jsonFiles']} JSON files; no steps enabled automatically.")

@@ -44,19 +44,21 @@ public sealed partial class Plugin
             if(!questChainActive&&ImGui.Button("Retry pending quests")){questChainDeferred.Clear();questChainDeferredSequence.Clear();questChainVisited.Clear();var retry=NextAcceptedQuest();if(retry!=0)BeginQuestChain(retry);}
         }
     }
-    private void BeginQuestChain(uint id){
+    private void BeginQuestChain(uint id,bool infernal=false){
         if(nativeEventActive||questChainActive||eventAccountActive||questRecorderActive||QuestToolsOtherOperation()||!Player.IsLoaded){questToolsStatus="Finish the other operation first.";return;}
         if(QuestProviderRunning()){questToolsStatus="Another quest is running.";return;}
         if(independentBook==null){questToolsStatus="Independent quest data is still loading.";return;}
-        if(questLeveling&&!CanStartLevelingGoal()){questChainStatus=questLevelingRecommendation;return;}
-        if(questLeveling)BeginLevelingProgress();
+        if(!infernal&&questLeveling&&!CanStartLevelingGoal()){questChainStatus=questLevelingRecommendation;return;}
+        if(!infernal&&questLeveling)BeginLevelingProgress();
+        infernalFlow=infernal;
         ResetDeferredCharacter();questChainActive=true;questChainStartedQuest=false;questChainCharacter=Player.ContentId;
         questChainCandidate=QuestToolsPolicy.ShortId(id);questChainLast=0;questChainVisited.Clear();questChainNext=default;
         questLevelingJob=Objects.LocalPlayer?.ClassJob.RowId??0;
         questChainStatus="Checking the selected quest route before starting.";
     }
     private void StopQuestChain(string reason){
-        questChainActive=false;questChainStartedQuest=false;questChainCandidate=0;
+        if(infernalFlow)infernalNotice=reason;
+        infernalFlow=false;questChainActive=false;questChainStartedQuest=false;questChainCandidate=0;
         StopIndependentQuest(reason);questChainStatus=reason;
     }
     private Task<QuestRouteReview> ReadQuestRoute(QuestCatalogueRow row){
@@ -94,22 +96,30 @@ public sealed partial class Plugin
         if(!questChainActive||now<questChainNext)return;questChainNext=now.AddSeconds(1);
         try{
             if(!Player.IsLoaded||Player.ContentId!=questChainCharacter){StopQuestChain("Stopped: character changed.");return;}
-            if(questLeveling&&Objects.LocalPlayer?.ClassJob.RowId!=questLevelingJob){StopQuestChain("Job changed; restart leveling to select quests for this job.");return;}
+            if(!infernalFlow&&questLeveling&&Objects.LocalPlayer?.ClassJob.RowId!=questLevelingJob){StopQuestChain("Job changed; restart leveling to select quests for this job.");return;}
             if(QuestToolsOtherOperation()||eventAccountActive||questRecorderActive){StopQuestChain("Stopped: another helper started.");return;}
+            if(infernalFlow && infernalDutyPending && independentQuestId==4798){questChainStatus=questToolsStatus;return;}
             if(Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty]||Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InDutyQueue]){StopQuestChain("Duty / queue detected; continue it manually.");return;}
             if(independentQuestId!=0){questChainStatus=questToolsStatus;return;}
             if(QuestProviderRunning()){StopQuestChain("Another quest task is active.");return;}
+            if(infernalFlow && questChainStartedQuest && !QuestManager.IsQuestComplete(questChainCandidate)){
+                StopQuestChain(questToolsStatus);return;
+            }
             if(questChainStartedQuest){
                 questChainStartedQuest=false;
                 if(!QuestManager.IsQuestComplete(questChainCandidate)){
                     if(independentDeferred){questChainDeferred[questChainCandidate]=questToolsStatus;questChainDeferredSequence[questChainCandidate]=QuestManager.GetQuestSequence(questChainCandidate);questChainCandidate=0;independentDeferred=false;}
                     else {StopQuestChain("Quest stopped before completion: "+questToolsStatus);return;}
                 }
-                if(questLeveling&&questChainCandidate!=0)levelingProgress.Complete();
+                if(!infernalFlow&&questLeveling&&questChainCandidate!=0)levelingProgress.Complete();
                 questChainLast=questChainCandidate;questChainCandidate=0;
             }
             if(questChainCandidate==0){
-                if(!questLeveling&&questContinueLine&&questChainLast!=0)questChainCandidate=QuestChainSuccessor(questChainLast);
+                if(infernalFlow){
+                    questChainCandidate=NextInfernalQuest();
+                    if(questChainCandidate==0){StopQuestChain("The Path Infernal quest chain is complete.");return;}
+                }
+                else if(!questLeveling&&questContinueLine&&questChainLast!=0)questChainCandidate=QuestChainSuccessor(questChainLast);
                 questChainLast=0;
                 if(questChainCandidate==0&&(questNextAccepted||questLeveling))questChainCandidate=NextAcceptedQuest();
                 if(questChainCandidate==0){StopQuestChain("No eligible non-duty quests remain in this routine. "+questChainDeferred.Count+" left pending.");return;}
@@ -122,14 +132,16 @@ public sealed partial class Plugin
                 questChainStatus="Checking duty requirements: "+QuestTitle(id);
                 if(questRouteRequest!=null)return;
                 var row=questCatalogue.FirstOrDefault(q=>q.Id==id);
-                if(row==null){questChainDeferred[id]="No indexed quest path.";questChainVisited.Add(id);questChainCandidate=0;return;}
+                if(row==null){if(infernalFlow){StopQuestChain("Event quest missing from the catalogue.");return;}questChainDeferred[id]="No indexed quest path.";questChainVisited.Add(id);questChainCandidate=0;return;}
                 questRouteRequestId=id;questRouteRequest=ReadQuestRoute(row);return;
             }
             questChainVisited.Add(id);
             if(!review.Readable){
+                if(infernalFlow){StopQuestChain(review.Reason);return;}
                 questChainDeferred[id]=review.Reason;questChainStatus=QuestTitle(id)+" · "+review.Reason;questChainCandidate=0;return;
             }
             if(!StartIndependentQuest(id)){
+                if(infernalFlow){StopQuestChain(questToolsStatus);return;}
                 questChainDeferred[id]=questToolsStatus;questChainCandidate=0;return;
             }
             questChainStartedQuest=true;

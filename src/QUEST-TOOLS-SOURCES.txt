@@ -1,7 +1,7 @@
 Quest data source: https://github.com/PunishXIV/Questionable
-Pinned commit: f737a0865627bc6fa70fb7024ab403b3e4881736
+Pinned commit: 270da3ab8aeed16873e344e0b21e91a8a71883ef
 
-quest-routes.zip contains all 4,392 original QuestPaths JSON files, including 4,388
+quest-routes.zip contains all 4,396 original QuestPaths JSON files, including 4,392
 route definitions. Original author fields and JSON bytes are retained. The pack
 includes the upstream AGPL-3.0 LICENSE, NOTICE and source mapping files used to
 resolve symbolic aetheryte and emote identifiers. Complete corresponding upstream

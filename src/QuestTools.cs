@@ -37,6 +37,7 @@ public sealed partial class Plugin
     }
     private void DisposeQuestTools()
     {
+        eventCalendarHttp.Dispose();
         StopNativeEventQuest("Plugin unloaded");
         StopQuestChain("Plugin unloaded");
         StopEventAccount("Plugin unloaded");
@@ -55,7 +56,7 @@ public sealed partial class Plugin
     private unsafe void UpdateQuestTools(DateTimeOffset now)
     {
         if(questCatalogueTask?.IsCompleted==true){
-            if(questCatalogueTask.IsCompletedSuccessfully){questCatalogue=questCatalogueTask.Result;FilterQuestCatalogue();}
+            if(questCatalogueTask.IsCompletedSuccessfully){questCatalogue=questCatalogueTask.Result;eventRouteIds.UnionWith(questCatalogue.Select(q=>q.Id));FilterQuestCatalogue();}
             else{_ = questCatalogueTask.Exception;questToolsStatus="Quest catalogue could not load; recorder remains available.";}
             questCatalogueTask=null;
         }
@@ -73,10 +74,10 @@ public sealed partial class Plugin
     private void DrawQuestTools()
     {
         if(ImGui.BeginTabBar("QuestToolsTabs")){
-            if(ImGui.BeginTabItem("Event quest")){DrawNativeEventQuest();ImGui.EndTabItem();}
+            if(ImGui.BeginTabItem("Events")){DrawQuestEvents();ImGui.EndTabItem();}
             if(ImGui.BeginTabItem("Quest library")){
                 ImGui.TextWrapped("Companion runs imported quest steps directly with local collision navigation. Questionable and vnavmesh are not required. Unsupported steps remain pending with a reason; duties are manual.");
-                ImGui.TextDisabled($"{questCatalogue.Length:N0} indexed quests · source snapshot 2 Nov 2026");
+                ImGui.TextDisabled($"{questCatalogue.Length:N0} indexed quests · Questionable route catalogue");
                 if(ImGui.InputTextWithHint("##QuestSearch","Quest name, ID, expansion or category",ref questSearch,160))FilterQuestCatalogue();
                 DrawQuestChainOptions();
                 ImGui.TextWrapped(questToolsStatus);
@@ -87,7 +88,7 @@ public sealed partial class Plugin
                 if(ImGui.BeginChild("QuestCatalogue",Vector2.Zero,true)){
                     foreach(var q in questSearchRows){
                         ImGui.PushID((int)q.Id);ImGui.BeginDisabled(nativeEventActive||questChainActive||independentQuestId!=0||eventAccountActive||questRecorderActive);
-                        if(ImGui.SmallButton("Start")){if(q.Id==NativeEventPolicy.Quest)StartNativeEventQuest();else BeginQuestChain(q.Id);}
+                        if(ImGui.SmallButton("Start")){if(q.Id==NativeEventPolicy.Quest)StartNativeEventQuest();else if(IsInfernalQuest(q.Id))StartInfernalFlow();else BeginQuestChain(q.Id);}
                         ImGui.EndDisabled();ImGui.SameLine();ImGui.TextUnformatted(q.Name+" · "+q.Id);
                         if(ImGui.IsItemHovered())ImGui.SetTooltip(q.Group);
                         ImGui.PopID();

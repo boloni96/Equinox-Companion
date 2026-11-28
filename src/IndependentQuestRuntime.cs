@@ -45,6 +45,7 @@ public sealed partial class Plugin
         if(independentQuestId==0)return;
         TraceKeyboundRun(independentQuestRun,"quest-stopped",$"Quest {independentQuestId}, sequence {independentSequence}, step {independentStep}: {reason}","companion-quest",false);
         ResetQuestCutscene();independentQuestSceneIdentity="";
+        infernalDutyPending=infernalDutyEntered=infernalProceedSent=false;
         independentQuestId=0;independentRoute=null;independentScene=false;independentDeferred=deferred;
         StopIndependentWalk(reason);CancelIndependentQuestTravel();questToolsStatus=reason;
     }
@@ -83,6 +84,18 @@ public sealed partial class Plugin
         try{
             if(Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51])return;
             if(!Player.IsLoaded||Player.ContentId!=independentQuestCharacter)throw new InvalidOperationException("Character changed or logged out.");
+            if(infernalDutyPending && (Conditions[ConditionFlag.BoundByDuty] || Conditions[ConditionFlag.InDutyQueue])){
+                infernalDutyEntered=true;independentStepSince=now;
+                questToolsStatus="Complete the solo battle. Companion resumes when the quest advances.";return;
+            }
+            if(infernalDutyEntered){
+                if(QuestManager.GetQuestSequence(4798)==1){
+                    questToolsStatus="Waiting for solo battle completion. Resume after a failed attempt.";
+                    if(now-independentStepSince>TimeSpan.FromSeconds(10))StopIndependentQuest("Solo battle unfinished. Resume The Path Infernal to retry.");
+                    return;
+                }
+                infernalDutyPending=infernalDutyEntered=infernalProceedSent=false;
+            }
             if(QuestManualMovementHeld(now)){independentLease.Revoke();independentMoving=false;independentStepSince=now;if(independentActionAt!=default)independentActionAt=now;questToolsStatus="Paused for your movement · resumes when released";return;}
             if(QuestToolsOtherOperation()||questRecorderActive)throw new InvalidOperationException("Another helper started.");
             if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue]||Conditions[ConditionFlag.InCombat]){StopIndependentQuest("Combat / duty left for manual play.",true);return;}
@@ -98,7 +111,10 @@ public sealed partial class Plugin
             }
             var step=steps[independentStep];var kind=IndependentStepPolicy.Text(step,"InteractionType");
             if(step.TryGetProperty("Disabled",out var disabled)&&disabled.ValueKind==JsonValueKind.True){NextIndependentStep(now);return;}
-            var reason=IndependentStepPolicy.Review(step);if(reason.Length>0){StopIndependentQuest(reason,true);return;}
+            var eventDuty=infernalFlow && independentQuestId==4798 && sequence==1 && kind=="SinglePlayerDuty" &&
+                IndependentStepPolicy.Number(step,"DataId")==1046055;
+            infernalDutyPending=eventDuty;
+            var reason=eventDuty?"":IndependentStepPolicy.Review(step);if(reason.Length>0){StopIndependentQuest(reason,true);return;}
             if(IndependentSkip(step,"StepIf")){NextIndependentStep(now);return;}
             if(step.TryGetProperty("CompletionQuestVariablesFlags",out var flags)&&IndependentStepPolicy.CompletedFlags(flags,IndependentWork())){NextIndependentStep(now);return;}
             if(now-independentStepSince>TimeSpan.FromMinutes(15))throw new InvalidOperationException("Quest step timed out: "+questToolsStatus);
@@ -107,12 +123,18 @@ public sealed partial class Plugin
             // when those menus mark the character occupied in an event.
             if(independentTravelOwned){IndependentQuestTravel(step,IndependentStepPolicy.Number(step,"TerritoryId"),now);return;}
             if(kind is "AttuneAetheryte" or "AttuneAethernetShard"){UpdateIndependentAttunement(step,kind,now);return;}
+            if(eventDuty && ConfirmInfernalDuty(now))return;
             if(UpdateOwnedQuestCutscene(now,false,()=>IndependentQuestDialogue(step,kind,now)))return;
             if(IndependentQuestDialogue(step,kind,now))return;
             if(VisibleFollowAddon("TelepotTown")){questToolsStatus+=" · close the open aethernet window to continue";return;}
             if(Conditions[ConditionFlag.OccupiedInEvent]||Conditions[ConditionFlag.OccupiedInQuestEvent]||HelperInCutscene()||Conditions[ConditionFlag.Casting]){questToolsStatus+=" · waiting for the current game interaction / cast";return;}
             var territory=IndependentStepPolicy.Number(step,"TerritoryId");
             if(independentStepSent){
+                if(eventDuty){
+                    questToolsStatus="Waiting for the event battle. Confirm the duty prompt if needed.";
+                    if(now-independentActionAt>TimeSpan.FromMinutes(2))StopIndependentQuest("Solo duty entry was not confirmed. Resume to retry.");
+                    return;
+                }
                 var changed=Convert.ToHexString(IndependentWork())!=independentWorkBefore;
                 var targetTerritory=IndependentStepPolicy.Number(step,"TargetTerritoryId");
                 if(targetTerritory!=0&&Client.TerritoryType==targetTerritory||changed||kind=="Interact"&&independentSceneSeen&&now-independentActionAt>TimeSpan.FromSeconds(2))NextIndependentStep(now);
@@ -126,12 +148,18 @@ public sealed partial class Plugin
             var id=IndependentStepPolicy.Number(step,"DataId");var npc=id==0?null:Objects.FirstOrDefault(o=>o.BaseId==id&&o.IsTargetable);
             Vector3? position=npc?.Position;
             if(position==null&&step.TryGetProperty("Position",out var p))position=new(p.GetProperty("X").GetSingle(),p.GetProperty("Y").GetSingle(),p.GetProperty("Z").GetSingle());
+            if(independentQuestId==4797 && sequence is >=3 and <=6 && step.TryGetProperty("Position",out var escort)){
+                var marker=new Vector3(escort.GetProperty("X").GetSingle(),escort.GetProperty("Y").GetSingle(),escort.GetProperty("Z").GetSingle());
+                if(Objects.LocalPlayer is {} self && Vector3.Distance(self.Position,marker)>1 &&
+                    !IndependentWalk(marker,1,now,allowFlight:false)){questToolsStatus+=" · walking with Clive";return;}
+            }
             var range=kind=="WalkTo"?.35f:2.5f;
             if(step.TryGetProperty("StopDistance",out var dist))range=Math.Clamp(dist.GetSingle(),.25f,5);
-            if(position is {} goal&&!IndependentWalk(goal,range,now,!step.TryGetProperty("Fly",out var flightPreference)||flightPreference.ValueKind!=JsonValueKind.False,step.TryGetProperty("Fly",out var requestedFlight)&&requestedFlight.ValueKind==JsonValueKind.True,interactionTarget:kind is "AcceptQuest" or "CompleteQuest" or "Interact"?npc:null)){questToolsStatus+=" · "+independentWalkStatus;return;}
+            var allowFlight=(!step.TryGetProperty("Mount",out var mountPreference)||mountPreference.ValueKind!=JsonValueKind.False) && (!step.TryGetProperty("Fly",out var flightPreference)||flightPreference.ValueKind!=JsonValueKind.False);
+            if(position is {} goal&&!IndependentWalk(goal,range,now,allowFlight,step.TryGetProperty("Fly",out var requestedFlight)&&requestedFlight.ValueKind==JsonValueKind.True,interactionTarget:kind is "AcceptQuest" or "CompleteQuest" or "Interact"?npc:null)){questToolsStatus+=" · "+independentWalkStatus;return;}
             if(kind is "None" or "WalkTo"){NextIndependentStep(now);return;}
             if(kind=="WaitForNpcAtPosition"){if(npc!=null)NextIndependentStep(now);return;}
-            if(kind is "AcceptQuest" or "CompleteQuest" or "Interact"){
+            if(eventDuty || kind is "AcceptQuest" or "CompleteQuest" or "Interact"){
                 if(npc==null){questToolsStatus+=" · waiting for target NPC";return;}
                 var system=TargetSystem.Instance();if(system==null)return;
                 TraceKeyboundRun(independentQuestRun,"quest-interaction-requested",$"{kind}: NPC {id}, sequence {sequence}, step {independentStep}","companion-quest",false);

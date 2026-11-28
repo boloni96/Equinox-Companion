@@ -44,7 +44,7 @@ def package(build, output, repository, tag, ref=None):
         raise ValueError("Invalid quest catalogue record")
     with zipfile.ZipFile(build / "quest-routes.zip") as routes:
         route_manifest=json.loads(routes.read("manifest.json"))
-        if route_manifest["routeCount"] != 4388 or not routes.read("LICENSE"):
+        if route_manifest["routeCount"] != 4392 or not routes.read("LICENSE"):
             raise ValueError("Independent quest pack missing or incomplete")
     loading = (build / "goddess-loading.png").read_bytes()
     if loading[:8] != b"\x89PNG\r\n\x1a\n" or loading[-12:] != b"\x00\x00\x00\x00IEND\xaeB`\x82":

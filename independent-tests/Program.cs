@@ -19,7 +19,24 @@ Check(manualPause.Observe(pauseAt.AddMilliseconds(450),false),"release debounce 
 Check(manualPause.Observe(pauseAt.AddSeconds(60),true),"held input can pause without stopping quest");
 Check(!manualPause.Observe(pauseAt.AddSeconds(60.5),false),"quiet input resumes automatically");
 using var stream=File.OpenRead(args[0]);var book=IndependentQuestBook.Load(stream);
-Check(book.Routes.Count==4388,"complete pinned import");
+Check(book.Routes.Count==4392,"complete pinned import");
+var infernalIds = new[] { "4796", "4797", "4798" };
+foreach(var id in infernalIds)
+{
+    var route = book.Find(id).Single();
+    var sequences = route.Definition.GetProperty("QuestSequence").EnumerateArray().ToArray();
+    foreach(var sequence in sequences)
+    foreach(var step in sequence.GetProperty("Steps").EnumerateArray())
+    {
+        var kind = IndependentStepPolicy.Text(step,"InteractionType");
+        if (kind == "SinglePlayerDuty")
+            Check(id=="4798" && sequence.GetProperty("Sequence").GetInt32()==1 && IndependentStepPolicy.Number(step,"DataId")==1046055,"verified Infernal duty entry");
+        else Check(IndependentStepPolicy.Review(step)=="","supported Infernal step "+id+" "+kind);
+    }
+    var final = sequences.Single(s=>s.GetProperty("Sequence").GetInt32()==255).GetProperty("Steps")[0];
+    Check(IndependentStepPolicy.Text(final,"InteractionType")=="CompleteQuest","Infernal turn-in "+id);
+    Check(IndependentStepPolicy.Number(final,"NextQuestId")== (id=="4798"?0:uint.Parse(id)+1),"Infernal successor "+id);
+}
 var evt=book.Find("5466").Single();
 Check(evt.Definition.GetProperty("QuestSequence")[0].GetProperty("Steps")[0].GetProperty("AethernetShortcut").GetArrayLength()==2,"aethernet retained");
 Check(IndependentQuestBook.MissingHandlers(evt,new HashSet<string>()).Contains("AcceptQuest"),"import does not enable unsupported steps");
