@@ -59,6 +59,30 @@ internal static class WalkingSteering
         var t=Math.Clamp(Vector3.Dot(point-before,motion)/length,0,1);
         return Vector3.DistanceSquared(point,before+motion*t)<=.0625f;
     }
+    public static bool RetracesSection(Vector3[] path,Vector3[] section){
+        if(path.Length<2||section.Length<2||Vector3.DistanceSquared(path[^1],section[0])>.01f)return false;
+        var end=path[^1];var previous=path.Length-2;
+        while(previous>0&&Vector3.DistanceSquared(end,path[previous])<4)previous--;
+        var onward=1;
+        while(onward<section.Length-1&&Vector3.DistanceSquared(end,section[onward])<4)onward++;
+        var approach=end-path[previous];var departure=section[onward]-end;
+        if(approach.LengthSquared()<1||departure.LengthSquared()<1)return false;
+        return Vector3.Dot(Vector3.Normalize(approach),Vector3.Normalize(departure))<-.8f;
+    }
+    // Count separate visits on the same floor, ignoring nearby samples within a visit.
+    public static bool RepeatedPass(IReadOnlyList<Vector3> trail){
+        if(trail.Count<6)return false;
+        var here=trail[^1];var visits=0;var left=false;
+        for(var i=trail.Count-2;i>=Math.Max(0,trail.Count-200);i--){
+            var distance=Vector3.DistanceSquared(here,trail[i]);
+            if(distance>=9)left=true;
+            else if(distance<1&&left){
+                if(++visits==2)return true;
+                left=false;
+            }
+        }
+        return false;
+    }
     public static int RejoinIndex(Vector3 position,Vector3[] path,Func<Vector3,Vector3,bool> clear){
         var best=-1;var nearest=2.2f;
         for(var i=0;i<path.Length;i++){

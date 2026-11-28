@@ -16,6 +16,16 @@ internal static class WalkingProgress473Tests
            WalkingSteering.RejoinIndex(new(0,9,0),pending,(_,_)=>true)!=-1||
            WalkingSteering.RejoinIndex(new(0,0,1),pending,(_,_)=>false)!=-1)
             throw new Exception("A pending route must rejoin at the walker or replan on the current floor.");
+        var outwards=Enumerable.Range(0,13).Select(x=>new Vector3(x,0,x)).ToArray();
+        if(!WalkingSteering.RetracesSection(outwards,outwards.Reverse().ToArray())||
+            WalkingSteering.RetracesSection(outwards,[outwards[^1],outwards[^1]+new Vector3(-2,0,2)]))
+            throw new Exception("Hold a reversed partial section while allowing a street corner.");
+        var back=outwards.Reverse().Skip(1);
+        var singleReturn=outwards.Concat(back).ToArray();
+        if(WalkingSteering.RepeatedPass(singleReturn)||!WalkingSteering.RepeatedPass(singleReturn.Concat(outwards.Skip(1)).Concat(back).ToArray()))
+            throw new Exception("A single legitimate return is allowed; repeated passes must trigger route recovery.");
+        if(WalkingSteering.RepeatedPass(singleReturn.Concat(outwards.Select(p=>p+Vector3.UnitY*4)).ToArray()))
+            throw new Exception("Walking above the earlier route is not a repeated pass.");
         var joined=WalkingSteering.JoinContinuation([Vector3.Zero,new(1,0,0)],[new(1,0,0),new(2,0,0),new(3,0,0)]);
         if(joined==null||joined.Length!=4)throw new Exception("Ready continuation must join without repeating the boundary point.");
         var target=WalkingSteering.PursuitTarget(new(.7f,0,0),joined,1,(_,_)=>true);
