@@ -26,7 +26,7 @@ public sealed partial class Plugin
         public uint Gate,Teleport,Index,PendingUse;
         public ulong Vendor;
         public string Shop="",Menu="";
-        public bool Selected,Confirmed,Closing;
+        public bool Selected,Confirmed,Closing,Walking;
         public int Held,UsedBefore;
         public long Wallet;
         public DateTimeOffset Next,Deadline=DateTimeOffset.UtcNow.AddMinutes(5);
@@ -111,7 +111,9 @@ public sealed partial class Plugin
     private void EndRewardRun(string reason){
         var run=rewardRun;if(run==null)return;
         if(run.Gate!=0&&independentQuestId==run.Gate)StopIndependentQuest(reason);
-        StopIndependentWalk();rewardRun=null;rewardNotice=reason;
+        if(run.Walking)StopIndependentWalk();
+        if(run.Key=="keybound")CancelEventAccountMovement();
+        rewardRun=null;rewardNotice=reason;
     }
     private unsafe long RewardBalance(uint currency){
         var wallet=CurrencyManager.Instance();
@@ -164,7 +166,9 @@ public sealed partial class Plugin
             return true;
         }
         rewardNotice="Walking to "+DataManager.GetExcelSheet<ENpcResident>().GetRowOrDefault(offer.Npc)?.Singular;
+        run.Walking=true;
         if(!IndependentWalk(npc?.Position??new Vector3(offer.X,offer.Y,offer.Z),2.5f,now,interactionTarget:npc)||npc==null)return false;
+        run.Walking=false;
         if(PurchaseShop().Length>0||QuestConversationVisible())throw new InvalidOperationException("Close the existing vendor interaction first.");
         Targets.Target=npc;var system=TargetSystem.Instance();if(system==null)return false;
         run.Vendor=npc.GameObjectId;run.Menu=offer.Menu;
@@ -185,7 +189,8 @@ public sealed partial class Plugin
         if(rewardRun is not {} run||now<run.Next)return;
         run.Next=now.AddMilliseconds(400);
         try{
-            if(!Player.IsLoaded||Player.ContentId!=run.Character||Player.CurrentWorld.RowId!=run.World||Conditions[ConditionFlag.InCombat]||QuestToolsOtherOperation()||eventAccountActive||nativeEventActive||questChainActive||purchasePending!=null||helperExchangePending!=null||(independentQuestId!=0&&independentQuestId!=run.Gate))
+            if(!Player.IsLoaded && Conditions[ConditionFlag.BetweenAreas])return;
+            if(!Player.IsLoaded||Player.ContentId!=run.Character||Player.CurrentWorld.RowId!=run.World||(Conditions[ConditionFlag.InCombat]&&run.Gate==0)||QuestToolsOtherOperation()||eventAccountActive||nativeEventActive||questChainActive||purchasePending!=null||helperExchangePending!=null||(independentQuestId!=0&&independentQuestId!=run.Gate))
                 throw new InvalidOperationException("Character, world or active operation changed.");
             if(run.Gate!=0&&QuestManager.IsQuestComplete(run.Gate)){run.Gate=0;run.Deadline=now.AddMinutes(5);}
             if(run.Gate!=0&&independentQuestId==run.Gate){rewardNotice=questToolsStatus;return;}
@@ -253,6 +258,18 @@ public sealed partial class Plugin
         var matchesRow=0;uint index=0;
         for(int row=0;row<count;row++){
             if(!ShopUInt(addon,(shop=="Shop"?441:1066)+row,out var visible)||visible!=offer.Item)continue;
+            if(shop=="ShopExchangeCurrency" && ShopUInt(addon,1310+row,out var selected) &&
+                ShopUInt(addon,456+row,out var displayedCost) && displayedCost==offer.Cost){
+                var agent=AgentShop.Instance();
+                if(agent!=null && agent->IsAgentActive() && agent->ItemReceive!=null && agent->ItemCost!=null &&
+                    agent->ItemReceiveCount is >0 and <=122 && selected<agent->ItemReceiveCount &&
+                    agent->ItemCostCount>=selected*3+3 && agent->ItemCostCount<=366){
+                    var receive=agent->ItemReceive[selected];var costs=agent->ItemCost+selected*3;
+                    if(receive.ItemId==offer.Item && receive.ItemCount==1 && costs[0].ItemId==offer.Currency &&
+                        costs[0].ItemCount==offer.Cost && costs[1].ItemId==0 && costs[1].ItemCount==0 &&
+                        costs[2].ItemId==0 && costs[2].ItemCount==0){matchesRow++;index=selected;continue;}
+                }
+            }
             var quote=ReadPurchaseRow(shop,row,1,out var idx);
             if(quote?.Costs is [{ItemId:var currency,Amount:var cost}]&&currency==offer.Currency&&cost==offer.Cost){matchesRow++;index=idx;}
         }

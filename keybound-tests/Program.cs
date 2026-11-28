@@ -198,6 +198,8 @@ try{
     Check(new KeyboundPurchaseBook(file).Find(13,123) is {Confirmed:true},"price then equipment then delivery recorded");
 }finally{if(Directory.Exists(equipmentDirectory))Directory.Delete(equipmentDirectory,true);}
 
+Check(KeyboundBuyingPolicy.ConfirmationText(new[]{"Exchange 200,000 MGP for the following item?","Clive Rosfield Card"},"Clive Rosfield Card",200000,"MGP"),"exact card and MGP price");
+Check(!KeyboundBuyingPolicy.ConfirmationText(new[]{"Exchange 200,000 gil for the following item?","Clive Rosfield Card"},"Clive Rosfield Card",200000,"MGP"),"other event currency cannot confirm a card purchase");
 var longReward="Welcome to the Gold Saucer Orchestrion Roll";
 Check(KeyboundBuyingPolicy.ConfirmationText(new[]{"Exchange 190 MGC for the following item?","Welcome to the Gold Saucer Orchestrion\nRoll"},longReward,190),"wrapped orchestrion item name matches exact full name");
 Check(KeyboundBuyingPolicy.ConfirmationText(new[]{"Exchange 190 MGC\r\nfor the following item?","Welcome\u00a0to the Gold Saucer Orchestrion\tRoll"},longReward,190),"native whitespace normalized in price and name");
