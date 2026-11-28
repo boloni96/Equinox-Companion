@@ -24,6 +24,18 @@ Check(!checkpoint.Matches("pack",6,3,"0100") && !checkpoint.Matches("pack",5,3,"
 Check(!checkpoint.Matches("new pack",5,3,"0100") && !checkpoint.Matches("pack",5,1,"0100"),"outdated checkpoint rejected");
 using var stream=File.OpenRead(args[0]);var book=IndependentQuestBook.Load(stream);
 Check(book.Routes.Count==4392,"complete pinned import");
+// The second Torgal waypoint descends about nine yalms. Exercise the
+// streamed approach on a slope with the same endpoints and arrival range.
+var torgalStart=new Vector3(395.15833f,-8.069527f,202.0083f);
+var torgalGoal=new Vector3(377.9299f,-17.379961f,262.46588f);
+bool TorgalArrived(Vector3 p)=>CollisionRouteSearch.Horizontal(p,torgalGoal)<=1 && MathF.Abs(p.Y-torgalGoal.Y)<=1.2f;
+var escortSearch=new CollisionRouteSearch(new EscortSlope(torgalStart,torgalGoal),torgalStart,torgalGoal,1,arrival:TorgalArrived);
+var streamed=false;
+for(var tick=0;tick<500 && !escortSearch.Finished;tick++){
+    escortSearch.Advance(milliseconds:10,edgeBudget:4);
+    streamed |= escortSearch.TakeVerifiedPrefix() is {Length:>1};
+}
+Check(streamed && escortSearch.Path is {} escortPath && TorgalArrived(escortPath[^1]),"Torgal downhill waypoint streams verified walking sections and reaches its marker");
 var infernalIds = new[] { "4796", "4797", "4798" };
 foreach(var id in infernalIds)
 {
@@ -250,6 +262,13 @@ using(var attune=System.Text.Json.JsonDocument.Parse("""
  Check(IndependentSkipPolicy.Matches(attune.RootElement,"StepIf",132,Vector3.Zero,new byte[6],_=>false,_=>false,_=>true),"confirmed unlocked shard is skipped");
 }
 Console.WriteLine("Level targets, observed ETA and attunement checks passed.");
+sealed class EscortSlope(Vector3 start,Vector3 end):IWalkingCollision {
+    public bool Ground(Vector3 near,out Vector3 floor){
+        floor=new(near.X,start.Y+(end.Y-start.Y)*(near.Z-start.Z)/(end.Z-start.Z),near.Z);
+        return true;
+    }
+    public bool Traverse(Vector3 from,Vector3 to)=>Vector3.Distance(from,to)<1;
+}
 sealed class NoAir:IFlightCollision {public bool Clear(Vector3 a,Vector3 b)=>false;}
 sealed class AirObstacle:IFlightCollision {
  public bool Clear(Vector3 a,Vector3 b){for(var i=0;i<=40;i++){var p=Vector3.Lerp(a,b,i/40f);if(p.X>5&&p.X<11&&MathF.Abs(p.Z)<3&&p.Y<10)return false;}return true;}

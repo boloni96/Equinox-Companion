@@ -185,7 +185,8 @@ public sealed partial class Plugin
             var range=kind=="WalkTo"?.35f:2.5f;
             if(step.TryGetProperty("StopDistance",out var dist))range=Math.Clamp(dist.GetSingle(),.25f,5);
             var allowFlight=(!step.TryGetProperty("Mount",out var mountPreference)||mountPreference.ValueKind!=JsonValueKind.False) && (!step.TryGetProperty("Fly",out var flightPreference)||flightPreference.ValueKind!=JsonValueKind.False);
-            if(position is {} goal&&!IndependentWalk(goal,range,now,allowFlight,step.TryGetProperty("Fly",out var requestedFlight)&&requestedFlight.ValueKind==JsonValueKind.True,interactionTarget:kind is "AcceptQuest" or "CompleteQuest" or "Interact"?npc:null)){questToolsStatus+=" · "+independentWalkStatus;return;}
+            var torgalWaypoint=independentQuestId==4798 && sequence==5 && kind=="WalkTo";
+            if(position is {} goal&&!IndependentWalk(goal,range,now,allowFlight,step.TryGetProperty("Fly",out var requestedFlight)&&requestedFlight.ValueKind==JsonValueKind.True,interactionTarget:kind is "AcceptQuest" or "CompleteQuest" or "Interact"?npc:null,escortWaypoint:torgalWaypoint)){questToolsStatus+=" · "+independentWalkStatus;return;}
             if(kind is "None" or "WalkTo"){NextIndependentStep(now);return;}
             if(kind=="WaitForNpcAtPosition"){if(npc!=null)NextIndependentStep(now);return;}
             if(eventDuty || kind is "AcceptQuest" or "CompleteQuest" or "Interact"){
