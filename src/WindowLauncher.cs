@@ -57,7 +57,8 @@ public sealed partial class Plugin
   }
   Row("Companion","/equinox","characters",()=>{visible=true;mainWindow.IsOpen=true;},mainWindow.IsOpen);
   Row("Testing checklist","/eqtests · /equinox tests","adventure",OpenTesting,testingWindow.IsOpen);
-  Row("Events","/eqevents · active and upcoming events","adventure",OpenQuestEvents,keyboundWindow.IsOpen);
+  Row("Events","/eqevents · active and upcoming events","adventure",OpenQuestEvents,false);
+  Row("Keybound Brawler","/eqkeybound · typing and rewards","adventure",OpenKeybound,keyboundWindow.IsOpen);
   Row("Helper","/eqhelper · /eqfollow · FollowThem and quest assistance","adventure",()=>companionHelperWindow.IsOpen=true,companionHelperWindow.IsOpen);
   Row("Adventure","/adventure","adventure",OpenAdventure,adventureWindow.IsOpen);
   Row("Where is it cheapest?","/whereischeap","market-search",()=>OpenMarketSearch(""),marketWindow.IsOpen);

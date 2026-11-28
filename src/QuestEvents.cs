@@ -14,8 +14,12 @@ public sealed partial class Plugin
     private static readonly DateTimeOffset TroveStart = new(2026,12,1,8,0,0,TimeSpan.Zero);
     private static readonly DateTimeOffset TroveEnd = new(2027,1,12,8,0,0,TimeSpan.Zero);
     private static bool IsInfernalQuest(uint id) => QuestToolsPolicy.ShortId(id) is >=4796 and <=4798;
-    private static uint NextInfernalQuest()
+    private static unsafe uint NextInfernalQuest()
     {
+        var journal=QuestManager.Instance();
+        if(journal!=null)
+            for(uint id=4796;id<=4798;id++)
+                if(journal->IsQuestAccepted(id) && !QuestManager.IsQuestComplete(id))return id;
         for(uint id=4796;id<=4798;id++)
             if(!QuestManager.IsQuestComplete(id))return id;
         return 0;
@@ -28,14 +32,11 @@ public sealed partial class Plugin
         if(!Player.IsLoaded){infernalNotice="Log in to start the event.";return;}
         if(NextInfernalQuest()==0){infernalNotice="All three quests are complete.";return;}
         if(Player.Level<50 || !QuestManager.IsQuestComplete(4522)){infernalNotice="Requires level 50 and The Ultimate Weapon.";return;}
-        if(Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty] || QuestConversationVisible()){
-            infernalNotice="Finish the current battle or conversation, then resume.";return;
-        }
         BeginQuestChain(NextInfernalQuest(),infernal:true);
         infernalNotice=infernalFlow?"":questToolsStatus;
     }
 
-    private void DrawInfernalFlow()
+    private unsafe void DrawInfernalFlow()
     {
         if(infernalFlow){
             ImGui.TextWrapped(questChainStatus);
@@ -43,7 +44,7 @@ public sealed partial class Plugin
         }else{
             var next=Player.IsLoaded?NextInfernalQuest():4796u;
             if(next==0)ImGui.TextDisabled("All three quests complete");
-            else if(ImGui.Button(next==4796?"Start The Path Infernal":"Resume The Path Infernal"))StartInfernalFlow();
+            else if(ImGui.Button(next==4796 && !(Player.IsLoaded && QuestManager.Instance()!=null && QuestManager.Instance()->IsQuestAccepted(next))?"Start The Path Infernal":"Resume The Path Infernal"))StartInfernalFlow();
             if(infernalNotice.Length>0)ImGui.TextWrapped(infernalNotice);
         }
     }

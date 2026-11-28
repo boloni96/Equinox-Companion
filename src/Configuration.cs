@@ -10,6 +10,7 @@ public sealed class Configuration : IPluginConfiguration
     public float WorkIndicatorX { get; set; } = -1;
     public float WorkIndicatorY { get; set; } = -1;
     public int QuestLevelingTarget { get; set; }
+    public Dictionary<string,QuestCheckpoint> QuestCheckpoints { get; set; } = [];
     public bool QuestLeveling { get; set; }
     public bool QuestLevelingIncludeMsq { get; set; } = true;
     public Dictionary<string,AccountEventEvidence> EventCelebrationEvidence { get; set; } = [];

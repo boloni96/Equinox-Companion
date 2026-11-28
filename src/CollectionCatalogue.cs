@@ -15,7 +15,7 @@ public sealed partial class Plugin
     private DateTimeOffset catalogueRetry;
     private void PrepareCollectionCatalogue(DateTimeOffset now)
     {
-        if(collectionGroups is not null || (!config.SyncCollections && !keyboundWindow.IsOpen && !questToolsWindow.IsOpen) || now < characterReadyAt || now < catalogueRetry) return;
+        if(collectionGroups is not null || (!config.SyncCollections && !companionHelperWindow.IsOpen && !questToolsWindow.IsOpen) || now < characterReadyAt || now < catalogueRetry) return;
         if(catalogueLoad is null)
         {
             var path = Path.Combine(Pi.AssemblyLocation.DirectoryName!, "collection-ids.json");

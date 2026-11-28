@@ -57,7 +57,11 @@ public sealed partial class Plugin
                 }
                 ImGui.EndChild();ImGui.EndTabItem();
             }
-            if(ImGui.BeginTabItem("Quests & recorder")){DrawQuestTools();ImGui.EndTabItem();}
+            if(ImGui.BeginTabItem("Events",selectHelperEvents?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){
+                DrawQuestEvents();ImGui.EndTabItem();
+            }
+            selectHelperEvents=false;
+            if(ImGui.BeginTabItem("Quests & recorder")){DrawQuestTools(includeEvents:false);ImGui.EndTabItem();}
             ImGui.EndTabBar();
         }
     }

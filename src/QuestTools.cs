@@ -71,10 +71,10 @@ public sealed partial class Plugin
     }
     private void FilterQuestCatalogue()=>questSearchRows=questCatalogue.Where(q=>questSearch.Length==0||
         (q.Id+" "+q.Name+" "+q.Group).Contains(questSearch,StringComparison.OrdinalIgnoreCase)).Take(100).ToArray();
-    private void DrawQuestTools()
+    private void DrawQuestTools(bool includeEvents=true)
     {
         if(ImGui.BeginTabBar("QuestToolsTabs")){
-            if(ImGui.BeginTabItem("Events")){DrawQuestEvents();ImGui.EndTabItem();}
+            if(includeEvents && ImGui.BeginTabItem("Events")){DrawQuestEvents();ImGui.EndTabItem();}
             if(ImGui.BeginTabItem("Quest library")){
                 ImGui.TextWrapped("Companion runs imported quest steps directly with local collision navigation. Questionable and vnavmesh are not required. Unsupported steps remain pending with a reason; duties are manual.");
                 ImGui.TextDisabled($"{questCatalogue.Length:N0} indexed quests · Questionable route catalogue");

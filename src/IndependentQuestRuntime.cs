@@ -73,7 +73,22 @@ public sealed partial class Plugin
         independentQuestSceneIdentity=independentScene?eventId+":"+scene:"";
         independentSceneSeen|=independentScene;
     }
-    private void NextIndependentStep(DateTimeOffset now){independentStep++;ResetIndependentStep(now);}
+    private string QuestCheckpointKey => $"{independentQuestCharacter}/{independentQuestId}";
+    private int independentSequenceLength;
+    private unsafe void NextIndependentStep(DateTimeOffset now)
+    {
+        independentStep++;
+        if(independentStep<independentSequenceLength && QuestManager.Instance()!=null &&
+            QuestManager.Instance()->IsQuestAccepted(independentQuestId) && QuestManager.GetQuestSequence(independentQuestId)==independentSequence){
+            config.QuestCheckpoints[QuestCheckpointKey]=new(independentBook!.Revision,independentSequence,independentStep,Convert.ToHexString(IndependentWork()));
+            SaveConfiguration();
+        }
+        ResetIndependentStep(now);
+    }
+    private void ClearQuestCheckpoint()
+    {
+        if(config.QuestCheckpoints.Remove(QuestCheckpointKey))SaveConfiguration();
+    }
     private unsafe void UpdateIndependentQuest(DateTimeOffset now)
     {
         if(independentBookTask?.IsCompleted==true){
@@ -100,14 +115,26 @@ public sealed partial class Plugin
             if(QuestManualMovementHeld(now)){independentLease.Revoke();independentMoving=false;independentStepSince=now;if(independentActionAt!=default)independentActionAt=now;questToolsStatus="Paused for your movement · resumes when released";return;}
             if(QuestToolsOtherOperation()||questRecorderActive)throw new InvalidOperationException("Another helper started.");
             if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue]||Conditions[ConditionFlag.InCombat]){StopIndependentQuest("Combat / duty left for manual play.",true);return;}
-            if(QuestManager.IsQuestComplete(independentQuestId)){StopIndependentQuest("Quest completion confirmed.");return;}
+            if(QuestManager.IsQuestComplete(independentQuestId)){ClearQuestCheckpoint();StopIndependentQuest("Quest completion confirmed.");return;}
+            var journal=QuestManager.Instance();
+            if(journal==null)return;
             var sequence=QuestManager.GetQuestSequence(independentQuestId);
-            if(sequence!=independentSequence){independentSequence=sequence;independentStep=0;ResetIndependentStep(now,HelperInCutscene()||QuestConversationVisible());}
+            if(sequence==0 && journal->IsQuestAccepted(independentQuestId)){
+                questToolsStatus="Waiting for the accepted quest objective to load";return;
+            }
+            bool enteredSequence=sequence!=independentSequence;
+            if(enteredSequence){independentSequence=sequence;independentStep=0;ResetIndependentStep(now,HelperInCutscene()||QuestConversationVisible());}
             var sequences=independentRoute!.Definition.GetProperty("QuestSequence").EnumerateArray().Where(s=>IndependentStepPolicy.Number(s,"Sequence",999)==sequence).ToArray();
             if(sequences.Length==0 && now-independentStepSince<TimeSpan.FromSeconds(15)){questToolsStatus="Waiting for the quest journal to settle";return;}
             if(sequences.Length!=1){StopIndependentQuest("No unique route for current quest sequence "+sequence,true);return;}
             if(!sequences[0].TryGetProperty("Steps",out var steps)){StopIndependentQuest("Sequence has no executable steps; continue manually.",true);return;}
-            if(independentStep>=steps.GetArrayLength()){
+            independentSequenceLength=steps.GetArrayLength();
+            if(enteredSequence && config.QuestCheckpoints.TryGetValue(QuestCheckpointKey,out var checkpoint)){
+                if(QuestManager.Instance()!=null && QuestManager.Instance()->IsQuestAccepted(independentQuestId) &&
+                    checkpoint.Matches(independentBook!.Revision,sequence,independentSequenceLength,Convert.ToHexString(IndependentWork())))independentStep=checkpoint.NextStep;
+                else ClearQuestCheckpoint();
+            }
+            if(independentStep>=independentSequenceLength){
                 questToolsStatus="Waiting for the quest journal to advance";
                 if(now-independentStepSince>TimeSpan.FromSeconds(30))StopIndependentQuest("Quest journal did not advance after the last step.",true);return;
             }

@@ -100,6 +100,12 @@ public sealed partial class Plugin
             if(!infernalFlow&&questLeveling&&Objects.LocalPlayer?.ClassJob.RowId!=questLevelingJob){StopQuestChain("Job changed; restart leveling to select quests for this job.");return;}
             if(QuestToolsOtherOperation()||eventAccountActive||questRecorderActive){StopQuestChain("Stopped: another helper started.");return;}
             if(nativeEventFromChain && nativeEventActive){questChainStatus=nativeEventStatus;return;}
+            if(infernalFlow && independentQuestId==0 && (Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty] ||
+                Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InDutyQueue] || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] ||
+                Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas] || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51] ||
+                QuestConversationVisible() || VisibleFollowAddon("SelectYesno") || HelperInCutscene())){
+                questChainStatus="Waiting for the current game interaction to finish · quest progress will be read again";return;
+            }
             if(infernalDutyPending && independentQuestId==4798){questChainStatus=questToolsStatus;return;}
             if(Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty]||Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InDutyQueue]){StopQuestChain("Duty / queue detected; continue it manually.");return;}
             if(independentQuestId!=0){questChainStatus=questToolsStatus;return;}
