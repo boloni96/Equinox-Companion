@@ -13,6 +13,8 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
+    private const uint MetianCoffer=41559;
+    private static readonly uint[] MetianAttire=[41555,41556,41557,41558];
     private sealed record EventOffer(string Event,uint Item,uint Npc,uint Territory,float X,float Y,float Z,uint Currency,int Cost,uint Quest,string Menu);
     private sealed class RewardRun(string key,ulong character,uint world,EventOffer[] offers,bool use)
     {
@@ -27,7 +29,8 @@ public sealed partial class Plugin
         public ulong Vendor;
         public uint ApproachNpc;
         public DateTimeOffset OpenAttempt;
-        public bool CounterTried;
+        public bool CounterTried,CheckMetianCoffer;
+        public int CofferBefore;
         public Vector3? LastVendorPosition;
         public string Shop="",Menu="";
         public bool Selected,Confirmed,Closing,Walking;
@@ -52,7 +55,7 @@ public sealed partial class Plugin
                 var identity=Player.ContentId+"/"+key;
                 var selected=config.EventRewardWishes.GetValueOrDefault(identity)??[];
                 var offers=eventOffers.Value[key].ToArray();
-                var rewards=(grants??[]).Select(r=>r.ItemId).Concat(offers.Select(o=>o.Item)).Distinct().ToArray();
+                var rewards=(grants??[]).Select(r=>r.ItemId).Concat(offers.Select(o=>o.Item)).Concat(key=="infernal"?new[]{MetianCoffer}:Array.Empty<uint>()).Distinct().ToArray();
                 uint[] PairedWishes(){
                     var character=config.SharedRoster?.People.SelectMany(p=>p.Characters).FirstOrDefault(c=>c.ContentId==Player.ContentId.ToString());
                     var known=rewards.ToHashSet();
@@ -70,6 +73,7 @@ public sealed partial class Plugin
                     ImGui.SameLine();bool use=ImGui.SmallButton("Buy & use");
                     if(buy||use){
                         var wanted=(grants??[]).Select(r=>r.ItemId).ToHashSet();
+                        if(key=="infernal")wanted.Add(MetianCoffer);
                         wanted.UnionWith(PairedWishes());
                         wanted.UnionWith(selected);
                         foreach(var id in offers.Select(o=>o.Item).Distinct()){
@@ -124,13 +128,13 @@ public sealed partial class Plugin
             rewardNotice="Finish the current operation before shopping.";return;
         }
         var items=offers.Where(o=>selected.Contains(o.Item)).OrderBy(o=>o.Territory==Client.TerritoryType?0:1).ThenBy(o=>o.Npc).ThenBy(o=>o.Menu).ToArray();
-        var run=new RewardRun(key,Player.ContentId,Player.CurrentWorld.RowId,items,use);
+        var run=new RewardRun(key,Player.ContentId,Player.CurrentWorld.RowId,items,use){CheckMetianCoffer=use&&key=="infernal"&&selected.Contains(MetianCoffer)};
         foreach(var item in selected.Except(items.Select(o=>o.Item))){
             var quest=festivalQuestGroups.SelectMany(g=>g).FirstOrDefault(q=>
                 (key=="infernal"?IsInfernalQuest(q.Id):key=="festival-"+q.FestivalId)&&q.Rewards.Any(r=>r.ItemId==item));
             if(quest!=null)run.Grants.Enqueue((item,QuestToolsPolicy.ShortId(quest.Id)));
         }
-        if(use)foreach(var item in selected.Order())run.UseItems.Enqueue(item);
+        if(use)foreach(var item in selected.Order())if(item!=MetianCoffer)run.UseItems.Enqueue(item);
         rewardRun=run;rewardNotice="Checking selected rewards";StopIndependentWalk(resetFailure:true);
     }
     private void EndRewardRun(string reason){
@@ -242,6 +246,7 @@ public sealed partial class Plugin
                 if(!IndependentWalk(trader.Position,InteractionLimit(trader),now,allowFlight:false,interactionTarget:trader,useInteractionRegion:true)){rewardNotice=independentWalkStatus;return;}
                 rewardRun=null;StartKeyboundBuying(true,"event-rewards");rewardNotice=keyboundBuyStatus;return;
             }
+            if(run.CheckMetianCoffer&&(run.CofferBefore>0||run.Grants.Count==0||KeyboundBagCount(MetianCoffer)>0)&&OpenMetianCoffer(run,now))return;
             if(run.Grants.TryPeek(out var grant)){
                 if(KeyboundBagCount(grant.Item)>0||RewardState(grant.Item).State==1||QuestManager.IsQuestComplete(grant.Quest)){run.Grants.Dequeue();return;}
                 var quest=IsInfernalQuest(grant.Quest)?NextInfernalQuest():grant.Quest;
@@ -326,6 +331,31 @@ public sealed partial class Plugin
         args[1].Int=(int)index;args[2].Int=1;
         helperReplaying=true;try{addon->FireCallback(shop=="ShopExchangeCurrency"?4u:3u,args,true);}finally{helperReplaying=false;}
         rewardNotice="Buying "+ExchangeItemName(offer.Item);
+    }
+    private unsafe bool OpenMetianCoffer(RewardRun run,DateTimeOffset now){
+        var held=KeyboundBagCount(MetianCoffer);
+        if(run.CofferBefore>0){
+            if(held>=run.CofferBefore||!MetianAttire.All(id=>ArmoireInventory(id).Held>0))return true;
+            run.CheckMetianCoffer=false;run.Deadline=now.AddMinutes(5);RequestStorageRefresh();return false;
+        }
+        if(held==0){run.CheckMetianCoffer=false;return false;}
+        if(Conditions[ConditionFlag.Mounted]||Conditions[ConditionFlag.Casting]||Conditions[ConditionFlag.BoundByDuty]||QuestConversationVisible()){
+            rewardNotice="Waiting to open the Metian Attire Coffer";return true;
+        }
+        var alreadyHeld=MetianAttire.Where(id=>ArmoireInventory(id).Held>0).ToArray();
+        if(alreadyHeld.Length==MetianAttire.Length){run.CheckMetianCoffer=false;return false;}
+        if(alreadyHeld.Length>0)throw new InvalidOperationException("Metian Attire Coffer contains a unique piece already held: "+ExchangeItemName(alreadyHeld[0]));
+        if(!EventExchangeHasSpace(MetianAttire.Length)){rewardNotice="Free four bag slots for the Metian attire";return true;}
+        var inv=InventoryManager.Instance();var agent=AgentInventoryContext.Instance();if(inv==null||agent==null)return true;
+        foreach(var type in KeyboundUseBags){
+            var bag=inv->GetInventoryContainer(type);if(bag==null||!bag->IsLoaded||bag->Items==null)return true;
+            for(int i=0;i<bag->Size;i++)if(bag->Items[i].ItemId==MetianCoffer){
+                run.CofferBefore=held;run.Deadline=now.AddSeconds(20);
+                rewardNotice="Opening Metian Attire Coffer · waiting for the four gear pieces";
+                agent->UseItem(MetianCoffer,type,(uint)i);return true;
+            }
+        }
+        return true;
     }
     private unsafe void UseEventReward(RewardRun run,uint id,DateTimeOffset now){
         var held=KeyboundBagCount(id);var state=RewardState(id);
