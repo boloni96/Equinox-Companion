@@ -38,7 +38,12 @@ public sealed class CollisionRouteSearch
     private readonly Func<Vector3,bool>? arrival;
     private readonly Vector3 origin,goal;
     private readonly float range,spacing,heuristicWeight;
-    private readonly bool narrowApproach;
+    private readonly bool narrowApproach,connectFloors;
+    internal static bool HasStackedFloors(IWalkingCollision collision,Vector3 start,Vector3 goal){
+        if(MathF.Abs(start.Y-goal.Y)<2)return false;
+        bool Supported(Vector3 at)=>collision.Ground(at,out var floor)&&MathF.Abs(floor.Y-at.Y)<=.7f;
+        return Supported(goal)&&Supported(goal with{Y=start.Y})||Supported(start with{Y=goal.Y});
+    }
     private float searchRadius;
     private NavigationRoadRoute? roads;
     private readonly Frontier forward=new(false);
@@ -61,7 +66,7 @@ public sealed class CollisionRouteSearch
     private int interactionSeedIndex;
     public int CompletedRoadDetours { get; private set; }
     public int RoadDetours=>roadDetours;
-    public string PlanningActivity=>roadDetourTask!=null?"Finding another road around the obstruction":
+    public string PlanningActivity=>connectFloors?$"Finding stairs or a ramp · {Expanded} areas checked":roadDetourTask!=null?"Finding another road around the obstruction":
         roadSeed!=null?"Checking the road ahead":directApproach!=null?"Checking the approach":
         $"Finding a walkable passage · {Expanded} areas checked";
     private float ForwardProgress(Vector3 from,Vector3 to){
@@ -74,6 +79,7 @@ public sealed class CollisionRouteSearch
     // A completed, collision-verified guide section can be walked while this
     // search continues from its endpoint. Ownership is transferred only once.
     public Vector3[]? TakeVerifiedPrefix(){
+        if(connectFloors)return null;
         if(verifiedPrefix==null&&!Finished&&directApproach==null&&roadSeed==null&&roadDetourTask==null)StreamGeometryPrefix();
         var result=verifiedPrefix;verifiedPrefix=null;return result;
     }
@@ -140,15 +146,17 @@ public sealed class CollisionRouteSearch
         if(!Finite(start)||!Finite(goal)||!float.IsFinite(spacing)||spacing<.25f||spacing>2)throw new ArgumentException("Invalid navigation coordinates");
         if(Vector3.Distance(start,goal)>2048)throw new InvalidOperationException("Local route exceeds 2048 yalms; use travel first.");
         if(!collision.Ground(start,out origin)){Error="No walkable ground beneath the character.";return;}
+        connectFloors=HasStackedFloors(collision,origin,goal);
+        if(connectFloors){this.roads=roads=null;streetGuide=null;}
         reverseGoal=origin;forward.Open.Enqueue(new(Address(origin),origin,0,null),0);
         // Start from the actual upper/lower destination floor too. Reverse edges
         // are validated in the direction the character will eventually walk.
-        if(arrival==null&&bidirectional&&Vector3.Distance(origin,goal)>=12&&collision.Ground(goal,out var end)&&MathF.Abs(end.Y-goal.Y)<=1.2f){
+        if(arrival==null&&bidirectional&&(connectFloors||Vector3.Distance(origin,goal)>=12)&&collision.Ground(goal,out var end)&&MathF.Abs(end.Y-goal.Y)<=1.2f){
             reverseRoots.Add(end);backward=new(true);backward.Open.Enqueue(new(Address(end),end,0,null),0);
         }
         var approachViaRoad=arrival!=null&&roads is {Points.Length:>1}&&Horizontal(origin,goal)>range+16;
         if(arrival!=null){
-            if(!approachViaRoad)directApproach=new(collision,origin,goal,arrival);
+            if(!connectFloors&&!approachViaRoad)directApproach=new(collision,origin,goal,arrival);
             seedInteractionReverse=bidirectional;
         }
         if((arrival==null||approachViaRoad)&&Vector3.Distance(origin,goal)>=12){
@@ -293,7 +301,7 @@ public sealed class CollisionRouteSearch
                     if(TryJoin(side,current))return;
                     if(!side.Reverse){
                         Vector3? endpoint=null;
-                        var arrived=arrival!=null?arrival(current.Point):Horizontal(current.Point,goal)<=range&&MathF.Abs(current.Point.Y-goal.Y)<=1.2f;
+                        var arrived=arrival!=null?(!connectFloors||MathF.Abs(current.Point.Y-goal.Y)<=1.2f)&&arrival(current.Point):Horizontal(current.Point,goal)<=range&&MathF.Abs(current.Point.Y-goal.Y)<=1.2f;
                         if(arrival==null&&!arrived&&range<1&&Horizontal(current.Point,goal)<=2.6f&&collision.Ground(goal,out var floor)&&MathF.Abs(floor.Y-goal.Y)<=1.2f&&collision.Traverse(current.Point,floor))endpoint=floor;
                         if(arrived||endpoint.HasValue){var path=Trail(current);if(endpoint is {} end)path.Add(end);Path=path.ToArray();return;}
                     }
@@ -311,11 +319,11 @@ public sealed class CollisionRouteSearch
     private void SeedInteractionReverse()
     {
         const int directions=8;
-        if(interactionSeedIndex>=directions*2){seedInteractionReverse=false;return;}
+        if(interactionSeedIndex>=directions*(connectFloors?1:2)){seedInteractionReverse=false;return;}
         var angle=(interactionSeedIndex%directions)*MathF.PI/4;
         var point=goal+new Vector3(MathF.Cos(angle),0,MathF.Sin(angle))*(range*.9f);
         if(interactionSeedIndex>=directions)point.Y=origin.Y;
-        if(collision.Ground(point,out var floor)&&arrival!(floor)&&
+        if(collision.Ground(point,out var floor)&&(!connectFloors||MathF.Abs(floor.Y-goal.Y)<=1.2f)&&arrival!(floor)&&
             !reverseRoots.Any(p=>Address(p)==Address(floor))){
             reverseRoots.Add(floor);backward??=new(true);
             backward.Open.Enqueue(new(Address(floor),floor,0,null),heuristicWeight*RemainingDistance(floor,reverseGoal,0));

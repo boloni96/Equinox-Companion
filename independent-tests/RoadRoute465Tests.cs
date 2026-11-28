@@ -23,6 +23,17 @@ internal static class RoadRoute465Tests
         for(var i=1;i<search.Path.Length;i++)if(!geometry.Traverse(search.Path[i-1],search.Path[i]))throw new Exception("Returned reverse-search edges must be valid in walking direction.");
         if(search.DiagnosticSnapshot().ReverseExpanded==0)throw new Exception("Upper approach must be investigated independently.");
         if(geometry.Probes>search.Expanded*2)throw new Exception("Selected-edge checking regressed to probing every branch.");
+        var below=new Vector3(8,0,2);var above=below with{Y=12};
+        foreach(var (from,to) in new[]{(below,above),(above,below)}){
+            var levels=new Floors();
+            var layered=new CollisionRouteSearch(levels,from,to,.4f,roads:map.BuildRoute(from,to));
+            for(var frame=0;frame<8000&&!layered.Finished;frame++){
+                layered.Advance(20,64);
+                if(layered.TakeVerifiedPrefix()!=null)throw new Exception("Walking started before the floors were connected.");
+            }
+            if(layered.Path==null||!layered.Path.Any(p=>p.Z>=26)||Vector3.Distance(layered.Path[^1],to)>1.2f)
+                throw new Exception("Stacked map coordinates must reach the requested floor by the distant ramp.");
+        }
         var sliced=new YieldingFloors();var resumed=new CollisionRouteSearch(sliced,Vector3.Zero,new(8,12,0),.4f);
         for(var i=0;i<20000&&!resumed.Finished;i++)resumed.Advance(100,2000);
         if(resumed.Path==null||resumed.BudgetYields==0||sliced.InSlice)throw new Exception("Bidirectional validation must survive mid-edge slice expiry.");
