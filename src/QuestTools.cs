@@ -67,6 +67,7 @@ public sealed partial class Plugin
         UpdateNativeEventQuest(now);
         UpdateQuestChain(now);
         UpdateEventAccount(now);
+        UpdateEventRewards(now);
         UpdateWorkBar(now);
     }
     private void FilterQuestCatalogue()=>questSearchRows=questCatalogue.Where(q=>questSearch.Length==0||

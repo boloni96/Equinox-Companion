@@ -5,7 +5,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private string keyboundConfirmationDiagnostic="";
-    private unsafe bool FindKeyboundConfirmation(KeyboundOffer offer,string shop,uint index,out AtkUnitBase* dialog,out AtkComponentButton* button)
+    private unsafe bool FindKeyboundConfirmation(KeyboundOffer offer,string shop,uint index,out AtkUnitBase* dialog,out AtkComponentButton* button,string currency="MGC")
     {
         dialog=null;button=null;
         var agent=AgentShop.Instance();
@@ -46,8 +46,8 @@ public sealed partial class Plugin
             }
             Read(&candidate->UldManager,0);
             var localName=ExchangeItemName(offer.Item);
-            keyboundConfirmationDiagnostic=$"{name}: expected {localName} / {offer.Cost} MGC; Yes buttons {yesButtons.Count}; quantities [{string.Join(",",quantities)}]; visible text [{string.Join(" | ",texts)}]";
-            if(yesButtons.Count!=1||quantities.Any(q=>q!=1)||!KeyboundBuyingPolicy.ConfirmationText(texts,localName,offer.Cost))continue;
+            keyboundConfirmationDiagnostic=$"{name}: expected {localName} / {offer.Cost} {currency}; Yes buttons {yesButtons.Count}; quantities [{string.Join(",",quantities)}]; visible text [{string.Join(" | ",texts)}]";
+            if(yesButtons.Count!=1||quantities.Any(q=>q!=1)||!KeyboundBuyingPolicy.ConfirmationText(texts,localName,offer.Cost,currency))continue;
             // The exact single-item prompt plus the still-live quoted row binds
             // this Yes button to our item and MGC price, not a generic dialog.
             dialog=candidate;button=(AtkComponentButton*)yesButtons.Single();return true;

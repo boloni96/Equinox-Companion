@@ -106,6 +106,8 @@ public sealed class Configuration : IPluginConfiguration
     public bool KeyboundUseRoutines { get; set; }
     public bool KeyboundStopAtRewardGoal { get; set; } = true;
     public bool KeyboundGoalDefaultsApplied { get; set; }
+    public Dictionary<string,HashSet<uint>> EventRewardWishes { get; set; }=[];
+    public HashSet<string> EventRewardReceipts { get; set; }=[];
     public bool KeyboundUseJournalWishlist { get; set; } = true;
     public Dictionary<ulong,Dictionary<string,int>> KeyboundShopping { get; set; } = [];
     public Dictionary<ulong,List<uint>> KeyboundRoundEarnings { get; set; } = [];

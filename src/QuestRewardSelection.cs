@@ -48,6 +48,8 @@ public sealed partial class Plugin
             offers.Add(new(i,id,amount,id==1||icon==26001,facts.UniqueOwned,upgrade,id==1?amount:value,item.Name.ToString()));
         }
         var chosen=QuestRewardPolicy.Choose(offers);
+        if(rewardRun is {} run && run.Grants.TryPeek(out var wanted) && wanted.Quest==QuestToolsPolicy.ShortId(questId))
+            chosen=offers.FirstOrDefault(o=>o.ItemId==wanted.Item && !o.UniqueOwned)??chosen;
         if(chosen==null){status="No eligible optional reward · check inventory or choose manually";return false;}
         var key=questId+":"+unit->Id+":"+string.Join(",",offers.Select(x=>$"{x.ItemId}/{x.Amount}"));
         if(questRewardAttempt==key){status="Reward selection sent · waiting for Complete to become available";return false;}
