@@ -61,6 +61,16 @@ public sealed class CollisionRouteSearch
     private int interactionSeedIndex;
     public int CompletedRoadDetours { get; private set; }
     public int RoadDetours=>roadDetours;
+    public string PlanningActivity=>roadDetourTask!=null?"Finding another road around the obstruction":
+        roadSeed!=null?"Checking the road ahead":directApproach!=null?"Checking the approach":
+        $"Finding a walkable passage · {Expanded} areas checked";
+    private float ForwardProgress(Vector3 from,Vector3 to){
+        if(roads!=null){
+            var before=roads.Remaining(from);var after=roads.Remaining(to);
+            if(before>0&&after>0)return before-after;
+        }
+        return RemainingDistance(from,goal,range)-RemainingDistance(to,goal,range);
+    }
     // A completed, collision-verified guide section can be walked while this
     // search continues from its endpoint. Ownership is transferred only once.
     public Vector3[]? TakeVerifiedPrefix(){
@@ -78,7 +88,7 @@ public sealed class CollisionRouteSearch
             length+=Vector3.Distance(nodes[i-1].Point,nodes[i].Point);
             if(length>12)return;
             if(length<3||Horizontal(start,nodes[i].Point)<2||
-                RemainingDistance(start,goal,range)-RemainingDistance(nodes[i].Point,goal,range)<2)continue;
+                ForwardProgress(start,nodes[i].Point)<2)continue;
             // Every edge in this closed-node ancestry has passed collision checks.
             // Commit the walked prefix so subsequent routes cannot switch back to
             // an unrelated branch at the original start.
@@ -136,12 +146,16 @@ public sealed class CollisionRouteSearch
         if(arrival==null&&bidirectional&&Vector3.Distance(origin,goal)>=12&&collision.Ground(goal,out var end)&&MathF.Abs(end.Y-goal.Y)<=1.2f){
             reverseRoots.Add(end);backward=new(true);backward.Open.Enqueue(new(Address(end),end,0,null),0);
         }
-        if(arrival!=null){directApproach=new(collision,origin,goal,arrival);seedInteractionReverse=bidirectional;}
-        if(arrival==null&&Vector3.Distance(origin,goal)>=12){
+        var approachViaRoad=arrival!=null&&roads is {Points.Length:>1}&&Horizontal(origin,goal)>range+16;
+        if(arrival!=null){
+            if(!approachViaRoad)directApproach=new(collision,origin,goal,arrival);
+            seedInteractionReverse=bidirectional;
+        }
+        if((arrival==null||approachViaRoad)&&Vector3.Distance(origin,goal)>=12){
             if(streetGuide!=null)roadSeed=new(collision,origin,streetGuide);
             else if(roads!=null){
                 if(roads.Points.Length>0&&Horizontal(origin,roads.Points[0])<=1)
-                    roadSeed=new(collision,origin,roads.Points);
+                    roadSeed=new(collision,origin,roads.Points,preserveBends:true);
                 else{
                     // A cached opening changes the search origin. Never walk
                     // back to the old map route's start to reuse its directions.
@@ -182,19 +196,23 @@ public sealed class CollisionRouteSearch
                     }
                     continue;
                 }
-                if(seedInteractionReverse){
+                if(seedInteractionReverse&&roadSeed==null&&roadDetourTask==null){
                     SeedInteractionReverse();
                     continue;
                 }
                 if(roadDetourTask?.IsCompleted==true){
                     var task=roadDetourTask;roadDetourTask=null;
                     if(task.IsCompletedSuccessfully&&task.Result is {} detour){
-                        if(!rebasingRoadGuide)CompletedRoadDetours++;roads=detour;searchRadius=MathF.Max(searchRadius,detour.SearchRadius(goal));roadSeed=new(collision,committedRoadEnd?.Point??origin,detour.Points);
+                        if(!rebasingRoadGuide)CompletedRoadDetours++;roads=detour;searchRadius=MathF.Max(searchRadius,detour.SearchRadius(goal));roadSeed=new(collision,committedRoadEnd?.Point??origin,detour.Points,preserveBends:true);
                     }else if(task.IsFaulted){_ = task.Exception;}
                     rebasingRoadGuide=false;
                 }
                 if(roadSeed is {} seed){
                     seed.Step();roadSeedPoints=seed.Count;roadSeedStop=seed.StopReason;
+                    if(arrival!=null&&seed.Count>1&&arrival(seed.End)){
+                        var chain=Trail(committedRoadEnd);if(chain.Count>0)chain.RemoveAt(chain.Count-1);
+                        chain.AddRange(seed.Points);Path=chain.ToArray();return;
+                    }
                     if(!seed.Finished&&seed.TakeSection(false) is {} ready)
                         verifiedPrefix=verifiedPrefix==null?ready:verifiedPrefix.Concat(ready.Skip(1)).ToArray();
                     if(seed.Finished){
@@ -267,7 +285,7 @@ public sealed class CollisionRouteSearch
                 }
                 if(side.Neighbor==-2){
                     side.Closed.Add(current.Key,current);(side.Reverse?reverseExplored:explored).Add(current.Point);
-                    if(!side.Reverse&&(closest==null||Vector3.DistanceSquared(current.Point,goal)<Vector3.DistanceSquared(closest.Point,goal)))closest=current;
+                    if(!side.Reverse&&(closest==null||ForwardProgress(closest.Point,current.Point)>0))closest=current;
                     if(Expanded>96000){Error="Local navigation search limit reached.";return;}
                     side.Neighbor=-1;
                 }

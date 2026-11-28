@@ -86,10 +86,13 @@ public sealed class NavigationRoadRoute
         // This is per-search feedback, never a persistent or cross-floor ban.
         var forbidden=new bool[w*h];
         if(blocked!=null){
-            var radius=MathF.Max(3f,map.CellSize*1.5f);
+            var baseRadius=MathF.Max(3f,map.CellSize*1.5f);
+            var exclusions=blocked.Select((p,i)=>(Point:p,Radius:baseRadius*Math.Min(3,1+
+                blocked.Take(i).Count(previous=>CollisionRouteSearch.Horizontal(previous,p)<=baseRadius*3)))).ToArray();
             for(var z=0;z<h;z++)for(var x=0;x<w;x++){
                 var point=map.World(x+x0,z+z0);
-                forbidden[z*w+x]=blocked.Any(p=>{
+                forbidden[z*w+x]=exclusions.Any(exclusion=>{
+                    var (p,radius)=exclusion;
                     if(CollisionRouteSearch.Horizontal(p,point)>radius)return false;
                     var away=new Vector2(start.X-p.X,start.Z-p.Z);
                     var step=new Vector2(point.X-start.X,point.Z-start.Z);

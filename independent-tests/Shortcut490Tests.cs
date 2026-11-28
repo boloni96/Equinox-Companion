@@ -14,6 +14,14 @@ internal static class Shortcut490Tests
             if(!blocked&&path.Any(p=>p.X<-.01f))throw new Exception("Open-floor guide must not walk backward through the hairpin.");
             if(blocked&&!path.Any(p=>p.X<-2))throw new Exception("Blocked straight line must preserve the necessary detour.");
         }
+        // A connected map road may lead away from the destination before a turn.
+        foreach(var rotate in new[]{false,true}){
+            var street=guide.Select(p=>rotate?new Vector3(-p.Z,0,p.X):p).ToArray();
+            var road=new WalkingRoadSeed(new Floor(false),street[0],street,preserveBends:true);
+            for(var i=0;i<2000&&!road.Finished;i++)road.Step();
+            if(!road.Finished||street.Any(turn=>!road.Points.Any(p=>Vector3.Distance(p,turn)<.11f)))
+                throw new Exception("The connected road must retain each turn even across open floor.");
+        }
         // A dense local loop can exceed sixteen samples. Advancing still requires
         // a complete short collision-approved connector, never just proximity.
         Vector3[] loop=Enumerable.Range(0,41).Select(i=>new Vector3(MathF.Sin(i*MathF.PI/20)*2,0,2-MathF.Cos(i*MathF.PI/20)*2)).ToArray();

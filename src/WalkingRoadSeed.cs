@@ -2,7 +2,7 @@ using System.Numerics;
 namespace EquinoxCompanion;
 // Validate the map's road line as small supported steps before expanding a grid.
 // Artwork supplies X/Z only. Ground height and every connection come from geometry.
-internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,IReadOnlyList<Vector3> guide)
+internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,IReadOnlyList<Vector3> guide,bool preserveBends=false)
 {
     private readonly List<Vector3> points=[start];
     private const int MaxSamples=4097;
@@ -48,11 +48,12 @@ internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,
     public string? StopReason { get; private set; }
     public Vector3? BlockedPoint { get; private set; }
     public Vector3[] Points=>points.ToArray();
+    public Vector3 End=>points[^1];
     public int Count=>points.Count;
     public void Step(){
         if(Finished)return;
         if(next>=guide.Count||points.Count>=MaxSamples){StopReason=next>=guide.Count?"Guide completed":"Step limit reached";Finished=true;return;}
-        if(TryShortcut())return;
+        if(!preserveBends&&TryShortcut())return;
         var current=points[^1];var delta=guide[next]-current;delta.Y=0;
         if(delta.Length()<.1f){next++;return;}
         var probe=current+Vector3.Normalize(delta)*MathF.Min(.5f,delta.Length());

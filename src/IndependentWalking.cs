@@ -309,7 +309,7 @@ public sealed partial class Plugin
             if(independentSearch!=null){
                 independentSearch.Advance(milliseconds:independentNearbyApproach?1.5:3,edgeBudget:independentNearbyApproach?48:192);
                 independentLastExpanded=independentSearch.Expanded;independentPlanningSeconds=(DateTimeOffset.UtcNow-independentPlanningSince).TotalSeconds;
-                independentWalkStatus=$"Finding walkable route · {independentSearch.Expanded} areas checked";
+                independentWalkStatus=independentSearch.PlanningActivity;
                 if(independentSearch.Error.Length>0)throw new InvalidOperationException(independentSearch.Error);
                 if(independentSearch.TakeVerifiedPrefix() is {} prefix){
                     var combined=independentPath==null?prefix:WalkingSteering.JoinContinuation(independentPath,prefix);
@@ -352,7 +352,7 @@ public sealed partial class Plugin
             }
             if(independentPath!=null&&CollisionRouteSearch.Horizontal(self.Position,independentPath[^1])<.3f&&MathF.Abs(self.Position.Y-independentPath[^1].Y)<.5f){
                 if(independentPendingPath!=null){independentPath=independentPendingPath;independentPendingPath=null;independentWaypoint=1;independentCheckedWaypoint=-1;}
-                else if(independentSearch!=null){independentProgressAt=now;independentWalkStatus=independentEscortWaypoint?$"Following Torgal · checking terrain · {CollisionRouteSearch.Horizontal(self.Position,independentGoal):F0} yalms to waypoint":"Verified section complete · calculating the next section";return;}
+                else if(independentSearch!=null){independentProgressAt=now;independentWalkStatus=independentEscortWaypoint?$"Following Torgal · checking terrain · {CollisionRouteSearch.Horizontal(self.Position,independentGoal):F0} yalms to waypoint":independentSearch.PlanningActivity;independentPhaseTimer.SetPlanning(true,now);return;}
             }
             if(independentPath!=null)independentWaypoint=WalkingSteering.AdvanceWaypoint(self.Position,independentPath,independentWaypoint,IndependentTraversableConnector,independentPrevious);
             if(independentPath==null||independentWaypoint>=independentPath.Length)throw new InvalidOperationException("Route ended without confirmed arrival.");
