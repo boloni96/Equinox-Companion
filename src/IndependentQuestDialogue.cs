@@ -42,7 +42,7 @@ public sealed partial class Plugin
                 }
             questToolsStatus+=" · waiting for a verified quest conversation";return true;
         }
-        if(HandleQuestJournal(independentQuestId,kind=="AcceptQuest",kind=="CompleteQuest",
+        if(HandleQuestJournal(independentQuestId,kind=="AcceptQuest",kind is "CompleteQuest" or "AcceptQuest",
             ref independentAcceptSent,ref independentResultSent,ref independentActionAt,ref questToolsStatus,now))return true;
         if(VisibleFollowAddon("Talk")&&!HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon)){
             helperReplaying=true;

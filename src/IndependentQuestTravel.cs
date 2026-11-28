@@ -48,6 +48,23 @@ public sealed partial class Plugin
             }
             independentTravelDestination=0;
         }
+        // The imported Triple Triad shortcut only runs from Wonder Square East.
+        // Shopping can start at the plaza or another Saucer shard.
+        if(independentQuestId==437&&IndependentStepPolicy.Number(step,"DataId")==1011060&&
+            Client.TerritoryType==144&&!independentAethernetSent&&Objects.LocalPlayer is {} shopper&&
+            Vector3.Distance(shopper.Position,new Vector3(-96,0,66))>55&&AethernetUnlocked(63)==true){
+            var nearest=Objects.Where(o=>o.IsTargetable&&o.ObjectKind==Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Aetheryte&&
+                sheet.GetRowOrDefault(o.BaseId) is {} crystal&&crystal.AethernetGroup==sheet.GetRow(63).AethernetGroup)
+                .MinBy(o=>Vector3.DistanceSquared(o.Position,shopper.Position));
+            if(nearest==null||Vector3.Distance(nearest.Position,shopper.Position)>15){
+                if(!independentTravelSent)return RequestIndependentTeleport(62,now);
+            }
+            if(nearest?.BaseId!=63){
+                if(!RequestUnlockedAethernet(63,out var reason))throw new InvalidOperationException(reason);
+                independentTravelOwned=true;independentTravelDestination=63;independentTravelAt=now;return false;
+            }
+            independentAethernetSent=true;
+        }
         var hasNet=step.TryGetProperty("AethernetShortcut",out var route)&&route.ValueKind==JsonValueKind.Array&&route.GetArrayLength()==2;
         var netId=hasNet?independentBook!.TravelId(route[1].GetString()??""):0;
         var sourceId=hasNet?independentBook!.TravelId(route[0].GetString()??""):0;

@@ -26,6 +26,8 @@ public sealed partial class Plugin
         public uint Gate,Teleport,Index,PendingUse;
         public ulong Vendor;
         public uint ApproachNpc;
+        public DateTimeOffset OpenAttempt;
+        public bool CounterTried;
         public Vector3? LastVendorPosition;
         public string Shop="",Menu="";
         public bool Selected,Confirmed,Closing,Walking;
@@ -133,10 +135,11 @@ public sealed partial class Plugin
     }
     private void EndRewardRun(string reason){
         var run=rewardRun;if(run==null)return;
+        rewardRun=null;
         if(run.Gate!=0&&independentQuestId==run.Gate)StopIndependentQuest(reason);
         if(run.Walking)StopIndependentWalk();
         if(run.Key=="keybound")CancelEventAccountMovement();
-        rewardRun=null;rewardNotice=reason;
+        rewardNotice=reason;
     }
     private unsafe long RewardBalance(uint currency){
         var wallet=CurrencyManager.Instance();
@@ -184,21 +187,31 @@ public sealed partial class Plugin
         }
         run.Teleport=0;
         var npc=Objects.FirstOrDefault(o=>o.BaseId==offer.Npc&&o.IsTargetable);
+        if(run.ApproachNpc!=offer.Npc){
+            run.ApproachNpc=offer.Npc;run.LastVendorPosition=null;run.CounterTried=false;run.OpenAttempt=default;
+        }
         if(run.Vendor!=0){
             if(Targets.Target?.GameObjectId!=run.Vendor||Targets.Target.BaseId!=offer.Npc)throw new InvalidOperationException("Vendor target changed.");
-            return true;
+            if(run.OpenAttempt==default)return true;
+            if(PurchaseShop().Length>0||QuestConversationVisible()){run.OpenAttempt=default;return true;}
+            if(now-run.OpenAttempt<TimeSpan.FromSeconds(3))return false;
+            run.OpenAttempt=default;run.Vendor=0;
+            if(!run.CounterTried)throw new InvalidOperationException("The vendor did not open the shop.");
         }
         rewardNotice="Walking to "+(DataManager.GetExcelSheet<ENpcResident>().GetRowOrDefault(offer.Npc)?.Singular.ToString()??"reward vendor");
         run.Walking=true;
-        if(run.ApproachNpc!=offer.Npc){run.ApproachNpc=offer.Npc;run.LastVendorPosition=null;}
         if(npc!=null)run.LastVendorPosition=npc.Position;
         var destination=run.LastVendorPosition??new Vector3(offer.X,offer.Y,offer.Z);
-        if(!IndependentWalk(destination,2.5f,now,interactionTarget:npc,useInteractionRegion:npc!=null)||npc==null)return false;
-        run.Walking=false;
+        bool atCounter=!run.CounterTried&&npc!=null&&Objects.LocalPlayer is {} player&&
+            CollisionRouteSearch.Horizontal(player.Position,npc.Position)<=6&&MathF.Abs(player.Position.Y-npc.Position.Y)<=2.5f;
+        if(!atCounter&&(!IndependentWalk(destination,2.5f,now,interactionTarget:npc,useInteractionRegion:npc!=null)||npc==null))return false;
+        if(npc==null)return false;
         if(PurchaseShop().Length>0||QuestConversationVisible())throw new InvalidOperationException("Close the existing vendor interaction first.");
-        Targets.Target=npc;var system=TargetSystem.Instance();if(system==null)return false;
+        var system=TargetSystem.Instance();if(system==null)return false;
+        StopIndependentWalk("At the reward counter");run.Walking=false;Targets.Target=npc;
+        run.CounterTried=atCounter;run.OpenAttempt=now;
         run.Vendor=npc.GameObjectId;run.Menu=offer.Menu;
-        system->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)npc.Address,false);
+        system->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)npc.Address,true);
         run.Next=now.AddSeconds(1);return false;
     }
     private unsafe bool CloseRewardShop(RewardRun run){
@@ -209,7 +222,7 @@ public sealed partial class Plugin
             return false;
         }
         if(Conditions[ConditionFlag.OccupiedInEvent]||QuestConversationVisible())return false;
-        run.Closing=false;run.Vendor=0;run.Shop="";return true;
+        run.Closing=false;run.Vendor=0;run.Shop="";run.CounterTried=false;run.OpenAttempt=default;return true;
     }
     private unsafe void UpdateEventRewards(DateTimeOffset now){
         if(rewardRun is not {} run||now<run.Next)return;

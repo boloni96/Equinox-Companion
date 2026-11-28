@@ -139,6 +139,9 @@ public sealed partial class Plugin
                     checkpoint.Matches(independentBook!.Revision,sequence,independentSequenceLength,Convert.ToHexString(IndependentWork())))independentStep=checkpoint.NextStep;
                 else ClearQuestCheckpoint();
             }
+            if(independentQuestId==437&&VisibleFollowAddon("JournalResult")&&
+                HandleQuestJournal(437,false,true,ref independentAcceptSent,ref independentResultSent,
+                    ref independentActionAt,ref questToolsStatus,now))return;
             if(independentStep>=independentSequenceLength){
                 questToolsStatus="Waiting for the quest journal to advance";
                 if(now-independentStepSince>TimeSpan.FromSeconds(30))StopIndependentQuest("Quest journal did not advance after the last step.",true);return;
@@ -164,6 +167,10 @@ public sealed partial class Plugin
                 questToolsStatus="Burning Wall survey · center the Strange Man and click to execute the survey";
                 return;
             }
+            // Some one-interaction quests show their verified result during AcceptQuest.
+            if(independentStepSent&&independentNpc!=0&&kind is ("AcceptQuest" or "CompleteQuest")&&
+                HandleQuestJournal(independentQuestId,kind=="AcceptQuest",true,ref independentAcceptSent,
+                    ref independentResultSent,ref independentActionAt,ref questToolsStatus,now))return;
             if(UpdateOwnedQuestCutscene(now,false,()=>IndependentQuestDialogue(step,kind,now)))return;
             if(IndependentQuestDialogue(step,kind,now))return;
             if(VisibleFollowAddon("TelepotTown")){questToolsStatus+=" · close the open aethernet window to continue";return;}
@@ -229,7 +236,7 @@ public sealed partial class Plugin
                 var actor=Objects.FirstOrDefault(o=>o.BaseId==id);
                 if(!FollowQuestActor(actor,marker,now))return;
                 NextIndependentStep(now);return;
-            }else if(position is {} goal&&!IndependentWalk(goal,range,now,allowFlight,step.TryGetProperty("Fly",out var requestedFlight)&&requestedFlight.ValueKind==JsonValueKind.True,interactionTarget:kind is "AcceptQuest" or "CompleteQuest" or "Interact"?npc:null)){questToolsStatus+=" · "+independentWalkStatus;return;}
+            }else if(position is {} goal&&!IndependentWalk(goal,range,now,allowFlight,step.TryGetProperty("Fly",out var requestedFlight)&&requestedFlight.ValueKind==JsonValueKind.True,interactionTarget:kind is "AcceptQuest" or "CompleteQuest" or "Interact"?npc:null,useInteractionRegion:npc!=null&&kind is ("AcceptQuest" or "CompleteQuest" or "Interact"))){questToolsStatus+=" · "+independentWalkStatus;return;}
             if(kind is "None" or "WalkTo"){NextIndependentStep(now);return;}
             if(kind=="WaitForNpcAtPosition"){if(npc!=null)NextIndependentStep(now);return;}
             if(eventDuty || kind is "AcceptQuest" or "CompleteQuest" or "Interact"){

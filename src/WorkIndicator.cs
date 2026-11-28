@@ -69,6 +69,9 @@ public sealed partial class Plugin
         ?$"{Math.Clamp(independentWaypoint,0,independentPath.Length-1)}/{independentPath.Length-1}":"";
     private IndicatorWork? CurrentIndicatorWork()
     {
+        if(rewardRun is {} rewards)return new("Event rewards",rewardNotice,IndicatorWalkingCount(),()=>EndRewardRun(IndicatorStopReason));
+        if(keyboundStartRequest?.Source=="event-rewards"||keyboundBuying&&keyboundAllEventRewards)
+            return new("Event rewards",keyboundBuyStatus,"",()=>StopKeyboundBuying(IndicatorStopReason));
         if(retainerAdventure!=null)return new("Retainer adventure",retainerAdventureStatus,retainerAdventure.Step==RetainerStep.Seller?$"{sellerRun.RetainerIndex+1}/{sellerRun.RetainerCount}":"",()=>StopRetainerAdventure(IndicatorStopReason));
         if(nativeHousingTrip!=null)return new("Housing travel",nativeHousingStatus,$"{Math.Min(6,nativeHousingTrip.Stage/2+1)}/6",StopIndicatorTravel);
         if(shoppingTravel!=null)return new("Shopping travel",marketTravelStatus,$"{Math.Clamp(shoppingTravel.Stage+1,1,4)}/4",StopIndicatorTravel);
@@ -137,7 +140,7 @@ public sealed partial class Plugin
             var hover=ImGui.IsItemHovered();
             if(hover&&ImGui.IsMouseClicked(ImGuiMouseButton.Right)){
                 if(preview)workIndicatorPreview=false;
-                else {CurrentIndicatorWork()?.Stop();workIndicatorPreview=false;}
+                else {work?.Stop();workIndicatorPreview=false;}
                 workIndicatorDragging=false;
             }
             if(hover&&ImGui.IsMouseClicked(ImGuiMouseButton.Left)&&!config.WorkIndicatorLocked){workIndicatorDragging=true;workIndicatorDragOffset=ImGui.GetMousePos()-origin-pos;}
