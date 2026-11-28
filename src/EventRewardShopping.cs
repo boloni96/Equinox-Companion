@@ -165,7 +165,7 @@ public sealed partial class Plugin
             if(Targets.Target?.GameObjectId!=run.Vendor||Targets.Target.BaseId!=offer.Npc)throw new InvalidOperationException("Vendor target changed.");
             return true;
         }
-        rewardNotice="Walking to "+DataManager.GetExcelSheet<ENpcResident>().GetRowOrDefault(offer.Npc)?.Singular;
+        rewardNotice="Walking to "+(DataManager.GetExcelSheet<ENpcResident>().GetRowOrDefault(offer.Npc)?.Singular.ToString()??"reward vendor");
         run.Walking=true;
         if(!IndependentWalk(npc?.Position??new Vector3(offer.X,offer.Y,offer.Z),2.5f,now,interactionTarget:npc)||npc==null)return false;
         run.Walking=false;

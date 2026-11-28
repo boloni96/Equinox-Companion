@@ -56,8 +56,14 @@ public sealed partial class Plugin
             if(now<InfernalEnd && item.Name.Contains("Path Infernal",StringComparison.OrdinalIgnoreCase) ||
                 now<TroveEnd && item.Name.Contains("Second Hunt for Astronomy",StringComparison.OrdinalIgnoreCase) ||
                 item.Name.Contains("Keybound Brawler",StringComparison.OrdinalIgnoreCase))continue;
+            // A live festival has a full quest card below. Calendar-only events
+            // still expose the wishlist for a known festival before it opens.
+            var festival=festivalQuestGroups.FirstOrDefault(g=>string.Equals(g[0].FestivalName,item.Name,StringComparison.OrdinalIgnoreCase));
             ImGui.TextWrapped(item.Name);
             ImGui.TextDisabled(upcoming?$"Starts {item.Start.UtcDateTime:d MMM yyyy HH:mm} UTC":$"Ends {item.End.UtcDateTime:d MMM yyyy HH:mm} UTC");
+            if(upcoming || festival==null)
+                DrawEventWishlist(festival==null?"calendar-"+item.Start.ToUnixTimeSeconds()+"-"+item.Name:"festival-"+festival[0].FestivalId,
+                    item.Name,festival?.SelectMany(q=>q.Rewards),active:!upcoming);
         }
     }
 }
