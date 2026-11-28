@@ -176,6 +176,8 @@ Check(IndependentDialoguePolicy.OwnedScene(100,65636,42,42,false,true),"matching
 Check(IndependentDialoguePolicy.OwnedScene(100,65636,0,42,true,false),"owned cutscene continuation survives long scene");
 Check(!IndependentDialoguePolicy.OwnedScene(100,65637,0,42,true,true),"foreign quest revokes scene ownership");
 Check(!IndependentDialoguePolicy.OwnedScene(100,65636,43,42,true,true),"different NPC cannot borrow scene ownership");
+Check(IndependentDialoguePolicy.OwnedScene(100,65636,43,42,true,false,true),"verified cutscene keeps ownership when the next speaker takes over");
+Check(!IndependentDialoguePolicy.OwnedScene(100,65637,43,42,true,false,true),"cutscene continuity cannot claim another quest");
 Check(!IndependentDialoguePolicy.OwnedScene(100,65636,0,0,false,true),"anonymous scene cannot establish ownership");
 using(var combatStep=System.Text.Json.JsonDocument.Parse("{\"InteractionType\":\"Combat\"}"))Check(IndependentStepPolicy.Review(combatStep.RootElement).Contains("manual"),"combat remains manual");
 using(var leveStep=System.Text.Json.JsonDocument.Parse("{\"InteractionType\":\"AcceptLeve\"}"))Check(IndependentStepPolicy.Review(leveStep.RootElement).Contains("manual"),"levequests remain manual");

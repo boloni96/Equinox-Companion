@@ -44,7 +44,12 @@ public sealed partial class Plugin
         }
         if(HandleQuestJournal(independentQuestId,kind=="AcceptQuest",kind=="CompleteQuest",
             ref independentAcceptSent,ref independentResultSent,ref independentActionAt,ref questToolsStatus,now))return true;
-        if(VisibleFollowAddon("Talk")){helperReplaying=true;try{ClickVisibleTalk();}finally{helperReplaying=false;}independentActionAt=now;return true;}
+        if(VisibleFollowAddon("Talk")&&!HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon)){
+            helperReplaying=true;
+            try{if(ClickVisibleTalk()){independentActionAt=now;questToolsStatus="Advancing quest dialogue";}}
+            finally{helperReplaying=false;}
+            return true;
+        }
         if(step.TryGetProperty("DialogueChoices",out var definitions)&&definitions.ValueKind==JsonValueKind.Array)
             foreach(var definition in definitions.EnumerateArray()){
                 var dataId=IndependentStepPolicy.Number(definition,"DataId");if(dataId!=0&&dataId!=independentNpc)continue;

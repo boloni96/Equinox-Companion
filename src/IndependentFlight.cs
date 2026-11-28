@@ -39,7 +39,7 @@ public sealed partial class Plugin
             var legacy=MarketGameConfig.UiControl.TryGetUInt("MoveMode",out var mode)&&mode==1;
             var reference=legacy?camera->DirH+MathF.PI:player.Rotation;
             var delta=flightTarget-player.Position;var horizontal=new Vector2(delta.X,delta.Z).Length();
-            var speed=Math.Clamp(delta.Length()/3,.15f,1);
+            var speed=Math.Clamp(delta.Length()/3,.15f,1)*Math.Clamp(horizontal/MathF.Max(.01f,delta.Length()),0,1);
             input->Left=MathF.Sin(heading-reference)*speed;input->Forward=MathF.Cos(heading-reference)*speed;
             input->Up=MathF.Atan2(delta.Y,horizontal);
         }catch{flightFailed=true;flightLease.Revoke();}
@@ -122,6 +122,9 @@ public sealed partial class Plugin
             if(flightPhase=="cruise"){
                 while(flightPath!=null&&flightWaypoint<flightPath.Length&&Vector3.Distance(self.Position,flightPath[flightWaypoint])<1)flightWaypoint++;
                 if(flightPath==null||flightWaypoint>=flightPath.Length){flightPhase=flightFinalApproach?"land":"plan";flightProgressAt=now;return;}
+                // Look ahead only across a fully clear body-width chord.
+                while(flightWaypoint+1<flightPath.Length&&Vector3.Distance(self.Position,flightPath[flightWaypoint+1])<=7.8f&&
+                    flightCollision.Clear(self.Position,flightPath[flightWaypoint+1]))flightWaypoint++;
                 flightTarget=flightPath[flightWaypoint];independentWalkStatus=$"Flying · point {flightWaypoint}/{flightPath.Length-1}";
             }else {flightTarget=flightLanding;independentWalkStatus="Landing · checking ground contact";}
             if(Vector3.Distance(self.Position,flightLastProgress)>.4f){flightLastProgress=self.Position;flightProgressAt=now;}
@@ -135,7 +138,7 @@ public sealed partial class Plugin
             // A turn may not cut outside the verified corridor.
             var pitch=MathF.Atan2(delta.Y,new Vector2(delta.X,delta.Z).Length());
             var probe=self.Position+new Vector3(MathF.Sin(flightHeading.Value)*MathF.Cos(pitch),MathF.Sin(pitch),MathF.Cos(flightHeading.Value)*MathF.Cos(pitch))*MathF.Min(4,delta.Length());
-            if(!flightCollision.Clear(self.Position,probe)){flightHeading=desired;return;}
+            if(!flightCollision.Clear(self.Position,probe))flightHeading=desired;
             independentFlightHook??=Interop.HookFromSignature<FlightInputRead>("E8 ?? ?? ?? ?? 0F B6 0D ?? ?? ?? ?? B8",IndependentFlightInput);
             if(!independentFlightHook.IsEnabled)independentFlightHook.Enable();
             flightLease.Arm(DateTimeOffset.UtcNow);independentMoving=independentPositionChanged=true;

@@ -47,14 +47,21 @@ public sealed partial class Plugin
             QuestSceneStatus("Skipping verified quest cutscene · waiting for the next step");
             TraceQuestScene("quest-cutscene-skip",scene);return true;
         }
-        if(!inScene)return false;
+        if(!inScene){
+            if(nativeEventSkipAttempt.Length>0||nativeEventSkipConfirmed.Length>0)ResetQuestCutscene();
+            return false;
+        }
         if(nativeEventSkipAttempt!=scene){nativeEventSkipPulses=0;nativeEventSkipLastPulse=default;}
         if(HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon)){
             QuestSceneStatus("Quest scene · waiting for the open choice or confirmation");
             return dialogue();
         }
         if(FollowStopTextEntryActive()){QuestSceneStatus("Quest cutscene · waiting for text entry to close");return true;}
-        QuestSceneStatus($"Quest cutscene · waiting for skip prompt ({nativeEventSkipPulses}/3 attempts)");
+        // A dialogue-only event can become skippable later without changing its scene ID.
+        if(nativeEventSkipPulses>=3&&now-nativeEventSkipLastPulse>=TimeSpan.FromSeconds(12)&&
+            (Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.WatchingCutscene]||
+             Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.WatchingCutscene78]))nativeEventSkipPulses=0;
+        QuestSceneStatus(nativeEventSkipPulses>=3?"Waiting for the next cutscene or dialogue cue":"Checking for the cutscene skip prompt");
         if(nativeEventSkipConfirmed==scene||!EventCutsceneRetry.Ready(nativeEventSkipPulses,now,nativeEventSkipLastPulse)){
             // Some event scenes are dialogue-only or unskippable. Keep their owned Talk advancing.
             if(VisibleFollowAddon("Talk"))dialogue();
