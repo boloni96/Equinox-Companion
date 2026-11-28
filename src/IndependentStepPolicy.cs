@@ -2,6 +2,8 @@ using System.Text.Json;
 namespace EquinoxCompanion;
 public static class IndependentStepPolicy
 {
+    public static bool AtEscortEndpoint(System.Numerics.Vector3 npc,System.Numerics.Vector3 marker)=>
+        System.Numerics.Vector3.DistanceSquared(npc,marker)<=9f;
     public static bool CanWalkWithoutShortcut(string kind,bool hasPosition,uint currentTerritory,uint stepTerritory,uint destinationTerritory)=>
         kind!="None"&&hasPosition&&currentTerritory!=0&&currentTerritory==stepTerritory&&currentTerritory==destinationTerritory;
     public static readonly HashSet<string> Actions=["AttuneAetheryte","AttuneAethernetShard","AcceptQuest","CompleteQuest","Interact","WalkTo","None","WaitForNpcAtPosition","EquipRecommended","UseItem","Emote","Say"];

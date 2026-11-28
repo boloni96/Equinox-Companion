@@ -36,6 +36,9 @@ for(var tick=0;tick<500 && !escortSearch.Finished;tick++){
     streamed |= escortSearch.TakeVerifiedPrefix() is {Length:>1};
 }
 Check(streamed && escortSearch.Path is {} escortPath && TorgalArrived(escortPath[^1]),"Torgal downhill waypoint streams verified walking sections and reaches its marker");
+var torgalEnd=new Vector3(457.37253f,-3.6998415f,283.26285f);
+Check(!IndependentStepPolicy.AtEscortEndpoint(torgalGoal,torgalEnd),"visible Clive along the walk cannot finish the escort");
+Check(IndependentStepPolicy.AtEscortEndpoint(torgalEnd+Vector3.UnitX,torgalEnd),"Clive has reached the recorded interaction site");
 var infernalIds = new[] { "4796", "4797", "4798" };
 foreach(var id in infernalIds)
 {

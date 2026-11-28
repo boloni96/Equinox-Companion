@@ -175,7 +175,8 @@ public sealed partial class Plugin
             if(kind=="EquipRecommended"){UpdateIndependentEquipment(now);return;}
             if(step.TryGetProperty("DelaySecondsAtStart",out var delay)&&now-independentStepSince<TimeSpan.FromSeconds(Math.Clamp(delay.GetDouble(),0,120)))return;
             var id=IndependentStepPolicy.Number(step,"DataId");var npc=id==0?null:Objects.FirstOrDefault(o=>o.BaseId==id&&o.IsTargetable);
-            Vector3? position=npc?.Position;
+            var followingTorgal=independentQuestId==4798 && sequence==5;
+            Vector3? position=followingTorgal?null:npc?.Position;
             if(position==null&&step.TryGetProperty("Position",out var p))position=new(p.GetProperty("X").GetSingle(),p.GetProperty("Y").GetSingle(),p.GetProperty("Z").GetSingle());
             if(independentQuestId==4797 && sequence is >=3 and <=6 && step.TryGetProperty("Position",out var escort)){
                 var marker=new Vector3(escort.GetProperty("X").GetSingle(),escort.GetProperty("Y").GetSingle(),escort.GetProperty("Z").GetSingle());
@@ -185,12 +186,15 @@ public sealed partial class Plugin
             var range=kind=="WalkTo"?.35f:2.5f;
             if(step.TryGetProperty("StopDistance",out var dist))range=Math.Clamp(dist.GetSingle(),.25f,5);
             var allowFlight=(!step.TryGetProperty("Mount",out var mountPreference)||mountPreference.ValueKind!=JsonValueKind.False) && (!step.TryGetProperty("Fly",out var flightPreference)||flightPreference.ValueKind!=JsonValueKind.False);
-            var torgalWaypoint=independentQuestId==4798 && sequence==5 && kind=="WalkTo";
-            if(position is {} goal&&!IndependentWalk(goal,range,now,allowFlight,step.TryGetProperty("Fly",out var requestedFlight)&&requestedFlight.ValueKind==JsonValueKind.True,interactionTarget:kind is "AcceptQuest" or "CompleteQuest" or "Interact"?npc:null,escortWaypoint:torgalWaypoint)){questToolsStatus+=" · "+independentWalkStatus;return;}
+            if(followingTorgal && position==null){StopIndependentQuest("Torgal escort waypoint missing.",true);return;}
+            if(position is {} goal&&!IndependentWalk(goal,range,now,allowFlight,step.TryGetProperty("Fly",out var requestedFlight)&&requestedFlight.ValueKind==JsonValueKind.True,interactionTarget:followingTorgal?null:(kind is "AcceptQuest" or "CompleteQuest" or "Interact"?npc:null),escortWaypoint:followingTorgal)){questToolsStatus+=" · "+independentWalkStatus;return;}
             if(kind is "None" or "WalkTo"){NextIndependentStep(now);return;}
             if(kind=="WaitForNpcAtPosition"){if(npc!=null)NextIndependentStep(now);return;}
             if(eventDuty || kind is "AcceptQuest" or "CompleteQuest" or "Interact"){
                 if(npc==null){questToolsStatus+=" · waiting for target NPC";return;}
+                if(followingTorgal && (!IndependentStepPolicy.AtEscortEndpoint(npc.Position,position!.Value) || !TargetWithinInteractionRange(npc))){
+                    questToolsStatus+=" · waiting for Clive at the end of Torgal’s route";return;
+                }
                 var system=TargetSystem.Instance();if(system==null)return;
                 TraceKeyboundRun(independentQuestRun,"quest-interaction-requested",$"{kind}: NPC {id}, sequence {sequence}, step {independentStep}","companion-quest",false);
                 independentNpc=id;Targets.Target=npc;independentActionAt=now;independentStepSent=true;independentWorkBefore=Convert.ToHexString(IndependentWork());
