@@ -25,6 +25,8 @@ public sealed partial class Plugin
         public readonly bool Use=use;
         public uint Gate,Teleport,Index,PendingUse;
         public ulong Vendor;
+        public uint ApproachNpc;
+        public Vector3? LastVendorPosition;
         public string Shop="",Menu="";
         public bool Selected,Confirmed,Closing,Walking;
         public int Held,UsedBefore;
@@ -188,7 +190,10 @@ public sealed partial class Plugin
         }
         rewardNotice="Walking to "+(DataManager.GetExcelSheet<ENpcResident>().GetRowOrDefault(offer.Npc)?.Singular.ToString()??"reward vendor");
         run.Walking=true;
-        if(!IndependentWalk(npc?.Position??new Vector3(offer.X,offer.Y,offer.Z),2.5f,now,interactionTarget:npc)||npc==null)return false;
+        if(run.ApproachNpc!=offer.Npc){run.ApproachNpc=offer.Npc;run.LastVendorPosition=null;}
+        if(npc!=null)run.LastVendorPosition=npc.Position;
+        var destination=run.LastVendorPosition??new Vector3(offer.X,offer.Y,offer.Z);
+        if(!IndependentWalk(destination,2.5f,now,interactionTarget:npc,useInteractionRegion:npc!=null)||npc==null)return false;
         run.Walking=false;
         if(PurchaseShop().Length>0||QuestConversationVisible())throw new InvalidOperationException("Close the existing vendor interaction first.");
         Targets.Target=npc;var system=TargetSystem.Instance();if(system==null)return false;
@@ -221,7 +226,7 @@ public sealed partial class Plugin
                 if(!EventAccountSquare(now)){rewardNotice=eventAccountStatus;return;}
                 var trader=Objects.FirstOrDefault(KeyboundIsTrader);
                 if(trader==null){rewardNotice="Waiting for the MGC trader";return;}
-                if(!EventAccountWalk(trader.Position,trader.HitboxRadius+2.5f,now,trader)){rewardNotice=independentWalkStatus;return;}
+                if(!IndependentWalk(trader.Position,InteractionLimit(trader),now,allowFlight:false,interactionTarget:trader,useInteractionRegion:true)){rewardNotice=independentWalkStatus;return;}
                 rewardRun=null;StartKeyboundBuying(true,"event-rewards");rewardNotice=keyboundBuyStatus;return;
             }
             if(run.Grants.TryPeek(out var grant)){
@@ -236,6 +241,8 @@ public sealed partial class Plugin
         }catch(Exception e){EndRewardRun(e.Message);}
     }
     private unsafe void UpdateEventPurchase(RewardRun run,EventOffer offer,DateTimeOffset now){
+        // Check stock and currency before setting out and again at the counter.
+        if(run.Walking&&!ReachRewardVendor(run,offer,now))return;
         string receipt=run.Character+"/"+offer.Item;
         var held=KeyboundBagCount(offer.Item);
         var balance=RewardBalance(offer.Currency);

@@ -210,7 +210,7 @@ public sealed partial class Plugin
             var range=kind=="WalkTo"?.35f:2.5f;
             if(step.TryGetProperty("StopDistance",out var dist))range=Math.Clamp(dist.GetSingle(),.25f,5);
             var allowFlight=(!step.TryGetProperty("Mount",out var mountPreference)||mountPreference.ValueKind!=JsonValueKind.False) && (!step.TryGetProperty("Fly",out var flightPreference)||flightPreference.ValueKind!=JsonValueKind.False);
-            if(followingTorgal&&position is {} checkpoint&&Objects.LocalPlayer is {} player){
+            if(followingTorgal&&position is {} escortMarker&&Objects.LocalPlayer is {} player){
                 var leader=FindTorgal(player.Position);
                 var last=steps[steps.GetArrayLength()-1];
                 var endPoint=last.GetProperty("Position");
@@ -218,7 +218,7 @@ public sealed partial class Plugin
                 var clive=Objects.Where(o=>o.BaseId==IndependentStepPolicy.Number(last,"DataId")&&o.IsTargetable&&Vector3.Distance(o.Position,end)<=15)
                     .MinBy(o=>Vector3.DistanceSquared(player.Position,o.Position));
                 var together=clive!=null&&leader!=null&&Vector3.Distance(leader.Position,clive.Position)<=15&&Vector3.Distance(player.Position,clive.Position)<=18;
-                if(!together&&!FollowQuestActor(leader,checkpoint,now))return;
+                if(!together&&!FollowQuestActor(leader,escortMarker,now))return;
                 if(kind=="WalkTo"){NextIndependentStep(now);return;}
                 if(clive==null){HoldEscort("Waiting for Clive to reach Torgal’s destination");return;}
                 npc=clive;

@@ -39,6 +39,7 @@ public sealed partial class Plugin
     private readonly List<Vector3> independentBlockedTargets=[];
     private readonly RecentWalkingBlocks independentRecentBlocks=new();
     private bool independentBacktracking;
+    private readonly List<Vector3> independentRetreats=[];
     private DateTimeOffset independentBacktrackUntil;
     private bool independentEscortWaypoint;
     private CollisionRouteSearch CreateIndependentSearch(Vector3 start,Vector3 goal,float range){
@@ -185,7 +186,7 @@ public sealed partial class Plugin
         independentForwardReads=independentExpiredReads=independentInactiveReads=0;independentNativeGateRejects=independentNativeManualReads=independentNativeExceptions=0;
         independentInputBlock=independentLastWalkFailure="";independentPositionChanged=false;independentLastRoutePoints=independentLastExpanded=0;independentPlanningSeconds=0;independentLease.Revoke();
         TraceKeyboundRun(independentNavigationRun,"navigation-started",$"Destination {destination}; range {range}",independentQuestId!=0?"quest:"+independentQuestRun:"event",false);
-        independentBacktracking=false;independentBlockedTargets.Clear();independentBlockedTargets.AddRange(independentRecentBlocks.Get(Client.TerritoryType,Player.CurrentWorld.RowId,now));independentRecovery.Reset();independentWalkedPoints.Clear();independentWalkedPoints.Add(self.Position);independentPhaseTimer.Begin(now);
+        independentBacktracking=false;independentRetreats.Clear();independentBlockedTargets.Clear();independentBlockedTargets.AddRange(independentRecentBlocks.Get(Client.TerritoryType,Player.CurrentWorld.RowId,now));independentRecovery.Reset();independentWalkedPoints.Clear();independentWalkedPoints.Add(self.Position);independentPhaseTimer.Begin(now);
         independentNearbyApproach=!geometryOnly&&directDistance>4&&Vector3.Distance(self.Position,destination)<=16;
         independentInteractionTarget=interactionTarget?.GameObjectId??0;
         independentDirectOnly=directOnly;independentGoal=destination;independentRange=range;independentCharacter=Player.ContentId;independentTerritory=Client.TerritoryType;
@@ -351,7 +352,16 @@ public sealed partial class Plugin
                 StopIndependentWalk("Arrived · movement released");independentArrived=true;return;
             }
             if(independentPath!=null&&CollisionRouteSearch.Horizontal(self.Position,independentPath[^1])<.3f&&MathF.Abs(self.Position.Y-independentPath[^1].Y)<.5f){
-                if(independentPendingPath!=null){independentPath=independentPendingPath;independentPendingPath=null;independentWaypoint=1;independentCheckedWaypoint=-1;}
+                if(independentPendingPath is {} continuation){
+                    independentPendingPath=null;
+                    var index=WalkingSteering.RejoinIndex(self.Position,continuation,IndependentTraversableConnector);
+                    if(index<0){
+                        independentPath=null;independentSearch=CreateIndependentSearch(self.Position,independentGoal,independentRange);
+                        independentPlanningSince=now;independentPhaseTimer.SetPlanning(true,now);
+                        independentWalkStatus="Reconnecting the route from your position";return;
+                    }
+                    independentPath=continuation;independentWaypoint=index;independentCheckedWaypoint=-1;
+                }
                 else if(independentSearch!=null){independentProgressAt=now;independentWalkStatus=independentEscortWaypoint?$"Following Torgal · checking terrain · {CollisionRouteSearch.Horizontal(self.Position,independentGoal):F0} yalms to waypoint":independentSearch.PlanningActivity;independentPhaseTimer.SetPlanning(true,now);return;}
             }
             if(independentPath!=null)independentWaypoint=WalkingSteering.AdvanceWaypoint(self.Position,independentPath,independentWaypoint,IndependentTraversableConnector,independentPrevious);
@@ -378,9 +388,10 @@ public sealed partial class Plugin
                 RecordNavigationObstruction(self.Position,target,blockedAt,stalled);independentPhaseTimer.SetPlanning(true,now);independentPlanningSince=now;
                 independentSearch=CreateIndependentSearch(self.Position,independentGoal,independentRange);independentPath=null;independentProgressAt=now;
                 TraceKeyboundRun(independentNavigationRun,"route-replan",$"Attempt {independentReplans}; avoiding obstacle {blockedAt}; target {target}; position {self.Position}; stalled {stalled}; no clearance-safe connector {noConnector}; input reads {independentInputReads}, overrides {independentInputOverrides}","companion-navigation",false);
-                if(stalled){
+                if(stalled&&independentReplans>1&&!independentRetreats.Any(p=>Vector3.DistanceSquared(p,self.Position)<=36)){
                     var retreat=WalkingBacktrack.Build(self.Position,independentWalkedPoints,IndependentClearConnector);
                     if(retreat.Length>1){
+                        independentRetreats.Add(self.Position);
                         independentSearch=null;independentPath=retreat;independentWaypoint=1;independentCheckedWaypoint=-1;
                         independentBacktracking=true;independentBacktrackUntil=now.AddSeconds(6);independentHeading=null;
                         independentLastProgress=self.Position;independentProgressAt=now;independentPhaseTimer.SetPlanning(false,now);

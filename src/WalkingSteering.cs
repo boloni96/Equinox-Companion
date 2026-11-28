@@ -59,6 +59,15 @@ internal static class WalkingSteering
         var t=Math.Clamp(Vector3.Dot(point-before,motion)/length,0,1);
         return Vector3.DistanceSquared(point,before+motion*t)<=.0625f;
     }
+    public static int RejoinIndex(Vector3 position,Vector3[] path,Func<Vector3,Vector3,bool> clear){
+        var best=-1;var nearest=2.2f;
+        for(var i=0;i<path.Length;i++){
+            var d=Vector3.Distance(position,path[i]);
+            if(d>nearest||d>.05f&&!clear(position,path[i]))continue;
+            nearest=d;best=i;
+        }
+        return best;
+    }
     public static Vector3[]? JoinContinuation(Vector3[] path,Vector3[] continuation){
         if(path.Length==0||continuation.Length<2)return null;
         // A ready full route can repeat the verified prefix already being walked.
