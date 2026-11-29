@@ -116,7 +116,11 @@ public sealed partial class Plugin
         var slot=CurrentLoginServiceAccount();
         if(slot>=0 && observedKey==null)registrationChoices[(RegistrationScope,slot)]=(personId,accountId);
         nextSync=default;nextRosterRead=default;registrationWindow.IsOpen=false;minimizedLaunchers.Remove("New Character");
-        PrintEquinox($"[Equinox] Sending {snapshot.Actor.Name} to your Journal. It will retry automatically if the connection is unavailable.");
+        var person=config.SharedRoster?.People.FirstOrDefault(p=>p.Id==personId);
+        var displayPerson=person?.Name??registration.PersonName;
+        var displayAccount=person?.Accounts?.FirstOrDefault(a=>a.Id==accountId)?.Name
+            ??person?.Characters.FirstOrDefault(c=>c.AccountId==accountId)?.Account??registration.AccountName;
+        PrintEquinox($"[Equinox] Sending {snapshot.Actor.Name} to your Journal · {(string.IsNullOrWhiteSpace(displayPerson)?personId:displayPerson)} / {(string.IsNullOrWhiteSpace(displayAccount)?accountId:displayAccount)}. It will retry automatically if the connection is unavailable.");
     }
     private sealed class NewCharacterWindow:Window
     {
