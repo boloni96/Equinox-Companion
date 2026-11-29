@@ -15,6 +15,14 @@ public sealed partial class Plugin
     private Actor? registrationMatchedActor;
     private ulong[] registrationList=[];
     private string registrationListScope="";
+    private int registrationListSlot=-1;
+    private SharedRoster? registrationListRoster;
+    private readonly Dictionary<(string Scope,int Slot),HashSet<string>> registrationSlots=[];
+    private void RememberRegistrationMember(string scope,int slot,string character){
+        if(scope.Length!=64||slot is <0 or >15||string.IsNullOrEmpty(character))return;
+        if(!registrationSlots.TryGetValue((scope,slot),out var members))registrationSlots[(scope,slot)]=members=[];
+        members.Add(character);
+    }
     private DateTimeOffset nextRegistrationMatch;
     private SharedCharacter? registrationMatchedCharacter;
     private readonly HashSet<string> registrationNotified=[];
@@ -41,6 +49,8 @@ public sealed partial class Plugin
         if(!ReferenceEquals(registrationMatchedRoster,roster)||registrationMatchedActor!=actor){
             registrationMatchedCharacter=CharacterRegistrationPolicy.Find(roster,actor);
             registrationMatchedRoster=roster;registrationMatchedActor=actor;
+            if(registrationMatchedCharacter is {} member)
+                RememberRegistrationMember(RegistrationScope,CurrentLoginServiceAccount(),member.Id);
         }
         var known=registrationMatchedCharacter;
         RecordPerformanceElapsed("Registration: roster match",measured);
@@ -61,7 +71,8 @@ public sealed partial class Plugin
         if(string.IsNullOrEmpty(key))key=observed;
         if((observed.Length==0 || key==observed) &&
             CharacterRegistrationPolicy.Destination(roster,key,RegistrationScope,config.ObservedCharacterAccountKeys,
-                Player.ContentId,registrationListScope==RegistrationScope?registrationList:null) is {} destination){
+                Player.ContentId,registrationListScope==RegistrationScope?registrationList:null,
+                registrationSlots.GetValueOrDefault((RegistrationScope,CurrentLoginServiceAccount()))) is {} destination){
             SubmitCharacterRegistration(destination.Person,destination.Account,observedKey:key);return;
         }
         if(!registrationDeferred)registrationWindow.IsOpen=true;

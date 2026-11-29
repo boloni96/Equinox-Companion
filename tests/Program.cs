@@ -1094,6 +1094,9 @@ Check("registration identifies other Person",CharacterRegistrationPolicy.Destina
 Check("new character alongside known service account",CharacterRegistrationPolicy.Destination(registrationRoster,"",newId:101,visibleCharacters:[100,101])?.ToString(),("her","main").ToString());
 Check("another character list is insufficient",CharacterRegistrationPolicy.Destination(registrationRoster,"",newId:101,visibleCharacters:[100])?.ToString(),null);
 Check("list contradicting account fingerprint needs picker",CharacterRegistrationPolicy.Destination(registrationRoster,new string('b',64),newId:101,visibleCharacters:[100,101])?.ToString(),null);
+Check("same client remembered slot registers after logout",CharacterRegistrationPolicy.Destination(registrationRoster,"",slotWitnesses:new HashSet<string>{"c1"})?.ToString(),("her","main").ToString());
+Check("switched slot resolves its own account",CharacterRegistrationPolicy.Destination(registrationRoster,"",slotWitnesses:new HashSet<string>{"c2"})?.ToString(),("him","his").ToString());
+Check("conflicting slot history keeps picker",CharacterRegistrationPolicy.Destination(registrationRoster,"",slotWitnesses:new HashSet<string>{"c1","c2"})?.ToString(),null);
 Check("registration missing identity asks in game",CharacterRegistrationPolicy.Destination(registrationRoster,"")?.ToString(),null);
 Check("registration ambiguous account never guessed",CharacterRegistrationPolicy.Destination(registrationRoster with {People=[..registrationRoster.People,new("third","Third",[new("c3","Third","Rafflesia","Dynamis","North America","Other",[],AccountId:"other",GameAccountKey:new string('a',64))])]},new string('a',64))?.ToString(),null);
 Check("registration stable content identity survives rename",CharacterRegistrationPolicy.Find(registrationRoster,new("100","Renamed",410,410,"Rafflesia"))?.Id,"c1");

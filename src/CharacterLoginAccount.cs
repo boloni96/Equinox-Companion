@@ -127,6 +127,10 @@ public sealed partial class Plugin
     {
         var lobby = AgentLobby.Instance();
         var index=lobby != null ? (int)lobby->ServiceAccountIndex : -1;
+        // The ready list identifies the slot used to enter this specific character.
+        if(Player.IsLoaded && Client.IsLoggedIn && registrationListScope==LoginPairingScope() &&
+            registrationListSlot is >=0 and <=15 && registrationList.Contains(Player.ContentId))
+            return registrationListSlot;
         if(index is >=0 and <=15)return index;
         // Lobby selection can be cleared after entering the game. Recover only
         // from this loaded character's observed slot, scoped to the pairing.
@@ -221,8 +225,26 @@ public sealed partial class Plugin
             }
             contentIds = ids.ToArray();
             if(TryReadCurrentLoginCharacters(out var unlocked)){
+                var refreshMembers=registrationListScope!=LoginPairingScope() || registrationListSlot!=lobby->ServiceAccountIndex ||
+                    !ReferenceEquals(registrationListRoster,roster) || !registrationList.SequenceEqual(unlocked);
+                registrationListRoster=roster;
                 registrationListScope=LoginPairingScope();
                 registrationList=unlocked;
+                registrationListSlot=lobby->ServiceAccountIndex;
+                if(refreshMembers&&roster!=null){
+                    foreach(var entry in entries){
+                        var listed=entry.Value;
+                        if(listed==null || !unlocked.Contains(listed->ContentId) ||
+                            (listed->LoginFlags & CharaSelectCharacterEntryLoginFlags.Locked)!=0)continue;
+                        var world=DataManager.GetExcelSheet<Lumina.Excel.Sheets.World>().GetRowOrDefault(listed->HomeWorldId)?.Name.ToString();
+                        if(string.IsNullOrEmpty(world))continue;
+                        var id=listed->ContentId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        var actor=new Actor(id,listed->NameString,listed->HomeWorldId,listed->HomeWorldId,world,world);
+                        if(CharacterRegistrationPolicy.Find(roster,actor) is {} knownMember &&
+                            (string.IsNullOrEmpty(knownMember.ContentId)||knownMember.ContentId==id))
+                            RememberRegistrationMember(registrationListScope,registrationListSlot,knownMember.Id);
+                    }
+                }
             }
             ObserveLoginAccountList(contentIds);
         }

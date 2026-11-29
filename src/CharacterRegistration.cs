@@ -29,17 +29,17 @@ public static class CharacterRegistrationPolicy
         return stableCount==1?stable:nameCount==1?named:null;
     }
     public static (string Person,string Account)? Destination(SharedRoster roster,string key,
-        string scope="",IReadOnlyDictionary<string,string>? localKeys=null,ulong newId=0,ulong[]? visibleCharacters=null)
+        string scope="",IReadOnlyDictionary<string,string>? localKeys=null,ulong newId=0,ulong[]? visibleCharacters=null,IReadOnlySet<string>? slotWitnesses=null)
     {
         var hasKey=Regex.IsMatch(key??"","^[a-f0-9]{64}$");
         var sameList=newId!=0 && visibleCharacters?.Contains(newId)==true;
-        if(!hasKey&&!sameList)return null;
+        if(!hasKey&&!sameList&&slotWitnesses is not {Count:>0})return null;
         var matches=new HashSet<(string Person,string Account)>();
         foreach(var person in roster.People)foreach(var character in person.Characters){
             var local=scope.Length==64 && character.ContentId.Length>0
                 ?localKeys?.GetValueOrDefault(scope+":"+character.ContentId):null;
             var fromList=sameList && ulong.TryParse(character.ContentId,out var id) && visibleCharacters!.Contains(id);
-            if(!fromList && !(hasKey&&(character.GameAccountKey==key||local==key)))continue;
+            if(!fromList && slotWitnesses?.Contains(character.Id)!=true && !(hasKey&&(character.GameAccountKey==key||local==key)))continue;
             if(string.IsNullOrEmpty(character.AccountId))return null;
             if(hasKey && ((!string.IsNullOrEmpty(local)&&local!=key) ||
                 (!string.IsNullOrEmpty(character.GameAccountKey)&&character.GameAccountKey!=key)))return null;
