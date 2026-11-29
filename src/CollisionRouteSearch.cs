@@ -135,7 +135,9 @@ public sealed class CollisionRouteSearch
     }
     private static List<Vector3> Trail(Node? node){var p=new List<Vector3>();for(var n=node;n!=null;n=n.Previous)p.Add(n.Point);p.Reverse();return p;}
     private void Rejected(Vector3 point){rejected.Enqueue(point);if(rejected.Count>128)rejected.Dequeue();}
-    public CollisionRouteSearch(IWalkingCollision collision,Vector3 start,Vector3 goal,float range,float spacing=1f,float heuristicWeight=4f,NavigationRoadRoute? roads=null,bool bidirectional=true,IReadOnlyList<Vector3>? streetGuide=null,Func<Func<NavigationRoadRoute?>,Task<NavigationRoadRoute?>>? mapDetourWorker=null,Func<Vector3,bool>? arrival=null,bool narrowApproach=false)
+    private Task<Vector3[]?>? surfaceGuideTask;
+    private long surfaceGuideStarted;
+    public CollisionRouteSearch(IWalkingCollision collision,Vector3 start,Vector3 goal,float range,float spacing=1f,float heuristicWeight=4f,NavigationRoadRoute? roads=null,bool bidirectional=true,IReadOnlyList<Vector3>? streetGuide=null,Func<Func<NavigationRoadRoute?>,Task<NavigationRoadRoute?>>? mapDetourWorker=null,Func<Vector3,bool>? arrival=null,bool narrowApproach=false,Func<Vector3[]?>? geometryGuide=null)
     {
         this.narrowApproach=narrowApproach;
         this.arrival=arrival;
@@ -172,6 +174,8 @@ public sealed class CollisionRouteSearch
                 }
             }
         }
+        if(geometryGuide!=null && streetGuide==null && Vector3.Distance(origin,goal)>=6)
+        { surfaceGuideStarted=Environment.TickCount64; surfaceGuideTask=Task.Run(geometryGuide); }
         active=forward;
     }
     public void Advance(double milliseconds=1.5,int edgeBudget=24,CancellationToken cancellation=default)
@@ -181,6 +185,16 @@ public sealed class CollisionRouteSearch
         try{
             while(edgeBudget-->0&&clock.Elapsed.TotalMilliseconds<milliseconds){
                 cancellation.ThrowIfCancellationRequested();
+                if(surfaceGuideTask is {IsCompleted:false} && Environment.TickCount64-surfaceGuideStarted<50) return;
+                if(surfaceGuideTask?.IsCompleted==true){
+                    var surface=surfaceGuideTask;surfaceGuideTask=null;
+                    if(surface.IsFaulted){ _=surface.Exception; }
+                    else if(surface.IsCompletedSuccessfully && surface.Result is {Length:>0} guide &&
+                        committedRoadEnd==null && verifiedPrefix==null && forward.Closed.Count==0 && directPoints==0){
+                        directApproach=null;roadDetourTask=null;rebasingRoadGuide=false;
+                        roadSeed=new(collision,origin,guide,preserveBends:true,matchHeight:true);
+                    }
+                }
                 if(directApproach is {} direct){
                     direct.Step();directPoints=direct.Points.Length;directStopReason=direct.Reason;
                     if(direct.Arrived){Path=direct.Points;directApproach=null;return;}

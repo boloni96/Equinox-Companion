@@ -58,7 +58,7 @@ public sealed partial class Plugin
     {
         BeginPerformanceFrame();
         var started=Stopwatch.GetTimestamp();
-        try{UpdateCore(framework);PumpConfiguration();}
+        try{UpdateCore(framework);PumpConfiguration();WarmTerritorySurface();}
         finally{maxUpdateMs=Math.Max(maxUpdateMs,Stopwatch.GetElapsedTime(started).TotalMilliseconds);RecordPerformanceElapsed("Update",started); }
     }
     private void Draw()

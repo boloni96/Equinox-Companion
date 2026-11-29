@@ -1,0 +1,47 @@
+using System.Numerics;
+using EquinoxCompanion;
+
+internal static class TerritoryGeometryTests
+{
+    public static void Run()
+    {
+        var map=new TerritorySurfaceMap();
+        void Strip(int x,int z,int width,int length,int y,int rise=0)
+        {
+            Vector3 a=new(x,y,z), b=new(x+width,y,z), c=new(x+width,y+rise,z+length), d=new(x,y+rise,z+length);
+            map.AddTriangle(a,b,c); map.AddTriangle(c,d,a);
+        }
+        Strip(0,0,4,8,0); Strip(0,0,4,4,6);
+        Vector3 ground=new(2,0,2), upper=new(2,6,2);
+        if(map.Top(ground)!=6 || map.FloorGuide(ground,upper)!=null) throw new Exception("Stacked decks require a connection");
+        Strip(4,6,4,2,0); Strip(6,-2,2,8,6,-6); Strip(0,-2,8,2,6);
+        var guide=map.FloorGuide(ground,upper);
+        if(guide==null || !guide.Any(p=>p.X>=6 && p.Y is >0 and <6)) throw new Exception("Missing ramp detour");
+        map.AddTriangle(new(3,0,0),new(3,3,0),new(3,0,4));
+        if(!map.CrossesWall(new(2,1,1),new(4,1,1)) || map.CrossesWall(new(2,7,1),new(4,7,1)))
+            throw new Exception("Wall separation by height");
+        using var bytes=new MemoryStream();
+        using(var writer=new BinaryWriter(bytes,System.Text.Encoding.UTF8,true)) map.Write(writer);
+        bytes.Position=0;
+        if(TerritorySurfaceMap.Read(new BinaryReader(bytes)).FloorGuide(ground,upper)==null) throw new Exception("Lost floor connection on reload");
+        using var pcb=new MemoryStream();
+        using(var w=new BinaryWriter(pcb,System.Text.Encoding.UTF8,true))
+        {
+            w.Write(new byte[4]);w.Write(4);w.Write(new byte[48]);
+            w.Write((ushort)0);w.Write((ushort)1);w.Write((ushort)3);w.Write((ushort)0);
+            foreach(var point in new[]{Vector3.Zero,new Vector3(8,0,0),new Vector3(0,0,8)})
+            { w.Write(point.X);w.Write(point.Y);w.Write(point.Z); }
+            w.Write(new byte[]{0,1,2});w.Write(new byte[9]);
+        }
+        var placed=new TerritorySurfaceMap();
+        TerritoryCollisionFiles.AddMesh(placed,pcb.ToArray(),[Matrix4x4.CreateTranslation(0,12,0)]);
+        if(placed.Top(new(2,0,2))!=12 || placed.Clear(new(2,10,2),new(2,14,2)))
+            throw new Exception("Placed object collision file must preserve world-space height");
+        var blockedTarget=new AirObstacle();
+        var search=new FlightRouteSearch(blockedTarget,new(-32,4,0),new(8,4,0),cruise:true);
+        for(int i=0;i<100 && search.Path==null && search.Error.Length==0;i++) search.Advance(10,512);
+        if(search.Path is not {Length:>1} path || search.Expanded>=100 ||
+            path.Zip(path.Skip(1)).Any(e=>!blockedTarget.Clear(e.First,e.Second))) throw new Exception("Blocked intermediate flight goal");
+        Console.WriteLine("Cached floors, connected ramp and obstructed cruise waypoint passed.");
+    }
+}

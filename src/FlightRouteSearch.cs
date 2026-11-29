@@ -9,11 +9,14 @@ internal sealed class FlightRouteSearch
     private readonly IFlightCollision collision;private readonly Vector3 start,goal;
     private readonly PriorityQueue<Node,float> open=new();private readonly Dictionary<Cell,float> costs=[];private readonly HashSet<Cell> closed=[];
     private static readonly Vector3[] directions=(from x in new[]{-1,0,1} from y in new[]{-1,0,1} from z in new[]{-1,0,1} where x!=0||y!=0||z!=0 select new Vector3(x,y,z)*4).ToArray();
+    private readonly bool cruise;
+    private readonly Vector3 forward;
     private Node? expanding;private int neighbor;
     public Vector3[]? Path {get;private set;}
     public string Error {get;private set;}="";
     public int Expanded=>closed.Count;
-    public FlightRouteSearch(IFlightCollision collision,Vector3 start,Vector3 goal){
+    public FlightRouteSearch(IFlightCollision collision,Vector3 start,Vector3 goal,bool cruise=false){
+        this.cruise=cruise;var delta=goal-start;delta.Y=0;forward=delta.LengthSquared()>0?Vector3.Normalize(delta):Vector3.Zero;
         this.collision=collision;this.start=start;this.goal=goal;
         if(!Finite(start)||!Finite(goal)||Vector3.Distance(start,goal)>2048)throw new InvalidOperationException("Flight destination is invalid or exceeds 2048 yalms.");
         var n=new Node(new(0,0,0),start,0,null);open.Enqueue(n,Vector3.Distance(start,goal));costs[n.Cell]=0;
@@ -28,6 +31,12 @@ internal sealed class FlightRouteSearch
                 closed.Add(n.Cell);if(closed.Count>48000){Error="Flight search limit reached.";return;}
                 if(Vector3.Distance(n.Point,goal)<=7&&collision.Clear(n.Point,goal)){
                     var path=new List<Vector3>{goal};for(var p=n;p!=null;p=p.Previous)path.Add(p.Point);path.Reverse();Path=path.ToArray();return;
+                }
+                // Intermediate targets only need forward progress. A cliff may occupy
+                // the requested point while a connected corridor passes above it.
+                if(cruise && Vector3.Dot(n.Point-start,forward)>=24){
+                    var points=new List<Vector3>();for(var p=n;p!=null;p=p.Previous)points.Add(p.Point);
+                    points.Reverse();Path=points.ToArray();return;
                 }
                 expanding=n;neighbor=0;
             }

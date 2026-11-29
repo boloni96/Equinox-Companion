@@ -1338,6 +1338,8 @@ public sealed partial class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        surfaceBuildCancellation?.Cancel();
+        surfaceBuildCancellation?.Dispose();
         SetGardenDialoguePause(false);
         StopCelebrationCheck();
         DisposeQuestTools();

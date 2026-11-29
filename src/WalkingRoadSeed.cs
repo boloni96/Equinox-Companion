@@ -2,7 +2,7 @@ using System.Numerics;
 namespace EquinoxCompanion;
 // Validate the map's road line as small supported steps before expanding a grid.
 // Artwork supplies X/Z only. Ground height and every connection come from geometry.
-internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,IReadOnlyList<Vector3> guide,bool preserveBends=false)
+internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,IReadOnlyList<Vector3> guide,bool preserveBends=false,bool matchHeight=false)
 {
     private readonly List<Vector3> points=[start];
     private const int MaxSamples=4097;
@@ -55,7 +55,12 @@ internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,
         if(next>=guide.Count||points.Count>=MaxSamples){StopReason=next>=guide.Count?"Guide completed":"Step limit reached";Finished=true;return;}
         if(!preserveBends&&TryShortcut())return;
         var current=points[^1];var delta=guide[next]-current;delta.Y=0;
-        if(delta.Length()<.1f){next++;return;}
+        if(delta.Length()<.1f){
+            if(matchHeight && MathF.Abs(current.Y-guide[next].Y)>1.25f){
+                Finished=true;BlockedPoint=guide[next];StopReason="Surface guide reaches a different floor";return;
+            }
+            next++;return;
+        }
         var probe=current+Vector3.Normalize(delta)*MathF.Min(.5f,delta.Length());
         if(!collision.Ground(probe,out var floor)){BlockedPoint=probe;StopReason=$"Ground unavailable at {probe}";Finished=true;return;}
         if(MathF.Abs(floor.Y-current.Y)>.45f){BlockedPoint=floor;StopReason=$"Step height rejected from {current} to {floor}";Finished=true;return;}

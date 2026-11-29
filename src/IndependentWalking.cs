@@ -51,7 +51,9 @@ public sealed partial class Plugin
         Func<Vector3,bool>? arrival=targetPosition is {} position?p=>InteractionApproachPolicy.WithinDistance(p,position,limit)&&independentCollision.InteractionVisible(p,position):null;
         if(independentEscortWaypoint)arrival=p=>CollisionRouteSearch.Horizontal(p,goal)<=range && MathF.Abs(p.Y-goal.Y)<=1.2f;
         if(independentObjectRangeArrival)arrival=p=>ObjectApproachReached(p,goal,range);
-        return new(new AvoidStalledTargets(new GameWalkingCollision(cacheGround:true,roadGuide:independentGeometryOnly?null:independentRoadGuide),independentBlockedTargets.ToArray()),start,goal,range,independentBlockedTargets.Count>0&&Vector3.Distance(start,goal)<12?.5f:1f,roads:independentGeometryOnly||independentFullRoute?null:independentRoadRoute,streetGuide:street,arrival:arrival,narrowApproach:independentGeometryOnly&&Vector3.Distance(start,goal)<=30);
+        var surface = independentEscortWaypoint ? null : SurfaceMap;
+        var road = independentGeometryOnly ? null : independentRoadGuide;
+        return new(new AvoidStalledTargets(new GameWalkingCollision(cacheGround:true,roadGuide:independentGeometryOnly?null:independentRoadGuide),independentBlockedTargets.ToArray()),start,goal,range,independentBlockedTargets.Count>0&&Vector3.Distance(start,goal)<12?.5f:1f,roads:independentGeometryOnly||independentFullRoute?null:independentRoadRoute,streetGuide:street,geometryGuide:surface==null?null:()=>surface.FloorGuide(start,goal,road==null?null:road.Penalty),arrival:arrival,narrowApproach:independentGeometryOnly&&Vector3.Distance(start,goal)<=30);
     }
     private bool ObjectApproachReached(Vector3 position,Vector3 target,float range)=>InteractionApproachPolicy.WithinDistance(position,target,range)&&!CollisionRouteSearch.HasStackedFloors(independentCollision,position,target);
     private bool IndependentTraversableConnector(Vector3 from,Vector3 to)=>AvoidStalledTargets.ClearOfBlocked(from,to,independentBlockedTargets)&&independentCollision.Traverse(from,to);
@@ -164,6 +166,7 @@ public sealed partial class Plugin
             StopIndependentWalk("Destination changed");
         }
         var distance=Vector3.Distance(self.Position,destination);
+        if (!directOnly && !escortWaypoint) PrepareTerritorySurface();
         var requestedFlight=preferFlight&&allowFlight&&distance>12;
         var airborne=Conditions[ConditionFlag.InFlight];
         if(requestedFlight||FlightNavigationPolicy.Prefer(Control.CanFly,allowFlight,airborne,distance)){
