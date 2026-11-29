@@ -220,6 +220,10 @@ public sealed partial class Plugin
                     ids.Add(character->ContentId);
             }
             contentIds = ids.ToArray();
+            if(TryReadCurrentLoginCharacters(out var unlocked)){
+                registrationListScope=LoginPairingScope();
+                registrationList=unlocked;
+            }
             ObserveLoginAccountList(contentIds);
         }
         if (roster is null) return characterAccountScope;

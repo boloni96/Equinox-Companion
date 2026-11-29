@@ -28,10 +28,23 @@ public static class CharacterRegistrationPolicy
         }
         return stableCount==1?stable:nameCount==1?named:null;
     }
-    public static (string Person,string Account)? Destination(SharedRoster roster,string key)
+    public static (string Person,string Account)? Destination(SharedRoster roster,string key,
+        string scope="",IReadOnlyDictionary<string,string>? localKeys=null,ulong newId=0,ulong[]? visibleCharacters=null)
     {
-        if(!Regex.IsMatch(key??"","^[a-f0-9]{64}$"))return null;
-        var matches=roster.People.SelectMany(p=>p.Characters.Where(c=>c.GameAccountKey==key&&!string.IsNullOrWhiteSpace(c.AccountId)).Select(c=>(Person:p.Id,Account:c.AccountId))).Distinct().Take(2).ToArray();
-        return matches.Length==1?matches[0]:null;
+        var hasKey=Regex.IsMatch(key??"","^[a-f0-9]{64}$");
+        var sameList=newId!=0 && visibleCharacters?.Contains(newId)==true;
+        if(!hasKey&&!sameList)return null;
+        var matches=new HashSet<(string Person,string Account)>();
+        foreach(var person in roster.People)foreach(var character in person.Characters){
+            var local=scope.Length==64 && character.ContentId.Length>0
+                ?localKeys?.GetValueOrDefault(scope+":"+character.ContentId):null;
+            var fromList=sameList && ulong.TryParse(character.ContentId,out var id) && visibleCharacters!.Contains(id);
+            if(!fromList && !(hasKey&&(character.GameAccountKey==key||local==key)))continue;
+            if(string.IsNullOrEmpty(character.AccountId))return null;
+            if(hasKey && ((!string.IsNullOrEmpty(local)&&local!=key) ||
+                (!string.IsNullOrEmpty(character.GameAccountKey)&&character.GameAccountKey!=key)))return null;
+            matches.Add((person.Id,character.AccountId));
+        }
+        return matches.Count==1?matches.Single():null;
     }
 }

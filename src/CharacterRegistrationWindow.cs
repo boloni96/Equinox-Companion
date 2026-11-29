@@ -13,6 +13,9 @@ public sealed partial class Plugin
     private DateTimeOffset registrationStartedAt;
     private SharedRoster? registrationMatchedRoster;
     private Actor? registrationMatchedActor;
+    private ulong[] registrationList=[];
+    private string registrationListScope="";
+    private DateTimeOffset nextRegistrationMatch;
     private SharedCharacter? registrationMatchedCharacter;
     private readonly HashSet<string> registrationNotified=[];
     private bool RegistrationNeedsRoster => Player.IsLoaded && (registrationSession!=config.PairingKey+":"+Player.ContentId || registrationFreshKey!=config.PairingKey || registrationWindow.IsOpen || DiscoveryReads().Kind("character.registered").Any(e=>e.Kind=="character.registered"&&e.Actor.ContentId==Player.ContentId.ToString()&&e.Registration?.PairingScope==RegistrationScope&&!registrationNotified.Contains(e.Id)));
@@ -51,17 +54,26 @@ public sealed partial class Plugin
         registrationSnapshot=reads.Kind("character.updated").LastOrDefault(e=>e.Kind=="character.updated"&&e.Actor.ContentId==actor.ContentId&&e.At>=registrationStartedAt&&e.At>=characterReadyAt.AddSeconds(-15)&&SyncValidation.CharacterReady(e.Character));
         RecordPerformanceElapsed("Registration: character history",measured);
         if(registrationSnapshot is null)return;
-        if(CharacterRegistrationPolicy.Destination(roster,registrationSnapshot.Character!.AccountKey) is {} destination){SubmitCharacterRegistration(destination.Person,destination.Account);return;}
+        if(now<nextRegistrationMatch)return;
+        nextRegistrationMatch=now.AddSeconds(1);
+        var key=registrationSnapshot.Character!.AccountKey;
+        var observed=config.ObservedCharacterAccountKeys.GetValueOrDefault(RegistrationScope+":"+actor.ContentId,"");
+        if(string.IsNullOrEmpty(key))key=observed;
+        if((observed.Length==0 || key==observed) &&
+            CharacterRegistrationPolicy.Destination(roster,key,RegistrationScope,config.ObservedCharacterAccountKeys,
+                Player.ContentId,registrationListScope==RegistrationScope?registrationList:null) is {} destination){
+            SubmitCharacterRegistration(destination.Person,destination.Account,observedKey:key);return;
+        }
         if(!registrationDeferred)registrationWindow.IsOpen=true;
     }
-    private void SubmitCharacterRegistration(string personId,string accountId,string personName="",string accountName="")
+    private void SubmitCharacterRegistration(string personId,string accountId,string personName="",string accountName="",string? observedKey=null)
     {
         var snapshot=registrationSnapshot;
         if(snapshot is null||!Player.IsLoaded||snapshot.Actor.ContentId!=Player.ContentId.ToString()||registrationSession!=config.PairingKey+":"+Player.ContentId)return;
         var world=DataManager.GetExcelSheet<Lumina.Excel.Sheets.World>().GetRowOrDefault(snapshot.Actor.HomeWorldId);
         var dc=world?.LogicalDc();
         var region=dc?.Region.RowId switch {1=>"Japan",2=>"North America",3=>"Europe",4=>"Oceania",_=>""};
-        var registration=new CharacterRegistration(personId,accountId,personName.Trim(),accountName.Trim(),snapshot.Character?.AccountKey??"",dc?.Name.ToString()??"",region,RegistrationScope);
+        var registration=new CharacterRegistration(personId,accountId,personName.Trim(),accountName.Trim(),observedKey??snapshot.Character?.AccountKey??"",dc?.Name.ToString()??"",region,RegistrationScope);
         if(!CharacterRegistrationPolicy.Valid(registration))return;
         KeepDiscovery(snapshot with {Id=Guid.NewGuid().ToString("N"),Kind="character.registered",At=DateTimeOffset.UtcNow,Registration=registration},true);
         nextSync=default;nextRosterRead=default;registrationWindow.IsOpen=false;minimizedLaunchers.Remove("New Character");
