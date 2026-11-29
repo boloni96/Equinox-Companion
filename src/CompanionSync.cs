@@ -87,7 +87,7 @@ public sealed partial class CompanionSync : IDisposable
             // Inventory pages refresh independently; never hold fresh house/profile data behind them.
             rosterETag = response.Headers.ETag?.ToString();
             rosterETagKey = key;
-            return WithRosterReceipt(new(roster, "Shared profiles updated."),response);
+            return WithRosterReceipt(new(SharedHousingEligibility.ShareEstateRecords(roster), "Shared profiles updated."),response);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException or ProfileReadException or IOException)
         { return new(null, ProfileFailure("Shared profiles",ex)+"; showing saved copy."); }

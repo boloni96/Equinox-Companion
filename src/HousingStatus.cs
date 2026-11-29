@@ -16,7 +16,7 @@ public static class HousingStatus
         if (estate.Address is null || estate.House is null) return null;
         // An observed owned-estate association identifies an owner or FC member.
         var members = discoveries.Where(d => d.Kind == "house.discovered" && d.Address?.HouseId == estate.Address.HouseId &&
-            d.House?.Type == estate.House.Type && SyncValidation.ActorReady(d.Actor) &&
+            d.House?.Evidence=="owned-estate-id" && d.House.Type == estate.House.Type && SyncValidation.ActorReady(d.Actor) &&
             (estate.House.Type == "Private house" ? d.Actor.ContentId == estate.Actor.ContentId :
              estate.House.FreeCompany is not null && d.House.FreeCompany?.Id == estate.House.FreeCompany.Id))
             .Select(d => d.Actor.ContentId).ToHashSet();

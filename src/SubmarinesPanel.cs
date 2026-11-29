@@ -62,10 +62,10 @@ public sealed partial class Plugin
         var (direct,caches,supplies)=index;
         var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         FleetAttention Attention(SharedCharacter c){
-            caches.TryGetValue(c.Id,out var cache);if(cache?.Data.FcId!=c.FcId||c.FcMember==false)cache=null;
+            var cache=index.FleetCache(c);
             direct.TryGetValue(c.FcId,out var fleet);if(c.FcMember==false)fleet=null;
             supplies.TryGetValue(c.Id,out var supplied);
-            return SubmarineAttention.Evaluate(fleet?.Submarines.Select(x=>x.ReturnTime).ToArray()??cache?.Data.Submarines.Select(x=>x.ReturnTime).ToArray()??[],fleet?.Submarines.Select(x=>x.NeedsRepair).ToArray()??[],SubmarineSupplyStatus.Select(c.FcId,supplied,cache),fleet?.Slots,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve);
+            return SubmarineAttention.Evaluate(fleet?.Submarines.Select(x=>x.ReturnTime).ToArray()??cache?.Data.Submarines.Select(x=>x.ReturnTime).ToArray()??[],fleet?.Submarines.Select(x=>x.NeedsRepair).ToArray()??[],SubmarineSupplyStatus.Select(c.FcId,supplied,caches.GetValueOrDefault(c.Id)),fleet?.Slots,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve);
         }
         var attention=submarineAttentionCache.Get(index,$"{now}:{config.SubmarineFuelReserve}:{config.SubmarineRepairReserve}:{config.SubmarineSpaceReserve}",Environment.TickCount64,
             ()=>(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters).GroupBy(c=>c.Id).ToDictionary(g=>g.Key,g=>Attention(g.First())));
@@ -78,14 +78,14 @@ public sealed partial class Plugin
         {
             if(!ImGui.BeginTabItem(person.Name.Replace("##","")+"###submarine-person-"+person.Id))continue;
             var accounts=submarineAccountCache.Get(index,$"{person.Id}:{Player.ContentId}:{config.HouseCharactersFirst}",Environment.TickCount64,
-                ()=>OrderedSharedCharacters(person).Where(c=>c.FcMember!=false&&direct.ContainsKey(c.FcId)||caches.ContainsKey(c.Id)||supplies.ContainsKey(c.Id)).GroupBy(SharedCharacterGrouping.AccountKey).ToArray());
+                ()=>OrderedSharedCharacters(person).Where(c=>c.FcMember!=false&&(direct.ContainsKey(c.FcId)||index.CompanyCaches.ContainsKey(c.FcId))||caches.ContainsKey(c.Id)||supplies.ContainsKey(c.Id)).GroupBy(SharedCharacterGrouping.AccountKey).ToArray());
             var hasData=accounts.Length>0;
             ImGui.PushID(person.Id);
             ImGui.BeginChild("submarine-person-scroll",System.Numerics.Vector2.Zero);
             if(!hasData)ImGui.TextWrapped("No submarine or supply records for this person yet.");
             foreach(var account in accounts)
             {
-                var rows=account.Where(c=>c.FcMember!=false&&direct.ContainsKey(c.FcId)||caches.ContainsKey(c.Id)||supplies.ContainsKey(c.Id)).OrderBy(c=>Array.IndexOf(new[]{"Regulars","Floaters","Empty","Pending sync"},SharedCharacterGrouping.Group(c))).ToArray();
+                var rows=account.Where(c=>c.FcMember!=false&&(direct.ContainsKey(c.FcId)||index.CompanyCaches.ContainsKey(c.FcId))||caches.ContainsKey(c.Id)||supplies.ContainsKey(c.Id)).OrderBy(c=>Array.IndexOf(new[]{"Regulars","Floaters","Empty","Pending sync"},SharedCharacterGrouping.Group(c))).ToArray();
                 if(rows.Length==0)continue;
                 foreach(var c in rows)if(c.FcMember!=false&&direct.ContainsKey(c.FcId))represented.Add(c.FcId);
                 shown+=rows.Length;
@@ -95,8 +95,8 @@ public sealed partial class Plugin
                 {
                     ImGui.PushID(c.Id);
                     ImGui.SetNextItemOpen(false,ImGuiCond.Once);
-                    caches.TryGetValue(c.Id,out var cache);if(cache?.Data.FcId!=c.FcId||c.FcMember==false)cache=null;direct.TryGetValue(c.FcId,out var observed);if(c.FcMember==false)observed=null;
-                    supplies.TryGetValue(c.Id,out var supplyRecord);var supply=SubmarineSupplyStatus.Select(c.FcId,supplyRecord,cache);
+                    var cache=index.FleetCache(c);direct.TryGetValue(c.FcId,out var observed);if(c.FcMember==false)observed=null;
+                    supplies.TryGetValue(c.Id,out var supplyRecord);var supply=SubmarineSupplyStatus.Select(c.FcId,supplyRecord,caches.GetValueOrDefault(c.Id));
                     var returnTimes=(observed?.Submarines.Select(s=>s.ReturnTime)??cache?.Data.Submarines.Select(s=>s.ReturnTime)??[]).Where(t=>t>0).ToArray();
                     var timer=returnTimes.Length>0?" · "+VoyageTimer(returnTimes.Min()):"";
                     var status=attention[c.Id];

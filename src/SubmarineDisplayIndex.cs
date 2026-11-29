@@ -3,6 +3,13 @@ namespace EquinoxCompanion;
 public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direct,
     Dictionary<string,SharedCachedVoyage> Caches,Dictionary<string,SharedSubmarineSupplies> Supplies)
 {
+    public Dictionary<string,SharedCachedVoyage> CompanyCaches {get;}=Caches.Values
+        .Where(c=>!string.IsNullOrWhiteSpace(c.Data.FcId)&&c.Data.FcId!="0"&&c.Data.Submarines.Length>0)
+        .GroupBy(c=>c.Data.FcId).ToDictionary(g=>g.Key,g=>g.MaxBy(c=>c.ImportedAt)!);
+    public SharedCachedVoyage? FleetCache(SharedCharacter c){
+        if(c.FcMember==false)return null;
+        return CompanyCaches.GetValueOrDefault(c.FcId)??Caches.GetValueOrDefault(c.Id);
+    }
     // Single history pass and indexed character matching; no history scan per event.
     public static SubmarineDisplayIndex Build(SharedRoster? roster,IEnumerable<SyncEvent> history)
     {

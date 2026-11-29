@@ -10,11 +10,34 @@ public sealed record RosterResult(SharedRoster? Roster, string Status, bool NotM
 
 public static class SharedHousingEligibility
 {
+    public static SharedRoster ShareEstateRecords(SharedRoster roster)
+    {
+        var houses=roster.People.SelectMany(p=>p.Characters).SelectMany(c=>c.Houses)
+            .Concat(roster.GardenHouses??[]).Where(h=>h!=null&&!string.IsNullOrWhiteSpace(h.Id)).ToArray();
+        var entries=houses.Where(h=>h.LastEntry.HasValue)
+            .GroupBy(h=>(h.Id,h.GameHouseId,h.Type,h.World,h.FcId,h.OwnerName))
+            .ToDictionary(g=>g.Key,g=>g.Max(h=>h.LastEntry));
+        var companyHouses=houses.Where(h=>h.Type=="Free Company house"&&!string.IsNullOrWhiteSpace(h.FcId)&&h.FcId!="0")
+            .GroupBy(h=>(h.FcId,h.World)).Where(g=>g.Select(h=>h.Id).Distinct().Count()==1)
+            .ToDictionary(g=>g.Key,g=>g.MaxBy(h=>h.LastEntry)??g.First());
+        SharedCharacter Link(SharedCharacter c){
+            var linked=c.Houses;
+            if(c.FcMember!=false && companyHouses.TryGetValue((c.FcId,c.World),out var estate) &&
+                !linked.Any(h=>h.Type=="Free Company house"||h.Id==estate.Id))
+                linked=[..linked,estate];
+            var updated=linked.Select(h=>entries.TryGetValue((h.Id,h.GameHouseId,h.Type,h.World,h.FcId,h.OwnerName),out var last)
+                && last!=h.LastEntry?h with {LastEntry=last}:h).ToArray();
+            return updated.SequenceEqual(c.Houses)?c:c with {Houses=updated};
+        }
+        return roster with {People=roster.People.Select(p=>p with {Characters=p.Characters.Select(Link).ToArray()}).ToArray()};
+    }
+
     public static bool CountsForCharacter(SharedCharacter character, SharedHouse house, IEnumerable<SharedCharacter> roster)
     {
         if (!string.Equals(character.World.Trim(), house.World.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
         // FC houses are already linked to members by the website projection.
-        if (house.Type == "Free Company house") return true;
+        if (house.Type == "Free Company house") return character.FcMember!=false &&
+            (string.IsNullOrEmpty(house.FcId)||string.IsNullOrEmpty(character.FcId)||house.FcId==character.FcId);
         if (house.Type != "Private house" || string.IsNullOrWhiteSpace(house.OwnerName)) return false;
         bool Matches(SharedCharacter c) => string.Equals(c.Name.Trim(), house.OwnerName.Trim(), StringComparison.OrdinalIgnoreCase) &&
             string.Equals(c.World.Trim(), house.World.Trim(), StringComparison.OrdinalIgnoreCase);

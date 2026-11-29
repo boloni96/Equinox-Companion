@@ -4,6 +4,18 @@ internal static class Housing148Tests
 {
  [ModuleInitializer]internal static void Run(){
   void Check(bool b,string why){if(!b)throw new Exception("My Empire: "+why);}
+  var fcPlot=new SharedHouse("plot","10","Free Company house","HQ","World","Mist",1,1,"Small","Master","FC","Tag",DateTimeOffset.UnixEpoch,false,"42");
+  var fcMember=new SharedCharacter("m","Member","World","DC","Region","Main",[],FcMember:true,FcId:"42");
+  var tenant=fcMember with {Id="t",FcMember=false,Houses=[fcPlot with {Id="private",Type="Private house",FcId=""}]};
+  var shared=SharedHousingEligibility.ShareEstateRecords(new SharedRoster(1,DateTimeOffset.UnixEpoch,[new("one","Person",[fcMember,tenant])],GardenHouses:[fcPlot]));
+  Check(shared.People[0].Characters[0].Houses.Single()==fcPlot,"member inherits estate and entry");
+  Check(shared.People[0].Characters[1].Houses.Single().Id=="private","former member keeps only linked private plot");
+  var ship=new CachedSubmarine("Shark",10,0,[],[],[],0,0);
+  var observer=fcMember with {Id="observer"};
+  var fleet=new SharedCachedVoyage(observer.Id,"Observer","World","FC",DateTimeOffset.UnixEpoch,new("42","autoretainer",70,50,1,[ship],10));
+  var display=SubmarineDisplayIndex.Build(shared with {People=[new("one","Person",[fcMember,observer,tenant])],CachedVoyages=[fleet]},[]);
+  Check(display.FleetCache(fcMember)==fleet&&!display.Caches.ContainsKey(fcMember.Id),"fleet visible without copying personal inventory");
+  Check(display.FleetCache(tenant)==null,"former member cannot see fleet through membership");
   var time=DateTimeOffset.Parse("2026-10-16T00:00:00Z");
   var owner=new Actor("123456789","Owner",409,409,"Sophia","Sophia");
   var member=owner with {ContentId="987654321",Name="Member"};
