@@ -80,3 +80,16 @@ internal sealed class CharacterLoginAccountState
         return (true, matches[0]);
     }
 }
+
+internal sealed class SelectedRegistrationAccount
+{
+    private string pairing="";
+    private int active=-1;
+    public void Clear(){pairing="";active=-1;}
+    public int Slot(string scope)=>scope.Length==64 && scope==pairing?active:-1;
+    public void Observe(string scope,int selected){
+        if(scope.Length!=64||selected is <0 or >15)return;
+        pairing=scope;
+        active=selected;
+    }
+}

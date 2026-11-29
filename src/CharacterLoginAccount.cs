@@ -51,6 +51,7 @@ public sealed partial class Plugin
     private int characterAccountIndex = -1;
     private CharacterLoginMode characterAccountMode;
     private (string PersonId, string PersonName, string AccountId, string AccountName) characterAccountScope;
+    private readonly SelectedRegistrationAccount selectedRegistrationAccount=new();
     private DateTimeOffset nextLoginObservation;
     private string observedLoginFingerprintInput = "", observedLoginFingerprintPairing = "", observedLoginFingerprint = "";
 
@@ -62,7 +63,14 @@ public sealed partial class Plugin
         RememberLoadedLoginAccount();
         // A ready character list can identify a fresh client before the first
         // Switch button click. This path is cached and never initiates travel.
-        if (!Player.IsLoaded && !Client.IsLoggedIn) CurrentCharacterSwitchScope(ReadCharacterLoginMode());
+        if (!Player.IsLoaded && !Client.IsLoggedIn){
+            if(VisibleFollowAddon("SelectString") && AvailableLoginServiceSlots().Any()){
+                selectedRegistrationAccount.Clear();
+                registrationListSlot=-1;
+                registrationList=[];
+            }
+            CurrentCharacterSwitchScope(ReadCharacterLoginMode());
+        }
     }
 
     private unsafe string RememberLoadedLoginAccount()
@@ -74,6 +82,7 @@ public sealed partial class Plugin
         var native = (FFXIVClientStructs.FFXIV.Client.Game.Character.Character*)local.Address;
         if (native == null || native->ContentId != Player.ContentId) return "";
         var index = CurrentLoginServiceAccount();
+        selectedRegistrationAccount.Observe(LoginPairingScope(),index);
         characterLoginAccount.Remember(config.PairingKey, index, native->ContentId);
         RememberCharacterServiceSlot(native->ContentId.ToString(System.Globalization.CultureInfo.InvariantCulture),index);
         ObserveLoginAccountWitness(native->ContentId);
@@ -127,10 +136,9 @@ public sealed partial class Plugin
     {
         var lobby = AgentLobby.Instance();
         var index=lobby != null ? (int)lobby->ServiceAccountIndex : -1;
-        // The ready list identifies the slot used to enter this specific character.
-        if(Player.IsLoaded && Client.IsLoggedIn && registrationListScope==LoginPairingScope() &&
-            registrationListSlot is >=0 and <=15 && registrationList.Contains(Player.ContentId))
-            return registrationListSlot;
+        var selected=selectedRegistrationAccount.Slot(LoginPairingScope());
+        if(Player.IsLoaded && Client.IsLoggedIn && selected>=0)
+            return selected;
         if(index is >=0 and <=15)return index;
         // Lobby selection can be cleared after entering the game. Recover only
         // from this loaded character's observed slot, scoped to the pairing.
@@ -231,6 +239,7 @@ public sealed partial class Plugin
                 registrationListScope=LoginPairingScope();
                 registrationList=unlocked;
                 registrationListSlot=lobby->ServiceAccountIndex;
+                selectedRegistrationAccount.Observe(registrationListScope,registrationListSlot);
                 if(refreshMembers&&roster!=null){
                     foreach(var entry in entries){
                         var listed=entry.Value;

@@ -93,7 +93,7 @@ public sealed partial class Plugin
     private sealed class NewCharacterWindow:Window
     {
         private readonly Plugin p;
-        public NewCharacterWindow(Plugin p):base("New Character Detected###EquinoxNewCharacter",ImGuiWindowFlags.None){Size=new Vector2(500,320);SizeCondition=ImGuiCond.FirstUseEver;this.p=p;RespectCloseHotkey=false;SizeConstraints=new(){MinimumSize=new Vector2(430,200),MaximumSize=new Vector2(650,650)};}
+        public NewCharacterWindow(Plugin p):base("Character not linked to Journal###EquinoxNewCharacter",ImGuiWindowFlags.None){Size=new Vector2(500,320);SizeCondition=ImGuiCond.FirstUseEver;this.p=p;RespectCloseHotkey=false;SizeConstraints=new(){MinimumSize=new Vector2(430,200),MaximumSize=new Vector2(650,650)};}
         public override void OnClose()=>p.MeasureWindow(WindowName,OnCloseMeasured,"OnClose");
         private void OnCloseMeasured()=>p.registrationDeferred=true;
         public override void PostDraw()=>p.MeasureWindow(WindowName,PostDrawMeasured,"PostDraw");
