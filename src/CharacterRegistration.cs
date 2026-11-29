@@ -69,4 +69,19 @@ public static class CharacterRegistrationPolicy
             .GroupBy(r=>r.Actor.ContentId).Select(g=>g.MaxBy(r=>r.At)!))MatchActor(row.Actor,null);
         return destinations.ToArray();
     }
+
+    internal static (string Person,string Account)[] ScreenAccounts(SharedRoster roster,Actor current,Actor[] screen){
+        if(!screen.Any(a=>a.ContentId==current.ContentId && a.HomeWorldId==current.HomeWorldId))return [];
+        var accounts=new HashSet<(string Person,string Account)>();
+        foreach(var row in screen){
+            foreach(var person in roster.People)foreach(var c in person.Characters){
+                var knownId=ulong.TryParse(c.ContentId,out var id)&&id!=0;
+                if(knownId ? c.ContentId!=row.ContentId :
+                    !string.Equals(c.Name.Trim(),row.Name.Trim(),StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(c.World.Trim(),row.HomeWorldName,StringComparison.OrdinalIgnoreCase))continue;
+                accounts.Add((person.Id,c.AccountId));
+            }
+        }
+        return accounts.ToArray();
+    }
 }

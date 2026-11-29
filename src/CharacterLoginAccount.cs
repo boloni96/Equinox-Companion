@@ -68,9 +68,51 @@ public sealed partial class Plugin
                 selectedRegistrationAccount.Clear();
                 registrationListSlot=-1;
                 registrationList=[];
+                registrationScreen=[];
             }
+            else CaptureRegistrationScreen();
             CurrentCharacterSwitchScope(ReadCharacterLoginMode());
         }
+    }
+
+    // Registration only reads the visible rows. A login queue can lock navigation
+    // and open a modal while leaving the same character list on screen.
+    private Actor[] registrationScreen=[];
+    private SharedRoster? registrationListRoster;
+    private int registrationScreenMemberSlot=-1;
+    private string registrationScreenMemberScope="";
+    private unsafe void CaptureRegistrationScreen(){
+        var list=KeyboundAddon("_CharaSelectListMenu");
+        var lobby=AgentLobby.Instance();
+        if(list==null || !list->IsReady || !list->IsVisible || lobby==null)return;
+        var rows=lobby->LobbyData.CharaSelectEntries;
+        if(rows.LongCount is <=0 or >512)return;
+        var actors=new List<Actor>();
+        foreach(var item in rows){
+            var row=item.Value;
+            if(row==null || row->ContentId==0 || row->HomeWorldId==0 ||
+                (row->LoginFlags & CharaSelectCharacterEntryLoginFlags.Locked)!=0)continue;
+            var world=DataManager.GetExcelSheet<Lumina.Excel.Sheets.World>().GetRowOrDefault(row->HomeWorldId)?.Name.ToString();
+            if(string.IsNullOrWhiteSpace(world)||string.IsNullOrWhiteSpace(row->NameString))continue;
+            actors.Add(new(row->ContentId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                row->NameString,row->HomeWorldId,row->HomeWorldId,world,world));
+        }
+        if(actors.Count==0)return;
+        registrationListScope=LoginPairingScope();
+        registrationListSlot=lobby->ServiceAccountIndex;
+        var roster=config.SharedRoster;
+        if(!ReferenceEquals(registrationListRoster,roster) || !registrationScreen.SequenceEqual(actors) ||
+            registrationScreenMemberSlot!=registrationListSlot || registrationScreenMemberScope!=registrationListScope){
+            registrationListRoster=roster;registrationScreenMemberSlot=registrationListSlot;registrationScreenMemberScope=registrationListScope;
+            if(roster!=null)foreach(var actor in actors){
+                if(CharacterRegistrationPolicy.Find(roster,actor) is {} member &&
+                    (!ulong.TryParse(member.ContentId,out var id)||id==0||member.ContentId==actor.ContentId))
+                    RememberRegistrationMember(registrationListScope,registrationListSlot,member.Id);
+            }
+        }
+        registrationScreen=actors.ToArray();
+        registrationList=actors.Select(a=>ulong.Parse(a.ContentId,System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        selectedRegistrationAccount.Observe(registrationListScope,registrationListSlot);
     }
 
     private unsafe string RememberLoadedLoginAccount()
@@ -232,29 +274,6 @@ public sealed partial class Plugin
                     ids.Add(character->ContentId);
             }
             contentIds = ids.ToArray();
-            if(TryReadCurrentLoginCharacters(out var unlocked)){
-                var refreshMembers=registrationListScope!=LoginPairingScope() || registrationListSlot!=lobby->ServiceAccountIndex ||
-                    !ReferenceEquals(registrationListRoster,roster) || !registrationList.SequenceEqual(unlocked);
-                registrationListRoster=roster;
-                registrationListScope=LoginPairingScope();
-                registrationList=unlocked;
-                registrationListSlot=lobby->ServiceAccountIndex;
-                selectedRegistrationAccount.Observe(registrationListScope,registrationListSlot);
-                if(refreshMembers&&roster!=null){
-                    foreach(var entry in entries){
-                        var listed=entry.Value;
-                        if(listed==null || !unlocked.Contains(listed->ContentId) ||
-                            (listed->LoginFlags & CharaSelectCharacterEntryLoginFlags.Locked)!=0)continue;
-                        var world=DataManager.GetExcelSheet<Lumina.Excel.Sheets.World>().GetRowOrDefault(listed->HomeWorldId)?.Name.ToString();
-                        if(string.IsNullOrEmpty(world))continue;
-                        var id=listed->ContentId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                        var actor=new Actor(id,listed->NameString,listed->HomeWorldId,listed->HomeWorldId,world,world);
-                        if(CharacterRegistrationPolicy.Find(roster,actor) is {} knownMember &&
-                            (string.IsNullOrEmpty(knownMember.ContentId)||knownMember.ContentId==id))
-                            RememberRegistrationMember(registrationListScope,registrationListSlot,knownMember.Id);
-                    }
-                }
-            }
             ObserveLoginAccountList(contentIds);
         }
         if (roster is null) return characterAccountScope;

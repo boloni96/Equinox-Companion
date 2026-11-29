@@ -16,7 +16,6 @@ public sealed partial class Plugin
     private ulong[] registrationList=[];
     private string registrationListScope="";
     private int registrationListSlot=-1;
-    private SharedRoster? registrationListRoster;
     private readonly Dictionary<(string Scope,int Slot),HashSet<string>> registrationSlots=[];
     private void RememberRegistrationMember(string scope,int slot,string character){
         if(scope.Length!=64||slot is <0 or >15||string.IsNullOrEmpty(character))return;
@@ -83,19 +82,25 @@ public sealed partial class Plugin
                 reads.Kind("character.updated"),reads.Kind("character.registered"));
         }
         var slot=CurrentLoginServiceAccount();
+        var screen=registrationListScope==RegistrationScope ? registrationScreen : [];
+        var accounts=CharacterRegistrationPolicy.ScreenAccounts(roster,actor,screen);
+        if(accounts.Length==1 && accounts[0].Account.Length>0){
+            SubmitCharacterRegistration(accounts[0].Person,accounts[0].Account,observedKey:observed.Length>0?observed:key);
+            return;
+        }
         IEnumerable<(string Person,string Account)> candidates=registrationPrior;
         if(slot>=0 && registrationChoices.TryGetValue((RegistrationScope,slot),out var choice) &&
             roster.People.Any(p=>p.Id==choice.Person && (p.Accounts?.Any(a=>a.Id==choice.Account)==true ||
                 p.Characters.Any(c=>c.AccountId==choice.Account))))candidates=candidates.Append(choice);
-        if((observed.Length==0 || key==observed) &&
+        if(accounts.Length==0 && (observed.Length==0 || key==observed) &&
             CharacterRegistrationPolicy.Destination(roster,key,RegistrationScope,config.ObservedCharacterAccountKeys,
                 Player.ContentId,registrationListScope==RegistrationScope?registrationList:null,
                 registrationSlots.GetValueOrDefault((RegistrationScope,slot)),candidates) is {} destination){
             SubmitCharacterRegistration(destination.Person,destination.Account,observedKey:key);return;
         }
         registrationReason=slot>=0?$"Service account {slot+1} selected. ":"Service-account number unavailable. ";
-        registrationReason+=registrationPrior.Length>1 || (observed.Length>0&&key!=observed)?"Account records disagree.":
-            "No unique Journal account match yet.";
+        registrationReason+=accounts.Length>1?"Characters on this list belong to different Journal accounts.":registrationPrior.Length>1 || (observed.Length>0&&key!=observed)?"Account records disagree.":
+            screen.Any(a=>a.ContentId==actor.ContentId)?$"Read {screen.Length} characters. No linked Journal account found.":"No matching character-select list captured.";
         if(!registrationDeferred)registrationWindow.IsOpen=true;
     }
     private void SubmitCharacterRegistration(string personId,string accountId,string personName="",string accountName="",string? observedKey=null)
