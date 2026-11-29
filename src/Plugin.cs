@@ -1338,6 +1338,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        roadAtlasStop.Cancel();
         surfaceBuildCancellation?.Cancel();
         surfaceBuildCancellation?.Dispose();
         SetGardenDialoguePause(false);

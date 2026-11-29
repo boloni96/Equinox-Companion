@@ -13,6 +13,18 @@ internal static class RoadGuidance459Tests
             data[i]=road?(byte)214:(byte)100;data[i+1]=road?(byte)200:(byte)100;data[i+2]=road?(byte)154:(byte)100;data[i+3]=255;
         }
         var map=NavigationRoadMap.FromRgba(data,size,size,200,700,700)??throw new Exception("Expected recognized road mask.");
+        using var atlas=new MemoryStream();
+        using(var writer=new BinaryWriter(atlas,System.Text.Encoding.UTF8,true))map.Write(writer);
+        atlas.Position=0;
+        var restored=NavigationRoadMap.Read(new BinaryReader(atlas),200,700,700)??throw new Exception("Missing prepared road map");
+        var origin=new Vector3(-700,0,-730);var destination=new Vector3(-700,0,-670);
+        var route=restored.BuildRoute(origin,destination)??throw new Exception("Prepared road route missing");
+        if(!route.Points.SequenceEqual(map.BuildRoute(origin,destination)!.Points))throw new Exception("Restored road alignment changed");
+        using var unexpected=new ManualResetEventSlim();
+        var walker=new CollisionRouteSearch(new OpenFloor(),origin,destination,1,roads:route,
+            geometryGuide:()=>{unexpected.Set();return null;});
+        for(var tick=0;tick<100 && !walker.Finished;tick++)walker.Advance(10,512);
+        if(walker.Path==null || unexpected.Wait(50))throw new Exception("Ready road displaced by floor planner");
         if(map.Penalty(new(-700,0,-700))>=map.Penalty(new(-600,0,-700)))throw new Exception("Subdivision offset must align road guidance with game coordinates.");
         if(map.Penalty(new(99999,0,99999))!=0)throw new Exception("Map boundaries cannot wrap into another road.");
         if(NavigationRoadMap.FromRgba(new byte[4],256,256,200,0,0)!=null)throw new Exception("Invalid texture must fall back to geometry.");

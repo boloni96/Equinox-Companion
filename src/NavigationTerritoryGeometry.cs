@@ -21,7 +21,7 @@ public sealed partial class Plugin
         if(now<nextSurfaceCheck) return;
         nextSurfaceCheck=now+3000;
         if(!Player.IsLoaded || !GameWalkingCollision.Available()) return;
-        try { PrepareTerritorySurface(); }
+        try { StartRoadAtlas(); PrepareTerritorySurface(); }
         catch(Exception e){ Log.Debug(e,"Waiting for a stable territory layout"); }
     }
 

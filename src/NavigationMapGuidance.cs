@@ -26,10 +26,9 @@ public sealed partial class Plugin
             var name=row.Value.Id.ToString();if(string.IsNullOrWhiteSpace(name)||!name.Contains('/'))return true;
             var path="ui/map/"+name+"/"+name.Replace("/","")+"_m.tex";
             var size=row.Value.SizeFactor;var x=row.Value.OffsetX;var z=row.Value.OffsetY;
+            var directory=RoadAtlasDirectory();
             load=new(Task.Run(()=>{
-                var tex=DataManager.GetFile<TexFile>(path);if(tex==null)return null;
-                var buffer=tex.TextureBuffer.Filter(0,0,TexFile.TextureFormat.B8G8R8A8);
-                return NavigationRoadMap.FromRgba(buffer.RawData,buffer.Width,buffer.Height,size,x,z,bgra:true);
+                return ReadOrBuildRoadMap(directory,id,path,size,x,z);
             }),now,path);navigationMapLoads[id]=load;
         }
         if(!load.Task.IsCompleted&&now-load.Started<TimeSpan.FromSeconds(2)){independentWalkStatus="Reading game map road guidance";return false;}

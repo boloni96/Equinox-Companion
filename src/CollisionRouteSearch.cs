@@ -174,7 +174,7 @@ public sealed class CollisionRouteSearch
                 }
             }
         }
-        if(geometryGuide!=null && streetGuide==null && Vector3.Distance(origin,goal)>=6)
+        if(geometryGuide!=null && streetGuide==null && roadSeed==null && roadDetourTask==null && directApproach==null && Vector3.Distance(origin,goal)>=6)
         { surfaceGuideStarted=Environment.TickCount64; surfaceGuideTask=Task.Run(geometryGuide); }
         active=forward;
     }

@@ -33,6 +33,19 @@ public sealed class NavigationRoadMap
         for(var i=0;i<cost.Length;i++)cost[i]=(byte)Math.Clamp((road[i]?.3f*(1-MathF.Min(1,distance[i]*worldPerCell/3)):1)*255,0,255);
         return new(cost,gw,gh,size,x,z,coverage);
     }
+    internal void Write(BinaryWriter writer){
+        writer.Write(width);writer.Write(height);writer.Write(RoadCoverage);writer.Write(costs);
+    }
+    internal static NavigationRoadMap? Read(BinaryReader reader,float size,float x,float z){
+        int w=reader.ReadInt32();
+        if(w==0)return null; // Successfully decoded artwork without recognizable roads.
+        int h=reader.ReadInt32();float coverage=reader.ReadSingle();
+        if(w is <16 or >1024 || h is <16 or >1024 || !float.IsFinite(coverage) || coverage is <.005f or >.65f)
+            throw new InvalidDataException("Invalid road map dimensions or coverage.");
+        var costs=reader.ReadBytes(w*h);
+        if(costs.Length!=w*h)throw new EndOfStreamException();
+        return new(costs,w,h,size,x,z,coverage);
+    }
     internal int Width=>width;
     internal int Height=>height;
     internal float CellSize=>2048f/width/scale;

@@ -26,6 +26,13 @@ public sealed partial class Plugin
     {
         if(!TargetWithinInteractionRange(target))return false;
         var id=target!.GameObjectId;var position=Objects.LocalPlayer!.Position;
+        if(independentInteractionTarget==id && independentInteractionRegion && !independentEscortWaypoint &&
+            independentTerritory==Client.TerritoryType && independentCharacter==Player.ContentId &&
+            (independentSearch!=null || independentPath!=null) && independentWalkedPoints.Count>=2 &&
+            System.Numerics.Vector3.DistanceSquared(target.Position,independentGoal)<=1){
+            independentWalkedPoints.Add(position);
+            RememberIndependentRoute(independentWalkedPoints.ToArray());
+        }
         StopIndependentWalk("Target within interaction range · movement released");
         independentArrived=true;
         RecordTravelPrompt("Interaction approach stopped",new{target=id,dataId=target.BaseId,distance=System.Numerics.Vector3.Distance(position,target.Position),limit=InteractionLimit(target),position=FollowTravelPosition.From(position),targetPosition=FollowTravelPosition.From(target.Position),reason="Target-specific physical distance and clear line of sight"});
