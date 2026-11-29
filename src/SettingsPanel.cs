@@ -60,6 +60,23 @@ public sealed partial class Plugin
         try{System.IO.Directory.CreateDirectory(path);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){UseShellExecute=true});diagnosticFolderError="";}
         catch(Exception ex){diagnosticFolderError="Could not open folder: "+ex.Message;}
     }
+    private void DrawDiagnosticReportResult(string panel)
+    {
+        PollDiagnosticExport();
+        if(DiagnosticExportBusy){ImGui.TextDisabled("Writing report…");return;}
+        if(diagnosticExportError.Length>0){ImGui.TextWrapped(diagnosticExportError);return;}
+        if(exportPath==null || !exportPath.EndsWith(".zip",StringComparison.OrdinalIgnoreCase))return;
+        ImGui.TextWrapped(Path.GetFileName(exportPath));
+        if(ImGui.SmallButton("Show report##"+panel)){
+            try{
+                var start=new System.Diagnostics.ProcessStartInfo("explorer.exe"){UseShellExecute=false};
+                start.Arguments="/select,\""+exportPath+"\"";
+                System.Diagnostics.Process.Start(start);
+            }catch(Exception e){diagnosticExportError="Could not show report: "+e.Message;}
+        }
+        ImGui.SameLine();
+        if(ImGui.SmallButton("Copy path##"+panel))ImGui.SetClipboardText(exportPath);
+    }
     private void DrawCompactDiagnostics()
     {
         PollDiagnosticExport();
@@ -70,9 +87,7 @@ public sealed partial class Plugin
         if(ImGui.SmallButton("Open export folder"))OpenDiagnosticFolder(System.IO.Path.Combine(Pi.GetPluginConfigDirectory(),"exports"));
         ImGui.SameLine();if(ImGui.SmallButton("Open logs folder"))OpenDiagnosticFolder(System.IO.Path.GetDirectoryName(errorJournal.FilePath)??Pi.GetPluginConfigDirectory());
         if(diagnosticFolderError.Length>0)ImGui.TextWrapped(diagnosticFolderError);
-        if(DiagnosticExportBusy)ImGui.TextDisabled("Writing diagnostics in the background…");
-        if(diagnosticExportError.Length>0)ImGui.TextWrapped(diagnosticExportError);
-        if(exportPath is not null){ImGui.TextDisabled("Export ready");SettingsHelp(exportPath);}
+        DrawDiagnosticReportResult("settings");
         if(ImGui.CollapsingHeader("File paths")){
             if(ImGui.SmallButton("Copy error log path"))ImGui.SetClipboardText(errorJournal.FilePath);SettingsHelp(errorJournal.FilePath);
             if(exportPath is not null){if(ImGui.SmallButton("Copy export path"))ImGui.SetClipboardText(exportPath);SettingsHelp(exportPath);}

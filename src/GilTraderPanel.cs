@@ -118,6 +118,7 @@ public sealed partial class Plugin
     {
         ImGui.TextWrapped("Items mode sends selected quantities in batches of five stacks; the receiver uses Items + Receive. Gil mode keeps its existing behavior. Both people can use /eqtrade. The receiver starts Receive; the sender selects Send and a total. Manual acceptance on the other client also works. Minimizing keeps this session running; Stop or closing with X ends it.");
         if (ImGui.SmallButton("Export diagnostics##gil")) Export();
+        DrawDiagnosticReportResult("trader");
         ImGui.SameLine(); if (ImGui.SmallButton("Open exports##gil")) OpenDiagnosticFolder(Path.Combine(Pi.GetPluginConfigDirectory(), "exports"));
         foreach (var line in gilTradeDiagnostics) ImGui.TextWrapped(line);
         if (gilTradeDiagnostics.Count > 0 && ImGui.SmallButton("Copy trade log")) ImGui.SetClipboardText(string.Join("\n", gilTradeDiagnostics));

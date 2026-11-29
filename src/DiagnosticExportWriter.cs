@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 namespace EquinoxCompanion;
 public sealed record DiagnosticExportResult(string? Path,string? Error);
@@ -16,18 +17,15 @@ public static class DiagnosticExportWriter
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
             using(var stream=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            using(var writer=new Utf8JsonWriter(stream,new JsonWriterOptions{Indented=options.WriteIndented}))
             {
-                writer.WriteStartObject();
-                // Stream properties without creating a second large JSON DOM/string.
-                foreach(var property in snapshot.GetType().GetProperties())
+                if(System.IO.Path.GetExtension(path).Equals(".zip",StringComparison.OrdinalIgnoreCase))
                 {
-                    writer.WritePropertyName(options.PropertyNamingPolicy?.ConvertName(property.Name)??property.Name);
-                    JsonSerializer.Serialize(writer,property.GetValue(snapshot),property.PropertyType,options);
+                    using var archive=new ZipArchive(stream,ZipArchiveMode.Create);
+                    var entry=archive.CreateEntry(System.IO.Path.GetFileNameWithoutExtension(path)+".json",CompressionLevel.Fastest);
+                    using var report=entry.Open();
+                    WriteSnapshot(report);
                 }
-                writer.WritePropertyName("errorLog");JsonSerializer.Serialize(writer,errors(),options);
-                writer.WritePropertyName("recentGardenMessages");JsonSerializer.Serialize(writer,gardenMessages(),options);
-                writer.WriteEndObject();writer.Flush();
+                else WriteSnapshot(stream);
             }
             File.Move(temporary,path);
             return new(path,null);
@@ -36,6 +34,21 @@ public static class DiagnosticExportWriter
         {
             try{File.Delete(temporary);}catch{/* Retain the original failure. */}
             return new(null,ex.GetType().Name);
+        }
+
+        void WriteSnapshot(Stream destination)
+        {
+            using var writer=new Utf8JsonWriter(destination,new JsonWriterOptions{Indented=options.WriteIndented});
+            writer.WriteStartObject();
+            // Stream properties without creating a second large JSON DOM/string.
+            foreach(var property in snapshot.GetType().GetProperties())
+            {
+                writer.WritePropertyName(options.PropertyNamingPolicy?.ConvertName(property.Name)??property.Name);
+                JsonSerializer.Serialize(writer,property.GetValue(snapshot),property.PropertyType,options);
+            }
+            writer.WritePropertyName("errorLog");JsonSerializer.Serialize(writer,errors(),options);
+            writer.WritePropertyName("recentGardenMessages");JsonSerializer.Serialize(writer,gardenMessages(),options);
+            writer.WriteEndObject();writer.Flush();
         }
     }
 }

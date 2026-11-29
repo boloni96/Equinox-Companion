@@ -94,9 +94,7 @@ public sealed partial class Plugin
         ImGui.EndDisabled();ImGui.SameLine();
         if(ImGui.SmallButton("Open export folder##seller"))OpenDiagnosticFolder(Path.Combine(Pi.GetPluginConfigDirectory(),"exports"));
         if(ImGui.SmallButton("Start fresh trace")){sellerTrace.Clear();sellerLastNativeState=null;sellerLastRunState="";TraceSeller("Trace","Reproduce the failing action, then export diagnostics.");}
-        if(DiagnosticExportBusy)ImGui.TextDisabled("Writing diagnostic file…");
-        else if(diagnosticExportError.Length>0)ImGui.TextWrapped(diagnosticExportError);
-        else if(exportPath!=null){ImGui.TextDisabled("Export ready");MarketHelp(exportPath);}
+        DrawDiagnosticReportResult("seller");
         if(ImGui.TreeNode("Recent actions")){
             foreach(var row in sellerTrace.Snapshot().TakeLast(10).Reverse()){ImGui.TextWrapped($"{row.At.ToLocalTime():HH:mm:ss} · {row.Stage} · {row.Message}");}
             ImGui.TreePop();

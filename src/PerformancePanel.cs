@@ -28,6 +28,7 @@ public sealed partial class Plugin
         }
         ImGui.TextWrapped("Exports include these timings and up to 256 slow-stage samples from the last 10 minutes, with activity context. No recording needs to be started.");
         if(ImGui.SmallButton("Export performance report")&&!DiagnosticExportBusy)Export();
+        DrawDiagnosticReportResult("performance");
         ImGui.TextDisabled(configurationDirty||configurationWriter.Busy?"Local save pending…":"Local save complete.");
         if(configurationError.Length>0)ImGui.TextWrapped(configurationError);
         if(ImGui.SmallButton("Reset measurements"))ResetPerformanceReport();
