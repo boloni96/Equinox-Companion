@@ -29,12 +29,11 @@ public static class CharacterRegistrationPolicy
         return stableCount==1?stable:nameCount==1?named:null;
     }
     public static (string Person,string Account)? Destination(SharedRoster roster,string key,
-        string scope="",IReadOnlyDictionary<string,string>? localKeys=null,ulong newId=0,ulong[]? visibleCharacters=null,IReadOnlySet<string>? slotWitnesses=null)
+        string scope="",IReadOnlyDictionary<string,string>? localKeys=null,ulong newId=0,ulong[]? visibleCharacters=null,IReadOnlySet<string>? slotWitnesses=null,IEnumerable<(string Person,string Account)>? priorRegistrations=null)
     {
         var hasKey=Regex.IsMatch(key??"","^[a-f0-9]{64}$");
         var sameList=newId!=0 && visibleCharacters?.Contains(newId)==true;
-        if(!hasKey&&!sameList&&slotWitnesses is not {Count:>0})return null;
-        var matches=new HashSet<(string Person,string Account)>();
+        var matches=new HashSet<(string Person,string Account)>(priorRegistrations??[]);
         foreach(var person in roster.People)foreach(var character in person.Characters){
             var local=scope.Length==64 && character.ContentId.Length>0
                 ?localKeys?.GetValueOrDefault(scope+":"+character.ContentId):null;
@@ -46,5 +45,28 @@ public static class CharacterRegistrationPolicy
             matches.Add((person.Id,character.AccountId));
         }
         return matches.Count==1?matches.Single():null;
+    }
+
+    internal static (string Person,string Account)[] HistoryDestinations(SharedRoster roster,string scope,string key,
+        IEnumerable<SyncEvent> profiles,IEnumerable<SyncEvent> registrations)
+    {
+        if(scope.Length!=64||key.Length!=64)return [];
+        var destinations=new HashSet<(string Person,string Account)>();
+        var people=roster.People;
+        void MatchActor(Actor actor,CharacterRegistration? saved){
+            var character=Find(roster,actor);
+            if(character!=null){
+                if(!string.IsNullOrEmpty(character.ContentId)&&character.ContentId!=actor.ContentId)return;
+                if(!string.IsNullOrEmpty(character.GameAccountKey)&&character.GameAccountKey!=key)return;
+                foreach(var person in people.Where(p=>p.Characters.Contains(character)))
+                    if(!string.IsNullOrEmpty(character.AccountId))destinations.Add((person.Id,character.AccountId));
+            }else if(saved!=null && PendingLogin(roster,actor,saved,scope) is {} pending)
+                destinations.Add((pending.Person.Id,pending.Character.AccountId));
+        }
+        foreach(var row in registrations.Where(r=>r.Registration?.PairingScope==scope&&r.Registration.AccountKey==key)
+            .GroupBy(r=>r.Actor.ContentId).Select(g=>g.MaxBy(r=>r.At)!))MatchActor(row.Actor,row.Registration);
+        foreach(var row in profiles.Where(r=>r.Character?.AccountKey==key)
+            .GroupBy(r=>r.Actor.ContentId).Select(g=>g.MaxBy(r=>r.At)!))MatchActor(row.Actor,null);
+        return destinations.ToArray();
     }
 }

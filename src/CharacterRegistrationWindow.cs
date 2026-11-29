@@ -24,6 +24,12 @@ public sealed partial class Plugin
         members.Add(character);
     }
     private DateTimeOffset nextRegistrationMatch;
+    private string registrationReason="";
+    private readonly Dictionary<(string Scope,int Slot),(string Person,string Account)> registrationChoices=[];
+    private SharedRoster? registrationHistoryRoster;
+    private string registrationHistoryKey="",registrationHistoryScope="",registrationHistoryTail="";
+    private (string Person,string Account)[] registrationPrior=[];
+
     private SharedCharacter? registrationMatchedCharacter;
     private readonly HashSet<string> registrationNotified=[];
     private bool RegistrationNeedsRoster => Player.IsLoaded && (registrationSession!=config.PairingKey+":"+Player.ContentId || registrationFreshKey!=config.PairingKey || registrationWindow.IsOpen || DiscoveryReads().Kind("character.registered").Any(e=>e.Kind=="character.registered"&&e.Actor.ContentId==Player.ContentId.ToString()&&e.Registration?.PairingScope==RegistrationScope&&!registrationNotified.Contains(e.Id)));
@@ -69,12 +75,27 @@ public sealed partial class Plugin
         var key=registrationSnapshot.Character!.AccountKey;
         var observed=config.ObservedCharacterAccountKeys.GetValueOrDefault(RegistrationScope+":"+actor.ContentId,"");
         if(string.IsNullOrEmpty(key))key=observed;
+        var tail=config.Discoveries.LastOrDefault()?.Id??"";
+        if(!ReferenceEquals(registrationHistoryRoster,roster) || registrationHistoryKey!=key || registrationHistoryScope!=RegistrationScope ||
+            registrationHistoryTail!=tail){
+            registrationHistoryRoster=roster;registrationHistoryKey=key;registrationHistoryScope=RegistrationScope;registrationHistoryTail=tail;
+            registrationPrior=CharacterRegistrationPolicy.HistoryDestinations(roster,RegistrationScope,key,
+                reads.Kind("character.updated"),reads.Kind("character.registered"));
+        }
+        var slot=CurrentLoginServiceAccount();
+        IEnumerable<(string Person,string Account)> candidates=registrationPrior;
+        if(slot>=0 && registrationChoices.TryGetValue((RegistrationScope,slot),out var choice) &&
+            roster.People.Any(p=>p.Id==choice.Person && (p.Accounts?.Any(a=>a.Id==choice.Account)==true ||
+                p.Characters.Any(c=>c.AccountId==choice.Account))))candidates=candidates.Append(choice);
         if((observed.Length==0 || key==observed) &&
             CharacterRegistrationPolicy.Destination(roster,key,RegistrationScope,config.ObservedCharacterAccountKeys,
                 Player.ContentId,registrationListScope==RegistrationScope?registrationList:null,
-                registrationSlots.GetValueOrDefault((RegistrationScope,CurrentLoginServiceAccount()))) is {} destination){
+                registrationSlots.GetValueOrDefault((RegistrationScope,slot)),candidates) is {} destination){
             SubmitCharacterRegistration(destination.Person,destination.Account,observedKey:key);return;
         }
+        registrationReason=slot>=0?$"Service account {slot+1} selected. ":"Service-account number unavailable. ";
+        registrationReason+=registrationPrior.Length>1 || (observed.Length>0&&key!=observed)?"Account records disagree.":
+            "No unique Journal account match yet.";
         if(!registrationDeferred)registrationWindow.IsOpen=true;
     }
     private void SubmitCharacterRegistration(string personId,string accountId,string personName="",string accountName="",string? observedKey=null)
@@ -87,6 +108,8 @@ public sealed partial class Plugin
         var registration=new CharacterRegistration(personId,accountId,personName.Trim(),accountName.Trim(),observedKey??snapshot.Character?.AccountKey??"",dc?.Name.ToString()??"",region,RegistrationScope);
         if(!CharacterRegistrationPolicy.Valid(registration))return;
         KeepDiscovery(snapshot with {Id=Guid.NewGuid().ToString("N"),Kind="character.registered",At=DateTimeOffset.UtcNow,Registration=registration},true);
+        var slot=CurrentLoginServiceAccount();
+        if(slot>=0 && observedKey==null)registrationChoices[(RegistrationScope,slot)]=(personId,accountId);
         nextSync=default;nextRosterRead=default;registrationWindow.IsOpen=false;minimizedLaunchers.Remove("New Character");
         PrintEquinox($"[Equinox] Sending {snapshot.Actor.Name} to your Journal. It will retry automatically if the connection is unavailable.");
     }
@@ -105,6 +128,7 @@ public sealed partial class Plugin
             var snapshot=p.registrationSnapshot;var roster=p.config.SharedRoster;
             if(snapshot is null||roster is null||!Player.IsLoaded||snapshot.Actor.ContentId!=Player.ContentId.ToString()){IsOpen=false;return;}
             ImGui.TextUnformatted(snapshot.Actor.Name);ImGui.TextWrapped(HomeLocation(snapshot.Actor));ImGui.Separator();
+            ImGui.TextWrapped(p.registrationReason);
             ImGui.TextWrapped("Choose Person, then Account. Selecting the account sends automatically.");
             if(ImGui.BeginCombo("Person",p.registrationNewPersonMode?"New Person":roster.People.FirstOrDefault(x=>x.Id==p.registrationPerson)?.Name??(p.registrationPersonName.Length>0?p.registrationPersonName:"Choose Person"))){
                 foreach(var person in roster.People)if(ImGui.Selectable(person.Name+"##"+person.Id)){p.registrationPerson=person.Id;p.registrationPersonName="";p.registrationNewPersonMode=false;p.registrationNewAccountMode=false;p.registrationNewAccount="";}
