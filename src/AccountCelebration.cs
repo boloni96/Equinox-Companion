@@ -68,6 +68,7 @@ public sealed partial class Plugin
         var current=CurrentSharedCharacter();if(current==null||string.IsNullOrEmpty(current.AccountId))yield break;
         var person=(config.SharedRoster?.People??[]).SingleOrDefault(p=>p.Characters.Any(c=>c.Id==current.Id));
         if(person==null)yield break;
+        foreach(var slice in ObservePairedEvents(person,current,evidenceRevision))yield return slice;
         // Wanted rewards define the account's event participants, independently of
         // which characters were selected for an automatic routine.
         var characters=person.Characters.Where(c=>c.AccountId==current.AccountId&&c.KeyboundWishlist?.Any(w=>w.Wanted)==true).DistinctBy(c=>c.Id).ToArray();
@@ -110,6 +111,43 @@ public sealed partial class Plugin
         // The durable shown key prevents repeating this on login or every poll.
         QueueAccountCelebration(identity,person.Name+" / "+current.Account,"Keybound Brawler + reward list");
     }
+    private IEnumerable<bool> ObservePairedEvents(SharedPerson person,SharedCharacter current,long revision)
+    {
+        if(!adventureFresh)yield break;
+        var now=DateTimeOffset.UtcNow;
+        var characters=person.Characters.Where(c=>c.AccountId==current.AccountId).ToDictionary(c=>c.Id);
+        var events=new Dictionary<(string Id,string Start),List<AdventureTask>>();
+        foreach(var board in adventureBoards){
+            var pending=(board.Pending??[]).Select(p=>p.TaskId).ToHashSet();
+            foreach(var stop in board.Stops)foreach(var task in stop.Tasks){
+                yield return true;
+                if(task.Rule is not {Kind:"event" or "reward"} rule || !characters.ContainsKey(rule.Cid))continue;
+                if(string.IsNullOrEmpty(rule.Eid))rule=rule with {Eid=AdventurePolicy.EventId(task)};
+                if(
+                    !AccountCelebrationPolicy.ActiveEventRun(rule,now))continue;
+                var key=(rule.Eid,rule.Start);
+                if(!events.TryGetValue(key,out var rows))events[key]=rows=[];
+                rows.Add(pending.Contains(task.Id)?task with {Done=false}:task);
+            }
+        }
+        foreach(var (key,rows) in events){
+            yield return true;
+            if(revision!=celebrationEvidenceRevision || !adventureFresh)yield break;
+            if(rows.Any(t=>!t.Done))continue;
+            var eventTask=rows.FirstOrDefault(t=>t.Rule!.Kind=="event");
+            var title=(eventTask??rows[0]).Label.Split(" · ",2)[0].Trim();
+            if(title.Length==0)continue;
+            // Keybound already reconciles the entire roster wishlist and purchase history.
+            if((rows.Any(t=>t.Rule!.Quests?.Any(q=>QuestToolsPolicy.ShortId(q)==QuestToolsPolicy.KeywardBound)==true)
+                ||title.Equals("Keybound Brawler",StringComparison.OrdinalIgnoreCase)) &&
+                characters.Values.Any(c=>c.KeyboundWishlist?.Any(w=>w.Wanted)==true))continue;
+            var participants=string.Join(",",rows.Select(t=>t.Rule!.Cid).Distinct().Order());
+            var identity=$"paired-event|{person.Id}|{current.AccountId}|{key.Id}|{key.Start}|{participants}";
+            QueueAccountCelebration(identity,person.Name+" / "+current.Account,
+                title+(rows.Any(t=>t.Rule!.Kind=="reward")?" + reward list":""));
+        }
+    }
+
     private void DrawAccountCelebration()
     {
         // Foreground drawing has no window, focus, input capture, or saved size.

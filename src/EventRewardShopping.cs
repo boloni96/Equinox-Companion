@@ -143,7 +143,7 @@ public sealed partial class Plugin
         if(run.Gate!=0&&independentQuestId==run.Gate)StopIndependentQuest(reason);
         if(run.Walking)StopIndependentWalk();
         if(run.Key=="keybound")CancelEventAccountMovement();
-        rewardNotice=reason;
+        rewardNotice=reason;RequestCelebrationCheck("Event reward run ended");
     }
     private unsafe long RewardBalance(uint currency){
         var wallet=CurrencyManager.Instance();

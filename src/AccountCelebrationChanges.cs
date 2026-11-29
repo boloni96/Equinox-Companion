@@ -23,7 +23,7 @@ public sealed partial class Plugin
     private int? celebrationRosterStamp,celebrationBoardStamp;
     private ulong celebrationCharacter;
     private DateTimeOffset celebrationFashionCycle;
-    private bool celebrationFashionOpen;
+    private bool celebrationFashionOpen,celebrationBoardsFresh;
     private void RequestCelebrationCheck(string reason="Completion request"){celebrationLastTrigger=reason;celebrationLastTriggerAt=DateTimeOffset.UtcNow;celebrationEvidenceRevision++;celebrationChecks.Request(celebrationLastTriggerAt);}
     private void UpdateCelebrationChecks(DateTimeOffset now)
     {
@@ -54,17 +54,22 @@ public sealed partial class Plugin
             var stamp=hash.ToHashCode();
             if(celebrationRosterStamp!=stamp){celebrationRosterStamp=stamp;RequestCelebrationCheck("Journal completion evidence changed");}
         }
-        if(!ReferenceEquals(celebrationBoards,adventureBoards)){
+        if(!ReferenceEquals(celebrationBoards,adventureBoards)||celebrationBoardsFresh!=adventureFresh){
+            celebrationBoardsFresh=adventureFresh;
             celebrationBoards=adventureBoards;var hash=new HashCode();
+            hash.Add(adventureFresh);
+            foreach(var board in adventureBoards){
+                foreach(var intent in board.Pending??[])hash.Add(intent.TaskId);
+            }
             foreach(var board in adventureBoards)foreach(var stop in board.Stops)foreach(var task in stop.Tasks){
-                if(!AdventurePolicy.IsFashion(task)&&!(task.Rule?.Kind=="event"&&task.Rule.Quests?.Any(q=>QuestToolsPolicy.ShortId(q)==QuestToolsPolicy.KeywardBound)==true))continue;
-                hash.Add(task.Id);hash.Add(task.Done);hash.Add(task.ServerConfirmed);hash.Add(task.Rule?.Cid);hash.Add(task.Label);
+                if(!AdventurePolicy.IsFashion(task)&&task.Rule?.Kind is not ("event" or "reward"))continue;
+                hash.Add(task.Rule?.Eid);hash.Add(task.Rule?.Start);hash.Add(task.Rule?.End);hash.Add(task.Rule?.Kind);hash.Add(task.Id);hash.Add(task.Done);hash.Add(task.ServerConfirmed);hash.Add(task.Rule?.Cid);hash.Add(task.Label);
             }
             var stamp=hash.ToHashCode();
             if(celebrationBoardStamp!=stamp){celebrationBoardStamp=stamp;RequestCelebrationCheck("Adventure completion evidence changed");}
         }
         if(celebrationEventWork!=null&&(celebrationWorkCharacter!=characterId||celebrationWorkPairing!=config.PairingKey))StopCelebrationCheck();
-        var ready=characterId!=0&&!keyboundBuying&&!Conditions[ConditionFlag.BetweenAreas]&&!Conditions[ConditionFlag.BetweenAreas51];
+        var ready=characterId!=0&&rewardRun==null&&!keyboundBuying&&!Conditions[ConditionFlag.BetweenAreas]&&!Conditions[ConditionFlag.BetweenAreas51];
         if(celebrationEventWork==null&&celebrationChecks.Take(now,ready)){
             ObserveSafely("Celebration: fashion check",ObserveAccountFashionCompletion);
             celebrationWorkCharacter=characterId;celebrationWorkPairing=config.PairingKey;

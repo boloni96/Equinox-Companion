@@ -42,6 +42,12 @@ internal static class QuestTools373Tests
         Check("unverified route blocked",!QuestRoutePolicy.Review("{}").Readable);
         var route=QuestRoutePolicy.Review("{\"QuestSequence\":[{\"Steps\":[{\"InteractionType\":\"CompleteQuest\",\"NextQuestId\":5467}]}]}");
         Check("explicit quest line successor",route.Readable&&!route.Duty&&route.Next.SequenceEqual(new uint[]{5467}));
+        var day=DateTimeOffset.Parse("2026-11-28T08:00:00Z");
+        var active=new AdventureTaskRule(Kind:"reward",Eid:"arbitrary-event",Start:"2026-11-27",End:"2026-11-29");
+        Check("new event reward recognized",AccountCelebrationPolicy.ActiveEventRun(active,day));
+        Check("quest-only event recognized",AccountCelebrationPolicy.ActiveEventRun(active with {Kind="event"},day));
+        Check("future and ended runs excluded",!AccountCelebrationPolicy.ActiveEventRun(active,day.AddDays(-2))&&!AccountCelebrationPolicy.ActiveEventRun(active,day.AddDays(1)));
+        Check("fashion handled separately",!AccountCelebrationPolicy.ActiveEventRun(active with {Kind="fashion"},day));
         Check("no celebration for empty account",!AccountCelebrationPolicy.Complete(0,0));
         Check("no celebration for partial account",!AccountCelebrationPolicy.Complete(3,2));
         Check("no celebration after skipped character",!AccountCelebrationPolicy.Complete(3,3,1));
