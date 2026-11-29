@@ -53,7 +53,8 @@ public sealed partial class Plugin
         if(independentObjectRangeArrival)arrival=p=>ObjectApproachReached(p,goal,range);
         var surface = independentEscortWaypoint ? null : SurfaceMap;
         var road = independentGeometryOnly ? null : independentRoadGuide;
-        return new(new AvoidStalledTargets(new GameWalkingCollision(cacheGround:true,roadGuide:independentGeometryOnly?null:independentRoadGuide),independentBlockedTargets.ToArray()),start,goal,range,independentBlockedTargets.Count>0&&Vector3.Distance(start,goal)<12?.5f:1f,roads:independentGeometryOnly||independentFullRoute?null:independentRoadRoute,streetGuide:street,geometryGuide:surface==null?null:()=>surface.FloorGuide(start,goal,road==null?null:road.Penalty),arrival:arrival,narrowApproach:independentGeometryOnly&&Vector3.Distance(start,goal)<=30);
+        var crossing=surface?.CrossesStackedSurfaces(start,goal,street??(independentGeometryOnly?null:independentRoadRoute?.Points))==true;
+        return new(new AvoidStalledTargets(new GameWalkingCollision(cacheGround:true,roadGuide:independentGeometryOnly?null:independentRoadGuide),independentBlockedTargets.ToArray()),start,goal,range,independentBlockedTargets.Count>0&&Vector3.Distance(start,goal)<12?.5f:1f,roads:independentGeometryOnly||independentFullRoute?null:independentRoadRoute,streetGuide:street,layeredCrossing:crossing,geometryGuide:surface==null?null:()=>surface.FloorGuide(start,goal,road==null?null:road.Penalty),arrival:arrival,narrowApproach:independentGeometryOnly&&Vector3.Distance(start,goal)<=30);
     }
     private bool ObjectApproachReached(Vector3 position,Vector3 target,float range)=>InteractionApproachPolicy.WithinDistance(position,target,range)&&!CollisionRouteSearch.HasStackedFloors(independentCollision,position,target);
     private bool IndependentTraversableConnector(Vector3 from,Vector3 to)=>AvoidStalledTargets.ClearOfBlocked(from,to,independentBlockedTargets)&&independentCollision.Traverse(from,to);
@@ -213,7 +214,7 @@ public sealed partial class Plugin
             independentWalkStatus="Trying the short entrance step · watching actual movement";return false;
         }
         var useRoadOpening=!geometryOnly&&independentRoadRoute is {Points.Length:>1}&&CollisionRouteSearch.Horizontal(self.Position,destination)>=12;
-        var stacked=!directOnly&&CollisionRouteSearch.HasStackedFloors(independentCollision,self.Position,destination);
+        var stacked=CollisionRouteSearch.HasStackedFloors(independentCollision,self.Position,destination) || (!escortWaypoint && SurfaceMap?.CrossesStackedSurfaces(self.Position,destination,geometryOnly?null:independentRoadRoute?.Points)==true);
         var cached=!stacked&&!useRoadOpening&&!escortWaypoint&&independentBlockedTargets.Count==0?(objectRangeArrival?RecallWorkshopRoute(self.Position,destination,range):!interactionRegion?RecallIndependentRoute(self.Position,destination,range):null):null;
         if(interactionRegion && !escortWaypoint && interactionTarget!=null && independentBlockedTargets.Count==0){
             // A route to the NPC may end on the public side of a counter.

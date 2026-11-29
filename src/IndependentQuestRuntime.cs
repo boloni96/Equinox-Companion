@@ -174,6 +174,8 @@ public sealed partial class Plugin
             if(independentStepSent&&independentNpc!=0&&kind is ("AcceptQuest" or "CompleteQuest")&&
                 HandleQuestJournal(independentQuestId,kind=="AcceptQuest",true,ref independentAcceptSent,
                     ref independentResultSent,ref independentActionAt,ref questToolsStatus,now))return;
+            var cliveStop=independentQuestId==4797 && sequence is >=3 and <=6 && kind=="Interact" &&
+                IndependentStepPolicy.Number(step,"DataId")==1046048;
             var dialogueStep=step;
             if(torgalRestarting && independentQuestId==4798 && sequence==5 && independentNpc==1046052){
                 foreach(var section in independentRoute.Definition.GetProperty("QuestSequence").EnumerateArray()){
@@ -207,6 +209,14 @@ public sealed partial class Plugin
                     questToolsStatus=$"Event unfinished · retrying this interaction ({retries}/3)";
                     return;
                 }
+                if(cliveStop){
+                    // All four stops have their own journal sequence. Ambient dialogue
+                    // and changes to unrelated work bytes are not an arrival receipt.
+                    if(now-independentActionAt<TimeSpan.FromSeconds(8)){questToolsStatus+=" · waiting for the next Clive objective";return;}
+                    if(independentCancelRetries>=3){StopIndependentQuest("Clive’s objective did not advance after three retries. Resume at this stop.",true);return;}
+                    var retry=independentCancelRetries+1;
+                    ResetIndependentStep(now);independentCancelRetries=retry;return;
+                }
                 var targetTerritory=IndependentStepPolicy.Number(step,"TargetTerritoryId");
                 if(targetTerritory!=0&&Client.TerritoryType==targetTerritory||changed||kind=="Interact"&&!surveyMarker&&independentSceneSeen&&now-independentActionAt>TimeSpan.FromSeconds(2))NextIndependentStep(now);
                 else if(kind=="AcceptQuest"&&QuestManager.Instance()->IsQuestAccepted(independentQuestId))NextIndependentStep(now);
@@ -220,10 +230,15 @@ public sealed partial class Plugin
             var followingTorgal=independentQuestId==4798 && sequence==5;
             Vector3? position=followingTorgal?null:npc?.Position;
             if(position==null&&step.TryGetProperty("Position",out var p))position=new(p.GetProperty("X").GetSingle(),p.GetProperty("Y").GetSingle(),p.GetProperty("Z").GetSingle());
-            if(independentQuestId==4797 && sequence is >=3 and <=6 && step.TryGetProperty("Position",out var escort)){
+            if(cliveStop && step.TryGetProperty("Position",out var escort)){
                 var marker=new Vector3(escort.GetProperty("X").GetSingle(),escort.GetProperty("Y").GetSingle(),escort.GetProperty("Z").GetSingle());
                 if(Objects.LocalPlayer is {} self && Vector3.Distance(self.Position,marker)>1 &&
-                    !IndependentWalk(marker,1,now,allowFlight:false)){questToolsStatus+=" · walking with Clive";return;}
+                    !IndependentWalk(marker,.75f,now,allowFlight:false)){questToolsStatus+=" · walking with Clive";return;}
+                if(independentPath!=null || independentSearch!=null)StopIndependentWalk("Reached Clive’s destination");
+                npc=Objects.Where(o=>o.BaseId==id && o.IsTargetable && TargetWithinInteractionRange(o))
+                    .MinBy(o=>Vector3.DistanceSquared(o.Position,marker));
+                if(npc==null){questToolsStatus+=" · waiting for Clive at the destination";return;}
+                position=null; // Stay inside the event range while Clive catches up.
             }
             var range=kind=="WalkTo"?.35f:2.5f;
             if(step.TryGetProperty("StopDistance",out var dist))range=Math.Clamp(dist.GetSingle(),.25f,5);

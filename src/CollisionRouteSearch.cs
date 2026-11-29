@@ -137,7 +137,7 @@ public sealed class CollisionRouteSearch
     private void Rejected(Vector3 point){rejected.Enqueue(point);if(rejected.Count>128)rejected.Dequeue();}
     private Task<Vector3[]?>? surfaceGuideTask;
     private long surfaceGuideStarted;
-    public CollisionRouteSearch(IWalkingCollision collision,Vector3 start,Vector3 goal,float range,float spacing=1f,float heuristicWeight=4f,NavigationRoadRoute? roads=null,bool bidirectional=true,IReadOnlyList<Vector3>? streetGuide=null,Func<Func<NavigationRoadRoute?>,Task<NavigationRoadRoute?>>? mapDetourWorker=null,Func<Vector3,bool>? arrival=null,bool narrowApproach=false,Func<Vector3[]?>? geometryGuide=null)
+    public CollisionRouteSearch(IWalkingCollision collision,Vector3 start,Vector3 goal,float range,float spacing=1f,float heuristicWeight=4f,NavigationRoadRoute? roads=null,bool bidirectional=true,IReadOnlyList<Vector3>? streetGuide=null,Func<Func<NavigationRoadRoute?>,Task<NavigationRoadRoute?>>? mapDetourWorker=null,Func<Vector3,bool>? arrival=null,bool narrowApproach=false,Func<Vector3[]?>? geometryGuide=null,bool layeredCrossing=false)
     {
         this.narrowApproach=narrowApproach;
         this.arrival=arrival;
@@ -149,7 +149,7 @@ public sealed class CollisionRouteSearch
         if(Vector3.Distance(start,goal)>2048)throw new InvalidOperationException("Local route exceeds 2048 yalms; use travel first.");
         if(!collision.Ground(start,out origin)){Error="No walkable ground beneath the character.";return;}
         connectFloors=HasStackedFloors(collision,origin,goal);
-        if(connectFloors){this.roads=roads=null;streetGuide=null;}
+        if(connectFloors || layeredCrossing){this.roads=roads=null;streetGuide=null;}
         reverseGoal=origin;forward.Open.Enqueue(new(Address(origin),origin,0,null),0);
         // Start from the actual upper/lower destination floor too. Reverse edges
         // are validated in the direction the character will eventually walk.
@@ -158,7 +158,7 @@ public sealed class CollisionRouteSearch
         }
         var approachViaRoad=arrival!=null&&roads is {Points.Length:>1}&&Horizontal(origin,goal)>range+16;
         if(arrival!=null){
-            if(!connectFloors&&!approachViaRoad)directApproach=new(collision,origin,goal,arrival);
+            if(!layeredCrossing&&!connectFloors&&!approachViaRoad)directApproach=new(collision,origin,goal,arrival);
             seedInteractionReverse=bidirectional;
         }
         if((arrival==null||approachViaRoad)&&Vector3.Distance(origin,goal)>=12){

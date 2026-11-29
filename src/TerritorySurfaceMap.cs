@@ -119,6 +119,31 @@ internal sealed class TerritorySurfaceMap : IFlightCollision
         return true;
     }
 
+    internal bool CrossesStackedSurfaces(Vector3 start, Vector3 end, IReadOnlyList<Vector3>? guide)
+    {
+        bool Segment(Vector3 a,Vector3 b)
+        {
+            var length=CollisionRouteSearch.Horizontal(a,b);
+            if(!float.IsFinite(length)||length>2048)return false;
+            var steps=Math.Max(1,(int)MathF.Ceiling(length));
+            for(var i=0;i<=steps;i++){
+                var p=Vector3.Lerp(a,b,(float)i/steps);
+                var key=((int)MathF.Round(p.X/2),(int)MathF.Round(p.Z/2));
+                if(lower.TryGetValue(key,out var levels)){
+                    var top=tops[key];
+                    foreach(var y in levels)if(top-y>=4)return true;
+                }
+            }
+            return false;
+        }
+        var previous=start;
+        if(guide!=null)foreach(var point in guide){
+            if(Segment(previous,point))return true;
+            previous=point;
+        }
+        return Segment(previous,end);
+    }
+
     private Cell? Snap(Vector3 p)
     {
         int x = (int)MathF.Round(p.X/2), z = (int)MathF.Round(p.Z/2);

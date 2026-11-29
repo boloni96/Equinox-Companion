@@ -33,6 +33,23 @@ public sealed partial class Plugin
         if(!QuestConversationVisible()&&!VisibleFollowAddon("SelectYesno")&&!VisibleFollowAddon("CutSceneSelectString"))return false;
         StopIndependentWalk("Paused for quest conversation");
         if(now-independentActionAt<TimeSpan.FromMilliseconds(750))return true;
+        if(independentQuestId==4797 && independentSequence is >=3 and <=6 && independentNpc==1046048 &&
+            (independentScene || independentStepSent && Targets.Target?.BaseId==independentNpc && now-independentActionAt<TimeSpan.FromSeconds(20))){
+            var sheet=DataManager.GetExcelSheet<NativeEventQuestText>(name:"quest/047/FesSxt102_04797");
+            foreach(var name in new[]{"SelectString","CutSceneSelectString","SelectIconString"}){
+                var addon=KeyboundAddon(name);
+                if(addon==null || !addon->IsVisible || !addon->IsReady)continue;
+                var choices=HelperChoices(addon,name);
+                int Match(params uint[] rows)=>IndependentDialoguePolicy.FirstAnswer(choices,
+                    rows.Select(row=>sheet.GetRowOrDefault(row)?.Text).ToArray(),(a,b)=>IndependentTextMatches(a,b,false));
+                var choice=Match(73,74,75); // Talk / Part ways / Nothing
+                if(choice<0 && independentSequence==6)choice=Match(90,91);
+                if(choice<0)continue;
+                helperReplaying=true;
+                try{SelectTravelChoice(addon,choice);}finally{helperReplaying=false;}
+                independentActionAt=now;return true;
+            }
+        }
         if(!independentScene){
             if(independentNpc!=0&&Targets.Target?.BaseId==independentNpc&&independentStepSent&&now-independentActionAt<TimeSpan.FromSeconds(20))
                 foreach(var name in new[]{"SelectString","SelectIconString","CutSceneSelectString"}){

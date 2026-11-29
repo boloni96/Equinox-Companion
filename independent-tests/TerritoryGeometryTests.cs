@@ -11,6 +11,17 @@ internal static class TerritoryGeometryTests
             Vector3 a=new(x,y,z), b=new(x+width,y,z), c=new(x+width,y+rise,z+length), d=new(x,y+rise,z+length);
             map.AddTriangle(a,b,c); map.AddTriangle(c,d,a);
         }
+        Strip(20,0,4,24,6); // Upper bridge with a perpendicular street beneath its middle.
+        Strip(12,10,20,4,0);
+        var north=new Vector3(22,6,0);var south=new Vector3(22,6,24);
+        var west=new Vector3(12,0,12);var east=new Vector3(32,0,12);
+        foreach(var (a,b) in new[]{(north,south),(south,north),(west,east),(east,west)}){
+            if(!map.CrossesStackedSurfaces(a,b,null))throw new Exception("Missed mid-route bridge");
+            var crossing=map.FloorGuide(a,b);
+            if(crossing==null || crossing.Any(p=>p.Y!=a.Y))throw new Exception("Bridge route changed levels");
+        }
+        if(map.CrossesStackedSurfaces(north,new(22,6,6),null))throw new Exception("Plain road tagged as overlapping");
+        if(!map.CrossesStackedSurfaces(north,new(22,6,6),new[]{south}))throw new Exception("Missed bridge on a turning road");
         Strip(0,0,4,8,0); Strip(0,0,4,4,6);
         Vector3 ground=new(2,0,2), upper=new(2,6,2);
         if(map.Top(ground)!=6 || map.FloorGuide(ground,upper)!=null) throw new Exception("Stacked decks require a connection");
