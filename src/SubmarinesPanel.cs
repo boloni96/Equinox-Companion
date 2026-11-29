@@ -22,15 +22,17 @@ public sealed partial class Plugin
         var remaining=DateTimeOffset.FromUnixTimeSeconds(seconds)-DateTimeOffset.UtcNow;
         return remaining<=TimeSpan.Zero?"Voyage Complete":$"Returns in {(int)remaining.TotalHours}h {remaining.Minutes}m";
     }
-    private readonly BackgroundDisplayProjection<SubmarineDisplayIndex> submarineDisplayCache=new();
+    private sealed record FleetView(SharedRoster? Roster,SubmarineDisplayIndex Index);
+    private BackgroundDisplayProjection<FleetView> submarineDisplayCache=new(keepVisibleDuringRefresh:true);
+    private string submarineDisplayPairing="";
     private readonly UiProjectionCache<Dictionary<string,FleetAttention>> submarineAttentionCache=new(0);
     private readonly UiProjectionCache<IGrouping<string,SharedCharacter>[]> submarineAccountCache=new();
     private double submarineDrawLastMs,submarineDrawPeakMs,submarineIndexLastMs;
     private long submarineIndexBuilds;
-    private Func<SubmarineDisplayIndex> SnapshotSubmarineDisplay()
+    private Func<FleetView> SnapshotSubmarineDisplay()
     {
         var roster=config.SharedRoster;var history=config.Discoveries.ToArray();submarineIndexBuilds++;
-        return ()=>SubmarineDisplayIndex.Build(roster,history);
+        return ()=>new FleetView(roster,SubmarineDisplayIndex.Build(roster,history));
     }
     private void DrawSubmarines()
     {
@@ -55,9 +57,16 @@ public sealed partial class Plugin
         SameLineIfFits(ButtonWidth("Refresh"));
         if(ImGui.SmallButton("Refresh")){autoRetainerForceRead=true;autoRetainerCharacters.Clear();nextAutoRetainerRead=default;nextRosterRead=default;}
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Read available cached records and refresh the paired Journal. Offline characters retain their last recorded values.");
-        var index=submarineDisplayCache.Get(config.SharedRoster,
+        if(submarineDisplayPairing!=config.PairingKey){
+            submarineDisplayPairing=config.PairingKey;
+            submarineDisplayCache=new(keepVisibleDuringRefresh:true);
+        }
+        var view=submarineDisplayCache.Get(config.SharedRoster,
             $"{config.Discoveries.Count}:{config.Discoveries.LastOrDefault()?.Id}",SnapshotSubmarineDisplay);
-        if(index is null){ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Preparing fleet history…");return;}
+        if(view is null){ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Preparing fleet history…");return;}
+        if(submarineDisplayCache.Error.Length>0)ImGui.TextWrapped(submarineDisplayCache.Error);
+        var index=view.Index;
+        var people=view.Roster?.People??[];
         submarineIndexLastMs=submarineDisplayCache.BuildMs;
         var (direct,caches,supplies)=index;
         var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -68,9 +77,8 @@ public sealed partial class Plugin
             return SubmarineAttention.Evaluate(fleet?.Submarines.Select(x=>x.ReturnTime).ToArray()??cache?.Data.Submarines.Select(x=>x.ReturnTime).ToArray()??[],fleet?.Submarines.Select(x=>x.NeedsRepair).ToArray()??[],SubmarineSupplyStatus.Select(c.FcId,supplied,caches.GetValueOrDefault(c.Id)),fleet?.Slots,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve);
         }
         var attention=submarineAttentionCache.Get(index,$"{now}:{config.SubmarineFuelReserve}:{config.SubmarineRepairReserve}:{config.SubmarineSpaceReserve}",Environment.TickCount64,
-            ()=>(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters).GroupBy(c=>c.Id).ToDictionary(g=>g.Key,g=>Attention(g.First())));
+            ()=>people.SelectMany(p=>p.Characters).GroupBy(c=>c.Id).ToDictionary(g=>g.Key,g=>Attention(g.First())));
         var represented=new HashSet<string>();var shown=0;
-        var people=config.SharedRoster?.People??[];
         int PersonRank(SharedPerson p){var i=config.TabOrder.IndexOf("person:"+p.Id);return i<0?int.MaxValue:i;}
         foreach(var c in people.SelectMany(p=>p.Characters).Where(c=>c.FcMember!=false&&direct.ContainsKey(c.FcId)))represented.Add(c.FcId);
         if(!ImGui.BeginTabBar("submarine-persons"))return;
