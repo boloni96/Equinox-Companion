@@ -119,6 +119,7 @@ public sealed partial class Plugin
 
     private void SkipFleetVessel(FleetRun run, string reason)
     {
+        if (fleetSceneArmed) ResetWorkshopCutscene();
         if (run.Only != null) { EndFleet("Skipped · " + reason); return; }
         LogVoyage(run.Vessel, "Skipped · " + reason);
         fleetMessage = "Skipping " + run.Vessel + " · " + reason;

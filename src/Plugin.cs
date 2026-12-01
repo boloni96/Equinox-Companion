@@ -1169,6 +1169,8 @@ public sealed partial class Plugin : IDalamudPlugin
         {
             windows.Draw();
             DrawLoginTravelPicker();
+            DrawSubmarineWindow();
+            DrawVoyageSide();
             MeasureWork("Overlay: nearby travel",DrawNearbyTravelMenu);
             MeasureWork("Overlay: travel suggestions",DrawTravelCommandSuggestions);
             MeasureWork("Overlay: seller toolbar",DrawSellerToolbar);
@@ -1195,8 +1197,6 @@ public sealed partial class Plugin : IDalamudPlugin
         DrawHelperControls();
         RecordPerformanceElapsed("Overlay: helper controls", overlayStarted);
         overlayStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-        DrawSubmarineWindow();
-        DrawVoyageSide();
         DrawAccountCelebration();
         RecordPerformanceElapsed("Overlay: celebration", overlayStarted);
         overlayStarted = System.Diagnostics.Stopwatch.GetTimestamp();
