@@ -169,7 +169,7 @@ public sealed partial class Plugin
             return false;
         }
         var menu = SellerAddon("SelectString");
-        if (menu == null || Targets.Target?.BaseId != 2007820) return true;
+        if (menu == null || !IsVoyagePanel(Targets.Target)) return true;
         var back = TransportChoices(menu).FindIndex(s => s.Trim().TrimEnd('.') is "Quit" or "Nothing" or "Cancel");
         if (back >= 0) SelectTravelChoice(menu, back);
         fleetMenuNext = now.AddSeconds(1);
