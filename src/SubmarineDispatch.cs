@@ -239,11 +239,17 @@ public sealed partial class Plugin
             if (!string.IsNullOrEmpty(fc))
             {
                 DrawFleetSuggestions();
+                var names = new List<string>(4);
                 foreach (ref var v in HousingManager.Instance()->WorkshopTerritory->Submersible.Data)
+                    if (v.RegisterTime != 0 && !string.IsNullOrWhiteSpace(v.NameString)) names.Add(v.NameString);
+                if (names.Count == 0 && GetFleetView()?.Index is {} tracker)
                 {
-                    if (v.RegisterTime == 0)
-                        continue;
-                    var name = v.NameString;
+                    var recorded = tracker.Direct.GetValueOrDefault(fc)?.Submarines.Select(v => v.Name)
+                        ?? tracker.CompanyCaches.GetValueOrDefault(fc)?.Data.Submarines.Select(v => v.Name);
+                    if (recorded != null) names.AddRange(recorded);
+                }
+                foreach (var name in names)
+                {
                     ImGui.TextUnformatted(name);
                     DrawVoyageOrder(fc, name);
                     if (fleetRun == null && fleetTour == null && Order(fc, name) != "Off" && ImGui.SmallButton("Send " + name))
@@ -403,14 +409,25 @@ public sealed partial class Plugin
                     if (!HelperInCutscene()) Step(FleetStep.Panel, "Reopening the voyage control panel");
                     return;
                 }
+                if (Choose("Submersible management"))
+                {
+                    fleetMessage = "Opening Submersible Management";
+                    return;
+                }
                 if (run.Vessel.Length == 0)
                 {
+                    bool rosterVisible = false;
                     for (int slot = 0; slot < fleet->Submersible.Data.Length; slot++)
                     {
                         ref var v = ref fleet->Submersible.Data[slot];
+                        if (v.RegisterTime == 0 || string.IsNullOrWhiteSpace(v.NameString)) continue;
+                        var name = v.NameString;
+                        if (!choices.Any(choice => SubmarineVoyagePolicy.IsVesselEntry(choice, name))
+                            && !(active != null && active->NameString == name && SellerAddon("AirShipExplorationResult") != null))
+                            continue;
+                        rosterVisible = true;
                         if (!SubmarineVoyagePolicy.Ready(v.RegisterTime, v.ReturnTime, now.ToUnixTimeSeconds()))
                             continue;
-                        var name = v.NameString;
                         var mode = Order(run.Fc, name);
                         if (run.Attempted.Contains(name) || mode == "Off" || run.Only != null && name != run.Only)
                             continue;
@@ -425,24 +442,27 @@ public sealed partial class Plugin
 
                     if (run.Vessel.Length == 0)
                     {
+                        if (!rosterVisible)
+                        {
+                            fleetMessage = "Waiting for the workshop submarine list";
+                            return;
+                        }
                         EndFleet($"Finished · {run.Sent} dispatched.");
                         return;
                     }
                 }
 
-                if (Choose("Submersible management"))
-                    return;
                 string? entry = null;
-                for (var slot = 0; slot < 4 && slot < choices.Count; slot++)
+                for (int slot = 0; slot < 4 && slot < choices.Count; slot++)
                 {
                     var vessel = fleet->Submersible.DataPointers[slot].Value;
-                    if (vessel != null && vessel->NameString == run.Vessel && choices[slot].Contains(run.Vessel, StringComparison.Ordinal))
+                    if (vessel != null && vessel->NameString == run.Vessel
+                        && SubmarineVoyagePolicy.IsVesselEntry(choices[slot], run.Vessel))
                     {
                         entry = choices[slot];
                         break;
                     }
                 }
-
                 if (entry != null && Choose(entry))
                 {
                     Step(FleetStep.Vessel, "Opening " + run.Vessel);

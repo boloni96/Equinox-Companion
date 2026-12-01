@@ -78,6 +78,14 @@ internal static class SubmarineVoyagePolicy
     internal static bool IsPanelName(string name, string localized) =>
         !string.IsNullOrWhiteSpace(localized) && name.Trim().Equals(localized.Trim(), StringComparison.OrdinalIgnoreCase);
 
+    internal static bool IsVesselEntry(string choice, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        int offset = choice.IndexOf(name, StringComparison.Ordinal);
+        return offset >= 0 && (offset == 0 || !char.IsLetterOrDigit(choice[offset - 1]))
+            && (offset + name.Length == choice.Length || !char.IsLetterOrDigit(choice[offset + name.Length]));
+    }
+
     internal static bool Ready(long registered, long returns, long now) =>
         registered > 0 && returns <= now;
 
