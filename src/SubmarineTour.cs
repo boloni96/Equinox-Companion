@@ -66,7 +66,7 @@ public sealed partial class Plugin
         ImGui.SameLine();
         if (ImGui.SmallButton("Set all voyages…")) ImGui.OpenPopup("bulk-voyage");
         if (!ImGui.BeginPopup("bulk-voyage")) return;
-        foreach (var mode in new[] { "Off", "Redeploy", "Level up", "Level up + unlock" }.Concat(config.VoyagePlans.Keys.Order().Select(k => "Plan · " + k)))
+        foreach (var mode in VoyageOptions())
         {
             if (!ImGui.Selectable(mode)) continue;
             foreach (var member in Members().DistinctBy(c => c.FcId))

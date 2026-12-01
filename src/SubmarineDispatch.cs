@@ -36,6 +36,8 @@ public sealed partial class Plugin
         public string Vessel = "", Order = "";
         public uint[] Points = [];
         public int Point, Sent;
+        public bool RoutePrepared;
+        public string RouteSummary = "";
         public int VesselSlot, RepairSlot;
         public uint RepairItem;
         public string RepairConfirmation = "";
@@ -44,10 +46,38 @@ public sealed partial class Plugin
         public DateTimeOffset Deadline = DateTimeOffset.UtcNow.AddMinutes(6);
     }
 
+    // Deep-sea Site IDs are stable across languages. Presets have their own
+    // order keys so that a custom plan with the same title still round-trips.
+    private static readonly Dictionary<string,uint[]> PopularVoyagePlans = new()
+    {
+        // Common route names and sector IDs from SubmarineTracker/Data/Voyage.cs.
+        ["Fight Club · OJ"] = [15,10],
+        ["Fight Club · JORZ"] = [10,15,18,26],
+        ["Fight Club · MROJZ"] = [13,18,15,10,26],
+        ["Fight Club · JOZ"] = [10,15,26],
+        ["Fight Club · MROJ"] = [13,18,15,10],
+        ["Fight Club · MOJZ"] = [13,15,10,26],
+        ["CryPTO · AB"] = [32,33],
+        ["CryPTO · BACD"] = [33,32,34,35],
+        ["CryPTO · BACMN"] = [33,32,34,44,45],
+        ["Infi · BACMQ"] = [33,32,34,44,48],
+        ["Sea of Jade unlock · The Slipped Anchor"] = [49],
+    };
+
+    private IEnumerable<string> VoyageOptions() =>
+        new[] { "Off", "Redeploy", "Level up", "Level up + unlock" }
+            .Concat(PopularVoyagePlans.Keys.Select(k => "Preset · " + k))
+            .Concat(config.VoyagePlans.Keys.Order().Select(k => "Plan · " + k));
+
+    private uint[] ResolveVoyagePlan(string mode) =>
+        mode.StartsWith("Preset · ", StringComparison.Ordinal) ? PopularVoyagePlans.GetValueOrDefault(mode["Preset · ".Length..]) ?? [] :
+        mode.StartsWith("Plan · ", StringComparison.Ordinal) ? config.VoyagePlans.GetValueOrDefault(mode["Plan · ".Length..]) ?? [] : [];
+
     private FleetRun? fleetRun;
     private DateTimeOffset fleetNext;
     private string fleetMessage = "", planName = "";
     private List<uint> planPoints = [];
+    private uint planMap = 1;
     private string Order(string fc, string vessel) => config.VoyageOrders.GetValueOrDefault(fc + "/" + vessel, "Off");
     private void DrawVoyageOrder(string fc, string vessel)
     {
@@ -55,13 +85,7 @@ public sealed partial class Plugin
         ImGui.PushID(fc + "/" + vessel);
         if (ImGui.BeginCombo("Voyage", mode))
         {
-            foreach (var option in new[]
-            {
-                "Off",
-                "Redeploy",
-                "Level up",
-                "Level up + unlock"
-            }.Concat(config.VoyagePlans.Keys.Order().Select(k => "Plan · " + k)))
+            foreach (var option in VoyageOptions())
                 if (ImGui.Selectable(option, mode == option))
                 {
                     config.VoyageOrders[fc + "/" + vessel] = option;
@@ -96,13 +120,37 @@ public sealed partial class Plugin
         if (fleetMessage.Length > 0)
             ImGui.TextWrapped(fleetMessage);
         if (personWide && fleetRun is { Step: FleetStep.Route } currentVoyage)
+        {
             DrawSubmarineRoute(currentVoyage.Points.Select(id => (int)id), currentVoyage.Vessel + " · planned order");
+            ImGui.TextWrapped(currentVoyage.RouteSummary);
+        }
         if (!ImGui.TreeNode("Voyage plans"))
             return;
+        if (ImGui.BeginCombo("Copy popular plan", "Choose a route…"))
+        {
+            foreach (var preset in PopularVoyagePlans)
+                if (ImGui.Selectable(preset.Key))
+                {
+                    planName = preset.Key;
+                    planPoints = preset.Value.ToList();
+                    planMap = Sector(planPoints[0]).Map.RowId;
+                }
+            ImGui.EndCombo();
+        }
         ImGui.InputText("Plan name", ref planName, 60);
+        if (ImGui.BeginCombo("Voyage map", DataManager.GetExcelSheet<SubmarineMap>().GetRow(planMap).Name.ToString()))
+        {
+            foreach (var map in DataManager.GetExcelSheet<SubmarineMap>().Where(m => m.RowId != 0 && m.Name.ToString().Length > 0))
+                if (ImGui.Selectable(map.Name.ToString(), planMap == map.RowId) && planMap != map.RowId)
+                {
+                    planMap = map.RowId;
+                    planPoints.Clear();
+                }
+            ImGui.EndCombo();
+        }
         if (ImGui.BeginCombo("Add sector", planPoints.Count + "/5"))
         {
-            foreach (var row in DataManager.GetExcelSheet<SubmarineExploration>().Where(x => !x.StartingPoint && x.RowId is> 0 and <= 255 && x.Destination.ToString().Length > 0))
+            foreach (var row in DataManager.GetExcelSheet<SubmarineExploration>().Where(x => !x.StartingPoint && x.Map.RowId == planMap && x.RowId is> 0 and <= 255 && x.Destination.ToString().Length > 0))
             {
                 if (planPoints.Count >= 5 || planPoints.Contains(row.RowId) || planPoints.Count > 0 && Sector(planPoints[0]).Map.RowId != row.Map.RowId)
                     continue;
@@ -130,6 +178,7 @@ public sealed partial class Plugin
             {
                 planName = plan.Key;
                 planPoints = plan.Value.ToList();
+                if (planPoints.Count > 0) planMap = Sector(planPoints[0]).Map.RowId;
             }
 
         ImGui.TreePop();
@@ -332,35 +381,8 @@ public sealed partial class Plugin
                         run.Order = mode;
                         run.Attempted.Add(name);
                         run.VesselSlot = slot;
-                        if (FleetBagsLoaded() && RetrievalHeld(10155) == 0)
-                        {
-                            SkipFleetVessel(run, "No ceruleum tanks in bags");
-                            return;
-                        }
-                        if (mode is "Level up" or "Level up + unlock")
-                        {
-                            var suggestions = BuildFleetSuggestions(v.RankId, mode, v.HullId, v.SternId, v.BowId, v.BridgeId);
-                            var stats = FleetStats(v.RankId, v.HullId, v.SternId, v.BowId, v.BridgeId);
-                            run.Points = SuggestFleetRoute(suggestions, stats.Speed, stats.Range, RetrievalHeld(10155));
-                        }
-                        else if (mode.StartsWith("Plan · "))
-                            run.Points = config.VoyagePlans.GetValueOrDefault(mode[7..]) ?? [];
-                        if (mode != "Redeploy")
-                        {
-                            if (run.Points.Length is < 1 or > 5 || !AvailableRoute(run.Points, v.RankId))
-                            {
-                                SkipFleetVessel(run, "Route unavailable at this rank or unlock state");
-                                return;
-                            }
-                            var stats = FleetStats(v.RankId, v.HullId, v.SternId, v.BowId, v.BridgeId);
-                            run.Points = OrderFleetRoute(run.Points, stats.Speed, stats.Range);
-                            if (run.Points.Length == 0)
-                            {
-                                SkipFleetVessel(run, "The selected sectors exceed this submarine’s range");
-                                return;
-                            }
-                        }
-
+                        run.Points = [];
+                        run.RoutePrepared = false;
                         break;
                     }
 
@@ -449,6 +471,30 @@ public sealed partial class Plugin
                 }
 
                 if (menu == null) return;
+                if (!run.RoutePrepared)
+                {
+                    if (!FleetBagsLoaded()) return;
+                    var tanks = RetrievalHeld(10155);
+                    if (tanks == 0) { SkipFleetVessel(run, "No ceruleum tanks in bags"); return; }
+                    if (run.Order != "Redeploy")
+                    {
+                        var stats = FleetStats(active->RankId, active->HullId, active->SternId, active->BowId, active->BridgeId);
+                        if (run.Order is "Level up" or "Level up + unlock")
+                        {
+                            var suggestions = BuildFleetSuggestions(active->RankId, run.Order, active->HullId, active->SternId, active->BowId, active->BridgeId);
+                            run.Points = SuggestFleetRoute(suggestions, stats.Speed, stats.Range, tanks);
+                        }
+                        else
+                        {
+                            var saved = ResolveVoyagePlan(run.Order);
+                            if (saved.Length is >= 1 and <= 5 && AvailableRoute(saved, active->RankId))
+                                run.Points = OrderFleetRoute(saved, stats.Speed, stats.Range);
+                        }
+                        if (run.Points.Length == 0) { SkipFleetVessel(run, "No available route for this rank, range and fuel"); return; }
+                        run.RouteSummary = DescribeFleetRoute(run.Points, stats.Speed, stats.Range);
+                    }
+                    run.RoutePrepared = true;
+                }
                 var repair = ReadSubmarineRepair(run.VesselSlot);
                 if (repair == null) { fleetMessage = "Waiting for " + run.Vessel + "’s component condition"; return; }
                 if (repair.Value)

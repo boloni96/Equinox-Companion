@@ -142,6 +142,52 @@ public sealed partial class Plugin
         return route;
     }
 
+    private string DescribeFleetRoute(uint[] points, int speed, int range)
+    {
+        if (points.Length == 0) return "No feasible stops for the current unlocks, fuel and range.";
+        var from = DataManager.GetExcelSheet<SubmarineExploration>().First(s => s.StartingPoint && s.Map.RowId == Sector(points[0]).Map.RowId);
+        int seconds = 43200, distance = 0, fuel = 0;
+        long experience = 0;
+        foreach (var id in points)
+        {
+            var to = Sector(id);
+            var leg = FleetLeg(from,to,speed);
+            seconds += leg.Seconds + (int)(to.SurveyDurationmin * 4200.0 / speed);
+            distance += leg.Distance;
+            fuel += to.CeruleumTankReq;
+            experience += to.ExpReward;
+            from = to;
+        }
+        var time = TimeSpan.FromSeconds(seconds);
+        return $"{points.Length}/5 stops · {fuel} tanks · {distance}/{range} range · estimated {(int)time.TotalHours}h {time.Minutes}m · {experience * 60d / seconds:N0} base XP/min";
+    }
+
+    private readonly Dictionary<string,string> fleetBuildEstimates = new();
+    private void DrawFleetBuildEstimate(string mode, int rank, ushort[]? observed, int[]? cached)
+    {
+        var plan = ResolveVoyagePlan(mode);
+        if (plan.Length is < 1 or > 5 || rank <= 0) return;
+        var key = $"{rank}/{string.Join(",",plan)}/{string.Join(",",observed ?? [])}/{string.Join(",",cached ?? [])}";
+        if (!fleetBuildEstimates.TryGetValue(key, out var summary))
+        {
+            var parts = observed;
+            if (parts?.Length != 4 && cached?.Length == 4)
+                parts = cached.Select(id => (ushort)(id > 0 ? DataManager.GetExcelSheet<Item>().GetRowOrDefault((uint)id)?.AdditionalData.RowId ?? 0 : 0)).ToArray();
+            if (parts?.Length != 4 || parts.Any(id => id == 0 || !DataManager.GetExcelSheet<SubmarinePart>().TryGetRow(id, out _))) return;
+            var rows = DataManager.GetExcelSheet<SubmarineExploration>();
+            if (plan.Any(id => !rows.TryGetRow(id, out var row) || row.StartingPoint)) return;
+            var stats = FleetStats((uint)rank,parts);
+            var needed = plan.Max(id => Sector(id).RankReq);
+            var ordered = OrderFleetRoute(plan,stats.Speed,stats.Range);
+            summary = rank < needed ? $"Requires rank {needed}" : ordered.Length == 0 ? "Route exceeds this build’s range" :
+                string.Join(" → ",ordered.Select(id => Sector(id).Location.ToString())) + " · " + DescribeFleetRoute(ordered,stats.Speed,stats.Range);
+            if (fleetBuildEstimates.Count >= 128) fleetBuildEstimates.Clear();
+            fleetBuildEstimates[key] = summary;
+        }
+        ImGui.TextWrapped(summary);
+    }
+
+    private string previewSummary = "";
     private uint[] previewRoute = [];
     private string suggestionKey = "";
     private long suggestionRefresh;
@@ -159,7 +205,11 @@ public sealed partial class Plugin
             var suggestions = BuildFleetSuggestions(vessel->RankId,mode == "Level up" ? mode : "Level up + unlock",
                 vessel->HullId,vessel->SternId,vessel->BowId,vessel->BridgeId);
             var stats = FleetStats(vessel->RankId,vessel->HullId,vessel->SternId,vessel->BowId,vessel->BridgeId);
-            previewRoute = SuggestFleetRoute(suggestions,stats.Speed,stats.Range,RetrievalHeld(10155));
+            var plan = ResolveVoyagePlan(mode);
+            previewRoute = plan.Length > 0
+                ? (plan.Length <= 5 && AvailableRoute(plan,vessel->RankId) ? OrderFleetRoute(plan,stats.Speed,stats.Range) : [])
+                : SuggestFleetRoute(suggestions,stats.Speed,stats.Range,RetrievalHeld(10155));
+            previewSummary = DescribeFleetRoute(previewRoute, stats.Speed, stats.Range);
             visibleSuggestions = suggestions.Take(5).ToList();
             suggestionKey = key;
             suggestionRefresh = Environment.TickCount64 + 5000;
@@ -167,6 +217,7 @@ public sealed partial class Plugin
         ImGui.TextUnformatted("Suggested destinations · " + vessel->NameString);
         if (fleetRun is { Step: FleetStep.Route } run) DrawSubmarineRoute(run.Points.Select(id => (int)id), "Planned order");
         else if (previewRoute.Length > 0) DrawSubmarineRoute(previewRoute.Select(id => (int)id), "Suggested order");
+        ImGui.TextWrapped(fleetRun is { Step: FleetStep.Route } planning ? planning.RouteSummary : previewSummary);
         foreach (var s in visibleSuggestions)
         {
             var duration = TimeSpan.FromSeconds(s.Seconds);
