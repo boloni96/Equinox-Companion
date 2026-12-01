@@ -69,6 +69,12 @@ public sealed partial class Plugin
         ?$"{Math.Clamp(independentWaypoint,0,independentPath.Length-1)}/{independentPath.Length-1}":"";
     private IndicatorWork? CurrentIndicatorWork()
     {
+        if(fleetRun != null || fleetTour != null)
+        {
+            var progress = fleetTour is {} tour ? $"{Math.Min(tour.Total, tour.Total - tour.Stops.Count + 1)}/{tour.Total}" : "";
+            if(fleetRun is { Step: FleetStep.Route } voyage) progress = $"{voyage.Point}/{voyage.Points.Length}";
+            return new("Submarines", fleetMessage, progress, StopAllFleets);
+        }
         if(rewardRun is {} rewards)return new("Event rewards",rewardNotice,IndicatorWalkingCount(),()=>EndRewardRun(IndicatorStopReason));
         if(keyboundStartRequest?.Source=="event-rewards"||keyboundBuying&&keyboundAllEventRewards)
             return new("Event rewards",keyboundBuyStatus,"",()=>StopKeyboundBuying(IndicatorStopReason));
