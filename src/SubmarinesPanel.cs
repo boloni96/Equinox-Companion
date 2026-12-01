@@ -34,6 +34,15 @@ public sealed partial class Plugin
         var roster=config.SharedRoster;var history=config.Discoveries.ToArray();submarineIndexBuilds++;
         return ()=>new FleetView(roster,SubmarineDisplayIndex.Build(roster,history));
     }
+    private FleetView? GetFleetView()
+    {
+        if(submarineDisplayPairing!=config.PairingKey){
+            submarineDisplayPairing=config.PairingKey;
+            submarineDisplayCache=new(keepVisibleDuringRefresh:true);
+        }
+        return submarineDisplayCache.Get(config.SharedRoster,
+            $"{config.Discoveries.Count}:{config.Discoveries.LastOrDefault()?.Id}",SnapshotSubmarineDisplay);
+    }
     private void DrawSubmarines()
     {
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
@@ -57,13 +66,8 @@ public sealed partial class Plugin
         SameLineIfFits(ButtonWidth("Refresh"));
         if(ImGui.SmallButton("Refresh")){autoRetainerForceRead=true;autoRetainerCharacters.Clear();nextAutoRetainerRead=default;nextRosterRead=default;}
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Read available cached records and refresh the paired Journal. Offline characters retain their last recorded values.");
-        if(submarineDisplayPairing!=config.PairingKey){
-            submarineDisplayPairing=config.PairingKey;
-            submarineDisplayCache=new(keepVisibleDuringRefresh:true);
-        }
         DrawFleetStart(personWide: true);
-        var view=submarineDisplayCache.Get(config.SharedRoster,
-            $"{config.Discoveries.Count}:{config.Discoveries.LastOrDefault()?.Id}",SnapshotSubmarineDisplay);
+        var view = GetFleetView();
         if(view is null){ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Preparing fleet history…");return;}
         if(submarineDisplayCache.Error.Length>0)ImGui.TextWrapped(submarineDisplayCache.Error);
         var index=view.Index;

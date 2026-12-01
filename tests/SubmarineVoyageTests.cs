@@ -6,6 +6,11 @@ internal static class SubmarineVoyageTests
     [ModuleInitializer]
     internal static void CheckDispatch()
     {
+        if (!SubmarineVoyagePolicy.IsVesselEntry("Choice (voyage complete)", "Choice")
+            || SubmarineVoyagePolicy.IsVesselEntry("Choices", "Choice")
+            || SubmarineVoyagePolicy.IsVesselEntry("Submersible Management", "Choice"))
+            throw new Exception("Match a vessel entry on the workshop list.");
+
         uint[] panels = [2005274, 2005275, 2005276, 2007820, 2011587];
         if (!panels.All(SubmarineVoyagePolicy.IsPanelId) || SubmarineVoyagePolicy.IsPanelId(2007821)
             || !SubmarineVoyagePolicy.IsPanelName("Voyage Control Panel", "voyage control panel")
