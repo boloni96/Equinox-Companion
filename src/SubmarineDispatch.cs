@@ -1,4 +1,7 @@
 using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Objects.Types;
+using Dalamud.Game.ClientState.Objects.Enums;
+using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Component.GUI;
@@ -197,10 +200,20 @@ public sealed partial class Plugin
         return own.Id != 0 && own.Id != ulong.MaxValue && here.WorldId == own.WorldId && here.WardIndex == own.WardIndex && here.PlotIndex == own.PlotIndex && here.TerritoryTypeId == own.TerritoryTypeId;
     }
 
+    private string? voyagePanelName;
+    private bool IsVoyagePanel(IGameObject? obj)
+    {
+        if (obj == null) return false;
+        if (SubmarineVoyagePolicy.IsPanelId(obj.BaseId)) return true;
+        if (obj.ObjectKind is not (ObjectKind.EventObj or ObjectKind.HousingEventObject or ObjectKind.EventNpc)) return false;
+        voyagePanelName ??= DataManager.GetExcelSheet<EObjName>().GetRow(2005274).Singular.ExtractText();
+        return SubmarineVoyagePolicy.IsPanelName(obj.Name.TextValue, voyagePanelName);
+    }
+
     private System.Numerics.Vector2 voyageSideSize = new(330,350);
     private unsafe void DrawVoyageSide()
     {
-        if (!Player.IsLoaded || !OwnFleetWorkshop() || Targets.Target?.BaseId != 2007820)
+        if (!Player.IsLoaded || !OwnFleetWorkshop() || !IsVoyagePanel(Targets.Target))
             return;
         var panel = SellerAddon("AirShipExplorationDetail");
         if (panel == null) panel = SellerAddon("AirShipExploration");
@@ -360,15 +373,25 @@ public sealed partial class Plugin
                     return;
                 }
 
-                if (Targets.Target?.BaseId == 2007820 && (menu != null || SellerAddon("AirShipExplorationResult") != null))
+                if (IsVoyagePanel(Targets.Target) && (menu != null || SellerAddon("AirShipExplorationResult") != null))
                 {
                     Step(FleetStep.Select, "Choosing a ready submarine");
                     return;
                 }
 
-                var panel = Objects.FirstOrDefault(x => x.BaseId == 2007820 && x.IsTargetable);
-                if (panel != null && ApproachWorkshopTarget(panel, 4, now) && HousingInteract(panel))
-                    fleetNext = now.AddSeconds(2);
+                var self = Objects.LocalPlayer;
+                if (self == null) return;
+                var panel = Objects.Where(x => x.IsTargetable && IsVoyagePanel(x))
+                    .MinBy(x => Vector3.DistanceSquared(self.Position, x.Position));
+                if (panel == null) { fleetMessage = "Waiting for the voyage control panel to appear"; return; }
+                if (Targets.Target?.Address != panel.Address) Targets.Target = panel;
+                if (!ApproachWorkshopTarget(panel, 4, now))
+                {
+                    fleetMessage = $"Approaching the voyage control panel · {Vector3.Distance(self.Position, panel.Position):0.0} yalms";
+                    return;
+                }
+                fleetMessage = "Opening the voyage control panel";
+                if (HousingInteract(panel)) fleetNext = now.AddSeconds(2);
                 return;
             }
 

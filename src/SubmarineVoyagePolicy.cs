@@ -74,6 +74,10 @@ internal static class SubmarineVoyagePolicy
     internal static bool MatchesRepairPrompt(string? actual, string expected) =>
         !string.IsNullOrWhiteSpace(expected) && string.Equals(actual?.Trim(), expected.Trim(), StringComparison.Ordinal);
 
+    internal static bool IsPanelId(uint id) => id is 2005274 or 2005275 or 2005276 or 2007820 or 2011587;
+    internal static bool IsPanelName(string name, string localized) =>
+        !string.IsNullOrWhiteSpace(localized) && name.Trim().Equals(localized.Trim(), StringComparison.OrdinalIgnoreCase);
+
     internal static bool Ready(long registered, long returns, long now) =>
         registered > 0 && returns <= now;
 

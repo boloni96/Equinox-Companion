@@ -6,6 +6,13 @@ internal static class SubmarineVoyageTests
     [ModuleInitializer]
     internal static void CheckDispatch()
     {
+        uint[] panels = [2005274, 2005275, 2005276, 2007820, 2011587];
+        if (!panels.All(SubmarineVoyagePolicy.IsPanelId) || SubmarineVoyagePolicy.IsPanelId(2007821)
+            || !SubmarineVoyagePolicy.IsPanelName("Voyage Control Panel", "voyage control panel")
+            || SubmarineVoyagePolicy.IsPanelName("Fabrication Station", "voyage control panel")
+            || SubmarineVoyagePolicy.IsPanelName("", ""))
+            throw new Exception("Detect every known voyage panel and exclude other workshop objects.");
+
         const string repair = "Use your last repair kit to repair your vessel’s hull?";
         if (!SubmarineVoyagePolicy.MatchesRepairPrompt("  " + repair, repair)
             || SubmarineVoyagePolicy.MatchesRepairPrompt(repair.Replace("hull", "stern"), repair)
