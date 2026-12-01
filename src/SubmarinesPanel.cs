@@ -61,6 +61,7 @@ public sealed partial class Plugin
             submarineDisplayPairing=config.PairingKey;
             submarineDisplayCache=new(keepVisibleDuringRefresh:true);
         }
+        DrawFleetStart();
         var view=submarineDisplayCache.Get(config.SharedRoster,
             $"{config.Discoveries.Count}:{config.Discoveries.LastOrDefault()?.Id}",SnapshotSubmarineDisplay);
         if(view is null){ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Preparing fleet history…");return;}
@@ -139,6 +140,7 @@ public sealed partial class Plugin
                             var subOpen=SubmarineBar($"{name} · R{rank} · {VoyageTimer(returns)}###sub-{name}",subStatus.Level);
                             if(ImGui.IsItemHovered())ImGui.SetTooltip(subStatus.Text+"\nExpand for parts and voyage details.");
                             if(!subOpen)continue;
+                            DrawVoyageOrder(c.FcId,name);
                             ImGui.TextWrapped(live?.NeedsRepair is {} repair?(repair?"Observed repair needed":"No broken parts at last workshop observation"):"Part condition not recorded — open workshop to refresh");
                             if(live is not null)
                             {

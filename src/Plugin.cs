@@ -394,6 +394,7 @@ public sealed partial class Plugin : IDalamudPlugin
         if (faulted) return;
         perf = System.Diagnostics.Stopwatch.GetTimestamp();
         UpdateAutoRetainer(now);
+        TickFleet(now);
         TrackPerformance("submarine cache", perf);
 
         if (!Player.IsLoaded || Player.ContentId == 0)
@@ -1189,6 +1190,7 @@ public sealed partial class Plugin : IDalamudPlugin
         DrawHelperControls();
         RecordPerformanceElapsed("Overlay: helper controls", overlayStarted);
         overlayStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        DrawVoyageSide();
         DrawAccountCelebration();
         RecordPerformanceElapsed("Overlay: celebration", overlayStarted);
         overlayStarted = System.Diagnostics.Stopwatch.GetTimestamp();
