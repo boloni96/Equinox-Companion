@@ -1,5 +1,7 @@
 namespace EquinoxCompanion;
 
+internal enum RepairBudget { Unknown, Insufficient, Funded }
+
 internal static class SubmarineVoyagePolicy
 {
     // Known sector discovery relationships from AutoRetainer's VoyageCalculator/Unlocks.
@@ -31,6 +33,12 @@ internal static class SubmarineVoyagePolicy
     internal static HashSet<uint> DiscoveryParents(Func<byte,bool> unlocked) =>
         DiscoveryRoutes.Where(edge => !unlocked(edge.Child) && unlocked(edge.Parent))
             .Select(edge => (uint)edge.Parent).ToHashSet();
+
+    internal static RepairBudget RepairFunding(uint cost, uint carried) =>
+        cost == 0 ? RepairBudget.Unknown : carried < cost ? RepairBudget.Insufficient : RepairBudget.Funded;
+
+    internal static bool MatchesRepairPrompt(string? actual, string expected) =>
+        !string.IsNullOrWhiteSpace(expected) && string.Equals(actual?.Trim(), expected.Trim(), StringComparison.Ordinal);
 
     internal static bool Ready(long registered, long returns, long now) =>
         registered > 0 && returns <= now;

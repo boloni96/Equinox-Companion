@@ -146,6 +146,18 @@ public sealed partial class Plugin
     {
         if (!OwnFleetWorkshop()) return true;
         if (now < fleetMenuNext) return false;
+        if (fleetRun is { RepairWindowOwned: true } repairing)
+        {
+            if (SellerAddon("SelectYesno") != null) return false;
+            var parts = VoyagePartsAddon();
+            if (parts != null)
+            {
+                FleetCallback(parts, 5);
+                fleetMenuNext = now.AddSeconds(1);
+                return false;
+            }
+            repairing.RepairWindowOwned = false;
+        }
         foreach (var name in new[] { "AirShipExplorationDetail", "AirShipExploration", "SubmarineExplorationMapSelect", "AirShipExplorationResult" })
         {
             var addon = SellerAddon(name);

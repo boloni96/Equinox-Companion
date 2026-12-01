@@ -29,6 +29,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin : IDalamudPlugin
 {
     [PluginService] internal static IDalamudPluginInterface Pi { get; private set; } = null!;
+    [PluginService] internal static ISeStringEvaluator VoyageText { get; private set; } = null!;
     [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
     [PluginService] internal static IGameInventory WorkshopInventory { get; private set; } = null!;
     [PluginService] internal static IFramework Framework { get; private set; } = null!;

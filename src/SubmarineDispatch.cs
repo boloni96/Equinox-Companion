@@ -15,6 +15,10 @@ public sealed partial class Plugin
         Select,
         Vessel,
         Result,
+        Repair,
+        RepairPrompt,
+        RepairReceipt,
+        RepairClosing,
         PreviousLog,
         Collected,
         Route,
@@ -32,6 +36,10 @@ public sealed partial class Plugin
         public string Vessel = "", Order = "";
         public uint[] Points = [];
         public int Point, Sent;
+        public int VesselSlot, RepairSlot;
+        public uint RepairItem;
+        public string RepairConfirmation = "";
+        public bool RepairWindowOwned;
         public string LastDistance = "";
         public DateTimeOffset Deadline = DateTimeOffset.UtcNow.AddMinutes(6);
     }
@@ -320,12 +328,7 @@ public sealed partial class Plugin
                         run.Vessel = name;
                         run.Order = mode;
                         run.Attempted.Add(name);
-                        if (ReadSubmarineRepair(slot) == true)
-                        {
-                            var kits = RetrievalHeld(10373);
-                            SkipFleetVessel(run, kits == 0 ? "Broken part · no repair kits in bags" : $"Repair needed · {kits} kits in bags");
-                            return;
-                        }
+                        run.VesselSlot = slot;
                         if (FleetBagsLoaded() && RetrievalHeld(10155) == 0)
                         {
                             SkipFleetVessel(run, "No ceruleum tanks in bags");
@@ -419,11 +422,30 @@ public sealed partial class Plugin
                 return;
             }
 
+            if (run.Step is FleetStep.Repair or FleetStep.RepairPrompt or FleetStep.RepairReceipt or FleetStep.RepairClosing)
+            {
+                TickVesselRepair(run, menu != null, Step);
+                return;
+            }
+
             if (run.Step == FleetStep.Vessel)
             {
                 if (report != null)
                 {
                     Step(FleetStep.Result, "Reading voyage report");
+                    return;
+                }
+
+                if (menu == null) return;
+                var repair = ReadSubmarineRepair(run.VesselSlot);
+                if (repair == null) { fleetMessage = "Waiting for " + run.Vessel + "’s component condition"; return; }
+                if (repair.Value)
+                {
+                    if (Choose("Repair submersible components"))
+                    {
+                        run.RepairWindowOwned = true;
+                        Step(FleetStep.Repair, "Checking broken components");
+                    }
                     return;
                 }
 
