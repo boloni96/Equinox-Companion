@@ -9,6 +9,7 @@ public sealed partial class Plugin
 {
     private enum FleetStep
     {
+        Recover,
         Workshop,
         Panel,
         Select,
@@ -26,7 +27,8 @@ public sealed partial class Plugin
         public readonly ulong Owner = owner;
         public readonly string Fc = fc;
         public readonly string? Only = only;
-        public FleetStep Step;
+        public FleetStep Step = FleetStep.Workshop;
+        public readonly HashSet<string> Attempted = new();
         public string Vessel = "", Order = "";
         public uint[] Points = [];
         public int Point, Sent;
@@ -49,7 +51,8 @@ public sealed partial class Plugin
             {
                 "Off",
                 "Redeploy",
-                "Level up"
+                "Level up",
+                "Level up + unlock"
             }.Concat(config.VoyagePlans.Keys.Order().Select(k => "Plan · " + k)))
                 if (ImGui.Selectable(option, mode == option))
                 {
@@ -63,15 +66,25 @@ public sealed partial class Plugin
         ImGui.PopID();
     }
 
-    private void DrawFleetStart()
+    private void DrawFleetStart(bool personWide = false)
     {
-        if (fleetRun == null)
+        if (fleetRun == null && fleetTour == null)
         {
             if (ImGui.Button("Start Auto Submarines"))
-                StartFleet(null);
+            {
+                if (personWide)
+                {
+                    var current = CurrentSharedCharacter();
+                    var person = config.SharedRoster?.People.FirstOrDefault(p => p.Characters.Any(c => c.Id == current?.Id));
+                    if (person == null) fleetMessage = "Log in with a paired character to start a person run.";
+                    else StartFleetTour(person, person.Characters);
+                }
+                else StartFleet(null);
+            }
+            if (personWide && ImGui.IsItemHovered()) ImGui.SetTooltip("Visit all configured fleets for the logged-in person.");
         }
         else if (ImGui.Button("Stop Auto Submarines"))
-            EndFleet("Stopped.");
+            StopAllFleets();
         if (fleetMessage.Length > 0)
             ImGui.TextWrapped(fleetMessage);
         if (!ImGui.TreeNode("Voyage plans"))
@@ -149,7 +162,7 @@ public sealed partial class Plugin
                     var name = v.NameString;
                     ImGui.TextUnformatted(name);
                     DrawVoyageOrder(fc, name);
-                    if (fleetRun == null && Order(fc, name) != "Off" && ImGui.SmallButton("Send " + name))
+                    if (fleetRun == null && fleetTour == null && Order(fc, name) != "Off" && ImGui.SmallButton("Send " + name))
                         StartFleet(name);
                 }
 
@@ -190,7 +203,7 @@ public sealed partial class Plugin
 
     private void EndFleet(string message)
     {
-        if (fleetRun?.Step == FleetStep.Workshop && estateTrip?.Mode == 3)
+        if (fleetRun?.Step == FleetStep.Workshop && (estateTrip?.Mode == 3 || estateHomeReturn != null))
             StopEstateTravel(message);
         if (fleetRun?.Step == FleetStep.Panel && workshopWalking)
         {
@@ -198,6 +211,7 @@ public sealed partial class Plugin
             workshopWalking = false;
         }
 
+        if (fleetRun != null) LogVoyage(fleetRun.Vessel, message);
         fleetRun = null;
         fleetMessage = message;
     }
@@ -218,7 +232,8 @@ public sealed partial class Plugin
         {
             if (now > run.Deadline)
             {
-                EndFleet("Timed out · " + fleetMessage);
+                if (run.Vessel.Length > 0 && run.Step != FleetStep.Recover) SkipFleetVessel(run, "Timed out · " + fleetMessage);
+                else EndFleet("Timed out · " + fleetMessage);
                 return;
             }
 
@@ -257,6 +272,12 @@ public sealed partial class Plugin
                 return true;
             }
 
+            if (run.Step == FleetStep.Recover)
+            {
+                if (CloseFleetMenus(now)) Step(FleetStep.Panel, "Opening panel for next submarine");
+                return;
+            }
+
             if (run.Step == FleetStep.Panel)
             {
                 if (CurrentSharedCharacter()?.FcId != run.Fc)
@@ -280,29 +301,48 @@ public sealed partial class Plugin
             var active = fleet->Submersible.DataPointers[4].Value;
             if (run.Step == FleetStep.Select)
             {
+                if (menu == null && SellerAddon("AirShipExplorationResult") == null)
+                {
+                    if (!HelperInCutscene()) Step(FleetStep.Panel, "Reopening the voyage control panel");
+                    return;
+                }
                 if (run.Vessel.Length == 0)
                 {
-                    foreach (ref var v in fleet->Submersible.Data)
+                    for (int slot = 0; slot < fleet->Submersible.Data.Length; slot++)
                     {
+                        ref var v = ref fleet->Submersible.Data[slot];
                         if (!SubmarineVoyagePolicy.Ready(v.RegisterTime, v.ReturnTime, now.ToUnixTimeSeconds()))
                             continue;
                         var name = v.NameString;
                         var mode = Order(run.Fc, name);
-                        if (mode == "Off" || run.Only != null && name != run.Only)
+                        if (run.Attempted.Contains(name) || mode == "Off" || run.Only != null && name != run.Only)
                             continue;
                         run.Vessel = name;
                         run.Order = mode;
-                        if (mode == "Level up")
+                        run.Attempted.Add(name);
+                        if (ReadSubmarineRepair(slot) == true)
+                        {
+                            var kits = RetrievalHeld(10373);
+                            SkipFleetVessel(run, kits == 0 ? "Broken part · no repair kits in bags" : $"Repair needed · {kits} kits in bags");
+                            return;
+                        }
+                        if (FleetBagsLoaded() && RetrievalHeld(10155) == 0)
+                        {
+                            SkipFleetVessel(run, "No ceruleum tanks in bags");
+                            return;
+                        }
+                        if (mode is "Level up" or "Level up + unlock")
                         {
                             var rank = v.RankId;
-                            var best = DataManager.GetExcelSheet<SubmarineExploration>().Where(s => !s.StartingPoint && s.RowId is> 0 and <= 255 && s.RankReq <= rank && HousingManager.IsSubmarineExplorationUnlocked((byte)s.RowId)).OrderByDescending(s => s.ExpReward).FirstOrDefault();
+                            var frontier = mode == "Level up + unlock" ? SubmarineVoyagePolicy.DiscoveryParents(id => HousingManager.IsSubmarineExplorationUnlocked(id)) : [];
+                            var best = DataManager.GetExcelSheet<SubmarineExploration>().Where(s => !s.StartingPoint && s.RowId is> 0 and <= 255 && s.RankReq <= rank && HousingManager.IsSubmarineExplorationUnlocked((byte)s.RowId)).OrderByDescending(s => frontier.Contains(s.RowId)).ThenByDescending(s => s.ExpReward).FirstOrDefault();
                             run.Points = [best.RowId];
                         }
                         else if (mode.StartsWith("Plan · "))
                             run.Points = config.VoyagePlans.GetValueOrDefault(mode[7..]) ?? [];
                         if (mode != "Redeploy" && (run.Points.Length is < 1 or > 5 || !AvailableRoute(run.Points, v.RankId)))
                         {
-                            EndFleet("No available route for " + name);
+                            SkipFleetVessel(run, "Route unavailable at this rank or unlock state");
                             return;
                         }
 
@@ -352,6 +392,7 @@ public sealed partial class Plugin
                     if (v.RegisterTime != 0 && v.NameString == run.Vessel && v.ReturnTime > now.ToUnixTimeSeconds())
                     {
                         run.Sent++;
+                        if (run.Only == null) LogVoyage(run.Vessel, "Dispatched · " + run.Order);
                         if (run.Only != null)
                         {
                             EndFleet(run.Vessel + " dispatched.");
@@ -453,7 +494,7 @@ public sealed partial class Plugin
             {
                 if (!SubmarineVoyagePolicy.Fits(FleetText(detail, 1)) || !SubmarineVoyagePolicy.Fits(FleetText(detail, 2)))
                 {
-                    EndFleet("Check voyage fuel and range for " + run.Vessel);
+                    SkipFleetVessel(run, $"Cannot dispatch · tanks {FleetText(detail, 1)} · range {FleetText(detail, 2)}");
                     return;
                 }
 
@@ -463,7 +504,8 @@ public sealed partial class Plugin
         }
         catch (Exception e)
         {
-            EndFleet("Voyage stopped · " + e.Message);
+            if (run.Vessel.Length > 0) SkipFleetVessel(run, e.Message);
+            else EndFleet("Workshop skipped · " + e.Message);
         }
     }
 

@@ -1,0 +1,217 @@
+using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Conditions;
+using FFXIVClientStructs.FFXIV.Client.Game;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private bool submarineCommandRegistered, submarineWindowOpen;
+    private FleetTour? fleetTour;
+    private DateTimeOffset fleetTourNext, fleetMenuNext;
+
+    private sealed class FleetTour(string pairing, string person, string label, IEnumerable<SharedCharacter> stops)
+    {
+        public readonly string Pairing = pairing, Person = person, Label = label;
+        public readonly Queue<SharedCharacter> Stops = new(stops);
+        public string Switching = "";
+        public bool RunningFleet;
+        public DateTimeOffset Deadline = DateTimeOffset.UtcNow.AddMinutes(6);
+    }
+
+    private void DrawSubmarineWindow()
+    {
+        if (!submarineWindowOpen) return;
+        ImGui.SetNextWindowSize(new(510, 560), ImGuiCond.FirstUseEver);
+        if (ImGui.Begin("Submarines · Equinox", ref submarineWindowOpen) && ImGui.BeginTabBar("fleet-window"))
+        {
+            if (ImGui.BeginTabItem("Fleets"))
+            {
+                DrawSubmarines();
+                ImGui.EndTabItem();
+            }
+            if (ImGui.BeginTabItem("Activity & errors"))
+            {
+                if (fleetRun != null || fleetTour != null)
+                {
+                    if (ImGui.Button("Stop Auto Submarines")) StopAllFleets();
+                    ImGui.TextWrapped(fleetMessage);
+                }
+                if (config.VoyageHistory.Count == 0) ImGui.TextDisabled("No submarine activity recorded yet.");
+                for (int i = config.VoyageHistory.Count - 1; i >= 0; --i)
+                    ImGui.TextWrapped(config.VoyageHistory[i]);
+                ImGui.EndTabItem();
+            }
+            ImGui.EndTabBar();
+        }
+        ImGui.End();
+    }
+
+    private void LogVoyage(string vessel, string message)
+    {
+        var who = Player.IsLoaded ? Player.CharacterName : fleetTour?.Label ?? "Submarines";
+        config.VoyageHistory.Add($"{DateTimeOffset.Now:g} · {who}{(vessel.Length > 0 ? " · " + vessel : "")} · {message}");
+        if (config.VoyageHistory.Count > 200) config.VoyageHistory.RemoveRange(0, config.VoyageHistory.Count - 200);
+        SaveConfiguration();
+    }
+
+    private void DrawFleetScope(SharedPerson person, string? account, SubmarineDisplayIndex index)
+    {
+        var label = account == null ? "person" : "account";
+        if (fleetTour != null || fleetRun != null) return;
+        IEnumerable<SharedCharacter> Members() => person.Characters.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0"
+            && (account == null || SharedCharacterGrouping.AccountKey(c) == account));
+        if (ImGui.SmallButton("Start " + label + " run")) StartFleetTour(person, Members());
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Set all voyages…")) ImGui.OpenPopup("bulk-voyage");
+        if (!ImGui.BeginPopup("bulk-voyage")) return;
+        foreach (var mode in new[] { "Off", "Redeploy", "Level up", "Level up + unlock" }.Concat(config.VoyagePlans.Keys.Order().Select(k => "Plan · " + k)))
+        {
+            if (!ImGui.Selectable(mode)) continue;
+            foreach (var member in Members().DistinctBy(c => c.FcId))
+            {
+                var names = index.Direct.GetValueOrDefault(member.FcId)?.Submarines.Select(s => s.Name)
+                    ?? index.FleetCache(member)?.Data.Submarines.Select(s => s.Name) ?? [];
+                foreach (var name in names) config.VoyageOrders[member.FcId + "/" + name] = mode;
+            }
+            SaveConfiguration();
+        }
+        ImGui.EndPopup();
+    }
+
+    private void StartFleetTour(SharedPerson person, IEnumerable<SharedCharacter> members)
+    {
+        var current = CurrentSharedCharacter();
+        if (!Player.IsLoaded || current == null || !person.Characters.Any(c => c.Id == current.Id))
+        {
+            fleetMessage = "Start this person's run from one of their logged-in characters.";
+            return;
+        }
+        if (assignedLogin != null || estateTrip != null || estateHomeReturn != null || nativeWorldTrip != null || workshopRunning || retainerAdventure != null)
+        {
+            fleetMessage = "Finish active travel or workshop work before starting the fleet run.";
+            return;
+        }
+        var stops = new List<SharedCharacter>();
+        foreach (var fc in members.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0").GroupBy(c => c.FcId))
+        {
+            if (!config.VoyageOrders.Any(p => p.Key.StartsWith(fc.Key + "/", StringComparison.Ordinal) && p.Value != "Off")) continue;
+            var target = fc.OrderByDescending(c => c.Id == current.Id).ThenByDescending(c => c.FcMaster)
+                .FirstOrDefault(c => c.Id == current.Id || GardenServiceAccount(c) >= 0);
+            if (target != null) stops.Add(target);
+            else LogVoyage("", "Skipped " + fc.First().Name + "'s fleet · no verified login for this FC");
+        }
+        if (stops.Count == 0) { fleetMessage = "No configured fleets with a verified login in this selection."; return; }
+        fleetTour = new(config.PairingKey, person.Id, person.Name, stops.OrderByDescending(c => c.Id == current.Id));
+        fleetMessage = $"Starting {person.Name} · {stops.Count} workshops";
+        LogVoyage("", fleetMessage);
+    }
+
+    private void StopAllFleets()
+    {
+        if (fleetTour?.Switching is { Length: > 0 } id && assignedLogin?.Target.Id == id)
+            CancelAssignedLogin("Submarine run stopped.");
+        if (fleetRun == null) LogVoyage("", "Stopped.");
+        fleetTour = null;
+        EndFleet("Stopped.");
+    }
+
+    private void SkipFleetVessel(FleetRun run, string reason)
+    {
+        if (run.Only != null) { EndFleet("Skipped · " + reason); return; }
+        LogVoyage(run.Vessel, "Skipped · " + reason);
+        fleetMessage = "Skipping " + run.Vessel + " · " + reason;
+        run.Vessel = "";
+        run.Point = 0;
+        run.LastDistance = "";
+        // A preflight skip occurs before a vessel menu is opened.
+        if (run.Step != FleetStep.Select) run.Step = FleetStep.Recover;
+        run.Deadline = DateTimeOffset.UtcNow.AddSeconds(35);
+    }
+
+    private static unsafe bool FleetBagsLoaded()
+    {
+        var inventory = InventoryManager.Instance();
+        if (inventory == null) return false;
+        for (int bag = 0; bag < 4; bag++)
+        {
+            var container = inventory->GetInventoryContainer((InventoryType)bag);
+            if (container == null || !container->IsLoaded || container->Size != 35) return false;
+        }
+        return true;
+    }
+
+    // Leave only the voyage panel's menus before another vessel or a logout.
+    private unsafe bool CloseFleetMenus(DateTimeOffset now)
+    {
+        if (!OwnFleetWorkshop()) return true;
+        if (now < fleetMenuNext) return false;
+        foreach (var name in new[] { "AirShipExplorationDetail", "AirShipExploration", "SubmarineExplorationMapSelect", "AirShipExplorationResult" })
+        {
+            var addon = SellerAddon(name);
+            if (addon == null) continue;
+            FleetCallback(addon, name == "AirShipExplorationResult" ? 0 : -1);
+            fleetMenuNext = now.AddSeconds(1);
+            return false;
+        }
+        var menu = SellerAddon("SelectString");
+        if (menu == null || Targets.Target?.BaseId != 2007820) return true;
+        var back = TransportChoices(menu).FindIndex(s => s.Trim().TrimEnd('.') is "Quit" or "Nothing" or "Cancel");
+        if (back >= 0) SelectTravelChoice(menu, back);
+        fleetMenuNext = now.AddSeconds(1);
+        return false;
+    }
+
+    private void TickFleetTour(DateTimeOffset now)
+    {
+        if (fleetTour is not {} tour || now < fleetTourNext) return;
+        fleetTourNext = now.AddMilliseconds(500);
+        if (tour.Pairing != config.PairingKey || Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty])
+        { StopAllFleets(); return; }
+        if (fleetRun != null) return;
+        if (tour.RunningFleet)
+        {
+            tour.Stops.Dequeue();
+            tour.RunningFleet = false;
+            tour.Deadline = now.AddMinutes(6);
+        }
+        if (tour.Stops.Count == 0)
+        {
+            fleetMessage = tour.Label + " · fleet run finished. See Activity & errors.";
+            LogVoyage("", fleetMessage);
+            fleetTour = null;
+            return;
+        }
+        var target = tour.Stops.Peek();
+        void Skip(string reason)
+        {
+            LogVoyage("", $"Skipped {target.Name} @ {target.World} · {reason}");
+            if (tour.Switching.Length > 0 && assignedLogin?.Target.Id == target.Id) CancelAssignedLogin(reason);
+            tour.Stops.Dequeue();
+            tour.Switching = "";
+            tour.Deadline = now.AddMinutes(6);
+        }
+        if (now > tour.Deadline) { Skip("Character or workshop menu timed out"); return; }
+        if (tour.Switching.Length > 0 && assignedLogin == null && assignedLoginError.Length > 0) { Skip(assignedLoginError); return; }
+        if (!Player.IsLoaded || Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] || assignedLogin != null) return;
+        var current = CurrentSharedCharacter();
+        if (current == null) return;
+        if (CharacterSwitchScope(current.Id).PersonId != tour.Person) { StopAllFleets(); return; }
+        if (current.Id != target.Id)
+        {
+            if (tour.Switching.Length > 0) { Skip("Login reached a different character"); return; }
+            if (!CloseFleetMenus(now)) return;
+            if (!StartAssignedCharacterSwitch(target, allowLinkedAccounts: true)) { Skip(characterTravelStatus); return; }
+            tour.Switching = target.Id;
+            fleetMessage = $"Switching to {target.Name} @ {target.World}";
+            LogVoyage("", fleetMessage);
+            return;
+        }
+        tour.Switching = "";
+        if (current.FcId != target.FcId || current.FcMember == false) { Skip("FC membership changed"); return; }
+        StartFleet(null);
+        if (fleetRun == null) { Skip(fleetMessage); return; }
+        tour.RunningFleet = true;
+        LogVoyage("", "Visiting FC workshop");
+    }
+}

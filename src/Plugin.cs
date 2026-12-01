@@ -216,6 +216,7 @@ public sealed partial class Plugin : IDalamudPlugin
         ContextMenu.OnMenuOpened += OnItemSearchMenu;
         itemSearchCommandRegistered=Commands.AddHandler("/doihaveit",new CommandInfo((_,args)=>OpenItemSearch(args)){HelpMessage="Search recorded item locations across paired characters."});
         InitializeCameraCommand();
+        submarineCommandRegistered = Commands.AddHandler("/submarines", new CommandInfo((_, _) => submarineWindowOpen = true) { HelpMessage = "Open fleets, automatic submarine runs and voyage history." });
         Commands.AddHandler("/equinox", new CommandInfo(OnCommand) { HelpMessage = "Open Equinox Companion, shared profiles, housing and settings." });
         shortTravelCommandRegistered = Commands.AddHandler("/et", new CommandInfo((command,args)=>StartSharedWorldTravel(args)) { HelpMessage = "Travel: /et <partial aetheryte/map/world name> (e.g. saucer). /et tp <name>, world <name> or w <name> selects the type. Estates: fc, priv/private, efc, epriv/eprivate, workshop." });
         InitializeTravelPromptRecorder();
@@ -394,6 +395,7 @@ public sealed partial class Plugin : IDalamudPlugin
         if (faulted) return;
         perf = System.Diagnostics.Stopwatch.GetTimestamp();
         UpdateAutoRetainer(now);
+        TickFleetTour(now);
         TickFleet(now);
         TrackPerformance("submarine cache", perf);
 
@@ -1190,6 +1192,7 @@ public sealed partial class Plugin : IDalamudPlugin
         DrawHelperControls();
         RecordPerformanceElapsed("Overlay: helper controls", overlayStarted);
         overlayStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        DrawSubmarineWindow();
         DrawVoyageSide();
         DrawAccountCelebration();
         RecordPerformanceElapsed("Overlay: celebration", overlayStarted);
@@ -1415,6 +1418,7 @@ public sealed partial class Plugin : IDalamudPlugin
         ContextMenu.OnMenuOpened -= OnItemSearchMenu;
         if(itemSearchCommandRegistered)Commands.RemoveHandler("/doihaveit");
         DisposeCameraCommand();
+        if (submarineCommandRegistered) Commands.RemoveHandler("/submarines");
         Commands.RemoveHandler("/equinox");
         if(travelCommandRegistered)Commands.RemoveHandler("/eqtravel");
         if(shortTravelCommandRegistered)Commands.RemoveHandler("/et");
