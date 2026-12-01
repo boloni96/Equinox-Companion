@@ -95,6 +95,8 @@ public sealed partial class Plugin
             StopAllFleets();
         if (fleetMessage.Length > 0)
             ImGui.TextWrapped(fleetMessage);
+        if (personWide && fleetRun is { Step: FleetStep.Route } currentVoyage)
+            DrawSubmarineRoute(currentVoyage.Points.Select(id => (int)id), currentVoyage.Vessel + " · planned order");
         if (!ImGui.TreeNode("Voyage plans"))
             return;
         ImGui.InputText("Plan name", ref planName, 60);
@@ -163,6 +165,7 @@ public sealed partial class Plugin
             var fc = CurrentSharedCharacter()?.FcId;
             if (!string.IsNullOrEmpty(fc))
             {
+                DrawFleetSuggestions();
                 foreach (ref var v in HousingManager.Instance()->WorkshopTerritory->Submersible.Data)
                 {
                     if (v.RegisterTime == 0)
@@ -336,17 +339,26 @@ public sealed partial class Plugin
                         }
                         if (mode is "Level up" or "Level up + unlock")
                         {
-                            var rank = v.RankId;
-                            var frontier = mode == "Level up + unlock" ? SubmarineVoyagePolicy.DiscoveryParents(id => HousingManager.IsSubmarineExplorationUnlocked(id)) : [];
-                            var best = DataManager.GetExcelSheet<SubmarineExploration>().Where(s => !s.StartingPoint && s.RowId is> 0 and <= 255 && s.RankReq <= rank && HousingManager.IsSubmarineExplorationUnlocked((byte)s.RowId)).OrderByDescending(s => frontier.Contains(s.RowId)).ThenByDescending(s => s.ExpReward).FirstOrDefault();
-                            run.Points = [best.RowId];
+                            var suggestions = BuildFleetSuggestions(v.RankId, mode, v.HullId, v.SternId, v.BowId, v.BridgeId);
+                            var stats = FleetStats(v.RankId, v.HullId, v.SternId, v.BowId, v.BridgeId);
+                            run.Points = SuggestFleetRoute(suggestions, stats.Speed, stats.Range, RetrievalHeld(10155));
                         }
                         else if (mode.StartsWith("Plan · "))
                             run.Points = config.VoyagePlans.GetValueOrDefault(mode[7..]) ?? [];
-                        if (mode != "Redeploy" && (run.Points.Length is < 1 or > 5 || !AvailableRoute(run.Points, v.RankId)))
+                        if (mode != "Redeploy")
                         {
-                            SkipFleetVessel(run, "Route unavailable at this rank or unlock state");
-                            return;
+                            if (run.Points.Length is < 1 or > 5 || !AvailableRoute(run.Points, v.RankId))
+                            {
+                                SkipFleetVessel(run, "Route unavailable at this rank or unlock state");
+                                return;
+                            }
+                            var stats = FleetStats(v.RankId, v.HullId, v.SternId, v.BowId, v.BridgeId);
+                            run.Points = OrderFleetRoute(run.Points, stats.Speed, stats.Range);
+                            if (run.Points.Length == 0)
+                            {
+                                SkipFleetVessel(run, "The selected sectors exceed this submarine’s range");
+                                return;
+                            }
                         }
 
                         break;
@@ -476,7 +488,8 @@ public sealed partial class Plugin
             if (run.Step == FleetStep.Route)
             {
                 var map = SellerAddon("SubmarineExplorationMapSelect");
-                if (map != null)
+                var route = SellerAddon("AirShipExploration");
+                if (route == null && map != null)
                 {
                     var id = Sector(run.Points[0]).Map.RowId;
                     var args = stackalloc AtkValue[3];
@@ -488,24 +501,31 @@ public sealed partial class Plugin
                     return;
                 }
 
-                var route = SellerAddon("AirShipExploration");
                 if (route == null)
                     return;
                 var distance = FleetText(route, 7);
-                if (distance.Length == 0 || run.LastDistance == distance)
-                    return;
+                if (distance.Length == 0) return;
+                if (run.LastDistance.Length > 0)
+                {
+                    if (run.LastDistance == distance) return;
+                    run.LastDistance = "";
+                    run.Point++;
+                }
                 if (run.Point == run.Points.Length)
                 {
+                    if (route->UldManager.NodeList == null || route->UldManager.NodeListCount <= 2 || route->UldManager.NodeList[2] == null) return;
+                    var deploy = route->UldManager.NodeList[2]->GetAsAtkComponentButton();
+                    if (deploy == null || !deploy->IsEnabled) return;
                     FleetCallback(route, 0);
                     Step(FleetStep.Confirm, "Checking voyage supplies");
                     return;
                 }
 
                 var point = Sector(run.Points[run.Point]);
-                if (ClickFleetSector(route, point.Destination.ToString(), point.Location.ToString()))
+                fleetMessage = $"Selecting {point.Destination} · stop {run.Point + 1}/{run.Points.Length}";
+                if (ClickFleetSector(route, point))
                 {
                     run.LastDistance = distance;
-                    run.Point++;
                 }
 
                 return;
@@ -553,26 +573,4 @@ public sealed partial class Plugin
     }
 
     private unsafe string FleetText(AtkUnitBase* a, int i) => a->AtkValues != null && i < a->AtkValuesCount && ((int)a->AtkValues[i].Type & 15)is 8 or 10 ? TravelMenuText(a->AtkValues[i].String.Value) ?? "" : "";
-    private unsafe bool ClickFleetSector(AtkUnitBase* addon, string name, string letter)
-    {
-        foreach (var address in WorldVisitComponents(addon))
-        {
-            var component = (AtkComponentBase*)address;
-            if (component->GetComponentType() is not (ComponentType.List or ComponentType.TreeList))
-                continue;
-            var list = (AtkComponentList*)component;
-            if (!list->IsItemInteractionEnabled || list->GetItemCount() > 64)
-                continue;
-            for (var i = 0; i < list->GetItemCount(); i++)
-            {
-                var label = TravelMenuText(list->GetItemLabel(i).Value);
-                if (string.IsNullOrWhiteSpace(label) || label.Trim() != name.Trim() && label.Trim() != letter.Trim() || list->GetItemDisabledState(i))
-                    continue;
-                list->DispatchItemEvent(i, AtkEventType.ListItemClick);
-                return true;
-            }
-        }
-
-        return false;
-    }
 }

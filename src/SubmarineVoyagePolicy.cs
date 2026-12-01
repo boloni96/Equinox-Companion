@@ -30,6 +30,40 @@ internal static class SubmarineVoyagePolicy
         (142, 140), (143, 142), (144, 143), (145, 141), (147, 144), (149, 144),
     ];
 
+    internal static IEnumerable<uint> DiscoveryChildren(uint parent) =>
+        DiscoveryRoutes.Where(e => e.Parent == parent).Select(e => (uint)e.Child);
+
+    // Time and range are integer costs per leg. Survey costs are constant for
+    // a fixed set of stops, and the game adds no final travel leg back to port.
+    internal static uint[] FastestOrder(uint[] stops, uint port, int range,
+        Func<uint,uint,(int Seconds, int Distance)> leg)
+    {
+        if (stops.Length is < 1 or > 5 || stops.Distinct().Count() != stops.Length) return [];
+        var path = new uint[stops.Length];
+        uint[] best = [];
+        long bestTime = long.MaxValue;
+        void Visit(uint from, int depth, int used, long time, int distance)
+        {
+            if (distance > range || time >= bestTime) return;
+            if (depth == stops.Length)
+            {
+                bestTime = time;
+                best = (uint[])path.Clone();
+                return;
+            }
+            for (int i = 0; i < stops.Length; i++)
+            {
+                if ((used & (1 << i)) != 0) continue;
+                var next = stops[i];
+                var cost = leg(from, next);
+                path[depth] = next;
+                Visit(next, depth + 1, used | (1 << i), time + cost.Seconds, distance + cost.Distance);
+            }
+        }
+        Visit(port, 0, 0, 0, 0);
+        return best;
+    }
+
     internal static HashSet<uint> DiscoveryParents(Func<byte,bool> unlocked) =>
         DiscoveryRoutes.Where(edge => !unlocked(edge.Child) && unlocked(edge.Parent))
             .Select(edge => (uint)edge.Parent).ToHashSet();

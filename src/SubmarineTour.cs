@@ -6,14 +6,15 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private bool submarineCommandRegistered, submarineWindowOpen;
+    private bool submarineCommandRegistered, shortSubmarineCommandRegistered, submarineWindowOpen;
     private FleetTour? fleetTour;
     private DateTimeOffset fleetTourNext, fleetMenuNext;
 
-    private sealed class FleetTour(string pairing, string person, string label, IEnumerable<SharedCharacter> stops)
+    private sealed class FleetTour(string pairing, string person, string label, SharedCharacter[] stops)
     {
         public readonly string Pairing = pairing, Person = person, Label = label;
         public readonly Queue<SharedCharacter> Stops = new(stops);
+        public readonly int Total = stops.Length;
         public string Switching = "";
         public bool RunningFleet;
         public DateTimeOffset Deadline = DateTimeOffset.UtcNow.AddMinutes(6);
@@ -102,7 +103,7 @@ public sealed partial class Plugin
             else LogVoyage("", "Skipped " + fc.First().Name + "'s fleet · no verified login for this FC");
         }
         if (stops.Count == 0) { fleetMessage = "No configured fleets with a verified login in this selection."; return; }
-        fleetTour = new(config.PairingKey, person.Id, person.Name, stops.OrderByDescending(c => c.Id == current.Id));
+        fleetTour = new(config.PairingKey, person.Id, person.Name, stops.OrderByDescending(c => c.Id == current.Id).ToArray());
         fleetMessage = $"Starting {person.Name} · {stops.Count} workshops";
         LogVoyage("", fleetMessage);
     }

@@ -18,6 +18,17 @@ internal static class SubmarineVoyageTests
             || SubmarineVoyagePolicy.RepairFunding(0, 5) != RepairBudget.Unknown)
             throw new Exception("Check the selected part's repair cost before spending the kits.");
 
+        uint[] saved = [3, 1, 2];
+        var order = SubmarineVoyagePolicy.FastestOrder(saved, 0, 3,
+            (a,b) => { int distance = Math.Abs((int)a - (int)b); return (distance * 10, distance); });
+        if (!order.SequenceEqual(new uint[] {1,2,3}) || saved[0] != 3)
+            throw new Exception("Sequence from port should fit range and preserve the saved sectors.");
+        var limited = SubmarineVoyagePolicy.FastestOrder([1,2], 0, 2,
+            (a,b) => a == 0 && b == 1 ? (1, 2) : (2,1));
+        if (!limited.SequenceEqual(new uint[] {2,1}) ||
+            SubmarineVoyagePolicy.FastestOrder([1],0,0,(a,b) => (1,1)).Length != 0)
+            throw new Exception("Choose the fastest feasible voyage when the quickest order exceeds range.");
+
         var frontier = SubmarineVoyagePolicy.DiscoveryParents(id => id is 1 or 2 or 3);
         if (!frontier.SetEquals(new uint[] { 2, 3 }) || SubmarineVoyagePolicy.DiscoveryParents(_ => true).Count != 0)
             throw new Exception("Discovery routes must target accessible parents of still-locked sectors.");

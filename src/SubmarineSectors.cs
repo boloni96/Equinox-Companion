@@ -1,0 +1,179 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Dalamud.Bindings.ImGui;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Excel.Sheets;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    // AirShipExploration receives a destination selection event with a renderer
+    // context and a row index. Its rows have separate rank, title and XP cells.
+    // Layout verified against AutoRetainer/Internal/Memory.SelectRoutePointUnsafe.
+    [StructLayout(LayoutKind.Explicit)]
+    private struct VoyageRendererState { [FieldOffset(172)] public int Mask; }
+    [StructLayout(LayoutKind.Explicit)]
+    private unsafe struct VoyageRowContext { [FieldOffset(168)] public VoyageRendererState* State; }
+    [StructLayout(LayoutKind.Explicit)]
+    private unsafe struct VoyageSelection
+    {
+        [FieldOffset(0)] public VoyageRowContext* Context;
+        [FieldOffset(16)] public int Index;
+        [FieldOffset(24)] public byte Flags;
+    }
+
+    private unsafe bool ClickFleetSector(AtkUnitBase* addon, SubmarineExploration sector)
+    {
+        int count = ((AddonAirShipExploration*)addon)->DestinationCount;
+        if (count is < 1 or > 64 || addon->AtkValues == null) return false;
+        for (int index = 0; index < count; index++)
+        {
+            int row = 13 + 7 * index;
+            if (row + 6 >= addon->AtkValuesCount) return false;
+            if (!FleetText(addon, row + 1).Equals(sector.Destination.ToString().Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+            var status = addon->AtkValues[row + 6];
+            if (status.Type is not (AtkValueType.Int or AtkValueType.UInt) || status.UInt > 1) return false;
+            var renderer = new VoyageRendererState { Mask = 0x0FFFFFFF };
+            var context = new VoyageRowContext { State = &renderer };
+            var selection = new VoyageSelection { Context = &context, Index = index };
+            AtkEvent evt = default;
+            addon->ReceiveEvent((AtkEventType)35, 0, &evt, (AtkEventData*)&selection);
+            return true;
+        }
+        return false;
+    }
+
+    private (int Speed, int Range) FleetStats(uint rank, params ushort[] parts)
+    {
+        var bonus = DataManager.GetExcelSheet<SubmarineRank>().GetRow(rank);
+        var sheet = DataManager.GetExcelSheet<SubmarinePart>();
+        return (Math.Max(1, bonus.SpeedBonus + parts.Sum(id => sheet.GetRow(id).Speed)),
+            bonus.RangeBonus + parts.Sum(id => sheet.GetRow(id).Range));
+    }
+
+    private static (int Seconds, int Distance) FleetLeg(SubmarineExploration a, SubmarineExploration b, int speed)
+    {
+        float length = Vector3.Distance(new(a.X,a.Y,a.Z), new(b.X,b.Y,b.Z));
+        return ((int)(length * 3990 / (speed * 100) * 60), (int)(length * .035f) + b.SurveyDistance);
+    }
+
+    private uint[] OrderFleetRoute(uint[] points, int speed, int range)
+    {
+        var sheet = DataManager.GetExcelSheet<SubmarineExploration>();
+        var port = sheet.First(r => r.StartingPoint && r.Map.RowId == Sector(points[0]).Map.RowId);
+        return SubmarineVoyagePolicy.FastestOrder(points, port.RowId, range, (a,b) => FleetLeg(sheet.GetRow(a),sheet.GetRow(b),speed));
+    }
+
+    private sealed record VoyageSuggestion(uint Id, string Sector, string Goal, bool NewMap, int Experience, int Seconds);
+
+    private List<VoyageSuggestion> BuildFleetSuggestions(uint rank, string mode, params ushort[] parts)
+    {
+        var stats = FleetStats(rank, parts);
+        var sheet = DataManager.GetExcelSheet<SubmarineExploration>();
+        var ports = sheet.Where(s => s.StartingPoint).ToDictionary(s => s.Map.RowId);
+        var options = new List<VoyageSuggestion>();
+        foreach (var s in sheet)
+        {
+            if (s.StartingPoint || s.RowId is 0 or > 255 || s.RankReq > rank ||
+                !HousingManager.IsSubmarineExplorationUnlocked((byte)s.RowId) || !ports.TryGetValue(s.Map.RowId,out var port)) continue;
+            var leg = FleetLeg(port,s,stats.Speed);
+            if (leg.Distance > stats.Range) continue;
+            var children = SubmarineVoyagePolicy.DiscoveryChildren(s.RowId)
+                .Where(id => !HousingManager.IsSubmarineExplorationUnlocked((byte)id)).Select(Sector).ToArray();
+            var nextMap = children.FirstOrDefault(c => c.Map.RowId != s.Map.RowId);
+            var goal = nextMap.RowId != 0 ? "Next map · " + nextMap.Map.Value.Name.ToString() :
+                string.Join(", ", children.Select(c => c.Destination.ToString()));
+            var seconds = 43200 + leg.Seconds + (int)(s.SurveyDurationmin * 4200.0 / stats.Speed);
+            options.Add(new(s.RowId,s.Destination.ToString(),goal,nextMap.RowId != 0,(int)s.ExpReward,seconds));
+        }
+        bool unlock = mode == "Level up + unlock";
+        return options.OrderByDescending(s => unlock && s.NewMap).ThenByDescending(s => unlock && s.Goal.Length > 0)
+            .ThenByDescending(s => s.Experience).ThenBy(s => s.Seconds).ThenBy(s => s.Id).ToList();
+    }
+
+    // Anchor on the unlock/leveling target. Add a stop only when the voyage's
+    // total base XP per hour improves and all selected stops fit fuel and range.
+    private uint[] SuggestFleetRoute(List<VoyageSuggestion> suggestions, int speed, int range, int fuel)
+    {
+        var rows = suggestions.Select(s => Sector(s.Id)).Where(r => r.CeruleumTankReq <= fuel).ToArray();
+        if (rows.Length == 0) return [];
+        var anchor = rows[0];
+        var port = DataManager.GetExcelSheet<SubmarineExploration>().First(r => r.StartingPoint && r.Map.RowId == anchor.Map.RowId);
+        var candidates = rows.Where(r => r.Map.RowId == anchor.Map.RowId).ToDictionary(r => r.RowId);
+        var costs = new Dictionary<(uint,uint),(int Seconds,int Distance)>();
+        foreach (var a in candidates.Values.Append(port))
+            foreach (var b in candidates.Values)
+                costs[(a.RowId,b.RowId)] = FleetLeg(a,b,speed);
+
+        double Rate(uint[] order)
+        {
+            long seconds = 43200, xp = 0;
+            uint last = port.RowId;
+            foreach (var id in order)
+            {
+                var row = candidates[id];
+                seconds += costs[(last,id)].Seconds + (int)(row.SurveyDurationmin * 4200.0 / speed);
+                xp += row.ExpReward;
+                last = id;
+            }
+            return (double)xp / seconds;
+        }
+
+        uint[] route = [anchor.RowId];
+        while (route.Length < 5)
+        {
+            uint[] next = route;
+            var best = Rate(route);
+            var remainingFuel = fuel - route.Sum(id => candidates[id].CeruleumTankReq);
+            foreach (var row in candidates.Values)
+            {
+                if (route.Contains(row.RowId) || row.CeruleumTankReq > remainingFuel) continue;
+                var order = SubmarineVoyagePolicy.FastestOrder([..route,row.RowId],port.RowId,range,(a,b) => costs[(a,b)]);
+                if (order.Length == 0) continue;
+                var rate = Rate(order);
+                if (rate > best) { next = order; best = rate; }
+            }
+            if (next == route) break;
+            route = next;
+        }
+        return route;
+    }
+
+    private uint[] previewRoute = [];
+    private string suggestionKey = "";
+    private long suggestionRefresh;
+    private List<VoyageSuggestion> visibleSuggestions = [];
+
+    private unsafe void DrawFleetSuggestions()
+    {
+        if (SellerAddon("AirShipExploration") == null) return;
+        var vessel = HousingManager.Instance()->WorkshopTerritory->Submersible.DataPointers[4].Value;
+        if (vessel == null || vessel->RegisterTime == 0) return;
+        string mode = Order(CurrentSharedCharacter()?.FcId ?? "",vessel->NameString);
+        string key = $"{Player.ContentId}/{vessel->NameString}/{vessel->RankId}/{mode}";
+        if (key != suggestionKey || Environment.TickCount64 >= suggestionRefresh)
+        {
+            var suggestions = BuildFleetSuggestions(vessel->RankId,mode == "Level up" ? mode : "Level up + unlock",
+                vessel->HullId,vessel->SternId,vessel->BowId,vessel->BridgeId);
+            var stats = FleetStats(vessel->RankId,vessel->HullId,vessel->SternId,vessel->BowId,vessel->BridgeId);
+            previewRoute = SuggestFleetRoute(suggestions,stats.Speed,stats.Range,RetrievalHeld(10155));
+            visibleSuggestions = suggestions.Take(5).ToList();
+            suggestionKey = key;
+            suggestionRefresh = Environment.TickCount64 + 5000;
+        }
+        ImGui.TextUnformatted("Suggested destinations · " + vessel->NameString);
+        if (fleetRun is { Step: FleetStep.Route } run) DrawSubmarineRoute(run.Points.Select(id => (int)id), "Planned order");
+        else if (previewRoute.Length > 0) DrawSubmarineRoute(previewRoute.Select(id => (int)id), "Suggested order");
+        foreach (var s in visibleSuggestions)
+        {
+            var duration = TimeSpan.FromSeconds(s.Seconds);
+            ImGui.TextUnformatted($"{s.Sector} · {(int)duration.TotalHours}h {duration.Minutes}m");
+            if (s.Goal.Length > 0) ImGui.TextWrapped((s.NewMap ? "" : "May unlock · ") + s.Goal);
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip($"{s.Experience:N0} base experience");
+        }
+        ImGui.Separator();
+    }
+}
