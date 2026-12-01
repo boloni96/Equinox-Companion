@@ -80,6 +80,9 @@ public sealed class Configuration : IPluginConfiguration
     public string SelectedAdventure { get; set; } = "";
     public List<MarketShoppingRequest> MarketShoppingItems { get; set; } = [];
     public int MarketRefreshSeconds { get; set; } = 30;
+    public List<string> VoyageHistory { get; set; } = [];
+    public Dictionary<string,string> VoyageOrders { get; set; } = new();
+    public Dictionary<string,uint[]> VoyagePlans { get; set; } = new();
     public int SubmarineFuelReserve { get; set; } = 50;
     public int SubmarineRepairReserve { get; set; } = 10;
     public int SubmarineSpaceReserve { get; set; } = 20;

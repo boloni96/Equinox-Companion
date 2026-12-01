@@ -1,0 +1,52 @@
+namespace EquinoxCompanion;
+
+internal enum RepairBudget { Unknown, Insufficient, Funded }
+
+internal static class SubmarineVoyagePolicy
+{
+    // Known sector discovery relationships from AutoRetainer's VoyageCalculator/Unlocks.
+    // Unknown relationships and map placeholders are excluded.
+    private static readonly (byte Child, byte Parent)[] DiscoveryRoutes =
+    [
+        (3, 1), (4, 2), (5, 2), (6, 3), (7, 4), (8, 7), (9, 5),
+        (10, 5), (11, 9), (12, 8), (13, 8), (14, 10), (15, 14), (16, 11),
+        (17, 16), (18, 12), (19, 15), (20, 19), (21, 19), (22, 21), (23, 14),
+        (24, 23), (25, 20), (26, 25), (27, 26), (28, 27), (29, 27), (30, 28),
+        (32, 30), (33, 32), (34, 33), (35, 34), (36, 35), (37, 34), (38, 37),
+        (39, 38), (40, 38), (41, 40), (42, 39), (43, 42), (44, 40), (45, 41),
+        (46, 45), (47, 43), (48, 36), (49, 47), (50, 45), (51, 42), (53, 49),
+        (54, 53), (55, 53), (56, 55), (57, 55), (58, 56), (59, 57), (60, 57),
+        (61, 59), (62, 59), (63, 61), (64, 61), (65, 62), (66, 65), (67, 64),
+        (68, 66), (69, 64), (70, 65), (71, 69), (72, 70), (74, 72), (75, 74),
+        (76, 74), (77, 76), (78, 75), (79, 75), (80, 76), (81, 77), (82, 81),
+        (83, 79), (84, 83), (85, 83), (86, 81), (87, 82), (88, 84), (89, 85),
+        (90, 87), (91, 88), (92, 88), (93, 89), (95, 93), (96, 95), (97, 95),
+        (98, 96), (99, 97), (100, 96), (101, 97), (102, 101), (103, 98), (104, 100),
+        (105, 101), (106, 104), (107, 105), (108, 106), (109, 107), (110, 103), (111, 106),
+        (112, 109), (113, 108), (114, 111), (116, 114), (117, 116), (118, 116), (119, 117),
+        (120, 118), (121, 117), (122, 118), (123, 122), (124, 121), (125, 122), (126, 123),
+        (127, 124), (128, 124), (129, 128), (130, 127), (131, 129), (132, 127), (133, 129),
+        (134, 132), (135, 133), (137, 135), (138, 137), (139, 137), (140, 139), (141, 138),
+        (142, 140), (143, 142), (144, 143), (145, 141), (147, 144), (149, 144),
+    ];
+
+    internal static HashSet<uint> DiscoveryParents(Func<byte,bool> unlocked) =>
+        DiscoveryRoutes.Where(edge => !unlocked(edge.Child) && unlocked(edge.Parent))
+            .Select(edge => (uint)edge.Parent).ToHashSet();
+
+    internal static RepairBudget RepairFunding(uint cost, uint carried) =>
+        cost == 0 ? RepairBudget.Unknown : carried < cost ? RepairBudget.Insufficient : RepairBudget.Funded;
+
+    internal static bool MatchesRepairPrompt(string? actual, string expected) =>
+        !string.IsNullOrWhiteSpace(expected) && string.Equals(actual?.Trim(), expected.Trim(), StringComparison.Ordinal);
+
+    internal static bool Ready(long registered, long returns, long now) =>
+        registered > 0 && returns <= now;
+
+    internal static bool Fits(string summary)
+    {
+        var parts = summary.Split('/');
+        return parts.Length == 2 && int.TryParse(parts[0], out var needed)
+            && int.TryParse(parts[1], out var available) && needed > 0 && needed <= available;
+    }
+}

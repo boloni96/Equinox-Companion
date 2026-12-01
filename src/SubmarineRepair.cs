@@ -1,0 +1,96 @@
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Excel.Sheets;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private static unsafe AtkUnitBase* VoyagePartsAddon()
+    {
+        var parts = SellerAddon("AirShipPartsMenu");
+        return parts != null ? parts : SellerAddon("CompanyCraftSupply");
+    }
+
+    private unsafe void TickVesselRepair(FleetRun run, bool vesselMenu,
+        Action<FleetStep, string> step)
+    {
+        var parts = VoyagePartsAddon();
+        if (run.Step == FleetStep.RepairClosing)
+        {
+            if (parts == null && vesselMenu)
+            {
+                run.RepairWindowOwned = false;
+                step(FleetStep.Vessel, "Preparing voyage after repairs");
+            }
+            return;
+        }
+
+        // Match both the active vessel (checked by TickFleet) and its inventory slot.
+        var workshop = HousingManager.Instance()->WorkshopTerritory;
+        ref var sub = ref workshop->Submersible.Data[run.VesselSlot];
+        if (sub.NameString != run.Vessel || !FleetBagsLoaded()) return;
+        var container = InventoryManager.Instance()->GetInventoryContainer(InventoryType.HousingInteriorPlacedItems2);
+        var offset = run.VesselSlot * 5;
+        if (container == null || !container->IsLoaded || container->Size < offset + 4) return;
+        var prompt = (AddonSelectYesno*)SellerAddon("SelectYesno");
+
+        if (run.Step is FleetStep.RepairPrompt or FleetStep.RepairReceipt)
+        {
+            var item = container->GetInventorySlot(offset + run.RepairSlot);
+            if (item == null || item->ItemId != run.RepairItem) return;
+            if (prompt == null && item->Condition > 0)
+            {
+                LogVoyage(run.Vessel, "Repaired " + DataManager.GetExcelSheet<Item>().GetRow(run.RepairItem).Name.ExtractText());
+                step(FleetStep.Repair, "Checking remaining components");
+                return;
+            }
+            if (run.Step == FleetStep.RepairPrompt && parts != null && prompt != null && prompt->PromptText != null &&
+                prompt->YesButton != null && prompt->YesButton->IsEnabled)
+            {
+                var text = GardenMenuText.Read(prompt->PromptText->NodeText.StringPtr);
+                if (SubmarineVoyagePolicy.MatchesRepairPrompt(text, run.RepairConfirmation))
+                {
+                    FleetCallback((AtkUnitBase*)prompt, 0);
+                    step(FleetStep.RepairReceipt, "Verifying component condition");
+                }
+            }
+            return;
+        }
+
+        if (parts == null || prompt != null) return;
+        for (int slot = 0; slot < 4; slot++)
+        {
+            var item = container->GetInventorySlot(offset + slot);
+            if (item == null || item->ItemId == 0) return;
+            if (item->Condition != 0) continue;
+            uint partId = slot switch { 0 => sub.HullId, 1 => sub.SternId, 2 => sub.BowId, _ => sub.BridgeId };
+            var definition = DataManager.GetExcelSheet<Item>().GetRowOrDefault(item->ItemId);
+            if (definition?.AdditionalData.RowId != partId || !DataManager.GetExcelSheet<SubmarinePart>().TryGetRow(partId, out var part)) return;
+            var cost = (uint)part.RepairMaterials;
+            var kits = (uint)RetrievalHeld(10373);
+            var funding = SubmarineVoyagePolicy.RepairFunding(cost, kits);
+            if (funding == RepairBudget.Unknown) return;
+            if (funding == RepairBudget.Insufficient)
+            {
+                SkipFleetVessel(run, $"Cannot repair {definition.Value.Name.ExtractText()} · needs {cost} kits, {kits} in bags");
+                return;
+            }
+            run.RepairSlot = slot;
+            run.RepairItem = item->ItemId;
+            run.RepairConfirmation = VoyageText.EvaluateFromAddon(6587, [new(item->ItemId), new(10373u), new(cost), new(kits)]).ExtractText();
+            if (string.IsNullOrWhiteSpace(run.RepairConfirmation)) return;
+            var args = stackalloc AtkValue[6];
+            new Span<AtkValue>(args, 6).Clear();
+            args[0].SetInt(3);
+            args[2].SetInt(slot);
+            parts->FireCallback(6, args, true);
+            step(FleetStep.RepairPrompt, "Repairing " + definition.Value.Name.ExtractText());
+            return;
+        }
+
+        FleetCallback(parts, 5);
+        step(FleetStep.RepairClosing, "Closing repair panel");
+    }
+}

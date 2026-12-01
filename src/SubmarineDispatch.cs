@@ -1,0 +1,578 @@
+using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Conditions;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Lumina.Excel.Sheets;
+
+namespace EquinoxCompanion;
+public sealed partial class Plugin
+{
+    private enum FleetStep
+    {
+        Recover,
+        Workshop,
+        Panel,
+        Select,
+        Vessel,
+        Result,
+        Repair,
+        RepairPrompt,
+        RepairReceipt,
+        RepairClosing,
+        PreviousLog,
+        Collected,
+        Route,
+        Confirm,
+        Receipt
+    }
+
+    private sealed class FleetRun(ulong owner, string fc, string? only)
+    {
+        public readonly ulong Owner = owner;
+        public readonly string Fc = fc;
+        public readonly string? Only = only;
+        public FleetStep Step = FleetStep.Workshop;
+        public readonly HashSet<string> Attempted = new();
+        public string Vessel = "", Order = "";
+        public uint[] Points = [];
+        public int Point, Sent;
+        public int VesselSlot, RepairSlot;
+        public uint RepairItem;
+        public string RepairConfirmation = "";
+        public bool RepairWindowOwned;
+        public string LastDistance = "";
+        public DateTimeOffset Deadline = DateTimeOffset.UtcNow.AddMinutes(6);
+    }
+
+    private FleetRun? fleetRun;
+    private DateTimeOffset fleetNext;
+    private string fleetMessage = "", planName = "";
+    private List<uint> planPoints = [];
+    private string Order(string fc, string vessel) => config.VoyageOrders.GetValueOrDefault(fc + "/" + vessel, "Off");
+    private void DrawVoyageOrder(string fc, string vessel)
+    {
+        var mode = Order(fc, vessel);
+        ImGui.PushID(fc + "/" + vessel);
+        if (ImGui.BeginCombo("Voyage", mode))
+        {
+            foreach (var option in new[]
+            {
+                "Off",
+                "Redeploy",
+                "Level up",
+                "Level up + unlock"
+            }.Concat(config.VoyagePlans.Keys.Order().Select(k => "Plan · " + k)))
+                if (ImGui.Selectable(option, mode == option))
+                {
+                    config.VoyageOrders[fc + "/" + vessel] = option;
+                    SaveConfiguration();
+                }
+
+            ImGui.EndCombo();
+        }
+
+        ImGui.PopID();
+    }
+
+    private void DrawFleetStart(bool personWide = false)
+    {
+        if (fleetRun == null && fleetTour == null)
+        {
+            if (ImGui.Button("Start Auto Submarines"))
+            {
+                if (personWide)
+                {
+                    var current = CurrentSharedCharacter();
+                    var person = config.SharedRoster?.People.FirstOrDefault(p => p.Characters.Any(c => c.Id == current?.Id));
+                    if (person == null) fleetMessage = "Log in with a paired character to start a person run.";
+                    else StartFleetTour(person, person.Characters);
+                }
+                else StartFleet(null);
+            }
+            if (personWide && ImGui.IsItemHovered()) ImGui.SetTooltip("Visit all configured fleets for the logged-in person.");
+        }
+        else if (ImGui.Button("Stop Auto Submarines"))
+            StopAllFleets();
+        if (fleetMessage.Length > 0)
+            ImGui.TextWrapped(fleetMessage);
+        if (!ImGui.TreeNode("Voyage plans"))
+            return;
+        ImGui.InputText("Plan name", ref planName, 60);
+        if (ImGui.BeginCombo("Add sector", planPoints.Count + "/5"))
+        {
+            foreach (var row in DataManager.GetExcelSheet<SubmarineExploration>().Where(x => !x.StartingPoint && x.RowId is> 0 and <= 255 && x.Destination.ToString().Length > 0))
+            {
+                if (planPoints.Count >= 5 || planPoints.Contains(row.RowId) || planPoints.Count > 0 && Sector(planPoints[0]).Map.RowId != row.Map.RowId)
+                    continue;
+                if (ImGui.Selectable($"{row.Location} · {row.Destination}##{row.RowId}"))
+                    planPoints.Add(row.RowId);
+            }
+
+            ImGui.EndCombo();
+        }
+
+        DrawSubmarineRoute(planPoints.Select(x => (int)x));
+        if (ImGui.SmallButton("Remove last") && planPoints.Count > 0)
+            planPoints.RemoveAt(planPoints.Count - 1);
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Save plan") && planName.Trim().Length > 0 && planPoints.Count > 0)
+        {
+            config.VoyagePlans[planName.Trim()] = planPoints.ToArray();
+            SaveConfiguration();
+            planName = "";
+            planPoints.Clear();
+        }
+
+        foreach (var plan in config.VoyagePlans)
+            if (ImGui.SmallButton("Edit " + plan.Key))
+            {
+                planName = plan.Key;
+                planPoints = plan.Value.ToList();
+            }
+
+        ImGui.TreePop();
+    }
+
+    private SubmarineExploration Sector(uint id) => DataManager.GetExcelSheet<SubmarineExploration>().GetRow(id);
+    private unsafe bool OwnFleetWorkshop()
+    {
+        var h = HousingManager.Instance();
+        if (h == null || h->WorkshopTerritory == null)
+            return false;
+        var own = HousingManager.GetOwnedHouseId(FFXIVClientStructs.FFXIV.Client.Game.EstateType.FreeCompanyEstate);
+        var here = h->WorkshopTerritory->HouseId;
+        return own.Id != 0 && own.Id != ulong.MaxValue && here.WorldId == own.WorldId && here.WardIndex == own.WardIndex && here.PlotIndex == own.PlotIndex && here.TerritoryTypeId == own.TerritoryTypeId;
+    }
+
+    private unsafe void DrawVoyageSide()
+    {
+        if (!Player.IsLoaded || !OwnFleetWorkshop() || Targets.Target?.BaseId != 2007820)
+            return;
+        var panel = SellerAddon("SelectString");
+        if (panel == null)
+            panel = SellerAddon("AirShipExplorationResult");
+        if (panel == null)
+            panel = SellerAddon("AirShipExploration");
+        if (panel == null)
+            panel = SellerAddon("AirShipExplorationDetail");
+        if (panel == null)
+            return;
+        ImGui.SetNextWindowPos(new(panel->X + panel->GetScaledWidth(true) + 5, panel->Y), ImGuiCond.Appearing);
+        if (ImGui.Begin("Submarine voyages · Equinox", ImGuiWindowFlags.AlwaysAutoResize))
+        {
+            var fc = CurrentSharedCharacter()?.FcId;
+            if (!string.IsNullOrEmpty(fc))
+            {
+                foreach (ref var v in HousingManager.Instance()->WorkshopTerritory->Submersible.Data)
+                {
+                    if (v.RegisterTime == 0)
+                        continue;
+                    var name = v.NameString;
+                    ImGui.TextUnformatted(name);
+                    DrawVoyageOrder(fc, name);
+                    if (fleetRun == null && fleetTour == null && Order(fc, name) != "Off" && ImGui.SmallButton("Send " + name))
+                        StartFleet(name);
+                }
+
+                DrawFleetStart();
+            }
+        }
+
+        ImGui.End();
+    }
+
+    private unsafe bool VoyageRouteOpen() => SellerAddon("AirShipExploration") != null || SellerAddon("AirShipExplorationDetail") != null || SellerAddon("SubmarineExplorationMapSelect") != null;
+
+    private void StartFleet(string? only)
+    {
+        if (VoyageRouteOpen())
+        {
+            fleetMessage = "Return to the submarine management menu before starting a new voyage.";
+            return;
+        }
+        var fc = CurrentSharedCharacter()?.FcId;
+        if (!Player.IsLoaded || string.IsNullOrEmpty(fc) || workshopRunning || estateTrip != null || nativeWorldTrip != null)
+        {
+            fleetMessage = "Log in with a paired FC member and finish active travel or crafting.";
+            return;
+        }
+
+        if (!config.VoyageOrders.Any(p => p.Key.StartsWith(fc + "/", StringComparison.Ordinal) && p.Value != "Off"))
+        {
+            fleetMessage = "Choose a voyage for at least one submarine in this FC.";
+            return;
+        }
+
+        fleetRun = new(Player.ContentId, fc, only);
+        fleetMessage = "Travelling to the FC workshop";
+        if (!OwnFleetWorkshop())
+            StartEstateTravelCommand(EstateTravelCommand.Parse("ws")!.Value);
+    }
+
+    private void EndFleet(string message)
+    {
+        if (fleetRun?.Step == FleetStep.Workshop && (estateTrip?.Mode == 3 || estateHomeReturn != null))
+            StopEstateTravel(message);
+        if (fleetRun?.Step == FleetStep.Panel && workshopWalking)
+        {
+            StopIndependentWalk(message);
+            workshopWalking = false;
+        }
+
+        if (fleetRun != null) LogVoyage(fleetRun.Vessel, message);
+        fleetRun = null;
+        fleetMessage = message;
+    }
+
+    private unsafe void TickFleet(DateTimeOffset now)
+    {
+        if (fleetRun is not { } run || now < fleetNext)
+            return;
+        fleetNext = now.AddMilliseconds(450);
+        void Step(FleetStep step, string status)
+        {
+            run.Step = step;
+            run.Deadline = now.AddSeconds(50);
+            fleetMessage = status;
+        }
+
+        try
+        {
+            if (now > run.Deadline)
+            {
+                if (run.Vessel.Length > 0 && run.Step != FleetStep.Recover) SkipFleetVessel(run, "Timed out · " + fleetMessage);
+                else EndFleet("Timed out · " + fleetMessage);
+                return;
+            }
+
+            if (!Player.IsLoaded)
+                return;
+            if (Player.ContentId != run.Owner || Conditions[ConditionFlag.InCombat] || workshopRunning)
+            {
+                EndFleet("Character or activity changed.");
+                return;
+            }
+
+            if (!OwnFleetWorkshop())
+            {
+                if (run.Step != FleetStep.Workshop)
+                    EndFleet("Left the FC workshop.");
+                return;
+            }
+
+            if (run.Step == FleetStep.Workshop)
+            {
+                if (estateTrip != null)
+                    return;
+                Step(FleetStep.Panel, "Finding the voyage control panel");
+            }
+
+            var fleet = HousingManager.Instance()->WorkshopTerritory;
+            var menu = SellerAddon("SelectString");
+            var choices = TransportChoices(menu);
+            bool Choose(string label)
+            {
+                var i = choices.FindIndex(choice => string.Equals(choice.Trim().TrimEnd('.'), label.Trim().TrimEnd('.'), StringComparison.OrdinalIgnoreCase));
+                if (menu == null || i < 0)
+                    return false;
+                SelectTravelChoice(menu, i);
+                fleetNext = now.AddSeconds(1);
+                return true;
+            }
+
+            if (run.Step == FleetStep.Recover)
+            {
+                if (CloseFleetMenus(now)) Step(FleetStep.Panel, "Opening panel for next submarine");
+                return;
+            }
+
+            if (run.Step == FleetStep.Panel)
+            {
+                if (CurrentSharedCharacter()?.FcId != run.Fc)
+                {
+                    EndFleet("FC identity changed.");
+                    return;
+                }
+
+                if (Targets.Target?.BaseId == 2007820 && (menu != null || SellerAddon("AirShipExplorationResult") != null))
+                {
+                    Step(FleetStep.Select, "Choosing a ready submarine");
+                    return;
+                }
+
+                var panel = Objects.FirstOrDefault(x => x.BaseId == 2007820 && x.IsTargetable);
+                if (panel != null && ApproachWorkshopTarget(panel, 4, now) && HousingInteract(panel))
+                    fleetNext = now.AddSeconds(2);
+                return;
+            }
+
+            var active = fleet->Submersible.DataPointers[4].Value;
+            if (run.Step == FleetStep.Select)
+            {
+                if (menu == null && SellerAddon("AirShipExplorationResult") == null)
+                {
+                    if (!HelperInCutscene()) Step(FleetStep.Panel, "Reopening the voyage control panel");
+                    return;
+                }
+                if (run.Vessel.Length == 0)
+                {
+                    for (int slot = 0; slot < fleet->Submersible.Data.Length; slot++)
+                    {
+                        ref var v = ref fleet->Submersible.Data[slot];
+                        if (!SubmarineVoyagePolicy.Ready(v.RegisterTime, v.ReturnTime, now.ToUnixTimeSeconds()))
+                            continue;
+                        var name = v.NameString;
+                        var mode = Order(run.Fc, name);
+                        if (run.Attempted.Contains(name) || mode == "Off" || run.Only != null && name != run.Only)
+                            continue;
+                        run.Vessel = name;
+                        run.Order = mode;
+                        run.Attempted.Add(name);
+                        run.VesselSlot = slot;
+                        if (FleetBagsLoaded() && RetrievalHeld(10155) == 0)
+                        {
+                            SkipFleetVessel(run, "No ceruleum tanks in bags");
+                            return;
+                        }
+                        if (mode is "Level up" or "Level up + unlock")
+                        {
+                            var rank = v.RankId;
+                            var frontier = mode == "Level up + unlock" ? SubmarineVoyagePolicy.DiscoveryParents(id => HousingManager.IsSubmarineExplorationUnlocked(id)) : [];
+                            var best = DataManager.GetExcelSheet<SubmarineExploration>().Where(s => !s.StartingPoint && s.RowId is> 0 and <= 255 && s.RankReq <= rank && HousingManager.IsSubmarineExplorationUnlocked((byte)s.RowId)).OrderByDescending(s => frontier.Contains(s.RowId)).ThenByDescending(s => s.ExpReward).FirstOrDefault();
+                            run.Points = [best.RowId];
+                        }
+                        else if (mode.StartsWith("Plan · "))
+                            run.Points = config.VoyagePlans.GetValueOrDefault(mode[7..]) ?? [];
+                        if (mode != "Redeploy" && (run.Points.Length is < 1 or > 5 || !AvailableRoute(run.Points, v.RankId)))
+                        {
+                            SkipFleetVessel(run, "Route unavailable at this rank or unlock state");
+                            return;
+                        }
+
+                        break;
+                    }
+
+                    if (run.Vessel.Length == 0)
+                    {
+                        EndFleet($"Finished · {run.Sent} dispatched.");
+                        return;
+                    }
+                }
+
+                if (Choose("Submersible management"))
+                    return;
+                string? entry = null;
+                for (var slot = 0; slot < 4 && slot < choices.Count; slot++)
+                {
+                    var vessel = fleet->Submersible.DataPointers[slot].Value;
+                    if (vessel != null && vessel->NameString == run.Vessel && choices[slot].Contains(run.Vessel, StringComparison.Ordinal))
+                    {
+                        entry = choices[slot];
+                        break;
+                    }
+                }
+
+                if (entry != null && Choose(entry))
+                {
+                    Step(FleetStep.Vessel, "Opening " + run.Vessel);
+                    return;
+                }
+
+                if (active != null && active->NameString == run.Vessel && (choices.Any(c => c.TrimEnd('.').Equals("Deploy submersible on subaquatic voyage", StringComparison.OrdinalIgnoreCase)) || SellerAddon("AirShipExplorationResult") != null))
+                {
+                    Step(FleetStep.Vessel, "Reading " + run.Vessel);
+                    return;
+                }
+
+                if (choices.Any(c => c.TrimEnd('.').Equals("Deploy submersible on subaquatic voyage", StringComparison.OrdinalIgnoreCase)))
+                    Choose("Quit");
+                return;
+            }
+
+            if (run.Step == FleetStep.Receipt)
+            {
+                foreach (ref var v in fleet->Submersible.Data)
+                    if (v.RegisterTime != 0 && v.NameString == run.Vessel && v.ReturnTime > now.ToUnixTimeSeconds())
+                    {
+                        run.Sent++;
+                        if (run.Only == null) LogVoyage(run.Vessel, "Dispatched · " + run.Order);
+                        if (run.Only != null)
+                        {
+                            EndFleet(run.Vessel + " dispatched.");
+                            return;
+                        }
+
+                        run.Vessel = "";
+                        run.Point = 0;
+                        run.LastDistance = "";
+                        Step(FleetStep.Select, "Choosing the next submarine");
+                        return;
+                    }
+
+                return;
+            }
+
+            if (active == null || active->NameString != run.Vessel)
+                return;
+            var report = SellerAddon("AirShipExplorationResult");
+            if (run.Step == FleetStep.Collected)
+            {
+                if (report == null && menu != null)
+                    Step(FleetStep.Vessel, "Choosing the next voyage");
+                return;
+            }
+
+            if (run.Step is FleetStep.Repair or FleetStep.RepairPrompt or FleetStep.RepairReceipt or FleetStep.RepairClosing)
+            {
+                TickVesselRepair(run, menu != null, Step);
+                return;
+            }
+
+            if (run.Step == FleetStep.Vessel)
+            {
+                if (report != null)
+                {
+                    Step(FleetStep.Result, "Reading voyage report");
+                    return;
+                }
+
+                if (menu == null) return;
+                var repair = ReadSubmarineRepair(run.VesselSlot);
+                if (repair == null) { fleetMessage = "Waiting for " + run.Vessel + "’s component condition"; return; }
+                if (repair.Value)
+                {
+                    if (Choose("Repair submersible components"))
+                    {
+                        run.RepairWindowOwned = true;
+                        Step(FleetStep.Repair, "Checking broken components");
+                    }
+                    return;
+                }
+
+                if (run.Order == "Redeploy")
+                {
+                    if (Choose("View previous voyage log"))
+                        Step(FleetStep.PreviousLog, "Opening previous voyage");
+                }
+                else if (Choose("Deploy submersible on subaquatic voyage"))
+                    Step(FleetStep.Route, "Choosing voyage sectors");
+                return;
+            }
+
+            if (run.Step == FleetStep.Result && report != null)
+            {
+                FleetCallback(report, 0);
+                Step(FleetStep.Collected, "Collecting the voyage report");
+                return;
+            }
+
+            if (run.Step == FleetStep.PreviousLog && report != null)
+            {
+                FleetCallback(report, 1);
+                Step(FleetStep.Confirm, "Checking the previous voyage");
+                return;
+            }
+
+            if (run.Step == FleetStep.Route)
+            {
+                var map = SellerAddon("SubmarineExplorationMapSelect");
+                if (map != null)
+                {
+                    var id = Sector(run.Points[0]).Map.RowId;
+                    var args = stackalloc AtkValue[3];
+                    args[0].SetInt(2);
+                    args[1] = default;
+                    args[2].SetUInt(id);
+                    map->FireCallback(3, args, true);
+                    fleetNext = now.AddSeconds(2);
+                    return;
+                }
+
+                var route = SellerAddon("AirShipExploration");
+                if (route == null)
+                    return;
+                var distance = FleetText(route, 7);
+                if (distance.Length == 0 || run.LastDistance == distance)
+                    return;
+                if (run.Point == run.Points.Length)
+                {
+                    FleetCallback(route, 0);
+                    Step(FleetStep.Confirm, "Checking voyage supplies");
+                    return;
+                }
+
+                var point = Sector(run.Points[run.Point]);
+                if (ClickFleetSector(route, point.Destination.ToString(), point.Location.ToString()))
+                {
+                    run.LastDistance = distance;
+                    run.Point++;
+                }
+
+                return;
+            }
+
+            var detail = SellerAddon("AirShipExplorationDetail");
+            if (run.Step == FleetStep.Confirm && detail != null)
+            {
+                if (!SubmarineVoyagePolicy.Fits(FleetText(detail, 1)) || !SubmarineVoyagePolicy.Fits(FleetText(detail, 2)))
+                {
+                    SkipFleetVessel(run, $"Cannot dispatch · tanks {FleetText(detail, 1)} · range {FleetText(detail, 2)}");
+                    return;
+                }
+
+                FleetCallback(detail, 0);
+                Step(FleetStep.Receipt, "Confirming departure of " + run.Vessel);
+            }
+        }
+        catch (Exception e)
+        {
+            if (run.Vessel.Length > 0) SkipFleetVessel(run, e.Message);
+            else EndFleet("Workshop skipped · " + e.Message);
+        }
+    }
+
+    private bool AvailableRoute(uint[] points, int rank)
+    {
+        var sheet = DataManager.GetExcelSheet<SubmarineExploration>();
+        uint? map = null;
+        foreach (var id in points)
+        {
+            if (id is 0 or > 255 || !sheet.TryGetRow(id, out var row) || row.StartingPoint || row.RankReq > rank || !HousingManager.IsSubmarineExplorationUnlocked((byte)id) || map.HasValue && map != row.Map.RowId)
+                return false;
+            map = row.Map.RowId;
+        }
+
+        return points.Distinct().Count() == points.Length;
+    }
+
+    private static unsafe void FleetCallback(AtkUnitBase* addon, int action)
+    {
+        AtkValue arg = default;
+        arg.SetInt(action);
+        addon->FireCallback(1, &arg, true);
+    }
+
+    private unsafe string FleetText(AtkUnitBase* a, int i) => a->AtkValues != null && i < a->AtkValuesCount && ((int)a->AtkValues[i].Type & 15)is 8 or 10 ? TravelMenuText(a->AtkValues[i].String.Value) ?? "" : "";
+    private unsafe bool ClickFleetSector(AtkUnitBase* addon, string name, string letter)
+    {
+        foreach (var address in WorldVisitComponents(addon))
+        {
+            var component = (AtkComponentBase*)address;
+            if (component->GetComponentType() is not (ComponentType.List or ComponentType.TreeList))
+                continue;
+            var list = (AtkComponentList*)component;
+            if (!list->IsItemInteractionEnabled || list->GetItemCount() > 64)
+                continue;
+            for (var i = 0; i < list->GetItemCount(); i++)
+            {
+                var label = TravelMenuText(list->GetItemLabel(i).Value);
+                if (string.IsNullOrWhiteSpace(label) || label.Trim() != name.Trim() && label.Trim() != letter.Trim() || list->GetItemDisabledState(i))
+                    continue;
+                list->DispatchItemEvent(i, AtkEventType.ListItemClick);
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

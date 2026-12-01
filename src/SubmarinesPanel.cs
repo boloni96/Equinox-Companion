@@ -61,6 +61,7 @@ public sealed partial class Plugin
             submarineDisplayPairing=config.PairingKey;
             submarineDisplayCache=new(keepVisibleDuringRefresh:true);
         }
+        DrawFleetStart(personWide: true);
         var view=submarineDisplayCache.Get(config.SharedRoster,
             $"{config.Discoveries.Count}:{config.Discoveries.LastOrDefault()?.Id}",SnapshotSubmarineDisplay);
         if(view is null){ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Preparing fleet history…");return;}
@@ -90,6 +91,7 @@ public sealed partial class Plugin
             var hasData=accounts.Length>0;
             ImGui.PushID(person.Id);
             ImGui.BeginChild("submarine-person-scroll",System.Numerics.Vector2.Zero);
+            DrawFleetScope(person, null, index);
             if(!hasData)ImGui.TextWrapped("No submarine or supply records for this person yet.");
             foreach(var account in accounts)
             {
@@ -99,6 +101,9 @@ public sealed partial class Plugin
                 shown+=rows.Length;
                 ImGui.SetNextItemOpen(false,ImGuiCond.Once);
                 if(!SubmarineBar($"{account.First().Account} · {rows.Length} characters###account-{account.Key}",SubmarineAttention.Combine(rows.Select(c=>attention[c.Id].Level))))continue;
+                ImGui.PushID(account.Key);
+                DrawFleetScope(person, account.Key, index);
+                ImGui.PopID();
                 foreach(var c in rows)
                 {
                     ImGui.PushID(c.Id);
@@ -139,6 +144,7 @@ public sealed partial class Plugin
                             var subOpen=SubmarineBar($"{name} · R{rank} · {VoyageTimer(returns)}###sub-{name}",subStatus.Level);
                             if(ImGui.IsItemHovered())ImGui.SetTooltip(subStatus.Text+"\nExpand for parts and voyage details.");
                             if(!subOpen)continue;
+                            DrawVoyageOrder(c.FcId,name);
                             ImGui.TextWrapped(live?.NeedsRepair is {} repair?(repair?"Observed repair needed":"No broken parts at last workshop observation"):"Part condition not recorded — open workshop to refresh");
                             if(live is not null)
                             {
