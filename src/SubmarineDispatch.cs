@@ -37,6 +37,8 @@ public sealed partial class Plugin
         public uint[] Points = [];
         public int Point, Sent;
         public bool RoutePrepared;
+        public DateTimeOffset DepartureSent;
+        public uint DepartureTerritory;
         public string RouteSummary = "";
         public int VesselSlot, RepairSlot;
         public uint RepairItem;
@@ -195,22 +197,31 @@ public sealed partial class Plugin
         return own.Id != 0 && own.Id != ulong.MaxValue && here.WorldId == own.WorldId && here.WardIndex == own.WardIndex && here.PlotIndex == own.PlotIndex && here.TerritoryTypeId == own.TerritoryTypeId;
     }
 
+    private System.Numerics.Vector2 voyageSideSize = new(330,350);
     private unsafe void DrawVoyageSide()
     {
         if (!Player.IsLoaded || !OwnFleetWorkshop() || Targets.Target?.BaseId != 2007820)
             return;
-        var panel = SellerAddon("SelectString");
-        if (panel == null)
-            panel = SellerAddon("AirShipExplorationResult");
-        if (panel == null)
-            panel = SellerAddon("AirShipExploration");
-        if (panel == null)
-            panel = SellerAddon("AirShipExplorationDetail");
-        if (panel == null)
-            return;
-        ImGui.SetNextWindowPos(new(panel->X + panel->GetScaledWidth(true) + 5, panel->Y), ImGuiCond.Appearing);
-        if (ImGui.Begin("Submarine voyages · Equinox", ImGuiWindowFlags.AlwaysAutoResize))
+        var panel = SellerAddon("AirShipExplorationDetail");
+        if (panel == null) panel = SellerAddon("AirShipExploration");
+        if (panel == null) panel = SellerAddon("SubmarineExplorationMapSelect");
+        if (panel == null) panel = SellerAddon("AirShipExplorationResult");
+        if (panel == null) panel = VoyagePartsAddon();
+        if (panel == null) panel = SellerAddon("SelectString");
+        if (panel == null) return;
+        var viewport = ImGui.GetMainViewport();
+        var topLeft = viewport.Pos + new System.Numerics.Vector2(panel->X, panel->Y);
+        var bounds = viewport.WorkPos + viewport.WorkSize;
+        float gap = ImGui.GetStyle().ItemSpacing.X;
+        var anchor = topLeft + new System.Numerics.Vector2(panel->GetScaledWidth(true) + gap, 0);
+        if (anchor.X + voyageSideSize.X > bounds.X)
+            anchor.X = topLeft.X - gap - voyageSideSize.X;
+        anchor = System.Numerics.Vector2.Clamp(anchor, viewport.WorkPos,
+            System.Numerics.Vector2.Max(viewport.WorkPos, bounds - voyageSideSize));
+        ImGui.SetNextWindowPos(anchor, ImGuiCond.Always);
+        if (ImGui.Begin("Submarine voyages · Equinox", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoDocking))
         {
+            voyageSideSize = ImGui.GetWindowSize();
             var fc = CurrentSharedCharacter()?.FcId;
             if (!string.IsNullOrEmpty(fc))
             {
@@ -272,6 +283,7 @@ public sealed partial class Plugin
         }
 
         if (fleetRun != null) LogVoyage(fleetRun.Vessel, message);
+        if (fleetSceneArmed) ResetWorkshopCutscene();
         fleetRun = null;
         fleetMessage = message;
     }
@@ -305,6 +317,8 @@ public sealed partial class Plugin
                 return;
             }
 
+            if (run.Step == FleetStep.Receipt && fleetSceneArmed && TickWorkshopCutscene(now)) return;
+            if (Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51]) return;
             if (!OwnFleetWorkshop())
             {
                 if (run.Step != FleetStep.Workshop)
@@ -425,9 +439,11 @@ public sealed partial class Plugin
 
             if (run.Step == FleetStep.Receipt)
             {
+                if (now - run.DepartureSent < TimeSpan.FromSeconds(3)) return;
                 foreach (ref var v in fleet->Submersible.Data)
                     if (v.RegisterTime != 0 && v.NameString == run.Vessel && v.ReturnTime > now.ToUnixTimeSeconds())
                     {
+                        if (fleetSceneArmed) ResetWorkshopCutscene();
                         run.Sent++;
                         if (run.Only == null) LogVoyage(run.Vessel, "Dispatched · " + run.Order);
                         if (run.Only != null)
@@ -586,8 +602,12 @@ public sealed partial class Plugin
                     return;
                 }
 
-                FleetCallback(detail, 0);
+                ResetWorkshopCutscene();
+                fleetSceneArmed = true;
+                run.DepartureSent = now;
+                run.DepartureTerritory = Client.TerritoryType;
                 Step(FleetStep.Receipt, "Confirming departure of " + run.Vessel);
+                FleetCallback(detail, 0);
             }
         }
         catch (Exception e)
