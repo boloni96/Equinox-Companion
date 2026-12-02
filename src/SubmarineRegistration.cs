@@ -46,7 +46,7 @@ public sealed partial class Plugin
         var prompt = (AddonSelectYesno*)SellerAddon("SelectYesno");
         if (prompt != null)
         {
-            if (!run.RegistrationSubmitted || prompt->PromptText == null || prompt->YesButton == null || !prompt->YesButton->IsEnabled) return;
+            if (!run.RegistrationSubmitted || prompt->PromptText == null || prompt->YesButton == null) return;
             var actual = new ReadOnlySeStringSpan(prompt->PromptText->NodeText.AsSpan()).ExtractText();
             var expected = VoyageText.EvaluateFromAddon(6886, [new((uint)run.RegistrationCost)]).ExtractText();
             // Some clients append an item listing below the localized question.
@@ -54,6 +54,16 @@ public sealed partial class Plugin
                 && !(expected.Length > 0 && actual.StartsWith(expected + "\n", StringComparison.Ordinal))
                 && !(expected.Length > 0 && actual.StartsWith(expected + "\r\n", StringComparison.Ordinal))) return;
             if (RetrievalHeld(DiveCredit) < run.RegistrationCost) return;
+            var check = prompt->ConfirmCheckBox;
+            if (check != null && !check->IsChecked && !prompt->YesButton->IsEnabled)
+            {
+                var button = &check->AtkComponentButton;
+                if (button->AtkComponentBase.OwnerNode == null || !button->IsEnabled) return;
+                check->SetChecked(true);
+                if (!NativeEventButton((AtkUnitBase*)prompt, button)) check->SetChecked(false);
+                return;
+            }
+            if (!prompt->YesButton->IsEnabled) return;
             run.RegistrationConfirmed = true;
             FleetCallback((AtkUnitBase*)prompt, 0);
             step(FleetStep.Register, "Verifying new submarine registration");

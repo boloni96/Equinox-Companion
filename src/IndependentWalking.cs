@@ -200,7 +200,8 @@ public sealed partial class Plugin
         independentPrevious=independentLastProgress=self.Position;
         // Short verified approaches (including the shared three-yalm estate step)
         // do not need an area search or a detour to satisfy preferred wall clearance.
-        var direct=interactionRegion||objectRangeArrival?Array.Empty<Vector3>():directOnly?VerifiedWalkingOpening.Entrance(independentCollision,self.Position,destination):VerifiedWalkingOpening.ShortDirect(independentCollision,self.Position,destination,directDistance);
+        var monitoredEntry=directOnly && estateTrip is { TryShortApproach:true };
+        var direct=monitoredEntry||interactionRegion||objectRangeArrival?Array.Empty<Vector3>():directOnly?VerifiedWalkingOpening.Entrance(independentCollision,self.Position,destination):VerifiedWalkingOpening.ShortDirect(independentCollision,self.Position,destination,directDistance);
         if(!directOnly&&!geometryOnly&&interactionTarget==null&&direct.Length>1&&!WalkingClearance.PreservesRoom(self.Position,destination,independentCollision.WallPenalty))direct=[];
         if(direct.Length>1&&Enumerable.Range(1,direct.Length-1).Any(i=>!AvoidStalledTargets.ClearOfBlocked(direct[i-1],direct[i],independentBlockedTargets)))direct=[];
         if(direct.Length>1){
