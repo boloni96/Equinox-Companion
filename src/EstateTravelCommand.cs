@@ -22,7 +22,9 @@ public sealed partial class Plugin
         public uint Aetheryte;public byte SubIndex;public int TeleportAttempts;
         public Vector3? EntryDirection;public OutdoorPlotEntry? Entry;
         public DateTimeOffset ActionAt,DoorMissingSince;
-        public Vector3? Forward,DoorApproach;
+        public Vector3? Forward,DoorApproach,RecoveryStep;
+        public int MovementRetries;
+        public bool TryShortApproach;
         public ulong Door;
         public readonly GardenArrivalGate Arrival=new();
     }
@@ -55,15 +57,16 @@ public sealed partial class Plugin
 
     private unsafe void StartEstateTravelCommand((int Property,int Mode,string Label) destination)
     {
-        if(NativeGardenWalking||nativeWorldTrip!=null||nativeHousingTrip!=null||estateTrip!=null||estateHomeReturn!=null){FollowChatNotice("TRAVEL — Estate travel is running. Use /et stop first.");return;}
+        void Refuse(string reason){estateTravelStatus=reason;FollowChatNotice("TRAVEL — "+reason);}
+        if(NativeGardenWalking||nativeWorldTrip!=null||nativeHousingTrip!=null||estateTrip!=null||estateHomeReturn!=null){Refuse("Estate travel is running. Use /et stop first.");return;}
         if(!Player.IsLoaded||Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]){
-            FollowChatNotice("TRAVEL — Wait until your character has loaded.");return;
+            Refuse("Wait until your character has loaded.");return;
         }
         if(Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.Casting]||HelperInCutscene()||QuestConversationVisible()||VisibleFollowAddon("SelectYesno")){
-            FollowChatNotice("TRAVEL — Finish the current combat, duty, cast or conversation first.");return;
+            Refuse("Finish the current combat, duty, cast or conversation first.");return;
         }
         if(followSession.Armed||independentMoving||independentSearch!=null||independentQuestId!=0||assignedLogin!=null||eventAccountActive||gardenTendRoute!=null||shoppingTravel!=null||goSeeHomeTrip!=null||goSeeFriendTrip!=null){
-            FollowChatNotice("TRAVEL — Stop the active follower, routine or journey first.");return;
+            Refuse("Stop the active follower, routine or journey first.");return;
         }
         try{
             var shared=destination.Property>=3;
@@ -98,7 +101,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException(shared
                 ?"Shared estate "+(sharedSlot+1)+" teleport is not available. Check your tenant access and the estate teleport settings."
                 :"The exact estate teleport is not available on this character.");
-        }catch(Exception ex){FollowChatNotice("TRAVEL — "+ex.Message);}
+        }catch(Exception ex){Refuse(ex.Message);}
     }
 
     private unsafe void UpdateEstateTravel(DateTimeOffset now)
@@ -247,6 +250,17 @@ public sealed partial class Plugin
                 throw new InvalidOperationException("Multiple entrances are equally close. Move nearer the correct door and retry.");
             trip.Door=door.GameObjectId;
             if(!TargetWithinInteractionRange(door)){
+            if(trip.TryShortApproach && !workshop && SameEstate(outside,trip.Destination)
+                && independentCollision.InteractionVisible(self.Position,door.Position)){
+                var delta=(trip.DoorApproach??door.Position)-self.Position;delta.Y=0;
+                if(trip.RecoveryStep!=null || delta.Length()>.5f){
+                    trip.RecoveryStep??=self.Position+Vector3.Normalize(delta)*Math.Min(2,delta.Length());
+                    if(!IndependentWalk(trip.RecoveryStep.Value,.3f,now,allowFlight:false,directOnly:true))return;
+                    trip.RecoveryStep=null;
+                }
+                trip.TryShortApproach=false;
+                return;
+            }
             if(!GameWalkingCollision.Available())return;
             trip.DoorApproach??=EstateDoorApproach.Find(independentCollision,self.Position,door.Position,
                 point=>independentCollision.InteractionVisible(point,door.Position),InteractionLimit(door));
@@ -260,6 +274,14 @@ public sealed partial class Plugin
             RecordTravelPrompt("Estate entrance interaction requested",new{door=door.GameObjectId,dataId=door.BaseId,distance=Vector3.Distance(self.Position,door.Position),limit=InteractionLimit(door),trip.DoorAttempt,player=FollowTravelPosition.From(self.Position),target=FollowTravelPosition.From(door.Position)});
             targetSystem->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)door.Address,false);
             trip.Stage=workshop?6:3;trip.ActionAt=now;
+        }catch(InvalidOperationException ex) when (fleetRun?.Step==FleetStep.Workshop && trip.Stage is (1 or 2 or 5)
+            && trip.MovementRetries<3 && (ex.Message.StartsWith("Ground support remained unavailable",StringComparison.Ordinal)
+            || ex.Message.StartsWith("No walkable ground beneath",StringComparison.Ordinal)
+            || ex.Message.StartsWith("No clear standing point",StringComparison.Ordinal)
+            || ex.Message.Contains("No connected walkable route",StringComparison.Ordinal))){
+            trip.MovementRetries++;trip.TryShortApproach=true;trip.RecoveryStep=null;
+            StopIndependentWalk("Retrying the existing workshop approach");
+            estateTravelStatus=$"Retrying the workshop entrance ({trip.MovementRetries}/3)";
         }catch(Exception ex){StopEstateTravel(ex.Message);}
     }
 }

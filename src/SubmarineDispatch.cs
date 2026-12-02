@@ -360,6 +360,8 @@ public sealed partial class Plugin
             {
                 if (run.Step != FleetStep.Workshop)
                     EndFleet("Left the FC workshop.");
+                else if (estateTrip == null && estateHomeReturn == null)
+                    EndFleet("Skipped workshop · " + estateTravelStatus);
                 return;
             }
 
@@ -472,6 +474,7 @@ public sealed partial class Plugin
                             }
                         }
                     }
+                    bool vesselMenu = choices.Any(c => c.TrimEnd('.').Equals("Deploy submersible on subaquatic voyage", StringComparison.OrdinalIgnoreCase));
                     bool rosterVisible = registrationEntry != null;
                     for (int slot = 0; slot < fleet->Submersible.Data.Length; slot++)
                     {
@@ -479,7 +482,7 @@ public sealed partial class Plugin
                         if (v.RegisterTime == 0 || string.IsNullOrWhiteSpace(v.NameString)) continue;
                         var name = v.NameString;
                         if (!choices.Any(choice => SubmarineVoyagePolicy.IsVesselEntry(choice, name))
-                            && !(active != null && active->NameString == name && SellerAddon("AirShipExplorationResult") != null))
+                            && !(active != null && active->NameString == name && (vesselMenu || SellerAddon("AirShipExplorationResult") != null)))
                             continue;
                         rosterVisible = true;
                         if (!SubmarineVoyagePolicy.Ready(v.RegisterTime, v.ReturnTime, now.ToUnixTimeSeconds()))
@@ -498,6 +501,11 @@ public sealed partial class Plugin
 
                     if (run.Vessel.Length == 0)
                     {
+                        if (vesselMenu)
+                        {
+                            Choose("Quit");
+                            return;
+                        }
                         if (!rosterVisible)
                         {
                             fleetMessage = "Waiting for the workshop submarine list";
