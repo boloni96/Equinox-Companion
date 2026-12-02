@@ -16,7 +16,7 @@ public sealed partial class Plugin
         foreach (var profile in config.SharedRoster?.People ?? [])
             tabs.Add(("person:" + profile.Id, profile.Name.Replace("##", "") + "###person-" + profile.Id, () => DrawSharedPerson(profile)));
         tabs.Add(("planting", "Gardening###equinox-planting", DrawPlantingOverview));
-        tabs.Add(("submarines", "Submarines###equinox-submarines", DrawSubmarines));
+        tabs.Add(("submarines", "Submarines###equinox-submarines", DrawSubmarinesTab));
         if(config.EnableQuickLoot)tabs.Add(("quickloot", "QuickLoot###equinox-quickloot", DrawQuickLoot));
         if(config.EnableFollowThem)tabs.Add(("followthem", "Helper###equinox-followthem", DrawHelperPanel));
         tabs.Add(("settings", "Settings###equinox-settings", DrawSettings));

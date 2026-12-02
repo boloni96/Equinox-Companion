@@ -43,6 +43,17 @@ public sealed partial class Plugin
         return submarineDisplayCache.Get(config.SharedRoster,
             $"{config.Discoveries.Count}:{config.Discoveries.LastOrDefault()?.Id}",SnapshotSubmarineDisplay);
     }
+    private void DrawSubmarinesTab()
+    {
+        var at = ImGui.GetCursorScreenPos();
+        var size = new System.Numerics.Vector2(ImGui.GetFrameHeight());
+        if (ImGui.InvisibleButton("Open standalone Submarines", size)) OpenSubmarines();
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Open Submarines · /submarine");
+        GardenImage("assets/category-icons/submarines.png", at, size);
+        ImGui.SameLine();
+        DrawSubmarines();
+    }
+
     private void DrawSubmarines()
     {
         var started=System.Diagnostics.Stopwatch.GetTimestamp();

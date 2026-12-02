@@ -217,7 +217,9 @@ public sealed partial class Plugin : IDalamudPlugin
         ContextMenu.OnMenuOpened += OnItemSearchMenu;
         itemSearchCommandRegistered=Commands.AddHandler("/doihaveit",new CommandInfo((_,args)=>OpenItemSearch(args)){HelpMessage="Search recorded item locations across paired characters."});
         InitializeCameraCommand();
-        var submarineCommand = new CommandInfo((_, _) => submarineWindowOpen = true) { HelpMessage = "Open fleets, automatic submarine runs and voyage history." };
+        submarineWindow = new(this);
+        windows.AddWindow(submarineWindow);
+        var submarineCommand = new CommandInfo((_, _) => OpenSubmarines()) { HelpMessage = "Open fleets, automatic submarine runs and voyage history." };
         submarineCommandRegistered = Commands.AddHandler("/submarine", submarineCommand);
         shortSubmarineCommandRegistered = Commands.AddHandler("/sub", submarineCommand);
         Commands.AddHandler("/equinox", new CommandInfo(OnCommand) { HelpMessage = "Open Equinox Companion, shared profiles, housing and settings." });
@@ -1169,7 +1171,6 @@ public sealed partial class Plugin : IDalamudPlugin
         {
             windows.Draw();
             DrawLoginTravelPicker();
-            DrawSubmarineWindow();
             DrawVoyageSide();
             MeasureWork("Overlay: nearby travel",DrawNearbyTravelMenu);
             MeasureWork("Overlay: travel suggestions",DrawTravelCommandSuggestions);
