@@ -48,24 +48,18 @@ public sealed partial class Plugin
 
     private const string RegistrationParts = "1 Shark-class pressure hull, 1 stern, 1 bow and 1 bridge";
 
-    private void DrawSubmarinesTab()
-    {
-        var at = ImGui.GetCursorScreenPos();
-        var size = new System.Numerics.Vector2(ImGui.GetFrameHeight());
-        if (ImGui.InvisibleButton("Open standalone Submarines", size)) OpenSubmarines();
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Open Submarines · /submarine");
-        GardenImage("assets/category-icons/submarines.png", at, size);
-        ImGui.SameLine();
-        DrawSubmarines();
-    }
+    private void DrawSubmarinesTab() => DrawSubmarines(showShortcut: true);
 
-    private void DrawSubmarines()
+    private void DrawSubmarines() => DrawSubmarines(showShortcut: false);
+
+    private void DrawSubmarines(bool showShortcut)
     {
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
-        try{DrawSubmarinesContents();}
+        try{DrawSubmarinesContents(showShortcut);}
         finally{submarineDrawLastMs=System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;submarineDrawPeakMs=Math.Max(submarineDrawPeakMs,submarineDrawLastMs);}
     }
-    private void DrawSubmarinesContents()
+
+    private void DrawSubmarineHeaderControls()
     {
         ImGui.TextDisabled(config.SyncAutoRetainer?"Paired fleets":"Background sync off");
         if(ImGui.IsItemHovered())ImGui.SetTooltip(autoRetainerStatus+"\nOpen the FC workshop voyage panel to refresh observed timers. Offline records keep their observation time.");
@@ -97,6 +91,29 @@ public sealed partial class Plugin
         if(ImGui.SmallButton("Refresh")){autoRetainerForceRead=true;autoRetainerCharacters.Clear();nextAutoRetainerRead=default;nextRosterRead=default;}
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Read available cached records and refresh the paired Journal. Offline characters retain their last recorded values.");
         DrawFleetStart(personWide: true);
+    }
+
+    private void DrawSubmarinesContents(bool showShortcut)
+    {
+        var iconSize = ImGui.GetFontSize() * 4f;
+        if (showShortcut && ImGui.BeginTable("##submarine-header", 2, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX))
+        {
+            ImGui.TableSetupColumn("Controls", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Shortcut", ImGuiTableColumnFlags.WidthFixed, iconSize);
+            ImGui.TableNextColumn();
+            DrawSubmarineHeaderControls();
+            ImGui.TableNextColumn();
+            var at = ImGui.GetCursorScreenPos();
+            var size = new System.Numerics.Vector2(iconSize);
+            if (ImGui.InvisibleButton("Open standalone Submarines", size)) OpenSubmarines();
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Open Submarines · /submarine");
+            GardenImage("assets/category-icons/submarines.png", at, size);
+            ImGui.EndTable();
+        }
+        else
+        {
+            DrawSubmarineHeaderControls();
+        }
         var view = GetFleetView();
         if(view is null){ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Preparing fleet history…");return;}
         if(submarineDisplayCache.Error.Length>0)ImGui.TextWrapped(submarineDisplayCache.Error);
