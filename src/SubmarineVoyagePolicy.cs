@@ -71,8 +71,21 @@ internal static class SubmarineVoyagePolicy
     internal static RepairBudget RepairFunding(uint cost, uint carried) =>
         cost == 0 ? RepairBudget.Unknown : carried < cost ? RepairBudget.Insufficient : RepairBudget.Funded;
 
-    internal static bool MatchesRepairPrompt(string? actual, string expected) =>
-        !string.IsNullOrWhiteSpace(expected) && string.Equals(actual?.Trim(), expected.Trim(), StringComparison.Ordinal);
+    internal static string EnglishRepairPrompt(string component, uint cost, uint held)
+    {
+        if (string.IsNullOrWhiteSpace(component) || cost == 0 || held < cost) return "";
+        var materials = held == 1 ? "your last set of magitek repair materials"
+            : $"{cost} of your {held} sets of magitek repair materials";
+        return $"Use {materials} to repair your vessel's {component}?";
+    }
+
+    internal static bool MatchesRepairPrompt(string? actual, string expected)
+    {
+        static string Normalize(string value) => string.Join(" ", value.Replace('’', '\'')
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return !string.IsNullOrWhiteSpace(actual) && !string.IsNullOrWhiteSpace(expected)
+            && string.Equals(Normalize(actual), Normalize(expected), StringComparison.OrdinalIgnoreCase);
+    }
 
     internal static bool IsPanelId(uint id) => id is 2005274 or 2005275 or 2005276 or 2007820 or 2011587;
     internal static bool IsPanelName(string name, string localized) =>
