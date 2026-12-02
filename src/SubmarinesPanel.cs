@@ -72,6 +72,13 @@ public sealed partial class Plugin
         SameLineIfFits(ButtonWidth("Options"));
         if(ImGui.SmallButton("Options"))ImGui.OpenPopup("submarine-options");
         if(ImGui.BeginPopup("submarine-options")){
+            var restock = config.RestockSubmarinesFromChest;
+            if (ImGui.Checkbox("Restock tanks and repair kits from FC chest", ref restock))
+            {
+                config.RestockSubmarinesFromChest = restock;
+                SaveConfiguration();
+            }
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("During a workshop visit, withdraw up to the bag reserves below, or enough for the current voyage or repair. Uses this FC’s permitted item tabs.");
             var register = config.AutoRegisterSubmarines;
             if (ImGui.Checkbox("Register new submarines automatically", ref register))
             {

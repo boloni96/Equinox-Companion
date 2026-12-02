@@ -12,6 +12,7 @@ public sealed partial class Plugin
 {
     private enum FleetStep
     {
+        Restock,
         Register,
         Recover,
         Workshop,
@@ -48,6 +49,9 @@ public sealed partial class Plugin
         public HashSet<string> BeforeRegistration = [];
         public bool RegistrationBlocked, PartPickerRequested, PartChoiceSent, RegistrationSubmitted, RegistrationConfirmed;
         public int RegistrationPart, RegistrationCost;
+        public Dictionary<uint,int> RestockGoals = [];
+        public HashSet<uint> RestockUnavailable = [];
+        public bool RestockStarted, RestockOpened;
         public uint RepairItem;
         public DateTimeOffset RepairRetryAt;
         public string RepairConfirmation = "", EnglishRepairConfirmation = "";
@@ -305,7 +309,8 @@ public sealed partial class Plugin
     {
         if (fleetRun?.Step == FleetStep.Workshop && (estateTrip?.Mode == 3 || estateHomeReturn != null))
             StopEstateTravel(message);
-        if (fleetRun?.Step == FleetStep.Panel && workshopWalking)
+        if (fleetRun is { Step: FleetStep.Restock } restocking) ReleaseFleetChest(restocking);
+        if (fleetRun?.Step is (FleetStep.Panel or FleetStep.Restock) && workshopWalking)
         {
             StopIndependentWalk(message);
             workshopWalking = false;
@@ -335,6 +340,7 @@ public sealed partial class Plugin
         {
             if (now > run.Deadline)
             {
+                if (run.Step == FleetStep.Restock) { FinishFleetRestock(run, now, "Timed out · " + fleetMessage); return; }
                 if (run.Vessel.Length > 0 && run.Step != FleetStep.Recover) SkipFleetVessel(run, "Timed out · " + fleetMessage);
                 else EndFleet("Timed out · " + fleetMessage);
                 return;
@@ -361,9 +367,16 @@ public sealed partial class Plugin
             {
                 if (estateTrip != null)
                     return;
+                if (!FleetBagsLoaded()) return;
+                if (BeginFleetRestock(run, now)) return;
                 Step(FleetStep.Panel, "Finding the voyage control panel");
             }
 
+            if (run.Step == FleetStep.Restock)
+            {
+                TickFleetRestock(run, now);
+                return;
+            }
             var fleet = HousingManager.Instance()->WorkshopTerritory;
             var menu = SellerAddon("SelectString");
             var choices = TransportChoices(menu);
@@ -579,6 +592,7 @@ public sealed partial class Plugin
                 {
                     if (!FleetBagsLoaded()) return;
                     var tanks = RetrievalHeld(10155);
+                    if (tanks == 0 && BeginFleetRestock(run, now, 10155, 1)) return;
                     if (tanks == 0) { SkipFleetVessel(run, "No ceruleum tanks in bags"); return; }
                     if (run.Order != "Redeploy")
                     {
@@ -586,6 +600,7 @@ public sealed partial class Plugin
                         if (run.Order is "Level up" or "Level up + unlock")
                         {
                             var suggestions = BuildFleetSuggestions(active->RankId, run.Order, active->HullId, active->SternId, active->BowId, active->BridgeId);
+                            if (suggestions.Count > 0 && BeginFleetRestock(run, now, 10155, suggestions.Min(s => (int)Sector(s.Id).CeruleumTankReq))) return;
                             run.Points = SuggestFleetRoute(suggestions, stats.Speed, stats.Range, tanks);
                         }
                         else
@@ -595,6 +610,7 @@ public sealed partial class Plugin
                                 run.Points = OrderFleetRoute(saved, stats.Speed, stats.Range);
                         }
                         if (run.Points.Length == 0) { SkipFleetVessel(run, "No available route for this rank, range and fuel"); return; }
+                        if (BeginFleetRestock(run, now, 10155, run.Points.Sum(id => (int)Sector(id).CeruleumTankReq))) return;
                         run.RouteSummary = DescribeFleetRoute(run.Points, stats.Speed, stats.Range);
                     }
                     run.RoutePrepared = true;
@@ -684,6 +700,8 @@ public sealed partial class Plugin
             var detail = SellerAddon("AirShipExplorationDetail");
             if (run.Step == FleetStep.Confirm && detail != null)
             {
+                var fuel = FleetText(detail, 1).Split('/');
+                if (fuel.Length == 2 && int.TryParse(fuel[0], out var cost) && BeginFleetRestock(run, now, 10155, cost)) return;
                 if (!SubmarineVoyagePolicy.Fits(FleetText(detail, 1)) || !SubmarineVoyagePolicy.Fits(FleetText(detail, 2)))
                 {
                     SkipFleetVessel(run, $"Cannot dispatch · tanks {FleetText(detail, 1)} · range {FleetText(detail, 2)}");
@@ -700,7 +718,8 @@ public sealed partial class Plugin
         }
         catch (Exception e)
         {
-            if (run.Vessel.Length > 0) SkipFleetVessel(run, e.Message);
+            if (run.Step == FleetStep.Restock) FinishFleetRestock(run, now, e.Message);
+            else if (run.Vessel.Length > 0) SkipFleetVessel(run, e.Message);
             else EndFleet("Workshop skipped · " + e.Message);
         }
     }
