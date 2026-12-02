@@ -11,6 +11,12 @@ internal static class SubmarineVoyageTests
             || SubmarineVoyagePolicy.IsVesselEntry("Submersible Management", "Choice"))
             throw new Exception("Match a vessel entry on the workshop list.");
 
+        var underway = SubmarineAttention.Evaluate([101], [false], null, null, 100);
+        var returned = SubmarineAttention.Evaluate([101], [false], null, null, 101);
+        var mixed = SubmarineAttention.Evaluate([99, 102], [false, false], null, null, 100);
+        if (underway.VoyageComplete || !returned.VoyageComplete || !mixed.VoyageComplete)
+            throw new Exception("Show completed voyage colors beginning at the return time.");
+
         var fleet = new SubmarineDisplayIndex(new(), new(), new());
         fleet.Direct["fc"] = new("fc", "FC", DateTimeOffset.UtcNow, [
             new(0, "Hope", 10, 200, 1, [], []), new(1, "Trust", 10, 100, 1, [], []),
