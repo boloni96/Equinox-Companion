@@ -27,6 +27,8 @@ public sealed partial class Plugin
         public readonly int Total = stops.Length;
         public string Switching = "";
         public bool RunningFleet;
+        public int Visited;
+        public long? NextReturn;
         public DateTimeOffset Deadline = DateTimeOffset.UtcNow.AddMinutes(6);
     }
 
@@ -229,7 +231,9 @@ public sealed partial class Plugin
         }
         if (tour.Stops.Count == 0)
         {
-            fleetMessage = tour.Label + " · fleet run finished. See Activity & errors.";
+            fleetMessage = tour.Visited == 0 ? tour.Label + " · no workshops visited." : tour.Label + " · fleet run finished.";
+            if (tour.NextReturn is long next) fleetMessage += " Next recorded return: " + DateTimeOffset.FromUnixTimeSeconds(next).ToLocalTime().ToString("g") + ".";
+            fleetMessage += " See Activity & errors.";
             LogVoyage("", fleetMessage);
             fleetTour = null;
             PauseFleetDialogue(false);
@@ -250,6 +254,21 @@ public sealed partial class Plugin
         var current = CurrentSharedCharacter();
         if (current == null) return;
         if (CharacterSwitchScope(current.Id).PersonId != tour.Person) { StopAllFleets(); return; }
+        var view = GetFleetView();
+        if (submarineDisplayCache.Busy) { fleetMessage = "Reading recorded voyage timers"; return; }
+        var earliest = view?.Index.NextEnabledReturn(target.FcId, name => Order(target.FcId, name) != "Off", now.ToUnixTimeSeconds());
+        if (earliest == null || earliest > now.ToUnixTimeSeconds())
+        {
+            if (earliest is long next)
+            {
+                if (tour.NextReturn == null || next < tour.NextReturn) tour.NextReturn = next;
+            }
+            else LogVoyage("", $"{target.Name} @ {target.World} · No recorded timer for an enabled submarine");
+            tour.Stops.Dequeue();
+            tour.Switching = "";
+            tour.Deadline = now.AddMinutes(6);
+            return;
+        }
         if (current.Id != target.Id)
         {
             if (tour.Switching.Length > 0) { Skip("Login reached a different character"); return; }
@@ -265,6 +284,7 @@ public sealed partial class Plugin
         StartFleet(null);
         if (fleetRun == null) { Skip(fleetMessage); return; }
         tour.RunningFleet = true;
+        tour.Visited++;
         LogVoyage("", "Visiting FC workshop");
     }
 }

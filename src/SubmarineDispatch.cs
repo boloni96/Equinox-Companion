@@ -496,6 +496,7 @@ public sealed partial class Plugin
                     {
                         if (fleetSceneArmed) ResetWorkshopCutscene();
                         run.Sent++;
+                        ObserveActivities(now);
                         if (run.Only == null) LogVoyage(run.Vessel, "Dispatched · " + run.Order);
                         if (run.Only != null)
                         {

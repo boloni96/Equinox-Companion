@@ -6,6 +6,28 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
     public Dictionary<string,SharedCachedVoyage> CompanyCaches {get;}=Caches.Values
         .Where(c=>!string.IsNullOrWhiteSpace(c.Data.FcId)&&c.Data.FcId!="0"&&c.Data.Submarines.Length>0)
         .GroupBy(c=>c.Data.FcId).ToDictionary(g=>g.Key,g=>g.MaxBy(c=>c.ImportedAt)!);
+    // Cache import time is not an observation time. An expired imported timer
+    // must not override a measured departure whose return is still in the future.
+    public long? NextEnabledReturn(string fc, Func<string, bool> enabled, long now)
+    {
+        Direct.TryGetValue(fc, out var observed);
+        CompanyCaches.TryGetValue(fc, out var cached);
+        var times = new Dictionary<string, long>(StringComparer.Ordinal);
+        if (cached != null && (observed == null || cached.ImportedAt > observed.At))
+            foreach (var vessel in cached.Data.Submarines)
+                if (enabled(vessel.Name) && vessel.ReturnTime >= 0) times[vessel.Name] = vessel.ReturnTime;
+        if (observed != null)
+        {
+            foreach (var vessel in observed.Submarines)
+            {
+                if (!enabled(vessel.Name) || vessel.RegisterTime == 0 || vessel.ReturnTime < 0) continue;
+                if (cached != null && cached.ImportedAt > observed.At && times.TryGetValue(vessel.Name, out var imported)
+                    && imported > now && imported > vessel.ReturnTime) continue;
+                times[vessel.Name] = vessel.ReturnTime;
+            }
+        }
+        return times.Count == 0 ? null : times.Values.Min();
+    }
     public SharedCachedVoyage? FleetCache(SharedCharacter c){
         if(c.FcMember==false)return null;
         return CompanyCaches.GetValueOrDefault(c.FcId)??Caches.GetValueOrDefault(c.Id);

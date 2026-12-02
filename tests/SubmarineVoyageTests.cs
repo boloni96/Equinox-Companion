@@ -11,6 +11,16 @@ internal static class SubmarineVoyageTests
             || SubmarineVoyagePolicy.IsVesselEntry("Submersible Management", "Choice"))
             throw new Exception("Match a vessel entry on the workshop list.");
 
+        var fleet = new SubmarineDisplayIndex(new(), new(), new());
+        fleet.Direct["fc"] = new("fc", "FC", DateTimeOffset.UtcNow, [
+            new(0, "Hope", 10, 200, 1, [], []), new(1, "Trust", 10, 100, 1, [], []),
+            new(2, "Idle", 10, 0, 1, [], [])]);
+        if (fleet.NextEnabledReturn("fc", n => n == "Hope", 100) != 200
+            || fleet.NextEnabledReturn("fc", n => n != "Idle", 100) != 100
+            || fleet.NextEnabledReturn("fc", _ => true, 100) != 0
+            || fleet.NextEnabledReturn("fc", _ => false, 100) != null
+            || fleet.NextEnabledReturn("unknown", _ => true, 100) != null)
+            throw new Exception("Tour travel requires a recorded ready or returned enabled vessel in the target FC.");
         uint[] panels = [2005274, 2005275, 2005276, 2007820, 2011587];
         if (!panels.All(SubmarineVoyagePolicy.IsPanelId) || SubmarineVoyagePolicy.IsPanelId(2007821)
             || !SubmarineVoyagePolicy.IsPanelName("Voyage Control Panel", "voyage control panel")
