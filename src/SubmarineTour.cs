@@ -104,6 +104,7 @@ public sealed partial class Plugin
         }
         if (stops.Count == 0) { fleetMessage = "No configured fleets with a verified login in this selection."; return; }
         fleetTour = new(config.PairingKey, person.Id, person.Name, stops.OrderByDescending(c => c.Id == current.Id).ToArray());
+        PauseFleetDialogue(true);
         fleetMessage = $"Starting {person.Name} · {stops.Count} workshops";
         LogVoyage("", fleetMessage);
     }
@@ -183,6 +184,7 @@ public sealed partial class Plugin
         if (tour.Pairing != config.PairingKey || Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty])
         { StopAllFleets(); return; }
         if (fleetRun != null) return;
+        PauseFleetDialogue(true);
         if (tour.RunningFleet)
         {
             tour.Stops.Dequeue();
@@ -194,6 +196,7 @@ public sealed partial class Plugin
             fleetMessage = tour.Label + " · fleet run finished. See Activity & errors.";
             LogVoyage("", fleetMessage);
             fleetTour = null;
+            PauseFleetDialogue(false);
             return;
         }
         var target = tour.Stops.Peek();

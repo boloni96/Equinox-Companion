@@ -22,13 +22,21 @@ public sealed partial class Plugin
     private int workshopBagBefore;
     private string workshopMenuBefore="",workshopAcceptedPrompt="";
     private const string WorkshopPauseOwner="EquinoxCompanion.Workshop";
-    private void PauseWorkshop(bool pause)
+    private void PauseWorkshop(bool pause) => SetYesAlreadyPause(ref workshopPause, WorkshopPauseOwner, pause);
+
+    private void SetYesAlreadyPause(ref HashSet<string>? held, string owner, bool pause)
     {
-        if(!pause){workshopPause?.Remove(WorkshopPauseOwner);workshopPause=null;return;}
-        if(!Pi.InstalledPlugins.Any(p=>p.IsLoaded&&p.InternalName=="YesAlready"))return;
-        var requests=Pi.GetOrCreateData<HashSet<string>>("YesAlready.StopRequests",()=>new());
-        if(!ReferenceEquals(requests,workshopPause))workshopPause?.Remove(WorkshopPauseOwner);
-        workshopPause=requests;requests.Add(WorkshopPauseOwner);
+        if (!pause)
+        {
+            held?.Remove(owner);
+            held = null;
+            return;
+        }
+        if (!Pi.InstalledPlugins.Any(p => p.IsLoaded && p.InternalName == "YesAlready")) return;
+        var requests = Pi.GetOrCreateData<HashSet<string>>("YesAlready.StopRequests", () => new());
+        if (!ReferenceEquals(requests, held)) held?.Remove(owner);
+        held = requests;
+        requests.Add(owner);
     }
     private unsafe string WorkshopHouse()
     {

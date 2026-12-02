@@ -78,6 +78,10 @@ public sealed partial class Plugin
         mode.StartsWith("Preset · ", StringComparison.Ordinal) ? PopularVoyagePlans.GetValueOrDefault(mode["Preset · ".Length..]) ?? [] :
         mode.StartsWith("Plan · ", StringComparison.Ordinal) ? config.VoyagePlans.GetValueOrDefault(mode["Plan · ".Length..]) ?? [] : [];
 
+    private HashSet<string>? fleetDialoguePause;
+    private void PauseFleetDialogue(bool pause) =>
+        SetYesAlreadyPause(ref fleetDialoguePause, "EquinoxCompanion.Submarines", pause);
+
     private FleetRun? fleetRun;
     private DateTimeOffset fleetNext;
     private string fleetMessage = "", planName = "";
@@ -286,6 +290,7 @@ public sealed partial class Plugin
         }
 
         fleetRun = new(Player.ContentId, fc, only);
+        PauseFleetDialogue(true);
         fleetMessage = "Travelling to the FC workshop";
         if (!OwnFleetWorkshop())
             StartEstateTravelCommand(EstateTravelCommand.Parse("ws")!.Value);
@@ -304,6 +309,7 @@ public sealed partial class Plugin
         if (fleetRun != null) LogVoyage(fleetRun.Vessel, message);
         if (fleetSceneArmed) ResetWorkshopCutscene();
         fleetRun = null;
+        if (fleetTour == null) PauseFleetDialogue(false);
         fleetMessage = message;
     }
 
@@ -312,6 +318,7 @@ public sealed partial class Plugin
         if (fleetRun is not { } run || now < fleetNext)
             return;
         fleetNext = now.AddMilliseconds(450);
+        PauseFleetDialogue(true);
         void Step(FleetStep step, string status)
         {
             run.Step = step;
