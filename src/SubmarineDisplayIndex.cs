@@ -28,6 +28,15 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
         }
         return times.Count == 0 ? null : times.Values.Min();
     }
+    public int? NextRegistrationCost(string fc)
+    {
+        Direct.TryGetValue(fc, out var direct);
+        CompanyCaches.TryGetValue(fc, out var cache);
+        var count = direct?.Submarines.Length ?? cache?.Data.Submarines.Length;
+        var slots = direct?.Slots ?? cache?.Data.Slots;
+        return count is >= 0 and < 4 && slots > count ? 2 * count + 1 : null;
+    }
+
     public SharedCachedVoyage? FleetCache(SharedCharacter c){
         if(c.FcMember==false)return null;
         return CompanyCaches.GetValueOrDefault(c.FcId)??Caches.GetValueOrDefault(c.Id);
