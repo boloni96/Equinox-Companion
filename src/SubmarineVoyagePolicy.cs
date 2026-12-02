@@ -81,6 +81,14 @@ internal static class SubmarineVoyagePolicy
         return (fields.Length >= 3 && Failure(fields[2])) || (fields.Length >= 4 && Failure(fields[3]));
     }
 
+    internal static bool RegistrationOffer(string entry, int registered)
+    {
+        if (registered is < 0 or >= 4) return false;
+        int required = 2 * registered + 1;
+        return new[] { "Dive credits required", "Dive credit required" }.Any(label =>
+            entry.Trim().Equals($"Outfit and register a submersible. ({label}: {required})", StringComparison.OrdinalIgnoreCase));
+    }
+
     internal static string EnglishRepairPrompt(string component, uint cost, uint held)
     {
         if (string.IsNullOrWhiteSpace(component) || cost == 0 || held < cost) return "";

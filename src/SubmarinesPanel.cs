@@ -72,6 +72,13 @@ public sealed partial class Plugin
         SameLineIfFits(ButtonWidth("Options"));
         if(ImGui.SmallButton("Options"))ImGui.OpenPopup("submarine-options");
         if(ImGui.BeginPopup("submarine-options")){
+            var register = config.AutoRegisterSubmarines;
+            if (ImGui.Checkbox("Register new submarines automatically", ref register))
+            {
+                config.AutoRegisterSubmarines = register;
+                SaveConfiguration();
+            }
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Auto Submarines uses Dive Credits and four Shark-class parts from the character’s bags for an unlocked slot. New vessels use Level up + unlock.");
             ImGui.TextWrapped("Reserve reminders for recorded fleets");
             DrawCommittedInteger("Ceruleum reserve",config.SubmarineFuelReserve,1,100000,v=>config.SubmarineFuelReserve=v);
             DrawCommittedInteger("Repair-kit reserve",config.SubmarineRepairReserve,1,100000,v=>config.SubmarineRepairReserve=v);

@@ -21,6 +21,14 @@ internal static class SubmarineVoyageTests
             || fleet.NextEnabledReturn("fc", _ => false, 100) != null
             || fleet.NextEnabledReturn("unknown", _ => true, 100) != null)
             throw new Exception("Tour travel requires a recorded ready or returned enabled vessel in the target FC.");
+        if (fleet.NextRegistrationCost("fc") != null || fleet.NextRegistrationCost("unknown") != null)
+            throw new Exception("Unknown capacity must not trigger a registration trip.");
+        fleet.Direct["fc"] = fleet.Direct["fc"] with { Slots = 4 };
+        if (fleet.NextRegistrationCost("fc") != 7
+            || !SubmarineVoyagePolicy.RegistrationOffer("Outfit and register a submersible. (Dive credits required: 3)", 1)
+            || SubmarineVoyagePolicy.RegistrationOffer("Outfit and register a submersible. (Dive credits required: 5)", 1)
+            || SubmarineVoyagePolicy.RegistrationOffer("Outfit and register a submersible. (Dive credits required: 9)", 4))
+            throw new Exception("Only register when the workshop offer matches the next open slot and credit cost.");
         uint[] panels = [2005274, 2005275, 2005276, 2007820, 2011587];
         if (!panels.All(SubmarineVoyagePolicy.IsPanelId) || SubmarineVoyagePolicy.IsPanelId(2007821)
             || !SubmarineVoyagePolicy.IsPanelName("Voyage Control Panel", "voyage control panel")

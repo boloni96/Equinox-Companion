@@ -12,6 +12,7 @@ public sealed partial class Plugin
 {
     private enum FleetStep
     {
+        Register,
         Recover,
         Workshop,
         Panel,
@@ -44,6 +45,9 @@ public sealed partial class Plugin
         public uint DepartureTerritory;
         public string RouteSummary = "";
         public int VesselSlot, RepairSlot;
+        public HashSet<string> BeforeRegistration = [];
+        public bool RegistrationBlocked, PartPickerRequested, PartChoiceSent, RegistrationSubmitted, RegistrationConfirmed;
+        public int RegistrationPart, RegistrationCost;
         public uint RepairItem;
         public DateTimeOffset RepairRetryAt;
         public string RepairConfirmation = "", EnglishRepairConfirmation = "";
@@ -284,7 +288,7 @@ public sealed partial class Plugin
             return;
         }
 
-        if (!config.VoyageOrders.Any(p => p.Key.StartsWith(fc + "/", StringComparison.Ordinal) && p.Value != "Off"))
+        if (!(config.AutoRegisterSubmarines && only == null) && !config.VoyageOrders.Any(p => p.Key.StartsWith(fc + "/", StringComparison.Ordinal) && p.Value != "Off"))
         {
             fleetMessage = "Choose a voyage for at least one submarine in this FC.";
             return;
@@ -409,6 +413,11 @@ public sealed partial class Plugin
                 return;
             }
 
+            if (run.Step == FleetStep.Register)
+            {
+                TickRegistration(run, now, Step);
+                return;
+            }
             var active = fleet->Submersible.DataPointers[4].Value;
             if (run.Step == FleetStep.Select)
             {
@@ -424,7 +433,33 @@ public sealed partial class Plugin
                 }
                 if (run.Vessel.Length == 0)
                 {
-                    bool rosterVisible = false;
+                    var registrationEntry = choices.FirstOrDefault(c => c.StartsWith("Outfit and register a submersible", StringComparison.OrdinalIgnoreCase));
+                    if (config.AutoRegisterSubmarines && run.Only == null && !run.RegistrationBlocked && registrationEntry != null)
+                    {
+                        if (!FleetBagsLoaded()) return;
+                        var names = new HashSet<string>(StringComparer.Ordinal);
+                        foreach (ref var vessel in fleet->Submersible.Data)
+                            if (vessel.RegisterTime != 0 && vessel.NameString.Length > 0) names.Add(vessel.NameString);
+                        int cost = 2 * names.Count + 1;
+                        if (SubmarineVoyagePolicy.RegistrationOffer(registrationEntry, names.Count))
+                        {
+                            if (MissingRegistrationSupplies(cost) is {} missing)
+                            {
+                                LogVoyage("", "Skipped registration · " + missing);
+                                run.RegistrationBlocked = true;
+                            }
+                            else if (Choose(registrationEntry))
+                            {
+                                run.BeforeRegistration = names;
+                                run.RegistrationCost = cost;
+                                run.RegistrationPart = 0;
+                                run.PartPickerRequested = run.PartChoiceSent = run.RegistrationSubmitted = run.RegistrationConfirmed = false;
+                                Step(FleetStep.Register, "Outfitting new submarine");
+                                return;
+                            }
+                        }
+                    }
+                    bool rosterVisible = registrationEntry != null;
                     for (int slot = 0; slot < fleet->Submersible.Data.Length; slot++)
                     {
                         ref var v = ref fleet->Submersible.Data[slot];

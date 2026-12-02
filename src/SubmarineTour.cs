@@ -134,7 +134,7 @@ public sealed partial class Plugin
         var stops = new List<SharedCharacter>();
         foreach (var fc in members.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0").GroupBy(c => c.FcId))
         {
-            if (!config.VoyageOrders.Any(p => p.Key.StartsWith(fc.Key + "/", StringComparison.Ordinal) && p.Value != "Off")) continue;
+            if (!config.AutoRegisterSubmarines && !config.VoyageOrders.Any(p => p.Key.StartsWith(fc.Key + "/", StringComparison.Ordinal) && p.Value != "Off")) continue;
             var target = fc.OrderByDescending(c => c.Id == current.Id).ThenByDescending(c => c.FcMaster)
                 .FirstOrDefault(c => c.Id == current.Id || GardenServiceAccount(c) >= 0);
             if (target != null) stops.Add(target);
@@ -257,7 +257,18 @@ public sealed partial class Plugin
         var view = GetFleetView();
         if (submarineDisplayCache.Busy) { fleetMessage = "Reading recorded voyage timers"; return; }
         var earliest = view?.Index.NextEnabledReturn(target.FcId, name => Order(target.FcId, name) != "Off", now.ToUnixTimeSeconds());
-        if (earliest == null || earliest > now.ToUnixTimeSeconds())
+        var registrationCost = config.AutoRegisterSubmarines ? view?.Index.NextRegistrationCost(target.FcId) : null;
+        if (registrationCost is int cost && current.Id == target.Id && !OwnFleetWorkshop())
+        {
+            if (!FleetBagsLoaded()) return;
+            if (MissingRegistrationSupplies(cost) is {} missing)
+            {
+                registrationCost = null;
+                if (earliest == null || earliest > now.ToUnixTimeSeconds())
+                    LogVoyage("", "Skipped registration · " + missing);
+            }
+        }
+        if (registrationCost == null && (earliest == null || earliest > now.ToUnixTimeSeconds()))
         {
             if (earliest is long next)
             {
