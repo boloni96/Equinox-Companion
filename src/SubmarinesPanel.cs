@@ -43,6 +43,11 @@ public sealed partial class Plugin
         return submarineDisplayCache.Get(config.SharedRoster,
             $"{config.Discoveries.Count}:{config.Discoveries.LastOrDefault()?.Id}",SnapshotSubmarineDisplay);
     }
+    private static string RegistrationCredits(int slotIndex) =>
+        slotIndex == 0 ? "1 Dive Credit" : $"{2 * slotIndex + 1} Dive Credits";
+
+    private const string RegistrationParts = "1 Shark-class pressure hull, 1 stern, 1 bow and 1 bridge";
+
     private void DrawSubmarinesTab()
     {
         var at = ImGui.GetCursorScreenPos();
@@ -144,11 +149,15 @@ public sealed partial class Plugin
                         var knownSlots=observed?.Slots??cache?.Data.Slots;
                         var registered=observed?.Submarines.Length??cache?.Data.Submarines.Length??0;
                         ImGui.TextDisabled($"{registered}/{knownSlots?.ToString()??"?"} registered");
-                        if(ImGui.IsItemHovered()){
+                        if(ImGui.IsItemHovered() && registered < 4){
                             ImGui.BeginTooltip();
-                            for(var slot=registered;slot<4;slot++)ImGui.TextUnformatted($"Slot {slot+1}: "+(knownSlots is null?"unlock status not recorded":slot<knownSlots?"unlocked · ready to register":"locked · explore "+new[]{"workshop","J · Unidentified Derelict","O · The Wreckage of Discovery I","T · Purgatory"}[slot]));
+                            for(var slot=registered;slot<4;slot++)ImGui.TextUnformatted($"Slot {slot+1}: "+(knownSlots is null?"unlock status not recorded":slot<knownSlots?"unlocked · ready to register":"locked · explore "+new[]{"workshop","J · Unidentified Derelict","O · The Wreckage of Discovery I","T · Purgatory"}[slot]) + " · " + RegistrationCredits(slot));
+                            ImGui.TextUnformatted("Parts per submarine · " + RegistrationParts);
                             ImGui.EndTooltip();
                         }
+                        if (registered < 4 && knownSlots > registered)
+                            ImGui.TextWrapped($"Register slot {registered + 1} with {RegistrationCredits(registered)} and {RegistrationParts}.");
+
                         var names=(observed?.Submarines.Select(s=>s.Name)??cache?.Data.Submarines.Select(s=>s.Name)??[]).Distinct(StringComparer.OrdinalIgnoreCase);
                         foreach(var name in names)
                         {
