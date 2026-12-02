@@ -11,6 +11,7 @@ public sealed partial class Plugin
 {
     private ChestToolsWindow chestToolsWindow=null!;
     private int chestTab,chestDestination=1,chestKeep,chestMode,chestMoves,chestUnmoved;
+    private bool fleetChestTransfer;
     private bool chestRunning,chestWasOpen,chestDock=true,chestAllAvailable;
     private ulong chestOwner,chestCompany;private uint chestWorld;
     private bool chestDestinationRequested,chestPageReady;
@@ -42,7 +43,7 @@ public sealed partial class Plugin
         if(container is >=20000 and <=20004)return (int)((*(uint*)((byte*)addon+0x4DC)>>(2*(int)(container-20000)))&3);
         return container==22001?(int)*(uint*)((byte*)addon+0x4E0):0;
     }
-    private void StopChest(string reason){localStorageQueue.Clear();if(NativeSaddleTransfer){TraceSaddleDeposit("stopped",new{reason});CancelSaddleDepositMenu();}localStorageRunning=false;localStoragePending=null;RequestStorageRefresh();chestRunning=false;chestPending=null;chestStatus=reason;retrievalPreviewDirty=true;Log.Information("FC chest: {Status}",reason);}
+    private void StopChest(string reason){fleetChestTransfer=false;localStorageQueue.Clear();if(NativeSaddleTransfer){TraceSaddleDeposit("stopped",new{reason});CancelSaddleDepositMenu();}localStorageRunning=false;localStoragePending=null;RequestStorageRefresh();chestRunning=false;chestPending=null;chestStatus=reason;retrievalPreviewDirty=true;Log.Information("FC chest: {Status}",reason);}
     private unsafe ChestStack[] ReadChestContainer(uint type)
     {
         var manager=InventoryManager.Instance();if(manager==null)throw new InvalidOperationException("Inventory unavailable.");
@@ -128,7 +129,10 @@ public sealed partial class Plugin
         if(!chestRunning)return;
         try{
             var fc=InfoProxyFreeCompany.Instance();
-            if(!open||!Player.IsLoaded||Player.ContentId!=chestOwner||Player.CurrentWorld.RowId!=chestWorld||fc==null||fc->Id!=chestCompany||organizeRunning||sellerRun.Running||TraderRunning||retrievalRun.Running){StopChest("Stopped: chest or character changed, or another task started.");return;}
+            var canTransfer = fleetChestTransfer
+                ? fleetRun is { Step: FleetStep.Restock } && config.RestockSubmarinesFromChest && OwnFleetWorkshop() && SellerAddon("FreeCompanyChest") != null
+                : open;
+            if(!canTransfer||!Player.IsLoaded||Player.ContentId!=chestOwner||Player.CurrentWorld.RowId!=chestWorld||fc==null||fc->Id!=chestCompany||organizeRunning||sellerRun.Running||TraderRunning||retrievalRun.Running){StopChest("Stopped: chest or character changed, or another task started.");return;}
             if(now<chestNext)return;chestNext=now.AddMilliseconds(250);
             var page=chestPages[chestPageIndex];var access=ChestAccess(page);
             if(chestMode==3&&ChestAccess((uint)(19999+chestDestination))<2){StopChest("Stopped: destination access changed.");return;}
@@ -166,6 +170,11 @@ public sealed partial class Plugin
                 ReportStorageTransfer(pending.Source.Container<10000?"Entrusted":pending.Destination.Container<10000?"Withdrew":"Moved within chest",pending.Source.Item,pending.Source.Hq,pending.Quantity,"FC chest");
                 if(chestMode==4)chestGoals[pending.Source.Item]-=pending.Quantity;chestPending=null;chestMoves++;chestStatus=$"{chestMoves} transfers confirmed · waiting for the chest to settle";
                 chestNext=now.AddMilliseconds(1000);return;
+            }
+            if (fleetChestTransfer && chestGoals.All(g => RetrievalHeld(g.Key) >= g.Value))
+            {
+                StopChest($"{chestMoves} transfers confirmed · supplies ready.");
+                return;
             }
             RefreshGearSetProtection();
             var depositBags=bags.Where(s=>!OrganizerGearProtected(s.Item)).ToArray();

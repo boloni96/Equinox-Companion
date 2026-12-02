@@ -88,6 +88,7 @@ public sealed partial class Plugin
             if (funding == RepairBudget.Unknown) return;
             if (funding == RepairBudget.Insufficient)
             {
+                if (BeginFleetRestock(run, now, 10373, (int)cost)) return;
                 SkipFleetVessel(run, $"Cannot repair {definition.Value.Name.ExtractText()} · needs {cost} kits, {kits} in bags");
                 return;
             }

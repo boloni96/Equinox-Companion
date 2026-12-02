@@ -83,6 +83,7 @@ public sealed class Configuration : IPluginConfiguration
     public List<string> VoyageHistory { get; set; } = [];
     public Dictionary<string,string> VoyageOrders { get; set; } = new();
     public Dictionary<string,uint[]> VoyagePlans { get; set; } = new();
+    public bool RestockSubmarinesFromChest { get; set; }
     public bool AutoRegisterSubmarines { get; set; }
     public int SubmarineFuelReserve { get; set; } = 50;
     public int SubmarineRepairReserve { get; set; } = 10;

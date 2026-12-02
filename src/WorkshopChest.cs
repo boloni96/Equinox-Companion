@@ -17,6 +17,10 @@ public sealed partial class Plugin
         workshopCombinedStage=4;workshopCombinedDeadline=now.AddMinutes(3);workshopChestInteraction=default;
         workshopRunning=false;PauseWorkshop(true);workshopStatus="Entrusting finished part · opening FC chest";
     }
+    private Dalamud.Game.ClientState.Objects.Types.IGameObject? FindWorkshopChest(Vector3 position) =>
+        Objects.Where(o=>o.IsTargetable&&o.ObjectKind==ObjectKind.EventObj&&
+            (string.Equals(o.Name.TextValue,"Company Chest",StringComparison.OrdinalIgnoreCase)||string.Equals(DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>(Dalamud.Game.ClientLanguage.English).GetRowOrDefault(o.BaseId)?.Singular.ToString(),"company chest",StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(o=>Vector3.DistanceSquared(o.Position,position)).FirstOrDefault();
     private unsafe void TickWorkshopChest(DateTimeOffset now)
     {
         if(workshopCombinedStage==5){
@@ -61,9 +65,7 @@ public sealed partial class Plugin
             workshopCombinedStage=5;workshopCombinedDeadline=now.AddMinutes(5);return;
         }
         var self=Objects.LocalPlayer;if(self==null)return;
-        var target=Objects.Where(o=>o.IsTargetable&&o.ObjectKind==ObjectKind.EventObj&&
-            (string.Equals(o.Name.TextValue,"Company Chest",StringComparison.OrdinalIgnoreCase)||string.Equals(DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>(Dalamud.Game.ClientLanguage.English).GetRowOrDefault(o.BaseId)?.Singular.ToString(),"company chest",StringComparison.OrdinalIgnoreCase)))
-            .OrderBy(o=>Vector3.DistanceSquared(o.Position,self.Position)).FirstOrDefault();
+        var target=FindWorkshopChest(self.Position);
         if(target==null)throw new InvalidOperationException("No FC chest found in this workshop.");
         if(!ApproachWorkshopTarget(target,4f,now))return;
         if(now<workshopChestInteraction)return;

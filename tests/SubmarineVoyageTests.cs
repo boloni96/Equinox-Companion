@@ -29,6 +29,14 @@ internal static class SubmarineVoyageTests
             || SubmarineVoyagePolicy.RegistrationOffer("Outfit and register a submersible. (Dive credits required: 5)", 1)
             || SubmarineVoyagePolicy.RegistrationOffer("Outfit and register a submersible. (Dive credits required: 9)", 4))
             throw new Exception("Only register when the workshop offer matches the next open slot and credit cost.");
+        var reserves = new Dictionary<uint, int> { [10155] = 50, [10373] = 10 };
+        ChestStack[] stock = [new(20000, 0, 22317, 20, false, 999), new(20000, 1, 10155, 300, false, 999),
+            new(20000, 2, 10373, 80, false, 999)];
+        ChestStack[] carried = [new(0, 0, 10155, 48, false, 999), new(0, 1, 10373, 10, false, 999)];
+        var refill = ChestTransferPlanner.Withdraw(stock, carried, reserves, RetrievalQuality.Any);
+        if (refill?.Source.Item != 10155 || refill.Quantity != 2 ||
+            ChestTransferPlanner.Withdraw(stock, [carried[0] with { Quantity = 50 }, carried[1]], reserves, RetrievalQuality.Any) != null)
+            throw new Exception("Fleet restocking takes only the supply shortfall and leaves other FC stock alone.");
         uint[] panels = [2005274, 2005275, 2005276, 2007820, 2011587];
         if (!panels.All(SubmarineVoyagePolicy.IsPanelId) || SubmarineVoyagePolicy.IsPanelId(2007821)
             || !SubmarineVoyagePolicy.IsPanelName("Voyage Control Panel", "voyage control panel")
