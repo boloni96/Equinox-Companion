@@ -13,12 +13,17 @@ public sealed partial class Plugin
         return parts != null ? parts : SellerAddon("CompanyCraftSupply");
     }
 
-    private unsafe void TickVesselRepair(FleetRun run, bool vesselMenu,
+    private unsafe void TickVesselRepair(FleetRun run, bool vesselMenu, DateTimeOffset now,
         Action<FleetStep, string> step)
     {
         var parts = VoyagePartsAddon();
         if (run.Step == FleetStep.RepairClosing)
         {
+            if (parts != null && now >= run.RepairRetryAt && SellerAddon("SelectYesno") == null)
+            {
+                FleetCallback(parts, 5);
+                run.RepairRetryAt = now.AddSeconds(3);
+            }
             if (parts == null && vesselMenu)
             {
                 run.RepairWindowOwned = false;
@@ -46,15 +51,23 @@ public sealed partial class Plugin
                 step(FleetStep.Repair, "Checking remaining components");
                 return;
             }
-            if (run.Step == FleetStep.RepairPrompt && parts != null && prompt != null && prompt->PromptText != null &&
+            if (run.Step == FleetStep.RepairPrompt && prompt == null && parts != null && now >= run.RepairRetryAt)
+            {
+                RequestVesselRepair(parts, run.RepairSlot);
+                run.RepairRetryAt = now.AddSeconds(3);
+                fleetMessage = "Waiting for the component repair prompt";
+            }
+            if ((run.Step == FleetStep.RepairPrompt || now >= run.RepairRetryAt) && prompt != null && prompt->PromptText != null &&
                 prompt->YesButton != null && prompt->YesButton->IsEnabled)
             {
                 var text = GardenMenuText.Read(prompt->PromptText->NodeText.StringPtr);
                 if (SubmarineVoyagePolicy.MatchesRepairPrompt(text, run.RepairConfirmation))
                 {
                     FleetCallback((AtkUnitBase*)prompt, 0);
-                    step(FleetStep.RepairReceipt, "Verifying component condition");
+                    run.RepairRetryAt = now.AddSeconds(3);
+                    if (run.Step != FleetStep.RepairReceipt) step(FleetStep.RepairReceipt, "Verifying component condition");
                 }
+                else fleetMessage = "Waiting for the matching repair confirmation for " + run.Vessel;
             }
             return;
         }
@@ -81,16 +94,23 @@ public sealed partial class Plugin
             run.RepairItem = item->ItemId;
             run.RepairConfirmation = VoyageText.EvaluateFromAddon(6587, [new(item->ItemId), new(10373u), new(cost), new(kits)]).ExtractText();
             if (string.IsNullOrWhiteSpace(run.RepairConfirmation)) return;
-            var args = stackalloc AtkValue[6];
-            new Span<AtkValue>(args, 6).Clear();
-            args[0].SetInt(3);
-            args[2].SetInt(slot);
-            parts->FireCallback(6, args, true);
+            RequestVesselRepair(parts, slot);
+            run.RepairRetryAt = now.AddSeconds(3);
             step(FleetStep.RepairPrompt, "Repairing " + definition.Value.Name.ExtractText());
             return;
         }
 
         FleetCallback(parts, 5);
+        run.RepairRetryAt = now.AddSeconds(3);
         step(FleetStep.RepairClosing, "Closing repair panel");
+    }
+
+    private static unsafe void RequestVesselRepair(AtkUnitBase* parts, int slot)
+    {
+        var args = stackalloc AtkValue[6];
+        new Span<AtkValue>(args, 6).Clear();
+        args[0].SetInt(3);
+        args[2].SetInt(slot);
+        parts->FireCallback(6, args, true);
     }
 }
