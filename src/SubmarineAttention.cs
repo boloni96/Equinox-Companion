@@ -1,5 +1,5 @@
 namespace EquinoxCompanion;
-public sealed record FleetAttention(int Level,string Text,int OpenSlots=0);
+public sealed record FleetAttention(int Level,string Text,int OpenSlots=0,bool VoyageComplete=false);
 public static class SubmarineAttention
 {
     // 3 maintenance, 2 dispatch/registration, 1 sailing/complete, 0 unknown.
@@ -18,7 +18,7 @@ public static class SubmarineAttention
         if(reasons.Count>0)return new(3,string.Join(" · ",reasons)+(available>0?$" · {available} new submarine slot(s)":""),available);
         if(returns.Any(t=>t<=0))return new(2,"Needs dispatch"+(available>0?$" · {available} new submarine slot(s)":""),available);
         if(available>0)return new(2,$"{available} new submarine slot(s) available",available);
-        if(returns.Any(t=>t>0&&t<=now))return new(1,"Voyage Complete");
+        if(returns.Any(t=>t>0&&t<=now))return new(1,"Voyage Complete",VoyageComplete:true);
         if(returns.Length>0)return new(1,"All recorded submarines voyaging");
         return new(0,"No recorded submarines · no maintenance reminders");
     }

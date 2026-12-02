@@ -9,9 +9,9 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered())ImGui.SetTooltip(sectors.Length==0?"No recorded voyage destinations.":string.Join("\n",sectors.Select(row=>row is {} value?value.Destination.ToString():"Unknown sector · refresh game data")));
     }
 
-    private static bool SubmarineBar(string label,int level)
+    private static bool SubmarineBar(string label,int level,bool voyageComplete=false)
     {
-        var c=level switch{3=>new System.Numerics.Vector4(.95f,.48f,.12f,1),2=>new System.Numerics.Vector4(.85f,.72f,.12f,1),1=>new System.Numerics.Vector4(.18f,.65f,.35f,1),_=>new System.Numerics.Vector4(.35f,.38f,.42f,1)};
+        var c=level switch{3=>new System.Numerics.Vector4(.95f,.48f,.12f,1),2=>new System.Numerics.Vector4(.85f,.72f,.12f,1),1 when voyageComplete=>new System.Numerics.Vector4(.18f,.78f,.35f,1),1=>new System.Numerics.Vector4(.16f,.5f,.88f,1),_=>new System.Numerics.Vector4(.35f,.38f,.42f,1)};
         ImGui.PushStyleColor(ImGuiCol.Header,c*new System.Numerics.Vector4(.45f,.45f,.45f,1));
         ImGui.PushStyleColor(ImGuiCol.HeaderHovered,c*new System.Numerics.Vector4(.7f,.7f,.7f,1));ImGui.PushStyleColor(ImGuiCol.HeaderActive,c);
         var open=ImGui.TreeNodeEx(label,ImGuiTreeNodeFlags.Framed|ImGuiTreeNodeFlags.SpanAvailWidth);ImGui.PopStyleColor(3);return open;
@@ -90,7 +90,7 @@ public sealed partial class Plugin
             DrawCommittedInteger("Ceruleum reserve",config.SubmarineFuelReserve,1,100000,v=>config.SubmarineFuelReserve=v);
             DrawCommittedInteger("Repair-kit reserve",config.SubmarineRepairReserve,1,100000,v=>config.SubmarineRepairReserve=v);
             DrawCommittedInteger("Free inventory slots reserve",config.SubmarineSpaceReserve,1,140,v=>config.SubmarineSpaceReserve=v);
-            ImGui.TextWrapped("Green: voyaging or returned. Yellow: dispatch or registration. Orange: repairs or low supplies. Grey: no fleet evidence.");
+            ImGui.TextWrapped("Blue: voyage underway. Green: voyage complete. Yellow: dispatch or registration. Orange: repairs or low supplies. Grey: no fleet evidence.");
             ImGui.EndPopup();
         }
         SameLineIfFits(ButtonWidth("Refresh"));
@@ -134,7 +134,7 @@ public sealed partial class Plugin
                 foreach(var c in rows)if(c.FcMember!=false&&direct.ContainsKey(c.FcId))represented.Add(c.FcId);
                 shown+=rows.Length;
                 ImGui.SetNextItemOpen(false,ImGuiCond.Once);
-                if(!SubmarineBar($"{account.First().Account} · {rows.Length} characters###account-{account.Key}",SubmarineAttention.Combine(rows.Select(c=>attention[c.Id].Level))))continue;
+                if(!SubmarineBar($"{account.First().Account} · {rows.Length} characters###account-{account.Key}",SubmarineAttention.Combine(rows.Select(c=>attention[c.Id].Level)),rows.Any(c=>attention[c.Id].VoyageComplete)))continue;
                 ImGui.PushID(account.Key);
                 DrawFleetScope(person, account.Key, index);
                 ImGui.PopID();
@@ -147,7 +147,7 @@ public sealed partial class Plugin
                     var returnTimes=(observed?.Submarines.Select(s=>s.ReturnTime)??cache?.Data.Submarines.Select(s=>s.ReturnTime)??[]).Where(t=>t>0).ToArray();
                     var timer=returnTimes.Length>0?" · "+VoyageTimer(returnTimes.Min()):"";
                     var status=attention[c.Id];
-                    var expanded=SubmarineBar($"{c.Name} · {c.World}{timer}###character",status.Level);
+                    var expanded=SubmarineBar($"{c.Name} · {c.World}{timer}###character",status.Level,status.VoyageComplete);
                     if(ImGui.IsItemHovered())ImGui.SetTooltip(status.Text+"\n"+SharedCharacterGrouping.Group(c)+"\n"+SubmarineSupplyStatus.Summary(supply)+(supply is null?"":"\n"+SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
                     if(expanded)
                     {
@@ -179,7 +179,7 @@ public sealed partial class Plugin
                             var saved=cache?.Data.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
                             var rank=live?.Rank??saved?.Rank??0;var returns=live?.ReturnTime??saved?.ReturnTime??0;
                             var subStatus=SubmarineAttention.Evaluate([returns],[live?.NeedsRepair],supply,null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve);
-                            var subOpen=SubmarineBar($"{name} · R{rank} · {VoyageTimer(returns)}###sub-{name}",subStatus.Level);
+                            var subOpen=SubmarineBar($"{name} · R{rank} · {VoyageTimer(returns)}###sub-{name}",subStatus.Level,subStatus.VoyageComplete);
                             if(ImGui.IsItemHovered())ImGui.SetTooltip(subStatus.Text+"\nExpand for parts and voyage details.");
                             if(!subOpen)continue;
                             DrawVoyageOrder(c.FcId,name);
@@ -213,9 +213,16 @@ public sealed partial class Plugin
         foreach(var v in direct.Values.Where(v=>!represented.Contains(v.FcId)))
         {
             shown++;
-            if(!SubmarineBar($"{v.FcName} · character assignment pending###unassigned-{v.FcId}",SubmarineAttention.Evaluate(v.Submarines.Select(x=>x.ReturnTime).ToArray(),v.Submarines.Select(x=>x.NeedsRepair).ToArray(),null,null,now).Level))continue;
+            var fleetStatus=SubmarineAttention.Evaluate(v.Submarines.Select(x=>x.ReturnTime).ToArray(),v.Submarines.Select(x=>x.NeedsRepair).ToArray(),null,null,now);
+            if(!SubmarineBar($"{v.FcName} · character assignment pending###unassigned-{v.FcId}",fleetStatus.Level,fleetStatus.VoyageComplete))continue;
             ImGui.TextDisabled($"Workshop observed {DisplayTime.Local(v.At)}");
-            foreach(var sub in v.Submarines)if(SubmarineBar($"{sub.Name} · {VoyageTimer(sub.ReturnTime)}###unassigned-sub-{sub.Slot}",SubmarineAttention.Evaluate([sub.ReturnTime],[sub.NeedsRepair],null,null,now).Level)){ImGui.TextUnformatted($"Rank {sub.Rank} · Parts: {string.Join(", ",sub.Parts)}");DrawSubmarineRoute(sub.Route.Select(id=>(int)id));ImGui.TreePop();}
+            foreach(var sub in v.Submarines){
+                var status=SubmarineAttention.Evaluate([sub.ReturnTime],[sub.NeedsRepair],null,null,now);
+                if(!SubmarineBar($"{sub.Name} · {VoyageTimer(sub.ReturnTime)}###unassigned-sub-{sub.Slot}",status.Level,status.VoyageComplete))continue;
+                ImGui.TextUnformatted($"Rank {sub.Rank} · Parts: {string.Join(", ",sub.Parts)}");
+                DrawSubmarineRoute(sub.Route.Select(id=>(int)id));
+                ImGui.TreePop();
+            }
             ImGui.TreePop();
         }
         ImGui.EndChild();ImGui.EndTabItem();}
