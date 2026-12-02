@@ -60,8 +60,9 @@ public sealed partial class Plugin
             if ((run.Step == FleetStep.RepairPrompt || now >= run.RepairRetryAt) && prompt != null && prompt->PromptText != null &&
                 prompt->YesButton != null && prompt->YesButton->IsEnabled)
             {
-                var text = GardenMenuText.Read(prompt->PromptText->NodeText.StringPtr);
-                if (SubmarineVoyagePolicy.MatchesRepairPrompt(text, run.RepairConfirmation))
+                var text = new Lumina.Text.ReadOnly.ReadOnlySeStringSpan(prompt->PromptText->NodeText.AsSpan()).ExtractText();
+                if (SubmarineVoyagePolicy.MatchesRepairPrompt(text, run.RepairConfirmation)
+                    || SubmarineVoyagePolicy.MatchesRepairPrompt(text, run.EnglishRepairConfirmation))
                 {
                     FleetCallback((AtkUnitBase*)prompt, 0);
                     run.RepairRetryAt = now.AddSeconds(3);
@@ -93,7 +94,8 @@ public sealed partial class Plugin
             run.RepairSlot = slot;
             run.RepairItem = item->ItemId;
             run.RepairConfirmation = VoyageText.EvaluateFromAddon(6587, [new(item->ItemId), new(10373u), new(cost), new(kits)]).ExtractText();
-            if (string.IsNullOrWhiteSpace(run.RepairConfirmation)) return;
+            run.EnglishRepairConfirmation = SubmarineVoyagePolicy.EnglishRepairPrompt(definition.Value.Name.ExtractText(), cost, kits);
+            if (string.IsNullOrWhiteSpace(run.RepairConfirmation) && run.EnglishRepairConfirmation.Length == 0) return;
             RequestVesselRepair(parts, slot);
             run.RepairRetryAt = now.AddSeconds(3);
             step(FleetStep.RepairPrompt, "Repairing " + definition.Value.Name.ExtractText());

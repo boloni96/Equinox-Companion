@@ -18,6 +18,11 @@ internal static class SubmarineVoyageTests
             || SubmarineVoyagePolicy.IsPanelName("", ""))
             throw new Exception("Detect every known voyage panel and exclude other workshop objects.");
 
+        const string shown = "Use 1 of your 18 sets of magitek repair materials\nto repair your vessel's shark-class pressure hull?";
+        if (!SubmarineVoyagePolicy.MatchesRepairPrompt(shown, SubmarineVoyagePolicy.EnglishRepairPrompt("Shark-class Pressure Hull", 1, 18))
+            || SubmarineVoyagePolicy.MatchesRepairPrompt(shown, SubmarineVoyagePolicy.EnglishRepairPrompt("Shark-class Bridge", 1, 18))
+            || SubmarineVoyagePolicy.MatchesRepairPrompt(shown, SubmarineVoyagePolicy.EnglishRepairPrompt("Shark-class Pressure Hull", 2, 18)))
+            throw new Exception("Match the displayed repair question to the component and exact kit cost.");
         const string repair = "Use your last repair kit to repair your vessel’s hull?";
         if (!SubmarineVoyagePolicy.MatchesRepairPrompt("  " + repair, repair)
             || SubmarineVoyagePolicy.MatchesRepairPrompt(repair.Replace("hull", "stern"), repair)

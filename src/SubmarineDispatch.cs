@@ -46,7 +46,7 @@ public sealed partial class Plugin
         public int VesselSlot, RepairSlot;
         public uint RepairItem;
         public DateTimeOffset RepairRetryAt;
-        public string RepairConfirmation = "";
+        public string RepairConfirmation = "", EnglishRepairConfirmation = "";
         public bool RepairWindowOwned;
         public string LastDistance = "";
         public DateTimeOffset Deadline = DateTimeOffset.UtcNow.AddMinutes(6);
