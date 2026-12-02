@@ -121,12 +121,14 @@ public sealed partial class Plugin
     private void StartFleetTour(SharedPerson person, IEnumerable<SharedCharacter> members)
     {
         var current = CurrentSharedCharacter();
-        if (!Player.IsLoaded || current == null || !person.Characters.Any(c => c.Id == current.Id))
+        var mode = ReadCharacterLoginMode(true);
+        var source = CurrentCharacterSwitchScope(mode, true);
+        if (mode == CharacterLoginMode.Unavailable || source.PersonId != person.Id || source.AccountId.Length == 0)
         {
-            fleetMessage = "Start this person's run from one of their logged-in characters.";
+            fleetMessage = "Select this person's verified service account to start their fleet run.";
             return;
         }
-        if (assignedLogin != null || estateTrip != null || estateHomeReturn != null || nativeWorldTrip != null || workshopRunning || retainerAdventure != null)
+        if (titleLoginProbe.Active || loginMenuReturn.Active || assignedLogin != null || estateTrip != null || estateHomeReturn != null || nativeWorldTrip != null || workshopRunning || retainerAdventure != null)
         {
             fleetMessage = "Finish active travel or workshop work before starting the fleet run.";
             return;
@@ -135,13 +137,15 @@ public sealed partial class Plugin
         foreach (var fc in members.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0").GroupBy(c => c.FcId))
         {
             if (!config.AutoRegisterSubmarines && !config.VoyageOrders.Any(p => p.Key.StartsWith(fc.Key + "/", StringComparison.Ordinal) && p.Value != "Off")) continue;
-            var target = fc.OrderByDescending(c => c.Id == current.Id).ThenByDescending(c => c.FcMaster)
-                .FirstOrDefault(c => c.Id == current.Id || GardenServiceAccount(c) >= 0);
+            var target = fc.OrderByDescending(c => c.Id == current?.Id)
+                .ThenByDescending(c => c.AccountId == source.AccountId).ThenByDescending(c => c.FcMaster)
+                .FirstOrDefault(c => c.Id == current?.Id || (current != null ? GardenServiceAccount(c) >= 0
+                    : LoginRelationship(c, source, CharacterSwitchScope(c.Id)) != CharacterLoginRelationship.Unverified));
             if (target != null) stops.Add(target);
             else LogVoyage("", "Skipped " + fc.First().Name + "'s fleet · no verified login for this FC");
         }
         if (stops.Count == 0) { fleetMessage = "No configured fleets with a verified login in this selection."; return; }
-        fleetTour = new(config.PairingKey, person.Id, person.Name, stops.OrderByDescending(c => c.Id == current.Id).ToArray());
+        fleetTour = new(config.PairingKey, person.Id, person.Name, stops.OrderByDescending(c => c.Id == current?.Id).ThenByDescending(c => c.AccountId == source.AccountId).ToArray());
         PauseFleetDialogue(true);
         fleetMessage = $"Starting {person.Name} · {stops.Count} workshops";
         LogVoyage("", fleetMessage);
@@ -149,8 +153,11 @@ public sealed partial class Plugin
 
     private void StopAllFleets()
     {
-        if (fleetTour?.Switching is { Length: > 0 } id && assignedLogin?.Target.Id == id)
-            CancelAssignedLogin("Submarine run stopped.");
+        if (fleetTour?.Switching is { Length: > 0 } id)
+        {
+            if (assignedLogin?.Target.Id == id) CancelAssignedLogin("Submarine run stopped.");
+            if (titleLoginProbe.Target?.Id == id) StopTitleLoginCheck("Submarine run stopped.");
+        }
         if (fleetRun == null) LogVoyage("", "Stopped.");
         fleetTour = null;
         EndFleet("Stopped.");
@@ -244,21 +251,26 @@ public sealed partial class Plugin
         {
             LogVoyage("", $"Skipped {target.Name} @ {target.World} · {reason}");
             if (tour.Switching.Length > 0 && assignedLogin?.Target.Id == target.Id) CancelAssignedLogin(reason);
+            if (tour.Switching == target.Id && titleLoginProbe.Target?.Id == target.Id) StopTitleLoginCheck(reason);
             tour.Stops.Dequeue();
             tour.Switching = "";
             tour.Deadline = now.AddMinutes(6);
         }
         if (now > tour.Deadline) { Skip("Character or workshop menu timed out"); return; }
         if (tour.Switching.Length > 0 && assignedLogin == null && assignedLoginError.Length > 0) { Skip(assignedLoginError); return; }
-        if (!Player.IsLoaded || Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] || assignedLogin != null) return;
+        if (Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] || assignedLogin != null || titleLoginProbe.Active) return;
         var current = CurrentSharedCharacter();
-        if (current == null) return;
-        if (CharacterSwitchScope(current.Id).PersonId != tour.Person) { StopAllFleets(); return; }
+        if (current == null && Player.IsLoaded) return;
+        var mode = ReadCharacterLoginMode();
+        if (mode == CharacterLoginMode.Unavailable) return;
+        if (current == null && tour.Switching.Length > 0) { Skip(characterTravelStatus); return; }
+        var source = CurrentCharacterSwitchScope(mode);
+        if (source.PersonId != tour.Person) { StopAllFleets(); return; }
         var view = GetFleetView();
         if (submarineDisplayCache.Busy) { fleetMessage = "Reading recorded voyage timers"; return; }
         var earliest = view?.Index.NextEnabledReturn(target.FcId, name => Order(target.FcId, name) != "Off", now.ToUnixTimeSeconds());
         var registrationCost = config.AutoRegisterSubmarines ? view?.Index.NextRegistrationCost(target.FcId) : null;
-        if (registrationCost is int cost && current.Id == target.Id && !OwnFleetWorkshop())
+        if (registrationCost is int cost && current?.Id == target.Id && !OwnFleetWorkshop())
         {
             if (!FleetBagsLoaded()) return;
             if (MissingRegistrationSupplies(cost) is {} missing)
@@ -278,6 +290,19 @@ public sealed partial class Plugin
             tour.Stops.Dequeue();
             tour.Switching = "";
             tour.Deadline = now.AddMinutes(6);
+            return;
+        }
+        if (current == null)
+        {
+            if (source.AccountId.Length == 0 || LoginRelationship(target, source, CharacterSwitchScope(target.Id)) == CharacterLoginRelationship.Unverified)
+            { Skip("This login has no verified link to the target account"); return; }
+            assignedLoginError = "";
+            SwitchSharedCharacter(target);
+            if (assignedLogin?.Target.Id != target.Id && titleLoginProbe.Target?.Id != target.Id)
+            { Skip(characterTravelStatus); return; }
+            tour.Switching = target.Id;
+            fleetMessage = $"Logging in as {target.Name} @ {target.World}";
+            LogVoyage("", fleetMessage);
             return;
         }
         if (current.Id != target.Id)

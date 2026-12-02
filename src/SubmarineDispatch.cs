@@ -124,9 +124,9 @@ public sealed partial class Plugin
             {
                 if (personWide)
                 {
-                    var current = CurrentSharedCharacter();
-                    var person = config.SharedRoster?.People.FirstOrDefault(p => p.Characters.Any(c => c.Id == current?.Id));
-                    if (person == null) fleetMessage = "Log in with a paired character to start a person run.";
+                    var scope = CurrentCharacterSwitchScope(ReadCharacterLoginMode(true), true);
+                    var person = config.SharedRoster?.People.FirstOrDefault(p => p.Id == scope.PersonId);
+                    if (person == null) fleetMessage = "Open the character list so Companion can identify this login.";
                     else StartFleetTour(person, person.Characters);
                 }
                 else StartFleet(null);
