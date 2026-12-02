@@ -45,6 +45,7 @@ public sealed partial class Plugin
         public string RouteSummary = "";
         public int VesselSlot, RepairSlot;
         public uint RepairItem;
+        public DateTimeOffset RepairRetryAt;
         public string RepairConfirmation = "";
         public bool RepairWindowOwned;
         public string LastDistance = "";
@@ -512,6 +513,13 @@ public sealed partial class Plugin
                 return;
             }
 
+            if (run.Step is FleetStep.Repair or FleetStep.RepairPrompt or FleetStep.RepairReceipt or FleetStep.RepairClosing)
+            {
+                if (!run.RepairWindowOwned || (active != null && active->NameString != run.Vessel)) return;
+                TickVesselRepair(run, menu != null, now, Step);
+                return;
+            }
+
             if (active == null || active->NameString != run.Vessel)
                 return;
             var report = SellerAddon("AirShipExplorationResult");
@@ -519,12 +527,6 @@ public sealed partial class Plugin
             {
                 if (report == null && menu != null)
                     Step(FleetStep.Vessel, "Choosing the next voyage");
-                return;
-            }
-
-            if (run.Step is FleetStep.Repair or FleetStep.RepairPrompt or FleetStep.RepairReceipt or FleetStep.RepairClosing)
-            {
-                TickVesselRepair(run, menu != null, Step);
                 return;
             }
 
