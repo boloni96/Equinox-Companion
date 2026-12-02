@@ -71,6 +71,16 @@ internal static class SubmarineVoyagePolicy
     internal static RepairBudget RepairFunding(uint cost, uint carried) =>
         cost == 0 ? RepairBudget.Unknown : carried < cost ? RepairBudget.Insufficient : RepairBudget.Funded;
 
+    internal static bool IsActivityError(string entry)
+    {
+        // Saved rows have a date and character, then an optional vessel before the message.
+        var fields = entry.Split(" · ", 5, StringSplitOptions.None);
+        static bool Failure(string field) => field is "Skipped" or "Timed out" or "Workshop skipped"
+            or "Character or activity changed." or "Left the FC workshop." or "FC identity changed."
+            || field.StartsWith("Skipped ", StringComparison.Ordinal);
+        return (fields.Length >= 3 && Failure(fields[2])) || (fields.Length >= 4 && Failure(fields[3]));
+    }
+
     internal static string EnglishRepairPrompt(string component, uint cost, uint held)
     {
         if (string.IsNullOrWhiteSpace(component) || cost == 0 || held < cost) return "";

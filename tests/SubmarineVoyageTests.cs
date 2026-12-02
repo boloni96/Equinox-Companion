@@ -18,6 +18,12 @@ internal static class SubmarineVoyageTests
             || SubmarineVoyagePolicy.IsPanelName("", ""))
             throw new Exception("Detect every known voyage panel and exclude other workshop objects.");
 
+        if (!SubmarineVoyagePolicy.IsActivityError("date · Sir · Hope · Skipped · No ceruleum tanks in bags")
+            || !SubmarineVoyagePolicy.IsActivityError("date · Sir · Timed out · Waiting for workshop")
+            || !SubmarineVoyagePolicy.IsActivityError("date · Sir · Skipped character @ world · FC membership changed")
+            || SubmarineVoyagePolicy.IsActivityError("date · Sir · Hope · Dispatched · Level up")
+            || SubmarineVoyagePolicy.IsActivityError("date · Sir · Stopped."))
+            throw new Exception("Group historical fleet failures and skips separately from normal activity.");
         const string shown = "Use 1 of your 18 sets of magitek repair materials\nto repair your vessel's shark-class pressure hull?";
         if (!SubmarineVoyagePolicy.MatchesRepairPrompt(shown, SubmarineVoyagePolicy.EnglishRepairPrompt("Shark-class Pressure Hull", 1, 18))
             || SubmarineVoyagePolicy.MatchesRepairPrompt(shown, SubmarineVoyagePolicy.EnglishRepairPrompt("Shark-class Bridge", 1, 18))

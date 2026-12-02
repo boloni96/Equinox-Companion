@@ -15,6 +15,9 @@ public sealed partial class Plugin
         submarineWindow.BringToFront();
     }
     private FleetTour? fleetTour;
+    private bool fleetErrorsOnly;
+    private string[]? fleetErrors;
+    private string[] fleetActivity = [];
     private DateTimeOffset fleetTourNext, fleetMenuNext;
 
     private sealed class FleetTour(string pairing, string person, string label, SharedCharacter[] stops)
@@ -57,9 +60,23 @@ public sealed partial class Plugin
                     if (ImGui.Button("Stop Auto Submarines")) StopAllFleets();
                     ImGui.TextWrapped(fleetMessage);
                 }
-                if (config.VoyageHistory.Count == 0) ImGui.TextDisabled("No submarine activity recorded yet.");
-                for (int i = config.VoyageHistory.Count - 1; i >= 0; --i)
-                    ImGui.TextWrapped(config.VoyageHistory[i]);
+                if (fleetErrors == null)
+                {
+                    var history = config.VoyageHistory.AsEnumerable().Reverse().ToLookup(SubmarineVoyagePolicy.IsActivityError);
+                    fleetErrors = history[true].ToArray();
+                    fleetActivity = history[false].ToArray();
+                }
+                ImGui.Checkbox("Errors only", ref fleetErrorsOnly);
+                ImGui.Separator();
+                ImGui.TextUnformatted($"Errors & skips ({fleetErrors.Length})");
+                if (fleetErrors.Length == 0) ImGui.TextDisabled("No recorded errors or skips.");
+                foreach (var entry in fleetErrors) ImGui.TextWrapped(entry);
+                if (!fleetErrorsOnly && fleetActivity.Length > 0)
+                {
+                    ImGui.Separator();
+                    ImGui.TextUnformatted("Other activity");
+                    foreach (var entry in fleetActivity) ImGui.TextWrapped(entry);
+                }
                 ImGui.EndTabItem();
             }
             ImGui.EndTabBar();
@@ -69,6 +86,7 @@ public sealed partial class Plugin
     private void LogVoyage(string vessel, string message)
     {
         var who = Player.IsLoaded ? Player.CharacterName : fleetTour?.Label ?? "Submarines";
+        fleetErrors = null;
         config.VoyageHistory.Add($"{DateTimeOffset.Now:g} · {who}{(vessel.Length > 0 ? " · " + vessel : "")} · {message}");
         if (config.VoyageHistory.Count > 200) config.VoyageHistory.RemoveRange(0, config.VoyageHistory.Count - 200);
         SaveConfiguration();
