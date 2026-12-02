@@ -1,4 +1,5 @@
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Windowing;
 using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.Game;
 
@@ -6,7 +7,13 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private bool submarineCommandRegistered, shortSubmarineCommandRegistered, submarineWindowOpen;
+    private bool submarineCommandRegistered, shortSubmarineCommandRegistered;
+    private readonly SubmarineWindow submarineWindow;
+    private void OpenSubmarines()
+    {
+        submarineWindow.IsOpen = true;
+        submarineWindow.BringToFront();
+    }
     private FleetTour? fleetTour;
     private DateTimeOffset fleetTourNext, fleetMenuNext;
 
@@ -20,11 +27,23 @@ public sealed partial class Plugin
         public DateTimeOffset Deadline = DateTimeOffset.UtcNow.AddMinutes(6);
     }
 
+    private sealed class SubmarineWindow : Window
+    {
+        private readonly Plugin plugin;
+        internal SubmarineWindow(Plugin plugin) : base("Submarines · Equinox")
+        {
+            this.plugin = plugin;
+            Size = new(510, 560);
+            SizeCondition = ImGuiCond.FirstUseEver;
+            RespectCloseHotkey = false;
+        }
+        public override void Draw() => plugin.DrawWindowWithLauncher(plugin.DrawSubmarineWindow);
+        public override void PostDraw() => HandleNativeCollapse(this, () => plugin.MinimizeLauncher("Submarines"));
+    }
+
     private void DrawSubmarineWindow()
     {
-        if (!submarineWindowOpen) return;
-        ImGui.SetNextWindowSize(new(510, 560), ImGuiCond.FirstUseEver);
-        if (ImGui.Begin("Submarines · Equinox", ref submarineWindowOpen) && ImGui.BeginTabBar("fleet-window"))
+        if (ImGui.BeginTabBar("fleet-window"))
         {
             if (ImGui.BeginTabItem("Fleets"))
             {
@@ -45,7 +64,6 @@ public sealed partial class Plugin
             }
             ImGui.EndTabBar();
         }
-        ImGui.End();
     }
 
     private void LogVoyage(string vessel, string message)
