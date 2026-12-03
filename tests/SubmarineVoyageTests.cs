@@ -56,6 +56,14 @@ internal static class SubmarineVoyageTests
             || SubmarineVoyagePolicy.IsActivityError("date · Sir · Hope · Dispatched · Level up")
             || SubmarineVoyagePolicy.IsActivityError("date · Sir · Stopped."))
             throw new Exception("Group historical fleet failures and skips separately from normal activity.");
+        const string hopeHull = "Modified Syldra-class Pressure Hull";
+        const string hopePrompt = "Use 6 of your 4092 sets of magitek repair materials to repair your vessel's modified Syldra-\nclass pressure hull?";
+        if (!SubmarineVoyagePolicy.MatchesEnglishRepair(hopePrompt, hopeHull, 6)
+            || !SubmarineVoyagePolicy.MatchesEnglishRepair(hopePrompt.Replace("4092", "4,092"), hopeHull, 6)
+            || SubmarineVoyagePolicy.MatchesEnglishRepair(hopePrompt, hopeHull, 5)
+            || SubmarineVoyagePolicy.MatchesEnglishRepair(hopePrompt.Replace("4092", "4"), hopeHull, 6)
+            || SubmarineVoyagePolicy.MatchesEnglishRepair(hopePrompt, "Modified Syldra-class Bridge", 6))
+            throw new Exception("Validate Hope’s hull, six-kit cost and the available stock on its repair dialog.");
         const string shown = "Use 1 of your 18 sets of magitek repair materials\nto repair your vessel's shark-class pressure hull?";
         if (!SubmarineVoyagePolicy.MatchesRepairPrompt(shown, SubmarineVoyagePolicy.EnglishRepairPrompt("Shark-class Pressure Hull", 1, 18))
             || SubmarineVoyagePolicy.MatchesRepairPrompt(shown, SubmarineVoyagePolicy.EnglishRepairPrompt("Shark-class Bridge", 1, 18))

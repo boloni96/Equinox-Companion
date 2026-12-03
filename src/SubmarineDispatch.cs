@@ -54,9 +54,9 @@ public sealed partial class Plugin
         public Dictionary<uint,int> RestockGoals = [];
         public HashSet<uint> RestockUnavailable = [];
         public bool RestockStarted, RestockOpened;
-        public uint RepairItem;
+        public uint RepairItem, RepairCost;
         public DateTimeOffset RepairRetryAt;
-        public string RepairConfirmation = "", EnglishRepairConfirmation = "";
+        public string RepairConfirmation = "", RepairComponent = "", LastRepairPrompt = "";
         public bool RepairWindowOwned;
         public string LastDistance = "";
         public DateTimeOffset Deadline = DateTimeOffset.UtcNow.AddMinutes(6);

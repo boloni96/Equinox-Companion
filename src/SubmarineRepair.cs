@@ -61,14 +61,23 @@ public sealed partial class Plugin
                 prompt->YesButton != null && prompt->YesButton->IsEnabled)
             {
                 var text = new Lumina.Text.ReadOnly.ReadOnlySeStringSpan(prompt->PromptText->NodeText.AsSpan()).ExtractText();
-                if (SubmarineVoyagePolicy.MatchesRepairPrompt(text, run.RepairConfirmation)
-                    || SubmarineVoyagePolicy.MatchesRepairPrompt(text, run.EnglishRepairConfirmation))
+                bool Matches(string question) => SubmarineVoyagePolicy.MatchesRepairPrompt(question, run.RepairConfirmation)
+                    || SubmarineVoyagePolicy.MatchesEnglishRepair(question, run.RepairComponent, run.RepairCost);
+                if (Matches(text) || Matches(FleetText((AtkUnitBase*)prompt, 0)))
                 {
                     FleetCallback((AtkUnitBase*)prompt, 0);
                     run.RepairRetryAt = now.AddSeconds(3);
                     if (run.Step != FleetStep.RepairReceipt) step(FleetStep.RepairReceipt, "Verifying component condition");
                 }
-                else fleetMessage = "Waiting for the matching repair confirmation for " + run.Vessel;
+                else
+                {
+                    fleetMessage = "Waiting for the matching repair confirmation for " + run.Vessel;
+                    if (text.Length > 0 && run.LastRepairPrompt != text)
+                    {
+                        run.LastRepairPrompt = text;
+                        LogVoyage(run.Vessel, $"Repair prompt differed · expected {run.RepairCost} kits for {run.RepairComponent} · shown: {text}");
+                    }
+                }
             }
             return;
         }
@@ -95,8 +104,10 @@ public sealed partial class Plugin
             run.RepairSlot = slot;
             run.RepairItem = item->ItemId;
             run.RepairConfirmation = VoyageText.EvaluateFromAddon(6587, [new(item->ItemId), new(10373u), new(cost), new(kits)]).ExtractText();
-            run.EnglishRepairConfirmation = SubmarineVoyagePolicy.EnglishRepairPrompt(definition.Value.Name.ExtractText(), cost, kits);
-            if (string.IsNullOrWhiteSpace(run.RepairConfirmation) && run.EnglishRepairConfirmation.Length == 0) return;
+            run.RepairComponent = definition.Value.Name.ExtractText();
+            run.RepairCost = cost;
+            run.LastRepairPrompt = "";
+            if (string.IsNullOrWhiteSpace(run.RepairConfirmation) && run.RepairComponent.Length == 0) return;
             RequestVesselRepair(parts, slot);
             run.RepairRetryAt = now.AddSeconds(3);
             step(FleetStep.RepairPrompt, "Repairing " + definition.Value.Name.ExtractText());

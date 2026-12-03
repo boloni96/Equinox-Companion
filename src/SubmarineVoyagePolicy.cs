@@ -97,12 +97,31 @@ internal static class SubmarineVoyagePolicy
         return $"Use {materials} to repair your vessel's {component}?";
     }
 
-    internal static bool MatchesRepairPrompt(string? actual, string expected)
+    private static string NormalizeRepairText(string value)
     {
-        static string Normalize(string value) => string.Join(" ", value.Replace('’', '\'')
-            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        return !string.IsNullOrWhiteSpace(actual) && !string.IsNullOrWhiteSpace(expected)
-            && string.Equals(Normalize(actual), Normalize(expected), StringComparison.OrdinalIgnoreCase);
+        var clean = value.Replace('’', (char)39).Replace('‑', '-').Replace('‐', '-')
+            .Replace("\u00ad", "").Replace("\u200b", "");
+        return string.Join(" ", clean.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .Replace("- ", "-").Replace("-class", "class", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool MatchesRepairPrompt(string? actual, string expected) =>
+        !string.IsNullOrWhiteSpace(actual) && !string.IsNullOrWhiteSpace(expected)
+        && string.Equals(NormalizeRepairText(actual), NormalizeRepairText(expected), StringComparison.OrdinalIgnoreCase);
+
+    internal static bool MatchesEnglishRepair(string actual, string component, uint cost)
+    {
+        if (cost == 0 || string.IsNullOrWhiteSpace(component)) return false;
+        if (cost == 1 && MatchesRepairPrompt(actual, EnglishRepairPrompt(component, 1, 1))) return true;
+        var question = NormalizeRepairText(actual);
+        var prefix = $"Use {cost} of your ";
+        const string kits = " sets of magitek repair materials";
+        if (!question.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+        int end = question.IndexOf(kits, prefix.Length, StringComparison.OrdinalIgnoreCase);
+        if (end < 0 || !uint.TryParse(question.AsSpan(prefix.Length, end - prefix.Length),
+                System.Globalization.NumberStyles.AllowThousands, System.Globalization.CultureInfo.InvariantCulture, out var held)
+            || held < cost) return false;
+        return MatchesRepairPrompt(question[end..], kits + $" to repair your vessel's {component}?");
     }
 
     internal static bool IsPanelId(uint id) => id is 2005274 or 2005275 or 2005276 or 2007820 or 2011587;

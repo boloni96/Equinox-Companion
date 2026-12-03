@@ -198,7 +198,18 @@ public sealed partial class Plugin
         if (now < fleetMenuNext) return false;
         if (fleetRun is { RepairWindowOwned: true } repairing)
         {
-            if (SellerAddon("SelectYesno") != null) return false;
+            var dialog = (FFXIVClientStructs.FFXIV.Client.UI.AddonSelectYesno*)SellerAddon("SelectYesno");
+            if (dialog != null)
+            {
+                // On recovery, dismiss only the pending repair for this component.
+                var shown = dialog->PromptText == null ? "" : TravelMenuText(dialog->PromptText->NodeText.StringPtr) ?? "";
+                bool Owned(string text) => SubmarineVoyagePolicy.MatchesRepairPrompt(text, repairing.RepairConfirmation)
+                    || SubmarineVoyagePolicy.MatchesEnglishRepair(text, repairing.RepairComponent, repairing.RepairCost);
+                if ((Owned(shown) || Owned(FleetText((FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase*)dialog, 0)))
+                    && NativeEventButton((FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase*)dialog, dialog->NoButton))
+                    fleetMenuNext = now.AddSeconds(1);
+                return false;
+            }
             var parts = VoyagePartsAddon();
             if (parts != null)
             {
