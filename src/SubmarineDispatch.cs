@@ -340,6 +340,11 @@ public sealed partial class Plugin
 
         try
         {
+            if (Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty])
+            {
+                run.Deadline = now.AddSeconds(run.Step == FleetStep.Workshop ? 360 : 50);
+                return;
+            }
             if (now > run.Deadline)
             {
                 if (run.Step == FleetStep.Closing) { EndFleet($"Timed out · closing voyage panel after {run.Sent} dispatched."); return; }
@@ -351,7 +356,7 @@ public sealed partial class Plugin
 
             if (!Player.IsLoaded)
                 return;
-            if (Player.ContentId != run.Owner || Conditions[ConditionFlag.InCombat] || workshopRunning)
+            if (Player.ContentId != run.Owner || workshopRunning)
             {
                 EndFleet("Character or activity changed.");
                 return;
@@ -534,6 +539,14 @@ public sealed partial class Plugin
                         {
                             fleetMessage = "Waiting for the workshop submarine list";
                             return;
+                        }
+                        if (fleetTour is { RunningFleet: true } tour && tour.Stops.TryPeek(out var target) && target.FcId == run.Fc)
+                        {
+                            long next = long.MaxValue;
+                            foreach (ref var sub in fleet->Submersible.Data)
+                                if (sub.RegisterTime != 0 && sub.ReturnTime > now.ToUnixTimeSeconds() && Order(run.Fc, sub.NameString) != "Off")
+                                    next = Math.Min(next, sub.ReturnTime);
+                            if (next < long.MaxValue) tour.Upcoming[run.Fc] = (target, next);
                         }
                         Step(FleetStep.Closing, "Closing the voyage control panel");
                         return;

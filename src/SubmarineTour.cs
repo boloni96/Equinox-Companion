@@ -29,7 +29,8 @@ public sealed partial class Plugin
         public string Switching = "";
         public bool RunningFleet;
         public int Visited;
-        public long? NextReturn;
+        public readonly HashSet<string> DueRevisits = new();
+        public readonly Dictionary<string, (SharedCharacter Target, long Return)> Upcoming = new();
         public DateTimeOffset Deadline = DateTimeOffset.UtcNow.AddMinutes(6);
     }
 
@@ -227,8 +228,14 @@ public sealed partial class Plugin
     {
         if (fleetTour is not {} tour || now < fleetTourNext) return;
         fleetTourNext = now.AddMilliseconds(500);
-        if (tour.Pairing != config.PairingKey || Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty])
+        if (tour.Pairing != config.PairingKey)
         { StopAllFleets(); return; }
+        if (Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty])
+        {
+            tour.Deadline = now.AddMinutes(6);
+            fleetMessage = "Fleet run paused until combat or duty ends";
+            return;
+        }
         if (fleetRun != null) return;
         PauseFleetDialogue(true);
         if (tour.RunningFleet)
@@ -239,8 +246,19 @@ public sealed partial class Plugin
         }
         if (tour.Stops.Count == 0)
         {
+            foreach (var entry in tour.Upcoming.Values.Where(entry => entry.Return <= now.ToUnixTimeSeconds()).ToArray())
+            {
+                tour.Upcoming.Remove(entry.Target.FcId);
+                tour.DueRevisits.Add(entry.Target.FcId);
+                tour.Stops.Enqueue(entry.Target);
+                tour.Total++;
+                LogVoyage("", $"Revisiting {entry.Target.Name} · submarine returned during this run");
+            }
+        }
+        if (tour.Stops.Count == 0)
+        {
             fleetMessage = tour.Visited == 0 ? tour.Label + " · no workshops visited." : tour.Label + " · fleet run finished.";
-            if (tour.NextReturn is long next) fleetMessage += " Next recorded return: " + DateTimeOffset.FromUnixTimeSeconds(next).ToLocalTime().ToString("g") + ".";
+            if (tour.Upcoming.Values.Select(entry => (long?)entry.Return).Min() is long next) fleetMessage += " Next recorded return: " + DateTimeOffset.FromUnixTimeSeconds(next).ToLocalTime().ToString("g") + ".";
             fleetMessage += " See Activity & errors.";
             LogVoyage("", fleetMessage);
             fleetTour = null;
@@ -266,7 +284,13 @@ public sealed partial class Plugin
         if (mode == CharacterLoginMode.Unavailable) return;
         if (current == null && tour.Switching.Length > 0) { Skip(characterTravelStatus); return; }
         var source = CurrentCharacterSwitchScope(mode);
-        if (source.PersonId != tour.Person) { StopAllFleets(); return; }
+        if (string.IsNullOrEmpty(source.PersonId)) { fleetMessage = "Waiting to identify the current login"; return; }
+        if (source.PersonId != tour.Person)
+        {
+            tour.Deadline = now.AddMinutes(6);
+            fleetMessage = $"Fleet run paused · waiting for {tour.Label}’s login";
+            return;
+        }
         var view = GetFleetView();
         if (submarineDisplayCache.Busy) { fleetMessage = "Reading recorded voyage timers"; return; }
         var earliest = view?.Index.NextEnabledReturn(target.FcId, name => Order(target.FcId, name) != "Off", now.ToUnixTimeSeconds());
@@ -281,11 +305,11 @@ public sealed partial class Plugin
                     LogVoyage("", "Skipped registration · " + missing);
             }
         }
-        if (registrationCost == null && (earliest == null || earliest > now.ToUnixTimeSeconds()))
+        if (!tour.DueRevisits.Contains(target.FcId) && registrationCost == null && (earliest == null || earliest > now.ToUnixTimeSeconds()))
         {
             if (earliest is long next)
             {
-                if (tour.NextReturn == null || next < tour.NextReturn) tour.NextReturn = next;
+                tour.Upcoming[target.FcId] = (target, next);
             }
             else LogVoyage("", $"{target.Name} @ {target.World} · No recorded timer for an enabled submarine");
             tour.Stops.Dequeue();
