@@ -24,7 +24,8 @@ public sealed partial class Plugin
     {
         public readonly string Pairing = pairing, Person = person, Label = label;
         public readonly Queue<SharedCharacter> Stops = new(stops);
-        public readonly int Total = stops.Length;
+        public int Total = stops.Length;
+        public readonly HashSet<string> Retried = new();
         public string Switching = "";
         public bool RunningFleet;
         public int Visited;

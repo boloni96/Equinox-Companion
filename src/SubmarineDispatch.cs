@@ -28,7 +28,8 @@ public sealed partial class Plugin
         Collected,
         Route,
         Confirm,
-        Receipt
+        Receipt,
+        Closing
     }
 
     private sealed class FleetRun(ulong owner, string fc, string? only)
@@ -44,6 +45,7 @@ public sealed partial class Plugin
         public bool RoutePrepared;
         public DateTimeOffset DepartureSent;
         public uint DepartureTerritory;
+        public DateTimeOffset? MenusClosedSince;
         public string RouteSummary = "";
         public int VesselSlot, RepairSlot;
         public HashSet<string> BeforeRegistration = [];
@@ -340,6 +342,7 @@ public sealed partial class Plugin
         {
             if (now > run.Deadline)
             {
+                if (run.Step == FleetStep.Closing) { EndFleet($"Timed out · closing voyage panel after {run.Sent} dispatched."); return; }
                 if (run.Step == FleetStep.Restock) { FinishFleetRestock(run, now, "Timed out · " + fleetMessage); return; }
                 if (run.Vessel.Length > 0 && run.Step != FleetStep.Recover) SkipFleetVessel(run, "Timed out · " + fleetMessage);
                 else EndFleet("Timed out · " + fleetMessage);
@@ -361,7 +364,28 @@ public sealed partial class Plugin
                 if (run.Step != FleetStep.Workshop)
                     EndFleet("Left the FC workshop.");
                 else if (estateTrip == null && estateHomeReturn == null)
-                    EndFleet("Skipped workshop · " + estateTravelStatus);
+                {
+                    if (estateTravelStatus.Contains("Blocked-route recovery", StringComparison.OrdinalIgnoreCase)
+                        && fleetTour is { RunningFleet: true } tour && tour.Retried.Add(run.Fc))
+                    {
+                        tour.Stops.Enqueue(tour.Stops.Peek());
+                        tour.Total++;
+                        EndFleet("Workshop approach blocked · queued one retry after remaining stops");
+                    }
+                    else EndFleet("Skipped workshop · " + estateTravelStatus);
+                }
+                return;
+            }
+
+            if (run.Step == FleetStep.Closing)
+            {
+                if (!CloseFleetMenus(now)) run.MenusClosedSince = null;
+                else
+                {
+                    run.MenusClosedSince ??= now;
+                    if (now - run.MenusClosedSince.Value >= TimeSpan.FromSeconds(1))
+                        EndFleet($"Finished · {run.Sent} dispatched.");
+                }
                 return;
             }
 
@@ -511,7 +535,7 @@ public sealed partial class Plugin
                             fleetMessage = "Waiting for the workshop submarine list";
                             return;
                         }
-                        EndFleet($"Finished · {run.Sent} dispatched.");
+                        Step(FleetStep.Closing, "Closing the voyage control panel");
                         return;
                     }
                 }
@@ -553,10 +577,15 @@ public sealed partial class Plugin
                         if (fleetSceneArmed) ResetWorkshopCutscene();
                         run.Sent++;
                         ObserveActivities(now);
-                        if (run.Only == null) LogVoyage(run.Vessel, "Dispatched · " + run.Order);
+                        var actual = v.CurrentExplorationPoints.ToArray().Where(id => id > 0).Select(id => (uint)id).ToArray();
+                        string Route(uint[] ids) => string.Join(" → ", ids.Select(id => Sector(id).Location.ToString()));
+                        var receipt = $"Dispatched · {run.Order} · recorded route: " + (actual.Length > 0 ? Route(actual) : "unavailable");
+                        if (run.Points.Length > 0 && actual.Length > 0 && !run.Points.SequenceEqual(actual))
+                            receipt = $"Route mismatch · planned {Route(run.Points)} · " + receipt;
+                        LogVoyage(run.Vessel, receipt);
                         if (run.Only != null)
                         {
-                            EndFleet(run.Vessel + " dispatched.");
+                            Step(FleetStep.Closing, "Closing the voyage control panel");
                             return;
                         }
 
