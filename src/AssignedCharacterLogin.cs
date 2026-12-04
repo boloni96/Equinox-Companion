@@ -6,7 +6,12 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private sealed record AssignedLogin(SharedCharacter Target,ulong From,int ServiceAccount,string Pairing,string World,DateTimeOffset Deadline);
+    private sealed record AssignedLogin(SharedCharacter Target,ulong From,int ServiceAccount,string Pairing,string World,DateTimeOffset Deadline)
+    {
+        internal TravelLoginListGate ListGate { get; } = new();
+        internal int StaleRetries { get; set; }
+        internal DateTimeOffset RequestedAt { get; set; }
+    }
     private AssignedLogin? assignedLogin;
     private bool assignedDcSent,assignedServiceSent,assignedLoginSent,assignedLoginConfirmed,assignedLogoutConfirmed,assignedAccountReturnSent;
     private DateTimeOffset assignedLoginNext,loginWorldNext;
@@ -66,10 +71,10 @@ public sealed partial class Plugin
         characterSwitchFrom=0;characterSwitchTarget=target;characterSwitchUntil=assignedLogin.Deadline;
         return true;
     }
-    private unsafe bool BeginNativeCharacterLogin(SharedCharacter character,int slot)
+    private unsafe bool BeginNativeCharacterLogin(AssignedLogin run, DateTimeOffset now)
     {
-        var target=TitleLoginTarget(character.Id);var lobby=AgentLobby.Instance();var menu=SellerAddon("_CharaSelectListMenu");
-        if(target==null||lobby==null||lobby->TemporaryLocked||lobby->ServiceAccountIndex!=slot||menu==null||
+        var target=TitleLoginTarget(run.Target.Id);var lobby=AgentLobby.Instance();var menu=SellerAddon("_CharaSelectListMenu");
+        if(target==null||lobby==null||lobby->TemporaryLocked||lobby->ServiceAccountIndex!=run.ServiceAccount||menu==null||
             SellerAddon("SelectYesno")!=null||SellerAddon("SelectOk")!=null||SellerAddon("SelectString")!=null)return false;
         var entries=lobby->LobbyData.CharaSelectEntries;if(entries.LongCount is <=0 or >512)return false;
         var index=-1;var current=0;var matches=0;
@@ -83,7 +88,7 @@ public sealed partial class Plugin
             }
             current++;
         }
-        if(matches!=1||index<0||index>250)return false;
+        if(!run.ListGate.Ready(matches==1 && index<=250 ? index : -1, now))return false;
         ClickNativeLoginCharacter(menu,index);return true;
     }
     // The character-list UI tracks its displayed selection in HoveredCharacterContentId.
@@ -319,17 +324,38 @@ public sealed partial class Plugin
             if(!assignedLoginSent&&RedirectAssignedVisitingCharacter(run,lobby))return;
             if(assignedLoginSent){
                 var target=TitleLoginTarget(run.Target.Id);
-                if(target!=null&&ulong.TryParse(target.ContentId,out var cid)&&ConfirmNativeLogin(true,cid,target.World,run.ServiceAccount,target.Name))
+                if(WorldName(lobby->WorldId)==run.World&&target!=null&&ulong.TryParse(target.ContentId,out var cid)&&ConfirmNativeLogin(true,cid,target.World,run.ServiceAccount,target.Name))
                     {assignedLoginConfirmed=true;characterTravelStatus=$"Login confirmed for {target.Name}; waiting for the game.";}
-                else if(SellerAddon("SelectYesno")!=null)
-                    characterTravelStatus=$"Waiting for the displayed character to match {run.Target.Name} on service account {run.ServiceAccount+1}.";
+                else {
+                    var dialog=(AddonSelectYesno*)SellerAddon("SelectYesno");
+                    if(dialog==null || dialog->PromptText==null)return;
+                    characterTravelStatus=$"Verifying the displayed character for {run.Target.Name}.";
+                    var elapsed=now-run.RequestedAt;
+                    var prompt=TravelMenuText(dialog->PromptText->NodeText.StringPtr)??"";
+                    if(elapsed>=TimeSpan.FromSeconds(3) && !lobby->TemporaryLocked && lobby->WorldId!=0 &&
+                        WorldName(lobby->WorldId)!=run.World && run.StaleRetries<2 &&
+                        TravelLoginListGate.IsNamedLoginPrompt(prompt,run.Target.Name) &&
+                        NativeEventButton((AtkUnitBase*)dialog,dialog->NoButton)){
+                        run.StaleRetries++;
+                        assignedLoginSent=false;
+                        run.ListGate.Ready(-1,now);
+                        loginWorldChecked.Clear();loginWorldPending=loginWorldSample=0;
+                        loginWorldNext=now.AddSeconds(1);
+                        characterTravelStatus=$"Reopening {run.World} to verify {run.Target.Name}.";
+                        RecordTravelPrompt("Dismissed stale assigned login",new{run.Target.Name,run.World,displayedWorld=lobby->WorldId,run.StaleRetries});
+                    }else if(elapsed>=TimeSpan.FromSeconds(15) && TravelLoginListGate.IsNamedLoginPrompt(prompt,run.Target.Name))
+                        throw new InvalidOperationException($"Could not verify {run.Target.Name} on {run.World}. Login confirmation left open for review.");
+                }
                 return;
             }
-            if(lobby->TemporaryLocked||SellerAddon("_CharaSelectListMenu")==null||now<loginWorldNext)return;
+            if(lobby->TemporaryLocked||SellerAddon("SelectYesno")!=null||SellerAddon("_CharaSelectListMenu")==null||now<loginWorldNext)return;
             if(WorldName(lobby->WorldId)==run.World&&TryReadReadyLoginList(out var entries)&&entries.FirstOrDefault(e=>!e.Locked&&e.ContentId==run.Target.ContentId&&e.World==run.Target.World) is {} verified){
                 if(TryPrepareBringBeforeLogin(run))return;
-                assignedLoginSent=BeginNativeCharacterLogin(run.Target,run.ServiceAccount);return;
+                assignedLoginSent=BeginNativeCharacterLogin(run,now);
+                if(assignedLoginSent)run.RequestedAt=now;
+                return;
             }
+            run.ListGate.Ready(-1,now);
             if(!SelectNextKnownLoginWorld(run.Target.ContentId,run.World,now))throw new InvalidOperationException("No matching character found on the selected account and data center. No alternate account was tried.");
         }catch(Exception e){CancelAssignedLogin(e.Message);}
     }
