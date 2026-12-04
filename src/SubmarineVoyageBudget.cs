@@ -37,18 +37,32 @@ public sealed partial class Plugin
         SharedVoyage? observed, SharedCachedVoyage? cache)
     {
         var pages = new List<FleetChestPage>();
+        var usable = new List<FleetChestPage>();
+        var access = KnownFleetAccess(character);
         for (int tab = 20000; tab < 20005; tab++)
         {
             string key = $"fc:{character.FcId}:{tab}";
             var saved = config.FleetChestPages.GetValueOrDefault(key);
             var historical = index.ChestPages.GetValueOrDefault(key);
             var page = saved == null || historical != null && historical.At > saved.At ? historical : saved;
-            if (page != null) pages.Add(page);
+            if (page != null)
+            {
+                pages.Add(page);
+                if (access.ChestMask is not int mask || (mask & (1 << (tab-20000))) != 0) usable.Add(page);
+            }
         }
         int tanks = pages.Sum(p => p.Tanks), kits = pages.Sum(p => p.Kits);
         string chest = pages.Count == 0 ? "C.T (FC): ? · R.K (FC): ?" : $"C.T (FC): {tanks:N0} · R.K (FC): {kits:N0}";
         string coverage = pages.Count == 0 ? "Open the FC chest item tabs to record supplies." :
             $"Shared FC chest · {pages.Count}/5 item tabs recorded · oldest {DisplayTime.Local(pages.Min(p => p.At))}";
+        tanks = usable.Sum(p => p.Tanks);
+        kits = usable.Sum(p => p.Kits);
+        string launch = access.Launch switch { true => "confirmed", false => "last action unavailable", _ => "unverified" };
+        chest += "\nLaunch: " + launch + " · FC withdrawal: " + (access.ChestMask is int rights
+            ? (rights == 0 ? "none" : string.Join(",", Enumerable.Range(0,5).Where(i => (rights & (1 << i)) != 0).Select(i => i+1))) : "?");
+        coverage += $"\nLaunch: {launch}. Chest withdrawals: " + (access.ChestMask is int bits
+            ? (bits == 0 ? "none" : "tabs " + string.Join(", ", Enumerable.Range(0,5).Where(i => (bits & (1 << i)) != 0).Select(i => i+1)))
+            : "unverified · forecast assumes access to recorded tabs");
         (string, string) Pending(string why) => (chest + "\nEst. voyages: ?", coverage + "\n" + why);
         var costs = new List<(int Fuel,int Repair)>();
         var assumptions = new List<string>();

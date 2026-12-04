@@ -9,6 +9,7 @@ public sealed partial class Plugin
     private readonly Dictionary<(ulong Character,ulong Company,uint World,uint Page),(DateTimeOffset At,StorageStack[] Stacks)> liveChestRecords=[];
     private (ulong Character,ulong Company,uint World,uint Page)? liveChestIdentity;
     private ChestStack[]? liveChestLastSlots;
+    private (ulong Character, ulong Company, int Mask) lastFleetChestAccess;
     private unsafe bool TryReadReadyCompanyChest(out ulong company,out uint page,out ChestStack[] slots)
     {
         company=0;page=0;slots=[];
@@ -34,6 +35,15 @@ public sealed partial class Plugin
             if(!TryReadReadyCompanyChest(out var company,out var page,out var slots)){liveChestGate.Reset();liveChestIdentity=null;return;}
             if(!liveChestGate.Observe(Player.ContentId,company,Player.CurrentWorld.RowId,page,slots,now))return;
             var identity=(Player.ContentId,company,Player.CurrentWorld.RowId,page);
+            int mask = 0;
+            for (int i = 0; i < 5; i++)
+                if (ChestAccess((uint)(20000 + i)) == 3) mask |= 1 << i;
+            var accessKey = (Player.ContentId, company, mask);
+            if (lastFleetChestAccess != accessKey && CurrentSharedCharacter() is {} member && member.FcId == company.ToString())
+            {
+                RecordFleetAccess(member.FcId, chestMask: mask);
+                lastFleetChestAccess = accessKey;
+            }
             if(liveChestIdentity==identity&&liveChestLastSlots!=null&&liveChestLastSlots.AsSpan().SequenceEqual(slots))return;
             liveChestIdentity=identity;liveChestLastSlots=slots;
             var stacks=slots.Where(s=>s.Item>0&&s.Quantity>0).GroupBy(s=>(s.Item,s.Hq))

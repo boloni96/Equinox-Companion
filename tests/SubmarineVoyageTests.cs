@@ -17,6 +17,10 @@ internal static class SubmarineVoyageTests
             || VoyageBudget.Count(fleetCosts, 20, 100, 1) != 3
             || VoyageBudget.Count(fleetCosts, 100, 0, 1) != 0)
             throw new Exception("Budget individual launches against shared fuel and per-vessel repair intervals.");
+        var floater = new SharedCharacter("f","Floater","Golem","","","MAIN",[],FcMember:true,FcId:"1");
+        var regular = floater with { Id="r", Name="Regular", Account="ALT", FcMaster=true };
+        if (new[] { floater, regular }.OrderBy(SubmarineVoyagePolicy.RoleOrder).First().Id != regular.Id)
+            throw new Exception("Visit a regular on another account before a floater in the same FC.");
         var underway = SubmarineAttention.Evaluate([101], [false], null, null, 100);
         var returned = SubmarineAttention.Evaluate([101], [false], null, null, 101);
         var mixed = SubmarineAttention.Evaluate([99, 102], [false, false], null, null, 100);

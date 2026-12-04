@@ -27,6 +27,7 @@ public sealed partial class Plugin
         public int Total = stops.Length;
         public readonly HashSet<string> Retried = new();
         public string Switching = "";
+        public readonly HashSet<string> FinishedCompanies = new();
         public bool RunningFleet;
         public int Visited;
         public readonly HashSet<string> DueRevisits = new();
@@ -121,6 +122,15 @@ public sealed partial class Plugin
         ImGui.EndPopup();
     }
 
+    private static void QueueFleetReturn(FleetTour tour, SharedCharacter target)
+    {
+        tour.Stops.Enqueue(target);
+        var ordered = tour.Stops.OrderBy(SubmarineVoyagePolicy.RoleOrder).ToArray();
+        tour.Stops.Clear();
+        foreach (var c in ordered) tour.Stops.Enqueue(c);
+        tour.Total++;
+    }
+
     private void StartFleetTour(SharedPerson person, IEnumerable<SharedCharacter> members)
     {
         var current = CurrentSharedCharacter();
@@ -140,17 +150,19 @@ public sealed partial class Plugin
         foreach (var fc in members.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0").GroupBy(c => c.FcId))
         {
             if (!config.AutoRegisterSubmarines && !config.VoyageOrders.Any(p => p.Key.StartsWith(fc.Key + "/", StringComparison.Ordinal) && p.Value != "Off")) continue;
-            var target = fc.OrderByDescending(c => c.Id == current?.Id)
-                .ThenByDescending(c => c.AccountId == source.AccountId).ThenByDescending(c => c.FcMaster)
-                .FirstOrDefault(c => c.Id == current?.Id || (current != null ? GardenServiceAccount(c) >= 0
-                    : LoginRelationship(c, source, CharacterSwitchScope(c.Id)) != CharacterLoginRelationship.Unverified));
-            if (target != null) stops.Add(target);
+            var candidates = fc.Where(c => c.Id == current?.Id || (current != null ? GardenServiceAccount(c) >= 0
+                : LoginRelationship(c, source, CharacterSwitchScope(c.Id)) != CharacterLoginRelationship.Unverified)).ToArray();
+            if (candidates.Length > 0) stops.AddRange(candidates);
             else LogVoyage("", "Skipped " + fc.First().Name + "'s fleet · no verified login for this FC");
         }
         if (stops.Count == 0) { fleetMessage = "No configured fleets with a verified login in this selection."; return; }
-        fleetTour = new(config.PairingKey, person.Id, person.Name, stops.OrderByDescending(c => c.Id == current?.Id).ThenByDescending(c => c.AccountId == source.AccountId).ToArray());
+        fleetTour = new(config.PairingKey, person.Id, person.Name, stops
+            .OrderBy(SubmarineVoyagePolicy.RoleOrder)
+            .ThenByDescending(c => KnownFleetAccess(c).Launch == true)
+            .ThenByDescending(c => KnownFleetAccess(c).ChestMask is > 0)
+            .ThenByDescending(c => c.Id == current?.Id).ThenByDescending(c => c.AccountId == source.AccountId).ToArray());
         PauseFleetDialogue(true);
-        fleetMessage = $"Starting {person.Name} · {stops.Count} workshops";
+        fleetMessage = $"Starting {person.Name} · {stops.Select(c => c.FcId).Distinct().Count()} workshops";
         LogVoyage("", fleetMessage);
     }
 
@@ -170,6 +182,7 @@ public sealed partial class Plugin
     {
         if (fleetSceneArmed) ResetWorkshopCutscene();
         if (run.Only != null) { EndFleet("Skipped · " + reason); return; }
+        run.HadSkippedVessel = true;
         LogVoyage(run.Vessel, "Skipped · " + reason);
         fleetMessage = "Skipping " + run.Vessel + " · " + reason;
         run.Vessel = "";
@@ -256,14 +269,16 @@ public sealed partial class Plugin
             tour.RunningFleet = false;
             tour.Deadline = now.AddMinutes(6);
         }
-        if (tour.Stops.Count == 0)
+        if (tour.Stops.Count == 0 || SubmarineVoyagePolicy.RoleOrder(tour.Stops.Peek()) > 0)
         {
-            foreach (var entry in tour.Upcoming.Values.Where(entry => entry.Return <= now.ToUnixTimeSeconds()).ToArray())
+            int nextRole = tour.Stops.Count == 0 ? int.MaxValue : SubmarineVoyagePolicy.RoleOrder(tour.Stops.Peek());
+            foreach (var entry in tour.Upcoming.Values.Where(entry => entry.Return <= now.ToUnixTimeSeconds()
+                && SubmarineVoyagePolicy.RoleOrder(entry.Target) < nextRole).ToArray())
             {
                 tour.Upcoming.Remove(entry.Target.FcId);
                 tour.DueRevisits.Add(entry.Target.FcId);
-                tour.Stops.Enqueue(entry.Target);
-                tour.Total++;
+                tour.FinishedCompanies.Remove(entry.Target.FcId);
+                QueueFleetReturn(tour, entry.Target);
                 LogVoyage("", $"Revisiting {entry.Target.Name} · submarine returned during this run");
             }
         }
@@ -278,6 +293,12 @@ public sealed partial class Plugin
             return;
         }
         var target = tour.Stops.Peek();
+        if (tour.FinishedCompanies.Contains(target.FcId))
+        {
+            tour.Stops.Dequeue();
+            tour.Deadline = now.AddMinutes(6);
+            return;
+        }
         void Skip(string reason)
         {
             LogVoyage("", $"Skipped {target.Name} @ {target.World} · {reason}");

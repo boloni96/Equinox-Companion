@@ -162,72 +162,79 @@ public sealed partial class Plugin
                 ImGui.PushID(account.Key);
                 DrawFleetScope(person, account.Key, index);
                 ImGui.PopID();
-                foreach(var c in rows)
+                foreach (var group in rows.GroupBy(SharedCharacterGrouping.Group))
                 {
-                    ImGui.PushID(c.Id);
-                    ImGui.SetNextItemOpen(false,ImGuiCond.Once);
-                    var cache=index.FleetCache(c);direct.TryGetValue(c.FcId,out var observed);if(c.FcMember==false)observed=null;
-                    supplies.TryGetValue(c.Id,out var supplyRecord);var supply=SubmarineSupplyStatus.Select(c.FcId,supplyRecord,caches.GetValueOrDefault(c.Id));
-                    var returnTimes=(observed?.Submarines.Select(s=>s.ReturnTime)??cache?.Data.Submarines.Select(s=>s.ReturnTime)??[]).Where(t=>t>0).ToArray();
-                    var timer=returnTimes.Length>0?" · "+VoyageTimer(returnTimes.Min()):"";
-                    var status=attention[c.Id];
-                    var expanded=SubmarineBar($"{c.Name} · {c.World}{timer}###character",status.Level,status.VoyageComplete);
-                    if(ImGui.IsItemHovered())ImGui.SetTooltip(status.Text+"\n"+SharedCharacterGrouping.Group(c)+"\n"+SubmarineSupplyStatus.Summary(supply)+(supply is null?"":"\n"+SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
-                    if(expanded)
+                    ImGui.SetNextItemOpen(true, ImGuiCond.Once);
+                    if (!SubmarineBar($"{group.Key} · {group.Count()}###fleet-role-{group.Key}",
+                        SubmarineAttention.Combine(group.Select(c => attention[c.Id].Level)), group.Any(c => attention[c.Id].VoyageComplete))) continue;
+                    foreach(var c in group)
                     {
-                        DrawCharacterTravel(c);
-                        if(status.Level>=2)ImGui.TextWrapped(status.Text);
-                        ImGui.TextDisabled(SubmarineSupplyStatus.Summary(supply));
-                        if(ImGui.IsItemHovered())ImGui.SetTooltip("C.T = Ceruleum Tanks · R.K = Magitek Repair Materials · i = free inventory slots\n"+(supply is null?"Open the workshop to record supplies.":SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
-                        if (c.FcMember != false) DrawCharacterVoyageBudget(c, index, supply, observed, cache);
-                        var fcIconSize=ImGui.GetFontSize()*1.5f;
-                        GardenImage("assets/category-icons/free-company.png",ImGui.GetCursorScreenPos(),new System.Numerics.Vector2(fcIconSize));
-                        ImGui.Dummy(new System.Numerics.Vector2(fcIconSize));ImGui.SameLine();
-                        ImGui.TextWrapped((observed?.FcName??cache?.FcName??"Free Company")+" · FC fleet");
-                        if(ImGui.IsItemHovered())ImGui.SetTooltip(observed is not null?"Workshop observed "+DisplayTime.Local(observed.At):cache is not null?"Cache imported "+DisplayTime.Local(cache.ImportedAt)+"; game observation time unknown.":"No workshop observation.");
-                        var knownSlots=observed?.Slots??cache?.Data.Slots;
-                        var registered=observed?.Submarines.Length??cache?.Data.Submarines.Length??0;
-                        ImGui.TextDisabled($"{registered}/{knownSlots?.ToString()??"?"} registered");
-                        if(ImGui.IsItemHovered() && registered < 4){
-                            ImGui.BeginTooltip();
-                            for(var slot=registered;slot<4;slot++)ImGui.TextUnformatted($"Slot {slot+1}: "+(knownSlots is null?"unlock status not recorded":slot<knownSlots?"unlocked · ready to register":"locked · explore "+new[]{"workshop","J · Unidentified Derelict","O · The Wreckage of Discovery I","T · Purgatory"}[slot]) + " · " + RegistrationCredits(slot));
-                            ImGui.TextUnformatted("Parts per submarine · " + RegistrationParts);
-                            ImGui.EndTooltip();
-                        }
-                        if (registered < 4 && knownSlots > registered)
-                            ImGui.TextWrapped($"Register slot {registered + 1} with {RegistrationCredits(registered)} and {RegistrationParts}.");
-
-                        var names=(observed?.Submarines.Select(s=>s.Name)??cache?.Data.Submarines.Select(s=>s.Name)??[]).Distinct(StringComparer.OrdinalIgnoreCase);
-                        foreach(var name in names)
+                        ImGui.PushID(c.Id);
+                        ImGui.SetNextItemOpen(false,ImGuiCond.Once);
+                        var cache=index.FleetCache(c);direct.TryGetValue(c.FcId,out var observed);if(c.FcMember==false)observed=null;
+                        supplies.TryGetValue(c.Id,out var supplyRecord);var supply=SubmarineSupplyStatus.Select(c.FcId,supplyRecord,caches.GetValueOrDefault(c.Id));
+                        var returnTimes=(observed?.Submarines.Select(s=>s.ReturnTime)??cache?.Data.Submarines.Select(s=>s.ReturnTime)??[]).Where(t=>t>0).ToArray();
+                        var timer=returnTimes.Length>0?" · "+VoyageTimer(returnTimes.Min()):"";
+                        var status=attention[c.Id];
+                        var expanded=SubmarineBar($"{c.Name} · {c.World}{timer}###character",status.Level,status.VoyageComplete);
+                        if(ImGui.IsItemHovered())ImGui.SetTooltip(status.Text+"\n"+SharedCharacterGrouping.Group(c)+"\n"+SubmarineSupplyStatus.Summary(supply)+(supply is null?"":"\n"+SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
+                        if(expanded)
                         {
-                            var live=observed?.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
-                            var saved=cache?.Data.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
-                            var rank=live?.Rank??saved?.Rank??0;var returns=live?.ReturnTime??saved?.ReturnTime??0;
-                            var subStatus=SubmarineAttention.Evaluate([returns],[live?.NeedsRepair],supply,null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve);
-                            var subOpen=SubmarineBar($"{name} · R{rank} · {VoyageTimer(returns)}###sub-{name}",subStatus.Level,subStatus.VoyageComplete);
-                            if(ImGui.IsItemHovered())ImGui.SetTooltip(subStatus.Text+"\nExpand for parts and voyage details.");
-                            if(!subOpen)continue;
-                            DrawVoyageOrder(c.FcId,name);
-                            DrawFleetBuildEstimate(Order(c.FcId,name),rank,live?.Parts,saved?.PartItems);
-                            ImGui.TextWrapped(live?.NeedsRepair is {} repair?(repair?"Observed repair needed":"No broken parts at last workshop observation"):"Part condition not recorded — open workshop to refresh");
-                            if(live is not null)
-                            {
-                                DrawSubmarineRoute(live.Route.Select(id=>(int)id));
-                                ImGui.TextDisabled("Workshop observation · hover for part IDs");
-                                if(ImGui.IsItemHovered())ImGui.SetTooltip("Parts: "+string.Join(", ",live.Parts));
+                            DrawCharacterTravel(c);
+                            if(status.Level>=2)ImGui.TextWrapped(status.Text);
+                            ImGui.TextDisabled(SubmarineSupplyStatus.Summary(supply));
+                            if(ImGui.IsItemHovered())ImGui.SetTooltip("C.T = Ceruleum Tanks · R.K = Magitek Repair Materials · i = free inventory slots\n"+(supply is null?"Open the workshop to record supplies.":SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
+                            if (c.FcMember != false) DrawCharacterVoyageBudget(c, index, supply, observed, cache);
+                            var fcIconSize=ImGui.GetFontSize()*1.5f;
+                            GardenImage("assets/category-icons/free-company.png",ImGui.GetCursorScreenPos(),new System.Numerics.Vector2(fcIconSize));
+                            ImGui.Dummy(new System.Numerics.Vector2(fcIconSize));ImGui.SameLine();
+                            ImGui.TextWrapped((observed?.FcName??cache?.FcName??"Free Company")+" · FC fleet");
+                            if(ImGui.IsItemHovered())ImGui.SetTooltip(observed is not null?"Workshop observed "+DisplayTime.Local(observed.At):cache is not null?"Cache imported "+DisplayTime.Local(cache.ImportedAt)+"; game observation time unknown.":"No workshop observation.");
+                            var knownSlots=observed?.Slots??cache?.Data.Slots;
+                            var registered=observed?.Submarines.Length??cache?.Data.Submarines.Length??0;
+                            ImGui.TextDisabled($"{registered}/{knownSlots?.ToString()??"?"} registered");
+                            if(ImGui.IsItemHovered() && registered < 4){
+                                ImGui.BeginTooltip();
+                                for(var slot=registered;slot<4;slot++)ImGui.TextUnformatted($"Slot {slot+1}: "+(knownSlots is null?"unlock status not recorded":slot<knownSlots?"unlocked · ready to register":"locked · explore "+new[]{"workshop","J · Unidentified Derelict","O · The Wreckage of Discovery I","T · Purgatory"}[slot]) + " · " + RegistrationCredits(slot));
+                                ImGui.TextUnformatted("Parts per submarine · " + RegistrationParts);
+                                ImGui.EndTooltip();
                             }
-                            if(saved is not null)
+                            if (registered < 4 && knownSlots > registered)
+                                ImGui.TextWrapped($"Register slot {registered + 1} with {RegistrationCredits(registered)} and {RegistrationParts}.");
+
+                            var names=(observed?.Submarines.Select(s=>s.Name)??cache?.Data.Submarines.Select(s=>s.Name)??[]).Distinct(StringComparer.OrdinalIgnoreCase);
+                            foreach(var name in names)
                             {
-                                if(live is not null)ImGui.TextUnformatted("Cached timer: "+VoyageTimer(saved.ReturnTime));
-                                ImGui.TextUnformatted($"Cached EXP: {saved.CurrentExp:N0} / {saved.NextLevelExp:N0}");
-                                foreach(var part in saved.PartItems.Select((id,i)=>i<saved.PartNames.Length&&saved.PartNames[i].Length>0?saved.PartNames[i]:$"Item #{id}"))ImGui.TextUnformatted(part);
-                                DrawSubmarineRoute(saved.Route,"Cached route");
+                                var live=observed?.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
+                                var saved=cache?.Data.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
+                                var rank=live?.Rank??saved?.Rank??0;var returns=live?.ReturnTime??saved?.ReturnTime??0;
+                                var subStatus=SubmarineAttention.Evaluate([returns],[live?.NeedsRepair],supply,null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve);
+                                var subOpen=SubmarineBar($"{name} · R{rank} · {VoyageTimer(returns)}###sub-{name}",subStatus.Level,subStatus.VoyageComplete);
+                                if(ImGui.IsItemHovered())ImGui.SetTooltip(subStatus.Text+"\nExpand for parts and voyage details.");
+                                if(!subOpen)continue;
+                                DrawVoyageOrder(c.FcId,name);
+                                DrawFleetBuildEstimate(Order(c.FcId,name),rank,live?.Parts,saved?.PartItems);
+                                ImGui.TextWrapped(live?.NeedsRepair is {} repair?(repair?"Observed repair needed":"No broken parts at last workshop observation"):"Part condition not recorded — open workshop to refresh");
+                                if(live is not null)
+                                {
+                                    DrawSubmarineRoute(live.Route.Select(id=>(int)id));
+                                    ImGui.TextDisabled("Workshop observation · hover for part IDs");
+                                    if(ImGui.IsItemHovered())ImGui.SetTooltip("Parts: "+string.Join(", ",live.Parts));
+                                }
+                                if(saved is not null)
+                                {
+                                    if(live is not null)ImGui.TextUnformatted("Cached timer: "+VoyageTimer(saved.ReturnTime));
+                                    ImGui.TextUnformatted($"Cached EXP: {saved.CurrentExp:N0} / {saved.NextLevelExp:N0}");
+                                    foreach(var part in saved.PartItems.Select((id,i)=>i<saved.PartNames.Length&&saved.PartNames[i].Length>0?saved.PartNames[i]:$"Item #{id}"))ImGui.TextUnformatted(part);
+                                    DrawSubmarineRoute(saved.Route,"Cached route");
+                                }
+                                ImGui.TreePop();
                             }
                             ImGui.TreePop();
                         }
-                        ImGui.TreePop();
+                        ImGui.PopID();
                     }
-                    ImGui.PopID();
+                    ImGui.TreePop();
                 }
                 ImGui.TreePop();
             }

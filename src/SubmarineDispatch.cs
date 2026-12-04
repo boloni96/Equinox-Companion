@@ -42,7 +42,7 @@ public sealed partial class Plugin
         public string Vessel = "", Order = "";
         public uint[] Points = [];
         public int Point, Sent;
-        public bool RoutePrepared;
+        public bool RoutePrepared, HadSkippedVessel;
         public DateTimeOffset DepartureSent;
         public uint DepartureTerritory;
         public DateTimeOffset? MenusClosedSince;
@@ -374,8 +374,7 @@ public sealed partial class Plugin
                     if (estateTravelStatus.Contains("Blocked-route recovery", StringComparison.OrdinalIgnoreCase)
                         && fleetTour is { RunningFleet: true } tour && tour.Retried.Add(run.Fc))
                     {
-                        tour.Stops.Enqueue(tour.Stops.Peek());
-                        tour.Total++;
+                        QueueFleetReturn(tour, tour.Stops.Peek());
                         EndFleet("Workshop approach blocked · queued one retry after remaining stops");
                     }
                     else EndFleet("Skipped workshop · " + estateTravelStatus);
@@ -417,6 +416,7 @@ public sealed partial class Plugin
                 var i = choices.FindIndex(choice => string.Equals(choice.Trim().TrimEnd('.'), label.Trim().TrimEnd('.'), StringComparison.OrdinalIgnoreCase));
                 if (menu == null || i < 0)
                     return false;
+                if (FleetChoiceEnabled(menu, i) != true) return false;
                 SelectTravelChoice(menu, i);
                 fleetNext = now.AddSeconds(1);
                 return true;
@@ -469,6 +469,13 @@ public sealed partial class Plugin
                 if (menu == null && SellerAddon("AirShipExplorationResult") == null)
                 {
                     if (!HelperInCutscene()) Step(FleetStep.Panel, "Reopening the voyage control panel");
+                    return;
+                }
+                int management = choices.FindIndex(c => c.Trim().TrimEnd('.').Equals("Submersible management", StringComparison.OrdinalIgnoreCase));
+                if (FleetChoiceEnabled(menu, management) == false)
+                {
+                    RecordFleetAccess(run.Fc, launch: false);
+                    EndFleet("Skipped workshop · submersible management unavailable on this character");
                     return;
                 }
                 if (Choose("Submersible management"))
@@ -543,6 +550,7 @@ public sealed partial class Plugin
                         }
                         if (fleetTour is { RunningFleet: true } tour && tour.Stops.TryPeek(out var target) && target.FcId == run.Fc)
                         {
+                            if (!run.HadSkippedVessel && !run.RegistrationBlocked) tour.FinishedCompanies.Add(run.Fc);
                             long next = long.MaxValue;
                             foreach (ref var sub in fleet->Submersible.Data)
                                 if (sub.RegisterTime != 0 && sub.ReturnTime > now.ToUnixTimeSeconds() && Order(run.Fc, sub.NameString) != "Off")
@@ -591,6 +599,7 @@ public sealed partial class Plugin
                         if (fleetSceneArmed) ResetWorkshopCutscene();
                         run.Sent++;
                         RefreshFleetBudget(now);
+                        RecordFleetAccess(run.Fc, launch: true);
                         var actual = v.CurrentExplorationPoints.ToArray().Where(id => id > 0).Select(id => (uint)id).ToArray();
                         string Route(uint[] ids) => string.Join(" → ", ids.Select(id => Sector(id).Location.ToString()));
                         var receipt = $"Dispatched · {run.Order} · recorded route: " + (actual.Length > 0 ? Route(actual) : "unavailable");
@@ -639,6 +648,13 @@ public sealed partial class Plugin
                 }
 
                 if (menu == null) return;
+                int deployIndex = choices.FindIndex(c => c.Trim().TrimEnd('.').Equals("Deploy submersible on subaquatic voyage", StringComparison.OrdinalIgnoreCase));
+                if (FleetChoiceEnabled(menu, deployIndex) == false)
+                {
+                    RecordFleetAccess(run.Fc, launch: false);
+                    SkipFleetVessel(run, "Deployment action unavailable for this character and vessel");
+                    return;
+                }
                 if (!run.RoutePrepared)
                 {
                     if (!FleetBagsLoaded()) return;

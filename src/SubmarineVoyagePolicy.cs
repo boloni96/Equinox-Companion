@@ -4,6 +4,11 @@ internal enum RepairBudget { Unknown, Insufficient, Funded }
 
 internal static class SubmarineVoyagePolicy
 {
+    internal static int RoleOrder(SharedCharacter character) => SharedCharacterGrouping.Group(character) switch
+    {
+        "Regulars" => 0, "Floaters" => 1, _ => 2
+    };
+
     // Known sector discovery relationships from AutoRetainer's VoyageCalculator/Unlocks.
     // Unknown relationships and map placeholders are excluded.
     private static readonly (byte Child, byte Parent)[] DiscoveryRoutes =

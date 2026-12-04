@@ -19,6 +19,8 @@ public static class SubmarineSupplyStatus
         $"Cached supplies imported {DisplayTime.Local(s.At)} · game observation time unknown";
 }
 
+public sealed record FleetAccess(bool? Launch = null, int? ChestMask = null);
+
 public sealed record FleetChestPage(DateTimeOffset At, int Tanks, int Kits)
 {
     public static FleetChestPage From(DateTimeOffset at, StorageStack[] stacks) =>
