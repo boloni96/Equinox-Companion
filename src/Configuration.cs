@@ -147,6 +147,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool NotifyPlantingUnavailable { get; set; } = true;
     public bool NotifyBrowserErrors { get; set; } = true;
     public Dictionary<string,FleetChestPage> FleetChestPages { get; set; } = new();
+    public Dictionary<string,byte[]> FleetUnlockedSectors { get; set; } = new();
     public int FleetVoyagesPerRepair { get; set; } = 1;
     public bool NotifySubmarines { get; set; } = true;
     public bool NotifyGardenCare { get; set; } = true;

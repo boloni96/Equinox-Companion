@@ -37,7 +37,7 @@ public sealed partial class Plugin
                 if (sub.RegisterTime == 0 || string.IsNullOrWhiteSpace(name) || run.BeforeRegistration.Contains(name)) continue;
                 config.VoyageOrders[run.Fc + "/" + name] = "Level up + unlock";
                 LogVoyage(name, $"Registered · {run.RegistrationCost} Dive Credit(s) · Level up + unlock");
-                ObserveActivities(now);
+                RefreshFleetBudget(now);
                 step(FleetStep.Select, "Checking the updated submarine roster");
                 return;
             }

@@ -13,7 +13,7 @@ public static class SubmarineSupplyStatus
         if(direct is not null&&direct.Data.FcId==fcId&&Valid(direct.Data))return new(direct.Data.Ceruleum,direct.Data.RepairKits,direct.Data.InventorySpace,direct.Data.InventoryCapacity,direct.ObservedAt,true);
         return cached?.Data.FcId==fcId?new(cached.Data.Ceruleum,cached.Data.RepairKits,cached.Data.InventorySpace,null,cached.ImportedAt,false):null;
     }
-    public static string Summary(SubmarineSupplyView? s) => s is null?"Supplies not recorded":$"Tanks: {s.Ceruleum?.ToString()??"?"} · Repairs: {s.RepairKits?.ToString()??"?"} · Bag space: {s.InventorySpace?.ToString()??"?"}"+(s.InventoryCapacity is {} cap?$"/{cap}":"");
+    public static string Summary(SubmarineSupplyView? s) => s is null?"Supplies not recorded":$"C.T: {s.Ceruleum?.ToString()??"?"} · R.K: {s.RepairKits?.ToString()??"?"} · i: {s.InventorySpace?.ToString()??"?"}"+(s.InventoryCapacity is {} cap?$"/{cap}":"");
     public static string Freshness(SubmarineSupplyView s,DateTimeOffset now) => s.Observed?
         $"Supplies observed {DisplayTime.Local(s.At)}"+(now-s.At>=TimeSpan.FromHours(24)?" · older reading; log in to refresh":" · last recorded reading"):
         $"Cached supplies imported {DisplayTime.Local(s.At)} · game observation time unknown";

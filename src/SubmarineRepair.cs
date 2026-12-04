@@ -47,6 +47,7 @@ public sealed partial class Plugin
             if (item == null || item->ItemId != run.RepairItem) return;
             if (prompt == null && item->Condition > 0)
             {
+                RefreshFleetBudget(now);
                 LogVoyage(run.Vessel, "Repaired " + DataManager.GetExcelSheet<Item>().GetRow(run.RepairItem).Name.ExtractText());
                 step(FleetStep.Repair, "Checking remaining components");
                 return;

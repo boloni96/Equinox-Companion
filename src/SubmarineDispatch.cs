@@ -109,6 +109,7 @@ public sealed partial class Plugin
                 if (ImGui.Selectable(option, mode == option))
                 {
                     config.VoyageOrders[fc + "/" + vessel] = option;
+                    voyageBudgetText.Clear();
                     SaveConfiguration();
                 }
 
@@ -589,7 +590,7 @@ public sealed partial class Plugin
                     {
                         if (fleetSceneArmed) ResetWorkshopCutscene();
                         run.Sent++;
-                        ObserveActivities(now);
+                        RefreshFleetBudget(now);
                         var actual = v.CurrentExplorationPoints.ToArray().Where(id => id > 0).Select(id => (uint)id).ToArray();
                         string Route(uint[] ids) => string.Join(" → ", ids.Select(id => Sector(id).Location.ToString()));
                         var receipt = $"Dispatched · {run.Order} · recorded route: " + (actual.Length > 0 ? Route(actual) : "unavailable");
@@ -774,13 +775,16 @@ public sealed partial class Plugin
         }
     }
 
-    private bool AvailableRoute(uint[] points, int rank)
+    private bool AvailableRoute(uint[] points, int rank) =>
+        AvailableRoute(points, rank, HousingManager.IsSubmarineExplorationUnlocked);
+
+    private bool AvailableRoute(uint[] points, int rank, Func<byte,bool> unlocked)
     {
         var sheet = DataManager.GetExcelSheet<SubmarineExploration>();
         uint? map = null;
         foreach (var id in points)
         {
-            if (id is 0 or > 255 || !sheet.TryGetRow(id, out var row) || row.StartingPoint || row.RankReq > rank || !HousingManager.IsSubmarineExplorationUnlocked((byte)id) || map.HasValue && map != row.Map.RowId)
+            if (id is 0 or > 255 || !sheet.TryGetRow(id, out var row) || row.StartingPoint || row.RankReq > rank || !unlocked((byte)id) || map.HasValue && map != row.Map.RowId)
                 return false;
             map = row.Map.RowId;
         }

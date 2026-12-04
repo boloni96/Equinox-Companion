@@ -178,7 +178,7 @@ public sealed partial class Plugin
                         DrawCharacterTravel(c);
                         if(status.Level>=2)ImGui.TextWrapped(status.Text);
                         ImGui.TextDisabled(SubmarineSupplyStatus.Summary(supply));
-                        if(ImGui.IsItemHovered())ImGui.SetTooltip(supply is null?"Open the workshop to record supplies.":SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow));
+                        if(ImGui.IsItemHovered())ImGui.SetTooltip("C.T = Ceruleum Tanks · R.K = Magitek Repair Materials · i = free inventory slots\n"+(supply is null?"Open the workshop to record supplies.":SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
                         if (c.FcMember != false) DrawCharacterVoyageBudget(c, index, supply, observed, cache);
                         var fcIconSize=ImGui.GetFontSize()*1.5f;
                         GardenImage("assets/category-icons/free-company.png",ImGui.GetCursorScreenPos(),new System.Numerics.Vector2(fcIconSize));

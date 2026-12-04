@@ -5,20 +5,35 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private readonly Dictionary<string,(DateTimeOffset Until,string Text)> voyageBudgetText = new();
+    private void RefreshFleetBudget(DateTimeOffset now)
+    {
+        nextFleetUnlockRead = default;
+        voyageBudgetText.Clear();
+        ObserveSafely("voyage budget", () => ObserveActivities(now));
+    }
+
+    private SubmarineDisplayIndex? budgetIndex;
+    private readonly Dictionary<string,uint[]> budgetRoutes = new();
+    private readonly Dictionary<string,(DateTimeOffset Until,(string Text,string Tip) Budget)> voyageBudgetText = new();
     private void DrawCharacterVoyageBudget(SharedCharacter character, SubmarineDisplayIndex index, SubmarineSupplyView? bags,
         SharedVoyage? observed, SharedCachedVoyage? cache)
     {
+        if (!ReferenceEquals(budgetIndex, index))
+        {
+            voyageBudgetText.Clear();
+            budgetIndex = index;
+        }
         var now = DateTimeOffset.UtcNow;
         if (!voyageBudgetText.TryGetValue(character.Id, out var summary) || now >= summary.Until)
         {
             summary = (now.AddSeconds(2), CharacterVoyageBudget(character, index, bags, observed, cache));
             voyageBudgetText[character.Id] = summary;
         }
-        ImGui.TextWrapped(summary.Text);
+        ImGui.TextWrapped(summary.Budget.Text);
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip(summary.Budget.Tip);
     }
 
-    private string CharacterVoyageBudget(SharedCharacter character, SubmarineDisplayIndex index, SubmarineSupplyView? bags,
+    private (string Text,string Tip) CharacterVoyageBudget(SharedCharacter character, SubmarineDisplayIndex index, SubmarineSupplyView? bags,
         SharedVoyage? observed, SharedCachedVoyage? cache)
     {
         var pages = new List<FleetChestPage>();
@@ -31,9 +46,12 @@ public sealed partial class Plugin
             if (page != null) pages.Add(page);
         }
         int tanks = pages.Sum(p => p.Tanks), kits = pages.Sum(p => p.Kits);
-        string chest = pages.Count == 0 ? "FC chest unrecorded · open its item tabs to count supplies" :
-            $"Shared FC chest · {tanks:N0} tanks · {kits:N0} kits · {pages.Count}/5 item tabs recorded · oldest {DisplayTime.Local(pages.Min(p => p.At))}";
+        string chest = pages.Count == 0 ? "C.T (FC): ? · R.K (FC): ?" : $"C.T (FC): {tanks:N0} · R.K (FC): {kits:N0}";
+        string coverage = pages.Count == 0 ? "Open the FC chest item tabs to record supplies." :
+            $"Shared FC chest · {pages.Count}/5 item tabs recorded · oldest {DisplayTime.Local(pages.Min(p => p.At))}";
+        (string, string) Pending(string why) => (chest + "\nEst. voyages: ?", coverage + "\n" + why);
         var costs = new List<(int Fuel,int Repair)>();
+        var assumptions = new List<string>();
         var names = (observed?.Submarines.Select(s => s.Name) ?? []).Union(cache?.Data.Submarines.Select(s => s.Name) ?? []);
         foreach (var name in names)
         {
@@ -41,35 +59,67 @@ public sealed partial class Plugin
             if (mode == "Off") continue;
             var live = observed?.Submarines.FirstOrDefault(s => s.Name == name);
             var imported = cache?.Data.Submarines.FirstOrDefault(s => s.Name == name);
-            var route = ResolveVoyagePlan(mode);
-            if (route.Length == 0 && mode is ("Redeploy" or "Level up" or "Level up + unlock"))
+            int rank = live?.Rank ?? imported?.Rank ?? 0;
+            var parts = live?.Parts ?? imported?.PartItems.Select(id => (ushort)(id > 0 ?
+                DataManager.GetExcelSheet<Item>().GetRowOrDefault((uint)id)?.AdditionalData.RowId ?? 0u : 0u)).ToArray();
+            if (rank <= 0 || parts?.Length != 4 || parts.Any(id => id == 0 || !DataManager.GetExcelSheet<SubmarinePart>().TryGetRow(id, out _)))
+                return Pending($"Record {name}’s rank and equipped parts for {mode}.");
+            uint[] route;
+            if (mode == "Redeploy")
+            {
                 route = live?.Route.Where(p => p != 0).Select(p => (uint)p).ToArray()
                     ?? imported?.Route.Where(p => p > 0).Select(p => (uint)p).ToArray() ?? [];
-            var parts = live?.Parts.Select(p => (uint)p).ToArray() ?? imported?.PartItems.Select(id =>
-                id > 0 ? DataManager.GetExcelSheet<Item>().GetRowOrDefault((uint)id)?.AdditionalData.RowId ?? 0u : 0u).ToArray();
-            if (route.Length == 0 || parts?.Length != 4)
-                return chest + $"\nEstimate pending · record {name}’s route and equipped parts.";
+                if (route.Length == 0) return Pending($"{name} · Redeploy needs a previous route.");
+            }
+            else
+            {
+                if (!config.FleetUnlockedSectors.TryGetValue(character.FcId, out var unlocked))
+                    return Pending($"{name} · {mode}: visit this FC’s voyage panel to record unlocked sectors.");
+                var plan = ResolveVoyagePlan(mode);
+                if (bags?.Ceruleum is not int bagFuel) return Pending("Character inventory has not been recorded.");
+                int available = bagFuel + tanks;
+                var key = $"{mode}/{rank}/{string.Join(",",parts)}/{string.Join(",",plan)}/{Convert.ToHexString(unlocked)}/{available}";
+                if (!budgetRoutes.TryGetValue(key, out var forecast))
+                {
+                    var stats = FleetStats((uint)rank, parts);
+                    var sectors = unlocked.ToHashSet();
+                    if (mode is "Level up" or "Level up + unlock")
+                        forecast = SuggestFleetRoute(BuildFleetSuggestions((uint)rank, mode, sectors.Contains, parts), stats.Speed, stats.Range, available);
+                    else
+                        forecast = plan.Length is >= 1 and <= 5 && AvailableRoute(plan, rank, sectors.Contains)
+                            ? OrderFleetRoute(plan, stats.Speed, stats.Range) : [];
+                    if (budgetRoutes.Count >= 256) budgetRoutes.Clear();
+                    budgetRoutes[key] = forecast;
+                }
+                route = forecast;
+                if (route.Length == 0 && available == 0) return (chest + "\nEst. voyages: 0 · no recorded tanks", coverage);
+                if (route.Length == 0) return Pending($"{name} · {mode}: no feasible route with the recorded build, sectors and fuel.");
+            }
             int fuel = 0, repair = 0;
             foreach (uint id in route)
             {
                 var cost = DataManager.GetExcelSheet<SubmarineExploration>().GetRowOrDefault(id)?.CeruleumTankReq ?? 0;
-                if (cost <= 0) return chest + $"\nEstimate pending · unknown sector cost for {name}.";
+                if (cost <= 0) return Pending($"Unknown sector cost for {name}.");
                 fuel += cost;
             }
             foreach (uint id in parts)
             {
                 var cost = DataManager.GetExcelSheet<SubmarinePart>().GetRowOrDefault(id)?.RepairMaterials ?? 0;
-                if (cost <= 0) return chest + $"\nEstimate pending · unknown repair cost for {name}.";
+                if (cost <= 0) return Pending($"Unknown repair cost for {name}.");
                 repair += cost;
             }
             costs.Add((fuel, repair));
+            assumptions.Add($"{name} · {mode} · {string.Join(" → ", route.Select(id => Sector(id).Location.ToString()))} · {fuel} C.T");
+
         }
-        if (costs.Count == 0) return chest + "\nSelect a voyage mode for a submarine to estimate launches.";
+        if (costs.Count == 0) return Pending("Select a voyage mode for a submarine to estimate launches.");
         if (bags?.Ceruleum is not int carriedFuel || bags.RepairKits is not int carriedKits)
-            return chest + "\nVoyage estimate pending · character inventory unrecorded.";
+            return Pending("Character inventory has not been recorded.");
         var interval = Math.Clamp(config.FleetVoyagesPerRepair, 1, 100);
         var count = VoyageBudget.Count(costs, carriedFuel + tanks, carriedKits + kits, interval);
-        return chest + $"\nEstimated voyages: {count:N0} individual launches · {carriedFuel+tanks:N0} tanks and {carriedKits+kits:N0} kits recorded in total."
-            + $"\nPer fleet round: {costs.Sum(c => c.Fuel)} tanks for {costs.Count} launches. Budget {costs.Sum(c => c.Repair)} kits per {interval} round(s) for full repairs.";
+        string basis = pages.Count == 0 ? " · bags only" : pages.Count < 5 ? $" · {pages.Count}/5 FC tabs" : "";
+        return (chest + $"\nEst. voyages: {count:N0}{basis}",
+            coverage + $"\nBags + recorded FC tabs: {carriedFuel+tanks:N0} ceruleum tanks and {carriedKits+kits:N0} repair kits."
+            + $"\n{costs.Count} individual launches per round use {costs.Sum(c => c.Fuel)} tanks. Budget {costs.Sum(c => c.Repair)} kits per {interval} round(s) for full repairs.\n" + string.Join("\n", assumptions) + "\nProjection repeats these routes at current ranks and unlocks.");
     }
 }

@@ -69,7 +69,23 @@ public sealed partial class Plugin
 
     private sealed record VoyageSuggestion(uint Id, string Sector, string Goal, bool NewMap, int Experience, int Seconds);
 
-    private List<VoyageSuggestion> BuildFleetSuggestions(uint rank, string mode, params ushort[] parts)
+    private DateTimeOffset nextFleetUnlockRead;
+    private void ObserveFleetSectorUnlocks(string fc, DateTimeOffset now)
+    {
+        if (now < nextFleetUnlockRead || !IsVoyagePanel(Targets.Target)) return;
+        nextFleetUnlockRead = now.AddSeconds(5);
+        var unlocked = DataManager.GetExcelSheet<SubmarineExploration>()
+            .Where(s => !s.StartingPoint && s.RowId is > 0 and <= 255 && HousingManager.IsSubmarineExplorationUnlocked((byte)s.RowId))
+            .Select(s => (byte)s.RowId).ToArray();
+        if (unlocked.Length == 0 || config.FleetUnlockedSectors.TryGetValue(fc, out var old) && old.SequenceEqual(unlocked)) return;
+        config.FleetUnlockedSectors[fc] = unlocked;
+        SaveConfiguration();
+    }
+
+    private List<VoyageSuggestion> BuildFleetSuggestions(uint rank, string mode, params ushort[] parts) =>
+        BuildFleetSuggestions(rank, mode, HousingManager.IsSubmarineExplorationUnlocked, parts);
+
+    private List<VoyageSuggestion> BuildFleetSuggestions(uint rank, string mode, Func<byte,bool> unlocked, ushort[] parts)
     {
         var stats = FleetStats(rank, parts);
         var sheet = DataManager.GetExcelSheet<SubmarineExploration>();
@@ -78,11 +94,11 @@ public sealed partial class Plugin
         foreach (var s in sheet)
         {
             if (s.StartingPoint || s.RowId is 0 or > 255 || s.RankReq > rank ||
-                !HousingManager.IsSubmarineExplorationUnlocked((byte)s.RowId) || !ports.TryGetValue(s.Map.RowId,out var port)) continue;
+                !unlocked((byte)s.RowId) || !ports.TryGetValue(s.Map.RowId,out var port)) continue;
             var leg = FleetLeg(port,s,stats.Speed);
             if (leg.Distance > stats.Range) continue;
             var children = SubmarineVoyagePolicy.DiscoveryChildren(s.RowId)
-                .Where(id => !HousingManager.IsSubmarineExplorationUnlocked((byte)id)).Select(Sector).ToArray();
+                .Where(id => !unlocked((byte)id)).Select(Sector).ToArray();
             var nextMap = children.FirstOrDefault(c => c.Map.RowId != s.Map.RowId);
             var goal = nextMap.RowId != 0 ? "Next map · " + nextMap.Map.Value.Name.ToString() :
                 string.Join(", ", children.Select(c => c.Destination.ToString()));

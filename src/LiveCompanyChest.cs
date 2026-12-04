@@ -48,6 +48,7 @@ public sealed partial class Plugin
                     old.Kits != reading.Kits || now - old.At >= TimeSpan.FromMinutes(5))
                 {
                     config.FleetChestPages[key] = reading;
+                    voyageBudgetText.Clear();
                     SaveConfiguration();
                 }
             }

@@ -31,6 +31,7 @@ public sealed partial class Plugin
 
     private void FinishFleetRestock(FleetRun run, DateTimeOffset now, string reason)
     {
+        RefreshFleetBudget(now);
         ReleaseFleetChest(run);
         if (workshopWalking) { StopIndependentWalk("FC chest restock ended"); workshopWalking = false; }
         var counts = new List<string>();
