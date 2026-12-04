@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Numerics;
+using Dalamud.Game.Network.Structures;
 using Dalamud.Bindings.ImGui;
 namespace EquinoxCompanion;
 
@@ -16,6 +18,7 @@ public sealed partial class Plugin
         internal int Failures;
     }
     private readonly List<ShoppingEntry> marketShoppingEntries = [];
+    private readonly ConcurrentQueue<(uint ItemId, uint Quantity)> shoppingPurchases = new();
     private bool marketShoppingMode;
     private string marketImportText = "", marketImportError = "";
     private CancellationTokenSource? marketShoppingCancellation;
@@ -37,8 +40,31 @@ public sealed partial class Plugin
     private void RestoreMarketShopping()
     {
         foreach(var request in (config.MarketShoppingItems ?? []).Take(MarketShopping.MaxItems))
-            if(request is not null && !string.IsNullOrWhiteSpace(request.Name) && request.Quantity is > 0 and <= MarketShopping.MaxQuantity)
+            if(request is not null && !string.IsNullOrWhiteSpace(request.Name) && request.Quantity is >= 0 and <= MarketShopping.MaxQuantity)
                 marketShoppingEntries.Add(new(request));
+    }
+    private void RecordShoppingPurchase(IMarketBoardPurchase purchase)
+    {
+        var itemId = purchase.CatalogId % 1_000_000;
+        if(itemId != 0 && purchase.ItemQuantity > 0)
+            shoppingPurchases.Enqueue((itemId, purchase.ItemQuantity));
+    }
+    private void ApplyShoppingPurchases()
+    {
+        var changed = false;
+        while(shoppingPurchases.TryDequeue(out var purchase))
+        {
+            var entry = marketShoppingEntries.FirstOrDefault(e => e.Request.Quantity > 0 &&
+                (e.ItemId == purchase.ItemId || (!e.Resolved &&
+                 string.Equals(e.Request.Name, SearchItemName(purchase.ItemId), StringComparison.OrdinalIgnoreCase))));
+            if(entry is null) continue;
+            var remaining = (int)Math.Max(0L, (long)entry.Request.Quantity - purchase.Quantity);
+            entry.Request = entry.Request with { Quantity = remaining };
+            entry.Plans = MarketShopping.Plans(entry.Result?.Listings ?? [], remaining);
+            entry.Due = default;
+            changed = true;
+        }
+        if(changed) SaveMarketShopping();
     }
     private void SaveMarketShopping()
     {
@@ -141,7 +167,7 @@ public sealed partial class Plugin
         {
             marketShoppingCursor %= marketShoppingEntries.Count;
             var entry = marketShoppingEntries[marketShoppingCursor++];
-            if(entry.ItemId == 0 || !marketableIds.Contains(entry.ItemId) || now < entry.Due) continue;
+            if(entry.Request.Quantity == 0 || entry.ItemId == 0 || !marketableIds.Contains(entry.ItemId) || now < entry.Due) continue;
             var selected = marketWorlds?.FirstOrDefault(w => w.Id == marketWorld) ?? default;
             var id = entry.ItemId; var region = marketWorld == 0 ? marketRegion : selected.Region;
             var quality = marketQuality; var world = marketWorld; var worldName = selected.Name ?? "";
@@ -174,7 +200,7 @@ public sealed partial class Plugin
             {
                 var entry = marketShoppingEntries[i]; ImGui.PushID(i);
                 var best = entry.Plans.FirstOrDefault(x => x.Complete);
-                var summary = best is not null ? $" · est. {best.Cost:N0} gil · {best.World}" : entry.Plans.Length > 0 ? " · partial stock" : " · " + entry.Status;
+                var summary = entry.Request.Quantity == 0 ? " · Complete" : best is not null ? $" · est. {best.Cost:N0} gil · {best.World}" : entry.Plans.Length > 0 ? " · partial stock" : " · " + entry.Status;
                 if(entry.ItemId != 0) summary = " · " + MarketSourceLabel(entry.ItemId) + summary;
                 if(marketShoppingExpand is {} expanded) ImGui.SetNextItemOpen(expanded, ImGuiCond.Always);
                 var open = ImGui.TreeNodeEx("##ShoppingItem", ImGuiTreeNodeFlags.None);
@@ -187,9 +213,9 @@ public sealed partial class Plugin
                     if(ImGui.InputInt("Needed", ref quantity) && quantity is > 0 and <= MarketShopping.MaxQuantity)
                     { entry.Request = entry.Request with { Quantity = quantity }; entry.Plans = MarketShopping.Plans(entry.Result?.Listings ?? [], quantity); SaveMarketShopping(); }
                     ImGui.SameLine(); var remove = ImGui.SmallButton("Remove item");
-                    ImGui.TextWrapped(entry.Status);
+                    ImGui.TextWrapped(entry.Request.Quantity == 0 ? "Complete" : entry.Status);
                     DrawMarketItemSources(entry.ItemId, entry.Request.Name);
-                    if(entry.Result is {} result)
+                    if(entry.Request.Quantity > 0 && entry.Result is {} result)
                     {
                         if(result.FailedRegions.Length > 0) ImGui.TextWrapped("Unavailable / possibly older: " + string.Join(", ", result.FailedRegions));
                         ImGui.TextDisabled("Stock shown is limited to the returned 100 listings per queried region/world.");

@@ -47,6 +47,7 @@ public sealed partial class Plugin
         marketRefreshChoice = config.MarketRefreshSeconds == 15 ? 0 : config.MarketRefreshSeconds == 60 ? 2 : 1;
         marketWindow = new(this); windows.AddWindow(marketWindow);
         RestoreMarketShopping();
+        MarketBoard.ItemPurchased += RecordShoppingPurchase;
         marketCommandRegistered = Commands.AddHandler("/whereischeap", new CommandInfo((_, args) => OpenMarketSearch(args)) { HelpMessage = "Find cheapest recorded market listings: /whereischeap item name or ID. Opens a separate window." });
         if(!marketCommandRegistered) Log.Warning("/whereischeap is already registered. Use /equinox cheap instead.");
     }
@@ -185,6 +186,8 @@ public sealed partial class Plugin
             if(ImGui.Button("Refresh now")) StartMarketSearch(preserveResults: true, force: true);
             ImGui.EndDisabled(); ImGui.SameLine();
             ImGui.TextUnformatted(marketSelectedName); CopyTextOnClick(marketSelectedName);ItemRightClick(marketSelectedId);
+            ImGui.SameLine();
+            if(ImGui.SmallButton("Copy name")) ImGui.SetClipboardText(marketSelectedName);
             ImGui.SameLine();
             if(ImGui.Button("Sources")) ImGui.OpenPopup("MarketSourceDetails");
             if(ImGui.IsItemHovered()) ImGui.SetTooltip(MarketSourceLabel(marketSelectedId));

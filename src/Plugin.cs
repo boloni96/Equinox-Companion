@@ -400,6 +400,7 @@ public sealed partial class Plugin : IDalamudPlugin
         if (faulted) return;
         perf = System.Diagnostics.Stopwatch.GetTimestamp();
         UpdateAutoRetainer(now);
+        ApplyShoppingPurchases();
         TickFleetTour(now);
         TickFleet(now);
         UpdateFleetChat(now);
@@ -1361,6 +1362,8 @@ public sealed partial class Plugin : IDalamudPlugin
         itemDeliveryClient.Dispose();
         DisposeEquinoxMarket();
         if (titleLoginProbe.Active) StopTitleLoginCheck("Login check stopped because Companion is unloading.");
+        MarketBoard.ItemPurchased -= RecordShoppingPurchase;
+        ApplyShoppingPurchases();
         DisposeMaintenanceNotices();
         CancelMarketShopping();
         catalogueQuests?.Dispose(); catalogueHair?.Dispose();
