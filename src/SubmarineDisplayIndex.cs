@@ -3,6 +3,7 @@ namespace EquinoxCompanion;
 public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direct,
     Dictionary<string,SharedCachedVoyage> Caches,Dictionary<string,SharedSubmarineSupplies> Supplies)
 {
+    public Dictionary<string,FleetChestPage> ChestPages { get; private init; } = new();
     public Dictionary<string,SharedCachedVoyage> CompanyCaches {get;}=Caches.Values
         .Where(c=>!string.IsNullOrWhiteSpace(c.Data.FcId)&&c.Data.FcId!="0"&&c.Data.Submarines.Length>0)
         .GroupBy(c=>c.Data.FcId).ToDictionary(g=>g.Key,g=>g.MaxBy(c=>c.ImportedAt)!);
@@ -56,7 +57,11 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
         foreach(var v in roster?.CachedVoyages??[])Cache(v);
         foreach(var v in roster?.SubmarineSupplies??[])Supply(v);
         var names=new Dictionary<string,string>();
+        var chest = new Dictionary<string,FleetChestPage>();
         foreach(var e in history){
+            if (e.Storage is { Stacks: {} stacks } storage && storage.Key.StartsWith("fc:", StringComparison.Ordinal)
+                && (!chest.TryGetValue(storage.Key, out var previous) || e.At > previous.At))
+                chest[storage.Key] = FleetChestPage.From(e.At, stacks);
             if(e.Character?.FreeCompany is {} fc)names[fc.Id]=fc.Name;
             if(e.Voyage is {} v)Voyage(new(v.FcId,"Free Company",e.At,v.Submarines,v.Slots));
             if(e.CachedVoyage is null&&e.Supplies is null)continue;
@@ -66,6 +71,6 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
         }
         foreach(var (id,v) in direct.ToArray())if(v.FcName=="Free Company"&&names.TryGetValue(id,out var name))direct[id]=v with {FcName=name};
         foreach(var (id,v) in caches.ToArray())if(v.FcName==v.Data.FcId&&names.TryGetValue(v.Data.FcId,out var name))caches[id]=v with {FcName=name};
-        return new(direct,caches,supplies);
+        return new(direct,caches,supplies) { ChestPages = chest };
     }
 }

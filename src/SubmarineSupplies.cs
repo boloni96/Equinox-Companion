@@ -18,3 +18,35 @@ public static class SubmarineSupplyStatus
         $"Supplies observed {DisplayTime.Local(s.At)}"+(now-s.At>=TimeSpan.FromHours(24)?" · older reading; log in to refresh":" · last recorded reading"):
         $"Cached supplies imported {DisplayTime.Local(s.At)} · game observation time unknown";
 }
+
+public sealed record FleetChestPage(DateTimeOffset At, int Tanks, int Kits)
+{
+    public static FleetChestPage From(DateTimeOffset at, StorageStack[] stacks) =>
+        new(at, stacks.Where(s => s.ItemId == 10155).Sum(s => s.Quantity),
+                stacks.Where(s => s.ItemId == 10373).Sum(s => s.Quantity));
+}
+
+public static class VoyageBudget
+{
+    // Rotate through the fleet in roster order. Reserve one full service for
+    // each vessel at the start of each block of voyages assigned to that vessel.
+    public static int Count(IReadOnlyList<(int Fuel, int Repair)> costs, int fuel, int kits, int interval)
+    {
+        if (costs.Count == 0 || costs.Any(c => c.Fuel <= 0 || c.Repair <= 0) || interval < 1 || fuel < 0 || kits < 0) return 0;
+        int low = 0, high = fuel / costs.Min(c => c.Fuel);
+        while (low < high)
+        {
+            int count = low + (int)(((long)high - low + 1) / 2);
+            long tanks = 0, repairs = 0;
+            for (int i = 0; i < costs.Count; i++)
+            {
+                long voyages = count / costs.Count + (i < count % costs.Count ? 1 : 0);
+                tanks += voyages * costs[i].Fuel;
+                repairs += ((voyages + interval - 1) / interval) * costs[i].Repair;
+            }
+            if (tanks <= fuel && repairs <= kits) low = count;
+            else high = count - 1;
+        }
+        return low;
+    }
+}

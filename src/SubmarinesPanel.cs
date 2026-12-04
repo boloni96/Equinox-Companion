@@ -87,6 +87,7 @@ public sealed partial class Plugin
             }
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Auto Submarines uses Dive Credits and four Shark-class parts from the character’s bags for an unlocked slot. New vessels use Level up + unlock.");
             ImGui.TextWrapped("Reserve reminders for recorded fleets");
+            DrawCommittedInteger("Estimated voyages per full repair",config.FleetVoyagesPerRepair,1,100,v=>config.FleetVoyagesPerRepair=v);
             DrawCommittedInteger("Ceruleum reserve",config.SubmarineFuelReserve,1,100000,v=>config.SubmarineFuelReserve=v);
             DrawCommittedInteger("Repair-kit reserve",config.SubmarineRepairReserve,1,100000,v=>config.SubmarineRepairReserve=v);
             DrawCommittedInteger("Free inventory slots reserve",config.SubmarineSpaceReserve,1,140,v=>config.SubmarineSpaceReserve=v);
@@ -178,6 +179,7 @@ public sealed partial class Plugin
                         if(status.Level>=2)ImGui.TextWrapped(status.Text);
                         ImGui.TextDisabled(SubmarineSupplyStatus.Summary(supply));
                         if(ImGui.IsItemHovered())ImGui.SetTooltip(supply is null?"Open the workshop to record supplies.":SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow));
+                        if (c.FcMember != false) DrawCharacterVoyageBudget(c, index, supply, observed, cache);
                         var fcIconSize=ImGui.GetFontSize()*1.5f;
                         GardenImage("assets/category-icons/free-company.png",ImGui.GetCursorScreenPos(),new System.Numerics.Vector2(fcIconSize));
                         ImGui.Dummy(new System.Numerics.Vector2(fcIconSize));ImGui.SameLine();

@@ -40,6 +40,17 @@ public sealed partial class Plugin
                 .Select(g=>new StorageStack(g.Key.Item,g.Sum(s=>s.Quantity),g.Key.Hq,SearchItemName(g.Key.Item),g.Select(s=>new StoragePosition(s.Slot+1,s.Quantity)).ToArray())).ToArray();
             // Keep empty snapshots too: zero replaces the previous page, never merges with it.
             liveChestRecords[identity]=(now,stacks);
+            if (page is >= 20000 and <= 20004)
+            {
+                var key = $"fc:{company}:{page}";
+                var reading = FleetChestPage.From(now, stacks);
+                if (!config.FleetChestPages.TryGetValue(key, out var old) || old.Tanks != reading.Tanks ||
+                    old.Kits != reading.Kits || now - old.At >= TimeSpan.FromMinutes(5))
+                {
+                    config.FleetChestPages[key] = reading;
+                    SaveConfiguration();
+                }
+            }
             if(config.SyncCollections){
                 var actor=ReadActor();
                 if(SyncValidation.ActorReady(actor)){
