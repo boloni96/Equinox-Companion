@@ -2,9 +2,10 @@ using Dalamud.Bindings.ImGui;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private static void DrawOrganizerItemName(string name)
+    private void DrawOrganizerItemName(uint itemId, string name)
     {
         ImGui.TextUnformatted(name);
+        ItemRightClick(itemId);
         if(ImGui.IsItemClicked(ImGuiMouseButton.Left))ImGui.SetClipboardText(name);
     }
     private static void DrawOrganizerMissing(PreparationRow row)
@@ -26,7 +27,7 @@ public sealed partial class Plugin
             PreparationCoverage.Missing=>row.MissingIngredients.Length>0?"Red · missing ingredients for crafting":"Red · missing material",
             _=>"Grey · incomplete stock records; verify shortage"};
         var missing=row.MissingIngredients.Length>0?"\nMissing ingredients: "+string.Join(", ",row.MissingIngredients):"";
-        return state+missing+$"\nRequested directly: {row.RequestedQuantity:N0} · used by other crafts: {row.Required-row.RequestedQuantity:N0}\n"+$"Click to copy {row.Name}\nRequired: {row.Required:N0} · bags used: {row.Bags:N0} · stored used: {row.Retainers:N0}\nTo craft: {row.CraftQuantity:N0} · still missing: {row.Missing:N0}\n"+use+
+        return state+missing+$"\nRequested directly: {row.RequestedQuantity:N0} · used by other crafts: {row.Required-row.RequestedQuantity:N0}\n"+$"Left-click to copy {row.Name} · Right-click for item options\nRequired: {row.Required:N0} · bags used: {row.Bags:N0} · stored used: {row.Retainers:N0}\nTo craft: {row.CraftQuantity:N0} · still missing: {row.Missing:N0}\n"+use+
             (CrystalStorage.IsItem(row.ItemId)?"\nCrystals are consumed across all planned crafts. Queue totals can exceed the 9,999 carrying limit.":"")+
             (!row.Complete?"\nStorage records are incomplete; verify before buying.":"");
     }

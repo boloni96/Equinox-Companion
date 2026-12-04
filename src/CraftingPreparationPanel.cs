@@ -71,7 +71,7 @@ public sealed partial class Plugin
         foreach(var r in rows){
             ImGui.TableNextRow();
             OrganizerMaterialRow(r.Coverage);
-            ImGui.TableNextColumn();DrawOrganizerItemName(r.Name);if(ImGui.IsItemHovered())ImGui.SetTooltip(OrganizerMaterialDetails(r));
+            ImGui.TableNextColumn();DrawOrganizerItemName(r.ItemId, r.Name);if(ImGui.IsItemHovered())ImGui.SetTooltip(OrganizerMaterialDetails(r));
             ImGui.TableNextColumn();ImGui.TextUnformatted(r.Required.ToString());ImGui.TableNextColumn();ImGui.TextUnformatted(r.Bags.ToString());ImGui.TableNextColumn();ImGui.TextUnformatted(r.Retainers.ToString());ImGui.TableNextColumn();ImGui.TextUnformatted(r.CraftQuantity.ToString());ImGui.TableNextColumn();DrawOrganizerMissing(r);
         }
         ImGui.EndTable();
