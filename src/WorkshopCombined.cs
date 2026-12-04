@@ -30,7 +30,8 @@ public sealed partial class Plugin
     {
         if(workshopCombinedStage==0)return;
         try{
-            if(!config.EnableWorkshop||!config.EnableRetriever||(!config.WorkshopWithdrawAndDeliver&&!workshopChestDeposit)||!Player.IsLoaded||Player.ContentId!=workshopWithdrawalCharacter||Player.CurrentWorld.RowId!=workshopWithdrawalWorld||WorkshopHouse()!=workshopCombinedHouse||Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51])throw new InvalidOperationException("Character, workshop, world or settings changed.");
+            var deliveryDisabled = !workshopWithdrawOnly && (!config.EnableWorkshop || (!config.WorkshopWithdrawAndDeliver && !workshopChestDeposit));
+            if(deliveryDisabled||!config.EnableRetriever||!Player.IsLoaded||Player.ContentId!=workshopWithdrawalCharacter||Player.CurrentWorld.RowId!=workshopWithdrawalWorld||WorkshopHouse()!=workshopCombinedHouse||Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51])throw new InvalidOperationException("Character, workshop, world or settings changed.");
             if(sellerRun.Running||TraderRunning||organizeRunning||chestRunning&&workshopCombinedStage!=5||retainerGilRunning||gearRouting||armoireRunning||gardenCareRun?.Running==true||gardenAutoPlantPlan!=null||gardenTendRoute!=null||nativeWorldTrip!=null||nativeHousingTrip!=null)throw new InvalidOperationException("Another routine took control.");
             if(now>workshopCombinedDeadline)throw new InvalidOperationException("Combined workshop step timed out. Queue preserved.");
             if(workshopCombinedStage is 4 or 5){TickWorkshopChest(now);return;}
@@ -46,23 +47,31 @@ public sealed partial class Plugin
                 if(leave<0)throw new InvalidOperationException("Close the current conversation before resuming.");
                 SelectTravelChoice(menu,leave);return;
             }
-            if(SellerAddon("RetainerList")!=null){CloseSellerAddon("RetainerList");return;}
+            if(SellerAddon("RetainerList")!=null){
+                if(workshopWithdrawOnly && workshopCombinedStage==1) BeginWorkshopRetainerBatch(now);
+                else CloseSellerAddon("RetainerList");
+                return;
+            }
             var self=Objects.LocalPlayer;if(self==null)return;
             var bell=workshopCombinedStage==1;
             var target=Objects.Where(o=>o.IsTargetable&&(o.ObjectKind is ObjectKind.EventObj or ObjectKind.EventNpc)&&
                 (bell?string.Equals(DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>(Dalamud.Game.ClientLanguage.English).GetRowOrDefault(o.BaseId)?.Singular.ToString(),"summoning bell",StringComparison.OrdinalIgnoreCase):
                 o.BaseId==2007821||string.Equals(o.Name.TextValue,"Fabrication Station",StringComparison.OrdinalIgnoreCase)))
                 .OrderBy(o=>Vector3.DistanceSquared(self.Position,o.Position)).FirstOrDefault();
-            if(target==null)throw new InvalidOperationException(bell?"No summoning bell found in this workshop.":"Fabrication station not found.");
+            if(target==null)throw new InvalidOperationException(bell?"No summoning bell found nearby.":"Fabrication station not found.");
             var range=bell?4f:5f;
             if(!ApproachWorkshopTarget(target,range,now))return;
             if(bell){
-                workshopCombinedStage=2;workshopCombinedDeadline=now.AddMinutes(10);
-                workshopWithdrawals.Clear();workshopWithdrawals.Enqueue((workshopCombinedItems,workshopCombinedQuality));workshopWithdrawalPending=true;
-                StartNextWorkshopWithdrawal();
+                BeginWorkshopRetainerBatch(now);
             }else{
                 workshopCombinedStage=0;StartWorkshop(true,resumePrepared:true);
             }
-        }catch(Exception e){StopWorkshop("Withdraw + turn in stopped: "+e.Message);}
+        }catch(Exception e){StopWorkshop((workshopWithdrawOnly?"Withdrawal stopped: ":"Withdraw + turn in stopped: ")+e.Message);}
+    }
+    private void BeginWorkshopRetainerBatch(DateTimeOffset now)
+    {
+        workshopCombinedStage=2;workshopCombinedDeadline=now.AddMinutes(10);
+        workshopWithdrawals.Clear();workshopWithdrawals.Enqueue((workshopCombinedItems,workshopCombinedQuality));workshopWithdrawalPending=true;
+        StartNextWorkshopWithdrawal();
     }
 }

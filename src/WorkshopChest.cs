@@ -66,7 +66,7 @@ public sealed partial class Plugin
         }
         var self=Objects.LocalPlayer;if(self==null)return;
         var target=FindWorkshopChest(self.Position);
-        if(target==null)throw new InvalidOperationException("No FC chest found in this workshop.");
+        if(target==null)throw new InvalidOperationException("No FC chest found nearby. Resume withdrawal near a company chest.");
         if(!ApproachWorkshopTarget(target,4f,now))return;
         if(now<workshopChestInteraction)return;
         if(HousingInteract(target))workshopChestInteraction=now.AddSeconds(3);

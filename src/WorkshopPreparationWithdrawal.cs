@@ -9,8 +9,10 @@ public sealed partial class Plugin
     private void BeginWorkshopPreparationWithdrawal(bool turnIns,bool ingredients)
     {
         if(WorkshopUiBusy)throw new InvalidOperationException("Stop the active operation first.");
-        if(!config.EnableWorkshop||!config.WorkshopWithdrawAndDeliver||WorkshopHouse().Length==0||Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)
-            throw new InvalidOperationException("Enable workshop automation and Withdraw + turn in, then enter your home-world workshop.");
+        if(!Player.IsLoaded || Player.CurrentWorld.RowId != Player.HomeWorld.RowId)
+            throw new InvalidOperationException("Return to your home world to withdraw workshop materials.");
+        if(!config.EnableRetriever)
+            throw new InvalidOperationException("Enable the Organizer to withdraw workshop materials.");
         PrepareWorkshopMaterials();
         if(workshopPreparation==null)throw new InvalidOperationException(workshopPreparationNotice);
         var stock=retrievalStock.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,false))
