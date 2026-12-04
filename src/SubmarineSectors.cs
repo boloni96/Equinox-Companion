@@ -70,15 +70,18 @@ public sealed partial class Plugin
     private sealed record VoyageSuggestion(uint Id, string Sector, string Goal, bool NewMap, int Experience, int Seconds);
 
     private DateTimeOffset nextFleetUnlockRead;
+    private string? lastFleetUnlockFc;
     private void ObserveFleetSectorUnlocks(string fc, DateTimeOffset now)
     {
-        if (now < nextFleetUnlockRead || !IsVoyagePanel(Targets.Target)) return;
-        nextFleetUnlockRead = now.AddSeconds(5);
+        if (fc == lastFleetUnlockFc && now < nextFleetUnlockRead) return;
+        lastFleetUnlockFc = fc;
         var unlocked = DataManager.GetExcelSheet<SubmarineExploration>()
             .Where(s => !s.StartingPoint && s.RowId is > 0 and <= 255 && HousingManager.IsSubmarineExplorationUnlocked((byte)s.RowId))
             .Select(s => (byte)s.RowId).ToArray();
+        nextFleetUnlockRead = now.AddSeconds(unlocked.Length == 0 ? 1 : 5);
         if (unlocked.Length == 0 || config.FleetUnlockedSectors.TryGetValue(fc, out var old) && old.SequenceEqual(unlocked)) return;
         config.FleetUnlockedSectors[fc] = unlocked;
+        voyageBudgetText.Clear();
         SaveConfiguration();
     }
 

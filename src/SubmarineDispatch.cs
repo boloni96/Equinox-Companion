@@ -655,6 +655,7 @@ public sealed partial class Plugin
                     SkipFleetVessel(run, "Deployment action unavailable for this character and vessel");
                     return;
                 }
+                if (deployIndex >= 0) ObserveFleetSectorUnlocks(run.Fc, now);
                 if (!run.RoutePrepared)
                 {
                     if (!FleetBagsLoaded()) return;
@@ -720,6 +721,7 @@ public sealed partial class Plugin
 
             if (run.Step == FleetStep.Route)
             {
+                if (VoyageRouteOpen()) ObserveFleetSectorUnlocks(run.Fc, now);
                 var map = SellerAddon("SubmarineExplorationMapSelect");
                 var route = SellerAddon("AirShipExploration");
                 if (route == null && map != null)

@@ -189,7 +189,8 @@ public sealed partial class Plugin
         if (owned.Id == 0 || owned.Id == ulong.MaxValue || here.WorldId != owned.WorldId || here.WardIndex != owned.WardIndex || here.PlotIndex != owned.PlotIndex || here.TerritoryTypeId != owned.TerritoryTypeId) return;
         var fcId = CurrentSubmarineFc(actor);
         if (fcId is null) return;
-        ObserveFleetSectorUnlocks(fcId, now);
+        if (IsVoyagePanel(Targets.Target) || VoyageRouteOpen())
+            ObserveFleetSectorUnlocks(fcId, now);
         var subs = new List<SubmarineDetails>();
         for (var i=0;i<4;i++)
         {
