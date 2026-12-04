@@ -66,6 +66,12 @@ public sealed partial class Plugin
         SameLineIfFits(ButtonWidth("Options"));
         if(ImGui.SmallButton("Options"))ImGui.OpenPopup("submarine-options");
         if(ImGui.BeginPopup("submarine-options")){
+            var chat = config.NotifySubmarines;
+            if (ImGui.Checkbox("Submarine chat messages", ref chat))
+            {
+                config.NotifySubmarines = chat;
+                SaveConfiguration();
+            }
             var restock = config.RestockSubmarinesFromChest;
             if (ImGui.Checkbox("Restock tanks and repair kits from FC chest", ref restock))
             {

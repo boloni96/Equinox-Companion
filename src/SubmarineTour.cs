@@ -90,6 +90,7 @@ public sealed partial class Plugin
     private void LogVoyage(string vessel, string message)
     {
         var who = Player.IsLoaded ? Player.CharacterName : fleetTour?.Label ?? "Submarines";
+        AnnounceVoyageAction(who, vessel, message);
         fleetErrors = null;
         config.VoyageHistory.Add($"{DateTimeOffset.Now:g} · {who}{(vessel.Length > 0 ? " · " + vessel : "")} · {message}");
         if (config.VoyageHistory.Count > 200) config.VoyageHistory.RemoveRange(0, config.VoyageHistory.Count - 200);

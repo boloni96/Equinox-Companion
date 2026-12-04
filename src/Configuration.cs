@@ -146,6 +146,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool NotifyFashionLink { get; set; } = true;
     public bool NotifyPlantingUnavailable { get; set; } = true;
     public bool NotifyBrowserErrors { get; set; } = true;
+    public bool NotifySubmarines { get; set; } = true;
     public bool NotifyGardenCare { get; set; } = true;
     public bool NotifyHouseEntries { get; set; }
     public bool RefreshSharedInBackground { get; set; } = true;
