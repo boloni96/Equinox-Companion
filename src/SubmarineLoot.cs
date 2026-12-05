@@ -19,13 +19,20 @@ public sealed partial class Plugin
 
     private Dictionary<uint,LootSector[]> lootBySea = [];
 
+    private void DrawLootDraftControls()
+    {
+        ImGui.Checkbox("Build plan from loot",ref planFromLoot);
+        if (planFromLoot) DrawLootDraft();
+    }
+
     private void DrawLootAtlas()
     {
         if (ImGui.BeginTabBar("loot-seas"))
         {
             foreach (var (map, places) in lootBySea)
             {
-                if (!ImGui.BeginTabItem(DataManager.GetExcelSheet<SubmarineMap>().GetRow(map).Name.ToString())) continue;
+                if (!BeginFleetTab(DataManager.GetExcelSheet<SubmarineMap>().GetRow(map).Name.ToString())) continue;
+                DrawLootDraftControls();
                 foreach (var place in places)
                 {
                     var sector = Sector(place.Sector);
@@ -52,7 +59,8 @@ public sealed partial class Plugin
                     }
                     ImGui.PopID();
                 }
-                ImGui.EndTabItem();
+                DrawSelectedLoot();
+                EndFleetTab();
             }
             ImGui.EndTabBar();
         }
@@ -80,12 +88,11 @@ public sealed partial class Plugin
     private void DrawFleetLoot()
     {
         LoadFleetLoot();
-        ImGui.Checkbox("Build plan from loot",ref planFromLoot);
-        if (planFromLoot) DrawLootDraft();
         if (ImGui.BeginTabBar("loot-browser"))
         {
-            if (ImGui.BeginTabItem("Find item"))
+            if (BeginFleetTab("Find item"))
             {
+                DrawLootDraftControls();
                 ImGui.SetNextItemWidth(-1);
                 ImGui.InputTextWithHint("##find-voyage-loot","Search loot by name or item ID",ref lootSearch,100);
                 ImGui.Checkbox("Marketable only",ref lootMarketOnly);
@@ -116,12 +123,17 @@ public sealed partial class Plugin
                     clip.Destroy();
                     ImGui.EndListBox();
                 }
-                ImGui.EndTabItem();
+                DrawSelectedLoot();
+                EndFleetTab();
             }
             if (ImGui.BeginTabItem("By sea")) { DrawLootAtlas(); ImGui.EndTabItem(); }
-            if (ImGui.BeginTabItem("Selling prices")) { DrawFleetLootSales(); ImGui.EndTabItem(); }
+            if (BeginFleetTab("Selling prices")) { DrawLootDraftControls(); DrawFleetLootSales(); DrawSelectedLoot(); EndFleetTab(); }
             ImGui.EndTabBar();
         }
+    }
+
+    private void DrawSelectedLoot()
+    {
         if (lootItem==0) return;
         ImGui.Separator();
         var selectedName = SearchItemName(lootItem);

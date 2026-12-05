@@ -8,13 +8,13 @@ public sealed partial class Plugin
  private string windowStatus="";
  private readonly Dictionary<System.Reflection.MethodInfo,string> windowPerformanceLabels=[];
  // One shared footer: actions and status on the left, launcher on the right.
- private void DrawWindowWithLauncher(Action content, string? sectionId = null)
+ private void DrawWindowWithLauncher(Action content, string? sectionId = null, ImGuiWindowFlags contentFlags = ImGuiWindowFlags.None)
  {
   RememberItemMenuWindow();windowFooter=null;windowStatus="";
   var height=Math.Max(32,ImGui.GetFrameHeight());
   var start=ImGui.GetCursorPos();var available=ImGui.GetContentRegionAvail();
   var contentHeight=Math.Max(1,available.Y-height-ImGui.GetStyle().ItemSpacing.Y);
-  var visible=ImGui.BeginChild("EquinoxWindowContent",new Vector2(0,contentHeight),false);
+  var visible=ImGui.BeginChild("EquinoxWindowContent",new Vector2(0,contentHeight),false,contentFlags);
   try
   {
    if(visible)

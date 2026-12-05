@@ -217,7 +217,8 @@ public sealed partial class Plugin
         var capacity = parts.Sum(p => (int)p.Components);
         var valid = capacity <= rank.Capacity && parts.All(p => p.Rank <= plannerRank);
         if (!valid) ImGui.TextWrapped("This build exceeds the rank or component capacity. Choose compatible parts under Build.");
-        var footerSpace=plannerFooterHeight>0 ? plannerFooterHeight : ImGui.GetFrameHeightWithSpacing()*6;
+        var footerSpace=Math.Min(ImGui.GetContentRegionAvail().Y*0.45f,
+            plannerFooterHeight>0 ? plannerFooterHeight : ImGui.GetFrameHeightWithSpacing()*6);
         if (ImGui.BeginTabBar("voyage-planning"))
         {
         if (BeginFleetTab("Build",footerSpace))
@@ -279,6 +280,7 @@ public sealed partial class Plugin
         }
         ImGui.EndTabBar();
         }
+        ImGui.BeginChild("planner-summary",System.Numerics.Vector2.Zero,false);
         var footerStart=ImGui.GetCursorPosY();
         ImGui.Separator();
         var bp=RouteBreakpoints();
@@ -304,7 +306,8 @@ public sealed partial class Plugin
             DrawRouteWarning(route);
         }
         DrawPlannerPlanControls();
-        plannerFooterHeight=ImGui.GetCursorPosY()-footerStart+ImGui.GetStyle().ItemSpacing.Y;
+        plannerFooterHeight=ImGui.GetCursorPosY()-footerStart+2*ImGui.GetStyle().ItemSpacing.Y;
+        ImGui.EndChild();
     }
 
     private string plannerOrderKey = "", plannerOrderSummary = "";
@@ -335,7 +338,7 @@ public sealed partial class Plugin
         ImGui.TextWrapped("Selected route · "+string.Join(" → ",planPoints.Select(id=>Sector(id).Location.ToString())));
         ImGui.Checkbox("Ignore breakpoints",ref plannerIgnoreBreakpoints);
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("Use your own minimum loot stats. Rank, capacity and voyage range still apply.");
-        ImGui.SameLine();
+        SameLineIfFits(ButtonWidth("Unmodified parts only")+ImGui.GetFrameHeight());
         ImGui.Checkbox("Unmodified parts only",ref plannerBaseParts);
         int surveillanceMinimum, retrievalMinimum, favorMinimum;
         if (plannerIgnoreBreakpoints)
@@ -357,10 +360,10 @@ public sealed partial class Plugin
             ImGui.TextWrapped($"Surveillance · T2 {limits[0]} / T3 {limits[1]}     Retrieval · Normal {limits[2]} / Optimal {limits[3]}     Favor {limits[4]}");
             ImGui.SetNextItemWidth(75);
             ImGui.Combo("Loot tier",ref plannerLootTier,"T1\0T2\0T3\0");
-            ImGui.SameLine();
+            SameLineIfFits(90+ButtonWidth("Retrieval"));
             ImGui.SetNextItemWidth(90);
             ImGui.Combo("Retrieval",ref plannerRetrievalTier,"Poor\0Normal\0Optimal\0");
-            ImGui.SameLine();
+            SameLineIfFits(ButtonWidth("Ignore favor")+ImGui.GetFrameHeight());
             ImGui.Checkbox("Ignore favor",ref plannerIgnoreFavor);
             surveillanceMinimum=plannerLootTier==0 ? 0 : limits[plannerLootTier-1];
             retrievalMinimum=plannerRetrievalTier==0 ? 0 : limits[plannerRetrievalTier+1];

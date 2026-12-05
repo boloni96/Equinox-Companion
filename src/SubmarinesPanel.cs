@@ -117,12 +117,12 @@ public sealed partial class Plugin
             GardenImage("assets/category-icons/submarines.png", at, size);
             ImGui.EndTable();
         }
-        else
+        else if (showShortcut)
         {
             DrawSubmarineHeaderControls();
         }
         var view = GetFleetView();
-        if(view is null){ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Preparing fleet history…");return;}
+        if(view is null){if(!showShortcut)DrawSubmarineHeaderControls(); ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Preparing fleet history…");return;}
         if(submarineDisplayCache.Error.Length>0)ImGui.TextWrapped(submarineDisplayCache.Error);
         var index=view.Index;
         var people=view.Roster?.People??[];
@@ -140,6 +140,13 @@ public sealed partial class Plugin
         var represented=new HashSet<string>();var shown=0;
         int PersonRank(SharedPerson p){var i=config.TabOrder.IndexOf("person:"+p.Id);return i<0?int.MaxValue:i;}
         foreach(var c in people.SelectMany(p=>p.Characters).Where(c=>c.FcMember!=false&&direct.ContainsKey(c.FcId)))represented.Add(c.FcId);
+        if(!showShortcut && !people.Any() && direct.Count==0)
+        {
+            ImGui.BeginChild("empty-fleets",System.Numerics.Vector2.Zero);
+            DrawSubmarineHeaderControls();
+            ImGui.EndChild();
+            return;
+        }
         if(!ImGui.BeginTabBar("submarine-persons"))return;
         foreach(var person in people.OrderBy(PersonRank))
         {
@@ -149,6 +156,7 @@ public sealed partial class Plugin
             var hasData=accounts.Length>0;
             ImGui.PushID(person.Id);
             ImGui.BeginChild("submarine-person-scroll",System.Numerics.Vector2.Zero);
+            if(!showShortcut) DrawSubmarineHeaderControls();
             DrawFleetScope(person, null, index);
             if(!hasData)ImGui.TextWrapped("No submarine or supply records for this person yet.");
             foreach(var account in accounts)
@@ -244,6 +252,7 @@ public sealed partial class Plugin
         }
         if(direct.Values.Any(v=>!represented.Contains(v.FcId))&&ImGui.BeginTabItem("Other fleets###submarine-unassigned")){
         ImGui.BeginChild("UnassignedFleetsBody",System.Numerics.Vector2.Zero,false);
+        if(!showShortcut) DrawSubmarineHeaderControls();
         foreach(var v in direct.Values.Where(v=>!represented.Contains(v.FcId)))
         {
             shown++;

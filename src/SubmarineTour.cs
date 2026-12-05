@@ -51,10 +51,12 @@ public sealed partial class Plugin
         {
             this.plugin = plugin;
             Size = new(510, 560);
+            Flags |= ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
+            SizeConstraints = new() { MinimumSize = new(360,260), MaximumSize = new(float.MaxValue) };
             SizeCondition = ImGuiCond.FirstUseEver;
             RespectCloseHotkey = false;
         }
-        public override void Draw() => plugin.DrawWindowWithLauncher(plugin.DrawSubmarineWindow);
+        public override void Draw() => plugin.DrawWindowWithLauncher(plugin.DrawSubmarineWindow, contentFlags: ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
         public override void PostDraw() => HandleNativeCollapse(this, () => plugin.MinimizeLauncher("Submarines"));
     }
 
@@ -77,26 +79,28 @@ public sealed partial class Plugin
     {
         var spacing=ImGui.GetStyle().ItemSpacing;
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing,new System.Numerics.Vector2(spacing.X,Math.Min(2,spacing.Y)));
+        var padding=ImGui.GetStyle().FramePadding;
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding,new System.Numerics.Vector2(padding.X,Math.Min(padding.Y,2)));
         if (ImGui.BeginTabBar("fleet-window"))
         {
-            if (BeginFleetTab("Fleets"))
+            if (ImGui.BeginTabItem("Fleets"))
             {
                 DrawSubmarines();
-                EndFleetTab();
+                ImGui.EndTabItem();
             }
-            if (BeginFleetTab("Voyage planner",0, plannerFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
+            if (ImGui.BeginTabItem("Voyage planner", plannerFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
             {
                 plannerFocus = false;
                 DrawVoyagePlanner();
-                EndFleetTab();
+                ImGui.EndTabItem();
             }
-            if (BeginFleetTab("Loot",0,lootFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
+            if (ImGui.BeginTabItem("Loot",lootFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
             {
                 lootFocus=false;
                 DrawFleetLoot();
-                EndFleetTab();
+                ImGui.EndTabItem();
             }
-            if (BeginFleetTab("Activity & errors"))
+            if (ImGui.BeginTabItem("Activity & errors"))
             {
                 if (fleetRun != null || fleetTour != null)
                 {
@@ -110,6 +114,7 @@ public sealed partial class Plugin
                     fleetActivity = history[false].ToArray();
                 }
                 ImGui.Checkbox("Errors only", ref fleetErrorsOnly);
+                ImGui.BeginChild("fleet-activity-entries",System.Numerics.Vector2.Zero,false);
                 ImGui.Separator();
                 ImGui.TextUnformatted($"Errors & skips ({fleetErrors.Length})");
                 if (fleetErrors.Length == 0) ImGui.TextDisabled("No recorded errors or skips.");
@@ -120,11 +125,12 @@ public sealed partial class Plugin
                     ImGui.TextUnformatted("Other activity");
                     foreach (var entry in fleetActivity) ImGui.TextWrapped(entry);
                 }
-                EndFleetTab();
+                ImGui.EndChild();
+                ImGui.EndTabItem();
             }
             ImGui.EndTabBar();
         }
-        ImGui.PopStyleVar();
+        ImGui.PopStyleVar(2);
     }
 
     private void LogVoyage(string vessel, string message)
