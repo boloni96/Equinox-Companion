@@ -9,7 +9,7 @@ public sealed partial class Plugin
 {
     private bool submarineCommandRegistered, shortSubmarineCommandRegistered;
     private readonly SubmarineWindow submarineWindow;
-    private bool lootFocus;
+    private bool lootFocus, fcManagementFocus;
     private void OpenFleetLoot()
     {
         plannerFocus=false;
@@ -99,6 +99,12 @@ public sealed partial class Plugin
                 lootFocus=false;
                 DrawFleetLoot();
                 ImGui.EndTabItem();
+            }
+            if (BeginFleetTab("Manage FCs",0,fcManagementFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
+            {
+                fcManagementFocus=false;
+                DrawFcManagement();
+                EndFleetTab();
             }
             if (ImGui.BeginTabItem("Activity & errors"))
             {

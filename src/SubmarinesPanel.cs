@@ -121,6 +121,12 @@ public sealed partial class Plugin
         {
             DrawSubmarineHeaderControls();
         }
+        if (showShortcut && ImGui.SmallButton("Manage FCs"))
+        {
+            lootFocus=plannerFocus=false;
+            fcManagementFocus=true;
+            OpenSubmarines();
+        }
         var view = GetFleetView();
         if(view is null){if(!showShortcut)DrawSubmarineHeaderControls(); ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Preparing fleet history…");return;}
         if(submarineDisplayCache.Error.Length>0)ImGui.TextWrapped(submarineDisplayCache.Error);
