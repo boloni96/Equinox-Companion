@@ -30,6 +30,15 @@ internal static class Market126Tests
         var requestsBeforeForce = handler.Urls.Count;
         await service.Search(5111, 0, 2, CancellationToken.None, force: true);
         Check(handler.Urls.Count == requestsBeforeForce + 4, "manual refresh bypasses cache");
+        handler.FailJapan = true;
+        handler.Body = System.Text.Json.JsonSerializer.Serialize(new {
+            itemID=51269, recentHistory=new[]{new {pricePerUnit=1000,timestamp=DateTimeOffset.UtcNow.ToUnixTimeSeconds()}},
+            listings=new[]{new {pricePerUnit=700,worldName="Cerberus"}}});
+        var loot = await service.ReadLootPrices(MarketSearch.Regions,[51269],CancellationToken.None);
+        var lootRow = loot.Prices.Single();
+        Check(lootRow.Sales==3 && lootRow.Median==1000 && lootRow.Asking==700 && lootRow.World=="Cerberus" &&
+            loot.Missing.SequenceEqual(new[]{"Japan"}),"all-server loot keeps available regional sale samples and cheapest listing world");
+        handler.FailJapan = false;
         handler.Body = "{}";
         result = await service.Search(5114, 2, 0, CancellationToken.None);
         Check(result.FailedRegions.SequenceEqual(new[]{"Europe"}), "invalid response marked unavailable");

@@ -49,6 +49,75 @@ internal sealed class MarketSearch : IDisposable
         }
         return result;
     }
+    internal sealed record LootPrices(uint Item,long Median,int Sales,long? Asking,string World,DateTimeOffset Checked);
+    internal sealed record LootBatch(LootPrices[] Prices,string[] Missing,TimeSpan Delay);
+    private sealed record LootSample(uint Item,List<long> Sales,long? Asking,string World);
+
+    internal async Task<LootBatch> ReadLootPrices(string[] scopes,uint[] ids,CancellationToken token)
+    {
+        if (ids.Length is 0 or > 40 || scopes.Length is 0 or > 4) throw new ArgumentException("Invalid loot market request.");
+        var now = DateTimeOffset.UtcNow;
+        var samples = new List<LootSample>();
+        var missing = new List<string>();
+        var delay = TimeSpan.FromSeconds(2);
+        foreach (var scope in scopes)
+        {
+            try
+            {
+                using var response = await http.GetAsync($"https://universalis.app/api/v2/{Uri.EscapeDataString(scope)}/{string.Join(",",ids)}?listings=10&entries=20",token).ConfigureAwait(false);
+                if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+                {
+                    var retry = response.Headers.RetryAfter?.Delta ?? response.Headers.RetryAfter?.Date-now ?? TimeSpan.FromMinutes(1);
+                    delay = TimeSpan.FromSeconds(Math.Clamp(retry.TotalSeconds,2,900));
+                    missing.AddRange(scopes.Skip(Array.IndexOf(scopes,scope)));
+                    break;
+                }
+                response.EnsureSuccessStatusCode();
+                using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+                var root = document.RootElement;
+                bool incomplete = false;
+                foreach (var id in ids)
+                {
+                    var entry = root;
+                    if (root.TryGetProperty("items",out var items) && !items.TryGetProperty(id.ToString(),out entry)) { incomplete = true; continue; }
+                    if (!entry.TryGetProperty("itemID",out var identity) || identity.GetUInt32()!=id ||
+                        !entry.TryGetProperty("recentHistory",out var history) || history.ValueKind!=JsonValueKind.Array ||
+                        !entry.TryGetProperty("listings",out var listings) || listings.ValueKind!=JsonValueKind.Array) { incomplete = true; continue; }
+                    var sales = new List<long>();
+                    foreach (var sale in history.EnumerateArray())
+                    {
+                        if (sale.TryGetProperty("onMannequin",out var m) && m.ValueKind==JsonValueKind.True) continue;
+                        if (sale.TryGetProperty("timestamp",out var ts) && ts.TryGetInt64(out var at) && at>=now.AddDays(-7).ToUnixTimeSeconds() && at<=now.ToUnixTimeSeconds() &&
+                            sale.TryGetProperty("pricePerUnit",out var px) && px.TryGetInt64(out var price) && price>0) sales.Add(price);
+                    }
+                    long? ask = null;
+                    string world = "";
+                    foreach (var row in listings.EnumerateArray())
+                    {
+                        if (row.TryGetProperty("onMannequin",out var m) && m.ValueKind==JsonValueKind.True) continue;
+                        if (!row.TryGetProperty("pricePerUnit",out var px) || !px.TryGetInt64(out var price) || price<=0 || ask.HasValue && ask.Value<=price) continue;
+                        ask = price;
+                        world = row.TryGetProperty("worldName",out var w) ? w.GetString()??"" :
+                            entry.TryGetProperty("worldName",out var ew) ? ew.GetString()??"" : scope;
+                    }
+                    samples.Add(new(id,sales,ask,world));
+                }
+                if (incomplete) missing.Add(scope);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or FormatException or OverflowException or OperationCanceledException)
+            { missing.Add(scope); }
+        }
+        var prices = samples.GroupBy(x=>x.Item).Select(group=>{
+            var sales = group.SelectMany(x=>x.Sales).Order().ToArray();
+            int n=sales.Length;
+            var cheapest = group.Where(x=>x.Asking.HasValue).MinBy(x=>x.Asking);
+            var median = n==0 ? 0 : sales[(n-1)/2]+(sales[n/2]-sales[(n-1)/2])/2;
+            return new LootPrices(group.Key,median,n,cheapest?.Asking,cheapest?.World??"",now);
+        }).ToArray();
+        return new(prices,missing.Distinct().ToArray(),delay);
+    }
+
     internal static MarketListing[] Parse(string body, string region, uint fallbackWorld = 0, string fallbackName = "")
     {
         using var document = JsonDocument.Parse(body);
