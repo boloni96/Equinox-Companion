@@ -210,35 +210,33 @@ public sealed partial class Plugin
         var valid = capacity <= rank.Capacity && parts.All(p => p.Rank <= plannerRank);
         if (!valid) ImGui.TextWrapped("This build exceeds the rank or component capacity. Choose compatible parts under Build.");
         var footerSpace=plannerFooterHeight>0 ? plannerFooterHeight : ImGui.GetFrameHeightWithSpacing()*6;
-        var bodyHeight=Math.Max(ImGui.GetFrameHeight()*2,ImGui.GetContentRegionAvail().Y-footerSpace);
-
-        if (ImGui.BeginChild("planner-workspace",new System.Numerics.Vector2(0,bodyHeight),false) && ImGui.BeginTabBar("voyage-planning"))
+        if (ImGui.BeginTabBar("voyage-planning"))
         {
-        if (ImGui.BeginTabItem("Build"))
+        if (BeginFleetTab("Build",footerSpace))
         {
             if (plannerVessel.Length > 0)
                 ImGui.TextWrapped(plannerEquipped is {Length:4} && plannerEquipped.All(x=>x is > 0 and <=40)
                     ? "Equipped · " + string.Join(" / ", plannerEquipped.Select(x=>PlannerClasses[(x-1)/4]))
                     : "Equipped parts unavailable. Choose a hypothetical build below.");
             DrawPlannerParts();
-            ImGui.EndTabItem();
+            EndFleetTab();
         }
-        if (ImGui.BeginTabItem("Route"))
+        if (BeginFleetTab("Route",footerSpace))
         {
             DrawPlannerRoute();
-            ImGui.EndTabItem();
+            EndFleetTab();
         }
-        if (ImGui.BeginTabItem("Best EXP"))
+        if (BeginFleetTab("Best EXP",footerSpace))
         {
             DrawPlannerSearch(valid,stats.Speed,stats.Range);
-            ImGui.EndTabItem();
+            EndFleetTab();
         }
-        if (ImGui.BeginTabItem("Ship"))
+        if (BeginFleetTab("Ship",footerSpace))
         {
             DrawPlannerBuildComparison(rank);
-            ImGui.EndTabItem();
+            EndFleetTab();
         }
-        if (ImGui.BeginTabItem("Leveling"))
+        if (BeginFleetTab("Leveling",footerSpace))
         {
             plannerTarget = Math.Clamp(plannerTarget,plannerRank,maxRank);
             ImGui.SliderInt("Target rank",ref plannerTarget,plannerRank,maxRank);
@@ -259,24 +257,23 @@ public sealed partial class Plugin
                 ImGui.TextWrapped(exp.HasValue ? $"Uses {exp:N0} recorded XP in this rank." : "Assumes zero XP in the starting rank.");
             }
             else ImGui.TextWrapped("Choose a reachable route and compatible parts for a leveling estimate.");
-            ImGui.EndTabItem();
+            EndFleetTab();
         }
-        if (ImGui.BeginTabItem("Loot"))
+        if (BeginFleetTab("Loot",footerSpace))
         {
             DrawFleetLoot();
-            ImGui.EndTabItem();
+            EndFleetTab();
         }
-        if (ImGui.BeginTabItem("Info"))
+        if (BeginFleetTab("Info",footerSpace))
         {
             ImGui.TextWrapped("Best EXP compares routes of up to five sectors on the selected map using base XP divided by travel and survey time. Bonus XP and bonus loot are variable.");
             ImGui.TextWrapped("Ship ranks part combinations by their fastest reachable order, then by repair cost.");
             ImGui.TextWrapped("Leveling projects repeats of the draft route. Repair estimates start with four fully repaired parts.");
             ImGui.TextWrapped("Save and assign shares the named route and this vessel’s voyage choice through Journal pairing. Planning parts and rank are local previews.");
-            ImGui.EndTabItem();
+            EndFleetTab();
         }
         ImGui.EndTabBar();
         }
-        ImGui.EndChild();
         var footerStart=ImGui.GetCursorPosY();
         ImGui.Separator();
         var summaryParts=parts;

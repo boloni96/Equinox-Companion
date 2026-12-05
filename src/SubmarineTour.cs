@@ -51,29 +51,44 @@ public sealed partial class Plugin
         public override void PostDraw() => HandleNativeCollapse(this, () => plugin.MinimizeLauncher("Submarines"));
     }
 
+    private static bool BeginFleetTab(string label,float reserve=0,ImGuiTabItemFlags flags=ImGuiTabItemFlags.None)
+    {
+        if (!ImGui.BeginTabItem(label,flags)) return false;
+        var height=Math.Max(ImGui.GetFrameHeight(),ImGui.GetContentRegionAvail().Y-reserve);
+        if (ImGui.BeginChild("body##"+label,new System.Numerics.Vector2(0,height),false)) return true;
+        EndFleetTab();
+        return false;
+    }
+
+    private static void EndFleetTab()
+    {
+        ImGui.EndChild();
+        ImGui.EndTabItem();
+    }
+
     private void DrawSubmarineWindow()
     {
         var spacing=ImGui.GetStyle().ItemSpacing;
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing,new System.Numerics.Vector2(spacing.X,Math.Min(2,spacing.Y)));
         if (ImGui.BeginTabBar("fleet-window"))
         {
-            if (ImGui.BeginTabItem("Fleets"))
+            if (BeginFleetTab("Fleets"))
             {
                 DrawSubmarines();
-                ImGui.EndTabItem();
+                EndFleetTab();
             }
-            if (ImGui.BeginTabItem("Voyage planner", plannerFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
+            if (BeginFleetTab("Voyage planner",0, plannerFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
             {
                 plannerFocus = false;
                 DrawVoyagePlanner();
-                ImGui.EndTabItem();
+                EndFleetTab();
             }
-            if (ImGui.BeginTabItem("Loot"))
+            if (BeginFleetTab("Loot"))
             {
                 DrawFleetLoot();
-                ImGui.EndTabItem();
+                EndFleetTab();
             }
-            if (ImGui.BeginTabItem("Activity & errors"))
+            if (BeginFleetTab("Activity & errors"))
             {
                 if (fleetRun != null || fleetTour != null)
                 {
@@ -97,7 +112,7 @@ public sealed partial class Plugin
                     ImGui.TextUnformatted("Other activity");
                     foreach (var entry in fleetActivity) ImGui.TextWrapped(entry);
                 }
-                ImGui.EndTabItem();
+                EndFleetTab();
             }
             ImGui.EndTabBar();
         }

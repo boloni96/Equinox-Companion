@@ -8,7 +8,7 @@ public sealed partial class Plugin
 {
     // Observed sector/item pairs and unlock prerequisites from Infiziert90/FFXIVGachaSpreadsheet,
     // website/static/data/Submarines.json. An entry means a recorded drop, not a guaranteed reward.
-    private sealed record LootSector(uint Sector, uint From, uint[] Items);
+    private sealed record LootSector(uint Sector, uint From, uint[] Items, long Records, long[] Quantities);
     private LootSector[]? fleetLoot;
     private (uint Id,string Name)[] lootItems = [];
     private readonly HashSet<uint> marketableLoot = [];

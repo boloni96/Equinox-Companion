@@ -9,6 +9,7 @@ public sealed partial class Plugin
     private ILookup<uint,LootSector> lootPlacesByItem = null!;
     private readonly Dictionary<uint,uint> lootTargets = [];
     private string? lootFleetResult;
+    private string lootBestFc="",lootBestBoat="";
     private string lootFleetKey = "";
 
     private bool CanTargetSector(LootSector s) => planPoints.Contains(s.Sector) ||
@@ -47,17 +48,37 @@ public sealed partial class Plugin
         ImGui.TextWrapped(planPoints.Count==0 ? "Choose an item to start a route. If it drops in several sectors, choose a sector below." :
             $"{DataManager.GetExcelSheet<SubmarineMap>().GetRow(planMap).Name} · {planPoints.Count}/5 stops");
         foreach (var target in lootTargets)
+        {
             ImGui.TextWrapped($"{Sector(target.Value).Location} · {SearchItemName(target.Key)}");
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Remove target##"+target.Key)) { lootTargets.Remove(target.Key); break; }
+        }
         if (planPoints.Count==0) return;
         if (ImGui.SmallButton("Compare fleet for draft")) CompareLootFleet();
         ImGui.SameLine();
         if (ImGui.SmallButton("Clear draft##loot")) { planPoints.Clear(); planName=""; lootTargets.Clear(); }
-        if (lootFleetKey==LootFleetKey() && lootFleetResult!=null) ImGui.TextWrapped(lootFleetResult);
+        if (lootFleetKey!=LootFleetKey() || lootFleetResult==null) return;
+        ImGui.TextWrapped(lootFleetResult);
+        if (lootBestBoat.Length>0 && ImGui.SmallButton("Open draft for "+lootBestBoat))
+        {
+            var view=GetFleetView();
+            var sub=view?.Index.Direct.GetValueOrDefault(lootBestFc)?.Submarines.FirstOrDefault(x=>x.Name==lootBestBoat);
+            var cached=view?.Index.CompanyCaches.GetValueOrDefault(lootBestFc)?.Data.Submarines.FirstOrDefault(x=>x.Name==lootBestBoat);
+            if (sub==null && cached==null) { lootFleetKey=""; return; }
+            var draft=planPoints;
+            var sea=planMap;
+            var name=planName;
+            OpenVoyagePlanner(lootBestFc,lootBestBoat,sub?.Rank??cached!.Rank,sub?.Parts,cached,sub?.Route);
+            planPoints=draft;
+            planMap=sea;
+            planName=name;
+        }
     }
 
     private string LootFleetKey() => plannerFc+"/"+config.PairingKey.GetHashCode()+"/"+string.Join(",",planPoints);
     private void CompareLootFleet()
     {
+        lootBestFc=lootBestBoat="";
         var view=GetFleetView();
         if(view==null){lootFleetKey=LootFleetKey();lootFleetResult="Loading fleet records. Compare again once loaded.";return;}
         var index=view.Index;
@@ -65,7 +86,7 @@ public sealed partial class Plugin
         var points=planPoints.ToArray();
         var rows=points.ToDictionary(id=>id,Sector);
         var port=DataManager.GetExcelSheet<SubmarineExploration>().First(s=>s.StartingPoint && s.Map.RowId==planMap);
-        var results=new List<(bool Verified,int Seconds,string Boat,string Route)>();
+        var results=new List<(bool Verified,int Seconds,string Fc,string Name,string Boat,string Route)>();
         foreach(var fc in index.Direct.Keys.Union(index.CompanyCaches.Keys).Where(fc=>plannerFc.Length==0 || fc==plannerFc))
         {
             var unlocked=config.FleetUnlockedSectors.GetValueOrDefault(fc);
@@ -94,11 +115,12 @@ public sealed partial class Plugin
                     seconds+=FleetLeg(from,to,stats.Speed).Seconds+(int)(to.SurveyDurationmin*4200.0/stats.Speed);
                     from=to;
                 }
-                results.Add((verified,seconds,$"{name} · {live?.FcName??cache?.FcName??fc}",string.Join(" → ",order.Select(id=>rows[id].Location.ToString()))));
+                results.Add((verified,seconds,fc,name,$"{name} · {live?.FcName??cache?.FcName??fc}",string.Join(" → ",order.Select(id=>rows[id].Location.ToString()))));
             }
         }
         lootFleetKey=LootFleetKey();
         var best=results.OrderByDescending(x=>x.Verified).ThenBy(x=>x.Seconds).FirstOrDefault();
+        if(results.Count>0) { lootBestFc=best.Fc; lootBestBoat=best.Name; }
         lootFleetResult=results.Count==0 ? "No recorded build can be recommended for these stops with the available rank, parts and FC unlock data." :
             $"Fastest recorded vessel{(plannerFc.Length==0?"":" in selected FC")} · {best.Boat} · {best.Seconds/3600}h {best.Seconds/60%60}m\n{best.Route}"+(best.Verified?"":" · FC unlocks unverified");
     }
@@ -118,12 +140,28 @@ public sealed partial class Plugin
         long Vendor(uint id)=>items.GetRowOrDefault(id)?.PriceLow??0;
         long Market(uint id)=>lootSales.GetValueOrDefault(id)?.Median??0;
         var covered=points.Count(id=>stops.Contains(id));
+        var sectorData=fleetLoot!.Where(s=>points.Contains(s.Sector)).ToArray();
+        if (sectorData.Length==points.Length && sectorData.All(s=>s.Records>0 && s.Items.Length==s.Quantities.Length))
+        {
+            double npc=0,mixed=0;
+            foreach(var sector in sectorData)
+                for(int n=0;n<sector.Items.Length;n++)
+                {
+                    uint item=sector.Items[n];
+                    var quantity=(double)sector.Quantities[n]/sector.Records;
+                    var vendor=Vendor(item);
+                    npc+=quantity*vendor;
+                    mixed+=quantity*Math.Max(vendor,Market(item));
+                }
+            text.AppendLine($"Community estimate · one reward per stop · NPC {npc:N0} gil");
+            if(lootSales.Count>0) text.AppendLine($"With priced market drops · {mixed:N0} gil gross · {lootSaleScope}");
+        }
         if(SubmarineVoyagePolicy.EstimateLoot(points,stops,Vendor,Market) is {} quote)
         {
-            text.AppendLine($"Estimated gross per voyage · NPC {quote.Vendor:N0} gil · best priced sale {quote.Mixed:N0} gil");
+            text.AppendLine($"Your recorded average per voyage · NPC {quote.Vendor:N0} gil · best priced sale {quote.Mixed:N0} gil");
             text.AppendLine($"{stops.Count()} sectors · {stops.Sum(g=>g.Count())} recorded sector returns · before tax, fuel and repairs");
         }
-        else text.AppendLine($"Per-voyage estimate needs returns · {covered}/{points.Length} sectors recorded");
+        else text.AppendLine($"Personal estimate needs returns · {covered}/{points.Length} sectors recorded");
         var drops=fleetLoot!.Where(s=>points.Contains(s.Sector)).SelectMany(s=>s.Items).Distinct().ToArray();
         void Prices(string title,Func<uint,long> price)
         {
@@ -132,8 +170,8 @@ public sealed partial class Plugin
             if(sorted.Length==0)text.AppendLine("No prices recorded");
             foreach(var item in sorted) text.AppendLine($"{SearchItemName(item.Id)} · {item.Price:N0} gil");
         }
-        Prices("Possible drops · NPC gil each",Vendor);
-        Prices("Market Board · median gil each",Market);
+        Prices("Top possible NPC sales · gil each",Vendor);
+        Prices("Top priced Market Board drops · median gil each",Market);
         if(lootSales.Count==0) text.AppendLine("Check Selling prices to include Market Board values.");
         lootTipKey=key;
         lootTipText=text.ToString().TrimEnd();
