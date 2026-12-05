@@ -53,6 +53,8 @@ public sealed partial class Plugin
 
     private void DrawSubmarineWindow()
     {
+        var spacing=ImGui.GetStyle().ItemSpacing;
+        ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing,new System.Numerics.Vector2(spacing.X,Math.Min(2,spacing.Y)));
         if (ImGui.BeginTabBar("fleet-window"))
         {
             if (ImGui.BeginTabItem("Fleets"))
@@ -99,6 +101,7 @@ public sealed partial class Plugin
             }
             ImGui.EndTabBar();
         }
+        ImGui.PopStyleVar();
     }
 
     private void LogVoyage(string vessel, string message)
@@ -123,7 +126,9 @@ public sealed partial class Plugin
         if (!ImGui.BeginPopup("bulk-voyage")) return;
         foreach (var mode in VoyageOptions())
         {
-            if (!ImGui.Selectable(mode)) continue;
+            var selected = ImGui.Selectable(mode);
+            HoverVoyageLoot(ResolveVoyagePlan(mode));
+            if (!selected) continue;
             foreach (var member in Members().DistinctBy(c => c.FcId))
             {
                 var names = index.Direct.GetValueOrDefault(member.FcId)?.Submarines.Select(s => s.Name)

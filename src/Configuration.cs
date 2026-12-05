@@ -80,6 +80,7 @@ public sealed class Configuration : IPluginConfiguration
     public string SelectedAdventure { get; set; } = "";
     public List<MarketShoppingRequest> MarketShoppingItems { get; set; } = [];
     public int MarketRefreshSeconds { get; set; } = 30;
+    public List<VoyageLootReport> VoyageLootReports { get; set; } = [];
     public List<string> VoyageHistory { get; set; } = [];
     public string VoyageSyncScope { get; set; } = "";
     public Dictionary<string,string> VoyageSyncBase { get; set; } = [];
@@ -197,3 +198,6 @@ public sealed class Configuration : IPluginConfiguration
 
 
 
+
+public sealed record VoyageLootStop(uint Sector,Dictionary<uint,int> Items);
+public sealed record VoyageLootReport(string Receipt,VoyageLootStop[] Stops);

@@ -48,6 +48,7 @@ public sealed partial class Plugin
         public DateTimeOffset? MenusClosedSince;
         public string RouteSummary = "";
         public int VesselSlot, RepairSlot;
+        public long ReportReturn;
         public HashSet<string> BeforeRegistration = [];
         public bool RegistrationBlocked, PartPickerRequested, PartChoiceSent, RegistrationSubmitted, RegistrationConfirmed;
         public int RegistrationPart, RegistrationCost;
@@ -106,15 +107,19 @@ public sealed partial class Plugin
         if (ImGui.BeginCombo("Voyage", mode))
         {
             foreach (var option in VoyageOptions())
-                if (ImGui.Selectable(option, mode == option))
+            {
+                var picked = ImGui.Selectable(option, mode == option);
+                HoverVoyageLoot(ResolveVoyagePlan(option));
+                if (picked)
                 {
                     config.VoyageOrders[fc + "/" + vessel] = option;
                     VoyageEdited();
                 }
-
+            }
             ImGui.EndCombo();
         }
 
+        HoverVoyageLoot(ResolveVoyagePlan(mode));
         ImGui.PopID();
     }
 
@@ -161,12 +166,16 @@ public sealed partial class Plugin
         if (ImGui.BeginCombo("Copy popular plan", "Choose a route…"))
         {
             foreach (var preset in PopularVoyagePlans)
-                if (ImGui.Selectable(preset.Key))
+            {
+                var picked=ImGui.Selectable(preset.Key);
+                HoverVoyageLoot(preset.Value);
+                if (picked)
                 {
                     planName = preset.Key;
                     planPoints = preset.Value.ToList();
                     planMap = Sector(planPoints[0]).Map.RowId;
                 }
+            }
             ImGui.EndCombo();
         }
         ImGui.InputText("Plan name", ref planName, 60);
@@ -213,12 +222,16 @@ public sealed partial class Plugin
         }
 
         foreach (var plan in config.VoyagePlans)
-            if (ImGui.SmallButton("Edit " + plan.Key))
+        {
+            var picked=ImGui.SmallButton("Edit " + plan.Key);
+            HoverVoyageLoot(plan.Value);
+            if (picked)
             {
                 planName = plan.Key;
                 planPoints = plan.Value.ToList();
                 if (planPoints.Count > 0) planMap = Sector(planPoints[0]).Map.RowId;
             }
+        }
 
 
     }
@@ -549,6 +562,7 @@ public sealed partial class Plugin
                         run.Order = mode;
                         run.Attempted.Add(name);
                         run.VesselSlot = slot;
+                        run.ReportReturn = v.ReturnTime;
                         run.Points = [];
                         run.RoutePrepared = false;
                         break;
@@ -725,6 +739,28 @@ public sealed partial class Plugin
 
             if (run.Step == FleetStep.Result && report != null)
             {
+                if (run.ReportReturn > 0)
+                {
+                    var receipt = $"{run.Fc}/{active->RegisterTime}/{run.Vessel}/{run.ReportReturn}";
+                    if (!config.VoyageLootReports.Any(x => x.Receipt == receipt))
+                    {
+                        var stops = new List<VoyageLootStop>();
+                        foreach (var gathered in active->GatheredData)
+                        {
+                            if (gathered.Point == 0 || gathered.ItemIdPrimary == 0 || gathered.ItemCountPrimary == 0) continue;
+                            var items = new Dictionary<uint,int> { [gathered.ItemIdPrimary] = gathered.ItemCountPrimary };
+                            if (gathered.ItemIdAdditional > 0 && gathered.ItemCountAdditional > 0)
+                                items[gathered.ItemIdAdditional] = items.GetValueOrDefault(gathered.ItemIdAdditional) + gathered.ItemCountAdditional;
+                            stops.Add(new(gathered.Point,items));
+                        }
+                        if (stops.Count>0)
+                        {
+                            config.VoyageLootReports.Add(new(receipt,stops.ToArray()));
+                            if (config.VoyageLootReports.Count>500) config.VoyageLootReports.RemoveAt(0);
+                            SaveConfiguration();
+                        }
+                    }
+                }
                 FleetCallback(report, 0);
                 Step(FleetStep.Collected, "Collecting the voyage report");
                 return;

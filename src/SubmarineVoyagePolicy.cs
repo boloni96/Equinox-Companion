@@ -34,6 +34,14 @@ internal static class SubmarineVoyagePolicy
         return best;
     }
 
+    internal static (double Vendor,double Mixed)? EstimateLoot(uint[] sectors,ILookup<uint,VoyageLootStop> samples,
+        Func<uint,long> npc,Func<uint,long> market)
+    {
+        if (sectors.Length == 0 || sectors.Any(id=>!samples.Contains(id))) return null;
+        return (sectors.Sum(id=>samples[id].Average(stop=>stop.Items.Sum(x=>npc(x.Key)*x.Value))),
+            sectors.Sum(id=>samples[id].Average(stop=>stop.Items.Sum(x=>Math.Max(npc(x.Key),market(x.Key))*x.Value))));
+    }
+
     internal static int RoleOrder(SharedCharacter character) => SharedCharacterGrouping.Group(character) switch
     {
         "Regulars" => 0, "Floaters" => 1, _ => 2

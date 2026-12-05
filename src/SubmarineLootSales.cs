@@ -118,7 +118,7 @@ public sealed partial class Plugin
         var scopeKey = lootSaleChoice == 0 ? label : "world/"+world;
         if(scopeKey!=lootSaleScope){
             CancelLootMarketScan();
-            lootSaleScope=scopeKey;lootSales.Clear();lootMissingScopes.Clear();lootSaleStatus="";lootSaleNext=default;
+            lootSaleScope=scopeKey;lootPriceRevision++;lootSales.Clear();lootMissingScopes.Clear();lootSaleStatus="";lootSaleNext=default;
         }
         if(lootSaleChoice!=0 && world==0){ImGui.TextDisabled("Select a market or log in for your home world.");return;}
         var now=DateTimeOffset.UtcNow;
@@ -131,6 +131,7 @@ public sealed partial class Plugin
                 lootSaleStatus="Price check interrupted. Results received so far are shown.";
                 lootSaleNext=now.AddSeconds(5);
             }else{
+                lootPriceRevision++;
                 foreach(var row in batch.Prices) lootSales[row.Item]=row;
                 foreach(var missing in batch.Missing) lootMissingScopes.Add(missing);
                 lootSaleNext=now+batch.Delay;
@@ -150,7 +151,7 @@ public sealed partial class Plugin
         if(lootSaleCancel==null){
             ImGui.BeginDisabled(now<lootSaleNext);
             if(ImGui.SmallButton("Check selling prices")){
-                lootSales.Clear();lootMissingScopes.Clear();
+                lootPriceRevision++;lootSales.Clear();lootMissingScopes.Clear();
                 foreach(var chunk in marketableLoot.Order().Chunk(40))lootSaleBatches.Enqueue(chunk);
                 if(lootSaleBatches.Count>0)lootSaleCancel=new();
                 lootSaleStatus="";
@@ -170,8 +171,7 @@ public sealed partial class Plugin
         var rows=lootSales.Values.Where(s=>s.Median>=lootMinPrice && s.Sales>=lootMinSales);
         foreach(var s in rows.OrderByDescending(s=>lootSort==0?s.Median:s.Sales).ThenByDescending(s=>lootSort==0?s.Sales:s.Median)){
             string median=s.Sales>0?s.Median.ToString("N0"):"—";
-            if(ImGui.Selectable($"{SearchItemName(s.Item)} · {median} gil · {s.Sales} sales · ask {s.Asking?.ToString("N0")??"—"} {s.World}##sale{s.Item}",lootItem==s.Item))
-                lootItem=s.Item;
+            LootItemChoice($"{SearchItemName(s.Item)} · {median} gil · {s.Sales} sales · ask {s.Asking?.ToString("N0")??"—"} {s.World}##sale{s.Item}",s.Item);
             ItemRightClick(s.Item);
             if(ImGui.IsItemHovered())ImGui.SetTooltip($"Checked: {s.Checked.LocalDateTime:g}");
         }

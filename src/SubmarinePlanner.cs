@@ -152,12 +152,17 @@ public sealed partial class Plugin
             void Choices(IEnumerable<KeyValuePair<string,uint[]>> choices)
             {
                 foreach (var (name,points) in choices.OrderBy(x=>x.Key))
-                    if (points.Length>0 && ImGui.Selectable(name))
+                {
+                    if (points.Length==0) continue;
+                    bool picked=ImGui.Selectable(name);
+                    HoverVoyageLoot(points);
+                    if (picked)
                     {
                         planName=name;
                         planPoints=points.ToList();
                         planMap=Sector(points[0]).Map.RowId;
                     }
+                }
             }
             if (ImGui.BeginMenu("Paired plans")) { Choices(config.VoyagePlans); ImGui.EndMenu(); }
             if (ImGui.BeginMenu("Presets")) { Choices(PopularVoyagePlans); ImGui.EndMenu(); }
@@ -187,20 +192,26 @@ public sealed partial class Plugin
         ImGui.EndDisabled();
     }
 
+    private float plannerFooterHeight;
     private void DrawVoyagePlanner()
     {
         var ranks = DataManager.GetExcelSheet<SubmarineRank>();
         if (plannerMaxRank == 0) plannerMaxRank = (int)ranks.Last(r => r.Capacity > 0).RowId;
         var maxRank = plannerMaxRank;
+        bool wide=ImGui.GetContentRegionAvail().X>ImGui.GetFontSize()*26;
+        if(wide) ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X*0.39f);
         DrawPlannerVesselPicker();
-        if (ImGui.SliderInt("Planning rank",ref plannerRank,1,maxRank)) plannerTarget = Math.Max(plannerRank,plannerTarget);
+        if(wide) { ImGui.SameLine(); ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X*0.52f); }
+        if (ImGui.SliderInt("Rank",ref plannerRank,1,maxRank)) plannerTarget = Math.Max(plannerRank,plannerTarget);
         var rank = ranks.GetRow((uint)plannerRank);
         var parts = plannerParts.Select(id => DataManager.GetExcelSheet<SubmarinePart>().GetRow(id)).ToArray();
         var stats = FleetStats((uint)plannerRank,plannerParts);
         var capacity = parts.Sum(p => (int)p.Components);
         var valid = capacity <= rank.Capacity && parts.All(p => p.Rank <= plannerRank);
         if (!valid) ImGui.TextWrapped("This build exceeds the rank or component capacity. Choose compatible parts under Build.");
-        var bodyHeight=Math.Max(ImGui.GetFrameHeight()*3,ImGui.GetContentRegionAvail().Y-ImGui.GetFrameHeightWithSpacing()*8);
+        var footerSpace=plannerFooterHeight>0 ? plannerFooterHeight : ImGui.GetFrameHeightWithSpacing()*6;
+        var bodyHeight=Math.Max(ImGui.GetFrameHeight()*2,ImGui.GetContentRegionAvail().Y-footerSpace);
+
         if (ImGui.BeginChild("planner-workspace",new System.Numerics.Vector2(0,bodyHeight),false) && ImGui.BeginTabBar("voyage-planning"))
         {
         if (ImGui.BeginTabItem("Build"))
@@ -258,7 +269,7 @@ public sealed partial class Plugin
         if (ImGui.BeginTabItem("Info"))
         {
             ImGui.TextWrapped("Best EXP compares routes of up to five sectors on the selected map using base XP divided by travel and survey time. Bonus XP and bonus loot are variable.");
-            ImGui.TextWrapped("Ship compares hull, stern, bow and bridge combinations for the draft’s listed order. The fleet picks the fastest reachable order when dispatching a saved plan.");
+            ImGui.TextWrapped("Ship ranks part combinations by their fastest reachable order, then by repair cost.");
             ImGui.TextWrapped("Leveling projects repeats of the draft route. Repair estimates start with four fully repaired parts.");
             ImGui.TextWrapped("Save and assign shares the named route and this vessel’s voyage choice through Journal pairing. Planning parts and rank are local previews.");
             ImGui.EndTabItem();
@@ -266,10 +277,12 @@ public sealed partial class Plugin
         ImGui.EndTabBar();
         }
         ImGui.EndChild();
+        var footerStart=ImGui.GetCursorPosY();
         ImGui.Separator();
         var summaryParts=parts;
-        ImGui.TextWrapped($"Capacity {summaryParts.Sum(p=>(int)p.Components)}/{rank.Capacity} · Speed {stats.Speed} · Range {stats.Range} · R.K {summaryParts.Sum(p=>(int)p.RepairMaterials)}");
-        ImGui.TextWrapped($"Surveillance {rank.SurveillanceBonus+summaryParts.Sum(p=>(int)p.Surveillance)} · Retrieval {rank.RetrievalBonus+summaryParts.Sum(p=>(int)p.Retrieval)} · Favor {rank.FavorBonus+summaryParts.Sum(p=>(int)p.Favor)}");
+        ImGui.TextUnformatted($"Speed {stats.Speed} · Range {stats.Range} · R.K {summaryParts.Sum(p=>(int)p.RepairMaterials)} · Capacity {capacity}/{rank.Capacity}");
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip($"Surveillance {rank.SurveillanceBonus+summaryParts.Sum(p=>(int)p.Surveillance)} · Retrieval {rank.RetrievalBonus+summaryParts.Sum(p=>(int)p.Retrieval)} · Favor {rank.FavorBonus+summaryParts.Sum(p=>(int)p.Favor)}");
         if (valid && planPoints.Count > 0)
         {
             var order = PlannerRouteOrder(stats.Speed,stats.Range);
@@ -278,10 +291,13 @@ public sealed partial class Plugin
             if (order.Length > 0)
             {
                 var wear = planPoints.Sum(x => (335 + (int)Sector(x).RankReq - parts.Min(p => p.Rank))*7);
-                if (wear > 0) ImGui.TextWrapped($"From fully repaired parts · about {(30000 + wear - 1)/wear} launches before first repair.");
+                ImGui.TextWrapped("Fastest order · "+string.Join(" → ",order.Select(id=>Sector(id).Location.ToString())));
+                HoverVoyageLoot(order);
+                if (wear > 0 && ImGui.IsItemHovered()) windowStatus=$"About {(30000+wear-1)/wear} launches from full repair.";
             }
         }
         DrawPlannerPlanControls();
+        plannerFooterHeight=ImGui.GetCursorPosY()-footerStart+ImGui.GetStyle().ItemSpacing.Y;
     }
 
     private string plannerOrderKey = "", plannerOrderSummary = "";
@@ -307,7 +323,7 @@ public sealed partial class Plugin
     private void DrawPlannerBuildComparison(SubmarineRank rank)
     {
         if (planPoints.Count == 0) { ImGui.TextWrapped("Choose sectors in Route to compare builds."); return; }
-        ImGui.TextWrapped("Compare builds in the draft’s stop order. Set any minimum stats required for the loot you want.");
+        ImGui.TextWrapped("Fastest builds for these sectors. Set minimum stats for the loot you want.");
         ImGui.InputInt("Minimum surveillance",ref plannerMinSurveillance);
         ImGui.InputInt("Minimum retrieval",ref plannerMinRetrieval);
         ImGui.InputInt("Minimum favor",ref plannerMinFavor);
@@ -322,7 +338,7 @@ public sealed partial class Plugin
             var sectors = planPoints.Select(Sector).ToArray();
             var port = DataManager.GetExcelSheet<SubmarineExploration>().First(r => r.StartingPoint && r.Map.RowId == sectors[0].Map.RowId);
             var results = new List<ComparedBuild>();
-            var legs = new Dictionary<int,(int Seconds,int Range)>();
+            var alternatives = new Dictionary<int,(int Seconds,int Range)[]>();
             if (sectors.All(r => r.RankReq <= rank.RowId))
             foreach (var hull in slots[0])
             foreach (var stern in slots[1])
@@ -335,20 +351,31 @@ public sealed partial class Plugin
                 var favor = rank.FavorBonus+hull.Favor+stern.Favor+bow.Favor+bridge.Favor;
                 if (surveillance < plannerMinSurveillance || retrieval < plannerMinRetrieval || favor < plannerMinFavor) continue;
                 var speed = Math.Max(1,rank.SpeedBonus+hull.Speed+stern.Speed+bow.Speed+bridge.Speed);
-                if (!legs.TryGetValue(speed,out var costs))
+                if (!alternatives.TryGetValue(speed,out var routes))
                 {
-                    costs = (43200,0);
-                    var from = port;
-                    foreach (var sector in sectors)
+                    var all=sectors.Prepend(port).ToArray();
+                    var legs=new (int Seconds,int Distance)[all.Length,all.Length];
+                    for (int a=0;a<all.Length;a++)
+                        for (int b=1;b<all.Length;b++)
+                            legs[a,b]=FleetLeg(all[a],all[b],speed);
+                    var candidates=new List<(int Seconds,int Range)>();
+                    void Visit(int from,int visited,int seconds,int distance)
                     {
-                        var leg = FleetLeg(from,sector,speed);
-                        costs.Seconds += leg.Seconds+(int)(sector.SurveyDurationmin*4200.0/speed);
-                        costs.Range += leg.Distance;
-                        from = sector;
+                        if (visited==(1<<sectors.Length)-1) { candidates.Add((seconds,distance)); return; }
+                        for (int n=0;n<sectors.Length;n++)
+                        {
+                            if ((visited & (1<<n))!=0) continue;
+                            var leg=legs[from,n+1];
+                            Visit(n+1,visited | (1<<n),seconds+leg.Seconds,distance+leg.Distance);
+                        }
                     }
-                    legs[speed] = costs;
+                    Visit(0,0,43200+sectors.Sum(s=>(int)(s.SurveyDurationmin*4200.0/speed)),0);
+                    routes=candidates.OrderBy(r=>r.Seconds).ToArray();
+                    alternatives[speed]=routes;
                 }
-                if (rank.RangeBonus+hull.Range+stern.Range+bow.Range+bridge.Range < costs.Range) continue;
+                var range=rank.RangeBonus+hull.Range+stern.Range+bow.Range+bridge.Range;
+                var costs=routes.FirstOrDefault(r=>r.Range<=range);
+                if (costs.Seconds==0) continue;
                 results.Add(new([(ushort)hull.RowId,(ushort)stern.RowId,(ushort)bow.RowId,(ushort)bridge.RowId],costs.Seconds,
                     hull.RepairMaterials+stern.RepairMaterials+bow.RepairMaterials+bridge.RepairMaterials,surveillance,retrieval,favor));
             }

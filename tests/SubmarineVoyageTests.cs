@@ -117,6 +117,11 @@ internal static class SubmarineVoyageTests
             Search([22],7,44500,6).Length != 0 || Search([99],7,50000,6).Length != 0)
             throw new Exception("Best EXP must respect departure time, fuel, range, stop order and required sectors.");
 
+        VoyageLootStop[] samples = [new(1,new(){[10]=2}),new(1,new(){[20]=1}),new(2,new(){[10]=3})];
+        var recorded = samples.ToLookup(s=>s.Sector);
+        var estimate = SubmarineVoyagePolicy.EstimateLoot([1,2],recorded,id=>id==10?100:10,id=>id==20?1000:0);
+        if (estimate is not {Vendor:405,Mixed:900} || SubmarineVoyagePolicy.EstimateLoot([1,3],recorded,_=>1,_=>0)!=null)
+            throw new Exception("Average each sector’s collected quantities before adding route values, and require coverage for every stop.");
         var frontier = SubmarineVoyagePolicy.DiscoveryParents(id => id is 1 or 2 or 3);
         if (!frontier.SetEquals(new uint[] { 2, 3 }) || SubmarineVoyagePolicy.DiscoveryParents(_ => true).Count != 0)
             throw new Exception("Discovery routes must target accessible parents of still-locked sectors.");
