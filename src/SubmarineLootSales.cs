@@ -8,7 +8,80 @@ public sealed partial class Plugin
     private readonly Queue<uint[]> lootSaleBatches = new();
     private Task<MarketWatchBatch>? lootSaleTask;
     private CancellationTokenSource? lootSaleCancel;
-    private uint lootSaleWorld;
+    private uint lootSaleWorld, lootSaleChoice;
+    private (uint Id,string Name)[]? lootSaleWorlds;
+    private int lootBuyRegion;
+    private uint lootBuyItem;
+    private int lootRequestedRegion = -1;
+    private Task<MarketResult>? lootBuyTask;
+    private MarketResult? lootBuyResult;
+    private CancellationTokenSource? lootBuyCancel;
+    private DateTimeOffset lootBuyDue;
+    private bool lootBuyFailed;
+
+    private void CancelLootBuy()
+    {
+        lootBuyCancel?.Cancel();
+        lootBuyCancel?.Dispose();
+        lootBuyCancel=null;
+        lootBuyTask=null;
+    }
+
+    private void DrawLootCheapest()
+    {
+        ImGui.SetNextItemWidth(150);
+        ImGui.Combo("Market region",ref lootBuyRegion,"All regions\0North America\0Europe\0Japan\0Oceania\0");
+        var now = DateTimeOffset.UtcNow;
+        if (lootBuyItem != lootItem || lootRequestedRegion != lootBuyRegion)
+        {
+            CancelLootBuy();
+            lootBuyItem = lootItem;
+            lootRequestedRegion = lootBuyRegion;
+            lootBuyResult = null;
+            lootBuyFailed = false;
+        }
+        if (lootBuyTask is {IsCompleted:true} task)
+        {
+            if (task.IsCompletedSuccessfully) lootBuyResult = task.Result;
+            else { _ = task.Exception; lootBuyFailed = true; }
+            lootBuyTask = null;
+            lootBuyCancel?.Dispose();
+            lootBuyCancel = null;
+        }
+        var refresh = false;
+        if (lootBuyResult != null || lootBuyFailed)
+        {
+            ImGui.SameLine();
+            ImGui.BeginDisabled(lootBuyTask != null || now < lootBuyDue);
+            refresh = ImGui.SmallButton("Refresh##lootbuy");
+            ImGui.EndDisabled();
+        }
+        if (lootBuyTask == null && now >= lootBuyDue && (refresh || lootBuyResult == null && !lootBuyFailed))
+        {
+            lootBuyCancel = new();
+            lootBuyFailed = false;
+            lootBuyTask = marketSearch.Search(lootItem,lootBuyRegion,0,lootBuyCancel.Token,refresh);
+            lootBuyDue = now.AddSeconds(2);
+        }
+        if (lootBuyResult?.Listings.FirstOrDefault() is {} offer)
+        {
+            ImGui.TextWrapped($"Lowest listing · {offer.Price:N0} gil each · {offer.World} ({offer.Region})");
+            ImGui.TextDisabled($"{offer.Quantity:N0} in stack · {offer.Total:N0} gil total · {MarketSearch.Age(offer.Reviewed,now)}");
+        }
+        else if (lootBuyResult != null) ImGui.TextWrapped("No listings returned for the available markets.");
+        else ImGui.TextDisabled(lootBuyFailed ? "Market check failed. Refresh to retry." : "Checking market listings…");
+        if (lootBuyResult is {FailedRegions.Length:>0} partial)
+            ImGui.TextWrapped("Incomplete prices · " + string.Join(", ",partial.FailedRegions));
+        if (ImGui.SmallButton("Where is cheap?"))
+        {
+            marketRegion = lootBuyRegion;
+            marketWorld = 0;
+            marketQuality = 0;
+            OpenMarketItem(lootItem);
+            marketWindow.BringToFront();
+        }
+    }
+
     private DateTimeOffset lootSaleNext;
     private int lootMinPrice,lootMinSales=1,lootSort;
     private bool lootMarketOnly;
@@ -25,14 +98,21 @@ public sealed partial class Plugin
 
     private void DrawFleetLootSales()
     {
-        var world=Player.IsLoaded ? Player.HomeWorld.RowId : 0;
+        lootSaleWorlds ??= DataManager.GetExcelSheet<Lumina.Excel.Sheets.World>().Where(w=>w.IsTravelWorld())
+            .Select(w=>(Id:w.RowId,Name:w.Name.ToString())).OrderBy(w=>w.Name).ToArray();
+        if (ImGui.BeginCombo("Sale history world",lootSaleChoice==0 ? "Home world" : WorldName(lootSaleChoice) ?? lootSaleChoice.ToString()))
+        {
+            if (ImGui.Selectable("Home world",lootSaleChoice==0)) lootSaleChoice=0;
+            foreach (var w in lootSaleWorlds)
+                if (ImGui.Selectable(w.Name,w.Id==lootSaleChoice)) lootSaleChoice=w.Id;
+            ImGui.EndCombo();
+        }
+        var world=lootSaleChoice != 0 ? lootSaleChoice : Player.IsLoaded ? Player.HomeWorld.RowId : 0;
         if(world!=lootSaleWorld){
             CancelLootMarketScan();
             lootSaleWorld=world;lootSales.Clear();lootSaleStatus="";lootSaleNext=default;
         }
-        ImGui.Checkbox("Marketable items only",ref lootMarketOnly);
-        if(!ImGui.CollapsingHeader("Market Board · selling value"))return;
-        if(world==0){ImGui.TextDisabled("Log in to check prices on your home world.");return;}
+        if(world==0){ImGui.TextDisabled("Select a world to check its recent sales.");return;}
         var now=DateTimeOffset.UtcNow;
         if(lootSaleTask?.IsCompleted==true){
             var batch=lootSaleTask.IsCompletedSuccessfully?lootSaleTask.Result:null;

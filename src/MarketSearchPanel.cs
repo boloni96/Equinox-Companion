@@ -304,7 +304,7 @@ public sealed partial class Plugin
     }
     private void DisposeMarketSearch()
     {
-        CancelMarketSearch(); marketIndexReader?.Dispose(); marketSourceReader?.Dispose(); marketSearch.Dispose();
+        CancelLootBuy(); CancelMarketSearch(); marketIndexReader?.Dispose(); marketSourceReader?.Dispose(); marketSearch.Dispose();
         if(marketCommandRegistered) Commands.RemoveHandler("/whereischeap");
     }
 }

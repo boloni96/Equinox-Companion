@@ -13,13 +13,14 @@ public sealed partial class Plugin
     private (uint Id,string Name)[] lootItems = [];
     private readonly HashSet<uint> marketableLoot = [];
     private string lootSearch = "";
-    private uint lootItem, lootSector;
+    private uint lootItem;
+    private string? lootFilterKey;
+    private (uint Id,string Name)[] matchingLoot = [];
 
     private Dictionary<uint,LootSector[]> lootBySea = [];
 
     private void DrawLootAtlas()
     {
-        if (!ImGui.TreeNode("Sector atlas")) return;
         if (ImGui.BeginTabBar("loot-seas"))
         {
             foreach (var (map, places) in lootBySea)
@@ -55,7 +56,6 @@ public sealed partial class Plugin
             }
             ImGui.EndTabBar();
         }
-        ImGui.TreePop();
     }
 
     private void DrawFleetLoot()
@@ -74,37 +74,54 @@ public sealed partial class Plugin
                 if(items.TryGetRow(item.Id,out var definition) && !definition.IsUntradable && definition.ItemSearchCategory.RowId!=0)
                     marketableLoot.Add(item.Id);
         }
-        DrawFleetLootSales();
-        DrawLootAtlas();
-        if (ImGui.BeginCombo("Browse sector",lootSector == 0 ? "Choose a place…" : LootPlace(lootSector)))
+        if (ImGui.BeginTabBar("loot-browser"))
         {
-            foreach (var s in fleetLoot)
-                if (ImGui.Selectable(LootPlace(s.Sector)+"##place"+s.Sector,lootSector==s.Sector))
-                    lootSector=s.Sector;
-            ImGui.EndCombo();
-        }
-        if (lootSector!=0 && fleetLoot.FirstOrDefault(s=>s.Sector==lootSector) is {} source)
-        {
-            if (ImGui.TreeNode("Recorded drops##sector"))
+            if (ImGui.BeginTabItem("Find item"))
             {
-                foreach (var id in source.Items.Where(id=>!lootMarketOnly || marketableLoot.Contains(id)))
+                ImGui.SetNextItemWidth(-1);
+                ImGui.InputTextWithHint("##find-voyage-loot","Search loot by name or item ID",ref lootSearch,100);
+                ImGui.Checkbox("Marketable only",ref lootMarketOnly);
+                var key = lootMarketOnly + "/" + lootSearch;
+                if (key != lootFilterKey)
                 {
-                    if (ImGui.Selectable(SearchItemName(id)+"##drop"+id,lootItem==id)) lootItem=id;
-                    ItemRightClick(id);
+                    lootFilterKey = key;
+                    var query = lootSearch.Trim();
+                    uint.TryParse(query,out var id);
+                    matchingLoot = lootItems.Where(i => (!lootMarketOnly || marketableLoot.Contains(i.Id)) &&
+                        (i.Id == id || i.Name.Contains(query,StringComparison.OrdinalIgnoreCase))).ToArray();
+                    if (query.Length > 0 && matchingLoot.Length == 1) lootItem = matchingLoot[0].Id;
+                    else if (!matchingLoot.Any(item => item.Id == lootItem)) lootItem = 0;
                 }
-                ImGui.TreePop();
+                if (matchingLoot.Length == 0) ImGui.TextDisabled("No matching voyage loot.");
+                else if (ImGui.BeginListBox("##matching-loot",new System.Numerics.Vector2(-1,ImGui.GetTextLineHeightWithSpacing()*6)))
+                {
+                    var clip = ImGui.ImGuiListClipper();
+                    clip.Begin(matchingLoot.Length);
+                    while (clip.Step())
+                        for (var i = clip.DisplayStart; i < clip.DisplayEnd; i++)
+                        {
+                            var item = matchingLoot[i];
+                            if (ImGui.Selectable(item.Name+"##"+item.Id,lootItem==item.Id)) lootItem=item.Id;
+                            ItemRightClick(item.Id);
+                        }
+                    clip.End();
+                    clip.Destroy();
+                    ImGui.EndListBox();
+                }
+                ImGui.EndTabItem();
             }
-        }
-        if (ImGui.BeginCombo("Find loot",lootItem==0 ? "Choose an item…" : SearchItemName(lootItem)))
-        {
-            if(ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
-            ImGui.InputText("Search##loot",ref lootSearch,100);
-            foreach (var item in lootItems)
-                if ((!lootMarketOnly || marketableLoot.Contains(item.Id)) && item.Name.Contains(lootSearch,StringComparison.OrdinalIgnoreCase) &&
-                    ImGui.Selectable(item.Name+"##loot"+item.Id,lootItem==item.Id)) lootItem=item.Id;
-            ImGui.EndCombo();
+            if (ImGui.BeginTabItem("By sea")) { DrawLootAtlas(); ImGui.EndTabItem(); }
+            if (ImGui.BeginTabItem("Selling prices")) { DrawFleetLootSales(); ImGui.EndTabItem(); }
+            ImGui.EndTabBar();
         }
         if (lootItem==0) return;
+        ImGui.Separator();
+        var selectedName = SearchItemName(lootItem);
+        ImGui.TextUnformatted(selectedName);
+        CopyTextOnClick(selectedName);
+        ItemRightClick(lootItem);
+        if (marketableLoot.Contains(lootItem)) DrawLootCheapest();
+        else ImGui.TextDisabled("Cannot be sold on the Market Board.");
         foreach (var s in fleetLoot.Where(s=>Array.BinarySearch(s.Items,lootItem)>=0))
         {
             var row=Sector(s.Sector);
