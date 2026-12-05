@@ -82,17 +82,45 @@ public sealed partial class Plugin
                 foreach(var row in direction)
                 {
                     ImGui.PushID(row.Id+"/"+direction.Key);
-                    if(ImGui.TreeNode($"{row.Name} · {row.World}###fc"))
+                    bool expanded=ImGui.TreeNodeEx($"{row.Name} · {row.World}###fc",ImGuiTreeNodeFlags.SpanAvailWidth);
+                    if(expanded)
                     {
-                        foreach(var master in row.Masters) ImGui.TextWrapped("FC master · "+master.Label);
-                        foreach(var floater in row.Floaters) ImGui.TextWrapped("Floater · "+floater.Label);
-                        foreach(var member in row.Members.Except(row.Masters).Except(row.Floaters))
-                            ImGui.TextWrapped(SharedCharacterGrouping.Group(member.Character)+" · "+member.Label);
+                        DrawFcMembers(row);
                         ImGui.TreePop();
+                    }
+                    else if(ImGui.IsItemHovered())
+                    {
+                        ImGui.BeginTooltip();
+                        ImGui.PushTextWrapPos(ImGui.GetFontSize()*30);
+                        ImGui.TextColored(color,label);
+                        ImGui.TextWrapped(row.Direction);
+                        DrawFcMembers(row,preview:true);
+                        ImGui.PopTextWrapPos();
+                        ImGui.EndTooltip();
                     }
                     ImGui.PopID();
                 }
             }
         }
     }
+    private static void DrawFcMembers(FcCoverageRow row,bool preview=false)
+    {
+        var members=row.Masters.Select(m=>"FC master · "+m.Label)
+            .Concat(row.Floaters.Select(m=>"Floater · "+m.Label))
+            .Concat(row.Members.Except(row.Masters).Except(row.Floaters)
+                .Select(m=>SharedCharacterGrouping.Group(m.Character)+" · "+m.Label));
+        int shown=0;
+        foreach(var member in members)
+        {
+            if(preview && shown==6)
+            {
+                ImGui.TextDisabled($"Expand for {row.Members.Length-shown} more.");
+                break;
+            }
+            ImGui.TextWrapped(member);
+            shown++;
+        }
+        if(shown==0) ImGui.TextDisabled("No Journal members recorded.");
+    }
+
 }
