@@ -60,6 +60,12 @@ public sealed partial class Plugin
                 DrawSubmarines();
                 ImGui.EndTabItem();
             }
+            if (ImGui.BeginTabItem("Voyage planner", plannerFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
+            {
+                plannerFocus = false;
+                DrawVoyagePlanner();
+                ImGui.EndTabItem();
+            }
             if (ImGui.BeginTabItem("Loot"))
             {
                 DrawFleetLoot();

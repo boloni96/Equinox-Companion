@@ -152,6 +152,12 @@ public sealed partial class Plugin
             DrawFleetLoot();
             ImGui.TreePop();
         }
+        DrawVoyagePlanEditor();
+        ImGui.TreePop();
+    }
+
+    private void DrawVoyagePlanEditor(bool forVessel = false)
+    {
         if (ImGui.BeginCombo("Copy popular plan", "Choose a route…"))
         {
             foreach (var preset in PopularVoyagePlans)
@@ -206,6 +212,14 @@ public sealed partial class Plugin
             planPoints.Clear();
         }
 
+        if (forVessel && plannerVessel.Length > 0 && planName.Trim().Length > 0 && planPoints.Count > 0 &&
+            ImGui.SmallButton("Save and assign to " + plannerVessel))
+        {
+            var name = planName.Trim();
+            config.VoyagePlans[name] = planPoints.ToArray();
+            config.VoyageOrders[plannerFc + "/" + plannerVessel] = "Plan · " + name;
+            VoyageEdited();
+        }
         foreach (var plan in config.VoyagePlans)
             if (ImGui.SmallButton("Edit " + plan.Key))
             {
@@ -214,7 +228,7 @@ public sealed partial class Plugin
                 if (planPoints.Count > 0) planMap = Sector(planPoints[0]).Map.RowId;
             }
 
-        ImGui.TreePop();
+
     }
 
     private SubmarineExploration Sector(uint id) => DataManager.GetExcelSheet<SubmarineExploration>().GetRow(id);

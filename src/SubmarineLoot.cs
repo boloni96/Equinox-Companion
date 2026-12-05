@@ -39,7 +39,7 @@ public sealed partial class Plugin
                         {
                             if (lootMarketOnly && !marketableLoot.Contains(id)) continue;
                             if (DataManager.GetExcelSheet<Item>().TryGetRow(id, out var item) &&
-                                Textures.GetFromGameIcon(item.Icon).GetWrapOrDefault() is {} icon)
+                                Textures.GetFromGameIcon((uint)item.Icon).GetWrapOrDefault() is {} icon)
                             {
                                 ImGui.Image(icon.Handle, new System.Numerics.Vector2(ImGui.GetTextLineHeight()));
                                 ImGui.SameLine();

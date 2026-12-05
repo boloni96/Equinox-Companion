@@ -213,6 +213,8 @@ public sealed partial class Plugin
                                 if(ImGui.IsItemHovered())ImGui.SetTooltip(subStatus.Text+"\nExpand for parts and voyage details.");
                                 if(!subOpen)continue;
                                 DrawVoyageOrder(c.FcId,name);
+                                if (ImGui.SmallButton("Open voyage planner"))
+                                    OpenVoyagePlanner(c.FcId,name,rank,live?.Parts,saved,live?.Route);
                                 DrawFleetBuildEstimate(Order(c.FcId,name),rank,live?.Parts,saved?.PartItems);
                                 ImGui.TextWrapped(live?.NeedsRepair is {} repair?(repair?"Observed repair needed":"No broken parts at last workshop observation"):"Part condition not recorded — open workshop to refresh");
                                 if(live is not null)
