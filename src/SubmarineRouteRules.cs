@@ -49,13 +49,46 @@ public sealed partial class Plugin
         return draftBreakpoints;
     }
 
-    private static void DrawRuleNumber(string label,int actual,int minimum,int upper,string detail)
+    private enum VoyageStat { Surveillance, Retrieval, Favor, Range }
+
+    private void DrawRuleNumber(VoyageStat stat, string label, int actual, int minimum, int upper = 0, bool compact = false)
     {
         int goal=minimum==0 ? 0 : actual<minimum || upper==0 ? minimum : upper;
         var color=minimum==0 ? System.Numerics.Vector4.One : actual<minimum ? ImGuiColors.DalamudRed :
             upper>0 && actual<upper ? ImGuiColors.ParsedPink : actual==goal ? ImGuiColors.HealerGreen : ImGuiColors.ParsedGold;
-        ImGui.TextColored(color,goal>0 && actual!=goal ? $"{label} {actual} ({goal})" : $"{label} {actual}");
-        if(ImGui.IsItemHovered()) ImGui.SetTooltip(minimum==0 ? "No route threshold available." : detail);
+        string value=compact ? actual.ToString() : $"{label} {actual}";
+        ImGui.TextColored(color,!compact && goal>0 && actual!=goal ? $"{value} ({goal})" : value);
+        if (!(compact ? ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(ImGui.GetItemRectMin(), ImGui.GetItemRectMax()) : ImGui.IsItemHovered())) return;
+        ImGui.BeginTooltip();
+        ImGui.TextUnformatted($"{stat} · {actual}");
+        if (minimum==0)
+            ImGui.TextUnformatted("Select a route with recorded thresholds to see the effect.");
+        else if (stat==VoyageStat.Range)
+            ImGui.TextUnformatted(actual>=minimum ? $"Route fits with {actual-minimum} range to spare." :
+                $"Needs {minimum-actual} more range to launch in this order.");
+        else
+        {
+            ImGui.TextUnformatted(stat switch
+            {
+                VoyageStat.Surveillance => "Determines which loot tiers can drop at each stop.",
+                VoyageStat.Retrieval => "Affects how much loot the vessel can bring back.",
+                _ => "Meeting the threshold gives a chance at a second haul."
+            });
+            foreach (var id in planPoints)
+            {
+                var thresholds=fleetLoot!.First(s=>s.Sector==id).Breakpoints;
+                string effect=stat switch
+                {
+                    VoyageStat.Surveillance => actual<thresholds[0] ? $"Tier 1 only · +{thresholds[0]-actual} for T2, +{thresholds[1]-actual} for T3" :
+                        actual<thresholds[1] ? $"Up to T2 · +{thresholds[1]-actual} for T3" : "All three tiers eligible",
+                    VoyageStat.Retrieval => actual<thresholds[2] ? $"Below Normal · +{thresholds[2]-actual} for Normal" :
+                        actual<thresholds[3] ? $"Normal · +{thresholds[3]-actual} for Optimal" : "Optimal",
+                    _ => actual<thresholds[4] ? $"+{thresholds[4]-actual} for a second haul chance" : "Second haul possible"
+                };
+                ImGui.TextUnformatted($"{Sector(id).Location} · {effect}");
+            }
+        }
+        ImGui.EndTooltip();
     }
 
     private void DrawRouteWarning(DraftRoute route)

@@ -284,12 +284,12 @@ public sealed partial class Plugin
         var bp=RouteBreakpoints();
         int Threshold(int n)=>bp.Length==5 ? bp[n] : 0;
         var route=planPoints.Count>0 ? OrderedDraft() : null;
-        DrawRuleNumber("Surv.",rank.SurveillanceBonus+parts.Sum(p=>(int)p.Surveillance),Threshold(0),Threshold(1),$"Surveillance · T2 {Threshold(0)} · T3 {Threshold(1)}");
+        DrawRuleNumber(VoyageStat.Surveillance, "Surv.",rank.SurveillanceBonus+parts.Sum(p=>(int)p.Surveillance),Threshold(0),Threshold(1));
         ImGui.SameLine();
-        DrawRuleNumber("Retr.",rank.RetrievalBonus+parts.Sum(p=>(int)p.Retrieval),Threshold(2),Threshold(3),$"Retrieval · Normal {Threshold(2)} · Optimal {Threshold(3)}");
+        DrawRuleNumber(VoyageStat.Retrieval, "Retr.",rank.RetrievalBonus+parts.Sum(p=>(int)p.Retrieval),Threshold(2),Threshold(3));
         ImGui.SameLine();
-        DrawRuleNumber("Favor",rank.FavorBonus+parts.Sum(p=>(int)p.Favor),Threshold(4),0,$"Additional discovery check · Favor {Threshold(4)}");
-        DrawRuleNumber("Range",stats.Range,route?.Distance??0,0,"Range needed for the displayed stop order.");
+        DrawRuleNumber(VoyageStat.Favor, "Favor",rank.FavorBonus+parts.Sum(p=>(int)p.Favor),Threshold(4));
+        DrawRuleNumber(VoyageStat.Range, "Range",stats.Range,route?.Distance??0);
         ImGui.SameLine();
         ImGui.TextUnformatted($"Speed {stats.Speed} · R.K {parts.Sum(p=>(int)p.RepairMaterials)} · Capacity {capacity}/{rank.Capacity}");
         if(route!=null)
@@ -398,6 +398,8 @@ public sealed partial class Plugin
         ImGui.TableSetupColumn("Retr.");
         ImGui.TableSetupColumn("Favor");
         ImGui.TableHeadersRow();
+        var limits=RouteBreakpoints();
+        int Limit(int i)=>limits.Length==5 ? limits[i] : 0;
         foreach (var result in plannerBuilds)
         {
             var time = TimeSpan.FromSeconds(result.Seconds);
@@ -408,13 +410,14 @@ public sealed partial class Plugin
                 int type=(id-1)/4;
                 return "SUWCY"[type%5].ToString()+(type>=5?"+":"");
             }));
+            var partsCellEnd=ImGui.GetCursorScreenPos().X+ImGui.GetContentRegionAvail().X;
             if (ImGui.Selectable(codes+"##"+string.Join(",",result.Parts),plannerParts.SequenceEqual(result.Parts),ImGuiSelectableFlags.SpanAllColumns)) plannerParts=result.Parts.ToArray();
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip(names);
+            if (ImGui.IsItemHovered() && ImGui.GetMousePos().X<partsCellEnd) ImGui.SetTooltip(names);
             ImGui.TableNextColumn(); ImGui.TextUnformatted($"{(int)time.TotalHours}h {time.Minutes}m");
             ImGui.TableNextColumn(); ImGui.TextUnformatted(result.Repair.ToString());
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(result.Surveillance.ToString());
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(result.Retrieval.ToString());
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(result.Favor.ToString());
+            ImGui.TableNextColumn(); DrawRuleNumber(VoyageStat.Surveillance, "", result.Surveillance, Limit(0), Limit(1), compact:true);
+            ImGui.TableNextColumn(); DrawRuleNumber(VoyageStat.Retrieval, "", result.Retrieval, Limit(2), Limit(3), compact:true);
+            ImGui.TableNextColumn(); DrawRuleNumber(VoyageStat.Favor, "", result.Favor, Limit(4), compact:true);
         }
         ImGui.EndTable();
     }
