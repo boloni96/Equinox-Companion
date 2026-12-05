@@ -1,0 +1,84 @@
+using System.Text.Json;
+using Dalamud.Bindings.ImGui;
+using Lumina.Excel.Sheets;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    // Observed sector/item pairs and unlock prerequisites from Infiziert90/FFXIVGachaSpreadsheet,
+    // website/static/data/Submarines.json. An entry means a recorded drop, not a guaranteed reward.
+    private sealed record LootSector(uint Sector, uint From, uint[] Items);
+    private LootSector[]? fleetLoot;
+    private (uint Id,string Name)[] lootItems = [];
+    private string lootSearch = "";
+    private uint lootItem, lootSector;
+
+    private void DrawFleetLoot()
+    {
+        if (fleetLoot == null)
+        {
+            using var stream = typeof(Plugin).Assembly.GetManifestResourceStream("Equinox.submarine-loot.json")!;
+            var sectors = DataManager.GetExcelSheet<SubmarineExploration>();
+            fleetLoot = (JsonSerializer.Deserialize<LootSector[]>(stream) ?? [])
+                .Where(s => sectors.TryGetRow(s.Sector,out var row) && !row.StartingPoint).ToArray();
+            lootItems = fleetLoot.SelectMany(s => s.Items).Distinct()
+                .Select(id => (Id:id,Name:SearchItemName(id))).OrderBy(x => x.Name,StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        if (ImGui.BeginCombo("Browse sector",lootSector == 0 ? "Choose a place…" : LootPlace(lootSector)))
+        {
+            foreach (var s in fleetLoot)
+                if (ImGui.Selectable(LootPlace(s.Sector)+"##place"+s.Sector,lootSector==s.Sector))
+                    lootSector=s.Sector;
+            ImGui.EndCombo();
+        }
+        if (lootSector!=0 && fleetLoot.FirstOrDefault(s=>s.Sector==lootSector) is {} source)
+        {
+            if (ImGui.TreeNode("Recorded drops##sector"))
+            {
+                foreach (var id in source.Items)
+                {
+                    if (ImGui.Selectable(SearchItemName(id)+"##drop"+id,lootItem==id)) lootItem=id;
+                    ItemRightClick(id);
+                }
+                ImGui.TreePop();
+            }
+        }
+        if (ImGui.BeginCombo("Find loot",lootItem==0 ? "Choose an item…" : SearchItemName(lootItem)))
+        {
+            if(ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
+            ImGui.InputText("Search##loot",ref lootSearch,100);
+            foreach (var item in lootItems)
+                if (item.Name.Contains(lootSearch,StringComparison.OrdinalIgnoreCase) &&
+                    ImGui.Selectable(item.Name+"##loot"+item.Id,lootItem==item.Id)) lootItem=item.Id;
+            ImGui.EndCombo();
+        }
+        if (lootItem==0) return;
+        foreach (var s in fleetLoot.Where(s=>Array.BinarySearch(s.Items,lootItem)>=0))
+        {
+            var row=Sector(s.Sector);
+            ImGui.PushID((int)s.Sector);
+            ImGui.TextWrapped($"{LootPlace(s.Sector)} · Rank {row.RankReq}");
+            if(s.From!=0 && DataManager.GetExcelSheet<SubmarineExploration>().TryGetRow(s.From,out var from))
+                ImGui.TextDisabled($"Unlock from {from.Destination} ({from.Location})");
+            var added=planPoints.Contains(s.Sector);
+            var otherMap=planPoints.Count>0 && planMap!=row.Map.RowId;
+            ImGui.BeginDisabled(added || otherMap || planPoints.Count>=5);
+            if(ImGui.SmallButton(added ? "Added to plan" : "Add sector to plan"))
+            {
+                planMap=row.Map.RowId;
+                planPoints.Add(s.Sector);
+            }
+            ImGui.EndDisabled();
+            if(otherMap && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip("This sector is on a different voyage map from the current plan.");
+            ImGui.PopID();
+        }
+    }
+
+    private string LootPlace(uint sector)
+    {
+        var row=Sector(sector);
+        return $"{row.Map.Value.Name} · {row.Destination} ({row.Location})";
+    }
+}

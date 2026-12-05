@@ -147,6 +147,11 @@ public sealed partial class Plugin
         }
         if (!ImGui.TreeNode("Voyage plans"))
             return;
+        if (ImGui.TreeNode("Loot by item or sector"))
+        {
+            DrawFleetLoot();
+            ImGui.TreePop();
+        }
         if (ImGui.BeginCombo("Copy popular plan", "Choose a route…"))
         {
             foreach (var preset in PopularVoyagePlans)
