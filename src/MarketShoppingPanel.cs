@@ -31,7 +31,11 @@ public sealed partial class Plugin
     {
         var missing=plan.Missing.Where(e=>e.Quantity>0).Select(e=>new MarketShoppingRequest(e.Name,e.Quantity)).ToArray();
         if(missing.Length==0)throw new InvalidOperationException("No missing raw materials in this review.");
-        var items=MarketShopping.WithRequirements(marketShoppingEntries.Select(e=>e.Request),missing);
+        OpenMarketShoppingRequirements(missing);
+    }
+    private void OpenMarketShoppingRequirements(IEnumerable<MarketShoppingRequest> requirements)
+    {
+        var items=MarketShopping.WithRequirements(marketShoppingEntries.Select(e=>e.Request),requirements);
         CancelMarketSearch();CancelMarketShopping();marketShoppingEntries.Clear();
         marketShoppingEntries.AddRange(items.Select(e=>new ShoppingEntry(e)));
         marketShoppingCursor=0;marketShoppingNext=default;marketShoppingMode=true;marketShoppingExpand=false;

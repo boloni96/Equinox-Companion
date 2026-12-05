@@ -157,6 +157,20 @@ public sealed partial class Plugin
         
         if(retrievalError.Length>0)ImGui.TextWrapped(retrievalError);
     }
+    private void ShopMissingTransferItems()
+    {
+        PreviewRetrieval(retrievalPreviewSelected);
+        var missing = retrievalPreview.Where(row => row.Missing is > 0)
+            .Select(row => new MarketShoppingRequest(row.Name, row.Missing.GetValueOrDefault())).ToArray();
+        var unknown = retrievalPreview.Count(row => row.Missing is null);
+        if(missing.Length == 0)
+            throw new InvalidOperationException(unknown > 0
+                ? "No confirmed shortages. Refresh retainer inventories to resolve the unknown quantities."
+                : "No missing items in the current Transfer preview.");
+        OpenMarketShoppingRequirements(missing);
+        if(unknown > 0) PrintEquinox($"Where Is Cheap: {unknown} items with unknown retainer stock skipped.");
+        ImGui.CloseCurrentPopup();
+    }
     private void DrawRetrievalList()
     {
         DrawPlanCategoryRules();DrawTransferAmount();
@@ -183,6 +197,11 @@ public sealed partial class Plugin
             if(ImGui.SmallButton("Withdraw selected"))StartRetrieval(true);
             if(ImGui.SmallButton("Store listed gear · armoire first"))RetrievalTry(()=>StartGearStorage(FilteredPlanItems().Select(e=>e.ItemId),true,retrievalQuality,RetrievalTradeFilter,true));
             if(ImGui.SmallButton("Store selected gear · armoire first"))RetrievalTry(()=>StartGearStorage(FilteredPlanItems().Where(e=>retrievalSelected.Contains(e.ItemId)).Select(e=>e.ItemId),true,retrievalQuality,RetrievalTradeFilter,true));
+            ImGui.BeginDisabled(retrievalTransferAll);
+            if(ImGui.SmallButton("Where Is Cheap"))RetrievalTry(ShopMissingTransferItems);
+            ImGui.EndDisabled();
+            if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(retrievalTransferAll ? "Choose Plan quantities to calculate missing items." : "Send positive Missing quantities from the current preview to your shopping list.");
             if(ImGui.SmallButton("Prepare Artisan list…"))RetrievalTry(PrepareRetrievalArtisanExport);
             if(ImGui.SmallButton("Send list to Item Trader…")){OpenGilTrader();if(gilTraderWindow.IsOpen&&!TraderRunning){gilItemsMode=true;gilReceive=false;try{LoadOrganizerTradeItems();}catch(Exception e){gilTradeNotice=e.Message;}}ImGui.CloseCurrentPopup();}
             MarketHelp("Review the listed items available in your bags, choose a player, then Send items in Trader.");ImGui.EndPopup();
