@@ -42,7 +42,7 @@ public sealed partial class Plugin
         public string Vessel = "", Order = "";
         public uint[] Points = [];
         public int Point, Sent;
-        public bool RoutePrepared, HadSkippedVessel;
+        public bool RoutePrepared, HadSkippedVessel, FromOpenRoute;
         public DateTimeOffset DepartureSent;
         public uint DepartureTerritory;
         public DateTimeOffset? MenusClosedSince;
@@ -128,7 +128,7 @@ public sealed partial class Plugin
         if (VoyagesPaired && voyageSharingStatus.Length > 0) ImGui.TextWrapped(voyageSharingStatus);
         if (fleetRun == null && fleetTour == null && voyageStart == null)
         {
-            if (ImGui.Button("Start Auto Submarines"))
+            if (ImGui.Button(personWide ? "Start Auto Submarines" : "Run enabled submarines"))
             {
                 if (personWide)
                 {
@@ -309,13 +309,8 @@ public sealed partial class Plugin
 
     private unsafe bool VoyageRouteOpen() => SellerAddon("AirShipExploration") != null || SellerAddon("AirShipExplorationDetail") != null || SellerAddon("SubmarineExplorationMapSelect") != null;
 
-    private void StartFleet(string? only)
+    private unsafe void StartFleet(string? only)
     {
-        if (VoyageRouteOpen())
-        {
-            fleetMessage = "Return to the submarine management menu before starting a new voyage.";
-            return;
-        }
         var fc = CurrentSharedCharacter()?.FcId;
         if (!Player.IsLoaded || string.IsNullOrEmpty(fc) || workshopRunning || estateTrip != null || nativeWorldTrip != null)
         {
@@ -330,6 +325,32 @@ public sealed partial class Plugin
         }
 
         fleetRun = new(Player.ContentId, fc, only);
+        if (OwnFleetWorkshop() && VoyageRouteOpen())
+        {
+            var fleet=HousingManager.Instance()->WorkshopTerritory;
+            var active=fleet->Submersible.DataPointers[4].Value;
+            fleetRun.Step=FleetStep.Recover;
+            fleetRun.Deadline=DateTimeOffset.UtcNow.AddSeconds(50);
+            fleetMessage="Opening the requested submarine";
+            for(int slot=0; active!=null && slot<fleet->Submersible.Data.Length; slot++)
+            {
+                ref var v=ref fleet->Submersible.Data[slot];
+                if(v.RegisterTime==0 || v.NameString!=active->NameString || only!=null && only!=v.NameString ||
+                    !SubmarineVoyagePolicy.Ready(v.RegisterTime,v.ReturnTime,DateTimeOffset.UtcNow.ToUnixTimeSeconds())) continue;
+                var mode=Order(fc,v.NameString);
+                if(mode=="Off") break;
+                fleetRun.Vessel=v.NameString;
+                fleetRun.Order=mode;
+                fleetRun.VesselSlot=slot;
+                fleetRun.Attempted.Add(v.NameString);
+                fleetRun.FromOpenRoute=true;
+                fleetRun.Step=FleetStep.Vessel;
+                fleetMessage="Checking "+v.NameString+" before departure";
+                break;
+            }
+            PauseFleetDialogue(true);
+            return;
+        }
         PauseFleetDialogue(true);
         fleetMessage = "Travelling to the FC workshop";
         if (!OwnFleetWorkshop())
@@ -676,15 +697,16 @@ public sealed partial class Plugin
                     return;
                 }
 
-                if (menu == null) return;
+                bool onRoute=run.FromOpenRoute && VoyageRouteOpen();
+                if (!onRoute && menu == null) return;
                 int deployIndex = choices.FindIndex(c => c.Trim().TrimEnd('.').Equals("Deploy submersible on subaquatic voyage", StringComparison.OrdinalIgnoreCase));
-                if (FleetChoiceEnabled(menu, deployIndex) == false)
+                if (!onRoute && FleetChoiceEnabled(menu, deployIndex) == false)
                 {
                     RecordFleetAccess(run.Fc, launch: false);
                     SkipFleetVessel(run, "Deployment action unavailable for this character and vessel");
                     return;
                 }
-                if (deployIndex >= 0) ObserveFleetSectorUnlocks(run.Fc, now);
+                if (onRoute || deployIndex >= 0) ObserveFleetSectorUnlocks(run.Fc, now);
                 if (!run.RoutePrepared)
                 {
                     if (!FleetBagsLoaded()) return;
@@ -713,6 +735,28 @@ public sealed partial class Plugin
                     run.RoutePrepared = true;
                 }
                 var repair = ReadSubmarineRepair(run.VesselSlot);
+                if(onRoute)
+                {
+                    var detail=SellerAddon("AirShipExplorationDetail");
+                    var route=SellerAddon("AirShipExploration");
+                    var map=SellerAddon("SubmarineExplorationMapSelect");
+                    if(repair==false && run.Order!="Redeploy" && detail==null)
+                    {
+                        if(route!=null && FleetText(route,7).Length==0) return;
+                        if(route==null && map!=null || route!=null && CanStartOnOpenRoute(route,run.Points[0]))
+                        {
+                            run.FromOpenRoute=false;
+                            Step(FleetStep.Route,"Choosing voyage sectors");
+                            return;
+                        }
+                    }
+                    var back=detail!=null ? detail : route!=null ? route : map;
+                    if(back!=null) FleetCallback(back,-1);
+                    fleetMessage=repair==true ? "Returning to repair "+run.Vessel : "Preparing "+run.Vessel+"’s route";
+                    fleetNext=now.AddSeconds(1);
+                    return;
+                }
+                run.FromOpenRoute=false;
                 if (repair == null) { fleetMessage = "Waiting for " + run.Vessel + "’s component condition"; return; }
                 if (repair.Value)
                 {

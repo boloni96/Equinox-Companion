@@ -25,6 +25,18 @@ public sealed partial class Plugin
         [FieldOffset(24)] public byte Flags;
     }
 
+    private unsafe bool CanStartOnOpenRoute(AtkUnitBase* route,uint first)
+    {
+        var distance=FleetText(route,7).Split('/');
+        if(distance.Length!=2 || !int.TryParse(distance[0].Trim(),out int used) || used!=0) return false;
+        int count=((AddonAirShipExploration*)route)->DestinationCount;
+        if(count is <1 or >64) return false;
+        string name=Sector(first).Destination.ToString().Trim();
+        for(int i=0;i<count;i++)
+            if(FleetText(route,14+7*i).Equals(name,StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
     private unsafe bool ClickFleetSector(AtkUnitBase* addon, SubmarineExploration sector)
     {
         int count = ((AddonAirShipExploration*)addon)->DestinationCount;
@@ -229,20 +241,28 @@ public sealed partial class Plugin
                 ? (plan.Length <= 5 && AvailableRoute(plan,vessel->RankId) ? OrderFleetRoute(plan,stats.Speed,stats.Range) : [])
                 : SuggestFleetRoute(suggestions,stats.Speed,stats.Range,RetrievalHeld(10155));
             previewSummary = DescribeFleetRoute(previewRoute, stats.Speed, stats.Range);
-            visibleSuggestions = suggestions.Take(5).ToList();
+            visibleSuggestions = suggestions;
             suggestionKey = key;
             suggestionRefresh = Environment.TickCount64 + 5000;
         }
-        ImGui.TextUnformatted("Suggested destinations · " + vessel->NameString);
-        if (fleetRun is { Step: FleetStep.Route } run) DrawSubmarineRoute(run.Points.Select(id => (int)id), "Planned order");
-        else if (previewRoute.Length > 0) DrawSubmarineRoute(previewRoute.Select(id => (int)id), "Suggested order");
-        ImGui.TextWrapped(fleetRun is { Step: FleetStep.Route } planning ? planning.RouteSummary : previewSummary);
-        foreach (var s in visibleSuggestions)
+        var planning=fleetRun is { Step:FleetStep.Route } run && run.Vessel==vessel->NameString ? run : null;
+        if(planning==null && mode is "Redeploy" or "Off") return;
+        var points=planning?.Points ?? previewRoute;
+        ImGui.TextUnformatted(vessel->NameString);
+        if(points.Length>0)
+            DrawSubmarineRoute(points.Select(id=>(int)id),planning==null ? "Suggested route" : "Sending route");
+        ImGui.TextWrapped(planning?.RouteSummary ?? previewSummary);
+        if(mode=="Level up + unlock" && points.Length>0)
         {
-            var duration = TimeSpan.FromSeconds(s.Seconds);
-            ImGui.TextUnformatted($"{s.Sector} · {(int)duration.TotalHours}h {duration.Minutes}m");
-            if (s.Goal.Length > 0) ImGui.TextWrapped((s.NewMap ? "" : "May unlock · ") + s.Goal);
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip($"{s.Experience:N0} base experience");
+            var goals=visibleSuggestions.Where(s=>points.Contains(s.Id) && s.Goal.Length>0)
+                .Select(s=>s.Goal).Distinct().ToArray();
+            ImGui.TextWrapped(goals.Length>0 ? "May unlock: "+string.Join(", ",goals) : "Goal: level up");
+        }
+        if(ImGui.TreeNode("Destination details"))
+        {
+            foreach(var s in visibleSuggestions.Where(s=>points.Contains(s.Id)).OrderBy(s=>Array.IndexOf(points,s.Id)))
+                ImGui.TextWrapped($"{s.Sector} · {s.Experience:N0} base XP");
+            ImGui.TreePop();
         }
         ImGui.Separator();
     }
