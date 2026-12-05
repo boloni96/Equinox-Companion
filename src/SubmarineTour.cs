@@ -111,7 +111,7 @@ public sealed partial class Plugin
         if (fleetTour != null || fleetRun != null) return;
         IEnumerable<SharedCharacter> Members() => person.Characters.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0"
             && (account == null || SharedCharacterGrouping.AccountKey(c) == account));
-        if (ImGui.SmallButton("Start " + label + " run")) StartFleetTour(person, Members());
+        if (ImGui.SmallButton("Start " + label + " run")) WithPairedVoyages(() => StartFleetTour(person, Members()));
         ImGui.SameLine();
         if (ImGui.SmallButton("Set all voyages…")) ImGui.OpenPopup("bulk-voyage");
         if (!ImGui.BeginPopup("bulk-voyage")) return;
@@ -124,7 +124,7 @@ public sealed partial class Plugin
                     ?? index.FleetCache(member)?.Data.Submarines.Select(s => s.Name) ?? [];
                 foreach (var name in names) config.VoyageOrders[member.FcId + "/" + name] = mode;
             }
-            SaveConfiguration();
+            VoyageEdited();
         }
         ImGui.EndPopup();
     }
@@ -180,6 +180,7 @@ public sealed partial class Plugin
 
     private void StopAllFleets()
     {
+        voyageStart = null;
         if (fleetTour?.Switching is { Length: > 0 } id)
         {
             if (assignedLogin?.Target.Id == id) CancelAssignedLogin("Submarine run stopped.");
@@ -263,6 +264,7 @@ public sealed partial class Plugin
 
     private void TickFleetTour(DateTimeOffset now)
     {
+        TickVoyageSharing(now);
         if (fleetTour is not {} tour || now < fleetTourNext) return;
         fleetTourNext = now.AddMilliseconds(500);
         if (tour.Pairing != config.PairingKey)

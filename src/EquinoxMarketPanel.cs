@@ -58,7 +58,7 @@ public sealed partial class Plugin
         InitializeMarketReceipts();
         InitializeMarketHistorySync();
     }
-    private void DisposeMarketWindows(){DisposeMarketHistorySync();if(eqMarketCommand)Commands.RemoveHandler("/eqmarket");if(eqSellerCommand)Commands.RemoveHandler("/eqseller");}
+    private void DisposeMarketWindows(){voyageClient.Dispose();DisposeMarketHistorySync();if(eqMarketCommand)Commands.RemoveHandler("/eqmarket");if(eqSellerCommand)Commands.RemoveHandler("/eqseller");}
     private void OpenEquinoxMarket(){if(!RequireOptionalTool("Equinox Market"))return;equinoxMarketWindow.IsOpen=true;minimizedLaunchers.Remove("Equinox Market");}
     private void OpenEquinoxSeller(){if(!RequireOptionalTool("Equinox Seller"))return;sellerWindow.IsOpen=true;minimizedLaunchers.Remove("Equinox Seller");}
     private static Vector4 SellerColor(SellerStatus status)=>status switch {SellerStatus.Update=>new(1,.35f,.35f,1),SellerStatus.Competitive=>new(.35f,.85f,.50f,1),SellerStatus.Checking=>new(.4f,.75f,1,1),SellerStatus.History or SellerStatus.Skipped=>new(1,.75f,.35f,1),_=>new(.85f,.7f,.4f,1)};

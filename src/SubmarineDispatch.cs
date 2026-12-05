@@ -109,8 +109,7 @@ public sealed partial class Plugin
                 if (ImGui.Selectable(option, mode == option))
                 {
                     config.VoyageOrders[fc + "/" + vessel] = option;
-                    voyageBudgetText.Clear();
-                    SaveConfiguration();
+                    VoyageEdited();
                 }
 
             ImGui.EndCombo();
@@ -121,7 +120,8 @@ public sealed partial class Plugin
 
     private void DrawFleetStart(bool personWide = false)
     {
-        if (fleetRun == null && fleetTour == null)
+        if (VoyagesPaired && voyageSharingStatus.Length > 0) ImGui.TextWrapped(voyageSharingStatus);
+        if (fleetRun == null && fleetTour == null && voyageStart == null)
         {
             if (ImGui.Button("Start Auto Submarines"))
             {
@@ -130,9 +130,9 @@ public sealed partial class Plugin
                     var scope = CurrentCharacterSwitchScope(ReadCharacterLoginMode(true), true);
                     var person = config.SharedRoster?.People.FirstOrDefault(p => p.Id == scope.PersonId);
                     if (person == null) fleetMessage = "Open the character list so Companion can identify this login.";
-                    else StartFleetTour(person, person.Characters);
+                    else WithPairedVoyages(() => StartFleetTour(person, person.Characters));
                 }
-                else StartFleet(null);
+                else WithPairedVoyages(() => StartFleet(null));
             }
             if (personWide && ImGui.IsItemHovered()) ImGui.SetTooltip("Visit all configured fleets for the logged-in person.");
         }
@@ -194,7 +194,7 @@ public sealed partial class Plugin
         if (ImGui.SmallButton("Save plan") && planName.Trim().Length > 0 && planPoints.Count > 0)
         {
             config.VoyagePlans[planName.Trim()] = planPoints.ToArray();
-            SaveConfiguration();
+            VoyageEdited();
             planName = "";
             planPoints.Clear();
         }
@@ -274,7 +274,7 @@ public sealed partial class Plugin
                     ImGui.TextUnformatted(name);
                     DrawVoyageOrder(fc, name);
                     if (fleetRun == null && fleetTour == null && Order(fc, name) != "Off" && ImGui.SmallButton("Send " + name))
-                        StartFleet(name);
+                        WithPairedVoyages(() => StartFleet(name));
                 }
 
                 DrawFleetStart();
