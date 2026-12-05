@@ -282,6 +282,7 @@ public sealed partial class Plugin
             var fc = CurrentSharedCharacter()?.FcId;
             if (!string.IsNullOrEmpty(fc))
             {
+                if(VoyageRouteOpen() && OwnFleetWorkshop()) ObserveFleetSectorUnlocks(fc,DateTimeOffset.UtcNow);
                 DrawFleetSuggestions();
                 var names = new List<string>(4);
                 foreach (ref var v in HousingManager.Instance()->WorkshopTerritory->Submersible.Data)
@@ -720,7 +721,7 @@ public sealed partial class Plugin
                         {
                             var suggestions = BuildFleetSuggestions(active->RankId, run.Order, active->HullId, active->SternId, active->BowId, active->BridgeId);
                             if (suggestions.Count > 0 && BeginFleetRestock(run, now, 10155, suggestions.Min(s => (int)Sector(s.Id).CeruleumTankReq))) return;
-                            run.Points = SuggestFleetRoute(suggestions, stats.Speed, stats.Range, tanks);
+                            run.Points = SuggestFleetRoute(suggestions, stats.Speed, stats.Range, tanks,run.Order=="Level up + unlock");
                         }
                         else
                         {

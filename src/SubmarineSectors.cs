@@ -125,52 +125,46 @@ public sealed partial class Plugin
             .ThenByDescending(s => s.Experience).ThenBy(s => s.Seconds).ThenBy(s => s.Id).ToList();
     }
 
-    // Anchor on the unlock/leveling target. Add a stop only when the voyage's
-    // total base XP per hour improves and all selected stops fit fuel and range.
-    private uint[] SuggestFleetRoute(List<VoyageSuggestion> suggestions, int speed, int range, int fuel)
+    private readonly Dictionary<string,uint[]> levelingRoutes=new();
+
+    private uint[] SuggestFleetRoute(List<VoyageSuggestion> suggestions, int speed, int range, int fuel, bool seekUnlock)
     {
-        var rows = suggestions.Select(s => Sector(s.Id)).Where(r => r.CeruleumTankReq <= fuel).ToArray();
-        if (rows.Length == 0) return [];
-        var anchor = rows[0];
-        var port = DataManager.GetExcelSheet<SubmarineExploration>().First(r => r.StartingPoint && r.Map.RowId == anchor.Map.RowId);
-        var candidates = rows.Where(r => r.Map.RowId == anchor.Map.RowId).ToDictionary(r => r.RowId);
-        var costs = new Dictionary<(uint,uint),(int Seconds,int Distance)>();
-        foreach (var a in candidates.Values.Append(port))
-            foreach (var b in candidates.Values)
-                costs[(a.RowId,b.RowId)] = FleetLeg(a,b,speed);
-
-        double Rate(uint[] order)
+        var candidates=suggestions.Where(s=>Sector(s.Id).CeruleumTankReq<=fuel).ToArray();
+        if(candidates.Length==0) return [];
+        var target=seekUnlock ? candidates.FirstOrDefault(s=>s.Goal.Length>0) : null;
+        var key=$"{speed}/{range}/{fuel}/{target?.Id}/{string.Join(",",candidates.Select(s=>s.Id))}";
+        if(levelingRoutes.TryGetValue(key,out var cached)) return cached;
+        uint[] best=[];
+        double bestRate=-1;
+        foreach(var sea in candidates.Select(s=>Sector(s.Id)).GroupBy(s=>s.Map.RowId))
         {
-            long seconds = 43200, xp = 0;
-            uint last = port.RowId;
-            foreach (var id in order)
+            if(target!=null && Sector(target.Id).Map.RowId!=sea.Key) continue;
+            var port=DataManager.GetExcelSheet<SubmarineExploration>().First(s=>s.StartingPoint && s.Map.RowId==sea.Key);
+            var rows=sea.Prepend(port).ToArray();
+            var legs=new (int Seconds,int Range)[rows.Length,rows.Length];
+            for(int i=0;i<rows.Length;i++)
+                for(int j=1;j<rows.Length;j++)
+                {
+                    var leg=FleetLeg(rows[i],rows[j],speed);
+                    legs[i,j]=(leg.Seconds+(int)(rows[j].SurveyDurationmin*4200.0/speed),leg.Distance);
+                }
+            var stops=rows.Select(r=>(r.RowId,(long)r.ExpReward,(int)r.CeruleumTankReq)).ToArray();
+            var order=SubmarineVoyagePolicy.FindPlannerRoute(stops,legs,target==null ? [] : [target.Id],range,int.MaxValue,fuel);
+            if(order.Length==0) continue;
+            int seconds=43200,from=0;
+            long xp=0;
+            foreach(uint id in order)
             {
-                var row = candidates[id];
-                seconds += costs[(last,id)].Seconds + (int)(row.SurveyDurationmin * 4200.0 / speed);
-                xp += row.ExpReward;
-                last = id;
+                int to=Array.FindIndex(rows,r=>r.RowId==id);
+                seconds+=legs[from,to].Seconds;
+                xp+=rows[to].ExpReward;
+                from=to;
             }
-            return (double)xp / seconds;
+            double rate=(double)xp/seconds;
+            if(rate>bestRate){ bestRate=rate;best=order; }
         }
-
-        uint[] route = [anchor.RowId];
-        while (route.Length < 5)
-        {
-            uint[] next = route;
-            var best = Rate(route);
-            var remainingFuel = fuel - route.Sum(id => candidates[id].CeruleumTankReq);
-            foreach (var row in candidates.Values)
-            {
-                if (route.Contains(row.RowId) || row.CeruleumTankReq > remainingFuel) continue;
-                var order = SubmarineVoyagePolicy.FastestOrder([..route,row.RowId],port.RowId,range,(a,b) => costs[(a,b)]);
-                if (order.Length == 0) continue;
-                var rate = Rate(order);
-                if (rate > best) { next = order; best = rate; }
-            }
-            if (next == route) break;
-            route = next;
-        }
-        return route;
+        if(levelingRoutes.Count>=256) levelingRoutes.Clear();
+        return levelingRoutes[key]=best;
     }
 
     private string DescribeFleetRoute(uint[] points, int speed, int range)
@@ -239,7 +233,7 @@ public sealed partial class Plugin
             var plan = ResolveVoyagePlan(mode);
             previewRoute = plan.Length > 0
                 ? (plan.Length <= 5 && AvailableRoute(plan,vessel->RankId) ? OrderFleetRoute(plan,stats.Speed,stats.Range) : [])
-                : SuggestFleetRoute(suggestions,stats.Speed,stats.Range,RetrievalHeld(10155));
+                : SuggestFleetRoute(suggestions,stats.Speed,stats.Range,RetrievalHeld(10155),mode=="Level up + unlock");
             previewSummary = DescribeFleetRoute(previewRoute, stats.Speed, stats.Range);
             visibleSuggestions = suggestions;
             suggestionKey = key;

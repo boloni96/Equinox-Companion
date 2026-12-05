@@ -63,7 +63,7 @@ public sealed partial class Plugin
         coverage += $"\nLaunch: {launch}. Chest withdrawals: " + (access.ChestMask is int bits
             ? (bits == 0 ? "none" : "tabs " + string.Join(", ", Enumerable.Range(0,5).Where(i => (bits & (1 << i)) != 0).Select(i => i+1)))
             : "unverified · forecast assumes access to recorded tabs");
-        (string, string) Pending(string why) => (chest + "\nEst. voyages: ?", coverage + "\n" + why);
+        (string, string) Pending(string why,string? shortReason=null) => (chest + "\nEstimate pending · "+(shortReason??why), coverage + "\n" + why);
         var costs = new List<(int Fuel,int Repair)>();
         var assumptions = new List<string>();
         var names = (observed?.Submarines.Select(s => s.Name) ?? []).Union(cache?.Data.Submarines.Select(s => s.Name) ?? []);
@@ -87,8 +87,8 @@ public sealed partial class Plugin
             }
             else
             {
-                if (!config.FleetUnlockedSectors.TryGetValue(character.FcId, out var unlocked))
-                    return Pending($"{name} · {mode}: visit this FC’s voyage panel to record unlocked sectors.");
+                if (!config.FleetUnlockedSectors.TryGetValue(character.FcId, out var unlocked) || unlocked.Length==0)
+                    return Pending($"{name} · {mode}: visit this FC’s voyage panel to record unlocked sectors.","FC sectors unknown");
                 var plan = ResolveVoyagePlan(mode);
                 if (bags?.Ceruleum is not int bagFuel) return Pending("Character inventory has not been recorded.");
                 int available = bagFuel + tanks;
@@ -98,7 +98,7 @@ public sealed partial class Plugin
                     var stats = FleetStats((uint)rank, parts);
                     var sectors = unlocked.ToHashSet();
                     if (mode is "Level up" or "Level up + unlock")
-                        forecast = SuggestFleetRoute(BuildFleetSuggestions((uint)rank, mode, sectors.Contains, parts), stats.Speed, stats.Range, available);
+                        forecast = SuggestFleetRoute(BuildFleetSuggestions((uint)rank, mode, sectors.Contains, parts), stats.Speed, stats.Range, available,mode=="Level up + unlock");
                     else
                         forecast = plan.Length is >= 1 and <= 5 && AvailableRoute(plan, rank, sectors.Contains)
                             ? OrderFleetRoute(plan, stats.Speed, stats.Range) : [];
@@ -123,6 +123,9 @@ public sealed partial class Plugin
                 repair += cost;
             }
             costs.Add((fuel, repair));
+            if(mode=="Level up + unlock" && config.FleetUnlockedSectors.TryGetValue(character.FcId,out var known) &&
+                !route.Any(id=>SubmarineVoyagePolicy.DiscoveryChildren(id).Any(child=>!known.Contains((byte)child))))
+                mode="Leveling · no reachable unlocks";
             assumptions.Add($"{name} · {mode} · {string.Join(" → ", route.Select(id => Sector(id).Location.ToString()))} · {fuel} C.T");
 
         }
