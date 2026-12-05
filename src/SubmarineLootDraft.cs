@@ -15,6 +15,19 @@ public sealed partial class Plugin
     private bool CanTargetSector(LootSector s) => planPoints.Contains(s.Sector) ||
         planPoints.Count<5 && (planPoints.Count==0 || Sector(s.Sector).Map.RowId==planMap);
 
+    private void RemoveLootTarget(uint item)
+    {
+        if (lootTargets.Remove(item, out var sector) && !lootTargets.ContainsValue(sector))
+            planPoints.Remove(sector);
+    }
+
+    private void SetLootTarget(uint item, uint sector)
+    {
+        if (lootTargets.TryGetValue(item, out var previous) && previous != sector)
+            RemoveLootTarget(item);
+        lootTargets[item] = sector;
+    }
+
     private uint lastLootClickRow;
     private void LootItemChoice(string label,uint id,LootSector? source=null)
     {
@@ -38,7 +51,7 @@ public sealed partial class Plugin
                         planMap=Sector(place.Sector).Map.RowId;
                         planPoints.Add(place.Sector);
                     }
-                    lootTargets[id]=place.Sector;
+                    SetLootTarget(id, place.Sector);
                 }
             }
         }
@@ -55,7 +68,14 @@ public sealed partial class Plugin
         {
             ImGui.TextWrapped($"{Sector(target.Value).Location} · {SearchItemName(target.Key)}");
             ImGui.SameLine();
-            if (ImGui.SmallButton("Remove target##"+target.Key)) { lootTargets.Remove(target.Key); break; }
+            if (ImGui.SmallButton("Remove target##"+target.Key)) { RemoveLootTarget(target.Key); break; }
+        }
+        foreach (var stop in planPoints)
+        {
+            if (lootTargets.ContainsValue(stop)) continue;
+            ImGui.TextUnformatted($"{Sector(stop).Location} · No loot target");
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Remove stop##untargeted"+stop)) { planPoints.Remove(stop); break; }
         }
         DrawPlannerPlanControls();
         if (planPoints.Count==0) return;

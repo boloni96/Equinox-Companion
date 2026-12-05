@@ -143,10 +143,10 @@ public sealed partial class Plugin
         {
             planMap=row.Map.RowId;
             planPoints.Add(s.Sector);
-            if (planFromLoot && target!=0) lootTargets[target]=s.Sector;
+            if (planFromLoot && target!=0) SetLootTarget(target, s.Sector);
         }
         ImGui.EndDisabled();
-        if (planFromLoot && added && target!=0 && !lootTargets.ContainsKey(target) && ImGui.SmallButton("Target this drop")) lootTargets[target]=s.Sector;
+        if (planFromLoot && added && target!=0 && !lootTargets.ContainsKey(target) && ImGui.SmallButton("Target this drop")) SetLootTarget(target, s.Sector);
         if(added && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             ImGui.SetTooltip("Save the route under Fleets → Voyage plans.");
         if(otherMap && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
