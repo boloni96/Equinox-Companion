@@ -15,6 +15,49 @@ public sealed partial class Plugin
     private string lootSearch = "";
     private uint lootItem, lootSector;
 
+    private Dictionary<uint,LootSector[]> lootBySea = [];
+
+    private void DrawLootAtlas()
+    {
+        if (!ImGui.TreeNode("Sector atlas")) return;
+        if (ImGui.BeginTabBar("loot-seas"))
+        {
+            foreach (var (map, places) in lootBySea)
+            {
+                if (!ImGui.BeginTabItem(DataManager.GetExcelSheet<SubmarineMap>().GetRow(map).Name.ToString())) continue;
+                foreach (var place in places)
+                {
+                    var sector = Sector(place.Sector);
+                    ImGui.PushID((int)place.Sector);
+                    var open = ImGui.TreeNode($"{sector.Location} · {sector.Destination} · R{sector.RankReq}");
+                    if (open)
+                    {
+                        if (place.From != 0 && DataManager.GetExcelSheet<SubmarineExploration>().TryGetRow(place.From, out var from))
+                            ImGui.TextWrapped($"Unlock from {from.Destination} ({from.Location})");
+                        DrawLootPlanButton(place);
+                        foreach (var id in place.Items)
+                        {
+                            if (lootMarketOnly && !marketableLoot.Contains(id)) continue;
+                            if (DataManager.GetExcelSheet<Item>().TryGetRow(id, out var item) &&
+                                Textures.GetFromGameIcon(item.Icon).GetWrapOrDefault() is {} icon)
+                            {
+                                ImGui.Image(icon.Handle, new System.Numerics.Vector2(ImGui.GetTextLineHeight()));
+                                ImGui.SameLine();
+                            }
+                            if (ImGui.Selectable(SearchItemName(id) + "##atlas" + id, lootItem == id)) lootItem = id;
+                            ItemRightClick(id);
+                        }
+                        ImGui.TreePop();
+                    }
+                    ImGui.PopID();
+                }
+                ImGui.EndTabItem();
+            }
+            ImGui.EndTabBar();
+        }
+        ImGui.TreePop();
+    }
+
     private void DrawFleetLoot()
     {
         if (fleetLoot == null)
@@ -23,6 +66,7 @@ public sealed partial class Plugin
             var sectors = DataManager.GetExcelSheet<SubmarineExploration>();
             fleetLoot = (JsonSerializer.Deserialize<LootSector[]>(stream) ?? [])
                 .Where(s => sectors.TryGetRow(s.Sector,out var row) && !row.StartingPoint).ToArray();
+            lootBySea = fleetLoot.GroupBy(s => Sector(s.Sector).Map.RowId).OrderBy(g => g.Key).ToDictionary(g => g.Key, g => g.OrderBy(s => s.Sector).ToArray());
             lootItems = fleetLoot.SelectMany(s => s.Items).Distinct()
                 .Select(id => (Id:id,Name:SearchItemName(id))).OrderBy(x => x.Name,StringComparer.OrdinalIgnoreCase).ToArray();
             var items=DataManager.GetExcelSheet<Item>();
@@ -31,6 +75,7 @@ public sealed partial class Plugin
                     marketableLoot.Add(item.Id);
         }
         DrawFleetLootSales();
+        DrawLootAtlas();
         if (ImGui.BeginCombo("Browse sector",lootSector == 0 ? "Choose a place…" : LootPlace(lootSector)))
         {
             foreach (var s in fleetLoot)
@@ -67,21 +112,27 @@ public sealed partial class Plugin
             ImGui.TextWrapped($"{LootPlace(s.Sector)} · Rank {row.RankReq}");
             if(s.From!=0 && DataManager.GetExcelSheet<SubmarineExploration>().TryGetRow(s.From,out var from))
                 ImGui.TextDisabled($"Unlock from {from.Destination} ({from.Location})");
-            var added=planPoints.Contains(s.Sector);
-            var otherMap=planPoints.Count>0 && planMap!=row.Map.RowId;
-            ImGui.BeginDisabled(added || otherMap || planPoints.Count>=5);
-            if(ImGui.SmallButton(added ? "Added to plan" : "Add sector to plan"))
-            {
-                planMap=row.Map.RowId;
-                planPoints.Add(s.Sector);
-            }
-            ImGui.EndDisabled();
-            if(added && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip("Save the route under Fleets → Voyage plans.");
-            if(otherMap && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip("This sector is on a different voyage map from the current plan.");
+            DrawLootPlanButton(s);
             ImGui.PopID();
         }
+    }
+
+    private void DrawLootPlanButton(LootSector s)
+    {
+        var row = Sector(s.Sector);
+        var added=planPoints.Contains(s.Sector);
+        var otherMap=planPoints.Count>0 && planMap!=row.Map.RowId;
+        ImGui.BeginDisabled(added || otherMap || planPoints.Count>=5);
+        if(ImGui.SmallButton(added ? "Added to plan" : "Add sector to plan"))
+        {
+            planMap=row.Map.RowId;
+            planPoints.Add(s.Sector);
+        }
+        ImGui.EndDisabled();
+        if(added && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("Save the route under Fleets → Voyage plans.");
+        if(otherMap && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("This sector is on a different voyage map from the current plan.");
     }
 
     private string LootPlace(uint sector)

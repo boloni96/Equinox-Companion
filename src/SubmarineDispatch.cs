@@ -188,9 +188,16 @@ public sealed partial class Plugin
         }
 
         DrawSubmarineRoute(planPoints.Select(x => (int)x));
-        if (ImGui.SmallButton("Remove last") && planPoints.Count > 0)
-            planPoints.RemoveAt(planPoints.Count - 1);
-        ImGui.SameLine();
+        for (var index = 0; index < planPoints.Count; index++)
+        {
+            var stop = Sector(planPoints[index]);
+            ImGui.PushID((int)stop.RowId);
+            var remove = ImGui.SmallButton("Remove");
+            ImGui.SameLine();
+            ImGui.TextUnformatted($"{index + 1}. {stop.Destination} ({stop.Location})");
+            ImGui.PopID();
+            if (remove) { planPoints.RemoveAt(index); break; }
+        }
         if (ImGui.SmallButton("Save plan") && planName.Trim().Length > 0 && planPoints.Count > 0)
         {
             config.VoyagePlans[planName.Trim()] = planPoints.ToArray();
