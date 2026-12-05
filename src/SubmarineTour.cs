@@ -60,6 +60,11 @@ public sealed partial class Plugin
                 DrawSubmarines();
                 ImGui.EndTabItem();
             }
+            if (ImGui.BeginTabItem("Loot"))
+            {
+                DrawFleetLoot();
+                ImGui.EndTabItem();
+            }
             if (ImGui.BeginTabItem("Activity & errors"))
             {
                 if (fleetRun != null || fleetTour != null)

@@ -11,6 +11,7 @@ public sealed partial class Plugin
     private sealed record LootSector(uint Sector, uint From, uint[] Items);
     private LootSector[]? fleetLoot;
     private (uint Id,string Name)[] lootItems = [];
+    private readonly HashSet<uint> marketableLoot = [];
     private string lootSearch = "";
     private uint lootItem, lootSector;
 
@@ -24,7 +25,12 @@ public sealed partial class Plugin
                 .Where(s => sectors.TryGetRow(s.Sector,out var row) && !row.StartingPoint).ToArray();
             lootItems = fleetLoot.SelectMany(s => s.Items).Distinct()
                 .Select(id => (Id:id,Name:SearchItemName(id))).OrderBy(x => x.Name,StringComparer.OrdinalIgnoreCase).ToArray();
+            var items=DataManager.GetExcelSheet<Item>();
+            foreach(var item in lootItems)
+                if(items.TryGetRow(item.Id,out var definition) && !definition.IsUntradable && definition.ItemSearchCategory.RowId!=0)
+                    marketableLoot.Add(item.Id);
         }
+        DrawFleetLootSales();
         if (ImGui.BeginCombo("Browse sector",lootSector == 0 ? "Choose a place…" : LootPlace(lootSector)))
         {
             foreach (var s in fleetLoot)
@@ -36,7 +42,7 @@ public sealed partial class Plugin
         {
             if (ImGui.TreeNode("Recorded drops##sector"))
             {
-                foreach (var id in source.Items)
+                foreach (var id in source.Items.Where(id=>!lootMarketOnly || marketableLoot.Contains(id)))
                 {
                     if (ImGui.Selectable(SearchItemName(id)+"##drop"+id,lootItem==id)) lootItem=id;
                     ItemRightClick(id);
@@ -49,7 +55,7 @@ public sealed partial class Plugin
             if(ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
             ImGui.InputText("Search##loot",ref lootSearch,100);
             foreach (var item in lootItems)
-                if (item.Name.Contains(lootSearch,StringComparison.OrdinalIgnoreCase) &&
+                if ((!lootMarketOnly || marketableLoot.Contains(item.Id)) && item.Name.Contains(lootSearch,StringComparison.OrdinalIgnoreCase) &&
                     ImGui.Selectable(item.Name+"##loot"+item.Id,lootItem==item.Id)) lootItem=item.Id;
             ImGui.EndCombo();
         }
@@ -70,6 +76,8 @@ public sealed partial class Plugin
                 planPoints.Add(s.Sector);
             }
             ImGui.EndDisabled();
+            if(added && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip("Save the route under Fleets → Voyage plans.");
             if(otherMap && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 ImGui.SetTooltip("This sector is on a different voyage map from the current plan.");
             ImGui.PopID();
