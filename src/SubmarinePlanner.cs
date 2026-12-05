@@ -324,19 +324,50 @@ public sealed partial class Plugin
     private sealed record ComparedBuild(ushort[] Parts,int Seconds,int Repair,int Surveillance,int Retrieval,int Favor);
     private ComparedBuild[] plannerBuilds = [];
     private int plannerMinSurveillance, plannerMinRetrieval, plannerMinFavor;
-    private bool plannerBaseParts;
+    private bool plannerBaseParts, plannerIgnoreBreakpoints, plannerIgnoreFavor;
+    private int plannerLootTier=2, plannerRetrievalTier=2;
     private string plannerCompareKey = "";
 
     private void DrawPlannerBuildComparison(SubmarineRank rank)
     {
         if (planPoints.Count == 0) { ImGui.TextWrapped("Choose sectors in Route to compare builds."); return; }
-        ImGui.TextWrapped("Fastest builds for these sectors. Set minimum stats for the loot you want.");
-        ImGui.InputInt("Minimum surveillance",ref plannerMinSurveillance);
-        ImGui.InputInt("Minimum retrieval",ref plannerMinRetrieval);
-        ImGui.InputInt("Minimum favor",ref plannerMinFavor);
+        var limits=RouteBreakpoints();
+        ImGui.TextWrapped("Selected route · "+string.Join(" → ",planPoints.Select(id=>Sector(id).Location.ToString())));
+        ImGui.Checkbox("Ignore breakpoints",ref plannerIgnoreBreakpoints);
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Use your own minimum loot stats. Rank, capacity and voyage range still apply.");
+        ImGui.SameLine();
         ImGui.Checkbox("Unmodified parts only",ref plannerBaseParts);
-        var key = $"{rank.RowId}/{plannerMinSurveillance}/{plannerMinRetrieval}/{plannerMinFavor}/{plannerBaseParts}/{string.Join(",",planPoints)}";
-        if (ImGui.Button("Compare compatible builds"))
+        int surveillanceMinimum, retrievalMinimum, favorMinimum;
+        if (plannerIgnoreBreakpoints)
+        {
+            ImGui.InputInt("Minimum surveillance",ref plannerMinSurveillance);
+            ImGui.InputInt("Minimum retrieval",ref plannerMinRetrieval);
+            ImGui.InputInt("Minimum favor",ref plannerMinFavor);
+            surveillanceMinimum=Math.Max(0,plannerMinSurveillance);
+            retrievalMinimum=Math.Max(0,plannerMinRetrieval);
+            favorMinimum=Math.Max(0,plannerMinFavor);
+        }
+        else
+        {
+            if (limits.Length!=5)
+            {
+                ImGui.TextWrapped("Missing loot thresholds for this route. Select Ignore breakpoints to compare by custom minimums.");
+                return;
+            }
+            ImGui.TextWrapped($"Surveillance · T2 {limits[0]} / T3 {limits[1]}     Retrieval · Normal {limits[2]} / Optimal {limits[3]}     Favor {limits[4]}");
+            ImGui.SetNextItemWidth(75);
+            ImGui.Combo("Loot tier",ref plannerLootTier,"T1\0T2\0T3\0");
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(90);
+            ImGui.Combo("Retrieval",ref plannerRetrievalTier,"Poor\0Normal\0Optimal\0");
+            ImGui.SameLine();
+            ImGui.Checkbox("Ignore favor",ref plannerIgnoreFavor);
+            surveillanceMinimum=plannerLootTier==0 ? 0 : limits[plannerLootTier-1];
+            retrievalMinimum=plannerRetrievalTier==0 ? 0 : limits[plannerRetrievalTier+1];
+            favorMinimum=plannerIgnoreFavor ? 0 : limits[4];
+        }
+        var key = $"{rank.RowId}/{surveillanceMinimum}/{retrievalMinimum}/{favorMinimum}/{plannerBaseParts}/{string.Join(",",planPoints)}";
+        if (key!=plannerCompareKey)
         {
             plannerCompareKey = key;
             var sheet = DataManager.GetExcelSheet<SubmarinePart>();
@@ -356,7 +387,7 @@ public sealed partial class Plugin
                 var surveillance = rank.SurveillanceBonus+hull.Surveillance+stern.Surveillance+bow.Surveillance+bridge.Surveillance;
                 var retrieval = rank.RetrievalBonus+hull.Retrieval+stern.Retrieval+bow.Retrieval+bridge.Retrieval;
                 var favor = rank.FavorBonus+hull.Favor+stern.Favor+bow.Favor+bridge.Favor;
-                if (surveillance < plannerMinSurveillance || retrieval < plannerMinRetrieval || favor < plannerMinFavor) continue;
+                if (surveillance < surveillanceMinimum || retrieval < retrievalMinimum || favor < favorMinimum) continue;
                 var speed = Math.Max(1,rank.SpeedBonus+hull.Speed+stern.Speed+bow.Speed+bridge.Speed);
                 if (!alternatives.TryGetValue(speed,out var routes))
                 {
@@ -388,7 +419,6 @@ public sealed partial class Plugin
             }
             plannerBuilds = results.OrderBy(r=>r.Seconds).ThenBy(r=>r.Repair).Take(10).ToArray();
         }
-        if (key != plannerCompareKey) return;
         if (plannerBuilds.Length == 0) ImGui.TextWrapped("No compatible build meets these requirements.");
         if (plannerBuilds.Length==0 || !ImGui.BeginTable("build-comparison",6,ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerV)) return;
         ImGui.TableSetupColumn("Parts");
@@ -398,7 +428,6 @@ public sealed partial class Plugin
         ImGui.TableSetupColumn("Retr.");
         ImGui.TableSetupColumn("Favor");
         ImGui.TableHeadersRow();
-        var limits=RouteBreakpoints();
         int Limit(int i)=>limits.Length==5 ? limits[i] : 0;
         foreach (var result in plannerBuilds)
         {
