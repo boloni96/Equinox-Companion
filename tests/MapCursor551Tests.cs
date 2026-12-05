@@ -21,6 +21,15 @@ internal static class MapCursor551Tests
         }
         if(MapTravelPolicy.Hit(935,498,180,16.6f,11.7f))throw new Exception("Summoning bell click matched shard");
         if(!float.IsNaN(MapTravelPolicy.CursorCoordinate(11,30)))throw new Exception("Unknown cursor encoding accepted");
+        if(MapTravelPolicy.TooltipName("Leatherworkers' Guild & Shaded\r\nBower")!="Leatherworkers' Guild & Shaded Bower")
+            throw new Exception("Wrapped Old Gridania shard name was truncated");
+        foreach(var name in new[]{"Leatherworkers' Guild & Shaded Bower","Mih Khetto's Amphitheatre","Airship Landing","Dirigible Landing (Yak T'el)","The Gates of Judgement (Coerthas Central Highlands)"}){
+            for(var i=0;i<name.Length;i++)
+                if(name[i]==' ' && MapTravelPolicy.TooltipName(name[..i]+"\r\n"+name[(i+1)..])!=name)
+                    throw new Exception("Wrapped shard name changed: "+name);
+        }
+        if(!MapTravelPolicy.Hit(1222,802,200,13.1f,9.0f))
+            throw new Exception("Leatherworkers' Guild shard click missed");
         if(MapTravelPolicy.TooltipName("Tuliyollal\r(100\ue049)")!="Tuliyollal")throw new Exception("Teleport cost contaminated destination name");
     }
 }
