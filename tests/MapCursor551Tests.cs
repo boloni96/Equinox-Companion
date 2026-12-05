@@ -4,6 +4,12 @@ internal static class MapCursor551Tests
 {
     [ModuleInitializer] internal static void Run()
     {
+        // Gridania uses keyed shard markers and a separately labelled airship icon.
+        if(!MapTravelPolicy.MatchesDestination(4,783,60430,0,false,26,783) ||
+           !MapTravelPolicy.MatchesDestination(0,0,60352,549,false,94,549) ||
+           MapTravelPolicy.MatchesDestination(0,0,60352,549,false,25,782) ||
+           MapTravelPolicy.MatchesDestination(0,0,123,549,false,94,549))
+            throw new Exception("Gridania map destination identity mismatch");
         // Tuliyollal map 855 / marker range 620; mouse digits from the .550 user report.
         var samples=new[]{(935,498,(ushort)11,(ushort)3,(ushort)6,(ushort)7),
             (777,908,(ushort)9,(ushort)7,(ushort)10,(ushort)9),

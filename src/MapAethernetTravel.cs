@@ -61,9 +61,15 @@ public sealed partial class Plugin
             var cursorY=MapTravelPolicy.CursorCoordinate(addon->MouseYInteger,addon->MouseYDecimal);
             var selected=DataManager.GetExcelSheet<Map>().GetRowOrDefault(map->SelectedMapId);
             if(selected is not {} row||row.SizeFactor==0||!DataManager.GetSubrowExcelSheet<MapMarker>().TryGetRow(row.MapMarkerRange,out var markers)){TraceMapClick("Map marker data unavailable",new{map=map->SelectedMapId});return;}
-            var candidates=DataManager.GetExcelSheet<Aetheryte>().Where(a=>a.AethernetGroup!=0&&a.Territory.RowId==map->SelectedTerritoryId&&(labels.Contains(a.AethernetName.Value.Name.ToString().Trim())||(a.IsAetheryte&&labels.Contains(a.PlaceName.Value.Name.ToString().Trim())))).ToArray();
-            var matches=candidates.Where(a=>markers.Any(m=>m.DataType==(a.IsAetheryte?3:4)&&m.DataKey.RowId==(a.IsAetheryte?a.RowId:a.AethernetName.RowId)&&MapTravelPolicy.Hit(m.X,m.Y,row.SizeFactor,cursorX,cursorY))).ToArray();
-            if(matches.Length>1)matches=matches.Where(a=>(labels.Contains(a.AethernetName.Value.Name.ToString().Trim())||(a.IsAetheryte&&labels.Contains(a.PlaceName.Value.Name.ToString().Trim())))).ToArray();
+            var hits=markers.Where(m=>m.Icon!=0 && MapTravelPolicy.Hit(m.X,m.Y,row.SizeFactor,cursorX,cursorY)).ToArray();
+            var matches=DataManager.GetExcelSheet<Aetheryte>().Where(a=>a.AethernetGroup!=0 && a.Territory.RowId==row.TerritoryType.RowId &&
+                hits.Any(m=>MapTravelPolicy.MatchesDestination(m.DataType,m.DataKey.RowId,m.Icon,m.PlaceNameSubtext.RowId,a.IsAetheryte,a.RowId,a.AethernetName.RowId))).ToArray();
+            labels.RemoveWhere(label=>label.Equals("Aethernet Shard",StringComparison.OrdinalIgnoreCase));
+            if(labels.Count>0)
+                matches=matches.Where(a=>labels.Any(label=>AethernetTravelPolicy.NameMatches(a.AethernetName.Value.Name.ToString(),label) ||
+                    a.IsAetheryte && label.Equals(a.PlaceName.Value.Name.ToString().Trim(),StringComparison.OrdinalIgnoreCase))).ToArray();
+            else if(hits.Length!=1)
+                matches=[];
             if(matches.Length!=1){TraceMapClick("No unique destination marker",new{map=map->SelectedMapId,x=cursorX,y=cursorY,labels=labels.ToArray(),matches=matches.Length});return;}
             var target=matches[0];
             // Ordinary long-distance aetheryte clicks retain the game's teleport prompt.

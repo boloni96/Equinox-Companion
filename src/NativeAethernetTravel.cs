@@ -75,7 +75,9 @@ public sealed partial class Plugin
             }
             if(town==null||trip.Selections>=2)return;
             var agent=AgentTelepotTown.Instance();if(agent==null||agent->Data==null||agent->Data->AetheryteCount>64)return;
-            var matches=AethernetChoices(town).Where(x=>x.Name.Trim()==destination.AethernetName.Value.Name.ToString().Trim()).ToArray();if(matches.Length!=1)return;
+            var matches=AethernetChoices(town).Where(x=>x.Callback<agent->Data->AetheryteCount &&
+                agent->Data->Entries[(int)x.Callback].AetheryteId==trip.Destination).ToArray();
+            if(matches.Length!=1)return;
             var callback=matches[0].Callback;if(callback>=agent->Data->AetheryteCount)return;
             var entry=agent->Data->Entries[(int)callback];
             if(entry.AetheryteId!=trip.Destination||entry.IsLocked||entry.IsUnusable)throw new InvalidOperationException("The selected shard is unavailable or differs from the requested destination.");
