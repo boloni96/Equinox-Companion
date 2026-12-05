@@ -19,7 +19,7 @@ public sealed record EventQuestDefinition(uint Id, string Name, uint FestivalId,
 public sealed record CollectionDetails(string Category, uint[] Known, uint[] Unlocked, uint[] Obtained, int Segment = 0, EventQuestDefinition[]? QuestDefinitions = null, uint[]? Accepted = null);
 public sealed record FashionDetails(int Score, int Remaining, int ThemeId, string Cycle);
 public sealed record SubmarineDetails(int Slot, string Name, int Rank, long ReturnTime, uint RegisterTime, ushort[] Parts, [property: System.Text.Json.Serialization.JsonConverter(typeof(SubmarineRouteJson))] byte[] Route, bool? NeedsRepair = null, int[]? Stains = null);
-public sealed record VoyageDetails(string FcId, SubmarineDetails[] Submarines, int? Slots = null);
+public sealed record VoyageDetails(string FcId, SubmarineDetails[] Submarines, int? Slots = null, int[]? UnlockedSectors = null);
 public sealed record SyncResult(string[] Accepted, string Status, bool Retry, long? UploadedCursor = null);
 public sealed partial class CompanionSync : IDisposable
 {

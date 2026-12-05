@@ -738,10 +738,10 @@ public sealed partial class Plugin
                 var repair = ReadSubmarineRepair(run.VesselSlot);
                 if(onRoute)
                 {
-                    var detail=SellerAddon("AirShipExplorationDetail");
+                    var openDetail=SellerAddon("AirShipExplorationDetail");
                     var route=SellerAddon("AirShipExploration");
                     var map=SellerAddon("SubmarineExplorationMapSelect");
-                    if(repair==false && run.Order!="Redeploy" && detail==null)
+                    if(repair==false && run.Order!="Redeploy" && openDetail==null)
                     {
                         if(route!=null && FleetText(route,7).Length==0) return;
                         if(route==null && map!=null || route!=null && CanStartOnOpenRoute(route,run.Points[0]))
@@ -751,7 +751,7 @@ public sealed partial class Plugin
                             return;
                         }
                     }
-                    var back=detail!=null ? detail : route!=null ? route : map;
+                    var back=openDetail!=null ? openDetail : route!=null ? route : map;
                     if(back!=null) FleetCallback(back,-1);
                     fleetMessage=repair==true ? "Returning to repair "+run.Vessel : "Preparing "+run.Vessel+"’s route";
                     fleetNext=now.AddSeconds(1);

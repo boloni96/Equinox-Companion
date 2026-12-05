@@ -78,6 +78,9 @@ public sealed partial class Plugin
                 DataManager.GetExcelSheet<Item>().GetRowOrDefault((uint)id)?.AdditionalData.RowId ?? 0u : 0u)).ToArray();
             if (rank <= 0 || parts?.Length != 4 || parts.Any(id => id == 0 || !DataManager.GetExcelSheet<SubmarinePart>().TryGetRow(id, out _)))
                 return Pending($"Record {name}’s rank and equipped parts for {mode}.");
+            var remote=config.SharedRoster?.Voyages?.FirstOrDefault(v=>v.FcId==character.FcId)?.UnlockedSectors;
+            var unlocked=(config.FleetUnlockedSectors.GetValueOrDefault(character.FcId)??[])
+                .Concat((remote??[]).Where(id=>id is >0 and <=255).Select(id=>(byte)id)).Distinct().Order().ToArray();
             uint[] route;
             if (mode == "Redeploy")
             {
@@ -87,7 +90,7 @@ public sealed partial class Plugin
             }
             else
             {
-                if (!config.FleetUnlockedSectors.TryGetValue(character.FcId, out var unlocked) || unlocked.Length==0)
+                if (unlocked.Length==0)
                     return Pending($"{name} · {mode}: visit this FC’s voyage panel to record unlocked sectors.","FC sectors unknown");
                 var plan = ResolveVoyagePlan(mode);
                 if (bags?.Ceruleum is not int bagFuel) return Pending("Character inventory has not been recorded.");
@@ -123,8 +126,8 @@ public sealed partial class Plugin
                 repair += cost;
             }
             costs.Add((fuel, repair));
-            if(mode=="Level up + unlock" && config.FleetUnlockedSectors.TryGetValue(character.FcId,out var known) &&
-                !route.Any(id=>SubmarineVoyagePolicy.DiscoveryChildren(id).Any(child=>!known.Contains((byte)child))))
+            if(mode=="Level up + unlock" && unlocked.Length>0 &&
+                !route.Any(id=>SubmarineVoyagePolicy.DiscoveryChildren(id).Any(child=>!unlocked.Contains((byte)child))))
                 mode="Leveling · no reachable unlocks";
             assumptions.Add($"{name} · {mode} · {string.Join(" → ", route.Select(id => Sector(id).Location.ToString()))} · {fuel} C.T");
 
