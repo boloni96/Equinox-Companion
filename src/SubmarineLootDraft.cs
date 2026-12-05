@@ -15,20 +15,25 @@ public sealed partial class Plugin
     private bool CanTargetSector(LootSector s) => planPoints.Contains(s.Sector) ||
         planPoints.Count<5 && (planPoints.Count==0 || Sector(s.Sector).Map.RowId==planMap);
 
-    private void LootItemChoice(string label,uint id)
+    private uint lastLootClickRow;
+    private void LootItemChoice(string label,uint id,LootSector? source=null)
     {
-        bool compatible = !planFromLoot || lootPlacesByItem[id].Any(CanTargetSector);
-        ImGui.BeginDisabled(!compatible);
-        if (ImGui.Selectable(label,lootItem==id))
+        bool compatible = !planFromLoot || (source!=null ? CanTargetSector(source) : lootPlacesByItem[id].Any(CanTargetSector));
+        if(!compatible) ImGui.PushStyleColor(ImGuiCol.Text,ImGui.GetColorU32(ImGuiCol.TextDisabled));
+        if(ImGui.Selectable(label,lootItem==id)) lootItem=id;
+        if(!compatible) ImGui.PopStyleColor();
+        if(ImGui.IsItemClicked(ImGuiMouseButton.Left))
         {
+            var row=ImGui.GetID(label);
+            bool add=planFromLoot && compatible && lastLootClickRow==row && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left);
+            lastLootClickRow=row;
             lootItem=id;
-            if (planFromLoot)
+            if(add)
             {
-                var options=lootPlacesByItem[id].Where(CanTargetSector).ToArray();
-                var place=options.FirstOrDefault(s=>planPoints.Contains(s.Sector)) ?? (options.Length==1 ? options[0] : null);
-                if (place!=null)
+                var place=SortedLootOptions(id).FirstOrDefault(o=>o.Fit<2 && (source==null || source.Sector==o.Place.Sector))?.Place;
+                if(place!=null)
                 {
-                    if (!planPoints.Contains(place.Sector))
+                    if(!planPoints.Contains(place.Sector))
                     {
                         planMap=Sector(place.Sector).Map.RowId;
                         planPoints.Add(place.Sector);
@@ -37,15 +42,14 @@ public sealed partial class Plugin
                 }
             }
         }
-        ImGui.EndDisabled();
-        if (!compatible && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip(planPoints.Count==5 ? "No selected stop drops this item and the route already has five stops." : "This item drops in a different sea.");
+        if(!compatible && ImGui.IsItemHovered())
+            ImGui.SetTooltip(planPoints.Count==5 ? "No free stop in this draft. Click to inspect." : "Different sea from this draft. Click to inspect.");
     }
 
     private void DrawLootDraft()
     {
         foreach (var target in lootTargets.Where(x=>!planPoints.Contains(x.Value)).ToArray()) lootTargets.Remove(target.Key);
-        ImGui.TextWrapped(planPoints.Count==0 ? "Choose an item to start a route. If it drops in several sectors, choose a sector below." :
+        ImGui.TextWrapped(planPoints.Count==0 ? "Click to inspect. Double-click to add the highest-ranked compatible sector." :
             $"{DataManager.GetExcelSheet<SubmarineMap>().GetRow(planMap).Name} · {planPoints.Count}/5 stops");
         foreach (var target in lootTargets)
         {

@@ -8,7 +8,7 @@ public sealed partial class Plugin
 {
     // Observed sector/item pairs and unlock prerequisites from Infiziert90/FFXIVGachaSpreadsheet,
     // website/static/data/Submarines.json. An entry means a recorded drop, not a guaranteed reward.
-    private sealed record LootSector(uint Sector, uint From, uint[] Items, long Records, long[] Quantities);
+    private sealed record LootSector(uint Sector, uint From, uint[] Items, long Records, long[] Quantities, long[] Hits);
     private LootSector[]? fleetLoot;
     private (uint Id,string Name)[] lootItems = [];
     private readonly HashSet<uint> marketableLoot = [];
@@ -45,7 +45,7 @@ public sealed partial class Plugin
                                 ImGui.Image(icon.Handle, new System.Numerics.Vector2(ImGui.GetTextLineHeight()));
                                 ImGui.SameLine();
                             }
-                            LootItemChoice(SearchItemName(id) + "##atlas" + id,id);
+                            LootItemChoice(SearchItemName(id) + "##atlas" + id,id,place);
                             ItemRightClick(id);
                         }
                         ImGui.TreePop();
@@ -130,16 +130,7 @@ public sealed partial class Plugin
         ItemRightClick(lootItem);
         if (marketableLoot.Contains(lootItem)) DrawLootCheapest();
         else ImGui.TextDisabled("Cannot be sold on the Market Board.");
-        foreach (var s in fleetLoot.Where(s=>Array.BinarySearch(s.Items,lootItem)>=0))
-        {
-            var row=Sector(s.Sector);
-            ImGui.PushID((int)s.Sector);
-            ImGui.TextWrapped($"{LootPlace(s.Sector)} · Rank {row.RankReq}");
-            if(s.From!=0 && DataManager.GetExcelSheet<SubmarineExploration>().TryGetRow(s.From,out var from))
-                ImGui.TextDisabled($"Unlock from {from.Destination} ({from.Location})");
-            DrawLootPlanButton(s,lootItem);
-            ImGui.PopID();
-        }
+        DrawLootSectorComparison();
     }
 
     private void DrawLootPlanButton(LootSector s,uint target = 0)

@@ -165,15 +165,18 @@ public sealed partial class Plugin
         lootMinPrice=Math.Max(0,lootMinPrice);
         ImGui.SetNextItemWidth(130);ImGui.InputInt("Minimum recent sales",ref lootMinSales);
         lootMinSales=Math.Clamp(lootMinSales,0,world==0 && lootSaleRegion==0 ? 80 : 20);
-        ImGui.SetNextItemWidth(150);ImGui.Combo("Sort by",ref lootSort,"Sale price\0Sales count\0");
+        ImGui.SetNextItemWidth(150);ImGui.Combo("Sort by",ref lootSort,"Sale price\0Sales count\0Target gil per reward\0");
         ImGui.TextWrapped("Median sale price uses up to 20 recent transactions per selected market from the past 7 days. Ask shows the cheapest recorded listing and its world.");
         if(!ImGui.BeginListBox("##LootSales",new System.Numerics.Vector2(-1,180)))return;
         var rows=lootSales.Values.Where(s=>s.Median>=lootMinPrice && s.Sales>=lootMinSales);
-        foreach(var s in rows.OrderByDescending(s=>lootSort==0?s.Median:s.Sales).ThenByDescending(s=>lootSort==0?s.Sales:s.Median)){
+        double Score(MarketSearch.LootPrices s)=>lootSort switch {1=>s.Sales,2=>BestItemYield(s.Item)*s.Median,_=>s.Median};
+        foreach(var s in rows.OrderByDescending(Score).ThenByDescending(s=>s.Sales).ThenBy(s=>s.Item)){
             string median=s.Sales>0?s.Median.ToString("N0"):"—";
-            LootItemChoice($"{SearchItemName(s.Item)} · {median} gil · {s.Sales} sales · ask {s.Asking?.ToString("N0")??"—"} {s.World}##sale{s.Item}",s.Item);
+            string value=lootSort==2 ? $"{Score(s):N0} gil/reward · " : "";
+            LootItemChoice($"{SearchItemName(s.Item)} · {value}{median} gil · {s.Sales} sales · ask {s.Asking?.ToString("N0")??"—"} {s.World}##sale{s.Item}",s.Item);
             ItemRightClick(s.Item);
-            if(ImGui.IsItemHovered())ImGui.SetTooltip($"Checked: {s.Checked.LocalDateTime:g}");
+            if(ImGui.IsItemHovered())
+                ImGui.SetTooltip($"Median {median} gil/unit · {s.Sales} sampled sales · {lootSaleScope}\nBest sector yield × median: {BestItemYield(s.Item)*s.Median:N0} gil per recorded reward from this item.\nAsking is a listing price. Checked {s.Checked.LocalDateTime:g}.");
         }
         ImGui.EndListBox();
     }
