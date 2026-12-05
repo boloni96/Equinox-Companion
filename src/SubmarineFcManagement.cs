@@ -13,6 +13,11 @@ public sealed partial class Plugin
     private enum FcCoverage { Missing, Unverified, NoJournalMaster, Covered }
     private sealed record FcCoverageRow(string Id, string Name, string World, string Direction, FcCoverage Status,
         FcMemberRow[] Masters, FcMemberRow[] Floaters, FcMemberRow[] Members);
+    private string coverageSearch="";
+    private int coverageFilter;
+    private static readonly string[] CoverageFilters=["Missing floaters","Covered","No Journal master","Needs verification","All FCs"];
+    private (string Direction,int Missing,int Covered,int Unknown)[] coverageTotals=[];
+    private string[] coverageFilterLabels=CoverageFilters;
     private FleetView? coverageView;
     private FcCoverageRow[] coverageRows=[];
 
@@ -33,7 +38,7 @@ public sealed partial class Plugin
             var masters=listed.Where(m=>m.Character.FcMaster).ToArray();
             var house=houses[id].FirstOrDefault();
             var cached=view.Index.CompanyCaches.GetValueOrDefault(id);
-            var name=new[]{view.Index.Direct.GetValueOrDefault(id)?.FcName,cached?.FcName,house?.FcName}.FirstOrDefault(n=>!string.IsNullOrWhiteSpace(n))??$"FC {id}";
+            var name=new[]{view.Index.Direct.GetValueOrDefault(id)?.FcName,cached?.FcName,house?.FcName}.FirstOrDefault(n=>!string.IsNullOrWhiteSpace(n) && n!="Free Company" && n!=id)??$"FC {id}";
             var world=listed.Select(m=>m.Character.World).Append(house?.World??"").Append(cached?.World??"").FirstOrDefault(w=>w.Length>0)??"";
             var floaters=listed.Where(m=>SharedCharacterGrouping.Group(m.Character)=="Floaters").ToArray();
             if(masters.Length!=1 || people.Length<2)
@@ -63,45 +68,80 @@ public sealed partial class Plugin
         if(!ReferenceEquals(coverageView,view))
         {
             coverageRows=BuildFcCoverage(view);
+            coverageTotals=view.Roster.People.SelectMany(owner=>view.Roster.People.Where(p=>p.Id!=owner.Id).Select(partner=>{
+                var direction=$"{owner.Name}’s FCs · {partner.Name} floaters";
+                var rows=coverageRows.Where(r=>r.Direction==direction).ToArray();
+                return (direction,rows.Count(r=>r.Status==FcCoverage.Missing),rows.Count(r=>r.Status==FcCoverage.Covered),
+                    rows.Count(r=>r.Status==FcCoverage.Unverified));
+            })).ToArray();
+            coverageFilterLabels=[..new[]{FcCoverage.Missing,FcCoverage.Covered,FcCoverage.NoJournalMaster,FcCoverage.Unverified}
+                .Select((status,i)=>$"{CoverageFilters[i]} ({coverageRows.Count(r=>r.Status==status)})"),"All FCs"];
             coverageView=view;
         }
         if(coverageRows.Length==0){ ImGui.TextWrapped("No FCs recorded in the paired Journal yet."); return; }
-        foreach(var section in coverageRows.GroupBy(r=>r.Status))
+        foreach(var pair in coverageTotals)
         {
-            var (label,color)=section.Key switch
+            ImGui.TextWrapped($"{pair.Direction}   {pair.Missing} missing · {pair.Covered} covered"+
+                (pair.Unknown>0?$" · {pair.Unknown} to verify":""));
+        }
+        var width=ImGui.GetContentRegionAvail().X;
+        ImGui.SetNextItemWidth(Math.Min(width,ImGui.GetFontSize()*11));
+        if(ImGui.BeginCombo("##coverage-filter",coverageFilterLabels[coverageFilter]))
+        {
+            for(int i=0;i<CoverageFilters.Length;i++)
+                if(ImGui.Selectable(coverageFilterLabels[i],coverageFilter==i)) coverageFilter=i;
+            ImGui.EndCombo();
+        }
+        if(width>ImGui.GetFontSize()*24) ImGui.SameLine();
+        ImGui.SetNextItemWidth(-1);
+        ImGui.InputTextWithHint("##fc-search","FC, world, character or account",ref coverageSearch,100);
+        ImGui.Separator();
+        ImGui.BeginChild("fc-coverage-results",Vector2.Zero,false);
+        FcCoverage? filter=coverageFilter switch {0=>FcCoverage.Missing,1=>FcCoverage.Covered,
+            2=>FcCoverage.NoJournalMaster,3=>FcCoverage.Unverified,_=>null};
+        string query=coverageSearch.Trim();
+        bool Match(string value)=>value.Contains(query,StringComparison.OrdinalIgnoreCase);
+        string lastGroup="";
+        bool any=false;
+        foreach(var row in coverageRows)
+        {
+            if(filter.HasValue && filter!=row.Status) continue;
+            if(query.Length>0 && !Match(row.Name) && !Match(row.World) && !Match(row.Id) && !Match(row.Direction) &&
+                !row.Members.Any(m=>Match(m.Label))) continue;
+            any=true;
+            var (label,color)=row.Status switch
             {
-                FcCoverage.Missing=>("Missing partner floater",new Vector4(1,.46f,.45f,1)),
+                FcCoverage.Missing=>("Missing floater",new Vector4(1,.46f,.45f,1)),
                 FcCoverage.Covered=>("Covered",new Vector4(.45f,.86f,.57f,1)),
-                FcCoverage.NoJournalMaster=>("No master recorded in Journal",new Vector4(1,.84f,.36f,1)),
+                FcCoverage.NoJournalMaster=>("No Journal master",new Vector4(1,.84f,.36f,1)),
                 _=>("Needs verification",new Vector4(.73f,.76f,.8f,1))
             };
-            ImGui.TextColored(color,$"{label} · {section.Count()}");
-            foreach(var direction in section.GroupBy(r=>r.Direction))
+            if(lastGroup!=row.Direction){ ImGui.TextDisabled(row.Direction);lastGroup=row.Direction; }
+            ImGui.PushID(row.Id+"/"+row.Direction);
+            ImGui.PushStyleColor(ImGuiCol.Text,color);
+            var title=$"{row.Name} · {row.World}"+(filter==null?$" · {label}":"");
+            bool expanded=ImGui.TreeNodeEx(title+"###fc",ImGuiTreeNodeFlags.SpanAvailWidth);
+            ImGui.PopStyleColor();
+            if(expanded)
             {
-                ImGui.TextUnformatted(direction.Key);
-                foreach(var row in direction)
-                {
-                    ImGui.PushID(row.Id+"/"+direction.Key);
-                    bool expanded=ImGui.TreeNodeEx($"{row.Name} · {row.World}###fc",ImGuiTreeNodeFlags.SpanAvailWidth);
-                    if(expanded)
-                    {
-                        DrawFcMembers(row);
-                        ImGui.TreePop();
-                    }
-                    else if(ImGui.IsItemHovered())
-                    {
-                        ImGui.BeginTooltip();
-                        ImGui.PushTextWrapPos(ImGui.GetFontSize()*30);
-                        ImGui.TextColored(color,label);
-                        ImGui.TextWrapped(row.Direction);
-                        DrawFcMembers(row,preview:true);
-                        ImGui.PopTextWrapPos();
-                        ImGui.EndTooltip();
-                    }
-                    ImGui.PopID();
-                }
+                DrawFcMembers(row);
+                ImGui.TreePop();
             }
+            else if(ImGui.IsItemHovered())
+            {
+                ImGui.BeginTooltip();
+                ImGui.PushTextWrapPos(ImGui.GetFontSize()*30);
+                ImGui.TextColored(color,label);
+                ImGui.TextWrapped(row.Direction);
+                DrawFcMembers(row,preview:true);
+                ImGui.PopTextWrapPos();
+                ImGui.EndTooltip();
+            }
+            ImGui.PopID();
         }
+        if(!any) ImGui.TextWrapped(query.Length>0?"No matches in this view.":coverageFilter==0?
+            "No confirmed missing floaters. Choose All FCs to see the full roster.":"No FCs in this category.");
+        ImGui.EndChild();
     }
     private static void DrawFcMembers(FcCoverageRow row,bool preview=false)
     {
