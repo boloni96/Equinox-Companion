@@ -4,6 +4,36 @@ internal enum RepairBudget { Unknown, Insufficient, Funded }
 
 internal static class SubmarineVoyagePolicy
 {
+    internal static uint[] FindPlannerRoute((uint Id,long XP,int Fuel)[] rows,(int Seconds,int Range)[,] legs,
+        uint[] required,int range,int seconds,int fuel)
+    {
+        var used = new bool[rows.Length];
+        var match = rows.Select(x=>required.Contains(x.Id)).ToArray();
+        uint[] path = new uint[5], best = [];
+        double bestRate = -1;
+        void Visit(int from,int depth,int distance,int time,int tanks,long xp,int missing)
+        {
+            if (depth == 5 || 5-depth < missing) return;
+            for (var i=1;i<rows.Length;i++)
+            {
+                if (used[i]) continue;
+                var leg = legs[from,i];
+                int d = distance+leg.Range, t = time+leg.Seconds, f = tanks+rows[i].Fuel;
+                if (d>range || t>seconds || f>fuel) continue;
+                long totalXp = xp+rows[i].XP;
+                var left = missing-(match[i]?1:0);
+                path[depth] = rows[i].Id;
+                var rate = (double)totalXp/t;
+                if (left==0 && rate>bestRate) { bestRate=rate; best=path[..(depth+1)]; }
+                used[i]=true;
+                Visit(i,depth+1,d,t,f,totalXp,left);
+                used[i]=false;
+            }
+        }
+        Visit(0,0,0,43200,0,0,required.Length);
+        return best;
+    }
+
     internal static int RoleOrder(SharedCharacter character) => SharedCharacterGrouping.Group(character) switch
     {
         "Regulars" => 0, "Floaters" => 1, _ => 2

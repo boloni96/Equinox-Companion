@@ -102,6 +102,21 @@ internal static class SubmarineVoyageTests
             SubmarineVoyagePolicy.FastestOrder([1],0,0,(a,b) => (1,1)).Length != 0)
             throw new Exception("Choose the fastest feasible voyage when the quickest order exceeds range.");
 
+        (uint Id,long XP,int Fuel)[] sectors = [(0,0,0),(11,100,2),(22,160,4)];
+        var legs = new (int Seconds,int Range)[3,3];
+        legs[0,1] = (1000,3);
+        legs[0,2] = (2000,4);
+        legs[1,2] = (900,4);
+        legs[2,1] = (800,2);
+        uint[] Search(uint[] required,int range,int time,int tanks) =>
+            SubmarineVoyagePolicy.FindPlannerRoute(sectors,legs,required,range,time,tanks);
+        if (!Search([],7,50000,6).SequenceEqual(new uint[]{11,22}) ||
+            !Search([11,22],6,50000,6).SequenceEqual(new uint[]{22,11}) ||
+            !Search([],7,50000,4).SequenceEqual(new uint[]{22}) ||
+            !Search([],7,44500,6).SequenceEqual(new uint[]{11}) ||
+            Search([22],7,44500,6).Length != 0 || Search([99],7,50000,6).Length != 0)
+            throw new Exception("Best EXP must respect departure time, fuel, range, stop order and required sectors.");
+
         var frontier = SubmarineVoyagePolicy.DiscoveryParents(id => id is 1 or 2 or 3);
         if (!frontier.SetEquals(new uint[] { 2, 3 }) || SubmarineVoyagePolicy.DiscoveryParents(_ => true).Count != 0)
             throw new Exception("Discovery routes must target accessible parents of still-locked sectors.");

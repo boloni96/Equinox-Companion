@@ -99,7 +99,12 @@ public sealed partial class Plugin
                 var exp = plannerRank == plannerObservedRank ? plannerExperience : null;
                 needed = Math.Max(0, needed - (exp ?? 0));
                 var reward = planPoints.Sum(id => (long)Sector(id).ExpReward);
-                if (reward > 0) ImGui.TextWrapped($"{(needed+reward-1)/reward:N0} launches repeating this route · {needed:N0} base XP needed.");
+                if (reward > 0)
+                {
+                    long launches = (needed+reward-1)/reward;
+                    long tanks = launches * planPoints.Sum(id => (int)Sector(id).CeruleumTankReq);
+                    ImGui.TextWrapped($"{launches:N0} launches repeating this route · {needed:N0} base XP needed · {tanks:N0} C.T total.");
+                }
                 ImGui.TextWrapped(exp.HasValue ? $"Uses {exp:N0} recorded XP in this rank." : "Assumes zero XP in the starting rank.");
             }
             else ImGui.TextWrapped("Choose a reachable route and compatible parts for a leveling estimate.");
@@ -244,7 +249,7 @@ public sealed partial class Plugin
             var stops = rows.Select(r=>(Id:r.RowId,XP:(long)r.ExpReward,Fuel:(int)r.CeruleumTankReq)).ToArray();
             int seconds = plannerHours == 0 ? int.MaxValue : plannerHours*3600, fuel = plannerFuel == 0 ? int.MaxValue : plannerFuel;
             plannerQuery = key;
-            plannerSearch = Task.Run(()=>FindPlannerRoute(stops,legs,required,range,seconds,fuel));
+            plannerSearch = Task.Run(()=>SubmarineVoyagePolicy.FindPlannerRoute(stops,legs,required,range,seconds,fuel));
         }
         ImGui.EndDisabled();
         if (plannerSearch is {IsFaulted:true}) { _ = plannerSearch.Exception; ImGui.TextWrapped("Calculation failed. Try again."); }
@@ -256,33 +261,4 @@ public sealed partial class Plugin
         if (ImGui.Button("Use in route draft")) planPoints = best.ToList();
     }
 
-    private static uint[] FindPlannerRoute((uint Id,long XP,int Fuel)[] rows,(int Seconds,int Range)[,] legs,
-        uint[] required,int range,int seconds,int fuel)
-    {
-        var used = new bool[rows.Length];
-        var match = rows.Select(x=>required.Contains(x.Id)).ToArray();
-        uint[] path = new uint[5], best = [];
-        double bestRate = -1;
-        void Visit(int from,int depth,int distance,int time,int tanks,long xp,int missing)
-        {
-            if (depth == 5 || 5-depth < missing) return;
-            for (var i=1;i<rows.Length;i++)
-            {
-                if (used[i]) continue;
-                var leg = legs[from,i];
-                int d = distance+leg.Range, t = time+leg.Seconds, f = tanks+rows[i].Fuel;
-                if (d>range || t>seconds || f>fuel) continue;
-                long totalXp = xp+rows[i].XP;
-                var left = missing-(match[i]?1:0);
-                path[depth] = rows[i].Id;
-                var rate = (double)totalXp/t;
-                if (left==0 && rate>bestRate) { bestRate=rate; best=path[..(depth+1)]; }
-                used[i]=true;
-                Visit(i,depth+1,d,t,f,totalXp,left);
-                used[i]=false;
-            }
-        }
-        Visit(0,0,0,43200,0,0,required.Length);
-        return best;
-    }
 }
