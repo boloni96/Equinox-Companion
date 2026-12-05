@@ -37,12 +37,162 @@ public sealed partial class Plugin
         OpenSubmarines();
     }
 
+    private void DrawPlannerVesselPicker()
+    {
+        if (!ImGui.BeginCombo("Submarine",plannerVessel.Length == 0 ? "Custom build" : plannerVessel)) return;
+        if (ImGui.Selectable("Custom build",plannerVessel.Length == 0) && plannerVessel.Length > 0)
+        {
+            plannerFc = plannerVessel = "";
+            plannerObservedRank = 0;
+            plannerExperience = null;
+            plannerEquipped = [];
+        }
+        var view = GetFleetView();
+        if (view == null) ImGui.TextDisabled("Loading fleets…");
+        else
+        {
+            var index = view.Index;
+            foreach (var fc in index.Direct.Keys.Union(index.CompanyCaches.Keys).Order())
+            {
+                var direct = index.Direct.GetValueOrDefault(fc);
+                var cache = index.CompanyCaches.GetValueOrDefault(fc);
+                var observed = direct?.Submarines ?? [];
+                var cached = cache?.Data.Submarines ?? [];
+                var names = observed.Select(x=>x.Name).Union(cached.Select(x=>x.Name)).Where(x=>x.Length>0).Order();
+                foreach (var name in names)
+                {
+                    var live = observed.FirstOrDefault(x=>x.Name==name);
+                    var saved = cached.FirstOrDefault(x=>x.Name==name);
+                    var rank = live?.Rank ?? saved?.Rank ?? 1;
+                    var company = direct?.FcName ?? cache?.FcName ?? fc;
+                    if (ImGui.Selectable($"{name} · R{rank} · {company}##{fc}/{name}",plannerFc==fc && plannerVessel==name))
+                        OpenVoyagePlanner(fc,name,rank,live?.Parts,saved,live?.Route);
+                }
+            }
+        }
+        ImGui.EndCombo();
+    }
+
+    private void DrawPlannerParts()
+    {
+        if (!ImGui.BeginTable("planner-parts",5,ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV)) return;
+        ImGui.TableSetupColumn("Class");
+        foreach (var slot in PlannerSlots) ImGui.TableSetupColumn(slot);
+        ImGui.TableHeadersRow();
+        for (int type=0; type<PlannerClasses.Length; type++)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(PlannerClasses[type]);
+            for (int slot=0; slot<4; slot++)
+            {
+                ImGui.TableNextColumn();
+                var id = (ushort)(4*type+(slot+2)%4+1);
+                if (ImGui.RadioButton("##part"+id,plannerParts[slot]==id)) plannerParts[slot]=id;
+            }
+        }
+        ImGui.EndTable();
+        if (plannerEquipped.Length==4 && plannerEquipped.All(id=>id is >0 and <=40) && ImGui.SmallButton("Restore equipped build"))
+        {
+            plannerParts=plannerEquipped.ToArray();
+            plannerRank=Math.Clamp(plannerObservedRank,1,plannerMaxRank);
+        }
+    }
+
+    private void DrawPlannerRoute()
+    {
+        if (ImGui.BeginCombo("Sea",DataManager.GetExcelSheet<SubmarineMap>().GetRow(planMap).Name.ToString()))
+        {
+            foreach (var sea in DataManager.GetExcelSheet<SubmarineMap>().Where(x=>x.RowId!=0 && x.Name.ToString().Length>0))
+                if (ImGui.Selectable(sea.Name.ToString(),planMap==sea.RowId) && planMap!=sea.RowId)
+                {
+                    planMap=sea.RowId;
+                    planPoints.Clear();
+                }
+            ImGui.EndCombo();
+        }
+        DrawSubmarineRoute(planPoints.Select(x=>(int)x),$"Selected sectors · {planPoints.Count}/5");
+        var unlocks=config.FleetUnlockedSectors.GetValueOrDefault(plannerFc);
+        if (ImGui.BeginTable("planner-sectors",3,ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV))
+        {
+            ImGui.TableSetupColumn("Sector",ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Rank",ImGuiTableColumnFlags.WidthFixed,44);
+            ImGui.TableSetupColumn("FC unlock",ImGuiTableColumnFlags.WidthFixed,80);
+            ImGui.TableHeadersRow();
+            foreach (var row in DataManager.GetExcelSheet<SubmarineExploration>())
+            {
+                if (row.StartingPoint || row.RowId is 0 or >255 || row.Map.RowId!=planMap || row.Destination.ToString().Length==0) continue;
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                var selected=planPoints.Contains(row.RowId);
+                ImGui.BeginDisabled(!selected && planPoints.Count>=5);
+                if (ImGui.Checkbox($"{row.Location} · {row.Destination}##{row.RowId}",ref selected))
+                {
+                    if (selected) planPoints.Add(row.RowId);
+                    else planPoints.Remove(row.RowId);
+                }
+                ImGui.EndDisabled();
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(row.RankReq.ToString());
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(unlocks is not {Length:>0} ? "Unknown" : unlocks.Contains((byte)row.RowId) ? "Unlocked" : "Locked");
+            }
+            ImGui.EndTable();
+        }
+    }
+
+    private void DrawPlannerPlanControls()
+    {
+        ImGui.SetNextItemWidth(Math.Max(110,ImGui.GetContentRegionAvail().X*0.52f));
+        ImGui.InputTextWithHint("##planner-name","Plan name",ref planName,60);
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Load…")) ImGui.OpenPopup("planner-load");
+        if (ImGui.BeginPopup("planner-load"))
+        {
+            void Choices(IEnumerable<KeyValuePair<string,uint[]>> choices)
+            {
+                foreach (var (name,points) in choices.OrderBy(x=>x.Key))
+                    if (points.Length>0 && ImGui.Selectable(name))
+                    {
+                        planName=name;
+                        planPoints=points.ToList();
+                        planMap=Sector(points[0]).Map.RowId;
+                    }
+            }
+            if (ImGui.BeginMenu("Paired plans")) { Choices(config.VoyagePlans); ImGui.EndMenu(); }
+            if (ImGui.BeginMenu("Presets")) { Choices(PopularVoyagePlans); ImGui.EndMenu(); }
+            ImGui.EndPopup();
+        }
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Clear draft"))
+        {
+            planName="";
+            planPoints.Clear();
+        }
+        ImGui.BeginDisabled(planName.Trim().Length==0 || planPoints.Count==0);
+        bool save=ImGui.SmallButton("Save plan");
+        bool assign=false;
+        if (plannerVessel.Length>0)
+        {
+            ImGui.SameLine();
+            assign=ImGui.SmallButton("Save and assign to "+plannerVessel);
+        }
+        if (save || assign)
+        {
+            var name=planName.Trim();
+            config.VoyagePlans[name]=planPoints.ToArray();
+            if (assign) config.VoyageOrders[plannerFc+"/"+plannerVessel]="Plan · "+name;
+            VoyageEdited();
+        }
+        ImGui.EndDisabled();
+    }
+
     private void DrawVoyagePlanner()
     {
         var ranks = DataManager.GetExcelSheet<SubmarineRank>();
         if (plannerMaxRank == 0) plannerMaxRank = (int)ranks.Last(r => r.Capacity > 0).RowId;
         var maxRank = plannerMaxRank;
-        ImGui.TextWrapped(plannerVessel.Length == 0 ? "Custom build · open a submarine in Fleets to use its parts and FC unlocks." : $"{plannerVessel} · recorded rank {plannerObservedRank} · {Order(plannerFc,plannerVessel)}");
+        DrawPlannerVesselPicker();
         if (ImGui.SliderInt("Planning rank",ref plannerRank,1,maxRank)) plannerTarget = Math.Max(plannerRank,plannerTarget);
         var rank = ranks.GetRow((uint)plannerRank);
         var parts = plannerParts.Select(id => DataManager.GetExcelSheet<SubmarinePart>().GetRow(id)).ToArray();
@@ -50,41 +200,31 @@ public sealed partial class Plugin
         var capacity = parts.Sum(p => (int)p.Components);
         var valid = capacity <= rank.Capacity && parts.All(p => p.Rank <= plannerRank);
         if (!valid) ImGui.TextWrapped("This build exceeds the rank or component capacity. Choose compatible parts under Build.");
-        if (!ImGui.BeginTabBar("voyage-planning")) return;
+        var bodyHeight=Math.Max(ImGui.GetFrameHeight()*3,ImGui.GetContentRegionAvail().Y-ImGui.GetFrameHeightWithSpacing()*8);
+        if (ImGui.BeginChild("planner-workspace",new System.Numerics.Vector2(0,bodyHeight),false) && ImGui.BeginTabBar("voyage-planning"))
+        {
         if (ImGui.BeginTabItem("Build"))
         {
             if (plannerVessel.Length > 0)
                 ImGui.TextWrapped(plannerEquipped is {Length:4} && plannerEquipped.All(x=>x is > 0 and <=40)
                     ? "Equipped · " + string.Join(" / ", plannerEquipped.Select(x=>PlannerClasses[(x-1)/4]))
                     : "Equipped parts unavailable. Choose a hypothetical build below.");
-            for (var i = 0; i < 4; i++)
-            {
-                if (!ImGui.BeginCombo(PlannerSlots[i],PlannerClasses[(plannerParts[i]-1)/4])) continue;
-                for (var type = 0; type < PlannerClasses.Length; type++)
-                {
-                    var id = (ushort)(4*type + (i+2)%4 + 1);
-                    if (ImGui.Selectable(PlannerClasses[type],plannerParts[i] == id)) plannerParts[i] = id;
-                }
-                ImGui.EndCombo();
-            }
-            ImGui.TextWrapped($"Capacity {capacity}/{rank.Capacity} · Speed {stats.Speed} · Range {stats.Range}");
-            ImGui.TextWrapped($"Surveillance {rank.SurveillanceBonus + parts.Sum(p=>(int)p.Surveillance)} · Retrieval {rank.RetrievalBonus + parts.Sum(p=>(int)p.Retrieval)} · Favor {rank.FavorBonus + parts.Sum(p=>(int)p.Favor)}");
-            ImGui.TextWrapped($"R.K for one full repair · {parts.Sum(p=>(int)p.RepairMaterials)}");
-            ImGui.EndTabItem();
-        }
-        if (ImGui.BeginTabItem("Ship"))
-        {
-            DrawPlannerBuildComparison(rank);
+            DrawPlannerParts();
             ImGui.EndTabItem();
         }
         if (ImGui.BeginTabItem("Route"))
         {
-            DrawVoyagePlanEditor(true);
+            DrawPlannerRoute();
             ImGui.EndTabItem();
         }
         if (ImGui.BeginTabItem("Best EXP"))
         {
             DrawPlannerSearch(valid,stats.Speed,stats.Range);
+            ImGui.EndTabItem();
+        }
+        if (ImGui.BeginTabItem("Ship"))
+        {
+            DrawPlannerBuildComparison(rank);
             ImGui.EndTabItem();
         }
         if (ImGui.BeginTabItem("Leveling"))
@@ -124,6 +264,12 @@ public sealed partial class Plugin
             ImGui.EndTabItem();
         }
         ImGui.EndTabBar();
+        }
+        ImGui.EndChild();
+        ImGui.Separator();
+        var summaryParts=parts;
+        ImGui.TextWrapped($"Capacity {summaryParts.Sum(p=>(int)p.Components)}/{rank.Capacity} · Speed {stats.Speed} · Range {stats.Range} · R.K {summaryParts.Sum(p=>(int)p.RepairMaterials)}");
+        ImGui.TextWrapped($"Surveillance {rank.SurveillanceBonus+summaryParts.Sum(p=>(int)p.Surveillance)} · Retrieval {rank.RetrievalBonus+summaryParts.Sum(p=>(int)p.Retrieval)} · Favor {rank.FavorBonus+summaryParts.Sum(p=>(int)p.Favor)}");
         if (valid && planPoints.Count > 0)
         {
             var order = PlannerRouteOrder(stats.Speed,stats.Range);
@@ -135,6 +281,7 @@ public sealed partial class Plugin
                 if (wear > 0) ImGui.TextWrapped($"From fully repaired parts · about {(30000 + wear - 1)/wear} launches before first repair.");
             }
         }
+        DrawPlannerPlanControls();
     }
 
     private string plannerOrderKey = "", plannerOrderSummary = "";
@@ -209,13 +356,33 @@ public sealed partial class Plugin
         }
         if (key != plannerCompareKey) return;
         if (plannerBuilds.Length == 0) ImGui.TextWrapped("No compatible build meets these requirements.");
+        if (plannerBuilds.Length==0 || !ImGui.BeginTable("build-comparison",6,ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerV)) return;
+        ImGui.TableSetupColumn("Parts");
+        ImGui.TableSetupColumn("Duration");
+        ImGui.TableSetupColumn("R.K");
+        ImGui.TableSetupColumn("Surv.");
+        ImGui.TableSetupColumn("Retr.");
+        ImGui.TableSetupColumn("Favor");
+        ImGui.TableHeadersRow();
         foreach (var result in plannerBuilds)
         {
             var time = TimeSpan.FromSeconds(result.Seconds);
             var names = string.Join(" / ",result.Parts.Select(x => PlannerClasses[(x-1)/4]));
-            if (ImGui.Selectable(names+"##"+string.Join(",",result.Parts),plannerParts.SequenceEqual(result.Parts))) plannerParts = result.Parts.ToArray();
-            ImGui.TextDisabled($"{(int)time.TotalHours}h {time.Minutes}m · R.K {result.Repair} · surveillance {result.Surveillance} · retrieval {result.Retrieval} · favor {result.Favor}");
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            var codes=string.Join("",result.Parts.Select(id=>{
+                int type=(id-1)/4;
+                return "SUWCY"[type%5].ToString()+(type>=5?"+":"");
+            }));
+            if (ImGui.Selectable(codes+"##"+string.Join(",",result.Parts),plannerParts.SequenceEqual(result.Parts),ImGuiSelectableFlags.SpanAllColumns)) plannerParts=result.Parts.ToArray();
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip(names);
+            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{(int)time.TotalHours}h {time.Minutes}m");
+            ImGui.TableNextColumn(); ImGui.TextUnformatted(result.Repair.ToString());
+            ImGui.TableNextColumn(); ImGui.TextUnformatted(result.Surveillance.ToString());
+            ImGui.TableNextColumn(); ImGui.TextUnformatted(result.Retrieval.ToString());
+            ImGui.TableNextColumn(); ImGui.TextUnformatted(result.Favor.ToString());
         }
+        ImGui.EndTable();
     }
 
     private void DrawPlannerSearch(bool valid,int speed,int range)

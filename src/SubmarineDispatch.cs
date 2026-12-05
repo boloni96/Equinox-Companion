@@ -156,7 +156,7 @@ public sealed partial class Plugin
         ImGui.TreePop();
     }
 
-    private void DrawVoyagePlanEditor(bool forVessel = false)
+    private void DrawVoyagePlanEditor()
     {
         if (ImGui.BeginCombo("Copy popular plan", "Choose a route…"))
         {
@@ -212,14 +212,6 @@ public sealed partial class Plugin
             planPoints.Clear();
         }
 
-        if (forVessel && plannerVessel.Length > 0 && planName.Trim().Length > 0 && planPoints.Count > 0 &&
-            ImGui.SmallButton("Save and assign to " + plannerVessel))
-        {
-            var name = planName.Trim();
-            config.VoyagePlans[name] = planPoints.ToArray();
-            config.VoyageOrders[plannerFc + "/" + plannerVessel] = "Plan · " + name;
-            VoyageEdited();
-        }
         foreach (var plan in config.VoyagePlans)
             if (ImGui.SmallButton("Edit " + plan.Key))
             {
