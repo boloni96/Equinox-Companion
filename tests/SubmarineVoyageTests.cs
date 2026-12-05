@@ -102,6 +102,22 @@ internal static class SubmarineVoyageTests
             SubmarineVoyagePolicy.FastestOrder([1],0,0,(a,b) => (1,1)).Length != 0)
             throw new Exception("Choose the fastest feasible voyage when the quickest order exceeds range.");
 
+        var indigo = new Dictionary<uint,(System.Numerics.Vector3 Position,int Survey)>
+        {
+            [0]=(new(934,60,0),0), [123]=(new(286,364,0),54), [125]=(new(85,93,500),54),
+            [133]=(new(196,810,900),56), [130]=(new(895,919,1000),55), [134]=(new(520,926,1000),56)
+        };
+        (int Seconds,int Range) IndigoLeg(uint a,uint b)
+        {
+            var length=System.Numerics.Vector3.Distance(indigo[a].Position,indigo[b].Position);
+            return ((int)(length*60),(int)(length*.035f)+indigo[b].Survey);
+        }
+        uint[] targets=[125,123,133,130,134];
+        if(SubmarineVoyagePolicy.FastestOrder(targets,0,345,IndigoLeg).Length!=0 ||
+            !SubmarineVoyagePolicy.FastestOrder(targets,0,374,IndigoLeg).SequenceEqual(new uint[]{123,125,133,134,130}) ||
+            !SubmarineVoyagePolicy.FastestOrder([125,123,133,134],0,306,IndigoLeg).SequenceEqual(new uint[]{123,125,133,134}))
+            throw new Exception("South Indigo Deep loot draft needs 374 range, or 306 with Alzadaal’s Treasure Rug removed.");
+
         (uint Id,long XP,int Fuel)[] sectors = [(0,0,0),(11,100,2),(22,160,4)];
         var legs = new (int Seconds,int Range)[3,3];
         legs[0,1] = (1000,3);

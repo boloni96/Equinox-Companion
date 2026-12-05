@@ -33,6 +33,8 @@ public sealed partial class Plugin
             .Distinct().Take(5).ToList();
         if (planPoints.Count > 0) planMap = Sector(planPoints[0]).Map.RowId;
         planName = mode.StartsWith("Plan · ") ? mode[7..] : "";
+        RestoreLootTargets(planName);
+        lootFocus=false;
         plannerFocus = true;
         OpenSubmarines();
     }
@@ -149,7 +151,7 @@ public sealed partial class Plugin
         if (ImGui.SmallButton("Load…")) ImGui.OpenPopup("planner-load");
         if (ImGui.BeginPopup("planner-load"))
         {
-            void Choices(IEnumerable<KeyValuePair<string,uint[]>> choices)
+            void Choices(IEnumerable<KeyValuePair<string,uint[]>> choices,bool paired)
             {
                 foreach (var (name,points) in choices.OrderBy(x=>x.Key))
                 {
@@ -161,11 +163,12 @@ public sealed partial class Plugin
                         planName=name;
                         planPoints=points.ToList();
                         planMap=Sector(points[0]).Map.RowId;
+                        RestoreLootTargets(paired ? name : "");
                     }
                 }
             }
-            if (ImGui.BeginMenu("Paired plans")) { Choices(config.VoyagePlans); ImGui.EndMenu(); }
-            if (ImGui.BeginMenu("Presets")) { Choices(PopularVoyagePlans); ImGui.EndMenu(); }
+            if (ImGui.BeginMenu("Paired plans")) { Choices(config.VoyagePlans,true); ImGui.EndMenu(); }
+            if (ImGui.BeginMenu("Presets")) { Choices(PopularVoyagePlans,false); ImGui.EndMenu(); }
             ImGui.EndPopup();
         }
         ImGui.SameLine();
@@ -173,6 +176,7 @@ public sealed partial class Plugin
         {
             planName="";
             planPoints.Clear();
+            lootTargets.Clear();
         }
         ImGui.BeginDisabled(planName.Trim().Length==0 || planPoints.Count==0);
         bool save=ImGui.SmallButton("Save plan");
@@ -180,14 +184,18 @@ public sealed partial class Plugin
         if (plannerVessel.Length>0)
         {
             ImGui.SameLine();
+            var route=planPoints.Count==0 ? null : OrderedDraft();
+            bool impossible=route!=null && route.Minimum>route.Ceiling;
+            ImGui.BeginDisabled(impossible);
             assign=ImGui.SmallButton("Save and assign to "+plannerVessel);
+            ImGui.EndDisabled();
+            if(impossible && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip("This route exceeds every current build. Save the draft or remove a stop.");
+
         }
         if (save || assign)
         {
-            var name=planName.Trim();
-            config.VoyagePlans[name]=planPoints.ToArray();
-            if (assign) config.VoyageOrders[plannerFc+"/"+plannerVessel]="Plan · "+name;
-            VoyageEdited();
+            SaveOrderedVoyage(assign);
         }
         ImGui.EndDisabled();
     }
@@ -223,6 +231,7 @@ public sealed partial class Plugin
         }
         if (BeginFleetTab("Route",footerSpace))
         {
+            if(ImGui.SmallButton("Choose loot…")) OpenFleetLoot();
             DrawPlannerRoute();
             EndFleetTab();
         }
@@ -259,13 +268,9 @@ public sealed partial class Plugin
             else ImGui.TextWrapped("Choose a reachable route and compatible parts for a leveling estimate.");
             EndFleetTab();
         }
-        if (BeginFleetTab("Loot",footerSpace))
-        {
-            DrawFleetLoot();
-            EndFleetTab();
-        }
         if (BeginFleetTab("Info",footerSpace))
         {
+            ImGui.TextWrapped("Stat colors use the highest breakpoint among selected sectors. White means unknown. Red is below minimum. Pink meets T2 or Normal. Green hits the final target exactly. Gold exceeds it. Parentheses show the target.");
             ImGui.TextWrapped("Best EXP compares routes of up to five sectors on the selected map using base XP divided by travel and survey time. Bonus XP and bonus loot are variable.");
             ImGui.TextWrapped("Ship ranks part combinations by their fastest reachable order, then by repair cost.");
             ImGui.TextWrapped("Leveling projects repeats of the draft route. Repair estimates start with four fully repaired parts.");
@@ -276,22 +281,27 @@ public sealed partial class Plugin
         }
         var footerStart=ImGui.GetCursorPosY();
         ImGui.Separator();
-        var summaryParts=parts;
-        ImGui.TextUnformatted($"Speed {stats.Speed} · Range {stats.Range} · R.K {summaryParts.Sum(p=>(int)p.RepairMaterials)} · Capacity {capacity}/{rank.Capacity}");
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip($"Surveillance {rank.SurveillanceBonus+summaryParts.Sum(p=>(int)p.Surveillance)} · Retrieval {rank.RetrievalBonus+summaryParts.Sum(p=>(int)p.Retrieval)} · Favor {rank.FavorBonus+summaryParts.Sum(p=>(int)p.Favor)}");
-        if (valid && planPoints.Count > 0)
+        var bp=RouteBreakpoints();
+        int Threshold(int n)=>bp.Length==5 ? bp[n] : 0;
+        var route=planPoints.Count>0 ? OrderedDraft() : null;
+        DrawRuleNumber("Surv.",rank.SurveillanceBonus+parts.Sum(p=>(int)p.Surveillance),Threshold(0),Threshold(1),$"Surveillance · T2 {Threshold(0)} · T3 {Threshold(1)}");
+        ImGui.SameLine();
+        DrawRuleNumber("Retr.",rank.RetrievalBonus+parts.Sum(p=>(int)p.Retrieval),Threshold(2),Threshold(3),$"Retrieval · Normal {Threshold(2)} · Optimal {Threshold(3)}");
+        ImGui.SameLine();
+        DrawRuleNumber("Favor",rank.FavorBonus+parts.Sum(p=>(int)p.Favor),Threshold(4),0,$"Additional discovery check · Favor {Threshold(4)}");
+        DrawRuleNumber("Range",stats.Range,route?.Distance??0,0,"Range needed for the displayed stop order.");
+        ImGui.SameLine();
+        ImGui.TextUnformatted($"Speed {stats.Speed} · R.K {parts.Sum(p=>(int)p.RepairMaterials)} · Capacity {capacity}/{rank.Capacity}");
+        if(route!=null)
         {
-            var order = PlannerRouteOrder(stats.Speed,stats.Range);
-            ImGui.TextWrapped(planPoints.Any(x => Sector(x).RankReq > plannerRank) ? "Route exceeds planning rank." :
-                order.Length == 0 ? "Route exceeds build range." : plannerOrderSummary);
-            if (order.Length > 0)
+            ImGui.TextWrapped(OrderedDraftLabel(route));
+            HoverVoyageLoot(route.Order);
+            if(valid && stats.Range>=route.Minimum && plannerRank>=route.Rank)
             {
-                var wear = planPoints.Sum(x => (335 + (int)Sector(x).RankReq - parts.Min(p => p.Rank))*7);
-                ImGui.TextWrapped("Fastest order · "+string.Join(" → ",order.Select(id=>Sector(id).Location.ToString())));
-                HoverVoyageLoot(order);
-                if (wear > 0 && ImGui.IsItemHovered()) windowStatus=$"About {(30000+wear-1)/wear} launches from full repair.";
+                PlannerRouteOrder(stats.Speed,stats.Range);
+                ImGui.TextWrapped(plannerOrderSummary);
             }
+            DrawRouteWarning(route);
         }
         DrawPlannerPlanControls();
         plannerFooterHeight=ImGui.GetCursorPosY()-footerStart+ImGui.GetStyle().ItemSpacing.Y;

@@ -57,10 +57,12 @@ public sealed partial class Plugin
             ImGui.SameLine();
             if (ImGui.SmallButton("Remove target##"+target.Key)) { lootTargets.Remove(target.Key); break; }
         }
+        DrawPlannerPlanControls();
         if (planPoints.Count==0) return;
+        var summary=OrderedDraft();
+        ImGui.TextWrapped(OrderedDraftLabel(summary));
+        DrawRouteWarning(summary);
         if (ImGui.SmallButton("Compare fleet for draft")) CompareLootFleet();
-        ImGui.SameLine();
-        if (ImGui.SmallButton("Clear draft##loot")) { planPoints.Clear(); planName=""; lootTargets.Clear(); }
         if (lootFleetKey!=LootFleetKey() || lootFleetResult==null) return;
         ImGui.TextWrapped(lootFleetResult);
         if (lootBestBoat.Length>0 && ImGui.SmallButton("Open draft for "+lootBestBoat))
@@ -72,10 +74,13 @@ public sealed partial class Plugin
             var draft=planPoints;
             var sea=planMap;
             var name=planName;
+            var targets=lootTargets.ToArray();
             OpenVoyagePlanner(lootBestFc,lootBestBoat,sub?.Rank??cached!.Rank,sub?.Parts,cached,sub?.Route);
             planPoints=draft;
             planMap=sea;
             planName=name;
+            lootTargets.Clear();
+            foreach(var pair in targets) lootTargets[pair.Key]=pair.Value;
         }
     }
 

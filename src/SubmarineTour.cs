@@ -9,6 +9,13 @@ public sealed partial class Plugin
 {
     private bool submarineCommandRegistered, shortSubmarineCommandRegistered;
     private readonly SubmarineWindow submarineWindow;
+    private bool lootFocus;
+    private void OpenFleetLoot()
+    {
+        plannerFocus=false;
+        lootFocus=true;
+        OpenSubmarines();
+    }
     private void OpenSubmarines()
     {
         submarineWindow.IsOpen = true;
@@ -83,8 +90,9 @@ public sealed partial class Plugin
                 DrawVoyagePlanner();
                 EndFleetTab();
             }
-            if (BeginFleetTab("Loot"))
+            if (BeginFleetTab("Loot",0,lootFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
             {
+                lootFocus=false;
                 DrawFleetLoot();
                 EndFleetTab();
             }

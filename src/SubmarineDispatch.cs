@@ -152,11 +152,7 @@ public sealed partial class Plugin
         }
         if (!ImGui.TreeNode("Voyage plans"))
             return;
-        if (ImGui.TreeNode("Loot by item or sector"))
-        {
-            DrawFleetLoot();
-            ImGui.TreePop();
-        }
+        if(ImGui.SmallButton("Choose loot…")) OpenFleetLoot();
         DrawVoyagePlanEditor();
         ImGui.TreePop();
     }
@@ -171,6 +167,7 @@ public sealed partial class Plugin
                 HoverVoyageLoot(preset.Value);
                 if (picked)
                 {
+                    lootTargets.Clear();
                     planName = preset.Key;
                     planPoints = preset.Value.ToList();
                     planMap = Sector(planPoints[0]).Map.RowId;
@@ -215,8 +212,7 @@ public sealed partial class Plugin
         }
         if (ImGui.SmallButton("Save plan") && planName.Trim().Length > 0 && planPoints.Count > 0)
         {
-            config.VoyagePlans[planName.Trim()] = planPoints.ToArray();
-            VoyageEdited();
+            SaveOrderedVoyage(false);
             planName = "";
             planPoints.Clear();
         }
@@ -229,6 +225,7 @@ public sealed partial class Plugin
             {
                 planName = plan.Key;
                 planPoints = plan.Value.ToList();
+                RestoreLootTargets(planName);
                 if (planPoints.Count > 0) planMap = Sector(planPoints[0]).Map.RowId;
             }
         }

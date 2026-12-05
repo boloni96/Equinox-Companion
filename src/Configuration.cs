@@ -86,6 +86,7 @@ public sealed class Configuration : IPluginConfiguration
     public Dictionary<string,string> VoyageSyncBase { get; set; } = [];
     public Dictionary<string,Dictionary<string,string>> VoyageScopeCopies { get; set; } = [];
     public Dictionary<string,string> VoyageOrders { get; set; } = new();
+    public Dictionary<string,Dictionary<uint,uint>> VoyagePlanLootTargets { get; set; } = [];
     public Dictionary<string,uint[]> VoyagePlans { get; set; } = new();
     public bool RestockSubmarinesFromChest { get; set; }
     public bool AutoRegisterSubmarines { get; set; }
