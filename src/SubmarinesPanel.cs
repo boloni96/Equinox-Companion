@@ -184,8 +184,9 @@ public sealed partial class Plugin
                         var returnTimes=(observed?.Submarines.Select(s=>s.ReturnTime)??cache?.Data.Submarines.Select(s=>s.ReturnTime)??[]).Where(t=>t>0).ToArray();
                         var timer=returnTimes.Length>0?" · "+VoyageTimer(returnTimes.Min()):"";
                         var status=attention[c.Id];
-                        var expanded=SubmarineBar($"{c.Name} · {c.World}{timer}###character",status.Level,status.VoyageComplete);
-                        if(ImGui.IsItemHovered())ImGui.SetTooltip(status.Text+"\n"+SharedCharacterGrouping.Group(c)+"\n"+SubmarineSupplyStatus.Summary(supply)+(supply is null?"":"\n"+SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
+                        var names=(observed?.Submarines.Select(s=>s.Name)??cache?.Data.Submarines.Select(s=>s.Name)??[]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                        var expanded=VoyageModeBar($"{c.Name} · {c.World}{timer}","character",status.Level,status.VoyageComplete,c.FcId,names,out var characterIconHovered);
+                        if(!characterIconHovered && ImGui.IsItemHovered())ImGui.SetTooltip(status.Text+"\n"+SharedCharacterGrouping.Group(c)+"\n"+SubmarineSupplyStatus.Summary(supply)+(supply is null?"":"\n"+SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
                         if(expanded)
                         {
                             DrawCharacterTravel(c);
@@ -210,15 +211,14 @@ public sealed partial class Plugin
                             if (registered < 4 && knownSlots > registered)
                                 ImGui.TextWrapped($"Register slot {registered + 1} with {RegistrationCredits(registered)} and {RegistrationParts}.");
 
-                            var names=(observed?.Submarines.Select(s=>s.Name)??cache?.Data.Submarines.Select(s=>s.Name)??[]).Distinct(StringComparer.OrdinalIgnoreCase);
                             foreach(var name in names)
                             {
                                 var live=observed?.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
                                 var saved=cache?.Data.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
                                 var rank=live?.Rank??saved?.Rank??0;var returns=live?.ReturnTime??saved?.ReturnTime??0;
                                 var subStatus=SubmarineAttention.Evaluate([returns],[live?.NeedsRepair],supply,null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve);
-                                var subOpen=SubmarineBar($"{name} · R{rank} · {VoyageTimer(returns)}###sub-{name}",subStatus.Level,subStatus.VoyageComplete);
-                                if(ImGui.IsItemHovered())ImGui.SetTooltip(subStatus.Text+"\nExpand for parts and voyage details.");
+                                var subOpen=VoyageModeBar($"{name} · R{rank} · {VoyageTimer(returns)}",$"sub-{name}",subStatus.Level,subStatus.VoyageComplete,c.FcId,[name],out var subIconHovered);
+                                if(!subIconHovered && ImGui.IsItemHovered())ImGui.SetTooltip(subStatus.Text+"\nExpand for parts and voyage details.");
                                 if(!subOpen)continue;
                                 DrawVoyageOrder(c.FcId,name);
                                 if (ImGui.SmallButton("Open voyage planner"))
@@ -257,11 +257,11 @@ public sealed partial class Plugin
         {
             shown++;
             var fleetStatus=SubmarineAttention.Evaluate(v.Submarines.Select(x=>x.ReturnTime).ToArray(),v.Submarines.Select(x=>x.NeedsRepair).ToArray(),null,null,now);
-            if(!SubmarineBar($"{v.FcName} · character assignment pending###unassigned-{v.FcId}",fleetStatus.Level,fleetStatus.VoyageComplete))continue;
+            if(!VoyageModeBar($"{v.FcName} · character assignment pending",$"unassigned-{v.FcId}",fleetStatus.Level,fleetStatus.VoyageComplete,v.FcId,v.Submarines.Select(s=>s.Name).ToArray(),out _))continue;
             ImGui.TextDisabled($"Workshop observed {DisplayTime.Local(v.At)}");
             foreach(var sub in v.Submarines){
                 var status=SubmarineAttention.Evaluate([sub.ReturnTime],[sub.NeedsRepair],null,null,now);
-                if(!SubmarineBar($"{sub.Name} · {VoyageTimer(sub.ReturnTime)}###unassigned-sub-{sub.Slot}",status.Level,status.VoyageComplete))continue;
+                if(!VoyageModeBar($"{sub.Name} · {VoyageTimer(sub.ReturnTime)}",$"unassigned-sub-{sub.Slot}",status.Level,status.VoyageComplete,v.FcId,[sub.Name],out _))continue;
                 ImGui.TextUnformatted($"Rank {sub.Rank} · Parts: {string.Join(", ",sub.Parts)}");
                 DrawSubmarineRoute(sub.Route.Select(id=>(int)id));
                 ImGui.TreePop();
