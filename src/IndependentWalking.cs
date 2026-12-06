@@ -224,7 +224,7 @@ public sealed partial class Plugin
         var useRoadOpening=!geometryOnly&&independentRoadRoute is {Points.Length:>1}&&CollisionRouteSearch.Horizontal(self.Position,destination)>=12;
         var stacked=CollisionRouteSearch.HasStackedFloors(independentCollision,self.Position,destination) || (!escortWaypoint && SurfaceMap?.CrossesStackedSurfaces(self.Position,destination,geometryOnly?null:independentRoadRoute?.Points)==true);
         var cached=!stacked&&!useRoadOpening&&!escortWaypoint&&independentBlockedTargets.Count==0?(objectRangeArrival?RecallWorkshopRoute(self.Position,destination,range):!interactionRegion?RecallIndependentRoute(self.Position,destination,range):null):null;
-        if(interactionRegion && !escortWaypoint && interactionTarget!=null && independentBlockedTargets.Count==0){
+        if(interactionRegion && !stacked && !useRoadOpening && !escortWaypoint && interactionTarget!=null && independentBlockedTargets.Count==0){
             // A route to the NPC may end on the public side of a counter.
             var approach=RecallWorkshopRoute(self.Position,destination,InteractionLimit(interactionTarget));
             if(approach!=null && independentCollision.InteractionVisible(approach[^1],destination))
@@ -232,7 +232,7 @@ public sealed partial class Plugin
         }
         if(cached!=null){independentPath=cached;independentWaypoint=1;independentCheckedWaypoint=-1;independentPhaseTimer.SetPlanning(false,now);independentWalkStatus="Using a saved route · checking the next section";return false;}
         // The opening is fully checked; the remainder starts at its fixed endpoint.
-        var opening=stacked||useRoadOpening||escortWaypoint||interactionRegion||objectRangeArrival?Array.Empty<Vector3>():RecallIndependentPrefix(self.Position,destination)??(independentBlockedTargets.Count==0?VerifiedWalkingOpening.Build(independentCollision,self.Position,destination,range):[]);
+        var opening=independentBlockedTargets.Count>0||stacked||useRoadOpening||escortWaypoint||interactionRegion||objectRangeArrival?Array.Empty<Vector3>():RecallIndependentPrefix(self.Position,destination)??VerifiedWalkingOpening.Build(independentCollision,self.Position,destination,range);
         if(opening.Length>1){independentPath=opening;independentWaypoint=1;independentCheckedWaypoint=-1;}
         independentSearch=CreateIndependentSearch(opening.Length>1?opening[^1]:self.Position,destination,range);
         independentWalkStatus=opening.Length>1?"Opening route ready · calculating ahead":"Checking collision geometry and finding a route";return false;
