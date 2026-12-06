@@ -57,7 +57,6 @@ public sealed partial class Plugin
 
     private IEnumerable<AdventureTask> CurrentGardenWork(AdventureBoard board)
     {
-        if (gardenRestartTasks != null) board=WithRestartStops(board);
         foreach (var task in board.Stops.SelectMany(stop=>stop.Tasks).Where(AdventurePolicy.IsGardenTask))
         {
             if (task.Rule is not {} rule) continue;
@@ -353,4 +352,3 @@ public sealed partial class Plugin
     }
 
 }
-
