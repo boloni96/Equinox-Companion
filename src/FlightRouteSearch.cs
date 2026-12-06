@@ -10,6 +10,8 @@ internal sealed class FlightRouteSearch
     private readonly PriorityQueue<Node,float> open=new();private readonly Dictionary<Cell,float> costs=[];private readonly HashSet<Cell> closed=[];
     private static readonly Vector3[] directions=(from x in new[]{-1,0,1} from y in new[]{-1,0,1} from z in new[]{-1,0,1} where x!=0||y!=0||z!=0 select new Vector3(x,y,z)*4).ToArray();
     private readonly bool cruise;
+    private readonly List<Vector3> directPath=[];
+    private bool checkingDirect=true;
     private readonly Vector3 forward;
     private Node? expanding;private int neighbor;
     public Vector3[]? Path {get;private set;}
@@ -19,12 +21,29 @@ internal sealed class FlightRouteSearch
         this.cruise=cruise;var delta=goal-start;delta.Y=0;forward=delta.LengthSquared()>0?Vector3.Normalize(delta):Vector3.Zero;
         this.collision=collision;this.start=start;this.goal=goal;
         if(!Finite(start)||!Finite(goal)||Vector3.Distance(start,goal)>2048)throw new InvalidOperationException("Flight destination is invalid or exceeds 2048 yalms.");
+        directPath.Add(start);
         var n=new Node(new(0,0,0),start,0,null);open.Enqueue(n,Vector3.Distance(start,goal));costs[n.Cell]=0;
     }
     private static bool Finite(Vector3 p)=>float.IsFinite(p.X)&&float.IsFinite(p.Y)&&float.IsFinite(p.Z);
     public void Advance(double milliseconds=4,int budget=64){
         if(Path!=null||Error.Length>0)return;var clock=Stopwatch.StartNew();
         while(budget-->0&&clock.Elapsed.TotalMilliseconds<milliseconds){
+            if(checkingDirect){
+                // Each slice checks a bounded piece of the direct line before paying for a grid search.
+                var from=directPath[^1];
+                var delta=goal-from;
+                var next=delta.LengthSquared()<=49?goal:from+Vector3.Normalize(delta)*7;
+                if(collision.Clear(from,next)){
+                    directPath.Add(next);
+                    if(next==goal || cruise && Vector3.Dot(next-start,forward)>=24){
+                        Path=directPath.ToArray();
+                        return;
+                    }
+                    continue;
+                }
+                checkingDirect=false;
+                directPath.Clear();
+            }
             if(expanding==null){
                 Node? n=null;while(open.TryDequeue(out var candidate,out _))if(!closed.Contains(candidate.Cell)&&candidate.Cost<=costs[candidate.Cell]){n=candidate;break;}
                 if(n==null){Error="No clear flight corridor found.";return;}
