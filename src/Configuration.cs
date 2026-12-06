@@ -7,8 +7,9 @@ public sealed class Configuration : IPluginConfiguration
     public float? EmoteBarX { get; set; }
     public float? EmoteBarY { get; set; }
     public bool EmoteBarCollapsed { get; set; }
-    public int EmoteBarCategory { get; set; }
-    public List<EmoteBarGroup> EmoteBarGroups { get; set; } = [new() { Name="RP" }];
+    public string EmoteBarSection { get; set; } = "RP";
+    public int EmoteIconSize { get; set; } = 32;
+    public int EmotesPerPage { get; set; } = 8;
     public bool WorkIndicatorEnabled { get; set; } = true;
     public bool WorkIndicatorLocked { get; set; }
     public int WorkIndicatorStyle { get; set; }
@@ -210,9 +211,3 @@ public sealed class Configuration : IPluginConfiguration
 
 public sealed record VoyageLootStop(uint Sector,Dictionary<uint,int> Items);
 public sealed record VoyageLootReport(string Receipt,VoyageLootStop[] Stops);
-
-public sealed class EmoteBarGroup
-{
-    public string Name { get; set; } = "";
-    public List<uint> Emotes { get; set; } = [];
-}

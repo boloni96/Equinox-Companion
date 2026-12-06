@@ -1,0 +1,1477 @@
+{
+ "1": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "2": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "3": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "4": {
+  "Group": "Affection",
+  "Hint": "",
+  "Item": 0
+ },
+ "5": {
+  "Group": "Greetings & farewells",
+  "Hint": "",
+  "Item": 0
+ },
+ "6": {
+  "Group": "Cheers & celebrations",
+  "Hint": "",
+  "Item": 0
+ },
+ "7": {
+  "Group": "Cheers & celebrations",
+  "Hint": "",
+  "Item": 0
+ },
+ "8": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "9": {
+  "Group": "Affection",
+  "Hint": "",
+  "Item": 0
+ },
+ "10": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "11": {
+  "Group": "Dances & music",
+  "Hint": "",
+  "Item": 0
+ },
+ "12": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "13": {
+  "Group": "Sitting & resting",
+  "Hint": "",
+  "Item": 0
+ },
+ "14": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "15": {
+  "Group": "Greetings & farewells",
+  "Hint": "",
+  "Item": 0
+ },
+ "16": {
+  "Group": "Greetings & farewells",
+  "Hint": "",
+  "Item": 0
+ },
+ "17": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "18": {
+  "Group": "Cheers & celebrations",
+  "Hint": "",
+  "Item": 0
+ },
+ "19": {
+  "Group": "Sitting & resting",
+  "Hint": "",
+  "Item": 0
+ },
+ "20": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "21": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "22": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "23": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "24": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "25": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "26": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "27": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "28": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "29": {
+  "Group": "Cheers & celebrations",
+  "Hint": "",
+  "Item": 0
+ },
+ "30": {
+  "Group": "Fight poses",
+  "Hint": "",
+  "Item": 0
+ },
+ "31": {
+  "Group": "Greetings & farewells",
+  "Hint": "",
+  "Item": 0
+ },
+ "32": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "33": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "34": {
+  "Group": "Fight poses",
+  "Hint": "",
+  "Item": 0
+ },
+ "35": {
+  "Group": "Affection",
+  "Hint": "",
+  "Item": 0
+ },
+ "36": {
+  "Group": "Movement & stunts",
+  "Hint": "",
+  "Item": 0
+ },
+ "37": {
+  "Group": "Sitting & resting",
+  "Hint": "",
+  "Item": 0
+ },
+ "38": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "39": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "40": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "41": {
+  "Group": "Greetings & farewells",
+  "Hint": "",
+  "Item": 0
+ },
+ "42": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "43": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "44": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "45": {
+  "Group": "Sitting & resting",
+  "Hint": "",
+  "Item": 0
+ },
+ "46": {
+  "Group": "Affection",
+  "Hint": "",
+  "Item": 0
+ },
+ "47": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "48": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "49": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "50": {
+  "Group": "Sitting & resting",
+  "Hint": "",
+  "Item": 0
+ },
+ "52": {
+  "Group": "Sitting & resting",
+  "Hint": "",
+  "Item": 0
+ },
+ "54": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "55": {
+  "Group": "Greetings & farewells",
+  "Hint": "Grand Company · Enlist in the Maelstrom to use its salute.",
+  "Item": 0
+ },
+ "56": {
+  "Group": "Greetings & farewells",
+  "Hint": "Grand Company · Enlist in the Order of the Twin Adder to use its salute.",
+  "Item": 0
+ },
+ "57": {
+  "Group": "Greetings & farewells",
+  "Hint": "Grand Company · Enlist in the Immortal Flames to use its salute.",
+  "Item": 0
+ },
+ "58": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "59": {
+  "Group": "Greetings & farewells",
+  "Hint": "Complete the quest · Acting the Part",
+  "Item": 0
+ },
+ "60": {
+  "Group": "Props & activities",
+  "Hint": "",
+  "Item": 0
+ },
+ "62": {
+  "Group": "Fantasy & effects",
+  "Hint": "Purchase · Online Store",
+  "Item": 22461
+ },
+ "63": {
+  "Group": "Fantasy & effects",
+  "Hint": "Purchase · Online Store",
+  "Item": 22460
+ },
+ "64": {
+  "Group": "Affection",
+  "Hint": "Allied Society · Madhura - Castellum Velodyna (The Fringes) - 5 Ananta Dreamstaves (Rank 5)",
+  "Item": 22377
+ },
+ "65": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Event · Little Ladies' Day (2018)\nPurchase · Online Store",
+  "Item": 22378
+ },
+ "66": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Event · Little Ladies' Day (2018)\nPurchase · Online Store",
+  "Item": 22379
+ },
+ "67": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Event · Little Ladies' Day (2018)\nPurchase · Online Store",
+  "Item": 22380
+ },
+ "68": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "69": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "70": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "71": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "72": {
+  "Group": "Fight poses",
+  "Hint": "",
+  "Item": 0
+ },
+ "73": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "74": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "75": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "76": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "77": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "78": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "79": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "80": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "81": {
+  "Group": "Facial expressions",
+  "Hint": "Gold Saucer · 20,000 MGP",
+  "Item": 22497
+ },
+ "82": {
+  "Group": "Facial expressions",
+  "Hint": "Purchase · 10,000 Company Seals",
+  "Item": 22498
+ },
+ "83": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "84": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "85": {
+  "Group": "Props & activities",
+  "Hint": "Complete the quest · Toss Fit Workout",
+  "Item": 0
+ },
+ "90": {
+  "Group": "Sitting & resting",
+  "Hint": "",
+  "Item": 0
+ },
+ "101": {
+  "Group": "Dances & music",
+  "Hint": "Complete the quest · Good for What Ales You",
+  "Item": 0
+ },
+ "102": {
+  "Group": "Dances & music",
+  "Hint": "Complete the quest · Saw That One Coming",
+  "Item": 0
+ },
+ "103": {
+  "Group": "Dances & music",
+  "Hint": "Complete the quest · Help Me, Lord of the Dance",
+  "Item": 0
+ },
+ "104": {
+  "Group": "Dances & music",
+  "Hint": "Complete the quest · The Hammer",
+  "Item": 0
+ },
+ "105": {
+  "Group": "Affection",
+  "Hint": "",
+  "Item": 0
+ },
+ "106": {
+  "Group": "Props & activities",
+  "Hint": "",
+  "Item": 0
+ },
+ "109": {
+  "Group": "Dances & music",
+  "Hint": "Event · Moonfire Faire (2014)\nPurchase · Online Store",
+  "Item": 12040
+ },
+ "110": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Event · The Rising (2014)\nPurchase · Online Store",
+  "Item": 13004
+ },
+ "111": {
+  "Group": "Fight poses",
+  "Hint": "",
+  "Item": 0
+ },
+ "112": {
+  "Group": "Affection",
+  "Hint": "",
+  "Item": 0
+ },
+ "113": {
+  "Group": "Affection",
+  "Hint": "Purchase · Ceremony of Eternal Bonding",
+  "Item": 0
+ },
+ "114": {
+  "Group": "RP",
+  "Hint": "Complete the quest · Her Last Vow",
+  "Item": 0
+ },
+ "115": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Source · Recruit a Friend Campaign reward",
+  "Item": 12041
+ },
+ "118": {
+  "Group": "Dances & music",
+  "Hint": "Gold Saucer · 80,000 MGP",
+  "Item": 13706
+ },
+ "119": {
+  "Group": "Dances & music",
+  "Hint": "Gold Saucer · 80,000 MGP",
+  "Item": 13707
+ },
+ "120": {
+  "Group": "Dances & music",
+  "Hint": "Complete the quest · Sundrop the Beat",
+  "Item": 0
+ },
+ "121": {
+  "Group": "Fight poses",
+  "Hint": "Complete the quest · Causes and Costs",
+  "Item": 0
+ },
+ "122": {
+  "Group": "Fight poses",
+  "Hint": "Complete the quest · A Spectacle for the Ages",
+  "Item": 0
+ },
+ "123": {
+  "Group": "Movement & stunts",
+  "Hint": "Purchase · Online Store",
+  "Item": 15096
+ },
+ "124": {
+  "Group": "Greetings & farewells",
+  "Hint": "Purchase · Online Store",
+  "Item": 15095
+ },
+ "125": {
+  "Group": "Reactions",
+  "Hint": "Event · The Make It Rain Campaign (2016)\nPurchase · Online Store",
+  "Item": 20640
+ },
+ "126": {
+  "Group": "Dances & music",
+  "Hint": "Complete the quest · Piecing Together the Past",
+  "Item": 0
+ },
+ "127": {
+  "Group": "Greetings & farewells",
+  "Hint": "Complete the quest · The Burdens We Bear",
+  "Item": 0
+ },
+ "128": {
+  "Group": "Sitting & resting",
+  "Hint": "Purchase · Online Store",
+  "Item": 15919
+ },
+ "129": {
+  "Group": "Dances & music",
+  "Hint": "Purchase · Online Store",
+  "Item": 15920
+ },
+ "130": {
+  "Group": "Fight poses",
+  "Hint": "Event · Moonfire Faire (2016)\nPurchase · Online Store",
+  "Item": 0
+ },
+ "131": {
+  "Group": "Fight poses",
+  "Hint": "Event · Moonfire Faire (2016)\nPurchase · Online Store",
+  "Item": 0
+ },
+ "132": {
+  "Group": "Fight poses",
+  "Hint": "Event · Moonfire Faire (2016)\nPurchase · Online Store",
+  "Item": 0
+ },
+ "133": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "134": {
+  "Group": "Fight poses",
+  "Hint": "Event · Moonfire Faire (2016)\nPurchase · Online Store",
+  "Item": 15842
+ },
+ "135": {
+  "Group": "Fight poses",
+  "Hint": "Event · Moonfire Faire (2016)\nPurchase · Online Store",
+  "Item": 15843
+ },
+ "136": {
+  "Group": "Fight poses",
+  "Hint": "Event · Moonfire Faire (2016)\nPurchase · Online Store",
+  "Item": 15844
+ },
+ "137": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "138": {
+  "Group": "Fight poses",
+  "Hint": "Purchase · Item code included with Meister Quality Figure Odin",
+  "Item": 16040
+ },
+ "139": {
+  "Group": "Fight poses",
+  "Hint": "",
+  "Item": 0
+ },
+ "140": {
+  "Group": "Greetings & farewells",
+  "Hint": "",
+  "Item": 0
+ },
+ "141": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "142": {
+  "Group": "RP",
+  "Hint": "Purchase · Online Store",
+  "Item": 16931
+ },
+ "143": {
+  "Group": "Sitting & resting",
+  "Hint": "Purchase · Online Store",
+  "Item": 16930
+ },
+ "144": {
+  "Group": "Fantasy & effects",
+  "Hint": "Purchase · Item code included with Meister Quality Figure Shiva",
+  "Item": 16041
+ },
+ "145": {
+  "Group": "Dances & music",
+  "Hint": "Complete the quest · Eternity, Loyalty, Honesty",
+  "Item": 0
+ },
+ "146": {
+  "Group": "Affection",
+  "Hint": "Event · Valentione's Day (2017)\nPurchase · Online Store",
+  "Item": 21307
+ },
+ "148": {
+  "Group": "Props & activities",
+  "Hint": "Complete the quest · Letters from No One",
+  "Item": 0
+ },
+ "149": {
+  "Group": "Dances & music",
+  "Hint": "Event · Little Ladies' Day (2017)\nPurchase · Online Store",
+  "Item": 20641
+ },
+ "150": {
+  "Group": "Sitting & resting",
+  "Hint": "",
+  "Item": 0
+ },
+ "151": {
+  "Group": "Movement & stunts",
+  "Hint": "Complete the quest · In Soroban We Trust",
+  "Item": 0
+ },
+ "152": {
+  "Group": "Affection",
+  "Hint": "",
+  "Item": 0
+ },
+ "153": {
+  "Group": "Fight poses",
+  "Hint": "Purchase · Online Store",
+  "Item": 20567
+ },
+ "154": {
+  "Group": "Greetings & farewells",
+  "Hint": "Complete the quest · Confederate Consternation",
+  "Item": 0
+ },
+ "155": {
+  "Group": "Movement & stunts",
+  "Hint": "Earn the achievement · Dear Leader I",
+  "Item": 0
+ },
+ "156": {
+  "Group": "Movement & stunts",
+  "Hint": "Earn the achievement · Dear Leader I",
+  "Item": 0
+ },
+ "157": {
+  "Group": "Movement & stunts",
+  "Hint": "Earn the achievement · Dear Leader I",
+  "Item": 0
+ },
+ "158": {
+  "Group": "Sitting & resting",
+  "Hint": "Earn the achievement · Dear Leader I",
+  "Item": 0
+ },
+ "159": {
+  "Group": "RP",
+  "Hint": "",
+  "Item": 0
+ },
+ "160": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "161": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "162": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "163": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "164": {
+  "Group": "Fight poses",
+  "Hint": "Purchase · 40,000 Company Seals",
+  "Item": 21319
+ },
+ "165": {
+  "Group": "Fight poses",
+  "Hint": "Purchase · 40,000 Company Seals",
+  "Item": 21320
+ },
+ "166": {
+  "Group": "Fight poses",
+  "Hint": "Complete the quest · Arenvald's Adventure",
+  "Item": 0
+ },
+ "167": {
+  "Group": "RP",
+  "Hint": "Allied Society · Shikitahe - Tamamizu (The Ruby Sea) - 3 Kojin Sango (Rank 8)",
+  "Item": 21102
+ },
+ "169": {
+  "Group": "Reactions",
+  "Hint": "Hunts · Eschina - Rhalgr's Reach - 6 Mythic Clan Mark Logs",
+  "Item": 22494
+ },
+ "170": {
+  "Group": "Reactions",
+  "Hint": "Hunts · Eschina - Rhalgr's Reach - 6 Mythic Clan Mark Logs",
+  "Item": 22462
+ },
+ "171": {
+  "Group": "Reactions",
+  "Hint": "Purchase · Kasumi - The Gold Saucer - 5,000 Gil",
+  "Item": 22496
+ },
+ "172": {
+  "Group": "Greetings & farewells",
+  "Hint": "Complete the quest · Tidings from the East",
+  "Item": 0
+ },
+ "173": {
+  "Group": "Dances & music",
+  "Hint": "Purchase · Online Store",
+  "Item": 23361
+ },
+ "174": {
+  "Group": "Dances & music",
+  "Hint": "Purchase · Online Store",
+  "Item": 23362
+ },
+ "175": {
+  "Group": "Fantasy & effects",
+  "Hint": "Purchase · Item code included with Meister Quality Figure Ultima, the High Seraph",
+  "Item": 23363
+ },
+ "176": {
+  "Group": "Dances & music",
+  "Hint": "Allied Society · Gyosho - Dhoro Iloh (The Azim Steppe) - 8 Namazu Koban (Rank 6)",
+  "Item": 23364
+ },
+ "178": {
+  "Group": "Props & activities",
+  "Hint": "Event · Moonfire Faire (2018)\nPurchase · Online Store",
+  "Item": 27978
+ },
+ "180": {
+  "Group": "Reactions",
+  "Hint": "Deep Dungeon · Confederate Custodian - Crick (The Ruby Sea) - 10 Empyrean Potsherds",
+  "Item": 23365
+ },
+ "181": {
+  "Group": "Reactions",
+  "Hint": "Eureka · Cold-warped Lockbox - Eureka Pagos\nOccult Crescent · South Horn - Silver Coffer",
+  "Item": 23366
+ },
+ "182": {
+  "Group": "RP",
+  "Hint": "PvP · 15,000 Wolf Marks",
+  "Item": 23367
+ },
+ "183": {
+  "Group": "Facial expressions",
+  "Hint": "Complete the quest · Emissary of the Dawn",
+  "Item": 0
+ },
+ "184": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "185": {
+  "Group": "Dances & music",
+  "Hint": "Purchase · Online Store",
+  "Item": 24220
+ },
+ "186": {
+  "Group": "Dances & music",
+  "Hint": "Purchase · Online Store",
+  "Item": 24221
+ },
+ "187": {
+  "Group": "Dances & music",
+  "Hint": "Complete the quest · The Fire-bird Down Below",
+  "Item": 0
+ },
+ "188": {
+  "Group": "RP",
+  "Hint": "Treasure Hunt · The Lost Canals of Uznair\nTreasure Hunt · The Hidden Canals of Uznair\nTreasure Hunt · The Shifting Altars of Uznair\nOccult Crescent · North Horn - Silver Coffer",
+  "Item": 24222
+ },
+ "189": {
+  "Group": "RP",
+  "Hint": "Eureka · Heat-warped Lockbox - Eureka Pyros\nOccult Crescent · South Horn - Bronze Coffer\nOccult Crescent · North Horn - Silver Coffer",
+  "Item": 24224
+ },
+ "190": {
+  "Group": "Facial expressions",
+  "Hint": "Complete the quest · The Call",
+  "Item": 0
+ },
+ "191": {
+  "Group": "Props & activities",
+  "Hint": "Source · Available if registered in the Companion app",
+  "Item": 0
+ },
+ "192": {
+  "Group": "Dances & music",
+  "Hint": "Purchase · Online Store",
+  "Item": 25003
+ },
+ "193": {
+  "Group": "Dances & music",
+  "Hint": "Purchase · Online Store",
+  "Item": 25004
+ },
+ "194": {
+  "Group": "Props & activities",
+  "Hint": "Complete the quest · What a Wonder-full World",
+  "Item": 0
+ },
+ "195": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Eureka · Moisture-warped Lockbox - Eureka Hydatos",
+  "Item": 25001
+ },
+ "196": {
+  "Group": "RP",
+  "Hint": "PvP · 15,000 Wolf Marks",
+  "Item": 25002
+ },
+ "197": {
+  "Group": "Dances & music",
+  "Hint": "Event · The Make It Rain Campaign (2019)\nPurchase · Online Store",
+  "Item": 24235
+ },
+ "198": {
+  "Group": "Dances & music",
+  "Hint": "Complete the quest · Don't Do the Dewprism",
+  "Item": 0
+ },
+ "199": {
+  "Group": "Greetings & farewells",
+  "Hint": "Complete the quest · Learning to Lali-ho",
+  "Item": 0
+ },
+ "200": {
+  "Group": "Movement & stunts",
+  "Hint": "Purchase · Item code included with Meister Quality Figure Omega",
+  "Item": 0
+ },
+ "201": {
+  "Group": "Movement & stunts",
+  "Hint": "Purchase · Item code included with Meister Quality Figure Omega",
+  "Item": 0
+ },
+ "202": {
+  "Group": "Food & drink",
+  "Hint": "Purchase · Online Store",
+  "Item": 28507
+ },
+ "203": {
+  "Group": "Sitting & resting",
+  "Hint": "Skybuilders · Enie - The Firmament - 1,800 Skybuilders' Scrips\nSkybuilders · Fête Present\nCosmic Exploration · Bronze/Silver Ancient Record - Oizys",
+  "Item": 28612
+ },
+ "204": {
+  "Group": "Reactions",
+  "Hint": "Complete the quest · Blue Scream of Death\nHunts · Maudlin Latool Ja - Ul'dah - 400 Allied Seals",
+  "Item": 28613
+ },
+ "205": {
+  "Group": "RP",
+  "Hint": "Purchase · Online Store",
+  "Item": 30109
+ },
+ "206": {
+  "Group": "Food & drink",
+  "Hint": "Skybuilders · Enie - The Firmament - 900 Skybuilders' Scrips\nCosmic Exploration · Bronze/Silver Ancient Record - Oizys",
+  "Item": 30110
+ },
+ "207": {
+  "Group": "Props & activities",
+  "Hint": "Skybuilders · Enie - The Firmament - 1,800 Skybuilders' Scrips\nSkybuilders · Fête Present\nCosmic Exploration · Silver/Gold Ancient Record - Auxesia",
+  "Item": 30111
+ },
+ "208": {
+  "Group": "RP",
+  "Hint": "Skybuilders · Enie - The Firmament - 1,800 Skybuilders' Scrips\nSkybuilders · Fête Present\nCosmic Exploration · Bronze/Silver Ancient Record - Oizys",
+  "Item": 30112
+ },
+ "209": {
+  "Group": "RP",
+  "Hint": "Event · The Make It Rain Campaign (2020)\nPurchase · Online Store",
+  "Item": 31338
+ },
+ "210": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 31398
+ },
+ "211": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 31399
+ },
+ "212": {
+  "Group": "Dances & music",
+  "Hint": "Event · Moonfire Faire (2020)\nPurchase · Online Store",
+  "Item": 31400
+ },
+ "213": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Skybuilders · Enie - The Firmament - 1,800 Skybuilders' Scrips\nCosmic Exploration · Silver Ancient Record - Oizys",
+  "Item": 31401
+ },
+ "214": {
+  "Group": "Fight poses",
+  "Hint": "Bozja · 50 Bozjan Clusters\nOccult Crescent · South Horn - Bronze Coffer",
+  "Item": 31402
+ },
+ "215": {
+  "Group": "Fantasy & effects",
+  "Hint": "Bozja · 50 Bozjan Clusters\nOccult Crescent · North Horn - Silver Coffer",
+  "Item": 31403
+ },
+ "216": {
+  "Group": "Dances & music",
+  "Hint": "Gold Saucer · 80,000 MGP",
+  "Item": 31404
+ },
+ "217": {
+  "Group": "Dances & music",
+  "Hint": "Allied Society · Mizutt - Watts's Anvil (Lakeland) - 8 Hammered Frogments (Rank 8)",
+  "Item": 31405
+ },
+ "220": {
+  "Group": "Food & drink",
+  "Hint": "Skybuilders · Enie - The Firmament - 1,800 Skybuilders' Scrips\nSkybuilders · Fête Present\nCosmic Exploration · Bronze/Silver Ancient Record - Auxesia",
+  "Item": 32826
+ },
+ "221": {
+  "Group": "Food & drink",
+  "Hint": "Skybuilders · Kupo of Fortune",
+  "Item": 32827
+ },
+ "222": {
+  "Group": "Reactions",
+  "Hint": "Bozja · Zadnor Lockbox\nOccult Crescent · South Horn - Bronze Coffer",
+  "Item": 32828
+ },
+ "223": {
+  "Group": "Props & activities",
+  "Hint": "Skybuilders · Enie - The Firmament - 1,800 Skybuilders' Scrips\nCosmic Exploration · Bronze/Silver Ancient Record - Auxesia",
+  "Item": 32829
+ },
+ "224": {
+  "Group": "Props & activities",
+  "Hint": "Treasure Hunt · The Dungeons of Lyhe Ghiah\nTreasure Hunt · The Shifting Oubliettes of Lyhe Ghiah",
+  "Item": 32830
+ },
+ "225": {
+  "Group": "Props & activities",
+  "Hint": "Treasure Hunt · The Dungeons of Lyhe Ghiah\nTreasure Hunt · The Shifting Oubliettes of Lyhe Ghiah",
+  "Item": 32830
+ },
+ "226": {
+  "Group": "Props & activities",
+  "Hint": "Treasure Hunt · The Dungeons of Lyhe Ghiah\nTreasure Hunt · The Shifting Oubliettes of Lyhe Ghiah",
+  "Item": 32830
+ },
+ "227": {
+  "Group": "Props & activities",
+  "Hint": "Treasure Hunt · The Dungeons of Lyhe Ghiah\nTreasure Hunt · The Shifting Oubliettes of Lyhe Ghiah",
+  "Item": 32830
+ },
+ "228": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "229": {
+  "Group": "Props & activities",
+  "Hint": "Purchase · Online Store",
+  "Item": 33702
+ },
+ "230": {
+  "Group": "Reactions",
+  "Hint": "Event · The Make It Rain Campaign (2021)\nPurchase · Online Store",
+  "Item": 33703
+ },
+ "231": {
+  "Group": "RP",
+  "Hint": "Complete the quest · Death Unto Dawn",
+  "Item": 0
+ },
+ "232": {
+  "Group": "Food & drink",
+  "Hint": "Purchase · Online Store",
+  "Item": 33705
+ },
+ "233": {
+  "Group": "Reactions",
+  "Hint": "",
+  "Item": 0
+ },
+ "234": {
+  "Group": "Food & drink",
+  "Hint": "Event · Valentione's Day (2023)\nPurchase · Online Store",
+  "Item": 36915
+ },
+ "235": {
+  "Group": "Food & drink",
+  "Hint": "Event · Hatching-tide (2022)\nPurchase · Online Store",
+  "Item": 36916
+ },
+ "236": {
+  "Group": "Facial expressions",
+  "Hint": "",
+  "Item": 0
+ },
+ "237": {
+  "Group": "Fight poses",
+  "Hint": "Gold Saucer · 100,000 MGP",
+  "Item": 36919
+ },
+ "238": {
+  "Group": "Fight poses",
+  "Hint": "Gold Saucer · 100,000 MGP",
+  "Item": 36918
+ },
+ "239": {
+  "Group": "Food & drink",
+  "Hint": "Purchase · Online Store",
+  "Item": 36921
+ },
+ "240": {
+  "Group": "RP",
+  "Hint": "PvP · PvP Series 1 - Level 5\nPvP · 3,000 Trophy Crystals",
+  "Item": 36920
+ },
+ "241": {
+  "Group": "RP",
+  "Hint": "Event · The Make It Rain Campaign (2022)\nPurchase · Online Store",
+  "Item": 36922
+ },
+ "242": {
+  "Group": "RP",
+  "Hint": "Event · The Make It Rain Campaign (2022)\nPurchase · Online Store",
+  "Item": 0
+ },
+ "245": {
+  "Group": "RP",
+  "Hint": "Purchase · Online Store",
+  "Item": 38569
+ },
+ "246": {
+  "Group": "Reactions",
+  "Hint": "V&C Dungeon · Trisassant - Old Sharlayan - 9 Sil'dihn Potsherds",
+  "Item": 38570
+ },
+ "247": {
+  "Group": "Food & drink",
+  "Hint": "Event · All Saints' Wake (Oct 2022)\nPurchase · Online Store",
+  "Item": 38571
+ },
+ "248": {
+  "Group": "Fantasy & effects",
+  "Hint": "PvP · PvP Series 2 - Level 5\nPvP · 3,000 Trophy Crystals",
+  "Item": 38572
+ },
+ "249": {
+  "Group": "Props & activities",
+  "Hint": "Purchase · Online Store",
+  "Item": 39496
+ },
+ "250": {
+  "Group": "Dances & music",
+  "Hint": "Event · Little Ladies' Day (2023)\nPurchase · Online Store",
+  "Item": 39497
+ },
+ "251": {
+  "Group": "Props & activities",
+  "Hint": "PvP · PvP Series 3 - Level 5\nPvP · 3,000 Trophy Crystals",
+  "Item": 39498
+ },
+ "252": {
+  "Group": "RP",
+  "Hint": "Allied Society · Quest \"Dreams Come True\" (Requires Loporrits Rank 8)",
+  "Item": 0
+ },
+ "256": {
+  "Group": "Fantasy & effects",
+  "Hint": "Event · Hatching-tide (2023)\nPurchase · Online Store",
+  "Item": 39500
+ },
+ "257": {
+  "Group": "Fantasy & effects",
+  "Hint": "Purchase · Online Store",
+  "Item": 40356
+ },
+ "258": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 0
+ },
+ "259": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 0
+ },
+ "260": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 0
+ },
+ "261": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 0
+ },
+ "262": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 0
+ },
+ "263": {
+  "Group": "Greetings & farewells",
+  "Hint": "PvP · PvP Series 4 - Level 5\nPvP · 3,000 Trophy Crystals",
+  "Item": 40358
+ },
+ "264": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 40359
+ },
+ "265": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 40360
+ },
+ "266": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 40361
+ },
+ "267": {
+  "Group": "Fantasy & effects",
+  "Hint": "Event · All Saints' Wake (2023)\nPurchase · Online Store",
+  "Item": 40362
+ },
+ "269": {
+  "Group": "Dances & music",
+  "Hint": "Complete the quest · A Dream Worth Chasing",
+  "Item": 41457
+ },
+ "270": {
+  "Group": "Props & activities",
+  "Hint": "V&C Dungeon · Trisassant - Old Sharlayan - 9 Rokkon Potsherds",
+  "Item": 40363
+ },
+ "271": {
+  "Group": "Food & drink",
+  "Hint": "Purchase · KFC Promotion (Japan Only)\nPurchase · Jollibee Promotion (NA Only)",
+  "Item": 41458
+ },
+ "272": {
+  "Group": "Fantasy & effects",
+  "Hint": "Purchase · Item code included with Meister Quality Figure Hydaelyn & Zodiark",
+  "Item": 41459
+ },
+ "273": {
+  "Group": "Sitting & resting",
+  "Hint": "PvP · PvP Series 5 - Level 5\nPvP · 3,000 Trophy Crystals",
+  "Item": 41460
+ },
+ "274": {
+  "Group": "Affection",
+  "Hint": "Event · Valentione's Day (2024)\nPurchase · Online Store",
+  "Item": 41461
+ },
+ "275": {
+  "Group": "Fight poses",
+  "Hint": "V&C Dungeon · Trisassant - Old Sharlayan - 9 Aloalo Potsherds",
+  "Item": 41462
+ },
+ "276": {
+  "Group": "Fight poses",
+  "Hint": "Event · 410 MGF (Fall Guys Collaboration)",
+  "Item": 41463
+ },
+ "277": {
+  "Group": "Food & drink",
+  "Hint": "Purchase · Online Store",
+  "Item": 41464
+ },
+ "278": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Event · Moonfire Faire (2024)\nPurchase · Online Store",
+  "Item": 43605
+ },
+ "279": {
+  "Group": "Props & activities",
+  "Hint": "PvP · PvP Series 7 - Level 5",
+  "Item": 44508
+ },
+ "280": {
+  "Group": "Props & activities",
+  "Hint": "Earn the achievement · Jonathas - Old Gridania - 2 Achievement Certificates",
+  "Item": 44511
+ },
+ "281": {
+  "Group": "Food & drink",
+  "Hint": "Gold Saucer · 50,000 MGP",
+  "Item": 44510
+ },
+ "282": {
+  "Group": "Fight poses",
+  "Hint": "Complete the quest · Imposing Views",
+  "Item": 0
+ },
+ "283": {
+  "Group": "Affection",
+  "Hint": "Event · Valentione's Day (2025)\nPurchase · Online Store",
+  "Item": 44513
+ },
+ "284": {
+  "Group": "Props & activities",
+  "Hint": "Purchase · Online Store",
+  "Item": 44512
+ },
+ "285": {
+  "Group": "Fantasy & effects",
+  "Hint": "Complete the quest · An Intrepid New Enterprise",
+  "Item": 0
+ },
+ "286": {
+  "Group": "Props & activities",
+  "Hint": "Cosmic Exploration · Cosmic Fortune - Sinus Ardonum",
+  "Item": 44509
+ },
+ "288": {
+  "Group": "Props & activities",
+  "Hint": "",
+  "Item": 0
+ },
+ "291": {
+  "Group": "Reactions",
+  "Hint": "Event · The Make It Rain Campaign (2025)\nPurchase · Online Store",
+  "Item": 47982
+ },
+ "292": {
+  "Group": "Dances & music",
+  "Hint": "Occult Crescent · Expedition Antiquarian - South Horn - 30 Chunks of Sanguinite\nOccult Crescent · South Horn - Pot/Bunny Coffer",
+  "Item": 47983
+ },
+ "293": {
+  "Group": "Reactions",
+  "Hint": "PvP · PvP Series 8 - Level 5",
+  "Item": 47984
+ },
+ "294": {
+  "Group": "Reactions",
+  "Hint": "Cosmic Exploration · Mesouaidonque - 9,600 Cosmocredits",
+  "Item": 47985
+ },
+ "295": {
+  "Group": "Props & activities",
+  "Hint": "Source · Available if registered in the Companion app",
+  "Item": 0
+ },
+ "296": {
+  "Group": "Props & activities",
+  "Hint": "Skybuilders · 1,800 Skybuilders' Scrips (Unlock with the \"Read\" emote)\nSkybuilders · Fête Present (Unlock with the \"Read\" emote)",
+  "Item": 0
+ },
+ "297": {
+  "Group": "Dances & music",
+  "Hint": "Purchase · Online Store",
+  "Item": 46791
+ },
+ "298": {
+  "Group": "Food & drink",
+  "Hint": "Event · The Starlight Celebration (2025)",
+  "Item": 46792
+ },
+ "299": {
+  "Group": "Food & drink",
+  "Hint": "Event · The Starlight Celebration (2025)",
+  "Item": 46792
+ },
+ "300": {
+  "Group": "Food & drink",
+  "Hint": "Event · The Starlight Celebration (2025)",
+  "Item": 46792
+ },
+ "301": {
+  "Group": "Food & drink",
+  "Hint": "Event · The Starlight Celebration (2025)",
+  "Item": 46792
+ },
+ "302": {
+  "Group": "Food & drink",
+  "Hint": "Event · The Starlight Celebration (2025)",
+  "Item": 46792
+ },
+ "303": {
+  "Group": "Food & drink",
+  "Hint": "Event · The Starlight Celebration (2025)",
+  "Item": 46792
+ },
+ "304": {
+  "Group": "Movement & stunts",
+  "Hint": "Cosmic Exploration · Cosmic Fortune - Phaenna",
+  "Item": 46795
+ },
+ "305": {
+  "Group": "Food & drink",
+  "Hint": "Deep Dungeon · 50 Fragments of Illumed Aetherpool Glass",
+  "Item": 46793
+ },
+ "306": {
+  "Group": "Food & drink",
+  "Hint": "Deep Dungeon · 50 Fragments of Illumed Aetherpool Glass",
+  "Item": 46793
+ },
+ "307": {
+  "Group": "Props & activities",
+  "Hint": "PvP · PvP Series 9 - Level 5",
+  "Item": 46794
+ },
+ "308": {
+  "Group": "Reactions",
+  "Hint": "Purchase · Online Store",
+  "Item": 50329
+ },
+ "309": {
+  "Group": "Movement & stunts",
+  "Hint": "Cosmic Exploration · Gold Ancient Record - Oizys",
+  "Item": 50334
+ },
+ "310": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Event · Little Ladies' Day (2026)",
+  "Item": 50335
+ },
+ "311": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Event · Little Ladies' Day (2026)",
+  "Item": 50336
+ },
+ "312": {
+  "Group": "RP",
+  "Hint": "V&C Dungeon · Trisassant - Old Sharlayan - 9 Corvosi Potsherds",
+  "Item": 50337
+ },
+ "313": {
+  "Group": "Movement & stunts",
+  "Hint": "Purchase · Online Store",
+  "Item": 50333
+ },
+ "314": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 50330
+ },
+ "315": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 50331
+ },
+ "316": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Purchase · Online Store",
+  "Item": 50332
+ },
+ "317": {
+  "Group": "Props & activities",
+  "Hint": "PvP · PvP Series 10 - Level 5",
+  "Item": 50328
+ },
+ "318": {
+  "Group": "Fight poses",
+  "Hint": "Purchase · Online Store",
+  "Item": 50464
+ },
+ "319": {
+  "Group": "Fight poses",
+  "Hint": "Purchase · Online Store",
+  "Item": 50465
+ },
+ "320": {
+  "Group": "Fight poses",
+  "Hint": "Purchase · Online Store",
+  "Item": 50466
+ },
+ "321": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Event · Little Ladies' Day (2026)",
+  "Item": 50460
+ },
+ "322": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Event · Little Ladies' Day (2026)",
+  "Item": 50461
+ },
+ "323": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Event · Little Ladies' Day (2026)",
+  "Item": 50462
+ },
+ "324": {
+  "Group": "Cheers & celebrations",
+  "Hint": "Event · Little Ladies' Day (2026)",
+  "Item": 50463
+ },
+ "326": {
+  "Group": "Props & activities",
+  "Hint": "Complete the quest · Hero's Day Off",
+  "Item": 52290
+ },
+ "327": {
+  "Group": "Props & activities",
+  "Hint": "Gold Saucer · 260 MGC",
+  "Item": 52291
+ },
+ "328": {
+  "Group": "Reactions",
+  "Hint": "Raid · Windurst: The Third Walk",
+  "Item": 52292
+ },
+ "329": {
+  "Group": "Dances & music",
+  "Hint": "PvP · PvP Series 11 - Level 5",
+  "Item": 52293
+ },
+ "330": {
+  "Group": "Food & drink",
+  "Hint": "Complete the quest · A Dream Realized",
+  "Item": 0
+ },
+ "331": {
+  "Group": "Food & drink",
+  "Hint": "Complete the quest · A Dream Realized",
+  "Item": 0
+ },
+ "332": {
+  "Group": "RP",
+  "Hint": "Occult Crescent · Expedition Antiquarian - North Horn - 40 Arcane Amulets \nOccult Crescent · North Horn - Pot/Bunny Coffer",
+  "Item": 52295
+ }
+}

@@ -10,11 +10,16 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private bool editEmoteBar;
-    private string emoteFilter="", emoteGroupName="", emoteBarStatus="";
-    private sealed record BarEmote(uint Id,string Name,uint Icon);
-    private BarEmote[]? emoteCatalogue;
-    private Dictionary<uint,BarEmote>? emotesById;
+    private const string ModdedSection="ERP / modded";
+    private static readonly string[] EmoteSections=["RP","Greetings & farewells","Affection","Reactions","Facial expressions","Dances & music","Fight poses","Sitting & resting","Food & drink","Cheers & celebrations","Props & activities","Movement & stunts","Fantasy & effects",ModdedSection];
+    private int emotePage;
+    private string emoteBarStatus="", moddedEmoteStatus="";
+    private sealed record EmoteInfo(string Group,string Hint,uint Item);
+    private sealed record BarEmote(uint Id,string Name,uint Icon,EmoteInfo Info);
+    private Dictionary<string,BarEmote[]>? emoteSections;
+    private BarEmote[] moddedEmotes=[];
+    private ulong moddedCharacter;
+    private DateTimeOffset nextModdedRead;
 
     private void OpenEmoteBar()
     {
@@ -26,9 +31,6 @@ public sealed partial class Plugin
     private void DrawEmoteBar()
     {
         if(!config.EmoteBarVisible || !Player.IsLoaded)return;
-        if(config.EmoteBarGroups.Count==0)config.EmoteBarGroups.Add(new(){Name="RP"});
-        config.EmoteBarCategory=Math.Clamp(config.EmoteBarCategory,0,config.EmoteBarGroups.Count-1);
-        var group=config.EmoteBarGroups[config.EmoteBarCategory];
         var viewport=ImGui.GetMainViewport();
         if(config.EmoteBarX is {} x && config.EmoteBarY is {} y){
             var offset=Vector2.Clamp(new Vector2(x,y),Vector2.Zero,Vector2.Max(Vector2.Zero,viewport.WorkSize-new Vector2(60,36)));
@@ -53,104 +55,119 @@ public sealed partial class Plugin
             if(!config.EmoteBarCollapsed){
                 ImGui.SameLine();
                 ImGui.SetNextItemWidth(ImGui.GetFontSize()*8);
-                if(ImGui.BeginCombo("##emote-category",group.Name)){
-                    for(var i=0;i<config.EmoteBarGroups.Count;i++){
-                        if(ImGui.Selectable(config.EmoteBarGroups[i].Name,i==config.EmoteBarCategory)){
-                            config.EmoteBarCategory=i;
-                            group=config.EmoteBarGroups[i];
+                if(ImGui.BeginCombo("##emote-category",config.EmoteBarSection)){
+                    foreach(var name in EmoteSections){
+                        if(ImGui.Selectable(name,name==config.EmoteBarSection)){
+                            config.EmoteBarSection=name;emotePage=0;emoteBarStatus="";
+                            if(name==ModdedSection)nextModdedRead=default;
                             SaveConfiguration();
                         }
                     }
                     ImGui.EndCombo();
                 }
                 ImGui.SameLine();
-                if(ImGui.SmallButton("Edit"))editEmoteBar=true;
-                if(group.Emotes.Count>0){
-                    LoadEmoteCatalogue();
-                    for(var i=0;i<group.Emotes.Count;i++){
-                        if(i%8!=0)ImGui.SameLine();
-                        if(emotesById!.TryGetValue(group.Emotes[i],out var emote))DrawEmoteShortcut(emote);
-                        else ImGui.TextDisabled("?");
-                    }
+                if(ImGui.SmallButton("Options"))ImGui.OpenPopup("emote-options");
+                if(ImGui.BeginPopup("emote-options")){
+                    DrawCommittedInteger("Icon size",config.EmoteIconSize,18,80,v=>config.EmoteIconSize=v);
+                    DrawCommittedInteger("Emotes per page",config.EmotesPerPage,1,32,v=>{config.EmotesPerPage=v;emotePage=0;});
+                    if(ImGui.SmallButton("Hide bar")){config.EmoteBarVisible=false;SaveConfiguration();ImGui.CloseCurrentPopup();}
+                    ImGui.EndPopup();
                 }
+                LoadEmoteCatalogue();
+                var section=config.EmoteBarSection;
+                var list=section==ModdedSection?GetModdedEmotes():emoteSections!.GetValueOrDefault(section)??emoteSections["RP"];
+                var perPage=Math.Clamp(config.EmotesPerPage,1,32);
+                var pages=Math.Max(1,(list.Length+perPage-1)/perPage);
+                emotePage=Math.Clamp(emotePage,0,pages-1);
+                for(var i=0;i<perPage && emotePage*perPage+i<list.Length;i++){
+                    if(i%8!=0)ImGui.SameLine();
+                    DrawEmoteShortcut(list[emotePage*perPage+i]);
+                }
+                if(pages>1){
+                    ImGui.BeginDisabled(emotePage==0);
+                    if(ImGui.ArrowButton("Previous emote page",ImGuiDir.Left))emotePage--;
+                    ImGui.EndDisabled();ImGui.SameLine();
+                    ImGui.TextUnformatted($"{emotePage+1} / {pages}");
+                    ImGui.SameLine();ImGui.BeginDisabled(emotePage==pages-1);
+                    if(ImGui.ArrowButton("Next emote page",ImGuiDir.Right))emotePage++;
+                    ImGui.EndDisabled();
+                }
+                if(section==ModdedSection && list.Length==0)ImGui.TextDisabled(moddedEmoteStatus);
                 if(emoteBarStatus.Length>0)ImGui.TextDisabled(emoteBarStatus);
             }
         }
         ImGui.End();
-        if(editEmoteBar)DrawEmoteEditor(group);
+
     }
 
     private void LoadEmoteCatalogue()
     {
-        if(emoteCatalogue!=null)return;
-        emoteCatalogue=DataManager.GetExcelSheet<Emote>()
+        if(emoteSections!=null)return;
+        using var stream=typeof(Plugin).Assembly.GetManifestResourceStream("Equinox.emote-bar-data.json")!;
+        var info=System.Text.Json.JsonSerializer.Deserialize<Dictionary<uint,EmoteInfo>>(stream)!;
+        var all=DataManager.GetExcelSheet<Emote>()
             .Where(e=>e.RowId is >0 and <=ushort.MaxValue && e.Icon!=0 && e.TextCommand.RowId!=0)
-            .Select(e=>new BarEmote(e.RowId,e.Name.ExtractText(),(uint)e.Icon))
-            .Where(e=>e.Name.Length>0).OrderBy(e=>e.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
-        emotesById=emoteCatalogue.ToDictionary(e=>e.Id);
+            .Select(e=>new BarEmote(e.RowId,e.Name.ExtractText(),(uint)e.Icon,
+                info.GetValueOrDefault(e.RowId)??new EmoteInfo("RP","",0)))
+            .Where(e=>e.Name.Length>0).OrderBy(e=>e.Name,StringComparer.CurrentCultureIgnoreCase);
+        emoteSections=all.GroupBy(e=>e.Info.Group).ToDictionary(g=>g.Key,g=>g.ToArray());
+    }
+
+    private BarEmote[] GetModdedEmotes()
+    {
+        var now=DateTimeOffset.UtcNow;
+        if(moddedCharacter==Player.ContentId && now<nextModdedRead)return moddedEmotes;
+        moddedCharacter=Player.ContentId;
+        nextModdedRead=now.AddMinutes(1);
+        moddedEmotes=[];
+        moddedEmoteStatus="Penumbra is unavailable.";
+        if(!Pi.InstalledPlugins.Any(p=>p.InternalName=="Penumbra" && p.IsLoaded))return moddedEmotes;
+        try{
+            var (valid,_,collection)=Pi.GetIpcSubscriber<int,(bool,bool,(Guid,string))>("Penumbra.GetCollectionForObject.V5").InvokeFunc(0);
+            if(!valid){moddedEmoteStatus="Waiting for the active character collection.";nextModdedRead=now.AddSeconds(5);return moddedEmotes;}
+            var items=Pi.GetIpcSubscriber<Guid,Dictionary<string,object?>>("Penumbra.GetChangedItemsForCollection").InvokeFunc(collection.Item1);
+            var ids=items.Values.OfType<Emote>().Select(e=>e.RowId).ToHashSet();
+            moddedEmotes=emoteSections!.Values.SelectMany(group=>group).Where(e=>ids.Contains(e.Id))
+                .OrderBy(e=>e.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
+            moddedEmoteStatus="No emote replacements identified in this collection.";
+        }catch(Exception){
+            moddedEmoteStatus="Penumbra could not report this collection’s emotes.";
+        }
+        return moddedEmotes;
     }
 
     private unsafe void DrawEmoteShortcut(BarEmote emote)
     {
         var state=UIState.Instance();
-        var unlocked=state!=null && state->IsEmoteUnlocked((ushort)emote.Id);
-        var size=new Vector2(ImGui.GetFrameHeight()*1.5f);
+        var ready=state!=null && state->PlayerState.IsLoaded;
+        var unlocked=ready && state->IsEmoteUnlocked((ushort)emote.Id);
+        var size=new Vector2(Math.Clamp(config.EmoteIconSize,18,80));
         var at=ImGui.GetCursorScreenPos();
         ImGui.PushID((int)emote.Id);
+        ImGui.BeginDisabled(!unlocked);
         var clicked=ImGui.InvisibleButton("use",size);
+        ImGui.EndDisabled();
         var icon=Textures.GetFromGameIcon(emote.Icon).GetWrapOrDefault();
         if(icon!=null)ImGui.GetWindowDrawList().AddImage(icon.Handle,at,at+size,Vector2.Zero,Vector2.One,unlocked?0xffffffffu:0x66ffffffu);
         else ImGui.GetWindowDrawList().AddText(at,0xffffffff,emote.Name[..1]);
-        if(ImGui.IsItemHovered())ImGui.SetTooltip(unlocked?emote.Name:emote.Name+" · locked on this character");
+        if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)){
+            ImGui.BeginTooltip();
+            ImGui.TextUnformatted(emote.Name);
+            if(!ready)ImGui.TextDisabled("Checking this character’s emotes…");
+            else if(!unlocked){
+                ImGui.TextDisabled("Locked on this character");
+                if(emote.Info.Item!=0 && DataManager.GetExcelSheet<Item>().GetRowOrDefault(emote.Info.Item) is {} item)
+                    ImGui.TextUnformatted("Use "+item.Name.ExtractText());
+                ImGui.TextUnformatted(emote.Info.Hint.Length>0?emote.Info.Hint:"Unlock source not recorded.");
+                if(emote.Info.Hint.Length>0)ImGui.TextDisabled(emote.Id is 55 or 56 or 57?"Source · The Lodestone":"Source · FFXIV Collect");
+            }
+            ImGui.EndTooltip();
+        }
         if(clicked){
             var manager=EmoteManager.Instance();
             emoteBarStatus=unlocked && manager!=null && manager->CanExecuteEmote((ushort)emote.Id) && manager->ExecuteEmote((ushort)emote.Id)
                 ? "" : emote.Name+" is unavailable right now.";
         }
         ImGui.PopID();
-    }
-
-    private void DrawEmoteEditor(EmoteBarGroup group)
-    {
-        ImGui.SetNextWindowSize(new Vector2(380,420),ImGuiCond.FirstUseEver);
-        if(ImGui.Begin("Edit emote shortcuts###EquinoxEmoteEditor",ref editEmoteBar) && !PauseWindowDraw("Emote editor")){
-            ImGui.TextUnformatted("Category · "+group.Name);
-            ImGui.InputTextWithHint("##group-name","Category name",ref emoteGroupName,48);
-            var name=emoteGroupName.Trim();
-            ImGui.BeginDisabled(name.Length==0 || name.Contains('#') || config.EmoteBarGroups.Any(g=>string.Equals(g.Name,name,StringComparison.OrdinalIgnoreCase)));
-            if(ImGui.Button("Add category")){
-                group=new(){Name=name};config.EmoteBarGroups.Add(group);
-                config.EmoteBarCategory=config.EmoteBarGroups.Count-1;emoteGroupName="";SaveConfiguration();
-            }
-            ImGui.SameLine();
-            if(ImGui.Button("Rename")){group.Name=name;emoteGroupName="";SaveConfiguration();}
-            ImGui.EndDisabled();
-            if(config.EmoteBarGroups.Count>1){
-                ImGui.SameLine();
-                if(ImGui.Button("Remove…"))ImGui.OpenPopup("remove-emote-group");
-                if(ImGui.BeginPopup("remove-emote-group")){
-                    if(ImGui.Button("Remove "+group.Name)){
-                        config.EmoteBarGroups.Remove(group);config.EmoteBarCategory=0;group=config.EmoteBarGroups[0];
-                        SaveConfiguration();ImGui.CloseCurrentPopup();
-                    }
-                    ImGui.EndPopup();
-                }
-            }
-            if(ImGui.SmallButton("Hide bar")){editEmoteBar=false;config.EmoteBarVisible=false;SaveConfiguration();}
-            ImGui.InputTextWithHint("##emote-search","Find an emote",ref emoteFilter,80);
-            LoadEmoteCatalogue();
-            if(ImGui.BeginChild("emote-picker",Vector2.Zero,false)){
-                foreach(var emote in emoteCatalogue!){
-                    if(!emote.Name.Contains(emoteFilter,StringComparison.CurrentCultureIgnoreCase))continue;
-                    var selected=group.Emotes.Contains(emote.Id);
-                    if(ImGui.Checkbox(emote.Name+"###emote-"+emote.Id,ref selected)){
-                        if(selected)group.Emotes.Add(emote.Id);else group.Emotes.Remove(emote.Id);
-                        SaveConfiguration();
-                    }
-                }
-            }
-            ImGui.EndChild();
-        }
-        ImGui.End();
     }
 }
