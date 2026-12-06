@@ -7,6 +7,8 @@ public sealed partial class Plugin
     private readonly Queue<Vector3> escortTrail=new();
     private Vector3? escortLastSample;
     private ulong escortActor;
+    private float escortPace=1;
+    private bool escortHolding;
     private static readonly Vector3 TorgalStart=new(433.423f,7.74111f,151.393f);
     private bool torgalDeparted,torgalRestarting;
     private int torgalRetries;
@@ -41,7 +43,7 @@ public sealed partial class Plugin
         system->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)npc.Address,true);
         torgalRetries++;torgalRetryAt=now.AddSeconds(8);questToolsStatus="Restarting the Torgal escort";return true;
     }
-    private void ClearEscortTrail(){escortTrail.Clear();escortLastSample=null;escortActor=0;}
+    private void ClearEscortTrail(){escortTrail.Clear();escortLastSample=null;escortActor=0;escortHolding=false;escortPace=1;}
     private void HoldEscort(string status){
         if(independentPath!=null||independentSearch!=null||independentMoving)StopIndependentWalk(status);
         questToolsStatus+=" · "+status;
@@ -50,21 +52,49 @@ public sealed partial class Plugin
         if(Objects.LocalPlayer is not {} self)return false;
         if(actor==null){ClearEscortTrail();HoldEscort("Waiting for the escort NPC to appear");return false;}
         var here=actor.Position;
-        if(escortActor!=actor.GameObjectId){ClearEscortTrail();escortActor=actor.GameObjectId;}
+        if(escortActor!=actor.GameObjectId){if(escortActor!=0)StopIndependentWalk("Escort actor changed");ClearEscortTrail();escortActor=actor.GameObjectId;}
         if(Vector3.Distance(here,marker)<=7&&Vector3.Distance(self.Position,marker)<=10)return true;
-        if(Vector3.Distance(self.Position,here)<=3){
-            escortTrail.Clear();escortLastSample=here;HoldEscort("Keeping pace with "+actor.Name.TextValue);return false;
+        var gap=Vector3.Distance(self.Position,here);
+        if(gap<=(escortHolding?3f:1.8f)){
+            escortHolding=true;
+            escortTrail.Clear();escortLastSample=null;HoldEscort("Keeping pace with "+actor.Name.TextValue);return false;
         }
-        if(escortLastSample==null||Vector3.Distance(here,escortLastSample.Value)>=2||escortTrail.Count==0){
+        escortHolding=false;
+        escortPace=Math.Clamp((gap-1.5f)/4,.3f,1f);
+        if(escortLastSample==null||Vector3.DistanceSquared(here,escortLastSample.Value)>=1){
             if(escortTrail.Count>=160){HoldEscort("Escort moved out of reach");return false;}
             escortTrail.Enqueue(here);escortLastSample=here;
         }
-        while(escortTrail.TryPeek(out var reached)&&Vector3.Distance(self.Position,reached)<=2)escortTrail.Dequeue();
+        questToolsStatus+=" · following "+actor.Name.TextValue;
+        if(independentEscortWaypoint && (independentPath!=null || independentSearch!=null || independentRetryAt!=default)){
+            ExtendEscortPath(self.Position);
+            return false;
+        }
+        if(independentEscortWaypoint && independentWalkFailure.Length>0)throw new InvalidOperationException(independentWalkFailure);
+        while(escortTrail.TryPeek(out var reached)&&Vector3.Distance(self.Position,reached)<=1)escortTrail.Dequeue();
         if(escortTrail.TryPeek(out var point)){
-            if(IndependentWalk(point,1.5f,now,allowFlight:false,geometryOnly:true))escortTrail.Dequeue();
-            questToolsStatus+=" · following "+actor.Name.TextValue;
+            var arrived=IndependentWalk(point,.65f,now,allowFlight:false,geometryOnly:true,escortWaypoint:true);
+            if(arrived || independentEscortWaypoint && (independentPath!=null || independentSearch!=null))
+                escortTrail.Dequeue();
         }
         return false;
+    }
+    private void ExtendEscortPath(Vector3 position)
+    {
+        if(independentPath is not {Length:>0} path || independentSearch!=null || independentPendingPath!=null ||
+            independentBacktracking || independentRetryAt!=default || independentWaypoint>=path.Length ||
+            !escortTrail.TryPeek(out var next))return;
+        // Keep a short rolling path. A blocked bend remains queued for the ordinary route search.
+        if(Vector3.DistanceSquared(independentGoal,position)>64)return;
+        var tail=path[^1];
+        var extension=VerifiedWalkingOpening.ShortDirect(independentCollision,tail,next,8);
+        if(extension.Length<2 || !AvoidStalledTargets.ClearOfBlocked(tail,next,independentBlockedTargets))return;
+        var keepFrom=Math.Max(0,independentWaypoint-1);
+        independentPath=[..path[keepFrom..],..extension[1..]];
+        independentWaypoint-=keepFrom;
+        independentCheckedWaypoint=-1;
+        independentGoal=next;
+        escortTrail.Dequeue();
     }
     private IGameObject? FindTorgal(Vector3 self)=>Objects.Where(o=>o.ObjectKind is ObjectKind.EventNpc or ObjectKind.BattleNpc)
         .Where(o=>o.BaseId is 1046053 or 1046057 && Vector3.DistanceSquared(o.Position,self)<=60*60)
