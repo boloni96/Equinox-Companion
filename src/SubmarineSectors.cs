@@ -112,8 +112,8 @@ public sealed partial class Plugin
                 !unlocked((byte)s.RowId) || !ports.TryGetValue(s.Map.RowId,out var port)) continue;
             var leg = FleetLeg(port,s,stats.Speed);
             if (leg.Distance > stats.Range) continue;
-            var children = SubmarineVoyagePolicy.DiscoveryChildren(s.RowId)
-                .Where(id => !unlocked((byte)id)).Select(Sector).ToArray();
+            var children = SubmarineVoyagePolicy.CurrentUnlockTargets(s.RowId,rank,unlocked,id=>Sector(id).RankReq)
+                .Select(Sector).ToArray();
             var nextMap = children.FirstOrDefault(c => c.Map.RowId != s.Map.RowId);
             var goal = nextMap.RowId != 0 ? "Next map · " + nextMap.Map.Value.Name.ToString() :
                 string.Join(", ", children.Select(c => c.Destination.ToString()));

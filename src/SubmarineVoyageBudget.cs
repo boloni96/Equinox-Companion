@@ -67,6 +67,14 @@ public sealed partial class Plugin
         var costs = new List<(int Fuel,int Repair)>();
         var assumptions = new List<string>();
         var names = (observed?.Submarines.Select(s => s.Name) ?? []).Union(cache?.Data.Submarines.Select(s => s.Name) ?? []);
+        var remote=config.SharedRoster?.Voyages?.FirstOrDefault(v=>v.FcId==character.FcId)?.UnlockedSectors;
+        var recorded=(config.FleetUnlockedSectors.GetValueOrDefault(character.FcId)??[])
+            .Concat((remote??[]).Where(id=>id is >0 and <=255).Select(id=>(byte)id)).ToArray();
+        var visited=(observed?.FcId==character.FcId ? observed.Submarines.SelectMany(s=>s.Route.Select(id=>(int)id)) : Enumerable.Empty<int>())
+            .Concat(cache?.Data.FcId==character.FcId ? cache.Data.Submarines.SelectMany(s=>s.Route) : Enumerable.Empty<int>());
+        var unlocked=SubmarineVoyagePolicy.ForecastSectors(recorded,visited);
+        bool partialMap=!recorded.Any(id=>id>0);
+        if(partialMap) assumptions.Add("FC map unrecorded. Estimate uses the two starting sectors and any stops recorded on this FC’s voyages.");
         foreach (var name in names)
         {
             var mode = Order(character.FcId, name);
@@ -78,9 +86,6 @@ public sealed partial class Plugin
                 DataManager.GetExcelSheet<Item>().GetRowOrDefault((uint)id)?.AdditionalData.RowId ?? 0u : 0u)).ToArray();
             if (rank <= 0 || parts?.Length != 4 || parts.Any(id => id == 0 || !DataManager.GetExcelSheet<SubmarinePart>().TryGetRow(id, out _)))
                 return Pending($"Record {name}’s rank and equipped parts for {mode}.");
-            var remote=config.SharedRoster?.Voyages?.FirstOrDefault(v=>v.FcId==character.FcId)?.UnlockedSectors;
-            var unlocked=(config.FleetUnlockedSectors.GetValueOrDefault(character.FcId)??[])
-                .Concat((remote??[]).Where(id=>id is >0 and <=255).Select(id=>(byte)id)).Distinct().Order().ToArray();
             uint[] route;
             if (mode == "Redeploy")
             {
@@ -90,18 +95,16 @@ public sealed partial class Plugin
             }
             else
             {
-                if (unlocked.Length==0)
-                    return Pending($"{name} · {mode}: visit this FC’s voyage panel to record unlocked sectors.","FC sectors unknown");
                 var plan = ResolveVoyagePlan(mode);
                 if (bags?.Ceruleum is not int bagFuel) return Pending("Character inventory has not been recorded.");
                 int available = bagFuel + tanks;
-                var key = $"{mode}/{rank}/{string.Join(",",parts)}/{string.Join(",",plan)}/{Convert.ToHexString(unlocked)}/{available}";
+                var key = $"{partialMap}/{mode}/{rank}/{string.Join(",",parts)}/{string.Join(",",plan)}/{Convert.ToHexString(unlocked)}/{available}";
                 if (!budgetRoutes.TryGetValue(key, out var forecast))
                 {
                     var stats = FleetStats((uint)rank, parts);
                     var sectors = unlocked.ToHashSet();
                     if (mode is "Level up" or "Level up + unlock")
-                        forecast = SuggestFleetRoute(BuildFleetSuggestions((uint)rank, mode, sectors.Contains, parts), stats.Speed, stats.Range, available,mode=="Level up + unlock");
+                        forecast = SuggestFleetRoute(BuildFleetSuggestions((uint)rank, mode, sectors.Contains, parts), stats.Speed, stats.Range, available,!partialMap && mode=="Level up + unlock");
                     else
                         forecast = plan.Length is >= 1 and <= 5 && AvailableRoute(plan, rank, sectors.Contains)
                             ? OrderFleetRoute(plan, stats.Speed, stats.Range) : [];
@@ -126,9 +129,18 @@ public sealed partial class Plugin
                 repair += cost;
             }
             costs.Add((fuel, repair));
-            if(mode=="Level up + unlock" && unlocked.Length>0 &&
-                !route.Any(id=>SubmarineVoyagePolicy.DiscoveryChildren(id).Any(child=>!unlocked.Contains((byte)child))))
-                mode="Leveling · no reachable unlocks";
+            if(mode=="Level up + unlock")
+            {
+                if(!route.Any(id=>SubmarineVoyagePolicy.CurrentUnlockTargets(id,(uint)rank,b=>unlocked.Contains(b),child=>Sector(child).RankReq).Any()))
+                {
+                    mode=$"Leveling at rank {rank}";
+                    var later=unlocked.SelectMany(id=>SubmarineVoyagePolicy.DiscoveryChildren(id)).Distinct()
+                        .Where(id=>!unlocked.Contains((byte)id)).Select(Sector).Where(s=>s.RankReq>rank)
+                        .OrderBy(s=>s.RankReq).ThenBy(s=>s.RowId).FirstOrDefault();
+                    if(later.RowId!=0) mode+=$" · {later.Location} needs rank {later.RankReq} to visit";
+                }
+                else if(partialMap) mode="Leveling estimate · FC map unrecorded";
+            }
             assumptions.Add($"{name} · {mode} · {string.Join(" → ", route.Select(id => Sector(id).Location.ToString()))} · {fuel} C.T");
 
         }
@@ -138,7 +150,7 @@ public sealed partial class Plugin
         var interval = Math.Clamp(config.FleetVoyagesPerRepair, 1, 100);
         var count = VoyageBudget.Count(costs, carriedFuel + tanks, carriedKits + kits, interval);
         string basis = pages.Count == 0 ? " · bags only" : pages.Count < 5 ? $" · {pages.Count}/5 FC tabs" : "";
-        return (chest + $"\nEst. voyages: {count:N0}{basis}",
+        return (chest + $"\nEst. voyages: {count:N0}{basis}{(partialMap?" · partial map":"")}",
             coverage + $"\nBags + recorded FC tabs: {carriedFuel+tanks:N0} ceruleum tanks and {carriedKits+kits:N0} repair kits."
             + $"\n{costs.Count} individual launches per round use {costs.Sum(c => c.Fuel)} tanks. Budget {costs.Sum(c => c.Repair)} kits per {interval} round(s) for full repairs.\n" + string.Join("\n", assumptions) + "\nProjection repeats these routes at current ranks and unlocks.");
     }

@@ -17,6 +17,12 @@ internal static class SubmarineVoyageTests
             || VoyageBudget.Count(fleetCosts, 20, 100, 1) != 3
             || VoyageBudget.Count(fleetCosts, 100, 0, 1) != 0)
             throw new Exception("Budget individual launches against shared fuel and per-vessel repair intervals.");
+        var starter=SubmarineVoyagePolicy.ForecastSectors([],[]);
+        if(!starter.SequenceEqual(new byte[]{1,2}) ||
+            !SubmarineVoyagePolicy.ForecastSectors([2,3],[0,4,4,256]).SequenceEqual(new byte[]{1,2,3,4}) ||
+            SubmarineVoyagePolicy.CurrentUnlockTargets(1,1,starter.Contains,_=>4).Any() ||
+            !SubmarineVoyagePolicy.CurrentUnlockTargets(1,4,starter.Contains,_=>4).SequenceEqual(new uint[]{3}))
+            throw new Exception("Estimate from starter and observed sectors; pursue a new destination when its rank becomes usable.");
         var floater = new SharedCharacter("f","Floater","Golem","","","MAIN",[],FcMember:true,FcId:"1");
         var regular = floater with { Id="r", Name="Regular", Account="ALT", FcMaster=true };
         if (new[] { floater, regular }.OrderBy(SubmarineVoyagePolicy.RoleOrder).First().Id != regular.Id)

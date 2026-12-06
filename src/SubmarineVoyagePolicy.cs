@@ -73,6 +73,13 @@ internal static class SubmarineVoyagePolicy
         (142, 140), (143, 142), (144, 143), (145, 141), (147, 144), (149, 144),
     ];
 
+    internal static byte[] ForecastSectors(IEnumerable<byte> recorded,IEnumerable<int> visited) =>
+        recorded.Concat(visited.Where(id=>id is >0 and <=255).Select(id=>(byte)id))
+            .Append((byte)1).Append((byte)2).Where(id=>id>0).Distinct().Order().ToArray();
+
+    internal static IEnumerable<uint> CurrentUnlockTargets(uint parent,uint rank,Func<byte,bool> unlocked,Func<uint,int> requiredRank) =>
+        DiscoveryChildren(parent).Where(id=>!unlocked((byte)id) && requiredRank(id)<=rank);
+
     internal static IEnumerable<uint> DiscoveryChildren(uint parent) =>
         DiscoveryRoutes.Where(e => e.Parent == parent).Select(e => (uint)e.Child);
 
