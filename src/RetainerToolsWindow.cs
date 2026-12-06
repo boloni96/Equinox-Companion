@@ -10,7 +10,7 @@ public sealed partial class Plugin
     private bool retainerToolsWasOpen;private string? retrievalEditingPreset;
     private sealed class RetainerToolsWindow(Plugin p):Window("Retainer tools · Equinox###EquinoxRetainerTools",ImGuiWindowFlags.AlwaysAutoResize|ImGuiWindowFlags.NoDecoration|ImGuiWindowFlags.NoSavedSettings|ImGuiWindowFlags.NoFocusOnAppearing)
     {
-        public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent);
+        public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent,resizable:false);
         private void DrawMeasuredContent()
         {
             p.DrawRetainerTools();

@@ -4,8 +4,9 @@ public sealed partial class Plugin
     private readonly Dictionary<(string Name,string Phase),(string Label,long Frame)> measuredWindows=[];
     private string measuredWindow="",measuredOperation="",measuredWindowPhase="";
     private bool measuredWindowOpening;
-    private void MeasureWindow(string name,Action draw,string phase="Draw")
+    private void MeasureWindow(string name,Action draw,string phase="Draw",bool resizable=true)
     {
+        if(phase=="Draw" && resizable && PauseWindowDraw(name))return;
         var previous=measuredWindow;var previousOpening=measuredWindowOpening;var previousPhase=measuredWindowPhase;
         var known=measuredWindows.TryGetValue((name,phase),out var cached);
         var label=known?cached.Label:"Window: "+name.Split("###")[0].TrimStart('#')+(phase=="Draw"?"":" · "+phase);

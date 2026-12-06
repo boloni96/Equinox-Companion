@@ -24,7 +24,7 @@ public sealed partial class Plugin
     private ChestQuantityMove? chestMove;
     private sealed class ChestToolsWindow(Plugin p):Window("##EquinoxChestToolsBar",ImGuiWindowFlags.AlwaysAutoResize|ImGuiWindowFlags.NoDecoration|ImGuiWindowFlags.NoSavedSettings|ImGuiWindowFlags.NoFocusOnAppearing)
     {
-        public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent);
+        public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent,resizable:false);
         private void DrawMeasuredContent()=>p.DrawChestToolbar();
         public override unsafe void PreDraw()=>p.MeasureWindow(WindowName,PreDrawMeasured,"PreDraw");
         private unsafe void PreDrawMeasured(){

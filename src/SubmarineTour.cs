@@ -47,7 +47,6 @@ public sealed partial class Plugin
     private sealed class SubmarineWindow : Window
     {
         private readonly Plugin plugin;
-        private readonly WindowResizeGate resizeGate=new();
         internal SubmarineWindow(Plugin plugin) : base("Submarines · Equinox")
         {
             this.plugin = plugin;
@@ -57,14 +56,8 @@ public sealed partial class Plugin
             SizeCondition = ImGuiCond.FirstUseEver;
             RespectCloseHotkey = false;
         }
-        public override void Draw()
-        {
-            if(IsResizingWindow(resizeGate)){
-                ImGui.TextDisabled("Resizing…");
-                return;
-            }
-            plugin.DrawWindowWithLauncher(plugin.DrawSubmarineWindow, contentFlags: ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
-        }
+        public override void Draw()=>plugin.MeasureWindow(WindowName,DrawContent);
+        private void DrawContent()=>plugin.DrawWindowWithLauncher(plugin.DrawSubmarineWindow, contentFlags: ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
         public override void PostDraw() => HandleNativeCollapse(this, () => plugin.MinimizeLauncher("Submarines"));
     }
 

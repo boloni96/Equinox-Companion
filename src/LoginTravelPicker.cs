@@ -43,7 +43,7 @@ public sealed partial class Plugin
         if(!loginTravelOpen||loginTravelTarget is not {} target)return;
         if(Player.IsLoaded){loginTravelOpen=false;return;}
         ImGui.SetNextWindowSize(new Vector2(780,420),ImGuiCond.FirstUseEver);
-        if(ImGui.Begin("Equinox Travel###EquinoxLoginTravel",ref loginTravelOpen,ImGuiWindowFlags.NoCollapse)){
+        if(ImGui.Begin("Equinox Travel###EquinoxLoginTravel",ref loginTravelOpen,ImGuiWindowFlags.NoCollapse) && !PauseWindowDraw("Login travel")){
             ImGui.TextUnformatted(target.Name+" @ "+WorldName(target.Home)+" · Service account "+(target.Service+1));
             ImGui.TextDisabled("Current world: "+WorldName(target.Current));
             var busy=LoginTravelBusy();

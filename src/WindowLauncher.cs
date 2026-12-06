@@ -60,6 +60,7 @@ public sealed partial class Plugin
   Row("Events","/eqevents · active and upcoming events","adventure",OpenQuestEvents,false);
   Row("Keybound Brawler","/eqkeybound · typing and rewards","adventure",OpenKeybound,keyboundWindow.IsOpen);
   Row("Helper","/eqhelper · /eqfollow · FollowThem and quest assistance","adventure",()=>companionHelperWindow.IsOpen=true,companionHelperWindow.IsOpen);
+  Row("Emote bar","/emotebar","characters",OpenEmoteBar,config.EmoteBarVisible);
   Row("Submarines","/submarine · /sub","submarines",OpenSubmarines,submarineWindow.IsOpen);
   Row("Adventure","/adventure","adventure",OpenAdventure,adventureWindow.IsOpen);
   Row("Where is it cheapest?","/whereischeap","market-search",()=>OpenMarketSearch(""),marketWindow.IsOpen);

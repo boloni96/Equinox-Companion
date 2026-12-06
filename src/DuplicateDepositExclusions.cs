@@ -17,7 +17,7 @@ public sealed partial class Plugin
         if(!duplicateExclusionsOpen)return;
         ImGui.SetNextWindowSize(new(410,420),ImGuiCond.FirstUseEver);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding,new System.Numerics.Vector2(10,8));
-        if(ImGui.Begin("Duplicate exclusions",ref duplicateExclusionsOpen)){
+        if(ImGui.Begin("Duplicate exclusions",ref duplicateExclusionsOpen) && !PauseWindowDraw("Duplicate exclusions")){
             ImGui.TextUnformatted("Duplicate exclusions");
             ImGui.TextWrapped("Shared by all Add duplicates / Deposit duplicates buttons. Excludes both HQ and NQ copies. Manual Entrust and Withdraw are unchanged.");
             ImGui.TextDisabled("Hover an item: Shift adds · Alt removes");

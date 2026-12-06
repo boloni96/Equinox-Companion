@@ -31,6 +31,7 @@ public sealed partial class Plugin
     {
         ImGui.SetNextWindowSize(new Vector2(600,450),ImGuiCond.FirstUseEver);
         if(!ImGui.BeginPopupModal("Prepare Artisan crafting list"))return;
+        if(PauseWindowDraw("Prepare Artisan crafting list")){ImGui.EndPopup();return;}
         if(ImGui.Checkbox("Missing only (Companion subtracts owned stock)",ref retrievalExportMissing))BuildRetrievalArtisanExport();
         ImGui.TextWrapped(retrievalExportMissing?"Exact missing craft counts: after import, verify Artisan stock skipping is OFF. Artisan can replace imported settings with its defaults.":"Full requirements: after import, verify Artisan stock skipping is ON so stock is subtracted once.");
         ImGui.TextWrapped("Review the crafting order below. Copy, then use Artisan → Lists → Import List From Clipboard (Artisan Export). No crafting starts automatically.");

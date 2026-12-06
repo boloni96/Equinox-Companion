@@ -3,6 +3,19 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private readonly WindowResizeGate organizerResizeGate=new();
+    private readonly Dictionary<string,WindowResizeGate> windowResizeGates=new();
+    private bool PauseWindowDraw(string name)
+    {
+        if(name==retrieverWindow?.WindowName){
+            if(!IsResizingWindow(organizerResizeGate))return false;
+            DrawWindowWithLauncher(DrawOrganizerResizeNotice);
+            return true;
+        }
+        if(!windowResizeGates.TryGetValue(name,out var gate))windowResizeGates[name]=gate=new();
+        if(!IsResizingWindow(gate))return false;
+        ImGui.TextDisabled("Resizing…");
+        return true;
+    }
     private static bool IsResizingWindow(WindowResizeGate gate)
     {
         var size=ImGui.GetWindowSize();var cursor=ImGui.GetMouseCursor();
@@ -13,7 +26,7 @@ public sealed partial class Plugin
     }
     private void DrawOrganizerWindow()
     {
-        DrawWindowWithLauncher(IsResizingWindow(organizerResizeGate)?DrawOrganizerResizeNotice:DrawRetriever);
+        DrawWindowWithLauncher(DrawRetriever);
     }
     private void DrawOrganizerResizeNotice()
     {

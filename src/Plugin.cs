@@ -222,6 +222,7 @@ public sealed partial class Plugin : IDalamudPlugin
         var submarineCommand = new CommandInfo((_, _) => OpenSubmarines()) { HelpMessage = "Open fleets, automatic submarine runs and voyage history." };
         submarineCommandRegistered = Commands.AddHandler("/submarine", submarineCommand);
         shortSubmarineCommandRegistered = Commands.AddHandler("/sub", submarineCommand);
+        Commands.AddHandler("/emotebar",new CommandInfo((_,_)=>OpenEmoteBar()){HelpMessage="Open the customizable emote shortcut bar."});
         Commands.AddHandler("/equinox", new CommandInfo(OnCommand) { HelpMessage = "Open Equinox Companion, shared profiles, housing and settings." });
         shortTravelCommandRegistered = Commands.AddHandler("/et", new CommandInfo((command,args)=>StartSharedWorldTravel(args)) { HelpMessage = "Travel: /et <partial aetheryte/map/world name> (e.g. saucer). /et tp <name>, world <name> or w <name> selects the type. Estates: fc, priv/private, efc, epriv/eprivate, workshop." });
         InitializeTravelPromptRecorder();
@@ -1172,6 +1173,7 @@ public sealed partial class Plugin : IDalamudPlugin
         using (new EquinoxAppearance(GoddessAppearance))
         {
             windows.Draw();
+            DrawEmoteBar();
             DrawLoginTravelPicker();
             DrawVoyageSide();
             MeasureWork("Overlay: nearby travel",DrawNearbyTravelMenu);
@@ -1429,6 +1431,7 @@ public sealed partial class Plugin : IDalamudPlugin
         DisposeCameraCommand();
         if (submarineCommandRegistered) Commands.RemoveHandler("/submarine");
         if (shortSubmarineCommandRegistered) Commands.RemoveHandler("/sub");
+        Commands.RemoveHandler("/emotebar");
         Commands.RemoveHandler("/equinox");
         if(travelCommandRegistered)Commands.RemoveHandler("/eqtravel");
         if(shortTravelCommandRegistered)Commands.RemoveHandler("/et");
