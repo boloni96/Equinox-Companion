@@ -43,7 +43,7 @@ public sealed partial class Plugin
             var legacy=MarketGameConfig.UiControl.TryGetUInt("MoveMode",out var mode)&&mode==1;
             var reference=legacy?camera->DirH+MathF.PI:player.Rotation;
             var delta=flightTarget-player.Position;var horizontal=new Vector2(delta.X,delta.Z).Length();
-            var throughPoint=flightPhase=="cruise" && flightPath!=null && flightWaypoint<flightPath.Length-1;
+            var throughPoint=flightPhase=="cruise" && flightPath!=null &&  (flightWaypoint<flightPath.Length-1 || flightContinuation?.Path is {Length:>1});
             var approachSpeed=throughPoint?1f:Math.Clamp(delta.Length()/3,.15f,1);
             var speed=approachSpeed*Math.Clamp(horizontal/MathF.Max(.01f,delta.Length()),0,1);
             input->Left=MathF.Sin(heading-reference)*speed;input->Forward=MathF.Cos(heading-reference)*speed;
@@ -188,11 +188,19 @@ public sealed partial class Plugin
                 if(flightUsedMap && flightSearch.Path==null && (flightSearch.Expanded>=512 || flightSearch.Error.Length>0)){
                     flightMapRejected=true;flightSearch=null;return;
                 }
-                if(flightCruiseSearch && flightSearch.Path==null && flightSearch.Expanded>=512){
-                    var above=self.Position+Vector3.UnitY*6;
-                    if(flightPlanClimbs>=4 || !flightCollision.Clear(self.Position,above))
-                        throw new InvalidOperationException("No clear forward corridor or climb from this position.");
-                    flightPlanClimbs++;flightRecoveryPoint=above;flightSearch=null;return;
+                if(flightSearch.Path==null && (flightSearch.Error.Length>0 || flightCruiseSearch && flightSearch.Expanded>=512)){
+                    // A tight take-off can exhaust the four-yalm search lattice immediately.
+                    // Move along a measured escape segment and plan again from its actual endpoint.
+                    Vector3[] offsets=[new(0,6,0),new(4,4,0),new(-4,4,0),new(0,4,4),new(0,4,-4),
+                        new(0,2,0),new(2,1,0),new(-2,1,0),new(0,1,2),new(0,1,-2)];
+                    var escape=offsets.FirstOrDefault(offset=>flightCollision.Clear(self.Position,self.Position+offset));
+                    if(flightPlanClimbs>=4 || escape==Vector3.Zero)
+                        throw new InvalidOperationException("Flight could not find a clear corridor or another safe detour.");
+                    flightPlanClimbs++;
+                    flightRecoveryPoint=self.Position+escape;
+                    flightSearch=null;
+                    independentWalkStatus="Flight corridor blocked · taking a checked detour";
+                    return;
                 }
                 if(flightSearch.Path!=null && flightCruiseSearch) flightPlanClimbs=0;
                 if(flightSearch.Error.Length>0)throw new InvalidOperationException(flightSearch.Error);
