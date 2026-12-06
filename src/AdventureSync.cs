@@ -9,6 +9,9 @@ public sealed record AdventureStop(string Title,string Subtitle,string HouseId,i
 public sealed record AdventureIntent(string Id,string TaskId,bool Checked);
 public sealed record AdventurePresence(string World,string At,string Area="",uint Territory=0,string HouseId="");
 public sealed record AdventureBoard(string Id,string Generation,string BuiltAt,string Kind,string Title,AdventureStop[] Stops,int Index,long Revision,AdventureIntent[]? Pending=null,int Protocol=1,bool TravelGrouping=false,Dictionary<string,AdventurePresence>? Locations=null,bool PresenceReporting=false);
+public sealed record AdventureRoundCheck(DateTimeOffset Since, bool Checked);
+public sealed record AdventureChecklistRound(string Generation, Dictionary<string,AdventureRoundCheck> Checks, AdventureStop[] ExtraStops);
+
 public sealed record AdventureBoards(AdventureBoard[] Boards);
 public sealed record AdventureReply(AdventureBoard[]? Boards,string Status);
 public static class AdventurePolicy

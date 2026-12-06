@@ -1,8 +1,5 @@
 namespace EquinoxCompanion;
 
-public sealed record AdventureRoundCheck(DateTimeOffset Since, bool Checked);
-public sealed record AdventureChecklistRound(string Generation, Dictionary<string,AdventureRoundCheck> Checks, AdventureStop[] ExtraStops);
-
 public sealed partial class Plugin
 {
     private string checklistPairingHash="";
