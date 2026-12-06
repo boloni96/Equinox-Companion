@@ -234,12 +234,12 @@ for(var i=0;i<100&&air.Path==null&&air.Error.Length==0;i++)air.Advance(100,10000
 Check(air.Path!=null&&air.Path.Zip(air.Path.Skip(1)).All(p=>new AirObstacle().Clear(p.First,p.Second)),"flight detours around a solid obstacle with every edge checked");
 var cruiseStart=new Vector3(0,20,0);
 var cruiseGoal=new Vector3(40,20,0);
-var corridor=new FlightRouteSearch(new ShortClearAir(),cruiseStart,cruiseGoal,true);
-corridor.Advance(100,1);
-Check(corridor.Path==null,"flight planning yields after one checked edge");
-corridor.Advance(100,8);
-Check(corridor.Path is {Length:>1} && corridor.Expanded==0 && corridor.Path[^1].X>=24,"open flight corridor ready without expanding the grid");
-var endpoint=corridor.Path![^1];
+var openAirRoute=new FlightRouteSearch(new ShortClearAir(),cruiseStart,cruiseGoal,true);
+openAirRoute.Advance(100,1);
+Check(openAirRoute.Path==null,"flight planning yields after one checked edge");
+openAirRoute.Advance(100,8);
+Check(openAirRoute.Path is {Length:>1} && openAirRoute.Expanded==0 && openAirRoute.Path[^1].X>=24,"open flight corridor ready without expanding the grid");
+var endpoint=openAirRoute.Path![^1];
 var ahead=new FlightRouteSearch(new ShortClearAir(),endpoint,endpoint+cruiseGoal-cruiseStart,true);
 ahead.Advance(100,8);
 Check(ahead.Path is {Length:>1} && ahead.Path[0]==endpoint && new ShortClearAir().Clear(endpoint-new Vector3(.5f,0,0),ahead.Path[1]),"successive cruise corridors join within native sweep range");
