@@ -10,10 +10,10 @@ public sealed partial class Plugin
     private float escortPace=1;
     private bool escortHolding;
     private static readonly Vector3 TorgalStart=new(433.423f,7.74111f,151.393f);
-    private bool torgalDeparted,torgalRestarting;
+    private bool torgalDeparted,torgalRestarting,torgalReachedDestination;
     private int torgalRetries;
     private DateTimeOffset torgalRetryAt;
-    private void ResetTorgalRecovery(){torgalDeparted=torgalRestarting=false;torgalRetries=0;torgalRetryAt=default;}
+    private void ResetTorgalRecovery(){torgalReachedDestination=torgalDeparted=torgalRestarting=false;torgalRetries=0;torgalRetryAt=default;}
     private unsafe bool CloseFollowingTutorial(){
         var manager=FFXIVClientStructs.FFXIV.Client.UI.RaptureAtkUnitManager.Instance();
         if(manager==null)return false;
