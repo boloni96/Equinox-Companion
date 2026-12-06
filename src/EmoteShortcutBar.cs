@@ -33,13 +33,20 @@ public sealed partial class Plugin
     {
         if(!config.EmoteBarVisible || !Player.IsLoaded)return;
         var viewport=ImGui.GetMainViewport();
-        if(config.EmoteBarX is {} x && config.EmoteBarY is {} y){
-            var offset=Vector2.Clamp(new Vector2(x,y),Vector2.Zero,Vector2.Max(Vector2.Zero,viewport.WorkSize-new Vector2(60,36)));
-            ImGui.SetNextWindowPos(viewport.WorkPos+offset,ImGuiCond.Appearing);
+        var anchor=new Vector2(config.EmoteBarX??8,config.EmoteBarY??viewport.WorkSize.Y/2);
+        BarEmote[] list=[];
+        if(!config.EmoteBarCollapsed){
+            LoadEmoteCatalogue();
+            list=config.EmoteBarSection==ModdedSection?GetModdedEmotes():
+                emoteSections!.GetValueOrDefault(config.EmoteBarSection)??emoteSections["RP"];
         }
+        var layout=new EmoteBarLayout(viewport.WorkSize,anchor,ImGui.GetFontSize(),Math.Clamp(config.EmoteIconSize,18,80),
+            Math.Clamp(config.EmotesPerPage,1,32),list.Length,emotePage);
+        ImGui.SetNextWindowPos(viewport.WorkPos+layout.Origin,ImGuiCond.Always);
+        ImGui.SetNextWindowSize(layout.Size,ImGuiCond.Always);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding,Vector2.Zero);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize,Vector2.One);
-        var visible=ImGui.Begin("Emote shortcuts###EquinoxEmoteBar",ImGuiWindowFlags.AlwaysAutoResize |
+        var visible=ImGui.Begin("Emote shortcuts###EquinoxEmoteBar",ImGuiWindowFlags.NoSavedSettings |
             ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoMove |
             ImGuiWindowFlags.NoDocking | ImGuiWindowFlags.NoFocusOnAppearing);
         ImGui.PopStyleVar(2);
@@ -47,16 +54,18 @@ public sealed partial class Plugin
             ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing,new Vector2(2));
             ImGui.PushStyleVar(ImGuiStyleVar.FramePadding,Vector2.Zero);
             ImGui.PushStyleColor(ImGuiCol.Button,Vector4.Zero);
-            var toggle=ImGui.ArrowButton("##emote-handle",config.EmoteBarCollapsed?ImGuiDir.Right:ImGuiDir.Left);
+            ImGui.SetCursorScreenPos(viewport.WorkPos+layout.Anchor);
+            var toggle=ImGui.ArrowButton("##emote-handle",EmoteArrow(config.EmoteBarCollapsed?layout.Direction:-layout.Direction));
             if(ImGui.IsItemActivated())movingEmoteBar=false;
             if(ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left)){
                 movingEmoteBar=true;
-                ImGui.SetWindowPos(ImGui.GetWindowPos()+ImGui.GetIO().MouseDelta);
+                var moved=Vector2.Clamp(layout.Anchor+ImGui.GetIO().MouseDelta,Vector2.Zero,
+                    Vector2.Max(Vector2.Zero,viewport.WorkSize-new Vector2(ImGui.GetFontSize())));
+                config.EmoteBarX=moved.X;config.EmoteBarY=moved.Y;
             }
             if(ImGui.IsItemDeactivated()){
                 if(movingEmoteBar){
-                    var offset=ImGui.GetWindowPos()-viewport.WorkPos;
-                    config.EmoteBarX=offset.X;config.EmoteBarY=offset.Y;SaveConfiguration();
+                    SaveConfiguration();
                 }else if(toggle){
                     config.EmoteBarCollapsed=!config.EmoteBarCollapsed;SaveConfiguration();
                 }
@@ -71,7 +80,7 @@ public sealed partial class Plugin
                 if(emoteBarStatus.Length>0)ImGui.TextDisabled(emoteBarStatus);
                 ImGui.EndTooltip();
             }
-            if(!config.EmoteBarCollapsed)DrawEmotePage();
+            if(list.Length>0)DrawEmotePage(layout,list,viewport.WorkPos);
             ImGui.PopStyleColor();
             ImGui.PopStyleVar(2);
             if(ImGui.IsWindowHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Right))ImGui.OpenPopup("emote-options");
@@ -95,31 +104,27 @@ public sealed partial class Plugin
         ImGui.End();
     }
 
-    private void DrawEmotePage()
+    private static ImGuiDir EmoteArrow(Vector2 direction)=>direction.X>0?ImGuiDir.Right:
+        direction.X<0?ImGuiDir.Left:direction.Y>0?ImGuiDir.Down:ImGuiDir.Up;
+
+    private void DrawEmotePage(EmoteBarLayout layout,BarEmote[] list,Vector2 viewport)
     {
-        LoadEmoteCatalogue();
-        var section=config.EmoteBarSection;
-        var list=section==ModdedSection?GetModdedEmotes():emoteSections!.GetValueOrDefault(section)??emoteSections["RP"];
-        var perPage=Math.Clamp(config.EmotesPerPage,1,32);
-        var pages=Math.Max(1,(list.Length+perPage-1)/perPage);
-        emotePage=Math.Clamp(emotePage,0,pages-1);
-        if(pages>1){
-            ImGui.SameLine();
-            ImGui.BeginDisabled(emotePage==0);
-            if(ImGui.ArrowButton("Previous emote page",ImGuiDir.Left))emotePage--;
-            ImGui.EndDisabled();
-            if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip($"Previous · page {emotePage+1} of {pages}");
+        emotePage=layout.Page;
+        for(var i=0;i<layout.Count;i++){
+            ImGui.SetCursorScreenPos(viewport+layout.IconAt(i));
+            DrawEmoteShortcut(list[layout.Page*layout.PerPage+i]);
         }
-        for(var i=0;i<perPage && emotePage*perPage+i<list.Length;i++){
-            if(i==0 || i%8!=0)ImGui.SameLine();
-            DrawEmoteShortcut(list[emotePage*perPage+i]);
-        }
-        if(pages>1){
-            ImGui.SameLine();ImGui.BeginDisabled(emotePage==pages-1);
-            if(ImGui.ArrowButton("Next emote page",ImGuiDir.Right))emotePage++;
-            ImGui.EndDisabled();
-            if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip($"Next · page {emotePage+1} of {pages}");
-        }
+        if(layout.Pages<=1)return;
+        ImGui.SetCursorScreenPos(viewport+layout.Previous);
+        ImGui.BeginDisabled(layout.Page==0);
+        if(ImGui.ArrowButton("Previous emote page",EmoteArrow(-layout.Direction)))emotePage--;
+        ImGui.EndDisabled();
+        if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip($"Previous · page {layout.Page+1} of {layout.Pages}");
+        ImGui.SetCursorScreenPos(viewport+layout.Next);
+        ImGui.BeginDisabled(layout.Page==layout.Pages-1);
+        if(ImGui.ArrowButton("Next emote page",EmoteArrow(layout.Direction)))emotePage++;
+        ImGui.EndDisabled();
+        if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip($"Next · page {layout.Page+1} of {layout.Pages}");
     }
 
     private void LoadEmoteCatalogue()
