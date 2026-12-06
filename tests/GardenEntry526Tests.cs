@@ -19,6 +19,12 @@ internal static class GardenEntry526Tests
         if(heading!=Vector3.UnitZ||teleport.HeadingFor(123,410,641,15,16,landing)!=null||
             teleport.HeadingFor(123,410,641,15,15,landing+Vector3.UnitX*2)!=null)
             throw new Exception("Use the settled heading only at the verified teleport landing");
+        foreach (var command in new[]{"shared","shared2","sha","sha2","fc","priv"})
+            if (EstateTravelCommand.Parse(command)?.Mode != 0)
+                throw new Exception(command + " must stop at the teleport landing.");
+        foreach (var command in new[]{"eshared","eshared2","efc","epriv","ws"})
+            if (EstateTravelCommand.Parse(command)?.Mode is not (2 or 3))
+                throw new Exception(command + " must enter the estate.");
         var forward=new OutdoorPlotEntry(heading.Value);
         var goal=forward.Next(landing);
         if(forward.GeometryRoute||forward.Confirm(goal,false)||!forward.Confirm(goal,true))

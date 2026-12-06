@@ -5,6 +5,16 @@ public sealed partial class Plugin
     private void WalkOutdoorPlotEntry(OutdoorPlotEntry entry,DateTimeOffset now)
     {
         if(Objects.LocalPlayer is not {} player)return;
+        if (entry.ForwardDistanceReached(player.Position))
+        {
+            if (entry.ForwardFinishedAt == null)
+            {
+                StopIndependentWalk("Forward plot entry complete");
+                entry.ForwardFinishedAt = now;
+            }
+            if (now - entry.ForwardFinishedAt.Value < TimeSpan.FromSeconds(3)) return;
+            throw new InvalidOperationException("Walked 12 yalms forward without confirming the requested plot.");
+        }
         var goal=entry.Goal??entry.Next(player.Position);
         if(entry.GeometryRoute){
             if(IndependentWalk(goal,.4f,now,allowFlight:false,directDistance:3,geometryOnly:true))

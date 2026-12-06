@@ -90,7 +90,8 @@ public sealed partial class Plugin
             var entrance=NativeGardenInteriorLanding(Client.TerritoryType,plan.Plot);
             if(entrance==null){gardenTendStatus="Reading native plot entrance";return;}
             if(Vector3.Distance(player.Position,entrance.Value)>40)throw new InvalidOperationException("The requested plot entrance is not nearby. Finish GO SEE first.");
-            StartNativeGardenMove([entrance.Value],"plot",plot:plan);
+            var facing=new Vector3(MathF.Sin(player.Rotation),0,MathF.Cos(player.Rotation));
+            StartNativeGardenMove([player.Position],"plot",plot:plan,inward:facing);
         }
         gardenEstateLanding=null;
         gardenPlotApproaching=gardenPlotApproachAttempted=true;gardenPlotApproachAt=now;

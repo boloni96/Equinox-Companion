@@ -29,6 +29,7 @@ public sealed partial class Plugin
         public readonly GardenArrivalGate Arrival=new();
     }
     private EstateTrip? estateTrip;
+    private GardenEstateLanding? lastOutdoorEstateLanding;
     private string estateTravelStatus="Idle";
     private void StopEstateTravel(string reason)
     {
@@ -97,7 +98,15 @@ public sealed partial class Plugin
             }
             var outside=manager==null?null:AddressOf(manager->GetCurrentHouseId());
             if(manager!=null&&manager->GetCurrentHousingTerritoryType()==HousingTerritoryType.Outdoor&&SameEstate(outside,address)){
-                trip.Stage=2;estateTrip=trip;FollowChatNotice("TRAVEL — Going to "+destination.Label+".");return;
+                trip.Stage=2;
+                if (destination.Mode != 0 && Objects.LocalPlayer is {} player &&
+                    lastOutdoorEstateLanding?.HeadingFor(Player.ContentId,Player.CurrentWorld.RowId,Client.TerritoryType,address.Ward,address.Plot,player.Position) != null)
+                {
+                    trip.EntryDirection=new Vector3(MathF.Sin(player.Rotation),0,MathF.Cos(player.Rotation));
+                    trip.Entry=new OutdoorPlotEntry(trip.EntryDirection.Value,gardenLanding:player.Position);
+                    trip.Stage=1;
+                }
+                estateTrip=trip;FollowChatNotice("TRAVEL — Going to "+destination.Label+".");return;
             }
             var telepo=Telepo.Instance();if(telepo==null||telepo->ActiveTeleportRequest)throw new InvalidOperationException("Teleport is not ready.");
             telepo->UpdateAetheryteList();
@@ -167,7 +176,7 @@ public sealed partial class Plugin
             }
             Vector3? yardLanding = null;
             HousingGeometry? plotLayout = null;
-            if (trip.Mode == 3 && trip.Stage is (0 or 1 or 2))
+            if (trip.Mode == 3 && trip.Stage == 2)
             {
                 var district = NativeHousingPolicy.District(DistrictName(trip.Destination.TerritoryTypeId) ?? "");
                 if (district == null || trip.Destination.Plot is < 1 or > 60)
@@ -182,31 +191,27 @@ public sealed partial class Plugin
                 if(now-trip.ActionAt<TimeSpan.FromSeconds(3)||!trip.Arrival.Ready(false,self.Position,now))return;
                 if(trip.Mode==0){
                     if(outside!=null&&!SameEstate(outside,trip.Destination))throw new InvalidOperationException("Teleport arrived on a different plot.");
-                    if(EstateTravelCommand.OutdoorTeleportArrived(trip.Mode,trip.TeleportLoading))StopEstateTravel("Arrived at the "+trip.Label+" teleport point.");
+                    if(EstateTravelCommand.OutdoorTeleportArrived(trip.Mode,trip.TeleportLoading))
+                    {
+                        lastOutdoorEstateLanding=new(Player.ContentId,Player.CurrentWorld.RowId,Client.TerritoryType,trip.Destination.Ward,trip.Destination.Plot,self.Position,self.Rotation);
+                        StopEstateTravel("Arrived at the "+trip.Label+" teleport point.");
+                    }
                     return;
                 }
-                if(SameEstate(outside,trip.Destination)){trip.Stage=2;}
-                else{
-                    if(outside!=null)throw new InvalidOperationException("Teleport arrived on a different plot.");
-                    if (yardLanding is {} yard) trip.Entry = new OutdoorPlotEntry(Vector3.UnitZ, yard);
-                    else trip.EntryDirection=new Vector3(MathF.Sin(self.Rotation),0,MathF.Cos(self.Rotation));
-                    trip.Forward=null;trip.Stage=1;
-                }
-            }
-            if (trip.Stage == 2 && yardLanding is {} yardGoal && !SameEstate(outside, trip.Destination))
-            {
-                StopIndependentWalk("Reacquiring the FC plot entrance");
-                trip.Door=0; trip.DoorApproach=null; trip.RecoveryStep=null;
-                trip.Entry=new OutdoorPlotEntry(Vector3.UnitZ, yardGoal);
+                if(outside!=null&&!SameEstate(outside,trip.Destination))
+                    throw new InvalidOperationException("Teleport arrived on a different plot.");
+                trip.EntryDirection=new Vector3(MathF.Sin(self.Rotation),0,MathF.Cos(self.Rotation));
+                trip.Entry=new OutdoorPlotEntry(trip.EntryDirection.Value, gardenLanding:self.Position);
                 trip.Stage=1;
+                estateTravelStatus="Walking 12 yalms forward into the plot";
             }
             if(trip.Stage==1){
                 if(outside!=null&&!SameEstate(outside,trip.Destination))
                     throw new InvalidOperationException("Forward approach reached a different plot; stopped.");
-                if(SameEstate(outside,trip.Destination)){
-                    StopIndependentWalk("Requested plot confirmed");trip.Forward=null;trip.Stage=2;
+                if(trip.Entry!.Confirm(self.Position,SameEstate(outside,trip.Destination))){
+                    StopIndependentWalk("Forward plot entry complete");trip.Forward=null;trip.Stage=2;
+                    return;
                 }else{
-                    trip.Entry??=new(trip.EntryDirection!.Value);
                     WalkOutdoorPlotEntry(trip.Entry,now);trip.EntrySteps=trip.Entry.Steps;
                     return;
                 }

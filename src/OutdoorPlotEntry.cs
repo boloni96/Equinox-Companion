@@ -9,15 +9,18 @@ internal sealed class OutdoorPlotEntry(Vector3 direction,Vector3? interior=null,
     internal const float GardenEntryDistance=12f;
     private Vector3? boundaryPosition;
     public int Steps;
+    public DateTimeOffset? ForwardFinishedAt;
     private Vector3? confirmationGoal;
     public bool FinishingEntry=>confirmationGoal.HasValue;
     // Estate identity can become available on the street-side edge of a gate.
     // Finish the current entry segment before handing movement to the garden.
+    public bool ForwardDistanceReached(Vector3 position) =>
+        gardenLanding is {} start && Vector3.Dot(position-start,Direction)>=GardenEntryDistance-.3f;
     public bool Confirm(Vector3 position,bool matchingEstate){
         if(!matchingEstate)return false;
-        if(gardenLanding is {} start){
+        if(gardenLanding.HasValue){
             // Count actual forward movement along the landing heading, including on sloping plots.
-            return Vector3.Dot(position-start,Direction)>=GardenEntryDistance-.3f;
+            return ForwardDistanceReached(position);
         }
         if(GeometryRoute){
             boundaryPosition??=position;
