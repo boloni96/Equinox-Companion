@@ -43,13 +43,15 @@ public sealed partial class Plugin
             var legacy=MarketGameConfig.UiControl.TryGetUInt("MoveMode",out var mode)&&mode==1;
             var reference=legacy?camera->DirH+MathF.PI:player.Rotation;
             var delta=flightTarget-player.Position;var horizontal=new Vector2(delta.X,delta.Z).Length();
-            var speed=Math.Clamp(delta.Length()/3,.15f,1)*Math.Clamp(horizontal/MathF.Max(.01f,delta.Length()),0,1);
+            var throughPoint=flightPhase=="cruise" && flightPath!=null && flightWaypoint<flightPath.Length-1;
+            var approachSpeed=throughPoint?1f:Math.Clamp(delta.Length()/3,.15f,1);
+            var speed=approachSpeed*Math.Clamp(horizontal/MathF.Max(.01f,delta.Length()),0,1);
             input->Left=MathF.Sin(heading-reference)*speed;input->Forward=MathF.Cos(heading-reference)*speed;
             input->Up=MathF.Atan2(delta.Y,horizontal);
         }catch{flightFailed=true;flightLease.Revoke();}
     }
     private void StopIndependentFlight(){
-        flightLease.Revoke();independentFlightHook?.Disable();flightPhase="";flightSearch=null;flightPath=null;flightRecoveryPoint=null;flightEscapeCount=flightPlanClimbs=0;flightMapRejected=flightUsedMap=false;flightHeading=null;flightManual=flightFailed=false;
+        flightLease.Revoke();independentFlightHook?.Disable();flightPhase="";ClearFlightContinuation();flightSearch=null;flightPath=null;flightRecoveryPoint=null;flightEscapeCount=flightPlanClimbs=0;flightMapRejected=flightUsedMap=false;flightHeading=null;flightManual=flightFailed=false;
     }
     private unsafe bool StartIndependentFlight(Vector3 goal,float range,DateTimeOffset now,bool requestedFlight){
         var self=Objects.LocalPlayer;if(self==null)return false;
@@ -62,6 +64,63 @@ public sealed partial class Plugin
         flightStarted=flightProgressAt=now;flightActionAt=default;flightActions=0;flightRecovery.Reset();flightLastProgress=self.Position;
         flightPhase=Conditions[ConditionFlag.InFlight]?"plan":"mount";independentWalkStatus="Preparing flight · checking mount and take-off";return true;
     }
+    private Vector3 CruiseDestination(Vector3 origin)
+    {
+        var horizontal=flightGoal-origin;
+        horizontal.Y=0;
+        var next=origin+Vector3.Normalize(horizontal)*40;
+        next.Y=MathF.Max(origin.Y,MathF.Min(origin.Y+12,flightGoal.Y+12));
+        if(SurfaceMap is {} surface){
+            for(var step=1;step<=5;step++)
+                if(surface.Top(Vector3.Lerp(origin,next,step/5f)) is {} height)
+                    next.Y=MathF.Max(next.Y,MathF.Min(origin.Y+32,height+6));
+        }
+        return next;
+    }
+
+    // Plan from the end of the verified segment while its remaining points are flown.
+    private FlightRouteSearch? flightContinuation;
+    private bool continuationFinal, continuationMap, continuationUnavailable;
+    private Vector3 continuationLanding;
+
+    private void ClearFlightContinuation()
+    {
+        flightContinuation=null;
+        continuationUnavailable=false;
+    }
+
+    private void PrepareFlightContinuation(Vector3 end)
+    {
+        if (continuationUnavailable) return;
+        if (flightContinuation==null)
+        {
+            continuationFinal=CollisionRouteSearch.Horizontal(end,flightGoal)<=60;
+            Vector3 next;
+            if (continuationFinal)
+            {
+                if (!independentCollision.Ground(flightGoal,out continuationLanding) ||
+                    !flightCollision.Clear(continuationLanding+Vector3.UnitY*4,continuationLanding))
+                {
+                    // Retry the landing survey when its terrain is closer.
+                    continuationUnavailable=true;
+                    return;
+                }
+                next=continuationLanding+Vector3.UnitY*4;
+            }
+            else next=CruiseDestination(end);
+            IFlightCollision planner=flightCollision;
+            continuationMap=!continuationFinal && !flightMapRejected && SurfaceMap!=null;
+            if (continuationMap) planner=SurfaceMap!;
+            flightContinuation=new(planner,end,next,!continuationFinal);
+        }
+        flightContinuation.Advance(milliseconds:1,budget:32);
+        if (flightContinuation.Error.Length>0 || (!continuationFinal && flightContinuation.Path==null && flightContinuation.Expanded>=512))
+        {
+            flightContinuation=null;
+            continuationUnavailable=true;
+        }
+    }
+
     private unsafe void TickIndependentFlight(DateTimeOffset now){
         flightLease.Revoke();independentMoving=false;
         try{
@@ -71,7 +130,7 @@ public sealed partial class Plugin
             if(IndependentOtherTravelBusy())throw new InvalidOperationException("Another travel operation started during flight.");
             if(flightFailed)throw new InvalidOperationException("Flight input callback failed; input released.");
             if(QuestManualMovementHeld(now)||flightManual){
-                flightManual=false;flightProgressAt=now;flightPath=null;flightSearch=null;flightHeading=null;
+                ClearFlightContinuation();flightManual=false;flightProgressAt=now;flightPath=null;flightSearch=null;flightHeading=null;
                 if(Conditions[ConditionFlag.InFlight])flightPhase="plan";
                 independentWalkStatus="Flight paused for your movement · resumes when released";return;
             }
@@ -103,6 +162,7 @@ public sealed partial class Plugin
                 throw new InvalidOperationException("Flight ended before the landing point was reached.");
             }
             if(flightPhase=="plan"){
+                ClearFlightContinuation();
                 if(flightSearch==null){
                     // Distant terrain can be outside the loaded collision scene after teleport.
                     var deltaToGoal=flightGoal-self.Position;
@@ -116,13 +176,7 @@ public sealed partial class Plugin
                             throw new InvalidOperationException("No clear landing at the quest destination.");
                         next=flightLanding+Vector3.UnitY*4;
                     }else{
-                        next=self.Position+Vector3.Normalize(horizontal)*40;
-                        next.Y=MathF.Max(self.Position.Y,MathF.Min(self.Position.Y+12,flightGoal.Y+12));
-                        if(SurfaceMap is {} surface){
-                            for(var step=1;step<=5;step++)
-                                if(surface.Top(Vector3.Lerp(self.Position,next,step/5f)) is {} height)
-                                    next.Y=MathF.Max(next.Y,MathF.Min(self.Position.Y+32,height+6));
-                        }
+                        next=CruiseDestination(self.Position);
                     }
                     IFlightCollision planner=flightCollision;
                     flightUsedMap=cruise && !flightMapRejected && SurfaceMap!=null;
@@ -145,8 +199,30 @@ public sealed partial class Plugin
                 if(flightSearch.Path==null)return;flightPath=flightSearch.Path;flightWaypoint=1;flightSearch=null;flightPhase="cruise";flightLastProgress=self.Position;flightProgressAt=now;
             }
             if(flightPhase=="cruise"){
+                if (!flightFinalApproach && flightCruiseSearch && flightPath is {Length:>1} current)
+                {
+                    PrepareFlightContinuation(current[^1]);
+                    if (flightContinuation?.Path is {Length:>1} next &&
+                        flightWaypoint>=current.Length-1 && Vector3.DistanceSquared(self.Position,current[^1])<=4 &&
+                        flightCollision.Clear(self.Position,next[1]))
+                    {
+                        flightPath=next;
+                        flightWaypoint=1;
+                        flightFinalApproach=continuationFinal;
+                        flightCruiseSearch=!continuationFinal;
+                        flightUsedMap=continuationMap;
+                        if (continuationFinal) flightLanding=continuationLanding;
+                        ClearFlightContinuation();
+                    }
+                }
                 while(flightPath!=null&&flightWaypoint<flightPath.Length&&Vector3.Distance(self.Position,flightPath[flightWaypoint])<1)flightWaypoint++;
-                if(flightPath==null||flightWaypoint>=flightPath.Length){flightPhase=flightFinalApproach?"land":"plan";flightProgressAt=now;return;}
+                if(flightPath==null||flightWaypoint>=flightPath.Length){
+                    if (flightContinuation!=null && flightContinuation.Path==null)
+                    {
+                        independentWalkStatus="Checking the next flight corridor";
+                        return;
+                    }
+                    flightPhase=flightFinalApproach?"land":"plan";flightProgressAt=now;return;}
                 // Look ahead only across a fully clear body-width chord.
                 while(flightWaypoint+1<flightPath.Length&&Vector3.Distance(self.Position,flightPath[flightWaypoint+1])<=7.8f&&
                     flightCollision.Clear(self.Position,flightPath[flightWaypoint+1]))flightWaypoint++;
