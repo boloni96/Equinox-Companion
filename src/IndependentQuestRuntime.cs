@@ -244,6 +244,10 @@ public sealed partial class Plugin
             if(step.TryGetProperty("StopDistance",out var dist))range=Math.Clamp(dist.GetSingle(),.25f,5);
             var allowFlight=(!step.TryGetProperty("Mount",out var mountPreference)||mountPreference.ValueKind!=JsonValueKind.False) && (!step.TryGetProperty("Fly",out var flightPreference)||flightPreference.ValueKind!=JsonValueKind.False);
             if(followingTorgal&&position is {} escortMarker&&Objects.LocalPlayer is {} player){
+                if(!GameWalkingCollision.Available()){
+                    questToolsStatus="Following Torgal · waiting for terrain to load";
+                    return;
+                }
                 var leader=FindTorgal(player.Position);
                 if(torgalDeparted&&leader==null)leader=Objects.FirstOrDefault(o=>o.BaseId==1046053&&Vector3.Distance(o.Position,TorgalStart)<7);
                 if(RecoverTorgal(leader,now))return;
@@ -281,6 +285,9 @@ public sealed partial class Plugin
             TraceKeyboundRun(independentQuestRun,"quest-action-requested",$"{kind}, sequence {sequence}, step {independentStep}","companion-quest",false);
             if(!DispatchIndependentQuestAction(step,kind,npc?.GameObjectId??0xE0000000))throw new InvalidOperationException("Game refused quest action: "+kind);
             independentStepSent=true;
+        }catch(CollisionGeometryLoadingException e){
+            StopIndependentWalk(e.Message,true);
+            questToolsStatus=e.Message;
         }catch(Exception e){StopIndependentQuest("Stopped: "+e.Message);Log.Warning(e,"Independent quest stopped");}
     }
 }
