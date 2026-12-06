@@ -126,7 +126,9 @@ public sealed partial class Plugin
         try{
             if(!Player.IsLoaded||Player.ContentId!=flightCharacter||Client.TerritoryType!=flightTerritory)throw new InvalidOperationException("Flight stopped: character or territory changed.");
             if(now-flightStarted>TimeSpan.FromMinutes(10))throw new InvalidOperationException("Flight timed out.");
-            if(Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||Conditions[ConditionFlag.Diving])throw new InvalidOperationException("Flight stopped for combat, duty, loading or diving.");
+            if(Conditions[ConditionFlag.InCombat])throw new InvalidOperationException("Flight stopped for combat.");
+            if(Conditions[ConditionFlag.BoundByDuty])throw new InvalidOperationException("Flight stopped on entering a duty.");
+            if(Conditions[ConditionFlag.Diving])throw new InvalidOperationException("Flight stopped while diving.");
             if(IndependentOtherTravelBusy())throw new InvalidOperationException("Another travel operation started during flight.");
             if(flightFailed)throw new InvalidOperationException("Flight input callback failed; input released.");
             if(QuestManualMovementHeld(now)||flightManual){
@@ -140,8 +142,16 @@ public sealed partial class Plugin
             if(flightPhase=="mount"){
                 if(Conditions[ConditionFlag.Mounted]){flightPhase="takeoff";flightActions=0;flightActionAt=default;return;}
                 independentWalkStatus="Mounting for flight";
-                if(now<flightActionAt)return;if(flightActions++>=3)throw new InvalidOperationException("Mounting was not confirmed.");
-                if(action->GetActionStatus(ActionType.GeneralAction,9)!=0)throw new InvalidOperationException("Mounting is unavailable here.");
+                if(now<flightActionAt)return;
+                if(action->GetActionStatus(ActionType.GeneralAction,9)!=0){
+                    if(now-navigationArrivalReadyAt<TimeSpan.FromSeconds(10)){
+                        independentWalkStatus="Waiting for mounting to become available after teleport";
+                        flightActionAt=now.AddMilliseconds(250);
+                        return;
+                    }
+                    throw new InvalidOperationException("Mounting is unavailable here.");
+                }
+                if(flightActions++>=3)throw new InvalidOperationException("Mounting was not confirmed.");
                 action->UseAction(ActionType.GeneralAction,9);flightActionAt=now.AddSeconds(5);return;
             }
             if(flightPhase=="takeoff"){
