@@ -104,7 +104,7 @@ public sealed partial class Plugin
         }
         if(independentQuestId==0||now<independentQuestNext)return;independentQuestNext=now.AddMilliseconds(250);
         try{
-            if(Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51])return;
+            if(NavigationArrivalPending(now)){questToolsStatus=ArrivalWaitStatus;return;}
             if(!Player.IsLoaded||Player.ContentId!=independentQuestCharacter)throw new InvalidOperationException("Character changed or logged out.");
             if(infernalDutyPending && (Conditions[ConditionFlag.BoundByDuty] || Conditions[ConditionFlag.InDutyQueue])){
                 infernalDutyEntered=true;independentStepSince=now;
