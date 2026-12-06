@@ -232,6 +232,17 @@ Check(!FlightNavigationPolicy.Arrived(new(0,5,0),Vector3.Zero,2),"above destinat
 var air=new FlightRouteSearch(new AirObstacle(),new(0,4,0),new(16,4,0));
 for(var i=0;i<100&&air.Path==null&&air.Error.Length==0;i++)air.Advance(100,10000);
 Check(air.Path!=null&&air.Path.Zip(air.Path.Skip(1)).All(p=>new AirObstacle().Clear(p.First,p.Second)),"flight detours around a solid obstacle with every edge checked");
+var cruiseStart=new Vector3(0,20,0);
+var cruiseGoal=new Vector3(40,20,0);
+var corridor=new FlightRouteSearch(new ShortClearAir(),cruiseStart,cruiseGoal,true);
+corridor.Advance(100,1);
+Check(corridor.Path==null,"flight planning yields after one checked edge");
+corridor.Advance(100,8);
+Check(corridor.Path is {Length:>1} && corridor.Expanded==0 && corridor.Path[^1].X>=24,"open flight corridor ready without expanding the grid");
+var endpoint=corridor.Path![^1];
+var ahead=new FlightRouteSearch(new ShortClearAir(),endpoint,endpoint+cruiseGoal-cruiseStart,true);
+ahead.Advance(100,8);
+Check(ahead.Path is {Length:>1} && ahead.Path[0]==endpoint && new ShortClearAir().Clear(endpoint-new Vector3(.5f,0,0),ahead.Path[1]),"successive cruise corridors join within native sweep range");
 var sealedAir=new FlightRouteSearch(new NoAir(),Vector3.Zero,new(12,0,0));sealedAir.Advance(100,10000);
 Check(sealedAir.Path==null&&sealedAir.Error.Length>0,"blocked flight never falls back to unchecked straight movement");
 Console.WriteLine("Extended ground maps, recovery and flight policy checks passed.");
@@ -277,6 +288,7 @@ sealed class EscortSlope(Vector3 start,Vector3 end):IWalkingCollision {
     }
     public bool Traverse(Vector3 from,Vector3 to)=>Vector3.Distance(from,to)<1;
 }
+sealed class ShortClearAir:IFlightCollision {public bool Clear(Vector3 a,Vector3 b)=>Vector3.Distance(a,b)<=8;}
 sealed class NoAir:IFlightCollision {public bool Clear(Vector3 a,Vector3 b)=>false;}
 sealed class AirObstacle:IFlightCollision {
  public bool Clear(Vector3 a,Vector3 b){for(var i=0;i<=40;i++){var p=Vector3.Lerp(a,b,i/40f);if(p.X>5&&p.X<11&&MathF.Abs(p.Z)<3&&p.Y<10)return false;}return true;}
