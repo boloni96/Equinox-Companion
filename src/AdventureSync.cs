@@ -8,7 +8,7 @@ public sealed record AdventurePortrait(string Id,string Hash);
 public sealed record AdventureStop(string Title,string Subtitle,string HouseId,int Batch,AdventureTask[] Tasks,string World="",string[]? CharacterIds=null,AdventurePortrait[]? Portraits=null);
 public sealed record AdventureIntent(string Id,string TaskId,bool Checked);
 public sealed record AdventurePresence(string World,string At,string Area="",uint Territory=0,string HouseId="");
-public sealed record AdventureBoard(string Id,string Generation,string BuiltAt,string Kind,string Title,AdventureStop[] Stops,int Index,long Revision,AdventureIntent[]? Pending=null,int Protocol=1,bool TravelGrouping=false,Dictionary<string,AdventurePresence>? Locations=null,bool PresenceReporting=false);
+public sealed record AdventureBoard(string Id,string Generation,string BuiltAt,string Kind,string Title,AdventureStop[] Stops,int Index,long Revision,AdventureIntent[]? Pending=null,int Protocol=1,bool TravelGrouping=false,Dictionary<string,AdventurePresence>? Locations=null,bool PresenceReporting=false,string RoundAt="",bool RoundGarden=false,bool RoundMarket=false);
 public sealed record AdventureRoundCheck(DateTimeOffset Since, bool Checked);
 public sealed record AdventureChecklistRound(string Generation, Dictionary<string,AdventureRoundCheck> Checks, AdventureStop[] ExtraStops);
 
@@ -76,6 +76,7 @@ public sealed class AdventureSync:IDisposable
  private readonly CancellationTokenSource cancel=new();
  private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
  public async Task<AdventureReply> Read(string key)=>await Request(key,null);
+ public Task<AdventureReply> Restart(string key,AdventureBoard b,bool garden,string[]? characters)=>Request(key,new{id=b.Id,generation=b.Generation,revision=b.Revision,action="restartRound",mode=garden?"garden":"market",characters});
  public async Task<AdventureReply> Move(string key,AdventureBoard b,int index)=>await Request(key,new{id=b.Id,generation=b.Generation,revision=b.Revision,action="move",index});
  public async Task<AdventureReply> Location(string key,AdventureBoard b,string cid,string world,string area,uint territory,string houseId)=>await Request(key,new{id=b.Id,generation=b.Generation,revision=b.Revision,action="location",cid,world,area,territory,houseId});
  public async Task<AdventureReply> Travel(string key,AdventureBoard b,string cid,string world,string area,uint territory,string houseId)=>await Request(key,new{id=b.Id,generation=b.Generation,revision=b.Revision,action="travel",cid,world,area,territory,houseId});
@@ -85,6 +86,12 @@ public sealed class AdventureSync:IDisposable
   try{
    using var request=new HttpRequestMessage(body is null?HttpMethod.Get:HttpMethod.Patch,"https://equinoxjournal.pages.dev/api/companion/adventures");request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);if(body is not null)request.Content=JsonContent.Create(body,options:Json);
    using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,cancel.Token);
+   if(response.StatusCode==System.Net.HttpStatusCode.BadRequest){
+    await response.Content.LoadIntoBufferAsync(8192);
+    using var error=JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel.Token));
+    var reason=error.RootElement.TryGetProperty("error",out var detail) && detail.ValueKind==JsonValueKind.String?detail.GetString():"Invalid adventure request";
+    return new(null,reason=="Unknown adventure action"?"Restart needs the updated Journal Pages package.":$"Journal rejected this action (HTTP 400) · {reason}");
+   }
    if(!response.IsSuccessStatusCode)return new(null,response.StatusCode==System.Net.HttpStatusCode.Conflict?"Adventure changed elsewhere. Refreshing; try your action again.":response.StatusCode==System.Net.HttpStatusCode.Unauthorized?"Pairing key invalid or revoked.":response.StatusCode==System.Net.HttpStatusCode.NotFound?"Deploy Journal V7.11.172 or newer for paired adventures.":$"Adventure connection unavailable (HTTP {(int)response.StatusCode}).");
    await response.Content.LoadIntoBufferAsync(4000000);var text=await response.Content.ReadAsStringAsync(cancel.Token);
    if(body is not null){var board=JsonSerializer.Deserialize<AdventureBoard>(text,Json);if(board is null||!AdventurePolicy.Valid(board))return new(null,"Invalid adventure response.");return new([board],"Action shared with the Journal.");}
@@ -108,4 +115,3 @@ public sealed class AdventureLocationSession
   var changed=settledContext!=context;settled=key;settledContext=context;return(true,changed);
  }
 }
-
