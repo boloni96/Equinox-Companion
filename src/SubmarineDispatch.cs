@@ -421,11 +421,12 @@ public sealed partial class Plugin
                     EndFleet("Left the FC workshop.");
                 else if (estateTrip == null && estateHomeReturn == null)
                 {
-                    if (estateTravelStatus.Contains("Blocked-route recovery", StringComparison.OrdinalIgnoreCase)
+                    if ((estateTravelStatus.Contains("Blocked-route recovery", StringComparison.OrdinalIgnoreCase)
+                         || estateTravelStatus.Contains("Route calculation timed out", StringComparison.OrdinalIgnoreCase))
                         && fleetTour is { RunningFleet: true } tour && tour.Retried.Add(run.Fc))
                     {
                         QueueFleetReturn(tour, tour.Stops.Peek());
-                        EndFleet("Workshop approach blocked · queued one retry after remaining stops");
+                        EndFleet($"Workshop approach · {estateTravelStatus} · queued one retry");
                     }
                     else EndFleet("Skipped workshop · " + estateTravelStatus);
                 }

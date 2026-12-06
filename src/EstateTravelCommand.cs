@@ -262,10 +262,19 @@ public sealed partial class Plugin
                 return;
             }
             if(!GameWalkingCollision.Available())return;
-            trip.DoorApproach??=EstateDoorApproach.Find(independentCollision,self.Position,door.Position,
-                point=>independentCollision.InteractionVisible(point,door.Position),InteractionLimit(door));
-            if(trip.DoorApproach is not {} approach)throw new InvalidOperationException("No clear standing point within range of the estate entrance. Move nearer the door and retry.");
-            if(!IndependentWalk(approach,.35f,now,allowFlight:false,interactionTarget:door))return;
+            if (fleetRun?.Step == FleetStep.Workshop)
+            {
+                // The house and chamber doors can be reached from multiple sides.
+                if (!IndependentWalk(door.Position, InteractionLimit(door), now, allowFlight:false,
+                        interactionTarget:door, useInteractionRegion:true)) return;
+            }
+            else
+            {
+                trip.DoorApproach??=EstateDoorApproach.Find(independentCollision,self.Position,door.Position,
+                    point=>independentCollision.InteractionVisible(point,door.Position),InteractionLimit(door));
+                if(trip.DoorApproach is not {} approach)throw new InvalidOperationException("No clear standing point within range of the estate entrance. Move nearer the door and retry.");
+                if(!IndependentWalk(approach,.35f,now,allowFlight:false,interactionTarget:door))return;
+            }
             }
             StopIndependentWalk("At estate door");
             if(!InteractionApproachPolicy.WithinDistance(self.Position,door.Position,InteractionLimit(door)))throw new InvalidOperationException("Door approach finished outside interaction distance; no entrance interaction sent.");
@@ -282,6 +291,9 @@ public sealed partial class Plugin
             trip.MovementRetries++;trip.TryShortApproach=true;trip.RecoveryStep=null;
             StopIndependentWalk("Retrying the existing workshop approach");
             estateTravelStatus=$"Retrying the workshop entrance ({trip.MovementRetries}/3)";
-        }catch(Exception ex){StopEstateTravel(ex.Message);}
+        }catch(Exception ex){
+            var leg = trip.Stage switch { 1 => "plot entry", 2 => "FC house entrance", 5 => "workshop entrance", _ => "estate travel" };
+            StopEstateTravel(fleetRun?.Step == FleetStep.Workshop ? $"{leg} · {ex.Message}" : ex.Message);
+        }
     }
 }
