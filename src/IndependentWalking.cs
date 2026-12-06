@@ -467,7 +467,7 @@ public sealed partial class Plugin
             // Pursuit has already chosen a checked path chord. Smoothing this
             // world heading again drifted off that chord and modulated speed.
             independentHeading=heading;independentSteeringAt=now;
-            independentSpeed=1;
+            independentSpeed=independentEscortWaypoint?escortPace:1;
             var reference=legacy?camera->DirH+MathF.PI:self.Rotation;
             independentAxes=WalkingSteering.HeadingAxes(heading,reference,independentSpeed);
             EnsureIndependentGroundInput();
