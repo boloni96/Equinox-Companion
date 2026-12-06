@@ -497,6 +497,11 @@ public sealed partial class Plugin
             independentMoving=true;independentLease.Arm(DateTimeOffset.UtcNow);independentPulseUntil=independentLease.Until;renewed=true;
             independentWalkStatus=independentPositionChanged?$"Walking · point {independentWaypoint}/{independentPath.Length-1}":"Ready to move · waiting for movement confirmation";independentPrevious=self.Position;
         }
+        catch (CollisionGeometryLoadingException e)
+        {
+            renewed=false;
+            StopIndependentWalk(e.Message,true);
+        }
         catch (WalkingRouteException e) when (!independentDirectOnly && independentRouteRetries < MaxRouteRetries)
         {
             renewed = false;
