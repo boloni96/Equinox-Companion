@@ -271,6 +271,8 @@ public sealed partial class Plugin
             independentFlightHook??=Interop.HookFromSignature<FlightInputRead>("E8 ?? ?? ?? ?? 0F B6 0D ?? ?? ?? ?? B8",IndependentFlightInput);
             if(!independentFlightHook.IsEnabled)independentFlightHook.Enable();
             flightLease.Arm(DateTimeOffset.UtcNow);independentMoving=independentPositionChanged=true;
+        }catch(CollisionGeometryLoadingException e){
+            StopIndependentWalk(e.Message,true);
         }catch(Exception e){StopIndependentFlight();independentWalkFailure=independentLastWalkFailure=independentWalkStatus=e.Message;Log.Warning(e,"Independent flight stopped");}
     }
 }
