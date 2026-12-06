@@ -230,6 +230,41 @@ public sealed partial class Plugin
   var started=System.Diagnostics.Stopwatch.GetTimestamp();
   try{DrawAdventureCore();}finally{RecordPerformanceElapsed("Adventure window",started);}
  }
+ private void DrawAdventureRestart(AdventureBoard board)
+ {
+  var scoped=FilterAdventure(board);
+  var tasks=scoped.Stops.SelectMany(stop=>stop.Tasks);
+  bool retainers=tasks.Any(t=>t.Rule?.Kind=="market");
+  bool gardens=tasks.Any(AdventurePolicy.IsGardenTask);
+  if(!retainers&&!gardens)return;
+  bool busy=retainerAdventure!=null||gardenTendRoute!=null||gardenCareRun?.Running==true;
+  void Restart(bool garden)
+  {
+   adventureSelected=board.Id;
+   adventurePrompt=null;
+   adventureFollowSession.Reset();
+   if(garden)StartTendAdventure(scoped,restart:true);
+   else StartRetainerAdventure(scoped,restart:true);
+   if(gardenTendRoute!=null||retainerAdventure!=null)AdventureAction(scoped,index:0);
+   CacheAdventures();
+  }
+  ImGui.BeginDisabled(busy||!adventureFresh||!Player.IsLoaded);
+  if(retainers){
+   SameLineIfFits(ButtonWidth("Restart retainers"));
+   ImGui.BeginDisabled(!config.Seller.Enabled);
+   if(ImGui.Button("Restart retainers"))Restart(false);
+   ImGui.EndDisabled();
+   if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("Run the selected retainers again, including completed stops, using your automatic retainer settings.");
+  }
+  if(gardens){
+   SameLineIfFits(ButtonWidth("Restart gardening"));
+   ImGui.BeginDisabled(!(gardenAdventureTend||gardenAdventurePlant||gardenAdventureHarvest||config.GardenAdventureInspect));
+   if(ImGui.Button("Restart gardening"))Restart(true);
+   ImGui.EndDisabled();
+   if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("Recheck the selected garden batches using current plans, beds, timers and your automatic gardening settings.");
+  }
+  ImGui.EndDisabled();
+ }
  private void DrawAdventureCore()
  {
   if(!config.SyncEnabled||config.PairingKey.Length!=64){ImGui.TextWrapped("Pair Companion with your Journal in Settings to open the same saved adventures here.");if(ImGui.Button("Open Companion settings"))visible=true;return;}
@@ -249,6 +284,7 @@ public sealed partial class Plugin
     ImGui.PushID(b.Id);ImGui.Spacing();ImGui.Separator();DrawAdventureHeading(b.Kind=="garden"?"gardening":"adventure",b.Title);
     ImGui.TextDisabled(b.Index>=b.Stops.Length?$"Round reviewed · {b.Stops.Length} stops":$"Stop {b.Index+1} of {b.Stops.Length} · {b.Stops[b.Index].Title}");
     if(ImGui.Button(b.Index>=b.Stops.Length?"Review adventure":"Resume adventure →")){adventureSelected=b.Id;adventurePrompt=null;adventureFollowSession.Reset();CacheAdventures();}
+    DrawAdventureRestart(b);
     ImGui.PopID();
    }ImGui.EndChild();return;
   }

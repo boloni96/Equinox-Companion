@@ -53,10 +53,34 @@ public sealed partial class Plugin
         if(gardenAdventureBlockedReasons.Length>0&&ImGui.TreeNode("Batch waiting reasons")){foreach(var reason in gardenAdventureBlockedReasons)ImGui.TextWrapped(reason);ImGui.TreePop();}
         DrawGardenCareProgress();
     }
-    private void StartTendAdventure(AdventureBoard board)
+    private HashSet<string>? gardenRestartTasks;
+
+    private IEnumerable<AdventureTask> CurrentGardenWork(AdventureBoard board)
+    {
+        foreach (var task in board.Stops.SelectMany(stop=>stop.Tasks).Where(AdventurePolicy.IsGardenTask))
+        {
+            if (task.Rule is not {} rule) continue;
+            if (gardenRestartTasks == null) { if (!task.Done) yield return task; continue; }
+            if (!gardenRestartTasks.Contains(task.Id)) continue;
+            if (rule.Kind=="inspecthouse" && rule.Batch==0)
+            {
+                foreach (var batch in GardenPlanSources().Where(p=>p.HouseId==rule.HouseId).Select(p=>p.Batch).Distinct())
+                    yield return task with { Id=task.Id+"/batch/"+batch, Rule=rule with { Batch=batch } };
+                continue;
+            }
+            // Revisit the selected batch with its current plan, including after a growing cycle ended.
+            if (rule.Kind == "growingcycle")
+                yield return task with { Rule = new AdventureTaskRule(Kind:"garden", HouseId:rule.HouseId, Batch:rule.Batch, Cid:rule.Cid) };
+            else yield return task;
+        }
+    }
+
+    private void StartTendAdventure(AdventureBoard board, bool restart=false)
     {
         var current=CurrentSharedCharacter();if(current==null||gardenCareRun?.Running==true)return;
         var person=config.SharedRoster?.People.FirstOrDefault(p=>p.Characters.Any(c=>c.Id==current.Id));
+        gardenRestartTasks=restart ? board.Stops.SelectMany(stop=>stop.Tasks).Where(AdventurePolicy.IsGardenTask).Select(t=>t.Id).ToHashSet() : null;
+        if (restart) { gardenAdventureInspected.Clear(); nextRosterRead=default; }
         gardenAdventureMain=current.Id;gardenVisitedHouse="";gardenVisitedCharacter=0;gardenDeferredPlanting.Clear();gardenAdventureBlockedReasons=[];
         RememberLoadedLoginAccount();
         gardenAdventureCharacters=(person?.Characters??[]).Where(c=>c.Id==current.Id||gardenAdventureSwitch&&GardenServiceAccount(c)>=0).Select(c=>c.Id).ToHashSet();
@@ -69,7 +93,7 @@ public sealed partial class Plugin
     private void StopTendAdventure(string reason)
     {
         if(gardenTendRoute==null)return;
-        gardenConnection.Reset();gardenConnectionKey="";gardenVisitedHouse="";gardenVisitedCharacter=0;
+        gardenRestartTasks=null;gardenConnection.Reset();gardenConnectionKey="";gardenVisitedHouse="";gardenVisitedCharacter=0;
         CancelAssignedLogin(reason);gardenPlotApproaching=false;gardenTendRoute=null;gardenAutoPlantPlan=null;gardenCareRun?.Stop(reason);gardenTendStatus=reason;
         StopNativeGardenMove(reason);goSeeHomeTrip=null;goSeeFriendTrip=null;StopNativeHousing("Garden adventure stopped.");gardenArrival.Reset();
         if(gardenAdventureSwitchSent){characterSwitchUntil=default;characterSwitchTarget=null;gardenAdventureSwitchSent=false;}
@@ -109,7 +133,7 @@ public sealed partial class Plugin
     private bool GardenInspectionDue(SharedGardenPlan plan,AdventureTaskRule rule,DateTimeOffset now)
     {
         gardenAdventureInspected.TryGetValue(plan.HouseId+":"+plan.Batch,out var at);
-        return GardenAdventureJobs.InspectionDue(rule,config.GardenAdventureInspect,plan.Beds.Any(b=>!b.ObservedAt.HasValue),at,now);
+        return GardenAdventureJobs.InspectionDue(rule,config.GardenAdventureInspect,gardenRestartTasks != null && at == default || plan.Beds.Any(b=>!b.ObservedAt.HasValue),at,now);
     }
     private GardenCareAction? GardenAdventureAction(SharedGardenPlan plan,AdventureTaskRule rule,DateTimeOffset now)
     {
@@ -146,7 +170,7 @@ public sealed partial class Plugin
             if(gardenTendRoute.Count==0){
                 if(now<gardenSupplyRefreshUntil){gardenTendStatus="Refreshing harvested supplies and selected batches…";return;}
                 var chars=(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters).ToArray();
-                var tasks=board.Stops.SelectMany(s=>s.Tasks).Where(t=>!t.Done&&AdventurePolicy.IsGardenTask(t)&&t.Rule!=null).ToArray();
+                var tasks=CurrentGardenWork(board).ToArray();
                 if(tasks.Length==0){StopTendAdventure("Adventure complete · all requested work confirmed.");return;}
                 var blocked=new List<string>(gardenDeferredPlanting.Values);
                 foreach(var task in tasks){
@@ -198,9 +222,8 @@ public sealed partial class Plugin
             if(now>=gardenTendDeadline)throw new InvalidOperationException("Travel or garden action timed out. Review before restarting.");
             var work=gardenTendRoute.Peek();
             if(!gardenTendStarted){
-                var liveTask=board.Stops.SelectMany(s=>s.Tasks).FirstOrDefault(t=>t.Id==work.TaskId);
+                var liveTask=CurrentGardenWork(board).FirstOrDefault(t=>t.Id==work.TaskId);
                 if(liveTask==null){gardenTendRoute.Clear();gardenTendTravelSent=false;gardenPlotApproaching=gardenPlotApproachAttempted=false;return;}
-                if(liveTask.Done){gardenTendRoute.Dequeue();gardenTendTravelSent=false;gardenPlotApproaching=gardenPlotApproachAttempted=false;return;}
                 if(liveTask.Rule==null)throw new InvalidOperationException("The active garden task has no rule.");
                 if(liveTask.Rule.HouseId!=work.House||liveTask.Rule.Batch!=work.Batch||!work.TendOnly&&!work.InspectOnly&&liveTask.Rule.Cid.Length>0&&liveTask.Rule.Cid!=work.Character){
                     if(LifestreamBusy()||nativeHousingTrip!=null||goSeeHomeTrip!=null||goSeeFriendTrip!=null||Conditions[ConditionFlag.Casting]||Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51])return;

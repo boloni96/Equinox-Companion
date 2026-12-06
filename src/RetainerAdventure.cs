@@ -10,7 +10,7 @@ public sealed partial class Plugin
 {
     private enum RetainerStep { Character, Switch, Travel, Bell, List, Seller, Leave }
     private sealed record RetainerStop(string Character, HashSet<ulong> Retainers);
-    private sealed record RetainerAdventure(string Board, string Generation, string Pairing, Queue<RetainerStop> Stops, bool Private, bool Apply)
+    private sealed record RetainerAdventure(string Board, string Generation, string Pairing, Queue<RetainerStop> Stops, bool Private, bool Apply, bool Restart)
     {
         public RetainerStep Step;
         public bool BellPause, Walking;
@@ -52,7 +52,7 @@ public sealed partial class Plugin
         if (retainerAdventureStatus.Length > 0) ImGui.TextWrapped(retainerAdventureStatus);
     }
 
-    private void StartRetainerAdventure(AdventureBoard board)
+    private void StartRetainerAdventure(AdventureBoard board, bool restart=false)
     {
         var current = CurrentSharedCharacter();
         if (current == null) { retainerAdventureStatus = "Waiting for the paired character."; return; }
@@ -61,7 +61,7 @@ public sealed partial class Plugin
         { retainerAdventureStatus = "Finish the active operation first."; return; }
         RememberLoadedLoginAccount();
         var characters = config.SharedRoster!.People.First(p=>p.Characters.Any(c=>c.Id==current.Id)).Characters;
-        var stops = board.Stops.SelectMany(s=>s.Tasks).Where(t=>!t.Done && t.Rule?.Kind=="market")
+        var stops = board.Stops.SelectMany(s=>s.Tasks).Where(t=>(restart || !t.Done) && t.Rule?.Kind=="market")
             .Select(t=>t.Rule!).Where(r=>ulong.TryParse(r.RetainerId,out var id)&&id!=0)
             .GroupBy(r=>r.Cid).Where(g=>g.Key==current.Id || config.RetainerAdventureSwitch &&
                 characters.Any(c=>c.Id==g.Key && GardenServiceAccount(c)>=0))
@@ -69,7 +69,7 @@ public sealed partial class Plugin
             .Select(g=>new RetainerStop(g.Key,g.Select(r=>ulong.Parse(r.RetainerId!)).ToHashSet()));
         var queue = new Queue<RetainerStop>(stops);
         if (queue.Count==0) { retainerAdventureStatus="No pending retainer tasks for the selected characters on this login."; return; }
-        retainerAdventure=new(board.Id,board.Generation,config.PairingKey,queue,config.RetainerAdventurePrivate,retainerAdventureUpdatePrices)
+        retainerAdventure=new(board.Id,board.Generation,config.PairingKey,queue,config.RetainerAdventurePrivate,retainerAdventureUpdatePrices,restart)
             { Owner=Player.ContentId, Deadline=DateTimeOffset.UtcNow.AddMinutes(2) };
         retainerAdventureStatus="Preparing assigned retainers…";
     }
@@ -122,7 +122,7 @@ public sealed partial class Plugin
             if (run.Step==RetainerStep.Character)
             {
                 stop.Retainers.IntersectWith(FilterAdventure(board).Stops.SelectMany(s=>s.Tasks)
-                    .Where(t=>!t.Done && t.Rule?.Kind=="market" && t.Rule.Cid==stop.Character)
+                    .Where(t=>(run.Restart || !t.Done) && t.Rule?.Kind=="market" && t.Rule.Cid==stop.Character)
                     .Select(t=>ulong.TryParse(t.Rule!.RetainerId,out var id)?id:0UL));
                 if (stop.Retainers.Count==0) { Advance(); return; }
                 if (current.Id!=stop.Character)
