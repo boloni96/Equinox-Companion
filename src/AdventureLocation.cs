@@ -73,6 +73,7 @@ public sealed partial class Plugin
   // Local page following must not wait for a cloud read, checkmark or presence upload.
   var cid=CurrentSharedCharacter()?.Id??"";
   var observation=adventureFollowSession.Observe(true,$"{board.Id}:{board.Generation}:{config.PairingKey}:{Player.ContentId}:{cid}:{Player.CurrentWorld.RowId}:{Client.TerritoryType}",house,DateTimeOffset.UtcNow);
+  if(observation.Changed && restartedFollowBoard==board.Id){restartedFollowBoard=null;return;}
   if(observation.Changed){
    var next=AdventureFollowSelection.Index(board,cid,world,house);
    if(target is not null&&house.Length>0)adventureFocusHouse=house;

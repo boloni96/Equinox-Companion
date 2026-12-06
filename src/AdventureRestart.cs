@@ -44,14 +44,20 @@ public sealed partial class Plugin
             .Select(x=>x.Character).ToArray();
         activeRestartScope=request;
         restartExtraStops=DiscoverRestartStops(scoped,board,selected,request.Garden);
-        var runBoard=WithRestartStops(scoped);
-        adventureSelected=board.Id;adventurePrompt=null;adventureFollowSession.Reset();
-        if(request.Garden) StartTendAdventure(runBoard,restart:true);
-        else StartRetainerAdventure(runBoard,restart:true);
-        if((gardenTendRoute!=null || retainerAdventure!=null) && scoped.Stops.Length>0)AdventureAction(scoped,index:0);
+        var previous=ChecklistRound(board);
+        var checks=new Dictionary<string,AdventureRoundCheck>(previous?.Checks??new());
+        var resetAt=DateTimeOffset.UtcNow;
+        var freshTasks=scoped.Stops.Concat(restartExtraStops).SelectMany(s=>s.Tasks)
+            .Where(t=>request.Garden?AdventurePolicy.IsGardenTask(t):t.Rule?.Kind=="market").ToArray();
+        foreach(var task in freshTasks)checks[task.Id]=new(resetAt,false);
+        var extra=(previous?.ExtraStops??[]).Concat(restartExtraStops).ToArray();
+        UpdateChecklistRound(board,new(board.Generation,checks,extra));
+        adventureSelected=board.Id;restartedFollowBoard=board.Id;adventurePrompt=null;adventureCompletion.Clear();adventureFollowSession.Reset();
+        var updated=FilterAdventure(adventureBoards.First(b=>b.Id==board.Id));
+        if(updated.Stops.Length>0)AdventureAction(updated,index:0);
         CacheAdventures();
         int added=restartExtraStops.Sum(s=>s.Tasks.Length);
-        adventureRestartStatus=$"Rechecked {selected.Length} characters · {added} new {(request.Garden?"garden batches":"retainers")} for this run.";
+        adventureRestartStatus=$"Fresh checklist on this client · {freshTasks.Select(t=>t.Id).Distinct().Count()} reset · {added} added. Ready when you are.";
     }
 
     private AdventureStop[] DiscoverRestartStops(AdventureBoard board,AdventureBoard template,SharedCharacter[] selected,bool garden)

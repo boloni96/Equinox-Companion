@@ -44,6 +44,11 @@ public sealed partial class Plugin
    adventureBoards=adventureBoards.Select(x=>x.Id==local.Id?local:x).ToArray();
    adventurePrompt=null;CacheAdventures();return;
   }
+  if(task!=null && ChecklistRound(b) is {} round && round.Checks.ContainsKey(task.Id)){
+   var checks=new Dictionary<string,AdventureRoundCheck>(round.Checks){[task.Id]=new(DateTimeOffset.UtcNow,value)};
+   UpdateChecklistRound(b,round with {Checks=checks});
+   return;
+  }
   if(AdventureSaving||!adventureFresh)return;
   if(adventureRequest is not null){adventureQueuedAction=(b.Id,b.Generation,index,task?.Id,value);return;}
   adventureMutation=true;adventureRequestKey=config.PairingKey;
@@ -59,12 +64,13 @@ public sealed partial class Plugin
   var now=DateTimeOffset.UtcNow;
   if(adventureConnectionKey!=config.PairingKey){adventureConnectionKey=config.PairingKey;adventureView.Clear();ClearAdventureFollowIntent();adventureQueuedAction=null;adventureBoards=[];adventureSelected="";adventureFilterAll=true;adventureFilterPerson="";adventureFilterAccounts.Clear();adventureCompletion.Clear();adventurePrompt=null;adventureFresh=false;adventureNext=default;
    var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(config.PairingKey)));
-   if(config.AdventurePairingHash==hash){adventureBoards=config.CachedAdventures.Where(AdventurePolicy.Valid).Select(adventureView.Apply).ToArray();adventureSelected=config.SelectedAdventure;}
+   checklistPairingHash=hash;
+   if(config.AdventurePairingHash==hash){adventureBoards=config.CachedAdventures.Where(AdventurePolicy.Valid).Select(ApplyChecklistRound).Select(adventureView.Apply).ToArray();adventureSelected=config.SelectedAdventure;}
   }
   if(adventureRequest?.IsCompleted==true){
    var reply=adventureRequest.IsCompletedSuccessfully?adventureRequest.Result:new AdventureReply(null,"Adventure request failed.");
    if(adventureRequest.IsFaulted)_=adventureRequest.Exception;
-   if(adventureRequestKey==config.PairingKey){adventureMessage=reply.Status;adventureFresh=reply.Boards is not null;if(reply.Boards is null){if(adventureFollowReply is {} retryFollow)adventurePendingTravel=retryFollow;adventureFollowReply=null;adventurePresenceSession.Reset();}if(reply.Boards is {} boards){adventureBoards=AdventurePolicy.Reconcile(adventureBoards,boards,adventureMutation).Select(adventureView.Apply).ToArray();adventureFetched=now;ApplyAdventureFollowReply();CacheAdventures();}
+   if(adventureRequestKey==config.PairingKey){adventureMessage=reply.Status;adventureFresh=reply.Boards is not null;if(reply.Boards is null){if(adventureFollowReply is {} retryFollow)adventurePendingTravel=retryFollow;adventureFollowReply=null;adventurePresenceSession.Reset();}if(reply.Boards is {} boards){adventureBoards=AdventurePolicy.Reconcile(adventureBoards,boards,adventureMutation).Select(ApplyChecklistRound).Select(adventureView.Apply).ToArray();adventureFetched=now;ApplyAdventureFollowReply();CacheAdventures();}
     adventureNext=now.AddSeconds(AdventurePollPolicy.Seconds(adventureWindow.IsOpen,gardenTendRoute!=null||retainerAdventure!=null,reply.Boards is null));
    }adventureRequest=null;adventureMutation=false;
   }
@@ -261,17 +267,13 @@ public sealed partial class Plugin
   ImGui.BeginDisabled(busy||!adventureFresh||!Player.IsLoaded);
   if(retainers){
    SameLineIfFits(ButtonWidth("Restart retainers"));
-   ImGui.BeginDisabled(!config.Seller.Enabled);
    if(ImGui.Button("Restart retainers"))Restart(false);
-   ImGui.EndDisabled();
-   if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("Run the selected retainers again, including completed stops, using your automatic retainer settings.");
+   if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("Clear the retainer checkboxes for a fresh round and return to the first stop.");
   }
   if(gardens){
    SameLineIfFits(ButtonWidth("Restart gardening"));
-   ImGui.BeginDisabled(!(gardenAdventureTend||gardenAdventurePlant||gardenAdventureHarvest||config.GardenAdventureInspect));
    if(ImGui.Button("Restart gardening"))Restart(true);
-   ImGui.EndDisabled();
-   if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("Recheck the selected garden batches using current plans, beds, timers and your automatic gardening settings.");
+   if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("Refresh the selected garden batches and reset their checkboxes for a fresh round.");
   }
   ImGui.EndDisabled();
  }
