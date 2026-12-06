@@ -209,6 +209,16 @@ public sealed partial class Plugin
                     questToolsStatus=$"Event unfinished · retrying this interaction ({retries}/3)";
                     return;
                 }
+                if(independentQuestId==4798 && sequence==5 && kind=="Interact" && independentNpc==1046052){
+                    if(now-independentActionAt<TimeSpan.FromSeconds(10)){
+                        questToolsStatus="Waiting for the quest journal to confirm Clive’s escort dialogue";
+                        return;
+                    }
+                    // Ambient talk can close with the objective still active. Recheck the escort.
+                    independentStepSent=false;
+                    independentSceneSeen=false;
+                    return;
+                }
                 if(cliveStop){
                     // All four stops have their own journal sequence. Ambient dialogue
                     // and changes to unrelated work bytes are not an arrival receipt.
@@ -249,17 +259,24 @@ public sealed partial class Plugin
                     return;
                 }
                 var leader=FindTorgal(player.Position);
-                if(torgalDeparted&&leader==null)leader=Objects.FirstOrDefault(o=>o.BaseId==1046053&&Vector3.Distance(o.Position,TorgalStart)<7);
-                if(RecoverTorgal(leader,now))return;
+                
+                if(!torgalReachedDestination && RecoverTorgal(leader,now))return;
                 var last=steps[steps.GetArrayLength()-1];
                 var endPoint=last.GetProperty("Position");
                 var end=new Vector3(endPoint.GetProperty("X").GetSingle(),endPoint.GetProperty("Y").GetSingle(),endPoint.GetProperty("Z").GetSingle());
-                var clive=Objects.Where(o=>o.BaseId==IndependentStepPolicy.Number(last,"DataId")&&o.IsTargetable&&Vector3.Distance(o.Position,end)<=15)
-                    .MinBy(o=>Vector3.DistanceSquared(player.Position,o.Position));
-                var together=clive!=null&&leader!=null&&Vector3.Distance(leader.Position,clive.Position)<=15&&Vector3.Distance(player.Position,clive.Position)<=18;
-                if(!together&&!FollowQuestActor(leader,escortMarker,now))return;
-                if(kind=="WalkTo"){NextIndependentStep(now);return;}
-                if(clive==null){HoldEscort("Waiting for Clive to reach Torgal’s destination");return;}
+                if(leader!=null && Vector3.Distance(leader.Position,end)<=7 && Vector3.Distance(player.Position,end)<=10)
+                    torgalReachedDestination=true;
+                if(kind=="WalkTo"){
+                    if(torgalReachedDestination || FollowQuestActor(leader,escortMarker,now))NextIndependentStep(now);
+                    return;
+                }
+                if(!torgalReachedDestination){
+                    FollowQuestActor(leader,end,now);
+                    return;
+                }
+                var clive=Objects.Where(o=>o.BaseId==IndependentStepPolicy.Number(last,"DataId") && o.IsTargetable &&
+                    Vector3.Distance(o.Position,end)<=5).MinBy(o=>Vector3.DistanceSquared(o.Position,end));
+                if(clive==null){HoldEscort("Torgal arrived · waiting for Clive at the designated location");return;}
                 npc=clive;
                 if(!IndependentWalk(clive.Position,InteractionLimit(clive),now,allowFlight:false,interactionTarget:clive,useInteractionRegion:true))return;
             }else if(kind=="WaitForNpcAtPosition"&&id!=0&&step.TryGetProperty("Position",out var waitPoint)&&
