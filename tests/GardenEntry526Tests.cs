@@ -34,6 +34,13 @@ internal static class GardenEntry526Tests
             garden.Confirm(landing+Vector3.UnitZ*12,true)||garden.Confirm(landing+Vector3.UnitX*12,false)||
             !garden.Confirm(landing+Vector3.UnitX*12+Vector3.UnitY,true))
             throw new Exception("Gardening must reach 12 yalms along the teleport heading on the matching plot");
+        var wall = new OutdoorPlotEntry(Vector3.UnitX,gardenLanding:landing);
+        if (wall.ForwardStalled(landing,now,true)
+            || wall.ForwardStalled(landing+Vector3.UnitX,now.AddSeconds(.8),true)
+            || !wall.ForwardStalled(landing+Vector3.UnitX,now.AddSeconds(2),true)
+            || wall.ForwardStalled(landing,now.AddSeconds(5),false)
+            || wall.ForwardStalled(landing,now.AddSeconds(6),true))
+            throw new Exception("Detect a blocked forward segment from actual movement, excluding pauses.");
         var entry=new OutdoorPlotEntry(Vector3.UnitZ,landing);
         if(!entry.GeometryRoute||entry.Goal!=landing)throw new Exception("Garden plot entry lost its geometry destination");
         if(entry.Confirm(landing,false))throw new Exception("Coordinates alone must not confirm the estate");

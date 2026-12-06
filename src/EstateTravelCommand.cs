@@ -22,7 +22,7 @@ public sealed partial class Plugin
         public uint Aetheryte;public byte SubIndex;public int TeleportAttempts;
         public Vector3? EntryDirection;public OutdoorPlotEntry? Entry;
         public DateTimeOffset ActionAt,DoorMissingSince;
-        public Vector3? Forward,DoorApproach,RecoveryStep;
+        public Vector3? Forward,RecoveryStep;
         public int MovementRetries;
         public bool TryShortApproach;
         public ulong Door;
@@ -161,7 +161,7 @@ public sealed partial class Plugin
             if(EstateTravelCommand.InteriorArrived(trip.Mode,indoors,inside?.Workshop??false,inside?.Room??-1)&&trip.Mode==3){StopEstateTravel("Arrived inside the FC workshop.");return;}
             if(indoors&&!inside!.Workshop&&inside.Room==0){
                 if(trip.Mode==2){StopEstateTravel("Arrived "+trip.Label+".");return;}
-                if(trip.Mode==3&&trip.Stage<5){trip.Stage=5;trip.Door=0;trip.DoorAttempt=0;trip.DoorApproach=null;trip.ActionAt=now;trip.DoorMissingSince=default;trip.Arrival.Reset();StopIndependentWalk("Loading FC interior");}
+                if(trip.Mode==3&&trip.Stage<5){trip.Stage=5;trip.Door=0;trip.DoorAttempt=0;trip.ActionAt=now;trip.DoorMissingSince=default;trip.Arrival.Reset();StopIndependentWalk("Loading FC interior");}
             }
             // A submitted workshop entry changes territory before its housing record is ready.
             if(trip.Stage==7){
@@ -208,7 +208,13 @@ public sealed partial class Plugin
             if(trip.Stage==1){
                 if(outside!=null&&!SameEstate(outside,trip.Destination))
                     throw new InvalidOperationException("Forward approach reached a different plot; stopped.");
-                if(trip.Entry!.Confirm(self.Position,SameEstate(outside,trip.Destination))){
+                bool onPlot = SameEstate(outside, trip.Destination);
+                bool stalled = trip.Entry!.ForwardStalled(self.Position, now, independentMoving);
+                bool doorInReach = onPlot && Objects.Any(o => o.ObjectKind == ObjectKind.EventObj
+                    && o.BaseId is 2002737 or 2002739 && TargetWithinInteractionRange(o));
+                if(stalled && !onPlot)
+                    throw new InvalidOperationException("Forward movement blocked before reaching the requested plot.");
+                if(trip.Entry.Confirm(self.Position,onPlot) || onPlot && (stalled || doorInReach)){
                     StopIndependentWalk("Forward plot entry complete");trip.Forward=null;trip.Stage=2;
                     return;
                 }else{
@@ -225,7 +231,7 @@ public sealed partial class Plugin
                 if(now-trip.ActionAt>TimeSpan.FromSeconds(20))throw new InvalidOperationException("The expected entrance prompt was not available.");
                 if(trip.DoorAttempt==0&&now-trip.ActionAt>TimeSpan.FromSeconds(3)&&
                     !VisibleFollowAddon("SelectYesno")&&!VisibleFollowAddon("SelectString")&&!QuestConversationVisible()){
-                    trip.DoorAttempt=1;trip.DoorApproach=null;trip.Stage=trip.Stage==3?2:5;
+                    trip.DoorAttempt=1;trip.Stage=trip.Stage==3?2:5;
                     RecordTravelPrompt("Estate entrance closer retry",new{trip.Door,trip.DoorAttempt});return;
                 }
                 if(Targets.Target?.GameObjectId!=trip.Door)return;
@@ -266,7 +272,7 @@ public sealed partial class Plugin
                         if (!IndependentWalk(landing,.6f,now,allowFlight:false,geometryOnly:true)) return;
                     }
                 }
-                else if(yardLanding == null && !workshop&&SameEstate(outside,trip.Destination)&&trip.Door==0){
+                else if(trip.Entry == null && yardLanding == null && !workshop&&SameEstate(outside,trip.Destination)&&trip.Door==0){
                     // Some entrances only become targetable farther inside the yard.
                     // Scan again every frame and hand off immediately when the door appears.
                     if(trip.Forward!=null||EstateTravelCommand.CanExtendEntry(true,trip.EntrySteps,trip.DoorRevealSteps)){
@@ -295,7 +301,7 @@ public sealed partial class Plugin
             if(!TargetWithinInteractionRange(door)){
             if(trip.TryShortApproach && !workshop && SameEstate(outside,trip.Destination)
                 && independentCollision.InteractionVisible(self.Position,door.Position)){
-                var delta=(trip.DoorApproach??door.Position)-self.Position;delta.Y=0;
+                var delta=door.Position-self.Position;delta.Y=0;
                 if(trip.RecoveryStep!=null || delta.Length()>.5f){
                     trip.RecoveryStep??=self.Position+Vector3.Normalize(delta)*Math.Min(2,delta.Length());
                     if(!IndependentWalk(trip.RecoveryStep.Value,.3f,now,allowFlight:false,directOnly:true))return;
@@ -305,19 +311,9 @@ public sealed partial class Plugin
                 return;
             }
             if(!GameWalkingCollision.Available())return;
-            if (fleetRun?.Step == FleetStep.Workshop)
-            {
-                // The house and chamber doors can be reached from multiple sides.
-                if (!IndependentWalk(door.Position, InteractionLimit(door), now, allowFlight:false,
-                        interactionTarget:door, useInteractionRegion:true)) return;
-            }
-            else
-            {
-                trip.DoorApproach??=EstateDoorApproach.Find(independentCollision,self.Position,door.Position,
-                    point=>independentCollision.InteractionVisible(point,door.Position),InteractionLimit(door));
-                if(trip.DoorApproach is not {} approach)throw new InvalidOperationException("No clear standing point within range of the estate entrance. Move nearer the door and retry.");
-                if(!IndependentWalk(approach,.35f,now,allowFlight:false,interactionTarget:door))return;
-            }
+            if (!IndependentWalk(door.Position, InteractionLimit(door), now, allowFlight:false,
+                    interactionTarget:door, useInteractionRegion:true)) return;
+            if (!TargetWithinInteractionRange(door)) return;
             }
             StopIndependentWalk("At estate door");
             if(!InteractionApproachPolicy.WithinDistance(self.Position,door.Position,InteractionLimit(door)))throw new InvalidOperationException("Door approach finished outside interaction distance; no entrance interaction sent.");

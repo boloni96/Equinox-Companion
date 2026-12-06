@@ -10,6 +10,25 @@ internal sealed class OutdoorPlotEntry(Vector3 direction,Vector3? interior=null,
     private Vector3? boundaryPosition;
     public int Steps;
     public DateTimeOffset? ForwardFinishedAt;
+    private DateTimeOffset? lastForwardProgress;
+    private float bestForwardDistance;
+
+    internal bool ForwardStalled(Vector3 position, DateTimeOffset now, bool moving)
+    {
+        if (gardenLanding is not {} start || !moving)
+        {
+            lastForwardProgress = null;
+            return false;
+        }
+        float distance = Vector3.Dot(position - start, Direction);
+        if (lastForwardProgress == null || distance >= bestForwardDistance + .1f)
+        {
+            bestForwardDistance = distance;
+            lastForwardProgress = now;
+        }
+        return now - lastForwardProgress.Value >= TimeSpan.FromSeconds(1);
+    }
+
     private Vector3? confirmationGoal;
     public bool FinishingEntry=>confirmationGoal.HasValue;
     // Estate identity can become available on the street-side edge of a gate.
