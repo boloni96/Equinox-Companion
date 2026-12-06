@@ -18,6 +18,7 @@ public sealed partial class Plugin
  private AdventureWindow adventureWindow=null!;private readonly AdventureSync adventureSync=new();private bool adventureCommand;
  private Task<AdventureReply>? adventureRequest;private bool adventureMutation;private string adventureRequestKey="",adventureConnectionKey="",adventureMessage="Checking your paired Journal…";
  private bool adventureFilterAll=true;
+ private string adventureFilterPerson="";
  private readonly HashSet<string> adventureFilterAccounts=[];
  private AdventureBoard? adventureFilterSource,adventureFilterBoard;
  private SharedRoster? adventureFilterRoster;
@@ -51,12 +52,12 @@ public sealed partial class Plugin
  private void UpdateAdventure()
  {
   var started=System.Diagnostics.Stopwatch.GetTimestamp();
-  try{UpdateAdventureCore();TickRetainerAdventure(DateTimeOffset.UtcNow);}finally{RecordPerformanceElapsed("Adventure sync",started);}
+  try{UpdateAdventureCore();TickAdventureRestart();TickRetainerAdventure(DateTimeOffset.UtcNow);}finally{RecordPerformanceElapsed("Adventure sync",started);}
  }
  private void UpdateAdventureCore()
  {
   var now=DateTimeOffset.UtcNow;
-  if(adventureConnectionKey!=config.PairingKey){adventureConnectionKey=config.PairingKey;adventureView.Clear();ClearAdventureFollowIntent();adventureQueuedAction=null;adventureBoards=[];adventureSelected="";adventureFilterAll=true;adventureFilterAccounts.Clear();adventureCompletion.Clear();adventurePrompt=null;adventureFresh=false;adventureNext=default;
+  if(adventureConnectionKey!=config.PairingKey){adventureConnectionKey=config.PairingKey;adventureView.Clear();ClearAdventureFollowIntent();adventureQueuedAction=null;adventureBoards=[];adventureSelected="";adventureFilterAll=true;adventureFilterPerson="";adventureFilterAccounts.Clear();adventureCompletion.Clear();adventurePrompt=null;adventureFresh=false;adventureNext=default;
    var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(config.PairingKey)));
    if(config.AdventurePairingHash==hash){adventureBoards=config.CachedAdventures.Where(AdventurePolicy.Valid).Select(adventureView.Apply).ToArray();adventureSelected=config.SelectedAdventure;}
   }
@@ -111,9 +112,15 @@ public sealed partial class Plugin
  }
  private static string AdventureAccountKey(string person,string account)=>person+"|"+account;
  private HashSet<string> AdventureFilterCharacters()=> (config.SharedRoster?.People??[])
-  .SelectMany(p=>p.Characters.Where(c=>adventureFilterAll||adventureFilterAccounts.Contains(AdventureAccountKey(p.Id,c.AccountId))))
+  .SelectMany(p=>p.Characters.Where(c=>adventureFilterAll||adventureFilterPerson==p.Id||adventureFilterAccounts.Contains(AdventureAccountKey(p.Id,c.AccountId))))
   .Select(c=>c.Id).ToHashSet();
- private bool AdventureInScope(AdventureBoard board)=>adventureFilterAll||board.Stops.Any(s=>s.CharacterIds?.Any(AdventureFilterCharacters().Contains)==true);
+ private bool AdventureInScope(AdventureBoard board)
+ {
+  if(adventureFilterAll)return true;
+  var characters=AdventureFilterCharacters();
+  return characters.Count>0 && board.Stops.Any(s=>s.CharacterIds?.Any(characters.Contains)==true ||
+      s.Tasks.Any(t=>t.Rule?.Kind=="market" || AdventurePolicy.IsGardenTask(t)));
+ }
  private AdventureBoard FilterAdventure(AdventureBoard board)
  {
   if(adventureFilterAll)return board;
@@ -135,14 +142,22 @@ public sealed partial class Plugin
  private void DrawAdventureFilters()=>MeasureWork("Adventure: filters",()=>DrawAdventureFiltersMeasured());
  private void DrawAdventureFiltersMeasured()
  {
-  if(ImGui.SmallButton("Select all accounts")){adventureFilterAll=true;adventureFilterAccounts.Clear();adventureFollowSession.Reset();}
-  ImGui.SameLine();if(ImGui.SmallButton("Clear all")){adventureFilterAll=false;adventureFilterAccounts.Clear();adventureFollowSession.Reset();}
+  if(ImGui.SmallButton("Select all accounts")){adventureFilterAll=true;adventureFilterPerson="";adventureFilterAccounts.Clear();adventureFollowSession.Reset();}
+  ImGui.SameLine();if(ImGui.SmallButton("Clear all")){adventureFilterAll=false;adventureFilterPerson="";adventureFilterAccounts.Clear();adventureFollowSession.Reset();}
   var people=config.SharedRoster?.People??[];
   foreach(var person in people){
    ImGui.TextUnformatted(AdventureText(person.Name));
+   ImGui.SameLine();
+   if(ImGui.SmallButton("Select person##"+person.Id)){
+    adventureFilterAll=false;adventureFilterPerson="";adventureFilterAccounts.Clear();
+    adventureFilterPerson=person.Id;
+    foreach(var a in person.Accounts??[])adventureFilterAccounts.Add(AdventureAccountKey(person.Id,a.Id));
+    adventureFollowSession.Reset();adventurePrompt=null;ClearAdventureFollowIntent();
+   }
    foreach(var account in person.Accounts??[]){
-    var key=AdventureAccountKey(person.Id,account.Id);var selected=adventureFilterAll||adventureFilterAccounts.Contains(key);
+    var key=AdventureAccountKey(person.Id,account.Id);var selected=adventureFilterAll||adventureFilterPerson==person.Id||adventureFilterAccounts.Contains(key);
     if(ImGui.Checkbox(AdventureText(account.Name)+"##scope"+key,ref selected)){
+     adventureFilterPerson="";
      if(adventureFilterAll){foreach(var p in people)foreach(var a in p.Accounts??[])adventureFilterAccounts.Add(AdventureAccountKey(p.Id,a.Id));adventureFilterAll=false;}
      if(selected)adventureFilterAccounts.Add(key);else adventureFilterAccounts.Remove(key);
      adventureFollowSession.Reset();adventurePrompt=null;ClearAdventureFollowIntent();
@@ -232,21 +247,16 @@ public sealed partial class Plugin
  }
  private void DrawAdventureRestart(AdventureBoard board)
  {
-  var scoped=FilterAdventure(board);
-  var tasks=scoped.Stops.SelectMany(stop=>stop.Tasks);
+  var tasks=board.Stops.SelectMany(stop=>stop.Tasks);
   bool retainers=tasks.Any(t=>t.Rule?.Kind=="market");
   bool gardens=tasks.Any(AdventurePolicy.IsGardenTask);
   if(!retainers&&!gardens)return;
-  bool busy=retainerAdventure!=null||gardenTendRoute!=null||gardenCareRun?.Running==true;
+  bool busy=pendingAdventureRestart!=null||retainerAdventure!=null||gardenTendRoute!=null||gardenCareRun?.Running==true;
   void Restart(bool garden)
   {
-   adventureSelected=board.Id;
-   adventurePrompt=null;
-   adventureFollowSession.Reset();
-   if(garden)StartTendAdventure(scoped,restart:true);
-   else StartRetainerAdventure(scoped,restart:true);
-   if(gardenTendRoute!=null||retainerAdventure!=null)AdventureAction(scoped,index:0);
-   CacheAdventures();
+   pendingAdventureRestart=new(board.Id,board.Generation,config.PairingKey,garden,DateTimeOffset.UtcNow);
+   adventureRestartStatus="Refreshing the paired roster and adventure…";
+   nextRosterRead=adventureNext=default;
   }
   ImGui.BeginDisabled(busy||!adventureFresh||!Player.IsLoaded);
   if(retainers){
@@ -274,6 +284,7 @@ public sealed partial class Plugin
   if(!adventureFresh)ImGui.TextWrapped(adventureMessage);
   if(ImGui.CollapsingHeader("People, accounts & connection")){ImGui.BeginDisabled(adventureRequest is not null);if(ImGui.SmallButton("Refresh"))adventureNext=default;ImGui.EndDisabled();DrawAdventureFilters();ImGui.TextWrapped(adventureMessage);if(adventureFetched!=default)ImGui.TextDisabled($"Last checked {adventureFetched.ToLocalTime():h:mm:ss tt}");}
   ImGui.TextWrapped(AdventureFilterSummary());
+  if(adventureRestartStatus.Length>0)ImGui.TextWrapped(adventureRestartStatus);
   ImGui.Separator();
   var board=adventureBoards.FirstOrDefault(b=>b.Id==adventureSelected);
   if(board is null){
@@ -289,6 +300,13 @@ public sealed partial class Plugin
    }ImGui.EndChild();return;
   }
   board=FilterAdventure(board);
+  if(activeRestartScope is {} restarted && restarted.Pairing==config.PairingKey && restarted.Board==board.Id && restarted.Generation==board.Generation && restartExtraStops.Length>0){
+   if(ImGui.TreeNode("Added for this run")){
+    foreach(var stop in restartExtraStops){ImGui.TextUnformatted(stop.Title+" · "+stop.World);foreach(var task in stop.Tasks)ImGui.TextUnformatted("  · "+task.Label);}
+    ImGui.TreePop();
+   }
+   if(board.Stops.Length==0){var runBoard=WithRestartStops(board);DrawRetainerAdventure(runBoard);DrawTendAdventure(runBoard);return;}
+  }
   if(board.Stops.Length==0){ImGui.TextWrapped("No characters in this adventure match the selected accounts.");return;}
   DrawRetainerAdventure(board);
   DrawTendAdventure(board);

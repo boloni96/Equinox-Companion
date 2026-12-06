@@ -121,7 +121,8 @@ public sealed partial class Plugin
             var destination=EstateTravelCommand.Parse(run.Private?"epriv":"ws")!.Value;
             if (run.Step==RetainerStep.Character)
             {
-                stop.Retainers.IntersectWith(FilterAdventure(board).Stops.SelectMany(s=>s.Tasks)
+                var currentBoard=run.Restart ? WithRestartStops(FilterAdventure(board)) : FilterAdventure(board);
+                stop.Retainers.IntersectWith(currentBoard.Stops.SelectMany(s=>s.Tasks)
                     .Where(t=>(run.Restart || !t.Done) && t.Rule?.Kind=="market" && t.Rule.Cid==stop.Character)
                     .Select(t=>ulong.TryParse(t.Rule!.RetainerId,out var id)?id:0UL));
                 if (stop.Retainers.Count==0) { Advance(); return; }
