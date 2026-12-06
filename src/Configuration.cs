@@ -8,8 +8,8 @@ public sealed class Configuration : IPluginConfiguration
     public float? EmoteBarY { get; set; }
     public bool EmoteBarCollapsed { get; set; }
     public string EmoteBarSection { get; set; } = "RP";
-    public int EmoteIconSize { get; set; } = 32;
-    public int EmotesPerPage { get; set; } = 8;
+    public int EmoteIconSize { get; set; } = 24;
+    public int EmotesPerPage { get; set; } = 6;
     public bool WorkIndicatorEnabled { get; set; } = true;
     public bool WorkIndicatorLocked { get; set; }
     public int WorkIndicatorStyle { get; set; }
