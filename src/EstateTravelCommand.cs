@@ -49,6 +49,14 @@ public sealed partial class Plugin
         return manager->GetCurrentHousingTerritoryType()==HousingTerritoryType.Indoor
             ?AddressOf(manager->GetCurrentIndoorHouseId()):null;
     }
+    private static bool DoorMatchesPlot(HousingGeometry layout, int plot, Vector3 door)
+    {
+        // Room exits anchor the doorstep of each house, including subdivision plots.
+        if (layout.InteriorLandings[plot-1] is not {} own) return false;
+        var distance = Vector3.DistanceSquared(door, own);
+        return !layout.InteriorLandings.Any(other => other is {} point && Vector3.DistanceSquared(door, point) < distance);
+    }
+
     private static bool SameEstate(Address? a,Address b)=>a!=null&&a.WorldId==b.WorldId&&a.TerritoryTypeId==b.TerritoryTypeId&&a.Ward==b.Ward&&a.Plot==b.Plot;
 
     private static unsafe HouseId EstateDestinationHouse(int property) => property>=3
@@ -157,6 +165,19 @@ public sealed partial class Plugin
                 if(Client.TerritoryType!=trip.Destination.TerritoryTypeId||manager->GetCurrentWard()!=trip.Destination.Ward-1)return;
                 if(manager->GetCurrentHousingTerritoryType()!=HousingTerritoryType.Outdoor)return;
             }
+            Vector3? yardLanding = null;
+            HousingGeometry? plotLayout = null;
+            if (trip.Mode == 3 && trip.Stage is (0 or 1 or 2))
+            {
+                var district = NativeHousingPolicy.District(DistrictName(trip.Destination.TerritoryTypeId) ?? "");
+                if (district == null || trip.Destination.Plot is < 1 or > 60)
+                    throw new InvalidOperationException("Could not identify the FC plot in the housing layout.");
+                var layout = LoadHousingGeometry(district);
+                if (!layout.IsCompleted) return;
+                plotLayout = layout.GetAwaiter().GetResult();
+                yardLanding = plotLayout.InteriorLandings[trip.Destination.Plot - 1]
+                    ?? throw new InvalidOperationException("The FC plot's yard landing is missing from the housing layout.");
+            }
             if(trip.Stage==0){
                 if(now-trip.ActionAt<TimeSpan.FromSeconds(3)||!trip.Arrival.Ready(false,self.Position,now))return;
                 if(trip.Mode==0){
@@ -167,10 +188,17 @@ public sealed partial class Plugin
                 if(SameEstate(outside,trip.Destination)){trip.Stage=2;}
                 else{
                     if(outside!=null)throw new InvalidOperationException("Teleport arrived on a different plot.");
-                    // Keep the settled inward heading across successive checked segments.
-                    trip.EntryDirection=new Vector3(MathF.Sin(self.Rotation),0,MathF.Cos(self.Rotation));
+                    if (yardLanding is {} yard) trip.Entry = new OutdoorPlotEntry(Vector3.UnitZ, yard);
+                    else trip.EntryDirection=new Vector3(MathF.Sin(self.Rotation),0,MathF.Cos(self.Rotation));
                     trip.Forward=null;trip.Stage=1;
                 }
+            }
+            if (trip.Stage == 2 && yardLanding is {} yardGoal && !SameEstate(outside, trip.Destination))
+            {
+                StopIndependentWalk("Reacquiring the FC plot entrance");
+                trip.Door=0; trip.DoorApproach=null; trip.RecoveryStep=null;
+                trip.Entry=new OutdoorPlotEntry(Vector3.UnitZ, yardGoal);
+                trip.Stage=1;
             }
             if(trip.Stage==1){
                 if(outside!=null&&!SameEstate(outside,trip.Destination))
@@ -219,11 +247,21 @@ public sealed partial class Plugin
             if(workshop&&now-trip.ActionAt<TimeSpan.FromSeconds(3))return;
             var ids=workshop?new uint[]{2004353}:new uint[]{2002737,2002739};
             var names=ids.Select(id=>DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>().GetRowOrDefault(id)?.Singular.ToString()??"").Select(EstateTravelCommand.EntranceName).Where(n=>n.Length>0).ToArray();
+            var entranceOrigin = yardLanding ?? self.Position;
             var doors=Objects.Where(o=>o.ObjectKind==ObjectKind.EventObj&&o.IsTargetable&&(ids.Contains(o.BaseId)||names.Contains(EstateTravelCommand.EntranceName(o.Name.ToString()),StringComparer.OrdinalIgnoreCase)))
-                .Where(o=>Vector3.Distance(o.Position,self.Position)<40).OrderBy(o=>Vector3.DistanceSquared(o.Position,self.Position)).ToArray();
+                .Where(o=>Vector3.Distance(o.Position,self.Position)<40)
+                .Where(o=>plotLayout == null || DoorMatchesPlot(plotLayout, trip.Destination.Plot, o.Position))
+                .OrderBy(o=>Vector3.DistanceSquared(o.Position,entranceOrigin)).ToArray();
             var door=trip.Door==0?doors.FirstOrDefault():doors.FirstOrDefault(o=>o.GameObjectId==trip.Door);
             if(door==null){
-                if(!workshop&&SameEstate(outside,trip.Destination)&&trip.Door==0){
+                if (yardLanding is {} landing && SameEstate(outside,trip.Destination) && trip.Door==0)
+                {
+                    if (Vector3.DistanceSquared(self.Position,landing)>1f)
+                    {
+                        if (!IndependentWalk(landing,.6f,now,allowFlight:false,geometryOnly:true)) return;
+                    }
+                }
+                else if(yardLanding == null && !workshop&&SameEstate(outside,trip.Destination)&&trip.Door==0){
                     // Some entrances only become targetable farther inside the yard.
                     // Scan again every frame and hand off immediately when the door appears.
                     if(trip.Forward!=null||EstateTravelCommand.CanExtendEntry(true,trip.EntrySteps,trip.DoorRevealSteps)){
@@ -246,7 +284,7 @@ public sealed partial class Plugin
             }
             trip.DoorMissingSince=default;
             if(trip.Forward!=null){StopIndependentWalk("House entrance available");trip.Forward=null;}
-            if(trip.Door==0&&doors.Length>1&&Vector3.Distance(doors[1].Position,self.Position)-Vector3.Distance(door.Position,self.Position)<3)
+            if(trip.Door==0&&doors.Length>1&&Vector3.Distance(doors[1].Position,entranceOrigin)-Vector3.Distance(door.Position,entranceOrigin)<3)
                 throw new InvalidOperationException("Multiple entrances are equally close. Move nearer the correct door and retry.");
             trip.Door=door.GameObjectId;
             if(!TargetWithinInteractionRange(door)){
