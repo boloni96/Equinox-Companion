@@ -1,4 +1,5 @@
 using System.Numerics;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using Dalamud.Hooking;
 using Dalamud.Game.ClientState.Conditions;
 using System.Runtime.InteropServices;
@@ -6,6 +7,20 @@ using FFXIVClientStructs.FFXIV.Client.Game.Control;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
+    private DateTimeOffset navigationArrivalReadyAt;
+    private const string ArrivalWaitStatus="Waiting for teleport arrival before navigating";
+
+    private unsafe bool NavigationArrivalPending(DateTimeOffset now)
+    {
+        var loading=Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51];
+        if(!loading && Player.IsLoaded){
+            var teleport=Telepo.Instance();
+            loading=teleport!=null && teleport->ActiveTeleportRequest;
+        }
+        if(loading) navigationArrivalReadyAt=now.AddSeconds(1);
+        return loading || now<navigationArrivalReadyAt;
+    }
+
     private CollisionRouteSearch? independentSearch;
     private NavigationSearchDiagnostic? independentLastSearchDiagnostic;
     private EntranceForwardProgress? independentEntranceForward;
@@ -157,6 +172,7 @@ public sealed partial class Plugin
     }
     private unsafe bool IndependentWalk(Vector3 destination,float range,DateTimeOffset now,bool allowFlight=true,bool preferFlight=false,bool directOnly=false,float directDistance=4,Dalamud.Game.ClientState.Objects.Types.IGameObject? interactionTarget=null,bool geometryOnly=false,bool useInteractionRegion=false,bool objectRangeArrival=false,bool escortWaypoint=false)
     {
+        if(NavigationArrivalPending(now)){independentWalkStatus=ArrivalWaitStatus;return false;}
         if(Objects.LocalPlayer is not {} self)return false;
         if(!FlightActive&&interactionTarget!=null&&GameWalkingCollision.Available()&&StopAtInteractionTarget(interactionTarget))return true;
         var interactionRegion=(geometryOnly||useInteractionRegion)&&interactionTarget!=null;
@@ -239,6 +255,11 @@ public sealed partial class Plugin
     }
     private unsafe void UpdateIndependentWalk(DateTimeOffset now)
     {
+        if(NavigationArrivalPending(now)){
+            if(FlightActive || independentSearch!=null || independentPath!=null || independentEntranceForward!=null || independentRetryAt!=default)
+                StopIndependentWalk(ArrivalWaitStatus,true);
+            return;
+        }
         if(GameWalkingCollision.Available()&&independentInteractionTarget!=0&&Player.ContentId==independentCharacter&&Client.TerritoryType==independentTerritory&&
             StopAtInteractionTarget(Objects.FirstOrDefault(x=>x.GameObjectId==independentInteractionTarget)))return;
         if(FlightActive){TickIndependentFlight(now);return;}
