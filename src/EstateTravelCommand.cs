@@ -24,7 +24,7 @@ public sealed partial class Plugin
         public DateTimeOffset ActionAt,DoorMissingSince;
         public Vector3? Forward,RecoveryStep;
         public int MovementRetries;
-        public bool TryShortApproach;
+        public bool TryShortApproach, ForwardEntryBlocked;
         public ulong Door;
         public readonly GardenArrivalGate Arrival=new();
     }
@@ -212,9 +212,21 @@ public sealed partial class Plugin
                 bool stalled = trip.Entry!.ForwardStalled(self.Position, now, independentMoving);
                 bool doorInReach = onPlot && Objects.Any(o => o.ObjectKind == ObjectKind.EventObj
                     && o.BaseId is 2002737 or 2002739 && TargetWithinInteractionRange(o));
-                if(stalled && !onPlot)
-                    throw new InvalidOperationException("Forward movement blocked before reaching the requested plot.");
-                if(trip.Entry.Confirm(self.Position,onPlot) || onPlot && (stalled || doorInReach)){
+                if (!trip.ForwardEntryBlocked && (stalled || independentWalkFailure.StartsWith(
+                    "Entrance forward step stopped: Blocked;", StringComparison.Ordinal)))
+                {
+                    trip.ForwardEntryBlocked = true;
+                    StopIndependentWalk("Forward entry blocked · finding the estate entrance");
+                    RecordTravelPrompt("Estate forward entry blocked", new { trip.Destination.Plot, onPlot, position=FollowTravelPosition.From(self.Position) });
+                }
+                if (trip.ForwardEntryBlocked && !onPlot && !trip.Entry.GeometryRoute)
+                {
+                    var landing = NativeGardenInteriorLanding(Client.TerritoryType, trip.Destination.Plot);
+                    if (landing == null) return;
+                    trip.Entry = new OutdoorPlotEntry(Vector3.UnitZ, landing);
+                    estateTravelStatus = "Finding a walkable route into the requested plot";
+                }
+                if(trip.Entry.Confirm(self.Position,onPlot) || onPlot && (trip.ForwardEntryBlocked || doorInReach)){
                     StopIndependentWalk("Forward plot entry complete");trip.Forward=null;trip.Stage=2;
                     return;
                 }else{
