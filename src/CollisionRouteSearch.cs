@@ -400,7 +400,7 @@ public sealed class CollisionRouteSearch
         // Refinement is already restricted to rejected coarse edges. A large
         // artificial cost delays narrow openings behind distant street detours.
         // Keep only a small preference for coarse edges of similar length.
-        var cost=parent.Cost+(narrowApproach?.25f:24f)+Vector3.Distance(parent.Point,point)*(1+3*collision.RoutePenalty(point));
+        var cost=parent.Cost+.25f+Vector3.Distance(parent.Point,point)*(1+3*collision.RoutePenalty(point));
         side.Open.Enqueue(new(key,point,cost,parent),cost+heuristicWeight*Heuristic(point,side.Reverse));
     }
     private Key Address(Vector3 p)=>new((int)MathF.Round((p.X-origin.X)/spacing),(int)MathF.Round(p.Y*4),(int)MathF.Round((p.Z-origin.Z)/spacing));
