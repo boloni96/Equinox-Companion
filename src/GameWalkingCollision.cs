@@ -3,6 +3,8 @@ using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
 using GameFramework=FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
 namespace EquinoxCompanion;
 
+internal sealed class CollisionGeometryLoadingException() : InvalidOperationException("Waiting for collision geometry to finish loading.") { }
+
 // All native queries run on the framework thread. No native pointers enter a worker.
 internal sealed class GameWalkingCollision:IWalkingCollision
 {
@@ -69,7 +71,7 @@ internal sealed class GameWalkingCollision:IWalkingCollision
     private static unsafe void Ready()
     {
         var f=GameFramework.Instance();var c=f==null?null:f->BGCollisionModule;
-        if(c==null||c->ShuttingDown||c->LoadInProgressCounter>0)throw new InvalidOperationException("Waiting for collision geometry to finish loading.");
+        if(c==null||c->ShuttingDown||c->LoadInProgressCounter>0)throw new CollisionGeometryLoadingException();
     }
     private unsafe bool Hit(Vector3 origin,Vector3 direction,float distance,out RaycastHit hit,int materialMask=WalkingCollisionFilter.Support)
     {
@@ -77,7 +79,7 @@ internal sealed class GameWalkingCollision:IWalkingCollision
         if(groundCache!=null&&rayCache.TryGetValue(key,out var saved)){CacheHits++;hit=saved.Hit;return saved.Found;}
         if(sliceDeadline!=0&&System.Diagnostics.Stopwatch.GetTimestamp()>=sliceDeadline)throw new NavigationSliceExpiredException();
         var framework=GameFramework.Instance();var module=framework==null?null:framework->BGCollisionModule;
-        if(module==null)throw new InvalidOperationException("Collision geometry is unavailable.");
+        if(module==null||module->ShuttingDown||module->LoadInProgressCounter>0)throw new CollisionGeometryLoadingException();
         int* flags=stackalloc int[4]{materialMask,0,0,0};
         var result=default(RaycastHit);
         NativeQueries++;var found=module->RaycastMaterialFilter(&result,&origin,&direction,distance,1,flags);hit=result;
