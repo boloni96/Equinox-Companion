@@ -73,6 +73,21 @@ internal static class SubmarineVoyagePolicy
         (142, 140), (143, 142), (144, 143), (145, 141), (147, 144), (149, 144),
     ];
 
+    internal static readonly byte[] SlotSectors = [10, 15, 20];
+
+    // Follow the discovery chain back to the closest sector the FC can sail to.
+    internal static byte SlotProgressStop(byte milestone, uint rank, Func<byte,bool> unlocked, Func<uint,int> requiredRank)
+    {
+        if (milestone == 0 || requiredRank(milestone) > rank) return 0;
+        var stop = milestone;
+        while (!unlocked(stop))
+        {
+            stop = Array.Find(DiscoveryRoutes, edge => edge.Child == stop).Parent;
+            if (stop == 0) return 0;
+        }
+        return stop;
+    }
+
     internal static byte[] ForecastSectors(IEnumerable<byte> recorded,IEnumerable<int> visited) =>
         recorded.Concat(visited.Where(id=>id is >0 and <=255).Select(id=>(byte)id))
             .Append((byte)1).Append((byte)2).Where(id=>id>0).Distinct().Order().ToArray();

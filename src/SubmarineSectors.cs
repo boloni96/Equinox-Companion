@@ -79,7 +79,7 @@ public sealed partial class Plugin
         return SubmarineVoyagePolicy.FastestOrder(points, port.RowId, range, (a,b) => FleetLeg(sheet.GetRow(a),sheet.GetRow(b),speed));
     }
 
-    private sealed record VoyageSuggestion(uint Id, string Sector, string Goal, bool NewMap, int Experience, int Seconds);
+    private sealed record VoyageSuggestion(uint Id, string Sector, string Goal, bool NewMap, bool SlotGoal, int Experience, int Seconds);
 
     private DateTimeOffset nextFleetUnlockRead;
     private string? lastFleetUnlockFc;
@@ -98,13 +98,15 @@ public sealed partial class Plugin
     }
 
     private List<VoyageSuggestion> BuildFleetSuggestions(uint rank, string mode, params ushort[] parts) =>
-        BuildFleetSuggestions(rank, mode, HousingManager.IsSubmarineExplorationUnlocked, parts);
+        BuildFleetSuggestions(rank, mode, HousingManager.IsSubmarineExplorationUnlocked, SubmarineVoyagePolicy.SlotSectors.FirstOrDefault(id => !HousingManager.IsSubmarineExplorationExplored(id)), parts);
 
-    private List<VoyageSuggestion> BuildFleetSuggestions(uint rank, string mode, Func<byte,bool> unlocked, ushort[] parts)
+    private List<VoyageSuggestion> BuildFleetSuggestions(uint rank, string mode, Func<byte,bool> unlocked, byte milestone, ushort[] parts)
     {
         var stats = FleetStats(rank, parts);
         var sheet = DataManager.GetExcelSheet<SubmarineExploration>();
         var ports = sheet.Where(s => s.StartingPoint).ToDictionary(s => s.Map.RowId);
+        var slotStop = mode == "Level up + unlock"
+            ? SubmarineVoyagePolicy.SlotProgressStop(milestone, rank, unlocked, id => Sector(id).RankReq) : 0;
         var options = new List<VoyageSuggestion>();
         foreach (var s in sheet)
         {
@@ -117,11 +119,16 @@ public sealed partial class Plugin
             var nextMap = children.FirstOrDefault(c => c.Map.RowId != s.Map.RowId);
             var goal = nextMap.RowId != 0 ? "Next map · " + nextMap.Map.Value.Name.ToString() :
                 string.Join(", ", children.Select(c => c.Destination.ToString()));
+            if (s.RowId == slotStop)
+            {
+                int slot = Array.IndexOf(SubmarineVoyagePolicy.SlotSectors, milestone) + 2;
+                goal = s.RowId == milestone ? $"Submarine slot {slot}" : $"{Sector(milestone).Location} path · submarine slot {slot}";
+            }
             var seconds = 43200 + leg.Seconds + (int)(s.SurveyDurationmin * 4200.0 / stats.Speed);
-            options.Add(new(s.RowId,s.Destination.ToString(),goal,nextMap.RowId != 0,(int)s.ExpReward,seconds));
+            options.Add(new(s.RowId,s.Destination.ToString(),goal,nextMap.RowId != 0,s.RowId == slotStop,(int)s.ExpReward,seconds));
         }
         bool unlock = mode == "Level up + unlock";
-        return options.OrderByDescending(s => unlock && s.NewMap).ThenByDescending(s => unlock && s.Goal.Length > 0)
+        return options.OrderByDescending(s => s.SlotGoal).ThenByDescending(s => unlock && s.NewMap).ThenByDescending(s => unlock && s.Goal.Length > 0)
             .ThenByDescending(s => s.Experience).ThenBy(s => s.Seconds).ThenBy(s => s.Id).ToList();
     }
 

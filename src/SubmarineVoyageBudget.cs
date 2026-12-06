@@ -73,6 +73,8 @@ public sealed partial class Plugin
         var visited=(observed?.FcId==character.FcId ? observed.Submarines.SelectMany(s=>s.Route.Select(id=>(int)id)) : Enumerable.Empty<int>())
             .Concat(cache?.Data.FcId==character.FcId ? cache.Data.Submarines.SelectMany(s=>s.Route) : Enumerable.Empty<int>());
         var unlocked=SubmarineVoyagePolicy.ForecastSectors(recorded,visited);
+        var slots = observed?.Slots ?? cache?.Data.Slots;
+        byte milestone = slots is >= 1 and <= 3 ? SubmarineVoyagePolicy.SlotSectors[slots.Value - 1] : (byte)0;
         bool partialMap=!recorded.Any(id=>id>0);
         if(partialMap) assumptions.Add("FC map unrecorded. Estimate uses the two starting sectors and any stops recorded on this FC’s voyages.");
         foreach (var name in names)
@@ -98,13 +100,13 @@ public sealed partial class Plugin
                 var plan = ResolveVoyagePlan(mode);
                 if (bags?.Ceruleum is not int bagFuel) return Pending("Character inventory has not been recorded.");
                 int available = bagFuel + tanks;
-                var key = $"{partialMap}/{mode}/{rank}/{string.Join(",",parts)}/{string.Join(",",plan)}/{Convert.ToHexString(unlocked)}/{available}";
+                var key = $"{partialMap}/{milestone}/{mode}/{rank}/{string.Join(",",parts)}/{string.Join(",",plan)}/{Convert.ToHexString(unlocked)}/{available}";
                 if (!budgetRoutes.TryGetValue(key, out var forecast))
                 {
                     var stats = FleetStats((uint)rank, parts);
                     var sectors = unlocked.ToHashSet();
                     if (mode is "Level up" or "Level up + unlock")
-                        forecast = SuggestFleetRoute(BuildFleetSuggestions((uint)rank, mode, sectors.Contains, parts), stats.Speed, stats.Range, available,!partialMap && mode=="Level up + unlock");
+                        forecast = SuggestFleetRoute(BuildFleetSuggestions((uint)rank, mode, sectors.Contains, milestone, parts), stats.Speed, stats.Range, available,!partialMap && mode=="Level up + unlock");
                     else
                         forecast = plan.Length is >= 1 and <= 5 && AvailableRoute(plan, rank, sectors.Contains)
                             ? OrderFleetRoute(plan, stats.Speed, stats.Range) : [];

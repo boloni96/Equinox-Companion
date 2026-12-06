@@ -23,6 +23,14 @@ internal static class SubmarineVoyageTests
             SubmarineVoyagePolicy.CurrentUnlockTargets(1,1,starter.Contains,_=>4).Any() ||
             !SubmarineVoyagePolicy.CurrentUnlockTargets(1,4,starter.Contains,_=>4).SequenceEqual(new uint[]{3}))
             throw new Exception("Estimate from starter and observed sectors; pursue a new destination when its rank becomes usable.");
+        var known = new HashSet<byte> { 1, 2, 5 };
+        int Rank(uint id) => id switch { 10 => 20, 15 => 30, 20 => 40, _ => 1 };
+        byte Stop(byte sector, uint rank) => SubmarineVoyagePolicy.SlotProgressStop(sector, rank, known.Contains, Rank);
+        if (Stop(0, 90) != 0 || Stop(10, 19) != 0 || Stop(10, 20) != 5 || Stop(15, 29) != 0 || Stop(20, 39) != 0)
+            throw new Exception("Only prioritize the slot path once the submarine meets its milestone rank.");
+        known.UnionWith([10, 14, 15, 19]);
+        if (Stop(10, 20) != 10 || Stop(15, 30) != 15 || Stop(20, 40) != 19)
+            throw new Exception("Survey the milestone itself or advance from the closest available prerequisite.");
         var floater = new SharedCharacter("f","Floater","Golem","","","MAIN",[],FcMember:true,FcId:"1");
         var regular = floater with { Id="r", Name="Regular", Account="ALT", FcMaster=true };
         if (new[] { floater, regular }.OrderBy(SubmarineVoyagePolicy.RoleOrder).First().Id != regular.Id)
