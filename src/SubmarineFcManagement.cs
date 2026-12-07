@@ -19,7 +19,7 @@ public sealed partial class Plugin
     private FloaterCheck[] floaterChecks=[];
     private readonly Dictionary<FcCoverageRow,(string Label,bool Ready,bool Unknown)> fcReadiness=new();
     private static readonly string[] CoverageFilters=["Missing floaters","Covered","No Journal master","Needs verification","Optional backups","All FCs","Floater checklist","FC readiness"];
-    private (string Direction,int Missing,int Covered,int Unknown,int Ready)[] coverageTotals=[];
+    private Dictionary<string,string> coverageSummaries=new();
     private string[] coverageFilterLabels=CoverageFilters;
     private FleetView? coverageView;
     private FcCoverageRow[] coverageRows=[];
@@ -106,20 +106,24 @@ public sealed partial class Plugin
                 string label=ready.Length>0?"Ready · "+string.Join(", ",ready):unknown?"Readiness unverified":"None ready";
                 fcReadiness[row]=(label,ready.Length>0,unknown);
             }
-            coverageRows=coverageRows.OrderBy(r=>fcReadiness[r].Ready).ThenBy(r=>r.Direction).ThenBy(r=>r.World).ThenBy(r=>r.Name).ToArray();
-            coverageTotals=coverageRows.Where(r=>r.Masters.Length==1 && r.Status!=FcCoverage.Optional)
-                .GroupBy(r=>r.Direction).Select(g=>(g.Key,g.Count(r=>r.Status==FcCoverage.Missing),
-                    g.Count(r=>r.Status==FcCoverage.Covered),g.Count(r=>r.Status==FcCoverage.Unverified),g.Count(r=>fcReadiness[r].Ready))).ToArray();
+            coverageRows=coverageRows.OrderBy(r=>r.Direction).ThenBy(r=>fcReadiness[r].Ready).ThenBy(r=>r.World).ThenBy(r=>r.Name).ToArray();
+            coverageSummaries=coverageRows.GroupBy(r=>r.Direction).ToDictionary(g=>g.Key,g=>
+            {
+                if(g.All(r=>r.Masters.Length!=1))
+                    return $"{g.Count(r=>r.Masters.Length==0)} without a Journal master · {g.Count(r=>r.Masters.Length>1)} conflicting master records";
+                int present=g.Count(r=>r.Floaters.Length>0);
+                int missing=g.Count(r=>r.Status==FcCoverage.Missing || r.Status==FcCoverage.Optional && r.Floaters.Length==0);
+                int unknown=g.Count(r=>r.Status==FcCoverage.Unverified);
+                int readinessUnknown=g.Count(r=>r.Floaters.Length>0 && !fcReadiness[r].Ready && fcReadiness[r].Unknown);
+                return $"{g.Count(r=>fcReadiness[r].Ready)}/{g.Count()} FCs ready\n{present} with a floater · {missing} missing"+
+                    (unknown>0?$"\n{unknown} need membership verification":"")+
+                    (readinessUnknown>0?$"\n{readinessUnknown} need readiness verification":"");
+            });
             coverageFilterLabels=[..new[]{FcCoverage.Missing,FcCoverage.Covered,FcCoverage.NoJournalMaster,FcCoverage.Unverified,FcCoverage.Optional}
                 .Select((status,i)=>$"{CoverageFilters[i]} ({coverageRows.Count(r=>r.Status==status)})"),"All FCs",$"Floater checklist ({floaterChecks.Count(c=>!c.Ready)} to check)","FC readiness"];
             coverageView=view;
         }
         if(coverageRows.Length==0){ ImGui.TextWrapped("No FCs recorded in the paired Journal yet."); return; }
-        foreach(var pair in coverageTotals)
-        {
-            ImGui.TextWrapped($"{pair.Direction}   {pair.Missing} missing · {pair.Covered} with a floater · {pair.Ready}/{pair.Missing+pair.Covered+pair.Unknown} FCs ready"+
-                (pair.Unknown>0?$" · {pair.Unknown} to verify":""));
-        }
         var width=ImGui.GetContentRegionAvail().X;
         ImGui.SetNextItemWidth(Math.Min(width,ImGui.GetFontSize()*11));
         if(ImGui.BeginCombo("##coverage-filter",coverageFilterLabels[coverageFilter]))
@@ -151,13 +155,28 @@ public sealed partial class Plugin
             return;
         }
         string lastGroup="";
-        bool any=false;
+        bool groupOpen=false, any=false;
         foreach(var row in coverageRows)
         {
             if(filter.HasValue && filter!=row.Status) continue;
             if(query.Length>0 && !Match(row.Name) && !Match(row.World) && !Match(row.Id) && !Match(row.Direction) &&
                 !row.Members.Any(m=>Match(m.Label))) continue;
             any=true;
+            if(lastGroup!=row.Direction)
+            {
+                lastGroup=row.Direction;
+                // Search has its own expansion state so clearing it restores the browsing view.
+                var flags=query.Length>0?ImGuiTreeNodeFlags.DefaultOpen:ImGuiTreeNodeFlags.None;
+                groupOpen=ImGui.CollapsingHeader(row.Direction+"###fc-group-"+(query.Length>0?"search-":"browse-")+row.Direction,flags);
+                if(ImGui.IsItemHovered())
+                {
+                    ImGui.BeginTooltip();
+                    ImGui.TextUnformatted(row.Direction);
+                    ImGui.TextUnformatted(coverageSummaries[row.Direction]);
+                    ImGui.EndTooltip();
+                }
+            }
+            if(!groupOpen) continue;
             var (label,color)=row.Status switch
             {
                 FcCoverage.Missing=>("Missing floater",new Vector4(1,.46f,.45f,1)),
@@ -172,7 +191,6 @@ public sealed partial class Plugin
                 label=(row.Status==FcCoverage.Optional?"Backup present":"Floater present")+" · "+readiness.Label;
                 color=readiness.Ready?new Vector4(.45f,.86f,.57f,1):readiness.Unknown?new Vector4(.73f,.76f,.8f,1):new Vector4(1,.46f,.45f,1);
             }
-            if(lastGroup!=row.Direction){ ImGui.TextDisabled(row.Direction);lastGroup=row.Direction; }
             ImGui.PushID(row.Id+"/"+row.Direction);
             ImGui.PushStyleColor(ImGuiCol.Text,color);
             var title=$"{row.Name} · {row.World}"+(filter==null || row.Floaters.Length>0 || row.Status==FcCoverage.Optional?$" · {label}":"");
