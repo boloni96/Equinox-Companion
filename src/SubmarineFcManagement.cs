@@ -160,6 +160,7 @@ public sealed partial class Plugin
         ImGui.BeginChild("fc-coverage-results",Vector2.Zero,false);
         FcCoverage? filter=coverageFilter switch {0=>FcCoverage.Missing,1=>FcCoverage.Covered,
             2=>FcCoverage.NoJournalMaster,3=>FcCoverage.Unverified,4=>FcCoverage.Optional,_=>null};
+        var actor=Player.IsLoaded?ReadActor():null;
         string query=coverageSearch.Trim();
         bool Match(string value)=>value.Contains(query,StringComparison.OrdinalIgnoreCase);
         if(coverageFilter==6)
@@ -170,6 +171,7 @@ public sealed partial class Plugin
                 ImGui.TextWrapped(check.Member.Label+" · "+check.Company+" · "+check.World);
                 ImGui.TextColored(check.Ready?new Vector4(.45f,.86f,.57f,1):new Vector4(1,.8f,.5f,1),check.Ready?"Ready":"Needs attention");
                 ImGui.TextWrapped(check.Details);
+                DrawFcCharacterSwitch(check.Member,actor);
                 ImGui.Separator();
             }
             ImGui.EndChild();
@@ -221,7 +223,7 @@ public sealed partial class Plugin
             ImGui.PopStyleColor();
             if(expanded)
             {
-                DrawFcMembers(row);
+                DrawFcMembers(row,actor);
                 ImGui.TreePop();
             }
             else if(ImGui.IsItemHovered())
@@ -230,7 +232,7 @@ public sealed partial class Plugin
                 ImGui.PushTextWrapPos(ImGui.GetFontSize()*30);
                 ImGui.TextColored(color,label);
                 ImGui.TextWrapped(row.Direction);
-                DrawFcMembers(row,preview:true);
+                DrawFcMembers(row,actor,preview:true);
                 ImGui.PopTextWrapPos();
                 ImGui.EndTooltip();
             }
@@ -282,7 +284,19 @@ public sealed partial class Plugin
         string details=string.Join(" · ",checks.Select(c=>c.Name+" "+(c.Value switch {true=>"✓",false=>"missing",null=>"unverified"})));
         return new(m,company,world,details,checks.All(c=>c.Value==true),checks.Any(c=>c.Value==null) && checks.All(c=>c.Value!=false));
     }
-    private void DrawFcMembers(FcCoverageRow row,bool preview=false)
+    private void DrawFcCharacterSwitch(FcMemberRow member,Actor? actor)
+    {
+        var character=member.Character;
+        if(actor!=null && CharacterTravelPolicy.IsCurrent(character,actor))
+        {
+            ImGui.TextDisabled("Current character");
+            return;
+        }
+        ImGui.PushID(character.Id);
+        DrawCharacterTravel(character,false);
+        ImGui.PopID();
+    }
+    private void DrawFcMembers(FcCoverageRow row,Actor? actor,bool preview=false)
     {
         var access=LatestFcAccess(row.Members,row.Id);
         string Capabilities(FcMemberRow m)
@@ -296,10 +310,7 @@ public sealed partial class Plugin
             string Can(string right)=>ObservedRight(rank,right) switch {true=>"yes",false=>"no",null=>"unverified"};
             return $" · {rank.Name} · Deploy {Can("Voyage deployment/recall")} · Collect {Can("Voyage finalization")} · Plant {Can("Planting")} · Harvest {Can("Harvesting")}";
         }
-        var members=row.Masters.Select(m=>"FC master · "+m.Label+Capabilities(m))
-            .Concat(row.Floaters.Select(m=>"Floater · "+m.Label+" · "+(CharacterTeleport(m.Character) switch {true=>"Teleport unlocked", false=>"Teleport locked", null=>"Teleport not observed for this character"})+Capabilities(m)))
-            .Concat(row.Members.Except(row.Masters).Except(row.Floaters)
-                .Select(m=>SharedCharacterGrouping.Group(m.Character)+" · "+m.Label+Capabilities(m)));
+        var members=row.Masters.Concat(row.Floaters).Concat(row.Members.Except(row.Masters).Except(row.Floaters));
         int shown=0;
         foreach(var member in members)
         {
@@ -308,7 +319,13 @@ public sealed partial class Plugin
                 ImGui.TextDisabled($"Expand for {row.Members.Length-shown} more.");
                 break;
             }
-            ImGui.TextWrapped(member);
+            bool floater=row.Floaters.Contains(member);
+            string role=row.Masters.Contains(member)?"FC master":floater?"Floater":SharedCharacterGrouping.Group(member.Character);
+            string teleport=floater?CharacterTeleport(member.Character) switch {
+                true=>" · Teleport unlocked",false=>" · Teleport locked",null=>" · Teleport not observed for this character"
+            }:"";
+            ImGui.TextWrapped(role+" · "+member.Label+teleport+Capabilities(member));
+            if(!preview) DrawFcCharacterSwitch(member,actor);
             shown++;
         }
         if(!preview && access!=null && ImGui.TreeNode("Game roster & rank permissions"))
