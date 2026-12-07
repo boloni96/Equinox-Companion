@@ -1,6 +1,6 @@
 using System.Numerics;
 namespace EquinoxCompanion;
-internal sealed record RememberedWalkingRoute(uint Territory,Vector3 Goal,float Range,Vector3[] Points);
+internal sealed record RememberedWalkingRoute(uint Territory,Vector3 Goal,float Range,Vector3[] Points,bool Manual=false);
 internal static class VerifiedWalkingOpening
 {
     public static Vector3[] ShortDirect(IWalkingCollision collision,Vector3 start,Vector3 goal,float maxDistance=4){

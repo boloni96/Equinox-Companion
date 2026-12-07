@@ -147,6 +147,10 @@ internal static class SubmarineVoyageTests
             Search([22],7,44500,6).Length != 0 || Search([99],7,50000,6).Length != 0)
             throw new Exception("Best EXP must respect departure time, fuel, range, stop order and required sectors.");
 
+        var bagReward = new VoyageBagReward(10,4);
+        if (bagReward.Available(12)!=2 || bagReward.Available(20)!=4 || bagReward.Available(9)!=0)
+            throw new Exception("Voyage deposits preserve preexisting stock and never exceed the confirmed award.");
+
         VoyageLootStop[] samples = [new(1,new(){[10]=2}),new(1,new(){[20]=1}),new(2,new(){[10]=3})];
         var recorded = samples.ToLookup(s=>s.Sector);
         var estimate = SubmarineVoyagePolicy.EstimateLoot([1,2],recorded,id=>id==10?100:10,id=>id==20?1000:0);

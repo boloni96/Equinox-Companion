@@ -79,6 +79,10 @@ public sealed partial class Plugin
                 SaveConfiguration();
             }
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("During a workshop visit, withdraw up to the bag reserves below, or enough for the current voyage or repair. Uses this FC’s permitted item tabs.");
+            var deposit=config.DepositVoyageRewardsWhenFull;
+            if(ImGui.Checkbox("Entrust voyage rewards to FC chest when bags need space",ref deposit)){
+                config.DepositVoyageRewardsWhenFull=deposit; SaveConfiguration();
+            }
             var register = config.AutoRegisterSubmarines;
             if (ImGui.Checkbox("Register new submarines automatically", ref register))
             {

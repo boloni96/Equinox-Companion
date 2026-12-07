@@ -34,6 +34,17 @@ public sealed partial class Plugin
         RefreshFleetBudget(now);
         ReleaseFleetChest(run);
         if (workshopWalking) { StopIndependentWalk("FC chest restock ended"); workshopWalking = false; }
+        if(run.Depositing){
+            run.Depositing=false;
+            if(!FleetBagsLoaded()){
+                SkipFleetVessel(run,"Insufficient bag space after FC chest deposit · "+reason);
+                return;
+            }
+            LogVoyage(run.Vessel,(EventExchangeHasSpace(run.RequiredSlots)?"Bag space verified":"Checking remaining voyage rewards and space")+" · "+reason);
+            run.Step=FleetStep.Panel;run.Deadline=now.AddSeconds(50);fleetNext=now.AddSeconds(1);
+            fleetMessage="Returning to collect "+run.Vessel;
+            return;
+        }
         var counts = new List<string>();
         bool missing = false;
         foreach (var (id, goal) in run.RestockGoals)
@@ -57,7 +68,7 @@ public sealed partial class Plugin
         var fc = InfoProxyFreeCompany.Instance();
         if (fc == null || !ulong.TryParse(run.Fc, out var expected) || fc->Id != expected || Player.CurrentWorld.RowId != Player.HomeWorld.RowId)
         { EndFleet("FC identity changed."); return; }
-        if (!config.RestockSubmarinesFromChest)
+        if (run.Depositing ? !config.DepositVoyageRewardsWhenFull : !config.RestockSubmarinesFromChest)
         { FinishFleetRestock(run, now, "FC chest restocking disabled"); return; }
         if (run.RestockStarted)
         {
@@ -67,11 +78,14 @@ public sealed partial class Plugin
         }
         if (chestRunning || localStorageRunning || workshopCombinedStage != 0)
         { FinishFleetRestock(run, now, "Another storage operation is active"); return; }
+        if(run.Depositing && SellerAddon("AirShipExplorationResult")!=null){
+            CloseSellerAddon("AirShipExplorationResult");fleetNext=now.AddSeconds(1);return;
+        }
         if (!CloseFleetMenus(now)) return;
         if (SellerAddon("FreeCompanyChest") != null)
         {
             retrievalError = "";
-            StartChest(0, explicitGoals:run.RestockGoals, explicitPages:[20000,20001,20002,20003,20004], explicitQuality:RetrievalQuality.Any);
+            StartChest(run.Depositing?4:0, explicitGoals:run.RestockGoals, explicitPages:[20000,20001,20002,20003,20004], explicitQuality:run.Depositing?run.DepositQuality:RetrievalQuality.Any);
             if (!chestRunning) { FinishFleetRestock(run, now, retrievalError); return; }
             fleetChestTransfer = run.RestockOpened = run.RestockStarted = true;
             return;
