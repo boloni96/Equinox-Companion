@@ -10,12 +10,12 @@ public sealed partial class Plugin
         public string Label => $"{Character.Name} · {Person.Name} / {Character.Account}";
     }
 
-    private enum FcCoverage { Missing, Unverified, NoJournalMaster, Covered }
+    private enum FcCoverage { Missing, Unverified, NoJournalMaster, Covered, Optional }
     private sealed record FcCoverageRow(string Id, string Name, string World, string Direction, FcCoverage Status,
         FcMemberRow[] Masters, FcMemberRow[] Floaters, FcMemberRow[] Members);
     private string coverageSearch="";
     private int coverageFilter;
-    private static readonly string[] CoverageFilters=["Missing floaters","Covered","No Journal master","Needs verification","All FCs"];
+    private static readonly string[] CoverageFilters=["Missing floaters","Covered","No Journal master","Needs verification","Optional backups","All FCs"];
     private (string Direction,int Missing,int Covered,int Unknown)[] coverageTotals=[];
     private string[] coverageFilterLabels=CoverageFilters;
     private FleetView? coverageView;
@@ -41,21 +41,40 @@ public sealed partial class Plugin
             var name=new[]{view.Index.Direct.GetValueOrDefault(id)?.FcName,cached?.FcName,house?.FcName}.FirstOrDefault(n=>!string.IsNullOrWhiteSpace(n) && n!="Free Company" && n!=id)??$"FC {id}";
             var world=listed.Select(m=>m.Character.World).Append(house?.World??"").Append(cached?.World??"").FirstOrDefault(w=>w.Length>0)??"";
             var floaters=listed.Where(m=>SharedCharacterGrouping.Group(m.Character)=="Floaters").ToArray();
-            if(masters.Length!=1 || people.Length<2)
+            if(masters.Length!=1)
             {
                 var status=masters.Length==0 ? FcCoverage.NoJournalMaster : FcCoverage.Unverified;
-                rows.Add(new(id,name,world,"Ownership & pairing",status,masters,floaters,listed));
+                rows.Add(new(id,name,world,"Ownership",status,masters,floaters,listed));
                 continue;
             }
-            var owner=masters[0].Person;
-            foreach(var partner in people.Where(p=>p.Id!=owner.Id))
+            var master=masters[0];
+            string ownerLabel=master.Person.Name+" / "+master.Character.Account;
+            foreach(var person in people)
             {
-                var matched=floaters.Where(m=>m.Person.Id==partner.Id).ToArray();
-                bool uncertain=partner.Characters.Any(c=>c.FcMember!=false &&
-                    (c.World.Length==0 || world.Length==0 || string.Equals(c.World,world,StringComparison.OrdinalIgnoreCase)) &&
-                    (!Known(c.FcId) || (c.FcId==id && c.FcMember==null)));
-                var status=matched.Length>0 ? FcCoverage.Covered : uncertain || partner.Characters.Length==0 ? FcCoverage.Unverified : FcCoverage.Missing;
-                rows.Add(new(id,name,world,$"{owner.Name}’s FCs · {partner.Name} floaters",status,masters,matched,listed));
+                bool samePerson=person.Id==master.Person.Id;
+                bool separate=person.SeparateFloaterAccounts ?? (person.Name.Trim().ToUpperInvariant() is "EQUINOX" or "EQUINOX EMPIRE" or "GODDESS");
+                if(!separate && !samePerson){AddRequirement(null,false);continue;}
+                var accounts=(person.Accounts??[]).Select(a=>(Key:a.Id.Length>0?a.Id:a.Name,Name:a.Name))
+                    .Concat(person.Characters.Select(c=>(Key:SharedCharacterGrouping.AccountKey(c),Name:c.Account)))
+                    .Where(a=>a.Key.Length>0).DistinctBy(a=>a.Key);
+                foreach(var account in accounts)
+                {
+                    if(samePerson && account.Key==SharedCharacterGrouping.AccountKey(master.Character))continue;
+                    AddRequirement(account,!separate && samePerson);
+                }
+                void AddRequirement((string Key,string Name)? account,bool optional)
+                {
+                    bool Eligible(SharedCharacter c)=>account==null || SharedCharacterGrouping.AccountKey(c)==account.Value.Key;
+                    var matched=floaters.Where(m=>m.Person.Id==person.Id && Eligible(m.Character)).ToArray();
+                    var candidates=person.Characters.Where(Eligible).ToArray();
+                    bool uncertain=candidates.Any(c=>c.FcMember!=false &&
+                        (c.World.Length==0 || world.Length==0 || string.Equals(c.World,world,StringComparison.OrdinalIgnoreCase)) &&
+                        (!Known(c.FcId) || (c.FcId==id && c.FcMember==null)));
+                    var status=optional ? FcCoverage.Optional : matched.Length>0 ? FcCoverage.Covered :
+                        uncertain || candidates.Length==0 ? FcCoverage.Unverified : FcCoverage.Missing;
+                    var target=person.Name+(account is {} a?" / "+a.Name:"");
+                    rows.Add(new(id,name,world,$"{ownerLabel} FCs · {target} "+(optional?"backup":"floaters"),status,masters,matched,listed));
+                }
             }
         }
         return rows.OrderBy(r=>r.Status).ThenBy(r=>r.Direction).ThenBy(r=>r.World).ThenBy(r=>r.Name).ToArray();
@@ -68,13 +87,10 @@ public sealed partial class Plugin
         if(!ReferenceEquals(coverageView,view))
         {
             coverageRows=BuildFcCoverage(view);
-            coverageTotals=view.Roster.People.SelectMany(owner=>view.Roster.People.Where(p=>p.Id!=owner.Id).Select(partner=>{
-                var direction=$"{owner.Name}’s FCs · {partner.Name} floaters";
-                var rows=coverageRows.Where(r=>r.Direction==direction).ToArray();
-                return (direction,rows.Count(r=>r.Status==FcCoverage.Missing),rows.Count(r=>r.Status==FcCoverage.Covered),
-                    rows.Count(r=>r.Status==FcCoverage.Unverified));
-            })).ToArray();
-            coverageFilterLabels=[..new[]{FcCoverage.Missing,FcCoverage.Covered,FcCoverage.NoJournalMaster,FcCoverage.Unverified}
+            coverageTotals=coverageRows.Where(r=>r.Masters.Length==1 && r.Status!=FcCoverage.Optional)
+                .GroupBy(r=>r.Direction).Select(g=>(g.Key,g.Count(r=>r.Status==FcCoverage.Missing),
+                    g.Count(r=>r.Status==FcCoverage.Covered),g.Count(r=>r.Status==FcCoverage.Unverified))).ToArray();
+            coverageFilterLabels=[..new[]{FcCoverage.Missing,FcCoverage.Covered,FcCoverage.NoJournalMaster,FcCoverage.Unverified,FcCoverage.Optional}
                 .Select((status,i)=>$"{CoverageFilters[i]} ({coverageRows.Count(r=>r.Status==status)})"),"All FCs"];
             coverageView=view;
         }
@@ -98,7 +114,7 @@ public sealed partial class Plugin
         ImGui.Separator();
         ImGui.BeginChild("fc-coverage-results",Vector2.Zero,false);
         FcCoverage? filter=coverageFilter switch {0=>FcCoverage.Missing,1=>FcCoverage.Covered,
-            2=>FcCoverage.NoJournalMaster,3=>FcCoverage.Unverified,_=>null};
+            2=>FcCoverage.NoJournalMaster,3=>FcCoverage.Unverified,4=>FcCoverage.Optional,_=>null};
         string query=coverageSearch.Trim();
         bool Match(string value)=>value.Contains(query,StringComparison.OrdinalIgnoreCase);
         string lastGroup="";
@@ -114,12 +130,13 @@ public sealed partial class Plugin
                 FcCoverage.Missing=>("Missing floater",new Vector4(1,.46f,.45f,1)),
                 FcCoverage.Covered=>("Covered",new Vector4(.45f,.86f,.57f,1)),
                 FcCoverage.NoJournalMaster=>("No Journal master",new Vector4(1,.84f,.36f,1)),
+                FcCoverage.Optional=>(row.Floaters.Length>0?"Backup present":"Optional backup missing",new Vector4(.65f,.8f,.94f,1)),
                 _=>("Needs verification",new Vector4(.73f,.76f,.8f,1))
             };
             if(lastGroup!=row.Direction){ ImGui.TextDisabled(row.Direction);lastGroup=row.Direction; }
             ImGui.PushID(row.Id+"/"+row.Direction);
             ImGui.PushStyleColor(ImGuiCol.Text,color);
-            var title=$"{row.Name} · {row.World}"+(filter==null?$" · {label}":"");
+            var title=$"{row.Name} · {row.World}"+(filter==null || row.Status==FcCoverage.Optional?$" · {label}":"");
             bool expanded=ImGui.TreeNodeEx(title+"###fc",ImGuiTreeNodeFlags.SpanAvailWidth);
             ImGui.PopStyleColor();
             if(expanded)
