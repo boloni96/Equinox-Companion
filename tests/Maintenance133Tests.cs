@@ -20,6 +20,10 @@ internal static class Maintenance133Tests
   Check(n.Start==now.AddHours(1)&&n.End==now.AddHours(25),"official PDT date span converts to UTC");
   Check(n.Published==DateTimeOffset.Parse("2026-10-08T10:00:00Z"),"publication used for unknown timing expiry");
   Check(gate.New(n)&&!gate.New(n),"duplicate notices suppressed within login");Check(gate.New(n with{End=n.End!.Value.AddHours(1)}),"schedule revision can notify");
+  var regional=Html("Dec. 7, 2026 2:00 a.m. to Dec. 8, 2026 2:00 a.m. (PST)<br>■Worlds on the Japan, North America, and Europe Data Centers<br>[Date &amp; Time]<br>Dec. 7, 2026 8:00 p.m. to Dec. 8, 2026 2:00 a.m. (PST)").Replace("wrapper\">","wrapper\">■Worlds on the Oceania Data Center<br>");
+  var windows=MaintenanceService.ParseWindows(regional,n.Url);
+  Check(windows.Length==2&&windows[0].End-windows[0].Start==TimeSpan.FromHours(24)&&windows[1].End-windows[1].Start==TimeSpan.FromHours(6),"regional windows retain separate durations");
+  Check(windows[0].Relevant("Sophia","Materia")&&!windows[0].Relevant("Raiden","Light")&&windows[1].Relevant("Rafflesia","Dynamis")&&windows[1].Relevant("Raiden","Light")&&!windows[1].Relevant("Sophia","Materia"),"regional home world matching");
   var winter=MaintenanceService.Parse(Html("Jan. 12, 2027 1:00 a.m. to 5:00 a.m. (PST)"),n.Url);Check(winter.End-winter.Start==TimeSpan.FromHours(4)&&winter.Start!.Value.Hour==9,"PST and same-day time range");
   Check(MaintenanceService.Parse(Html("Schedule to be announced"),n.Url).Start is null,"unknown schedule never fabricated");
   Check(!MaintenanceService.Game("Companion App Maintenance")&&!MaintenanceService.Game("The Lodestone Maintenance")&&MaintenanceService.Game("Gilgamesh World Emergency Maintenance"),"game versus website maintenance");
