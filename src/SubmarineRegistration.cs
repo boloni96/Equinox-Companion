@@ -46,7 +46,7 @@ public sealed partial class Plugin
 
     private unsafe void TickRegistration(FleetRun run, DateTimeOffset now, Action<FleetStep, string> step)
     {
-        if (!config.AutoRegisterSubmarines || CurrentSharedCharacter()?.FcId != run.Fc || !IsVoyagePanel(Targets.Target))
+        if (!config.AutoRegisterSubmarines || CurrentSharedCharacter() is not {} character || character.FcId != run.Fc || !FleetOperator(character).Registration || !IsVoyagePanel(Targets.Target))
         {
             EndFleet("Registration stopped · settings, target or FC changed");
             return;

@@ -210,19 +210,20 @@ public sealed partial class Plugin
         foreach (var fc in members.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0").GroupBy(c => c.FcId))
         {
             if (!config.AutoRegisterSubmarines && !config.VoyageOrders.Any(p => p.Key.StartsWith(fc.Key + "/", StringComparison.Ordinal) && p.Value != "Off")) continue;
-            var access=RecordedFcAccess(fc.Key);
+
             var alternatives=person.Characters.Where(c=>c.FcMember!=false && c.FcId==fc.Key &&
-                FcTaskAccess(c,access,"Voyage deployment/recall","Voyage finalization")==true);
+                FleetOperator(c).VerifiedVoyages);
             var candidates = fc.Concat(alternatives).DistinctBy(c=>c.Id).Where(c => c.Id == current?.Id || (current != null ? GardenServiceAccount(c) >= 0
                 : LoginRelationship(c, source, CharacterSwitchScope(c.Id)) != CharacterLoginRelationship.Unverified)).ToArray();
-            foreach(var c in candidates) readiness[c.Id]=FcTaskAccess(c,access,"Voyage deployment/recall","Voyage finalization");
-            candidates=candidates.Where(c=>readiness[c.Id]!=false).ToArray();
+            candidates=candidates.Where(c=>FleetOperator(c).Voyages).ToArray();
+            foreach(var c in candidates) readiness[c.Id]=FleetOperator(c).VerifiedVoyages;
             if (candidates.Length > 0) stops.AddRange(candidates);
             else LogVoyage("", "Skipped " + fc.First().Name + "'s fleet · no eligible submarine operator on this login");
         }
         if (stops.Count == 0) { fleetMessage = "No configured fleets with a verified login in this selection."; return; }
         fleetTour = new(config.PairingKey, person.Id, person.Name, current, stops
             .OrderByDescending(c=>readiness[c.Id]==true)
+            .ThenByDescending(c=>config.AutoRegisterSubmarines && FleetOperator(c).Registration)
             .ThenByDescending(c=>c.Id==current?.Id)
             .ThenByDescending(c=>c.AccountId==source.AccountId)
             .ThenBy(SubmarineVoyagePolicy.RoleOrder)
@@ -433,7 +434,9 @@ public sealed partial class Plugin
             var view = GetFleetView();
             if (submarineDisplayCache.Busy) { fleetMessage = "Reading recorded voyage timers"; return; }
             var earliest = view?.Index.NextEnabledReturn(target.FcId, name => Order(target.FcId, name) != "Off", now.ToUnixTimeSeconds());
-            var registrationCost = config.AutoRegisterSubmarines ? view?.Index.NextRegistrationCost(target.FcId) : null;
+            var rights = FleetOperator(target);
+            if (!rights.Voyages) { Skip("Submarine operator unavailable"); return; }
+            var registrationCost = config.AutoRegisterSubmarines && rights.Registration ? view?.Index.NextRegistrationCost(target.FcId) : null;
             if (registrationCost is int cost && current?.Id == target.Id && !OwnFleetWorkshop())
             {
                 if (!FleetBagsLoaded()) return;

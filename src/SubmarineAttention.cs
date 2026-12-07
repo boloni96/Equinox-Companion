@@ -1,4 +1,12 @@
 namespace EquinoxCompanion;
+public readonly record struct SubmarineOperatorRights(bool Voyages, bool Registration, bool VerifiedVoyages)
+{
+    public static SubmarineOperatorRights Resolve(bool floater, bool? voyageAccess, bool? registrationAccess)
+    {
+        bool voyages = voyageAccess == true || (!floater && voyageAccess == null);
+        return new(voyages, voyages && registrationAccess == true, voyageAccess == true);
+    }
+}
 public sealed record FleetAttention(int Level,string Text,int OpenSlots=0,bool VoyageComplete=false);
 public static class SubmarineAttention
 {

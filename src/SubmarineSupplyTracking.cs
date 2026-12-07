@@ -17,6 +17,8 @@ public sealed partial class Plugin
         if(suppliesCharacter!=Player.ContentId){suppliesCharacter=Player.ContentId;suppliesReadyAt=now.AddSeconds(10);return;}
         if(now<suppliesReadyAt)return;
         var fcId=CurrentSubmarineFc(actor);if(fcId is null)return;
+        var character=CurrentSharedCharacter();
+        if(character!=null && SharedCharacterGrouping.Group(character)=="Floaters" && !FleetOperator(character).Voyages)return;
         var manager=InventoryManager.Instance();if(manager==null)return;
         int space=0,capacity=0,tanks=0,repairs=0;
         // The four carried bags only: saddlebags, retainers and the FC chest are separate.

@@ -273,7 +273,11 @@ public sealed partial class Plugin
     }
     private FcAccessSnapshot? LatestFcAccess(FcMemberRow[] members,string id)
     {
-        var snapshots=members.Select(m=>m.Character.FcAccess).Prepend(fcAccessCache.GetValueOrDefault(id))
+        return LatestFcAccess(members.Select(m=>m.Character.FcAccess),id);
+    }
+    private FcAccessSnapshot? LatestFcAccess(IEnumerable<FcAccessSnapshot?> observations,string id)
+    {
+        var snapshots=observations.Prepend(fcAccessCache.GetValueOrDefault(id))
             .Where(a=>a?.FcId==id).Select(a=>a!).Distinct().OrderByDescending(a=>a.At).ToArray();
         if(snapshots.Length==0) return null;
         var newest=snapshots[0];
@@ -318,6 +322,7 @@ public sealed partial class Plugin
         foreach(var action in new[]{("Deploy","Voyage deployment/recall"),("Collect","Voyage finalization"),("Plant","Planting"),("Harvest","Harvesting")})
             checks.Add((action.Item1,ObservedRight(rank,action.Item2)));
         string details=string.Join(" · ",checks.Select(c=>c.Name+" "+(c.Value switch {true=>"✓",false=>"unavailable",null=>"unverified"})));
+        details += " · Register/dismantle " + (ObservedRight(rank,"Registration & dismantling") switch { true=>"✓", false=>"unavailable", null=>"unverified" });
         return new(m,company,world,details,checks.All(c=>c.Value==true),checks.Any(c=>c.Value==null) && checks.All(c=>c.Value!=false));
     }
     private void DrawFcCharacterSwitch(FcMemberRow member,Actor? actor)

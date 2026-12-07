@@ -27,7 +27,9 @@ public sealed partial class Plugin
         foreach (var group in person.Characters.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0").GroupBy(c => c.FcId))
         {
             var fc = group.Key;
-            var owner = group.FirstOrDefault(c => c.Id == character.Id) ?? group.First();
+            var operators = group.Where(c => FleetOperator(c).Voyages).ToArray();
+            if (operators.Length == 0) continue;
+            var owner = operators.FirstOrDefault(c => c.Id == character.Id) ?? operators[0];
             var label = $"{owner.Name} @ {owner.World}";
             var direct = view.Index.Direct.GetValueOrDefault(fc);
             var cache = view.Index.CompanyCaches.GetValueOrDefault(fc);
@@ -55,7 +57,7 @@ public sealed partial class Plugin
                 else if (time > 0) Notice(name, time, repair ? "Voyage complete · repair needed" : "Voyage complete", repair ? (ushort)32 : (ushort)43);
                 else Notice(name, 0, repair ? "Repair needed before dispatch" : "Ready for dispatch", repair ? (ushort)32 : (ushort)25);
             }
-            var cost = view.Index.NextRegistrationCost(fc);
+            var cost = operators.Any(c => FleetOperator(c).Registration) ? view.Index.NextRegistrationCost(fc) : null;
             Notice(null, cost ?? 0, cost is int credits ? $"New submarine slot available · {credits} Dive Credit{(credits == 1 ? "" : "s")}" : "", 541);
         }
     }

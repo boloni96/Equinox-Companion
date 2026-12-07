@@ -130,12 +130,14 @@ public sealed partial class Plugin
         var (direct,caches,supplies)=index;
         var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         FleetAttention Attention(SharedCharacter c){
+            var rights=FleetOperator(c);
+            if (!rights.Voyages) return new(0,"Submarine operator unavailable");
             var cache=index.FleetCache(c);
             direct.TryGetValue(c.FcId,out var fleet);if(c.FcMember==false)fleet=null;
             supplies.TryGetValue(c.Id,out var supplied);
-            return SubmarineAttention.Evaluate(fleet?.Submarines.Select(x=>x.ReturnTime).ToArray()??cache?.Data.Submarines.Select(x=>x.ReturnTime).ToArray()??[],fleet?.Submarines.Select(x=>x.NeedsRepair).ToArray()??[],SubmarineSupplyStatus.Select(c.FcId,supplied,caches.GetValueOrDefault(c.Id)),fleet?.Slots,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve);
+            return SubmarineAttention.Evaluate(fleet?.Submarines.Select(x=>x.ReturnTime).ToArray()??cache?.Data.Submarines.Select(x=>x.ReturnTime).ToArray()??[],fleet?.Submarines.Select(x=>x.NeedsRepair).ToArray()??[],SubmarineSupplyStatus.Select(c.FcId,supplied,caches.GetValueOrDefault(c.Id)),rights.Registration ? fleet?.Slots ?? cache?.Data.Slots : null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve);
         }
-        var attention=submarineAttentionCache.Get(index,$"{now}:{config.SubmarineFuelReserve}:{config.SubmarineRepairReserve}:{config.SubmarineSpaceReserve}",Environment.TickCount64,
+        var attention=submarineAttentionCache.Get(index,$"{now}:{fcAccessRevision}:{config.SubmarineFuelReserve}:{config.SubmarineRepairReserve}:{config.SubmarineSpaceReserve}",Environment.TickCount64,
             ()=>people.SelectMany(p=>p.Characters).GroupBy(c=>c.Id).ToDictionary(g=>g.Key,g=>Attention(g.First())));
         var represented=new HashSet<string>();var shown=0;
         int PersonRank(SharedPerson p){var i=config.TabOrder.IndexOf("person:"+p.Id);return i<0?int.MaxValue:i;}
@@ -151,8 +153,8 @@ public sealed partial class Plugin
         foreach(var person in people.OrderBy(PersonRank))
         {
             if(!ImGui.BeginTabItem(person.Name.Replace("##","")+"###submarine-person-"+person.Id))continue;
-            var accounts=submarineAccountCache.Get(index,$"{person.Id}:{Player.ContentId}:{config.HouseCharactersFirst}",Environment.TickCount64,
-                ()=>OrderedSharedCharacters(person).Where(c=>c.FcMember!=false&&(direct.ContainsKey(c.FcId)||index.CompanyCaches.ContainsKey(c.FcId))||caches.ContainsKey(c.Id)||supplies.ContainsKey(c.Id)).GroupBy(SharedCharacterGrouping.AccountKey).ToArray());
+            var accounts=submarineAccountCache.Get(index,$"{person.Id}:{Player.ContentId}:{config.HouseCharactersFirst}:{fcAccessRevision}",Environment.TickCount64,
+                ()=>OrderedSharedCharacters(person).Where(c=>SharedCharacterGrouping.Group(c)!="Floaters" || FleetOperator(c).Voyages).Where(c=>c.FcMember!=false&&(direct.ContainsKey(c.FcId)||index.CompanyCaches.ContainsKey(c.FcId))||caches.ContainsKey(c.Id)||supplies.ContainsKey(c.Id)).GroupBy(SharedCharacterGrouping.AccountKey).ToArray());
             var hasData=accounts.Length>0;
             ImGui.PushID(person.Id);
             ImGui.BeginChild("submarine-person-scroll",System.Numerics.Vector2.Zero);
@@ -208,7 +210,7 @@ public sealed partial class Plugin
                                 ImGui.TextUnformatted("Parts per submarine · " + RegistrationParts);
                                 ImGui.EndTooltip();
                             }
-                            if (registered < 4 && knownSlots > registered)
+                            if (registered < 4 && knownSlots > registered && FleetOperator(c).Registration)
                                 ImGui.TextWrapped($"Register slot {registered + 1} with {RegistrationCredits(registered)} and {RegistrationParts}.");
 
                             foreach(var name in names)
