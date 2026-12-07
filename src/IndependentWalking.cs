@@ -434,6 +434,8 @@ public sealed partial class Plugin
                     independentPath=null;independentWalkedPoints.Clear();independentWalkedPoints.Add(self.Position);independentPlanningSince=now;independentPhaseTimer.SetPlanning(true,now);
                     independentSearch=CreateIndependentSearch(self.Position,independentGoal,independentRange);
                     RecordTravelPrompt("Navigation backtrack complete",new{run=independentNavigationRun,position=FollowTravelPosition.From(self.Position)});
+                    if ((independentInteractionRegion || independentObjectRangeArrival) && Vector3.DistanceSquared(self.Position,independentGoal)<=16*16)
+                        shortTargetCandidate=0;
                     independentWalkStatus="Back on the travelled path · finding an alternative";return;
                 }
                 if(now>independentBacktrackUntil)throw new WalkingRouteException("Could not back away from the obstruction within 6 seconds; movement stopped.");
@@ -493,8 +495,13 @@ public sealed partial class Plugin
                 RecordNavigationObstruction(self.Position,target,blockedAt,stalled);independentPhaseTimer.SetPlanning(true,now);independentPlanningSince=now;
                 independentSearch=CreateIndependentSearch(self.Position,independentGoal,independentRange);independentPath=null;independentProgressAt=now;
                 TraceKeyboundRun(independentNavigationRun,"route-replan",$"Attempt {independentReplans}; avoiding obstacle {blockedAt}; target {target}; position {self.Position}; stalled {stalled}; no clearance-safe connector {noConnector}; input reads {independentInputReads}, overrides {independentInputOverrides}","companion-navigation",false);
-                if(stalled&&independentReplans>1&&!independentRetreats.Any(p=>Vector3.DistanceSquared(p,self.Position)<=36)){
-                    var retreat=WalkingBacktrack.Build(self.Position,independentWalkedPoints,IndependentClearConnector);
+                bool blockedApproach=noConnector && (independentInteractionRegion || independentObjectRangeArrival) &&
+                    Vector3.DistanceSquared(self.Position,independentGoal)<=16*16;
+                if(blockedApproach)shortTargetCandidate=0;
+                if((blockedApproach || stalled && independentReplans>1) && !independentRetreats.Any(p=>Vector3.DistanceSquared(p,self.Position)<=36)){
+                    // A checked edge can fail before any movement input stalls. Prefer the actual trail
+                    // out of a tight corner, with physical clearance checked in the reverse direction.
+                    var retreat=WalkingBacktrack.Build(self.Position,independentWalkedPoints,IndependentTraversableConnector);
                     if(retreat.Length>1){
                         independentRetreats.Add(self.Position);
                         independentSearch=null;independentPath=retreat;independentWaypoint=1;independentCheckedWaypoint=-1;
