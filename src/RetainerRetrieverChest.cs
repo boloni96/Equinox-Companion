@@ -130,7 +130,7 @@ public sealed partial class Plugin
         try{
             var fc=InfoProxyFreeCompany.Instance();
             var canTransfer = fleetChestTransfer
-                ? fleetRun is { Step: FleetStep.Restock } && config.RestockSubmarinesFromChest && OwnFleetWorkshop() && SellerAddon("FreeCompanyChest") != null
+                ? fleetRun is { Step: FleetStep.Restock } fleet && (fleet.Depositing ? config.DepositVoyageRewardsWhenFull : config.RestockSubmarinesFromChest) && OwnFleetWorkshop() && SellerAddon("FreeCompanyChest") != null
                 : open;
             if(!canTransfer||!Player.IsLoaded||Player.ContentId!=chestOwner||Player.CurrentWorld.RowId!=chestWorld||fc==null||fc->Id!=chestCompany||organizeRunning||sellerRun.Running||TraderRunning||retrievalRun.Running){StopChest("Stopped: chest or character changed, or another task started.");return;}
             if(now<chestNext)return;chestNext=now.AddMilliseconds(250);
@@ -168,10 +168,15 @@ public sealed partial class Plugin
                 var all=chest.Concat(bags).Concat(destination).ToArray();var src=all.FirstOrDefault(s=>s.Container==pending.Source.Container&&s.Slot==pending.Source.Slot);var dst=all.FirstOrDefault(s=>s.Container==pending.Destination.Container&&s.Slot==pending.Destination.Slot);
                 if(src==null||dst==null||!ChestTransferPlanner.Confirmed(pending,src,dst)){if(now>chestDeadline)StopChest("Stopped: transfer was not confirmed. No automatic retry.");return;}
                 ReportStorageTransfer(pending.Source.Container<10000?"Entrusted":pending.Destination.Container<10000?"Withdrew":"Moved within chest",pending.Source.Item,pending.Source.Hq,pending.Quantity,"FC chest");
+                if(fleetChestTransfer && fleetRun is {Depositing:true} owner)
+                    ConsumeBagReward(owner,pending.Source.Item,pending.Source.Hq,pending.Quantity);
                 if(chestMode==4)chestGoals[pending.Source.Item]-=pending.Quantity;chestPending=null;chestMoves++;chestStatus=$"{chestMoves} transfers confirmed · waiting for the chest to settle";
                 chestNext=now.AddMilliseconds(1000);return;
             }
-            if (fleetChestTransfer && chestGoals.All(g => RetrievalHeld(g.Key) >= g.Value))
+            if(fleetChestTransfer && fleetRun is {Depositing:true} depositing && EventExchangeHasSpace(depositing.RequiredSlots)){
+                StopChest($"{chestMoves} transfers confirmed · bag space available.");return;
+            }
+            if (fleetChestTransfer && chestMode==0 && chestGoals.All(g => RetrievalHeld(g.Key) >= g.Value))
             {
                 StopChest($"{chestMoves} transfers confirmed · supplies ready.");
                 return;

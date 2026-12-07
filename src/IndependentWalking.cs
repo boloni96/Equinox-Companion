@@ -251,6 +251,12 @@ public sealed partial class Plugin
         if(cached!=null){independentPath=cached;independentWaypoint=1;independentCheckedWaypoint=-1;independentPhaseTimer.SetPlanning(false,now);independentWalkStatus="Using a saved route · checking the next section";return false;}
         // The opening is fully checked; the remainder starts at its fixed endpoint.
         var opening=independentBlockedTargets.Count>0||stacked||useRoadOpening||escortWaypoint||interactionRegion||objectRangeArrival?Array.Empty<Vector3>():RecallIndependentPrefix(self.Position,destination)??VerifiedWalkingOpening.Build(independentCollision,self.Position,destination,range);
+        if(!escortWaypoint && opening.Length==0){
+            LoadIndependentRoutes();
+            opening=WalkingRouteMemory.Prefix(independentSavedRoutes!.Where(r=>r.Manual),independentTerritory,self.Position,destination,IndependentTraversableConnector)??[];
+            // Revalidate each observed edge before using it on a stacked floor or near an obstruction.
+            if(opening.Length>1 && !Enumerable.Range(1,opening.Length-1).All(i=>IndependentTraversableConnector(opening[i-1],opening[i])))opening=[];
+        }
         if(opening.Length>1){independentPath=opening;independentWaypoint=1;independentCheckedWaypoint=-1;}
         independentSearch=CreateIndependentSearch(opening.Length>1?opening[^1]:self.Position,destination,range);
         shortTargetCandidate = (interactionRegion || objectRangeArrival) && !escortWaypoint &&
@@ -259,6 +265,7 @@ public sealed partial class Plugin
     }
     private unsafe void UpdateIndependentWalk(DateTimeOffset now)
     {
+        LearnManualWalk(now);
         ObserveManualRoute(now);
         if(NavigationArrivalPending(now)){
             if(FlightActive || independentSearch!=null || independentPath!=null || independentEntranceForward!=null || independentRetryAt!=default)
@@ -565,7 +572,7 @@ public sealed partial class Plugin
     }
     private bool IndependentMovementWindow()=>QuestConversationVisible()||VisibleFollowAddon("SelectYesno")||VisibleFollowAddon("SystemMenu");
     private bool IndependentOtherTravelBusy(){try{return LifestreamBusy();}catch{return false;}}
-    private void DisposeIndependentWalk(){StopIndependentWalk("Plugin unloaded");independentForwardHook?.Dispose();independentForwardHook=null;independentFlightHook?.Dispose();independentFlightHook=null;}
+    private void DisposeIndependentWalk(){FinishLearnedWalk();if(routeWriter!=null)SaveIndependentRoutes(true);StopIndependentWalk("Plugin unloaded");independentForwardHook?.Dispose();independentForwardHook=null;independentFlightHook?.Dispose();independentFlightHook=null;}
 }
 
 

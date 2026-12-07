@@ -100,6 +100,8 @@ public sealed class Configuration : IPluginConfiguration
     public Dictionary<string,string> VoyageOrders { get; set; } = new();
     public Dictionary<string,Dictionary<uint,uint>> VoyagePlanLootTargets { get; set; } = [];
     public Dictionary<string,uint[]> VoyagePlans { get; set; } = new();
+    public bool DepositVoyageRewardsWhenFull { get; set; } = true;
+    public Dictionary<string,Dictionary<uint,VoyageBagReward>> VoyageBagRewards { get; set; } = new();
     public bool RestockSubmarinesFromChest { get; set; }
     public bool AutoRegisterSubmarines { get; set; }
     public int SubmarineFuelReserve { get; set; } = 50;
@@ -212,5 +214,9 @@ public sealed class Configuration : IPluginConfiguration
 
 
 
+public sealed record VoyageBagReward(int Floor,int Quantity)
+{
+    public int Available(int held)=>Math.Clamp(held-Floor,0,Quantity);
+}
 public sealed record VoyageLootStop(uint Sector,Dictionary<uint,int> Items);
 public sealed record VoyageLootReport(string Receipt,VoyageLootStop[] Stops);

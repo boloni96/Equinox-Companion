@@ -25,14 +25,27 @@ public sealed partial class Plugin
     private Vector3[]? RecallWorkshopRoute(Vector3 start,Vector3 goal,float range){
         LoadIndependentRoutes();return WorkshopRouteReuse.Find(independentSavedRoutes!,Client.TerritoryType,start,goal,range,IndependentTraversableConnector);
     }
-    private void SaveIndependentRoutes(){
-        try{var temporary=WalkingMemoryPath+".tmp";File.WriteAllText(temporary,JsonSerializer.Serialize(independentSavedRoutes,WalkingMemoryJson));File.Move(temporary,WalkingMemoryPath,true);}
-        catch(Exception e){Log.Debug(e,"Could not save walking routes");}
+    private LatestSnapshotWriter<RememberedWalkingRoute[]>? routeWriter;
+    private void SaveIndependentRoutes(bool flush=false){
+        if(independentSavedRoutes==null)return;
+        var path=WalkingMemoryPath;
+        routeWriter??=new(snapshot=>{
+            var temporary=path+".tmp";
+            File.WriteAllText(temporary,JsonSerializer.Serialize(snapshot,WalkingMemoryJson));
+            File.Move(temporary,path,true);
+        });
+        var routes=independentSavedRoutes.ToArray();
+        if(flush){
+            try{routeWriter.Flush(routes);}catch(Exception e){Log.Debug(e,"Could not save walking routes");}
+        }else routeWriter.Enqueue(routes);
     }
     private void RememberIndependentRoute(Vector3[] points){
-        if(points.Length is <2 or >2048)return;LoadIndependentRoutes();
-        independentSavedRoutes!.RemoveAll(r=>r.Territory==independentTerritory&&Vector3.Distance(r.Goal,independentGoal)<.1f&&Vector3.Distance(r.Points[0],points[0])<2);
-        independentSavedRoutes.Add(new(independentTerritory,independentGoal,independentRange,points));
+        StoreWalk(new(independentTerritory,independentGoal,independentRange,points));
+    }
+    private void StoreWalk(RememberedWalkingRoute route){
+        if(route.Points.Length is <2 or >2048)return;LoadIndependentRoutes();
+        independentSavedRoutes!.RemoveAll(r=>r.Manual==route.Manual&&r.Territory==route.Territory&&Vector3.Distance(r.Goal,route.Goal)<.1f&&Vector3.Distance(r.Points[0],route.Points[0])<2);
+        independentSavedRoutes.Add(route);
         if(independentSavedRoutes.Count>256)independentSavedRoutes.RemoveRange(0,independentSavedRoutes.Count-256);
         while(independentSavedRoutes.Count>0&&independentSavedRoutes.Sum(r=>r.Points.Length)>24000)independentSavedRoutes.RemoveAt(0);
         SaveIndependentRoutes();
