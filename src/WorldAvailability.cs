@@ -6,10 +6,19 @@ namespace EquinoxCompanion;
 
 internal sealed record WorldAvailability(DateTimeOffset Updated, Dictionary<string,bool> Worlds)
 {
+    internal bool IsFresh(DateTimeOffset now)=>Updated<=now.AddMinutes(1)&&Updated>=now.AddMinutes(-3);
+
+    // Keep the fleet's last verified snapshot through refresh gaps. A newer
+    // verified observation can still report a newly offline or reopened World.
+    internal static WorldAvailability? ForTour(WorldAvailability? saved,WorldAvailability? latest,DateTimeOffset now)=>
+        latest!=null && latest.IsFresh(now) && (saved==null || latest.Updated>saved.Updated) ? latest : saved;
+
     internal static async Task<WorldAvailability> Read(HttpClient client,CancellationToken token)
     {
-        using var stream=await client.GetStreamAsync("https://equinoxjournal.pages.dev/api/world-status",token).ConfigureAwait(false);
-        using var document=await JsonDocument.ParseAsync(stream,cancellationToken:token).ConfigureAwait(false);
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+        using var stream=await client.GetStreamAsync("https://equinoxjournal.pages.dev/api/world-status",timeout.Token).ConfigureAwait(false);
+        using var document=await JsonDocument.ParseAsync(stream,cancellationToken:timeout.Token).ConfigureAwait(false);
         return Parse(document.RootElement);
     }
 

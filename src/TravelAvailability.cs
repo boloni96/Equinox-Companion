@@ -15,15 +15,27 @@ public sealed partial class Plugin
     {
         if(availabilityRequest?.IsCompleted==true)
         {
-            if(availabilityRequest.IsCompletedSuccessfully)availability=availabilityRequest.Result;
-            else _=availabilityRequest.Exception;
+            if(availabilityRequest.IsCompletedSuccessfully)
+            {
+                availability=availabilityRequest.Result;
+                // Refresh before this snapshot expires, even when it arrived almost stale.
+                var remaining=availability.Updated.AddMinutes(3)-now;
+                nextAvailability=now.AddSeconds(Math.Clamp(remaining.TotalSeconds-20,5,60));
+            }
+            else
+            {
+                _=availabilityRequest.Exception;
+                nextAvailability=now.AddSeconds(8);
+            }
             availabilityRequest=null;
         }
         if(availabilityRequest!=null||now<nextAvailability)return;
-        nextAvailability=now.AddMinutes(1);
         availabilityRequest=WorldAvailability.Read(availabilityClient,maintenanceStop.Token);
     }
-    private bool HasRecentWorldStatus(DateTimeOffset now)=>availability is {} s&&s.Updated<=now.AddMinutes(1)&&s.Updated>=now.AddMinutes(-3);
+    private string WorldStatusWait(DateTimeOffset now)=>availabilityRequest!=null
+        ?"Checking current World status…"
+        :$"Waiting for fresh World status · retry in {Math.Max(1,(int)Math.Ceiling((nextAvailability-now).TotalSeconds))}s";
+    private bool HasRecentWorldStatus(DateTimeOffset now)=>availability?.IsFresh(now)==true;
     private static string AutomationRegion(int id)=>id switch {1=>"Japan",2=>"North America",3=>"Europe",4=>"Oceania",_=>""};
 
     private string? WorldRestriction(string world)
@@ -35,8 +47,12 @@ public sealed partial class Plugin
             if(config.ExcludedTravelScopes.Contains(scope))return $"{row.Name} is excluded from automation ({scope}).";
         var now=DateTimeOffset.UtcNow;
         if(travelNotices.Any(n=>n.Start<=now&&n.Scheduled(now)&&n.Relevant(row.Name,row.Dc)))return row.Name+" is within its scheduled maintenance window.";
-        if(!HasRecentWorldStatus(now))return "Waiting for current World status before travelling to "+row.Name+".";
-        return availability!.Worlds.GetValueOrDefault(row.Name)?null:row.Name+" is offline or its availability is unconfirmed.";
+        var status=availability;
+        if(fleetTour is {} tour)
+            status=tour.WorldStatus=WorldAvailability.ForTour(tour.WorldStatus,status,now);
+        else if(status?.IsFresh(now)!=true)status=null;
+        if(status==null)return "Waiting for current World status before travelling to "+row.Name+".";
+        return status.Worlds.GetValueOrDefault(row.Name)?null:row.Name+" is offline or its availability is unconfirmed.";
     }
     private string? LoginRestriction(SharedCharacter target)
     {
@@ -45,11 +61,25 @@ public sealed partial class Plugin
         var visiting=LastObservedLoginWorld(target);
         return string.IsNullOrEmpty(visiting)||visiting==target.World?null:WorldRestriction(visiting);
     }
+    private string? WorkshopReturnRestriction(string home,string? visiting)
+    {
+        var restriction=WorldRestriction(home);
+        if(restriction!=null || string.IsNullOrWhiteSpace(visiting) || visiting.Equals(home,StringComparison.OrdinalIgnoreCase))return restriction;
+        restriction=WorldRestriction(visiting);
+        if(restriction!=null)return restriction;
+        var source=bidWorlds!.First(w=>w.Name.Equals(visiting,StringComparison.OrdinalIgnoreCase));
+        var destination=bidWorlds!.First(w=>w.Name.Equals(home,StringComparison.OrdinalIgnoreCase));
+        return UsesWorldVisit(source.Id,destination.Id)?null:DcTravelRestriction();
+    }
     private string? TripRestriction(uint destination,uint leg,uint source)
     {
         var reason=WorldRestriction(WorldName(destination)??"");
         if(reason==null&&leg!=destination)reason=WorldRestriction(WorldName(leg)??"");
         if(reason!=null || UsesWorldVisit(source,leg) && UsesWorldVisit(leg,destination))return reason;
+        return DcTravelRestriction();
+    }
+    private string? DcTravelRestriction()
+    {
         var now=DateTimeOffset.UtcNow;
         if(travelNotices.Any(n=>!n.Completed&&n.TravelSuspensionStart<=now&&now<n.End))return "Data Center Travel is suspended by the official maintenance notice.";
         return checkedTravelNotices<now.AddMinutes(-30)?"Waiting for a current Data Center Travel maintenance check.":null;

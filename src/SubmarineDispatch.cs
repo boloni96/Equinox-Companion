@@ -423,7 +423,9 @@ public sealed partial class Plugin
                 else if (estateTrip == null && estateHomeReturn == null)
                 {
                     if ((estateTravelStatus.Contains("Blocked-route recovery", StringComparison.OrdinalIgnoreCase)
-                         || estateTravelStatus.Contains("Route calculation timed out", StringComparison.OrdinalIgnoreCase))
+                         || estateTravelStatus.Contains("Route calculation timed out", StringComparison.OrdinalIgnoreCase)
+                         || estateTravelStatus.Contains("No walkable ground beneath", StringComparison.OrdinalIgnoreCase)
+                         || estateTravelStatus.Contains("Ground support remained unavailable", StringComparison.OrdinalIgnoreCase))
                         && fleetTour is { RunningFleet: true } tour && tour.Retried.Add(run.Fc))
                     {
                         QueueFleetReturn(tour, tour.Stops.Peek());

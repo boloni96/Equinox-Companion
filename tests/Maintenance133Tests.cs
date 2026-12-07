@@ -29,6 +29,13 @@ internal static class Maintenance133Tests
   using var snapshot=System.Text.Json.JsonDocument.Parse("""{"fresh":true,"updatedAt":"2026-12-07T10:00:00Z","lobby":{"status":"online"},"regions":[{"status":"partial","datacenters":[{"status":"partial","worlds":[{"name":"Alpha","status":"online"},{"name":"Beta","status":"offline"}]},{"status":"offline","worlds":[{"name":"Gamma","status":"online"}]}]}]}""");
   var worlds=WorldAvailability.Parse(snapshot.RootElement).Worlds;
   Check(worlds["Alpha"]&&!worlds["Beta"]&&!worlds["Gamma"],"skip offline Worlds and DCs while other Worlds in a partial region stay available");
+  var online=new WorldAvailability(now,new(StringComparer.OrdinalIgnoreCase){["Golem"]=true});
+  var offline=new WorldAvailability(now.AddMinutes(9),new(StringComparer.OrdinalIgnoreCase){["Golem"]=false});
+  Check(WorldAvailability.ForTour(null,online,now)==online,"fleet starts with fresh World status");
+  Check(WorldAvailability.ForTour(online,null,now.AddMinutes(9))==online,"fleet retains World status through a failed refresh");
+  Check(WorldAvailability.ForTour(online,online,now.AddMinutes(9))==online,"fleet retains World status through expiry");
+  Check(WorldAvailability.ForTour(online,offline,now.AddMinutes(9))==offline,"fleet honors a newer outage during the run");
+  Check(WorldAvailability.ForTour(null,online,now.AddMinutes(9))==null,"a new fleet cannot inherit expired status");
   var winter=MaintenanceService.Parse(Html("Jan. 12, 2027 1:00 a.m. to 5:00 a.m. (PST)"),n.Url);Check(winter.End-winter.Start==TimeSpan.FromHours(4)&&winter.Start!.Value.Hour==9,"PST and same-day time range");
   Check(MaintenanceService.Parse(Html("Schedule to be announced"),n.Url).Start is null,"unknown schedule never fabricated");
   Check(!MaintenanceService.Game("Companion App Maintenance")&&!MaintenanceService.Game("The Lodestone Maintenance")&&MaintenanceService.Game("Gilgamesh World Emergency Maintenance"),"game versus website maintenance");
