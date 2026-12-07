@@ -302,6 +302,7 @@ public sealed partial class Plugin
     private bool? FcTaskAccess(SharedCharacter character,FcAccessSnapshot? access,params string[] required)
     {
         if(character.FcMember==false || CharacterTeleport(character)==false) return false;
+        if(character.FcMaster) return CharacterTeleport(character);
         var member=access?.FcId==character.FcId?access?.Members.FirstOrDefault(m=>character.ContentId.Length>0 && m.Id.Length>0?m.Id==character.ContentId:m.Name==character.Name):null;
         var rank=FindObservedRank(access,member?.Rank);
         if(required.Any(right=>ObservedRight(rank,right)==false)) return false;
@@ -316,7 +317,7 @@ public sealed partial class Plugin
         var checks=new List<(string Name,bool? Value)>{("Teleport",CharacterTeleport(m.Character))};
         foreach(var action in new[]{("Deploy","Voyage deployment/recall"),("Collect","Voyage finalization"),("Plant","Planting"),("Harvest","Harvesting")})
             checks.Add((action.Item1,ObservedRight(rank,action.Item2)));
-        string details=string.Join(" · ",checks.Select(c=>c.Name+" "+(c.Value switch {true=>"✓",false=>"missing",null=>"unverified"})));
+        string details=string.Join(" · ",checks.Select(c=>c.Name+" "+(c.Value switch {true=>"✓",false=>"unavailable",null=>"unverified"})));
         return new(m,company,world,details,checks.All(c=>c.Value==true),checks.Any(c=>c.Value==null) && checks.All(c=>c.Value!=false));
     }
     private void DrawFcCharacterSwitch(FcMemberRow member,Actor? actor)
@@ -342,7 +343,7 @@ public sealed partial class Plugin
                 var title=access?.Members.FirstOrDefault(x=>x.Name==m.Character.Name)?.Rank;
                 return string.IsNullOrEmpty(title)?" · Rank unverified":" · "+title+" · Permissions unverified";
             }
-            string Can(string right)=>ObservedRight(rank,right) switch {true=>"yes",false=>"no",null=>"unverified"};
+            string Can(string right)=>ObservedRight(rank,right) switch {true=>"yes",false=>"unavailable",null=>"unverified"};
             return $" · {rank.Name} · Deploy {Can("Voyage deployment/recall")} · Collect {Can("Voyage finalization")} · Plant {Can("Planting")} · Harvest {Can("Harvesting")}";
         }
         var members=row.Masters.Concat(row.Floaters).Concat(row.Members.Except(row.Masters).Except(row.Floaters));
@@ -361,6 +362,7 @@ public sealed partial class Plugin
             }:"";
             var title=access?.Members.FirstOrDefault(m=>m.Name==member.Character.Name)?.Rank;
             string detail=floater?Capabilities(member):string.IsNullOrEmpty(title)?"":" · "+title;
+            if(row.Masters.Contains(member)) detail+=" · All FC permissions";
             ImGui.TextWrapped(role+" · "+member.Label+teleport+detail);
             if(!preview) DrawFcCharacterSwitch(member,actor);
             shown++;
@@ -383,8 +385,13 @@ public sealed partial class Plugin
             foreach(var rank in access.Ranks)
                 if(ImGui.TreeNode(rank.Name+" · "+rank.Members+" members"))
                 {
-                    ImGui.TextWrapped("Allowed / chest access · "+string.Join(", ",rank.Allowed));
-                    ImGui.TextWrapped("Unavailable · "+string.Join(", ",rank.Denied));
+                    if(row.Masters.Any(m=>MemberRank(m,access)==rank))
+                        ImGui.TextWrapped("All FC permissions");
+                    else
+                    {
+                        ImGui.TextWrapped("Allowed / chest access · "+string.Join(", ",rank.Allowed));
+                        ImGui.TextWrapped("Unavailable · "+string.Join(", ",rank.Denied));
+                    }
                     ImGui.TreePop();
                 }
             ImGui.TreePop();
