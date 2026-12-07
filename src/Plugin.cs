@@ -302,7 +302,7 @@ public sealed partial class Plugin : IDalamudPlugin
         if(args.Trim().StartsWith("loot",StringComparison.OrdinalIgnoreCase)){OnQuickLootCommand(args.Trim()[4..].Trim());return;}
         if (args.Trim().Equals("fashion", StringComparison.OrdinalIgnoreCase)) OnFashionCommand(command, args);
         else if ((args.Trim().Equals("planting", StringComparison.OrdinalIgnoreCase) || args.Trim().Equals("gardening", StringComparison.OrdinalIgnoreCase))) OnPlantingCommand(command, args);
-        else if(args.Trim().Equals("register",StringComparison.OrdinalIgnoreCase)){registrationDeferred=false;nextRosterRead=default;}
+        else if(args.Trim().Equals("register",StringComparison.OrdinalIgnoreCase))OpenCharacterRegistration();
         else visible = !visible;
     }
     private void OnFashionCommand(string command, string args)

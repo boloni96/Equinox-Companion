@@ -359,7 +359,14 @@ public sealed partial class Plugin
         }
         if(!preview && access!=null && ImGui.TreeNode("Game roster & rank permissions"))
         {
-            foreach(var person in access.Members) ImGui.TextWrapped(person.Name+" · "+(person.Rank.Length==0?"Rank unverified":person.Rank));
+            foreach(var person in access.Members)
+            {
+                ImGui.TextWrapped(person.Name+" · "+(person.Rank.Length==0?"Rank unverified":person.Rank));
+                if(actor==null || config.SharedRoster==null || (person.Id.Length>0?person.Id!=actor.ContentId:
+                    person.Name!=actor.Name || row.World!=actor.HomeWorldName)) continue;
+                if(CharacterRegistrationPolicy.Find(config.SharedRoster,actor)==null && ImGui.SmallButton("Register this character in Journal"))
+                    OpenCharacterRegistration();
+            }
             foreach(var rank in access.Ranks)
                 if(ImGui.TreeNode(rank.Name+" · "+rank.Members+" members"))
                 {

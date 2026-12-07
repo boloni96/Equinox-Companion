@@ -29,6 +29,7 @@ public sealed partial class Plugin
                 rosterReadFailed=r.Roster is null&&!r.NotModified;
                 if(r.Roster is not null||r.NotModified)rosterReceivedAt=now;
                 if(r.Roster is not null||r.NotModified)registrationFreshKey=rosterTaskKey;
+                if(registrationRosterInFlight && r.Roster!=null && !registrationRosterRequested)registrationRosterReady=true;
                 if (r.Roster is null && !r.NotModified) { errorJournal.Record("shared-roster", r.Status); nextRosterRead=now.AddSeconds(30); }
                 if (r.Roster is not null) { if((config.SharedRoster?.ProtocolVersion??0)<13&&r.Roster.ProtocolVersion>=13){autoRetainerForceRead=true;autoRetainerCharacters.Clear();nextAutoRetainerRead=default;} config.SharedRoster = r.Roster.ItemStoragePaging>=1
                     ? r.Roster with{ItemLocations=config.SharedRoster?.ItemLocations,ItemLocationsTruncated=config.SharedRoster?.ItemLocationsTruncated??true}
@@ -43,12 +44,16 @@ public sealed partial class Plugin
                 rosterReadFailed=true;rosterStatus="Shared profile check failed; retained data may be out of date. Retrying.";
                 nextRosterRead=now.AddSeconds(30);
             }
+            if(registrationRosterInFlight && !registrationRosterReady && manualRegistrationSession.Length>0)registrationRosterRequested=true;
+            registrationRosterInFlight=false;
             rosterTask = null;
         }
         if ((!visible && !(itemSearchWindow?.IsOpen??false) && !(bidWindow?.IsOpen??false) && !(adventureWindow?.IsOpen??false) && !FastGardenSync && !config.RefreshSharedInBackground && !RegistrationNeedsRoster) || !config.SyncEnabled || config.PairingKey.Length != 64 || rosterTask is not null || now < nextRosterRead) return;
         nextRosterRead = now.AddSeconds(FastGardenSync ? 2 : 15);
         rosterTaskKey = config.PairingKey;
-        rosterTask = sync.ReadRoster(rosterTaskKey, config.SharedRoster?.Revision);
+        registrationRosterInFlight=registrationRosterRequested;
+        registrationRosterRequested=false;
+        rosterTask = sync.ReadRoster(rosterTaskKey, registrationRosterInFlight?null:config.SharedRoster?.Revision);
     }
     private void DrawSharedStatus(bool showRefresh=true)
     {
