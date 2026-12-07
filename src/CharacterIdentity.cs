@@ -45,6 +45,7 @@ public sealed partial class Plugin
                 company += " / " + (string.IsNullOrWhiteSpace(rankName) ? "Rank " + rank : rankName);
             }
         }
-        return details with { AccountKey = accountKey, Msq15Complete = msq15, FcMember = membership, Nameday = nameday, Guardian = guardian, CityState = town, GrandCompany = company };
+        // GeneralAction 7 (Teleport) uses unlock link 4. This persists when travel is temporarily restricted.
+        return details with { TeleportUnlocked = state->IsUnlockLinkUnlocked(4), AccountKey = accountKey, Msq15Complete = msq15, FcMember = membership, Nameday = nameday, Guardian = guardian, CityState = town, GrandCompany = company };
     }
 }

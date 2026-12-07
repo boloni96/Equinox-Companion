@@ -70,7 +70,8 @@ public sealed partial class Plugin
                     bool uncertain=candidates.Any(c=>c.FcMember!=false &&
                         (c.World.Length==0 || world.Length==0 || string.Equals(c.World,world,StringComparison.OrdinalIgnoreCase)) &&
                         (!Known(c.FcId) || (c.FcId==id && c.FcMember==null)));
-                    var status=optional ? FcCoverage.Optional : matched.Length>0 ? FcCoverage.Covered :
+                    var status=optional ? FcCoverage.Optional : matched.Any(m=>m.Character.TeleportUnlocked==true) ? FcCoverage.Covered :
+                        matched.Any(m=>m.Character.TeleportUnlocked==null) ? FcCoverage.Unverified :
                         uncertain || candidates.Length==0 ? FcCoverage.Unverified : FcCoverage.Missing;
                     var target=person.Name+(account is {} a?" / "+a.Name:"");
                     rows.Add(new(id,name,world,$"{ownerLabel} FCs · {target} "+(optional?"backup":"floaters"),status,masters,matched,listed));
@@ -125,18 +126,20 @@ public sealed partial class Plugin
             if(query.Length>0 && !Match(row.Name) && !Match(row.World) && !Match(row.Id) && !Match(row.Direction) &&
                 !row.Members.Any(m=>Match(m.Label))) continue;
             any=true;
+            bool needsTeleport=row.Floaters.Length>0 && !row.Floaters.Any(m=>m.Character.TeleportUnlocked==true);
+            string teleportIssue=row.Floaters.Any(m=>m.Character.TeleportUnlocked==null)?"Teleport not checked":"Teleport locked";
             var (label,color)=row.Status switch
             {
-                FcCoverage.Missing=>("Missing floater",new Vector4(1,.46f,.45f,1)),
+                FcCoverage.Missing=>(needsTeleport?teleportIssue:"Missing floater",new Vector4(1,.46f,.45f,1)),
                 FcCoverage.Covered=>("Covered",new Vector4(.45f,.86f,.57f,1)),
                 FcCoverage.NoJournalMaster=>("No Journal master",new Vector4(1,.84f,.36f,1)),
-                FcCoverage.Optional=>(row.Floaters.Length>0?"Backup present":"Optional backup missing",new Vector4(.65f,.8f,.94f,1)),
-                _=>("Needs verification",new Vector4(.73f,.76f,.8f,1))
+                FcCoverage.Optional=>(needsTeleport?"Optional backup · "+teleportIssue:row.Floaters.Length>0?"Backup present":"Optional backup missing",new Vector4(.65f,.8f,.94f,1)),
+                _=>(needsTeleport?teleportIssue:"Needs verification",new Vector4(.73f,.76f,.8f,1))
             };
             if(lastGroup!=row.Direction){ ImGui.TextDisabled(row.Direction);lastGroup=row.Direction; }
             ImGui.PushID(row.Id+"/"+row.Direction);
             ImGui.PushStyleColor(ImGuiCol.Text,color);
-            var title=$"{row.Name} · {row.World}"+(filter==null || row.Status==FcCoverage.Optional?$" · {label}":"");
+            var title=$"{row.Name} · {row.World}"+(filter==null || needsTeleport || row.Status==FcCoverage.Optional?$" · {label}":"");
             bool expanded=ImGui.TreeNodeEx(title+"###fc",ImGuiTreeNodeFlags.SpanAvailWidth);
             ImGui.PopStyleColor();
             if(expanded)
@@ -163,7 +166,7 @@ public sealed partial class Plugin
     private static void DrawFcMembers(FcCoverageRow row,bool preview=false)
     {
         var members=row.Masters.Select(m=>"FC master · "+m.Label)
-            .Concat(row.Floaters.Select(m=>"Floater · "+m.Label))
+            .Concat(row.Floaters.Select(m=>"Floater · "+m.Label+" · "+(m.Character.TeleportUnlocked switch {true=>"Teleport unlocked", false=>"Teleport locked", null=>"Teleport not checked · log in and sync"})))
             .Concat(row.Members.Except(row.Masters).Except(row.Floaters)
                 .Select(m=>SharedCharacterGrouping.Group(m.Character)+" · "+m.Label));
         int shown=0;
