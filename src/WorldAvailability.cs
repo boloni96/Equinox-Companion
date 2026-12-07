@@ -8,8 +8,10 @@ internal sealed record WorldAvailability(DateTimeOffset Updated, Dictionary<stri
 {
     internal static async Task<WorldAvailability> Read(HttpClient client,CancellationToken token)
     {
-        using var stream=await client.GetStreamAsync("https://equinoxjournal.pages.dev/api/world-status",token).ConfigureAwait(false);
-        using var document=await JsonDocument.ParseAsync(stream,cancellationToken:token).ConfigureAwait(false);
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+        using var stream=await client.GetStreamAsync("https://equinoxjournal.pages.dev/api/world-status",timeout.Token).ConfigureAwait(false);
+        using var document=await JsonDocument.ParseAsync(stream,cancellationToken:timeout.Token).ConfigureAwait(false);
         return Parse(document.RootElement);
     }
 

@@ -398,7 +398,7 @@ public sealed partial class Plugin
         var current = CurrentSharedCharacter();
         if (current == null && Player.IsLoaded) return;
         if(current?.Id!=target.Id || !tour.Returning){
-            if(!HasRecentWorldStatus(now)){fleetMessage="Waiting for current World status";return;}
+            if(!HasRecentWorldStatus(now)){fleetMessage=WorldStatusWait(now);return;}
             string? restriction;
             if(tour.Returning) restriction=LoginRestriction(target);
             else

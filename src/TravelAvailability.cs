@@ -15,14 +15,26 @@ public sealed partial class Plugin
     {
         if(availabilityRequest?.IsCompleted==true)
         {
-            if(availabilityRequest.IsCompletedSuccessfully)availability=availabilityRequest.Result;
-            else _=availabilityRequest.Exception;
+            if(availabilityRequest.IsCompletedSuccessfully)
+            {
+                availability=availabilityRequest.Result;
+                // Refresh before this snapshot expires, even when it arrived almost stale.
+                var remaining=availability.Updated.AddMinutes(3)-now;
+                nextAvailability=now.AddSeconds(Math.Clamp(remaining.TotalSeconds-20,5,60));
+            }
+            else
+            {
+                _=availabilityRequest.Exception;
+                nextAvailability=now.AddSeconds(8);
+            }
             availabilityRequest=null;
         }
         if(availabilityRequest!=null||now<nextAvailability)return;
-        nextAvailability=now.AddMinutes(1);
         availabilityRequest=WorldAvailability.Read(availabilityClient,maintenanceStop.Token);
     }
+    private string WorldStatusWait(DateTimeOffset now)=>availabilityRequest!=null
+        ?"Checking current World status…"
+        :$"Waiting for fresh World status · retry in {Math.Max(1,(int)Math.Ceiling((nextAvailability-now).TotalSeconds))}s";
     private bool HasRecentWorldStatus(DateTimeOffset now)=>availability is {} s&&s.Updated<=now.AddMinutes(1)&&s.Updated>=now.AddMinutes(-3);
     private static string AutomationRegion(int id)=>id switch {1=>"Japan",2=>"North America",3=>"Europe",4=>"Oceania",_=>""};
 
