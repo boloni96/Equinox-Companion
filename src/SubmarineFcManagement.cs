@@ -22,12 +22,14 @@ public sealed partial class Plugin
     private static readonly string[] CoverageFilters=["Missing floaters","Covered","No Journal master","Needs verification","Optional backups","All FCs","Floater checklist","FC readiness"];
     private Dictionary<string,string> coverageSummaries=new();
     private string[] coverageFilterLabels=CoverageFilters;
+    private readonly Dictionary<string,HashSet<string>> unmatchedFcNames=new();
     private FleetView? coverageView;
     private int coverageAccessRevision;
     private FcCoverageRow[] coverageRows=[];
 
     private FcCoverageRow[] BuildFcCoverage(FleetView view)
     {
+        unmatchedFcNames.Clear();
         var people=view.Roster!.People;
         var active=Player.IsLoaded?ReadActor():null;
         var members=people.SelectMany(p=>p.Characters.Select(c=>new FcMemberRow(p,c))).ToArray();
@@ -57,7 +59,12 @@ public sealed partial class Plugin
                     var matches=members.Where(m=>string.Equals(m.Character.World,world,StringComparison.OrdinalIgnoreCase) &&
                         (observed.Id.Length>0 && m.Character.ContentId.Length>0?m.Character.ContentId==observed.Id:
                         string.Equals(m.Character.Name,observed.Name,StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
-                    if(matches.Length!=1) continue;
+                    if(matches.Length!=1)
+                    {
+                        if(!unmatchedFcNames.TryGetValue(id,out var names))unmatchedFcNames[id]=names=new();
+                        names.Add(observed.Name);
+                        continue;
+                    }
                     var match=matches[0];
                     bool current=active!=null && observed.Id==active.ContentId && CharacterTravelPolicy.IsCurrent(match.Character,active) &&
                         fcAccessCache.TryGetValue(id,out var live) && DateTimeOffset.UtcNow-live.At<TimeSpan.FromMinutes(2);
@@ -231,6 +238,7 @@ public sealed partial class Plugin
                 FcCoverage.Optional=>(row.Floaters.Length>0?"Backup present":"Optional backup missing",new Vector4(.65f,.8f,.94f,1)),
                 _=>("Needs verification",new Vector4(.73f,.76f,.8f,1))
             };
+            if(row.Status==FcCoverage.Missing && unmatchedFcNames.ContainsKey(row.Id))label="No linked floater";
             if(row.Floaters.Length>0 && row.Status is FcCoverage.Covered or FcCoverage.Optional)
             {
                 var readiness=fcReadiness[row];
@@ -356,6 +364,11 @@ public sealed partial class Plugin
             ImGui.TextWrapped(role+" · "+member.Label+teleport+detail);
             if(!preview) DrawFcCharacterSwitch(member,actor);
             shown++;
+        }
+        if(row.Floaters.Length==0 && unmatchedFcNames.TryGetValue(row.Id,out var unmatched))
+        {
+            var examples=unmatched.Order(StringComparer.Ordinal).Take(3);
+            ImGui.TextWrapped("FC members without a Journal match · "+string.Join(", ",examples)+(unmatched.Count>3?$" (+{unmatched.Count-3})":""));
         }
         if(!preview && access!=null && ImGui.TreeNode("Game roster & rank permissions"))
         {
