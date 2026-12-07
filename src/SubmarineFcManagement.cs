@@ -13,6 +13,7 @@ public sealed partial class Plugin
     private enum FcCoverage { Missing, Unverified, NoJournalMaster, Covered, Optional }
     private sealed record FcCoverageRow(string Id, string Name, string World, string Direction, FcCoverage Status,
         FcMemberRow[] Masters, FcMemberRow[] Floaters, FcMemberRow[] Members);
+    private string selectedCoverageGroup="";
     private string coverageSearch="";
     private int coverageFilter=7;
     private sealed record FloaterCheck(FcMemberRow Member,string Company,string World,string Details,bool Ready,bool Unverified);
@@ -132,7 +133,19 @@ public sealed partial class Plugin
                 if(ImGui.Selectable(coverageFilterLabels[i],coverageFilter==i)) coverageFilter=i;
             ImGui.EndCombo();
         }
-        if(width>ImGui.GetFontSize()*24) ImGui.SameLine();
+        if(coverageFilter!=6)
+        {
+            if(!coverageSummaries.ContainsKey(selectedCoverageGroup)) selectedCoverageGroup="";
+            if(width>ImGui.GetFontSize()*23) ImGui.SameLine();
+            ImGui.SetNextItemWidth(-1);
+            if(ImGui.BeginCombo("##fc-group-filter",selectedCoverageGroup.Length==0?"All groups":selectedCoverageGroup))
+            {
+                if(ImGui.Selectable("All groups",selectedCoverageGroup.Length==0)) selectedCoverageGroup="";
+                foreach(var group in coverageSummaries.Keys)
+                    if(ImGui.Selectable(group,selectedCoverageGroup==group)) selectedCoverageGroup=group;
+                ImGui.EndCombo();
+            }
+        }
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##fc-search","FC, world, character or account",ref coverageSearch,100);
         ImGui.Separator();
@@ -158,6 +171,7 @@ public sealed partial class Plugin
         bool groupOpen=false, any=false;
         foreach(var row in coverageRows)
         {
+            if(selectedCoverageGroup.Length>0 && row.Direction!=selectedCoverageGroup) continue;
             if(filter.HasValue && filter!=row.Status) continue;
             if(query.Length>0 && !Match(row.Name) && !Match(row.World) && !Match(row.Id) && !Match(row.Direction) &&
                 !row.Members.Any(m=>Match(m.Label))) continue;
@@ -166,8 +180,9 @@ public sealed partial class Plugin
             {
                 lastGroup=row.Direction;
                 // Search has its own expansion state so clearing it restores the browsing view.
-                var flags=query.Length>0?ImGuiTreeNodeFlags.DefaultOpen:ImGuiTreeNodeFlags.None;
-                groupOpen=ImGui.CollapsingHeader(row.Direction+"###fc-group-"+(query.Length>0?"search-":"browse-")+row.Direction,flags);
+                bool focus=query.Length>0 || selectedCoverageGroup.Length>0;
+                var flags=focus?ImGuiTreeNodeFlags.DefaultOpen:ImGuiTreeNodeFlags.None;
+                groupOpen=ImGui.CollapsingHeader(row.Direction+"###fc-group-"+(focus?"focused-":"browse-")+row.Direction,flags);
                 if(ImGui.IsItemHovered())
                 {
                     ImGui.BeginTooltip();

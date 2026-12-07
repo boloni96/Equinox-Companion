@@ -6,6 +6,8 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private readonly Dictionary<string,FcAccessSnapshot> fcAccessCache = new();
+    private sealed record RankBadgeMap(string Signature, Dictionary<string,string> Badges,Dictionary<string,int> Positions);
+    private readonly Dictionary<string,RankBadgeMap> fcBadges=new();
     private static readonly string[] BasicRights = "Company profile||Rank settings|Crest design||Invitations|Applications|Member dismissal|Promotion/demotion|Company board||Short message|Company credits|Executing actions|Discarding actions".Split('|');
     private static readonly string[] HousingRights = "Estate hall access|Estate renaming|Greeting customization|Purchase/relinquish land|Hall construction/removal|Hall remodeling|No furnishing privileges|Furnishing placement|Furnishing placement/removal|Paint fixtures/furnishings|Guest access|Message book management|Planting|Harvesting|Crop disposal|Stabling chocobos|Training chocobos|Orchestrion operation".Split('|');
     private static readonly string[] WorkshopRights = "Workshop construction/removal|Project commencement/discontinuation|Project material delivery|Project progression|Project item collection|Prototype creation|Registration & dismantling|Outfitting|Color customization||Renaming|Voyage deployment/recall|Voyage finalization".Split('|');
@@ -14,7 +16,10 @@ public sealed partial class Plugin
     {
         var previous = fcAccessCache.GetValueOrDefault(id);
         var main = (AtkUnitBase*)GardenGui.GetAddonByName("FreeCompany").Address;
-        if (main == null || !main->IsReady || !main->IsVisible || fc == null || members == null) return previous;
+        var memberPage=(AtkUnitBase*)GardenGui.GetAddonByName("FreeCompanyMember").Address;
+        var rankPage=(AtkUnitBase*)GardenGui.GetAddonByName("FreeCompanyRank").Address;
+        static bool Visible(AtkUnitBase* page)=>page!=null && page->IsReady && page->IsVisible;
+        if ((!Visible(main) && !Visible(memberPage) && !Visible(rankPage)) || fc==null || members==null) return previous;
         var ranks = new List<FcAccessRank>();
         foreach (var rank in fc->Ranks)
         {
@@ -41,14 +46,24 @@ public sealed partial class Plugin
             }
             ranks.Add(new(name,rank.MemberCount,[..allowed],[..denied]));
         }
-        if(ranks.Count==0 || ranks.Sum(r=>r.Members)!=fc->TotalMembers || ranks.Select(r=>r.Name).Distinct().Count()!=ranks.Count) return previous;
+        // Members can arrive before the authorization table. Publish identities independently.
+        if(ranks.Sum(r=>r.Members)!=fc->TotalMembers || ranks.Select(r=>r.Name).Distinct().Count()!=ranks.Count) ranks.Clear();
         var titles=ranks.Select(r=>r.Name).ToHashSet();
+        string signature=string.Join("|",fc->Ranks.ToArray().Where(r=>r.NameString.Length>0).Select(r=>r.RankNumber+"/"+r.NameString));
+        if(!fcBadges.TryGetValue(id,out var map) || map.Signature!=signature)
+            fcBadges[id]=map=new(signature,new(),new());
         var assignments=new Dictionary<string,string>();
-        if(fc->ActiveListItemNum==1)
+        if(fc->ActiveListItemNum==2 || Visible(rankPage))
         {
-            ReadVisibleFcRows(main,titles,assignments);
-            ReadVisibleFcRows((AtkUnitBase*)GardenGui.GetAddonByName("FreeCompanyMember").Address,titles,assignments);
+            ReadVisibleFcRows(rankPage,titles,assignments,map,true);
+            if(fc->ActiveListItemNum==2) ReadVisibleFcRows(main,titles,assignments,map,true);
         }
+        if(fc->ActiveListItemNum==1 || Visible(memberPage))
+        {
+            ReadVisibleFcRows(memberPage,titles,assignments,map,false);
+            if(fc->ActiveListItemNum==1) ReadVisibleFcRows(main,titles,assignments,map,false);
+        }
+        string Display(string title)=>map.Positions.TryGetValue(title,out int position)?$"{position} · {title}":title;
         var known=(previous?.Members??[]).ToDictionary(m=>m.Id);
         var observed=new Dictionary<string,FcAccessMember>();
         foreach(var member in members->CharDataSpan)
@@ -56,16 +71,20 @@ public sealed partial class Plugin
             string name=member.NameString.Trim();
             if(member.ContentId==0 || member.HomeWorld!=fc->HomeWorldId || name.Length==0) continue;
             string memberId=member.ContentId.ToString();
-            string rank=assignments.GetValueOrDefault(name)??known.GetValueOrDefault(memberId)?.Rank??"";
-            observed[memberId]=new(memberId,name,titles.Contains(rank)?rank:"");
+            string oldRank=known.GetValueOrDefault(memberId)?.Rank??"";
+            string rank=assignments.GetValueOrDefault(name)??titles.FirstOrDefault(t=>oldRank==t || Display(t)==oldRank)??"";
+            if(rank.Length==0 && name==fc->MasterString) rank=map.Positions.FirstOrDefault(kv=>kv.Value==1).Key??"";
+            observed[memberId]=new(memberId,name,titles.Contains(rank)?Display(rank):ranks.Count==0?oldRank:"");
         }
+        ranks=ranks.Select(r=>r with {Name=Display(r.Name)}).ToList();
+        if(ranks.Count==0 && previous!=null) ranks.AddRange(previous.Ranks);
         var next=new FcAccessSnapshot(id,now,[..ranks],[..observed.Values.OrderBy(m=>m.Id)]);
         if(previous!=null && previous.Members.SequenceEqual(next.Members) && previous.Ranks.Length==ranks.Count &&
             previous.Ranks.Zip(ranks).All(p=>p.First.Name==p.Second.Name && p.First.Members==p.Second.Members && p.First.Allowed.SequenceEqual(p.Second.Allowed))) return previous;
         return fcAccessCache[id]=next;
     }
 
-    private unsafe void ReadVisibleFcRows(AtkUnitBase* addon, HashSet<string> titles, Dictionary<string,string> assignments)
+    private unsafe void ReadVisibleFcRows(AtkUnitBase* addon, HashSet<string> titles, Dictionary<string,string> assignments, RankBadgeMap map,bool hierarchy)
     {
         if(addon==null || !addon->IsReady || !addon->IsVisible || addon->UldManager.NodeList==null || addon->UldManager.NodeListCount>512) return;
         for(int i=0;i<addon->UldManager.NodeListCount;i++)
@@ -83,7 +102,32 @@ public sealed partial class Plugin
                 if(renderer==null || renderer->ListItemIndex!=row) continue;
                 var texts=TravelNodeText(&renderer->AtkComponentButton.AtkComponentBase.UldManager);
                 var matching=texts.Where(titles.Contains).Distinct().ToArray();
-                if(matching.Length==1) foreach(var field in texts.Where(t=>t!=matching[0])) assignments[field]=matching[0];
+                var manager=&renderer->AtkComponentButton.AtkComponentBase.UldManager;
+                var badges=new HashSet<string>();
+                if(manager->NodeList==null || manager->NodeListCount>512) continue;
+                for(int j=0;j<manager->NodeListCount;j++)
+                {
+                    var image=(AtkImageNode*)manager->NodeList[j];
+                    if(image==null || image->AtkResNode.Type!=NodeType.Image || !image->AtkResNode.IsVisible()) continue;
+                    var parts=image->PartsList;
+                    if(parts==null || parts->Parts==null || image->PartId>=parts->PartCount) continue;
+                    var part=parts->Parts[image->PartId];
+                    if(part.UldAsset==null) continue;
+                    var texture=part.UldAsset->AtkTexture.GetKernelTexture();
+                    if(texture!=null) badges.Add($"{(nuint)texture:X}/{part.U}/{part.V}/{part.Width}/{part.Height}");
+                }
+                if(hierarchy)
+                {
+                    if(matching.Length!=1 || !texts.Contains((row+1).ToString()) || row>=15) continue;
+                    string title=matching[0];
+                    map.Positions[title]=row+1;
+                    foreach(var badge in badges)
+                        map.Badges[badge]=map.Badges.TryGetValue(badge,out var old)&&old!=title?"":title;
+                    continue;
+                }
+                var icons=badges.Select(b=>map.Badges.GetValueOrDefault(b)).Where(t=>!string.IsNullOrEmpty(t)).Distinct().ToArray();
+                string? rank=matching.Length==1?matching[0]:matching.Length==0 && icons.Length==1 && map.Positions.Count==titles.Count?icons[0]:null;
+                if(rank!=null) foreach(var field in texts.Where(t=>t!=rank)) assignments[field]=rank;
             }
         }
     }
