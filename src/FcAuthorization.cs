@@ -11,7 +11,8 @@ public sealed partial class Plugin
     private sealed record RankBadgeMap(string Signature, Dictionary<string,string> Badges,Dictionary<string,int> Positions);
     private readonly Dictionary<string,RankBadgeMap> fcBadges=new();
     private static readonly string[] BasicRights = "Company profile||Rank settings|Crest design||Invitations|Applications|Member dismissal|Promotion/demotion|Company board||Short message|Company credits|Executing actions|Discarding actions".Split('|');
-    private static readonly string[] HousingRights = "Estate hall access|Estate renaming|Greeting customization|Purchase/relinquish land|Hall construction/removal|Hall remodeling|No furnishing privileges|Furnishing placement|Furnishing placement/removal|Paint fixtures/furnishings|Guest access|Message book management|Planting|Harvesting|Crop disposal|Stabling chocobos|Training chocobos|Orchestrion operation".Split('|');
+    private static readonly string[] HousingRights = "Estate hall access|Estate renaming|Greeting customization|Purchase/relinquish land|Hall construction/removal|Hall remodeling|No furnishing privileges|Furnishing placement|Furnishing placement/removal|Paint fixtures/furnishings|Guest access|Retainer dispatchment|Aetherial wheel use".Split('|');
+    private static readonly string[] HousingIIRights = "Message book management|Planting|Harvesting|Crop disposal|Stabling chocobos|Training chocobos|Orchestrion operation".Split('|');
     private static readonly string[] WorkshopRights = "Workshop construction/removal|Project commencement/discontinuation|Project material delivery|Project progression|Project item collection|Prototype creation|Registration & dismantling|Outfitting|Color customization||Renaming|Voyage deployment/recall|Voyage finalization".Split('|');
 
     private unsafe FcAccessSnapshot? ReadFcAccess(string id, InfoProxyFreeCompany* fc, InfoProxyFreeCompanyMember* members, DateTimeOffset now)
@@ -42,6 +43,7 @@ public sealed partial class Plugin
             ReadVisibleFcRows(memberPage,titles,assignments,map,false);
             if(fc->ActiveListItemNum==1) ReadVisibleFcRows(main,titles,assignments,map,false);
         }
+        string? masterTitle=map.Positions.FirstOrDefault(kv=>kv.Value==1).Key;
         string Display(string title)=>map.Positions.TryGetValue(title,out int position)?$"{position} · {title}":title;
         var visibleMembers=new Dictionary<string,string>();
         foreach(var addon in new[]{"FreeCompany","FreeCompanyMember"})
@@ -60,14 +62,14 @@ public sealed partial class Plugin
             string memberId=member.ContentId.ToString();
             string oldRank=known.GetValueOrDefault(memberId)?.Rank??"";
             string rank=assignments.GetValueOrDefault(name)??titles.FirstOrDefault(t=>oldRank==t || Display(t)==oldRank)??oldRank;
-            if(rank.Length==0 && name==fc->MasterString) rank=map.Positions.FirstOrDefault(kv=>kv.Value==1).Key??"";
+            if(name==fc->MasterString && masterTitle!=null) rank=masterTitle;
             observed[memberId]=new(memberId,name,Display(rank));
         }
         var observedNames=observed.Values.Select(m=>m.Name).ToHashSet();
         foreach(var (name,title) in visibleMembers)
             if(observedNames.Add(name)) {
                 var prior=previous?.Members.FirstOrDefault(m=>m.Name==name);
-                observed["name/"+name]=new(prior?.Id??"",name,Display(title));
+                observed["name/"+name]=new(prior?.Id??"",name,Display(name==fc->MasterString?masterTitle??title:title));
             }
         var ranks=(previous?.Ranks??[]).ToList();
         ObserveRankAuthorization(main,rankPage,previous,ranks);
@@ -149,7 +151,7 @@ public sealed partial class Plugin
         var (title,memberCount)=selected.Single();
         var observed=new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);
         var displayedRights=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var labels=BasicRights.Concat(WorkshopRights).Concat(HousingRights).Where(label=>label.Length>0).Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(label=>label,StringComparer.OrdinalIgnoreCase);
+        var labels=BasicRights.Concat(WorkshopRights).Concat(HousingRights).Concat(HousingIIRights).Where(label=>label.Length>0).Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(label=>label,StringComparer.OrdinalIgnoreCase);
         foreach(var addon in Keybound.KeyboundUi.VisibleAddons().Where(a=>a.StartsWith("FreeCompany",StringComparison.Ordinal)).Distinct())
         {
             var panel=(AtkUnitBase*)GardenGui.GetAddonByName(addon).Address;
@@ -171,11 +173,14 @@ public sealed partial class Plugin
                 if(matching.Length==1) observed[labels[matching[0]]]=((AtkComponentCheckBox*)component)->IsChecked;
             }
         }
-        if(observed.Count==0 && displayedRights.Count==0) return;
+        // A read-only section lists grants only. Explicit controls and visible
+        // grants take precedence when both views describe the same permission.
+        foreach(var right in displayedRights) observed.TryAdd(right,false);
+        if(observed.Count==0) return;
         var current=ranks.FirstOrDefault(r=>RawRankTitle(r.Name)==title);
         var prior=current??FindObservedRank(previous,title);
         var chest=observed.Keys.Where(x=>x.StartsWith("Chest ")).Select(x=>x.Split(" · ")[0]+" · ").ToArray();
-        var allowed=(prior?.Allowed??[]).Where(x=>!observed.ContainsKey(x) && !displayedRights.Contains(x) && !chest.Any(prefix=>x.StartsWith(prefix,StringComparison.Ordinal))).Concat(observed.Where(x=>x.Value).Select(x=>x.Key)).Order().ToArray();
+        var allowed=(prior?.Allowed??[]).Where(x=>!observed.ContainsKey(x) && !chest.Any(prefix=>x.StartsWith(prefix,StringComparison.Ordinal))).Concat(observed.Where(x=>x.Value).Select(x=>x.Key)).Order().ToArray();
         var denied=(prior?.Denied??[]).Where(x=>!observed.ContainsKey(x)).Concat(observed.Where(x=>!x.Value).Select(x=>x.Key)).Order().ToArray();
         if(current!=null) ranks.Remove(current);
         ranks.Add(new(current?.Name??title,memberCount,allowed,denied));
@@ -190,23 +195,24 @@ public sealed partial class Plugin
         string category=categories.Single();
         var rights=category switch {
             "Company Workshop"=>WorkshopRights,
-            "Housing II" or "Housing"=>HousingRights,
+            "Housing II"=>HousingIIRights,
+            "Housing"=>HousingRights,
             "Basic Settings"=>BasicRights,
             _=>Array.Empty<string>()
         };
+        body=body.SkipWhile(line=>line!=category).Skip(1).ToArray();
         bool section=category switch {
             "Company Workshop"=>body.Contains("Airships & Submersibles") || body.Contains("Company Projects"),
-            "Housing II"=>body.Contains("Garden") || body.Contains("Chocobos"),
+            "Housing II"=>body.Contains("Garden") || body.Contains("Chocobos") || body.Contains("Orchestrion") || body.Contains("Message Book"),
             "Housing"=>body.Contains("Settings") || body.Contains("Customization"),
-            "Basic Settings"=>body.Contains("Actions") || body.Contains("Community"),
+            "Basic Settings"=>body.Contains("Actions") || body.Contains("Community") || body.Contains("Members"),
             "Chest Access"=>body.Contains("Crystals") || body.Contains("Gil"),
             _=>false
         };
-        if(!section) return;
-        if(body.Contains("Airships & Submersibles") && body.Any(l=>WorkshopRights.Contains(l,StringComparer.OrdinalIgnoreCase))) displayedRights.UnionWith(["Voyage deployment/recall","Voyage finalization"]);
-        if(body.Contains("Garden") && body.Any(l=>l is "Planting" or "Harvesting" or "Crop Disposal")) displayedRights.UnionWith(["Planting","Harvesting","Crop disposal"]);
+        if(!section && !body.Contains("None")) return;
+        displayedRights.UnionWith(rights.Where(right=>right.Length>0));
         string compartment="";
-        foreach(var line in body.SkipWhile(line=>line!=category).Skip(1))
+        foreach(var line in body)
         {
             if(category=="Chest Access")
             {
@@ -224,7 +230,8 @@ public sealed partial class Plugin
                 }
                 continue;
             }
-            string? right=Array.Find(rights,r=>string.Equals(r,line,StringComparison.OrdinalIgnoreCase));
+            string label=line.Replace("Members’ ","",StringComparison.OrdinalIgnoreCase).Replace("Members' ","",StringComparison.OrdinalIgnoreCase);
+            string? right=Array.Find(rights,r=>string.Equals(r,label,StringComparison.OrdinalIgnoreCase));
             if(!string.IsNullOrEmpty(right)) observed[right]=true;
         }
     }
