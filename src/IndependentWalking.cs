@@ -60,6 +60,7 @@ public sealed partial class Plugin
     private bool independentBacktracking,independentFullRoute,independentWaitForCompletion;
     private readonly List<Vector3> independentRetreats=[];
     private DateTimeOffset independentBacktrackUntil;
+    private int shortTargetCandidate = ShortTargetApproach.CandidateCount;
     private bool independentEscortWaypoint;
     private CollisionRouteSearch CreateIndependentSearch(Vector3 start,Vector3 goal,float range){
         independentWaitForCompletion=false;
@@ -75,7 +76,7 @@ public sealed partial class Plugin
         var crossing=surface?.CrossesStackedSurfaces(start,goal,street??(independentGeometryOnly?null:independentRoadRoute?.Points))==true;
         return new(new AvoidStalledTargets(new GameWalkingCollision(cacheGround:true,roadGuide:independentGeometryOnly?null:independentRoadGuide),independentBlockedTargets.ToArray()),start,goal,range,independentBlockedTargets.Count>0&&Vector3.Distance(start,goal)<12?.5f:1f,roads:independentGeometryOnly||independentFullRoute?null:independentRoadRoute,streetGuide:street,layeredCrossing:crossing,geometryGuide:surface==null?null:()=>surface.FloorGuide(start,goal,road==null?null:road.Penalty),arrival:arrival,narrowApproach:independentGeometryOnly&&Vector3.Distance(start,goal)<=30);
     }
-    private bool ObjectApproachReached(Vector3 position,Vector3 target,float range)=>InteractionApproachPolicy.WithinDistance(position,target,range)&&!CollisionRouteSearch.HasStackedFloors(independentCollision,position,target);
+    private bool ObjectApproachReached(Vector3 position,Vector3 target,float range)=>InteractionApproachPolicy.WithinDistance(position,target,range)&&independentCollision.InteractionVisible(position,target)&&!CollisionRouteSearch.HasStackedFloors(independentCollision,position,target);
     private bool IndependentTraversableConnector(Vector3 from,Vector3 to)=>AvoidStalledTargets.ClearOfBlocked(from,to,independentBlockedTargets)&&independentCollision.Traverse(from,to);
     private bool IndependentClearConnector(Vector3 from,Vector3 to)=>AvoidStalledTargets.ClearOfBlocked(from,to,independentBlockedTargets)&&independentCollision.ComfortableTraverse(from,to);
     private bool independentMoving,independentArrived,independentDirectOnly;
@@ -158,6 +159,7 @@ public sealed partial class Plugin
     }
     private void StopIndependentWalk(string reason="Stopped",bool resetFailure=false)
     {
+        shortTargetCandidate = ShortTargetApproach.CandidateCount;
         independentRetryAt = default;
         independentRouteRetries = 0;
         if(independentSearch!=null)independentLastSearchDiagnostic=independentSearch.DiagnosticSnapshot();
@@ -251,6 +253,8 @@ public sealed partial class Plugin
         var opening=independentBlockedTargets.Count>0||stacked||useRoadOpening||escortWaypoint||interactionRegion||objectRangeArrival?Array.Empty<Vector3>():RecallIndependentPrefix(self.Position,destination)??VerifiedWalkingOpening.Build(independentCollision,self.Position,destination,range);
         if(opening.Length>1){independentPath=opening;independentWaypoint=1;independentCheckedWaypoint=-1;}
         independentSearch=CreateIndependentSearch(opening.Length>1?opening[^1]:self.Position,destination,range);
+        shortTargetCandidate = (interactionRegion || objectRangeArrival) && !escortWaypoint &&
+            distance <= 16 && opening.Length == 0 ? 0 : ShortTargetApproach.CandidateCount;
         independentWalkStatus=opening.Length>1?"Opening route ready · calculating ahead":"Checking collision geometry and finding a route";return false;
     }
     private unsafe void UpdateIndependentWalk(DateTimeOffset now)
@@ -369,6 +373,28 @@ public sealed partial class Plugin
                 independentSupportPaused=false;independentGroundReadiness.Reset();independentProgressAt=now;
                 if(independentSearch?.Error=="No walkable ground beneath the character.")independentSearch=CreateIndependentSearch(self.Position,independentGoal,independentRange);
                 RecordTravelPrompt("Navigation support restored",new{run=independentNavigationRun,position=FollowTravelPosition.From(self.Position)});
+            }
+            if (independentSearch != null && independentPath == null && shortTargetCandidate < ShortTargetApproach.CandidateCount)
+            {
+                var route = ShortTargetApproach.Find(independentCollision,self.Position,independentGoal,
+                    independentRange,shortTargetCandidate++,p=>independentCollision.InteractionVisible(p,independentGoal));
+                if (route is {} path &&
+                    AvoidStalledTargets.ClearOfBlocked(self.Position,path.Bend,independentBlockedTargets) &&
+                    AvoidStalledTargets.ClearOfBlocked(path.Bend,path.End,independentBlockedTargets))
+                {
+                    independentSearch=null;
+                    shortTargetCandidate=ShortTargetApproach.CandidateCount;
+                    independentPath=path.Bend==self.Position ? [self.Position,path.End] : [self.Position,path.Bend,path.End];
+                    independentWaypoint=1;
+                    independentCheckedWaypoint=-1;
+                    independentPhaseTimer.SetPlanning(false,now);
+                    independentWalkStatus="Following a clear approach to the target";
+                }
+                else if(shortTargetCandidate < ShortTargetApproach.CandidateCount)
+                {
+                    independentWalkStatus="Checking nearby approaches to the target";
+                    return;
+                }
             }
             if(independentSearch!=null){
                 independentSearch.Advance(milliseconds:independentNearbyApproach?1.5:3,edgeBudget:independentNearbyApproach?48:192);

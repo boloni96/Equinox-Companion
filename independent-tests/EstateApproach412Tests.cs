@@ -41,12 +41,15 @@ internal static class EstateApproach412Tests
             throw new Exception("Short approach must reject unsupported ground.");
         var yard=new Fountain();
         var door=new Vector3(10,.5f,0);
-        if(EstateDoorApproach.YardRoute(yard,start,door,3,0,_=>true)!=null)
+        if(ShortTargetApproach.Find(yard,start,door,3,0,_=>true)!=null)
             throw new Exception("A fountain blocks the straight approach.");
-        var detour=Enumerable.Range(1,EstateDoorApproach.YardCandidates-1)
-            .Select(i=>EstateDoorApproach.YardRoute(yard,start,door,3,i,_=>true)).FirstOrDefault(route=>route!=null);
+        var detour=Enumerable.Range(1,ShortTargetApproach.CandidateCount-1)
+            .Select(i=>ShortTargetApproach.Find(yard,start,door,3,i,_=>true)).FirstOrDefault(route=>route!=null);
         if(detour is not {} path||path.Bend.Z<=0||!yard.Traverse(start,path.Bend)||!yard.Traverse(path.Bend,path.End))
             throw new Exception("A yard door should be reachable via the open side of the fountain.");
+        if(Enumerable.Range(0,ShortTargetApproach.CandidateCount)
+            .Any(i=>ShortTargetApproach.Find(yard,start,new Vector3(2.8f,0,0),3,i,_=>false)!=null))
+            throw new Exception("A nearby bed behind a furnishing still needs a visible interaction point.");
         Console.WriteLine("Estate door floor approach passed.");
     }
 }

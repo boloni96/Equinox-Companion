@@ -7,7 +7,7 @@ public sealed partial class Plugin
     private unsafe bool ApproachWorkshopTarget(IGameObject target,float range,DateTimeOffset now)
     {
         var self=Objects.LocalPlayer;if(self==null)return false;
-        if(Vector3.DistanceSquared(self.Position,target.Position)<=range*range){
+        if(GameWalkingCollision.Available() && ObjectApproachReached(self.Position,target.Position,range)){
             if(workshopWalking){
                 if(independentCharacter==Player.ContentId&&independentTerritory==Client.TerritoryType&&Vector3.DistanceSquared(independentGoal,target.Position)<1){
                     independentWalkedPoints.Add(self.Position);RememberIndependentRoute(independentWalkedPoints.ToArray());

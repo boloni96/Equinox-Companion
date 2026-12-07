@@ -2,37 +2,6 @@ using System.Numerics;
 namespace EquinoxCompanion;
 public static class EstateDoorApproach
 {
-    public const int YardCandidates = 13;
-
-    // Try the straight approach first, then successively wider bends on both sides.
-    public static (Vector3 Bend, Vector3 End)? YardRoute(IWalkingCollision collision, Vector3 start,
-        Vector3 door, float limit, int candidate, Func<Vector3,bool> visible)
-    {
-        var toward = door - start;
-        toward.Y = 0;
-        if (toward.LengthSquared() < .25f || candidate < 0 || candidate >= YardCandidates) return null;
-        var bend = start;
-        if (candidate > 0)
-        {
-            var forward = Vector3.Normalize(toward);
-            int pair = (candidate - 1) / 2;
-            float offset = (2 + pair % 3 * 2) * (candidate % 2 == 1 ? 1 : -1);
-            var corner = start + new Vector3(-forward.Z, 0, forward.X) * offset;
-            if (pair >= 3) corner += toward * .35f;
-            if (!collision.Ground(corner, out bend) || !collision.Traverse(start,bend)) return null;
-        }
-        var back = bend - door;
-        back.Y = 0;
-        if (back.LengthSquared() < .01f) return null;
-        var end = door + Vector3.Normalize(back) * Math.Min(limit * .75f, back.Length());
-        end.Y = bend.Y;
-        if (!collision.Ground(end,out var floor) && !collision.Ground(end with { Y = door.Y },out floor))
-            return null;
-        if (Vector3.Distance(floor,door) >= limit || !visible(floor) || !collision.Traverse(bend,floor))
-            return null;
-        return (bend,floor);
-    }
-
     // An interaction marker is not a walkable floor point (estate doors are raised).
     public static Vector3? Find(IWalkingCollision collision,Vector3 start,Vector3 door,Func<Vector3,bool> visible,float limit=3.2f)
     {
@@ -66,5 +35,39 @@ public static class EstateDoorApproach
             if(collision.Traverse(floor,point))return true;
         }
         return false;
+    }
+}
+
+public static class ShortTargetApproach
+{
+    public const int CandidateCount = 13;
+
+    // Try the straight approach first, then successively wider bends on both sides.
+    public static (Vector3 Bend, Vector3 End)? Find(IWalkingCollision collision, Vector3 start,
+        Vector3 target, float limit, int candidate, Func<Vector3,bool> visible)
+    {
+        var toward = target - start;
+        toward.Y = 0;
+        if (toward.LengthSquared() < .25f || candidate < 0 || candidate >= CandidateCount) return null;
+        var bend = start;
+        if (candidate > 0)
+        {
+            var forward = Vector3.Normalize(toward);
+            int pair = (candidate - 1) / 2;
+            float offset = (2 + pair % 3 * 2) * (candidate % 2 == 1 ? 1 : -1);
+            var corner = start + new Vector3(-forward.Z, 0, forward.X) * offset;
+            if (pair >= 3) corner += toward * .35f;
+            if (!collision.Ground(corner, out bend) || !collision.Traverse(start,bend)) return null;
+        }
+        var back = bend - target;
+        back.Y = 0;
+        if (back.LengthSquared() < .01f) return null;
+        var end = target + Vector3.Normalize(back) * Math.Min(limit * .75f, back.Length());
+        end.Y = bend.Y;
+        if (!collision.Ground(end,out var floor) && !collision.Ground(end with { Y = target.Y },out floor))
+            return null;
+        if (Vector3.Distance(floor,target) >= limit || !visible(floor) || !collision.Traverse(bend,floor))
+            return null;
+        return (bend,floor);
     }
 }

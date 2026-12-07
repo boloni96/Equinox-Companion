@@ -25,8 +25,6 @@ public sealed partial class Plugin
         public Vector3? Forward,RecoveryStep;
         public int MovementRetries;
         public bool TryShortApproach, ForwardEntryBlocked;
-        public int YardCandidate;
-        public Vector3? YardBend, YardEnd;
         public ulong Door;
         public readonly GardenArrivalGate Arrival=new();
     }
@@ -333,31 +331,6 @@ public sealed partial class Plugin
             trip.Door=door.GameObjectId;
             if(!TargetWithinInteractionRange(door)){
             if(!GameWalkingCollision.Available())return;
-            if (!workshop && SameEstate(outside,trip.Destination) && Vector3.DistanceSquared(self.Position,door.Position) <= 16*16)
-            {
-                if (trip.YardEnd == null && trip.YardCandidate < EstateDoorApproach.YardCandidates)
-                {
-                    var route = EstateDoorApproach.YardRoute(independentCollision,self.Position,door.Position,
-                        InteractionLimit(door),trip.YardCandidate++,p=>independentCollision.InteractionVisible(p,door.Position));
-                    if (route == null) return;
-                    trip.YardBend = route.Value.Bend == self.Position ? null : route.Value.Bend;
-                    trip.YardEnd = route.Value.End;
-                    estateTravelStatus = trip.YardBend.HasValue ? "Walking around the yard furnishing to the door" : "Walking to the door";
-                }
-                if ((trip.YardBend ?? trip.YardEnd) is {} waypoint)
-                {
-                    if (independentWalkFailure.Length > 0 && Vector3.DistanceSquared(independentGoal,waypoint)<1)
-                    {
-                        StopIndependentWalk("Yard approach blocked · checking another way to the door");
-                        trip.YardBend=trip.YardEnd=null;
-                        return;
-                    }
-                    if (!IndependentWalk(waypoint,.35f,now,allowFlight:false,directDistance:16,geometryOnly:true)) return;
-                    if (trip.YardBend.HasValue) trip.YardBend=null;
-                    else trip.YardEnd=null;
-                    return;
-                }
-            }
             if (!IndependentWalk(door.Position, InteractionLimit(door), now, allowFlight:false,
                     interactionTarget:door, useInteractionRegion:true)) return;
             if (!TargetWithinInteractionRange(door)) return;

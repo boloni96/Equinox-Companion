@@ -231,12 +231,11 @@ public sealed partial class Plugin
                     return GardenTargetMap.SelectedBatch(candidate,resolver,[plan]) is {} hit&&hit.Bed==bed;
                 }).Take(2).ToArray();
                 if(found.Length!=1)throw new InvalidOperationException(p.config.GardenCareWalk?$"Bed {bed} is not uniquely mapped among loaded garden objects. Inspect / sync this batch, then resume.":$"Bed {bed} is out of reach. Enable Walk to mapped beds or move closer.");
-                if(Vector3.Distance(found[0].Position,Objects.LocalPlayer!.Position)>3.2f){
+                if(!p.TargetWithinInteractionRange(found[0])){
                     if(walkedBed==bed)throw new InvalidOperationException("Could not reach the bed. Clear the approach or move closer, then retry.");
                     if(!p.config.GardenCareWalk)throw new InvalidOperationException("Move closer to the garden or enable Walk to mapped beds.");
                     if(p.LifestreamBusy())throw new InvalidOperationException("Another Lifestream journey is active.");
-                    var offset=Objects.LocalPlayer.Position-found[0].Position;offset.Y=0;if(offset.LengthSquared()<.01f)throw new InvalidOperationException("Cannot choose a garden approach point.");
-                    var destination=found[0].Position+Vector3.Normalize(offset)*2.2f;
+                    var destination=found[0].Position;
                     p.StartNativeGardenMove([destination],"bed",found[0]);walking=true;walkRecovery.Reset(Objects.LocalPlayer.Position,destination);walkProgress.Reset(Objects.LocalPlayer.Position,now);walkedBed=bed;return false;
                 }
                 externalTendConfirmed=false;externalTendCheck=default;openedBed=bed;targetId=found[0].GameObjectId;opened=now;menuSent=itemOpened=itemSent=confirmationSent=false;issuedAction=null;closing=false;actionAt=default;
