@@ -123,6 +123,17 @@ public sealed partial class Plugin
     }
     private static bool SameGardenDefinition(GardenPlanDefinition? a,GardenPlanDefinition? b)=>a!=null&&b!=null&&a.Draft.Target==b.Draft.Target&&
         a.Steps.OrderBy(s=>s.Bed).Select(s=>(s.Bed,s.Order,s.Crop,s.Soil,s.ReplantOrder,s.StarterSoil,s.Neighbour)).SequenceEqual(b.Steps.OrderBy(s=>s.Bed).Select(s=>(s.Bed,s.Order,s.Crop,s.Soil,s.ReplantOrder,s.StarterSoil,s.Neighbour)));
+    private string GardenOperator(SharedGardenPlan plan,string assigned,SharedCharacter[] characters)
+    {
+        var house=(config.SharedRoster?.GardenHouses??[]).Concat(characters.SelectMany(c=>c.Houses))
+            .FirstOrDefault(h=>h.Id==plan.HouseId && h.Type=="Free Company house" && h.FcId.Length>0);
+        if(house==null) return assigned;
+        var access=RecordedFcAccess(house.FcId);
+        var substitute=characters.Where(c=>gardenAdventureCharacters.Contains(c.Id) && c.FcId==house.FcId &&
+            FcTaskAccess(c,access,"Planting","Harvesting")==true)
+            .OrderByDescending(c=>c.Id==gardenAdventureMain).ThenByDescending(c=>c.Id==assigned).FirstOrDefault();
+        return substitute?.Id??assigned;
+    }
     private string GardenAdventureTender(SharedGardenPlan plan,string assigned,SharedCharacter[] characters,AdventureTaskRule rule)
     {
         EnsureBidWorlds();
@@ -177,6 +188,7 @@ public sealed partial class Plugin
                     var rule=task.Rule!;var cid=AdventurePolicy.TaskCharacterId(task,chars);if(rule.Batch is <1 or >3||rule.HouseId.Length==0)continue;
                     var source=GardenPlanSources().FirstOrDefault(p=>p.HouseId==rule.HouseId&&p.Batch==rule.Batch);if(source==null){blocked.Add(rule.HouseId+" · Batch "+rule.Batch+": batch is missing from the shared garden data");continue;}
                     var live=EffectiveGardenPlan(source);
+                    cid=GardenOperator(live,cid,chars);
                     if(GardenInspectionDue(live,rule,now)){
                         var inspector=GardenAdventureTender(live,cid,chars,rule);
                         if(inspector.Length==0){blocked.Add("Inspection needs a reachable character on this login for "+live.World);continue;}
@@ -225,7 +237,7 @@ public sealed partial class Plugin
                 var liveTask=CurrentGardenWork(board).FirstOrDefault(t=>t.Id==work.TaskId);
                 if(liveTask==null){gardenTendRoute.Clear();gardenTendTravelSent=false;gardenPlotApproaching=gardenPlotApproachAttempted=false;return;}
                 if(liveTask.Rule==null)throw new InvalidOperationException("The active garden task has no rule.");
-                if(liveTask.Rule.HouseId!=work.House||liveTask.Rule.Batch!=work.Batch||!work.TendOnly&&!work.InspectOnly&&liveTask.Rule.Cid.Length>0&&liveTask.Rule.Cid!=work.Character){
+                if(liveTask.Rule.HouseId!=work.House||liveTask.Rule.Batch!=work.Batch||!work.TendOnly&&!work.InspectOnly&&liveTask.Rule.Cid.Length>0&&liveTask.Rule.Cid!=work.Rule.Cid){
                     if(LifestreamBusy()||nativeHousingTrip!=null||goSeeHomeTrip!=null||goSeeFriendTrip!=null||Conditions[ConditionFlag.Casting]||Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51])return;
                     gardenTendRoute.Clear();gardenTendTravelSent=false;gardenPlotApproaching=gardenPlotApproachAttempted=false;gardenTendStatus="Using the updated selected batch assignment…";return;
                 }

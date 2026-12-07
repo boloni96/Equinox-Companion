@@ -205,20 +205,29 @@ public sealed partial class Plugin
             return;
         }
         var stops = new List<SharedCharacter>();
+        var readiness=new Dictionary<string,bool?>();
         foreach (var fc in members.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0").GroupBy(c => c.FcId))
         {
             if (!config.AutoRegisterSubmarines && !config.VoyageOrders.Any(p => p.Key.StartsWith(fc.Key + "/", StringComparison.Ordinal) && p.Value != "Off")) continue;
-            var candidates = fc.Where(c => c.Id == current?.Id || (current != null ? GardenServiceAccount(c) >= 0
+            var access=RecordedFcAccess(fc.Key);
+            var alternatives=person.Characters.Where(c=>c.FcMember!=false && c.FcId==fc.Key &&
+                FcTaskAccess(c,access,"Voyage deployment/recall","Voyage finalization")==true);
+            var candidates = fc.Concat(alternatives).DistinctBy(c=>c.Id).Where(c => c.Id == current?.Id || (current != null ? GardenServiceAccount(c) >= 0
                 : LoginRelationship(c, source, CharacterSwitchScope(c.Id)) != CharacterLoginRelationship.Unverified)).ToArray();
+            foreach(var c in candidates) readiness[c.Id]=FcTaskAccess(c,access,"Voyage deployment/recall","Voyage finalization");
+            candidates=candidates.Where(c=>readiness[c.Id]!=false).ToArray();
             if (candidates.Length > 0) stops.AddRange(candidates);
-            else LogVoyage("", "Skipped " + fc.First().Name + "'s fleet · no verified login for this FC");
+            else LogVoyage("", "Skipped " + fc.First().Name + "'s fleet · no eligible submarine operator on this login");
         }
         if (stops.Count == 0) { fleetMessage = "No configured fleets with a verified login in this selection."; return; }
         fleetTour = new(config.PairingKey, person.Id, person.Name, current, stops
-            .OrderBy(SubmarineVoyagePolicy.RoleOrder)
+            .OrderByDescending(c=>readiness[c.Id]==true)
+            .ThenByDescending(c=>c.Id==current?.Id)
+            .ThenByDescending(c=>c.AccountId==source.AccountId)
+            .ThenBy(SubmarineVoyagePolicy.RoleOrder)
             .ThenByDescending(c => KnownFleetAccess(c).Launch == true)
             .ThenByDescending(c => KnownFleetAccess(c).ChestMask is > 0)
-            .ThenByDescending(c => c.Id == current?.Id).ThenByDescending(c => c.AccountId == source.AccountId).ToArray());
+            .ToArray());
         PauseFleetDialogue(true);
         fleetMessage = $"Starting {person.Name} · {stops.Select(c => c.FcId).Distinct().Count()} workshops";
         LogVoyage("", fleetMessage);

@@ -14,11 +14,12 @@ public sealed partial class Plugin
     private sealed record FcCoverageRow(string Id, string Name, string World, string Direction, FcCoverage Status,
         FcMemberRow[] Masters, FcMemberRow[] Floaters, FcMemberRow[] Members);
     private string coverageSearch="";
-    private int coverageFilter=6;
-    private sealed record FloaterCheck(FcMemberRow Member,string Company,string World,string Details,bool Ready);
+    private int coverageFilter=7;
+    private sealed record FloaterCheck(FcMemberRow Member,string Company,string World,string Details,bool Ready,bool Unverified);
     private FloaterCheck[] floaterChecks=[];
-    private static readonly string[] CoverageFilters=["Missing floaters","Covered","No Journal master","Needs verification","Optional backups","All FCs","Floater checklist"];
-    private (string Direction,int Missing,int Covered,int Unknown)[] coverageTotals=[];
+    private readonly Dictionary<FcCoverageRow,(string Label,bool Ready,bool Unknown)> fcReadiness=new();
+    private static readonly string[] CoverageFilters=["Missing floaters","Covered","No Journal master","Needs verification","Optional backups","All FCs","Floater checklist","FC readiness"];
+    private (string Direction,int Missing,int Covered,int Unknown,int Ready)[] coverageTotals=[];
     private string[] coverageFilterLabels=CoverageFilters;
     private FleetView? coverageView;
     private FcCoverageRow[] coverageRows=[];
@@ -95,17 +96,28 @@ public sealed partial class Plugin
                 return r.Members.Where(m=>SharedCharacterGrouping.Group(m.Character)=="Floaters" && !m.Character.FcMaster)
                     .Select(m=>CheckFloater(m,r.Name,r.World,access));
             }).OrderBy(c=>c.Ready).ThenBy(c=>c.Company).ThenBy(c=>c.Member.Label).ToArray();
+            fcReadiness.Clear();
+            foreach(var row in coverageRows)
+            {
+                var snapshot=LatestFcAccess(row.Members,row.Id);
+                var checks=row.Floaters.Select(m=>CheckFloater(m,row.Name,row.World,snapshot)).ToArray();
+                var ready=checks.Where(c=>c.Ready).Select(c=>c.Member.Character.Name).ToArray();
+                bool unknown=checks.Any(c=>c.Unverified);
+                string label=ready.Length>0?"Ready · "+string.Join(", ",ready):unknown?"Readiness unverified":"None ready";
+                fcReadiness[row]=(label,ready.Length>0,unknown);
+            }
+            coverageRows=coverageRows.OrderBy(r=>fcReadiness[r].Ready).ThenBy(r=>r.Direction).ThenBy(r=>r.World).ThenBy(r=>r.Name).ToArray();
             coverageTotals=coverageRows.Where(r=>r.Masters.Length==1 && r.Status!=FcCoverage.Optional)
                 .GroupBy(r=>r.Direction).Select(g=>(g.Key,g.Count(r=>r.Status==FcCoverage.Missing),
-                    g.Count(r=>r.Status==FcCoverage.Covered),g.Count(r=>r.Status==FcCoverage.Unverified))).ToArray();
+                    g.Count(r=>r.Status==FcCoverage.Covered),g.Count(r=>r.Status==FcCoverage.Unverified),g.Count(r=>fcReadiness[r].Ready))).ToArray();
             coverageFilterLabels=[..new[]{FcCoverage.Missing,FcCoverage.Covered,FcCoverage.NoJournalMaster,FcCoverage.Unverified,FcCoverage.Optional}
-                .Select((status,i)=>$"{CoverageFilters[i]} ({coverageRows.Count(r=>r.Status==status)})"),"All FCs",$"Floater checklist ({floaterChecks.Count(c=>!c.Ready)} to check)"];
+                .Select((status,i)=>$"{CoverageFilters[i]} ({coverageRows.Count(r=>r.Status==status)})"),"All FCs",$"Floater checklist ({floaterChecks.Count(c=>!c.Ready)} to check)","FC readiness"];
             coverageView=view;
         }
         if(coverageRows.Length==0){ ImGui.TextWrapped("No FCs recorded in the paired Journal yet."); return; }
         foreach(var pair in coverageTotals)
         {
-            ImGui.TextWrapped($"{pair.Direction}   {pair.Missing} missing · {pair.Covered} covered"+
+            ImGui.TextWrapped($"{pair.Direction}   {pair.Missing} missing · {pair.Covered} with a floater · {pair.Ready}/{pair.Missing+pair.Covered+pair.Unknown} FCs ready"+
                 (pair.Unknown>0?$" · {pair.Unknown} to verify":""));
         }
         var width=ImGui.GetContentRegionAvail().X;
@@ -154,10 +166,16 @@ public sealed partial class Plugin
                 FcCoverage.Optional=>(row.Floaters.Length>0?"Backup present":"Optional backup missing",new Vector4(.65f,.8f,.94f,1)),
                 _=>("Needs verification",new Vector4(.73f,.76f,.8f,1))
             };
+            if(row.Floaters.Length>0 && row.Status is FcCoverage.Covered or FcCoverage.Optional)
+            {
+                var readiness=fcReadiness[row];
+                label=(row.Status==FcCoverage.Optional?"Backup present":"Floater present")+" · "+readiness.Label;
+                color=readiness.Ready?new Vector4(.45f,.86f,.57f,1):readiness.Unknown?new Vector4(.73f,.76f,.8f,1):new Vector4(1,.46f,.45f,1);
+            }
             if(lastGroup!=row.Direction){ ImGui.TextDisabled(row.Direction);lastGroup=row.Direction; }
             ImGui.PushID(row.Id+"/"+row.Direction);
             ImGui.PushStyleColor(ImGuiCol.Text,color);
-            var title=$"{row.Name} · {row.World}"+(filter==null || row.Status==FcCoverage.Optional?$" · {label}":"");
+            var title=$"{row.Name} · {row.World}"+(filter==null || row.Floaters.Length>0 || row.Status==FcCoverage.Optional?$" · {label}":"");
             bool expanded=ImGui.TreeNodeEx(title+"###fc",ImGuiTreeNodeFlags.SpanAvailWidth);
             ImGui.PopStyleColor();
             if(expanded)
@@ -189,6 +207,17 @@ public sealed partial class Plugin
             m.Id==member.Character.ContentId:m.Name==member.Character.Name)?.Rank;
         return access?.Ranks.FirstOrDefault(r=>r.Name==rank);
     }
+    private static bool? FcTaskAccess(SharedCharacter character,FcAccessSnapshot? access,params string[] required)
+    {
+        if(character.FcMember==false || character.TeleportUnlocked==false) return false;
+        var member=access?.FcId==character.FcId?access?.Members.FirstOrDefault(m=>character.ContentId.Length>0?m.Id==character.ContentId:m.Name==character.Name):null;
+        var rank=access?.Ranks.FirstOrDefault(r=>r.Name==member?.Rank);
+        if(rank!=null && required.Any(right=>!rank.Allowed.Contains(right))) return false;
+        return rank!=null && character.TeleportUnlocked==true?true:null;
+    }
+    private FcAccessSnapshot? RecordedFcAccess(string id) =>
+        config.SharedRoster?.People.SelectMany(p=>p.Characters).Where(c=>c.FcId==id && c.FcMember!=false && c.FcAccess?.FcId==id)
+            .Select(c=>c.FcAccess).MaxBy(a=>a!.At);
     private static FloaterCheck CheckFloater(FcMemberRow m,string company,string world,FcAccessSnapshot? access)
     {
         var rank=MemberRank(m,access);
@@ -196,7 +225,7 @@ public sealed partial class Plugin
         foreach(var action in new[]{("Deploy","Voyage deployment/recall"),("Collect","Voyage finalization"),("Plant","Planting"),("Harvest","Harvesting")})
             checks.Add((action.Item1,rank?.Allowed.Contains(action.Item2)));
         string details=string.Join(" · ",checks.Select(c=>c.Name+" "+(c.Value switch {true=>"✓",false=>"missing",null=>"unverified"})));
-        return new(m,company,world,details,checks.All(c=>c.Value==true));
+        return new(m,company,world,details,checks.All(c=>c.Value==true),checks.Any(c=>c.Value==null) && checks.All(c=>c.Value!=false));
     }
     private static void DrawFcMembers(FcCoverageRow row,bool preview=false)
     {
