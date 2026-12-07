@@ -397,6 +397,11 @@ public sealed partial class Plugin
         if (Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] || assignedLogin != null || titleLoginProbe.Active) return;
         var current = CurrentSharedCharacter();
         if (current == null && Player.IsLoaded) return;
+        if(current?.Id!=target.Id || !tour.Returning){
+            if(!HasRecentWorldStatus(now)){fleetMessage="Waiting for current World status";return;}
+            var restriction=current?.Id==target.Id?WorldRestriction(target.World):LoginRestriction(target);
+            if(restriction!=null){Skip(restriction);return;}
+        }
         var mode = ReadCharacterLoginMode();
         if (mode == CharacterLoginMode.Unavailable) return;
         if (current == null && tour.Switching.Length > 0) { Skip(characterTravelStatus); return; }

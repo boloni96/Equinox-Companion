@@ -82,6 +82,7 @@ public sealed partial class Plugin
         if(cross&&slot is <0 or >15){nativeTravelStatus="Identify this client's service account before DC travel (log in once with Companion).";return false;}
         var returning=cross&&NativeTravelPolicy.ReturnFirst(source,home,TravelDc(source),TravelDc(destination));
         var trip=new NativeWorldTrip{PreferredGateway=TravelCityPolicy.Preferred(config.TravelCity,config.ShoppingCity,owner=="shopping"),Owner=owner,Character=Player.ContentId,Name=Player.CharacterName,Home=home,Source=source,Destination=destination,Leg=returning?home:destination,Service=slot,Started=DateTimeOffset.UtcNow,ReturnHome=returning};
+        if(TripRestriction(destination,trip.Leg,source) is {} blocked){nativeTravelStatus=blocked;return false;}
         nativeWorldTrip=trip;StopIndependentWalk("Starting native travel",resetFailure:true);
         RecordTravelPrompt("Travel requested",new{trip.Character,trip.Name,trip.Home,trip.Source,trip.Destination,trip.Service,trip.Owner,trip.PreferredGateway});
         if(cross)BeginNativeTravelLogout(trip);else SetNativeTravelStage(trip,NativeTravelStage.Gateway,"Reaching a World Visit aetheryte");
@@ -109,6 +110,7 @@ public sealed partial class Plugin
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
         try{
             if(now-trip.Started>TimeSpan.FromMinutes(30))throw new InvalidOperationException("Travel exceeded 30 minutes. Check the game queue before retrying.");
+            if(!trip.LoginConfirmed && TripRestriction(trip.Destination,trip.Leg,trip.Source) is {} blocked)throw new InvalidOperationException(blocked);
             var loading=Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51];
             if(Player.IsLoaded&&Player.ContentId!=trip.Character)throw new InvalidOperationException("A different character loaded; no further travel was requested.");
             if(Player.IsLoaded&&NativeTravelPolicy.Arrival(trip.Character,Player.ContentId,trip.Leg,Player.CurrentWorld.RowId,loading)){

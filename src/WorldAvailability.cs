@@ -1,0 +1,29 @@
+using System.Net.Http;
+using System.Text.Json;
+using System.IO;
+
+namespace EquinoxCompanion;
+
+internal sealed record WorldAvailability(DateTimeOffset Updated, Dictionary<string,bool> Worlds)
+{
+    internal static async Task<WorldAvailability> Read(HttpClient client,CancellationToken token)
+    {
+        using var stream=await client.GetStreamAsync("https://equinoxjournal.pages.dev/api/world-status",token).ConfigureAwait(false);
+        using var document=await JsonDocument.ParseAsync(stream,cancellationToken:token).ConfigureAwait(false);
+        return Parse(document.RootElement);
+    }
+
+    internal static WorldAvailability Parse(JsonElement root)
+    {
+        var worlds=new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);
+        if(!root.GetProperty("fresh").GetBoolean())throw new InvalidDataException("World status is delayed.");
+        bool lobbyOnline=root.GetProperty("lobby").GetProperty("status").GetString()=="online";
+        bool Online(JsonElement node)=>node.GetProperty("status").GetString()=="online";
+        bool AvailableGroup(JsonElement node)=>node.GetProperty("status").GetString() is "online" or "partial";
+        foreach(var region in root.GetProperty("regions").EnumerateArray())
+            foreach(var dc in region.GetProperty("datacenters").EnumerateArray())
+                foreach(var world in dc.GetProperty("worlds").EnumerateArray())
+                    worlds[world.GetProperty("name").GetString()!]=lobbyOnline&&AvailableGroup(region)&&AvailableGroup(dc)&&Online(world);
+        return new(root.GetProperty("updatedAt").GetDateTimeOffset(),worlds);
+    }
+}

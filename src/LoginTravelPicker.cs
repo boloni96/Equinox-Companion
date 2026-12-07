@@ -91,6 +91,7 @@ public sealed partial class Plugin
                 Leg=route==LoginTravelRoute.ReturnHome?target.Home:route==LoginTravelRoute.LoginThenWorld?target.Current:destination,
                 Service=target.Service,Started=DateTimeOffset.UtcNow,ReturnHome=route==LoginTravelRoute.ReturnHome,NoLogin=loginTravelNoLogin,
                 PreferredGateway=TravelCityPolicy.Preferred(config.TravelCity,config.ShoppingCity,false)};
+            if(TripRestriction(destination,trip.Leg,trip.Source) is {} blocked)throw new InvalidOperationException(blocked);
             nativeWorldTrip=trip;
             SetNativeTravelStage(trip,route==LoginTravelRoute.LoginThenWorld?NativeTravelStage.Login:NativeTravelStage.CharacterMenu,
                 route==LoginTravelRoute.LoginThenWorld?"Logging in for regional World Visit":trip.ReturnHome?"Returning the selected character home":"Preparing DC travel from character selection");

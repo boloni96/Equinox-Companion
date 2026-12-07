@@ -341,6 +341,8 @@ public sealed partial class Plugin : IDalamudPlugin
     private unsafe void UpdateCore(IFramework framework)
     {
         var now = DateTimeOffset.UtcNow;
+        UpdateTravelAvailability(now);
+        UpdateMaintenanceNotices(now);
         UpdateTeleportTicketPrompt(now);
         if(UpdateLoginBackupReminder(now))return;
         MeasureWork("Quest tools: update",()=>UpdateQuestTools(now));
@@ -361,7 +363,6 @@ public sealed partial class Plugin : IDalamudPlugin
         MeasureWork("Login: title check",()=>UpdateTitleLoginCheck(now));
         MeasureWork("Login: account observation",()=>UpdateLoginAccount(now));
         RunOptionalTool("Camera",now);
-        UpdateMaintenanceNotices(now);
         UpdateSaddleTracking(now);
         ObserveSafely("retainer inventory capture",()=>UpdateRetainerInventoryCapture(now));
         ObserveSafely("lottery tracking and reminders",()=>UpdateLottery(now));

@@ -20,12 +20,13 @@ public sealed partial class Plugin
     private string assignedLoginError="";
     private uint assignedVisitingReturnFromDc;
     private bool identificationDcSent;
-    private string LastLoginWorld(SharedCharacter target)
+    private string LastLoginWorld(SharedCharacter target)=>CharacterSelectionWorld(target.World,LastObservedLoginWorld(target));
+    private string LastObservedLoginWorld(SharedCharacter target)
     {
         var observed=config.Discoveries.Where(e=>e.Actor.ContentId==target.ContentId).OrderByDescending(e=>e.At).FirstOrDefault();
         var presence=adventureBoards.Select(b=>b.Locations?.GetValueOrDefault(target.Id)).Where(x=>x!=null&&DateTimeOffset.TryParse(x.At,out _)).OrderByDescending(x=>DateTimeOffset.Parse(x!.At)).FirstOrDefault();
-        if(presence!=null&&(observed==null||DateTimeOffset.Parse(presence.At)>observed.At))return CharacterSelectionWorld(target.World,presence.World);
-        return CharacterSelectionWorld(target.World,observed?.Actor.CurrentWorldName??target.World);
+        if(presence!=null&&(observed==null||DateTimeOffset.Parse(presence.At)>observed.At))return presence.World;
+        return observed?.Actor.CurrentWorldName??target.World;
     }
     private string CharacterSelectionWorld(string home,string current)
     {
@@ -49,6 +50,7 @@ public sealed partial class Plugin
     private unsafe bool StartAssignedCharacterSwitch(SharedCharacter target,bool allowLinkedAccounts=false)
     {
         if(assignedLogin!=null)return assignedLogin.Target.Id==target.Id;
+        if(LoginRestriction(target) is {} blocked){characterTravelStatus=blocked;return false;}
         var current=CurrentSharedCharacter();var index=GardenServiceAccount(target);
         if(current==null||index is <0 or >15||(!allowLinkedAccounts&&current.AccountId!=target.AccountId)||!DeliveryCharacters().Any(x=>x.Character.Id==target.Id&&x.Person.Id==CharacterSwitchScope(current.Id).PersonId)){characterTravelStatus="Verify this client's current service account before automatic switching.";return false;}
         if(nativeWorldTrip!=null||estateHomeReturn!=null||estateTrip!=null||LifestreamBusy()||followSession.Armed||TraderRunning||HelperInCutscene()){characterTravelStatus="Finish the active operation before switching.";return false;}
@@ -63,6 +65,7 @@ public sealed partial class Plugin
     }
     private bool StartAssignedLoginFromList(SharedCharacter target)
     {
+        if(LoginRestriction(target) is {} blocked){characterTravelStatus=blocked;return false;}
         var slot=CurrentLoginServiceAccount();
         if(slot is <0 or >15||assignedLogin!=null)return false;
         assignedLogin=new(target,0,slot,config.PairingKey,LastLoginWorld(target),DateTimeOffset.UtcNow.AddMinutes(5));
@@ -84,6 +87,7 @@ public sealed partial class Plugin
                 (entry->LoginFlags&CharaSelectCharacterEntryLoginFlags.Locked)==0){
                 var listDc=CharacterLoginWorldPolicy.ListDc(TravelDc(entry->HomeWorldId),TravelDc(entry->CurrentWorldId),TravelRegion(entry->HomeWorldId),TravelRegion(entry->CurrentWorldId));
                 if(listDc==0||listDc!=TravelDc(lobby->WorldId))return false;
+                if(WorldRestriction(WorldName(entry->CurrentWorldId)??target.World) is {} blocked)throw new InvalidOperationException(blocked);
                 index=current;matches++;
             }
             current++;
@@ -233,7 +237,7 @@ public sealed partial class Plugin
         foreach(var c in lobby->LobbyData.LobbyUIClient.CurrentDataCenterCharacters)if(c.ContentId.ToString()==targetContent&&c.DeletedFlag==0&&(c.LoginFlags&CharaSelectCharacterEntryLoginFlags.Locked)==0)preferred=(ushort)CharacterLoginWorldPolicy.ListWorld(c.HomeWorldId,c.CurrentWorldId,TravelDc(c.HomeWorldId),TravelDc(c.CurrentWorldId),TravelRegion(c.HomeWorldId),TravelRegion(c.CurrentWorldId));
         var known=DeliveryCharacters().GroupBy(x=>x.Character.World).ToDictionary(g=>g.Key,g=>g.Select(x=>x.Person.Id+"/"+x.Character.AccountId).Distinct().Count());
         var worlds=new List<(ushort Id,int Index,string Name,int Priority)>();
-        foreach(var w in available){var name=w.NameString;var menuIndex=CurrentLoginIdentification.WorldMenuIndex(menuNames,name);if(menuIndex>=0)worlds.Add((w.Id,menuIndex,name,name==targetWorld?1000:w.Id==preferred?500:known.GetValueOrDefault(name)*10));}
+        foreach(var w in available){var name=w.NameString;var menuIndex=CurrentLoginIdentification.WorldMenuIndex(menuNames,name);if(menuIndex>=0 && WorldRestriction(name)==null)worlds.Add((w.Id,menuIndex,name,name==targetWorld?1000:w.Id==preferred?500:known.GetValueOrDefault(name)*10));}
         loginWorldChecked.Add(lobby->WorldId);
         var next=worlds.Where(w=>!loginWorldChecked.Contains(w.Id)).OrderByDescending(w=>w.Priority).ThenBy(w=>w.Index).FirstOrDefault();
         if(next.Id==0)return false;
@@ -269,6 +273,7 @@ public sealed partial class Plugin
         var listWorld=CharacterLoginWorldPolicy.Resolve(run.Target.World,visiting,TravelDc(match->HomeWorldId),visitingDc,TravelRegion(match->HomeWorldId),TravelRegion(match->CurrentWorldId));
         var listDc=CharacterLoginWorldPolicy.ListDc(TravelDc(match->HomeWorldId),visitingDc,TravelRegion(match->HomeWorldId),TravelRegion(match->CurrentWorldId));
         if(visitingDc==0||displayedDc==0||string.IsNullOrEmpty(visiting))throw new InvalidOperationException("This character is visiting another data center, but its current world could not be verified. Export diagnostics or select its visiting data center manually.");
+        if(WorldRestriction(visiting) is {} blocked)throw new InvalidOperationException(blocked);
         if(listDc==displayedDc){
             if((match->LoginFlags&CharaSelectCharacterEntryLoginFlags.DCTraveling)!=0&&visitingDc==TravelDc(match->HomeWorldId))
                 throw new InvalidOperationException("The game marks this character as visiting another data center, but has not supplied its visiting world. Select its visiting data center manually and retry; no home-world login was attempted.");
@@ -289,6 +294,7 @@ public sealed partial class Plugin
         if(assignedLogin is not {} run||now<assignedLoginNext)return;assignedLoginNext=now.AddMilliseconds(500);
         try{
             if(config.PairingKey!=run.Pairing||now>=run.Deadline)throw new InvalidOperationException("Assigned login expired or pairing changed.");
+            if(!assignedLoginConfirmed && (WorldRestriction(run.World)??WorldRestriction(run.Target.World)) is {} blocked)throw new InvalidOperationException(blocked);
             if(Player.IsLoaded){if(Player.ContentId==run.From){
                 if(assignedLogoutConfirmed||Conditions[ConditionFlag.LoggingOut])return;
                 var logout=(AddonSelectYesno*)SellerAddon("SelectYesno");

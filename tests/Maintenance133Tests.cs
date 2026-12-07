@@ -24,6 +24,11 @@ internal static class Maintenance133Tests
   var windows=MaintenanceService.ParseWindows(regional,n.Url);
   Check(windows.Length==2&&windows[0].End-windows[0].Start==TimeSpan.FromHours(24)&&windows[1].End-windows[1].Start==TimeSpan.FromHours(6),"regional windows retain separate durations");
   Check(windows[0].Relevant("Sophia","Materia")&&!windows[0].Relevant("Raiden","Light")&&windows[1].Relevant("Rafflesia","Dynamis")&&windows[1].Relevant("Raiden","Light")&&!windows[1].Relevant("Sophia","Materia"),"regional home world matching");
+  var suspension=MaintenanceService.ParseWindows(regional.Replace("Maintenance notice","Data Center Travel will be suspended 30 minutes before maintenance on the Oceania data center begins."),n.Url);
+  Check(suspension[0].TravelSuspensionStart==suspension[0].Start!.Value.AddMinutes(-30)&&suspension[1].TravelSuspensionStart==null,"DC travel cutoff follows the named region");
+  using var snapshot=System.Text.Json.JsonDocument.Parse("""{"fresh":true,"updatedAt":"2026-12-07T10:00:00Z","lobby":{"status":"online"},"regions":[{"status":"partial","datacenters":[{"status":"partial","worlds":[{"name":"Alpha","status":"online"},{"name":"Beta","status":"offline"}]},{"status":"offline","worlds":[{"name":"Gamma","status":"online"}]}]}]}""");
+  var worlds=WorldAvailability.Parse(snapshot.RootElement).Worlds;
+  Check(worlds["Alpha"]&&!worlds["Beta"]&&!worlds["Gamma"],"skip offline Worlds and DCs while other Worlds in a partial region stay available");
   var winter=MaintenanceService.Parse(Html("Jan. 12, 2027 1:00 a.m. to 5:00 a.m. (PST)"),n.Url);Check(winter.End-winter.Start==TimeSpan.FromHours(4)&&winter.Start!.Value.Hour==9,"PST and same-day time range");
   Check(MaintenanceService.Parse(Html("Schedule to be announced"),n.Url).Start is null,"unknown schedule never fabricated");
   Check(!MaintenanceService.Game("Companion App Maintenance")&&!MaintenanceService.Game("The Lodestone Maintenance")&&MaintenanceService.Game("Gilgamesh World Emergency Maintenance"),"game versus website maintenance");

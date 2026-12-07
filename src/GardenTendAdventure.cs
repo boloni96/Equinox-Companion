@@ -180,6 +180,7 @@ public sealed partial class Plugin
             if(followSession.Armed||Conditions[ConditionFlag.InCombat])throw new InvalidOperationException("Another movement operation or combat started.");
             if(gardenTendRoute.Count==0){
                 if(now<gardenSupplyRefreshUntil){gardenTendStatus="Refreshing harvested supplies and selected batches…";return;}
+                if(!HasRecentWorldStatus(now)){gardenTendStatus="Waiting for current World status";return;}
                 var chars=(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters).ToArray();
                 var tasks=CurrentGardenWork(board).ToArray();
                 if(tasks.Length==0){StopTendAdventure("Adventure complete · all requested work confirmed.");return;}
@@ -187,6 +188,7 @@ public sealed partial class Plugin
                 foreach(var task in tasks){
                     var rule=task.Rule!;var cid=AdventurePolicy.TaskCharacterId(task,chars);if(rule.Batch is <1 or >3||rule.HouseId.Length==0)continue;
                     var source=GardenPlanSources().FirstOrDefault(p=>p.HouseId==rule.HouseId&&p.Batch==rule.Batch);if(source==null){blocked.Add(rule.HouseId+" · Batch "+rule.Batch+": batch is missing from the shared garden data");continue;}
+                    if(WorldRestriction(source.World) is {} unavailable){blocked.Add(unavailable);continue;}
                     var live=EffectiveGardenPlan(source);
                     cid=GardenOperator(live,cid,chars);
                     if(GardenInspectionDue(live,rule,now)){
@@ -221,6 +223,7 @@ public sealed partial class Plugin
                         gardenTendRoute.Enqueue(new(task.Id,cid,rule.HouseId,rule.Batch,rule));
                     else blocked.Add(GardenAdventureJobs.NoActionReason(live,rule,gardenAdventurePlant,gardenAdventureHarvest,gardenAdventureTend,now));
                 }
+                gardenTendRoute=new Queue<GardenAdventureWork>(gardenTendRoute.Where(work=>{var ch=chars.FirstOrDefault(c=>c.Id==work.Character);if(ch!=null && LoginRestriction(ch) is {} reason){blocked.Add(reason);return false;}return true;}));
                 if(gardenTendRoute.Count==0){
                     var assigned=tasks.Where(t=>gardenAdventureCharacters.Contains(AdventurePolicy.TaskCharacterId(t,chars))).ToArray();
                     var reasons=blocked.Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct().ToArray();
