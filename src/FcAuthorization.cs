@@ -6,7 +6,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private int fcAccessRevision;
-    private readonly Dictionary<string,FcAccessSnapshot> fcAccessCache = new();
+    private Dictionary<string,FcAccessSnapshot> fcAccessCache => config.SavedFcAccess;
     private readonly Dictionary<string,(DateTimeOffset At,int Total,Dictionary<string,string> Rows)> memberPageCache=new();
     private sealed record RankBadgeMap(string Signature, Dictionary<string,string> Badges,Dictionary<string,int> Positions);
     private readonly Dictionary<string,RankBadgeMap> fcBadges=new();
@@ -26,39 +26,8 @@ public sealed partial class Plugin
         if(agent!=null && agent->IsAgentActive() && agent->InfoProxyFreeCompany!=null &&
             agent->InfoProxyFreeCompany->Id==fc->Id && agent->InfoProxyFreeCompany->HomeWorldId==fc->HomeWorldId)
             fc=agent->InfoProxyFreeCompany;
-        var nativeTitles=new HashSet<string>();
-        var ranks = new List<FcAccessRank>();
-        foreach (var rank in fc->Ranks)
-        {
-            string name = rank.NameString.Trim();
-            if (name.Length==0) continue;
-            nativeTitles.Add(name);
-            if(rank.Permissions.IndexOfAnyExcept((byte)0)<0) continue;
-            var allowed = new List<string>();
-            var denied = new List<string>();
-            void Add(uint mask, string[] labels)
-            {
-                for (int i=0;i<labels.Length;i++)
-                    if(labels[i].Length>0) ((mask & (1u<<i))!=0 ? allowed : denied).Add(labels[i]);
-            }
-            var b=rank.Permissions;
-            Add((uint)(b[0]|((b[1]&127)<<8)),BasicRights);
-            Add((uint)rank.Housing,HousingRights);
-            Add((uint)rank.Workshop,WorkshopRights);
-            for(int i=0;i<7;i++)
-            {
-                int offset=15+3*i;
-                int mode=((b[offset/8]|b[offset/8+1]<<8)>>(offset%8))&7;
-                bool deposit=(b[(36+i)/8] & (1<<((36+i)%8)))!=0;
-                string access=deposit?"deposit only":mode switch {1=>"no access",2=>"view only",4=>"full access",_=>"unverified"};
-                allowed.Add((i<5?$"Chest tab {i+1}":i==5?"Chest crystals":"Chest gil")+" · "+access);
-            }
-            ranks.Add(new(name,rank.MemberCount,[..allowed],[..denied]));
-        }
-        // Members can arrive before the authorization table. Publish identities independently.
-        ranks.RemoveAll(r=>r.Members>512);
-        ranks=ranks.GroupBy(r=>r.Name).Where(g=>g.Count()==1).Select(g=>g.First()).ToList();
-        var titles=nativeTitles;
+        // A roster refresh supplies rank titles but cannot revoke a previously observed permission.
+        var titles=fc->Ranks.ToArray().Select(r=>r.NameString.Trim()).Where(t=>t.Length>0).ToHashSet();
         string signature=string.Join("|",fc->Ranks.ToArray().Where(r=>r.NameString.Length>0).Select(r=>r.RankNumber+"/"+r.NameString));
         if(!fcBadges.TryGetValue(id,out var map) || map.Signature!=signature)
             fcBadges[id]=map=new(signature,new(),new());
@@ -96,17 +65,28 @@ public sealed partial class Plugin
         }
         var observedNames=observed.Values.Select(m=>m.Name).ToHashSet();
         foreach(var (name,title) in visibleMembers)
-            if(observedNames.Add(name)) observed["name/"+name]=new("",name,Display(title));
-        ranks=ranks.Select(r=>r with {Name=Display(r.Name)}).ToList();
-        if(previous!=null)
-            ranks.AddRange(previous.Ranks.Where(old=>(nativeTitles.Count==0 || nativeTitles.Contains(RawRankTitle(old.Name))) &&
-                !ranks.Any(current=>RawRankTitle(current.Name)==RawRankTitle(old.Name))).ToArray());
+            if(observedNames.Add(name)) {
+                var prior=previous?.Members.FirstOrDefault(m=>m.Name==name);
+                observed["name/"+name]=new(prior?.Id??"",name,Display(title));
+            }
+        var ranks=(previous?.Ranks??[]).ToList();
         ObserveRankAuthorization(main,rankPage,previous,ranks);
+        ranks=ranks.OrderBy(r=>r.Name,StringComparer.Ordinal).ToList();
+        // Preserve members while the server is still paging the list. A complete roster
+        // can remove departed members, even when their previous rank had permissions.
+        if(previous!=null && observed.Count<fc->TotalMembers)
+        {
+            foreach(var old in previous.Members)
+                if(!observed.Values.Any(m=>m.Name==old.Name || old.Id.Length>0 && m.Id==old.Id))
+                    observed[old.Id.Length>0?old.Id:"name/"+old.Name]=old;
+        }
         var next=new FcAccessSnapshot(id,now,[..ranks],[..observed.Values.OrderBy(m=>m.Id).ThenBy(m=>m.Name)]);
         if(previous!=null && previous.Members.SequenceEqual(next.Members) && previous.Ranks.Length==ranks.Count &&
             previous.Ranks.Zip(ranks).All(p=>p.First.Name==p.Second.Name && p.First.Members==p.Second.Members && p.First.Allowed.SequenceEqual(p.Second.Allowed) && p.First.Denied.SequenceEqual(p.Second.Denied))) return previous;
         fcAccessRevision++;
-        return fcAccessCache[id]=next;
+        fcAccessCache[id]=next;
+        SaveConfiguration();
+        return next;
     }
 
     private unsafe void ObserveRankAuthorization(AtkUnitBase* main,AtkUnitBase* rankPage,FcAccessSnapshot? previous,List<FcAccessRank> ranks)
@@ -223,8 +203,8 @@ public sealed partial class Plugin
             _=>false
         };
         if(!section) return;
-        if(body.Contains("Airships & Submersibles")) displayedRights.UnionWith(["Voyage deployment/recall","Voyage finalization"]);
-        if(body.Contains("Garden")) displayedRights.UnionWith(["Planting","Harvesting","Crop disposal"]);
+        if(body.Contains("Airships & Submersibles") && body.Any(l=>WorkshopRights.Contains(l,StringComparer.OrdinalIgnoreCase))) displayedRights.UnionWith(["Voyage deployment/recall","Voyage finalization"]);
+        if(body.Contains("Garden") && body.Any(l=>l is "Planting" or "Harvesting" or "Crop Disposal")) displayedRights.UnionWith(["Planting","Harvesting","Crop disposal"]);
         string compartment="";
         foreach(var line in body.SkipWhile(line=>line!=category).Skip(1))
         {

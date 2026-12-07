@@ -26,9 +26,10 @@ public sealed partial class Plugin
     private int coverageAccessRevision;
     private FcCoverageRow[] coverageRows=[];
 
-    private static FcCoverageRow[] BuildFcCoverage(FleetView view)
+    private FcCoverageRow[] BuildFcCoverage(FleetView view)
     {
         var people=view.Roster!.People;
+        var active=Player.IsLoaded?ReadActor():null;
         var members=people.SelectMany(p=>p.Characters.Select(c=>new FcMemberRow(p,c))).ToArray();
         static bool Known(string? id)=>!string.IsNullOrWhiteSpace(id) && id!="0";
         var companies=members.Where(m=>m.Character.FcMember!=false && Known(m.Character.FcId))
@@ -45,7 +46,29 @@ public sealed partial class Plugin
             var cached=view.Index.CompanyCaches.GetValueOrDefault(id);
             var name=new[]{view.Index.Direct.GetValueOrDefault(id)?.FcName,cached?.FcName,house?.FcName}.FirstOrDefault(n=>!string.IsNullOrWhiteSpace(n) && n!="Free Company" && n!=id)??$"FC {id}";
             var world=listed.Select(m=>m.Character.World).Append(house?.World??"").Append(cached?.World??"").FirstOrDefault(w=>w.Length>0)??"";
-            var floaters=listed.Where(m=>SharedCharacterGrouping.Group(m.Character)=="Floaters").ToArray();
+            // The native roster can reach this client before the paired character projection.
+            // Resolve the Journal identity first; a rank title never determines floater status.
+            var access=LatestFcAccess(listed,id);
+            if(access!=null && world.Length>0)
+            {
+                var extra=new List<FcMemberRow>();
+                foreach(var observed in access.Members)
+                {
+                    var matches=members.Where(m=>string.Equals(m.Character.World,world,StringComparison.OrdinalIgnoreCase) &&
+                        (observed.Id.Length>0 && m.Character.ContentId.Length>0?m.Character.ContentId==observed.Id:
+                        string.Equals(m.Character.Name,observed.Name,StringComparison.OrdinalIgnoreCase))).Take(2).ToArray();
+                    if(matches.Length!=1) continue;
+                    var match=matches[0];
+                    bool current=active!=null && observed.Id==active.ContentId && CharacterTravelPolicy.IsCurrent(match.Character,active) &&
+                        fcAccessCache.TryGetValue(id,out var live) && DateTimeOffset.UtcNow-live.At<TimeSpan.FromMinutes(2);
+                    if(current || match.Character.FcMember!=false && (!Known(match.Character.FcId) || match.Character.FcId==id))
+                        extra.Add(match);
+                }
+                listed=listed.Concat(extra).Distinct().ToArray();
+            }
+            var floaters=listed.Where(m=>!m.Character.FcMaster && (m.Character.FcMember==true ||
+                access?.Members.Any(o=>o.Id.Length>0 && m.Character.ContentId.Length>0?o.Id==m.Character.ContentId:o.Name==m.Character.Name)==true ||
+                SharedCharacterGrouping.Group(m.Character)=="Floaters")).ToArray();
             if(masters.Length!=1)
             {
                 var status=masters.Length==0 ? FcCoverage.NoJournalMaster : FcCoverage.Unverified;
@@ -98,12 +121,10 @@ public sealed partial class Plugin
         if(!ReferenceEquals(coverageView,view) || coverageAccessRevision!=fcAccessRevision)
         {
             coverageRows=BuildFcCoverage(view);
-            floaterChecks=coverageRows.DistinctBy(r=>r.Id).SelectMany(r=>
-            {
-                var access=LatestFcAccess(r.Members,r.Id);
-                return r.Members.Where(m=>SharedCharacterGrouping.Group(m.Character)=="Floaters" && !m.Character.FcMaster)
-                    .Select(m=>CheckFloater(m,r.Name,r.World,access));
-            }).OrderBy(c=>c.Ready).ThenBy(c=>c.Company).ThenBy(c=>c.Member.Label).ToArray();
+            floaterChecks=coverageRows.SelectMany(r=>r.Floaters.Select(m=>(Row:r,Member:m)))
+                .DistinctBy(x=>(x.Row.Id,x.Member.Character.Id))
+                .Select(x=>CheckFloater(x.Member,x.Row.Name,x.Row.World,LatestFcAccess(x.Row.Members,x.Row.Id)))
+                .OrderBy(c=>c.Ready).ThenBy(c=>c.Company).ThenBy(c=>c.Member.Label).ToArray();
             fcReadiness.Clear();
             foreach(var row in coverageRows)
             {
@@ -242,9 +263,15 @@ public sealed partial class Plugin
             "No confirmed missing floaters. Choose All FCs to see the full roster.":"No FCs in this category.");
         ImGui.EndChild();
     }
-    private FcAccessSnapshot? LatestFcAccess(FcMemberRow[] members,string id) =>
-        members.Select(m=>m.Character.FcAccess).Append(fcAccessCache.GetValueOrDefault(id))
-            .Where(a=>a?.FcId==id).MaxBy(a=>a!.At);
+    private FcAccessSnapshot? LatestFcAccess(FcMemberRow[] members,string id)
+    {
+        var snapshots=members.Select(m=>m.Character.FcAccess).Prepend(fcAccessCache.GetValueOrDefault(id))
+            .Where(a=>a?.FcId==id).Select(a=>a!).Distinct().OrderByDescending(a=>a.At).ToArray();
+        if(snapshots.Length==0) return null;
+        var newest=snapshots[0];
+        if(snapshots.Length==1) return newest;
+        return newest with {Ranks=snapshots.SelectMany(a=>a.Ranks).DistinctBy(r=>RawRankTitle(r.Name)).ToArray()};
+    }
     private static FcAccessRank? MemberRank(FcMemberRow member,FcAccessSnapshot? access)
     {
         var rank=access?.Members.FirstOrDefault(m=>member.Character.ContentId.Length>0 && m.Id.Length>0?
@@ -320,11 +347,13 @@ public sealed partial class Plugin
                 break;
             }
             bool floater=row.Floaters.Contains(member);
-            string role=row.Masters.Contains(member)?"FC master":floater?"Floater":SharedCharacterGrouping.Group(member.Character);
+            string role=row.Masters.Contains(member)?"FC master":floater?"Floater":"Member";
             string teleport=floater?CharacterTeleport(member.Character) switch {
                 true=>" · Teleport unlocked",false=>" · Teleport locked",null=>" · Teleport not observed for this character"
             }:"";
-            ImGui.TextWrapped(role+" · "+member.Label+teleport+Capabilities(member));
+            var title=access?.Members.FirstOrDefault(m=>m.Name==member.Character.Name)?.Rank;
+            string detail=floater?Capabilities(member):string.IsNullOrEmpty(title)?"":" · "+title;
+            ImGui.TextWrapped(role+" · "+member.Label+teleport+detail);
             if(!preview) DrawFcCharacterSwitch(member,actor);
             shown++;
         }
