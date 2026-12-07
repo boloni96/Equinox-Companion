@@ -45,11 +45,25 @@ public sealed partial class Plugin
         var visiting=LastObservedLoginWorld(target);
         return string.IsNullOrEmpty(visiting)||visiting==target.World?null:WorldRestriction(visiting);
     }
+    private string? WorkshopReturnRestriction(string home,string? visiting)
+    {
+        var restriction=WorldRestriction(home);
+        if(restriction!=null || string.IsNullOrWhiteSpace(visiting) || visiting.Equals(home,StringComparison.OrdinalIgnoreCase))return restriction;
+        restriction=WorldRestriction(visiting);
+        if(restriction!=null)return restriction;
+        var source=bidWorlds!.First(w=>w.Name.Equals(visiting,StringComparison.OrdinalIgnoreCase));
+        var destination=bidWorlds!.First(w=>w.Name.Equals(home,StringComparison.OrdinalIgnoreCase));
+        return UsesWorldVisit(source.Id,destination.Id)?null:DcTravelRestriction();
+    }
     private string? TripRestriction(uint destination,uint leg,uint source)
     {
         var reason=WorldRestriction(WorldName(destination)??"");
         if(reason==null&&leg!=destination)reason=WorldRestriction(WorldName(leg)??"");
         if(reason!=null || UsesWorldVisit(source,leg) && UsesWorldVisit(leg,destination))return reason;
+        return DcTravelRestriction();
+    }
+    private string? DcTravelRestriction()
+    {
         var now=DateTimeOffset.UtcNow;
         if(travelNotices.Any(n=>!n.Completed&&n.TravelSuspensionStart<=now&&now<n.End))return "Data Center Travel is suspended by the official maintenance notice.";
         return checkedTravelNotices<now.AddMinutes(-30)?"Waiting for a current Data Center Travel maintenance check.":null;

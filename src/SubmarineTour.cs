@@ -399,7 +399,15 @@ public sealed partial class Plugin
         if (current == null && Player.IsLoaded) return;
         if(current?.Id!=target.Id || !tour.Returning){
             if(!HasRecentWorldStatus(now)){fleetMessage="Waiting for current World status";return;}
-            var restriction=current?.Id==target.Id?WorldRestriction(target.World):LoginRestriction(target);
+            string? restriction;
+            if(tour.Returning) restriction=LoginRestriction(target);
+            else
+            {
+                // The next operator may already be visiting another region. Switching
+                // characters does not itself move the operator back to their workshop.
+                var visiting=current?.Id==target.Id ? WorldName(Player.CurrentWorld.RowId) : LastObservedLoginWorld(target);
+                restriction=WorkshopReturnRestriction(target.World,visiting);
+            }
             if(restriction!=null){Skip(restriction);return;}
         }
         var mode = ReadCharacterLoginMode();
