@@ -236,14 +236,14 @@ public sealed partial class Plugin
         members.Select(m=>m.Character.FcAccess).Where(a=>a?.FcId==id).MaxBy(a=>a!.At);
     private static FcAccessRank? MemberRank(FcMemberRow member,FcAccessSnapshot? access)
     {
-        var rank=access?.Members.FirstOrDefault(m=>member.Character.ContentId.Length>0?
+        var rank=access?.Members.FirstOrDefault(m=>member.Character.ContentId.Length>0 && m.Id.Length>0?
             m.Id==member.Character.ContentId:m.Name==member.Character.Name)?.Rank;
         return access?.Ranks.FirstOrDefault(r=>r.Name==rank);
     }
     private static bool? FcTaskAccess(SharedCharacter character,FcAccessSnapshot? access,params string[] required)
     {
         if(character.FcMember==false || character.TeleportUnlocked==false) return false;
-        var member=access?.FcId==character.FcId?access?.Members.FirstOrDefault(m=>character.ContentId.Length>0?m.Id==character.ContentId:m.Name==character.Name):null;
+        var member=access?.FcId==character.FcId?access?.Members.FirstOrDefault(m=>character.ContentId.Length>0 && m.Id.Length>0?m.Id==character.ContentId:m.Name==character.Name):null;
         var rank=access?.Ranks.FirstOrDefault(r=>r.Name==member?.Rank);
         if(rank!=null && required.Any(right=>!rank.Allowed.Contains(right))) return false;
         return rank!=null && character.TeleportUnlocked==true?true:null;
@@ -266,7 +266,11 @@ public sealed partial class Plugin
         string Capabilities(FcMemberRow m)
         {
             var rank=MemberRank(m,access);
-            if(rank==null) return " · Rank unverified";
+            if(rank==null)
+            {
+                var title=access?.Members.FirstOrDefault(x=>x.Name==m.Character.Name)?.Rank;
+                return string.IsNullOrEmpty(title)?" · Rank unverified":" · "+title+" · Permissions unverified";
+            }
             string Can(string right)=>rank.Allowed.Contains(right)?"yes":"no";
             return $" · {rank.Name} · Deploy {Can("Voyage deployment/recall")} · Collect {Can("Voyage finalization")} · Plant {Can("Planting")} · Harvest {Can("Harvesting")}";
         }

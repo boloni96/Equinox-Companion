@@ -6,6 +6,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private readonly Dictionary<string,FcAccessSnapshot> fcAccessCache = new();
+    private readonly Dictionary<string,(DateTimeOffset At,int Total,Dictionary<string,string> Rows)> memberPageCache=new();
     private sealed record RankBadgeMap(string Signature, Dictionary<string,string> Badges,Dictionary<string,int> Positions);
     private readonly Dictionary<string,RankBadgeMap> fcBadges=new();
     private static readonly string[] BasicRights = "Company profile||Rank settings|Crest design||Invitations|Applications|Member dismissal|Promotion/demotion|Company board||Short message|Company credits|Executing actions|Discarding actions".Split('|');
@@ -20,11 +21,14 @@ public sealed partial class Plugin
         var rankPage=(AtkUnitBase*)GardenGui.GetAddonByName("FreeCompanyRank").Address;
         static bool Visible(AtkUnitBase* page)=>page!=null && page->IsReady && page->IsVisible;
         if ((!Visible(main) && !Visible(memberPage) && !Visible(rankPage)) || fc==null || members==null) return previous;
+        var nativeTitles=new HashSet<string>();
         var ranks = new List<FcAccessRank>();
         foreach (var rank in fc->Ranks)
         {
             string name = rank.NameString.Trim();
             if (name.Length==0) continue;
+            nativeTitles.Add(name);
+            if(rank.Permissions.IndexOfAnyExcept((byte)0)<0) continue;
             var allowed = new List<string>();
             var denied = new List<string>();
             void Add(uint mask, string[] labels)
@@ -47,8 +51,9 @@ public sealed partial class Plugin
             ranks.Add(new(name,rank.MemberCount,[..allowed],[..denied]));
         }
         // Members can arrive before the authorization table. Publish identities independently.
-        if(ranks.Sum(r=>r.Members)!=fc->TotalMembers || ranks.Select(r=>r.Name).Distinct().Count()!=ranks.Count) ranks.Clear();
-        var titles=ranks.Select(r=>r.Name).ToHashSet();
+        ranks.RemoveAll(r=>r.Members>512);
+        ranks=ranks.GroupBy(r=>r.Name).Where(g=>g.Count()==1).Select(g=>g.First()).ToList();
+        var titles=nativeTitles;
         string signature=string.Join("|",fc->Ranks.ToArray().Where(r=>r.NameString.Length>0).Select(r=>r.RankNumber+"/"+r.NameString));
         if(!fcBadges.TryGetValue(id,out var map) || map.Signature!=signature)
             fcBadges[id]=map=new(signature,new(),new());
@@ -64,24 +69,57 @@ public sealed partial class Plugin
             if(fc->ActiveListItemNum==1) ReadVisibleFcRows(main,titles,assignments,map,false);
         }
         string Display(string title)=>map.Positions.TryGetValue(title,out int position)?$"{position} · {title}":title;
-        var known=(previous?.Members??[]).ToDictionary(m=>m.Id);
+        var visibleMembers=new Dictionary<string,string>();
+        foreach(var addon in new[]{"FreeCompany","FreeCompanyMember"})
+            ReadFcMemberColumns(addon,visibleMembers);
+        if(visibleMembers.Count>0)
+            memberPageCache[id]=(now,fc->TotalMembers,visibleMembers);
+        else if(memberPageCache.TryGetValue(id,out var page) && page.Total==fc->TotalMembers &&
+            now-page.At<TimeSpan.FromMinutes(2)) visibleMembers=page.Rows;
+        foreach(var item in visibleMembers) assignments[item.Key]=item.Value;
+        var known=(previous?.Members??[]).Where(m=>m.Id.Length>0).ToDictionary(m=>m.Id);
         var observed=new Dictionary<string,FcAccessMember>();
         foreach(var member in members->CharDataSpan)
         {
             string name=member.NameString.Trim();
-            if(member.ContentId==0 || member.HomeWorld!=fc->HomeWorldId || name.Length==0) continue;
+            if(member.ContentId==0 || (member.HomeWorld!=0 && member.HomeWorld!=fc->HomeWorldId) || name.Length==0) continue;
             string memberId=member.ContentId.ToString();
             string oldRank=known.GetValueOrDefault(memberId)?.Rank??"";
-            string rank=assignments.GetValueOrDefault(name)??titles.FirstOrDefault(t=>oldRank==t || Display(t)==oldRank)??"";
+            string rank=assignments.GetValueOrDefault(name)??titles.FirstOrDefault(t=>oldRank==t || Display(t)==oldRank)??oldRank;
             if(rank.Length==0 && name==fc->MasterString) rank=map.Positions.FirstOrDefault(kv=>kv.Value==1).Key??"";
-            observed[memberId]=new(memberId,name,titles.Contains(rank)?Display(rank):ranks.Count==0?oldRank:"");
+            observed[memberId]=new(memberId,name,Display(rank));
         }
+        var observedNames=observed.Values.Select(m=>m.Name).ToHashSet();
+        foreach(var (name,title) in visibleMembers)
+            if(observedNames.Add(name)) observed["name/"+name]=new("",name,Display(title));
         ranks=ranks.Select(r=>r with {Name=Display(r.Name)}).ToList();
         if(ranks.Count==0 && previous!=null) ranks.AddRange(previous.Ranks);
-        var next=new FcAccessSnapshot(id,now,[..ranks],[..observed.Values.OrderBy(m=>m.Id)]);
+        var next=new FcAccessSnapshot(id,now,[..ranks],[..observed.Values.OrderBy(m=>m.Id).ThenBy(m=>m.Name)]);
         if(previous!=null && previous.Members.SequenceEqual(next.Members) && previous.Ranks.Length==ranks.Count &&
             previous.Ranks.Zip(ranks).All(p=>p.First.Name==p.Second.Name && p.First.Members==p.Second.Members && p.First.Allowed.SequenceEqual(p.Second.Allowed))) return previous;
         return fcAccessCache[id]=next;
+    }
+
+    // Some FC layouts nest the text in child components. Read the rendered columns even
+    // when the native rank table or home-world field for an offline member is still empty.
+    private static void ReadFcMemberColumns(string addon,Dictionary<string,string> members)
+    {
+        var text=Keybound.KeyboundUi.Texts(addon);
+        var headers=(from n in text where n.Text=="Name"
+                     from r in text where r.Text=="Rank" && r.X>n.X && Math.Abs(r.Y-n.Y)<=Math.Max(4,n.FontSize/2)
+                     select (Name:n,Rank:r)).ToArray();
+        if(headers.Length!=1) return;
+        var (name,rank)=headers[0];
+        float tolerance=Math.Max(6,(rank.X-name.X)*0.08f);
+        foreach(var cell in text.Where(t=>t.Y>name.Y && Math.Abs(t.X-name.X)<=tolerance))
+        {
+            string player=cell.Text.Trim();
+            if(player.Split(' ').Length!=2 || !player.All(c=>char.IsLetter(c)||c is ' ' or '-' or '\'')) continue;
+            if(cell.X>=rank.X-tolerance) continue;
+            var titles=text.Where(t=>Math.Abs(t.Y-cell.Y)<=Math.Max(4,cell.FontSize/2) &&
+                Math.Abs(t.X-rank.X)<=tolerance).Select(t=>t.Text.Trim()).Where(t=>t.Length is >0 and <=32).Distinct().ToArray();
+            if(titles.Length==1) members[player]=titles[0];
+        }
     }
 
     private unsafe void ReadVisibleFcRows(AtkUnitBase* addon, HashSet<string> titles, Dictionary<string,string> assignments, RankBadgeMap map,bool hierarchy)

@@ -46,6 +46,9 @@ public sealed partial class Plugin
             }
         }
         // GeneralAction 7 (Teleport) uses unlock link 4. This persists when travel is temporarily restricted.
-        return details with { TeleportUnlocked = state->IsUnlockLinkUnlocked(4), AccountKey = accountKey, Msq15Complete = msq15, FcMember = membership, Nameday = nameday, Guardian = guardian, CityState = town, GrandCompany = company };
+        var actions=ActionManager.Instance();
+        bool teleportUnlocked=state->IsUnlockLinkUnlocked(4) || actions!=null &&
+            actions->GetActionStatus(ActionType.GeneralAction,7,checkRecastActive:false,checkCastingActive:false)==0;
+        return details with { TeleportUnlocked = teleportUnlocked, AccountKey = accountKey, Msq15Complete = msq15, FcMember = membership, Nameday = nameday, Guardian = guardian, CityState = town, GrandCompany = company };
     }
 }
