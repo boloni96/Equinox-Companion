@@ -1,11 +1,17 @@
+using System.Text.RegularExpressions;
+
 namespace EquinoxCompanion;
 public static class FollowTicketPolicy
 {
-    public static bool Prompt(string text)=>text.Length<=160&&System.Text.RegularExpressions.Regex.IsMatch(
-        System.Text.RegularExpressions.Regex.Replace(text,@"\s+"," ").Trim(),
-        @"\AUse an aetheryte ticket to teleport free of charge\? \(Total: [1-9][0-9,]*\)\z",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-    public static bool Pending(string request,string active,long session,long currentSession,long now,long until,
-        bool armed,bool enabled,bool paused,bool loading,bool sameArea)=>
-        request.Length>0&&request==active&&session==currentSession&&now<until&&armed&&enabled&&!paused&&!loading&&sameArea;
+    // Addon 102686. Match the entire payment question, including the held ticket count.
+    private const string Count=@"[1-9][0-9]*(?:[,. ][0-9]{3})*";
+    private static readonly Regex TicketQuestion=new(
+        @"\A(?:Use (?:an )?aetheryte ticket to teleport free of charge\? \(Total: "+Count+@"\)|"+
+        @"(?:Ein )?Teleport-Ticket \(Besitz: "+Count+@"\) verbrauchen und gebührenfrei teleportieren\?|"+
+        @"Se téléporter gratuitement en échange d['’](?:un )?billet de transport éthéré \("+Count+@" possédés?\) ?\?|"+
+        @"転送網利用券 ?[（(]所持数：?"+Count+@"[）)]を消費して、 ?無料でテレポしますか？)\z",
+        RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+
+    public static bool Prompt(string text)=>text.Length<=200 &&
+        TicketQuestion.IsMatch(Regex.Replace(text,@"\s+"," ").Trim());
 }
