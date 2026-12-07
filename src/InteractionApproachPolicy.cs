@@ -10,10 +10,6 @@ public static class InteractionApproachPolicy
         if(attempt>0)return 3.2f;
         return baseId switch {2002737=>4.5f,2002738 or 2005124=>4f,2008126=>3.8f,_=>3.2f};
     }
-    // The game checks line of sight and range. Only its entrance prompt confirms success.
-    public static bool TryNearbyEstateDoor(uint id,bool tried,Vector3 player,Vector3 door)=>
-        !tried && id is (2002737 or 2002739) && WithinDistance(player,door,6f);
-
     public static bool WithinDistance(Vector3 player,Vector3 target,bool crystal)=>WithinDistance(player,target,crystal?6f:3.2f);
     public static bool WithinDistance(Vector3 player,Vector3 target,float limit)
     {

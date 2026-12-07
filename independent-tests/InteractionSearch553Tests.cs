@@ -15,6 +15,14 @@ internal static class InteractionSearch553Tests
             if(search.DiagnosticSnapshot().ReverseExpanded==0)throw new Exception("Interaction approach did not search from the target side");
             for(var i=1;i<path.Length;i++)if(!geometry.Traverse(path[i-1],path[i]))throw new Exception("Interaction shortcut crossed a bed or wall");
         }
+        // Outer endpoints are occluded. Only the inside shoulder beside the target is usable.
+        var insideTarget=new Vector3(14,0,0);
+        var insideSpot=insideTarget+new Vector3(MathF.Cos(MathF.PI/8),0,MathF.Sin(MathF.PI/8))*(2.95f*.65f);
+        bool InsideVisible(Vector3 p)=>Vector3.Distance(p,insideSpot)<.25f;
+        var insideSearch=new CollisionRouteSearch(new EnclosedBed(),Vector3.Zero,insideTarget,2.95f,arrival:InsideVisible);
+        for(int tick=0;tick<10000&&!insideSearch.Finished;tick++)insideSearch.Advance(100,8);
+        if(insideSearch.Path is not {} insidePath || !InsideVisible(insidePath[^1]) || insideSearch.DiagnosticSnapshot().ReverseExpanded==0)
+            throw new Exception("An occluded outside ring must trigger a search from a usable inner standing spot.");
         var locked=new EnclosedBed();
         var unreachable=new CollisionRouteSearch(locked,Vector3.Zero,new(20,0,0),2.95f,arrival:_=>false);
         for(var i=0;i<10000&&!unreachable.Finished;i++)unreachable.Advance(100,64);

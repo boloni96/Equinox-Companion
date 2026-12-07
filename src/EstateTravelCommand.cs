@@ -17,7 +17,6 @@ public sealed partial class Plugin
         public required int Mode;
         public required string Label;
         public required DateTimeOffset Started;
-        public bool NearbyDoorTried, AwaitingNearbyDoor;
         public int Stage,EntrySteps,DoorRevealSteps,DoorAttempt;
         public bool TeleportLoading,TeleportCasting,StartedInDestinationWard;
         public uint Aetheryte;public byte SubIndex;public int TeleportAttempts;
@@ -288,14 +287,7 @@ public sealed partial class Plugin
             }
             if(trip.Stage is 3 or 6){
                 if(now-trip.ActionAt>TimeSpan.FromSeconds(20))throw new InvalidOperationException("The expected entrance prompt was not available.");
-                if(trip.Stage==3 && trip.AwaitingNearbyDoor && now-trip.ActionAt>TimeSpan.FromSeconds(3) &&
-                    !VisibleFollowAddon("SelectYesno") && !VisibleFollowAddon("SelectString") && !QuestConversationVisible()){
-                    trip.AwaitingNearbyDoor=false;
-                    trip.Stage=2;
-                    estateTravelStatus="Door did not open from here · approaching the entrance";
-                    return;
-                }
-                if(!trip.AwaitingNearbyDoor && trip.DoorAttempt==0&&now-trip.ActionAt>TimeSpan.FromSeconds(3)&&
+                if(trip.DoorAttempt==0&&now-trip.ActionAt>TimeSpan.FromSeconds(3)&&
                     !VisibleFollowAddon("SelectYesno")&&!VisibleFollowAddon("SelectString")&&!QuestConversationVisible()){
                     trip.DoorAttempt=1;trip.Stage=trip.Stage==3?2:5;
                     RecordTravelPrompt("Estate entrance closer retry",new{trip.Door,trip.DoorAttempt});return;
@@ -306,7 +298,7 @@ public sealed partial class Plugin
                     var expected=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Warp>().GetRowOrDefault(131148)?.Question.ToString()??"";
                     if(prompt!=null&&prompt->PromptText!=null&&NativeEventPolicy.Prompt(expected,TravelMenuText(prompt->PromptText->NodeText.StringPtr)??"")&&NativeEventButton((AtkUnitBase*)prompt,prompt->YesButton)){
                         RecordTravelPrompt("Estate entrance menu confirmed",new{door=trip.Door});
-                        trip.AwaitingNearbyDoor=false;trip.Stage=4;trip.ActionAt=now;
+                        trip.Stage=4;trip.ActionAt=now;
                     }
                 }else{
                     var addon=KeyboundAddon("SelectString");if(addon==null||!addon->IsVisible||!addon->IsReady)return;
@@ -364,23 +356,18 @@ public sealed partial class Plugin
             if(trip.Door==0&&doors.Length>1&&Vector3.Distance(doors[1].Position,entranceOrigin)-Vector3.Distance(door.Position,entranceOrigin)<3)
                 throw new InvalidOperationException("Multiple entrances are equally close. Move nearer the correct door and retry.");
             trip.Door=door.GameObjectId;
-            bool inReach=TargetWithinInteractionRange(door);
-            bool tryFromHere=!inReach && !workshop && SameEstate(outside,trip.Destination) &&
-                InteractionApproachPolicy.TryNearbyEstateDoor(door.BaseId,trip.NearbyDoorTried,self.Position,door.Position) &&
-                NearbyPlotDoor(trip.Destination,self.Position)==door.GameObjectId;
-            if(!inReach && !tryFromHere){
+            if(!TargetWithinInteractionRange(door)){
             if(!GameWalkingCollision.Available())return;
             if (!IndependentWalk(door.Position, InteractionLimit(door), now, allowFlight:false,
                     interactionTarget:door, useInteractionRegion:true)) return;
             if (!TargetWithinInteractionRange(door)) return;
             }
             StopIndependentWalk("At estate door");
-            if(!tryFromHere && !InteractionApproachPolicy.WithinDistance(self.Position,door.Position,InteractionLimit(door)))throw new InvalidOperationException("Door approach finished outside interaction distance; no entrance interaction sent.");
+            if(!InteractionApproachPolicy.WithinDistance(self.Position,door.Position,InteractionLimit(door)))throw new InvalidOperationException("Door approach finished outside interaction distance; no entrance interaction sent.");
             var targetSystem=TargetSystem.Instance();if(targetSystem==null)return;
-            if(tryFromHere){trip.NearbyDoorTried=true;trip.AwaitingNearbyDoor=true;}
             Targets.Target=door;
-            RecordTravelPrompt("Estate entrance interaction requested",new{door=door.GameObjectId,dataId=door.BaseId,distance=Vector3.Distance(self.Position,door.Position),limit=InteractionLimit(door),tryFromHere,trip.DoorAttempt,player=FollowTravelPosition.From(self.Position),target=FollowTravelPosition.From(door.Position)});
-            targetSystem->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)door.Address,tryFromHere);
+            RecordTravelPrompt("Estate entrance interaction requested",new{door=door.GameObjectId,dataId=door.BaseId,distance=Vector3.Distance(self.Position,door.Position),limit=InteractionLimit(door),trip.DoorAttempt,player=FollowTravelPosition.From(self.Position),target=FollowTravelPosition.From(door.Position)});
+            targetSystem->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)door.Address,false);
             trip.Stage=workshop?6:3;trip.ActionAt=now;
         }catch(InvalidOperationException ex) when (fleetRun?.Step==FleetStep.Workshop && trip.Stage is (1 or 2 or 5)
             && trip.MovementRetries<3 && (ex.Message.StartsWith("Ground support remained unavailable",StringComparison.Ordinal)

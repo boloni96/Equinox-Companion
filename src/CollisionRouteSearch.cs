@@ -74,7 +74,14 @@ public sealed class CollisionRouteSearch
             var before=roads.Remaining(from);var after=roads.Remaining(to);
             if(before>0&&after>0)return before-after;
         }
+        if(arrival!=null && reverseRoots.Count>0)
+            return DistanceToInteractionPoint(from)-DistanceToInteractionPoint(to);
         return RemainingDistance(from,goal,range)-RemainingDistance(to,goal,range);
+    }
+    private float DistanceToInteractionPoint(Vector3 from){
+        float best=float.PositiveInfinity;
+        foreach(var point in reverseRoots)best=MathF.Min(best,Vector3.DistanceSquared(from,point));
+        return MathF.Sqrt(best);
     }
     // A completed, collision-verified guide section can be walked while this
     // search continues from its endpoint. Ownership is transferred only once.
@@ -93,8 +100,11 @@ public sealed class CollisionRouteSearch
         for(var i=index+1;i<nodes.Count;i++){
             length+=Vector3.Distance(nodes[i-1].Point,nodes[i].Point);
             if(length>12)return;
-            if(length<3||Horizontal(start,nodes[i].Point)<2||
-                ForwardProgress(start,nodes[i].Point)<2)continue;
+            bool localInteraction=arrival!=null && reverseRoots.Count>0 && Horizontal(start,goal)<=16;
+            // A sideways section can lead around a blocked front. Measure progress
+            // to a usable standing spot and release the first short checked section.
+            if(length<(localInteraction?1.5f:3f)||Horizontal(start,nodes[i].Point)<(localInteraction?1f:2f)||
+                ForwardProgress(start,nodes[i].Point)<(localInteraction?.75f:2f))continue;
             // Every edge in this closed-node ancestry has passed collision checks.
             // Commit the walked prefix so subsequent routes cannot switch back to
             // an unrelated branch at the original start.
@@ -332,11 +342,17 @@ public sealed class CollisionRouteSearch
     // an interrupted native query retries the same sample on the next slice.
     private void SeedInteractionReverse()
     {
+        // An outer ring often lands on furnishings or behind the target. If it
+        // yields no usable endpoint, search closer rings with staggered angles.
         const int directions=8;
-        if(interactionSeedIndex>=directions*(connectFloors?1:2)){seedInteractionReverse=false;return;}
-        var angle=(interactionSeedIndex%directions)*MathF.PI/4;
-        var point=goal+new Vector3(MathF.Cos(angle),0,MathF.Sin(angle))*(range*.9f);
-        if(interactionSeedIndex>=directions)point.Y=origin.Y;
+        int ringSize=directions*(connectFloors?1:2);
+        int ring=interactionSeedIndex/ringSize;
+        int sample=interactionSeedIndex%ringSize;
+        if(ring>=3 || ring>0 && sample==0 && reverseRoots.Count>0){seedInteractionReverse=false;return;}
+        var angle=((sample%directions)+(ring==1?.5f:0f))*MathF.PI/4;
+        float radius=range*(ring==0?.9f:ring==1?.65f:.35f);
+        var point=goal+new Vector3(MathF.Cos(angle),0,MathF.Sin(angle))*radius;
+        if(sample>=directions)point.Y=origin.Y;
         if(collision.Ground(point,out var floor)&&(!connectFloors||MathF.Abs(floor.Y-goal.Y)<=1.2f)&&arrival!(floor)&&
             !reverseRoots.Any(p=>Address(p)==Address(floor))){
             reverseRoots.Add(floor);backward??=new(true);
@@ -409,7 +425,8 @@ public sealed class CollisionRouteSearch
         return MathF.Sqrt(horizontal*horizontal+vertical*vertical);
     }
     private float Heuristic(Vector3 p,bool reverse){
-        var direct=RemainingDistance(p,reverse?reverseGoal:goal,reverse?0:range);
+        var direct=!reverse && arrival!=null && reverseRoots.Count>0 ? DistanceToInteractionPoint(p) :
+            RemainingDistance(p,reverse?reverseGoal:goal,reverse?0:range);
         return reverse&&(reverseGoal!=origin||roads!=null&&(roads.Points.Length==0||Horizontal(roads.Points[0],reverseGoal)>1))?direct:MathF.Max(direct,roads?.Remaining(p,reverse)??0);
     }
     public static float Horizontal(Vector3 a,Vector3 b)=>new Vector2(a.X-b.X,a.Z-b.Z).Length();
