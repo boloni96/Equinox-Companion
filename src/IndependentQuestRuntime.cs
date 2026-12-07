@@ -50,6 +50,8 @@ public sealed partial class Plugin
         TraceKeyboundRun(independentQuestRun,"quest-stopped",$"Quest {independentQuestId}, sequence {independentSequence}, step {independentStep}: {reason}","companion-quest",false);
         ResetQuestCutscene();independentQuestSceneIdentity="";
         infernalDutyPending=infernalDutyEntered=infernalProceedSent=false;
+        if(reason.Contains("by you",StringComparison.OrdinalIgnoreCase) && RouteBeingNavigated)
+            RememberStoppedRoute(reason);
         independentQuestId=0;independentRoute=null;independentScene=false;independentDeferred=deferred;
         StopIndependentWalk(reason);CancelIndependentQuestTravel();questToolsStatus=reason;
     }
@@ -274,8 +276,15 @@ public sealed partial class Plugin
                     FollowQuestActor(leader,end,now);
                     return;
                 }
+                if(!torgalPlayerReachedMarker){
+                    if(!IndependentWalk(end,.75f,now,allowFlight:false)){
+                        questToolsStatus+=" · entering Torgal’s destination marker";
+                        return;
+                    }
+                    torgalPlayerReachedMarker=true;
+                }
                 var clive=Objects.Where(o=>o.BaseId==IndependentStepPolicy.Number(last,"DataId") && o.IsTargetable &&
-                    Vector3.Distance(o.Position,end)<=5).MinBy(o=>Vector3.DistanceSquared(o.Position,end));
+                    Vector3.Distance(o.Position,end)<=10).MinBy(o=>Vector3.DistanceSquared(o.Position,end));
                 if(clive==null){HoldEscort("Torgal arrived · waiting for Clive at the designated location");return;}
                 npc=clive;
                 if(!IndependentWalk(clive.Position,InteractionLimit(clive),now,allowFlight:false,interactionTarget:clive,useInteractionRegion:true))return;

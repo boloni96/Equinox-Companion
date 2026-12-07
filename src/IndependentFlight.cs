@@ -59,6 +59,7 @@ public sealed partial class Plugin
             (!independentCollision.Ground(goal,out var landing)||!flightCollision.Clear(landing+Vector3.UnitY*4,landing)))return false;
         if(!Conditions[ConditionFlag.InFlight]&&!flightCollision.Clear(self.Position,self.Position+Vector3.UnitY*4))return false;
         StopIndependentWalk("Preparing flight");
+        independentNavigationRun=Guid.NewGuid().ToString("N");
         independentGoal=flightGoal=goal;flightLanding=default;flightRange=range;flightCharacter=Player.ContentId;flightTerritory=Client.TerritoryType;
         independentCharacter=flightCharacter;independentTerritory=flightTerritory;independentArrived=false;independentLastWalkFailure=independentWalkFailure="";
         flightStarted=flightProgressAt=now;flightActionAt=default;flightActions=0;flightRecovery.Reset();flightLastProgress=self.Position;
@@ -273,6 +274,6 @@ public sealed partial class Plugin
             flightLease.Arm(DateTimeOffset.UtcNow);independentMoving=independentPositionChanged=true;
         }catch(CollisionGeometryLoadingException e){
             StopIndependentWalk(e.Message,true);
-        }catch(Exception e){StopIndependentFlight();independentWalkFailure=independentLastWalkFailure=independentWalkStatus=e.Message;Log.Warning(e,"Independent flight stopped");}
+        }catch(Exception e){RememberStoppedRoute(e.Message);StopIndependentFlight();independentWalkFailure=independentLastWalkFailure=independentWalkStatus=e.Message;Log.Warning(e,"Independent flight stopped");}
     }
 }
