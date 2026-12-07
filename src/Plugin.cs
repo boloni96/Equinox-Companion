@@ -341,6 +341,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private unsafe void UpdateCore(IFramework framework)
     {
         var now = DateTimeOffset.UtcNow;
+        UpdateTeleportTicketPrompt(now);
         if(UpdateLoginBackupReminder(now))return;
         MeasureWork("Quest tools: update",()=>UpdateQuestTools(now));
         UpdateTravelPromptRecorder(now);
