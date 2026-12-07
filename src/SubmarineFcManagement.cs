@@ -17,6 +17,8 @@ public sealed partial class Plugin
     private string coverageSearch="";
     private int coverageFilter=7;
     private sealed record FloaterCheck(FcMemberRow Member,string Company,string World,string Details,bool Ready,bool Unverified);
+    private static Vector4 FloaterReadinessColor(bool ready, bool unverified) =>
+        ready ? new(.45f,.86f,.57f,1) : unverified ? new(.73f,.76f,.8f,1) : new(1,.64f,.28f,1);
     private FloaterCheck[] floaterChecks=[];
     private readonly Dictionary<FcCoverageRow,(string Label,bool Ready,bool Unknown)> fcReadiness=new();
     private static readonly string[] CoverageFilters=["Missing floaters","Covered","No Journal master","Needs verification","Optional backups","All FCs","Floater checklist","FC readiness"];
@@ -197,7 +199,7 @@ public sealed partial class Plugin
             foreach(var check in floaterChecks.Where(c=>query.Length==0 || Match(c.Company) || Match(c.World) || Match(c.Member.Label)))
             {
                 ImGui.TextWrapped(check.Member.Label+" · "+check.Company+" · "+check.World);
-                ImGui.TextColored(check.Ready?new Vector4(.45f,.86f,.57f,1):new Vector4(1,.8f,.5f,1),check.Ready?"Ready":"Needs attention");
+                ImGui.TextColored(FloaterReadinessColor(check.Ready,check.Unverified),check.Ready?"Ready":check.Unverified?"Readiness unverified":"Needs attention");
                 ImGui.TextWrapped(check.Details);
                 DrawFcCharacterSwitch(check.Member,actor);
                 ImGui.Separator();
@@ -243,7 +245,7 @@ public sealed partial class Plugin
             {
                 var readiness=fcReadiness[row];
                 label=(row.Status==FcCoverage.Optional?"Backup present":"Floater present")+" · "+readiness.Label;
-                color=readiness.Ready?new Vector4(.45f,.86f,.57f,1):readiness.Unknown?new Vector4(.73f,.76f,.8f,1):new Vector4(1,.46f,.45f,1);
+                color=FloaterReadinessColor(readiness.Ready,readiness.Unknown);
             }
             ImGui.PushID(row.Id+"/"+row.Direction);
             ImGui.PushStyleColor(ImGuiCol.Text,color);
