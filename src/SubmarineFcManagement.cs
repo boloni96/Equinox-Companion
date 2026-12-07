@@ -23,6 +23,7 @@ public sealed partial class Plugin
     private Dictionary<string,string> coverageSummaries=new();
     private string[] coverageFilterLabels=CoverageFilters;
     private FleetView? coverageView;
+    private int coverageAccessRevision;
     private FcCoverageRow[] coverageRows=[];
 
     private static FcCoverageRow[] BuildFcCoverage(FleetView view)
@@ -88,7 +89,7 @@ public sealed partial class Plugin
     {
         var view=GetFleetView();
         if(view?.Roster==null){ ImGui.TextWrapped("Waiting for the paired Journal roster."); return; }
-        if(!ReferenceEquals(coverageView,view))
+        if(!ReferenceEquals(coverageView,view) || coverageAccessRevision!=fcAccessRevision)
         {
             coverageRows=BuildFcCoverage(view);
             floaterChecks=coverageRows.DistinctBy(r=>r.Id).SelectMany(r=>
@@ -122,6 +123,7 @@ public sealed partial class Plugin
             });
             coverageFilterLabels=[..new[]{FcCoverage.Missing,FcCoverage.Covered,FcCoverage.NoJournalMaster,FcCoverage.Unverified,FcCoverage.Optional}
                 .Select((status,i)=>$"{CoverageFilters[i]} ({coverageRows.Count(r=>r.Status==status)})"),"All FCs",$"Floater checklist ({floaterChecks.Count(c=>!c.Ready)} to check)","FC readiness"];
+            coverageAccessRevision=fcAccessRevision;
             coverageView=view;
         }
         if(coverageRows.Length==0){ ImGui.TextWrapped("No FCs recorded in the paired Journal yet."); return; }
@@ -232,8 +234,9 @@ public sealed partial class Plugin
             "No confirmed missing floaters. Choose All FCs to see the full roster.":"No FCs in this category.");
         ImGui.EndChild();
     }
-    private static FcAccessSnapshot? LatestFcAccess(FcMemberRow[] members,string id) =>
-        members.Select(m=>m.Character.FcAccess).Where(a=>a?.FcId==id).MaxBy(a=>a!.At);
+    private FcAccessSnapshot? LatestFcAccess(FcMemberRow[] members,string id) =>
+        members.Select(m=>m.Character.FcAccess).Append(fcAccessCache.GetValueOrDefault(id))
+            .Where(a=>a?.FcId==id).MaxBy(a=>a!.At);
     private static FcAccessRank? MemberRank(FcMemberRow member,FcAccessSnapshot? access)
     {
         var rank=access?.Members.FirstOrDefault(m=>member.Character.ContentId.Length>0 && m.Id.Length>0?
@@ -260,7 +263,7 @@ public sealed partial class Plugin
         string details=string.Join(" · ",checks.Select(c=>c.Name+" "+(c.Value switch {true=>"✓",false=>"missing",null=>"unverified"})));
         return new(m,company,world,details,checks.All(c=>c.Value==true),checks.Any(c=>c.Value==null) && checks.All(c=>c.Value!=false));
     }
-    private static void DrawFcMembers(FcCoverageRow row,bool preview=false)
+    private void DrawFcMembers(FcCoverageRow row,bool preview=false)
     {
         var access=LatestFcAccess(row.Members,row.Id);
         string Capabilities(FcMemberRow m)

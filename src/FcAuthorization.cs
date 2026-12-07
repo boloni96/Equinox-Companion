@@ -5,6 +5,7 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
+    private int fcAccessRevision;
     private readonly Dictionary<string,FcAccessSnapshot> fcAccessCache = new();
     private readonly Dictionary<string,(DateTimeOffset At,int Total,Dictionary<string,string> Rows)> memberPageCache=new();
     private sealed record RankBadgeMap(string Signature, Dictionary<string,string> Badges,Dictionary<string,int> Positions);
@@ -97,6 +98,7 @@ public sealed partial class Plugin
         var next=new FcAccessSnapshot(id,now,[..ranks],[..observed.Values.OrderBy(m=>m.Id).ThenBy(m=>m.Name)]);
         if(previous!=null && previous.Members.SequenceEqual(next.Members) && previous.Ranks.Length==ranks.Count &&
             previous.Ranks.Zip(ranks).All(p=>p.First.Name==p.Second.Name && p.First.Members==p.Second.Members && p.First.Allowed.SequenceEqual(p.Second.Allowed))) return previous;
+        fcAccessRevision++;
         return fcAccessCache[id]=next;
     }
 
