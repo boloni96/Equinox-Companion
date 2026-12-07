@@ -5,6 +5,28 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
+    private SharedRoster? operatorRoster;
+    private int operatorRevision;
+    private readonly Dictionary<string,SubmarineOperatorRights> operatorRights = new();
+    private SubmarineOperatorRights FleetOperator(SharedCharacter character)
+    {
+        var roster = config.SharedRoster;
+        if (!ReferenceEquals(operatorRoster, roster) || operatorRevision != fcAccessRevision)
+        {
+            operatorRights.Clear();
+            operatorRoster = roster;
+            operatorRevision = fcAccessRevision;
+        }
+        if (operatorRights.TryGetValue(character.Id, out var rights)) return rights;
+        var access = LatestFcAccess((roster?.People ?? []).SelectMany(p => p.Characters)
+            .Where(c => c.FcId == character.FcId && c.FcMember != false).Select(c => c.FcAccess), character.FcId);
+        rights = SubmarineOperatorRights.Resolve(SharedCharacterGrouping.Group(character) == "Floaters",
+            FcTaskAccess(character, access, "Voyage deployment/recall", "Voyage finalization"),
+            FcTaskAccess(character, access, "Registration & dismantling"));
+        operatorRights[character.Id] = rights;
+        return rights;
+    }
+
     private FleetAccess KnownFleetAccess(SharedCharacter c) =>
         config.FleetAccessRecords.GetValueOrDefault(c.FcId + "/" + c.Id) ?? new();
 

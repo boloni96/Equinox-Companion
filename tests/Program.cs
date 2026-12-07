@@ -1296,6 +1296,13 @@ Check("Garden group empty has no false tending",GardenOverview.CombineAttention(
 
 var supply59=new SubmarineSupplyView(100,30,50,140,DateTimeOffset.UtcNow,true);
 var now59=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+foreach (bool? voyage in new bool?[]{true,false,null})
+foreach (bool? register in new bool?[]{true,false,null})
+{
+    var rights=SubmarineOperatorRights.Resolve(true,voyage,register);
+    Check($"744 floater voyages {voyage}/{register}",rights.Voyages.ToString(),(voyage==true).ToString());
+    Check($"744 floater registration {voyage}/{register}",rights.Registration.ToString(),(voyage==true && register==true).ToString());
+}
 Check("59 fleet sailing green",SubmarineAttention.Evaluate([now59+100],[false],supply59,1,now59).Level.ToString(),"1");
 Check("59 idle yellow",SubmarineAttention.Evaluate([0],[false],supply59,1,now59).Level.ToString(),"2");
 Check("124 returned calm green",SubmarineAttention.Evaluate([now59],[false],supply59,1,now59).Level.ToString(),"1");

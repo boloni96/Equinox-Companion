@@ -320,7 +320,13 @@ public sealed partial class Plugin
             return;
         }
 
-        if (!(config.AutoRegisterSubmarines && only == null) && !config.VoyageOrders.Any(p => p.Key.StartsWith(fc + "/", StringComparison.Ordinal) && p.Value != "Off"))
+        var rights = FleetOperator(CurrentSharedCharacter()!);
+        if (!rights.Voyages)
+        {
+            fleetMessage = "Submarine operator unavailable · check Teleport, deployment and finalization.";
+            return;
+        }
+        if (!(config.AutoRegisterSubmarines && rights.Registration && only == null) && !config.VoyageOrders.Any(p => p.Key.StartsWith(fc + "/", StringComparison.Ordinal) && p.Value != "Off"))
         {
             fleetMessage = "Choose a voyage for at least one submarine in this FC.";
             return;
@@ -541,7 +547,8 @@ public sealed partial class Plugin
                 if (run.Vessel.Length == 0)
                 {
                     var registrationEntry = choices.FirstOrDefault(c => c.StartsWith("Outfit and register a submersible", StringComparison.OrdinalIgnoreCase));
-                    if (config.AutoRegisterSubmarines && run.Only == null && !run.RegistrationBlocked && registrationEntry != null)
+                    if (config.AutoRegisterSubmarines && run.Only == null && !run.RegistrationBlocked && registrationEntry != null
+                        && CurrentSharedCharacter() is {} operatorCharacter && FleetOperator(operatorCharacter).Registration)
                     {
                         if (!FleetBagsLoaded()) return;
                         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -606,7 +613,8 @@ public sealed partial class Plugin
                         }
                         if (fleetTour is { RunningFleet: true } tour && tour.Stops.TryPeek(out var target) && target.FcId == run.Fc)
                         {
-                            if (!run.HadSkippedVessel && !run.RegistrationBlocked) tour.FinishedCompanies.Add(run.Fc);
+                            if (!run.HadSkippedVessel && !run.RegistrationBlocked &&
+                                (!config.AutoRegisterSubmarines || registrationEntry == null || FleetOperator(target).Registration)) tour.FinishedCompanies.Add(run.Fc);
                             long next = long.MaxValue;
                             foreach (ref var sub in fleet->Submersible.Data)
                                 if (sub.RegisterTime != 0 && sub.ReturnTime > now.ToUnixTimeSeconds() && Order(run.Fc, sub.NameString) != "Off")
