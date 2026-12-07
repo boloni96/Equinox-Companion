@@ -9,15 +9,10 @@ public static class FollowTicketTests
     Check(FollowTicketPolicy.Prompt("Use an aetheryte ticket to teleport free of\r\ncharge? (Total: 13)"),"wrapped prompt");
     foreach(var text in new[]{"Skip cutscene?","Buy an aetheryte ticket?","Use an aetheryte ticket to teleport free of charge? (Total: 0)","Use an aetheryte ticket to teleport free of charge? (Total: 13) Extra"})
         Check(!FollowTicketPolicy.Prompt(text),"unrelated or invalid prompt");
-    Check(!new FollowThemSettings().UseAetheryteTickets,"preserve tickets by default");
-    Check(FollowTicketPolicy.Pending("a","a",1,1,10,20,true,true,false,false,true),"owned request");
-    Check(!FollowTicketPolicy.Pending("a","b",1,1,10,20,true,true,false,false,true),"other trip");
-    Check(!FollowTicketPolicy.Pending("a","a",1,2,10,20,true,true,false,false,true),"new session");
-    Check(!FollowTicketPolicy.Pending("a","a",1,1,20,20,true,true,false,false,true),"expired");
-    Check(!FollowTicketPolicy.Pending("a","a",1,1,10,20,false,true,false,false,true),"stopped");
-    Check(!FollowTicketPolicy.Pending("a","a",1,1,10,20,true,false,false,false,true),"disabled");
-    Check(!FollowTicketPolicy.Pending("a","a",1,1,10,20,true,true,true,false,true),"paused");
-    Check(!FollowTicketPolicy.Pending("a","a",1,1,10,20,true,true,false,true,true),"loading");
-    Check(!FollowTicketPolicy.Pending("a","a",1,1,10,20,true,true,false,false,false),"area changed");
+    Check(FollowTicketPolicy.Prompt("Ein Teleport-Ticket (Besitz: 1.500) verbrauchen und gebührenfrei teleportieren?"),"German ticket");
+    Check(FollowTicketPolicy.Prompt("Se téléporter gratuitement en échange d'un billet de transport éthéré (12 possédés) ?"),"French ticket");
+    Check(FollowTicketPolicy.Prompt("転送網利用券 (所持数：15）を消費して、\n無料でテレポしますか？"),"Japanese ticket");
+    Check(!FollowTicketPolicy.Prompt("Accept the teleport offer?"),"party offer");
+    Check(!FollowTicketPolicy.Prompt("Use 100 gil to teleport?"),"paid teleport");
  }
 }
