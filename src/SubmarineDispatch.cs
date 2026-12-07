@@ -50,6 +50,7 @@ public sealed partial class Plugin
         public int VesselSlot, RepairSlot;
         public long ReportReturn;
         public HashSet<string> BeforeRegistration = [];
+        public bool RegistrationDenied;
         public bool RegistrationBlocked, PartPickerRequested, PartChoiceSent, RegistrationSubmitted, RegistrationConfirmed;
         public int RegistrationPart, RegistrationCost;
         public Dictionary<uint,int> RestockGoals = [];
@@ -355,7 +356,7 @@ public sealed partial class Plugin
         PauseFleetDialogue(true);
         fleetMessage = "Travelling to the FC workshop";
         if (!OwnFleetWorkshop())
-            StartEstateTravelCommand(EstateTravelCommand.Parse("ws")!.Value);
+            StartEstateTravelCommand(EstateTravelCommand.Parse("ws")!.Value, refreshYard: true);
     }
 
     private void EndFleet(string message)
@@ -473,6 +474,7 @@ public sealed partial class Plugin
                 return true;
             }
 
+            if (HandleRegistrationDenial(run, Step)) return;
             if (run.Step == FleetStep.Recover)
             {
                 if (CloseFleetMenus(now)) Step(FleetStep.Panel, "Opening panel for next submarine");

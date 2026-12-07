@@ -883,6 +883,10 @@ public sealed partial class Plugin : IDalamudPlugin
             message.LogKind is (XivChatType.SystemMessage or XivChatType.Notice or XivChatType.ErrorMessage or XivChatType.SystemError)&&
             message.OriginalMessage.ExtractText().Trim() is ("Event canceled." or "Event cancelled."))
             independentCancellationSeen=true;
+        if (fleetRun is { Step: FleetStep.Select or FleetStep.Register } run &&
+            message.LogKind is (XivChatType.ErrorMessage or XivChatType.SystemError or XivChatType.SystemMessage or XivChatType.Notice) &&
+            IsRegistrationDenial(message.OriginalMessage.ExtractText()))
+            run.RegistrationDenied = true;
         ObserveHarvestChat(message);
         if (!ObservingGardens || cropChats.Count >= 128 || !Player.IsLoaded ||
             Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||

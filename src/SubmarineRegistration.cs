@@ -12,6 +12,28 @@ public sealed partial class Plugin
     // Workshop equipment slots are ordered hull, stern, bow, bridge.
     private static readonly uint[] SharkRegistrationParts = [21794, 21795, 21792, 21793];
 
+    private string? registrationDenialText;
+    private bool IsRegistrationDenial(string text)
+    {
+        registrationDenialText ??= DataManager.GetExcelSheet<LogMessage>().GetRowOrDefault(4136)?.Text.ExtractText();
+        return !string.IsNullOrWhiteSpace(text) && (text.Trim() == registrationDenialText ||
+            text.Trim() == "You are not authorized to register or dismantle company airships or submersibles.");
+    }
+
+    private unsafe bool HandleRegistrationDenial(FleetRun run, Action<FleetStep, string> step)
+    {
+        if (run.RegistrationBlocked || run.Step is not (FleetStep.Register or FleetStep.Select)) return false;
+        var ok = (AddonSelectOk*)SellerAddon("SelectOk");
+        bool deniedPrompt = ok != null && ok->PromptText != null &&
+            IsRegistrationDenial(TravelMenuText(ok->PromptText->NodeText.StringPtr) ?? "");
+        if (!run.RegistrationDenied && !deniedPrompt) return false;
+        if (deniedPrompt && !NativeEventButton((AtkUnitBase*)ok, ok->OkButton)) return true;
+        run.RegistrationBlocked = true;
+        LogVoyage("", "Skipped registration · this character lacks FC registration permission");
+        step(FleetStep.Recover, "Checking existing submarines after registration was denied");
+        return true;
+    }
+
     private string? MissingRegistrationSupplies(int cost)
     {
         var credits = RetrievalHeld(DiveCredit);

@@ -10,15 +10,16 @@ public sealed partial class Plugin
     {
         public required ulong Character;
         public required ushort HomeWorld;
+        public bool RefreshYard;
         public required (int Property,int Mode,string Label) Destination;
         public readonly GardenArrivalGate Arrival=new();
         public DateTimeOffset Next,ReadinessDeadline;
     }
     private EstateHomeReturn? estateHomeReturn;
 
-    private void BeginEstateHomeReturn((int Property,int Mode,string Label) destination)
+    private void BeginEstateHomeReturn((int Property,int Mode,string Label) destination, bool refreshYard)
     {
-        var run=new EstateHomeReturn{Character=Player.ContentId,HomeWorld=(ushort)Player.HomeWorld.RowId,Destination=destination};
+        var run=new EstateHomeReturn{Character=Player.ContentId,HomeWorld=(ushort)Player.HomeWorld.RowId,Destination=destination,RefreshYard=refreshYard};
         if(!StartNativeWorldTravel(run.HomeWorld,"estate") || nativeWorldTrip==null)throw new InvalidOperationException(nativeTravelStatus);
         estateHomeReturn=run;
         estateTravelStatus=$"Returning to {WorldName(run.HomeWorld)} for {destination.Label}";
@@ -56,7 +57,7 @@ public sealed partial class Plugin
         }
         estateHomeReturn=null;
         RecordTravelPrompt("Continuing estate command after home arrival",new{run.Character,run.HomeWorld,run.Destination.Label,run.Destination.Mode});
-        StartEstateTravelCommand(run.Destination);
+        StartEstateTravelCommand(run.Destination,run.RefreshYard);
     }
     private unsafe bool SelectEstateLoginWorld(ushort world)
     {

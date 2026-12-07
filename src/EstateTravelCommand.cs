@@ -18,7 +18,7 @@ public sealed partial class Plugin
         public required string Label;
         public required DateTimeOffset Started;
         public int Stage,EntrySteps,DoorRevealSteps,DoorAttempt;
-        public bool TeleportLoading,TeleportCasting;
+        public bool TeleportLoading,TeleportCasting,StartedInDestinationWard;
         public uint Aetheryte;public byte SubIndex;public int TeleportAttempts;
         public Vector3? EntryDirection;public OutdoorPlotEntry? Entry;
         public DateTimeOffset ActionAt,DoorMissingSince;
@@ -64,7 +64,7 @@ public sealed partial class Plugin
         ?HousingManager.GetOwnedHouseId(EstateType.SharedEstate,EstateTravelCommand.SharedSlot(property))
         :HousingManager.GetOwnedHouseId(property==1?EstateType.PersonalEstate:EstateType.FreeCompanyEstate);
 
-    private unsafe void StartEstateTravelCommand((int Property,int Mode,string Label) destination)
+    private unsafe void StartEstateTravelCommand((int Property,int Mode,string Label) destination, bool refreshYard = false)
     {
         void Refuse(string reason){estateTravelStatus=reason;FollowChatNotice("TRAVEL — "+reason);}
         if(NativeGardenWalking||nativeWorldTrip!=null||nativeHousingTrip!=null||estateTrip!=null||estateHomeReturn!=null){Refuse("Estate travel is running. Use /et stop first.");return;}
@@ -81,7 +81,7 @@ public sealed partial class Plugin
             var shared=destination.Property>=3;
             var sharedSlot=EstateTravelCommand.SharedSlot(destination.Property);
             if(shared&&sharedSlot<0)throw new InvalidOperationException("Shared estate "+(destination.Property-2)+" is not available for this character. No tenant estate can be selected in this slot. No travel started.");
-            if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId){BeginEstateHomeReturn(destination);return;}
+            if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId){BeginEstateHomeReturn(destination,refreshYard);return;}
             var owned=EstateDestinationHouse(destination.Property);
             var address=AddressOf(owned);
             if(address==null||address.WorldId!=Player.HomeWorld.RowId||address.Apartment)throw new InvalidOperationException(shared
@@ -106,15 +106,32 @@ public sealed partial class Plugin
                     trip.Entry=new OutdoorPlotEntry(trip.EntryDirection.Value,gardenLanding:player.Position);
                     trip.Stage=1;
                 }
-                estateTrip=trip;FollowChatNotice("TRAVEL — Going to "+destination.Label+".");return;
+                if (!refreshYard || trip.Stage == 1 || destination.Mode == 0)
+                {
+                    estateTrip=trip;FollowChatNotice("TRAVEL — Going to "+destination.Label+".");return;
+                }
+                // A workflow may log in behind the house or amongst outdoor furnishings.
+                // Keep the local approach available if there is no usable estate teleport.
             }
-            var telepo=Telepo.Instance();if(telepo==null||telepo->ActiveTeleportRequest)throw new InvalidOperationException("Teleport is not ready.");
+            bool TryLocalApproach()
+            {
+                if (trip.Stage != 2) return false;
+                estateTrip=trip;FollowChatNotice("TRAVEL — Going to "+destination.Label+".");return true;
+            }
+            var telepo=Telepo.Instance();if(telepo==null && TryLocalApproach())return;
+            if(telepo==null||telepo->ActiveTeleportRequest)throw new InvalidOperationException("Teleport is not ready.");
             telepo->UpdateAetheryteList();
             foreach(var entry in telepo->TeleportList){
                 if(entry.HouseId.Id!=owned.Id||entry.AetheryteId==0)continue;
-                if(!telepo->Teleport(entry.AetheryteId,entry.SubIndex))throw new InvalidOperationException("The game refused the estate teleport.");
+                if(!telepo->Teleport(entry.AetheryteId,entry.SubIndex)){
+                    if(TryLocalApproach())return;
+                    throw new InvalidOperationException("The game refused the estate teleport.");
+                }
+                trip.Stage=0;
+                trip.StartedInDestinationWard=manager!=null && Client.TerritoryType==address.TerritoryTypeId && manager->GetCurrentWard()==address.Ward-1;
                 trip.Aetheryte=entry.AetheryteId;trip.SubIndex=entry.SubIndex;trip.TeleportAttempts=1;trip.ActionAt=trip.Started;estateTrip=trip;estateTravelStatus="Waiting for estate teleport to start";RecordTravelPrompt("Estate teleport requested",new{trip.Label,trip.Aetheryte,trip.SubIndex,trip.TeleportAttempts});FollowChatNotice("TRAVEL — Teleporting to "+destination.Label+". /et stop cancels the remaining route.");return;
             }
+            if(TryLocalApproach())return;
             throw new InvalidOperationException(shared
                 ?"Shared estate "+(sharedSlot+1)+" teleport is not available. Check your tenant access and the estate teleport settings."
                 :"The exact estate teleport is not available on this character.");
@@ -142,6 +159,7 @@ public sealed partial class Plugin
             var manager=HousingManager.Instance();if(manager==null)return;
             if(trip.Stage==0&&trip.Aetheryte!=0){
                 var atWard=Client.TerritoryType==trip.Destination.TerritoryTypeId&&manager->GetCurrentWard()==trip.Destination.Ward-1;
+                if(trip.StartedInDestinationWard && !trip.TeleportLoading)atWard=false;
                 var telepo=Telepo.Instance();
                 var recovery=EstateTeleportRecovery.Decide(now-trip.ActionAt,atWard,trip.TeleportCasting||trip.TeleportLoading,telepo==null||telepo->ActiveTeleportRequest,trip.TeleportAttempts);
                 if(recovery==EstateTeleportAction.Stop)throw new InvalidOperationException("Estate teleport did not complete. Check the game's teleport message, then retry.");
@@ -154,6 +172,7 @@ public sealed partial class Plugin
                     estateTravelStatus="Retrying estate teleport · waiting for casting or loading";return;
                 }
                 estateTravelStatus=atWard?"Verifying estate arrival":trip.TeleportCasting||trip.TeleportLoading?"Waiting for estate teleport arrival":"Waiting for estate teleport to start";
+                if(trip.StartedInDestinationWard && !trip.TeleportLoading)return;
             }
             var inside=ReadEstateInterior(manager);
             var outside=AddressOf(manager->GetCurrentHouseId());

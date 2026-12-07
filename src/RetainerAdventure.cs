@@ -134,7 +134,7 @@ public sealed partial class Plugin
                 }
                 if (!AtDestination())
                 {
-                    StartEstateTravelCommand(destination);
+                    StartEstateTravelCommand(destination, refreshYard: true);
                     if (estateTrip==null && estateHomeReturn==null) throw new InvalidOperationException("Estate travel could not start. Check the travel message.");
                 }
                 run.Step=RetainerStep.Travel;run.Deadline=now.AddMinutes(10);retainerAdventureStatus="Travelling to "+destination.Label;return;
