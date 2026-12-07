@@ -32,6 +32,7 @@ public sealed partial class Plugin
         public readonly string Pairing = pairing, Person = person, Label = label;
         public readonly Queue<SharedCharacter> Stops = new(stops);
         public readonly SharedCharacter? Starter = starter;
+        public WorldAvailability? WorldStatus;
         public bool Returning;
         public int Total = stops.Length;
         public readonly HashSet<string> Retried = new();
@@ -324,6 +325,13 @@ public sealed partial class Plugin
         fleetTourNext = now.AddMilliseconds(500);
         if (tour.Pairing != config.PairingKey)
         { StopAllFleets(); return; }
+        tour.WorldStatus=WorldAvailability.ForTour(tour.WorldStatus,availability,now);
+        if(tour.WorldStatus==null)
+        {
+            fleetMessage=WorldStatusWait(now);
+            tour.Deadline=now.AddMinutes(6);
+            return;
+        }
         if (Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty])
         {
             tour.Deadline = now.AddMinutes(6);
@@ -398,7 +406,6 @@ public sealed partial class Plugin
         var current = CurrentSharedCharacter();
         if (current == null && Player.IsLoaded) return;
         if(current?.Id!=target.Id || !tour.Returning){
-            if(!HasRecentWorldStatus(now)){fleetMessage=WorldStatusWait(now);return;}
             string? restriction;
             if(tour.Returning) restriction=LoginRestriction(target);
             else

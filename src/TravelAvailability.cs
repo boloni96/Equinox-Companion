@@ -35,7 +35,7 @@ public sealed partial class Plugin
     private string WorldStatusWait(DateTimeOffset now)=>availabilityRequest!=null
         ?"Checking current World status…"
         :$"Waiting for fresh World status · retry in {Math.Max(1,(int)Math.Ceiling((nextAvailability-now).TotalSeconds))}s";
-    private bool HasRecentWorldStatus(DateTimeOffset now)=>availability is {} s&&s.Updated<=now.AddMinutes(1)&&s.Updated>=now.AddMinutes(-3);
+    private bool HasRecentWorldStatus(DateTimeOffset now)=>availability?.IsFresh(now)==true;
     private static string AutomationRegion(int id)=>id switch {1=>"Japan",2=>"North America",3=>"Europe",4=>"Oceania",_=>""};
 
     private string? WorldRestriction(string world)
@@ -47,8 +47,12 @@ public sealed partial class Plugin
             if(config.ExcludedTravelScopes.Contains(scope))return $"{row.Name} is excluded from automation ({scope}).";
         var now=DateTimeOffset.UtcNow;
         if(travelNotices.Any(n=>n.Start<=now&&n.Scheduled(now)&&n.Relevant(row.Name,row.Dc)))return row.Name+" is within its scheduled maintenance window.";
-        if(!HasRecentWorldStatus(now))return "Waiting for current World status before travelling to "+row.Name+".";
-        return availability!.Worlds.GetValueOrDefault(row.Name)?null:row.Name+" is offline or its availability is unconfirmed.";
+        var status=availability;
+        if(fleetTour is {} tour)
+            status=tour.WorldStatus=WorldAvailability.ForTour(tour.WorldStatus,status,now);
+        else if(status?.IsFresh(now)!=true)status=null;
+        if(status==null)return "Waiting for current World status before travelling to "+row.Name+".";
+        return status.Worlds.GetValueOrDefault(row.Name)?null:row.Name+" is offline or its availability is unconfirmed.";
     }
     private string? LoginRestriction(SharedCharacter target)
     {

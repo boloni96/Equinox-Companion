@@ -204,7 +204,7 @@ public sealed partial class Plugin
         if(!directOnly&&!independentCollision.Ground(self.Position,out _)){
             independentWalkStatus="Waiting for walkable ground at the arrival point (up to 10s)";
             if(independentGroundReadiness.MayWait(self.Position,Client.TerritoryType,Player.ContentId,now))return false;
-            throw new InvalidOperationException($"No walkable ground beneath the character after 10s · territory {Client.TerritoryType} · position {self.Position}.");
+            throw new InvalidOperationException($"No walkable ground beneath the character after 10s · {independentCollision.GroundFailure} · territory {Client.TerritoryType} · position {self.Position}.");
         }
         independentGroundReadiness.Reset();
         geometryOnly |= escortWaypoint;
