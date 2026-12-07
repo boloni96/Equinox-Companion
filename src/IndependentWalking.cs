@@ -259,6 +259,7 @@ public sealed partial class Plugin
     }
     private unsafe void UpdateIndependentWalk(DateTimeOffset now)
     {
+        ObserveManualRoute(now);
         if(NavigationArrivalPending(now)){
             if(FlightActive || independentSearch!=null || independentPath!=null || independentEntranceForward!=null || independentRetryAt!=default)
                 StopIndependentWalk(ArrivalWaitStatus,true);
@@ -552,6 +553,7 @@ public sealed partial class Plugin
             var reason = e is WalkingRouteException && independentRouteRetries > 0
                 ? $"{e.Message} Route retries used: {independentRouteRetries}/{MaxRouteRetries}."
                 : e.Message;
+            RememberStoppedRoute(reason);
             StopIndependentWalk(reason);
             independentWalkFailure = independentLastWalkFailure = reason;
             Log.Warning(e, "Independent navigation stopped");
