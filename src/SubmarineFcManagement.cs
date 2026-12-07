@@ -35,6 +35,7 @@ public sealed partial class Plugin
         foreach(var id in ids)
         {
             var listed=companies[id].OrderBy(m=>m.Person.Name).ThenBy(m=>m.Character.Name).ToArray();
+            var access=LatestFcAccess(listed,id);
             var masters=listed.Where(m=>m.Character.FcMaster).ToArray();
             var house=houses[id].FirstOrDefault();
             var cached=view.Index.CompanyCaches.GetValueOrDefault(id);
@@ -70,8 +71,8 @@ public sealed partial class Plugin
                     bool uncertain=candidates.Any(c=>c.FcMember!=false &&
                         (c.World.Length==0 || world.Length==0 || string.Equals(c.World,world,StringComparison.OrdinalIgnoreCase)) &&
                         (!Known(c.FcId) || (c.FcId==id && c.FcMember==null)));
-                    var status=optional ? FcCoverage.Optional : matched.Any(m=>m.Character.TeleportUnlocked==true) ? FcCoverage.Covered :
-                        matched.Any(m=>m.Character.TeleportUnlocked==null) ? FcCoverage.Unverified :
+                    var status=optional ? FcCoverage.Optional : matched.Any(m=>FloaterReady(m,access)==true) ? FcCoverage.Covered :
+                        matched.Any(m=>FloaterReady(m,access)==null) ? FcCoverage.Unverified :
                         uncertain || candidates.Length==0 ? FcCoverage.Unverified : FcCoverage.Missing;
                     var target=person.Name+(account is {} a?" / "+a.Name:"");
                     rows.Add(new(id,name,world,$"{ownerLabel} FCs · {target} "+(optional?"backup":"floaters"),status,masters,matched,listed));
@@ -130,7 +131,7 @@ public sealed partial class Plugin
             string teleportIssue=row.Floaters.Any(m=>m.Character.TeleportUnlocked==null)?"Teleport not checked":"Teleport locked";
             var (label,color)=row.Status switch
             {
-                FcCoverage.Missing=>(needsTeleport?teleportIssue:"Missing floater",new Vector4(1,.46f,.45f,1)),
+                FcCoverage.Missing=>(needsTeleport?teleportIssue:row.Floaters.Length>0?"Voyage permission missing":"Missing floater",new Vector4(1,.46f,.45f,1)),
                 FcCoverage.Covered=>("Covered",new Vector4(.45f,.86f,.57f,1)),
                 FcCoverage.NoJournalMaster=>("No Journal master",new Vector4(1,.84f,.36f,1)),
                 FcCoverage.Optional=>(needsTeleport?"Optional backup · "+teleportIssue:row.Floaters.Length>0?"Backup present":"Optional backup missing",new Vector4(.65f,.8f,.94f,1)),
@@ -163,12 +164,34 @@ public sealed partial class Plugin
             "No confirmed missing floaters. Choose All FCs to see the full roster.":"No FCs in this category.");
         ImGui.EndChild();
     }
+    private static FcAccessSnapshot? LatestFcAccess(FcMemberRow[] members,string id) =>
+        members.Select(m=>m.Character.FcAccess).Where(a=>a?.FcId==id).MaxBy(a=>a!.At);
+    private static FcAccessRank? MemberRank(FcMemberRow member,FcAccessSnapshot? access)
+    {
+        var rank=access?.Members.FirstOrDefault(m=>member.Character.ContentId.Length>0?
+            m.Id==member.Character.ContentId:m.Name==member.Character.Name)?.Rank;
+        return access?.Ranks.FirstOrDefault(r=>r.Name==rank);
+    }
+    private static bool? FloaterReady(FcMemberRow member,FcAccessSnapshot? access)
+    {
+        var rank=MemberRank(member,access);
+        bool? voyages=rank==null?null:rank.Allowed.Contains("Voyage deployment/recall") && rank.Allowed.Contains("Voyage finalization");
+        return member.Character.TeleportUnlocked & voyages;
+    }
     private static void DrawFcMembers(FcCoverageRow row,bool preview=false)
     {
-        var members=row.Masters.Select(m=>"FC master · "+m.Label)
-            .Concat(row.Floaters.Select(m=>"Floater · "+m.Label+" · "+(m.Character.TeleportUnlocked switch {true=>"Teleport unlocked", false=>"Teleport locked", null=>"Teleport not checked · log in and sync"})))
+        var access=LatestFcAccess(row.Members,row.Id);
+        string Capabilities(FcMemberRow m)
+        {
+            var rank=MemberRank(m,access);
+            if(rank==null) return " · Rank unverified";
+            string Can(string right)=>rank.Allowed.Contains(right)?"yes":"no";
+            return $" · {rank.Name} · Deploy {Can("Voyage deployment/recall")} · Collect {Can("Voyage finalization")} · Plant {Can("Planting")} · Harvest {Can("Harvesting")}";
+        }
+        var members=row.Masters.Select(m=>"FC master · "+m.Label+Capabilities(m))
+            .Concat(row.Floaters.Select(m=>"Floater · "+m.Label+" · "+(m.Character.TeleportUnlocked switch {true=>"Teleport unlocked", false=>"Teleport locked", null=>"Teleport not checked · log in and sync"})+Capabilities(m)))
             .Concat(row.Members.Except(row.Masters).Except(row.Floaters)
-                .Select(m=>SharedCharacterGrouping.Group(m.Character)+" · "+m.Label));
+                .Select(m=>SharedCharacterGrouping.Group(m.Character)+" · "+m.Label+Capabilities(m)));
         int shown=0;
         foreach(var member in members)
         {
@@ -180,6 +203,19 @@ public sealed partial class Plugin
             ImGui.TextWrapped(member);
             shown++;
         }
+        if(!preview && access!=null && ImGui.TreeNode("Game roster & rank permissions"))
+        {
+            foreach(var person in access.Members) ImGui.TextWrapped(person.Name+" · "+(person.Rank.Length==0?"Rank unverified":person.Rank));
+            foreach(var rank in access.Ranks)
+                if(ImGui.TreeNode(rank.Name+" · "+rank.Members+" members"))
+                {
+                    ImGui.TextWrapped("Allowed / chest access · "+string.Join(", ",rank.Allowed));
+                    ImGui.TextWrapped("Unavailable · "+string.Join(", ",rank.Denied));
+                    ImGui.TreePop();
+                }
+            ImGui.TreePop();
+        }
+        if(access==null && !preview) ImGui.TextDisabled("Open the in-game FC Members and Rank pages to record access.");
         if(shown==0) ImGui.TextDisabled("No Journal members recorded.");
     }
 

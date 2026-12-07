@@ -1,0 +1,90 @@
+using FFXIVClientStructs.FFXIV.Client.UI.Info;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private readonly Dictionary<string,FcAccessSnapshot> fcAccessCache = new();
+    private static readonly string[] BasicRights = "Company profile||Rank settings|Crest design||Invitations|Applications|Member dismissal|Promotion/demotion|Company board||Short message|Company credits|Executing actions|Discarding actions".Split('|');
+    private static readonly string[] HousingRights = "Estate hall access|Estate renaming|Greeting customization|Purchase/relinquish land|Hall construction/removal|Hall remodeling|No furnishing privileges|Furnishing placement|Furnishing placement/removal|Paint fixtures/furnishings|Guest access|Message book management|Planting|Harvesting|Crop disposal|Stabling chocobos|Training chocobos|Orchestrion operation".Split('|');
+    private static readonly string[] WorkshopRights = "Workshop construction/removal|Project commencement/discontinuation|Project material delivery|Project progression|Project item collection|Prototype creation|Registration & dismantling|Outfitting|Color customization||Renaming|Voyage deployment/recall|Voyage finalization".Split('|');
+
+    private unsafe FcAccessSnapshot? ReadFcAccess(string id, InfoProxyFreeCompany* fc, InfoProxyFreeCompanyMember* members, DateTimeOffset now)
+    {
+        var previous = fcAccessCache.GetValueOrDefault(id);
+        var main = (AtkUnitBase*)GardenGui.GetAddonByName("FreeCompany").Address;
+        if (main == null || !main->IsReady || !main->IsVisible || fc == null || members == null) return previous;
+        var ranks = new List<FcAccessRank>();
+        foreach (var rank in fc->Ranks)
+        {
+            string name = rank.NameString.Trim();
+            if (name.Length==0) continue;
+            var allowed = new List<string>();
+            var denied = new List<string>();
+            void Add(uint mask, string[] labels)
+            {
+                for (int i=0;i<labels.Length;i++)
+                    if(labels[i].Length>0) ((mask & (1u<<i))!=0 ? allowed : denied).Add(labels[i]);
+            }
+            var b=rank.Permissions;
+            Add((uint)(b[0]|((b[1]&127)<<8)),BasicRights);
+            Add((uint)rank.Housing,HousingRights);
+            Add((uint)rank.Workshop,WorkshopRights);
+            for(int i=0;i<7;i++)
+            {
+                int offset=15+3*i;
+                int mode=((b[offset/8]|b[offset/8+1]<<8)>>(offset%8))&7;
+                bool deposit=(b[(36+i)/8] & (1<<((36+i)%8)))!=0;
+                string access=deposit?"deposit only":mode switch {1=>"no access",2=>"view only",4=>"full access",_=>"unverified"};
+                allowed.Add((i<5?$"Chest tab {i+1}":i==5?"Chest crystals":"Chest gil")+" · "+access);
+            }
+            ranks.Add(new(name,rank.MemberCount,[..allowed],[..denied]));
+        }
+        if(ranks.Count==0 || ranks.Sum(r=>r.Members)!=fc->TotalMembers || ranks.Select(r=>r.Name).Distinct().Count()!=ranks.Count) return previous;
+        var titles=ranks.Select(r=>r.Name).ToHashSet();
+        var assignments=new Dictionary<string,string>();
+        if(fc->ActiveListItemNum==1)
+        {
+            ReadVisibleFcRows(main,titles,assignments);
+            ReadVisibleFcRows((AtkUnitBase*)GardenGui.GetAddonByName("FreeCompanyMember").Address,titles,assignments);
+        }
+        var known=(previous?.Members??[]).ToDictionary(m=>m.Id);
+        var observed=new Dictionary<string,FcAccessMember>();
+        foreach(var member in members->CharDataSpan)
+        {
+            string name=member.NameString.Trim();
+            if(member.ContentId==0 || member.HomeWorld!=fc->HomeWorldId || name.Length==0) continue;
+            string memberId=member.ContentId.ToString();
+            string rank=assignments.GetValueOrDefault(name)??known.GetValueOrDefault(memberId)?.Rank??"";
+            observed[memberId]=new(memberId,name,titles.Contains(rank)?rank:"");
+        }
+        var next=new FcAccessSnapshot(id,now,[..ranks],[..observed.Values.OrderBy(m=>m.Id)]);
+        if(previous!=null && previous.Members.SequenceEqual(next.Members) && previous.Ranks.Length==ranks.Count &&
+            previous.Ranks.Zip(ranks).All(p=>p.First.Name==p.Second.Name && p.First.Members==p.Second.Members && p.First.Allowed.SequenceEqual(p.Second.Allowed))) return previous;
+        return fcAccessCache[id]=next;
+    }
+
+    private unsafe void ReadVisibleFcRows(AtkUnitBase* addon, HashSet<string> titles, Dictionary<string,string> assignments)
+    {
+        if(addon==null || !addon->IsReady || !addon->IsVisible || addon->UldManager.NodeList==null || addon->UldManager.NodeListCount>512) return;
+        for(int i=0;i<addon->UldManager.NodeListCount;i++)
+        {
+            var node=addon->UldManager.NodeList[i];
+            if(node==null || (int)node->Type<1000 || !node->IsVisible()) continue;
+            var component=((AtkComponentNode*)node)->Component;
+            if(component==null || component->GetComponentType()!=ComponentType.List) continue;
+            var list=(AtkComponentList*)component;
+            var count=list->GetItemCount();
+            if(count is <1 or >512) continue;
+            for(int row=0;row<count;row++)
+            {
+                var renderer=list->GetItemRenderer(row);
+                if(renderer==null || renderer->ListItemIndex!=row) continue;
+                var texts=TravelNodeText(&renderer->AtkComponentButton.AtkComponentBase.UldManager);
+                var matching=texts.Where(titles.Contains).Distinct().ToArray();
+                if(matching.Length==1) foreach(var field in texts.Where(t=>t!=matching[0])) assignments[field]=matching[0];
+            }
+        }
+    }
+}

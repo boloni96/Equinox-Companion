@@ -823,6 +823,7 @@ public sealed partial class Plugin : IDalamudPlugin
         var info = new CharacterDetails(Player.ClassJob.RowId, jobName, Player.Level, jobs.Select(j => j.Level).DefaultIfEmpty(Player.Level).Max(),
             Player.Race.Value.Masculine.ToString(), Player.Tribe.Value.Masculine.ToString(), (Player.Sex == 0 ? "Male" : "Female"), jobs, fc, jobs.Where(j => j.Id < 8 || j.Id > 18).Select(j => j.Level).DefaultIfEmpty(0).Max());
         info = AddIdentityAndProgress(info);
+        if (fc != null) info = info with { FcAccess = ReadFcAccess(fc.Id, proxy, members, now) };
         if (SyncValidation.CharacterReady(info))
         {
             KeepDiscovery(new(Guid.NewGuid().ToString("N"), "character.updated", now, actor, null, Character: info), now >= nextCharacterRefresh);
