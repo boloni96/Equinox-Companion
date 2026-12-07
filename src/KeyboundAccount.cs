@@ -147,6 +147,9 @@ public sealed partial class Plugin
             var current=CurrentSharedCharacter()??throw new InvalidOperationException("Current character identity is not synced.");
             var scope=CharacterSwitchScope(current.Id);
             if(scope.PersonId!=eventAccountPerson||scope.AccountId!=eventAccountId)throw new InvalidOperationException("Current character is outside the reserved account.");
+            if(!HasRecentWorldStatus(now)){eventAccountStatus="Waiting for current World status";return;}
+            if(current.Id!=target.Id && LoginRestriction(target) is {} blocked){eventAccountSkipped++;eventAccountIndex++;EventAccountStage("character","Skipping "+target.Name+" · "+blocked);return;}
+            if(Player.CurrentWorld.Value.Name.ToString()!="Sophia" && WorldRestriction("Sophia") is {} offline){StopEventAccount(offline);return;}
             if(!QuestToolsPolicy.EventCharacterReady(current.Id,target.Id,CurrentLoginServiceAccount())){
                 CancelEventAccountMovement();
                 EventAccountStage("accountcheck","Waiting before switching to "+target.Name+". The login service-account slot is not known. Log into that character manually in this client; this routine resumes after login.");

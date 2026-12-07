@@ -4,6 +4,7 @@ public sealed partial class Plugin
 {
     private void DrawTravelSettings()
     {
+        DrawTravelExclusions();
         var mapTravel=config.MapAethernetTravel;
         if(ImGui.Checkbox("Click map shards to travel",ref mapTravel)){config.MapAethernetTravel=mapTravel;SaveConfiguration();}
         ImGui.TextWrapped("Click an attuned city shard on the area map or local minimap. For another city, Companion teleports to its main crystal and continues to the selected shard. Nearby main crystals also use the aethernet. Ordinary long-distance aetheryte clicks keep the game's teleport prompt. Disabled by default; enable this in only one travel plugin.");

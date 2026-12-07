@@ -3,7 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text.RegularExpressions;
 namespace EquinoxCompanion;
-internal sealed record MaintenanceNotice(string Title,string Url,DateTimeOffset? Start,DateTimeOffset? End,bool Completed,DateTimeOffset? Published=null,string Scope="")
+internal sealed record MaintenanceNotice(string Title,string Url,DateTimeOffset? Start,DateTimeOffset? End,bool Completed,DateTimeOffset? Published=null,string Scope="",DateTimeOffset? TravelSuspensionStart=null)
 {
  internal bool Scheduled(DateTimeOffset now)=>!Completed&&Start is {} start&&End is {} end&&end>start&&now<end;
  internal bool Relevant(string world,string dc)
@@ -68,6 +68,11 @@ internal sealed class MaintenanceService:IDisposable
    var schedule=blocks[i].TrimStart().Split('\n')[0].Trim();
    windows.Add(ReadWindow(schedule,scope));
   }
+  var suspension=Regex.Match(lines,@"Data Cent(?:er|re) Travel will be suspended 30 minutes before maintenance on the (.+?) data cent(?:er|re) begins",RegexOptions.IgnoreCase);
+  if(suspension.Success)
+   for(int i=0;i<windows.Count;i++)
+    if(string.Equals(windows[i].Scope,suspension.Groups[1].Value,StringComparison.OrdinalIgnoreCase))
+     windows[i]=windows[i] with {TravelSuspensionStart=windows[i].Start?.AddMinutes(-30)};
   return windows.ToArray();
 
   MaintenanceNotice ReadWindow(string schedule,string scope)

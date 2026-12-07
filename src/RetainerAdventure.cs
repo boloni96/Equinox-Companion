@@ -129,6 +129,8 @@ public sealed partial class Plugin
                 if (current.Id!=stop.Character)
                 {
                     var target=config.SharedRoster!.People.SelectMany(p=>p.Characters).First(c=>c.Id==stop.Character);
+                    if (!HasRecentWorldStatus(now)){retainerAdventureStatus="Waiting for World status";return;}
+                    if (LoginRestriction(target) is {} blocked){PrintEquinox("Skipping "+target.Name+" · "+blocked);Advance();return;}
                     if (!StartAssignedCharacterSwitch(target,allowLinkedAccounts:true)) throw new InvalidOperationException(characterTravelStatus);
                     run.Step=RetainerStep.Switch;run.Deadline=now.AddMinutes(6);retainerAdventureStatus="Switching to "+target.Name;return;
                 }

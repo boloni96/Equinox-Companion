@@ -3,6 +3,7 @@ namespace EquinoxCompanion;
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
+    public HashSet<string> ExcludedTravelScopes { get; set; } = new();
     public Dictionary<string,FcAccessSnapshot> SavedFcAccess { get; set; } = new();
     public bool EmoteBarVisible { get; set; }
     public float? EmoteBarX { get; set; }

@@ -97,6 +97,7 @@ public sealed partial class Plugin
         nextTitleLoginCheck = now.AddMilliseconds(250);
         try
         {
+            if(WorldRestriction(target.World) is {} blocked){StopTitleLoginCheck(blocked);return;}
             var current = TitleLoginTarget(target.Id);
             var result = titleLoginProbe.CheckState(now, config.PairingKey, current, Client.IsLoggedIn || Player.IsLoaded);
             LoginProbeEntry[] entries = [];

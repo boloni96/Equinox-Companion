@@ -55,6 +55,7 @@ public sealed partial class Plugin
   if(DateTimeOffset.UtcNow<characterSwitchUntil){characterTravelStatus="A character switch is already requested.";return;}
   if(followSession.Armed){characterTravelStatus="Stop FollowThem before switching characters.";return;}
   if(mode==CharacterLoginMode.InGame&&CharacterTravelPolicy.IsCurrent(character,ReadActor())){characterTravelStatus="You are already on this character.";return;}
+  if(LoginRestriction(character) is {} blocked){characterTravelStatus=blocked;return;}
   var from=CurrentCharacterSwitchScope(mode,true);var to=CharacterSwitchScope(character.Id);
   var relationship=LoginRelationship(character,from,to);
   var action=confirmed?CharacterLoginPolicy.Action(mode,relationship,true,CharacterSwitchConsentCurrent(character,from,to))
