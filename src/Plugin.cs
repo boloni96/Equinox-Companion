@@ -793,7 +793,7 @@ public sealed partial class Plugin : IDalamudPlugin
             members->EntryCount is > 0 and <= 512 && members->CharData != null)
         {
             for (var i = 0; i < (int)members->EntryCount; i++)
-                if (members->CharData[i].ContentId == Player.ContentId && members->CharData[i].HomeWorld == actor.HomeWorldId)
+                if (members->CharData[i].ContentId == Player.ContentId && (members->CharData[i].HomeWorld == 0 || members->CharData[i].HomeWorld == actor.HomeWorldId))
                     fc = new(proxy->Id.ToString(CultureInfo.InvariantCulture), proxy->NameString, members->CharData[i].FCTagString, proxy->HomeWorldId, proxy->MasterString, new(proxy->Rank, proxy->TotalMembers, "member-list", actor.HomeWorldName ?? "", GrandCompany: CompanyGrandName((byte)proxy->GrandCompany)));
         }
         if (fc is not null && SyncValidation.CompleteCompany(fc) is null)
