@@ -50,6 +50,23 @@ public sealed partial class Plugin
         return manager->GetCurrentHousingTerritoryType()==HousingTerritoryType.Indoor
             ?AddressOf(manager->GetCurrentIndoorHouseId()):null;
     }
+    private ulong? NearbyPlotDoor(Address address, Vector3 position)
+    {
+        var district=NativeHousingPolicy.District(DistrictName(address.TerritoryTypeId) ?? "");
+        if(district==null)return null;
+        var layout=LoadHousingGeometry(district);
+        if(!layout.IsCompletedSuccessfully)return null;
+        ulong? match=null;
+        foreach(var obj in Objects)
+        {
+            if(obj.ObjectKind!=ObjectKind.EventObj || !obj.IsTargetable || obj.BaseId is not (2002737 or 2002739) ||
+                Vector3.DistanceSquared(position,obj.Position)>16*16 || !DoorMatchesPlot(layout.Result,address.Plot,obj.Position))continue;
+            if(match.HasValue)return null;
+            match=obj.GameObjectId;
+        }
+        return match;
+    }
+
     private static bool DoorMatchesPlot(HousingGeometry layout, int plot, Vector3 door)
     {
         // Room exits anchor the doorstep of each house, including subdivision plots.
@@ -228,6 +245,16 @@ public sealed partial class Plugin
                 if(outside!=null&&!SameEstate(outside,trip.Destination))
                     throw new InvalidOperationException("Forward approach reached a different plot; stopped.");
                 bool onPlot = SameEstate(outside, trip.Destination);
+                if (onPlot && trip.Mode != 0 && trip.Destination.Plot is >= 1 and <= 60 &&
+                    NearbyPlotDoor(trip.Destination, self.Position) is {} knownDoor)
+                {
+                    StopIndependentWalk("Verified estate door available · ending forward entry");
+                    trip.Door=knownDoor;
+                    trip.Stage=2;
+                    trip.Forward=null;
+                    estateTravelStatus="Approaching the estate door";
+                    return;
+                }
                 bool stalled = trip.Entry!.ForwardStalled(self.Position, now, independentMoving);
                 bool doorInReach = onPlot && Objects.Any(o => o.ObjectKind == ObjectKind.EventObj
                     && o.BaseId is 2002737 or 2002739 && TargetWithinInteractionRange(o));
