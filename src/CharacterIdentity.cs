@@ -45,10 +45,39 @@ public sealed partial class Plugin
                 company += " / " + (string.IsNullOrWhiteSpace(rankName) ? "Rank " + rank : rankName);
             }
         }
-        // GeneralAction 7 (Teleport) uses unlock link 4. This persists when travel is temporarily restricted.
-        var actions=ActionManager.Instance();
-        bool teleportUnlocked=state->IsUnlockLinkUnlocked(4) || actions!=null &&
-            actions->GetActionStatus(ActionType.GeneralAction,7,checkRecastActive:false,checkCastingActive:false)==0;
+        var teleportUnlocked=ReadCurrentTeleport();
         return details with { TeleportUnlocked = teleportUnlocked, AccountKey = accountKey, Msq15Complete = msq15, FcMember = membership, Nameday = nameday, Guardian = guardian, CityState = town, GrandCompany = company };
     }
+    private readonly Dictionary<string,bool> localTeleport=new();
+    private readonly Dictionary<(string Name,string World),(string ContentId,bool Value)> namedTeleport=new();
+    private DateTimeOffset nextFcTeleportCheck;
+    private unsafe bool? ReadCurrentTeleport()
+    {
+        var state=UIState.Instance();
+        var local=Objects.LocalPlayer;
+        if(!Player.IsLoaded || local==null || state==null || !state->PlayerState.IsLoaded ||
+            Player.ContentId==0 || local.Address==0 || ((NativeCharacter*)local.Address)->ContentId!=Player.ContentId ||
+            Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas] ||
+            Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51]) return null;
+        var actions=ActionManager.Instance();
+        bool unlocked=state->IsUnlockLinkUnlocked(4) || actions!=null &&
+            actions->GetActionStatus(ActionType.GeneralAction,7,checkRecastActive:false,checkCastingActive:false)==0;
+        var id=Player.ContentId.ToString();
+        var key=(Player.CharacterName,WorldName(Player.HomeWorld.RowId)??"");
+        if(!localTeleport.TryGetValue(id,out var last) || last!=unlocked ||
+            !namedTeleport.TryGetValue(key,out var saved) || saved.ContentId!=id)
+        {
+            localTeleport[id]=unlocked;
+            namedTeleport[key]=(id,unlocked);
+            fcAccessRevision++;
+        }
+        return unlocked;
+    }
+    private bool? CharacterTeleport(SharedCharacter c)
+    {
+        if(c.ContentId.Length>0 && localTeleport.TryGetValue(c.ContentId,out var value)) return value;
+        if(c.ContentId.Length==0 && namedTeleport.TryGetValue((c.Name,c.World),out var sameWorld)) return sameWorld.Value;
+        return c.TeleportUnlocked;
+    }
+
 }

@@ -87,6 +87,12 @@ public sealed partial class Plugin
 
     private void DrawFcManagement()
     {
+        var now=DateTimeOffset.UtcNow;
+        if(now>=nextFcTeleportCheck)
+        {
+            nextFcTeleportCheck=now.AddSeconds(1);
+            ReadCurrentTeleport();
+        }
         var view=GetFleetView();
         if(view?.Roster==null){ ImGui.TextWrapped("Waiting for the paired Journal roster."); return; }
         if(!ReferenceEquals(coverageView,view) || coverageAccessRevision!=fcAccessRevision)
@@ -241,25 +247,38 @@ public sealed partial class Plugin
     {
         var rank=access?.Members.FirstOrDefault(m=>member.Character.ContentId.Length>0 && m.Id.Length>0?
             m.Id==member.Character.ContentId:m.Name==member.Character.Name)?.Rank;
-        return access?.Ranks.FirstOrDefault(r=>r.Name==rank);
+        return FindObservedRank(access,rank);
     }
-    private static bool? FcTaskAccess(SharedCharacter character,FcAccessSnapshot? access,params string[] required)
+    private static string RawRankTitle(string name)
     {
-        if(character.FcMember==false || character.TeleportUnlocked==false) return false;
+        int split=name.IndexOf(" · ",StringComparison.Ordinal);
+        return split>0 && int.TryParse(name[..split],out int n) && n is >=1 and <=15?name[(split+3)..]:name;
+    }
+    private static FcAccessRank? FindObservedRank(FcAccessSnapshot? access,string? title)
+    {
+        if(access==null || string.IsNullOrEmpty(title)) return null;
+        var matches=access.Ranks.Where(r=>RawRankTitle(r.Name)==RawRankTitle(title)).Take(2).ToArray();
+        return matches.Length==1?matches[0]:null;
+    }
+    private static bool? ObservedRight(FcAccessRank? rank,string right)=>
+        rank?.Allowed.Contains(right)==true?true:rank?.Denied.Contains(right)==true?false:null;
+    private bool? FcTaskAccess(SharedCharacter character,FcAccessSnapshot? access,params string[] required)
+    {
+        if(character.FcMember==false || CharacterTeleport(character)==false) return false;
         var member=access?.FcId==character.FcId?access?.Members.FirstOrDefault(m=>character.ContentId.Length>0 && m.Id.Length>0?m.Id==character.ContentId:m.Name==character.Name):null;
-        var rank=access?.Ranks.FirstOrDefault(r=>r.Name==member?.Rank);
-        if(rank!=null && required.Any(right=>!rank.Allowed.Contains(right))) return false;
-        return rank!=null && character.TeleportUnlocked==true?true:null;
+        var rank=FindObservedRank(access,member?.Rank);
+        if(required.Any(right=>ObservedRight(rank,right)==false)) return false;
+        return required.All(right=>ObservedRight(rank,right)==true) && CharacterTeleport(character)==true?true:null;
     }
     private FcAccessSnapshot? RecordedFcAccess(string id) =>
         config.SharedRoster?.People.SelectMany(p=>p.Characters).Where(c=>c.FcId==id && c.FcMember!=false && c.FcAccess?.FcId==id)
             .Select(c=>c.FcAccess).MaxBy(a=>a!.At);
-    private static FloaterCheck CheckFloater(FcMemberRow m,string company,string world,FcAccessSnapshot? access)
+    private FloaterCheck CheckFloater(FcMemberRow m,string company,string world,FcAccessSnapshot? access)
     {
         var rank=MemberRank(m,access);
-        var checks=new List<(string Name,bool? Value)>{("Teleport",m.Character.TeleportUnlocked)};
+        var checks=new List<(string Name,bool? Value)>{("Teleport",CharacterTeleport(m.Character))};
         foreach(var action in new[]{("Deploy","Voyage deployment/recall"),("Collect","Voyage finalization"),("Plant","Planting"),("Harvest","Harvesting")})
-            checks.Add((action.Item1,rank?.Allowed.Contains(action.Item2)));
+            checks.Add((action.Item1,ObservedRight(rank,action.Item2)));
         string details=string.Join(" · ",checks.Select(c=>c.Name+" "+(c.Value switch {true=>"✓",false=>"missing",null=>"unverified"})));
         return new(m,company,world,details,checks.All(c=>c.Value==true),checks.Any(c=>c.Value==null) && checks.All(c=>c.Value!=false));
     }
@@ -274,11 +293,11 @@ public sealed partial class Plugin
                 var title=access?.Members.FirstOrDefault(x=>x.Name==m.Character.Name)?.Rank;
                 return string.IsNullOrEmpty(title)?" · Rank unverified":" · "+title+" · Permissions unverified";
             }
-            string Can(string right)=>rank.Allowed.Contains(right)?"yes":"no";
+            string Can(string right)=>ObservedRight(rank,right) switch {true=>"yes",false=>"no",null=>"unverified"};
             return $" · {rank.Name} · Deploy {Can("Voyage deployment/recall")} · Collect {Can("Voyage finalization")} · Plant {Can("Planting")} · Harvest {Can("Harvesting")}";
         }
         var members=row.Masters.Select(m=>"FC master · "+m.Label+Capabilities(m))
-            .Concat(row.Floaters.Select(m=>"Floater · "+m.Label+" · "+(m.Character.TeleportUnlocked switch {true=>"Teleport unlocked", false=>"Teleport locked", null=>"Teleport not checked · log in and sync"})+Capabilities(m)))
+            .Concat(row.Floaters.Select(m=>"Floater · "+m.Label+" · "+(CharacterTeleport(m.Character) switch {true=>"Teleport unlocked", false=>"Teleport locked", null=>"Teleport not observed for this character"})+Capabilities(m)))
             .Concat(row.Members.Except(row.Masters).Except(row.Floaters)
                 .Select(m=>SharedCharacterGrouping.Group(m.Character)+" · "+m.Label+Capabilities(m)));
         int shown=0;

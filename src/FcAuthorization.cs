@@ -22,6 +22,10 @@ public sealed partial class Plugin
         var rankPage=(AtkUnitBase*)GardenGui.GetAddonByName("FreeCompanyRank").Address;
         static bool Visible(AtkUnitBase* page)=>page!=null && page->IsReady && page->IsVisible;
         if ((!Visible(main) && !Visible(memberPage) && !Visible(rankPage)) || fc==null || members==null) return previous;
+        var agent=FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentFreeCompany.Instance();
+        if(agent!=null && agent->IsAgentActive() && agent->InfoProxyFreeCompany!=null &&
+            agent->InfoProxyFreeCompany->Id==fc->Id && agent->InfoProxyFreeCompany->HomeWorldId==fc->HomeWorldId)
+            fc=agent->InfoProxyFreeCompany;
         var nativeTitles=new HashSet<string>();
         var ranks = new List<FcAccessRank>();
         foreach (var rank in fc->Ranks)
@@ -95,11 +99,87 @@ public sealed partial class Plugin
             if(observedNames.Add(name)) observed["name/"+name]=new("",name,Display(title));
         ranks=ranks.Select(r=>r with {Name=Display(r.Name)}).ToList();
         if(ranks.Count==0 && previous!=null) ranks.AddRange(previous.Ranks);
+        if(fc->ActiveListItemNum==2 || Visible(rankPage))
+            ObserveRankAuthorization(main,rankPage,previous,ranks);
         var next=new FcAccessSnapshot(id,now,[..ranks],[..observed.Values.OrderBy(m=>m.Id).ThenBy(m=>m.Name)]);
         if(previous!=null && previous.Members.SequenceEqual(next.Members) && previous.Ranks.Length==ranks.Count &&
-            previous.Ranks.Zip(ranks).All(p=>p.First.Name==p.Second.Name && p.First.Members==p.Second.Members && p.First.Allowed.SequenceEqual(p.Second.Allowed))) return previous;
+            previous.Ranks.Zip(ranks).All(p=>p.First.Name==p.Second.Name && p.First.Members==p.Second.Members && p.First.Allowed.SequenceEqual(p.Second.Allowed) && p.First.Denied.SequenceEqual(p.Second.Denied))) return previous;
         fcAccessRevision++;
         return fcAccessCache[id]=next;
+    }
+
+    private unsafe void ObserveRankAuthorization(AtkUnitBase* main,AtkUnitBase* rankPage,FcAccessSnapshot? previous,List<FcAccessRank> ranks)
+    {
+        // The rank in the player header can differ from the rank selected for inspection.
+        
+        var selected=new HashSet<(string Title,int Members)>();
+        foreach(var pageAddress in new nint[]{(nint)main,(nint)rankPage}.Distinct())
+        {
+        var page=(AtkUnitBase*)pageAddress;
+        if(page==null || !page->IsVisible || !page->IsReady) continue;
+        foreach(var address in WorldVisitComponents(page))
+        {
+            var component=(AtkComponentBase*)address;
+            if(component->GetComponentType() is not (ComponentType.List or ComponentType.TreeList)) continue;
+            var list=(AtkComponentList*)component;
+            int index=list->SelectedItemIndex;
+            if(list->GetItemCount() is <1 or >15 || index<0 || index>=list->GetItemCount()) continue;
+            var row=list->GetItemRenderer(index);
+            if(row==null || row->ListItemIndex!=index) continue;
+            var texts=TravelNodeText(&row->AtkComponentButton.AtkComponentBase.UldManager);
+            if(texts.Count!=3 || texts[0]!=(index+1).ToString() || !int.TryParse(texts[2],out var count) || count is <0 or >512)
+            {
+                // Node allocation order can differ from column order.
+                var items=new List<(float X,string Text)>();
+                var uld=&row->AtkComponentButton.AtkComponentBase.UldManager;
+                if(uld->NodeList==null || uld->NodeListCount>512) continue;
+                for(int i=0;i<uld->NodeListCount;i++){
+                    var node=uld->NodeList[i];
+                    if(node==null || node->Type!=NodeType.Text || !node->IsVisible()) continue;
+                    var value=TravelMenuText(((AtkTextNode*)node)->NodeText.StringPtr.Value);
+                    if(!string.IsNullOrWhiteSpace(value)) items.Add((node->ScreenX,value));
+                }
+                texts=items.OrderBy(v=>v.X).Select(v=>v.Text).ToList();
+                if(texts.Count!=3 || texts[0]!=(index+1).ToString() || !int.TryParse(texts[2],out count) || count is <0 or >512) continue;
+            }
+            selected.Add((texts[1],count));
+        }
+        }
+        if(selected.Count!=1) return;
+        var (title,memberCount)=selected.Single();
+        var observed=new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);
+        var labels=WorkshopRights.Concat(HousingRights).Where(label=>label.Length>0).ToDictionary(label=>label,StringComparer.OrdinalIgnoreCase);
+        foreach(var addon in Keybound.KeyboundUi.VisibleAddons().Where(a=>a.StartsWith("FreeCompany",StringComparison.Ordinal)).Distinct())
+        {
+            var panel=(AtkUnitBase*)GardenGui.GetAddonByName(addon).Address;
+            if(panel==null || !panel->IsReady || !panel->IsVisible) continue;
+            foreach(var address in WorldVisitComponents(panel))
+            {
+                var component=(AtkComponentBase*)address;
+                if(component->GetComponentType()!=ComponentType.CheckBox) continue;
+                var matching=TravelNodeText(&component->UldManager).Where(labels.ContainsKey).Distinct().ToArray();
+                if(matching.Length==1) observed[labels[matching[0]]]=((AtkComponentCheckBox*)component)->IsChecked;
+            }
+        }
+        if(observed.Count==0) return;
+        var current=ranks.FirstOrDefault(r=>RawRankTitle(r.Name)==title);
+        var prior=current??FindObservedRank(previous,title);
+        var allowed=(prior?.Allowed??[]).Where(x=>!observed.ContainsKey(x)).Concat(observed.Where(x=>x.Value).Select(x=>x.Key)).Order().ToArray();
+        var denied=(prior?.Denied??[]).Where(x=>!observed.ContainsKey(x)).Concat(observed.Where(x=>!x.Value).Select(x=>x.Key)).Order().ToArray();
+        if(current!=null) ranks.Remove(current);
+        ranks.Add(new(current?.Name??title,memberCount,allowed,denied));
+    }
+
+    private unsafe object CaptureFcAuthorizationDiagnostic()
+    {
+        var panels=new List<object>();
+        foreach(var name in Keybound.KeyboundUi.VisibleAddons().Where(n=>n.Contains("Company") || n.Contains("Permission")).Distinct().Take(12))
+        {
+            var panel=(AtkUnitBase*)GardenGui.GetAddonByName(name).Address;
+            if(panel==null || !panel->IsReady || !panel->IsVisible) continue;
+            panels.Add(new {name,labels=Keybound.KeyboundUi.Texts(name).Take(80).Select(v=>new {v.Text,v.X,v.Y}).ToArray(),controls=ReadWorldVisitControls(panel)});
+        }
+        return panels;
     }
 
     // Some FC layouts nest the text in child components. Read the rendered columns even
