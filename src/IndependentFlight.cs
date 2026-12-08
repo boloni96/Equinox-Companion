@@ -131,8 +131,9 @@ public sealed partial class Plugin
         flightContinuation.Advance(milliseconds:1,budget:32);
         if (flightContinuation.Error.Length>0 || (!continuationFinal && flightContinuation.Path==null && flightContinuation.Expanded>=512))
         {
-            flightContinuation=null;
-            continuationUnavailable=true;
+            flightContinuation = continuationFinal ? null : FlightRouteSearch.LocalCruise(flightCollision, end, flightGoal);
+            continuationMap = false;
+            continuationUnavailable = flightContinuation == null;
         }
     }
 
@@ -221,6 +222,14 @@ public sealed partial class Plugin
                 if(flightUsedMap && flightSearch.Path==null && (flightSearch.Expanded>=512 || flightSearch.Error.Length>0)){
                     flightMapRejected=true;flightSearch=null;return;
                 }
+                if (flightCruiseSearch && flightSearch.Path == null &&
+                    (flightSearch.Error.Length > 0 || flightSearch.Expanded >= 512) &&
+                    FlightRouteSearch.LocalCruise(flightCollision, self.Position, flightGoal) is {} local)
+                {
+                    flightSearch = local;
+                    RecordTravelPrompt("Flight taking a short forward corridor", new { territory = flightTerritory,
+                        start = FollowTravelPosition.From(self.Position), end = FollowTravelPosition.From(local.Path![^1]) });
+                }
                 if(flightSearch.Path==null && (flightSearch.Error.Length>0 || flightCruiseSearch && flightSearch.Expanded>=512)){
                     // A tight take-off can exhaust the four-yalm search lattice immediately.
                     // Move along a measured escape segment and plan again from its actual endpoint.
@@ -304,6 +313,11 @@ public sealed partial class Plugin
             flightLease.Arm(DateTimeOffset.UtcNow);independentMoving=independentPositionChanged=true;
         }catch(CollisionGeometryLoadingException e){
             StopIndependentWalk(e.Message,true);
-        }catch(Exception e){RememberStoppedRoute(e.Message);StopIndependentFlight();independentWalkFailure=independentLastWalkFailure=independentWalkStatus=e.Message;Log.Warning(e,"Independent flight stopped");}
+        }catch(Exception e){
+            RecordTravelPrompt("Flight stopped", new { run=independentNavigationRun, phase=flightPhase,
+                position=Objects.LocalPlayer is {} player ? FollowTravelPosition.From(player.Position) : null,
+                goal=FollowTravelPosition.From(flightGoal), flightWaypoint, flightPlanClimbs, flightEscapeCount,
+                expanded=flightSearch?.Expanded, reason=e.Message });
+            RememberStoppedRoute(e.Message);StopIndependentFlight();independentWalkFailure=independentLastWalkFailure=independentWalkStatus=e.Message;Log.Warning(e,"Independent flight stopped");}
     }
 }

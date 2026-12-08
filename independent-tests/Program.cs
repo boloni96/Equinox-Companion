@@ -244,6 +244,13 @@ if(EntranceForwardProgress.ShortDoorStep(seraphStart,seraphDoor) is not {} short
     EntranceForwardProgress.ShortDoorStep(seraphStart,seraphDoor+Vector3.UnitY*5)!=null ||
     EntranceForwardProgress.ShortDoorStep(seraphStart,seraphDoor+Vector3.UnitX*20)!=null)
     throw new Exception("Door recovery must try a short level step only near the confirmed entrance.");
+var shelfStart = new Vector3(-349.5f, -27.63f, 138.54f);
+var shelfGoal = new Vector3(434.172f, 7.74215f, 152.174f);
+var shelfPath = FlightRouteSearch.LocalCruise(new LevelAir(), shelfStart, shelfGoal)?.Path;
+if (shelfPath is not { Length: 2 } || shelfPath[1].Y != shelfStart.Y ||
+    Vector3.Distance(shelfPath[1], shelfGoal) >= Vector3.Distance(shelfStart, shelfGoal) ||
+    FlightRouteSearch.LocalCruise(new NoAir(), shelfStart, shelfGoal) != null)
+    throw new Exception("Follow clear level air toward the quest while respecting a blocked corridor.");
 var air=new FlightRouteSearch(new AirObstacle(),new(0,4,0),new(16,4,0));
 for(var i=0;i<100&&air.Path==null&&air.Error.Length==0;i++)air.Advance(100,10000);
 Check(air.Path!=null&&air.Path.Zip(air.Path.Skip(1)).All(p=>new AirObstacle().Clear(p.First,p.Second)),"flight detours around a solid obstacle with every edge checked");
@@ -304,6 +311,7 @@ sealed class EscortSlope(Vector3 start,Vector3 end):IWalkingCollision {
     public bool Traverse(Vector3 from,Vector3 to)=>Vector3.Distance(from,to)<1;
 }
 sealed class ShortClearAir:IFlightCollision {public bool Clear(Vector3 a,Vector3 b)=>Vector3.Distance(a,b)<=8;}
+sealed class LevelAir:IFlightCollision {public bool Clear(Vector3 a,Vector3 b)=>a.Y==b.Y && Vector3.Distance(a,b)<=7;}
 sealed class NoAir:IFlightCollision {public bool Clear(Vector3 a,Vector3 b)=>false;}
 sealed class AirObstacle:IFlightCollision {
  public bool Clear(Vector3 a,Vector3 b){for(var i=0;i<=40;i++){var p=Vector3.Lerp(a,b,i/40f);if(p.X>5&&p.X<11&&MathF.Abs(p.Z)<3&&p.Y<10)return false;}return true;}
