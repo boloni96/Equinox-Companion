@@ -235,10 +235,12 @@ public sealed partial class Plugin
                 else if(now-independentActionAt>TimeSpan.FromSeconds(30))StopIndependentQuest("Action was sent once but progress was not confirmed. "+kind,true);
                 return;
             }
-            if(!IndependentQuestTravel(step,territory,now))return;
+            var id=IndependentStepPolicy.Number(step,"DataId");
+            var npc=id==0?null:Objects.FirstOrDefault(o=>o.BaseId==id&&o.IsTargetable);
+            var targetAction=kind is "AcceptQuest" or "CompleteQuest" or "Interact" or "Emote" or "UseItem" or "SinglePlayerDuty";
+            if(!IndependentQuestTravel(step,territory,now,targetAction?npc:null))return;
             if(kind=="EquipRecommended"){UpdateIndependentEquipment(now);return;}
             if(step.TryGetProperty("DelaySecondsAtStart",out var delay)&&now-independentStepSince<TimeSpan.FromSeconds(Math.Clamp(delay.GetDouble(),0,120)))return;
-            var id=IndependentStepPolicy.Number(step,"DataId");var npc=id==0?null:Objects.FirstOrDefault(o=>o.BaseId==id&&o.IsTargetable);
             var followingTorgal=independentQuestId==4798 && sequence==5;
             Vector3? position=followingTorgal?null:npc?.Position;
             if(position==null&&step.TryGetProperty("Position",out var p))position=new(p.GetProperty("X").GetSingle(),p.GetProperty("Y").GetSingle(),p.GetProperty("Z").GetSingle());
@@ -294,7 +296,7 @@ public sealed partial class Plugin
                 var actor=Objects.FirstOrDefault(o=>o.BaseId==id);
                 if(!FollowQuestActor(actor,marker,now))return;
                 NextIndependentStep(now);return;
-            }else if(position is {} goal&&!IndependentWalk(goal,range,now,allowFlight,step.TryGetProperty("Fly",out var requestedFlight)&&requestedFlight.ValueKind==JsonValueKind.True,interactionTarget:kind is "AcceptQuest" or "CompleteQuest" or "Interact"?npc:null,useInteractionRegion:npc!=null&&kind is ("AcceptQuest" or "CompleteQuest" or "Interact"))){questToolsStatus+=" · "+independentWalkStatus;return;}
+            }else if(position is {} goal&&!IndependentWalk(goal,range,now,allowFlight,step.TryGetProperty("Fly",out var requestedFlight)&&requestedFlight.ValueKind==JsonValueKind.True,interactionTarget:targetAction?npc:null,useInteractionRegion:npc!=null&&targetAction)){questToolsStatus+=" · "+independentWalkStatus;return;}
             if(kind is "None" or "WalkTo"){NextIndependentStep(now);return;}
             if(kind=="WaitForNpcAtPosition"){if(npc!=null)NextIndependentStep(now);return;}
             if(eventDuty || kind is "AcceptQuest" or "CompleteQuest" or "Interact"){

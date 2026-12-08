@@ -70,8 +70,8 @@ public static class GardenAdventureJobs
     public static T[] OrderForVisit<T>(IEnumerable<T> work,Func<T,string> house,Func<T,string> character,string currentHouse,string currentCharacter)=>
         work.GroupBy(house).OrderBy(g=>g.Key==currentHouse?0:1)
             .SelectMany(g=>g.GroupBy(character).OrderBy(c=>c.Key==currentCharacter?0:1).SelectMany(c=>c)).ToArray();
-    public static bool ReuseArrival(string visitedHouse,ulong visitedCharacter,string nextHouse,ulong currentCharacter,bool exactOutdoorPlot)=>
-        exactOutdoorPlot&&visitedHouse.Length>0&&visitedHouse==nextHouse&&visitedCharacter!=0&&visitedCharacter==currentCharacter;
+    public static bool ReuseArrival(string visitedHouse,ulong visitedCharacter,string nextHouse,ulong currentCharacter,bool exactOutdoorPlot,bool bedInReach=false)=>
+        exactOutdoorPlot && currentCharacter != 0 && (bedInReach || visitedHouse.Length>0 && visitedHouse==nextHouse && visitedCharacter==currentCharacter);
     // Candidates are already restricted to the starting person and verified login.
     // Region is the character's home region: visitors can return home from Materia.
     public static bool Reachable(int homeRegion,int destination)=>homeRegion is >=1 and <=4&&
