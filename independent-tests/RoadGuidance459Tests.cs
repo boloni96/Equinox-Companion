@@ -1,9 +1,8 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using EquinoxCompanion;
 internal static class RoadGuidance459Tests
 {
-    [ModuleInitializer] internal static void Run()
+    internal static void Run()
     {
         // Observed game map colours: road vs parchment, water and plot fill.
         if(!NavigationRoadMap.RoadColour(214,200,154,255)||NavigationRoadMap.RoadColour(206,190,123,255)||NavigationRoadMap.RoadColour(100,150,180,255)||NavigationRoadMap.RoadColour(214,200,154,0))throw new Exception("Game road colour confidence failed.");
