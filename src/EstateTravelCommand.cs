@@ -241,6 +241,9 @@ public sealed partial class Plugin
                 trip.Stage=1;
                 estateTravelStatus="Walking 12 yalms forward into the plot";
             }
+            if((trip.Stage is 1 or 2 or 5) && WaitForGroundDismount(now)){
+                estateTravelStatus=independentWalkStatus;return;
+            }
             if(trip.Stage==1){
                 if(outside!=null&&!SameEstate(outside,trip.Destination))
                     throw new InvalidOperationException("Forward approach reached a different plot; stopped.");
@@ -310,7 +313,6 @@ public sealed partial class Plugin
                 return;
             }
             if(QuestConversationVisible()||VisibleFollowAddon("SelectYesno"))return;
-            if(Conditions[ConditionFlag.Mounted])throw new InvalidOperationException("Dismount and run the estate command again.");
             var workshop=trip.Stage==5;
             // Housing identity can arrive before its targetable entrances.
             if(workshop&&now-trip.ActionAt<TimeSpan.FromSeconds(3))return;

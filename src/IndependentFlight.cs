@@ -29,7 +29,15 @@ public sealed partial class Plugin
     private float flightRange;private ulong flightCharacter;private uint flightTerritory;
     private DateTimeOffset flightStarted,flightActionAt,flightProgressAt;
     private string flightPhase="";private bool flightManual,flightFailed;
-    private bool flightFinalApproach;
+    private bool flightFinalApproach,flightUsingMemory,continuationUsingMemory;
+    private DateTimeOffset retryFlightMemoryAt;
+    private float flightRecoveryDistance;
+    private FlightRouteSearch? RecallManualFlight(Vector3 position)
+    {
+        if(DateTimeOffset.UtcNow<retryFlightMemoryAt)return null;
+        LoadIndependentRoutes();
+        return FlightRouteSearch.Recall(independentSavedRoutes!,flightTerritory,position,flightGoal,flightCollision);
+    }
     private int flightActions;private float? flightHeading;
     private DateTimeOffset flightHeadingAt;
     private bool FlightActive=>flightPhase.Length>0;
@@ -62,6 +70,8 @@ public sealed partial class Plugin
         independentNavigationRun=Guid.NewGuid().ToString("N");
         independentGoal=flightGoal=goal;flightLanding=default;flightRange=range;flightCharacter=Player.ContentId;flightTerritory=Client.TerritoryType;
         independentCharacter=flightCharacter;independentTerritory=flightTerritory;independentArrived=false;independentLastWalkFailure=independentWalkFailure="";
+        retryFlightMemoryAt=default;flightUsingMemory=false;
+        flightRecoveryDistance=Vector3.Distance(self.Position,goal);
         flightStarted=flightProgressAt=now;flightActionAt=default;flightActions=0;flightRecovery.Reset();flightLastProgress=self.Position;
         flightPhase=Conditions[ConditionFlag.InFlight]?"plan":"mount";independentWalkStatus="Preparing flight · checking mount and take-off";return true;
     }
@@ -95,6 +105,10 @@ public sealed partial class Plugin
         if (continuationUnavailable) return;
         if (flightContinuation==null)
         {
+            continuationUsingMemory=false;
+            if(RecallManualFlight(end) is {} learned){
+                flightContinuation=learned;continuationFinal=continuationMap=false;continuationUsingMemory=true;return;
+            }
             continuationFinal=CollisionRouteSearch.Horizontal(end,flightGoal)<=60;
             Vector3 next;
             if (continuationFinal)
@@ -175,6 +189,14 @@ public sealed partial class Plugin
             if(flightPhase=="plan"){
                 ClearFlightContinuation();
                 if(flightSearch==null){
+                    flightUsingMemory=false;
+                    if(flightRecoveryPoint==null && RecallManualFlight(self.Position) is {} learned){
+                        flightSearch=learned;flightFinalApproach=flightUsedMap=false;
+                        flightUsingMemory=flightCruiseSearch=true;
+                        RecordTravelPrompt("Reusing manual flight path",new{run=independentNavigationRun,territory=flightTerritory,points=learned.Path!.Length});
+                    }
+                }
+                if(flightSearch==null){
                     // Distant terrain can be outside the loaded collision scene after teleport.
                     var deltaToGoal=flightGoal-self.Position;
                     var horizontal=new Vector3(deltaToGoal.X,0,deltaToGoal.Z);
@@ -229,7 +251,7 @@ public sealed partial class Plugin
                         flightWaypoint=1;
                         flightFinalApproach=continuationFinal;
                         flightCruiseSearch=!continuationFinal;
-                        flightUsedMap=continuationMap;
+                        flightUsedMap=continuationMap;flightUsingMemory=continuationUsingMemory;
                         if (continuationFinal) flightLanding=continuationLanding;
                         ClearFlightContinuation();
                     }
@@ -245,10 +267,18 @@ public sealed partial class Plugin
                 // Look ahead only across a fully clear body-width chord.
                 while(flightWaypoint+1<flightPath.Length&&Vector3.Distance(self.Position,flightPath[flightWaypoint+1])<=7.8f&&
                     flightCollision.Clear(self.Position,flightPath[flightWaypoint+1]))flightWaypoint++;
-                flightTarget=flightPath[flightWaypoint];independentWalkStatus=$"Flying · point {flightWaypoint}/{flightPath.Length-1}";
+                flightTarget=FlightRouteSearch.LiveTarget(self.Position,flightPath[flightWaypoint]);independentWalkStatus=$"{(flightUsingMemory?"Following manual flight":"Flying")} · point {flightWaypoint}/{flightPath.Length-1}";
             }else {flightTarget=flightLanding;independentWalkStatus="Landing · checking ground contact";}
             if(Vector3.Distance(self.Position,flightLastProgress)>.4f){flightLastProgress=self.Position;flightProgressAt=now;}
+            var remainingDistance=Vector3.Distance(self.Position,flightGoal);
+            if(remainingDistance+8<=flightRecoveryDistance){
+                flightRecoveryDistance=remainingDistance;flightEscapeCount=0;flightRecovery.Reset();
+            }
             if(!flightCollision.Clear(self.Position,flightTarget)||now-flightProgressAt>TimeSpan.FromSeconds(4)){
+                if(flightUsingMemory){
+                    retryFlightMemoryAt=now.AddSeconds(10);flightUsingMemory=false;
+                    ClearFlightContinuation();flightPath=null;flightPhase="plan";flightProgressAt=now;return;
+                }
                 if(flightUsedMap){
                     flightMapRejected=true;flightUsedMap=false;flightPath=null;flightPhase="plan";
                     flightProgressAt=now;return;

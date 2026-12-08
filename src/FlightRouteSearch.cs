@@ -24,6 +24,42 @@ internal sealed class FlightRouteSearch
         directPath.Add(start);
         var n=new Node(new(0,0,0),start,0,null);open.Enqueue(n,Vector3.Distance(start,goal));costs[n.Cell]=0;
     }
+    // Join a nearby observed flight in either direction. The live controller
+    // sweeps each upcoming leg again as it enters loaded terrain.
+    public static FlightRouteSearch? Recall(IEnumerable<RememberedWalkingRoute> routes,uint territory,
+        Vector3 start,Vector3 goal,IFlightCollision collision)
+    {
+        var best=Vector3.Distance(start,goal)-6;
+        RememberedWalkingRoute? match=null;
+        int first=0,last=0;
+        foreach(var route in routes){
+            if(!route.Airborne || route.Territory!=territory || route.Points.Length<2)continue;
+            int join=-1;float nearest=36;
+            for(int i=0;i<route.Points.Length;i++){
+                var distance=Vector3.DistanceSquared(start,route.Points[i]);
+                if(distance<nearest){nearest=distance;join=i;}
+            }
+            if(join<0 || !collision.Clear(start,route.Points[join]))continue;
+            foreach(int direction in new[]{-1,1}){
+                for(int i=join+direction;i>=0 && i<route.Points.Length;i+=direction){
+                    if(Vector3.DistanceSquared(route.Points[i],route.Points[i-direction])>49)break;
+                    if(i==join+direction && !collision.Clear(route.Points[join],route.Points[i]))break;
+                    var remaining=Vector3.Distance(route.Points[i],goal);
+                    if(remaining>=best)continue;
+                    best=remaining; match=route; first=join; last=i;
+                }
+            }
+        }
+        if(match==null)return null;
+        var points=new List<Vector3>{start};
+        int step=Math.Sign(last-first);
+        for(int i=first;i!=last+step;i+=step)points.Add(match.Points[i]);
+        return new FlightRouteSearch(collision,start,points[^1],true){Path=points.ToArray()};
+    }
+    public static Vector3 LiveTarget(Vector3 position,Vector3 waypoint){
+        var delta=waypoint-position;
+        return delta.LengthSquared()<=49?waypoint:position+7*Vector3.Normalize(delta);
+    }
     private static bool Finite(Vector3 p)=>float.IsFinite(p.X)&&float.IsFinite(p.Y)&&float.IsFinite(p.Z);
     public void Advance(double milliseconds=4,int budget=64){
         if(Path!=null||Error.Length>0)return;var clock=Stopwatch.StartNew();

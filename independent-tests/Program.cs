@@ -229,6 +229,13 @@ Check(!FlightNavigationPolicy.Prefer(false,true,true,100),"flight request cannot
 Check(!FlightNavigationPolicy.Prefer(true,false,true,100),"explicit ground preference remains ground");
 Check(!FlightNavigationPolicy.CanSupply(0,0,.1f,0)&&!FlightNavigationPolicy.CanSupply(float.NaN,0,0,0),"manual vertical input and invalid input are never overwritten");
 Check(!FlightNavigationPolicy.Arrived(new(0,5,0),Vector3.Zero,2),"above destination is not a confirmed landing");
+var flightTrail=new RememberedWalkingRoute(145,new(12,8,0),.25f,[new(0,4,0),new(6,6,0),new(12,8,0)],true,true);
+if(FlightRouteSearch.Recall([flightTrail],145,new(12,8,0),new(-12,4,0),new ShortClearAir())?.Path?[^1]!=new Vector3(0,4,0)
+    ||FlightRouteSearch.Recall([flightTrail with {Airborne=false}],145,new(0,4,0),new(20,8,0),new ShortClearAir())!=null
+    ||FlightRouteSearch.Recall([flightTrail],145,new(0,4,0),new(20,8,0),new NoAir())!=null
+    ||WalkingRouteNetwork.Find([flightTrail],145,new(0,4,0),new(12,8,0),1,(_,_)=>true)!=null
+    ||FlightRouteSearch.LiveTarget(Vector3.Zero,new(18,0,0))!=new Vector3(7,0,0))
+    throw new Exception("Manual flight corridors must match movement mode, remain joinable in reverse and use bounded live checks.");
 var air=new FlightRouteSearch(new AirObstacle(),new(0,4,0),new(16,4,0));
 for(var i=0;i<100&&air.Path==null&&air.Error.Length==0;i++)air.Advance(100,10000);
 Check(air.Path!=null&&air.Path.Zip(air.Path.Skip(1)).All(p=>new AirObstacle().Clear(p.First,p.Second)),"flight detours around a solid obstacle with every edge checked");
