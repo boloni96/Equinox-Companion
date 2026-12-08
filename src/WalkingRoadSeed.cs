@@ -10,7 +10,7 @@ internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,
     public bool HasPublished=>published>0;
     public Vector3[]? TakeSection(bool final){
         var available=points.Count-1-published;
-        if(available<=0||(!final&&available<24))return null;
+        if(available<=0||(!final&&available<(published==0?6:24)))return null;
         var section=points.GetRange(published,available+1).ToArray();
         published=points.Count-1;
         return section;

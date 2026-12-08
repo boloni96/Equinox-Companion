@@ -156,11 +156,13 @@ internal sealed class TerritorySurfaceMap : IFlightCollision
     {
         if (Snap(start) is not {} from || Snap(goal) is not {} to || from == to) return null;
         var open = new PriorityQueue<Cell,float>();
+        var visited = new HashSet<Cell>();
         var previous = new Dictionary<Cell,Cell>();
         var costs = new Dictionary<Cell,float> { [from] = 0 };
         open.Enqueue(from,0);
-        for (var expanded=0; expanded<2048 && open.TryDequeue(out var cell,out _); expanded++)
+        while (visited.Count < 2048 && open.TryDequeue(out var cell,out _))
         {
+            if (!visited.Add(cell)) continue;
             if (cell == to)
             {
                 var path = new List<Vector3>{goal};
@@ -174,6 +176,11 @@ internal sealed class TerritorySurfaceMap : IFlightCollision
                 {
                     if (Math.Abs(y-cell.Y)>3) continue;
                     var next = new Cell(cell.X+dx,y,cell.Z+dz);
+                    // Both sides of a diagonal must belong to this deck. A lower
+                    // street under a missing corner does not support the crossing.
+                    if (dx != 0 && dz != 0 &&
+                        (!SupportsTurn(cell.X+dx,cell.Z,cell.Y,y) ||
+                         !SupportsTurn(cell.X,cell.Z+dz,cell.Y,y))) continue;
                     var cost = costs[cell]+Vector3.Distance(cell.Position,next.Position)*(1+3*(roadPenalty?.Invoke(next.Position)??0));
                     if (costs.TryGetValue(next,out var best) && best<=cost) continue;
                     if(CrossesWall(cell.Position+Vector3.UnitY,next.Position+Vector3.UnitY)) continue;
@@ -184,7 +191,11 @@ internal sealed class TerritorySurfaceMap : IFlightCollision
         }
         return null;
     }
-    private static readonly (int,int)[] Neighbors = [(1,0),(-1,0),(0,1),(0,-1)];
+    private bool SupportsTurn(int x,int z,int fromHeight,int toHeight) =>
+        Heights(x,z).Any(y => Math.Abs(y-fromHeight)<=3 && Math.Abs(y-toHeight)<=3);
+
+    private static readonly (int,int)[] Neighbors =
+        [(1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)];
 
     public void Write(BinaryWriter writer)
     {
