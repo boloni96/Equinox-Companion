@@ -7,6 +7,30 @@ using FFXIVClientStructs.FFXIV.Client.Game.Control;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
+    private DateTimeOffset groundDismountSince, groundDismountNext;
+    private unsafe bool WaitForGroundDismount(DateTimeOffset now)
+    {
+        if(!Conditions[ConditionFlag.Mounted]){
+            groundDismountSince=groundDismountNext=default;
+            return false;
+        }
+        independentLease.Revoke();
+        independentMoving=false;
+        independentWalkStatus="Dismounting before walking";
+        if(Conditions[ConditionFlag.InFlight] || Conditions[ConditionFlag.Diving])
+            throw new InvalidOperationException("Ground approach requires a confirmed landing.");
+        if(groundDismountSince==default)groundDismountSince=now;
+        if(now-groundDismountSince>TimeSpan.FromSeconds(12))
+            throw new InvalidOperationException("The game did not confirm dismounting for the ground approach.");
+        if(now>=groundDismountNext && !Conditions[ConditionFlag.BetweenAreas] && !Conditions[ConditionFlag.BetweenAreas51] &&
+            !Conditions[ConditionFlag.InCombat] && !Conditions[ConditionFlag.BoundByDuty] && !Conditions[ConditionFlag.Casting]){
+            var action=FFXIVClientStructs.FFXIV.Client.Game.ActionManager.Instance();
+            if(action!=null && action->GetActionStatus(FFXIVClientStructs.FFXIV.Client.Game.ActionType.GeneralAction,23)==0)
+                action->UseAction(FFXIVClientStructs.FFXIV.Client.Game.ActionType.GeneralAction,23);
+            groundDismountNext=now.AddSeconds(2);
+        }
+        return true;
+    }
     private DateTimeOffset navigationArrivalReadyAt;
     private const string ArrivalWaitStatus="Waiting for teleport arrival before navigating";
 
@@ -159,6 +183,7 @@ public sealed partial class Plugin
     }
     private void StopIndependentWalk(string reason="Stopped",bool resetFailure=false)
     {
+        groundDismountSince=groundDismountNext=default;
         shortTargetCandidate = ShortTargetApproach.CandidateCount;
         independentRetryAt = default;
         independentRouteRetries = 0;
@@ -199,6 +224,7 @@ public sealed partial class Plugin
             if(requestedFlight)throw new InvalidOperationException("Quest flight could not start here. Move to open ground and resume.");
         }
         if(Conditions[ConditionFlag.InFlight])throw new InvalidOperationException("No supported landing corridor at this destination; flight remains under your control.");
+        if(WaitForGroundDismount(now))return false;
         // Geometry can report loaded before support at the teleport landing is queryable.
         // Retry fresh collision reads without sending movement or caching a failed origin.
         if(!directOnly&&!independentCollision.Ground(self.Position,out _)){
@@ -285,7 +311,8 @@ public sealed partial class Plugin
             if(independentNativeExceptions>0)throw new InvalidOperationException("Ground movement callback failed: "+independentInputBlock);
             if(IndependentOtherTravelBusy())throw new InvalidOperationException("Another travel task took control; local walking stopped.");
             if(!Player.IsLoaded||Player.ContentId!=independentCharacter||Client.TerritoryType!=independentTerritory)throw new InvalidOperationException("Navigation stopped: character or territory changed.");
-            if(Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.Mounted]||Conditions[ConditionFlag.InFlight])throw new InvalidOperationException("Navigation stopped for loading, combat, duty or mounted movement. Dismount for ground walking.");
+            if(Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InFlight])throw new InvalidOperationException("Ground navigation stopped for loading, combat, duty or airborne movement.");
+            if(WaitForGroundDismount(now)){independentProgressAt=now;return;}
             // Chat consumes movement-bound letters: do not treat typing as a walk cancellation.
             if(FollowStopTextEntryActive()){
                 independentWalkStatus="Paused · close chat or text input to resume";

@@ -91,11 +91,12 @@ public sealed partial class Plugin
     private readonly List<Vector3> learnedWalk = [];
     private uint learnedTerritory, learnedWorld;
     private ulong learnedCharacter;
+    private bool learnedAirborne;
     private DateTimeOffset nextWalkSample, lastWalkSample;
     private void FinishLearnedWalk()
     {
         if(learnedWalk.Count>=3 && learnedWalk.Any(p=>Vector3.DistanceSquared(p,learnedWalk[0])>=9))
-            StoreWalk(new(learnedTerritory,learnedWalk[^1],.25f,learnedWalk.ToArray(),true));
+            StoreWalk(new(learnedTerritory,learnedWalk[^1],.25f,learnedWalk.ToArray(),true,learnedAirborne));
         learnedWalk.Clear();
     }
 
@@ -104,18 +105,19 @@ public sealed partial class Plugin
         if(now<nextWalkSample)return;
         nextWalkSample=now.AddMilliseconds(150);
         if(!Player.IsLoaded || Objects.LocalPlayer is not {} self ||
-            Client.TerritoryType==0 || Conditions[ConditionFlag.InFlight] || Conditions[ConditionFlag.Diving] ||
+            Client.TerritoryType==0 || Conditions[ConditionFlag.Diving] ||
             Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
             Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty] ||
             FollowStopTextEntryActive() || !FollowMovementKeysHeld()){
             if(now-lastWalkSample>TimeSpan.FromMilliseconds(450))FinishLearnedWalk();
             return;
         }
+        var airborne=Conditions[ConditionFlag.InFlight];
         var point=self.Position;
         if(learnedWalk.Count>0 && (learnedTerritory!=Client.TerritoryType || learnedWorld!=Player.CurrentWorld.RowId ||
-            learnedCharacter!=Player.ContentId || Vector3.DistanceSquared(point,learnedWalk[^1])>8 ||
+            learnedCharacter!=Player.ContentId || learnedAirborne!=airborne || Vector3.DistanceSquared(point,learnedWalk[^1])>(airborne?49:8) ||
             now-lastWalkSample>TimeSpan.FromMilliseconds(500)))FinishLearnedWalk();
-        learnedTerritory=Client.TerritoryType; learnedWorld=Player.CurrentWorld.RowId; learnedCharacter=Player.ContentId;
+        learnedAirborne=airborne; learnedTerritory=Client.TerritoryType; learnedWorld=Player.CurrentWorld.RowId; learnedCharacter=Player.ContentId;
         lastWalkSample=now;
         if(learnedWalk.Count>0 && Vector3.DistanceSquared(point,learnedWalk[^1])<.36f)return;
         if(learnedWalk.Count>=128){

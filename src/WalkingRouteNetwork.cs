@@ -10,7 +10,7 @@ internal static class WalkingRouteNetwork
     internal static Vector3[]? Find(IEnumerable<RememberedWalkingRoute> routes,uint territory,Vector3 start,Vector3 goal,float range,Func<Vector3,Vector3,bool> clear)
     {
         var points=new List<Vector3>();var edges=new List<List<int>>();var buckets=new Dictionary<Key,List<int>>();
-        foreach(var route in routes.Where(r=>r.Territory==territory).TakeLast(256)){
+        foreach(var route in routes.Where(r=>!r.Airborne && r.Territory==territory).TakeLast(256)){
             var previous=-1;
             foreach(var point in route.Points){
                 if(points.Count>=24000)break;

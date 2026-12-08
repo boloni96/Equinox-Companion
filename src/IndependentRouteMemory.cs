@@ -44,7 +44,7 @@ public sealed partial class Plugin
     }
     private void StoreWalk(RememberedWalkingRoute route){
         if(route.Points.Length is <2 or >2048)return;LoadIndependentRoutes();
-        independentSavedRoutes!.RemoveAll(r=>r.Manual==route.Manual&&r.Territory==route.Territory&&Vector3.Distance(r.Goal,route.Goal)<.1f&&Vector3.Distance(r.Points[0],route.Points[0])<2);
+        independentSavedRoutes!.RemoveAll(r=>r.Airborne==route.Airborne&&r.Manual==route.Manual&&r.Territory==route.Territory&&Vector3.Distance(r.Goal,route.Goal)<.1f&&Vector3.Distance(r.Points[0],route.Points[0])<2);
         independentSavedRoutes.Add(route);
         if(independentSavedRoutes.Count>256)independentSavedRoutes.RemoveRange(0,independentSavedRoutes.Count-256);
         while(independentSavedRoutes.Count>0&&independentSavedRoutes.Sum(r=>r.Points.Length)>24000)independentSavedRoutes.RemoveAt(0);
@@ -60,7 +60,7 @@ public sealed partial class Plugin
         LoadIndependentRoutes();
         var retained=new List<RememberedWalkingRoute>();
         foreach(var route in independentSavedRoutes!){
-            if(route.Territory==independentTerritory&&route.Points.Any(p=>Vector3.Distance(p,blocked)<3))retained.AddRange(WalkingRouteMemory.Cut(route,blocked));
+            if(!route.Airborne&&route.Territory==independentTerritory&&route.Points.Any(p=>Vector3.Distance(p,blocked)<3))retained.AddRange(WalkingRouteMemory.Cut(route,blocked));
             else retained.Add(route);
         }
         // Preserve actual progress, ending before the failed approach. Never

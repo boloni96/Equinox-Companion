@@ -1,6 +1,6 @@
 using System.Numerics;
 namespace EquinoxCompanion;
-internal sealed record RememberedWalkingRoute(uint Territory,Vector3 Goal,float Range,Vector3[] Points,bool Manual=false);
+internal sealed record RememberedWalkingRoute(uint Territory,Vector3 Goal,float Range,Vector3[] Points,bool Manual=false,bool Airborne=false);
 internal static class VerifiedWalkingOpening
 {
     public static Vector3[] ShortDirect(IWalkingCollision collision,Vector3 start,Vector3 goal,float maxDistance=4){
@@ -67,7 +67,7 @@ internal static class WalkingRouteMemory
     }
     public static Vector3[]? Prefix(IEnumerable<RememberedWalkingRoute> routes,uint territory,Vector3 start,Vector3 goal,Func<Vector3,Vector3,bool> clear){
         Vector3[]? best=null;var bestRemaining=Vector3.Distance(start,goal)-6;var checks=32;
-        foreach(var route in routes.Reverse().Where(r=>r.Territory==territory)){
+        foreach(var route in routes.Reverse().Where(r=>!r.Airborne && r.Territory==territory)){
             for(var i=0;i<route.Points.Length;i++){
                 if(Vector3.Distance(start,route.Points[i])>2.2f)continue;
                 if(checks--<=0)return best;
@@ -89,7 +89,7 @@ internal static class WalkingRouteMemory
     }
     public static Vector3[]? Join(IEnumerable<RememberedWalkingRoute> routes,uint territory,Vector3 position,Vector3 goal,float range,Func<Vector3,Vector3,bool> clear){
         foreach(var route in routes.Reverse()){
-            if(route.Territory!=territory||Vector3.Distance(route.Goal,goal)>.1f||MathF.Abs(route.Range-range)>.1f||route.Points.Length<2)continue;
+            if(route.Airborne || route.Territory!=territory||Vector3.Distance(route.Goal,goal)>.1f||MathF.Abs(route.Range-range)>.1f||route.Points.Length<2)continue;
             var joins=route.Points.Select((p,i)=>(Point:p,Index:i,Distance:Vector3.Distance(position,p)))
                 .Where(p=>p.Distance<=2.2f).OrderBy(p=>p.Distance);
             foreach(var join in joins){
