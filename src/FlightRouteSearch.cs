@@ -157,3 +157,18 @@ internal static class FlightNavigationPolicy
     public static bool Arrived(Vector3 position,Vector3 goal,float range)=>CollisionRouteSearch.Horizontal(position,goal)<=MathF.Max(.5f,range)&&MathF.Abs(position.Y-goal.Y)<=1;
     public static bool CanSupply(float forward,float left,float up,float turn)=>float.IsFinite(forward)&&float.IsFinite(left)&&float.IsFinite(up)&&float.IsFinite(turn)&&forward==0&&left==0&&up==0&&turn==0;
 }
+
+internal sealed class FlightWaypointProgress
+{
+    private Vector3? target;
+    private float closest;
+    public void Reset()=>target=null;
+    public bool Advanced(Vector3 position,Vector3 waypoint)
+    {
+        float distance=Vector3.Distance(position,waypoint);
+        if(target==waypoint && distance>closest-.4f)return false;
+        target=waypoint;
+        closest=distance;
+        return true;
+    }
+}

@@ -27,6 +27,11 @@ internal static class TerritoryGeometryTests
         if(!CanCoast(new(3,0,0),120) || CanCoast(new(6.5f,0,0),120) ||
             CanCoast(new(3,0,1),120) || CanCoast(new(3,0,0),500))
             throw new Exception("Terrain streaming must respect the last live flight sweep.");
+        var flightProgress=new FlightWaypointProgress();
+        if(!flightProgress.Advanced(new(4,0,0),start) || flightProgress.Advanced(new(0,0,4),start) ||
+            flightProgress.Advanced(new(-4,0,0),start) || !flightProgress.Advanced(new(-3,0,0),start) ||
+            !flightProgress.Advanced(new(-3,0,0),end))
+            throw new Exception("Circling at constant range must not count as waypoint progress.");
         Strip(60,60,2,2,6); Strip(62,62,2,2,6); Strip(60,60,4,4,0);
         var bend=map.FloorGuide(new(62,6,60),new(64,6,62));
         if(bend==null || !bend.Contains(new Vector3(62,6,62)))

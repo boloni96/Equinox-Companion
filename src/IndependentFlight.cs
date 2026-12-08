@@ -29,7 +29,7 @@ public sealed partial class Plugin
     private DateTimeOffset checkedFlightAt;
     private bool usingCheckedFlight;
     private Vector3[]? flightPath;private int flightWaypoint;
-    private Vector3 flightGoal,flightLanding,flightTarget,flightLastProgress;
+    private Vector3 flightGoal,flightLanding,flightTarget;
     private float flightRange;private ulong flightCharacter;private uint flightTerritory;
     private DateTimeOffset flightStarted,flightActionAt,flightProgressAt;
     private string flightPhase="";private bool flightManual,flightFailed;
@@ -43,7 +43,7 @@ public sealed partial class Plugin
         return FlightRouteSearch.Recall(independentSavedRoutes!,flightTerritory,position,flightGoal,flightCollision);
     }
     private int flightActions;private float? flightHeading;
-    private DateTimeOffset flightHeadingAt;
+    private readonly FlightWaypointProgress flightWaypointProgress=new();
     private bool FlightActive=>flightPhase.Length>0;
     private unsafe void IndependentFlightInput(nint controller,NativeFlightInput* input){
         independentFlightHook!.Original(controller,input);
@@ -77,7 +77,7 @@ public sealed partial class Plugin
         independentCharacter=flightCharacter;independentTerritory=flightTerritory;independentArrived=false;independentLastWalkFailure=independentWalkFailure="";
         retryFlightMemoryAt=flightRecheckAt=flightGeometrySince=default;flightUsingMemory=false;
         flightRecoveryDistance=Vector3.Distance(self.Position,goal);
-        flightStarted=flightProgressAt=now;flightActionAt=default;flightActions=0;flightRecovery.Reset();flightLastProgress=self.Position;
+        flightStarted=flightProgressAt=now;flightActionAt=default;flightActions=0;flightRecovery.Reset();flightWaypointProgress.Reset();
         flightPhase=Conditions[ConditionFlag.InFlight]?"plan":"mount";independentWalkStatus="Preparing flight · checking mount and take-off";return true;
     }
     private Vector3 CruiseDestination(Vector3 origin)
@@ -259,7 +259,7 @@ public sealed partial class Plugin
                 }
                 if(flightSearch.Path!=null && flightCruiseSearch) flightPlanClimbs=0;
                 if(flightSearch.Error.Length>0)throw new InvalidOperationException(flightSearch.Error);
-                if(flightSearch.Path==null)return;flightPath=flightSearch.Path;flightWaypoint=1;flightSearch=null;flightPhase="cruise";flightLastProgress=self.Position;flightProgressAt=now;
+                if(flightSearch.Path==null)return;flightPath=flightSearch.Path;flightWaypoint=1;flightSearch=null;flightPhase="cruise";flightWaypointProgress.Reset();flightProgressAt=now;
             }
             if(flightPhase=="cruise"){
                 if (!flightFinalApproach && flightCruiseSearch && flightPath is {Length:>1} current)
@@ -291,7 +291,8 @@ public sealed partial class Plugin
                     flightCollision.Clear(self.Position,flightPath[flightWaypoint+1]))flightWaypoint++;
                 flightTarget=FlightRouteSearch.LiveTarget(self.Position,flightPath[flightWaypoint]);independentWalkStatus=$"{(flightUsingMemory?"Following manual flight":"Flying")} · point {flightWaypoint}/{flightPath.Length-1}";
             }else {flightTarget=flightLanding;independentWalkStatus="Landing · checking ground contact";}
-            if(Vector3.Distance(self.Position,flightLastProgress)>.4f){flightLastProgress=self.Position;flightProgressAt=now;}
+            var progressTarget=flightPhase=="cruise"?flightPath![flightWaypoint]:flightLanding;
+            if(flightWaypointProgress.Advanced(self.Position,progressTarget))flightProgressAt=now;
             var remainingDistance=Vector3.Distance(self.Position,flightGoal);
             if(remainingDistance+8<=flightRecoveryDistance){
                 flightRecoveryDistance=remainingDistance;flightEscapeCount=0;flightRecovery.Reset();
@@ -324,13 +325,11 @@ public sealed partial class Plugin
                 ClearFlightContinuation();flightPath=null;flightSearch=null;flightPhase="plan";flightProgressAt=now;return;
             }
             var delta=flightTarget-self.Position;var desired=MathF.Atan2(delta.X,delta.Z);
-            flightHeading=WalkingSteering.SmoothHeading(flightHeading??desired,desired,(float)(now-flightHeadingAt).TotalSeconds);flightHeadingAt=now;
-            // A turn may not cut outside the verified corridor.
-            var pitch=MathF.Atan2(delta.Y,new Vector2(delta.X,delta.Z).Length());
-            var probe=self.Position+new Vector3(MathF.Sin(flightHeading.Value)*MathF.Cos(pitch),MathF.Sin(pitch),MathF.Cos(flightHeading.Value)*MathF.Cos(pitch))*MathF.Min(4,delta.Length());
-            if(!flightCollision.Clear(self.Position,probe)){flightHeading=desired;probe=flightTarget;}
+            // Flight input controls velocity directly. Blending an old heading
+            // around a close waypoint can keep the mount orbiting outside reach.
+            flightHeading=desired;
             checkedFlightStart=self.Position;
-            checkedFlightEnd=flightHeading==desired?flightTarget:probe;
+            checkedFlightEnd=flightTarget;
             checkedFlightAt=now;
             independentFlightHook??=Interop.HookFromSignature<FlightInputRead>("E8 ?? ?? ?? ?? 0F B6 0D ?? ?? ?? ?? B8",IndependentFlightInput);
             if(!independentFlightHook.IsEnabled)independentFlightHook.Enable();
