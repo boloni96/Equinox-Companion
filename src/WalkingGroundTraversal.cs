@@ -133,3 +133,21 @@ internal static class WalkingSupportNormal
         return Vector3.Normalize(direction).Y>=.65f;
     }
 }
+
+internal static class WalkingSupportSeam
+{
+    // Bridge and stair meshes can meet between triangles. Only bridge a missed
+    // center ray when two nearby native hits bracket it on the same tread.
+    internal static bool Try(Vector3 point,Func<Vector3,Vector3?> sample,out Vector3 ground)
+    {
+        foreach(var axis in (ReadOnlySpan<Vector3>)[Vector3.UnitX,Vector3.UnitZ]){
+            var offset=axis*.1f;
+            if(sample(point-offset) is {} a && sample(point+offset) is {} b &&
+                MathF.Abs(a.Y-b.Y)<=.18f && MathF.Abs((a.Y+b.Y)*.5f-point.Y)<=.25f){
+                ground=point with{Y=(a.Y+b.Y)*.5f};
+                return true;
+            }
+        }
+        ground=default;return false;
+    }
+}

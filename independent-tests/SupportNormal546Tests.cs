@@ -16,6 +16,12 @@ internal static class SupportNormal546Tests
         foreach(var invalid in new[]{Vector3.Zero,new Vector3(float.NaN,1,0),new Vector3(0,float.PositiveInfinity,0)})
             if(WalkingSupportNormal.Walkable(invalid))throw new Exception("Invalid support normal accepted");
         if(!WalkingSupportNormal.Walkable(new(1,.9f,0))||WalkingSupportNormal.Walkable(new(1,.8f,0)))throw new Exception("Existing slope limit changed");
+        var center=Vector3.Zero;
+        if(!WalkingSupportSeam.Try(center,p=>MathF.Abs(p.X)>.05f?p:null,out var deck) || deck!=center ||
+            WalkingSupportSeam.Try(center,p=>p.X<0?p:null,out _) ||
+            WalkingSupportSeam.Try(center,p=>p with{Y=-.6f},out _) ||
+            WalkingSupportSeam.Try(center,p=>MathF.Abs(p.X)>.05f?p with{Y=MathF.Sign(p.X)*.23f}:null,out _))
+            throw new Exception("Only a narrow seam bracketed by the same walking surface can support the center.");
         Console.WriteLine("546 estate support normals: scale invariant, invalid/steep surfaces rejected.");
     }
 }

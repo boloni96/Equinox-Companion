@@ -62,7 +62,8 @@ internal sealed class GameWalkingCollision:IWalkingCollision
         sweepRayEvidence=FormattableString.Invariant($"ray {a} -> {b}; hit {hit.Point}; material 0x{hit.Material:X}; normal {hit.Normal}");
         return true;
     }
-    private string DescribeSweepFailure(string reason)=>sweepRayEvidence is {} ray?reason+"; "+ray:reason;
+    private string DescribeSweepFailure(string reason)=>sweepRayEvidence is {} ray?reason+"; "+ray:
+        GroundFailure.Length>0?reason+"; "+GroundFailure:reason;
     private bool Blocked(Vector3 a,Vector3 b)=>WalkingClearance.SegmentBlocked(a,b,OneWayBlocked);
     internal static unsafe bool Available(){
         var f=GameFramework.Instance();var c=f==null?null:f->BGCollisionModule;
@@ -103,14 +104,28 @@ internal sealed class GameWalkingCollision:IWalkingCollision
     private bool ReadGround(Vector3 near,out Vector3 ground)
     {
         Ready();ground=default;GroundFailure="";
-        if(!Hit(near+new Vector3(0,.7f,0),-Vector3.UnitY,1.5f,out var hit)){GroundFailure="No support ray hit";return false;}
-        // Triangle cross product is available even when a collider omits its normal.
-        var normal=hit.Normal;if(normal.LengthSquared()<.1f)normal=Vector3.Cross(hit.V2-hit.V1,hit.V3-hit.V1);
-        if(!WalkingSupportNormal.Walkable(normal)){GroundFailure=$"Support normal rejected: {normal}";return false;}
-        if(hit.Point.Y-near.Y>.65f||near.Y-hit.Point.Y>.7f){GroundFailure=$"Support height rejected: {hit.Point.Y-near.Y}";return false;}
-        ground=hit.Point;
+        if(!ReadSupport(near,out ground,out var missed)){
+            if(!missed)return false;
+            if(!WalkingSupportSeam.Try(near,Sample,out ground)){
+                GroundFailure=$"No support at {near} or matching floors across a short seam";
+                return false;
+            }
+            GroundFailure="";
+        }
         if(Hit(ground+new Vector3(0,.12f,0),Vector3.UnitY,Height-.12f,out _,WalkingCollisionFilter.Movement)){GroundFailure="Headroom blocked";return false;}
         return true;
+    }
+    private Vector3? Sample(Vector3 near)=>ReadSupport(near,out var ground,out _)?ground:null;
+    private bool ReadSupport(Vector3 near,out Vector3 ground,out bool missed)
+    {
+        ground=default;
+        missed=!Hit(near+new Vector3(0,.7f,0),-Vector3.UnitY,1.5f,out var hit);
+        if(missed){GroundFailure="No support ray hit";return false;}
+        var normal=hit.Normal;
+        if(normal.LengthSquared()<.1f)normal=Vector3.Cross(hit.V2-hit.V1,hit.V3-hit.V1);
+        if(!WalkingSupportNormal.Walkable(normal)){GroundFailure=$"Support normal rejected: {normal}";return false;}
+        if(hit.Point.Y-near.Y>.65f||near.Y-hit.Point.Y>.7f){GroundFailure=$"Support height rejected: {hit.Point.Y-near.Y}";return false;}
+        ground=hit.Point;return true;
     }
     internal bool InteractionVisible(Vector3 floor,Vector3 marker)
     {
