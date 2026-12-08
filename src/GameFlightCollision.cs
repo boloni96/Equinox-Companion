@@ -4,6 +4,7 @@ namespace EquinoxCompanion;
 internal sealed class GameFlightCollision:IFlightCollision
 {
     private static readonly Vector3[] offsets=[new(0,.3f,0),new(0,1.3f,0),new(0,2.5f,0),new(.8f,1.3f,0),new(-.8f,1.3f,0),new(0,1.3f,.8f),new(0,1.3f,-.8f)];
+    internal float? Ceiling {get;set;}
     internal string LastProbe { get; private set; } = "";
     internal Vector3? LastHit { get; private set; }
     private bool Hits(Vector3 origin,Vector3 direction,float distance,string probe){
@@ -12,6 +13,7 @@ internal sealed class GameFlightCollision:IFlightCollision
     }
     public bool Clear(Vector3 from,Vector3 to){
         LastProbe="";LastHit=null;
+        if(!FlightNavigationPolicy.WithinCeiling(from,to,Ceiling)){LastProbe="Reported flight altitude limit";return false;}
         if(!GameWalkingCollision.Available())throw new CollisionGeometryLoadingException();
         var delta=to-from;var length=delta.Length();if(!float.IsFinite(length)||length>8)return false;
         // Sweep multiple body-height/width rays, including endpoint cross-sections.

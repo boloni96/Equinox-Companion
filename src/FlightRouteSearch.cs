@@ -160,6 +160,10 @@ internal static class FlightNavigationPolicy
         float pitch=MathF.Atan2(delta.Y,new Vector2(delta.X,delta.Z).Length());
         return new(MathF.Sin(relativeHeading)*drive,pitch,MathF.Cos(relativeHeading)*drive);
     }
+    public static bool WithinCeiling(Vector3 from,Vector3 to,float? ceiling)=>
+        ceiling==null || to.Y<=ceiling.Value+.05f || to.Y<=from.Y && from.Y>ceiling.Value;
+    public static Vector3 LandingApproach(Vector3 floor,float? ceiling)=>
+        floor with{Y=MathF.Max(floor.Y,MathF.Min(floor.Y+4,ceiling??float.PositiveInfinity))};
     public static bool StalledClimb(Vector3 position,Vector3 target)=>
         target.Y-position.Y>1 && CollisionRouteSearch.Horizontal(position,target)<1;
     public static bool Prefer(bool allowed,bool enabled,bool requested,float distance)=>allowed&&enabled&&(requested||distance>=80);

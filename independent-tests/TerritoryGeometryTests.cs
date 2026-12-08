@@ -27,6 +27,12 @@ internal static class TerritoryGeometryTests
         if(!CanCoast(new(3,0,0),120) || CanCoast(new(6.5f,0,0),120) ||
             CanCoast(new(3,0,1),120) || CanCoast(new(3,0,0),500))
             throw new Exception("Terrain streaming must respect the last live flight sweep.");
+        var atLimit=new Vector3(213,49.49f,144);
+        if(FlightNavigationPolicy.WithinCeiling(atLimit,atLimit+Vector3.UnitY,atLimit.Y) ||
+            !FlightNavigationPolicy.WithinCeiling(atLimit,atLimit+Vector3.UnitX*6,atLimit.Y) ||
+            !FlightNavigationPolicy.WithinCeiling(atLimit,atLimit-Vector3.UnitY*2,atLimit.Y) ||
+            FlightNavigationPolicy.LandingApproach(atLimit-Vector3.UnitY,atLimit.Y).Y!=atLimit.Y)
+            throw new Exception("A reported ceiling permits level flight and descent and caps the landing approach.");
         var climb=FlightNavigationPolicy.InputAxes(0,new(0,5,0),true);
         var descent=FlightNavigationPolicy.InputAxes(0,new(0,-1.5f,0),false);
         if(climb.Z!=1 || MathF.Abs(climb.Y-MathF.PI/2)>.001f || descent.Z!=.5f || descent.Y>=0)
