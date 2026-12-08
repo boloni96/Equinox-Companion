@@ -35,6 +35,15 @@ internal static class SubmarineVoyageTests
         var regular = floater with { Id="r", Name="Regular", Account="ALT", FcMaster=true };
         if (new[] { floater, regular }.OrderBy(SubmarineVoyagePolicy.RoleOrder).First().Id != regular.Id)
             throw new Exception("Visit a regular on another account before a floater in the same FC.");
+        var bags = new SubmarineSupplyView(0, 0, 139, 140, DateTimeOffset.UtcNow, true);
+        var chestPage = new FleetChestPage(bags.At, 100, 50);
+        var chest = default(FleetChestStockView).Add(chestPage, 0, null);
+        var restricted = default(FleetChestStockView).Add(chestPage, 0, 2);
+        if (SubmarineAttention.Evaluate([101], [false], bags, null, 100, chest: chest).Level != 1
+            || SubmarineAttention.Evaluate([101], [false], bags, null, 100, chest: restricted).Level != 3
+            || SubmarineAttention.Evaluate([101], [true], bags, null, 100, chest: chest).Level != 3
+            || !chest.Hover.Contains("C.T (FC): 100 · R.K (FC): 50"))
+            throw new Exception("Use available chest reserves for fleet reminders and show stored quantities on hover.");
         var underway = SubmarineAttention.Evaluate([101], [false], null, null, 100);
         var returned = SubmarineAttention.Evaluate([101], [false], null, null, 101);
         var mixed = SubmarineAttention.Evaluate([99, 102], [false, false], null, null, 100);
