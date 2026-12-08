@@ -273,10 +273,17 @@ public sealed partial class Plugin
                 if(LifestreamBusy()||nativeHousingTrip!=null||goSeeHomeTrip!=null||goSeeFriendTrip!=null||now<goSeeNativeUntil)return;
                 gardenTendTravelSent=false;gardenPlotApproaching=gardenPlotApproachAttempted=false;gardenArrival.Reset();
             }
-            // Only a plot this run has actually reached can reuse arrival. A
-            // different character/address still takes the full estate approach.
+            var atDestination=atOutdoorEstate&&SharedGardenLocation.Match(currentAddress,[sourcePlan])==sourcePlan.HouseId;
+            var bedInReach = atDestination && (!gardenTendTravelSent || gardenEstateLanding != null || gardenPlotApproaching) &&
+                MappedGardenBeds(EffectiveGardenPlan(sourcePlan), now, withinReachOnly:true).Any();
+            if (bedInReach)
+            {
+                gardenEstateLanding = null;
+                if (gardenPlotApproaching) StopNativeGardenMove("Mapped garden bed within reach", "plot");
+                RecordTravelPrompt("Mapped garden bed within reach",new { work.House, work.Batch });
+            }
             var reuseArrival=GardenAdventureJobs.ReuseArrival(gardenVisitedHouse,gardenVisitedCharacter,work.House,Player.ContentId,
-                atOutdoorEstate&&SharedGardenLocation.Match(currentAddress,[sourcePlan])==sourcePlan.HouseId);
+                atDestination,bedInReach);
             if(!gardenTendTravelSent&&reuseArrival&&!LifestreamBusy()&&nativeHousingTrip==null&&goSeeHomeTrip==null&&goSeeFriendTrip==null){
                 gardenTendTravelSent=true;gardenTravelHouse=work.House;gardenTravelCharacter=Player.ContentId;gardenArrival.Reset();
                 gardenTendStatus="Continuing on this plot · "+sourcePlan.HouseName+" · Batch "+work.Batch;
@@ -291,7 +298,6 @@ public sealed partial class Plugin
                 var pending=now<goSeeNativeUntil||LifestreamBusy()||nativeHousingTrip!=null||goSeeHomeTrip!=null||goSeeFriendTrip!=null||VisibleFollowAddon("SelectYesno")||VisibleFollowAddon("TeleportHousingFriend");
                 if(!gardenArrival.Ready(pending,Objects.LocalPlayer!.Position,now)){gardenTendStatus="Waiting for teleport and travel to finish · "+sourcePlan.HouseName;return;}
             }
-            var atDestination=atOutdoorEstate&&SharedGardenLocation.Match(currentAddress,[sourcePlan])==sourcePlan.HouseId;
             if(gardenPlotApproaching){
                 if(atOutdoorEstate&&!atDestination)throw new InvalidOperationException("Plot approach reached a different estate; stopped.");
                 if(NativeGardenWalking){gardenTendStatus=atDestination?"Inside the plot · finishing native approach":"Walking through the plot entrance";return;}

@@ -195,6 +195,21 @@ public sealed partial class Plugin
         if(ImGui.Button("Supplies / missing items")){PrepareGardenSupplies(plan);ImGui.CloseCurrentPopup();}
         ImGui.EndPopup();
     }
+    private unsafe IEnumerable<Dalamud.Game.ClientState.Objects.Types.IGameObject> MappedGardenBeds(
+        SharedGardenPlan plan, DateTimeOffset now, bool withinReachOnly, int? bed = null)
+    {
+        if (snapshot is not {} context) return [];
+        var resolver = GardenResolver();
+        return Objects.Where(o => o.IsTargetable && o.BaseId == 2003757 && o.ObjectKind == ObjectKind.EventObj && o.Address != 0 &&
+            (!withinReachOnly || TargetWithinInteractionRange(o))).Where(o =>
+        {
+            var arg = ((FFXIVClientStructs.FFXIV.Client.Game.Object.EventObject*)o.Address)->Arg;
+            var candidate = context with { ObservedAt=now, Address=currentAddress, TargetId=o.GameObjectId.ToString("X16"),
+                TargetDetails=new(o.BaseId,o.EntityId,o.ObjectKind.ToString(),o.Position.X,o.Position.Y,o.Position.Z,arg) };
+            return GardenTargetMap.SelectedBatch(candidate,resolver,[plan]) is {} hit && (bed == null || hit.Bed == bed);
+        });
+    }
+
     private sealed unsafe class GardenCarePort : IGardenCarePort
     {
         private readonly bool postPlantTend,tendAll,visitorTend,mappedInspection;private readonly Plugin p;private readonly SharedGardenPlan original;private readonly ulong owner;private readonly uint world;private Vector3 origin;private bool walking;private int walkedBed;
@@ -224,12 +239,8 @@ public sealed partial class Plugin
             }
             if(openedBed!=bed){
                 if(SellerAddonPresentForGarden())return false;
-                var plan=Current();var resolver=p.GardenResolver();var found=Objects.Where(o=>o.IsTargetable&&o.BaseId==2003757&&o.ObjectKind==ObjectKind.EventObj&&o.Address!=0&&(p.config.GardenCareWalk||Vector3.Distance(o.Position,Objects.LocalPlayer!.Position)<=4.5f)).Where(o=>{
-                    var arg=((FFXIVClientStructs.FFXIV.Client.Game.Object.EventObject*)o.Address)->Arg;
-                    var context=p.snapshot;if(context==null)return false;
-                    var candidate=context with{ObservedAt=now,Address=p.currentAddress,TargetId=o.GameObjectId.ToString("X16"),TargetDetails=new(o.BaseId,o.EntityId,o.ObjectKind.ToString(),o.Position.X,o.Position.Y,o.Position.Z,arg)};
-                    return GardenTargetMap.SelectedBatch(candidate,resolver,[plan]) is {} hit&&hit.Bed==bed;
-                }).Take(2).ToArray();
+                var plan=Current();
+                var found=p.MappedGardenBeds(plan,now,withinReachOnly:!p.config.GardenCareWalk,bed:bed).Take(2).ToArray();
                 if(found.Length!=1)throw new InvalidOperationException(p.config.GardenCareWalk?$"Bed {bed} is not uniquely mapped among loaded garden objects. Inspect / sync this batch, then resume.":$"Bed {bed} is out of reach. Enable Walk to mapped beds or move closer.");
                 if(!p.TargetWithinInteractionRange(found[0])){
                     if(walkedBed==bed)throw new InvalidOperationException("Could not reach the bed. Clear the approach or move closer, then retry.");

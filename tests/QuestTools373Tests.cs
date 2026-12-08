@@ -12,6 +12,8 @@ internal static class QuestTools373Tests
         Check("different plot travels",!GardenAdventureJobs.ReuseArrival("A",12,"B",12,true));
         Check("different character travels",!GardenAdventureJobs.ReuseArrival("A",12,"A",13,true));
         Check("stale plot observation cannot reuse arrival",!GardenAdventureJobs.ReuseArrival("A",12,"A",12,false));
+        Check("first visit beside mapped bed skips travel",GardenAdventureJobs.ReuseArrival("",0,"A",12,true,true));
+        Check("nearby bed from another plot cannot skip travel",!GardenAdventureJobs.ReuseArrival("",0,"A",12,false,true));
         Check("initial visit still approaches entrance",!GardenAdventureJobs.ReuseArrival("",0,"A",12,true));
         var gardeners=new[]{new GardenTender("main",2),new GardenTender("assigned",2)};
         Check("combined work uses assigned gardener",GardenAdventureJobs.Tender("main","assigned",2,gardeners,true)=="assigned");

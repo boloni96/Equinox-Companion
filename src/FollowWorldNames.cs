@@ -30,6 +30,8 @@ public static class FollowWorldReplayPolicy
 
 public static class EstateTravelCommand
 {
+    public static bool CanCheckDoor(int plot, bool sameDistrict, bool sameWard, bool differentKnownEstate) =>
+        plot is >= 1 and <= 60 && sameDistrict && sameWard && !differentKnownEstate;
     public static bool OutdoorTeleportArrived(int mode,bool loadingObserved)=>mode==0&&loadingObserved;
     public static bool CanResume(ulong expectedCharacter,ulong character,uint homeWorld,uint currentWorld) =>
         expectedCharacter!=0&&expectedCharacter==character&&homeWorld!=0&&homeWorld==currentWorld;

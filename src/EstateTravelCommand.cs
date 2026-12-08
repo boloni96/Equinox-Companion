@@ -17,6 +17,8 @@ public sealed partial class Plugin
         public required int Mode;
         public required string Label;
         public required DateTimeOffset Started;
+        public int Property;
+        public bool RefreshYard;
         public int Stage,EntrySteps,DoorRevealSteps,DoorAttempt;
         public bool TeleportLoading,TeleportCasting,StartedInDestinationWard;
         public uint Aetheryte;public byte SubIndex;public int TeleportAttempts;
@@ -79,11 +81,16 @@ public sealed partial class Plugin
 
     private static bool SameEstate(Address? a,Address b)=>a!=null&&a.WorldId==b.WorldId&&a.TerritoryTypeId==b.TerritoryTypeId&&a.Ward==b.Ward&&a.Plot==b.Plot;
 
+    private unsafe bool CanCheckEstateDoor(HousingManager* manager, Address destination, Address? outside) =>
+        manager != null && manager->GetCurrentHousingTerritoryType() == HousingTerritoryType.Outdoor &&
+        EstateTravelCommand.CanCheckDoor(destination.Plot, Client.TerritoryType == destination.TerritoryTypeId,
+            manager->GetCurrentWard() == destination.Ward - 1, outside != null && !SameEstate(outside, destination));
+
     private static unsafe HouseId EstateDestinationHouse(int property) => property>=3
         ?HousingManager.GetOwnedHouseId(EstateType.SharedEstate,EstateTravelCommand.SharedSlot(property))
         :HousingManager.GetOwnedHouseId(property==1?EstateType.PersonalEstate:EstateType.FreeCompanyEstate);
 
-    private unsafe void StartEstateTravelCommand((int Property,int Mode,string Label) destination, bool refreshYard = false)
+    private unsafe void StartEstateTravelCommand((int Property,int Mode,string Label) destination, bool refreshYard = false, bool checkNearbyDoor = true)
     {
         void Refuse(string reason){estateTravelStatus=reason;FollowChatNotice("TRAVEL — "+reason);}
         if(NativeGardenWalking||nativeWorldTrip!=null||nativeHousingTrip!=null||estateTrip!=null||estateHomeReturn!=null){Refuse("Estate travel is running. Use /et stop first.");return;}
@@ -107,7 +114,7 @@ public sealed partial class Plugin
                 ?"Shared estate "+(sharedSlot+1)+" is not available for this character. Check that you're a tenant there. No travel started."
                 :"This character has no verified "+(destination.Property==1?"private":"FC")+" plot.");
             var manager=HousingManager.Instance();var inside=ReadEstateInterior(manager);
-            var trip=new EstateTrip{Destination=address,Character=Player.ContentId,Mode=destination.Mode,Label=destination.Label,Started=DateTimeOffset.UtcNow};
+            var trip=new EstateTrip{Destination=address,Character=Player.ContentId,Mode=destination.Mode,Property=destination.Property,RefreshYard=refreshYard,Label=destination.Label,Started=DateTimeOffset.UtcNow};
             if(SameEstate(inside,address)&&destination.Mode!=0){
                 if(EstateTravelCommand.InteriorArrived(destination.Mode,true,inside!.Workshop,inside.Room)){FollowChatNotice("TRAVEL — Already "+destination.Label+".");return;}
                 if(destination.Mode==3&&!inside!.Workshop&&inside.Room==0){trip.Stage=5;trip.ActionAt=trip.Started;estateTrip=trip;estateTravelStatus="Walking to the FC workshop entrance";FollowChatNotice("TRAVEL — Walking to the FC workshop entrance.");return;}
@@ -116,6 +123,13 @@ public sealed partial class Plugin
                 FollowChatNotice("TRAVEL — Workshop details are still loading. No teleport was started.");return;
             }
             var outside=manager==null?null:AddressOf(manager->GetCurrentHouseId());
+            if (checkNearbyDoor && destination.Mode != 0 && CanCheckEstateDoor(manager, address, outside))
+            {
+                trip.Stage = -1;
+                estateTrip = trip;
+                estateTravelStatus = "Checking for the estate door before teleporting";
+                return;
+            }
             if(manager!=null&&manager->GetCurrentHousingTerritoryType()==HousingTerritoryType.Outdoor&&SameEstate(outside,address)){
                 trip.Stage=2;
                 if (destination.Mode != 0 && Objects.LocalPlayer is {} player &&
@@ -195,6 +209,23 @@ public sealed partial class Plugin
             }
             var inside=ReadEstateInterior(manager);
             var outside=AddressOf(manager->GetCurrentHouseId());
+            if (trip.Stage == -1)
+            {
+                if (CanCheckEstateDoor(manager, trip.Destination, outside) &&
+                    ReachablePlotDoor(trip.Destination, self.Position) is {} doorId)
+                {
+                    trip.Stage = 2;
+                    trip.Door = doorId;
+                    estateTravelStatus = "Using the nearby estate entrance";
+                    RecordTravelPrompt("Estate door already in range", new { trip.Destination.Plot, doorId });
+                    return;
+                }
+                // Allow object targetability, collision, and plot geometry to settle after login.
+                if (now - trip.Started < TimeSpan.FromSeconds(3)) return;
+                estateTrip = null;
+                StartEstateTravelCommand((trip.Property, trip.Mode, trip.Label), trip.RefreshYard, checkNearbyDoor: false);
+                return;
+            }
             var indoors=manager->GetCurrentHousingTerritoryType()!=HousingTerritoryType.Outdoor&&SameEstate(inside,trip.Destination);
             if(EstateTravelCommand.InteriorArrived(trip.Mode,indoors,inside?.Workshop??false,inside?.Room??-1)&&trip.Mode==3){StopEstateTravel("Arrived inside the FC workshop.");return;}
             if(indoors&&!inside!.Workshop&&inside.Room==0){
