@@ -63,7 +63,41 @@ public sealed partial class Plugin
         SaveConfiguration();
     }
 
-    private bool PrepareRewardSpace(FleetRun run,Dictionary<uint,int> incoming,DateTimeOffset now,bool rejected=false,bool preview=false)
+    private SharedRoster? rewardOwnerRoster;
+    private readonly Dictionary<(string Fc,string World),string?> rewardOwnerIds=[];
+    private string? PairedMasterId(string fcId,string world)
+    {
+        if(config.SharedRoster is not {} roster)return null;
+        if(!ReferenceEquals(rewardOwnerRoster,roster)){rewardOwnerRoster=roster;rewardOwnerIds.Clear();}
+        var key=(fcId,world);
+        if(!rewardOwnerIds.TryGetValue(key,out var owner)){
+            var name=roster.Voyages?.FirstOrDefault(v=>v.FcId==fcId)?.FcName
+                ??roster.CachedVoyages?.FirstOrDefault(v=>v.Data.FcId==fcId)?.FcName??"";
+            owner=SharedHousePresentation.CompanyMaster(roster,fcId,world,name)?.Id;
+            rewardOwnerIds[key]=owner;
+        }
+        return owner;
+    }
+    private unsafe (bool Allow,bool Always) RewardDepositPolicy(FleetRun run)
+    {
+        var roster=config.SharedRoster;
+        var c=CurrentSharedCharacter();
+        if(roster==null||c==null||Player.ContentId!=run.Owner||run.Fc!=c.FcId)return default;
+        var fc=FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyFreeCompany.Instance();
+        if(fc==null || fc->Id.ToString()!=run.Fc)return default;
+        var master=fc->MasterString.Trim();
+        var owner=master.Length==0?PairedMasterId(run.Fc,c.World):null;
+        if(master.Length>0){
+            var matches=roster.People.SelectMany(p=>p.Characters).Where(x=>x.World==c.World &&
+                x.Name.Trim().Equals(master,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if(matches.Length==1)owner=matches[0].Id;
+        }
+        if(owner==null)return default;
+        var always=owner!=c.Id && SharedCharacterGrouping.Group(c)=="Floaters";
+        return (always||config.DepositVoyageRewardsWhenFull,always);
+    }
+
+    private bool PrepareRewardSpace(FleetRun run,Dictionary<uint,int> incoming,DateTimeOffset now,bool rejected=false,bool preview=false,bool sweep=false)
     {
         var bags=new uint[]{0,1,2,3}.SelectMany(ReadChestContainer).ToArray();
         int free=bags.Count(s=>s.Item==0);
@@ -76,7 +110,14 @@ public sealed partial class Plugin
         }
         if(incoming.Count==0)needed=1;
         if(rejected)needed=Math.Max(free+1,needed);
-        if(free>=needed)return false;
+        if(!sweep && free>=needed)return false;
+        var policy=RewardDepositPolicy(run);
+        if(sweep && !policy.Always)return false;
+        if(!policy.Allow){
+            if(preview && incoming.Count==0)return false;
+            SkipFleetVessel(run,"Bags need space · keeping loot in inventory because chest delivery is unavailable.");
+            return true;
+        }
         var balance=RewardBalance(run);
         foreach(bool hq in new[]{false,true}){
             var goals=new Dictionary<uint,int>();
@@ -84,18 +125,18 @@ public sealed partial class Plugin
                 // Salvaged accessories are identifiable even in bags that predate tracking.
                 int held=g.Sum(s=>s.Quantity);
                 var reward=balance.GetValueOrDefault(RewardKey(g.Key,hq));
-                int amount=g.Key is >=22500 and <=22507?held:(reward?.Available(held)??0);
+                int amount=!policy.Always && g.Key is >=22500 and <=22507?held:(reward?.Available(held)??0);
                 if(amount>0 && g.Key is not (10155 or 10373 or 22317) && !SharkRegistrationParts.Contains(g.Key))
                     goals[g.Key]=amount;
             }
-            if(goals.Count==0 || !run.DepositAttempts.Add(run.Vessel+"/"+hq))continue;
+            if(goals.Count==0 || !run.DepositAttempts.Add((sweep?"loot/":"space/")+run.Vessel+"/"+hq))continue;
             run.DepositQuality=hq?RetrievalQuality.HqOnly:RetrievalQuality.NqOnly;
-            run.Depositing=true;run.RequiredSlots=needed;run.RestockGoals=goals;
+            run.Depositing=true;run.SweepingLoot=sweep;run.RequiredSlots=needed;run.RestockGoals=goals;
             run.Step=FleetStep.Restock;run.Deadline=now.AddMinutes(5);
-            fleetMessage="Entrusting submarine rewards to make room for "+run.Vessel;
+            fleetMessage=sweep?"Entrusting confirmed voyage loot to the paired FC chest":"Entrusting submarine rewards to make room for "+run.Vessel;
             return true;
         }
-        if(preview && incoming.Count==0)return false;
+        if(sweep || preview && incoming.Count==0)return false;
         SkipFleetVessel(run,$"Voyage needs {needed} free bag slots; {free} available · no more eligible rewards to entrust");
         return true;
     }

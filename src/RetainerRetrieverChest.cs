@@ -130,7 +130,7 @@ public sealed partial class Plugin
         try{
             var fc=InfoProxyFreeCompany.Instance();
             var canTransfer = fleetChestTransfer
-                ? fleetRun is { Step: FleetStep.Restock } fleet && (fleet.Depositing ? config.DepositVoyageRewardsWhenFull : config.RestockSubmarinesFromChest) && OwnFleetWorkshop() && SellerAddon("FreeCompanyChest") != null
+                ? fleetRun is { Step: FleetStep.Restock } fleet && (fleet.Depositing ? RewardDepositPolicy(fleet).Allow : config.RestockSubmarinesFromChest) && OwnFleetWorkshop() && SellerAddon("FreeCompanyChest") != null
                 : open;
             if(!canTransfer||!Player.IsLoaded||Player.ContentId!=chestOwner||Player.CurrentWorld.RowId!=chestWorld||fc==null||fc->Id!=chestCompany||organizeRunning||sellerRun.Running||TraderRunning||retrievalRun.Running){StopChest("Stopped: chest or character changed, or another task started.");return;}
             if(now<chestNext)return;chestNext=now.AddMilliseconds(250);
@@ -173,13 +173,22 @@ public sealed partial class Plugin
                 if(chestMode==4)chestGoals[pending.Source.Item]-=pending.Quantity;chestPending=null;chestMoves++;chestStatus=$"{chestMoves} transfers confirmed · waiting for the chest to settle";
                 chestNext=now.AddMilliseconds(1000);return;
             }
-            if(fleetChestTransfer && fleetRun is {Depositing:true} depositing && EventExchangeHasSpace(depositing.RequiredSlots)){
+            if(fleetChestTransfer && fleetRun is {Depositing:true,SweepingLoot:false} depositing && EventExchangeHasSpace(depositing.RequiredSlots)){
                 StopChest($"{chestMoves} transfers confirmed · bag space available.");return;
             }
             if (fleetChestTransfer && chestMode==0 && chestGoals.All(g => RetrievalHeld(g.Key) >= g.Value))
             {
                 StopChest($"{chestMoves} transfers confirmed · supplies ready.");
                 return;
+            }
+            if(fleetChestTransfer && fleetRun is {SweepingLoot:true} sweep){
+                var hq=sweep.DepositQuality==RetrievalQuality.HqOnly;
+                var balance=RewardBalance(sweep);
+                foreach(var id in chestGoals.Keys.ToArray()){
+                    int held=bags.Where(s=>s.Item==id && s.Hq==hq).Sum(s=>s.Quantity);
+                    var tracked=balance.GetValueOrDefault(RewardKey(id,hq))?.Available(held)??0;
+                    chestGoals[id]=Math.Min(chestGoals[id],tracked);
+                }
             }
             RefreshGearSetProtection();
             var depositBags=bags.Where(s=>!OrganizerGearProtected(s.Item)).ToArray();

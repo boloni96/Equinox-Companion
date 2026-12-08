@@ -36,7 +36,7 @@ public static class SharedHousingEligibility
     {
         if (!string.Equals(character.World.Trim(), house.World.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
         // FC houses are already linked to members by the website projection.
-        if (house.Type == "Free Company house") return character.FcMember!=false &&
+        if (house.Type == "Free Company house") return SharedHousePresentation.Owner(house,roster)?.Id==character.Id || character.FcMember!=false &&
             (string.IsNullOrEmpty(house.FcId)||string.IsNullOrEmpty(character.FcId)||house.FcId==character.FcId);
         if (house.Type != "Private house" || string.IsNullOrWhiteSpace(house.OwnerName)) return false;
         bool Matches(SharedCharacter c) => string.Equals(c.Name.Trim(), house.OwnerName.Trim(), StringComparison.OrdinalIgnoreCase) &&
@@ -67,6 +67,21 @@ public static class SharedCharacterGrouping
 
 public static class SharedHousePresentation
 {
+    public static SharedCharacter? CompanyMaster(SharedRoster roster,string fcId,string world,string company)
+    {
+        if(string.IsNullOrWhiteSpace(fcId)||fcId=="0"||string.IsNullOrWhiteSpace(world))return null;
+        var characters=roster.People.SelectMany(p=>p.Characters).Where(c=>c.World==world).ToArray();
+        var estates=characters.SelectMany(c=>c.Houses).Concat(roster.GardenHouses??[]).Where(h=>
+            h.Type=="Free Company house" && h.World==world && (h.FcId==fcId ||
+            ((h.FcId==""||h.FcId=="0") && company.Length>0 && h.FcName.Equals(company,StringComparison.OrdinalIgnoreCase))));
+        var names=estates.Select(h=>h.OwnerName.Trim()).Where(n=>n.Length>0)
+            .Concat(characters.Where(c=>c.FcId==fcId && c.FcMaster && c.FcMember!=false).Select(c=>c.Name.Trim()))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+        if(names.Length!=1)return null;
+        var owners=characters.Where(c=>c.Name.Trim().Equals(names[0],StringComparison.OrdinalIgnoreCase)).DistinctBy(c=>c.Id).Take(2).ToArray();
+        return owners.Length==1?owners[0]:null;
+    }
+
     public static SharedCharacter? Owner(SharedHouse house,IEnumerable<SharedCharacter> characters)
     {
         if(string.IsNullOrWhiteSpace(house.OwnerName))return null;
@@ -80,6 +95,7 @@ public static class SharedHousePresentation
         if (!string.Equals(character.World.Trim(), house.World.Trim(), StringComparison.OrdinalIgnoreCase)) return "Shared";
         if (house.Type == "Private house") return privateOwner ? "Private" : "Shared";
         if (house.Type != "Free Company house") return "Shared";
+        if (!string.IsNullOrWhiteSpace(house.OwnerName) && character.Name.Trim().Equals(house.OwnerName.Trim(),StringComparison.OrdinalIgnoreCase))return "FC";
         if (!string.IsNullOrWhiteSpace(character.FcId) && !string.IsNullOrWhiteSpace(house.FcId))
             return character.FcId == house.FcId ? "FC" : "Shared";
         // Old cached rosters may lack IDs. Only a matching FC master proves this relation.

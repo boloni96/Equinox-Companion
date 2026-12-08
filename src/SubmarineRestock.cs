@@ -36,6 +36,12 @@ public sealed partial class Plugin
         if (workshopWalking) { StopIndependentWalk("FC chest restock ended"); workshopWalking = false; }
         if(run.Depositing){
             run.Depositing=false;
+            if(run.SweepingLoot){
+                run.SweepingLoot=false;
+                LogVoyage(run.Vessel,"FC chest loot · "+reason);
+                if(FleetBagsLoaded() && RewardDepositPolicy(run).Always && PrepareRewardSpace(run,run.Incoming,now,sweep:true))return;
+                run.Step=FleetStep.Panel;run.Deadline=now.AddSeconds(50);fleetNext=now.AddSeconds(1);return;
+            }
             if(!FleetBagsLoaded()){
                 SkipFleetVessel(run,"Insufficient bag space after FC chest deposit · "+reason);
                 return;
@@ -68,7 +74,7 @@ public sealed partial class Plugin
         var fc = InfoProxyFreeCompany.Instance();
         if (fc == null || !ulong.TryParse(run.Fc, out var expected) || fc->Id != expected || Player.CurrentWorld.RowId != Player.HomeWorld.RowId)
         { EndFleet("FC identity changed."); return; }
-        if (run.Depositing ? !config.DepositVoyageRewardsWhenFull : !config.RestockSubmarinesFromChest)
+        if (run.Depositing ? !RewardDepositPolicy(run).Allow : !config.RestockSubmarinesFromChest)
         { FinishFleetRestock(run, now, "FC chest restocking disabled"); return; }
         if (run.RestockStarted)
         {

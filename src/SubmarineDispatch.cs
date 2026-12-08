@@ -55,7 +55,7 @@ public sealed partial class Plugin
         public int RegistrationPart, RegistrationCost;
         public Dictionary<uint,int> RestockGoals = [];
         public HashSet<uint> RestockUnavailable = [];
-        public bool Depositing;
+        public bool Depositing,SweepingLoot;
         public int RequiredSlots;
         public DateTimeOffset CollectionSent;
         public RetrievalQuality DepositQuality;
@@ -643,7 +643,7 @@ public sealed partial class Plugin
                         break;
                     }
                 }
-                if (entry != null && run.ReportReturn>0 && config.DepositVoyageRewardsWhenFull)
+                if (entry != null && run.ReportReturn>0 && (config.DepositVoyageRewardsWhenFull || RewardDepositPolicy(run).Always))
                 {
                     if (!FleetBagsLoaded()) return;
                     var returning=fleet->Submersible.DataPointers[run.VesselSlot].Value;
@@ -711,11 +711,12 @@ public sealed partial class Plugin
             var report = SellerAddon("AirShipExplorationResult");
             if (run.Step == FleetStep.Collected)
             {
-                if(report!=null && config.DepositVoyageRewardsWhenFull && now-run.CollectionSent>TimeSpan.FromSeconds(4)
+                if(report!=null && (config.DepositVoyageRewardsWhenFull || RewardDepositPolicy(run).Always) && now-run.CollectionSent>TimeSpan.FromSeconds(4)
                     && FleetBagsLoaded() && !EventExchangeHasSpace(1) && PrepareRewardSpace(run,run.Incoming,now,rejected:true))return;
                 if (report == null && menu != null){
                     if (!FleetBagsLoaded()) return;
                     ConfirmBagRewards(run);
+                    if(RewardDepositPolicy(run).Always && PrepareRewardSpace(run,run.Incoming,now,sweep:true))return;
                     Step(FleetStep.Vessel, "Choosing the next voyage");
                 }
                 return;
@@ -836,7 +837,7 @@ public sealed partial class Plugin
                 }
                 if(!FleetBagsLoaded())return;
                 run.Incoming=ReadVoyageRewards(4);
-                if(config.DepositVoyageRewardsWhenFull && PrepareRewardSpace(run,run.Incoming,now))return;
+                if((config.DepositVoyageRewardsWhenFull || RewardDepositPolicy(run).Always) && PrepareRewardSpace(run,run.Incoming,now))return;
                 run.BeforeCollection=run.Incoming.Keys.SelectMany(id=>new[]{id,RewardKey(id,true)}).Distinct().ToDictionary(key=>key,HeldReward);
                 run.CollectionSent=now;
                 FleetCallback(report, 0);
