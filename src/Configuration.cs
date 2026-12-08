@@ -1,8 +1,19 @@
 using Dalamud.Configuration;
 namespace EquinoxCompanion;
+public sealed record DeliveryRoundDraft(string Account,string[] Recipients,string Group,string Owner,string Search,
+    string RegularItems,string FloaterItems,string OtherItems,bool TopUp,bool CheckEstate);
+
+public sealed record DeliveryHandoffDraft(string Source,string Recipient,string Intermediary,
+    string PreferredHouse,string MateriaHouse,string Items);
+
+public sealed record NamedDeliveryPlan(string Name,DeliveryRoundDraft? Round,DeliveryHandoffDraft? Handoff);
+
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
+    public NamedDeliveryPlan[] DeliveryPlans { get; set; } = [];
+    public void SaveDeliveryPlan(NamedDeliveryPlan plan) => DeliveryPlans=[..DeliveryPlans.Where(p=>
+        (p.Round!=null)!=(plan.Round!=null) || !string.Equals(p.Name,plan.Name,StringComparison.OrdinalIgnoreCase)),plan];
     public HashSet<string> ExcludedTravelScopes { get; set; } = new();
     public Dictionary<string,FcAccessSnapshot> SavedFcAccess { get; set; } = new();
     public bool EmoteBarVisible { get; set; }

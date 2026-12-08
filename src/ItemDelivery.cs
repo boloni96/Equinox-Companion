@@ -58,6 +58,7 @@ public sealed partial class Plugin
         if(deliveryOpenCreate){ImGui.SetNextItemOpen(true);deliveryOpenCreate=false;}
         if(ImGui.CollapsingHeader("Create delivery")){
             ImGui.BeginDisabled(DeliveryWriting||deliveryRun.Length>0);
+            DrawSavedDeliveryPlans(false);
             DeliveryCharacterPicker("Supplier",ref deliverySource);DeliveryCharacterPicker("Recipient",ref deliveryRecipient);DeliveryCharacterPicker("Intermediary (same-account deliveries)",ref deliveryIntermediary);
             DeliveryHousePicker("Fallback meeting house",ref deliveryPreferred,false);DeliveryHousePicker("Materia fallback house",ref deliveryMateria,true);
             ImGui.TextWrapped("House priority: supplier, intermediary, recipient, then fallback. Cross-region handoffs use Materia houses. The chosen address is shared by both clients.");
