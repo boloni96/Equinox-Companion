@@ -18,9 +18,10 @@ public sealed partial class Plugin
     private sealed class DeliveryWindow(Plugin p):Window("Item delivery · Equinox###EquinoxDelivery")
     {
         public override void OnOpen()=>p.MeasureWindow(WindowName,OnOpenMeasured,"OnOpen");
-        private void OnOpenMeasured(){Size??=new(580,520);SizeCondition=ImGuiCond.FirstUseEver;SizeConstraints=new(){MinimumSize=new(420,330),MaximumSize=new(float.MaxValue)};}
+        private void OnOpenMeasured(){RespectCloseHotkey=false;Size??=new(580,520);SizeCondition=ImGuiCond.FirstUseEver;SizeConstraints=new(){MinimumSize=new(420,330),MaximumSize=new(float.MaxValue)};}
         public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent);
-        private void DrawMeasuredContent()=>p.DrawItemDelivery();
+        private void DrawMeasuredContent()=>p.DrawWindowWithLauncher(p.DrawItemDelivery);
+        public override void PostDraw()=>HandleNativeCollapse(this,()=>p.MinimizeLauncher("Item Delivery"));
     }
     private DeliveryWindow? deliveryWindow;
     private readonly HttpClient itemDeliveryClient=new(){Timeout=TimeSpan.FromSeconds(15)};
@@ -31,7 +32,7 @@ public sealed partial class Plugin
     private string deliverySelected="",deliverySource="",deliveryRecipient="",deliveryIntermediary="",deliveryPreferred="",deliveryMateria="",deliveryItemsText="",deliveryNotice="",deliveryAccount="",deliveryRun="",deliveryPairing="",deliveryTrip="",deliveryTrade="",deliveryResumeGarden="";
     private DateTimeOffset deliveryPoll,deliveryHeartbeat,deliveryActionDeadline,deliveryLastContact,deliveryTick;
     private bool deliverySwitchRequested,deliveryMustReconcile,deliveryOpenCreate,deliveryReturning;
-    private void OpenItemDelivery(){if(deliveryWindow==null){deliveryWindow=new(this);windows.AddWindow(deliveryWindow);}deliveryWindow.IsOpen=true;deliveryPoll=default;}
+    private void OpenItemDelivery(){if(deliveryWindow==null){deliveryWindow=new(this);windows.AddWindow(deliveryWindow);}deliveryWindow.IsOpen=true;minimizedLaunchers.Remove("Item Delivery");deliveryPoll=default;}
     private (SharedPerson Person,SharedCharacter Character)[] DeliveryCharacters()=>(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters.Select(c=>(p,c))).ToArray();
     private SharedCharacter? DeliveryCharacter(string id)=>DeliveryCharacters().FirstOrDefault(x=>x.Character.Id==id).Character;
     private string CurrentDeliveryAccount(){var c=CurrentSharedCharacter();return c==null?"":DeliveryCharacters().Where(x=>x.Character.Id==c.Id).Select(x=>x.Person.Id+"/"+c.AccountId).FirstOrDefault()??"";}

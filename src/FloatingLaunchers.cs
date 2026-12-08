@@ -36,6 +36,7 @@ public sealed partial class Plugin
         else if(name=="Equinox Seller")sellerWindow.IsOpen=false;
         else if(name=="Equinox Organizer")retrieverWindow.IsOpen=false;
         else if(name=="Gil Trader")gilTraderWindow.IsOpen=false;
+        else if(name=="Item Delivery" && deliveryWindow!=null)deliveryWindow.IsOpen=false;
         else if(name == "Do I already have it?") itemSearchWindow.IsOpen=false;
         else if(name == "Fashion Report") fashionWindow.IsOpen=false;
         else if(name=="Planting")plantingWindow.IsOpen=false;
@@ -57,7 +58,7 @@ public sealed partial class Plugin
     private FloatingLauncherOptions LauncherOptions(string name, int index)
     {
         if (!config.FloatingLaunchers.TryGetValue(name, out var options))
-            config.FloatingLaunchers[name] = options = new() { Y = 180 + index * 76 };
+            config.FloatingLaunchers[name] = options = new() { X = name=="Item Delivery"?100:24, Y = name=="Item Delivery"?180:180 + index * 76 };
         return options;
     }
     private void DrawFloatingLaunchers()
@@ -71,6 +72,8 @@ public sealed partial class Plugin
         if(gilTraderWindow.IsOpen)minimizedLaunchers.Remove("Gil Trader");
         if(retrieverWindow.IsOpen)minimizedLaunchers.Remove("Equinox Organizer");
         DrawLauncher("Equinox Organizer",13,GoddessAppearance?"garden-art/assets/category-icons/retriever-goddess.png":"garden-art/assets/category-icons/retriever.png");
+        if(deliveryWindow?.IsOpen==true)minimizedLaunchers.Remove("Item Delivery");
+        DrawLauncher("Item Delivery",16,"garden-art/assets/category-icons/sharing.png");
         DrawLauncher("Gil Trader",12,"garden-art/assets/category-icons/gil-trader.png");
         DrawLauncher("Equinox Market",10,"garden-art/assets/category-icons/market.png");
         DrawLauncher("Equinox Seller",11,"garden-art/assets/category-icons/seller.png");
@@ -103,6 +106,7 @@ public sealed partial class Plugin
                 else if(pending=="Equinox Market")OpenEquinoxMarket();
                 else if(pending=="Equinox Seller")OpenEquinoxSeller();
                 else if(pending=="Equinox Organizer")OpenRetriever();
+                else if(pending=="Item Delivery")OpenItemDelivery();
                 else if(pending=="Gil Trader")OpenGilTrader();
                 else if(pending=="Do I already have it?")itemSearchWindow.IsOpen=true;
                 else if(pending=="Testing")OpenTesting();
@@ -196,13 +200,13 @@ public sealed partial class Plugin
         var changed = ImGui.SliderFloat("Opacity", ref opacity, .2f, 1, "%.2f");
         changed |= ImGui.Checkbox("Blur background", ref blur);
         changed |= ImGui.Checkbox("Lock position", ref locked);
-        if (ImGui.Button("Reset position")) { o.X = 24; o.Y = 180 + (name == "Companion" ? 0 : name == "Fashion Report" ? 76 : name=="Planting"?152:name=="Welcome"?228:name=="New Character"?304:name=="Where is it cheapest?"?456:name=="Adventure"?532:name=="Housing bids"?608:name=="Testing"?684:name=="Helper"?1064:name=="Submarines"?1140:380); changed = true; }
+        if (ImGui.Button("Reset position")) { o.X = name=="Item Delivery"?100:24; o.Y = 180 + (name is "Item Delivery" or "Companion" ? 0 : name == "Fashion Report" ? 76 : name=="Planting"?152:name=="Welcome"?228:name=="New Character"?304:name=="Where is it cheapest?"?456:name=="Adventure"?532:name=="Housing bids"?608:name=="Testing"?684:name=="Helper"?1064:name=="Submarines"?1140:380); changed = true; }
         if (changed) { o.Opacity = opacity; o.Blur = blur; o.Locked = locked; SaveConfiguration(); }
     }
     private void DrawFloatingLauncherSettings()
     {
         SettingsHelp("Use the native title-bar collapse triangle or double-click the title bar to minimize to an icon. Single-click reopens its window; double-click closes both. Esc minimizes the focused window to its icon. X closes without an icon. Commands reopen windows. Drag icons to move them.",false);
-        var names = new[] { "Companion", "Fashion Report", "Planting", "Welcome", "New Character", "Do I already have it?", "Where is it cheapest?", "Adventure", "Housing bids", "Testing", "Equinox Market", "Equinox Seller", "Gil Trader", "Equinox Organizer", "Helper", "Submarines" };
+        var names = new[] { "Companion", "Fashion Report", "Planting", "Welcome", "New Character", "Do I already have it?", "Where is it cheapest?", "Adventure", "Housing bids", "Testing", "Equinox Market", "Equinox Seller", "Gil Trader", "Equinox Organizer", "Helper", "Submarines", "Item Delivery" };
         for (var i = 0; i < names.Length; i++) { if(!OptionalToolAvailable(names[i]))continue; ImGui.PushID(i); if(ImGui.CollapsingHeader(EquinoxWindowLabel(names[i])))DrawLauncherOptions(names[i], LauncherOptions(names[i], i)); ImGui.PopID(); }
     }
 }
