@@ -7,19 +7,22 @@ public readonly record struct SubmarineOperatorRights(bool Voyages, bool Registr
         return new(voyages, voyages && registrationAccess == true, voyageAccess == true);
     }
 }
-public sealed record FleetAttention(int Level,string Text,int OpenSlots=0,bool VoyageComplete=false);
+public sealed record FleetAttention(int Level,string Text,int OpenSlots=0,bool VoyageComplete=false)
+{
+    public FleetChestStockView Chest { get; init; }
+}
 public static class SubmarineAttention
 {
     // 3 maintenance, 2 dispatch/registration, 1 sailing/complete, 0 unknown.
-    public static FleetAttention Evaluate(long[] returns,bool?[] repairs,SubmarineSupplyView? supplies,int? slots,long now,int fuel=50,int kits=10,int space=20)
+    public static FleetAttention Evaluate(long[] returns,bool?[] repairs,SubmarineSupplyView? supplies,int? slots,long now,int fuel=50,int kits=10,int space=20,FleetChestStockView chest=default)
     {
         var reasons=new List<string>();
         // A supply reading or FC membership does not establish a working fleet.
         // A recorded vessel is workshop evidence, including for non-owner members.
         if(returns.Length>0){
             if(repairs.Take(returns.Length).Any(x=>x==true))reasons.Add("Repair needed");
-            if(supplies?.Ceruleum is {} c&&c<Math.Max(1,fuel))reasons.Add("Low ceruleum");
-            if(supplies?.RepairKits is {} k&&k<Math.Max(1,kits))reasons.Add("Low repair kits");
+            if(supplies?.Ceruleum is {} c&&c+chest.UsableTanks<Math.Max(1,fuel))reasons.Add("Low ceruleum");
+            if(supplies?.RepairKits is {} k&&k+chest.UsableKits<Math.Max(1,kits))reasons.Add("Low repair kits");
             if(supplies?.InventorySpace is {} i&&i<Math.Max(1,space))reasons.Add("Inventory space needed");
         }
         var available=slots is >=1 and <=4?Math.Max(0,slots.Value-returns.Length):0;

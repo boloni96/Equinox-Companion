@@ -33,30 +33,30 @@ public sealed partial class Plugin
         if (ImGui.IsItemHovered()) ImGui.SetTooltip(summary.Budget.Tip);
     }
 
+    private FleetChestStockView FleetChestStock(SharedCharacter character, SubmarineDisplayIndex index, FleetAccess access)
+    {
+        FleetChestStockView stock = default;
+        if (character.FcMember == false || string.IsNullOrEmpty(character.FcId)) return stock;
+        for (int tab = 0; tab < 5; tab++)
+        {
+            string key = $"fc:{character.FcId}:{20000 + tab}";
+            var local = config.FleetChestPages.GetValueOrDefault(key);
+            var shared = index.ChestPages.GetValueOrDefault(key);
+            var page = local == null || shared != null && shared.At > local.At ? shared : local;
+            if (page != null) stock = stock.Add(page, tab, access.ChestMask);
+        }
+        return stock;
+    }
+
     private (string Text,string Tip) CharacterVoyageBudget(SharedCharacter character, SubmarineDisplayIndex index, SubmarineSupplyView? bags,
         SharedVoyage? observed, SharedCachedVoyage? cache)
     {
-        var pages = new List<FleetChestPage>();
-        var usable = new List<FleetChestPage>();
         var access = KnownFleetAccess(character);
-        for (int tab = 20000; tab < 20005; tab++)
-        {
-            string key = $"fc:{character.FcId}:{tab}";
-            var saved = config.FleetChestPages.GetValueOrDefault(key);
-            var historical = index.ChestPages.GetValueOrDefault(key);
-            var page = saved == null || historical != null && historical.At > saved.At ? historical : saved;
-            if (page != null)
-            {
-                pages.Add(page);
-                if (access.ChestMask is not int mask || (mask & (1 << (tab-20000))) != 0) usable.Add(page);
-            }
-        }
-        int tanks = pages.Sum(p => p.Tanks), kits = pages.Sum(p => p.Kits);
-        string chest = pages.Count == 0 ? "C.T (FC): ? · R.K (FC): ?" : $"C.T (FC): {tanks:N0} · R.K (FC): {kits:N0}";
-        string coverage = pages.Count == 0 ? "Open the FC chest item tabs to record supplies." :
-            $"Shared FC chest · {pages.Count}/5 item tabs recorded · oldest {DisplayTime.Local(pages.Min(p => p.At))}";
-        tanks = usable.Sum(p => p.Tanks);
-        kits = usable.Sum(p => p.Kits);
+        var stock = FleetChestStock(character, index, access);
+        int tanks = stock.UsableTanks, kits = stock.UsableKits;
+        string chest = stock.Summary;
+        string coverage = stock.Pages == 0 ? "Open the FC chest item tabs to record supplies." :
+            $"Shared FC chest · {stock.Pages}/5 item tabs recorded · oldest {DisplayTime.Local(stock.Oldest)}";
         string launch = access.Launch switch { true => "confirmed", false => "last action unavailable", _ => "unverified" };
         chest += "\nLaunch: " + launch + " · FC withdrawal: " + (access.ChestMask is int rights
             ? (rights == 0 ? "none" : string.Join(",", Enumerable.Range(0,5).Where(i => (rights & (1 << i)) != 0).Select(i => i+1))) : "?");
@@ -151,7 +151,7 @@ public sealed partial class Plugin
             return Pending("Character inventory has not been recorded.");
         var interval = Math.Clamp(config.FleetVoyagesPerRepair, 1, 100);
         var count = VoyageBudget.Count(costs, carriedFuel + tanks, carriedKits + kits, interval);
-        string basis = pages.Count == 0 ? " · bags only" : pages.Count < 5 ? $" · {pages.Count}/5 FC tabs" : "";
+        string basis = stock.Pages == 0 ? " · bags only" : stock.Pages < 5 ? $" · {stock.Pages}/5 FC tabs" : "";
         return (chest + $"\nEst. voyages: {count:N0}{basis}{(partialMap?" · partial map":"")}",
             coverage + $"\nBags + recorded FC tabs: {carriedFuel+tanks:N0} ceruleum tanks and {carriedKits+kits:N0} repair kits."
             + $"\n{costs.Count} individual launches per round use {costs.Sum(c => c.Fuel)} tanks. Budget {costs.Sum(c => c.Repair)} kits per {interval} round(s) for full repairs.\n" + string.Join("\n", assumptions) + "\nProjection repeats these routes at current ranks and unlocks.");

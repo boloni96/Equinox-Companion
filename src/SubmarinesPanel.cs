@@ -135,11 +135,12 @@ public sealed partial class Plugin
         var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         FleetAttention Attention(SharedCharacter c){
             var rights=FleetOperator(c);
-            if (!rights.Voyages) return new(0,"Submarine operator unavailable");
+            var chest = FleetChestStock(c, index, KnownFleetAccess(c));
+            if (!rights.Voyages) return new(0,"Submarine operator unavailable") { Chest = chest };
             var cache=index.FleetCache(c);
             direct.TryGetValue(c.FcId,out var fleet);if(c.FcMember==false)fleet=null;
             supplies.TryGetValue(c.Id,out var supplied);
-            return SubmarineAttention.Evaluate(fleet?.Submarines.Select(x=>x.ReturnTime).ToArray()??cache?.Data.Submarines.Select(x=>x.ReturnTime).ToArray()??[],fleet?.Submarines.Select(x=>x.NeedsRepair).ToArray()??[],SubmarineSupplyStatus.Select(c.FcId,supplied,caches.GetValueOrDefault(c.Id)),rights.Registration ? fleet?.Slots ?? cache?.Data.Slots : null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve);
+            return SubmarineAttention.Evaluate(fleet?.Submarines.Select(x=>x.ReturnTime).ToArray()??cache?.Data.Submarines.Select(x=>x.ReturnTime).ToArray()??[],fleet?.Submarines.Select(x=>x.NeedsRepair).ToArray()??[],SubmarineSupplyStatus.Select(c.FcId,supplied,caches.GetValueOrDefault(c.Id)),rights.Registration ? fleet?.Slots ?? cache?.Data.Slots : null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve,chest) with { Chest = chest };
         }
         var attention=submarineAttentionCache.Get(index,$"{now}:{fcAccessRevision}:{config.SubmarineFuelReserve}:{config.SubmarineRepairReserve}:{config.SubmarineSpaceReserve}",Environment.TickCount64,
             ()=>people.SelectMany(p=>p.Characters).GroupBy(c=>c.Id).ToDictionary(g=>g.Key,g=>Attention(g.First())));
@@ -192,7 +193,7 @@ public sealed partial class Plugin
                         var status=attention[c.Id];
                         var names=(observed?.Submarines.Select(s=>s.Name)??cache?.Data.Submarines.Select(s=>s.Name)??[]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                         var expanded=VoyageModeBar($"{c.Name} · {c.World}{timer}","character",status.Level,status.VoyageComplete,c.FcId,names,out var characterIconHovered);
-                        if(!characterIconHovered && ImGui.IsItemHovered())ImGui.SetTooltip(status.Text+"\n"+SharedCharacterGrouping.Group(c)+"\n"+SubmarineSupplyStatus.Summary(supply)+(supply is null?"":"\n"+SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
+                        if(!characterIconHovered && ImGui.IsItemHovered())ImGui.SetTooltip(status.Text+"\n"+SharedCharacterGrouping.Group(c)+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+(supply is null?"":"\n"+SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
                         if(expanded)
                         {
                             DrawCharacterTravel(c);
@@ -222,9 +223,9 @@ public sealed partial class Plugin
                                 var live=observed?.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
                                 var saved=cache?.Data.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
                                 var rank=live?.Rank??saved?.Rank??0;var returns=live?.ReturnTime??saved?.ReturnTime??0;
-                                var subStatus=SubmarineAttention.Evaluate([returns],[live?.NeedsRepair],supply,null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve);
+                                var subStatus=SubmarineAttention.Evaluate([returns],[live?.NeedsRepair],supply,null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve,status.Chest);
                                 var subOpen=VoyageModeBar($"{name} · R{rank} · {VoyageTimer(returns)}",$"sub-{name}",subStatus.Level,subStatus.VoyageComplete,c.FcId,[name],out var subIconHovered);
-                                if(!subIconHovered && ImGui.IsItemHovered())ImGui.SetTooltip(subStatus.Text+"\nExpand for parts and voyage details.");
+                                if(!subIconHovered && ImGui.IsItemHovered())ImGui.SetTooltip(subStatus.Text+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+"\nExpand for parts and voyage details.");
                                 if(!subOpen)continue;
                                 DrawVoyageOrder(c.FcId,name);
                                 if (ImGui.SmallButton("Open voyage planner"))
