@@ -123,6 +123,7 @@ public sealed partial class Plugin
         }
         if(deliveryRun.Length>0&&config.PairingKey!=deliveryPairing){ResetRoundApproach();if(itemTrade.Running)StopItemTrade("Pairing changed.");deliveryRun="";deliveryNotice="Delivery stopped: pairing changed.";return;}
         if(deliveryRun.Length>0&&!deliveryReturning&&deliveryLastContact!=default&&now-deliveryLastContact>TimeSpan.FromSeconds(15)){ResetRoundApproach();deliveryMustReconcile=true;CancelAssignedLogin("Delivery connection lost.");if(itemTrade.Running)StopItemTrade("Delivery connection lost.");if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");deliveryTrip="";}deliveryNotice="Connection lost · delivery paused until both clients reconcile.";}
+        UpdateMenuDelivery(now);
         if(deliveryRequest!=null||config.PairingKey.Length!=64)return;
 
         var session=deliverySessions.FirstOrDefault(s=>s.Id==deliveryRun);
@@ -158,7 +159,7 @@ public sealed partial class Plugin
                 try{if(now>=deliveryTick){deliveryTick=now.AddMilliseconds(500);TickItemDelivery(session,member,now);}}catch(Exception e){PauseItemDelivery(session,e.Message);}if(deliveryRequest!=null)return;
             }
         }
-        if(now>=deliveryPoll&&(deliveryWindow?.IsOpen==true||deliveryRun.Length>0)){deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);deliveryPoll=now.AddSeconds(deliveryRun.Length>0?2:10);}
+        if(now>=deliveryPoll&&(deliveryWindow?.IsOpen==true||deliveryRun.Length>0||menuDelivery!=null)){deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);deliveryPoll=now.AddSeconds(deliveryRun.Length>0?2:10);}
     }
     private void TickItemDelivery(DeliverySession s,DeliveryMember member,DateTimeOffset now)
     {
