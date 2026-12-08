@@ -27,6 +27,13 @@ internal static class TerritoryGeometryTests
         if(!CanCoast(new(3,0,0),120) || CanCoast(new(6.5f,0,0),120) ||
             CanCoast(new(3,0,1),120) || CanCoast(new(3,0,0),500))
             throw new Exception("Terrain streaming must respect the last live flight sweep.");
+        var climb=FlightNavigationPolicy.InputAxes(0,new(0,5,0),true);
+        var descent=FlightNavigationPolicy.InputAxes(0,new(0,-1.5f,0),false);
+        if(climb.Z!=1 || MathF.Abs(climb.Y-MathF.PI/2)>.001f || descent.Z!=.5f || descent.Y>=0)
+            throw new Exception("Pitch controls climb and descent while drive controls speed.");
+        if(!FlightNavigationPolicy.StalledClimb(new(213.25f,49.49f,143.97f),new(213.25f,54.71f,143.97f)) ||
+            FlightNavigationPolicy.StalledClimb(start,end) || FlightNavigationPolicy.StalledClimb(end,end-Vector3.UnitY*4))
+            throw new Exception("Only stalled vertical climbs should favor level cruise.");
         var flightProgress=new FlightWaypointProgress();
         if(!flightProgress.Advanced(new(4,0,0),start) || flightProgress.Advanced(new(0,0,4),start) ||
             flightProgress.Advanced(new(-4,0,0),start) || !flightProgress.Advanced(new(-3,0,0),start) ||

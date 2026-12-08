@@ -153,6 +153,15 @@ internal static class FlightNavigationPolicy
         return progress>=0 && progress<length-1 &&
             Vector3.DistanceSquared(position,start+progress*direction)<=.15f*.15f;
     }
+    public static Vector3 InputAxes(float relativeHeading,Vector3 delta,bool throughPoint){
+        // Pitch carries the vertical component. Scaling drive by horizontal
+        // distance a second time would drop thrust during a vertical climb.
+        float drive=throughPoint?1f:Math.Clamp(delta.Length()/3,.15f,1);
+        float pitch=MathF.Atan2(delta.Y,new Vector2(delta.X,delta.Z).Length());
+        return new(MathF.Sin(relativeHeading)*drive,pitch,MathF.Cos(relativeHeading)*drive);
+    }
+    public static bool StalledClimb(Vector3 position,Vector3 target)=>
+        target.Y-position.Y>1 && CollisionRouteSearch.Horizontal(position,target)<1;
     public static bool Prefer(bool allowed,bool enabled,bool requested,float distance)=>allowed&&enabled&&(requested||distance>=80);
     public static bool Arrived(Vector3 position,Vector3 goal,float range)=>CollisionRouteSearch.Horizontal(position,goal)<=MathF.Max(.5f,range)&&MathF.Abs(position.Y-goal.Y)<=1;
     public static bool CanSupply(float forward,float left,float up,float turn)=>float.IsFinite(forward)&&float.IsFinite(left)&&float.IsFinite(up)&&float.IsFinite(turn)&&forward==0&&left==0&&up==0&&turn==0;

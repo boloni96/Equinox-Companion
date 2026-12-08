@@ -54,13 +54,11 @@ public sealed partial class Plugin
             var cameras=CameraManager.Instance();var camera=cameras==null?null:(FFXIVClientStructs.FFXIV.Client.Game.Camera*)cameras->GetActiveCamera();if(camera==null)return;
             var legacy=MarketGameConfig.UiControl.TryGetUInt("MoveMode",out var mode)&&mode==1;
             var reference=legacy?camera->DirH+MathF.PI:player.Rotation;
-            var delta=flightTarget-player.Position;var horizontal=new Vector2(delta.X,delta.Z).Length();
+            var delta=flightTarget-player.Position;
             if(usingCheckedFlight && !FlightNavigationPolicy.CanContinueChecked(player.Position,checkedFlightStart,checkedFlightEnd,DateTimeOffset.UtcNow-checkedFlightAt))return;
             var throughPoint=flightPhase=="cruise" && flightPath!=null &&  (flightWaypoint<flightPath.Length-1 || flightContinuation?.Path is {Length:>1});
-            var approachSpeed=throughPoint?1f:Math.Clamp(delta.Length()/3,.15f,1);
-            var speed=approachSpeed*Math.Clamp(horizontal/MathF.Max(.01f,delta.Length()),0,1);
-            input->Left=MathF.Sin(heading-reference)*speed;input->Forward=MathF.Cos(heading-reference)*speed;
-            input->Up=MathF.Atan2(delta.Y,horizontal);
+            var axes=FlightNavigationPolicy.InputAxes(heading-reference,delta,throughPoint);
+            input->Left=axes.X;input->Forward=axes.Z;input->Up=axes.Y;
         }catch{flightFailed=true;flightLease.Revoke();}
     }
     private void StopIndependentFlight(){
@@ -75,16 +73,18 @@ public sealed partial class Plugin
         independentNavigationRun=Guid.NewGuid().ToString("N");
         independentGoal=flightGoal=goal;flightLanding=default;flightRange=range;flightCharacter=Player.ContentId;flightTerritory=Client.TerritoryType;
         independentCharacter=flightCharacter;independentTerritory=flightTerritory;independentArrived=false;independentLastWalkFailure=independentWalkFailure="";
-        retryFlightMemoryAt=flightRecheckAt=flightGeometrySince=default;flightUsingMemory=false;
+        retryFlightMemoryAt=preferLevelCruiseUntil=flightRecheckAt=flightGeometrySince=default;flightUsingMemory=false;
         flightRecoveryDistance=Vector3.Distance(self.Position,goal);
         flightStarted=flightProgressAt=now;flightActionAt=default;flightActions=0;flightRecovery.Reset();flightWaypointProgress.Reset();
         flightPhase=Conditions[ConditionFlag.InFlight]?"plan":"mount";independentWalkStatus="Preparing flight · checking mount and take-off";return true;
     }
+    private DateTimeOffset preferLevelCruiseUntil;
     private Vector3 CruiseDestination(Vector3 origin)
     {
         var horizontal=flightGoal-origin;
         horizontal.Y=0;
         var next=origin+Vector3.Normalize(horizontal)*40;
+        if(DateTimeOffset.UtcNow<preferLevelCruiseUntil)return next;
         next.Y=MathF.Max(origin.Y,MathF.Min(origin.Y+12,flightGoal.Y+12));
         if(SurfaceMap is {} surface){
             for(var step=1;step<=5;step++)
@@ -297,7 +297,11 @@ public sealed partial class Plugin
             if(remainingDistance+8<=flightRecoveryDistance){
                 flightRecoveryDistance=remainingDistance;flightEscapeCount=0;flightRecovery.Reset();
             }
-            if(!flightCollision.Clear(self.Position,flightTarget)||now-flightProgressAt>TimeSpan.FromSeconds(4)){
+            var legClear=flightCollision.Clear(self.Position,flightTarget);
+            if(!legClear || now-flightProgressAt>TimeSpan.FromSeconds(4)){
+                if(legClear && flightPhase=="cruise" && !flightFinalApproach &&
+                    FlightNavigationPolicy.StalledClimb(self.Position,flightTarget))
+                    preferLevelCruiseUntil=now.AddSeconds(12);
                 checkedFlightAt=default;
                 RecordTravelPrompt("Flight leg rejected",new{run=independentNavigationRun,phase=flightPhase,
                     start=FollowTravelPosition.From(self.Position),target=FollowTravelPosition.From(flightTarget),
