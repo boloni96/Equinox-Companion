@@ -164,7 +164,13 @@ public sealed class CollisionRouteSearch
         if(Vector3.Distance(start,goal)>2048)throw new InvalidOperationException("Local route exceeds 2048 yalms; use travel first.");
         if(!collision.Ground(start,out origin)){Error="No walkable ground beneath the character.";return;}
         connectFloors=HasStackedFloors(collision,origin,goal);
-        if(connectFloors || layeredCrossing){this.roads=roads=null;streetGuide=null;}
+        if(connectFloors || layeredCrossing){
+            // A flat map cannot choose a deck. When the endpoints share a
+            // level, keep its road distances for ranking checked ground edges.
+            if(connectFloors)this.roads=null;
+            roads=null;
+            streetGuide=null;
+        }
         reverseGoal=origin;forward.Open.Enqueue(new(Address(origin),origin,0,null),0);
         // Start from the actual upper/lower destination floor too. Reverse edges
         // are validated in the direction the character will eventually walk.

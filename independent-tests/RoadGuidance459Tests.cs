@@ -20,6 +20,11 @@ internal static class RoadGuidance459Tests
         var origin=new Vector3(-700,0,-730);var destination=new Vector3(-700,0,-670);
         var route=restored.BuildRoute(origin,destination)??throw new Exception("Prepared road route missing");
         if(!route.Points.SequenceEqual(map.BuildRoute(origin,destination)!.Points))throw new Exception("Restored road alignment changed");
+        var bridge=new CollisionRouteSearch(new OpenFloor(),origin,destination,1,roads:route,layeredCrossing:true);
+        for(var tick=0;tick<500 && !bridge.Finished;tick++)bridge.Advance(50,512);
+        var diagnostic=bridge.DiagnosticSnapshot();
+        if(bridge.Path==null || !diagnostic.RoadGuided || diagnostic.RoadSeedPoints!=0)
+            throw new Exception("A layered crossing needs road guidance while finding a physically connected path.");
         using var unexpected=new ManualResetEventSlim();
         var walker=new CollisionRouteSearch(new OpenFloor(),origin,destination,1,roads:route,
             geometryGuide:_=>{unexpected.Set();return null;});
