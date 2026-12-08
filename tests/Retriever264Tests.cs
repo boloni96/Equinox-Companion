@@ -10,6 +10,9 @@ internal static class Retriever264Tests
         Check("600 finished ingots remain ingots",RetainerRetrieval.Expand([ingot],1,RetrievalMode.FinalItems,recipes).Single()==ingot);
         Check("explicit material expansion produces 1200 ore",RetainerRetrieval.Expand([ingot],1,RetrievalMode.AllMaterials,recipes).Single().Quantity==1200);
         Check("preset multiplier is applied once",RetainerRetrieval.Expand([ingot],4,RetrievalMode.FinalItems,recipes).Single().Quantity==2400);
+        Check("five thousand tanks fit one plan",RetainerRetrieval.Requested([ingot with{Quantity=1}],5000,false,recipes).Single().Quantity==5000);
+        Check("large multiplier survives preset import",RetainerRetrieval.Import(RetainerRetrieval.Export(new RetrievalPreset("Bulk",[ingot with{Quantity=1}]) with{Multiplier=5000}),x=>ingot).Multiplier==5000);
+        Reject("large product rejects without integer overflow",()=>RetainerRetrieval.Requested([ingot with{Quantity=100000}],100000,false,recipes));
         Check("same item rows combine",RetainerRetrieval.Combine([ingot,ingot]).Single().Quantity==1200);
         var p=new RetrievalPreset("Workshop",[ingot]);var decoded=RetainerRetrieval.Import(RetainerRetrieval.Export(p),x=>x=="1"?ingot:null);Check("preset roundtrip",decoded.Name==p.Name&&decoded.Items.SequenceEqual(p.Items));
         Check("whole-list text resolves exact items",RetainerRetrieval.Import("600x Cobalt Ingot\n20x Cobalt Ingot",x=>x=="Cobalt Ingot"?ingot:null).Items.Single().Quantity==620);

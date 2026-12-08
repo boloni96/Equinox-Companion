@@ -73,8 +73,8 @@ internal static class RetainerRetrieval
     }
     internal static RetrievalEntry[] Requested(IEnumerable<RetrievalEntry> entries,int multiplier,bool includesSubcrafts,IReadOnlyDictionary<uint,RetrievalRecipe[]> recipes)
     {
-        if(multiplier is <1 or >999)throw new ArgumentException("Multiplier must be 1–999.");
-        var listed=Combine(entries.Select(e=>e with{Quantity=checked(e.Quantity*multiplier)}));
+        if(multiplier is <1 or >MaxQuantity)throw new ArgumentException("Multiplier must be 1–1,000,000.");
+        var listed=Combine(entries.Select(e=>e with{Quantity=e.Quantity is <1 or >MaxQuantity || (long)e.Quantity*multiplier>MaxQuantity ? throw new ArgumentException($"Requested quantity for {e.Name} must be between 1 and {MaxQuantity:N0}.") : e.Quantity*multiplier}));
         if(!includesSubcrafts)return listed;
         // Explicit opt-in: listed intermediate outputs are consumed by the other listed recipes.
         // Preserve any surplus as a requested output; do not infer intent from a list title.
@@ -148,7 +148,7 @@ internal static class RetainerRetrieval
     internal static RetrievalPreset Import(string text,Func<string,RetrievalEntry?> resolve, Func<uint[]>? protectedItems = null)
     {
         if(text.Length>2_000_000)throw new ArgumentException("Import is limited to 2,000,000 characters.");
-        if(text.TrimStart().StartsWith('{')){using var doc=JsonDocument.Parse(text);var root=doc.RootElement;if(root.TryGetProperty("EntrustItems",out _))return EntrustSelection.Import(root,resolve,protectedItems);if(root.GetProperty("Format").GetString()!="EquinoxRetrieval"||root.GetProperty("Version").GetInt32()!=1)throw new ArgumentException("Unsupported preset format.");var p=root.GetProperty("List").Deserialize<RetrievalPreset>()??throw new ArgumentException("Missing list.");if(string.IsNullOrWhiteSpace(p.Name)||p.Name.Length>100)throw new ArgumentException("List name must be 1–100 characters.");if(p.Multiplier is <1 or >999)throw new ArgumentException("Invalid preset multiplier.");return p with{Items=Combine(p.Items.Select(e=>{var found=resolve(e.ItemId.ToString())??throw new ArgumentException("Unknown item ID: "+e.ItemId);return e with{Name=found.Name};}))};}
+        if(text.TrimStart().StartsWith('{')){using var doc=JsonDocument.Parse(text);var root=doc.RootElement;if(root.TryGetProperty("EntrustItems",out _))return EntrustSelection.Import(root,resolve,protectedItems);if(root.GetProperty("Format").GetString()!="EquinoxRetrieval"||root.GetProperty("Version").GetInt32()!=1)throw new ArgumentException("Unsupported preset format.");var p=root.GetProperty("List").Deserialize<RetrievalPreset>()??throw new ArgumentException("Missing list.");if(string.IsNullOrWhiteSpace(p.Name)||p.Name.Length>100)throw new ArgumentException("List name must be 1–100 characters.");if(p.Multiplier is <1 or >MaxQuantity)throw new ArgumentException("Invalid preset multiplier.");return p with{Items=Combine(p.Items.Select(e=>{var found=resolve(e.ItemId.ToString())??throw new ArgumentException("Unknown item ID: "+e.ItemId);return e with{Name=found.Name};}))};}
         var parsed=MarketShopping.Parse(text);if(parsed.Errors.Length>0)throw new ArgumentException(string.Join("\n",parsed.Errors));
         return new("Imported list",Combine(parsed.Items.Select(e=>(resolve(e.Name)??throw new ArgumentException("Unknown or ambiguous item: "+e.Name)) with{Quantity=e.Quantity})));
     }

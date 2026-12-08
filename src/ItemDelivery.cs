@@ -25,7 +25,7 @@ public sealed partial class Plugin
     private DeliveryWindow? deliveryWindow;
     private readonly HttpClient itemDeliveryClient=new(){Timeout=TimeSpan.FromSeconds(15)};
     private static readonly JsonSerializerOptions DeliveryJson=new(JsonSerializerDefaults.Web);
-    private readonly string deliveryClientId=Guid.NewGuid().ToString("N");
+    private string deliveryClientId=Guid.NewGuid().ToString("N");
     private Task<DeliveryReply>? deliveryRequest;
     private DeliverySession[] deliverySessions=[];
     private string deliverySelected="",deliverySource="",deliveryRecipient="",deliveryIntermediary="",deliveryPreferred="",deliveryMateria="",deliveryItemsText="",deliveryNotice="",deliveryAccount="",deliveryRun="",deliveryPairing="",deliveryTrip="",deliveryTrade="",deliveryResumeGarden="";
@@ -50,18 +50,17 @@ public sealed partial class Plugin
     private void DrawItemDelivery()
     {
         if(!config.SyncEnabled||config.PairingKey.Length!=64){ImGui.TextWrapped("Pair both clients with the same Journal first.");return;}
+        DrawDeliveryRound();
         if(deliveryOpenCreate){ImGui.SetNextItemOpen(true);deliveryOpenCreate=false;}
         if(ImGui.CollapsingHeader("Create delivery")){
-            ImGui.BeginDisabled(deliveryRequest!=null||deliveryRun.Length>0);
+            ImGui.BeginDisabled(deliveryRequest!=null||deliveryRun.Length>0||deliveryRound!=null);
             DeliveryCharacterPicker("Supplier",ref deliverySource);DeliveryCharacterPicker("Recipient",ref deliveryRecipient);DeliveryCharacterPicker("Intermediary (same-account deliveries)",ref deliveryIntermediary);
             DeliveryHousePicker("Fallback meeting house",ref deliveryPreferred,false);DeliveryHousePicker("Materia fallback house",ref deliveryMateria,true);
             ImGui.TextWrapped("House priority: supplier, intermediary, recipient, then fallback. Cross-region handoffs use Materia houses. The chosen address is shared by both clients.");
             ImGui.InputTextMultiline("Items · e.g. 8x Potting Soil",ref deliveryItemsText,8000,new Vector2(-1,85));
             ImGui.TextDisabled("Exact NQ quantities · tradable items only · put supplies in bags before departure.");
             if(ImGui.Button("Create shared delivery")){
-                try{var parsed=MarketShopping.Parse(deliveryItemsText);if(parsed.Errors.Length>0)throw new InvalidOperationException(string.Join("; ",parsed.Errors));
-                    var sheet=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>(Dalamud.Game.ClientLanguage.English);
-                    var items=parsed.Items.Select(x=>{var row=sheet.FirstOrDefault(i=>i.Name.ToString().Equals(x.Name,StringComparison.OrdinalIgnoreCase));if(row.RowId<=1||row.IsUntradable)throw new InvalidOperationException("Unknown or untradable item: "+x.Name);return new DeliveryItem(row.RowId,false,x.Quantity);}).ToArray();
+                try{var items=ParseDeliveryItems(deliveryItemsText);
                     DeliveryPost(new{type="create",plan=new{source=deliverySource,recipient=deliveryRecipient,intermediary=deliveryIntermediary,preferredHouse=deliveryPreferred,materiaHouse=deliveryMateria,items}});
                 }catch(Exception e){deliveryNotice=e.Message;}
             }ImGui.EndDisabled();
@@ -73,15 +72,18 @@ public sealed partial class Plugin
         if(session!=null){
             ImGui.TextWrapped("Status: "+session.Status+(session.Reason.Length>0?" · "+session.Reason:""));
             foreach(var m in session.Members.Values)ImGui.TextDisabled($"{DeliveryCharacter(m.CharacterId)?.Name??"Switching character"} · {m.AccountKey} · {(DateTimeOffset.UtcNow-m.Seen).TotalSeconds:0}s ago");
-            ImGui.SetNextItemWidth(-1);if(ImGui.BeginCombo("This client's account",deliveryAccount.Length>0?deliveryAccount:"Select the account used by this client")){
+            ImGui.BeginDisabled(deliveryRound!=null);ImGui.SetNextItemWidth(-1);if(ImGui.BeginCombo("This client's account",deliveryAccount.Length>0?deliveryAccount:"Select the account used by this client")){
                 foreach(var account in session.Plan.AccountKeys){var name=DeliveryCharacters().Where(x=>x.Person.Id+"/"+x.Character.AccountId==account).Select(x=>x.Person.Name+" / "+x.Character.Account).FirstOrDefault()??account;if(ImGui.Selectable(name+"##"+account,deliveryAccount==account))deliveryAccount=account;}ImGui.EndCombo();}
+            ImGui.EndDisabled();
             ImGui.BeginDisabled(deliveryRequest!=null||!Player.IsLoaded||session.Stopped||session.Index>=session.Plan.Legs.Length);
+            ImGui.BeginDisabled(deliveryRound!=null);
             if(ImGui.Button(session.Members.ContainsKey(deliveryClientId)?"Activate this client":"Join & activate this client")){
                 var c=CurrentSharedCharacter();if(c==null||CurrentDeliveryAccount()!=deliveryAccount)deliveryNotice="Log in on the selected account first; no account number is guessed.";
                 else if(!config.EnableGilTrader)deliveryNotice="Enable Gil & Item Trader before starting delivery.";
                 else if(TraderRunning||retrievalRun.Running||organizeRunning||chestRunning||followSession.Armed)deliveryNotice="Finish or stop other trading, storage and follow actions first.";
                 else {deliveryRun=session.Id;deliveryPairing=config.PairingKey;deliveryTrip=deliveryTrade="";deliverySwitchRequested=false;deliveryMustReconcile=deliveryReturning=false;deliveryActionDeadline=DateTimeOffset.UtcNow.AddMinutes(15);if(gardenTendRoute!=null){deliveryResumeGarden=gardenTendBoard;StopTendAdventure("Paused for item delivery.");}DeliveryPost(new{type="join",id=session.Id,revision=session.Revision,clientId=deliveryClientId,accountKey=deliveryAccount,fingerprint=RememberLoadedLoginAccount(),characterId=c.Id,contentId=c.ContentId});}
             }
+            ImGui.EndDisabled();
             ImGui.SameLine();if(ImGui.Button("Stop both clients"))DeliveryPost(new{type="stop",id=session.Id,revision=session.Revision,clientId=deliveryClientId});
             if(session.Paused&&ImGui.Button("Reconcile bags & resume")){try{deliverySwitchRequested=false;deliveryActionDeadline=DateTimeOffset.UtcNow.AddMinutes(15);DeliveryPost(new{type="reconcile",id=session.Id,revision=session.Revision,clientId=deliveryClientId,legId=session.Plan.Legs[session.Index].Id,counts=DeliveryCounts(session.Plan.Legs[session.Index])});}catch(Exception e){deliveryNotice=e.Message;}}
             ImGui.EndDisabled();
@@ -89,7 +91,7 @@ public sealed partial class Plugin
                 foreach(var item in leg.Items)ImGui.TextUnformatted($"{item.Quantity} × {SearchItemName(item.ItemId)}");}
         }
         if(deliveryRun.Length>0&&ImGui.Button("Stop local delivery / return journey")){
-            CancelAssignedLogin("Stopped by you.");if(itemTrade.Running)StopItemTrade("Stopped by you.");
+            EndRound("Stopped by you.");CancelAssignedLogin("Stopped by you.");if(itemTrade.Running)StopItemTrade("Stopped by you.");
             if(deliveryTrip.Length>0||deliveryReturning){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");}
             deliveryRun=deliveryTrip=deliveryTrade=deliveryResumeGarden="";deliveryReturning=false;deliveryNotice="Local delivery stopped. The partner will pause when this client stops reporting.";
         }
@@ -110,19 +112,22 @@ public sealed partial class Plugin
     private void UpdateItemDelivery(DateTimeOffset now)
     {
         if(deliveryRequest?.IsCompleted==true){var reply=deliveryRequest.IsCompletedSuccessfully?deliveryRequest.Result:new DeliveryReply(null,null,"Delivery request failed.");deliveryRequest=null;
-            if(reply.Error.Length==0)deliveryLastContact=now;if(reply.Sessions!=null)deliverySessions=reply.Sessions;if(reply.Session!=null){deliverySessions=deliverySessions.Where(s=>s.Id!=reply.Session.Id).Append(reply.Session).ToArray();deliverySelected=reply.Session.Id;}if(reply.Error.Length>0)deliveryNotice=reply.Error;}
-        if(deliveryRun.Length>0&&config.PairingKey!=deliveryPairing){if(itemTrade.Running)StopItemTrade("Pairing changed.");deliveryRun="";deliveryNotice="Delivery stopped: pairing changed.";return;}
+            if(reply.Error.Length==0)deliveryLastContact=now;if(reply.Sessions!=null)deliverySessions=reply.Sessions;if(reply.Session!=null){deliverySessions=deliverySessions.Where(s=>s.Id!=reply.Session.Id).Append(reply.Session).ToArray();deliverySelected=reply.Session.Id;}if(reply.Error.Length>0)deliveryNotice=reply.Error;RoundReply(reply);}
+        if((deliveryRun.Length>0||deliveryRound!=null)&&config.PairingKey!=deliveryPairing){EndRound("Pairing changed.");if(itemTrade.Running)StopItemTrade("Pairing changed.");deliveryRun="";deliveryNotice="Delivery stopped: pairing changed.";return;}
         if(deliveryRun.Length>0&&!deliveryReturning&&deliveryLastContact!=default&&now-deliveryLastContact>TimeSpan.FromSeconds(15)){deliveryMustReconcile=true;CancelAssignedLogin("Delivery connection lost.");if(itemTrade.Running)StopItemTrade("Delivery connection lost.");if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");deliveryTrip="";}deliveryNotice="Connection lost · delivery paused until both clients reconcile.";}
         if(deliveryRequest!=null||config.PairingKey.Length!=64)return;
+        if(deliveryRound!=null&&deliveryRun.Length==0){JoinRoundSession(now);if(deliveryRequest!=null)return;}
         var session=deliverySessions.FirstOrDefault(s=>s.Id==deliveryRun);
         if(session!=null&&!session.Members.ContainsKey(deliveryClientId)){
-            CancelAssignedLogin("Delivery client reservation is no longer active.");if(itemTrade.Running)StopItemTrade("Delivery client reservation is no longer active.");
+            EndRound("Delivery client reservation is no longer active.");CancelAssignedLogin("Delivery client reservation is no longer active.");if(itemTrade.Running)StopItemTrade("Delivery client reservation is no longer active.");
             if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");}
             deliveryRun=deliveryTrip=deliveryTrade="";deliveryNotice="Join this delivery again to verify this client's account.";return;
         }
         if(session!=null&&session.Members.TryGetValue(deliveryClientId,out var member)){
             if(session.Status is "stopped" or "complete"){CancelAssignedLogin("Delivery ended.");
                 if(itemTrade.Running)StopItemTrade("Delivery ended.");
+                if(session.Status=="stopped")EndRound("Delivery stopped.");
+                if(session.Status=="complete"&&AdvanceDeliveryRound())return;
                 if(session.Status=="complete"&&(!Player.IsLoaded||Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)){
                     if(!deliveryReturning){
                         if(!Player.IsLoaded||nativeWorldTrip!=null||LifestreamBusy())return;
@@ -136,6 +141,7 @@ public sealed partial class Plugin
                 deliveryReturning=false;RequestStorageRefresh();deliveryRun=deliveryTrip=deliveryTrade="";
                 if(session.Status=="complete"&&deliveryResumeGarden.Length>0){var board=adventureBoards.FirstOrDefault(b=>b.Id==deliveryResumeGarden);deliveryResumeGarden="";if(board!=null)StartTendAdventure(board);}return;
             }
+
             if(deliveryMustReconcile){if(session.Status=="paused")deliveryMustReconcile=false;else{PauseItemDelivery(session,"Connection was lost. Reconcile both inventories before resuming.");return;}}
             if(now>=deliveryHeartbeat){var c=CurrentSharedCharacter();DeliveryPost(new{type="heartbeat",id=session.Id,revision=session.Revision,clientId=deliveryClientId,characterId=c?.Id??"",contentId=c?.ContentId??""});deliveryHeartbeat=now.AddSeconds(4);return;}
             if(session.Status=="paused"){CancelAssignedLogin("Delivery paused.");if(itemTrade.Running)StopItemTrade("Delivery partner paused or disconnected.");if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");}deliveryTrip=deliveryTrade="";return;}
@@ -143,14 +149,16 @@ public sealed partial class Plugin
                 try{if(now>=deliveryTick){deliveryTick=now.AddMilliseconds(500);TickItemDelivery(session,member,now);}}catch(Exception e){PauseItemDelivery(session,e.Message);}if(deliveryRequest!=null)return;
             }
         }
-        if(now>=deliveryPoll&&(deliveryWindow?.IsOpen==true||deliveryRun.Length>0)){deliveryRequest=DeliveryRequest(null,config.PairingKey);deliveryPoll=now.AddSeconds(2);}
+        if(now>=deliveryPoll&&(deliveryWindow?.IsOpen==true||deliveryRun.Length>0||deliveryRound!=null)){deliveryRequest=DeliveryRequest(null,config.PairingKey);deliveryPoll=now.AddSeconds(2);}
     }
     private void TickItemDelivery(DeliverySession s,DeliveryMember member,DateTimeOffset now)
     {
         if(s.Index>=s.Plan.Legs.Length)return;var leg=s.Plan.Legs[s.Index];var sending=member.AccountKey==leg.FromAccount;var cid=sending?leg.From:leg.To;var partner=DeliveryCharacter(sending?leg.To:leg.From)??throw new InvalidOperationException("Delivery partner is unavailable.");
         if(now>=deliveryActionDeadline)throw new InvalidOperationException("Delivery step timed out. Review travel or bags.");
         if(!Player.IsLoaded)return;
+        if(deliveryRound!=null && RememberLoadedLoginAccount()!=roundFingerprint)throw new InvalidOperationException("This client changed service accounts.");
         if(CurrentDeliveryAccount()!=member.AccountKey)throw new InvalidOperationException("This client is using a different account.");
+        if(deliveryRound!=null && (RoundAccount(cid)!=member.AccountKey || (sending && CurrentSharedCharacter()?.Id!=cid)))throw new InvalidOperationException("The assigned account or fixed carrier changed.");
         if(CurrentSharedCharacter()?.Id!=cid){
             if(deliverySwitchRequested){if(assignedLogin==null&&assignedLoginError.Length>0)throw new InvalidOperationException(assignedLoginError);return;}
             if(itemTrade.Running)throw new InvalidOperationException("Finish the active trade before switching characters.");
