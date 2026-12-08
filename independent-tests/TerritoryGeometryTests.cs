@@ -11,6 +11,14 @@ internal static class TerritoryGeometryTests
             Vector3 a=new(x,y,z), b=new(x+width,y,z), c=new(x+width,y+rise,z+length), d=new(x,y+rise,z+length);
             map.AddTriangle(a,b,c); map.AddTriangle(c,d,a);
         }
+        Strip(40,40,12,12,6);
+        var diagonal=map.FloorGuide(new(40,6,40),new(52,6,52));
+        if(diagonal==null || diagonal.Any(p=>p.X!=p.Z || p.Y!=6))
+            throw new Exception("Open diagonal bridge should follow its heading.");
+        Strip(60,60,2,2,6); Strip(62,62,2,2,6); Strip(60,60,4,4,0);
+        var bend=map.FloorGuide(new(62,6,60),new(64,6,62));
+        if(bend==null || !bend.Contains(new Vector3(62,6,62)))
+            throw new Exception("Do not clip a deck corner over a lower floor.");
         Strip(20,0,4,24,6); // Upper bridge with a perpendicular street beneath its middle.
         Strip(12,10,20,4,0);
         var north=new Vector3(22,6,0);var south=new Vector3(22,6,24);
