@@ -182,7 +182,7 @@ public sealed partial class Plugin
         if(s.Plan.Supply && !leg.Checked){
             deliveryNotice="Checking "+DeliveryCharacter(leg.To)?.Name+"’s bags and FC access.";
             if(sending || member.CharacterId!=cid)return;
-            var fcTeleport=leg.CheckEstate?RoundFcTeleport(now):true;
+            var fcTeleport=leg.CheckEstate && !AtReceiverEstate(RecipientFcAddress())?RoundFcTeleport(now):true;
             if(!fcTeleport.HasValue){deliveryNotice="Waiting to verify FC estate teleport on the recipient’s home World.";deliveryActionDeadline=now.AddMinutes(15);return;}
             DeliveryPost(new{type="checkBags",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,fcTeleport,counts=DeliveryCounts(leg)});
             return;
