@@ -16,7 +16,7 @@ internal static class WalkingPrefix479Tests
         for(var i=0;i<300&&prefix==null&&!search.Finished;i++){
             search.Advance(100,1);prefix=search.TakeVerifiedPrefix();
         }
-        if(prefix==null||prefix.Length<20||search.Finished)throw new Exception("A verified road section must become available before full route completion.");
+        if(prefix==null||prefix.Length!=7||search.Finished)throw new Exception("Publish the first six verified half-yalm steps while checking the rest of the road.");
         if(search.TakeVerifiedPrefix()!=null)throw new Exception("Transfer a verified prefix only once.");
         for(var i=1;i<prefix.Length;i++)if(!geometry.Traverse(prefix[i-1],prefix[i]))throw new Exception("Prefix contains an unchecked connection.");
         for(var i=0;i<500&&!search.Finished;i++)search.Advance(100,100);
