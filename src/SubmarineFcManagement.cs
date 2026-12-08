@@ -45,7 +45,7 @@ public sealed partial class Plugin
         foreach(var id in ids)
         {
             var listed=companies[id].OrderBy(m=>m.Person.Name).ThenBy(m=>m.Character.Name).ToArray();
-            var masters=listed.Where(m=>m.Character.FcMaster).ToArray();
+
             var house=houses[id].FirstOrDefault();
             var cached=view.Index.CompanyCaches.GetValueOrDefault(id);
             var name=new[]{view.Index.Direct.GetValueOrDefault(id)?.FcName,cached?.FcName,house?.FcName}.FirstOrDefault(n=>!string.IsNullOrWhiteSpace(n) && n!="Free Company" && n!=id)??$"FC {id}";
@@ -75,7 +75,10 @@ public sealed partial class Plugin
                 }
                 listed=listed.Concat(extra).Distinct().ToArray();
             }
-            var floaters=listed.Where(m=>!m.Character.FcMaster && (m.Character.FcMember==true ||
+            var owner=SharedHousePresentation.CompanyMaster(view.Roster!,id,world,name);
+            var masters=owner!=null?members.Where(m=>m.Character.Id==owner.Id).ToArray():listed.Where(m=>m.Character.FcMaster).ToArray();
+            listed=listed.Concat(masters).DistinctBy(m=>m.Character.Id).ToArray();
+            var floaters=listed.Where(m=>!masters.Contains(m) && !m.Character.FcMaster && (m.Character.FcMember==true ||
                 access?.Members.Any(o=>o.Id.Length>0 && m.Character.ContentId.Length>0?o.Id==m.Character.ContentId:o.Name==m.Character.Name)==true ||
                 SharedCharacterGrouping.Group(m.Character)=="Floaters")).ToArray();
             if(masters.Length!=1)

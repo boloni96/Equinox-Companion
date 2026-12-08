@@ -93,7 +93,7 @@ public sealed partial class Plugin
     private static int HouseDisplayOrder(string type) => type == "Private house" ? 0 : type == "Free Company house" ? 1 : 2;
     private static string BandLabel(HousingBand? band) => band switch {
         HousingBand.Recent => "Recent (0–7 days)", HousingBand.Warning => "8–30 days", HousingBand.Urgent => "31–45 days",
-        HousingBand.Overdue => "DEMOLISHED? — estimate", HousingBand.Unknown => "Entry unknown / paused", _ => "No house recorded"
+        HousingBand.Overdue => "DEMOLISHED? — estimate", HousingBand.Unknown => "No eligible entry recorded", _ => "No house recorded"
     };
     private static (string Text, HousingBand Band) EntryHover(string type, int ward, int plot, DateTimeOffset? entry, DateTimeOffset now, bool paused = false)
         => ($"{(type == "Private house" ? "Private" : "FC")} · W{ward} P{plot} — Last eligible entry: {(entry is { } at ? DisplayTime.Local(at) : "Unknown")}", paused ? HousingBand.Unknown : HousingStatus.Band(entry, now));
@@ -220,7 +220,7 @@ public sealed partial class Plugin
                     firstEstate = false;
                     var label = HouseLabel(h);
                     var band=h.Paused?HousingBand.Unknown:HousingStatus.Band(h.LastEntry,now);
-                    ImGui.TextColored(BandColour(band),$"[{label}] {(string.IsNullOrWhiteSpace(h.Name)?"Estate name unknown":h.Name)} · {BandLabel(band)}");
+                    ImGui.TextColored(BandColour(band),$"[{label}] {(string.IsNullOrWhiteSpace(h.Name)?"Estate name unknown":h.Name)} · {(h.Paused?"Demolition marked suspended":BandLabel(band))}");
                     if(ImGui.IsItemHovered())
                     {
                         ImGui.BeginTooltip();

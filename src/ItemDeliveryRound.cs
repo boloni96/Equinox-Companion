@@ -20,15 +20,18 @@ public sealed partial class Plugin
         .Where(x => x.Character.Id == id && x.Character.AccountId.Length > 0)
         .Select(x => x.Person.Id + "/" + x.Character.AccountId).FirstOrDefault() ?? "";
 
+    private readonly Dictionary<string,DeliveryItem[]> deliveryManifestCache=[];
     private DeliveryItem[] ParseDeliveryItems(string text)
     {
+        if(deliveryManifestCache.TryGetValue(text,out var cached))return cached;
         var parsed = MarketShopping.Parse(text);
         if (parsed.Errors.Length > 0) throw new InvalidOperationException(string.Join("\n", parsed.Errors));
         var names = parsed.Items.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sheet = DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>(Dalamud.Game.ClientLanguage.English);
         var items = sheet.Where(row => row.RowId > 1 && !row.IsUntradable && names.Contains(row.Name.ToString()))
             .ToLookup(row => row.Name.ToString(), StringComparer.OrdinalIgnoreCase);
-        return parsed.Items.Select(x => items[x.Name].ToArray() is [var row]
+        if(deliveryManifestCache.Count>=12)deliveryManifestCache.Clear();
+        return deliveryManifestCache[text]=parsed.Items.Select(x => items[x.Name].ToArray() is [var row]
             ? new DeliveryItem(row.RowId, false, x.Quantity)
             : throw new InvalidOperationException("Unknown, ambiguous or untradable item: " + x.Name)).ToArray();
     }
@@ -86,15 +89,14 @@ public sealed partial class Plugin
             ImGui.EndCombo();
         }
         ImGui.InputTextWithHint("##roundSearch","Character, world, FC name or FC ID",ref roundSearch,100);
-        var owners=roster.Where(x=>x.Character.FcMaster && x.Character.FcMember!=false && x.Character.FcId is not ("" or "0"))
-            .ToLookup(x=>(x.Character.World,x.Character.FcId),x=>x.Person.Id);
         var houses=roster.SelectMany(x=>x.Character.Houses).Concat(config.SharedRoster?.GardenHouses??[])
             .Where(h=>h.Type=="Free Company house" && h.FcId is not ("" or "0")).ToLookup(h=>(h.World,h.FcId),h=>h.FcName);
         recipients=recipients.Where(c=>{
             var fc=(c.World,c.FcId);
-            var ids=owners[fc].Distinct().Take(2).ToArray();
+            var owner=roundOwner==""?null:PairedMasterId(c.FcId,c.World);
+            var person=owner==null?"?":roster.FirstOrDefault(x=>x.Character.Id==owner).Person?.Id??"?";
             return (roundGroup=="" || SharedCharacterGrouping.Group(c)==roundGroup)
-                && (roundOwner=="" || roundOwner==(ids.Length==1?ids[0]:"?"))
+                && (roundOwner=="" || roundOwner==person)
                 && (roundSearch.Length==0 || new[]{c.Name,c.World,c.FcId}.Concat(houses[fc]).Any(t=>t.Contains(roundSearch,StringComparison.OrdinalIgnoreCase)));
         }).ToArray();
         if (ImGui.SmallButton("Select all shown")) roundRecipients.UnionWith(recipients.Select(c => c.Id));
@@ -128,16 +130,17 @@ public sealed partial class Plugin
         ImGui.Checkbox("Skip floaters without FC estate teleport",ref roundCheckEstate);
         ImGui.TextDisabled(roundTopUp?"Only missing amounts are traded.":"Each recipient gets the listed amounts.");
         var targets = recipients.Where(c => roundRecipients.Contains(c.Id)).ToArray();
+        if(targets.Length>0){
+            try{
+                DrawDeliveryTotals(targets.Select(c=>(c.Id,RoundItems(c),roundTopUp)),true);
+            }catch(Exception e){ImGui.TextWrapped(e.Message);}
+        }
         if (ImGui.Button($"Start carrier · {targets.Length} recipients"))
         {
             try
             {
                 if (current == null || targets.Length == 0) throw new InvalidOperationException("Choose the receiving account and its characters.");
-                var stops = targets.GroupBy(SharedCharacterGrouping.Group).SelectMany(g =>
-                {
-                    var items = ParseDeliveryItems(g.Key switch { "Floaters" => floaterSupplies, "Regulars" => regularSupplies, _ => otherSupplies });
-                    return g.Select(c => new RoundStop(c.Id, items,roundCheckEstate && g.Key=="Floaters"));
-                }).ToArray();
+                var stops=targets.Select(c=>new RoundStop(c.Id,RoundItems(c),roundCheckEstate && SharedCharacterGrouping.Group(c)=="Floaters")).ToArray();
                 CheckRoundClient();
                 roundAction = "create";
                 DeliveryPost(new {type="createSupplyRound", supplyProtocol=1, plan=new {source=current.Id, stops, topUp=roundTopUp}, clientId=deliveryClientId,
@@ -146,6 +149,59 @@ public sealed partial class Plugin
             catch (Exception e) { deliveryNotice = e.Message; }
         }
         ImGui.EndDisabled();
+    }
+
+    private DeliveryItem[] RoundItems(SharedCharacter c)=>ParseDeliveryItems(SharedCharacterGrouping.Group(c) switch{
+        "Floaters"=>floaterSupplies,"Regulars"=>regularSupplies,_=>otherSupplies});
+
+    private DateTimeOffset roundStockRefresh;
+    private ulong roundStockActor;
+    private bool roundStockCarrier;
+    private Dictionary<TradeItemKey,int>? roundStock;
+    private Dictionary<string,SharedSubmarineSupplies> roundSupplyReadings=[];
+    private readonly Dictionary<uint,int> roundReserved=[];
+    private void DrawDeliveryTotals(IEnumerable<(string Recipient,DeliveryItem[] Items,bool UncheckedTarget)> rows,bool carrier)
+    {
+        var now=DateTimeOffset.UtcNow;
+        if(roundStockCarrier!=carrier || roundStockActor!=Player.ContentId || now>=roundStockRefresh){
+            roundStockCarrier=carrier;roundStockActor=Player.ContentId;roundStockRefresh=now.AddSeconds(3);
+            roundStock=null;roundReserved.Clear();
+            if(Player.IsLoaded && carrier){
+                try{roundStock=ItemTradePlan.BagCounts(ReadItemTradeBags().Where(b=>b.Tradable));}
+                catch(InvalidOperationException){ }
+            }
+            roundSupplyReadings=SubmarineSupplyRecords();
+        }
+        var totals=new Dictionary<TradeItemKey,(long Max,long Estimate,int Unknown,bool Pending)>();
+        foreach(var (recipient,items,uncheckedTarget) in rows){
+            roundSupplyReadings.TryGetValue(recipient,out var reading);
+            foreach(var item in items){
+                var key=new TradeItemKey(item.ItemId,item.Hq);
+                var t=totals.GetValueOrDefault(key);
+                int? seen=reading==null || !SubmarineSupplyStatus.Valid(reading.Data)?null:item.ItemId switch{
+                    10155=>reading.Data.Ceruleum,10373=>reading.Data.RepairKits,_=>null};
+                t.Max+=item.Quantity;
+                t.Estimate+=uncheckedTarget?Math.Max(0,item.Quantity-(seen??0)):item.Quantity;
+                if(uncheckedTarget && seen==null)t.Unknown++;
+                t.Pending|=uncheckedTarget;totals[key]=t;
+            }
+        }
+        if(totals.Count==0)return;
+        ImGui.Separator();ImGui.TextUnformatted("Supply totals");
+        foreach(var (key,t) in totals){
+            string need=t.Pending?$"up to {t.Max:N0}":$"{t.Max:N0} needed";
+            if(t.Pending && t.Unknown==0)need+=$" · last bag counts suggest {t.Estimate:N0}";
+            else if(t.Unknown>0)need+=$" · {t.Unknown} without bag counts";
+            string stock="";
+            if(carrier && roundStock!=null){
+                if(!roundReserved.TryGetValue(key.Item,out int reserve))roundReserved[key.Item]=reserve=GardenDeliveryReserve(key.Item);
+                int have=roundStock.GetValueOrDefault(key);
+                int available=Math.Max(0,have-reserve);
+                string result=available>=t.Max?"Enough for all":t.Pending?$"{t.Max-available:N0} below maximum":$"Short {t.Max-available:N0}";
+                stock=$" · bags {have:N0}"+(reserve>0?$" ({reserve:N0} reserved)":"")+" · "+result;
+            }else if(carrier)stock=" · carrier bags unavailable";
+            ImGui.TextWrapped($"{SearchItemName(key.Item)} · {need}{stock}");
+        }
     }
 
     private void CheckRoundClient()
@@ -184,6 +240,8 @@ public sealed partial class Plugin
             ImGui.SameLine();ImGui.TextWrapped((leg.TopUp?"Target · ":"")+label.Items);
             if(leg.TopUp && leg.Checked && n==s.Index && leg.Items.Length>0)ImGui.TextDisabled("To trade · "+string.Join(", ",leg.Items.Select(i=>$"{i.Quantity} × {SearchItemName(i.ItemId)}")));
         }
+        if(s.Index<s.Plan.Legs.Length)
+            DrawDeliveryTotals(s.Plan.Legs.Skip(s.Index).Select(l=>(l.To,l.Items,l.TopUp&&!l.Checked)),CurrentSharedCharacter()?.Id==s.Plan.Source);
         if (s.Reason is {Length:>0} && s.Status is "paused" or "stopped") ImGui.TextWrapped(s.Reason);
         if (s.Status is "complete" or "stopped") return;
         ImGui.BeginDisabled(DeliveryWriting);

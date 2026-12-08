@@ -19,7 +19,7 @@ public sealed partial class Plugin
         if(hovered){ImGui.BeginTooltip();ImGui.PushTextWrapPos(ImGui.GetFontSize()*28);
             ImGui.TextUnformatted(fc?"FC House · "+house.FcName:"Private House · "+house.OwnerName);
             ImGui.TextWrapped(house.Name+" · "+house.World+" · "+house.District+$" W{house.Ward} P{house.Plot}");
-            ImGui.TextColored(BandColour(band),BandLabel(band));
+            ImGui.TextColored(BandColour(band),house.Paused?"Demolition marked suspended":BandLabel(band));
             ImGui.TextWrapped(HouseShortcutSelection.Checked(house,now)?"Checked · qualifying interior visit within the last 7 days":"Unchecked · no qualifying interior visit in the last 7 days");
             ImGui.TextWrapped(house.LastEntry is {} last?$"Last qualifying entry: {DisplayTime.Local(last)}\n45-day estimate: {DisplayTime.Local(last.AddDays(45))}":"No qualifying entry recorded.");
             ImGui.TextWrapped(house.Paused?"Demolition marked suspended in Journal.":fc?"A linked FC member must enter the interior. Touching the placard does not reset the timer.":"The private owner must enter the interior. Touching the placard does not reset the timer.");
