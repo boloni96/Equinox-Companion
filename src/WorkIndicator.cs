@@ -134,7 +134,7 @@ public sealed partial class Plugin
         var work=CurrentIndicatorWork();
         if(!workIndicatorPreview&&(!config.WorkIndicatorEnabled||work==null)){workIndicatorDragging=false;return;}
         var preview=work==null&&workIndicatorPreview;
-        var viewport=ImGui.GetMainViewport();var size=Math.Clamp(config.WorkIndicatorSize,80,220)*(HelperInCutscene() ? .5f : 1f);var bounds=new Vector2(size,size+ImGui.GetTextLineHeight()+7);
+        var viewport=ImGui.GetMainViewport();var size=Math.Clamp(config.WorkIndicatorSize,80,220);var bounds=new Vector2(size,size+ImGui.GetTextLineHeight()+7);
         var area=viewport.Size;var origin=viewport.Pos;
         var pos=new Vector2(config.WorkIndicatorX<0?(area.X-size)/2:config.WorkIndicatorX,config.WorkIndicatorY<0?35:config.WorkIndicatorY);
         pos=Vector2.Clamp(pos,Vector2.Zero,Vector2.Max(Vector2.Zero,area-bounds));
