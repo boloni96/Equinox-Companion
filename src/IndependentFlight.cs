@@ -23,6 +23,7 @@ public sealed partial class Plugin
     private int flightEscapeCount;
     private bool flightUsedMap,flightMapRejected,flightCruiseSearch;
     private int flightPlanClimbs;
+    private DateTimeOffset flightRecheckAt, flightGeometrySince;
     private Vector3? flightRecoveryPoint;
     private Vector3[]? flightPath;private int flightWaypoint;
     private Vector3 flightGoal,flightLanding,flightTarget,flightLastProgress;
@@ -70,7 +71,7 @@ public sealed partial class Plugin
         independentNavigationRun=Guid.NewGuid().ToString("N");
         independentGoal=flightGoal=goal;flightLanding=default;flightRange=range;flightCharacter=Player.ContentId;flightTerritory=Client.TerritoryType;
         independentCharacter=flightCharacter;independentTerritory=flightTerritory;independentArrived=false;independentLastWalkFailure=independentWalkFailure="";
-        retryFlightMemoryAt=default;flightUsingMemory=false;
+        retryFlightMemoryAt=flightRecheckAt=flightGeometrySince=default;flightUsingMemory=false;
         flightRecoveryDistance=Vector3.Distance(self.Position,goal);
         flightStarted=flightProgressAt=now;flightActionAt=default;flightActions=0;flightRecovery.Reset();flightLastProgress=self.Position;
         flightPhase=Conditions[ConditionFlag.InFlight]?"plan":"mount";independentWalkStatus="Preparing flight · checking mount and take-off";return true;
@@ -187,6 +188,9 @@ public sealed partial class Plugin
                 if(flightPhase=="land"&&FlightNavigationPolicy.Arrived(self.Position,flightLanding,1.5f)){flightPhase="dismount";flightActionAt=default;flightActions=0;return;}
                 throw new InvalidOperationException("Flight ended before the landing point was reached.");
             }
+            if(!GameWalkingCollision.Available())throw new CollisionGeometryLoadingException();
+            flightGeometrySince=default;
+            if(now<flightRecheckAt){flightProgressAt=now;return;}
             if(flightPhase=="plan"){
                 ClearFlightContinuation();
                 if(flightSearch==null){
@@ -236,6 +240,11 @@ public sealed partial class Plugin
                     Vector3[] offsets=[new(0,6,0),new(4,4,0),new(-4,4,0),new(0,4,4),new(0,4,-4),
                         new(0,2,0),new(2,1,0),new(-2,1,0),new(0,1,2),new(0,1,-2)];
                     var escape=offsets.FirstOrDefault(offset=>flightCollision.Clear(self.Position,self.Position+offset));
+                    if(escape==Vector3.Zero && flightRecovery.Try(self.Position)){
+                        flightSearch=null;flightRecheckAt=now.AddMilliseconds(750);
+                        independentWalkStatus="Rechecking flight clearance from the current position";
+                        return;
+                    }
                     if(flightPlanClimbs>=4 || escape==Vector3.Zero)
                         throw new InvalidOperationException("Flight could not find a clear corridor or another safe detour.");
                     flightPlanClimbs++;
@@ -284,6 +293,10 @@ public sealed partial class Plugin
                 flightRecoveryDistance=remainingDistance;flightEscapeCount=0;flightRecovery.Reset();
             }
             if(!flightCollision.Clear(self.Position,flightTarget)||now-flightProgressAt>TimeSpan.FromSeconds(4)){
+                RecordTravelPrompt("Flight leg rejected",new{run=independentNavigationRun,phase=flightPhase,
+                    start=FollowTravelPosition.From(self.Position),target=FollowTravelPosition.From(flightTarget),
+                    reason=flightCollision.LastProbe.Length==0?"No movement progress":flightCollision.LastProbe,
+                    hit=flightCollision.LastHit is {} hit?FollowTravelPosition.From(hit):null,flightUsedMap,flightUsingMemory});
                 if(flightUsingMemory){
                     retryFlightMemoryAt=now.AddSeconds(10);flightUsingMemory=false;
                     ClearFlightContinuation();flightPath=null;flightPhase="plan";flightProgressAt=now;return;
@@ -296,11 +309,14 @@ public sealed partial class Plugin
                 if(!flightRecovery.Try(self.Position))throw new InvalidOperationException("Flight remained blocked after four route checks.");
                 // Gain clearance before attempting the same horizontal corridor again.
                 if(flightEscapeCount>=4)throw new InvalidOperationException("Could not reconnect the flight corridor after four clearance detours.");
-                foreach(var offset in new[]{new Vector3(0,6,0),new Vector3(4,4,0),new Vector3(-4,4,0),new Vector3(0,4,4),new Vector3(0,4,-4)}){
+                if (!flightFinalApproach && FlightRouteSearch.LocalCruise(flightCollision,self.Position,flightGoal)?.Path is {} corridor)
+                    flightRecoveryPoint=corridor[^1];
+                else foreach(var offset in new[]{new Vector3(0,6,0),new Vector3(4,4,0),new Vector3(-4,4,0),new Vector3(0,4,4),new Vector3(0,4,-4)}){
                     if(!flightCollision.Clear(self.Position,self.Position+offset))continue;
                     flightRecoveryPoint=self.Position+offset;flightEscapeCount++;break;
                 }
-                flightPath=null;flightSearch=null;flightPhase="plan";flightProgressAt=now;return;
+                if(flightRecoveryPoint==null)flightRecheckAt=now.AddMilliseconds(750);
+                ClearFlightContinuation();flightPath=null;flightSearch=null;flightPhase="plan";flightProgressAt=now;return;
             }
             var delta=flightTarget-self.Position;var desired=MathF.Atan2(delta.X,delta.Z);
             flightHeading=WalkingSteering.SmoothHeading(flightHeading??desired,desired,(float)(now-flightHeadingAt).TotalSeconds);flightHeadingAt=now;
@@ -311,8 +327,15 @@ public sealed partial class Plugin
             independentFlightHook??=Interop.HookFromSignature<FlightInputRead>("E8 ?? ?? ?? ?? 0F B6 0D ?? ?? ?? ?? B8",IndependentFlightInput);
             if(!independentFlightHook.IsEnabled)independentFlightHook.Enable();
             flightLease.Arm(DateTimeOffset.UtcNow);independentMoving=independentPositionChanged=true;
-        }catch(CollisionGeometryLoadingException e){
-            StopIndependentWalk(e.Message,true);
+        }catch(CollisionGeometryLoadingException){
+            flightLease.Revoke();independentMoving=false;flightProgressAt=now;
+            if(flightGeometrySince==default){
+                flightGeometrySince=now;
+                RecordTravelPrompt("Flight waiting for terrain",new{run=independentNavigationRun,phase=flightPhase});
+            }
+            flightSearch=null;ClearFlightContinuation();
+            independentWalkStatus="Flight waiting for terrain to load";
+
         }catch(Exception e){
             RecordTravelPrompt("Flight stopped", new { run=independentNavigationRun, phase=flightPhase,
                 position=Objects.LocalPlayer is {} player ? FollowTravelPosition.From(player.Position) : null,

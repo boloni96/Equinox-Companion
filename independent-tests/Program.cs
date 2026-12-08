@@ -251,6 +251,9 @@ if (shelfPath is not { Length: 2 } || shelfPath[1].Y != shelfStart.Y ||
     Vector3.Distance(shelfPath[1], shelfGoal) >= Vector3.Distance(shelfStart, shelfGoal) ||
     FlightRouteSearch.LocalCruise(new NoAir(), shelfStart, shelfGoal) != null)
     throw new Exception("Follow clear level air toward the quest while respecting a blocked corridor.");
+if(FlightRouteSearch.LocalCruise(new ShortFlightGap(), shelfStart, shelfGoal)?.Path is not {Length:2} gap ||
+    Vector3.Distance(shelfStart,gap[1])>1.51f)
+    throw new Exception("Use the short clear flight segment when the longer checks fail.");
 var air=new FlightRouteSearch(new AirObstacle(),new(0,4,0),new(16,4,0));
 for(var i=0;i<100&&air.Path==null&&air.Error.Length==0;i++)air.Advance(100,10000);
 Check(air.Path!=null&&air.Path.Zip(air.Path.Skip(1)).All(p=>new AirObstacle().Clear(p.First,p.Second)),"flight detours around a solid obstacle with every edge checked");
@@ -311,6 +314,7 @@ sealed class EscortSlope(Vector3 start,Vector3 end):IWalkingCollision {
     public bool Traverse(Vector3 from,Vector3 to)=>Vector3.Distance(from,to)<1;
 }
 sealed class ShortClearAir:IFlightCollision {public bool Clear(Vector3 a,Vector3 b)=>Vector3.Distance(a,b)<=8;}
+sealed class ShortFlightGap:IFlightCollision {public bool Clear(Vector3 a,Vector3 b)=>Vector3.Distance(a,b)<=1.51f;}
 sealed class LevelAir:IFlightCollision {public bool Clear(Vector3 a,Vector3 b)=>a.Y==b.Y && Vector3.Distance(a,b)<=7;}
 sealed class NoAir:IFlightCollision {public bool Clear(Vector3 a,Vector3 b)=>false;}
 sealed class AirObstacle:IFlightCollision {
