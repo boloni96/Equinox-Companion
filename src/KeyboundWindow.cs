@@ -13,12 +13,12 @@ public sealed partial class Plugin
         InitializeKeyboundRunHistory();
         if(!config.KeyboundGoalDefaultsApplied){config.KeyboundUseJournalWishlist=true;config.KeyboundGoalDefaultsApplied=true;SaveConfiguration();}
         config.KeyboundRunInBackground=true;
-        keyboundWindow=new KeyboundToolWindow(this);windows.AddWindow(keyboundWindow);adventureCutsceneWindows.AddWindow(keyboundWindow);
+        keyboundWindow=new KeyboundToolWindow(this);windows.AddWindow(keyboundWindow);
         Framework.Update+=UpdateKeyboundBuying;
         eventCommandRegistered=Commands.AddHandler("/eqevents",new CommandInfo((_,_)=>OpenQuestEvents()){HelpMessage="Open active and upcoming events."});
         keyboundCommandRegistered=Commands.AddHandler("/eqkeybound",new CommandInfo((_,_)=>OpenKeybound()){HelpMessage="Open the optional Keybound Brawler typing tool."});
     }
-    private void DisposeKeybound(){if(adventureCutsceneWindows.Windows.Contains(keyboundWindow))adventureCutsceneWindows.RemoveWindow(keyboundWindow);Framework.Update-=UpdateKeyboundBuying;StopKeyboundBuying("Plugin unloaded","plugin-unload");StopKeybound("Plugin unloaded");TraceKeyboundRun("","plugin-unloaded","Plugin unloaded");FlushKeyboundRunHistory();if(eventCommandRegistered)Commands.RemoveHandler("/eqevents");if(keyboundCommandRegistered)Commands.RemoveHandler("/eqkeybound");}
+    private void DisposeKeybound(){Framework.Update-=UpdateKeyboundBuying;StopKeyboundBuying("Plugin unloaded","plugin-unload");StopKeybound("Plugin unloaded");TraceKeyboundRun("","plugin-unloaded","Plugin unloaded");FlushKeyboundRunHistory();if(eventCommandRegistered)Commands.RemoveHandler("/eqevents");if(keyboundCommandRegistered)Commands.RemoveHandler("/eqkeybound");}
     private void OpenKeybound(){if(RequireOptionalTool("Keybound Brawler"))keyboundWindow.IsOpen=true;}
     private sealed class KeyboundToolWindow:Window
     {

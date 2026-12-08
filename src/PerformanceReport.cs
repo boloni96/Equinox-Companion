@@ -36,7 +36,7 @@ public sealed partial class Plugin
     private object CapturePerformanceContext()
     {
         var work=CurrentIndicatorWork();
-        var open=windows.Windows.Concat(welcomeWindows.Windows).Concat(adventureCutsceneWindows.Windows)
+        var open=windows.Windows.Concat(welcomeWindows.Windows)
             .Where(w=>w.IsOpen).Select(w=>w.WindowName).Distinct().ToArray();
         static string Brief(string? s)=>s is null?"":s.Length<=240?s:s[..240];
         return new {

@@ -1153,29 +1153,15 @@ public sealed partial class Plugin : IDalamudPlugin
 
     private void DrawCore()
     {
-        // Dalamud's cutscene exception is plugin-wide; draw only selected controls here.
-        // Keep the same window instance/namespace, position and minimize behavior.
-        if (HelperInCutscene())
-        {
-            PauseShortcuts();
-            escapeRequested=false;
-            escapeWasDown=Keys[Dalamud.Game.ClientState.Keys.VirtualKey.ESCAPE];
-            using (new EquinoxAppearance(GoddessAppearance))
-            {
-                adventureCutsceneWindows.Draw();
-                DrawQuestCutsceneControls();
-                DrawWorkIndicator();
-                MeasureWork("Overlay: item popup",DrawPluginItemPopup);
-            }
-            return;
-        }
+        var cutscene=HelperInCutscene();
         HideDisabledOptionalWindows();
-        UpdateShortcuts();
+        if(cutscene) PauseShortcuts(); else UpdateShortcuts();
         mainWindow.IsOpen = visible;
         escapePopupWasOpen=ImGui.IsPopupOpen("",ImGuiPopupFlags.AnyPopupId|ImGuiPopupFlags.AnyPopupLevel);
         var escapeDown=Keys[Dalamud.Game.ClientState.Keys.VirtualKey.ESCAPE];
-        escapeRequested=escapeDown&&!escapeWasDown;escapeWasDown=escapeDown;
-        HandleSellerEscape();
+        escapeRequested=!cutscene && escapeDown && !escapeWasDown;
+        escapeWasDown=escapeDown;
+        if(!cutscene) HandleSellerEscape();
         var perf = System.Diagnostics.Stopwatch.GetTimestamp();
         using (new EquinoxAppearance(GoddessAppearance))
         {
@@ -1424,7 +1410,6 @@ public sealed partial class Plugin : IDalamudPlugin
         DisposeRetriever();
         DisposeGilTrader();
         DisposeBidSearch();
-        // Remove individual cutscene windows before Adventure clears the shared registry.
         DisposeKeybound();
         DisposeAdventures();
         DisposeTesting();

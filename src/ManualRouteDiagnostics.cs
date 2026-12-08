@@ -92,11 +92,12 @@ public sealed partial class Plugin
     private uint learnedTerritory, learnedWorld;
     private ulong learnedCharacter;
     private bool learnedAirborne;
+    private Vector3? learnedGoal;
     private DateTimeOffset nextWalkSample, lastWalkSample;
     private void FinishLearnedWalk()
     {
-        if(learnedWalk.Count>=3 && learnedWalk.Any(p=>Vector3.DistanceSquared(p,learnedWalk[0])>=9))
-            StoreWalk(new(learnedTerritory,learnedWalk[^1],.25f,learnedWalk.ToArray(),true,learnedAirborne));
+        if(learnedWalk.Count>=2 && learnedWalk.Any(p=>Vector3.DistanceSquared(p,learnedWalk[0])>=1))
+            StoreWalk(new(learnedTerritory,learnedWalk[^1],.25f,learnedWalk.ToArray(),true,learnedAirborne,learnedGoal));
         learnedWalk.Clear();
     }
 
@@ -114,10 +115,13 @@ public sealed partial class Plugin
         }
         var airborne=Conditions[ConditionFlag.InFlight];
         var point=self.Position;
+        Vector3? goal=RouteBeingNavigated ? independentGoal :
+            stoppedRoute is {} previous && now <= stoppedRouteUntil && previous.Character == Player.ContentId &&
+            previous.World == Player.CurrentWorld.RowId && previous.Territory == Client.TerritoryType ? previous.Goal.Point : null;
         if(learnedWalk.Count>0 && (learnedTerritory!=Client.TerritoryType || learnedWorld!=Player.CurrentWorld.RowId ||
-            learnedCharacter!=Player.ContentId || learnedAirborne!=airborne || Vector3.DistanceSquared(point,learnedWalk[^1])>(airborne?49:8) ||
+            learnedCharacter!=Player.ContentId || learnedAirborne!=airborne || learnedGoal!=goal || Vector3.DistanceSquared(point,learnedWalk[^1])>(airborne?49:8) ||
             now-lastWalkSample>TimeSpan.FromMilliseconds(500)))FinishLearnedWalk();
-        learnedAirborne=airborne; learnedTerritory=Client.TerritoryType; learnedWorld=Player.CurrentWorld.RowId; learnedCharacter=Player.ContentId;
+        learnedGoal=goal; learnedAirborne=airborne; learnedTerritory=Client.TerritoryType; learnedWorld=Player.CurrentWorld.RowId; learnedCharacter=Player.ContentId;
         lastWalkSample=now;
         if(learnedWalk.Count>0 && Vector3.DistanceSquared(point,learnedWalk[^1])<.36f)return;
         if(learnedWalk.Count>=128){

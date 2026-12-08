@@ -13,6 +13,11 @@ internal static class Navigation471Tests
         if(prefix==null||prefix[^1].X!=9)throw new Exception("Retry must reuse the observed prefix while planning the remaining section.");
         if(WalkingRouteMemory.Prefix(split,339,Vector3.Zero,new(20,0,0),(_,_)=>true)!=null||WalkingRouteMemory.Prefix(split,341,Vector3.Zero,new(20,0,0),(_,_)=>false)!=null)throw new Exception("Cache must respect territory and blocked entry.");
         if(WalkingRouteMemory.Prefix(split,341,new(0,9,0),new(20,9,0),(_,_)=>true)!=null)throw new Exception("Cache cannot join another floor.");
+        var detour=route with { Manual=true, IntendedGoal=new(12,0,0), Points=[new(0,0,0),new(0,0,1),new(0,0,2)] };
+        var correction=WalkingRouteMemory.ManualOpening([detour],341,Vector3.Zero,new(12,0,0),(_,_)=>true);
+        if(correction?[^1]!=detour.Points[^1] || WalkingRouteMemory.ManualOpening([detour],341,Vector3.Zero,new(12,0,0),(_,_)=>false)!=null ||
+            !WalkingRouteMemory.Cut(detour,new(12,0,0)).All(r=>r.Manual && r.IntendedGoal==detour.IntendedGoal))
+            throw new Exception("Reuse short sideways manual corrections for their intended goal and verify the edges.");
         var adjusted=WalkingRouteNetwork.Find([route],341,Vector3.Zero,new(20.8f,0,0),.4f,(a,b)=>Vector3.Distance(a,b)<=2.2f);
         if(adjusted==null||adjusted[^1]!=new Vector3(20.8f,0,0))throw new Exception("A slightly different approach point should reuse the route plus a checked final connector.");
         if(WalkingRouteNetwork.Find([route],341,Vector3.Zero,new(20.8f,0,0),.4f,(a,b)=>b.X<=20)!=null)throw new Exception("A changed destination may not bypass a blocked final connector.");
