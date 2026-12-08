@@ -169,9 +169,18 @@ public sealed partial class Plugin
             activeRoundLeg=s.Index;deliverySwitchRequested=false;deliveryTrip=deliveryTrade="";deliveryActionDeadline=now.AddMinutes(15);ResetRoundApproach();
         }
         if(now>=deliveryActionDeadline)throw new InvalidOperationException("Delivery step timed out. Review travel or bags.");
-        if(!Player.IsLoaded || NavigationArrivalPending(now))return;
-        if(s.Plan.Round && RememberLoadedLoginAccount()!=roundFingerprint)throw new InvalidOperationException("This client changed service accounts.");
-        if(CurrentDeliveryAccount()!=member.AccountKey)throw new InvalidOperationException("This client is using a different account.");
+        if(!Player.IsLoaded || NavigationArrivalPending(now)){
+            deliveryNotice="Waiting for "+(DeliveryCharacter(cid)?.Name??cid)+" to finish loading.";return;
+        }
+        var loadedAccount=CurrentDeliveryAccount();
+        if(s.Plan.Round){
+            var fingerprint=RememberLoadedLoginAccount();
+            if(fingerprint.Length==0 || loadedAccount.Length==0){
+                deliveryNotice="Waiting for the logged-in character and service account to be verified.";return;
+            }
+            if(fingerprint!=roundFingerprint)throw new InvalidOperationException("This client changed service accounts.");
+        }
+        if(loadedAccount!=member.AccountKey)throw new InvalidOperationException("This client is using a different account.");
         if(s.Plan.Round && (RoundAccount(cid)!=member.AccountKey || (sending && CurrentSharedCharacter()?.Id!=cid)))throw new InvalidOperationException("The assigned account or fixed carrier changed.");
         if(CurrentSharedCharacter()?.Id!=cid){
             if(deliverySwitchRequested){if(assignedLogin==null&&assignedLoginError.Length>0)throw new InvalidOperationException(assignedLoginError);return;}

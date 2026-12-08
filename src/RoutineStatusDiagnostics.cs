@@ -35,7 +35,7 @@ public sealed partial class Plugin
         Add("Rewards",keyboundBuying,keyboundBuyStatus);
         Add("Keybound",keyboundEnabled,keyboundStatus);
         Add("Following",nativeFollowRequested&&followSession.Armed,followStatus);
-        Add("Delivery",deliveryRun.Length>0||deliveryReturning,deliveryNotice);
+        Add("Delivery",menuDelivery!=null||roundAction.Length>0||deliveryRun.Length>0||deliveryReturning,deliveryNotice);
     }
     private object RoutineStatusExport()=>new{capacity=200,dropped=routineStatusHistory.Dropped,coverage="Routine status changes sampled every 250 ms, including terminal status; very short transitions may not be captured. Missing causes are explicitly marked.",records=routineStatusHistory.Entries};
     private void DrawRoutineStatusHistory()

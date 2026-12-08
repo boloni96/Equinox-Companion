@@ -1135,6 +1135,7 @@ public sealed partial class Plugin : IDalamudPlugin
                 lotteryDiagnostics = lotteryDiagnostic,
                 lotteryRefundDiagnostics = lotteryRefundDiagnostic,
                 companyProfileDiagnostics = new { latest = companyProfileDiagnostic, history = companyProfileHistory.ToArray(), status = discoveryStatus },
+                itemDelivery = new { status=deliveryNotice, running=deliveryRun.Length>0, pendingRecipient=menuDelivery?.Target, joining=roundAction, selectedLeg=activeRoundLeg, lastContact=deliveryLastContact, sessions=deliverySessions.Where(s=>s.Id==deliveryRun||s.Id==menuDelivery?.Session||s.Id==roundBoard).Select(s=>new{s.Status,s.Index,s.Reason,clients=s.Members.Count,legs=s.Plan.Legs.Length}).ToArray() },
                 growingAdventure = new { selected=adventureSelected, automaticBoard=gardenTendBoard, currentCharacter=CurrentSharedCharacter()?.Id, eligibleCharacters=gardenAdventureCharacters.ToArray(), status=gardenTendStatus, scheduler=ReadGardenAdventureDiagnostics(), fresh=adventureFresh, fetched=adventureFetched, boards=adventureBoards.ToArray() },
                 keyboundRewards = new { balance=keyboundMgc, capacity=keyboundMgcLimit, beforeRound=keyboundRoundMgc, balanceChange=keyboundLastMgcChange, results=keyboundLastResults },
                 keyboundRunHistory = CaptureDiagnosticState("keybound history",KeyboundRunDiagnosticSnapshot),
