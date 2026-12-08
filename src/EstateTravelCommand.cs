@@ -51,7 +51,7 @@ public sealed partial class Plugin
         return manager->GetCurrentHousingTerritoryType()==HousingTerritoryType.Indoor
             ?AddressOf(manager->GetCurrentIndoorHouseId()):null;
     }
-    private ulong? NearbyPlotDoor(Address address, Vector3 position)
+    private ulong? ReachablePlotDoor(Address address, Vector3 position)
     {
         var district=NativeHousingPolicy.District(DistrictName(address.TerritoryTypeId) ?? "");
         if(district==null)return null;
@@ -62,6 +62,7 @@ public sealed partial class Plugin
         {
             if(obj.ObjectKind!=ObjectKind.EventObj || !obj.IsTargetable || obj.BaseId is not (2002737 or 2002739) ||
                 Vector3.DistanceSquared(position,obj.Position)>16*16 || !DoorMatchesPlot(layout.Result,address.Plot,obj.Position))continue;
+            if (!TargetWithinInteractionRange(obj)) continue;
             if(match.HasValue)return null;
             match=obj.GameObjectId;
         }
@@ -250,7 +251,7 @@ public sealed partial class Plugin
                     throw new InvalidOperationException("Forward approach reached a different plot; stopped.");
                 bool onPlot = SameEstate(outside, trip.Destination);
                 if (onPlot && trip.Mode != 0 && trip.Destination.Plot is >= 1 and <= 60 &&
-                    NearbyPlotDoor(trip.Destination, self.Position) is {} knownDoor)
+                    ReachablePlotDoor(trip.Destination, self.Position) is {} knownDoor)
                 {
                     StopIndependentWalk("Verified estate door available · ending forward entry");
                     trip.Door=knownDoor;
@@ -260,8 +261,6 @@ public sealed partial class Plugin
                     return;
                 }
                 bool stalled = trip.Entry!.ForwardStalled(self.Position, now, independentMoving);
-                bool doorInReach = onPlot && Objects.Any(o => o.ObjectKind == ObjectKind.EventObj
-                    && o.BaseId is 2002737 or 2002739 && TargetWithinInteractionRange(o));
                 if (!trip.ForwardEntryBlocked && (stalled || independentWalkFailure.StartsWith(
                     "Entrance forward step stopped: Blocked;", StringComparison.Ordinal)))
                 {
@@ -276,7 +275,7 @@ public sealed partial class Plugin
                     trip.Entry = new OutdoorPlotEntry(Vector3.UnitZ, landing);
                     estateTravelStatus = "Finding a walkable route into the requested plot";
                 }
-                if(trip.Entry.Confirm(self.Position,onPlot) || onPlot && (trip.ForwardEntryBlocked || doorInReach)){
+                if(trip.Entry.Confirm(self.Position,onPlot) || onPlot && trip.ForwardEntryBlocked){
                     StopIndependentWalk("Forward plot entry complete");trip.Forward=null;trip.Stage=2;
                     return;
                 }else{

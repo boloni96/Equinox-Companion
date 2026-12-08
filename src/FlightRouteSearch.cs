@@ -56,6 +56,29 @@ internal sealed class FlightRouteSearch
         for(int i=first;i!=last+step;i+=step)points.Add(match.Points[i]);
         return new FlightRouteSearch(collision,start,points[^1],true){Path=points.ToArray()};
     }
+    // A distant cruise target may be above a low overhang. Try short, forward
+    // corridors at the current altitude and to either side before a clearance climb.
+    public static FlightRouteSearch? LocalCruise(IFlightCollision collision, Vector3 start, Vector3 destination)
+    {
+        var delta = destination - start;
+        delta.Y = 0;
+        if (delta.LengthSquared() < 36) return null;
+        var forward = Vector3.Normalize(delta);
+        var side = new Vector3(-forward.Z, 0, forward.X);
+        foreach (float length in new[] { 6f, 3f })
+        foreach (var (lateral, vertical) in CruiseOffsets)
+        {
+            var direction = Vector3.Normalize(forward + lateral * side + vertical * Vector3.UnitY);
+            var end = start + length * direction;
+            if (!collision.Clear(start, end)) continue;
+            return new FlightRouteSearch(collision, start, end, true) { Path = [start, end] };
+        }
+        return null;
+    }
+
+    private static readonly (float Side, float Height)[] CruiseOffsets =
+        [(0,0), (.7f,0), (-.7f,0), (0,.5f), (0,-.5f), (.7f,.5f), (-.7f,.5f)];
+
     public static Vector3 LiveTarget(Vector3 position,Vector3 waypoint){
         var delta=waypoint-position;
         return delta.LengthSquared()<=49?waypoint:position+7*Vector3.Normalize(delta);
