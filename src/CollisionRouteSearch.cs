@@ -146,9 +146,13 @@ public sealed class CollisionRouteSearch
     private static List<Vector3> Trail(Node? node){var p=new List<Vector3>();for(var n=node;n!=null;n=n.Previous)p.Add(n.Point);p.Reverse();return p;}
     private void Rejected(Vector3 point){rejected.Enqueue(point);if(rejected.Count>128)rejected.Dequeue();}
     private Task<Vector3[]?>? surfaceGuideTask;
+    private readonly List<Vector3> rejectedFloorPoints = [];
+    private readonly Func<Vector3[],Vector3[]?>? floorPlanner;
+    private bool checkingFloorGuide;
     private long surfaceGuideStarted;
-    public CollisionRouteSearch(IWalkingCollision collision,Vector3 start,Vector3 goal,float range,float spacing=1f,float heuristicWeight=4f,NavigationRoadRoute? roads=null,bool bidirectional=true,IReadOnlyList<Vector3>? streetGuide=null,Func<Func<NavigationRoadRoute?>,Task<NavigationRoadRoute?>>? mapDetourWorker=null,Func<Vector3,bool>? arrival=null,bool narrowApproach=false,Func<Vector3[]?>? geometryGuide=null,bool layeredCrossing=false)
+    public CollisionRouteSearch(IWalkingCollision collision,Vector3 start,Vector3 goal,float range,float spacing=1f,float heuristicWeight=4f,NavigationRoadRoute? roads=null,bool bidirectional=true,IReadOnlyList<Vector3>? streetGuide=null,Func<Func<NavigationRoadRoute?>,Task<NavigationRoadRoute?>>? mapDetourWorker=null,Func<Vector3,bool>? arrival=null,bool narrowApproach=false,Func<Vector3[],Vector3[]?>? geometryGuide=null,bool layeredCrossing=false)
     {
+        floorPlanner=geometryGuide;
         this.narrowApproach=narrowApproach;
         this.arrival=arrival;
         roadWorker=mapDetourWorker??(work=>Task.Run(work));
@@ -185,7 +189,7 @@ public sealed class CollisionRouteSearch
             }
         }
         if(geometryGuide!=null && streetGuide==null && roadSeed==null && roadDetourTask==null && directApproach==null && Vector3.Distance(origin,goal)>=6)
-        { surfaceGuideStarted=Environment.TickCount64; surfaceGuideTask=Task.Run(geometryGuide); }
+        { surfaceGuideStarted=Environment.TickCount64; surfaceGuideTask=Task.Run(()=>geometryGuide([])); }
         active=forward;
     }
     public void Advance(double milliseconds=1.5,int edgeBudget=24,CancellationToken cancellation=default)
@@ -202,6 +206,7 @@ public sealed class CollisionRouteSearch
                     else if(surface.IsCompletedSuccessfully && surface.Result is {Length:>0} guide &&
                         committedRoadEnd==null && verifiedPrefix==null && forward.Closed.Count==0 && directPoints==0){
                         directApproach=null;roadDetourTask=null;rebasingRoadGuide=false;
+                        checkingFloorGuide=true;
                         roadSeed=new(collision,origin,guide,preserveBends:true,matchHeight:true);
                     }
                 }
@@ -245,9 +250,22 @@ public sealed class CollisionRouteSearch
                         var chain=Trail(committedRoadEnd);if(chain.Count>0)chain.RemoveAt(chain.Count-1);
                         chain.AddRange(seed.Points);Path=chain.ToArray();return;
                     }
-                    if(!seed.Finished&&seed.TakeSection(false) is {} ready)
+                    if(!checkingFloorGuide&&!seed.Finished&&seed.TakeSection(false) is {} ready)
                         verifiedPrefix=verifiedPrefix==null?ready:verifiedPrefix.Concat(ready.Skip(1)).ToArray();
                     if(seed.Finished){
+                        if(checkingFloorGuide){
+                            checkingFloorGuide=false;
+                            if(seed.BlockedPoint is {} rejected){
+                                roadSeed=null;
+                                if(floorPlanner!=null && rejectedFloorPoints.Count<3){
+                                    rejectedFloorPoints.Add(rejected);
+                                    var blocked=rejectedFloorPoints.ToArray();
+                                    surfaceGuideStarted=Environment.TickCount64;
+                                    surfaceGuideTask=Task.Run(()=>floorPlanner(blocked));
+                                }
+                                continue;
+                            }
+                        }
                         var points=seed.Points;Node? parent=committedRoadEnd;var cost=0f;
                         foreach(var point in points){
                             if(parent!=null&&Vector3.DistanceSquared(parent.Point,point)<.000001f)continue;

@@ -15,6 +15,18 @@ internal static class TerritoryGeometryTests
         var diagonal=map.FloorGuide(new(40,6,40),new(52,6,52));
         if(diagonal==null || diagonal.Any(p=>p.X!=p.Z || p.Y!=6))
             throw new Exception("Open diagonal bridge should follow its heading.");
+        var obstacle=new Vector3(46,6,46);
+        var alternate=map.FloorGuide(new(40,6,40),new(52,6,52),blocked:[obstacle]);
+        if(alternate==null || alternate.Any(p=>Vector3.Distance(p,obstacle)<2.25f))
+            throw new Exception("A rejected corner must produce a different floor guide.");
+        var below=map.FloorGuide(new(40,6,40),new(52,6,52),blocked:[obstacle-6*Vector3.UnitY]);
+        if(below==null || !below.SequenceEqual(diagonal))
+            throw new Exception("A lower-floor obstruction changed the bridge route.");
+        Vector3 start=Vector3.Zero, end=new(7,0,0);
+        bool CanCoast(Vector3 position,int ms)=>FlightNavigationPolicy.CanContinueChecked(position,start,end,TimeSpan.FromMilliseconds(ms));
+        if(!CanCoast(new(3,0,0),120) || CanCoast(new(6.5f,0,0),120) ||
+            CanCoast(new(3,0,1),120) || CanCoast(new(3,0,0),500))
+            throw new Exception("Terrain streaming must respect the last live flight sweep.");
         Strip(60,60,2,2,6); Strip(62,62,2,2,6); Strip(60,60,4,4,0);
         var bend=map.FloorGuide(new(62,6,60),new(64,6,62));
         if(bend==null || !bend.Contains(new Vector3(62,6,62)))
