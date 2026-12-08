@@ -9,8 +9,8 @@ public sealed partial class Plugin
 {
     private sealed record DeliveryItem(uint ItemId,bool Hq,int Quantity);
     private sealed record DeliveryMeeting(string Id,string Name,string World,string District,int Ward,int Plot);
-    private sealed record DeliveryLeg(string Id,string From,string To,string FromAccount,string ToAccount,DeliveryMeeting Meeting,DeliveryItem[] Items,Dictionary<string,JsonElement> Receipts,Dictionary<string,Dictionary<string,int>> Baseline,Dictionary<string,bool> Armed,bool Started=false,int Attempt=0,DeliveryItem[]? Requested=null);
-    private sealed record DeliveryPlan(string Source,string Recipient,string Intermediary,string[] AccountKeys,DeliveryLeg[] Legs,bool Round=false);
+    private sealed record DeliveryLeg(string Id,string From,string To,string FromAccount,string ToAccount,DeliveryMeeting Meeting,DeliveryItem[] Items,Dictionary<string,JsonElement> Receipts,Dictionary<string,Dictionary<string,int>> Baseline,Dictionary<string,bool> Armed,bool Started=false,int Attempt=0,DeliveryItem[]? Requested=null,bool CheckEstate=false,bool TopUp=false,bool Checked=false,string Outcome="");
+    private sealed record DeliveryPlan(string Source,string Recipient,string Intermediary,string[] AccountKeys,DeliveryLeg[] Legs,bool Round=false,bool Supply=false);
     private sealed record DeliveryMember(string AccountKey,string CharacterId,string ContentId,DateTimeOffset Seen);
     private sealed record DeliverySession(string Id,DeliveryPlan Plan,int Index,Dictionary<string,DeliveryMember> Members,string Status,long Revision,bool Stopped=false,bool Paused=false,string Reason="");
     private sealed record DeliveryList(DeliverySession[] Sessions);
@@ -111,7 +111,7 @@ public sealed partial class Plugin
         }catch(Exception e){return new(null,null,"Delivery connection: "+e.Message);}
     }
     private void DeliveryPost(object body){if(DeliveryWriting)return;deliveryReading=false;deliveryRequest=DeliveryRequest(body,config.PairingKey);deliveryPoll=DateTimeOffset.UtcNow.AddSeconds(1);}
-    private Dictionary<string,int> DeliveryCounts(DeliveryLeg leg){var counts=ItemTradePlan.BagCounts(ReadItemTradeBags());return leg.Items.ToDictionary(i=>i.ItemId+":"+i.Hq.ToString().ToLowerInvariant(),i=>counts.GetValueOrDefault(new(i.ItemId,i.Hq)));}
+    private Dictionary<string,int> DeliveryCounts(DeliveryLeg leg){var counts=ItemTradePlan.BagCounts(ReadItemTradeBags());return (leg.TopUp ? leg.Requested??leg.Items : leg.Items).ToDictionary(i=>i.ItemId+":"+i.Hq.ToString().ToLowerInvariant(),i=>counts.GetValueOrDefault(new(i.ItemId,i.Hq)));}
     private void PauseItemDelivery(DeliverySession s,string reason){ResetRoundApproach();CancelAssignedLogin(reason);if(itemTrade.Running)StopItemTrade(reason);try{if(deliveryTrip.Length>0)Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}deliveryTrip=deliveryTrade="";deliveryNotice=reason;DeliveryPost(new{type="pause",id=s.Id,revision=s.Revision,clientId=deliveryClientId,reason});}
     private void UpdateItemDelivery(DateTimeOffset now)
     {
@@ -179,7 +179,23 @@ public sealed partial class Plugin
         deliverySwitchRequested=false;
         var trip=s.Id+":"+s.Index;var trade=trip+":"+leg.Attempt;
         if(deliveryTrade.Length>0&&deliveryTrade!=trade){deliveryTrade="";deliveryTrip="";deliveryActionDeadline=now.AddMinutes(15);}
+        if(s.Plan.Supply && !leg.Checked){
+            deliveryNotice="Checking "+DeliveryCharacter(leg.To)?.Name+"’s bags and FC access.";
+            if(sending || member.CharacterId!=cid)return;
+            var fcTeleport=leg.CheckEstate?RoundFcTeleport(now):true;
+            if(!fcTeleport.HasValue){deliveryNotice="Waiting to verify FC estate teleport on the recipient’s home World.";deliveryActionDeadline=now.AddMinutes(15);return;}
+            DeliveryPost(new{type="checkBags",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,fcTeleport,counts=DeliveryCounts(leg)});
+            return;
+        }
         var bags=ReadItemTradeBags();
+        if(!sending && leg.TopUp && !leg.Started && leg.Attempt==0 && deliveryTrade!=trade){
+            var counts=ItemTradePlan.BagCounts(bags);
+            foreach(var item in leg.Requested??[]){
+                int missing=Math.Max(0,item.Quantity-counts.GetValueOrDefault(new(item.ItemId,item.Hq)));
+                if(missing!=(leg.Items.FirstOrDefault(i=>i.ItemId==item.ItemId && i.Hq==item.Hq)?.Quantity??0))
+                    throw new InvalidOperationException("Recipient bags changed. Reconcile to recalculate missing amounts.");
+            }
+        }
         if(sending&&deliveryTrade!=trade){
             foreach(var i in leg.Items){var have=bags.Where(b=>b.Item==i.ItemId&&b.Hq==i.Hq&&b.Tradable).Sum(b=>b.Quantity);var reserve=cid==s.Plan.Source?GardenDeliveryReserve(i.ItemId):0;if(have-reserve<i.Quantity)throw new InvalidOperationException($"Put {i.Quantity+reserve} × {SearchItemName(i.ItemId)} in bags first ({reserve} reserved for this character's garden plans).");}
         }

@@ -5,14 +5,16 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private sealed record RoundStop(string Recipient, DeliveryItem[] Items);
+    private sealed record RoundStop(string Recipient, DeliveryItem[] Items,bool CheckEstate);
     private string roundRecipientsAccount = "", roundFingerprint = "", roundAction = "", roundBoard = "";
+    private bool roundTopUp=true,roundCheckEstate=true;
+    private string roundOwner="",roundGroup="",roundSearch="";
     private string otherSupplies = "";
     private int activeRoundLeg = -1;
     private bool deliveryReading;
     private bool DeliveryWriting => deliveryRequest != null && !deliveryReading;
-    private string regularSupplies = "300x Ceruleum Tank\n120x Magitek Repair Materials";
-    private string floaterSupplies = "300x Ceruleum Tank\n120x Magitek Repair Materials";
+    private string regularSupplies = "150x Ceruleum Tank\n50x Magitek Repair Materials";
+    private string floaterSupplies = "150x Ceruleum Tank\n50x Magitek Repair Materials";
     private readonly HashSet<string> roundRecipients = [];
     private string RoundAccount(string id) => DeliveryCharacters()
         .Where(x => x.Character.Id == id && x.Character.AccountId.Length > 0)
@@ -69,7 +71,33 @@ public sealed partial class Plugin
         }
         var recipients = selected?.Select(x => x.Character)
             .DistinctBy(c => c.Id).OrderBy(c => c.Name).ToArray() ?? [];
-        if (ImGui.SmallButton("Select whole account")) roundRecipients.UnionWith(recipients.Select(c => c.Id));
+        var roster=DeliveryCharacters();
+        if(ImGui.BeginCombo("Character group",roundGroup.Length==0?"All characters":roundGroup)){
+            if(ImGui.Selectable("All characters",roundGroup==""))roundGroup="";
+            foreach(var g in recipients.Select(SharedCharacterGrouping.Group).Distinct())
+                if(ImGui.Selectable(g,roundGroup==g))roundGroup=g;
+            ImGui.EndCombo();
+        }
+        var people=config.SharedRoster?.People??[];
+        if(ImGui.BeginCombo("FC owner",roundOwner==""?"All FC owners":people.FirstOrDefault(p=>p.Id==roundOwner)?.Name??"Unverified owner")){
+            if(ImGui.Selectable("All FC owners"))roundOwner="";
+            foreach(var person in people)if(ImGui.Selectable(person.Name+"##"+person.Id))roundOwner=person.Id;
+            if(ImGui.Selectable("Unverified owner"))roundOwner="?";
+            ImGui.EndCombo();
+        }
+        ImGui.InputTextWithHint("##roundSearch","Character, world, FC name or FC ID",ref roundSearch,100);
+        var owners=roster.Where(x=>x.Character.FcMaster && x.Character.FcMember!=false && x.Character.FcId is not ("" or "0"))
+            .ToLookup(x=>(x.Character.World,x.Character.FcId),x=>x.Person.Id);
+        var houses=roster.SelectMany(x=>x.Character.Houses).Concat(config.SharedRoster?.GardenHouses??[])
+            .Where(h=>h.Type=="Free Company house" && h.FcId is not ("" or "0")).ToLookup(h=>(h.World,h.FcId),h=>h.FcName);
+        recipients=recipients.Where(c=>{
+            var fc=(c.World,c.FcId);
+            var ids=owners[fc].Distinct().Take(2).ToArray();
+            return (roundGroup=="" || SharedCharacterGrouping.Group(c)==roundGroup)
+                && (roundOwner=="" || roundOwner==(ids.Length==1?ids[0]:"?"))
+                && (roundSearch.Length==0 || new[]{c.Name,c.World,c.FcId}.Concat(houses[fc]).Any(t=>t.Contains(roundSearch,StringComparison.OrdinalIgnoreCase)));
+        }).ToArray();
+        if (ImGui.SmallButton("Select all shown")) roundRecipients.UnionWith(recipients.Select(c => c.Id));
         ImGui.SameLine();
         if (ImGui.SmallButton("Clear selection")) roundRecipients.Clear();
         foreach (var group in recipients.GroupBy(SharedCharacterGrouping.Group))
@@ -96,7 +124,9 @@ public sealed partial class Plugin
         ImGui.InputTextMultiline("Per floater", ref floaterSupplies, 8000, new(-1, 55));
         if (recipients.Any(c => SharedCharacterGrouping.Group(c) is not ("Regulars" or "Floaters")))
             ImGui.InputTextMultiline("Other characters", ref otherSupplies, 8000, new(-1, 55));
-        ImGui.TextDisabled("One quantity x item per line. Each selected character receives that quantity.");
+        ImGui.Checkbox("Top up to these bag quantities",ref roundTopUp);
+        ImGui.Checkbox("Skip floaters without FC estate teleport",ref roundCheckEstate);
+        ImGui.TextDisabled(roundTopUp?"Only missing amounts are traded.":"Each recipient gets the listed amounts.");
         var targets = recipients.Where(c => roundRecipients.Contains(c.Id)).ToArray();
         if (ImGui.Button($"Start carrier · {targets.Length} recipients"))
         {
@@ -106,11 +136,11 @@ public sealed partial class Plugin
                 var stops = targets.GroupBy(SharedCharacterGrouping.Group).SelectMany(g =>
                 {
                     var items = ParseDeliveryItems(g.Key switch { "Floaters" => floaterSupplies, "Regulars" => regularSupplies, _ => otherSupplies });
-                    return g.Select(c => new RoundStop(c.Id, items));
+                    return g.Select(c => new RoundStop(c.Id, items,roundCheckEstate && g.Key=="Floaters"));
                 }).ToArray();
                 CheckRoundClient();
                 roundAction = "create";
-                DeliveryPost(new {type="createRound", plan=new {source=current.Id, stops}, clientId=deliveryClientId,
+                DeliveryPost(new {type="createSupplyRound", supplyProtocol=1, plan=new {source=current.Id, stops, topUp=roundTopUp}, clientId=deliveryClientId,
                     accountKey=account, fingerprint=roundFingerprint, characterId=current.Id, contentId=current.ContentId});
             }
             catch (Exception e) { deliveryNotice = e.Message; }
@@ -147,10 +177,12 @@ public sealed partial class Plugin
         for (int n = 0; n < s.Plan.Legs.Length; n++)
         {
             var label = roundLabels[n];
-            var state = n < s.Index ? "Done" : n == s.Index && s.Members.Count == 2 && s.Status is "ready" or "trading" ? "Current" : "Waiting";
-            var color = state == "Done" ? new System.Numerics.Vector4(.4f,.9f,.5f,1) : state == "Current" ? new System.Numerics.Vector4(.45f,.8f,1,1) : new System.Numerics.Vector4(.65f,.67f,.7f,1);
+            var leg=s.Plan.Legs[n];
+            var state = n < s.Index ? (leg.Outcome==""?"Done":leg.Outcome) : n == s.Index && s.Members.Count == 2 && s.Status is "ready" or "trading" ? "Current" : "Waiting";
+            var color = state is "Done" or "Already stocked" ? new System.Numerics.Vector4(.4f,.9f,.5f,1) : state == "Current" ? new System.Numerics.Vector4(.45f,.8f,1,1) : new System.Numerics.Vector4(.65f,.67f,.7f,1);
             ImGui.TextColored(color,$"{state} · {label.Name}");
-            ImGui.SameLine();ImGui.TextWrapped(label.Items);
+            ImGui.SameLine();ImGui.TextWrapped((leg.TopUp?"Target · ":"")+label.Items);
+            if(leg.TopUp && leg.Checked && n==s.Index && leg.Items.Length>0)ImGui.TextDisabled("To trade · "+string.Join(", ",leg.Items.Select(i=>$"{i.Quantity} × {SearchItemName(i.ItemId)}")));
         }
         if (s.Reason is {Length:>0} && s.Status is "paused" or "stopped") ImGui.TextWrapped(s.Reason);
         if (s.Status is "complete" or "stopped") return;
@@ -165,7 +197,7 @@ public sealed partial class Plugin
                 if(c==null || !s.Plan.AccountKeys.Contains(account) || (account==s.Plan.AccountKeys[0] && c.Id!=s.Plan.Source))
                     throw new InvalidOperationException("Log in on the assigned carrier or receiving account.");
                 roundAction="join";
-                DeliveryPost(new {type="join",id=s.Id, revision=s.Revision,clientId=deliveryClientId,accountKey=account,
+                DeliveryPost(new {type="join",supplyProtocol=1,id=s.Id, revision=s.Revision,clientId=deliveryClientId,accountKey=account,
                     fingerprint=roundFingerprint,characterId=c.Id,contentId=c.ContentId});
             }
             catch(Exception e){deliveryNotice=e.Message;}
@@ -193,7 +225,7 @@ public sealed partial class Plugin
         if(reply.Session is not {Plan.Round:true} s || !s.Members.TryGetValue(deliveryClientId,out var member))
         {
             if(reply.Error.Contains("Unknown delivery action") || reply.Error.Contains("Delivery not found"))
-                deliveryNotice="Deploy Journal 7.11.310 or later to enable shared account rounds.";
+                deliveryNotice="Deploy Journal 7.11.311 or later to enable shared account rounds.";
             return;
         }
         roundBoard=deliveryRun=deliverySelected=s.Id;

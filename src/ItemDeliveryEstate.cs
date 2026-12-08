@@ -2,6 +2,30 @@ using System.Numerics;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
+    private DateTimeOffset roundFcNegativeAt,roundFcProbe;
+    private unsafe bool? RoundFcTeleport(DateTimeOffset now)
+    {
+        if(now<roundFcProbe)return null;
+        roundFcProbe=now.AddSeconds(1);
+        var unlocked=ReadCurrentTeleport();
+        if(unlocked==null)return null;
+        if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)return false;
+        if(unlocked==false)return false;
+        var telepo=FFXIVClientStructs.FFXIV.Client.Game.UI.Telepo.Instance();
+        if(telepo==null||telepo->ActiveTeleportRequest)return null;
+        telepo->UpdateAetheryteList();
+        var owned=EstateDestinationHouse(2);
+        var hasEstate=AddressOf(owned)!=null;
+        bool populated=false;
+        foreach(var entry in telepo->TeleportList){
+            if(entry.AetheryteId==0)continue;
+            populated=true;
+            if(hasEstate && entry.HouseId.Id==owned.Id)return true;
+        }
+        if(!populated){roundFcNegativeAt=default;return null;}
+        if(roundFcNegativeAt==default)roundFcNegativeAt=now;
+        return now-roundFcNegativeAt>=TimeSpan.FromSeconds(3)?false:null;
+    }
     private bool roundWalking;
     private DateTimeOffset roundEstateRetry;
     private void ResetRoundApproach()
@@ -10,7 +34,7 @@ public sealed partial class Plugin
         roundWalking=false;
         if(goSeeFriendTrip?.Round==true)goSeeFriendTrip=null;
         if(nativeWorldTrip?.Owner=="delivery-round")StopNativeWorldTravel("Delivery travel ended.");
-        roundEstateRetry=default;
+        roundEstateRetry=roundFcNegativeAt=roundFcProbe=default;
     }
 
     private bool RoundPartnersReady(DeliverySession session,DeliveryLeg leg,bool sending,DateTimeOffset now)
