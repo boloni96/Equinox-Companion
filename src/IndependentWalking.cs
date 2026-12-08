@@ -187,6 +187,7 @@ public sealed partial class Plugin
         shortTargetCandidate = ShortTargetApproach.CandidateCount;
         independentRetryAt = default;
         independentRouteRetries = 0;
+        manualJoinAttempts.Clear();
         if(independentSearch!=null)independentLastSearchDiagnostic=independentSearch.DiagnosticSnapshot();
         if(independentSearch!=null||independentPath!=null||independentEntranceForward!=null)
             RecordTravelPrompt("Navigation ended",new{run=independentNavigationRun,reason,planning=independentSearch?.DiagnosticSnapshot()??independentLastSearchDiagnostic,goal=FollowTravelPosition.From(independentGoal),independentInputReads,independentInputOverrides,independentExpiredReads,independentInactiveReads,independentNativeGateRejects,independentNativeManualReads,independentReplans,independentPlanningSeconds,independentWalkStatus,controlMode=independentLegacyMode?"Legacy":"Standard",axes=new{x=independentAxes.X,y=independentAxes.Y},independentHeading,independentFacingOnly});
@@ -247,6 +248,7 @@ public sealed partial class Plugin
         independentInteractionTarget=interactionTarget?.GameObjectId??0;
         independentDirectOnly=directOnly;independentGoal=destination;independentRange=range;independentCharacter=Player.ContentId;independentTerritory=Client.TerritoryType;
         independentRouteRetries = 0;
+        manualJoinAttempts.Clear();
         independentWalkFailure="";independentArrived=false;independentReplans=0;independentSince=independentPlanningSince=independentProgressAt=now;
         independentPrevious=independentLastProgress=self.Position;
         // Short verified approaches (including the shared three-yalm estate step)
@@ -285,10 +287,18 @@ public sealed partial class Plugin
         independentWalkStatus=opening.Length>1?"Opening route ready · calculating ahead":"Checking collision geometry and finding a route";return false;
     }
     private bool independentManualOpening;
-    private bool StartManualOpening(Vector3 start)
+    private readonly List<Vector3> manualJoinAttempts=[];
+    private bool TryManualJoinWhileWaiting(Vector3 start){
+        if(independentEscortWaypoint || independentBacktracking || independentFullRoute ||
+            independentSearch==null || independentSearch.Expanded<64 ||
+            manualJoinAttempts.Any(p=>Vector3.DistanceSquared(p,start)<4))return false;
+        manualJoinAttempts.Add(start);
+        return StartManualOpening(start,nearby:true);
+    }
+    private bool StartManualOpening(Vector3 start,bool nearby=false)
     {
         LoadIndependentRoutes();
-        var points=WalkingRouteMemory.ManualOpening(independentSavedRoutes!,independentTerritory,start,independentGoal,IndependentTraversableConnector);
+        var points=WalkingRouteMemory.ManualOpening(independentSavedRoutes!,independentTerritory,start,independentGoal,IndependentTraversableConnector,nearby);
         if(points==null)return false;
         independentManualOpening=true;
         independentPath=points;independentWaypoint=1;independentCheckedWaypoint=-1;
@@ -473,7 +483,7 @@ public sealed partial class Plugin
                         RecordTravelPrompt("Navigation verified section ready",new{run=independentNavigationRun,points=prefix.Length,start=FollowTravelPosition.From(prefix[0]),end=FollowTravelPosition.From(prefix[^1]),planningContinues=independentSearch.Path==null});
                     }
                 }
-                if(independentSearch.Path==null&&independentPath==null)return;
+                if(independentSearch.Path==null&&independentPath==null){TryManualJoinWhileWaiting(self.Position);return;}
                 if(independentSearch.Path!=null){
                 TraceKeyboundRun(independentNavigationRun,"route-found",$"{independentSearch.Path.Length} points; {independentSearch.Expanded} nodes checked","companion-navigation",false);
                 independentPhaseTimer.SetPlanning(false,DateTimeOffset.UtcNow);
@@ -524,7 +534,7 @@ public sealed partial class Plugin
                     }
                     independentPath=continuation;independentWaypoint=index;independentCheckedWaypoint=-1;
                 }
-                else if(independentSearch!=null){independentProgressAt=now;independentWalkStatus=independentEscortWaypoint?$"Following Torgal · checking terrain · {CollisionRouteSearch.Horizontal(self.Position,independentGoal):F0} yalms to waypoint":independentSearch.PlanningActivity;independentPhaseTimer.SetPlanning(true,now);return;}
+                else if(independentSearch!=null){if(TryManualJoinWhileWaiting(self.Position))return;independentProgressAt=now;independentWalkStatus=independentEscortWaypoint?$"Following Torgal · checking terrain · {CollisionRouteSearch.Horizontal(self.Position,independentGoal):F0} yalms to waypoint":independentSearch.PlanningActivity;independentPhaseTimer.SetPlanning(true,now);return;}
             }
             if(independentPath!=null)independentWaypoint=WalkingSteering.AdvanceWaypoint(self.Position,independentPath,independentWaypoint,IndependentTraversableConnector,independentPrevious);
             if(independentPath==null||independentWaypoint>=independentPath.Length)throw new WalkingRouteException("Route ended without confirmed arrival.");
