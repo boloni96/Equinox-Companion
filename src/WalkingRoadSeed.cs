@@ -69,18 +69,27 @@ internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,
             // Map centerlines are only hints. Try a fully checked side passage
             // around a railing/post before abandoning the connected street.
             if(TrySidePass(current,guide[next]))return;
+            // A snapped cell may touch a rail beside an otherwise open deck.
+            // Rejoin the same guide one cell ahead, across two checked edges.
+            if(matchHeight && next+1<guide.Count &&
+                CollisionRouteSearch.Horizontal(current,guide[next+1])<=2.8f &&
+                TrySidePass(current,guide[next+1],requireGuideHeight:true)){
+                next++;
+                return;
+            }
             BlockedPoint=floor;StopReason=$"Connection blocked from {current} to {floor}: {rejection??"unspecified collision rejection"}";Finished=true;return;
         }
         points.Add(floor);
     }
-    private bool TrySidePass(Vector3 current,Vector3 guidePoint){
+    private bool TrySidePass(Vector3 current,Vector3 guidePoint,bool requireGuideHeight=false){
         if(points.Count>MaxSamples-2)return false;
         var delta=guidePoint-current;delta.Y=0;var distance=delta.Length();
         if(distance<.2f)return false;
         var direction=delta/distance;var side=new Vector3(-direction.Z,0,direction.X);
         foreach(var reach in (ReadOnlySpan<float>)[1f,2f]){
-            var probe=current+direction*MathF.Min(reach,distance);
-            if(!collision.Ground(probe,out var onward))continue;
+            if(requireGuideHeight && reach<2)continue;
+            var probe=requireGuideHeight?new Vector3(guidePoint.X,current.Y,guidePoint.Z):current+direction*MathF.Min(reach,distance);
+            if(!collision.Ground(probe,out var onward) || requireGuideHeight && MathF.Abs(onward.Y-guidePoint.Y)>1.25f)continue;
             foreach(var width in (ReadOnlySpan<float>)[.75f,1.25f])foreach(var sign in (ReadOnlySpan<float>)[1,-1]){
                 var near=Vector3.Lerp(current,onward,.5f)+side*(width*sign);
                 if(!collision.Ground(near,out var bend))continue;

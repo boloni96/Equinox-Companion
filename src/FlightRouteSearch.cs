@@ -143,6 +143,16 @@ internal sealed class FlightRouteSearch
 }
 internal static class FlightNavigationPolicy
 {
+    public static bool CanContinueChecked(Vector3 position,Vector3 start,Vector3 end,TimeSpan age){
+        if(age<TimeSpan.Zero || age>TimeSpan.FromMilliseconds(350))return false;
+        var leg=end-start;
+        var length=leg.Length();
+        if(length<1)return false;
+        var direction=leg/length;
+        var progress=Vector3.Dot(position-start,direction);
+        return progress>=0 && progress<length-1 &&
+            Vector3.DistanceSquared(position,start+progress*direction)<=.15f*.15f;
+    }
     public static bool Prefer(bool allowed,bool enabled,bool requested,float distance)=>allowed&&enabled&&(requested||distance>=80);
     public static bool Arrived(Vector3 position,Vector3 goal,float range)=>CollisionRouteSearch.Horizontal(position,goal)<=MathF.Max(.5f,range)&&MathF.Abs(position.Y-goal.Y)<=1;
     public static bool CanSupply(float forward,float left,float up,float turn)=>float.IsFinite(forward)&&float.IsFinite(left)&&float.IsFinite(up)&&float.IsFinite(turn)&&forward==0&&left==0&&up==0&&turn==0;

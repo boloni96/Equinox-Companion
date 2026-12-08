@@ -22,7 +22,7 @@ internal static class RoadGuidance459Tests
         if(!route.Points.SequenceEqual(map.BuildRoute(origin,destination)!.Points))throw new Exception("Restored road alignment changed");
         using var unexpected=new ManualResetEventSlim();
         var walker=new CollisionRouteSearch(new OpenFloor(),origin,destination,1,roads:route,
-            geometryGuide:()=>{unexpected.Set();return null;});
+            geometryGuide:_=>{unexpected.Set();return null;});
         for(var tick=0;tick<100 && !walker.Finished;tick++)walker.Advance(10,512);
         if(walker.Path==null || unexpected.Wait(50))throw new Exception("Ready road displaced by floor planner");
         if(map.Penalty(new(-700,0,-700))>=map.Penalty(new(-600,0,-700)))throw new Exception("Subdivision offset must align road guidance with game coordinates.");

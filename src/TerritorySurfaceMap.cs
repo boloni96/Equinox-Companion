@@ -152,7 +152,7 @@ internal sealed class TerritorySurfaceMap : IFlightCollision
         return MathF.Abs(y*.5f-p.Y) <= 1.25f ? new(x,y,z) : null;
     }
 
-    public Vector3[]? FloorGuide(Vector3 start, Vector3 goal, Func<Vector3,float>? roadPenalty=null)
+    public Vector3[]? FloorGuide(Vector3 start, Vector3 goal, Func<Vector3,float>? roadPenalty=null,Vector3[]? blocked=null)
     {
         if (Snap(start) is not {} from || Snap(goal) is not {} to || from == to) return null;
         var open = new PriorityQueue<Cell,float>();
@@ -181,6 +181,8 @@ internal sealed class TerritorySurfaceMap : IFlightCollision
                     if (dx != 0 && dz != 0 &&
                         (!SupportsTurn(cell.X+dx,cell.Z,cell.Y,y) ||
                          !SupportsTurn(cell.X,cell.Z+dz,cell.Y,y))) continue;
+                    if (blocked is {Length:>0} && next!=to && blocked.Any(p =>
+                        MathF.Abs(next.Position.Y-p.Y)<=1.25f && CollisionRouteSearch.Horizontal(next.Position,p)<2.25f)) continue;
                     var cost = costs[cell]+Vector3.Distance(cell.Position,next.Position)*(1+3*(roadPenalty?.Invoke(next.Position)??0));
                     if (costs.TryGetValue(next,out var best) && best<=cost) continue;
                     if(CrossesWall(cell.Position+Vector3.UnitY,next.Position+Vector3.UnitY)) continue;

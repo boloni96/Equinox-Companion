@@ -25,6 +25,9 @@ public sealed partial class Plugin
     private int flightPlanClimbs;
     private DateTimeOffset flightRecheckAt, flightGeometrySince;
     private Vector3? flightRecoveryPoint;
+    private Vector3 checkedFlightStart,checkedFlightEnd;
+    private DateTimeOffset checkedFlightAt;
+    private bool usingCheckedFlight;
     private Vector3[]? flightPath;private int flightWaypoint;
     private Vector3 flightGoal,flightLanding,flightTarget,flightLastProgress;
     private float flightRange;private ulong flightCharacter;private uint flightTerritory;
@@ -52,6 +55,7 @@ public sealed partial class Plugin
             var legacy=MarketGameConfig.UiControl.TryGetUInt("MoveMode",out var mode)&&mode==1;
             var reference=legacy?camera->DirH+MathF.PI:player.Rotation;
             var delta=flightTarget-player.Position;var horizontal=new Vector2(delta.X,delta.Z).Length();
+            if(usingCheckedFlight && !FlightNavigationPolicy.CanContinueChecked(player.Position,checkedFlightStart,checkedFlightEnd,DateTimeOffset.UtcNow-checkedFlightAt))return;
             var throughPoint=flightPhase=="cruise" && flightPath!=null &&  (flightWaypoint<flightPath.Length-1 || flightContinuation?.Path is {Length:>1});
             var approachSpeed=throughPoint?1f:Math.Clamp(delta.Length()/3,.15f,1);
             var speed=approachSpeed*Math.Clamp(horizontal/MathF.Max(.01f,delta.Length()),0,1);
@@ -60,7 +64,7 @@ public sealed partial class Plugin
         }catch{flightFailed=true;flightLease.Revoke();}
     }
     private void StopIndependentFlight(){
-        flightLease.Revoke();independentFlightHook?.Disable();flightPhase="";ClearFlightContinuation();flightSearch=null;flightPath=null;flightRecoveryPoint=null;flightEscapeCount=flightPlanClimbs=0;flightMapRejected=flightUsedMap=false;flightHeading=null;flightManual=flightFailed=false;
+        checkedFlightAt=default;usingCheckedFlight=false;flightLease.Revoke();independentFlightHook?.Disable();flightPhase="";ClearFlightContinuation();flightSearch=null;flightPath=null;flightRecoveryPoint=null;flightEscapeCount=flightPlanClimbs=0;flightMapRejected=flightUsedMap=false;flightHeading=null;flightManual=flightFailed=false;
     }
     private unsafe bool StartIndependentFlight(Vector3 goal,float range,DateTimeOffset now,bool requestedFlight){
         var self=Objects.LocalPlayer;if(self==null)return false;
@@ -139,7 +143,7 @@ public sealed partial class Plugin
     }
 
     private unsafe void TickIndependentFlight(DateTimeOffset now){
-        flightLease.Revoke();independentMoving=false;
+        flightLease.Revoke();independentMoving=false;usingCheckedFlight=false;
         try{
             if(!Player.IsLoaded||Player.ContentId!=flightCharacter||Client.TerritoryType!=flightTerritory)throw new InvalidOperationException("Flight stopped: character or territory changed.");
             if(now-flightStarted>TimeSpan.FromMinutes(10))throw new InvalidOperationException("Flight timed out.");
@@ -149,7 +153,7 @@ public sealed partial class Plugin
             if(IndependentOtherTravelBusy())throw new InvalidOperationException("Another travel operation started during flight.");
             if(flightFailed)throw new InvalidOperationException("Flight input callback failed; input released.");
             if(QuestManualMovementHeld(now)||flightManual){
-                ClearFlightContinuation();flightManual=false;flightProgressAt=now;flightPath=null;flightSearch=null;flightHeading=null;
+                checkedFlightAt=default;ClearFlightContinuation();flightManual=false;flightProgressAt=now;flightPath=null;flightSearch=null;flightHeading=null;
                 if(Conditions[ConditionFlag.InFlight])flightPhase="plan";
                 independentWalkStatus="Flight paused for your movement · resumes when released";return;
             }
@@ -293,6 +297,7 @@ public sealed partial class Plugin
                 flightRecoveryDistance=remainingDistance;flightEscapeCount=0;flightRecovery.Reset();
             }
             if(!flightCollision.Clear(self.Position,flightTarget)||now-flightProgressAt>TimeSpan.FromSeconds(4)){
+                checkedFlightAt=default;
                 RecordTravelPrompt("Flight leg rejected",new{run=independentNavigationRun,phase=flightPhase,
                     start=FollowTravelPosition.From(self.Position),target=FollowTravelPosition.From(flightTarget),
                     reason=flightCollision.LastProbe.Length==0?"No movement progress":flightCollision.LastProbe,
@@ -323,7 +328,10 @@ public sealed partial class Plugin
             // A turn may not cut outside the verified corridor.
             var pitch=MathF.Atan2(delta.Y,new Vector2(delta.X,delta.Z).Length());
             var probe=self.Position+new Vector3(MathF.Sin(flightHeading.Value)*MathF.Cos(pitch),MathF.Sin(pitch),MathF.Cos(flightHeading.Value)*MathF.Cos(pitch))*MathF.Min(4,delta.Length());
-            if(!flightCollision.Clear(self.Position,probe))flightHeading=desired;
+            if(!flightCollision.Clear(self.Position,probe)){flightHeading=desired;probe=flightTarget;}
+            checkedFlightStart=self.Position;
+            checkedFlightEnd=flightHeading==desired?flightTarget:probe;
+            checkedFlightAt=now;
             independentFlightHook??=Interop.HookFromSignature<FlightInputRead>("E8 ?? ?? ?? ?? 0F B6 0D ?? ?? ?? ?? B8",IndependentFlightInput);
             if(!independentFlightHook.IsEnabled)independentFlightHook.Enable();
             flightLease.Arm(DateTimeOffset.UtcNow);independentMoving=independentPositionChanged=true;
@@ -333,8 +341,16 @@ public sealed partial class Plugin
                 flightGeometrySince=now;
                 RecordTravelPrompt("Flight waiting for terrain",new{run=independentNavigationRun,phase=flightPhase});
             }
-            flightSearch=null;ClearFlightContinuation();
-            independentWalkStatus="Flight waiting for terrain to load";
+            // Keep the search and the checked section across transient scene loads.
+            // Only the untraveled part of the last live body sweep can supply input.
+            if(flightPhase=="cruise" && Objects.LocalPlayer is {} pilot &&
+                FlightNavigationPolicy.CanContinueChecked(pilot.Position,checkedFlightStart,checkedFlightEnd,now-checkedFlightAt)){
+                flightTarget=checkedFlightEnd;
+                var onward=flightTarget-pilot.Position;
+                flightHeading=MathF.Atan2(onward.X,onward.Z);
+                usingCheckedFlight=true;flightLease.Arm(now);independentMoving=true;
+                independentWalkStatus="Flying along checked corridor while terrain loads";
+            }else independentWalkStatus="Flight waiting for terrain to load";
 
         }catch(Exception e){
             RecordTravelPrompt("Flight stopped", new { run=independentNavigationRun, phase=flightPhase,
