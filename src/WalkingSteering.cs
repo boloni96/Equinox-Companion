@@ -83,6 +83,23 @@ internal static class WalkingSteering
         }
         return false;
     }
+    public static int OnwardIndex(Vector3 position, Vector3 end, Vector3[] next, Func<Vector3,Vector3,bool> clear)
+    {
+        if(Vector3.DistanceSquared(position,end)>4)return -1;
+        int anchor=-1;
+        float nearest=1f;
+        for(int i=0;i<next.Length;i++){
+            float distance=Vector3.DistanceSquared(end,next[i]);
+            if(distance<nearest){anchor=i;nearest=distance;}
+        }
+        if(anchor<0)return -1;
+        for(int i=anchor+1;i<next.Length;i++){
+            if(Vector3.DistanceSquared(next[i],end)<.25f)continue;
+            return Vector3.DistanceSquared(position,next[i])<=16 && clear(position,next[i]) ? i : -1;
+        }
+        return -1;
+    }
+
     public static int RejoinIndex(Vector3 position,Vector3[] path,Func<Vector3,Vector3,bool> clear){
         var best=-1;var nearest=2.2f;
         for(var i=0;i<path.Length;i++){

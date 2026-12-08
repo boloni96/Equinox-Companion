@@ -79,6 +79,19 @@ internal sealed class FlightRouteSearch
     private static readonly (float Side, float Height)[] CruiseOffsets =
         [(0,0), (.7f,0), (-.7f,0), (0,.5f), (0,-.5f), (.7f,.5f), (-.7f,.5f)];
 
+    public static Vector3[]? JoinCruise(Vector3 position, Vector3[] next, IFlightCollision collision)
+    {
+        if(next.Length<2 || Vector3.DistanceSquared(position,next[0])>16) return null;
+        int i=1;
+        while(i<next.Length-1 && Vector3.DistanceSquared(next[0],next[i])<.25f)i++;
+        if(collision.Clear(position,next[i])) return i==1 ? next : next.Skip(i-1).ToArray();
+        var leg=next[i]-next[0];
+        if(leg.LengthSquared()<=4)return null;
+        var join=next[0]+Vector3.Normalize(leg)*2;
+        if(!collision.Clear(position,join))return null;
+        return new[]{position,join}.Concat(next.Skip(i)).ToArray();
+    }
+
     public static Vector3 LiveTarget(Vector3 position,Vector3 waypoint){
         var delta=waypoint-position;
         return delta.LengthSquared()<=49?waypoint:position+7*Vector3.Normalize(delta);

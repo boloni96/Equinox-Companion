@@ -262,10 +262,10 @@ public sealed partial class Plugin
                 {
                     PrepareFlightContinuation(current[^1]);
                     if (flightContinuation?.Path is {Length:>1} next &&
-                        flightWaypoint>=current.Length-1 && Vector3.DistanceSquared(self.Position,current[^1])<=4 &&
-                        flightCollision.Clear(self.Position,next[1]))
+                        flightWaypoint>=current.Length-1 && Vector3.DistanceSquared(self.Position,current[^1])<=16 &&
+                        FlightRouteSearch.JoinCruise(self.Position,next,flightCollision) is {} connected)
                     {
-                        flightPath=next;
+                        flightPath=connected;
                         flightWaypoint=1;
                         flightFinalApproach=continuationFinal;
                         flightCruiseSearch=!continuationFinal;
