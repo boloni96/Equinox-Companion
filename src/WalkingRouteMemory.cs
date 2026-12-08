@@ -65,10 +65,10 @@ internal static class WalkingRouteMemory
         }
         if(chunk.Count>=2)yield return route with { Goal=chunk[^1], Range=.25f, Points=chunk.ToArray() };
     }
-    public static Vector3[]? ManualOpening(IEnumerable<RememberedWalkingRoute> routes,uint territory,Vector3 start,Vector3 goal,Func<Vector3,Vector3,bool> clear)
+    public static Vector3[]? ManualOpening(IEnumerable<RememberedWalkingRoute> routes,uint territory,Vector3 start,Vector3 goal,Func<Vector3,Vector3,bool> clear,bool nearby=false)
     {
         var candidates = routes.Reverse().Where(r => r.Manual && !r.Airborne && r.Territory == territory && r.Points.Length >= 2)
-            .Select(r => (Route:r, Join:Array.FindIndex(r.Points, p => Vector3.DistanceSquared(p,start) <= 4.84f)))
+            .Select(r => (Route:r, Join:Array.FindIndex(r.Points, p => Vector3.DistanceSquared(p,start) <= (nearby?49f:4.84f))))
             .Where(c => c.Join >= 0).OrderByDescending(c => c.Route.IntendedGoal is {} g && Vector3.DistanceSquared(g,goal) <= 4);
         foreach (var (route, first) in candidates.Take(8))
         {
@@ -82,8 +82,13 @@ internal static class WalkingRouteMemory
                 var points=new List<Vector3>{start};
                 if (Vector3.DistanceSquared(start,anchor)>.01f)
                 {
-                    if (!clear(start,anchor)) break;
-                    points.Add(anchor);
+                    var steps=(int)MathF.Ceiling(Vector3.Distance(start,anchor)/2.2f);
+                    for(int step=1;step<=steps;step++){
+                        var point=step==steps?anchor:Vector3.Lerp(start,anchor,(float)step/steps);
+                        if(!clear(points[^1],point))break;
+                        points.Add(point);
+                    }
+                    if(points[^1]!=anchor)break;
                 }
                 int end=join;
                 for(int n=1;n<=12;n++)

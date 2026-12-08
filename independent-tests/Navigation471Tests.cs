@@ -18,6 +18,10 @@ internal static class Navigation471Tests
         if(correction?[^1]!=detour.Points[^1] || WalkingRouteMemory.ManualOpening([detour],341,Vector3.Zero,new(12,0,0),(_,_)=>false)!=null ||
             !WalkingRouteMemory.Cut(detour,new(12,0,0)).All(r=>r.Manual && r.IntendedGoal==detour.IntendedGoal))
             throw new Exception("Reuse short sideways manual corrections for their intended goal and verify the edges.");
+        var nearbyStart=new Vector3(-6,0,0);
+        var nearby=WalkingRouteMemory.ManualOpening([detour],341,nearbyStart,new(12,0,0),(a,b)=>Vector3.Distance(a,b)<=2.21f,nearby:true);
+        if(nearby?[^1]!=detour.Points[^1] || WalkingRouteMemory.ManualOpening([detour],341,nearbyStart,new(12,0,0),(a,b)=>b.X < -3,nearby:true)!=null)
+            throw new Exception("A nearby manual detour requires a fully traversable join.");
         var adjusted=WalkingRouteNetwork.Find([route],341,Vector3.Zero,new(20.8f,0,0),.4f,(a,b)=>Vector3.Distance(a,b)<=2.2f);
         if(adjusted==null||adjusted[^1]!=new Vector3(20.8f,0,0))throw new Exception("A slightly different approach point should reuse the route plus a checked final connector.");
         if(WalkingRouteNetwork.Find([route],341,Vector3.Zero,new(20.8f,0,0),.4f,(a,b)=>b.X<=20)!=null)throw new Exception("A changed destination may not bypass a blocked final connector.");
