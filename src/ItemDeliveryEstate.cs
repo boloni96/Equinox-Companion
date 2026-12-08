@@ -26,10 +26,45 @@ public sealed partial class Plugin
         if(roundFcNegativeAt==default)roundFcNegativeAt=now;
         return now-roundFcNegativeAt>=TimeSpan.FromSeconds(3)?false:null;
     }
+    private unsafe Address? RecipientFcAddress() => AddressOf(EstateDestinationHouse(2));
+
+    private bool AtReceiverEstate(Address? address) =>
+        address is { DistrictName: { Length: > 0 } district } && atOutdoorEstate &&
+        CharacterTravelPolicy.MatchesEstate(currentAddress,address.WorldId,district,address.Ward,address.Plot);
+
+    private bool ReceiverAtMeeting(DateTimeOffset now)
+    {
+        var estate=RecipientFcAddress();
+        if(AtReceiverEstate(estate))return true;
+        if(estate?.DistrictName is not { Length: > 0 } district)
+        {
+            deliveryNotice="Waiting for the recipient’s FC estate address.";
+            return false;
+        }
+        if(nativeHousingTrip!=null || LifestreamBusy() || now<roundEstateRetry)return false;
+        var available=RoundFcTeleport(now);
+        if(available!=true)
+        {
+            deliveryNotice=available==false?"Recipient cannot teleport to the FC estate. Meet outside the FC house to continue.":"Checking the recipient’s FC estate teleport.";
+            return false;
+        }
+        if(followSession.Armed || estateTrip!=null || nativeWorldTrip!=null)return false;
+        if(TryGoSeeEstateTeleport(estate.WorldId,district,estate.Ward,estate.Plot))
+        {
+            roundReceiverTravel=nativeHousingTrip!=null;
+            roundEstateRetry=now.AddSeconds(15);
+            deliveryNotice="Recipient travelling to "+district+" W"+estate.Ward+" P"+estate.Plot+".";
+        }
+        return false;
+    }
+
+    private bool roundReceiverTravel;
     private bool roundWalking;
     private DateTimeOffset roundEstateRetry;
     private void ResetRoundApproach()
     {
+        if(roundReceiverTravel && nativeHousingTrip!=null)StopNativeHousing("Delivery meeting ended.");
+        roundReceiverTravel=false;
         if(roundWalking)StopIndependentWalk("Delivery approach ended.");
         roundWalking=false;
         if(goSeeFriendTrip?.Round==true)goSeeFriendTrip=null;
@@ -45,6 +80,7 @@ public sealed partial class Plugin
             deliveryNotice="Waiting for "+recipient.Name+" to log in.";
             return false;
         }
+        if(!sending && !ReceiverAtMeeting(now))return false;
         var nearby=GilTradePartner();
         if(nearby!=null && Objects.LocalPlayer is {} self)
         {
