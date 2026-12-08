@@ -324,7 +324,7 @@ public sealed partial class Plugin
                     deliveryNotice="Wait for the title or character selection menu to be ready.";return;
                 }
                 menuDelivery=new(session.Id,leg.To,session.Index,config.PairingKey,DateTimeOffset.UtcNow.AddMinutes(6));
-                deliveryNotice="";
+                deliveryNotice="Logging in as "+recipient.Name+" for the delivery.";
                 var from=CurrentCharacterSwitchScope(mode,true);var to=CharacterSwitchScope(recipient.Id);
                 if(CharacterLoginPolicy.InitialAction(mode,LoginRelationship(recipient,from,to),from.PersonId.Length>0 && from.AccountId.Length>0)==CharacterLoginAction.Confirm)
                     queuedLoginConfirmation=recipient.Id;
@@ -355,13 +355,23 @@ public sealed partial class Plugin
             session.Index!=pending.Leg || session.Index>=session.Plan.Legs.Length || session.Plan.Legs[session.Index].To!=pending.Target || now>=pending.Deadline){
             ClearMenuDelivery("Delivery join ended. Reopen the current handoff.");return;
         }
-        if(!Player.IsLoaded || CurrentSharedCharacter() is not {} c || deliveryRequest!=null)return;
+        if(!Player.IsLoaded || !Client.IsLoggedIn || Player.ContentId==0 || NavigationArrivalPending(now))return;
+        if(deliveryRequest!=null)return;
+        if(CurrentSharedCharacter() is not {} c || CurrentDeliveryAccount().Length==0){
+            deliveryNotice="Waiting for the receiving character to appear in the paired roster.";return;
+        }
         if(c.Id!=pending.Target || CurrentDeliveryAccount()!=session.Plan.Legs[session.Index].ToAccount){
             ClearMenuDelivery("A different character logged in. Reopen the delivery on the receiving client.");return;
         }
-        if(RememberLoadedLoginAccount().Length==0)return;
+        if(RememberLoadedLoginAccount().Length==0){
+            deliveryNotice="Logged in as "+c.Name+" · waiting for service account verification.";return;
+        }
+        if(TraderRunning || retrievalRun.Running || organizeRunning || chestRunning || followSession.Armed){
+            deliveryNotice="Logged in as "+c.Name+" · waiting for the active trade, storage or follow routine to finish.";return;
+        }
         try{
             CheckRoundClient();
+            deliveryNotice="Logged in as "+c.Name+" · joining the delivery.";
             roundAction="menuJoin";
             DeliveryPost(new{type="join",supplyProtocol=1,id=session.Id,revision=session.Revision,clientId=deliveryClientId,
                 accountKey=CurrentDeliveryAccount(),fingerprint=roundFingerprint,characterId=c.Id,contentId=c.ContentId});
@@ -429,7 +439,8 @@ public sealed partial class Plugin
     {
         if(roundAction.Length==0)return;
         if(roundAction=="menuJoin"){
-            if(reply.Session==null && (reply.Error.Contains("refresh",StringComparison.OrdinalIgnoreCase) ||
+            if(reply.Session==null && (reply.Error.StartsWith("Delivery connection:",StringComparison.OrdinalIgnoreCase) ||
+                reply.Error.Contains("refresh",StringComparison.OrdinalIgnoreCase) ||
                 reply.Error.Contains("updated the delivery",StringComparison.OrdinalIgnoreCase))){
                 roundAction="";deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);return;
             }
