@@ -91,7 +91,7 @@ public sealed class CollisionRouteSearch
         var result=verifiedPrefix;verifiedPrefix=null;return result;
     }
     private void StreamGeometryPrefix(){
-        if(closest==null)return;
+        if(closest==null || surfaceGuideTask!=null && Environment.TickCount64-surfaceGuideStarted<1000)return;
         var nodes=new List<Node>();for(var n=closest;n!=null;n=n.Previous)nodes.Add(n);nodes.Reverse();
         var start=committedRoadEnd?.Point??origin;
         var index=nodes.FindLastIndex(n=>Vector3.DistanceSquared(n.Point,start)<.000001f);
@@ -105,6 +105,7 @@ public sealed class CollisionRouteSearch
             // to a usable standing spot and release the first short checked section.
             if(length<(localInteraction?1.5f:3f)||Horizontal(start,nodes[i].Point)<(localInteraction?1f:2f)||
                 ForwardProgress(start,nodes[i].Point)<(localInteraction?.75f:2f))continue;
+            if(!localInteraction && Horizontal(nodes[i].Point,nodes[^1].Point)<2)continue;
             // Every edge in this closed-node ancestry has passed collision checks.
             // Commit the walked prefix so subsequent routes cannot switch back to
             // an unrelated branch at the original start.
@@ -204,7 +205,7 @@ public sealed class CollisionRouteSearch
                     var surface=surfaceGuideTask;surfaceGuideTask=null;
                     if(surface.IsFaulted){ _=surface.Exception; }
                     else if(surface.IsCompletedSuccessfully && surface.Result is {Length:>0} guide &&
-                        committedRoadEnd==null && verifiedPrefix==null && forward.Closed.Count==0 && directPoints==0){
+                        committedRoadEnd==null && verifiedPrefix==null && directPoints==0){
                         directApproach=null;roadDetourTask=null;rebasingRoadGuide=false;
                         checkingFloorGuide=true;
                         roadSeed=new(collision,origin,guide,preserveBends:true,matchHeight:true);
