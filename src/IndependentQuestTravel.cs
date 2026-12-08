@@ -26,7 +26,7 @@ public sealed partial class Plugin
         }
         StopIndependentQuest("Required aetheryte is not unlocked.",true);return false;
     }
-    private unsafe bool IndependentQuestTravel(JsonElement step,uint territory,DateTimeOffset now)
+    private unsafe bool IndependentQuestTravel(JsonElement step,uint territory,DateTimeOffset now,Dalamud.Game.ClientState.Objects.Types.IGameObject? interactionTarget=null)
     {
         var sheet=DataManager.GetExcelSheet<Aetheryte>();
         if(independentTravelOwned){
@@ -48,6 +48,7 @@ public sealed partial class Plugin
             }
             independentTravelDestination=0;
         }
+        if (territory == Client.TerritoryType && TargetWithinInteractionRange(interactionTarget)) return true;
         // The imported Triple Triad shortcut only runs from Wonder Square East.
         // Shopping can start at the plaza or another Saucer shard.
         if(independentQuestId==437&&IndependentStepPolicy.Number(step,"DataId")==1011060&&

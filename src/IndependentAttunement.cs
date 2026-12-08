@@ -35,9 +35,9 @@ public sealed partial class Plugin
             return true;
         }
         if(HelperInCutscene()||QuestConversationVisible()||VisibleFollowAddon("SelectYesno"))return true;
-        if(!IndependentQuestTravel(step,IndependentStepPolicy.Number(step,"TerritoryId"),now))return true;
         var self=Objects.LocalPlayer;if(self==null)return true;
         var crystal=Objects.FirstOrDefault(o=>o.ObjectKind==Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Aetheryte&&o.BaseId==id&&o.IsTargetable);
+        if(!IndependentQuestTravel(step,IndependentStepPolicy.Number(step,"TerritoryId"),now,crystal))return true;
         var position=crystal?.Position??IndependentCrystalPosition(id);
         if(position==null){StopIndependentQuest("No verified position for attunement: "+name,true);return true;}
         if(crystal==null||!TargetWithinInteractionRange(crystal)&&Vector3.Distance(self.Position,position.Value)>8){

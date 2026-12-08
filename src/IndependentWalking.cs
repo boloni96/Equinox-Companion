@@ -201,7 +201,7 @@ public sealed partial class Plugin
     {
         if(NavigationArrivalPending(now)){independentWalkStatus=ArrivalWaitStatus;return false;}
         if(Objects.LocalPlayer is not {} self)return false;
-        if(!FlightActive&&interactionTarget!=null&&GameWalkingCollision.Available()&&StopAtInteractionTarget(interactionTarget))return true;
+        if(interactionTarget!=null&&StopAtInteractionTarget(interactionTarget))return true;
         var interactionRegion=(geometryOnly||useInteractionRegion)&&interactionTarget!=null;
         if(interactionRegion){destination=interactionTarget!.Position;range=InteractionLimit(interactionTarget)-.25f;}
         independentInteractionTarget=interactionTarget?.GameObjectId??0;

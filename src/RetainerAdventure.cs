@@ -17,6 +17,9 @@ public sealed partial class Plugin
         public DateTimeOffset Next, Deadline;
         public ulong Owner;
         public string? BellName;
+        public ulong StartBell;
+        public uint BellTerritory;
+        public Vector3 BellPosition;
     }
     private RetainerAdventure? retainerAdventure;
     private string retainerAdventureStatus = "";
@@ -134,6 +137,13 @@ public sealed partial class Plugin
                     if (!StartAssignedCharacterSwitch(target,allowLinkedAccounts:true)) throw new InvalidOperationException(characterTravelStatus);
                     run.Step=RetainerStep.Switch;run.Deadline=now.AddMinutes(6);retainerAdventureStatus="Switching to "+target.Name;return;
                 }
+                if (Player.CurrentWorld.RowId == Player.HomeWorld.RowId && Objects.LocalPlayer is {} operatorPlayer &&
+                    FindBell(operatorPlayer.Position) is {} localBell && TargetWithinInteractionRange(localBell))
+                {
+                    run.StartBell = localBell.GameObjectId;
+                    run.BellTerritory = Client.TerritoryType;
+                    run.BellPosition = localBell.Position;
+                }
                 if (!AtDestination())
                 {
                     StartEstateTravelCommand(destination, refreshYard: true);
@@ -166,19 +176,7 @@ public sealed partial class Plugin
                 if (run.Step==RetainerStep.List) return;
                 if (QuestConversationVisible() || VisibleFollowAddon("SelectYesno")) throw new InvalidOperationException("Close the open dialogue and resume.");
                 var self=Objects.LocalPlayer;if(self==null)return;
-                run.BellName ??= DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>()
-                    .GetRowOrDefault(2000401)?.Singular.ToString();
-                var bell = Objects.Where(o => o.Address != 0 &&
-                    (o.ObjectKind is ObjectKind.HousingEventObject or ObjectKind.EventObj or ObjectKind.EventNpc) &&
-                    ((o.ObjectKind == ObjectKind.EventObj && o.BaseId == 2000401) ||
-                     (!string.IsNullOrEmpty(run.BellName) && string.Equals(o.Name.TextValue, run.BellName, StringComparison.OrdinalIgnoreCase)) ||
-                     string.Equals(o.Name.TextValue, "Summoning Bell", StringComparison.OrdinalIgnoreCase) ||
-                     o.Name.TextValue == "リテイナーベル" ||
-                     (o.ObjectKind != ObjectKind.HousingEventObject &&
-                      string.Equals(DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>(Dalamud.Game.ClientLanguage.English)
-                          .GetRowOrDefault(o.BaseId)?.Singular.ToString(), "summoning bell", StringComparison.OrdinalIgnoreCase))))
-                    .OrderByDescending(o => o.IsTargetable)
-                    .ThenBy(o => Vector3.DistanceSquared(self.Position, o.Position)).FirstOrDefault();
+                var bell = FindBell(self.Position);
                 if (bell == null)
                 {
                     retainerAdventureStatus = run.Private ? "Looking for a placed Summoning Bell inside your private house…"
@@ -208,15 +206,35 @@ public sealed partial class Plugin
             }
             if (run.Step==RetainerStep.Leave && (run.Stops.Count==1 || !Conditions[ConditionFlag.OccupiedSummoningBell])) Advance();
 
+            Dalamud.Game.ClientState.Objects.Types.IGameObject? FindBell(Vector3 position)
+            {
+                run.BellName ??= DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>()
+                    .GetRowOrDefault(2000401)?.Singular.ToString();
+                return Objects.Where(o => o.Address != 0 &&
+                    (o.ObjectKind is ObjectKind.HousingEventObject or ObjectKind.EventObj or ObjectKind.EventNpc) &&
+                    ((o.ObjectKind == ObjectKind.EventObj && o.BaseId == 2000401) ||
+                     (!string.IsNullOrEmpty(run.BellName) && string.Equals(o.Name.TextValue, run.BellName, StringComparison.OrdinalIgnoreCase)) ||
+                     string.Equals(o.Name.TextValue, "Summoning Bell", StringComparison.OrdinalIgnoreCase) ||
+                     o.Name.TextValue == "リテイナーベル" ||
+                     (o.ObjectKind != ObjectKind.HousingEventObject &&
+                      string.Equals(DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>(Dalamud.Game.ClientLanguage.English)
+                          .GetRowOrDefault(o.BaseId)?.Singular.ToString(), "summoning bell", StringComparison.OrdinalIgnoreCase))))
+                    .Where(o => run.StartBell == 0 || o.GameObjectId == run.StartBell)
+                    .OrderByDescending(o => o.IsTargetable)
+                    .ThenBy(o => Vector3.DistanceSquared(position, o.Position)).FirstOrDefault();
+            }
             bool AtDestination()
             {
                 if (Player.CurrentWorld.RowId!=Player.HomeWorld.RowId) return false;
+                if (run.StartBell != 0) return Client.TerritoryType == run.BellTerritory && Objects.LocalPlayer is {} operatorPlayer &&
+                    Vector3.DistanceSquared(operatorPlayer.Position, run.BellPosition) <= 16;
                 var estate=AddressOf(EstateDestinationHouse(destination.Property));
                 var inside=ReadEstateInterior(HousingManager.Instance());
                 return estate!=null && inside!=null && EstateTravelCommand.InteriorArrived(destination.Mode,SameEstate(inside,estate),inside.Workshop,inside.Room);
             }
             void Advance()
             {
+                run.StartBell=0;
                 run.Stops.Dequeue();
                 if (run.Stops.Count==0) { retainerAdventure=null;retainerAdventureStatus="Retainer route finished. Journal confirmation follows the recorded checks.";return; }
                 run.Step=RetainerStep.Character;run.Deadline=now.AddMinutes(2);

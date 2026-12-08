@@ -50,6 +50,13 @@ public sealed partial class Plugin
   try{
    var city=ShoppingDestination.Aetheryte(trip.City);
    if(trip.Stage==0){
+    if(trip.Shard.Length>0){
+     var targetId=ResolveAethernetDestination(trip.Shard,city);
+     if(targetId!=0 && Objects.Any(o=>o.ObjectKind==Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Aetheryte &&
+         o.BaseId==targetId && TargetWithinInteractionRange(o))){
+      EndShoppingTravel("Already at "+trip.Shard+" on "+WorldName(trip.World)+".");return;
+     }
+    }
     if(ShoppingCityArrived(city)){shoppingTravel=trip with{Stage=2};RecordTravelPrompt("Shopping city confirmed",new{city});return;}
     marketTravelStatus="Teleporting to shopping city · "+ShoppingDestination.Cities[trip.City];
     if(!shoppingTravelGate.MayRequest(now))return;

@@ -221,6 +221,13 @@ public sealed partial class Plugin
             if(trip.Stage==6){if(HousingAtWard(trip))HousingStage(trip,7,"Choosing a residential shard");return;}
             if(!HousingAtWard(trip))throw new InvalidOperationException("The current residential district or ward differs from the requested address.");
             var shard=trip.Shard!;var targetPlot=trip.ShardOnly!=0?shard.Position:trip.Geometry.Result.Placards[trip.Plot-1];
+            if (trip.Stage == 7 && trip.ShardOnly == 0 &&
+                InteractionApproachPolicy.WithinDistance(self.Position, targetPlot, 4.5f) &&
+                GameWalkingCollision.Available() && independentCollision.InteractionVisible(self.Position, targetPlot))
+            {
+                HousingStage(trip,10,"Checking the nearby plot entrance");
+                return;
+            }
             if(trip.Stage==7){
                 // Using the same shard cannot shorten this trip. Walk directly from
                 // the current street/plot instead of approaching it and cancelling.
