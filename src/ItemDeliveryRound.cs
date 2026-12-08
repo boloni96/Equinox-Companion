@@ -36,6 +36,28 @@ public sealed partial class Plugin
             : throw new InvalidOperationException("Unknown, ambiguous or untradable item: " + x.Name)).ToArray();
     }
 
+    private SharedRoster? deliveryCompanyRoster;
+    private readonly Dictionary<(string World,string Id),(string Company,string Master,string Person,string OwnerId)> deliveryCompanyLabels=[];
+
+    private (string Company,string Master,string Person,string OwnerId) DeliveryCompany(SharedCharacter character)
+    {
+        if(character.FcMember==false)return ("No FC","—","","?");
+        if(config.SharedRoster is not {} roster || string.IsNullOrWhiteSpace(character.FcId) || character.FcId=="0")
+            return ("Unverified","Unverified","","?");
+        if(!ReferenceEquals(roster,deliveryCompanyRoster)){deliveryCompanyLabels.Clear();deliveryCompanyRoster=roster;}
+        var key=(character.World,character.FcId);
+        if(deliveryCompanyLabels.TryGetValue(key,out var saved))return saved;
+        var homes=roster.People.SelectMany(p=>p.Characters).SelectMany(c=>c.Houses).Concat(roster.GardenHouses??[])
+            .Where(h=>h.Type=="Free Company house" && h.World==character.World && h.FcId==character.FcId).ToArray();
+        var company=homes.Select(h=>h.FcName).Concat((roster.Voyages??[]).Where(v=>v.FcId==character.FcId).Select(v=>v.FcName))
+            .Concat((roster.CachedVoyages??[]).Where(v=>v.Data.FcId==character.FcId).Select(v=>v.FcName))
+            .FirstOrDefault(n=>!string.IsNullOrWhiteSpace(n) && n!="Free Company")??"FC "+character.FcId;
+        var pairedId=PairedMasterId(character.FcId,character.World);
+        var paired=DeliveryCharacters().FirstOrDefault(x=>x.Character.Id==pairedId);
+        var masters=homes.Select(h=>h.OwnerName).Where(n=>!string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+        return deliveryCompanyLabels[key]=(company,paired.Character?.Name??(masters.Length==1?masters[0]:"Unverified"),paired.Person?.Name??"",paired.Person?.Id??"?");
+    }
+
     private void DrawDeliveryRound()
     {
         var account = CurrentDeliveryAccount();
@@ -74,7 +96,6 @@ public sealed partial class Plugin
         }
         var recipients = selected?.Select(x => x.Character)
             .DistinctBy(c => c.Id).OrderBy(c => c.Name).ToArray() ?? [];
-        var roster=DeliveryCharacters();
         if(ImGui.BeginCombo("Character group",roundGroup.Length==0?"All characters":roundGroup)){
             if(ImGui.Selectable("All characters",roundGroup==""))roundGroup="";
             foreach(var g in recipients.Select(SharedCharacterGrouping.Group).Distinct())
@@ -88,21 +109,17 @@ public sealed partial class Plugin
             if(ImGui.Selectable("Unverified owner"))roundOwner="?";
             ImGui.EndCombo();
         }
-        ImGui.InputTextWithHint("##roundSearch","Character, world, FC name or FC ID",ref roundSearch,100);
-        var houses=roster.SelectMany(x=>x.Character.Houses).Concat(config.SharedRoster?.GardenHouses??[])
-            .Where(h=>h.Type=="Free Company house" && h.FcId is not ("" or "0")).ToLookup(h=>(h.World,h.FcId),h=>h.FcName);
-        recipients=recipients.Where(c=>{
-            var fc=(c.World,c.FcId);
-            var owner=roundOwner==""?null:PairedMasterId(c.FcId,c.World);
-            var person=owner==null?"?":roster.FirstOrDefault(x=>x.Character.Id==owner).Person?.Id??"?";
+        ImGui.InputTextWithHint("##roundSearch","Character, world, FC, master or FC ID",ref roundSearch,100);
+        var shown=recipients.Where(c=>{
+            var fc=DeliveryCompany(c);
             return (roundGroup=="" || SharedCharacterGrouping.Group(c)==roundGroup)
-                && (roundOwner=="" || roundOwner==person)
-                && (roundSearch.Length==0 || new[]{c.Name,c.World,c.FcId}.Concat(houses[fc]).Any(t=>t.Contains(roundSearch,StringComparison.OrdinalIgnoreCase)));
+                && (roundOwner=="" || roundOwner==fc.OwnerId)
+                && (roundSearch.Length==0 || new[]{c.Name,c.World,c.FcId,fc.Company,fc.Master,fc.Person}.Any(t=>t.Contains(roundSearch,StringComparison.OrdinalIgnoreCase)));
         }).ToArray();
-        if (ImGui.SmallButton("Select all shown")) roundRecipients.UnionWith(recipients.Select(c => c.Id));
+        if (ImGui.SmallButton("Select all shown")) roundRecipients.UnionWith(shown.Select(c => c.Id));
         ImGui.SameLine();
         if (ImGui.SmallButton("Clear selection")) roundRecipients.Clear();
-        foreach (var group in recipients.GroupBy(SharedCharacterGrouping.Group))
+        foreach (var group in shown.GroupBy(SharedCharacterGrouping.Group))
         {
             ImGui.PushID(group.Key);
             if (ImGui.SmallButton("Select all " + group.Key)) roundRecipients.UnionWith(group.Select(c => c.Id));
@@ -110,13 +127,22 @@ public sealed partial class Plugin
             if (ImGui.SmallButton("Clear")) roundRecipients.ExceptWith(group.Select(c => c.Id));
             if (ImGui.TreeNode("Choose characters"))
             {
-                foreach (var character in group)
-                {
-                    var use = roundRecipients.Contains(character.Id);
-                    if (ImGui.Checkbox($"{character.Name} @ {character.World}##{character.Id}", ref use))
-                    {
-                        if (use) roundRecipients.Add(character.Id); else roundRecipients.Remove(character.Id);
+                if(ImGui.BeginTable("Recipient companies",3,ImGuiTableFlags.Resizable|ImGuiTableFlags.RowBg)){
+                    ImGui.TableSetupColumn("Character / World");
+                    ImGui.TableSetupColumn("Free Company");
+                    ImGui.TableSetupColumn("FC master");
+                    ImGui.TableHeadersRow();
+                    foreach(var character in group){
+                        var fc=DeliveryCompany(character);
+                        ImGui.TableNextRow();ImGui.TableNextColumn();
+                        var use=roundRecipients.Contains(character.Id);
+                        if(ImGui.Checkbox($"{character.Name} @ {character.World}##{character.Id}",ref use)){
+                            if(use)roundRecipients.Add(character.Id);else roundRecipients.Remove(character.Id);
+                        }
+                        ImGui.TableNextColumn();ImGui.TextWrapped(fc.Company);
+                        ImGui.TableNextColumn();ImGui.TextWrapped(fc.Person.Length>0?fc.Master+" · "+fc.Person:fc.Master);
                     }
+                    ImGui.EndTable();
                 }
                 ImGui.TreePop();
             }
