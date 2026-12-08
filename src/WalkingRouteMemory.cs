@@ -1,6 +1,6 @@
 using System.Numerics;
 namespace EquinoxCompanion;
-internal sealed record RememberedWalkingRoute(uint Territory,Vector3 Goal,float Range,Vector3[] Points,bool Manual=false,bool Airborne=false);
+internal sealed record RememberedWalkingRoute(uint Territory,Vector3 Goal,float Range,Vector3[] Points,bool Manual=false,bool Airborne=false,Vector3? IntendedGoal=null);
 internal static class VerifiedWalkingOpening
 {
     public static Vector3[] ShortDirect(IWalkingCollision collision,Vector3 start,Vector3 goal,float maxDistance=4){
@@ -58,13 +58,53 @@ internal static class WalkingRouteMemory
             var safePoint=Vector3.Distance(p,blocked)>.8f;
             var safeEdge=i==0||AvoidStalledTargets.ClearOfBlocked(route.Points[i-1],p,[blocked]);
             if(!safePoint||!safeEdge){
-                if(chunk.Count>=2)yield return new(route.Territory,chunk[^1],.25f,chunk.ToArray());
+                if(chunk.Count>=2)yield return route with { Goal=chunk[^1], Range=.25f, Points=chunk.ToArray() };
                 chunk.Clear();
             }
             if(safePoint)chunk.Add(p);
         }
-        if(chunk.Count>=2)yield return new(route.Territory,chunk[^1],.25f,chunk.ToArray());
+        if(chunk.Count>=2)yield return route with { Goal=chunk[^1], Range=.25f, Points=chunk.ToArray() };
     }
+    public static Vector3[]? ManualOpening(IEnumerable<RememberedWalkingRoute> routes,uint territory,Vector3 start,Vector3 goal,Func<Vector3,Vector3,bool> clear)
+    {
+        var candidates = routes.Reverse().Where(r => r.Manual && !r.Airborne && r.Territory == territory && r.Points.Length >= 2)
+            .Select(r => (Route:r, Join:Array.FindIndex(r.Points, p => Vector3.DistanceSquared(p,start) <= 4.84f)))
+            .Where(c => c.Join >= 0).OrderByDescending(c => c.Route.IntendedGoal is {} g && Vector3.DistanceSquared(g,goal) <= 4);
+        foreach (var (route, first) in candidates.Take(8))
+        {
+            int join = first;
+            for (int i=first+1; i<route.Points.Length; i++)
+                if (Vector3.DistanceSquared(start,route.Points[i]) < Vector3.DistanceSquared(start,route.Points[join])) join=i;
+            var anchor=route.Points[join];
+            bool sameGoal=route.IntendedGoal is {} g && Vector3.DistanceSquared(g,goal)<=4;
+            foreach (int direction in sameGoal ? new[]{1} : new[]{1,-1})
+            {
+                var points=new List<Vector3>{start};
+                if (Vector3.DistanceSquared(start,anchor)>.01f)
+                {
+                    if (!clear(start,anchor)) break;
+                    points.Add(anchor);
+                }
+                int end=join;
+                for(int n=1;n<=12;n++)
+                {
+                    int i=join+n*direction;
+                    if(i<0 || i>=route.Points.Length || Vector3.DistanceSquared(route.Points[i],route.Points[i-direction])>8.41f) break;
+                    if(sameGoal || Vector3.Distance(route.Points[i],goal)+1f<Vector3.Distance(start,goal)) end=i;
+                }
+                if(end==join) continue;
+                for(int i=join+direction;i!=end+direction;i+=direction)
+                {
+                    if (!clear(points[^1],route.Points[i])) break;
+                    points.Add(route.Points[i]);
+                }
+                if(points.Count>=2 && (sameGoal || Vector3.Distance(points[^1],goal)+1f<Vector3.Distance(start,goal)) &&
+                    Vector3.DistanceSquared(points[^1],start)>1f && points[^1]!=anchor) return points.ToArray();
+            }
+        }
+        return null;
+    }
+
     public static Vector3[]? Prefix(IEnumerable<RememberedWalkingRoute> routes,uint territory,Vector3 start,Vector3 goal,Func<Vector3,Vector3,bool> clear){
         Vector3[]? best=null;var bestRemaining=Vector3.Distance(start,goal)-6;var checks=32;
         foreach(var route in routes.Reverse().Where(r=>!r.Airborne && r.Territory==territory)){

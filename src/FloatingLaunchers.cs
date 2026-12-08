@@ -124,40 +124,42 @@ public sealed partial class Plugin
         if (!OptionalToolAvailable(name)) { ForgetOptionalLauncher(name); return; }
         var o = LauncherOptions(name, index);
         if (!minimizedLaunchers.Contains(name)) return;
+        float scale = HelperInCutscene() ? .5f : 1f;
+        Vector2 Size(float x, float y) => new(x*scale, y*scale);
         var display = ImGui.GetIO().DisplaySize;
-        o.X = Math.Clamp(o.X, 0, Math.Max(0, display.X - 68));
-        o.Y = Math.Clamp(o.Y, 0, Math.Max(0, display.Y - 68));
+        o.X = Math.Clamp(o.X, 0, Math.Max(0, display.X - 68*scale));
+        o.Y = Math.Clamp(o.Y, 0, Math.Max(0, display.Y - 68*scale));
         ImGui.SetNextWindowPos(new(o.X, o.Y), ImGuiCond.Always);
-        ImGui.SetNextWindowSize(new(68, 68), ImGuiCond.Always);
+        ImGui.SetNextWindowSize(Size(68, 68), ImGuiCond.Always);
         ImGui.SetNextWindowBgAlpha(0);
         var flags = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoScrollWithMouse;
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         if (ImGui.Begin("##EquinoxLauncher" + index, flags))
         {
             var p = ImGui.GetWindowPos(); var draw = ImGui.GetWindowDrawList();
-            if (o.Blur) ImGuiHelpers.PrependBlurBehind(draw, p, p + new Vector2(64), 12, 10, Vector4.Zero, Vector4.Zero, 0);
+            if (o.Blur) ImGuiHelpers.PrependBlurBehind(draw, p, p + Size(64,64), 12, 10, Vector4.Zero, Vector4.Zero, 0);
             var tint = ImGui.ColorConvertFloat4ToU32(new Vector4(1, 1, 1, o.Opacity));
             if (artwork is not null)
             {
                 var tex = Textures.GetFromFile(Path.Combine(Pi.AssemblyLocation.DirectoryName!, artwork)).GetWrapOrDefault();
-                if (tex is not null) draw.AddImage(tex.Handle, p + new Vector2(2), p + new Vector2(62), Vector2.Zero, Vector2.One, tint);
+                if (tex is not null) draw.AddImage(tex.Handle, p + Size(2,2), p + Size(62,62), Vector2.Zero, Vector2.One, tint);
             }
-            else if(name=="Where is it cheapest?")DrawMarketSearchIcon(p,new Vector2(64),o.Opacity);
-            else if(name=="Do I already have it?")DrawItemSearchIcon(p,new Vector2(64),o.Opacity);
+            else if(name=="Where is it cheapest?")DrawMarketSearchIcon(p,Size(64,64),o.Opacity);
+            else if(name=="Do I already have it?")DrawItemSearchIcon(p,Size(64,64),o.Opacity);
             else
             {
                 // A clear hanger silhouette; it stays crisp at every UI scale.
                 var gold = ImGui.ColorConvertFloat4ToU32(new Vector4(1, .79f, .43f, o.Opacity));
-                draw.AddCircleFilled(p + new Vector2(32), 29, ImGui.ColorConvertFloat4ToU32(new Vector4(.24f, .12f, .29f, o.Opacity)), 32);
-                draw.AddBezierCubic(p + new Vector2(25, 22), p + new Vector2(25, 10), p + new Vector2(44, 12), p + new Vector2(32, 29), gold, 3);
-                draw.AddLine(p + new Vector2(32, 29), p + new Vector2(12, 45), gold, 3);
-                draw.AddLine(p + new Vector2(12, 45), p + new Vector2(52, 45), gold, 3);
-                draw.AddLine(p + new Vector2(52, 45), p + new Vector2(32, 29), gold, 3);
+                draw.AddCircleFilled(p + Size(32,32), 29*scale, ImGui.ColorConvertFloat4ToU32(new Vector4(.24f, .12f, .29f, o.Opacity)), 32);
+                draw.AddBezierCubic(p + Size(25, 22), p + Size(25, 10), p + Size(44, 12), p + Size(32, 29), gold, 3*scale);
+                draw.AddLine(p + Size(32, 29), p + Size(12, 45), gold, 3*scale);
+                draw.AddLine(p + Size(12, 45), p + Size(52, 45), gold, 3*scale);
+                draw.AddLine(p + Size(52, 45), p + Size(32, 29), gold, 3*scale);
             }
             var fashionComplete=name=="Fashion Report"&&CurrentFashionComplete();
-            if(fashionComplete){DrawFashionCheck(p,64,o.Opacity);}
-            ImGui.SetCursorPos(new(0, 20));
-            ImGui.InvisibleButton("Open", new(64, 44));
+            if(fashionComplete){DrawFashionCheck(p,64*scale,o.Opacity);}
+            ImGui.SetCursorPos(Size(0, 20));
+            ImGui.InvisibleButton("Open", Size(64, 44));
             var hovered = ImGui.IsItemHovered();
             if(hovered && pendingLauncher==name && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
             { pendingLauncher=null; minimizedLaunchers.Remove(name); }
@@ -172,10 +174,15 @@ public sealed partial class Plugin
                 else if (hovered && minimizedLaunchers.Contains(name)) LauncherClick(name);
             }
             ImGui.SetCursorPos(Vector2.Zero);
-            if (ImGui.InvisibleButton("Open top", new(48, 20))) LauncherClick(name);
-            ImGui.SetCursorPos(new(48, 0));
+            if (ImGui.InvisibleButton("Open top", Size(48, 20))) LauncherClick(name);
+            ImGui.SetCursorPos(Size(48, 0));
             ImGui.PushStyleVar(ImGuiStyleVar.Alpha,ImGui.GetStyle().Alpha*.75f);
-            if (ImGui.SmallButton("...")) ImGui.OpenPopup("Icon settings");
+            if (scale == 1f) {
+                if (ImGui.SmallButton("...")) ImGui.OpenPopup("Icon settings");
+            } else {
+                if (ImGui.InvisibleButton("Icon options",Size(20,20))) ImGui.OpenPopup("Icon settings");
+                for (int dot=0;dot<3;dot++) draw.AddCircleFilled(p+Size(51+dot*5,9),scale*1.6f,tint);
+            }
             ImGui.PopStyleVar();
             if (hovered) ImGui.SetTooltip(EquinoxWindowLabel(name) + " · Click to open · Double-click to close · Drag to move"+(name=="Fashion Report"?"\n"+CurrentFashionTooltip():""));
             if (ImGui.BeginPopup("Icon settings")) { DrawLauncherOptions(name, o); ImGui.EndPopup(); }
