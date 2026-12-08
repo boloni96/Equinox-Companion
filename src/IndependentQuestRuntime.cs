@@ -197,6 +197,26 @@ public sealed partial class Plugin
                     if(now-independentActionAt>TimeSpan.FromMinutes(2))StopIndependentQuest("Solo duty entry was not confirmed. Resume to retry.");
                     return;
                 }
+                if(kind=="AcceptQuest"){
+                    if(journal->IsQuestAccepted(independentQuestId)){NextIndependentStep(now);return;}
+                    if(QuestConversationVisible() || VisibleFollowAddon("SelectYesno"))return;
+                    if(now-independentActionAt<TimeSpan.FromSeconds(independentAcceptSent?15:6)){
+                        questToolsStatus+=" · waiting for the quest offer or journal confirmation";
+                        return;
+                    }
+                    if(independentCancelRetries>=3){
+                        StopIndependentQuest("The quest is still unaccepted after three retries. Check the quest giver’s offer.",true);
+                        return;
+                    }
+                    independentCancelRetries++;
+                    TraceKeyboundRun(independentQuestRun,"quest-offer-retry",
+                        $"Quest {independentQuestId}, NPC {independentNpc}, attempt {independentCancelRetries}, accept sent {independentAcceptSent}","companion-quest",false);
+                    independentAcceptSent=independentStepSent=independentScene=independentSceneSeen=false;
+                    independentNpc=0;independentQuestSceneIdentity="";
+                    ResetQuestCutscene();
+                    questToolsStatus+=$" · approaching the quest giver again ({independentCancelRetries}/3)";
+                    return;
+                }
                 var changed=Convert.ToHexString(IndependentWork())!=independentWorkBefore;
                 var surveyMarker=independentQuestId==4796&&sequence==2&&independentNpc==2013582;
                 if(!changed&&kind=="Interact"&&(independentCancellationSeen||independentSurveySeen||
@@ -231,7 +251,6 @@ public sealed partial class Plugin
                 }
                 var targetTerritory=IndependentStepPolicy.Number(step,"TargetTerritoryId");
                 if(targetTerritory!=0&&Client.TerritoryType==targetTerritory||changed||kind=="Interact"&&!surveyMarker&&independentSceneSeen&&now-independentActionAt>TimeSpan.FromSeconds(2))NextIndependentStep(now);
-                else if(kind=="AcceptQuest"&&QuestManager.Instance()->IsQuestAccepted(independentQuestId))NextIndependentStep(now);
                 else if(now-independentActionAt>TimeSpan.FromSeconds(30))StopIndependentQuest("Action was sent once but progress was not confirmed. "+kind,true);
                 return;
             }
