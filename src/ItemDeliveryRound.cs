@@ -26,14 +26,66 @@ public sealed partial class Plugin
         if(deliveryManifestCache.TryGetValue(text,out var cached))return cached;
         var parsed = MarketShopping.Parse(text);
         if (parsed.Errors.Length > 0) throw new InvalidOperationException(string.Join("\n", parsed.Errors));
-        var names = parsed.Items.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var sheet = DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>(Dalamud.Game.ClientLanguage.English);
-        var items = sheet.Where(row => row.RowId > 1 && !row.IsUntradable && names.Contains(row.Name.ToString()))
-            .ToLookup(row => row.Name.ToString(), StringComparer.OrdinalIgnoreCase);
+        var requested=parsed.Items.Select(x=>{
+            bool hq=x.Name.EndsWith(" [HQ]",StringComparison.OrdinalIgnoreCase);
+            return (Name:hq?x.Name[..^5]:x.Name,Hq:hq,x.Quantity);
+        }).ToArray();
+        var names=requested.Select(x=>x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var sheet=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>(Dalamud.Game.ClientLanguage.English);
+        var items=sheet.Where(row=>row.RowId>1 && !row.IsUntradable && names.Contains(row.Name.ToString()))
+            .ToLookup(row=>row.Name.ToString(),StringComparer.OrdinalIgnoreCase);
         if(deliveryManifestCache.Count>=12)deliveryManifestCache.Clear();
-        return deliveryManifestCache[text]=parsed.Items.Select(x => items[x.Name].ToArray() is [var row]
-            ? new DeliveryItem(row.RowId, false, x.Quantity)
-            : throw new InvalidOperationException("Unknown, ambiguous or untradable item: " + x.Name)).ToArray();
+        return deliveryManifestCache[text]=requested.Select(x=>items[x.Name].ToArray() is [var row]
+            ? new DeliveryItem(row.RowId,x.Hq,x.Quantity)
+            : throw new InvalidOperationException("Unknown, ambiguous or untradable item: "+x.Name)).ToArray();
+    }
+
+    private string deliveryItemQuery="";
+    private int deliveryPickQuantity=1;
+    private DeliveryItem[] deliveryPickBags=[];
+    private void DrawRoundItemPicker(string group, ref string list)
+    {
+        ImGui.PushID(group);
+        ImGui.TextUnformatted(group);
+        ImGui.SameLine();
+        if(ImGui.SmallButton("Choose items")){
+            deliveryPickBags=ReadItemTradeBags().Where(x=>x.Tradable).GroupBy(x=>(x.Item,x.Hq))
+                .Select(g=>new DeliveryItem(g.Key.Item,g.Key.Hq,g.Sum(x=>x.Quantity))).ToArray();
+            deliveryItemQuery="";deliveryPickQuantity=1;ImGui.OpenPopup("Items");
+        }
+        if(ImGui.BeginPopup("Items")){
+            ImGui.InputTextWithHint("##deliveryItem","Search item name or ID",ref deliveryItemQuery,120);
+            ImGui.InputInt("Quantity",ref deliveryPickQuantity);
+            deliveryPickQuantity=Math.Clamp(deliveryPickQuantity,1,999999);
+            string? pick=null;
+            bool Matches(string name,uint id)=>name.Contains(deliveryItemQuery,StringComparison.OrdinalIgnoreCase)||id.ToString()==deliveryItemQuery;
+            ImGui.BeginChild("Item choices",new System.Numerics.Vector2(360,260));
+            ImGui.TextDisabled("Carrier bags");
+            foreach(var item in deliveryPickBags){
+                var name=SearchItemName(item.ItemId);
+                if(!Matches(name,item.ItemId))continue;
+                var label=name+(item.Hq?" [HQ]":"");
+                if(ImGui.Selectable($"{label} · {item.Quantity:N0} in bags##{item.ItemId}-{item.Hq}"))pick=label;
+            }
+            if(deliveryItemQuery.Trim().Length>0){
+                BuildMarketItemIndex();
+                ImGui.TextDisabled("Item catalog");
+                if(!marketIndexReady)ImGui.TextDisabled("Loading items…");
+                var sheet=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>(Dalamud.Game.ClientLanguage.English);
+                foreach(var entry in marketItemNames.Where(e=>e.Value>1 && Matches(e.Key,e.Value) && sheet.GetRowOrDefault(e.Value) is { IsUntradable:false }).Take(25)){
+                    if(ImGui.Selectable(entry.Key+"##catalog"+entry.Value))pick=entry.Key;
+                }
+            }
+            ImGui.EndChild();
+            if(pick!=null){
+                var line=deliveryPickQuantity+"x "+pick;
+                list=string.IsNullOrWhiteSpace(list)?line:list.TrimEnd()+"\n"+line;
+                ImGui.CloseCurrentPopup();
+            }
+            ImGui.EndPopup();
+        }
+        ImGui.InputTextMultiline("##items",ref list,8000,new(-1,55));
+        ImGui.PopID();
     }
 
     private SharedRoster? deliveryCompanyRoster;
@@ -148,10 +200,10 @@ public sealed partial class Plugin
             }
             ImGui.PopID();
         }
-        ImGui.InputTextMultiline("Per regular", ref regularSupplies, 8000, new(-1, 55));
-        ImGui.InputTextMultiline("Per floater", ref floaterSupplies, 8000, new(-1, 55));
+        DrawRoundItemPicker("Per regular",ref regularSupplies);
+        DrawRoundItemPicker("Per floater",ref floaterSupplies);
         if (recipients.Any(c => SharedCharacterGrouping.Group(c) is not ("Regulars" or "Floaters")))
-            ImGui.InputTextMultiline("Other characters", ref otherSupplies, 8000, new(-1, 55));
+            DrawRoundItemPicker("Other characters",ref otherSupplies);
         ImGui.Checkbox("Top up to these bag quantities",ref roundTopUp);
         ImGui.Checkbox("Skip floaters without FC estate teleport",ref roundCheckEstate);
         ImGui.TextDisabled(roundTopUp?"Only missing amounts are traded.":"Each recipient gets the listed amounts.");
