@@ -270,6 +270,7 @@ public sealed partial class Plugin : IDalamudPlugin
         Client.TerritoryChanged += OnCofferTerritoryChanged;
         Chat.LogMessage += OnLog;
         Chat.ChatMessage += OnGardenChat;
+        QuickLootToasts.ErrorToast += OnWorkflowErrorToast;
         foreach (var menuEvent in MenuEvents) Addons.RegisterListener(menuEvent, GardenMenus, OnGardenMenu);
     }
 
@@ -870,6 +871,8 @@ public sealed partial class Plugin : IDalamudPlugin
 
     private void OnGardenChat(IHandleableChatMessage message)
     {
+        if(message.LogKind is XivChatType.ErrorMessage or XivChatType.SystemError)
+            ObserveWorkflowError(message.OriginalMessage.ExtractText(),"chat");
         if(message.LogKind is XivChatType.SystemMessage or XivChatType.Notice&&message.OriginalMessage.ExtractText().Trim()=="No longer following a target."){
             nativeFollowRequested=false;followStopUnconfirmed=false;
             if(!followSession.Armed&&!followStopPending){followStatus="STOPPED — Game follow cancelled.";RefreshFollowBar();}
@@ -948,6 +951,8 @@ public sealed partial class Plugin : IDalamudPlugin
 
     private void OnLog(ILogMessage message)
     {
+        if(message.LogMessageId==FlightCeilingMessage && FlightActive)
+            Interlocked.Exchange(ref flightCeilingSignal,1);
         // No game writes. Copy numeric values for action matching
         // while the native message is valid; inspect housing later on the framework thread.
         if (!ObservingGardens || messages.Count >= 256) return;
@@ -1392,6 +1397,7 @@ public sealed partial class Plugin : IDalamudPlugin
         fashionHook?.Disable(); fashionHook?.Dispose();
         Chat.LogMessage -= OnLog;
         Chat.ChatMessage -= OnGardenChat;
+        QuickLootToasts.ErrorToast -= OnWorkflowErrorToast;
         foreach (var menuEvent in MenuEvents) Addons.UnregisterListener(menuEvent, GardenMenus, OnGardenMenu);
         WorkshopInventory.InventoryChangedRaw -= WorkshopInventoryChanged;
         Framework.Update -= Update;

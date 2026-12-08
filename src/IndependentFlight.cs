@@ -62,6 +62,7 @@ public sealed partial class Plugin
         }catch{flightFailed=true;flightLease.Revoke();}
     }
     private void StopIndependentFlight(){
+        flightCollision.Ceiling=null;Interlocked.Exchange(ref flightCeilingSignal,0);
         checkedFlightAt=default;usingCheckedFlight=false;flightLease.Revoke();independentFlightHook?.Disable();flightPhase="";ClearFlightContinuation();flightSearch=null;flightPath=null;flightRecoveryPoint=null;flightEscapeCount=flightPlanClimbs=0;flightMapRejected=flightUsedMap=false;flightHeading=null;flightManual=flightFailed=false;
     }
     private unsafe bool StartIndependentFlight(Vector3 goal,float range,DateTimeOffset now,bool requestedFlight){
@@ -91,6 +92,7 @@ public sealed partial class Plugin
                 if(surface.Top(Vector3.Lerp(origin,next,step/5f)) is {} height)
                     next.Y=MathF.Max(next.Y,MathF.Min(origin.Y+32,height+6));
         }
+        if(flightCollision.Ceiling is {} ceiling)next.Y=MathF.Min(next.Y,ceiling);
         return next;
     }
 
@@ -119,13 +121,13 @@ public sealed partial class Plugin
             if (continuationFinal)
             {
                 if (!independentCollision.Ground(flightGoal,out continuationLanding) ||
-                    !flightCollision.Clear(continuationLanding+Vector3.UnitY*4,continuationLanding))
+                    !flightCollision.Clear(FlightNavigationPolicy.LandingApproach(continuationLanding,flightCollision.Ceiling),continuationLanding))
                 {
                     // Retry the landing survey when its terrain is closer.
                     continuationUnavailable=true;
                     return;
                 }
-                next=continuationLanding+Vector3.UnitY*4;
+                next=FlightNavigationPolicy.LandingApproach(continuationLanding,flightCollision.Ceiling);
             }
             else next=CruiseDestination(end);
             IFlightCollision planner=flightCollision;
@@ -192,6 +194,19 @@ public sealed partial class Plugin
                 if(flightPhase=="land"&&FlightNavigationPolicy.Arrived(self.Position,flightLanding,1.5f)){flightPhase="dismount";flightActionAt=default;flightActions=0;return;}
                 throw new InvalidOperationException("Flight ended before the landing point was reached.");
             }
+            if(Interlocked.Exchange(ref flightCeilingSignal,0)!=0 && flightPhase is ("cruise" or "plan")){
+                var previousCeiling=flightCollision.Ceiling;
+                flightCollision.Ceiling=MathF.Min(previousCeiling??self.Position.Y,self.Position.Y);
+                if(previousCeiling==null || flightTarget.Y>self.Position.Y+.1f){
+                    flightMapRejected=true;
+                    flightUsedMap=flightUsingMemory=false;
+                    checkedFlightAt=default;flightHeading=null;
+                    ClearFlightContinuation();flightRecoveryPoint=null;flightSearch=null;flightPath=null;
+                    flightPhase="plan";flightProgressAt=now;flightRecheckAt=default;
+                    RecordTravelPrompt("Flight altitude limit",new{run=independentNavigationRun,logMessageId=FlightCeilingMessage,
+                        ceiling=flightCollision.Ceiling,action="Replan at or below this altitude"});
+                }
+            }
             if(!GameWalkingCollision.Available())throw new CollisionGeometryLoadingException();
             flightGeometrySince=default;
             if(now<flightRecheckAt){flightProgressAt=now;return;}
@@ -214,9 +229,9 @@ public sealed partial class Plugin
                     Vector3 next;
                     if(flightRecoveryPoint is {} escape){next=escape;flightFinalApproach=false;flightRecoveryPoint=null;}
                     else if(flightFinalApproach){
-                        if(!independentCollision.Ground(flightGoal,out flightLanding)||!flightCollision.Clear(flightLanding+Vector3.UnitY*4,flightLanding))
+                        if(!independentCollision.Ground(flightGoal,out flightLanding)||!flightCollision.Clear(FlightNavigationPolicy.LandingApproach(flightLanding,flightCollision.Ceiling),flightLanding))
                             throw new InvalidOperationException("No clear landing at the quest destination.");
-                        next=flightLanding+Vector3.UnitY*4;
+                        next=FlightNavigationPolicy.LandingApproach(flightLanding,flightCollision.Ceiling);
                     }else{
                         next=CruiseDestination(self.Position);
                     }
