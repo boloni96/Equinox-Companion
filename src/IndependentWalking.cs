@@ -505,6 +505,14 @@ public sealed partial class Plugin
                 independentWalkedPoints.Add(self.Position);RememberIndependentRoute(independentWalkedPoints.ToArray());
                 StopIndependentWalk("Arrived · movement released");independentArrived=true;return;
             }
+            if(independentPath is {Length:>1} walking && independentWaypoint>=walking.Length-2 &&
+                independentPendingPath is {} onward){
+                int join=WalkingSteering.OnwardIndex(self.Position,walking[^1],onward,IndependentTraversableConnector);
+                if(join>=0){
+                    independentPath=onward;independentPendingPath=null;
+                    independentWaypoint=join;independentCheckedWaypoint=-1;
+                }
+            }
             if(independentPath!=null&&CollisionRouteSearch.Horizontal(self.Position,independentPath[^1])<.3f&&MathF.Abs(self.Position.Y-independentPath[^1].Y)<.5f){
                 if(independentPendingPath is {} continuation){
                     independentPendingPath=null;

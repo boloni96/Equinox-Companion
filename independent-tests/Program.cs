@@ -254,6 +254,12 @@ if (shelfPath is not { Length: 2 } || shelfPath[1].Y != shelfStart.Y ||
 if(FlightRouteSearch.LocalCruise(new ShortFlightGap(), shelfStart, shelfGoal)?.Path is not {Length:2} gap ||
     Vector3.Distance(shelfStart,gap[1])>1.51f)
     throw new Exception("Use the short clear flight segment when the longer checks fail.");
+var seam=new Vector3(4,0,0);
+if(FlightRouteSearch.JoinCruise(Vector3.Zero,[seam,new(11,0,0)],new ShortClearAir()) is not {} joinedAir ||
+    joinedAir[1]!=new Vector3(6,0,0) || FlightRouteSearch.JoinCruise(Vector3.Zero,[seam,new(11,0,0)],new NoAir())!=null ||
+    WalkingSteering.OnwardIndex(new(3,0,0),seam,[seam,new(5,0,0)],(_,_)=>true)!=1 ||
+    WalkingSteering.OnwardIndex(new(3,0,0),seam,[seam,new(5,0,0)],(_,_)=>false)!=-1)
+    throw new Exception("Join a ready onward section before stopping only through a clear connector.");
 var air=new FlightRouteSearch(new AirObstacle(),new(0,4,0),new(16,4,0));
 for(var i=0;i<100&&air.Path==null&&air.Error.Length==0;i++)air.Advance(100,10000);
 Check(air.Path!=null&&air.Path.Zip(air.Path.Skip(1)).All(p=>new AirObstacle().Clear(p.First,p.Second)),"flight detours around a solid obstacle with every edge checked");
