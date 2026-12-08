@@ -8,7 +8,7 @@ public sealed partial class Plugin
  private sealed record GoSeeFriendCandidate(ulong Id,string Name,string Kind);
  private sealed class GoSeeFriendTrip
  {
-  public required Address Target;public required ulong Actor;public required GoSeeFriendCandidate[] Candidates;
+  public bool Round;public required Address Target;public required ulong Actor;public required GoSeeFriendCandidate[] Candidates;
   public readonly HashSet<(ulong,string)> Tried=new();public DateTimeOffset Started,Next,Opened;public GoSeeFriendCandidate? Friend;public bool MenuSeen;
  }
  private GoSeeFriendTrip? goSeeFriendTrip;
@@ -27,13 +27,13 @@ public sealed partial class Plugin
   }
   return candidates.Distinct().ToArray();
  }
- private unsafe bool StartGoSeeFriend(uint world,string district,int ward,int plot)
+ private unsafe bool StartGoSeeFriend(uint world,string district,int ward,int plot,GoSeeFriendCandidate[]? preferred=null)
  {
   if(world!=Player.CurrentWorld.RowId||followSession.Armed||VisibleFollowAddon("TeleportHousingFriend")||VisibleFollowAddon("SelectYesno"))return false;
-  var candidates=GoSeeFriendCandidates(world,district,ward,plot);if(candidates.Length==0)return false;
+  var candidates=preferred??GoSeeFriendCandidates(world,district,ward,plot);if(candidates.Length==0)return false;
   var friends=InfoProxyFriendList.Instance();if(friends==null)return false;
   var now=DateTimeOffset.UtcNow;
-  goSeeFriendTrip=new(){Actor=Player.ContentId,Target=new("",(ushort)world,0,ward,plot,0,false,false,BidWorldName(world),district),Candidates=candidates,Started=now,Next=now};
+  goSeeFriendTrip=new(){Round=preferred!=null,Actor=Player.ContentId,Target=new("",(ushort)world,0,ward,plot,0,false,false,BidWorldName(world),district),Candidates=candidates,Started=now,Next=now};
   friends->RequestData();
   bidTravelMessage="Checking Friends List for a direct estate teleport…";characterTravelStatus=bidTravelMessage;return true;
  }
@@ -46,7 +46,8 @@ public sealed partial class Plugin
    if(trip.Friend==null){
     var friends=InfoProxyFriendList.Instance();
     if(friends!=null&&friends->CharData!=null&&friends->EntryCount is >0 and <=200){
-     foreach(var friend in friends->CharDataSpan){var candidate=trip.Candidates.FirstOrDefault(x=>!trip.Tried.Contains((friend.ContentId,x.Kind))&&FriendEstateTravelPolicy.MatchesFriend(x.Id,x.Name,trip.Target.WorldId,friend.ContentId,friend.NameString,friend.HomeWorld));if(candidate is null)continue;
+     foreach(var candidate in trip.Candidates)foreach(var friend in friends->CharDataSpan){
+      if(trip.Tried.Contains((friend.ContentId,candidate.Kind))||!FriendEstateTravelPolicy.MatchesFriend(candidate.Id,candidate.Name,trip.Target.WorldId,friend.ContentId,friend.NameString,friend.HomeWorld))continue;
       if(VisibleFollowAddon("TeleportHousingFriend")||VisibleFollowAddon("SelectYesno")){goSeeFriendTrip=null;bidTravelMessage="Close the open travel dialog and click GO SEE again.";return;}
       var agent=AgentFriendlist.Instance();if(agent==null)break;
       trip.Friend=candidate with {Id=friend.ContentId,Name=friend.NameString};trip.Tried.Add((friend.ContentId,candidate.Kind));trip.Opened=now;trip.MenuSeen=false;
@@ -61,8 +62,8 @@ public sealed partial class Plugin
    var menuVisible=VisibleFollowAddon("TeleportHousingFriend");
    if(trip.MenuSeen&&!menuVisible){goSeeFriendTrip=null;bidTravelMessage="Estate travel cancelled when its window closed.";return;}
    trip.MenuSeen|=menuVisible;
-   if(TrySelectFriendEstateRow(trip.Friend.Id,trip.Friend.Kind,trip.Target,uint.MaxValue)){
-    goSeeFriendTrip=null;BeginNativeEstateLanding(trip.Target.WorldId,trip.Target.DistrictName??"",trip.Target.Ward,trip.Target.Plot);bidTravelMessage="Direct estate teleport requested through "+trip.Friend.Name+"’s Friends List entry. Confirm any teleport prompt in game.";characterTravelStatus=bidTravelMessage;return;
+   if(TrySelectFriendEstateRow(trip.Friend.Id,trip.Friend.Kind,trip.Target.Ward>0?trip.Target:null,uint.MaxValue)){
+    goSeeFriendTrip=null;if(trip.Target.Ward>0)BeginNativeEstateLanding(trip.Target.WorldId,trip.Target.DistrictName??"",trip.Target.Ward,trip.Target.Plot);bidTravelMessage="Direct estate teleport requested through "+trip.Friend.Name+"’s Friends List entry. Confirm any teleport prompt in game.";characterTravelStatus=bidTravelMessage;return;
    }
    if(now-trip.Opened>=TimeSpan.FromSeconds(5))NextGoSeeFriend(trip);
   }catch(Exception){FallBackGoSeeFriend(trip);}
@@ -86,6 +87,7 @@ public sealed partial class Plugin
    addon->Close(true);
   }
   if(VisibleFollowAddon("SelectYesno")){bidTravelMessage="Resolve the game confirmation before starting another trip.";return;}
+  if(trip.Round && trip.Target.Ward==0){deliveryNotice="Waiting for the recipient’s FC address.";return;}
   GoSeeAddress(trip.Target.WorldId,trip.Target.DistrictName??"",trip.Target.Ward,trip.Target.Plot);
   bidTravelMessage="Direct friend teleport unavailable. "+bidTravelMessage;characterTravelStatus=bidTravelMessage;
  }

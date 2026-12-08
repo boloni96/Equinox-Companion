@@ -9,8 +9,8 @@ public sealed partial class Plugin
 {
     private sealed record DeliveryItem(uint ItemId,bool Hq,int Quantity);
     private sealed record DeliveryMeeting(string Id,string Name,string World,string District,int Ward,int Plot);
-    private sealed record DeliveryLeg(string Id,string From,string To,string FromAccount,string ToAccount,DeliveryMeeting Meeting,DeliveryItem[] Items,Dictionary<string,JsonElement> Receipts,Dictionary<string,Dictionary<string,int>> Baseline,Dictionary<string,bool> Armed,bool Started=false,int Attempt=0);
-    private sealed record DeliveryPlan(string Source,string Recipient,string Intermediary,string[] AccountKeys,DeliveryLeg[] Legs);
+    private sealed record DeliveryLeg(string Id,string From,string To,string FromAccount,string ToAccount,DeliveryMeeting Meeting,DeliveryItem[] Items,Dictionary<string,JsonElement> Receipts,Dictionary<string,Dictionary<string,int>> Baseline,Dictionary<string,bool> Armed,bool Started=false,int Attempt=0,DeliveryItem[]? Requested=null);
+    private sealed record DeliveryPlan(string Source,string Recipient,string Intermediary,string[] AccountKeys,DeliveryLeg[] Legs,bool Round=false);
     private sealed record DeliveryMember(string AccountKey,string CharacterId,string ContentId,DateTimeOffset Seen);
     private sealed record DeliverySession(string Id,DeliveryPlan Plan,int Index,Dictionary<string,DeliveryMember> Members,string Status,long Revision,bool Stopped=false,bool Paused=false,string Reason="");
     private sealed record DeliveryList(DeliverySession[] Sessions);
@@ -51,9 +51,12 @@ public sealed partial class Plugin
     {
         if(!config.SyncEnabled||config.PairingKey.Length!=64){ImGui.TextWrapped("Pair both clients with the same Journal first.");return;}
         DrawDeliveryRound();
+        if(deliveryNotice.Length>0)ImGui.TextWrapped(deliveryNotice);
+        if(deliveryRun.Length>0 && roundBoard==deliveryRun)return;
+        if(!deliveryOpenCreate && !ImGui.CollapsingHeader("Individual deliveries"))return;
         if(deliveryOpenCreate){ImGui.SetNextItemOpen(true);deliveryOpenCreate=false;}
         if(ImGui.CollapsingHeader("Create delivery")){
-            ImGui.BeginDisabled(deliveryRequest!=null||deliveryRun.Length>0||deliveryRound!=null);
+            ImGui.BeginDisabled(DeliveryWriting||deliveryRun.Length>0);
             DeliveryCharacterPicker("Supplier",ref deliverySource);DeliveryCharacterPicker("Recipient",ref deliveryRecipient);DeliveryCharacterPicker("Intermediary (same-account deliveries)",ref deliveryIntermediary);
             DeliveryHousePicker("Fallback meeting house",ref deliveryPreferred,false);DeliveryHousePicker("Materia fallback house",ref deliveryMateria,true);
             ImGui.TextWrapped("House priority: supplier, intermediary, recipient, then fallback. Cross-region handoffs use Materia houses. The chosen address is shared by both clients.");
@@ -66,17 +69,17 @@ public sealed partial class Plugin
             }ImGui.EndDisabled();
         }
         ImGui.SetNextItemWidth(-1);
-        if(ImGui.BeginCombo("Saved delivery",deliverySessions.FirstOrDefault(s=>s.Id==deliverySelected) is {} selected?$"{DeliveryCharacter(selected.Plan.Source)?.Name} → {DeliveryCharacter(selected.Plan.Recipient)?.Name} · {selected.Status}":"Choose session")){
-            foreach(var s in deliverySessions)if(ImGui.Selectable($"{DeliveryCharacter(s.Plan.Source)?.Name} → {DeliveryCharacter(s.Plan.Recipient)?.Name} · {s.Status}##{s.Id}",s.Id==deliverySelected))deliverySelected=s.Id;ImGui.EndCombo();}
-        var session=deliverySessions.FirstOrDefault(s=>s.Id==deliverySelected);
+        if(ImGui.BeginCombo("Saved delivery",deliverySessions.FirstOrDefault(s=>!s.Plan.Round&&s.Id==deliverySelected) is {} selected?$"{DeliveryCharacter(selected.Plan.Source)?.Name} → {DeliveryCharacter(selected.Plan.Recipient)?.Name} · {selected.Status}":"Choose session")){
+            foreach(var s in deliverySessions.Where(s=>!s.Plan.Round))if(ImGui.Selectable($"{DeliveryCharacter(s.Plan.Source)?.Name} → {DeliveryCharacter(s.Plan.Recipient)?.Name} · {s.Status}##{s.Id}",s.Id==deliverySelected))deliverySelected=s.Id;ImGui.EndCombo();}
+        var session=deliverySessions.FirstOrDefault(s=>!s.Plan.Round&&s.Id==deliverySelected);
         if(session!=null){
             ImGui.TextWrapped("Status: "+session.Status+(session.Reason.Length>0?" · "+session.Reason:""));
             foreach(var m in session.Members.Values)ImGui.TextDisabled($"{DeliveryCharacter(m.CharacterId)?.Name??"Switching character"} · {m.AccountKey} · {(DateTimeOffset.UtcNow-m.Seen).TotalSeconds:0}s ago");
-            ImGui.BeginDisabled(deliveryRound!=null);ImGui.SetNextItemWidth(-1);if(ImGui.BeginCombo("This client's account",deliveryAccount.Length>0?deliveryAccount:"Select the account used by this client")){
+            ImGui.BeginDisabled(deliveryRun.Length!=0);ImGui.SetNextItemWidth(-1);if(ImGui.BeginCombo("This client's account",deliveryAccount.Length>0?deliveryAccount:"Select the account used by this client")){
                 foreach(var account in session.Plan.AccountKeys){var name=DeliveryCharacters().Where(x=>x.Person.Id+"/"+x.Character.AccountId==account).Select(x=>x.Person.Name+" / "+x.Character.Account).FirstOrDefault()??account;if(ImGui.Selectable(name+"##"+account,deliveryAccount==account))deliveryAccount=account;}ImGui.EndCombo();}
             ImGui.EndDisabled();
-            ImGui.BeginDisabled(deliveryRequest!=null||!Player.IsLoaded||session.Stopped||session.Index>=session.Plan.Legs.Length);
-            ImGui.BeginDisabled(deliveryRound!=null);
+            ImGui.BeginDisabled(DeliveryWriting||!Player.IsLoaded||session.Stopped||session.Index>=session.Plan.Legs.Length);
+            ImGui.BeginDisabled(deliveryRun.Length!=0);
             if(ImGui.Button(session.Members.ContainsKey(deliveryClientId)?"Activate this client":"Join & activate this client")){
                 var c=CurrentSharedCharacter();if(c==null||CurrentDeliveryAccount()!=deliveryAccount)deliveryNotice="Log in on the selected account first; no account number is guessed.";
                 else if(!config.EnableGilTrader)deliveryNotice="Enable Gil & Item Trader before starting delivery.";
@@ -91,7 +94,7 @@ public sealed partial class Plugin
                 foreach(var item in leg.Items)ImGui.TextUnformatted($"{item.Quantity} × {SearchItemName(item.ItemId)}");}
         }
         if(deliveryRun.Length>0&&ImGui.Button("Stop local delivery / return journey")){
-            EndRound("Stopped by you.");CancelAssignedLogin("Stopped by you.");if(itemTrade.Running)StopItemTrade("Stopped by you.");
+            CancelAssignedLogin("Stopped by you.");if(itemTrade.Running)StopItemTrade("Stopped by you.");
             if(deliveryTrip.Length>0||deliveryReturning){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");}
             deliveryRun=deliveryTrip=deliveryTrade=deliveryResumeGarden="";deliveryReturning=false;deliveryNotice="Local delivery stopped. The partner will pause when this client stops reporting.";
         }
@@ -106,29 +109,34 @@ public sealed partial class Plugin
             return body==null?new(JsonSerializer.Deserialize<DeliveryList>(text,DeliveryJson)?.Sessions,null,""):new(null,JsonSerializer.Deserialize<DeliverySession>(text,DeliveryJson),"");
         }catch(Exception e){return new(null,null,"Delivery connection: "+e.Message);}
     }
-    private void DeliveryPost(object body){if(deliveryRequest!=null)return;deliveryRequest=DeliveryRequest(body,config.PairingKey);deliveryPoll=DateTimeOffset.UtcNow.AddSeconds(1);}
+    private void DeliveryPost(object body){if(DeliveryWriting)return;deliveryReading=false;deliveryRequest=DeliveryRequest(body,config.PairingKey);deliveryPoll=DateTimeOffset.UtcNow.AddSeconds(1);}
     private Dictionary<string,int> DeliveryCounts(DeliveryLeg leg){var counts=ItemTradePlan.BagCounts(ReadItemTradeBags());return leg.Items.ToDictionary(i=>i.ItemId+":"+i.Hq.ToString().ToLowerInvariant(),i=>counts.GetValueOrDefault(new(i.ItemId,i.Hq)));}
-    private void PauseItemDelivery(DeliverySession s,string reason){CancelAssignedLogin(reason);if(itemTrade.Running)StopItemTrade(reason);try{if(deliveryTrip.Length>0)Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}deliveryTrip=deliveryTrade="";deliveryNotice=reason;DeliveryPost(new{type="pause",id=s.Id,revision=s.Revision,clientId=deliveryClientId,reason});}
+    private void PauseItemDelivery(DeliverySession s,string reason){ResetRoundApproach();CancelAssignedLogin(reason);if(itemTrade.Running)StopItemTrade(reason);try{if(deliveryTrip.Length>0)Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}deliveryTrip=deliveryTrade="";deliveryNotice=reason;DeliveryPost(new{type="pause",id=s.Id,revision=s.Revision,clientId=deliveryClientId,reason});}
     private void UpdateItemDelivery(DateTimeOffset now)
     {
-        if(deliveryRequest?.IsCompleted==true){var reply=deliveryRequest.IsCompletedSuccessfully?deliveryRequest.Result:new DeliveryReply(null,null,"Delivery request failed.");deliveryRequest=null;
-            if(reply.Error.Length==0)deliveryLastContact=now;if(reply.Sessions!=null)deliverySessions=reply.Sessions;if(reply.Session!=null){deliverySessions=deliverySessions.Where(s=>s.Id!=reply.Session.Id).Append(reply.Session).ToArray();deliverySelected=reply.Session.Id;}if(reply.Error.Length>0)deliveryNotice=reply.Error;RoundReply(reply);}
-        if((deliveryRun.Length>0||deliveryRound!=null)&&config.PairingKey!=deliveryPairing){EndRound("Pairing changed.");if(itemTrade.Running)StopItemTrade("Pairing changed.");deliveryRun="";deliveryNotice="Delivery stopped: pairing changed.";return;}
-        if(deliveryRun.Length>0&&!deliveryReturning&&deliveryLastContact!=default&&now-deliveryLastContact>TimeSpan.FromSeconds(15)){deliveryMustReconcile=true;CancelAssignedLogin("Delivery connection lost.");if(itemTrade.Running)StopItemTrade("Delivery connection lost.");if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");deliveryTrip="";}deliveryNotice="Connection lost · delivery paused until both clients reconcile.";}
+        if(deliveryRequest?.IsCompleted==true){var reply=deliveryRequest.IsCompletedSuccessfully?deliveryRequest.Result:new DeliveryReply(null,null,"Delivery request failed.");bool wasReading=deliveryReading;deliveryRequest=null;deliveryReading=false;
+            if(reply.Error.Length==0)deliveryLastContact=now;if(reply.Sessions!=null)deliverySessions=reply.Sessions;if(reply.Session!=null){deliverySessions=deliverySessions.Where(s=>s.Id!=reply.Session.Id).Append(reply.Session).ToArray();deliverySelected=reply.Session.Id;}if(reply.Error.Length>0)deliveryNotice=reply.Error;RoundReply(reply);
+            if(!wasReading && reply.Error.Length>0 && deliveryRun.Length>0 && config.PairingKey==deliveryPairing){
+                deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);
+            }
+        }
+        if(deliveryRun.Length>0&&config.PairingKey!=deliveryPairing){ResetRoundApproach();if(itemTrade.Running)StopItemTrade("Pairing changed.");deliveryRun="";deliveryNotice="Delivery stopped: pairing changed.";return;}
+        if(deliveryRun.Length>0&&!deliveryReturning&&deliveryLastContact!=default&&now-deliveryLastContact>TimeSpan.FromSeconds(15)){ResetRoundApproach();deliveryMustReconcile=true;CancelAssignedLogin("Delivery connection lost.");if(itemTrade.Running)StopItemTrade("Delivery connection lost.");if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");deliveryTrip="";}deliveryNotice="Connection lost · delivery paused until both clients reconcile.";}
         if(deliveryRequest!=null||config.PairingKey.Length!=64)return;
-        if(deliveryRound!=null&&deliveryRun.Length==0){JoinRoundSession(now);if(deliveryRequest!=null)return;}
+
         var session=deliverySessions.FirstOrDefault(s=>s.Id==deliveryRun);
         if(session!=null&&!session.Members.ContainsKey(deliveryClientId)){
-            EndRound("Delivery client reservation is no longer active.");CancelAssignedLogin("Delivery client reservation is no longer active.");if(itemTrade.Running)StopItemTrade("Delivery client reservation is no longer active.");
+            CancelAssignedLogin("Delivery client reservation is no longer active.");if(itemTrade.Running)StopItemTrade("Delivery client reservation is no longer active.");
             if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");}
             deliveryRun=deliveryTrip=deliveryTrade="";deliveryNotice="Join this delivery again to verify this client's account.";return;
         }
         if(session!=null&&session.Members.TryGetValue(deliveryClientId,out var member)){
-            if(session.Status is "stopped" or "complete"){CancelAssignedLogin("Delivery ended.");
+            if(session.Status is "stopped" or "complete"){ResetRoundApproach();CancelAssignedLogin("Delivery ended.");
                 if(itemTrade.Running)StopItemTrade("Delivery ended.");
-                if(session.Status=="stopped")EndRound("Delivery stopped.");
-                if(session.Status=="complete"&&AdvanceDeliveryRound())return;
-                if(session.Status=="complete"&&(!Player.IsLoaded||Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)){
+                if(session.Plan.Round && session.Stopped && deliveryTrip.Length>0)StopNativeHousing("Delivery stopped.");
+                if(session.Plan.Round)deliveryNotice=session.Status=="complete"?"All deliveries confirmed.":"Delivery stopped.";
+
+                if(!session.Plan.Round&&session.Status=="complete"&&(!Player.IsLoaded||Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)){
                     if(!deliveryReturning){
                         if(!Player.IsLoaded||nativeWorldTrip!=null||LifestreamBusy())return;
                         try{if(!StartNativeWorldTravel(Player.HomeWorld.RowId,"delivery"))throw new InvalidOperationException("Home-world return was refused.");deliveryReturning=true;deliveryActionDeadline=now.AddMinutes(15);deliveryNotice="Delivery confirmed · returning to this character's home world.";}
@@ -144,21 +152,24 @@ public sealed partial class Plugin
 
             if(deliveryMustReconcile){if(session.Status=="paused")deliveryMustReconcile=false;else{PauseItemDelivery(session,"Connection was lost. Reconcile both inventories before resuming.");return;}}
             if(now>=deliveryHeartbeat){var c=CurrentSharedCharacter();DeliveryPost(new{type="heartbeat",id=session.Id,revision=session.Revision,clientId=deliveryClientId,characterId=c?.Id??"",contentId=c?.ContentId??""});deliveryHeartbeat=now.AddSeconds(4);return;}
-            if(session.Status=="paused"){CancelAssignedLogin("Delivery paused.");if(itemTrade.Running)StopItemTrade("Delivery partner paused or disconnected.");if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");}deliveryTrip=deliveryTrade="";return;}
+            if(session.Status=="paused"){ResetRoundApproach();CancelAssignedLogin("Delivery paused.");if(itemTrade.Running)StopItemTrade("Delivery partner paused or disconnected.");if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");}deliveryTrip=deliveryTrade="";return;}
             if(session.Status is "ready" or "trading"){
                 try{if(now>=deliveryTick){deliveryTick=now.AddMilliseconds(500);TickItemDelivery(session,member,now);}}catch(Exception e){PauseItemDelivery(session,e.Message);}if(deliveryRequest!=null)return;
             }
         }
-        if(now>=deliveryPoll&&(deliveryWindow?.IsOpen==true||deliveryRun.Length>0||deliveryRound!=null)){deliveryRequest=DeliveryRequest(null,config.PairingKey);deliveryPoll=now.AddSeconds(2);}
+        if(now>=deliveryPoll&&(deliveryWindow?.IsOpen==true||deliveryRun.Length>0)){deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);deliveryPoll=now.AddSeconds(deliveryRun.Length>0?2:10);}
     }
     private void TickItemDelivery(DeliverySession s,DeliveryMember member,DateTimeOffset now)
     {
         if(s.Index>=s.Plan.Legs.Length)return;var leg=s.Plan.Legs[s.Index];var sending=member.AccountKey==leg.FromAccount;var cid=sending?leg.From:leg.To;var partner=DeliveryCharacter(sending?leg.To:leg.From)??throw new InvalidOperationException("Delivery partner is unavailable.");
+        if(s.Plan.Round && activeRoundLeg!=s.Index){
+            activeRoundLeg=s.Index;deliverySwitchRequested=false;deliveryTrip=deliveryTrade="";deliveryActionDeadline=now.AddMinutes(15);ResetRoundApproach();
+        }
         if(now>=deliveryActionDeadline)throw new InvalidOperationException("Delivery step timed out. Review travel or bags.");
-        if(!Player.IsLoaded)return;
-        if(deliveryRound!=null && RememberLoadedLoginAccount()!=roundFingerprint)throw new InvalidOperationException("This client changed service accounts.");
+        if(!Player.IsLoaded || NavigationArrivalPending(now))return;
+        if(s.Plan.Round && RememberLoadedLoginAccount()!=roundFingerprint)throw new InvalidOperationException("This client changed service accounts.");
         if(CurrentDeliveryAccount()!=member.AccountKey)throw new InvalidOperationException("This client is using a different account.");
-        if(deliveryRound!=null && (RoundAccount(cid)!=member.AccountKey || (sending && CurrentSharedCharacter()?.Id!=cid)))throw new InvalidOperationException("The assigned account or fixed carrier changed.");
+        if(s.Plan.Round && (RoundAccount(cid)!=member.AccountKey || (sending && CurrentSharedCharacter()?.Id!=cid)))throw new InvalidOperationException("The assigned account or fixed carrier changed.");
         if(CurrentSharedCharacter()?.Id!=cid){
             if(deliverySwitchRequested){if(assignedLogin==null&&assignedLoginError.Length>0)throw new InvalidOperationException(assignedLoginError);return;}
             if(itemTrade.Running)throw new InvalidOperationException("Finish the active trade before switching characters.");
@@ -171,13 +182,18 @@ public sealed partial class Plugin
         if(sending&&deliveryTrade!=trade){
             foreach(var i in leg.Items){var have=bags.Where(b=>b.Item==i.ItemId&&b.Hq==i.Hq&&b.Tradable).Sum(b=>b.Quantity);var reserve=cid==s.Plan.Source?GardenDeliveryReserve(i.ItemId):0;if(have-reserve<i.Quantity)throw new InvalidOperationException($"Put {i.Quantity+reserve} × {SearchItemName(i.ItemId)} in bags first ({reserve} reserved for this character's garden plans).");}
         }
-        EnsureBidWorlds();var world=bidWorlds!.FirstOrDefault(w=>w.Name==leg.Meeting.World);if(world.Id==0)throw new InvalidOperationException("Meeting world is unavailable.");
+        EnsureBidWorlds();
+        var home=bidWorlds!.FirstOrDefault(w=>w.Name==partner.World);if(home.Id==0)throw new InvalidOperationException("Partner home world unavailable.");
+        gilPartnerName=partner.Name;gilPartnerWorld=home.Id;gilPartnerContent=ulong.TryParse(partner.ContentId,out var content)?content:0;gilPartnerRequiresParty=false;
+        if(s.Plan.Round){
+            if(!RoundPartnersReady(s,leg,sending,now))return;
+        }else{
+        var world=bidWorlds!.FirstOrDefault(w=>w.Name==leg.Meeting.World);if(world.Id==0)throw new InvalidOperationException("Meeting world is unavailable.");
         var atMeeting=atOutdoorEstate&&currentAddress?.WorldId==world.Id&&currentAddress.Ward==leg.Meeting.Ward&&currentAddress.Plot==leg.Meeting.Plot&&currentAddress.DistrictName.Replace("The ","")==leg.Meeting.District.Replace("The ","");
         if(!atMeeting){if(deliveryTrip!=trip){if(LifestreamBusy()||followSession.Armed)throw new InvalidOperationException("Another travel operation is active.");GoSeeBid(world.Id,leg.Meeting.District,leg.Meeting.Ward,leg.Meeting.Plot);deliveryTrip=trip;}return;}
         if(nativeHousingTrip!=null||LifestreamBusy()||goSeeHomeTrip!=null)return;
-        var home=bidWorlds.FirstOrDefault(w=>w.Name==partner.World);if(home.Id==0)throw new InvalidOperationException("Partner home world unavailable.");
-        gilPartnerName=partner.Name;gilPartnerWorld=home.Id;gilPartnerContent=ulong.TryParse(partner.ContentId,out var content)?content:0;gilPartnerRequiresParty=false;
         if(GilTradePartner() is not {} nearby||Objects.LocalPlayer is not {} self||Vector3.Distance(self.Position,nearby.Position)>5)return;
+        }
         if(!sending&&deliveryTrade!=trade&&!ItemTradePlan.CanReceiveManifest(leg.Items.Select(i=>new TradeItemAmount(i.ItemId,i.Hq,i.Quantity)).ToArray(),bags,id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id)))throw new InvalidOperationException("Free enough inventory space for the complete delivery.");
         if(sending&&deliveryTrade!=trade){PrepareTradeItemShortcutLabels();if(tradeItemLabelsTask?.IsFaulted==true)throw new InvalidOperationException("Item trade actions could not be loaded.");if(tradeItemLabelsTask?.IsCompletedSuccessfully!=true)return;}
         if(!leg.Started){

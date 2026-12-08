@@ -15,7 +15,7 @@ public sealed partial class Plugin
     }
     private void StopIndicatorDelivery()
     {
-        EndRound(IndicatorStopReason);
+        ResetRoundApproach();roundAction="";
         if(nativeWorldTrip?.Owner=="delivery")StopNativeWorldTravel(IndicatorStopReason);
         CancelAssignedLogin(IndicatorStopReason);
         if(itemTrade.Running)StopItemTrade(IndicatorStopReason);
