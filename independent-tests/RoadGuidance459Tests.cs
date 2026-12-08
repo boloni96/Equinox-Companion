@@ -25,6 +25,29 @@ internal static class RoadGuidance459Tests
         var diagnostic=bridge.DiagnosticSnapshot();
         if(bridge.Path==null || !diagnostic.RoadGuided || diagnostic.RoadSeedPoints!=0)
             throw new Exception("A layered crossing needs road guidance while finding a physically connected path.");
+        var resumedStart=new Vector3(-700,0,-716);
+        var resumed=new CollisionRouteSearch(new OpenFloor(),resumedStart,destination,1,roads:route,
+            layeredCrossing:true,geometryGuide:_=>null);
+        var deadline=DateTime.UtcNow.AddSeconds(5);
+        while(!resumed.Finished && DateTime.UtcNow<deadline){
+            resumed.Advance(10,16);
+            Thread.Sleep(1);
+        }
+        if(resumed.Path is not {} resumedPath || resumedPath[0]!=resumedStart ||
+            resumedPath.Any(p=>p.Z<resumedStart.Z) || resumed.DiagnosticSnapshot().RoadSeedPoints<2)
+            throw new Exception("Resume the road from the recorded walk endpoint when a floor guide is missing.");
+        var missingDeck=new BlockedBridge();
+        var broken=new CollisionRouteSearch(missingDeck,resumedStart,destination,1,roads:route,
+            bidirectional:false,layeredCrossing:true,geometryGuide:_=>null);
+        deadline=DateTime.UtcNow.AddSeconds(5);
+        while(!broken.Finished && DateTime.UtcNow<deadline){
+            broken.Advance(10,64);
+            if(broken.TakeVerifiedPrefix()!=null)
+                throw new Exception("Do not walk into an unconnected corner while checking a layered route.");
+            Thread.Sleep(1);
+        }
+        if(!broken.Finished || broken.Path!=null)
+            throw new Exception("A connected map line cannot authorize crossing a missing bridge deck.");
         using var unexpected=new ManualResetEventSlim();
         var walker=new CollisionRouteSearch(new OpenFloor(),origin,destination,1,roads:route,
             geometryGuide:_=>{unexpected.Set();return null;});
@@ -40,6 +63,10 @@ internal static class RoadGuidance459Tests
         var blocked=new AvoidStalledTargets(new OpenFloor(),[new(3,0,0)]);
         if(blocked.WallPenalty(new(2,0,0))<=blocked.WallPenalty(new(-1,0,0)))throw new Exception("Recovery must prefer clearance around observed stalls.");
         Console.WriteLine("Map coordinate alignment, road preferences, invalid-map fallback and corner steering passed.");
+    }
+    private sealed class BlockedBridge:IWalkingCollision{
+        public bool Ground(Vector3 p,out Vector3 floor){floor=p with{Y=0};return MathF.Abs(p.X+700)<=1 && p.Z>=-716 && p.Z<=-670 && (p.Z<-703 || p.Z>-698);}
+        public bool Traverse(Vector3 a,Vector3 b)=>Ground(a,out _) && Ground(b,out _) && MathF.Abs(a.Z-b.Z)<3;
     }
     private sealed class OpenFloor:IWalkingCollision {public bool Ground(Vector3 p,out Vector3 floor){floor=p;return true;}public bool Traverse(Vector3 a,Vector3 b)=>true;}
 }

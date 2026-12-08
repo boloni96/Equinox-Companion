@@ -38,7 +38,7 @@ public sealed class CollisionRouteSearch
     private readonly Func<Vector3,bool>? arrival;
     private readonly Vector3 origin,goal;
     private readonly float range,spacing,heuristicWeight;
-    private readonly bool narrowApproach,connectFloors;
+    private readonly bool narrowApproach,connectFloors,layeredCrossing;
     internal static bool HasStackedFloors(IWalkingCollision collision,Vector3 start,Vector3 goal){
         if(MathF.Abs(start.Y-goal.Y)<2)return false;
         bool Supported(Vector3 at)=>collision.Ground(at,out var floor)&&MathF.Abs(floor.Y-at.Y)<=.7f;
@@ -91,7 +91,7 @@ public sealed class CollisionRouteSearch
         var result=verifiedPrefix;verifiedPrefix=null;return result;
     }
     private void StreamGeometryPrefix(){
-        if(closest==null || surfaceGuideTask!=null && Environment.TickCount64-surfaceGuideStarted<1000)return;
+        if(layeredCrossing || closest==null || surfaceGuideTask!=null && Environment.TickCount64-surfaceGuideStarted<1000)return;
         var nodes=new List<Node>();for(var n=closest;n!=null;n=n.Previous)nodes.Add(n);nodes.Reverse();
         var start=committedRoadEnd?.Point??origin;
         var index=nodes.FindLastIndex(n=>Vector3.DistanceSquared(n.Point,start)<.000001f);
@@ -146,13 +146,25 @@ public sealed class CollisionRouteSearch
     }
     private static List<Vector3> Trail(Node? node){var p=new List<Vector3>();for(var n=node;n!=null;n=n.Previous)p.Add(n.Point);p.Reverse();return p;}
     private void Rejected(Vector3 point){rejected.Enqueue(point);if(rejected.Count>128)rejected.Dequeue();}
-    private Task<Vector3[]?>? surfaceGuideTask;
+    private Task<(Vector3[]? Points,bool FromMap)>? surfaceGuideTask;
+    private bool checkingLayeredRoad;
+    private Task<(Vector3[]? Points,bool FromMap)> PlanSurfaceGuide(Vector3[] blocked){
+        var map=roads;
+        return Task.Run(()=>{
+            var floor=floorPlanner!(blocked);
+            if(floor is {Length:>0} || map==null)return (floor,false);
+            // The original map starts before the recorded walk. Rebuild its
+            // bends from the current search origin, then verify them in 3D.
+            return (map.Detour(origin,goal,blocked)?.Points,true);
+        });
+    }
     private readonly List<Vector3> rejectedFloorPoints = [];
     private readonly Func<Vector3[],Vector3[]?>? floorPlanner;
     private bool checkingFloorGuide;
     private long surfaceGuideStarted;
     public CollisionRouteSearch(IWalkingCollision collision,Vector3 start,Vector3 goal,float range,float spacing=1f,float heuristicWeight=4f,NavigationRoadRoute? roads=null,bool bidirectional=true,IReadOnlyList<Vector3>? streetGuide=null,Func<Func<NavigationRoadRoute?>,Task<NavigationRoadRoute?>>? mapDetourWorker=null,Func<Vector3,bool>? arrival=null,bool narrowApproach=false,Func<Vector3[],Vector3[]?>? geometryGuide=null,bool layeredCrossing=false)
     {
+        this.layeredCrossing=layeredCrossing;
         floorPlanner=geometryGuide;
         this.narrowApproach=narrowApproach;
         this.arrival=arrival;
@@ -196,7 +208,7 @@ public sealed class CollisionRouteSearch
             }
         }
         if(geometryGuide!=null && streetGuide==null && roadSeed==null && roadDetourTask==null && directApproach==null && Vector3.Distance(origin,goal)>=6)
-        { surfaceGuideStarted=Environment.TickCount64; surfaceGuideTask=Task.Run(()=>geometryGuide([])); }
+        { surfaceGuideStarted=Environment.TickCount64; surfaceGuideTask=PlanSurfaceGuide([]); }
         active=forward;
     }
     public void Advance(double milliseconds=1.5,int edgeBudget=24,CancellationToken cancellation=default)
@@ -210,11 +222,12 @@ public sealed class CollisionRouteSearch
                 if(surfaceGuideTask?.IsCompleted==true){
                     var surface=surfaceGuideTask;surfaceGuideTask=null;
                     if(surface.IsFaulted){ _=surface.Exception; }
-                    else if(surface.IsCompletedSuccessfully && surface.Result is {Length:>0} guide &&
+                    else if(surface.IsCompletedSuccessfully && surface.Result.Points is {Length:>0} guide &&
                         committedRoadEnd==null && verifiedPrefix==null && directPoints==0){
                         directApproach=null;roadDetourTask=null;rebasingRoadGuide=false;
                         checkingFloorGuide=true;
-                        roadSeed=new(collision,origin,guide,preserveBends:true,matchHeight:true);
+                        checkingLayeredRoad=surface.Result.FromMap;
+                        roadSeed=new(collision,origin,guide,preserveBends:true,matchHeight:!checkingLayeredRoad);
                     }
                 }
                 if(directApproach is {} direct){
@@ -262,13 +275,21 @@ public sealed class CollisionRouteSearch
                     if(seed.Finished){
                         if(checkingFloorGuide){
                             checkingFloorGuide=false;
+                            if(checkingLayeredRoad && seed.BlockedPoint==null){
+                                roadSeed=null;
+                                if(arrival==null && Horizontal(seed.End,goal)<=range && MathF.Abs(seed.End.Y-goal.Y)<=1.2f){
+                                    Path=seed.Points;
+                                    return;
+                                }
+                                continue;
+                            }
                             if(seed.BlockedPoint is {} rejected){
                                 roadSeed=null;
                                 if(floorPlanner!=null && rejectedFloorPoints.Count<3){
                                     rejectedFloorPoints.Add(rejected);
                                     var blocked=rejectedFloorPoints.ToArray();
                                     surfaceGuideStarted=Environment.TickCount64;
-                                    surfaceGuideTask=Task.Run(()=>floorPlanner(blocked));
+                                    surfaceGuideTask=PlanSurfaceGuide(blocked);
                                 }
                                 continue;
                             }
