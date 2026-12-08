@@ -37,8 +37,9 @@ public sealed partial class Plugin
         gilTraderCommand = Commands.AddHandler("/eqtrade", new CommandInfo((_, args) =>
         {
             if (args.Trim().Equals("stop", StringComparison.OrdinalIgnoreCase)) StopGilTrade("Stopped by command.");
+            else if (args.Trim().Equals("delivery", StringComparison.OrdinalIgnoreCase)) OpenItemDelivery();
             else OpenGilTrader();
-        }) { HelpMessage = "Gil & Item Trader: send or receive gil or selected bag items with a nearby player. /eqtrade stop stops the session." });
+        }) { HelpMessage = "Gil & Item Trader: send or receive gil or selected bag items with a nearby player. /eqtrade delivery opens shared deliveries. /eqtrade stop stops the session." });
         if (!gilTraderCommand) Log.Warning("/eqtrade is already registered. Open Gil & Item Trader from the window launcher.");
     }
     private void DisposeGilTrader()

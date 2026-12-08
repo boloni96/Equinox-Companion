@@ -82,7 +82,7 @@ public sealed partial class Plugin
             MarketHelp("Workshop turn-ins are the finished ingots, rivets and lumber for all phases. Raw ingredients also expand their recipes. Listed items themselves keeps the submarine parts.");
             var quality=(int)retrievalQuality;ImGui.SetNextItemWidth(160);
             if(ImGui.Combo("Quality",ref quality,"Any quality\0NQ only\0HQ only\0")){retrievalQuality=(RetrievalQuality)quality;changed=true;}
-            ImGui.SetNextItemWidth(90);if(ImGui.InputInt("Multiplier",ref retrievalMultiplier)){retrievalMultiplier=Math.Clamp(retrievalMultiplier,1,999);changed=true;}
+            ImGui.SetNextItemWidth(90);if(ImGui.InputInt("Multiplier",ref retrievalMultiplier)){retrievalMultiplier=Math.Clamp(retrievalMultiplier,1,RetainerRetrieval.MaxQuantity);changed=true;}
             if(ImGui.Checkbox("Subtract matching items in bags",ref retrievalSubtract))changed=true;
             ImGui.SetNextItemWidth(200);changed|=DrawEntrustDestination("Entrust to");ImGui.SameLine();DrawAssignmentEditor();
             if(changed){retrievalPreviewDirty=true;if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}
