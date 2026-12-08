@@ -134,6 +134,7 @@ public sealed partial class Plugin
         if (board != null) DrawRoundBoard(board);
         if (deliveryRun.Length > 0 || !ImGui.CollapsingHeader("Plan a delivery")) return;
         ImGui.BeginDisabled(DeliveryWriting);
+        DrawSavedDeliveryPlans(true);
         var current = CurrentSharedCharacter();
         ImGui.TextWrapped("Carrier: " + (current?.Name ?? "Log in on the carrier to create a round."));
         var currentAccount = CurrentDeliveryAccount();
@@ -214,6 +215,7 @@ public sealed partial class Plugin
         ImGui.Checkbox("Skip floaters without FC estate teleport",ref roundCheckEstate);
         ImGui.TextDisabled(roundTopUp?"Only missing amounts are traded.":"Each recipient gets the listed amounts.");
         var targets = recipients.Where(c => roundRecipients.Contains(c.Id)).ToArray();
+        if(targets.Length<roundRecipients.Count)ImGui.TextWrapped($"{roundRecipients.Count-targets.Length} selected recipients are unavailable on the receiving account.");
         if(targets.Length>0){
             try{
                 DrawDeliveryTotals(targets.Select(c=>(c.Id,RoundItems(c),roundTopUp)),true);

@@ -307,6 +307,13 @@ Check("FC profile rejects another estate", CompanyProfileIdentity.MatchesPlacard
 
 Check("combined profile categories readable", CompanyProfileIdentity.Flags(5,["Tank","Healer","DPS"]),"Tank, DPS");
 
+var deliveryPlanConfig=new Configuration();
+var deliveryRoundDraft=new DeliveryRoundDraft("account",["recipient"],"Floaters","owner","","","150x Ceruleum Tank","",true,true);
+deliveryPlanConfig.SaveDeliveryPlan(new("Supplies",deliveryRoundDraft,null));
+var savedDeliverySnapshot=deliveryPlanConfig.Snapshot();
+deliveryPlanConfig.SaveDeliveryPlan(new("supplies",deliveryRoundDraft with {FloaterItems="50x Magitek Repair Materials"},null));
+Check("saved delivery plan replaced by name",deliveryPlanConfig.DeliveryPlans.Single().Round!.FloaterItems,"50x Magitek Repair Materials");
+Check("saved delivery snapshot retains original items",savedDeliverySnapshot.DeliveryPlans.Single().Round!.FloaterItems,"150x Ceruleum Tank");
 var groupedCharacter = new SharedCharacter("group-test", "Test", "Rafflesia", "Dynamis", "NA", "MAIN", [], "main-id", false, false);
 Check("boosted without FC remains Regulars", SharedCharacterGrouping.Group(groupedCharacter), "Regulars");
 Check("FC member without private house is Floater", SharedCharacterGrouping.Group(groupedCharacter with { FcMember = true }), "Floaters");
