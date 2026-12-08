@@ -66,6 +66,7 @@ public sealed partial class Plugin
   Row("Where is it cheapest?","/whereischeap","market-search",()=>OpenMarketSearch(""),marketWindow.IsOpen);
   Row("Equinox Market","/eqmarket · paired listings, history and earnings","market",OpenEquinoxMarket,equinoxMarketWindow.IsOpen);
   Row("Equinox Organizer","/eqorganizer · inventory, plans, transfers and retainer organization",GoddessAppearance?"retriever-goddess":"retriever",OpenRetriever,retrieverWindow.IsOpen);
+  Row("Item Delivery","/eqtrade delivery · shared account deliveries","sharing",OpenItemDelivery,deliveryWindow?.IsOpen==true);
   Row("Gil Trader","/eqtrade · send or receive gil and tradable bag items","gil-trader",OpenGilTrader,gilTraderWindow.IsOpen);
   if(config.Seller.Enabled)Row("Equinox Seller","/eqseller · check and update retainer prices","seller",OpenEquinoxSeller,sellerWindow.IsOpen);
   Row("Do I already have it?","/doihaveit","item-search",()=>OpenItemSearch(""),itemSearchWindow.IsOpen);
