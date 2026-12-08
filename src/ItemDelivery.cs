@@ -162,6 +162,7 @@ public sealed partial class Plugin
         }
         if(now>=deliveryPoll&&(deliveryWindow?.IsOpen==true||deliveryRun.Length>0||menuDelivery!=null)){deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);deliveryPoll=now.AddSeconds(deliveryRun.Length>0?2:10);}
     }
+    private DateTimeOffset deliveryAccountMismatchSince;
     private void TickItemDelivery(DeliverySession s,DeliveryMember member,DateTimeOffset now)
     {
         if(s.Index>=s.Plan.Legs.Length)return;var leg=s.Plan.Legs[s.Index];var sending=member.AccountKey==leg.FromAccount;var cid=sending?leg.From:leg.To;var partner=DeliveryCharacter(sending?leg.To:leg.From)??throw new InvalidOperationException("Delivery partner is unavailable.");
@@ -169,16 +170,28 @@ public sealed partial class Plugin
             activeRoundLeg=s.Index;deliverySwitchRequested=false;deliveryTrip=deliveryTrade="";deliveryActionDeadline=now.AddMinutes(15);ResetRoundApproach();
         }
         if(now>=deliveryActionDeadline)throw new InvalidOperationException("Delivery step timed out. Review travel or bags.");
+        if(s.Plan.Round && nativeWorldTrip?.Owner=="delivery-round"){
+            deliveryAccountMismatchSince=default;
+            deliveryNotice=nativeTravelStatus;return;
+        }
         if(!Player.IsLoaded || NavigationArrivalPending(now)){
+            deliveryAccountMismatchSince=default;
             deliveryNotice="Waiting for "+(DeliveryCharacter(cid)?.Name??cid)+" to finish loading.";return;
         }
         var loadedAccount=CurrentDeliveryAccount();
         if(s.Plan.Round){
             var fingerprint=RememberLoadedLoginAccount();
             if(fingerprint.Length==0 || loadedAccount.Length==0){
+                deliveryAccountMismatchSince=default;
                 deliveryNotice="Waiting for the logged-in character and service account to be verified.";return;
             }
-            if(fingerprint!=roundFingerprint)throw new InvalidOperationException("This client changed service accounts.");
+            if(fingerprint!=roundFingerprint){
+                if(deliveryAccountMismatchSince==default)deliveryAccountMismatchSince=now;
+                if(now-deliveryAccountMismatchSince>=TimeSpan.FromSeconds(5))
+                    throw new InvalidOperationException("This client changed service accounts.");
+                deliveryNotice="Verifying the service account after travel.";return;
+            }
+            deliveryAccountMismatchSince=default;
         }
         if(loadedAccount!=member.AccountKey)throw new InvalidOperationException("This client is using a different account.");
         if(s.Plan.Round && (RoundAccount(cid)!=member.AccountKey || (sending && CurrentSharedCharacter()?.Id!=cid)))throw new InvalidOperationException("The assigned account or fixed carrier changed.");
