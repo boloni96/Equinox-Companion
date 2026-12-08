@@ -111,6 +111,12 @@ internal sealed class EntranceForwardProgress
     private readonly DateTimeOffset began;
     private DateTimeOffset progressed;
     private float best;
+    internal static Vector3? ShortDoorStep(Vector3 start,Vector3 door){
+        var direction=door-start;direction.Y=0;
+        float distance=direction.Length();
+        if(!Finite(start)||!Finite(door)||distance<.6f||distance>16||MathF.Abs(door.Y-start.Y)>3)return null;
+        return start+direction*(Math.Min(1.5f,distance)/distance);
+    }
     public float Heading=>MathF.Atan2(direction.X,direction.Z);
     public EntranceForwardProgress(Vector3 start,Vector3 goal,DateTimeOffset now){
         var delta=goal-start;delta.Y=0;length=delta.Length();
