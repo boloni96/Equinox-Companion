@@ -570,7 +570,9 @@ public sealed partial class Plugin
             renewed=false;
             StopIndependentWalk(e.Message,true);
         }
-        catch (WalkingRouteException e) when (!independentDirectOnly && independentRouteRetries < MaxRouteRetries)
+        catch (WalkingRouteException e) when (!independentDirectOnly && independentRouteRetries < MaxRouteRetries &&
+            !(estateTrip is { Mode:3, Stage:2, Door:>0, MovementRetries:0 } && fleetRun?.Step==FleetStep.Workshop &&
+              e.Message.Contains("No connected walkable route",StringComparison.Ordinal)))
         {
             renewed = false;
             independentSpeed = 0;

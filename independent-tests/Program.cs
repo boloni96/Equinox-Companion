@@ -236,6 +236,14 @@ if(FlightRouteSearch.Recall([flightTrail],145,new(12,8,0),new(-12,4,0),new Short
     ||WalkingRouteNetwork.Find([flightTrail],145,new(0,4,0),new(12,8,0),1,(_,_)=>true)!=null
     ||FlightRouteSearch.LiveTarget(Vector3.Zero,new(18,0,0))!=new Vector3(7,0,0))
     throw new Exception("Manual flight corridors must match movement mode, remain joinable in reverse and use bounded live checks.");
+var seraphStart=new Vector3(62.525925f,-20,-11.652953f);
+var seraphDoor=new Vector3(71,-17.906404f,-2.427383f);
+if(EntranceForwardProgress.ShortDoorStep(seraphStart,seraphDoor) is not {} shortStep ||
+    Math.Abs(Vector3.Distance(seraphStart,shortStep)-1.5f)>.001f || shortStep.Y!=seraphStart.Y ||
+    Vector3.Distance(shortStep,seraphDoor)>=Vector3.Distance(seraphStart,seraphDoor) ||
+    EntranceForwardProgress.ShortDoorStep(seraphStart,seraphDoor+Vector3.UnitY*5)!=null ||
+    EntranceForwardProgress.ShortDoorStep(seraphStart,seraphDoor+Vector3.UnitX*20)!=null)
+    throw new Exception("Door recovery must try a short level step only near the confirmed entrance.");
 var air=new FlightRouteSearch(new AirObstacle(),new(0,4,0),new(16,4,0));
 for(var i=0;i<100&&air.Path==null&&air.Error.Length==0;i++)air.Advance(100,10000);
 Check(air.Path!=null&&air.Path.Zip(air.Path.Skip(1)).All(p=>new AirObstacle().Clear(p.First,p.Second)),"flight detours around a solid obstacle with every edge checked");
