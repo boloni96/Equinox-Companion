@@ -99,7 +99,7 @@ public sealed partial class Plugin
             if (funding == RepairBudget.Insufficient)
             {
                 if (BeginFleetRestock(run, now, 10373, (int)cost)) return;
-                SkipFleetVessel(run, $"Cannot repair {definition.Value.Name.ExtractText()} · needs {cost} kits, {kits} in bags");
+                SkipFleetVessel(run, $"Cannot repair {definition.Value.Name.ExtractText()} · needs {cost} kits, {kits} in bags · {FleetRestockNote(run,10373)}");
                 return;
             }
             run.RepairSlot = slot;
