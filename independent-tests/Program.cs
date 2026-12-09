@@ -245,6 +245,13 @@ if(EntranceForwardProgress.ShortDoorStep(seraphStart,seraphDoor) is not {} short
     EntranceForwardProgress.ShortDoorStep(seraphStart,seraphDoor+Vector3.UnitY*5)!=null ||
     EntranceForwardProgress.ShortDoorStep(seraphStart,seraphDoor+Vector3.UnitX*20)!=null)
     throw new Exception("Door recovery must try a short level step only near the confirmed entrance.");
+var reportedDoorStart=new Vector3(-607.74066f,38.292828f,-662.3602f);
+var reportedDoorMarker=new Vector3(-606.4728f,39.636158f,-668.00006f);
+var attempts=Enumerable.Range(0,3).Select(i=>EntranceForwardProgress.NearDoorStep(reportedDoorStart,reportedDoorMarker,i)).ToArray();
+if(attempts.Distinct().Count()!=3 || attempts.Any(p=>p is not {} point ||
+    Vector3.Distance(point,reportedDoorMarker)>=Vector3.Distance(reportedDoorStart,reportedDoorMarker)) ||
+    EntranceForwardProgress.NearDoorStep(reportedDoorStart,reportedDoorMarker,3)!=null)
+    throw new Exception("Nearby estate approaches must try distinct advancing steps before route planning.");
 var shelfStart = new Vector3(-349.5f, -27.63f, 138.54f);
 var shelfGoal = new Vector3(434.172f, 7.74215f, 152.174f);
 var shelfPath = FlightRouteSearch.LocalCruise(new LevelAir(), shelfStart, shelfGoal)?.Path;

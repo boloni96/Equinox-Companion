@@ -26,7 +26,7 @@ public sealed partial class Plugin
         public DateTimeOffset ActionAt,DoorMissingSince;
         public Vector3? Forward,RecoveryStep;
         public int MovementRetries;
-        public bool DoorGapAttemptPending;
+        public int DoorApproachSide,DoorApproachSteps;
         public bool TryShortApproach, ForwardEntryBlocked;
         public ulong Door;
         public readonly GardenArrivalGate Arrival=new();
@@ -390,33 +390,38 @@ public sealed partial class Plugin
                 throw new InvalidOperationException("Multiple entrances are equally close. Move nearer the correct door and retry.");
             trip.Door=door.GameObjectId;
             if(!TargetWithinInteractionRange(door)){
-            if(trip.Stage==2 && trip.Mode==3 && trip.DoorGapAttemptPending){
+            if(trip.Stage==2 && trip.DoorApproachSide<3 && trip.DoorApproachSteps<6){
                 if(!SameEstate(outside,trip.Destination)){
-                    trip.DoorGapAttemptPending=false;trip.RecoveryStep=null;
-                    StopIndependentWalk("Rechecking FC plot before approaching the door");
-                    return;
-                }
-                if(!GameWalkingCollision.Available())return;
-                if(trip.RecoveryStep==null &&
-                    EntranceForwardProgress.ShortDoorStep(self.Position,door.Position) is {} next &&
-                    independentCollision.Ground(next,out var floor) &&
-                    MathF.Abs(floor.Y-self.Position.Y)<=.65f){
-                    trip.RecoveryStep=next;
-                    RecordTravelPrompt("FC entrance short step",new{start=FollowTravelPosition.From(self.Position),goal=FollowTravelPosition.From(next)});
-                }
-                if(trip.RecoveryStep is {} probe){
-                    estateTravelStatus="Trying a short step toward the FC door";
-                    if(independentWalkFailure.StartsWith("Entrance forward step stopped:",StringComparison.Ordinal))
-                        StopIndependentWalk("Short step blocked · checking for a route around it");
-                    else{
-                        if(!IndependentWalk(probe,.3f,now,allowFlight:false,directOnly:true))return;
-                        StopIndependentWalk("Short door step complete · checking the route again");
+                    if(trip.RecoveryStep!=null)StopIndependentWalk("Left the door approach plot");
+                    trip.RecoveryStep=null;
+                }else{
+                    if(!GameWalkingCollision.Available())return;
+                    if(trip.RecoveryStep==null){
+                        var next=EntranceForwardProgress.NearDoorStep(self.Position,door.Position,trip.DoorApproachSide);
+                        if(next is {} point && (independentCollision.Ground(point,out var floor) ||
+                            independentCollision.Ground(point+Vector3.UnitY*.45f,out floor)) &&
+                            MathF.Abs(floor.Y-self.Position.Y)<=.75f){
+                            trip.RecoveryStep=point;
+                            RecordTravelPrompt("Estate short door approach",new{trip.DoorApproachSide,trip.DoorApproachSteps,
+                                start=FollowTravelPosition.From(self.Position),step=FollowTravelPosition.From(point)});
+                        }else if(next!=null){trip.DoorApproachSide++;return;}
+                    }
+                    if(trip.RecoveryStep is {} probe){
+                        if(independentWalkFailure.StartsWith("Entrance forward step stopped:",StringComparison.Ordinal)){
+                            StopIndependentWalk("Door approach blocked · trying a different angle");
+                            trip.DoorApproachSide++;
+                        }else{
+                            if(!IndependentWalk(probe,.3f,now,allowFlight:false,directOnly:true))return;
+                            StopIndependentWalk("Door approach advanced · checking interaction range");
+                            trip.DoorApproachSteps++;
+                        }
+                        trip.RecoveryStep=null;return;
                     }
                 }
-                trip.RecoveryStep=null;trip.DoorGapAttemptPending=false;
             }
             if(!GameWalkingCollision.Available())return;
             if (!IndependentWalk(door.Position, InteractionLimit(door), now, allowFlight:false,
+                    directDistance:!workshop && Vector3.DistanceSquared(self.Position,door.Position)<=81 ? 8 : 4,
                     interactionTarget:door, useInteractionRegion:true)) return;
             if (!TargetWithinInteractionRange(door)) return;
             }
@@ -433,7 +438,6 @@ public sealed partial class Plugin
             || ex.Message.StartsWith("No clear standing point",StringComparison.Ordinal)
             || ex.Message.Contains("No connected walkable route",StringComparison.Ordinal))){
             trip.MovementRetries++;trip.TryShortApproach=true;trip.RecoveryStep=null;
-            trip.DoorGapAttemptPending=trip.Stage==2 && ex.Message.Contains("No connected walkable route",StringComparison.Ordinal);
             StopIndependentWalk("Retrying the existing workshop approach");
             estateTravelStatus=$"Retrying the workshop entrance ({trip.MovementRetries}/3)";
         }catch(Exception ex){
