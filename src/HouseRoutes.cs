@@ -178,6 +178,19 @@ public sealed partial class Plugin
                 r.Points[^1]=last with {Push=Math.Min(2000,(int)(now-r.Press).TotalMilliseconds),Heading=self.Rotation};
         }else r.Press=default;
     }
+    private int JoinHouseTrail(HouseStep[] path,Vector3 pos)
+    {
+        if(!GameWalkingCollision.Available())return -1;
+        return HouseRouteBook.JoinIndex(path,pos,(from,to)=>
+            Vector3.DistanceSquared(from,to)<.0025f || independentCollision.Traverse(from,to));
+    }
+    private void StartHouseTrail(EstateTrip trip,HouseStep[] trail,int start,bool indoor,DateTimeOffset now)
+    {
+        StopIndependentWalk("Following saved estate route");
+        trip.Trail=trail;trip.TrailPairing=config.PairingKey;trip.TrailIndex=start;trip.PushUntil=default;trip.TrailProgress=now;
+        estateTravelStatus=$"Joining saved {(indoor?"workshop":"door")} route · {start+1}/{trail.Length}";
+        RecordTravelPrompt("Starting saved house route",new{indoor,trip.Destination.Ward,trip.Destination.Plot,start,count=trail.Length});
+    }
     private unsafe bool ReplayHouseRoute(EstateTrip trip,Vector3 pos,DateTimeOffset now)
     {
         bool indoor=trip.Stage==5;
@@ -194,19 +207,18 @@ public sealed partial class Plugin
             if(TrailEntrance(trip.Destination,indoor,pos) is {} ready){
                 trip.Door=ready;trip.Stage=indoor?5:2;return false;
             }
-            // Only an interior start can resume from a later waypoint. Outdoor
-            // paths must begin at the landing to preserve the recorded approach.
             int start=0;
-            if(Vector3.Distance(pos,trail[0].Position())>2.5f){
-                if(!indoor)throw new InvalidOperationException("Saved door route starts away from the teleport landing. Record again from the landing.");
-                start=Array.FindIndex(trail,p=>Vector3.Distance(pos,p.Position())<.85f);
-                if(start<0)return false;
-            }
-            StopIndependentWalk("Following saved estate route");
-            trip.Trail=trail;trip.TrailPairing=config.PairingKey;trip.TrailIndex=start;trip.PushUntil=default;trip.TrailProgress=now;
-            RecordTravelPrompt("Starting saved house route",new{indoor,trip.Destination.Ward,trip.Destination.Plot,start,count=trail.Length});
+            if(indoor){
+                start=JoinHouseTrail(trail,pos);
+                if(start<0){
+                    if(Vector3.Distance(pos,trail[0].Position())>2.5f)return false;
+                    start=0;
+                }
+            }else if(Vector3.Distance(pos,trail[0].Position())>2.5f)
+                throw new InvalidOperationException("Saved door route starts away from the teleport landing. Record again from the landing.");
+            StartHouseTrail(trip,trail,start,indoor,now);
         }
-        var steps=trip.Trail;
+        var steps=trip.Trail!;
         if(trip.TrailPairing!=config.PairingKey || !AtTrailPlot(trip.Destination,indoor))
             throw new InvalidOperationException("Saved route stopped · pairing or estate changed.");
         if(FollowMovementKeysHeld())throw new InvalidOperationException("Saved route stopped by your movement.");

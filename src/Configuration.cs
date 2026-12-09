@@ -246,7 +246,29 @@ public sealed class HouseRouteBook
     public Dictionary<string,HouseTrail> Queue {get;set;}=new();
     public Dictionary<string,HouseTrail> Conflicts {get;set;}=new();
     public static bool UsesLeg(int mode,bool indoor)=>indoor?mode==3:mode is 2 or 3;
-    // Only a verified clickable entrance can bypass the outdoor route reset.
+    // Match the nearest point along a recorded segment, including sparse samples.
+    // Earlier segments win ties at crossings so we never shortcut an entire loop.
+    internal static int JoinIndex(HouseStep[] path,System.Numerics.Vector3 pos,
+        Func<System.Numerics.Vector3,System.Numerics.Vector3,bool> clear)
+    {
+        if(!Valid(path) || path.Length<2)return -1;
+        float best=float.PositiveInfinity;
+        int index=-1;
+        for(int i=0;i<path.Length-1;i++){
+            var a=path[i].Position();
+            var segment=path[i+1].Position()-a;
+            var t=Math.Clamp(System.Numerics.Vector3.Dot(pos-a,segment)/Math.Max(.00001f,segment.LengthSquared()),0f,1f);
+            var join=a+t*segment;
+            float d=System.Numerics.Vector3.DistanceSquared(pos,join);
+            if(!float.IsFinite(d) || d>.85f*.85f || Math.Abs(pos.Y-join.Y)>.55f || d>=best)continue;
+            if(!clear(pos,join))continue;
+            // Preserve a jump or timed push when resuming at its launch point.
+            index=t<=.001f || ((path[i].Jump || path[i].Push>0) && t*segment.Length()<.32f) ? i : i+1;
+            best=d;
+        }
+        return index;
+    }
+    // Called after the nearby door and any matching saved route have been checked.
     public static bool ResetAtLanding(int mode,bool clickable)=>UsesLeg(mode,false) && !clickable;
 
     public static bool Reached(Address plot,Address entry,bool workshop)=>
