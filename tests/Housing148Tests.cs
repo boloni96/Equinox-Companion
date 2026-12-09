@@ -16,6 +16,12 @@ internal static class Housing148Tests
   var display=SubmarineDisplayIndex.Build(shared with {People=[new("one","Person",[fcMember,observer,tenant])],CachedVoyages=[fleet]},[]);
   Check(display.FleetCache(fcMember)==fleet&&!display.Caches.ContainsKey(fcMember.Id),"fleet visible without copying personal inventory");
   Check(display.FleetCache(tenant)==null,"former member cannot see fleet through membership");
+  var helpers=new SharedRoster(1,DateTimeOffset.UnixEpoch,[new("one","Goddess",[fcMember]),new("two","Sir",[observer with{Name="Helper"}])]);
+  var friendIndex=SubmarineDisplayIndex.Build(helpers,[]);
+  Check(friendIndex.ShowInFleets(fcMember,false)&&friendIndex.ShowInFleets(observer,false)&&friendIndex.SharedHelpers["m"].Contains("Sir"),"both helpers visible before first voyage or access observation");
+  foreach(var excluded in new[]{observer with{FcId="43"},observer with{World="Other"},observer with{FcMember=false},observer with{FcMaster=true}})
+    Check(!SubmarineDisplayIndex.Build(helpers with{People=[helpers.People[0],new("two","Sir",[excluded])]},[]).ShowInFleets(fcMember,false),"other FC, world, former member or master does not create friend coverage");
+  Check(!display.ShowInFleets(fcMember,false),"two characters of one person do not create cross-person coverage");
   var masterRow=fcMember with {Id="master",Name="Master",FcMaster=true,Account="MAIN"};
   var ownerRoster=new SharedRoster(1,DateTimeOffset.UnixEpoch,[new("one","EQUINOX",[masterRow]),new("two","Sir",[observer])]);
   Check(SubmarineDisplayIndex.Build(ownerRoster,[]).OwnerLabels[("42","World")]=="FC master · Master · EQUINOX / MAIN","floater displays master account across people");
