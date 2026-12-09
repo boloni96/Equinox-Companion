@@ -30,6 +30,33 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
         }
         return times.Count == 0 ? null : times.Values.Min();
     }
+    public sealed record Totals(int Companies,int Subs,int Returned,int Away,int Idle,int Repairs,int OpenSlots,long? Next);
+    public Totals Summary(IEnumerable<string> companies,long now)
+    {
+        int count=0,returned=0,away=0,idle=0,repairs=0,open=0;
+        long? next=null;
+        void Vessel(long time)
+        {
+            if(time<=0)idle++;
+            else if(time<=now)returned++;
+            else {away++;if(next==null||time<next.Value)next=time;}
+        }
+        foreach(var id in companies.Distinct())
+        {
+            if(string.IsNullOrWhiteSpace(id)||id=="0")continue;
+            Direct.TryGetValue(id,out var fleet);
+            CompanyCaches.TryGetValue(id,out var cache);
+            if(fleet==null&&cache==null)continue;
+            count++;
+            var registered=fleet?.Submarines.Length??cache!.Data.Submarines.Length;
+            if((fleet?.Slots??cache?.Data.Slots) is int slots)open+=Math.Max(0,slots-registered);
+            if(fleet!=null)
+                foreach(var sub in fleet.Submarines){Vessel(sub.ReturnTime);if(sub.NeedsRepair==true)repairs++;}
+            else foreach(var sub in cache!.Data.Submarines)Vessel(sub.ReturnTime);
+        }
+        return new(count,returned+away+idle,returned,away,idle,repairs,open,next);
+    }
+
     public int? NextRegistrationCost(string fc)
     {
         Direct.TryGetValue(fc, out var direct);

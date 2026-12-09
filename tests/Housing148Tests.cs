@@ -14,6 +14,7 @@ internal static class Housing148Tests
   var observer=fcMember with {Id="observer"};
   var fleet=new SharedCachedVoyage(observer.Id,"Observer","World","FC",DateTimeOffset.UnixEpoch,new("42","autoretainer",70,50,1,[ship],10));
   var display=SubmarineDisplayIndex.Build(shared with {People=[new("one","Person",[fcMember,observer,tenant])],CachedVoyages=[fleet]},[]);
+  Check(display.Summary(["42","42"],0).Idle==1,"cached fleet counted once across operators");
   Check(display.FleetCache(fcMember)==fleet&&!display.Caches.ContainsKey(fcMember.Id),"fleet visible without copying personal inventory");
   Check(display.FleetCache(tenant)==null,"former member cannot see fleet through membership");
   var masterRow=fcMember with {Id="master",Name="Master",FcMaster=true,Account="MAIN"};

@@ -22,6 +22,19 @@ public sealed partial class Plugin
         var remaining=DateTimeOffset.FromUnixTimeSeconds(seconds)-DateTimeOffset.UtcNow;
         return remaining<=TimeSpan.Zero?"Voyage Complete":$"Returns in {(int)remaining.TotalHours}h {remaining.Minutes}m";
     }
+    private readonly UiProjectionCache<SubmarineDisplayIndex.Totals> allFleetTotals=new(0);
+    private readonly UiProjectionCache<SubmarineDisplayIndex.Totals> personFleetTotals=new(0);
+    private static void DrawFleetTotals(string scope,SubmarineDisplayIndex.Totals totals)
+    {
+        ImGui.TextWrapped($"{scope} · {totals.Companies} FCs · {totals.Subs} subs · {totals.Returned} returned · {totals.Away} away · {totals.Idle} idle");
+        if(!ImGui.IsItemHovered())return;
+        ImGui.BeginTooltip();
+        ImGui.TextUnformatted($"{totals.Subs} registered submarines · {totals.OpenSlots} known open slots");
+        ImGui.TextUnformatted($"{totals.Repairs} flagged for repair · {totals.Idle} without an active voyage");
+        if(totals.Next is long next)ImGui.TextUnformatted("Next submarine · "+VoyageTimer(next));
+        ImGui.TextDisabled("Each recorded FC counts once per summary. Shared FCs can appear under both people.");
+        ImGui.EndTooltip();
+    }
     private sealed record FleetView(SharedRoster? Roster,SubmarineDisplayIndex Index);
     private BackgroundDisplayProjection<FleetView> submarineDisplayCache=new(keepVisibleDuringRefresh:true);
     private string submarineDisplayPairing="";
@@ -167,6 +180,8 @@ public sealed partial class Plugin
             ImGui.EndChild();
             return;
         }
+        DrawFleetTotals("All",allFleetTotals.Get(index,now.ToString(),Environment.TickCount64,
+            ()=>index.Summary(direct.Keys.Concat(index.CompanyCaches.Keys),now)));
         if(!ImGui.BeginTabBar("submarine-persons"))return;
         foreach(var person in people.OrderBy(PersonRank))
         {
@@ -174,6 +189,8 @@ public sealed partial class Plugin
             var accounts=submarineAccountCache.Get(index,$"{person.Id}:{Player.ContentId}:{config.HouseCharactersFirst}:{fcAccessRevision}",Environment.TickCount64,
                 ()=>OrderedSharedCharacters(person).Where(c=>SharedCharacterGrouping.Group(c)!="Floaters" || FleetOperator(c).Voyages).Where(c=>c.FcMember!=false&&(direct.ContainsKey(c.FcId)||index.CompanyCaches.ContainsKey(c.FcId))||caches.ContainsKey(c.Id)||supplies.ContainsKey(c.Id)).GroupBy(SharedCharacterGrouping.AccountKey).ToArray());
             var hasData=accounts.Length>0;
+            DrawFleetTotals($"{accounts.Sum(a=>a.Count())} characters",personFleetTotals.Get(accounts,now.ToString(),Environment.TickCount64,
+                ()=>index.Summary(accounts.SelectMany(a=>a).Where(c=>c.FcMember!=false).Select(c=>c.FcId),now)));
             ImGui.PushID(person.Id);
             ImGui.BeginChild("submarine-person-scroll",System.Numerics.Vector2.Zero);
             if(!showShortcut) DrawSubmarineHeaderControls();
