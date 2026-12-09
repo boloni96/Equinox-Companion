@@ -241,7 +241,10 @@ public sealed partial class Plugin
                 SteerHouseTrail(MathF.Atan2(delta.X,delta.Z));break;
             }
             if(target.Push>0){
-                if(trip.PushUntil==default)trip.PushUntil=now.AddMilliseconds(target.Push);
+                if(trip.PushUntil==default){
+                    if(!TryMovementInput(ActivateGroundInput))return true;
+                    trip.PushUntil=now.AddMilliseconds(target.Push);
+                }
                 if(now<trip.PushUntil){SteerHouseTrail(target.Heading);break;}
                 trip.PushUntil=default;
             }
@@ -260,9 +263,8 @@ public sealed partial class Plugin
     }
     private void SteerHouseTrail(float heading)
     {
-        EnsureIndependentGroundInput();
+        if(!TryMovementInput(ActivateGroundInput))return;
         independentHeading=heading;independentSpeed=1;
-        if(!independentForwardHook!.IsEnabled)independentForwardHook.Enable();
         independentMoving=true;independentLease.Arm(DateTimeOffset.UtcNow);independentPulseUntil=independentLease.Until;
     }
 }
