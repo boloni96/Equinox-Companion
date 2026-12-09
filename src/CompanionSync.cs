@@ -67,22 +67,22 @@ public sealed partial class CompanionSync : IDisposable
             if (response.StatusCode == HttpStatusCode.Unauthorized) return new(null, "Shared profiles: pairing key invalid or revoked.", Unauthorized: true);
             if (response.StatusCode == HttpStatusCode.NotFound) return new(null, "Shared profiles are not available on this server yet. Check the Journal deployment.");
             if (!response.IsSuccessStatusCode) return new(null, $"Shared profiles unavailable (HTTP {(int)response.StatusCode}); showing saved copy.");
-            var roster = JsonSerializer.Deserialize<SharedRoster>(await ReadProfileBody(response,8000000,cancel.Token), Json);
+            var roster = JsonSerializer.Deserialize<SharedRoster>(await ReadProfileBody(response,16000000,cancel.Token), Json);
             if (roster is null || roster.People is null || roster.People.Length > 100 || roster.People.Any(p => p is null || p.Characters is null || p.Accounts is {Length:>100} || p.Accounts?.Any(a=>a is null||string.IsNullOrWhiteSpace(a.Id)||string.IsNullOrWhiteSpace(a.Name))==true || p.Characters.Any(c => c is null || c.Houses is null)))
                 return new(null, "Invalid shared profile response; showing saved copy.");
             if(roster.People.SelectMany(p=>p.Characters).Any(c=>c.HousingBids is {Length:>40}||c.HousingBids?.Any(b=>b is null||b.WorldId is <1 or >65535||b.At.Year<2020||!HousingLottery.Valid(new(b.District,b.Ward,b.Plot,b.Entry,b.Buyer,b.FcId,b.Status=="claimed"?"entered":b.Status,b.CycleStart,b.Evidence)))==true))
                 return new(null,"Invalid shared housing bids; showing saved copy.");
-            if (roster.CachedVoyages is { Length: > 500 } || roster.CachedVoyages?.Any(v=>v is null || v.CharacterId is null || v.CharacterName is null || v.World is null || v.FcName is null || v.ImportedAt.Year<2020 || v.ImportedAt>DateTimeOffset.UtcNow.AddMinutes(5) || !AutoRetainerCache.Valid(v.Data,DateTimeOffset.UtcNow)) == true)
+            if (roster.CachedVoyages is { Length: > 2000 } || roster.CachedVoyages?.Any(v=>v is null || v.CharacterId is null || v.CharacterName is null || v.World is null || v.FcName is null || v.ImportedAt.Year<2020 || v.ImportedAt>DateTimeOffset.UtcNow.AddMinutes(5) || !AutoRetainerCache.Valid(v.Data,DateTimeOffset.UtcNow)) == true)
                 return new(null,"Invalid AutoRetainer cache response; showing saved copy.");
-            if (roster.Voyages is { Length: > 200 } || roster.Voyages?.Any(v=>v is null || v.Submarines is null || v.Submarines.Length>4 || v.Submarines.Any(s=>s is null || s.Name is null || s.ReturnTime<0 || s.ReturnTime>DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds())) == true)
+            if (roster.Voyages is { Length: > 1000 } || roster.Voyages?.Any(v=>v is null || v.Submarines is null || v.Submarines.Length>4 || v.Submarines.Any(s=>s is null || s.Name is null || s.ReturnTime<0 || s.ReturnTime>DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds())) == true)
                 return new(null,"Invalid shared voyage response; showing saved copy.");
-            if (roster.GardenPlans is { Length: > 200 } || roster.GardenPlans?.Any(p => p is null || p.Beds is null || p.Beds.Length > 8 || p.Batch < 1 || p.Batch > 20 || p.Beds.Any(b => b is null || b.Bed < 1 || b.Bed > 8 || b.Crop is null || b.Soil is null || b.Days < 0 || b.Days > 365)) == true)
+            if (roster.GardenPlans is { Length: > 1000 } || roster.GardenPlans?.Any(p => p is null || p.Beds is null || p.Beds.Length > 8 || p.Batch < 1 || p.Batch > 20 || p.Beds.Any(b => b is null || b.Bed < 1 || b.Bed > 8 || b.Crop is null || b.Soil is null || b.Days < 0 || b.Days > 365)) == true)
                 return new(null, "Invalid garden plan response; showing saved copy.");
             if(roster.GardenBatchOrders is {Length:>1000} || roster.GardenBatchOrders?.Any(o=>o is null||!GardenBatchOrdering.Valid(new(o.HouseId,o.Order,o.At)))==true || roster.GardenBatchOrders?.Select(o=>o.HouseId).Distinct().Count()!=roster.GardenBatchOrders?.Length)
                 return new(null,"Invalid garden batch order response; showing saved copy.");
             if (roster.GardenCare is { Length: > 1000 } || roster.GardenCare?.Any(g => g is null || g.CharacterIds is null || g.Beds is null || g.Beds.Length > 8 || g.Beds.Any(b => b is null || b.Bed < 1 || b.Bed > 8)) == true)
                 return new(null, "Invalid garden care response; showing saved copy.");
-            if(roster.SubmarineSupplies is {Length:>500} || roster.SubmarineSupplies?.Any(s=>s is null||string.IsNullOrWhiteSpace(s.CharacterId)||s.ObservedAt.Year<2020||s.ObservedAt>DateTimeOffset.UtcNow.AddMinutes(5)||!SubmarineSupplyStatus.Valid(s.Data))==true)
+            if(roster.SubmarineSupplies is {Length:>2000} || roster.SubmarineSupplies?.Any(s=>s is null||string.IsNullOrWhiteSpace(s.CharacterId)||s.ObservedAt.Year<2020||s.ObservedAt>DateTimeOffset.UtcNow.AddMinutes(5)||!SubmarineSupplyStatus.Valid(s.Data))==true)
                 return new(null,"Invalid submarine supply response; showing saved copy.");
             // Inventory pages refresh independently; never hold fresh house/profile data behind them.
             rosterETag = response.Headers.ETag?.ToString();

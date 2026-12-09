@@ -414,8 +414,8 @@ public sealed partial class Plugin
                 if(progress!=EntranceProgress.Walking)
                     throw new InvalidOperationException($"Entrance forward step stopped: {progress}; position {self.Position}. No circling or repeated push was started.");
                 independentHeading=entrance.Heading;independentSpeed=1;
-                EnsureIndependentGroundInput();
-                if(!independentForwardHook!.IsEnabled)independentForwardHook.Enable();
+                if(!TryMovementInput(ActivateGroundInput))return;
+
                 independentMoving=true;independentLease.Arm(DateTimeOffset.UtcNow);independentPulseUntil=independentLease.Until;renewed=true;
                 independentWalkStatus="Walking forward into the plot · watching actual progress";return;
             }
@@ -605,9 +605,9 @@ public sealed partial class Plugin
             independentSpeed=independentEscortWaypoint?escortPace:1;
             var reference=legacy?camera->DirH+MathF.PI:self.Rotation;
             independentAxes=WalkingSteering.HeadingAxes(heading,reference,independentSpeed);
-            EnsureIndependentGroundInput();
+            if(!TryMovementInput(ActivateGroundInput))return;
             // Start the lease AFTER collision work and hook setup, not at frame start.
-            if(!independentForwardHook!.IsEnabled)independentForwardHook.Enable();
+
             independentMoving=true;independentLease.Arm(DateTimeOffset.UtcNow);independentPulseUntil=independentLease.Until;renewed=true;
             independentWalkStatus=independentPositionChanged?$"Walking · point {independentWaypoint}/{independentPath.Length-1}":"Ready to move · waiting for movement confirmation";independentPrevious=self.Position;
         }

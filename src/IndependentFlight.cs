@@ -350,8 +350,7 @@ public sealed partial class Plugin
             checkedFlightStart=self.Position;
             checkedFlightEnd=flightTarget;
             checkedFlightAt=now;
-            independentFlightHook??=Interop.HookFromSignature<FlightInputRead>("E8 ?? ?? ?? ?? 0F B6 0D ?? ?? ?? ?? B8",IndependentFlightInput);
-            if(!independentFlightHook.IsEnabled)independentFlightHook.Enable();
+            if(!TryMovementInput(ActivateFlightInput)){flightProgressAt=now;return;}
             flightLease.Arm(DateTimeOffset.UtcNow);independentMoving=independentPositionChanged=true;
         }catch(CollisionGeometryLoadingException){
             flightLease.Revoke();independentMoving=false;flightProgressAt=now;
