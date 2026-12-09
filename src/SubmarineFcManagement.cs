@@ -250,8 +250,6 @@ public sealed partial class Plugin
                 FcCoverage.Optional=>(row.Floaters.Length>0?"Backup present":"Optional backup missing",new Vector4(.65f,.8f,.94f,1)),
                 _=>("Needs verification",new Vector4(.73f,.76f,.8f,1))
             };
-            if(row.Status==FcCoverage.NoJournalMaster && row.Floaters.Any(m=>view.Index.SharedHelpers.ContainsKey(m.Character.Id)))
-                label="Shared helpers · shown in Fleets · no Journal master";
             if(row.Status==FcCoverage.Missing && unmatchedFcNames.ContainsKey(row.Id))label="No linked floater";
             if(row.Floaters.Length>0 && row.Status is FcCoverage.Covered or FcCoverage.Optional)
             {

@@ -4,15 +4,6 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
     Dictionary<string,SharedCachedVoyage> Caches,Dictionary<string,SharedSubmarineSupplies> Supplies)
 {
     public Dictionary<(string Fc,string World),string> OwnerLabels { get; } = new();
-    // Display only. The shared roster does not confer launch, registration or chest rights.
-    public Dictionary<string,string> SharedHelpers { get; } = new();
-    public bool ShowInFleets(SharedCharacter c,bool canLaunch)
-    {
-        if(SharedHelpers.ContainsKey(c.Id))return true;
-        if(SharedCharacterGrouping.Group(c)=="Floaters"&&!canLaunch)return false;
-        return c.FcMember!=false&&(Direct.ContainsKey(c.FcId)||CompanyCaches.ContainsKey(c.FcId))||
-            Caches.ContainsKey(c.Id)||Supplies.ContainsKey(c.Id);
-    }
     public Dictionary<string,FleetChestPage> ChestPages { get; private init; } = new();
     public Dictionary<string,SharedCachedVoyage> CompanyCaches {get;}=Caches.Values
         .Where(c=>!string.IsNullOrWhiteSpace(c.Data.FcId)&&c.Data.FcId!="0"&&c.Data.Submarines.Length>0)
@@ -102,27 +93,6 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
                 var company=direct.GetValueOrDefault(c.FcId)?.FcName ?? result.CompanyCaches.GetValueOrDefault(c.FcId)?.FcName ?? "";
                 result.OwnerLabels[(c.FcId,c.World)]=SharedHousePresentation.FleetOwnerLabel(roster,c.FcId,c.World,company);
             }
-        if(roster!=null)
-        {
-            var groups=roster.People.SelectMany(p=>p.Characters.Select(c=>(Person:p,Character:c)))
-                .Where(x=>x.Character.FcMember==true&&!x.Character.FcMaster&&x.Character.FcId!="0"&&
-                    !string.IsNullOrWhiteSpace(x.Character.FcId)&&!string.IsNullOrWhiteSpace(x.Character.World))
-                .GroupBy(x=>(x.Character.FcId,x.Character.World));
-            foreach(var group in groups)
-            {
-                var (id,world)=group.Key;
-                if(!group.Select(x=>x.Person.Id).Distinct().Skip(1).Any()||
-                   chars.Any(c=>c.FcMaster&&c.FcMember!=false&&c.FcId==id&&c.World==world))continue;
-                var name=direct.GetValueOrDefault(id)?.FcName??result.CompanyCaches.GetValueOrDefault(id)?.FcName??"";
-                if(SharedHousePresentation.CompanyMaster(roster,id,world,name)!=null)continue;
-                foreach(var helper in group)
-                {
-                    var others=group.Where(x=>x.Person.Id!=helper.Person.Id&&x.Character.Id!=helper.Character.Id)
-                        .Select(x=>$"{x.Character.Name} · {x.Person.Name} / {x.Character.Account}").Distinct().ToArray();
-                    if(others.Length>0)result.SharedHelpers[helper.Character.Id]="Also helping this FC: "+string.Join(", ",others);
-                }
-            }
-        }
         return result;
     }
 }

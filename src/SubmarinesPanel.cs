@@ -172,7 +172,7 @@ public sealed partial class Plugin
         {
             if(!ImGui.BeginTabItem(person.Name.Replace("##","")+"###submarine-person-"+person.Id))continue;
             var accounts=submarineAccountCache.Get(index,$"{person.Id}:{Player.ContentId}:{config.HouseCharactersFirst}:{fcAccessRevision}",Environment.TickCount64,
-                ()=>OrderedSharedCharacters(person).Where(c=>index.ShowInFleets(c,FleetOperator(c).Voyages)).GroupBy(SharedCharacterGrouping.AccountKey).ToArray());
+                ()=>OrderedSharedCharacters(person).Where(c=>SharedCharacterGrouping.Group(c)!="Floaters" || FleetOperator(c).Voyages).Where(c=>c.FcMember!=false&&(direct.ContainsKey(c.FcId)||index.CompanyCaches.ContainsKey(c.FcId))||caches.ContainsKey(c.Id)||supplies.ContainsKey(c.Id)).GroupBy(SharedCharacterGrouping.AccountKey).ToArray());
             var hasData=accounts.Length>0;
             ImGui.PushID(person.Id);
             ImGui.BeginChild("submarine-person-scroll",System.Numerics.Vector2.Zero);
@@ -181,7 +181,7 @@ public sealed partial class Plugin
             if(!hasData)ImGui.TextWrapped("No submarine or supply records for this person yet.");
             foreach(var account in accounts)
             {
-                var rows=account.OrderBy(c=>Array.IndexOf(new[]{"Regulars","Floaters","Empty","Pending sync"},SharedCharacterGrouping.Group(c))).ToArray();
+                var rows=account.Where(c=>c.FcMember!=false&&(direct.ContainsKey(c.FcId)||index.CompanyCaches.ContainsKey(c.FcId))||caches.ContainsKey(c.Id)||supplies.ContainsKey(c.Id)).OrderBy(c=>Array.IndexOf(new[]{"Regulars","Floaters","Empty","Pending sync"},SharedCharacterGrouping.Group(c))).ToArray();
                 if(rows.Length==0)continue;
                 foreach(var c in rows)if(c.FcMember!=false&&direct.ContainsKey(c.FcId))represented.Add(c.FcId);
                 shown+=rows.Length;
@@ -208,13 +208,6 @@ public sealed partial class Plugin
                         var fcName=observed?.FcName??cache?.FcName??"Free Company";
                         var ownerLabel=c.FcMember==false ? "FC membership unverified" :
                             index.OwnerLabels.GetValueOrDefault((c.FcId,c.World),"FC master unverified");
-                        if(index.SharedHelpers.TryGetValue(c.Id,out var helpers))
-                        {
-                            if(fcName=="Free Company")fcName=c.Houses.FirstOrDefault(h=>h.FcId==c.FcId&&!string.IsNullOrWhiteSpace(h.FcName))?.FcName??$"FC {c.FcId}";
-                            ownerLabel+="\n"+helpers;
-                            if(!FleetOperator(c).Voyages)ownerLabel+="\nView only · voyage permissions missing or unverified";
-                            if(timer.Length==0)timer=" · Shared FC";
-                        }
                         var expanded=VoyageModeBar($"{c.Name} · {c.World}{timer}","character",status.Level,status.VoyageComplete,c.FcId,names,out var characterIconHovered);
                         if(!characterIconHovered && ImGui.IsItemHovered())ImGui.SetTooltip(ownerLabel+"\n"+fcName+" · "+SharedCharacterGrouping.Group(c)+"\n"+status.Text+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+(supply is null?"":"\n"+SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
                         if(expanded)
