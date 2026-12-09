@@ -28,6 +28,15 @@ internal static class Observation215Tests
     var old=now.AddDays(-100);var oldRows=new[]{fresh with {Id="old",At=old},fresh with {Id="newest",At=old.AddDays(1)},fresh with {Id="unsent",At=old.AddDays(-1)},fresh with {Id="other-bed",At=old,Bed=7}};
     var prune=ObservationRetention.Plan([],[],[],oldRows,["old","newest","other-bed"],now.AddDays(-60));
     Check(prune.Discoveries.SetEquals(["old"]),"retention keeps current state, every unsent action, and independent beds");
+    SyncEvent Tab(string id,int days,string key="fc:123:20000")=>new(id,"storage.observed",now.AddDays(-days),actor,null,Storage:new(key,"Chest",[]));
+    var snapshots=new[]{Tab("a",5),Tab("b",4),Tab("c",3),Tab("pending",6),Tab("other",6,"fc:123:20001")};
+    var compact=ObservationRetention.Plan([],[],[],snapshots,["a","b","c","other"],now.AddDays(-60));
+    Check(compact.Discoveries.SetEquals(["a"]),"compact only redundant acknowledged snapshots of the same tab");
+    var roster=new SharedRoster(1,now,[],ItemLocations:[new("fc:123","FC","fc:123:20000","Chest",now.AddDays(-2),[],[])],
+        FleetStock:new(){["fc:123:20000"]=new(now,150,50)});
+    var stock=SubmarineDisplayIndex.Build(roster,[]).ChestPages["fc:123:20000"];
+    Check(stock.Tanks==150&&stock.Kits==50,"new fleet summary wins while inventory is paging");
+    Check(SubmarineDisplayIndex.Build(roster,[Tab("clear",-1)]).ChestPages["fc:123:20000"].Tanks==0,"newer empty tab clears supplies");
     var sameTime=new[]{fresh with {Id="z",Kind="garden.tended"},fresh with {Id="a",Kind="garden.planted"},fresh with {Id="m",Kind="garden.empty"}};
     var ordered=SyncQueue.Select(sameTime,_=>1).Select(e=>e.Id).ToArray();
     Check(ordered.SequenceEqual(SyncQueue.Select(sameTime.Reverse(),_=>1).Select(e=>e.Id)),"equal timestamps use existing deterministic ID order independent of index insertion");

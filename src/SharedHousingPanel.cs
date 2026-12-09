@@ -31,7 +31,7 @@ public sealed partial class Plugin
                 if(r.Roster is not null||r.NotModified)registrationFreshKey=rosterTaskKey;
                 if(registrationRosterInFlight && r.Roster!=null && !registrationRosterRequested)registrationRosterReady=true;
                 if (r.Roster is null && !r.NotModified) { errorJournal.Record("shared-roster", r.Status); nextRosterRead=now.AddSeconds(30); }
-                if (r.Roster is not null) { if((config.SharedRoster?.ProtocolVersion??0)<13&&r.Roster.ProtocolVersion>=13){autoRetainerForceRead=true;autoRetainerCharacters.Clear();nextAutoRetainerRead=default;} config.SharedRoster = r.Roster.ItemStoragePaging>=1
+                if (r.Roster is not null) { if(r.Roster.ItemStoragePaging==0)lastInventorySnapshot=null; if((config.SharedRoster?.ProtocolVersion??0)<13&&r.Roster.ProtocolVersion>=13){autoRetainerForceRead=true;autoRetainerCharacters.Clear();nextAutoRetainerRead=default;} config.SharedRoster = r.Roster.ItemStoragePaging>=1
                     ? r.Roster with{ItemLocations=config.SharedRoster?.ItemLocations,ItemLocationsTruncated=config.SharedRoster?.ItemLocationsTruncated??true}
                     : r.Roster; SaveConfiguration(); }
                 if (r.Unauthorized) { config.SharedRoster = null; SaveConfiguration(); }

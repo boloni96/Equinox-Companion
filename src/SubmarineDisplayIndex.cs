@@ -68,6 +68,9 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
                 (chest.TryGetValue(key,out var previous) && previous.At>=at))return;
             chest[key]=FleetChestPage.From(at,stacks??[]);
         }
+        if(roster?.FleetStock is {} stock)
+            foreach(var (key,page) in stock)
+                if(page is { Tanks:>=0, Kits:>=0 } && key.StartsWith("fc:",StringComparison.Ordinal))chest[key]=page;
         foreach(var e in roster?.ItemLocations??[])
             ObservePage(e.Key,e.At,e.Items,e.Stacks);
         foreach(var e in history){

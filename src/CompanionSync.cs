@@ -28,6 +28,7 @@ public sealed partial class CompanionSync : IDisposable
     internal CompanionSync(HttpMessageHandler handler){client=new(handler){Timeout=TimeSpan.FromSeconds(20)};}
     private readonly CancellationTokenSource cancel = new();
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
+    internal static int UploadBytes(SyncEvent[] events)=>JsonSerializer.SerializeToUtf8Bytes(new { events, sentAt=DateTimeOffset.UtcNow },Json).Length;
     public async Task<SyncResult> Send(string key, SyncEvent[] events)
     {
         try
