@@ -56,6 +56,11 @@ internal static class TitleLogin233Tests
         Check(Tick(cancelled) == LoginProbeResult.Cancelled, "Stop check prevents a delayed automatic login");
 
         var noCid = target with { ContentId = "" };
+        Check(CharacterLoginProbe.UniqueRow(noCid,[exact])==exact,"resolve the native ID for a pending character");
+        Check(CharacterLoginProbe.UniqueRow(noCid,[exact,exact with{ContentId="999"}])==null,"ambiguous rows cannot supply an ID");
+        Check(CharacterLoginProbe.UniqueRow(noCid,[exact with{Locked=true}])==null,"locked rows cannot supply an ID");
+        Check(CharacterLoginProbe.UniqueRow(noCid,[exact with{World="Balmung"}])==null,"same name on another world cannot supply an ID");
+        Check(CharacterLoginProbe.UniqueRow(target,[exact with{ContentId="999"}])==null,"known game ID cannot be replaced");
         Check(CharacterLoginProbe.ExactCharacter(noCid, exact), "newly registered character can match unique actual name and home world");
         Check(!CharacterLoginProbe.ExactCharacter(noCid, exact with { ContentId = "0" }), "missing native identity cannot authorize login");
         Check(!new CharacterLoginProbe().Begin(target, "", now), "unpaired configuration cannot start");

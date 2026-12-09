@@ -49,6 +49,13 @@ internal sealed class CharacterLoginProbe
         (!string.IsNullOrEmpty(target.ContentId)&&ids.Any(id=>id.ToString(System.Globalization.CultureInfo.InvariantCulture)==target.ContentId))
         ||entries.Any(e=>!e.Locked&&ExactCharacter(target,e));
 
+    // Bind only for this login. Never substitute a different ID for a known one.
+    internal static LoginProbeEntry? UniqueRow(LoginProbeTarget target,IReadOnlyList<LoginProbeEntry> entries)
+    {
+        var rows=entries.Where(e=>ExactCharacter(target,e)).Take(2).ToArray();
+        return rows.Length==1 && !rows[0].Locked && ulong.TryParse(rows[0].ContentId,out var id) && id!=0 ? rows[0] : null;
+    }
+
     public static bool ExactCharacter(LoginProbeTarget target, LoginProbeEntry entry)
     {
         if (!string.Equals(target.Name, entry.Name, StringComparison.OrdinalIgnoreCase)

@@ -76,7 +76,7 @@ public sealed partial class Plugin
    }
   }
   // Prefer the observed game identity over a manually decorated Journal name.
-  var observed=config.Discoveries.LastOrDefault(e=>e.Actor.ContentId==character.ContentId)?.Actor;
+  var observed=string.IsNullOrEmpty(character.ContentId)?null:config.Discoveries.LastOrDefault(e=>e.Actor.ContentId==character.ContentId)?.Actor;
   var name=observed?.Name??character.Name;var world=string.IsNullOrWhiteSpace(observed?.HomeWorldName)?character.World:observed.HomeWorldName;
   if(!CharacterTravelPolicy.ValidTarget(name,world)){characterTravelStatus="A complete in-game character name and home world are needed. Sync this character first.";return;}
   try{

@@ -24,7 +24,7 @@ public sealed partial class Plugin
     private string LastLoginWorld(SharedCharacter target)=>CharacterSelectionWorld(target.World,LastObservedLoginWorld(target));
     private string LastObservedLoginWorld(SharedCharacter target)
     {
-        var observed=config.Discoveries.Where(e=>e.Actor.ContentId==target.ContentId).OrderByDescending(e=>e.At).FirstOrDefault();
+        var observed=string.IsNullOrEmpty(target.ContentId)?null:config.Discoveries.Where(e=>e.Actor.ContentId==target.ContentId).OrderByDescending(e=>e.At).FirstOrDefault();
         var presence=adventureBoards.Select(b=>b.Locations?.GetValueOrDefault(target.Id)).Where(x=>x!=null&&DateTimeOffset.TryParse(x.At,out _)).OrderByDescending(x=>DateTimeOffset.Parse(x!.At)).FirstOrDefault();
         if(presence!=null&&(observed==null||DateTimeOffset.Parse(presence.At)>observed.At))return presence.World;
         return observed?.Actor.CurrentWorldName??target.World;
@@ -80,9 +80,18 @@ public sealed partial class Plugin
         characterSwitchFrom=0;characterSwitchTarget=target;characterSwitchUntil=assignedLogin.Deadline;
         return true;
     }
+    private LoginProbeTarget? AssignedIdentity(AssignedLogin run)
+    {
+        var roster=TitleLoginTarget(run.Target.Id);
+        if(roster==null || roster.AccountId!=run.Target.AccountId)return null;
+        if(string.IsNullOrEmpty(run.Target.ContentId))return roster;
+        var pinned=new LoginProbeEntry(run.Target.ContentId,run.Target.Name,run.Target.World,false);
+        if(!CharacterLoginProbe.ExactCharacter(roster,pinned))return null;
+        return roster with {ContentId=pinned.ContentId,Name=pinned.Name,World=pinned.World};
+    }
     private unsafe bool BeginNativeCharacterLogin(AssignedLogin run, DateTimeOffset now)
     {
-        var target=TitleLoginTarget(run.Target.Id);var lobby=AgentLobby.Instance();var menu=SellerAddon("_CharaSelectListMenu");
+        var target=AssignedIdentity(run);var lobby=AgentLobby.Instance();var menu=SellerAddon("_CharaSelectListMenu");
         if(target==null||lobby==null||lobby->TemporaryLocked||lobby->ServiceAccountIndex!=run.ServiceAccount||menu==null||
             SellerAddon("SelectYesno")!=null||SellerAddon("SelectOk")!=null||SellerAddon("SelectString")!=null)return false;
         var entries=lobby->LobbyData.CharaSelectEntries;if(entries.LongCount is <=0 or >512)return false;
@@ -132,7 +141,7 @@ public sealed partial class Plugin
     {
         var lobby=AgentLobby.Instance();
         var target=assignedLogin?.Target is {} c?TitleLoginTarget(c.Id):null;
-        var expected=target?.ContentId??nativeWorldTrip?.Character.ToString()??"";
+        var expected=assignedLogin?.Target.ContentId??target?.ContentId??nativeWorldTrip?.Character.ToString()??"";
         var rows=new List<object>();
         if(lobby!=null&&lobby->LobbyData.CharaSelectEntries.LongCount is >0 and <=512)
             foreach(var item in lobby->LobbyData.CharaSelectEntries){
@@ -348,14 +357,39 @@ public sealed partial class Plugin
                 }
                 return;
             }
+            if(!assignedLoginSent && TryReadReadyLoginList(out var visibleRows)){
+                var identity=TitleLoginTarget(run.Target.Id);
+                if(identity==null || identity.AccountId!=run.Target.AccountId ||
+                    (!string.IsNullOrEmpty(identity.ContentId) && !string.IsNullOrEmpty(run.Target.ContentId) && identity.ContentId!=run.Target.ContentId))
+                    throw new InvalidOperationException("Journal character or account changed during login.");
+                if(string.IsNullOrEmpty(run.Target.ContentId) && (!string.Equals(identity.Name,run.Target.Name,StringComparison.OrdinalIgnoreCase) || !string.Equals(identity.World,run.Target.World,StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("Pending character name or home world changed during login.");
+                if(string.IsNullOrEmpty(identity.ContentId))identity=identity with{ContentId=run.Target.ContentId};
+                if(CharacterLoginProbe.UniqueRow(identity,visibleRows) is {} row){
+                    if(string.IsNullOrEmpty(run.Target.ContentId)){
+                        RecordTravelPrompt("Verified pending Journal character on the game list",new{row.Name,row.World,run.ServiceAccount});
+                    }
+                    if(run.Target.ContentId!=row.ContentId || run.Target.Name!=row.Name || run.Target.World!=row.World){
+                        run=run with{Target=run.Target with{ContentId=row.ContentId,Name=row.Name,World=row.World}};
+                        assignedLogin=run;characterSwitchTarget=run.Target;
+                        run.ListGate.Ready(-1,now);
+                    }
+                }
+            }
             if(!assignedLoginSent&&RedirectAssignedVisitingCharacter(run,lobby))return;
             if(assignedLoginSent){
-                var target=TitleLoginTarget(run.Target.Id);
+                var target=AssignedIdentity(run);
                 if(WorldName(lobby->WorldId)==run.World&&target!=null&&ulong.TryParse(target.ContentId,out var cid)&&ConfirmNativeLogin(true,cid,target.World,run.ServiceAccount,target.Name))
                     {assignedLoginConfirmed=true;characterTravelStatus=$"Login confirmed for {target.Name}; waiting for the game.";}
                 else {
                     var dialog=(AddonSelectYesno*)SellerAddon("SelectYesno");
-                    if(dialog==null || dialog->PromptText==null)return;
+                    if(dialog==null || dialog->PromptText==null){
+                        characterTravelStatus=$"Waiting for the game to show the login prompt for {run.Target.Name}.";
+                        if(now-run.RequestedAt>=TimeSpan.FromSeconds(20) && !lobby->TemporaryLocked &&
+                           SellerAddon("_CharaSelectListMenu")!=null && dialog==null)
+                            throw new InvalidOperationException($"No login prompt appeared for {run.Target.Name}. Check the queue before retrying.");
+                        return;
+                    }
                     characterTravelStatus=$"Verifying the displayed character for {run.Target.Name}.";
                     var elapsed=now-run.RequestedAt;
                     var prompt=TravelMenuText(dialog->PromptText->NodeText.StringPtr)??"";
@@ -380,6 +414,7 @@ public sealed partial class Plugin
                 if(TryPrepareBringBeforeLogin(run))return;
                 assignedLoginSent=BeginNativeCharacterLogin(run,now);
                 if(assignedLoginSent)run.RequestedAt=now;
+                else characterTravelStatus=$"Verifying {run.Target.Name} @ {run.World} on service account {run.ServiceAccount+1}.";
                 return;
             }
             run.ListGate.Ready(-1,now);
