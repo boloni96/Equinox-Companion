@@ -28,6 +28,18 @@ public static class CompanyProfileIdentity
     public static string Flags(int bits, string[] labels) => bits == 0 ? "Not specified" : string.Join(", ", labels.Where((_,i)=>(bits & (1<<i))!=0));
     // Native RequestId is signed, while FC/Lodestone IDs use the entire unsigned 64-bit value.
     public static bool ValidId(string? value) => ulong.TryParse(value, out var id) && id != 0 && id != ulong.MaxValue && (id >> 32) != 0xE0000000UL && id != 0xE0000000UL;
+    // A visitor's profile request can contain a packed handle with a zero low word.
+    // Never publish that shape as a standalone FC identity.
+    public static bool ProfileHandle(string? value) =>
+        ulong.TryParse(value,out var id) && (id >> 60)==1 && (uint)(id & uint.MaxValue)==0;
+
+    public static bool SupersededProfile(string id,string candidateId,string master,string otherMaster,
+        string world,string otherWorld,string name,string otherName) =>
+        ProfileHandle(id) && ulong.TryParse(candidateId,out var candidate) && (candidate >> 60)==8 &&
+        !string.IsNullOrWhiteSpace(master) && master==otherMaster &&
+        !string.IsNullOrWhiteSpace(world) && world.Trim().Equals(otherWorld.Trim(),StringComparison.OrdinalIgnoreCase) &&
+        !string.IsNullOrWhiteSpace(name) && name.Trim().Equals(otherName.Trim(),StringComparison.OrdinalIgnoreCase);
+
     public static string Id(long requestId)
     {
         var value = unchecked((ulong)requestId).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -39,7 +51,7 @@ public static class CompanyProfileIdentity
         var matching = proxy is not null && ValidId(proxy.Id) && proxy.WorldId == world &&
             string.Equals(proxy.Name.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrWhiteSpace(master) && string.Equals(proxy.MasterName.Trim(), master.Trim(), StringComparison.OrdinalIgnoreCase);
-        if (id.Length == 0) return matching ? proxy!.Id : "";
+        if (id.Length == 0 || ProfileHandle(id)) return matching && !ProfileHandle(proxy!.Id) ? proxy!.Id : "";
         return matching && proxy!.Id != id ? "" : id;
     }
     public static bool MatchesPlacard(FreeCompanyDetails company, PlacardDetails sign) =>

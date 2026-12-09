@@ -117,6 +117,13 @@ public sealed partial class Plugin
                 }
             }
         }
+        // Suppress only a conflicting profile row with exactly one corroborated
+        // replacement in the same coverage group. Never combine permissions or stock.
+        var confirmed=rows.Where(r=>r.Masters.Length==1 && r.Members.Any(m=>
+            m.Character.FcId==r.Id && m.Character.FcMember!=false)).ToLookup(r=>r.Direction);
+        rows.RemoveAll(r=>r.Masters.Length==1 && r.Floaters.Length==0 && CompanyProfileIdentity.ProfileHandle(r.Id) &&
+            confirmed[r.Direction].Count(other=>CompanyProfileIdentity.SupersededProfile(r.Id,other.Id,
+                r.Masters[0].Character.Id,other.Masters[0].Character.Id,r.World,other.World,r.Name,other.Name))==1);
         return rows.OrderBy(r=>r.Status).ThenBy(r=>r.Direction).ThenBy(r=>r.World).ThenBy(r=>r.Name).ToArray();
     }
 
