@@ -5,11 +5,12 @@ public sealed partial class Plugin
     private string sharedInventoryTaskKey="",sharedInventoryStatusKey="";
     private string sharedInventoryStatus="",sharedInventoryError="";
     private DateTimeOffset nextInventoryRead;
+    private DateTimeOffset? lastInventoryApplied;
     private bool FleetInventoryVisible => (submarineWindow?.IsOpen??false) || (retrieverWindow?.IsOpen??false);
     private void UpdateSharedInventory(DateTimeOffset now)
     {
         if(sharedInventoryStatusKey!=config.PairingKey){
-            sharedInventoryStatusKey=config.PairingKey;sharedInventoryStatus="";sharedInventoryError="";nextInventoryRead=default;
+            lastInventoryApplied=null;sharedInventoryStatusKey=config.PairingKey;sharedInventoryStatus="";sharedInventoryError="";nextInventoryRead=default;
         }
         if(sharedInventoryTask?.IsCompleted==true){
             if(sharedInventoryTaskKey==config.PairingKey){
@@ -20,7 +21,7 @@ public sealed partial class Plugin
                 if(result.Locations is {} locations&&config.SharedRoster is {ItemStoragePaging:>=1} current){
                     // Only inventory is replaced. A newer house/profile response
                     // may have arrived while these inventory pages were loading.
-                    config.SharedRoster=result.ApplyTo(current);SaveConfiguration();
+                    config.SharedRoster=result.ApplyTo(current);lastInventoryApplied=now;SaveConfiguration();
                 }
                 if(result.Error is {} error)errorJournal.Record("shared-inventory",error);
                 nextInventoryRead=now.AddSeconds(result.Error==null?60:30);

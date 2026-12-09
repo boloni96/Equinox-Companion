@@ -62,7 +62,21 @@ public sealed partial class Plugin
     private void DrawSubmarineHeaderControls()
     {
         ImGui.TextDisabled(config.SyncAutoRetainer?"Paired fleets":"Background sync off");
-        if(ImGui.IsItemHovered())ImGui.SetTooltip(autoRetainerStatus+"\nOpen the FC workshop voyage panel to refresh observed timers. Offline records keep their observation time.");
+        if(ImGui.IsItemHovered())
+        {
+            var inventory = !config.SyncEnabled || config.PairingKey.Length!=64 ? "Shared inventory sync off" :
+                sharedInventoryTask!=null ? "Checking shared inventory…" :
+                sharedInventoryError.Length>0 ? sharedInventoryError :
+                config.SharedRoster is {ItemStoragePaging:>=1} ? "Waiting for shared inventory" : "Waiting for paired profiles";
+            var last = config.SharedRoster is {ItemStoragePaging:>=1} ? lastInventoryApplied : rosterReceivedAt;
+            if(config.SyncEnabled && config.PairingKey.Length==64 && last is {} at)
+            {
+                if(sharedInventoryTask==null && sharedInventoryError.Length==0)
+                    inventory=config.SharedRoster?.ItemLocationsTruncated==true ? "Partial shared inventory" : "Shared inventory";
+                inventory+=" · last checked "+DisplayTime.Local(at);
+            }
+            ImGui.SetTooltip(autoRetainerStatus+"\n"+inventory+"\nOpen the FC workshop voyage panel to refresh observed timers. Offline records keep their observation time.");
+        }
         SameLineIfFits(ButtonWidth("Options"));
         if(ImGui.SmallButton("Options"))ImGui.OpenPopup("submarine-options");
         if(ImGui.BeginPopup("submarine-options")){
@@ -99,9 +113,6 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Blue: voyage underway. Green: voyage complete. Yellow: dispatch or registration. Orange: repairs or low supplies. Grey: no fleet evidence.");
             ImGui.EndPopup();
         }
-        SameLineIfFits(ButtonWidth("Refresh"));
-        if(ImGui.SmallButton("Refresh")){autoRetainerForceRead=true;autoRetainerCharacters.Clear();nextAutoRetainerRead=default;nextRosterRead=default;nextInventoryRead=default;}
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("Read available cached records and refresh the paired Journal. Offline characters retain their last recorded values.");
         DrawFleetStart(personWide: true);
     }
 
