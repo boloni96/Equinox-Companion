@@ -3,7 +3,11 @@ using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
 using GameFramework=FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
 namespace EquinoxCompanion;
 
-internal sealed class CollisionGeometryLoadingException() : InvalidOperationException("Waiting for collision geometry to finish loading.") { }
+internal sealed class CollisionGeometryLoadingException : InvalidOperationException
+{
+    internal const string LoadingMessage="Waiting for collision geometry to finish loading.";
+    public CollisionGeometryLoadingException() : base(LoadingMessage) { }
+}
 
 // All native queries run on the framework thread. No native pointers enter a worker.
 internal sealed class GameWalkingCollision:IWalkingCollision

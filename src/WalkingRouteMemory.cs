@@ -163,7 +163,7 @@ internal sealed class EntranceForwardProgress
         return start+direction*(Math.Min(1.5f,distance)/distance);
     }
     internal static Vector3? NearDoorStep(Vector3 start,Vector3 door,int side){
-        if(side is <0 or >2 || Vector3.DistanceSquared(start,door)>81 ||
+        if(side is <0 or >2 || Vector3.DistanceSquared(start,door)>12f*12f ||
             ShortDoorStep(start,door) is not {} straight)return null;
         var direction=straight-start;
         return side==0?straight:start+direction*.8f+new Vector3(-direction.Z,0,direction.X)*(side==1?.6f:-.6f);

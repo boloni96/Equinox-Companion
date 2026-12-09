@@ -432,6 +432,12 @@ public sealed partial class Plugin
             RecordTravelPrompt("Estate entrance interaction requested",new{door=door.GameObjectId,dataId=door.BaseId,distance=Vector3.Distance(self.Position,door.Position),limit=InteractionLimit(door),trip.DoorAttempt,player=FollowTravelPosition.From(self.Position),target=FollowTravelPosition.From(door.Position)});
             targetSystem->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)door.Address,false);
             trip.Stage=workshop?6:3;trip.ActionAt=now;
+        }catch(InvalidOperationException ex) when (trip.Stage is (1 or 2 or 5) &&
+            (ex is CollisionGeometryLoadingException || ex.Message==CollisionGeometryLoadingException.LoadingMessage)){
+            // IndependentWalk can relay a previous frame's exception as plain text.
+            StopIndependentWalk(ex.Message);
+            trip.RecoveryStep=null;
+            estateTravelStatus=ex.Message;
         }catch(InvalidOperationException ex) when (fleetRun?.Step==FleetStep.Workshop && trip.Stage is (1 or 2 or 5)
             && trip.MovementRetries<3 && (ex.Message.StartsWith("Ground support remained unavailable",StringComparison.Ordinal)
             || ex.Message.StartsWith("No walkable ground beneath",StringComparison.Ordinal)

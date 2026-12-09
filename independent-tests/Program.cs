@@ -252,6 +252,14 @@ if(attempts.Distinct().Count()!=3 || attempts.Any(p=>p is not {} point ||
     Vector3.Distance(point,reportedDoorMarker)>=Vector3.Distance(reportedDoorStart,reportedDoorMarker)) ||
     EntranceForwardProgress.NearDoorStep(reportedDoorStart,reportedDoorMarker,3)!=null)
     throw new Exception("Nearby estate approaches must try distinct advancing steps before route planning.");
+var plot17Start=new Vector3(62.3956f,-20f,-5.9599967f);
+var plot17Door=new Vector3(71f,-17.906404f,-2.427383f);
+if(EntranceForwardProgress.NearDoorStep(plot17Start,plot17Door,0) is not {} plot17Step ||
+    plot17Step.Y!=plot17Start.Y || Vector3.Distance(plot17Step,plot17Start)>1.501f ||
+    Vector3.Distance(plot17Step,plot17Door)>=Vector3.Distance(plot17Start,plot17Door) ||
+    EntranceForwardProgress.NearDoorStep(plot17Start,plot17Start+Vector3.UnitX*12.1f,0)!=null ||
+    EntranceForwardProgress.NearDoorStep(plot17Start,plot17Door+Vector3.UnitY,0)!=null)
+    throw new Exception("Plot 17 needs a short approach while distant or high markers stay excluded.");
 var shelfStart = new Vector3(-349.5f, -27.63f, 138.54f);
 var shelfGoal = new Vector3(434.172f, 7.74215f, 152.174f);
 var shelfPath = FlightRouteSearch.LocalCruise(new LevelAir(), shelfStart, shelfGoal)?.Path;
