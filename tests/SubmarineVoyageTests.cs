@@ -86,6 +86,10 @@ internal static class SubmarineVoyageTests
         fleet.Direct["fc"] = new("fc", "FC", DateTimeOffset.UtcNow, [
             new(0, "Hope", 10, 200, 1, [], []), new(1, "Trust", 10, 100, 1, [], []),
             new(2, "Idle", 10, 0, 1, [], [])]);
+        var totals=fleet.Summary(["fc","fc","unknown"],100);
+        if(totals!=new SubmarineDisplayIndex.Totals(1,3,1,1,1,0,0,200) ||
+            fleet.Summary(["fc"],200).Returned!=2 || fleet.Summary([],100).Subs!=0)
+            throw new Exception("Fleet totals must deduplicate shared FCs, split idle and returned subs and update on arrival.");
         if (fleet.NextEnabledReturn("fc", n => n == "Hope", 100) != 200
             || fleet.NextEnabledReturn("fc", n => n != "Idle", 100) != 100
             || fleet.NextEnabledReturn("fc", _ => true, 100) != 0
