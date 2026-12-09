@@ -1,4 +1,3 @@
-using System.Text.Json;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
@@ -11,7 +10,7 @@ public sealed partial class Plugin
     {
         uploadOptions=CurrentUploadOptions();uploadIdleStamp=stamp;
         var characters=DiscoveryReads().Kind("character.updated").ToArray();var protocol=uploadOptions.Protocol;var history=syncHistoryFirst;
-        uploadPreparation=Task.Run(()=>UploadPreparation.Build(candidates,characters,now,protocol,history,batch=>JsonSerializer.SerializeToUtf8Bytes(new{events=batch},json).Length));
+        uploadPreparation=Task.Run(()=>UploadPreparation.Build(candidates,characters,now,protocol,history,CompanionSync.UploadBytes));
         syncStatus="Preparing recorded changes for upload…";
     }
     // True means preparation still owns this turn. No network/UI work runs in its task.

@@ -30,6 +30,12 @@ internal static class Inventory582Tests
         Check("partial coverage stays explicit and profiles survive",merged.ItemLocationsTruncated&&merged.Revision==12);
         var complete=new InventoryReadResult([Row("only remaining",7)],null).ApplyTo(merged);
         Check("complete snapshot can remove deleted locations",!complete.ItemLocationsTruncated&&complete.ItemLocations!.Length==1);
+        using var wide=new CompanionSync(new Handler(r=>{
+            Check("wide pages negotiated",r.RequestUri!.Query.Contains("wide=1"));
+            return Json(new{snapshot="wide",total=500,locations=Enumerable.Range(0,500).Select(i=>Row("item"+i,0)),next=(int?)null});
+        }));
+        var big=await wide.ReadInventory("test",saved with{ItemStoragePaging=2});
+        Check("500 locations in one extended page",big.Locations?.Length==500&&big.Snapshot=="wide");
         using var bad=new CompanionSync(new Handler(_=>Json(new{snapshot="s",total=2,locations=new[]{Row("invalid",0)},next=0})));
         var invalid=await bad.ReadInventory("test",saved);
         Check("invalid continuation never applies partial data",invalid.Error!=null&&ReferenceEquals(invalid.ApplyTo(saved),saved));

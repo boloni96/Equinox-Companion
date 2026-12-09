@@ -2,6 +2,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private Task<InventoryReadResult>? sharedInventoryTask;
+    private string? lastInventorySnapshot;
     private string sharedInventoryTaskKey="",sharedInventoryStatusKey="";
     private string sharedInventoryStatus="",sharedInventoryError="";
     private DateTimeOffset nextInventoryRead;
@@ -10,7 +11,7 @@ public sealed partial class Plugin
     private void UpdateSharedInventory(DateTimeOffset now)
     {
         if(sharedInventoryStatusKey!=config.PairingKey){
-            lastInventoryApplied=null;sharedInventoryStatusKey=config.PairingKey;sharedInventoryStatus="";sharedInventoryError="";nextInventoryRead=default;
+            lastInventorySnapshot=null;lastInventoryApplied=null;sharedInventoryStatusKey=config.PairingKey;sharedInventoryStatus="";sharedInventoryError="";nextInventoryRead=default;
         }
         if(sharedInventoryTask?.IsCompleted==true){
             if(sharedInventoryTaskKey==config.PairingKey){
@@ -21,6 +22,7 @@ public sealed partial class Plugin
                 if(result.Locations is {} locations&&config.SharedRoster is {ItemStoragePaging:>=1} current){
                     // Only inventory is replaced. A newer house/profile response
                     // may have arrived while these inventory pages were loading.
+                    lastInventorySnapshot=result.Complete?result.Snapshot:null;
                     config.SharedRoster=result.ApplyTo(current);lastInventoryApplied=now;SaveConfiguration();
                 }
                 if(result.Error is {} error)errorJournal.Record("shared-inventory",error);
@@ -31,6 +33,8 @@ public sealed partial class Plugin
         }
         if(!config.SyncEnabled||config.PairingKey.Length!=64||sharedInventoryTask!=null||now<nextInventoryRead||
             rosterStatusKey!=config.PairingKey||rosterReceivedAt==null||config.SharedRoster is not {ItemStoragePaging:>=1} roster)return;
+        if(!string.IsNullOrEmpty(lastInventorySnapshot)&&lastInventorySnapshot==roster.InventorySnapshot&&
+            roster.ItemLocations!=null&&!roster.ItemLocationsTruncated)return;
         if(!visible&&!FleetInventoryVisible&&!(itemSearchWindow?.IsOpen??false)&&!(bidWindow?.IsOpen??false)&&!(adventureWindow?.IsOpen??false)&&
             !FastGardenSync&&!config.RefreshSharedInBackground&&!RegistrationNeedsRoster)return;
         sharedInventoryTaskKey=config.PairingKey;

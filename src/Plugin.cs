@@ -1145,7 +1145,9 @@ public sealed partial class Plugin : IDalamudPlugin
                 activityKeepAlive = new { status=activityStatus, lastPulse=activityLastPulse, pulses=activityPulseCount, followerOption=config.FollowAntiAfk, following=followSession.Armed, eventOption=keyboundAntiAfk, eventRunning=keyboundEnabled, territory=Client.TerritoryType },
                 keyboundTyping = new { enabled=keyboundEnabled, available=config.EnableKeyboundBrawler, status=keyboundStatus, word=keyboundWord, sent=keyboundSent, expected=keyboundExpected, awaiting=keyboundAwaiting, clearing=keyboundClearing, recalling=keyboundRecalling },
                 mode = "local-diagnostics", gardeningConfirmed = false, performance = CapturePerformanceReport(),
-                houseObservations = config.Houses.ToArray(), confirmedTending = config.Tending.ToArray(), confirmedPlanting = config.Planting.ToArray(), observedDetails = config.Discoveries.ToArray(), diagnostics=diagnostics.ToArray()
+                houseObservations = config.Houses.ToArray(), confirmedTending = config.Tending.ToArray(), confirmedPlanting = config.Planting.ToArray(), observedDetailsTotal=config.Discoveries.Count, observedDetails = config.Discoveries.TakeLast(1500).ToArray(),
+                sharedStorage=new { paging=config.SharedRoster?.ItemStoragePaging, partialInventory=config.SharedRoster?.ItemLocationsTruncated,
+                    locations=config.SharedRoster?.ItemLocations?.Length, stock=config.SharedRoster?.FleetStock, lastInventoryApplied, config.SyncCollections }, diagnostics=diagnostics.ToArray()
             };
             diagnosticExportTask=DiagnosticExportWriter.Start(path,snapshot,json,errorJournal.Snapshot,gardenMessageJournal.Snapshot);
         }
