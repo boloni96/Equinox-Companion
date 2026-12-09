@@ -34,6 +34,7 @@ public interface IGardenCarePort
 {
     DateTimeOffset? MovementRecoveryUntil=>null;
     void Validate();
+    string? BeforeOpen(DateTimeOffset now)=>null;
     bool Open(int bed);
     string? SkipReason(int bed,GardenCareAction action)=>null;
     bool Act(int bed,GardenCareAction action);
@@ -44,7 +45,7 @@ public interface IGardenCarePort
 // Each action is sent once; no unconfirmed action is retried.
 public sealed class GardenCareRun(IGardenCarePort port)
 {
-    private int[] beds=[];private int index,phase;private DateTimeOffset deadline,sent;
+    private int[] beds=[];private int index,phase;private DateTimeOffset deadline,sent,waitSince;
     public bool Running{get;private set;}
     public int Completed{get;private set;}
     public int Skipped{get;private set;}
@@ -56,7 +57,7 @@ public sealed class GardenCareRun(IGardenCarePort port)
     {
         if(Running)throw new InvalidOperationException("Finish or stop garden care first.");
         beds=selected.Where(b=>b is >=1 and <=8).Distinct().ToArray();index=phase=Completed=Skipped=0;LastSkip="";Action=action;
-        Running=beds.Length>0;deadline=now+GardenActionConfirmation.Window;Status=Running?$"{action} · 0/{Total}":"No eligible beds.";
+        waitSince=default;Running=beds.Length>0;deadline=now+GardenActionConfirmation.Window;Status=Running?$"{action} · 0/{Total}":"No eligible beds.";
     }
     public void Stop(string reason){Running=false;Status=reason;port.Release();}
     public void Tick(DateTimeOffset now,bool pauseBeforeNextBed=false)
@@ -65,6 +66,12 @@ public sealed class GardenCareRun(IGardenCarePort port)
         try{
             port.Validate();
             if(phase==0&&pauseBeforeNextBed){deadline=now+GardenActionConfirmation.Window;Status="Waiting for Adventure connection before the next bed";return;}
+            if(phase==0 && port.BeforeOpen(now) is {} reason){
+                if(waitSince==default)waitSince=now;
+                if(now-waitSince>=TimeSpan.FromMinutes(2))throw new InvalidOperationException(reason+" · timed out before opening bed");
+                deadline=now+GardenActionConfirmation.Window;Status=reason;return;
+            }
+            waitSince=default;
             if(phase==0&&port.MovementRecoveryUntil is {} recoveryUntil&&recoveryUntil>deadline)deadline=recoveryUntil;
             if(now>=deadline)throw new InvalidOperationException($"Timed out during {Action}, Bed {beds[index]} ({(phase==0?"opening":phase==1?"sending action":phase==2?"waiting for confirmation":"closing menu")}); the last action was not retried. Resume to recheck remaining beds.");
             var bed=beds[index];Status=$"{Action} · Bed {bed} · {Completed}/{Total}";

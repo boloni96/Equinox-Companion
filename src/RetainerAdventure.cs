@@ -137,6 +137,8 @@ public sealed partial class Plugin
                     if (!StartAssignedCharacterSwitch(target,allowLinkedAccounts:true)) throw new InvalidOperationException(characterTravelStatus);
                     run.Step=RetainerStep.Switch;run.Deadline=now.AddMinutes(6);retainerAdventureStatus="Switching to "+target.Name;return;
                 }
+                if (!(SellerAddon("RetainerList")!=null && AtDestination()) && WorkflowWait(now) is {} startWait)
+                { retainerAdventureStatus=startWait;return; }
                 if (Player.CurrentWorld.RowId == Player.HomeWorld.RowId && Objects.LocalPlayer is {} operatorPlayer &&
                     FindBell(operatorPlayer.Position) is {} localBell && TargetWithinInteractionRange(localBell))
                 {
@@ -174,7 +176,7 @@ public sealed partial class Plugin
                     run.BellPause=false;run.Step=RetainerStep.Seller;retainerAdventureStatus="Seller · "+current.Name;return;
                 }
                 if (run.Step==RetainerStep.List) return;
-                if (QuestConversationVisible() || VisibleFollowAddon("SelectYesno")) throw new InvalidOperationException("Close the open dialogue and resume.");
+                if (WorkflowWait(now) is {} bellWait) { retainerAdventureStatus=bellWait;return; }
                 var self=Objects.LocalPlayer;if(self==null)return;
                 var bell = FindBell(self.Position);
                 if (bell == null)
@@ -204,7 +206,11 @@ public sealed partial class Plugin
                 if (run.Stops.Count>1 && SellerAddon("RetainerList")!=null) CloseSellerAddon("RetainerList");
                 run.Step=RetainerStep.Leave;run.Deadline=now.AddSeconds(20);
             }
-            if (run.Step==RetainerStep.Leave && (run.Stops.Count==1 || !Conditions[ConditionFlag.OccupiedSummoningBell])) Advance();
+            if (run.Step==RetainerStep.Leave)
+            {
+                if (run.Stops.Count>1 && WorkflowWait(now) is {} leaveWait) { retainerAdventureStatus=leaveWait;return; }
+                Advance();
+            }
 
             Dalamud.Game.ClientState.Objects.Types.IGameObject? FindBell(Vector3 position)
             {

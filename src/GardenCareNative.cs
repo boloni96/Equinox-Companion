@@ -97,7 +97,6 @@ public sealed partial class Plugin
         if(gardenCareRun?.Running==true)return;
         try{
             var port=new GardenCarePort(this,plan,tendAll:tendAll);port.Validate();
-            if(SellerAddonPresentForGarden())throw new InvalidOperationException("Close the current game dialogue or item menu before starting garden care.");
             gardenCareRun=new(port);
             gardenCareRun.Start(plan.Beds.Where(b=>GardenCarePolicy.Eligible(plan,b,action,DateTimeOffset.UtcNow,tendAll)&&(!selected||gardenHarvestSelection.Contains((plan.Batch,b.Bed)))&&(allowedBeds==null||allowedBeds.Contains(b.Bed))).Select(b=>b.Bed),action,DateTimeOffset.UtcNow);
         }catch(Exception e){gardenHouseHarvest=null;PrintEquinox("Garden care: "+e.Message);}
@@ -219,6 +218,8 @@ public sealed partial class Plugin
         private ulong targetId;private int openedBed;private DateTimeOffset opened,actionAt,next;private bool menuSent,itemOpened,itemSent;private InventoryType fertilizerBag;private int fertilizerSlot;private uint fertilizerId;private bool closing;private bool confirmationSent;private uint plantSeed,plantSoil;private GardenCareAction? issuedAction;
         public GardenCarePort(Plugin plugin,SharedGardenPlan plan,bool postPlantTend=false,bool tendAll=false,bool visitorTend=false,bool mappedInspection=false){this.mappedInspection=mappedInspection;this.visitorTend=visitorTend;this.postPlantTend=postPlantTend;this.tendAll=tendAll;p=plugin;original=plan;owner=Player.ContentId;world=Player.CurrentWorld.RowId;origin=Objects.LocalPlayer?.Position??default;}
         private SharedGardenPlan Current(){var source=p.GardenPlanSources().FirstOrDefault(x=>x.HouseId==original.HouseId&&x.Batch==original.Batch)??throw new InvalidOperationException("Garden plan is no longer available.");if(source.At!=original.At)throw new InvalidOperationException("Garden plan changed during the run.");return p.EffectiveGardenPlan(source);}
+        public string? BeforeOpen(DateTimeOffset now) =>
+            openedBed==0 && !walking ? p.WorkflowWait(now) : null;
         public DateTimeOffset? MovementRecoveryUntil=>walking?p.nativeGardenMove?.Deadline:null;
         public void Validate()
         {

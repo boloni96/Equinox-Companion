@@ -37,6 +37,7 @@ public sealed partial class Plugin
         public readonly ulong Owner = owner;
         public readonly string Fc = fc;
         public readonly string? Only = only;
+        public bool WorkshopStartPending;
         public FleetStep Step = FleetStep.Workshop;
         public readonly HashSet<string> Attempted = new();
         public string Vessel = "", Order = "";
@@ -367,8 +368,7 @@ public sealed partial class Plugin
         }
         PauseFleetDialogue(true);
         fleetMessage = "Travelling to the FC workshop";
-        if (!OwnFleetWorkshop())
-            StartEstateTravelCommand(EstateTravelCommand.Parse("ws")!.Value, refreshYard: true);
+        fleetRun.WorkshopStartPending=!OwnFleetWorkshop();
     }
 
     private void EndFleet(string message)
@@ -426,6 +426,17 @@ public sealed partial class Plugin
                 return;
             }
 
+            if (run.WorkshopStartPending)
+            {
+                if (WorkflowWait(now) is {} workshopWait) { fleetMessage=workshopWait;return; }
+                run.WorkshopStartPending=false;
+                if (!OwnFleetWorkshop())
+                {
+                    fleetMessage="Travelling to the FC workshop";
+                    StartEstateTravelCommand(EstateTravelCommand.Parse("ws")!.Value, refreshYard: true);
+                    return;
+                }
+            }
             if (run.Step == FleetStep.Receipt && fleetSceneArmed && TickWorkshopCutscene(now)) return;
             if (Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51]) return;
             if (!OwnFleetWorkshop())

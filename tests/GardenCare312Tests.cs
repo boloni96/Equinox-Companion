@@ -203,6 +203,14 @@ internal static class GardenCare312Tests
         Check(reconnect.Check(true,now,now.AddSeconds(100))==AdventureConnectionState.Waiting,"Old successful reply is stale");
         Check(reconnect.Check(false,now,now.AddSeconds(190))==AdventureConnectionState.Expired,"Repeated failures do not extend recovery indefinitely");
         reconnect.Reset();Check(reconnect.WaitingSince==null,"Stop or restart clears recovery");
+        var startup=new Port{Receipt=true,Blocked=true};
+        var startupRun=new GardenCareRun(startup);
+        startupRun.Start([1],GardenCareAction.Tend,now);
+        startupRun.Tick(now);startupRun.Tick(now.AddSeconds(45));
+        Check(startupRun.Running && startup.Opens==0 && startup.Acts==0 && startupRun.Status=="Waiting for menu","Start waits without interacting with a blocked bed");
+        startup.Blocked=false;startupRun.Tick(now.AddSeconds(46));startup.Blocked=true;
+        for(int i=47;i<=50;i++)startupRun.Tick(now.AddSeconds(i));
+        Check(startup.Opens==1 && startup.Acts==1 && startupRun.Completed==1,"One Start resumes exactly once and preserves the active bed menu");
         var pausePort=new Port{Receipt=true};var pausedRun=new GardenCareRun(pausePort);pausedRun.Start([1,2],GardenCareAction.Tend,now);
         pausedRun.Tick(now);pausedRun.Tick(now.AddSeconds(1));
         pausedRun.Tick(now.AddSeconds(2),true);pausedRun.Tick(now.AddSeconds(3),true);
@@ -231,7 +239,9 @@ internal static class GardenCare312Tests
     {
         public int Acts;public bool Receipt;public bool SkipFirst;public List<int> Closed=[];
         public string? SkipReason(int bed,GardenCareAction action)=>SkipFirst&&bed==1?"Mature":null;public bool OpenReady=true;public DateTimeOffset? MovementRecoveryUntil{get;set;}
-        public void Validate(){} public bool Open(int bed)=>OpenReady;
+        public bool Blocked;public int Opens;
+        public string? BeforeOpen(DateTimeOffset now)=>Blocked?"Waiting for menu":null;
+        public void Validate(){} public bool Open(int bed){Opens++;return OpenReady;}
         public bool Act(int bed,GardenCareAction action){Acts++;return true;}
         public bool Confirmed(int bed,GardenCareAction action,DateTimeOffset sent)=>Receipt;
         public bool Close(int bed){Closed.Add(bed);return true;}public void Release(){}

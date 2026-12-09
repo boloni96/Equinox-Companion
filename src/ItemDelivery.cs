@@ -203,6 +203,10 @@ public sealed partial class Plugin
         deliverySwitchRequested=false;
         var trip=s.Id+":"+s.Index;var trade=trip+":"+leg.Attempt;
         if(deliveryTrade.Length>0&&deliveryTrade!=trade){deliveryTrade="";deliveryTrip="";deliveryActionDeadline=now.AddMinutes(15);}
+        if(deliveryTrade!=trade && !itemTrade.Running && !WorkflowTravelActive() &&
+           !roundWalking && WorkflowWait(now) is {} handoffWait){
+            deliveryNotice=handoffWait;return;
+        }
         if(s.Plan.Supply && !leg.Checked){
             deliveryNotice="Checking "+DeliveryCharacter(leg.To)?.Name+"’s bags and FC access.";
             if(sending || member.CharacterId!=cid)return;

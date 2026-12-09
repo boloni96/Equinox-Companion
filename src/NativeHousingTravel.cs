@@ -166,6 +166,7 @@ public sealed partial class Plugin
                     if(SellerAddon("HousingSelectBlock")!=null){HousingStage(trip,4,"Selecting ward "+trip.Ward);return;}
                     if(Targets.Target?.GameObjectId==trip.SourceObject&&SellerAddon("SelectString")!=null){HousingStage(trip,3,"Reading housing transport options");return;}
                     if(!NativeTravelMovementReady())return;
+                    if(WorkflowWait(now) is {} sourceWait){nativeHousingStatus=sourceWait;return;}
                     if(!HousingApproach(trip,source,now))return;
                     if(HousingInteract(source))HousingStage(trip,3,"Opening housing transport");return;
                 }
@@ -173,6 +174,7 @@ public sealed partial class Plugin
                 var main=Objects.FirstOrDefault(x=>x.IsTargetable&&x.ObjectKind==ObjectKind.Aetheryte&&x.BaseId==trip.District.Gateway);
                 if(main==null||Vector3.Distance(self.Position,main.Position)>100){
                     if(trip.TeleportSent)return;
+                    if(WorkflowWait(now) is {} gatewayWait){nativeHousingStatus=gatewayWait;return;}
                     if(!RequestNativePublicTeleport(trip.District.Gateway))throw new InvalidOperationException("This character cannot teleport to the district's city. Unlock its aetheryte first.");
                     trip.TeleportSent=true;return;
                 }
@@ -185,6 +187,7 @@ public sealed partial class Plugin
                     var recognized=TransportChoices(openMenu).Any(text=>NativeEventPolicy.Prompt(residentialText,text)||NativeEventPolicy.Prompt(wardText,text));
                     if(recognized){HousingStage(trip,3,"Reading the open residential travel menu");return;}
                 }
+                if(WorkflowWait(now) is {} approachWait){nativeHousingStatus=approachWait;return;}
                 if(!HousingApproach(trip,main,now))return;
                 if(HousingInteract(main))HousingStage(trip,3,"Opening residential district travel");return;
             }

@@ -14,6 +14,7 @@ public sealed partial class Plugin
     private bool independentCancellationSeen,independentSurveySeen;
     private int independentCancelRetries;
     private uint independentQuestId,independentNpc;
+    private DateTimeOffset independentStartUntil;
     private ulong independentQuestCharacter;
     private bool independentStepSent,independentScene,independentSceneSeen,independentDeferred,independentTravelSent,independentAethernetSent;
     private DateTimeOffset independentQuestNext,independentStepSince,independentActionAt;
@@ -31,7 +32,7 @@ public sealed partial class Plugin
             if(independentBook==null)throw new InvalidOperationException(independentQuestBookError.Length>0?independentQuestBookError:"Quest data is still loading.");
             if(!Player.IsLoaded||QuestManager.Instance()==null)throw new InvalidOperationException("Log in first.");
             if(independentQuestId!=0||nativeEventActive||QuestToolsOtherOperation()||questRecorderActive)throw new InvalidOperationException("Stop the other helper first.");
-            if(QuestConversationVisible()||VisibleFollowAddon("SelectYesno")||Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue])throw new InvalidOperationException("Finish the open conversation or duty first.");
+            if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue])throw new InvalidOperationException("Finish the open conversation or duty first.");
             var routes=independentBook.Find(id.ToString());if(routes.Length!=1)throw new InvalidOperationException("Quest route missing or ambiguous.");
             var route=routes[0];if(route.Definition.TryGetProperty("Disabled",out var disabled)&&disabled.ValueKind==JsonValueKind.True)throw new InvalidOperationException("Upstream marks this route disabled.");
             foreach(var property in route.Definition.EnumerateObject())
@@ -39,6 +40,7 @@ public sealed partial class Plugin
                     throw new InvalidOperationException("Unknown route condition: "+property.Name);
             independentAcceptSent=independentResultSent=false;questRewardAttempt="";ResetQuestCutscene();independentQuestSceneIdentity="";
             ResetTorgalRecovery();
+            independentStartUntil=DateTimeOffset.UtcNow.AddMinutes(2);
             independentRoute=route;independentQuestId=id;independentQuestCharacter=Player.ContentId;independentSequence=-1;independentDeferred=false;independentQuestNext=default;
             independentQuestRun=Guid.NewGuid().ToString("N");TraceKeyboundRun(independentQuestRun,"quest-started",$"Quest {id}","companion-quest",false);
             StopIndependentWalk(resetFailure:true);questToolsStatus="Companion starting: "+QuestTitle(id);return true;
@@ -123,6 +125,7 @@ public sealed partial class Plugin
             if(QuestManualMovementHeld(now)){independentLease.Revoke();independentMoving=false;independentStepSince=now;if(independentActionAt!=default)independentActionAt=now;questToolsStatus="Paused for your movement · resumes when released";return;}
             if(QuestToolsOtherOperation()||questRecorderActive)throw new InvalidOperationException("Another helper started.");
             if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue]||Conditions[ConditionFlag.InCombat]){StopIndependentQuest("Combat / duty left for manual play.",true);return;}
+            if(QuestStartPending(ref independentStartUntil,now,ref questToolsStatus))return;
             if(QuestManager.IsQuestComplete(independentQuestId)){ClearQuestCheckpoint();StopIndependentQuest("Quest completion confirmed.");return;}
             var journal=QuestManager.Instance();
             if(journal==null)return;
@@ -164,6 +167,9 @@ public sealed partial class Plugin
             // Travel owns its menus. Keep arrival/timeout checks running even
             // when those menus mark the character occupied in an event.
             if(independentTravelOwned){IndependentQuestTravel(step,IndependentStepPolicy.Number(step,"TerritoryId"),now);return;}
+            if(!independentStepSent && !independentScene && independentNpc==0 && independentActionAt==default &&
+               !eventDuty && !WorkflowTravelActive() && !QuestConversationVisible() && !VisibleFollowAddon("SelectYesno") &&
+               WorkflowWait(now) is {} stepWait){questToolsStatus+=" · "+stepWait;return;}
             if(kind is "AttuneAetheryte" or "AttuneAethernetShard"){UpdateIndependentAttunement(step,kind,now);return;}
             if(eventDuty && ConfirmInfernalDuty(now))return;
             if(independentQuestId==4796&&Client.TerritoryType==145&&BurningWallSurveyVisible()){
