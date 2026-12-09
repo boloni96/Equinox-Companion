@@ -66,10 +66,10 @@ public sealed class GardenCareRun(IGardenCarePort port)
         try{
             port.Validate();
             if(phase==0&&pauseBeforeNextBed){deadline=now+GardenActionConfirmation.Window;Status="Waiting for Adventure connection before the next bed";return;}
-            if(phase==0 && port.BeforeOpen(now) is {} reason){
+            if(phase==0 && port.BeforeOpen(now) is {} menuWait){
                 if(waitSince==default)waitSince=now;
-                if(now-waitSince>=TimeSpan.FromMinutes(2))throw new InvalidOperationException(reason+" · timed out before opening bed");
-                deadline=now+GardenActionConfirmation.Window;Status=reason;return;
+                if(now-waitSince>=TimeSpan.FromMinutes(2))throw new InvalidOperationException(menuWait+" · timed out before opening bed");
+                deadline=now+GardenActionConfirmation.Window;Status=menuWait;return;
             }
             waitSince=default;
             if(phase==0&&port.MovementRecoveryUntil is {} recoveryUntil&&recoveryUntil>deadline)deadline=recoveryUntil;
