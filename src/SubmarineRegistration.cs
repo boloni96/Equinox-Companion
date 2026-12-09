@@ -58,6 +58,7 @@ public sealed partial class Plugin
                 var name = sub.NameString;
                 if (sub.RegisterTime == 0 || string.IsNullOrWhiteSpace(name) || run.BeforeRegistration.Contains(name)) continue;
                 config.VoyageOrders[run.Fc + "/" + name] = "Level up + unlock";
+                run.SupplyPlanned=false;
                 VoyageEdited();
                 LogVoyage(name, $"Registered · {run.RegistrationCost} Dive Credit(s) · Level up + unlock");
                 RefreshFleetBudget(now);
