@@ -14,7 +14,7 @@ public sealed partial class Plugin
             .Where(c => c.Id == id).Select(c => (Person: p, Character: c))).Take(2).ToArray();
         if (matches.Length != 1) return null;
         var (person, character) = matches[0];
-        var observed = config.Discoveries.LastOrDefault(e => e.Actor.ContentId == character.ContentId)?.Actor;
+        var observed = string.IsNullOrEmpty(character.ContentId) ? null : config.Discoveries.LastOrDefault(e => e.Actor.ContentId == character.ContentId)?.Actor;
         return new(character.Id, person.Id, character.AccountId, character.ContentId,
             observed?.Name ?? character.Name,
             string.IsNullOrWhiteSpace(observed?.HomeWorldName) ? character.World : observed.HomeWorldName);
