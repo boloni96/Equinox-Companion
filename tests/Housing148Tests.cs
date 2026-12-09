@@ -16,6 +16,11 @@ internal static class Housing148Tests
   var display=SubmarineDisplayIndex.Build(shared with {People=[new("one","Person",[fcMember,observer,tenant])],CachedVoyages=[fleet]},[]);
   Check(display.FleetCache(fcMember)==fleet&&!display.Caches.ContainsKey(fcMember.Id),"fleet visible without copying personal inventory");
   Check(display.FleetCache(tenant)==null,"former member cannot see fleet through membership");
+  var masterRow=fcMember with {Id="master",Name="Master",FcMaster=true,Account="MAIN"};
+  var ownerRoster=new SharedRoster(1,DateTimeOffset.UnixEpoch,[new("one","EQUINOX",[masterRow]),new("two","Sir",[observer])]);
+  Check(SubmarineDisplayIndex.Build(ownerRoster,[]).OwnerLabels[("42","World")]=="FC master · Master · EQUINOX / MAIN","floater displays master account across people");
+  Check(SharedHousePresentation.FleetOwnerLabel(ownerRoster,"42","Other","FC")=="FC master unverified","owner world isolation");
+  Check(SharedHousePresentation.FleetOwnerLabel(shared,"42","World","FC")=="FC master · Master · Journal link unverified","external owner has no invented account");
   var time=DateTimeOffset.Parse("2026-10-16T00:00:00Z");
   var tab=new SharedItemLocation("fc:42","FC","fc:42:20000","Tab",time,[10155,10373],
       [new(10155,150,false,"Tank"),new(10373,50,false,"Kit")]);

@@ -14,6 +14,7 @@ public sealed partial class Plugin
     private DateTimeOffset voyagePoll;
     private bool voyageAgain, voyageStartInRequest;
     private Action? voyageStart;
+    private const string VoyageSyncSuccess = "Paired voyage settings synced.";
     private string voyageSharingStatus = "";
     private bool VoyagesPaired => config.SyncEnabled && config.PairingKey.Length == 64;
 
@@ -103,7 +104,7 @@ public sealed partial class Plugin
                 voyageBudgetText.Clear();
                 SaveConfiguration();
             }
-            voyageSharingStatus = conflict ? "Paired settings synced · a competing edit was kept from the Journal." : "Paired voyage settings synced.";
+            voyageSharingStatus = conflict ? "Paired settings synced · a competing edit was kept from the Journal." : VoyageSyncSuccess;
             var ready = !voyageAgain && voyageStartInRequest;
             if (ready && voyageStart != null)
             {

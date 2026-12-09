@@ -3,6 +3,7 @@ namespace EquinoxCompanion;
 public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direct,
     Dictionary<string,SharedCachedVoyage> Caches,Dictionary<string,SharedSubmarineSupplies> Supplies)
 {
+    public Dictionary<(string Fc,string World),string> OwnerLabels { get; } = new();
     public Dictionary<string,FleetChestPage> ChestPages { get; private init; } = new();
     public Dictionary<string,SharedCachedVoyage> CompanyCaches {get;}=Caches.Values
         .Where(c=>!string.IsNullOrWhiteSpace(c.Data.FcId)&&c.Data.FcId!="0"&&c.Data.Submarines.Length>0)
@@ -80,6 +81,15 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
         }
         foreach(var (id,v) in direct.ToArray())if(v.FcName=="Free Company"&&names.TryGetValue(id,out var name))direct[id]=v with {FcName=name};
         foreach(var (id,v) in caches.ToArray())if(v.FcName==v.Data.FcId&&names.TryGetValue(v.Data.FcId,out var name))caches[id]=v with {FcName=name};
-        return new(direct,caches,supplies) { ChestPages = chest };
+        var result=new SubmarineDisplayIndex(direct,caches,supplies) { ChestPages = chest };
+        // Resolve once per company in the background projection, never in the draw loop.
+        if(roster!=null)
+            foreach(var c in chars.Where(c=>c.FcMember!=false && !string.IsNullOrWhiteSpace(c.FcId))
+                .DistinctBy(c=>(c.FcId,c.World)))
+            {
+                var company=direct.GetValueOrDefault(c.FcId)?.FcName ?? result.CompanyCaches.GetValueOrDefault(c.FcId)?.FcName ?? "";
+                result.OwnerLabels[(c.FcId,c.World)]=SharedHousePresentation.FleetOwnerLabel(roster,c.FcId,c.World,company);
+            }
+        return result;
     }
 }
