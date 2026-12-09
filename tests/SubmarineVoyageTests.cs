@@ -26,6 +26,17 @@ internal static class SubmarineVoyageTests
             || SubmarineVoyagePolicy.IsVesselEntry("Submersible Management", "Choice"))
             throw new Exception("Match a vessel entry on the workshop list.");
 
+        if(SubmarineVoyagePolicy.RoundSupplyGoals([(25,[6,6,7,7]),(34,[5,5,5,5])],30,10)!=(59,46)
+            || SubmarineVoyagePolicy.RoundSupplyGoals([(9,[2,2,2,2])],30,10)!=(30,10)
+            || SubmarineVoyagePolicy.RoundSupplyGoals(Enumerable.Repeat((12,new[]{3,4,5,6}),4),10,10)!=(48,72))
+            throw new Exception("Budget the full round, with bag reserves as minimums.");
+        if(SubmarineVoyagePolicy.EntrustableReward(10155,50,50,false)!=0
+            || SubmarineVoyagePolicy.EntrustableReward(10373,25,25,false)!=0
+            || SubmarineVoyagePolicy.EntrustableReward(21794,1,1,true)!=0
+            || SubmarineVoyagePolicy.EntrustableReward(22500,8,0,false)!=8
+            || SubmarineVoyagePolicy.EntrustableReward(1234,12,3,false)!=3
+            || SubmarineVoyagePolicy.EntrustableReward(1234,12,0,false)!=0)
+            throw new Exception("Protect supplies, parts and unrelated bag items during loot sweeps.");
         (int Fuel,int Repair)[] fleetCosts = [(9, 6), (2, 4)];
         if (VoyageBudget.Count(fleetCosts, 22, 10, 2) != 4
             || VoyageBudget.Count(fleetCosts, 22, 10, 1) != 2

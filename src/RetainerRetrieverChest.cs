@@ -173,21 +173,22 @@ public sealed partial class Plugin
                 if(chestMode==4)chestGoals[pending.Source.Item]-=pending.Quantity;chestPending=null;chestMoves++;chestStatus=$"{chestMoves} transfers confirmed · waiting for the chest to settle";
                 chestNext=now.AddMilliseconds(1000);return;
             }
-            if(fleetChestTransfer && fleetRun is {Depositing:true,SweepingLoot:false} depositing && EventExchangeHasSpace(depositing.RequiredSlots)){
-                StopChest($"{chestMoves} transfers confirmed · bag space available.");return;
+            if(fleetChestTransfer && fleetRun is {Depositing:true} depositing && chestGoals.Values.All(n=>n<=0)){
+                depositing.ChestPhaseComplete=true;
+                StopChest($"{chestMoves} transfers confirmed · voyage loot entrusted.");return;
             }
             if (fleetChestTransfer && chestMode==0 && chestGoals.All(g => RetrievalHeld(g.Key) >= g.Value))
             {
                 StopChest($"{chestMoves} transfers confirmed · supplies ready.");
                 return;
             }
-            if(fleetChestTransfer && fleetRun is {SweepingLoot:true} sweep){
+            if(fleetChestTransfer && fleetRun is {Depositing:true} sweep){
                 var hq=sweep.DepositQuality==RetrievalQuality.HqOnly;
                 var balance=RewardBalance(sweep);
                 foreach(var id in chestGoals.Keys.ToArray()){
                     int held=bags.Where(s=>s.Item==id && s.Hq==hq).Sum(s=>s.Quantity);
                     var tracked=balance.GetValueOrDefault(RewardKey(id,hq))?.Available(held)??0;
-                    chestGoals[id]=Math.Min(chestGoals[id],tracked);
+                    chestGoals[id]=Math.Min(chestGoals[id],SubmarineVoyagePolicy.EntrustableReward(id,held,tracked,SharkRegistrationParts.Contains(id)));
                 }
             }
             RefreshGearSetProtection();
@@ -196,6 +197,7 @@ public sealed partial class Plugin
             if(next==null){
                 if(chestMode==3)chestUnmoved+=chest.Where(x=>chestGoals.ContainsKey(x.Item)&&RetainerRetrieval.AllowsQuality(x.Hq,chestQuality)).Sum(x=>x.Quantity);
                 if(++chestPageIndex<chestPages.Length){BeginChestPage(now);return;}
+                if(fleetChestTransfer && fleetRun is {Depositing:true} batch)batch.ChestPhaseComplete=true;
                 var missing=chestMode==0&&chestAllAvailable?0:chestMode==0?chestGoals.Sum(x=>Math.Max(0,x.Value-RetrievalHeld(x.Key,chestQuality))):chestMode==4?chestGoals.Values.Sum():chestUnmoved;
                 StopChest($"{chestMoves} transfers confirmed"+(missing>0?$" · {missing} items remain (stock or destination capacity unavailable).":" · Finished."));return;
             }

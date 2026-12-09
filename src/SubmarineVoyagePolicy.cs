@@ -241,6 +241,21 @@ internal static class SubmarineVoyagePolicy
             && (offset + name.Length == choice.Length || !char.IsLetterOrDigit(choice[offset + name.Length]));
     }
 
+    internal static (int Fuel,int Kits) RoundSupplyGoals(IEnumerable<(int Fuel,int[] Parts)> costs,int fuelReserve,int kitReserve)
+    {
+        int fuel=0,kits=0;
+        foreach(var cost in costs)
+        {
+            fuel+=cost.Fuel;
+            kits+=cost.Parts.Sum();
+        }
+        return (Math.Max(fuel,Math.Clamp(fuelReserve,1,100000)),Math.Max(kits,Math.Clamp(kitReserve,1,100000)));
+    }
+
+    internal static int EntrustableReward(uint item,int held,int tracked,bool registrationPart) =>
+        registrationPart || item is 10155 or 10373 or 22317 ? 0 :
+        item is >=22500 and <=22507 ? held : Math.Clamp(tracked,0,held);
+
     internal static bool Ready(long registered, long returns, long now) =>
         registered > 0 && returns <= now;
 

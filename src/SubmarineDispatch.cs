@@ -56,8 +56,8 @@ public sealed partial class Plugin
         public int RegistrationPart, RegistrationCost;
         public Dictionary<uint,int> RestockGoals = [];
         public HashSet<uint> RestockUnavailable = [];
-        public bool Depositing,SweepingLoot;
-        public int RequiredSlots;
+        public bool Depositing,SupplyPlanned,FinalDeposit,ChestPhaseComplete;
+        public Dictionary<uint,int>? PendingSupplies;
         public DateTimeOffset CollectionSent;
         public RetrievalQuality DepositQuality;
         public HashSet<string> DepositAttempts = [];
@@ -466,7 +466,12 @@ public sealed partial class Plugin
                 {
                     run.MenusClosedSince ??= now;
                     if (now - run.MenusClosedSince.Value >= TimeSpan.FromSeconds(1))
+                    {
+                        if(!FleetBagsLoaded())return;
+                        run.FinalDeposit=true;
+                        if(RewardDepositPolicy(run).Always && PrepareRewardSpace(run,run.Incoming,now,sweep:true))return;
                         EndFleet($"Finished · {run.Sent} dispatched.");
+                    }
                 }
                 return;
             }
@@ -591,6 +596,7 @@ public sealed partial class Plugin
                             }
                         }
                     }
+                    if(!run.SupplyPlanned && FleetBagsLoaded() && BeginFleetRestock(run,now))return;
                     bool vesselMenu = choices.Any(c => c.TrimEnd('.').Equals("Deploy submersible on subaquatic voyage", StringComparison.OrdinalIgnoreCase));
                     bool rosterVisible = registrationEntry != null;
                     for (int slot = 0; slot < fleet->Submersible.Data.Length; slot++)
@@ -728,7 +734,6 @@ public sealed partial class Plugin
                 if (report == null && menu != null){
                     if (!FleetBagsLoaded()) return;
                     ConfirmBagRewards(run);
-                    if(RewardDepositPolicy(run).Always && PrepareRewardSpace(run,run.Incoming,now,sweep:true))return;
                     Step(FleetStep.Vessel, "Choosing the next voyage");
                 }
                 return;

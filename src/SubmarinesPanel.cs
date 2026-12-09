@@ -78,11 +78,12 @@ public sealed partial class Plugin
                 config.RestockSubmarinesFromChest = restock;
                 SaveConfiguration();
             }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("During a workshop visit, withdraw up to the bag reserves below, or enough for the current voyage or repair. Uses this FC’s permitted item tabs.");
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Top up for every ready, enabled submarine and all four parts each. Bag reserves are minimum totals.");
             var deposit=config.DepositVoyageRewardsWhenFull;
-            if(ImGui.Checkbox("Entrust voyage rewards to FC chest when bags need space",ref deposit)){
+            if(ImGui.Checkbox("Entrust voyage loot to paired FC chests",ref deposit)){
                 config.DepositVoyageRewardsWhenFull=deposit; SaveConfiguration();
             }
+            if(ImGui.IsItemHovered()) ImGui.SetTooltip("Deposit eligible loot at restock, when space runs low and at the end. Paired FC floaters always deposit. Supplies stay in bags.");
             var register = config.AutoRegisterSubmarines;
             if (ImGui.Checkbox("Register new submarines automatically", ref register))
             {

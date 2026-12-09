@@ -94,7 +94,8 @@ public sealed partial class Plugin
         }
         if(owner==null)return default;
         var always=owner!=c.Id && SharedCharacterGrouping.Group(c)=="Floaters";
-        return (always||config.DepositVoyageRewardsWhenFull,always);
+        var enabled=always || config.DepositVoyageRewardsWhenFull;
+        return (enabled,enabled);
     }
 
     private bool PrepareRewardSpace(FleetRun run,Dictionary<uint,int> incoming,DateTimeOffset now,bool rejected=false,bool preview=false,bool sweep=false)
@@ -125,13 +126,12 @@ public sealed partial class Plugin
                 // Salvaged accessories are identifiable even in bags that predate tracking.
                 int held=g.Sum(s=>s.Quantity);
                 var reward=balance.GetValueOrDefault(RewardKey(g.Key,hq));
-                int amount=!policy.Always && g.Key is >=22500 and <=22507?held:(reward?.Available(held)??0);
-                if(amount>0 && g.Key is not (10155 or 10373 or 22317) && !SharkRegistrationParts.Contains(g.Key))
-                    goals[g.Key]=amount;
+                int amount=SubmarineVoyagePolicy.EntrustableReward(g.Key,held,reward?.Available(held)??0,SharkRegistrationParts.Contains(g.Key));
+                if(amount>0)goals[g.Key]=amount;
             }
-            if(goals.Count==0 || !run.DepositAttempts.Add((sweep?"loot/":"space/")+run.Vessel+"/"+hq))continue;
+            if(goals.Count==0 || !run.DepositAttempts.Add((run.FinalDeposit?"final/":"loot/")+run.Vessel+"/"+hq))continue;
             run.DepositQuality=hq?RetrievalQuality.HqOnly:RetrievalQuality.NqOnly;
-            run.Depositing=true;run.SweepingLoot=sweep;run.RequiredSlots=needed;run.RestockGoals=goals;
+            run.Depositing=true;run.ChestPhaseComplete=false;run.RestockGoals=goals;
             run.Step=FleetStep.Restock;run.Deadline=now.AddMinutes(5);
             fleetMessage=sweep?"Entrusting confirmed voyage loot to the paired FC chest":"Entrusting submarine rewards to make room for "+run.Vessel;
             return true;
