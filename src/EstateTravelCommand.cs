@@ -338,8 +338,17 @@ public sealed partial class Plugin
                     var addon=KeyboundAddon("SelectString");if(addon==null||!addon->IsVisible||!addon->IsReady)return;
                     var expected=DataManager.GetExcelSheet<NativeEventQuestText>(name:"custom/001/CmnDefHousingPersonalRoomEntrance_00178").GetRowOrDefault(11)?.Text??"";
                     if(string.IsNullOrWhiteSpace(expected))throw new InvalidOperationException("Workshop menu text could not be verified.");
-                    var matches=HelperChoices(addon,"SelectString").Select((text,index)=>(text,index)).Where(x=>NativeEventPolicy.Prompt(expected,x.text)).ToArray();
-                    if(matches.Length==1){SelectTravelChoice(addon,matches[0].index);trip.Stage=7;trip.ActionAt=now;}
+                    var choices=HelperChoices(addon,"SelectString").ToArray();
+                    var matches=choices.Select((text,index)=>(text,index)).Where(x=>NativeEventPolicy.Prompt(expected,x.text)).ToArray();
+                    var enabled=retainerAdventure is { Step:RetainerStep.Travel, UsePrivate:false } && matches.Length==1?FleetChoiceEnabled(addon,matches[0].index):null;
+                    if(retainerAdventure is { Step:RetainerStep.Travel, UsePrivate:false } run && run.Owner==trip.Character &&
+                       AdventurePolicy.MissingWorkshopOption(choices.Length,matches.Length,enabled,now-trip.ActionAt)){
+                        run.WorkshopUnavailable=true;
+                        CloseSellerAddon("SelectString");
+                        StopEstateTravel("Workshop unavailable at the FC entrance.");
+                        return;
+                    }
+                    if(matches.Length==1 && enabled!=false){SelectTravelChoice(addon,matches[0].index);trip.Stage=7;trip.ActionAt=now;}
                 }
                 return;
             }
@@ -382,6 +391,8 @@ public sealed partial class Plugin
                 if(EstateTravelCommand.WaitForEntrance(now-trip.DoorMissingSince)){
                     independentWalkStatus="Waiting for the "+(workshop?"additional chambers":"house")+" entrance to load";return;
                 }
+                if(workshop && retainerAdventure is { Step:RetainerStep.Travel, UsePrivate:false } pending && pending.Owner==trip.Character)
+                    pending.WorkshopUnavailable=true;
                 throw new InvalidOperationException("No "+(workshop?"additional chambers / workshop":"house")+" entrance became available nearby after waiting for loading.");
             }
             trip.DoorMissingSince=default;

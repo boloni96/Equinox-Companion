@@ -13,7 +13,10 @@ public sealed partial class Plugin
     private sealed record RetainerAdventure(string Board, string Generation, string Pairing, Queue<RetainerStop> Stops, bool Private, bool Apply, bool Restart)
     {
         public RetainerStep Step;
-        public bool BellPause, Walking;
+        public bool BellPause, Walking, WorkshopUnavailable, PrivateFallback;
+        public DateTimeOffset MissingPlotSince;
+        public int SkippedHousing;
+        public bool UsePrivate => Private || PrivateFallback;
         public DateTimeOffset Next, Deadline;
         public ulong Owner;
         public string? BellName;
@@ -23,7 +26,6 @@ public sealed partial class Plugin
     }
     private RetainerAdventure? retainerAdventure;
     private string retainerAdventureStatus = "";
-    private bool retainerAdventureUpdatePrices;
 
     private void DrawRetainerAdventure(AdventureBoard board)
     {
@@ -37,14 +39,19 @@ public sealed partial class Plugin
                 config.RetainerAdventurePrivate = location == 1;
                 SaveConfiguration();
             }
-            ImGui.TextWrapped(location == 1 ? "Place a summoning bell inside your private house." : "Uses the summoning bell inside your FC workshop.");
+            ImGui.TextWrapped(location == 1 ? "Place a summoning bell inside your private house." : "Uses the FC workshop, then your private house if the FC house or workshop is unavailable.");
             var change = config.RetainerAdventureSwitch;
             if (ImGui.Checkbox("Switch assigned characters on this login", ref change))
             {
                 config.RetainerAdventureSwitch = change;
                 SaveConfiguration();
             }
-            ImGui.Checkbox("Apply Seller price updates", ref retainerAdventureUpdatePrices);
+            var apply = config.RetainerAdventureApplyPrices;
+            if (ImGui.Checkbox("Apply Seller price updates", ref apply))
+            {
+                config.RetainerAdventureApplyPrices = apply;
+                SaveConfiguration();
+            }
             ImGui.BeginDisabled(!adventureFresh || !Player.IsLoaded || !config.Seller.Enabled);
             if (ImGui.Button("Start automatic retainers")) StartRetainerAdventure(board);
             ImGui.EndDisabled();
@@ -72,7 +79,7 @@ public sealed partial class Plugin
             .Select(g=>new RetainerStop(g.Key,g.Select(r=>ulong.Parse(r.RetainerId!)).ToHashSet()));
         var queue = new Queue<RetainerStop>(stops);
         if (queue.Count==0) { retainerAdventureStatus="No pending retainer tasks for the selected characters on this login."; return; }
-        retainerAdventure=new(board.Id,board.Generation,config.PairingKey,queue,config.RetainerAdventurePrivate,retainerAdventureUpdatePrices,restart)
+        retainerAdventure=new(board.Id,board.Generation,config.PairingKey,queue,config.RetainerAdventurePrivate,config.RetainerAdventureApplyPrices,restart)
             { Owner=Player.ContentId, Deadline=DateTimeOffset.UtcNow.AddMinutes(2) };
         retainerAdventureStatus="Preparing assigned retainers…";
     }
@@ -121,7 +128,7 @@ public sealed partial class Plugin
                 run.Step=RetainerStep.Character;
             }
             if (run.Owner!=Player.ContentId) throw new InvalidOperationException("The active character changed.");
-            var destination=EstateTravelCommand.Parse(run.Private?"epriv":"ws")!.Value;
+            var destination=EstateTravelCommand.Parse(run.UsePrivate?"epriv":"ws")!.Value;
             if (run.Step==RetainerStep.Character)
             {
                 var currentBoard=FilterAdventure(board);
@@ -146,6 +153,17 @@ public sealed partial class Plugin
                     run.BellTerritory = Client.TerritoryType;
                     run.BellPosition = localBell.Position;
                 }
+                if (run.StartBell==0 && Player.CurrentWorld.RowId==Player.HomeWorld.RowId && !HasPlot(destination.Property))
+                {
+                    if (run.MissingPlotSince==default) run.MissingPlotSince=now;
+                    if (now-run.MissingPlotSince<TimeSpan.FromSeconds(5))
+                    { retainerAdventureStatus="Checking estate ownership for "+current.Name;return; }
+                    if (!run.UsePrivate) { TryPrivate("No FC house");return; }
+                    run.SkippedHousing++;
+                    PrintEquinox("Skipping "+current.Name+" · no verified private house for the summoning bell.");
+                    Advance();return;
+                }
+                run.MissingPlotSince=default;
                 if (!AtDestination())
                 {
                     StartEstateTravelCommand(destination, refreshYard: true);
@@ -156,7 +174,15 @@ public sealed partial class Plugin
             if (run.Step==RetainerStep.Travel)
             {
                 if (estateTrip!=null || estateHomeReturn!=null) return;
-                if (!AtDestination()) throw new InvalidOperationException("The selected estate interior was not reached.");
+                if (run.WorkshopUnavailable && !run.UsePrivate)
+                { TryPrivate("FC workshop unavailable");return; }
+                if (!AtDestination())
+                {
+                    // Visiting characters only get their estate data after returning home.
+                    if (Player.CurrentWorld.RowId==Player.HomeWorld.RowId && !HasPlot(destination.Property))
+                    { run.Step=RetainerStep.Character;return; }
+                    throw new InvalidOperationException("The selected estate interior was not reached. "+estateTravelStatus);
+                }
                 var pause=sellerAutoRetainerPause.Acquire(now);
                 if (pause.Error.Length>0) { if(sellerAutoRetainerPause.Held) ReleaseSellerLocks(); throw new InvalidOperationException(pause.Error); }
                 run.BellPause=true;run.Step=RetainerStep.Bell;run.Deadline=now.AddMinutes(2);retainerAdventureStatus="Finding the summoning bell…";
@@ -181,7 +207,7 @@ public sealed partial class Plugin
                 var bell = FindBell(self.Position);
                 if (bell == null)
                 {
-                    retainerAdventureStatus = run.Private ? "Looking for a placed Summoning Bell inside your private house…"
+                    retainerAdventureStatus = run.UsePrivate ? "Looking for a placed Summoning Bell inside your private house…"
                         : "Looking for the Summoning Bell inside the FC workshop…";
                     return;
                 }
@@ -229,6 +255,17 @@ public sealed partial class Plugin
                     .OrderByDescending(o => o.IsTargetable)
                     .ThenBy(o => Vector3.DistanceSquared(position, o.Position)).FirstOrDefault();
             }
+            bool HasPlot(int property) => AddressOf(EstateDestinationHouse(property)) is { Apartment:false } plot &&
+                plot.WorldId==Player.HomeWorld.RowId;
+            void TryPrivate(string reason)
+            {
+                run.PrivateFallback=true;
+                run.MissingPlotSince=default;
+                run.Step=RetainerStep.Character;
+                run.Deadline=now.AddMinutes(2);
+                retainerAdventureStatus=reason+" · trying the private house for "+current.Name;
+                PrintEquinox(retainerAdventureStatus);
+            }
             bool AtDestination()
             {
                 if (Player.CurrentWorld.RowId!=Player.HomeWorld.RowId) return false;
@@ -241,8 +278,12 @@ public sealed partial class Plugin
             void Advance()
             {
                 run.StartBell=0;
+                run.WorkshopUnavailable=run.PrivateFallback=false;
+                run.MissingPlotSince=default;
                 run.Stops.Dequeue();
-                if (run.Stops.Count==0) { retainerAdventure=null;retainerAdventureStatus="Retainer route finished. Journal confirmation follows the recorded checks.";return; }
+                if (run.Stops.Count==0) { retainerAdventure=null;retainerAdventureStatus=run.SkippedHousing>0
+                    ? $"Retainer route finished · {run.SkippedHousing} skipped for missing housing."
+                    : "Retainer route finished. Journal confirmation follows the recorded checks.";return; }
                 run.Step=RetainerStep.Character;run.Deadline=now.AddMinutes(2);
             }
         }
