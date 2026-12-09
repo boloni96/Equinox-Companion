@@ -41,6 +41,13 @@ internal static class HouseRouteTests
         if(HouseRouteBook.ResetAtLanding(0,false))throw new Exception("Plot-only commands must not start a door route");
         if(!HouseRouteBook.Valid(points)||HouseRouteBook.Valid([points[0],points[1] with {X=50}])||
            HouseRouteBook.Valid([points[0],points[1] with {Y=float.NaN}]))throw new Exception("House route constraints");
+        HouseStep[] walk=[new(0,0,0,0),new(3,0,0,0),new(6,0,0,0),new(9,0,0,0)];
+        int Join(float x,float y=0,float z=0,bool visible=true)=>
+            HouseRouteBook.JoinIndex(walk,new(x,y,z),(_,_)=>visible);
+        if(Join(4.5f)!=2 || Join(4.5f,0,.4f)!=2 || Join(4.5f,1)!=-1 ||
+            Join(4.5f,0,2)!=-1 || Join(4.5f,0,.4f,false)!=-1 || Join(0)!=0 ||
+            HouseRouteBook.JoinIndex(points,new(1.1f,1,0),(_,_)=>true)!=1)
+            throw new Exception("Resume from the path without skipping jump markers or joining through a wall or floor");
         sir.Edit(key,points);
         var sent=sir.Queue[key];
         var ack=sent with {Revision=1};

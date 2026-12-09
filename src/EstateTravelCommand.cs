@@ -220,6 +220,18 @@ public sealed partial class Plugin
                 }
                 // Allow object targetability, collision, and plot geometry to settle after login.
                 if (now - trip.Started < TimeSpan.FromSeconds(3)) return;
+                if(CanCheckEstateDoor(manager,trip.Destination,outside)){
+                    var path=ActiveRoutes()?.Read(TrailKey(trip.Destination,false));
+                    if(routeReadTask!=null && now-trip.Started<TimeSpan.FromSeconds(5) && path is not {Length:>=2}){
+                        estateTravelStatus="Checking paired door route";return;
+                    }
+                    if(path is {Length:>=2} && JoinHouseTrail(path,self.Position) is var next && next>=0){
+                        trip.Stage=2;
+                        trip.YardChecked=true;
+                        StartHouseTrail(trip,path,next,false,now);
+                        return;
+                    }
+                }
                 estateTrip = null;
                 StartEstateTravelCommand((trip.Property, trip.Mode, trip.Label), trip.RefreshYard, checkNearbyDoor: false);
                 return;
