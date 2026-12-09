@@ -19,7 +19,18 @@ public static class SubmarineSupplyStatus
         $"Cached supplies imported {DisplayTime.Local(s.At)} · game observation time unknown";
 }
 
-public sealed record FleetAccess(bool? Launch = null, int? ChestMask = null);
+public sealed record ChestWithdrawal(string FcId,int Mask,DateTimeOffset At);
+public sealed record FleetAccess(bool? Launch = null, int? ChestMask = null, DateTimeOffset? ChestAt = null)
+{
+    // Legacy local masks have no timestamp and cannot establish current permissions.
+    public FleetAccess ForDisplay(string fc,ChestWithdrawal? shared)
+    {
+        var local=ChestAt.HasValue && ChestMask is >=0 and <=31;
+        if(shared is {Mask:>=0 and <=31} && shared.FcId==fc && (!local||shared.At>=ChestAt!.Value))
+            return this with {ChestMask=shared.Mask,ChestAt=shared.At};
+        return local?this:this with{ChestMask=null,ChestAt=null};
+    }
+}
 
 public sealed record FleetChestPage(DateTimeOffset At, int Tanks, int Kits)
 {
@@ -30,17 +41,19 @@ public sealed record FleetChestPage(DateTimeOffset At, int Tanks, int Kits)
 
 public readonly record struct FleetChestStockView(int Pages, int Tanks, int Kits, int UsableTanks, int UsableKits, DateTimeOffset Oldest)
 {
+    public bool Unverified { get; init; }
     public FleetChestStockView Add(FleetChestPage page, int tab, int? withdrawalMask)
     {
         bool usable = withdrawalMask is not int mask || (mask & (1 << tab)) != 0;
         return new(Pages + 1, Tanks + page.Tanks, Kits + page.Kits,
             UsableTanks + (usable ? page.Tanks : 0), UsableKits + (usable ? page.Kits : 0),
-            Pages == 0 || page.At < Oldest ? page.At : Oldest);
+            Pages == 0 || page.At < Oldest ? page.At : Oldest){Unverified=withdrawalMask==null};
     }
 
     public string Summary => Pages == 0 ? "C.T (FC): ? · R.K (FC): ?" : $"C.T (FC): {Tanks:N0} · R.K (FC): {Kits:N0}";
     public string Hover => Summary + (Pages == 0 ? " · no recorded tabs" : $" · {Pages}/5 tabs recorded")
-        + (Tanks != UsableTanks || Kits != UsableKits ? $"\nWithdrawable: {UsableTanks:N0} tanks · {UsableKits:N0} kits" : "");
+        + (Pages==0?"":Unverified?"\nWithdrawal unverified · open the chest as this character to check access":
+           $"\nWithdrawable: {UsableTanks:N0} tanks · {UsableKits:N0} kits");
 }
 
 public static class VoyageBudget

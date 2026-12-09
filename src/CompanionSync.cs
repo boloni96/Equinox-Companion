@@ -11,7 +11,7 @@ public sealed record SyncEvent(string Id, string Kind, DateTimeOffset At, Actor 
     public DateTimeOffset? ObservedAt => Kind == "submarines.cached" ? null : At;
 }
 public sealed record GardenTargetDetails(uint Argument, float X, float Y, float Z);
-public sealed record StorageDetails(string Key, string Name, uint[] Items, StorageStack[]? Stacks = null);
+public sealed record StorageDetails(string Key, string Name, uint[] Items, StorageStack[]? Stacks = null, int? WithdrawalMask = null);
 public sealed record StorageStack(uint ItemId,int Quantity,bool Hq,string Name,StoragePosition[]? Positions = null,bool? Bound = null,bool? Tradable = null);
 public sealed record StoragePosition(int Slot,int Quantity,bool? Bound=null,bool? Tradable=null);
 public sealed record EventQuestReward(uint ItemId, string Name);

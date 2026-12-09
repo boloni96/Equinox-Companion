@@ -10,6 +10,7 @@ public sealed partial class Plugin
     private (ulong Character,ulong Company,uint World,uint Page)? liveChestIdentity;
     private ChestStack[]? liveChestLastSlots;
     private (ulong Character, ulong Company, int Mask) lastFleetChestAccess;
+    private DateTimeOffset nextChestRightsReport;
     private unsafe bool TryReadReadyCompanyChest(out ulong company,out uint page,out ChestStack[] slots)
     {
         company=0;page=0;slots=[];
@@ -39,12 +40,16 @@ public sealed partial class Plugin
             for (int i = 0; i < 5; i++)
                 if (ChestAccess((uint)(20000 + i)) == 3) mask |= 1 << i;
             var accessKey = (Player.ContentId, company, mask);
-            if (lastFleetChestAccess != accessKey && CurrentSharedCharacter() is {} member && member.FcId == company.ToString())
+            bool reportAccess=page is >=20000 and <=20004 && ChestAccess(page)>0 &&
+                (lastFleetChestAccess!=accessKey || now>=nextChestRightsReport);
+            if (reportAccess)
             {
-                RecordFleetAccess(member.FcId, chestMask: mask);
+                if(CurrentSharedCharacter() is {} member && member.FcId == company.ToString())
+                    RecordFleetAccess(member.FcId, chestMask: mask, chestAt: now);
                 lastFleetChestAccess = accessKey;
+                nextChestRightsReport=now.AddMinutes(5);
             }
-            if(liveChestIdentity==identity&&liveChestLastSlots!=null&&liveChestLastSlots.AsSpan().SequenceEqual(slots))return;
+            if(!reportAccess&&liveChestIdentity==identity&&liveChestLastSlots!=null&&liveChestLastSlots.AsSpan().SequenceEqual(slots))return;
             liveChestIdentity=identity;liveChestLastSlots=slots;
             var stacks=slots.Where(s=>s.Item>0&&s.Quantity>0).GroupBy(s=>(s.Item,s.Hq))
                 .Select(g=>new StorageStack(g.Key.Item,g.Sum(s=>s.Quantity),g.Key.Hq,SearchItemName(g.Key.Item),g.Select(s=>new StoragePosition(s.Slot+1,s.Quantity)).ToArray())).ToArray();
@@ -65,8 +70,8 @@ public sealed partial class Plugin
             if(config.SyncCollections){
                 var actor=ReadActor();
                 if(SyncValidation.ActorReady(actor)){
-                    var details=new StorageDetails($"fc:{company}:{page}",$"Available in FC Chest · {(page==22001?"Crystals":"Inventory "+(page-19999))}",stacks.Select(s=>s.ItemId).Distinct().Order().ToArray(),stacks);
-                    KeepDiscovery(new(Guid.NewGuid().ToString("N"),"storage.observed",now,actor,null,Storage:details));
+                    var details=new StorageDetails($"fc:{company}:{page}",$"Available in FC Chest · {(page==22001?"Crystals":"Inventory "+(page-19999))}",stacks.Select(s=>s.ItemId).Distinct().Order().ToArray(),stacks,page is >=20000 and <=20004 && ChestAccess(page)>0 ? mask : null);
+                    KeepDiscovery(new(Guid.NewGuid().ToString("N"),"storage.observed",now,actor,null,Storage:details),force:reportAccess);
                 }
             }
             if(workshopPreparation!=null||workshopView==2&&retrieverWindow.IsOpen)workshopChestRefreshDue=now.AddMilliseconds(500);

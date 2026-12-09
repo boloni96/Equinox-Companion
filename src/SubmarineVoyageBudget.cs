@@ -51,7 +51,7 @@ public sealed partial class Plugin
     private (string Text,string Tip) CharacterVoyageBudget(SharedCharacter character, SubmarineDisplayIndex index, SubmarineSupplyView? bags,
         SharedVoyage? observed, SharedCachedVoyage? cache)
     {
-        var access = KnownFleetAccess(character);
+        var access = DisplayFleetAccess(character);
         var stock = FleetChestStock(character, index, access);
         int tanks = stock.UsableTanks, kits = stock.UsableKits;
         string chest = stock.Summary;

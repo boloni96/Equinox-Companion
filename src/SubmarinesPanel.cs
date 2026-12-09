@@ -148,7 +148,7 @@ public sealed partial class Plugin
         var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         FleetAttention Attention(SharedCharacter c){
             var rights=FleetOperator(c);
-            var chest = FleetChestStock(c, index, KnownFleetAccess(c));
+            var chest = FleetChestStock(c, index, DisplayFleetAccess(c));
             if (!rights.Voyages) return new(0,"Submarine operator unavailable") { Chest = chest };
             var cache=index.FleetCache(c);
             direct.TryGetValue(c.FcId,out var fleet);if(c.FcMember==false)fleet=null;

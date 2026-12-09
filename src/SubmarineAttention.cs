@@ -21,8 +21,8 @@ public static class SubmarineAttention
         // A recorded vessel is workshop evidence, including for non-owner members.
         if(returns.Length>0){
             if(repairs.Take(returns.Length).Any(x=>x==true))reasons.Add("Repair needed");
-            if(supplies?.Ceruleum is {} c&&c+chest.UsableTanks<Math.Max(1,fuel))reasons.Add("Low ceruleum");
-            if(supplies?.RepairKits is {} k&&k+chest.UsableKits<Math.Max(1,kits))reasons.Add("Low repair kits");
+            if(supplies?.Ceruleum is {} c&&c+chest.UsableTanks<Math.Max(1,fuel))reasons.Add(c+chest.Tanks>=Math.Max(1,fuel)?"Tank withdrawal restricted":"Low ceruleum");
+            if(supplies?.RepairKits is {} k&&k+chest.UsableKits<Math.Max(1,kits))reasons.Add(k+chest.Kits>=Math.Max(1,kits)?"Repair kit withdrawal restricted":"Low repair kits");
             if(supplies?.InventorySpace is {} i&&i<Math.Max(1,space))reasons.Add("Inventory space needed");
         }
         var available=slots is >=1 and <=4?Math.Max(0,slots.Value-returns.Length):0;
