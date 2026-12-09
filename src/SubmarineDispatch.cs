@@ -133,7 +133,8 @@ public sealed partial class Plugin
 
     private void DrawFleetStart(bool personWide = false)
     {
-        if (VoyagesPaired && voyageSharingStatus.Length > 0) ImGui.TextWrapped(voyageSharingStatus);
+        if (VoyagesPaired && voyageSharingStatus.Length > 0 && (!personWide || voyageSharingStatus!=VoyageSyncSuccess))
+            ImGui.TextWrapped(voyageSharingStatus);
         if (fleetRun == null && fleetTour == null && voyageStart == null)
         {
             if (ImGui.Button(personWide ? "Start Auto Submarines" : "Run enabled submarines"))
@@ -158,6 +159,8 @@ public sealed partial class Plugin
             DrawSubmarineRoute(currentVoyage.Points.Select(id => (int)id), currentVoyage.Vessel + " · planned order");
             ImGui.TextWrapped(currentVoyage.RouteSummary);
         }
+        if(personWide && fleetMessage.Length==0 && fleetRun==null && fleetTour==null && voyageStart==null)
+            SameLineIfFits(ButtonWidth("Voyage plans")+ImGui.GetTreeNodeToLabelSpacing());
         if (!ImGui.TreeNode("Voyage plans"))
             return;
         if(ImGui.SmallButton("Choose loot…")) OpenFleetLoot();

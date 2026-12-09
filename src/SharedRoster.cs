@@ -67,7 +67,7 @@ public static class SharedCharacterGrouping
 
 public static class SharedHousePresentation
 {
-    public static SharedCharacter? CompanyMaster(SharedRoster roster,string fcId,string world,string company)
+    private static string? CompanyMasterName(SharedRoster roster,string fcId,string world,string company)
     {
         if(string.IsNullOrWhiteSpace(fcId)||fcId=="0"||string.IsNullOrWhiteSpace(world))return null;
         var characters=roster.People.SelectMany(p=>p.Characters).Where(c=>c.World==world).ToArray();
@@ -77,8 +77,27 @@ public static class SharedHousePresentation
         var names=estates.Select(h=>h.OwnerName.Trim()).Where(n=>n.Length>0)
             .Concat(characters.Where(c=>c.FcId==fcId && c.FcMaster && c.FcMember!=false).Select(c=>c.Name.Trim()))
             .Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
-        if(names.Length!=1)return null;
-        var owners=characters.Where(c=>c.Name.Trim().Equals(names[0],StringComparison.OrdinalIgnoreCase)).DistinctBy(c=>c.Id).Take(2).ToArray();
+        return names.Length==1 ? names[0] : null;
+    }
+
+    internal static string FleetOwnerLabel(SharedRoster roster,string fcId,string world,string company)
+    {
+        var name=CompanyMasterName(roster,fcId,world,company);
+        if(name==null)return "FC master unverified";
+        var links=roster.People.SelectMany(person=>person.Characters
+            .Where(c=>c.World==world && c.Name.Trim().Equals(name,StringComparison.OrdinalIgnoreCase))
+            .Select(c=>(PersonId:person.Id,CharacterId:c.Id,Person:person.Name,Account:c.Account))).Distinct().Take(2).ToArray();
+        if(links.Length!=1)return $"FC master · {name} · Journal link unverified";
+        var link=links[0];
+        return $"FC master · {name} · {link.Person} / {link.Account}";
+    }
+
+    public static SharedCharacter? CompanyMaster(SharedRoster roster,string fcId,string world,string company)
+    {
+        var name=CompanyMasterName(roster,fcId,world,company);
+        if(name==null)return null;
+        var owners=roster.People.SelectMany(p=>p.Characters).Where(c=>c.World==world &&
+            c.Name.Trim().Equals(name,StringComparison.OrdinalIgnoreCase)).DistinctBy(c=>c.Id).Take(2).ToArray();
         return owners.Length==1?owners[0]:null;
     }
 

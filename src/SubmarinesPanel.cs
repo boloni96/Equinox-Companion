@@ -61,7 +61,8 @@ public sealed partial class Plugin
 
     private void DrawSubmarineHeaderControls()
     {
-        ImGui.TextDisabled(config.SyncAutoRetainer?"Paired fleets":"Background sync off");
+        var synced=VoyagesPaired && voyageSharingStatus==VoyageSyncSuccess;
+        ImGui.TextDisabled(config.SyncAutoRetainer ? (synced?"Paired fleets · Synced":"Paired fleets") : "Background sync off");
         if(ImGui.IsItemHovered())
         {
             var inventory = !config.SyncEnabled || config.PairingKey.Length!=64 ? "Shared inventory sync off" :
@@ -75,7 +76,7 @@ public sealed partial class Plugin
                     inventory=config.SharedRoster?.ItemLocationsTruncated==true ? "Partial shared inventory" : "Shared inventory";
                 inventory+=" · last checked "+DisplayTime.Local(at);
             }
-            ImGui.SetTooltip(autoRetainerStatus+"\n"+inventory+"\nOpen the FC workshop voyage panel to refresh observed timers. Offline records keep their observation time.");
+            ImGui.SetTooltip((synced?VoyageSyncSuccess+"\n":"")+autoRetainerStatus+"\n"+inventory+"\nOpen the FC workshop voyage panel to refresh observed timers. Offline records keep their observation time.");
         }
         SameLineIfFits(ButtonWidth("Options"));
         if(ImGui.SmallButton("Options"))ImGui.OpenPopup("submarine-options");
@@ -118,7 +119,7 @@ public sealed partial class Plugin
 
     private void DrawSubmarinesContents(bool showShortcut)
     {
-        var iconSize = ImGui.GetFontSize() * 4f;
+        var iconSize = ImGui.GetFrameHeightWithSpacing() * 2f;
         if (showShortcut && ImGui.BeginTable("##submarine-header", 2, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX))
         {
             ImGui.TableSetupColumn("Controls", ImGuiTableColumnFlags.WidthStretch);
@@ -204,8 +205,11 @@ public sealed partial class Plugin
                         var timer=returnTimes.Length>0?" · "+VoyageTimer(returnTimes.Min()):"";
                         var status=attention[c.Id];
                         var names=(observed?.Submarines.Select(s=>s.Name)??cache?.Data.Submarines.Select(s=>s.Name)??[]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                        var fcName=observed?.FcName??cache?.FcName??"Free Company";
+                        var ownerLabel=c.FcMember==false ? "FC membership unverified" :
+                            index.OwnerLabels.GetValueOrDefault((c.FcId,c.World),"FC master unverified");
                         var expanded=VoyageModeBar($"{c.Name} · {c.World}{timer}","character",status.Level,status.VoyageComplete,c.FcId,names,out var characterIconHovered);
-                        if(!characterIconHovered && ImGui.IsItemHovered())ImGui.SetTooltip(status.Text+"\n"+SharedCharacterGrouping.Group(c)+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+(supply is null?"":"\n"+SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
+                        if(!characterIconHovered && ImGui.IsItemHovered())ImGui.SetTooltip(ownerLabel+"\n"+fcName+" · "+SharedCharacterGrouping.Group(c)+"\n"+status.Text+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+(supply is null?"":"\n"+SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
                         if(expanded)
                         {
                             DrawCharacterTravel(c);
@@ -213,10 +217,11 @@ public sealed partial class Plugin
                             ImGui.TextDisabled(SubmarineSupplyStatus.Summary(supply));
                             if(ImGui.IsItemHovered())ImGui.SetTooltip("C.T = Ceruleum Tanks · R.K = Magitek Repair Materials · i = free inventory slots\n"+(supply is null?"Open the workshop to record supplies.":SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
                             if (c.FcMember != false) DrawCharacterVoyageBudget(c, index, supply, observed, cache);
-                            var fcIconSize=ImGui.GetFontSize()*1.5f;
+                            ImGui.TextWrapped(ownerLabel);
+                            var fcIconSize=ImGui.GetFontSize()*1.2f;
                             GardenImage("assets/category-icons/free-company.png",ImGui.GetCursorScreenPos(),new System.Numerics.Vector2(fcIconSize));
                             ImGui.Dummy(new System.Numerics.Vector2(fcIconSize));ImGui.SameLine();
-                            ImGui.TextWrapped((observed?.FcName??cache?.FcName??"Free Company")+" · FC fleet");
+                            ImGui.TextWrapped(fcName+" · FC fleet");
                             if(ImGui.IsItemHovered())ImGui.SetTooltip(observed is not null?"Workshop observed "+DisplayTime.Local(observed.At):cache is not null?"Cache imported "+DisplayTime.Local(cache.ImportedAt)+"; game observation time unknown.":"No workshop observation.");
                             var knownSlots=observed?.Slots??cache?.Data.Slots;
                             var registered=observed?.Submarines.Length??cache?.Data.Submarines.Length??0;
