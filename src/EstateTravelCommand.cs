@@ -29,6 +29,11 @@ public sealed partial class Plugin
         public int DoorApproachSide,DoorApproachSteps;
         public bool TryShortApproach, ForwardEntryBlocked;
         public ulong Door;
+        public HouseStep[]? Trail;
+        public int TrailIndex;
+        public bool YardChecked,InteriorChecked;
+        public DateTimeOffset TrailProgress,PushUntil;
+        public string TrailPairing="";
         public readonly GardenArrivalGate Arrival=new();
     }
     private EstateTrip? estateTrip;
@@ -230,7 +235,7 @@ public sealed partial class Plugin
             if(EstateTravelCommand.InteriorArrived(trip.Mode,indoors,inside?.Workshop??false,inside?.Room??-1)&&trip.Mode==3){StopEstateTravel("Arrived inside the FC workshop.");return;}
             if(indoors&&!inside!.Workshop&&inside.Room==0){
                 if(trip.Mode==2){StopEstateTravel("Arrived "+trip.Label+".");return;}
-                if(trip.Mode==3&&trip.Stage<5){trip.Stage=5;trip.Door=0;trip.DoorAttempt=0;trip.ActionAt=now;trip.DoorMissingSince=default;trip.Arrival.Reset();StopIndependentWalk("Loading FC interior");}
+                if(trip.Mode==3&&trip.Stage<5){trip.Stage=5;trip.Trail=null;trip.Door=0;trip.DoorAttempt=0;trip.ActionAt=now;trip.DoorMissingSince=default;trip.Arrival.Reset();StopIndependentWalk("Loading FC interior");}
             }
             // A submitted workshop entry changes territory before its housing record is ready.
             if(trip.Stage==7){
@@ -277,6 +282,7 @@ public sealed partial class Plugin
             if((trip.Stage is 1 or 2 or 5) && WaitForGroundDismount(now)){
                 estateTravelStatus=independentWalkStatus;return;
             }
+            if(trip.Mode!=0 && trip.Stage is (1 or 2 or 5) && ReplayHouseRoute(trip,self.Position,now))return;
             if(trip.Stage==1){
                 if(outside!=null&&!SameEstate(outside,trip.Destination))
                     throw new InvalidOperationException("Forward approach reached a different plot; stopped.");
