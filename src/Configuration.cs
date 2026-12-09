@@ -245,6 +245,10 @@ public sealed class HouseRouteBook
     public Dictionary<string,HouseTrail> Cloud {get;set;}=new();
     public Dictionary<string,HouseTrail> Queue {get;set;}=new();
     public Dictionary<string,HouseTrail> Conflicts {get;set;}=new();
+    public static bool UsesLeg(int mode,bool indoor)=>indoor?mode==3:mode is 2 or 3;
+    public static bool Reached(Address plot,Address entry,bool workshop)=>
+        !entry.Apartment && entry.WorldId==plot.WorldId && entry.TerritoryTypeId==plot.TerritoryTypeId &&
+        entry.Ward==plot.Ward && entry.Plot==plot.Plot && entry.Workshop==workshop && (workshop||entry.Room==0);
     public static string Key(uint world,uint district,int ward,int plot,bool workshop)=>
         $"{world}/{district}/{ward}/{plot}/"+(workshop?"workshop":"door");
     public HouseStep[] Read(string key)=>Queue.GetValueOrDefault(key)?.Points??Cloud.GetValueOrDefault(key)?.Points??[];

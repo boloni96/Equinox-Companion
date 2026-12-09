@@ -282,7 +282,8 @@ public sealed partial class Plugin
             if((trip.Stage is 1 or 2 or 5) && WaitForGroundDismount(now)){
                 estateTravelStatus=independentWalkStatus;return;
             }
-            if(trip.Mode!=0 && trip.Stage is (1 or 2 or 5) && ReplayHouseRoute(trip,self.Position,now))return;
+            if(trip.Stage is (1 or 2 or 5) && HouseRouteBook.UsesLeg(trip.Mode,trip.Stage==5) &&
+                ReplayHouseRoute(trip,self.Position,now))return;
             if(trip.Stage==1){
                 if(outside!=null&&!SameEstate(outside,trip.Destination))
                     throw new InvalidOperationException("Forward approach reached a different plot; stopped.");

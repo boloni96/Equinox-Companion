@@ -15,8 +15,8 @@ public sealed partial class Plugin
         public List<HouseStep> Points=new();
         public DateTimeOffset Last,Press;
         public bool Air;
-        public ulong? Nearby;
-        public Vector3 NearPosition;
+        public bool ContinueInside;
+        public DateTimeOffset Waiting;
     }
     private RouteCapture? captureTrail;
     private string trailNotice="",removeTrail="";
@@ -27,13 +27,12 @@ public sealed partial class Plugin
         var book=ActiveRoutes();
         if(book==null || config.SharedRoster is not {} roster){ImGui.TextWrapped("Pair with the Journal to manage house routes.");return;}
         ImGui.TextWrapped(!VoyagesPaired?"Sync paused · saves queued":routeReadTask!=null?"Checking paired routes…":routeSyncStatus);
-        ImGui.TextWrapped("Start at the teleport landing or just inside the house. Walk and jump to the entrance, then click it to save. Each plot shares its routes across linked characters.");
+        ImGui.TextWrapped("Start outside after teleporting. Enter the house to save the first leg. For a full FC route, continue into the workshop. Loading screens are excluded.");
         if(trailNotice.Length>0)ImGui.TextWrapped(trailNotice);
         if(captureTrail is {} live){
-            ImGui.TextWrapped($"Recording W{live.Plot.Ward} P{live.Plot.Plot} · {live.Points.Count} points");
-            if(ImGui.Button("Save at entrance"))SampleHouseRoute(DateTimeOffset.UtcNow,true);
-            SameLineIfFits(ButtonWidth("Cancel"));
-            if(ImGui.Button("Cancel")){captureTrail=null;trailNotice="Recording discarded.";}
+            ImGui.TextWrapped($"Recording {(live.Workshop?"inside":"outside")} · W{live.Plot.Ward} P{live.Plot.Plot} · {live.Points.Count} points");
+
+            if(ImGui.Button("Cancel")){captureTrail=null;trailNotice="Current leg discarded.";}
         }
         if(!ImGui.BeginTabBar("route-people",ImGuiTabBarFlags.FittingPolicyScroll))return;
         foreach(var person in roster.People){
@@ -58,6 +57,8 @@ public sealed partial class Plugin
                     ImGui.PopStyleColor();
                     if(!open)continue;
                     ImGui.TextWrapped(h.Name+" · "+string.Join(", ",linked.Select(x=>x.c.Name).Distinct()));
+                    if(fc && captureTrail==null && ImGui.Button("Start full FC route"))
+                        BeginTrail(book,address,false,true);
                     DrawTrailLeg(book,address,false);
                     if(fc)DrawTrailLeg(book,address,true);
                     ImGui.TreePop();
@@ -84,14 +85,8 @@ public sealed partial class Plugin
             ImGui.SameLine();
             if(ImGui.SmallButton("Keep paired")){book.Conflicts.Remove(key);SaveConfiguration();}
         }else if(captureTrail==null){
-            if(ImGui.SmallButton(saved?"Record again":"Record")){
-                if(!Player.IsLoaded || estateTrip!=null || independentMoving || Objects.LocalPlayer==null ||
-                   !AtTrailPlot(plot,indoor))trailNotice=indoor?"Enter this house first.":"Stand at this plot’s teleport landing first.";
-                else{
-                    trailNotice="";captureTrail=new(book,key,plot,indoor,Player.ContentId,DateTimeOffset.UtcNow);
-                    SampleHouseRoute(DateTimeOffset.UtcNow);
-                }
-            }
+            if(ImGui.SmallButton(indoor?"Start inside only":"Start outside only"))
+                BeginTrail(book,plot,indoor,false);
             if(saved){
                 ImGui.SameLine();
                 if(removeTrail!=key){if(ImGui.SmallButton("Remove"))removeTrail=key;}
@@ -117,43 +112,71 @@ public sealed partial class Plugin
         ? Objects.FirstOrDefault(o=>o.ObjectKind==ObjectKind.EventObj && o.BaseId==2004353 && o.IsTargetable && TargetWithinInteractionRange(o))?.GameObjectId
         : ReachablePlotDoor(plot,position);
 
-    private void SampleHouseRoute(DateTimeOffset now,bool finish=false)
+    private void BeginTrail(HouseRouteBook book,Address plot,bool indoor,bool full)
+    {
+        if(!Player.IsLoaded || estateTrip!=null || independentMoving || Objects.LocalPlayer==null ||
+           !AtTrailPlot(plot,indoor)){
+            trailNotice=indoor?"Enter this house first.":"Stand at this plot’s teleport landing first.";
+            return;
+        }
+        trailNotice="";
+        captureTrail=new(book,TrailKey(plot,indoor),plot,indoor,Player.ContentId,DateTimeOffset.UtcNow){ContinueInside=full};
+        SampleHouseRoute(DateTimeOffset.UtcNow);
+    }
+    private unsafe void SampleHouseRoute(DateTimeOffset now)
     {
         if(captureTrail is not {} r)return;
-        if(!Player.IsLoaded || Player.ContentId!=r.Actor || r.Book!=ActiveRoutes() || estateTrip!=null || independentMoving ||
-            now-r.Start>TimeSpan.FromMinutes(3) || Objects.LocalPlayer is not {} self || !AtTrailPlot(r.Plot,r.Workshop) ||
-            Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.Mounted] || Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51]){
-            captureTrail=null;trailNotice="Recording stopped · character, location or activity changed.";return;
+        void Discard(){captureTrail=null;trailNotice="Recording stopped · character, location or activity changed.";}
+        if(r.Book!=ActiveRoutes() || estateTrip!=null || independentMoving || now-r.Start>TimeSpan.FromMinutes(5)){
+            Discard();return;
         }
+        // The game drops the player object and estate identity during a zone change.
+        // Keep the last outdoor position until the destination itself is confirmed.
+        if(Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
+           !Player.IsLoaded || Objects.LocalPlayer is not {} self)return;
+        if(Player.ContentId!=r.Actor || Conditions[ConditionFlag.InCombat]){Discard();return;}
+        var manager=HousingManager.Instance();
+        if(manager==null)return;
+        var inside=ReadEstateInterior(manager);
+        if(inside!=null && (!r.Workshop || inside.Workshop || inside.Room!=0)){
+            if(!HouseRouteBook.Reached(r.Plot,inside,r.Workshop)){Discard();return;}
+            if(r.Points.Count<2){captureTrail=null;trailNotice="Walk a longer route before entering. Previous recording kept.";return;}
+            SaveHouseTrail(r.Book,r.Key,r.Points.ToArray());
+            captureTrail=null;
+            trailNotice="Recorded · "+(r.Workshop?"workshop":"door")+" · "+r.Points.Count+" points.";
+            if(!r.Workshop && r.ContinueInside){
+                captureTrail=new(r.Book,TrailKey(r.Plot,true),r.Plot,true,r.Actor,now);
+                trailNotice="Door route saved. Now enter the workshop.";
+                if(!HelperInCutscene())captureTrail.Points.Add(new(self.Position.X,self.Position.Y,self.Position.Z,self.Rotation));
+            }
+            return;
+        }
+        if(!AtTrailPlot(r.Plot,r.Workshop)){
+            if(r.Waiting==default)r.Waiting=now;
+            if(now-r.Waiting>TimeSpan.FromSeconds(15))Discard();
+            return;
+        }
+        r.Waiting=default;
+        if(HelperInCutscene())return;
         var pos=self.Position;
         bool air=Conditions[ConditionFlag.Jumping];
         bool jump=air&&!r.Air;
         r.Air=air;
         bool prompt=VisibleFollowAddon(r.Workshop?"SelectString":"SelectYesno");
-        if(!finish && !prompt && !jump && now-r.Last<TimeSpan.FromMilliseconds(65))return;
+        if(!jump && now-r.Last<TimeSpan.FromMilliseconds(65))return;
         r.Last=now;
         var last=r.Points.LastOrDefault();
         float distance=last==null?0:Vector3.Distance(last.Position(),pos);
         if(distance>5 || r.Points.Count>=1200){
             captureTrail=null;trailNotice="Recording stopped · position gap or route length limit.";return;
         }
-        if(last==null || distance>=.45f || jump || ((finish||prompt) && distance>.08f)){
+        if(last==null || distance>=.45f || jump || (prompt && distance>.08f)){
             r.Points.Add(new(pos.X,pos.Y,pos.Z,self.Rotation,jump));r.Press=default;
         }else if(!air && FollowMovementKeysHeld() && distance<.12f){
             if(r.Press==default)r.Press=now;
             if(now-r.Press>TimeSpan.FromMilliseconds(200))
                 r.Points[^1]=last with {Push=Math.Min(2000,(int)(now-r.Press).TotalMilliseconds),Heading=self.Rotation};
         }else r.Press=default;
-        var door=TrailEntrance(r.Plot,r.Workshop,pos);
-        if(door!=null){r.Nearby=door;r.NearPosition=pos;}
-        if(!finish && !prompt)return;
-        if(prompt && door==null && Vector3.Distance(r.NearPosition,pos)<.55f)door=r.Nearby;
-        if(door==null || (!finish && Targets.Target?.GameObjectId!=door)){
-            if(finish)trailNotice="Walk within clicking range of the correct entrance.";return;
-        }
-        if(r.Points.Count<2){trailNotice="Record a walk before saving.";return;}
-        SaveHouseTrail(r.Book,r.Key,r.Points.ToArray());
-        captureTrail=null;trailNotice="Recorded · "+(r.Workshop?"workshop":"door")+" · "+r.Points.Count+" points.";
     }
     private unsafe bool ReplayHouseRoute(EstateTrip trip,Vector3 pos,DateTimeOffset now)
     {
