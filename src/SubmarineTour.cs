@@ -38,7 +38,7 @@ public sealed partial class Plugin
         public readonly HashSet<string> Retried = new();
         public string Switching = "";
         public readonly HashSet<string> FinishedCompanies = new();
-        public FleetLogoutGate Logout = new();
+        public WorkflowLogoutGate Logout = new();
         public bool RunningFleet;
         public int Visited;
         public readonly HashSet<string> DueRevisits = new();
@@ -315,16 +315,12 @@ public sealed partial class Plugin
         var menu = SellerAddon("SelectString");
         if (menu == null) return true;
         var choices = TransportChoices(menu);
-        if (!IsVoyagePanel(Targets.Target) && !FleetLogoutGate.ManagementMenu(choices)) return true;
-        var back = choices.FindIndex(s => s.Trim().TrimEnd('.') is "Quit" or "Nothing" or "Cancel");
+        if (!IsVoyagePanel(Targets.Target) && !WorkflowLogoutGate.ManagementMenu(choices)) return true;
+        var back = WorkflowLogoutGate.ExitChoice(choices);
         if (back >= 0) SelectTravelChoice(menu, back);
         fleetMenuNext = now.AddSeconds(1);
         return false;
     }
-
-    private unsafe bool FleetLogoutBusy(DateTimeOffset now) =>
-        !CloseFleetMenus(now) || FollowTransitionBusy() || SellerAddon("SelectString") != null ||
-        SellerAddon("SelectYesno") != null || SellerAddon("Talk") != null;
 
     private void TickFleetTour(DateTimeOffset now)
     {
@@ -483,7 +479,7 @@ public sealed partial class Plugin
         if (current.Id != target.Id)
         {
             if (tour.Switching.Length > 0) { Skip("Login reached a different character"); return; }
-            if (!tour.Logout.Ready(now, FleetLogoutBusy(now)))
+            if (!tour.Logout.Ready(now, WorkflowTransitionBusy(now)))
             {
                 fleetMessage = "Waiting for the voyage panel to close and the game to allow logout";
                 return;

@@ -1,8 +1,20 @@
 namespace EquinoxCompanion;
 
-internal sealed class FleetLogoutGate
+internal sealed class WorkflowLogoutGate
 {
     private DateTimeOffset? clearSince, sent, rejected;
+    internal bool Started => sent!=null;
+    internal static int ExitChoice(IReadOnlyList<string> choices)
+    {
+        int exit=-1;
+        for(int i=0;i<choices.Count;i++)
+        {
+            if(choices[i].Trim().TrimEnd('.') is not ("Cancel" or "Quit" or "Nothing"))continue;
+            if(exit>=0)return -1;
+            exit=i;
+        }
+        return exit;
+    }
     internal int Retries { get; private set; }
     internal bool Ready(DateTimeOffset now,bool busy)
     {

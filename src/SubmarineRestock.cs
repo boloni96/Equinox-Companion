@@ -98,6 +98,7 @@ public sealed partial class Plugin
         }
         var player = Objects.LocalPlayer;
         if (player == null) return;
+        if(WorkflowTransitionBusy(now))return;
         var chest = FindWorkshopChest(player.Position);
         if (chest == null) { FinishFleetRestock(run, now, "No company chest found in this workshop"); return; }
         if (!ApproachWorkshopTarget(chest, 4, now)) return;

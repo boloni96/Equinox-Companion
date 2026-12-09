@@ -9,7 +9,7 @@ public sealed partial class Plugin
     private sealed record AssignedLogin(SharedCharacter Target,ulong From,int ServiceAccount,string Pairing,string World,DateTimeOffset Deadline)
     {
         internal TravelLoginListGate ListGate { get; } = new();
-        internal FleetLogoutGate? FleetLogout { get; init; }
+        internal WorkflowLogoutGate? LogoutGate { get; init; }
         internal int StaleRetries { get; set; }
         internal DateTimeOffset RequestedAt { get; set; }
     }
@@ -48,7 +48,7 @@ public sealed partial class Plugin
         var key=SquareEnixLoginState.TargetAccountKey(config.SharedRoster,target,to.PersonId,to.AccountId);
         return RecordedCharacterServiceSlot(target);
     }
-    private unsafe bool StartAssignedCharacterSwitch(SharedCharacter target,bool allowLinkedAccounts=false,FleetLogoutGate? fleetLogout=null)
+    private unsafe bool StartAssignedCharacterSwitch(SharedCharacter target,bool allowLinkedAccounts=false,WorkflowLogoutGate? fleetLogout=null)
     {
         if(assignedLogin!=null)return assignedLogin.Target.Id==target.Id;
         if(LoginRestriction(target) is {} blocked){characterTravelStatus=blocked;return false;}
@@ -57,10 +57,14 @@ public sealed partial class Plugin
         if(nativeWorldTrip!=null||estateHomeReturn!=null||estateTrip!=null||LifestreamBusy()||followSession.Armed||TraderRunning||HelperInCutscene()){characterTravelStatus="Finish the active operation before switching.";return false;}
         try{
             var ui=UIModule.Instance();if(ui==null)throw new InvalidOperationException("Game menu unavailable.");
-            assignedLogin=new(target,Player.ContentId,index,config.PairingKey,LastLoginWorld(target),DateTimeOffset.UtcNow.AddMinutes(5)){FleetLogout=fleetLogout};
-            fleetLogout?.Sent(DateTimeOffset.UtcNow);
+            assignedLogin=new(target,Player.ContentId,index,config.PairingKey,LastLoginWorld(target),DateTimeOffset.UtcNow.AddMinutes(5)){LogoutGate=fleetLogout??new()};
+
             assignedVisitingReturnFromDc=0;assignedDcSent=assignedServiceSent=assignedLoginSent=assignedLoginConfirmed=assignedLogoutConfirmed=assignedAccountReturnSent=false;assignedLoginNext=default;loginWorldChecked.Clear();loginWorldNext=default;loginWorldPending=loginWorldSample=0;assignedLoginError="";
-            using var command=new Utf8String();command.SetString("/logout");ui->ProcessChatBoxEntry(&command,0,false);
+            if(fleetLogout!=null)
+            {
+                fleetLogout.Sent(DateTimeOffset.UtcNow);
+                using var command=new Utf8String();command.SetString("/logout");ui->ProcessChatBoxEntry(&command,0,false);
+            }
             characterSwitchFrom=Player.ContentId;characterSwitchTarget=target;characterSwitchUntil=assignedLogin.Deadline;
             characterTravelStatus=$"Switching using this client's verified service account {index+1}: {target.Name} @ {target.World}.";return true;
         }catch(Exception){assignedLogin=null;characterTravelStatus="Native logout is unavailable; no automatic login was requested.";return false;}
@@ -300,13 +304,17 @@ public sealed partial class Plugin
             if(Player.IsLoaded){if(Player.ContentId==run.From){
                 if(assignedLogoutConfirmed||Conditions[ConditionFlag.LoggingOut])return;
                 var logout=(AddonSelectYesno*)SellerAddon("SelectYesno");
-                if(logout==null && run.FleetLogout is {} gate && fleetTour?.Switching==run.Target.Id)
+                if(run.LogoutGate is {} gate && (!gate.Started || logout==null))
                 {
-                    if(gate.Retry(now,FleetLogoutBusy(now)))
+                    var busy=WorkflowTransitionBusy(now);
+                    if(busy)characterTravelStatus="Waiting for the current menu or action to finish before switching";
+                    if(gate.Started ? gate.Retry(now,busy) : gate.Ready(now,busy))
                     {
                         var ui=UIModule.Instance();
                         if(ui==null)throw new InvalidOperationException("Game menu unavailable for logout retry.");
-                        RecordTravelPrompt("Fleet logout retry after occupied error",new{gate.Retries});
+                        if(!gate.Started)gate.Sent(now);
+                        characterTravelStatus="Waiting for logout confirmation to switch to "+run.Target.Name;
+                        RecordTravelPrompt("Character switch logout requested",new{gate.Retries});
                         using var command=new Utf8String();command.SetString("/logout");ui->ProcessChatBoxEntry(&command,0,false);
                     }
                     return;
