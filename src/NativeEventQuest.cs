@@ -9,6 +9,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private bool nativeEventActive,nativeEventFromAccount,nativeEventFromChain,nativeEventSceneOwned,nativeEventAcceptSent,nativeEventResultSent,nativeEventYesSent,nativeEventPromptLoaded,nativeEventKeyboardChecked;
+    private DateTimeOffset nativeEventStartUntil;
     private ulong nativeEventCharacter;
     private uint nativeEventNpc;
     private NativeEventStep nativeEventStep;
@@ -19,10 +20,11 @@ public sealed partial class Plugin
             if(nativeEventActive)throw new InvalidOperationException("The event quest is already running.");
             if(!Player.IsLoaded||QuestManager.Instance()==null)throw new InvalidOperationException("Log in first.");
             if((questChainActive&&!fromChain)||independentQuestId!=0||questRecorderActive||QuestToolsOtherOperation()||(!fromAccount&&eventAccountActive))throw new InvalidOperationException("Stop the other helper first.");
-            if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue]||Conditions[ConditionFlag.InCombat]||QuestConversationVisible())throw new InvalidOperationException("Finish the current duty, queue, combat or conversation first.");
+            if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue]||Conditions[ConditionFlag.InCombat])throw new InvalidOperationException("Finish the current duty, queue, combat or conversation first.");
             if(OptionalQuestRunning()||LifestreamBusy())throw new InvalidOperationException("Another quest or travel task is running.");
             if(QuestManager.IsQuestComplete(NativeEventPolicy.Quest)){nativeEventStatus="Keyward Bound is complete. Missing rewards are checked separately.";return true;}
             questRewardAttempt="";ResetQuestCutscene();StopIndependentWalk(resetFailure:true);nativeEventActive=true;nativeEventFromAccount=fromAccount;nativeEventFromChain=fromChain;nativeEventCharacter=Player.ContentId;
+            nativeEventStartUntil=DateTimeOffset.UtcNow.AddMinutes(2);
             nativeEventStep=NativeEventStep.Unsupported;nativeEventStepAt=DateTimeOffset.UtcNow;nativeEventNext=nativeEventActionAt=nativeEventUnavailableAt=default;
             nativeEventNpc=0;nativeEventSceneOwned=nativeEventAcceptSent=nativeEventResultSent=nativeEventYesSent=false;
             nativeEventSceneIdentity=nativeEventSkipAttempt=nativeEventSkipConfirmed=nativeEventEscapeScene="";nativeEventPrompt="";nativeEventPromptLoaded=nativeEventKeyboardChecked=false;eventSaucerTravelAt=default;
@@ -131,6 +133,7 @@ public sealed partial class Plugin
             if(QuestToolsOtherOperation()||(questChainActive&&!nativeEventFromChain)||questRecorderActive||OptionalQuestRunning())throw new InvalidOperationException("Another helper started; the event quest was stopped.");
             if(Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51])return;
             if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue])throw new InvalidOperationException("Duty or queue detected; complete it manually.");
+            if(QuestStartPending(ref nativeEventStartUntil,now,ref nativeEventStatus)){questToolsStatus=nativeEventStatus;return;}
             var manager=QuestManager.Instance();if(manager==null)return;
             var step=NativeEventPolicy.Step(QuestManager.IsQuestComplete(NativeEventPolicy.Quest),manager->IsQuestAccepted(NativeEventPolicy.Quest),QuestManager.GetQuestSequence(NativeEventPolicy.Quest));
             if(step!=nativeEventStep){CancelEventAccountMovement();nativeEventStep=step;nativeEventStepAt=now;nativeEventYesSent=nativeEventKeyboardChecked=false;}

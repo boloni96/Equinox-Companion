@@ -175,6 +175,7 @@ public sealed partial class Plugin
             if(Player.CurrentWorld.Value.Name.ToString()!="Sophia"){
                 EventAccountStage("world","Travelling to Sophia");
                 if(nativeWorldTrip!=null||LifestreamBusy())return;
+                if(WorkflowWait(now) is {} worldWait){eventAccountStatus=worldWait;return;}
                 var sophia=DataManager.GetExcelSheet<Lumina.Excel.Sheets.World>().FirstOrDefault(w=>w.Name.ToString()=="Sophia");
                 if(!StartNativeWorldTravel(sophia.RowId,"event"))throw new InvalidOperationException(nativeTravelStatus);
                 eventAccountWorldOwned=true;eventAccountActionAt=now;

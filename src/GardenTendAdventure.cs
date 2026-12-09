@@ -288,6 +288,9 @@ public sealed partial class Plugin
                 gardenTendTravelSent=true;gardenTravelHouse=work.House;gardenTravelCharacter=Player.ContentId;gardenArrival.Reset();
                 gardenTendStatus="Continuing on this plot · "+sourcePlan.HouseName+" · Batch "+work.Batch;
             }
+            if(!gardenTendTravelSent && !WorkflowTravelActive() && WorkflowWait(now) is {} travelWait){
+                gardenTendStatus=travelWait;return;
+            }
             if(!gardenTendTravelSent){
                 if(LifestreamBusy())throw new InvalidOperationException("Another Lifestream journey is active.");EnsureBidWorlds();var world=bidWorlds!.FirstOrDefault(w=>w.Name==sourcePlan.World);if(world.Id==0)throw new InvalidOperationException("Destination world unavailable.");gardenArrival.Reset();gardenEstateLanding=null;GoSeeBid(world.Id,sourcePlan.District,sourcePlan.Ward,sourcePlan.Plot);if(now>=goSeeNativeUntil&&nativeHousingTrip==null&&goSeeHomeTrip==null&&goSeeFriendTrip==null&&!LifestreamBusy())
                     throw new InvalidOperationException("House travel did not start: "+bidTravelMessage);
@@ -304,6 +307,9 @@ public sealed partial class Plugin
                 if(nativeGardenMoveFailure.Length>0)throw new InvalidOperationException(nativeGardenMoveFailure);
                 if(!atDestination)throw new InvalidOperationException("Native approach did not confirm the requested plot. Export diagnostics and move inside before resuming.");
                 gardenPlotApproaching=false;gardenTendStatus="On the destination plot · approaching garden";
+            }
+            if(!WorkflowTravelActive() && !NativeGardenWalking && WorkflowWait(now) is {} gardenWait){
+                gardenTendStatus=gardenWait;return;
             }
             var heading=gardenEstateLanding?.HeadingFor(Player.ContentId,Player.CurrentWorld.RowId,Client.TerritoryType,sourcePlan.Ward,sourcePlan.Plot,Objects.LocalPlayer!.Position);
             if(!atDestination||(config.GardenCareWalk&&heading.HasValue)){

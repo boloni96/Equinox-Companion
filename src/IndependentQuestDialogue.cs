@@ -57,6 +57,10 @@ public sealed partial class Plugin
                     var matches=choices.Select((text,index)=>(text,index)).Where(x=>x.text.Trim()==QuestTitle(independentQuestId)).ToArray();
                     if(matches.Length==1){SelectTravelChoice(addon,matches[0].index);independentActionAt=now;return true;}
                 }
+            if(!independentStepSent && independentNpc==0 && !independentTravelOwned &&
+                !WorkflowTravelActive() && WorkflowWait(now) is {} menuWait){
+                questToolsStatus+=" · "+menuWait;return true;
+            }
             questToolsStatus+=" · waiting for a verified quest conversation";return true;
         }
         if(HandleQuestJournal(independentQuestId,kind=="AcceptQuest",kind is "CompleteQuest" or "AcceptQuest",

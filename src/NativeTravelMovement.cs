@@ -3,6 +3,32 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private DateTimeOffset transitionMenuNext;
+    // Call only before a new action. The running action owns its menus and receipts.
+    private string? WorkflowWait(DateTimeOffset now)
+    {
+        if(!WorkflowTransitionBusy(now))return null;
+        if(VisibleFollowAddon("SelectYesno"))return "Waiting for you to resolve the open confirmation";
+        if(VisibleFollowAddon("Trade") || TraderRunning)return "Waiting for the current trade to finish";
+        if(VisibleFollowAddon("Talk") || VisibleFollowAddon("JournalAccept") || VisibleFollowAddon("JournalResult"))
+            return "Waiting for the open conversation or quest prompt to finish";
+        if(now<transitionMenuNext)return "Closing the previous menu";
+        if(VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString") ||
+            VisibleFollowAddon("ContextMenu") || VisibleFollowAddon("InputNumeric") || VisibleFollowAddon("Request"))
+            return "Waiting for the open game menu to close";
+        return "Waiting for the game to finish the previous action";
+    }
+    private bool WorkflowTravelActive() => nativeWorldTrip!=null || nativeHousingTrip!=null ||
+        nativeAethernetTrip!=null || goSeeHomeTrip!=null || goSeeFriendTrip!=null ||
+        estateTrip!=null || estateHomeReturn!=null || LifestreamBusy();
+    private bool QuestStartPending(ref DateTimeOffset until,DateTimeOffset now,ref string status)
+    {
+        if(until==default)return false;
+        if(now>=until)throw new InvalidOperationException("Quest start timed out. "+status);
+        if(WorkflowTravelActive()){status="Waiting for current travel to finish";return true;}
+        if(WorkflowWait(now) is {} reason){status=reason;return true;}
+        until=default;
+        return false;
+    }
     private unsafe bool WorkflowTransitionBusy(DateTimeOffset now)
     {
         if(!Player.IsLoaded || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas] ||
@@ -11,9 +37,21 @@ public sealed partial class Plugin
            Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] || now<transitionMenuNext || TraderRunning || chestRunning ||
            localStorageRunning || organizeRunning || retrievalRun.Running || sellerRun.Running ||
            retainerGilRunning || gearRouting || armoireRunning || HelperInCutscene() ||
+           VisibleFollowAddon("Request") || VisibleFollowAddon("JournalAccept") || VisibleFollowAddon("JournalResult") ||
+           VisibleFollowAddon("CutSceneSelectString") || VisibleFollowAddon("HousingGardening") ||
            VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("InputNumeric") ||
            VisibleFollowAddon("Trade") || VisibleFollowAddon("Talk") ||
-           VisibleFollowAddon("ContextMenu") || VisibleFollowAddon("SelectIconString"))return true;
+           VisibleFollowAddon("SelectIconString"))return true;
+        if(VisibleFollowAddon("ContextMenu"))
+        {
+            if(SellerAddon("ContextMenu")!=null)
+            {
+                transitionMenuNext=now.AddSeconds(1);
+                RecordTravelPrompt("Closing context menu before next action",new{addon="ContextMenu"});
+                CloseSellerAddon("ContextMenu");
+            }
+            return true;
+        }
         if(!CloseFleetMenus(now))return true;
         var menu=SellerAddon("SelectString");
         if(menu!=null)

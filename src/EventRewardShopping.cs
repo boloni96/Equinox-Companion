@@ -176,6 +176,8 @@ public sealed partial class Plugin
         run.Gate=id;rewardNotice="Completing "+QuestTitle(id);return false;
     }
     private unsafe bool ReachRewardVendor(RewardRun run,EventOffer offer,DateTimeOffset now){
+        if(run.Vendor==0 && run.Teleport==0 && !WorkflowTravelActive() && PurchaseShop().Length==0 &&
+            WorkflowWait(now) is {} vendorWait){rewardNotice=vendorWait;return false;}
         if(Client.TerritoryType!=offer.Territory){
             rewardNotice="Travelling for "+ExchangeItemName(offer.Item);
             if(run.Teleport!=0)return false;

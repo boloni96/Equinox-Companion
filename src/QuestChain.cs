@@ -100,6 +100,10 @@ public sealed partial class Plugin
             if(!infernalFlow&&questLeveling&&Objects.LocalPlayer?.ClassJob.RowId!=questLevelingJob){StopQuestChain("Job changed; restart leveling to select quests for this job.");return;}
             if(QuestToolsOtherOperation()||eventAccountActive||questRecorderActive){StopQuestChain("Stopped: another helper started.");return;}
             if(nativeEventFromChain && nativeEventActive){questChainStatus=nativeEventStatus;return;}
+            if(independentQuestId==0 && !nativeEventActive && !QuestProviderRunning() &&
+               !WorkflowTravelActive() && !HelperInCutscene() && WorkflowWait(now) is {} chainWait){
+                questChainStatus=chainWait;return;
+            }
             if(infernalFlow && independentQuestId==0 && (Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BoundByDuty] ||
                 Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InDutyQueue] || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] ||
                 Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas] || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51] ||

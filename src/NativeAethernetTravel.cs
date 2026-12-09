@@ -36,6 +36,7 @@ public sealed partial class Plugin
             if(trip.Selections>0&&Client.TerritoryType==destination.Territory.RowId&&Vector3.Distance(self.Position,trip.Source)>8&&IndependentCrystalPosition(trip.Destination) is {} point&&Vector3.Distance(self.Position,point)<30){StopNativeAethernet("Aethernet arrival confirmed",true);return;}
             if(trip.Stage==0){
                 if(Conditions[ConditionFlag.Casting]||!NativeTravelMovementReady())return;
+                if(!trip.Teleported && WorkflowWait(now) is {} wait){nativeAethernetStatus=wait;return;}
                 var crystal=Objects.Where(x=>x.ObjectKind==ObjectKind.Aetheryte&&x.IsTargetable&&sheet.GetRowOrDefault(x.BaseId)?.AethernetGroup==destination.AethernetGroup).MinBy(x=>Vector3.DistanceSquared(self.Position,x.Position));
                 if(crystal==null||Vector3.Distance(self.Position,crystal.Position)>100){
                     if(trip.Teleported)return;
