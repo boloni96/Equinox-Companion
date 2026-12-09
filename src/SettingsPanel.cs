@@ -45,6 +45,7 @@ public sealed partial class Plugin
             SettingsSection("Keybinds",DrawShortcutSettings);
             SettingsSection("Characters",DrawCharacterOrderSettings);
             SettingsSection("Travel",DrawTravelSettings);
+            SettingsSection("Manage House Routes",DrawHouseRoutes);
             SettingsSection("Windows",DrawFloatingLauncherSettings);
             SettingsSection("Loading icon",DrawWorkIndicatorSettings);
             SettingsSection("Activity reasons",DrawRoutineStatusHistory);

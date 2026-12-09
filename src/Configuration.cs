@@ -11,6 +11,7 @@ public sealed record NamedDeliveryPlan(string Name,DeliveryRoundDraft? Round,Del
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
+    public Dictionary<string,HouseRouteBook> HouseRouteBooks { get; set; } = new();
     public NamedDeliveryPlan[] DeliveryPlans { get; set; } = [];
     public void SaveDeliveryPlan(NamedDeliveryPlan plan) => DeliveryPlans=[..DeliveryPlans.Where(p=>
         (p.Round!=null)!=(plan.Round!=null) || !string.Equals(p.Name,plan.Name,StringComparison.OrdinalIgnoreCase)),plan];
@@ -232,3 +233,52 @@ public sealed record VoyageBagReward(int Floor,int Quantity)
 }
 public sealed record VoyageLootStop(uint Sector,Dictionary<uint,int> Items);
 public sealed record VoyageLootReport(string Receipt,VoyageLootStop[] Stops);
+
+public sealed record HouseStep(float X,float Y,float Z,float Heading,bool Jump=false,int Push=0)
+{
+    public System.Numerics.Vector3 Position()=>new(X,Y,Z);
+}
+public sealed record HouseTrail(string Key,long Revision,HouseStep[] Points);
+public sealed class HouseRouteBook
+{
+    public long Cursor {get;set;}
+    public Dictionary<string,HouseTrail> Cloud {get;set;}=new();
+    public Dictionary<string,HouseTrail> Queue {get;set;}=new();
+    public Dictionary<string,HouseTrail> Conflicts {get;set;}=new();
+    public static string Key(uint world,uint district,int ward,int plot,bool workshop)=>
+        $"{world}/{district}/{ward}/{plot}/"+(workshop?"workshop":"door");
+    public HouseStep[] Read(string key)=>Queue.GetValueOrDefault(key)?.Points??Cloud.GetValueOrDefault(key)?.Points??[];
+    public void Edit(string key,HouseStep[] points)
+    {
+        Queue[key]=new(key,Cloud.GetValueOrDefault(key)?.Revision??0,points);
+        Conflicts.Remove(key);
+    }
+    public static bool Valid(HouseStep[]? points)
+    {
+        if(points==null || points.Length==1 || points.Length>1200)return false;
+        for(int i=0;i<points.Length;i++){
+            var p=points[i];
+            if(p==null || !(Math.Abs(p.X)<4096 && Math.Abs(p.Y)<4096 && Math.Abs(p.Z)<4096 && Math.Abs(p.Heading)<=7) ||
+               p.Push is <0 or >2000 || i>0 && System.Numerics.Vector3.Distance(points[i-1].Position(),p.Position())>5)return false;
+        }
+        return true;
+    }
+    public void Apply(HouseTrail[] changes,HouseTrail? sent,HouseTrail? ack)
+    {
+        void Store(HouseTrail t){
+            if(t.Revision<=0 || string.IsNullOrEmpty(t.Key) || !Valid(t.Points))throw new InvalidDataException("Invalid shared house route");
+            if(t.Revision>(Cloud.GetValueOrDefault(t.Key)?.Revision??0))Cloud[t.Key]=t;
+        }
+        foreach(var t in changes){Store(t);Cursor=Math.Max(Cursor,t.Revision);}
+        if(sent==null)return;
+        if(ack==null || ack.Key!=sent.Key)throw new InvalidDataException("Missing house route receipt");
+        Store(ack);
+        if(!Queue.TryGetValue(sent.Key,out var local))return;
+        if(!ReferenceEquals(local,sent)){
+            if(ack.Points.SequenceEqual(sent.Points))Queue[sent.Key]=local with {Revision=ack.Revision};
+            return;
+        }
+        Queue.Remove(sent.Key);
+        if(!ack.Points.SequenceEqual(sent.Points))Conflicts[sent.Key]=sent;
+    }
+}

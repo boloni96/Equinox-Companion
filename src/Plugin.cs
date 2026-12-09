@@ -355,6 +355,8 @@ public sealed partial class Plugin : IDalamudPlugin
         UpdateNearbyTransportGreeting(now);
         var gardenMovementStarted=System.Diagnostics.Stopwatch.GetTimestamp();UpdateNativeGardenMove(now);RecordPerformanceElapsed("Garden: native movement",gardenMovementStarted);
         UpdateAssignedLogin(now);
+        SyncHouseRoutes(now);
+        SampleHouseRoute(now);
         UpdateEstateTravel(now);
         var gardenStarted=System.Diagnostics.Stopwatch.GetTimestamp();UpdateGardenCare(now);RecordPerformanceElapsed("garden automation",gardenStarted);
         MeasureWork("Delivery: update",()=>UpdateItemDelivery(now));
