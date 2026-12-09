@@ -5,6 +5,7 @@ public sealed partial class Plugin
     private string sharedInventoryTaskKey="",sharedInventoryStatusKey="";
     private string sharedInventoryStatus="",sharedInventoryError="";
     private DateTimeOffset nextInventoryRead;
+    private bool FleetInventoryVisible => (submarineWindow?.IsOpen??false) || (retrieverWindow?.IsOpen??false);
     private void UpdateSharedInventory(DateTimeOffset now)
     {
         if(sharedInventoryStatusKey!=config.PairingKey){
@@ -29,7 +30,7 @@ public sealed partial class Plugin
         }
         if(!config.SyncEnabled||config.PairingKey.Length!=64||sharedInventoryTask!=null||now<nextInventoryRead||
             rosterStatusKey!=config.PairingKey||rosterReceivedAt==null||config.SharedRoster is not {ItemStoragePaging:>=1} roster)return;
-        if(!visible&&!(itemSearchWindow?.IsOpen??false)&&!(bidWindow?.IsOpen??false)&&!(adventureWindow?.IsOpen??false)&&
+        if(!visible&&!FleetInventoryVisible&&!(itemSearchWindow?.IsOpen??false)&&!(bidWindow?.IsOpen??false)&&!(adventureWindow?.IsOpen??false)&&
             !FastGardenSync&&!config.RefreshSharedInBackground&&!RegistrationNeedsRoster)return;
         sharedInventoryTaskKey=config.PairingKey;
         sharedInventoryStatus="Updating shared inventory; house profiles refresh independently.";

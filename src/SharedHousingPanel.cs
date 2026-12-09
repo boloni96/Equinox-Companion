@@ -48,7 +48,7 @@ public sealed partial class Plugin
             registrationRosterInFlight=false;
             rosterTask = null;
         }
-        if ((!visible && !(itemSearchWindow?.IsOpen??false) && !(bidWindow?.IsOpen??false) && !(adventureWindow?.IsOpen??false) && !FastGardenSync && !config.RefreshSharedInBackground && !RegistrationNeedsRoster) || !config.SyncEnabled || config.PairingKey.Length != 64 || rosterTask is not null || now < nextRosterRead) return;
+        if ((!visible && !FleetInventoryVisible && !(itemSearchWindow?.IsOpen??false) && !(bidWindow?.IsOpen??false) && !(adventureWindow?.IsOpen??false) && !FastGardenSync && !config.RefreshSharedInBackground && !RegistrationNeedsRoster) || !config.SyncEnabled || config.PairingKey.Length != 64 || rosterTask is not null || now < nextRosterRead) return;
         nextRosterRead = now.AddSeconds(FastGardenSync ? 2 : 15);
         rosterTaskKey = config.PairingKey;
         registrationRosterInFlight=registrationRosterRequested;

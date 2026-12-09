@@ -58,10 +58,19 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
         foreach(var v in roster?.SubmarineSupplies??[])Supply(v);
         var names=new Dictionary<string,string>();
         var chest = new Dictionary<string,FleetChestPage>();
+        // All observers share the same FC tab. Empty snapshots clear a tab,
+        // while legacy item-only records cannot establish quantities.
+        void ObservePage(string key,DateTimeOffset at,uint[] items,StorageStack[]? stacks)
+        {
+            if(!key.StartsWith("fc:",StringComparison.Ordinal) ||
+                (stacks is null && items.Length!=0) ||
+                (chest.TryGetValue(key,out var previous) && previous.At>=at))return;
+            chest[key]=FleetChestPage.From(at,stacks??[]);
+        }
+        foreach(var e in roster?.ItemLocations??[])
+            ObservePage(e.Key,e.At,e.Items,e.Stacks);
         foreach(var e in history){
-            if (e.Storage is { Stacks: {} stacks } storage && storage.Key.StartsWith("fc:", StringComparison.Ordinal)
-                && (!chest.TryGetValue(storage.Key, out var previous) || e.At > previous.At))
-                chest[storage.Key] = FleetChestPage.From(e.At, stacks);
+            if(e.Storage is {} storage)ObservePage(storage.Key,e.At,storage.Items,storage.Stacks);
             if(e.Character?.FreeCompany is {} fc)names[fc.Id]=fc.Name;
             if(e.Voyage is {} v)Voyage(new(v.FcId,"Free Company",e.At,v.Submarines,v.Slots));
             if(e.CachedVoyage is null&&e.Supplies is null)continue;
