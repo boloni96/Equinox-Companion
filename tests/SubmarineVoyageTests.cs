@@ -6,6 +6,16 @@ internal static class SubmarineVoyageTests
     [ModuleInitializer]
     internal static void CheckDispatch()
     {
+        var logoutGate=new FleetLogoutGate();
+        var logoutAt=DateTimeOffset.UnixEpoch;
+        logoutGate.Sent(logoutAt);
+        logoutGate.Observe(logoutAt,"Unable to execute command while occupied.");
+        if(!FleetLogoutGate.ManagementMenu(["Airship Management","Submersible Management","Cancel"]) ||
+            FleetLogoutGate.ManagementMenu(["Cancel"]) ||
+            logoutGate.Retry(logoutAt.AddSeconds(1),false) || logoutGate.Retry(logoutAt.AddSeconds(4),true) ||
+            logoutGate.Retry(logoutAt.AddSeconds(5),false) || !logoutGate.Retry(logoutAt.AddSeconds(7),false) ||
+            logoutGate.Retry(logoutAt.AddSeconds(9),false) || logoutGate.Retry(logoutAt.AddSeconds(15),false))
+            throw new Exception("Wait out the late workshop menu and retry only a rejected logout.");
         if (!SubmarineVoyagePolicy.IsVesselEntry("Choice (voyage complete)", "Choice")
             || SubmarineVoyagePolicy.IsVesselEntry("Choices", "Choice")
             || SubmarineVoyagePolicy.IsVesselEntry("Submersible Management", "Choice"))
