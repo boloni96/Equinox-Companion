@@ -30,14 +30,18 @@ public sealed partial class Plugin
     private FleetAccess KnownFleetAccess(SharedCharacter c) =>
         config.FleetAccessRecords.GetValueOrDefault(c.FcId + "/" + c.Id) ?? new();
 
-    private void RecordFleetAccess(string fc, bool? launch = null, int? chestMask = null)
+    private FleetAccess DisplayFleetAccess(SharedCharacter c) =>
+        KnownFleetAccess(c).ForDisplay(c.FcId,config.SharedRoster?.ChestWithdrawals?.GetValueOrDefault(c.Id));
+
+    private void RecordFleetAccess(string fc, bool? launch = null, int? chestMask = null, DateTimeOffset? chestAt = null)
     {
         var c = CurrentSharedCharacter();
         if (c == null || c.FcId != fc || c.FcMember == false) return;
         var previous = KnownFleetAccess(c);
-        var next = new FleetAccess(launch ?? previous.Launch, chestMask ?? previous.ChestMask);
+        var next = new FleetAccess(launch ?? previous.Launch, chestMask ?? previous.ChestMask, chestAt ?? previous.ChestAt);
         if (next == previous) return;
         config.FleetAccessRecords[fc + "/" + c.Id] = next;
+        fcAccessRevision++;
         voyageBudgetText.Clear();
         SaveConfiguration();
     }

@@ -62,6 +62,12 @@ internal static class SubmarineVoyageTests
         if (new[] { floater, regular }.OrderBy(SubmarineVoyagePolicy.RoleOrder).First().Id != regular.Id)
             throw new Exception("Visit a regular on another account before a floater in the same FC.");
         var bags = new SubmarineSupplyView(0, 0, 139, 140, DateTimeOffset.UtcNow, true);
+        var denied=new ChestWithdrawal("1",0,bags.At);
+        if(new FleetAccess(ChestMask:31).ForDisplay("1",denied).ChestMask!=0||
+            new FleetAccess(ChestMask:0).ForDisplay("1",null).ChestMask!=null||
+            new FleetAccess().ForDisplay("2",denied).ChestMask!=null||
+            new FleetAccess(ChestMask:3,ChestAt:bags.At.AddMinutes(2)).ForDisplay("1",denied).ChestMask!=3)
+            throw new Exception("Withdrawal readings must match FC and use the newest timestamp.");
         var chestPage = new FleetChestPage(bags.At, 100, 50);
         var chest = default(FleetChestStockView).Add(chestPage, 0, null);
         var restricted = default(FleetChestStockView).Add(chestPage, 0, 2);
