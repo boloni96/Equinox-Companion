@@ -100,7 +100,7 @@ public sealed partial class Plugin
             ImGui.EndPopup();
         }
         SameLineIfFits(ButtonWidth("Refresh"));
-        if(ImGui.SmallButton("Refresh")){autoRetainerForceRead=true;autoRetainerCharacters.Clear();nextAutoRetainerRead=default;nextRosterRead=default;}
+        if(ImGui.SmallButton("Refresh")){autoRetainerForceRead=true;autoRetainerCharacters.Clear();nextAutoRetainerRead=default;nextRosterRead=default;nextInventoryRead=default;}
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Read available cached records and refresh the paired Journal. Offline characters retain their last recorded values.");
         DrawFleetStart(personWide: true);
     }

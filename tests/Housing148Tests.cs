@@ -17,7 +17,18 @@ internal static class Housing148Tests
   Check(display.FleetCache(fcMember)==fleet&&!display.Caches.ContainsKey(fcMember.Id),"fleet visible without copying personal inventory");
   Check(display.FleetCache(tenant)==null,"former member cannot see fleet through membership");
   var time=DateTimeOffset.Parse("2026-10-16T00:00:00Z");
+  var tab=new SharedItemLocation("fc:42","FC","fc:42:20000","Tab",time,[10155,10373],
+      [new(10155,150,false,"Tank"),new(10373,50,false,"Kit")]);
+  var second=tab with {Key="fc:42:20001"};
+  var paired=shared with {ItemLocations=[tab,second,tab with {OwnerId="observer",At=time.AddMinutes(-1),Stacks=[]},
+      tab with {At=time.AddMinutes(2),Stacks=null},tab with {Key="bag:0"}]};
+  var pages=SubmarineDisplayIndex.Build(paired,[]).ChestPages;
+  Check(pages.Count==2 && pages[tab.Key].Tanks==150 && pages[tab.Key].Kits==50,"shared FC tabs counted once across clients");
   var owner=new Actor("123456789","Owner",409,409,"Sophia","Sophia");
+  var cleared=new SyncEvent("empty","storage.observed",time.AddMinutes(1),owner,null,Storage:new(tab.Key,"Tab",[],[]));
+  Check(SubmarineDisplayIndex.Build(paired,[cleared]).ChestPages[tab.Key].Tanks==0,"new local empty tab replaces shared stock");
+  Check(SubmarineDisplayIndex.Build(paired,[cleared with {At=time.AddMinutes(-1)}]).ChestPages[tab.Key].Tanks==150,"newer shared stock replaces local");
+  Check(SubmarineDisplayIndex.Build(paired with {ItemLocations=[tab,tab with {At=time.AddMinutes(3),Items=[],Stacks=[]}]},[]).ChestPages[tab.Key].Kits==0,"shared empty tab clears stock");
   var member=owner with {ContentId="987654321",Name="Member"};
   var guest=owner with {ContentId="111111111",Name="Guest"};
   var address=new Address("estate",409,641,7,8,0,false,false);
