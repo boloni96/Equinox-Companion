@@ -5,6 +5,29 @@ internal static class HouseRouteTests
     [ModuleInitializer]
     internal static void Run()
     {
+        foreach(var (command,yard,indoor) in new[]{
+            ("fc",false,false),("priv",false,false),("shared",false,false),
+            ("efc",true,false),("epriv",true,false),("eshared",true,false),("ws",true,true)})
+        {
+            var mode=EstateTravelCommand.Parse(command)!.Value.Mode;
+            if(HouseRouteBook.UsesLeg(mode,false)!=yard || HouseRouteBook.UsesLeg(mode,true)!=indoor)
+                throw new Exception("Wrong recorded legs for /et "+command);
+        }
+        foreach(var stem in new[]{"sha","shared"})
+        foreach(var suffix in new[]{"","1","2","3"})
+        {
+            var outside=EstateTravelCommand.Parse(stem+suffix)!.Value;
+            var inside=EstateTravelCommand.Parse("e"+stem+suffix)!.Value;
+            if(outside.Property!=inside.Property || HouseRouteBook.UsesLeg(outside.Mode,false) ||
+               HouseRouteBook.UsesLeg(outside.Mode,true) || !HouseRouteBook.UsesLeg(inside.Mode,false) ||
+               HouseRouteBook.UsesLeg(inside.Mode,true))
+                throw new Exception("Shared estate leg mismatch for "+stem+suffix);
+        }
+        var plot=new Address("plot",408,979,17,42,0,false,false);
+        if(!HouseRouteBook.Reached(plot,plot,false) || HouseRouteBook.Reached(plot,plot,true) ||
+            !HouseRouteBook.Reached(plot,plot with {Workshop=true},true) ||
+            HouseRouteBook.Reached(plot,plot with {Plot=41},false) || HouseRouteBook.Reached(plot,plot with {Room=1},false))
+            throw new Exception("House recording must confirm the matching interior or workshop");
         var sir=new HouseRouteBook();
         var goddess=new HouseRouteBook();
         var key=HouseRouteBook.Key(408,979,17,42,false);
