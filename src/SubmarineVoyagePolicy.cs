@@ -1,5 +1,33 @@
 namespace EquinoxCompanion;
 
+internal sealed class FleetLogoutGate
+{
+    private DateTimeOffset? clearSince, sent, rejected;
+    internal int Retries { get; private set; }
+    internal bool Ready(DateTimeOffset now,bool busy)
+    {
+        if(busy){clearSince=null;return false;}
+        clearSince??=now;
+        return now-clearSince.Value>=TimeSpan.FromSeconds(2);
+    }
+    internal void Sent(DateTimeOffset now){sent=now;rejected=null;clearSince=null;}
+    internal void Observe(DateTimeOffset now,string text)
+    {
+        if(sent is {} at && now>=at && now-at<=TimeSpan.FromSeconds(3) &&
+            text=="Unable to execute command while occupied.") rejected??=now;
+    }
+    internal bool Retry(DateTimeOffset now,bool busy)
+    {
+        if(!Ready(now,busy) || rejected is not {} at || now-at<TimeSpan.FromSeconds(6))return false;
+        if(Retries>=2)throw new InvalidOperationException("Game still occupied after two logout retries.");
+        Retries++;
+        Sent(now);
+        return true;
+    }
+    internal static bool ManagementMenu(IReadOnlyList<string> options) =>
+        options.Count==3 && options[0]=="Airship Management" && options[1]=="Submersible Management" && options[2]=="Cancel";
+}
+
 internal enum RepairBudget { Unknown, Insufficient, Funded }
 
 internal static class SubmarineVoyagePolicy

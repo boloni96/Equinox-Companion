@@ -9,6 +9,7 @@ public sealed partial class Plugin
     private sealed record AssignedLogin(SharedCharacter Target,ulong From,int ServiceAccount,string Pairing,string World,DateTimeOffset Deadline)
     {
         internal TravelLoginListGate ListGate { get; } = new();
+        internal FleetLogoutGate? FleetLogout { get; init; }
         internal int StaleRetries { get; set; }
         internal DateTimeOffset RequestedAt { get; set; }
     }
@@ -47,7 +48,7 @@ public sealed partial class Plugin
         var key=SquareEnixLoginState.TargetAccountKey(config.SharedRoster,target,to.PersonId,to.AccountId);
         return RecordedCharacterServiceSlot(target);
     }
-    private unsafe bool StartAssignedCharacterSwitch(SharedCharacter target,bool allowLinkedAccounts=false)
+    private unsafe bool StartAssignedCharacterSwitch(SharedCharacter target,bool allowLinkedAccounts=false,FleetLogoutGate? fleetLogout=null)
     {
         if(assignedLogin!=null)return assignedLogin.Target.Id==target.Id;
         if(LoginRestriction(target) is {} blocked){characterTravelStatus=blocked;return false;}
@@ -56,7 +57,8 @@ public sealed partial class Plugin
         if(nativeWorldTrip!=null||estateHomeReturn!=null||estateTrip!=null||LifestreamBusy()||followSession.Armed||TraderRunning||HelperInCutscene()){characterTravelStatus="Finish the active operation before switching.";return false;}
         try{
             var ui=UIModule.Instance();if(ui==null)throw new InvalidOperationException("Game menu unavailable.");
-            assignedLogin=new(target,Player.ContentId,index,config.PairingKey,LastLoginWorld(target),DateTimeOffset.UtcNow.AddMinutes(5));
+            assignedLogin=new(target,Player.ContentId,index,config.PairingKey,LastLoginWorld(target),DateTimeOffset.UtcNow.AddMinutes(5)){FleetLogout=fleetLogout};
+            fleetLogout?.Sent(DateTimeOffset.UtcNow);
             assignedVisitingReturnFromDc=0;assignedDcSent=assignedServiceSent=assignedLoginSent=assignedLoginConfirmed=assignedLogoutConfirmed=assignedAccountReturnSent=false;assignedLoginNext=default;loginWorldChecked.Clear();loginWorldNext=default;loginWorldPending=loginWorldSample=0;assignedLoginError="";
             using var command=new Utf8String();command.SetString("/logout");ui->ProcessChatBoxEntry(&command,0,false);
             characterSwitchFrom=Player.ContentId;characterSwitchTarget=target;characterSwitchUntil=assignedLogin.Deadline;
@@ -298,6 +300,17 @@ public sealed partial class Plugin
             if(Player.IsLoaded){if(Player.ContentId==run.From){
                 if(assignedLogoutConfirmed||Conditions[ConditionFlag.LoggingOut])return;
                 var logout=(AddonSelectYesno*)SellerAddon("SelectYesno");
+                if(logout==null && run.FleetLogout is {} gate && fleetTour?.Switching==run.Target.Id)
+                {
+                    if(gate.Retry(now,FleetLogoutBusy(now)))
+                    {
+                        var ui=UIModule.Instance();
+                        if(ui==null)throw new InvalidOperationException("Game menu unavailable for logout retry.");
+                        RecordTravelPrompt("Fleet logout retry after occupied error",new{gate.Retries});
+                        using var command=new Utf8String();command.SetString("/logout");ui->ProcessChatBoxEntry(&command,0,false);
+                    }
+                    return;
+                }
                 var expected=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRowOrDefault(115)?.Text.ToString()??"";
                 if(logout!=null&&logout->PromptText!=null&&NativeEventPolicy.Prompt(expected,TravelMenuText(logout->PromptText->NodeText.StringPtr)??"")&&NativeEventButton((AtkUnitBase*)logout,logout->YesButton))assignedLogoutConfirmed=true;
                 return;
