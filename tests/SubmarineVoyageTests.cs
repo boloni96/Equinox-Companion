@@ -6,6 +6,10 @@ internal static class SubmarineVoyageTests
     [ModuleInitializer]
     internal static void CheckDispatch()
     {
+        var defaults=System.Text.Json.JsonSerializer.Deserialize<Configuration>("{}")!;
+        var optedOut=System.Text.Json.JsonSerializer.Deserialize<Configuration>("""{"RestockSubmarinesFromChest":false}""")!;
+        if(!new Configuration().RestockSubmarinesFromChest || !defaults.RestockSubmarinesFromChest || optedOut.RestockSubmarinesFromChest)
+            throw new Exception("FC chest restocking defaults on and preserves saved opt-outs.");
         if(WorkflowLogoutGate.ExitChoice(["Tend Crop","Quit."])!=1 ||
             WorkflowLogoutGate.ExitChoice(["Yes","No"])!=-1 ||
             WorkflowLogoutGate.ExitChoice(["Cancel","Quit"])!=-1 ||

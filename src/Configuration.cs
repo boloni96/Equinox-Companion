@@ -114,7 +114,7 @@ public sealed class Configuration : IPluginConfiguration
     public Dictionary<string,uint[]> VoyagePlans { get; set; } = new();
     public bool DepositVoyageRewardsWhenFull { get; set; } = true;
     public Dictionary<string,Dictionary<uint,VoyageBagReward>> VoyageBagRewards { get; set; } = new();
-    public bool RestockSubmarinesFromChest { get; set; }
+    public bool RestockSubmarinesFromChest { get; set; } = true;
     public bool AutoRegisterSubmarines { get; set; }
     public int SubmarineFuelReserve { get; set; } = 50;
     public int SubmarineRepairReserve { get; set; } = 10;

@@ -765,7 +765,7 @@ public sealed partial class Plugin
                     if (!FleetBagsLoaded()) return;
                     var tanks = RetrievalHeld(10155);
                     if (tanks == 0 && BeginFleetRestock(run, now, 10155, 1)) return;
-                    if (tanks == 0) { SkipFleetVessel(run, "No ceruleum tanks in bags"); return; }
+                    if (tanks == 0) { SkipFleetVessel(run, "No ceruleum tanks in bags · " + FleetRestockNote(run,10155)); return; }
                     if (run.Order != "Redeploy")
                     {
                         var stats = FleetStats(active->RankId, active->HullId, active->SternId, active->BowId, active->BridgeId);

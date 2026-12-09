@@ -39,6 +39,12 @@ public sealed partial class Plugin
         return (goals.Fuel,goals.Kits,costs.Count);
     }
 
+    private string FleetRestockNote(FleetRun run,uint item)
+    {
+        if(run.RestockUnavailable.Contains(item))return "FC chest restock fell short · see earlier restock log";
+        return config.RestockSubmarinesFromChest ? "FC chest withdrawal unconfirmed" : "FC chest not checked · restocking disabled";
+    }
+
     private bool BeginFleetRestock(FleetRun run, DateTimeOffset now, uint item = 0, int needed = 0)
     {
         if(item!=0 && (!config.RestockSubmarinesFromChest || run.RestockUnavailable.Contains(item) || RetrievalHeld(item)>=needed))return false;

@@ -127,6 +127,15 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Blue: voyage underway. Green: voyage complete. Yellow: dispatch or registration. Orange: repairs or low supplies. Grey: no fleet evidence.");
             ImGui.EndPopup();
         }
+        if(!config.RestockSubmarinesFromChest)
+        {
+            if(ImGui.SmallButton("Enable FC chest restocking"))
+            {
+                config.RestockSubmarinesFromChest=true;
+                SaveConfiguration();
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Restocking is off on this client. Enable it to withdraw tanks and repair kits from accessible FC chest tabs.");
+        }
         DrawFleetStart(personWide: true);
     }
 
