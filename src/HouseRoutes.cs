@@ -22,12 +22,17 @@ public sealed partial class Plugin
     private string trailNotice="",removeTrail="";
     private readonly Dictionary<string,ushort> trailWorlds=new(StringComparer.OrdinalIgnoreCase);
     private static string TrailKey(Address a,bool indoor)=>HouseRouteBook.Key(a.WorldId,a.TerritoryTypeId,a.Ward,a.Plot,indoor);
+    private bool HouseRouteTravelActive => goSeeHomeTrip!=null || goSeeFriendTrip!=null || nativeHousingTrip!=null || nativeWorldTrip!=null;
     private void DrawHouseRoutes()
     {
         var book=ActiveRoutes();
         if(book==null || config.SharedRoster is not {} roster){ImGui.TextWrapped("Pair with the Journal to manage house routes.");return;}
         ImGui.TextWrapped(!VoyagesPaired?"Sync paused · saves queued":routeReadTask!=null?"Checking paired routes…":routeSyncStatus);
-        ImGui.TextWrapped("Start outside after teleporting. Enter the house to save the first leg. For a full FC route, continue into the workshop. Loading screens are excluded.");
+        ImGui.TextWrapped("GO SEE takes your current character outside. Start recording at the teleport landing and enter the house. For a full FC route, continue into the workshop.");
+        if(HouseRouteTravelActive){
+            ImGui.TextWrapped(bidTravelMessage);
+            DrawGoSeeHomeStop();
+        }
         if(trailNotice.Length>0)ImGui.TextWrapped(trailNotice);
         if(captureTrail is {} live){
             ImGui.TextWrapped($"Recording {(live.Workshop?"inside":"outside")} · W{live.Plot.Ward} P{live.Plot.Plot} · {live.Points.Count} points");
@@ -35,6 +40,7 @@ public sealed partial class Plugin
             if(ImGui.Button("Cancel")){captureTrail=null;trailNotice="Current leg discarded.";}
         }
         if(!ImGui.BeginTabBar("route-people",ImGuiTabBarFlags.FittingPolicyScroll))return;
+        var visitBusy=captureTrail!=null || NearbyTravelBusy() || LoginTravelBusy();
         foreach(var person in roster.People){
             if(!ImGui.BeginTabItem(person.Name+"###route-"+person.Id))continue;
             foreach(var account in person.Characters.GroupBy(SharedCharacterGrouping.AccountKey)){
@@ -52,6 +58,19 @@ public sealed partial class Plugin
                     bool fc=h.Type=="Free Company house";
                     var kind=fc?"FC":linked.Any(x=>x.c.Name==h.OwnerName)?"Private":"Shared";
                     var full=book.Read(TrailKey(address,false)).Length>0 && (!fc || book.Read(TrailKey(address,true)).Length>0);
+                    ImGui.BeginDisabled(visitBusy || captureTrail!=null);
+                    bool visit=ImGui.SmallButton("GO SEE###visit-"+TrailKey(address,false));
+                    if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                        ImGui.SetTooltip(captureTrail!=null?"Finish or cancel your recording first.":visitBusy?"Log in and finish any active travel or routine first.":
+                            $"Visit {h.World} · {h.District} W{h.Ward} P{h.Plot} with your current character. Stops outside without recording.");
+                    ImGui.EndDisabled();
+                    if(visit){
+                        VisitSharedHouse(h);
+                        visitBusy=true;
+                        trailNotice=HouseRouteTravelActive?"":characterTravelStatus;
+                        ImGui.SetNextItemOpen(true,ImGuiCond.Always);
+                    }
+                    ImGui.SameLine();
                     ImGui.PushStyleColor(ImGuiCol.Text,TrailColor(full));
                     var open=ImGui.TreeNode($"{kind} · {h.World} · {h.District} W{h.Ward} P{h.Plot}###{TrailKey(address,false)}");
                     ImGui.PopStyleColor();
@@ -114,6 +133,10 @@ public sealed partial class Plugin
 
     private void BeginTrail(HouseRouteBook book,Address plot,bool indoor,bool full)
     {
+        if(HouseRouteTravelActive || estateHomeReturn!=null){
+            trailNotice="Wait for travel to finish before recording.";
+            return;
+        }
         if(!Player.IsLoaded || estateTrip!=null || independentMoving || Objects.LocalPlayer==null ||
            !AtTrailPlot(plot,indoor)){
             trailNotice=indoor?"Enter this house first.":"Stand at this plot’s teleport landing first.";
