@@ -33,6 +33,12 @@ internal static class HouseRouteTests
         var key=HouseRouteBook.Key(408,979,17,42,false);
         var workshop=HouseRouteBook.Key(408,979,17,42,true);
         HouseStep[] points=[new(0,1,0,1),new(1,1,0,1,true),new(2,1,0,1,false,400)];
+        foreach(var command in new[]{"efc","epriv","esha","eshared2","ws"}){
+            var mode=EstateTravelCommand.Parse(command)!.Value.Mode;
+            if(!HouseRouteBook.ResetAtLanding(mode,false) || HouseRouteBook.ResetAtLanding(mode,true))
+                throw new Exception("Door priority must be independent of recorded routes "+command);
+        }
+        if(HouseRouteBook.ResetAtLanding(0,false))throw new Exception("Plot-only commands must not start a door route");
         if(!HouseRouteBook.Valid(points)||HouseRouteBook.Valid([points[0],points[1] with {X=50}])||
            HouseRouteBook.Valid([points[0],points[1] with {Y=float.NaN}]))throw new Exception("House route constraints");
         sir.Edit(key,points);
