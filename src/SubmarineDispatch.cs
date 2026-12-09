@@ -509,6 +509,7 @@ public sealed partial class Plugin
                     return;
                 }
 
+                if (WorkflowTransitionBusy(now)) { fleetMessage="Waiting for the previous menu to close before opening the panel"; return; }
                 var self = Objects.LocalPlayer;
                 if (self == null) return;
                 var panel = Objects.Where(x => x.IsTargetable && IsVoyagePanel(x))

@@ -17,6 +17,7 @@ public sealed partial class Plugin
         public required int Service;public required DateTimeOffset Started;
         public NativeTravelStage Stage;public DateTimeOffset Next,StageAt;
         public bool NoLogin;
+        public WorkflowLogoutGate LogoutGate=new();
         public bool PartyLeaveSent,PartyLeaveConfirmed,LogoutCommandSent,HomeReturnAcknowledged;public DateTimeOffset PartyLeaveAt;
         public bool ReturnHome,DcSelected,ContextSent,LoginSent,LoginConfirmed,GatewaySent,TransferCommitted;
         public readonly TravelLoginListGate LoginList = new();
@@ -74,7 +75,7 @@ public sealed partial class Plugin
         if(!Player.IsLoaded||Player.ContentId==0||TravelDc(destination)==0){nativeTravelStatus="Wait for your character to load and choose a public world.";return false;}
         if(!CanRequestWorldTravel(destination,out var rejection)){nativeTravelStatus=rejection;return false;}
         if(destination==Player.CurrentWorld.RowId){nativeTravelStatus="Already on "+WorldName(destination)+".";return true;}
-        if(Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.Casting]||Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||HelperInCutscene()||QuestConversationVisible()||VisibleFollowAddon("SelectYesno")){
+        if(Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.Casting]||Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||HelperInCutscene()||(QuestConversationVisible()&&!VisibleFollowAddon("SelectString"))||VisibleFollowAddon("SelectYesno")){
             nativeTravelStatus="Finish combat, duty, casting, loading or the current conversation first.";return false;
         }
         if(LifestreamBusy()||estateTrip!=null||estateHomeReturn!=null||assignedLogin!=null||titleLoginProbe.Active||loginMenuReturn.Active||independentMoving||independentSearch!=null||owner=="command"&&(QuestToolsOtherOperation()||independentQuestId!=0||eventAccountActive||gardenTendRoute!=null||shoppingTravel!=null||goSeeHomeTrip!=null||goSeeFriendTrip!=null)){nativeTravelStatus="Stop the active routine or journey before starting world travel.";return false;}
@@ -92,6 +93,7 @@ public sealed partial class Plugin
     {
         trip.Source=trip.Leg;trip.Leg=trip.Destination;trip.ReturnHome=false;
         trip.ContextRecovery.Reset();
+        trip.LogoutGate=new();
         trip.DcSelected=trip.ContextSent=trip.LoginSent=trip.LoginConfirmed=trip.TransferCommitted=trip.IntroSent=trip.LogoutConfirmed=trip.ServiceSent=false;
         trip.NextWorldSelection=default;trip.HomeReturnAcknowledged=false;trip.PartyLeaveSent=trip.PartyLeaveConfirmed=trip.LogoutCommandSent=false;
     }
@@ -100,6 +102,9 @@ public sealed partial class Plugin
         var ui=UIModule.Instance();if(ui==null){StopNativeWorldTravel("Game menu unavailable.");return;}
         if(trip.Stage!=NativeTravelStage.Logout)SetNativeTravelStage(trip,NativeTravelStage.Logout,trip.ReturnHome?"Returning home before the next destination":"Logging out for data-center travel");
         if(!NativeTravelPartyReady(trip,DateTimeOffset.UtcNow,true))return;
+        var now=DateTimeOffset.UtcNow;
+        if(!trip.LogoutGate.Ready(now,WorkflowTransitionBusy(now)))return;
+        trip.LogoutGate.Sent(now);
         trip.LogoutCommandSent=true;
         using var command=new Utf8String();command.SetString("/logout");ui->ProcessChatBoxEntry(&command,0,false);
     }
@@ -147,7 +152,7 @@ public sealed partial class Plugin
                     SetNativeTravelStage(trip,NativeTravelStage.AetheryteMenu,"Aetheryte menu recognized · opening World Visit");return;
                 }
             }
-            if(!NativeTravelMovementReady())return;
+            if(WorkflowTransitionBusy(now)||!NativeTravelMovementReady())return;
             if(Conditions[ConditionFlag.Casting])return;
             var self=Objects.LocalPlayer;if(self==null)return;
             var crystal=Objects.Where(x=>x.ObjectKind==ObjectKind.Aetheryte&&x.IsTargetable&&x.BaseId is 2 or 8 or 9).MinBy(x=>Vector3.DistanceSquared(x.Position,self.Position));

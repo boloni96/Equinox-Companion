@@ -2,6 +2,46 @@ using System.Numerics;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
+    private DateTimeOffset transitionMenuNext;
+    private unsafe bool WorkflowTransitionBusy(DateTimeOffset now)
+    {
+        if(!Player.IsLoaded || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas] ||
+           Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51] ||
+           Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.LoggingOut] ||
+           Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] || now<transitionMenuNext || TraderRunning || chestRunning ||
+           localStorageRunning || organizeRunning || retrievalRun.Running || sellerRun.Running ||
+           retainerGilRunning || gearRouting || armoireRunning || HelperInCutscene() ||
+           VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("InputNumeric") ||
+           VisibleFollowAddon("Trade") || VisibleFollowAddon("Talk") ||
+           VisibleFollowAddon("ContextMenu") || VisibleFollowAddon("SelectIconString"))return true;
+        if(!CloseFleetMenus(now))return true;
+        var menu=SellerAddon("SelectString");
+        if(menu!=null)
+        {
+            var choices=TransportChoices(menu);
+            int exit=WorkflowLogoutGate.ExitChoice(choices);
+            if(exit>=0 && FleetChoiceEnabled(menu,exit)==true)
+            {
+                transitionMenuNext=now.AddSeconds(1);
+                RecordTravelPrompt("Closing menu before next action",new{choice=choices[exit]});
+                SelectTravelChoice(menu,exit);
+            }
+            return true;
+        }
+        var storage=SellerAddon("FreeCompanyChest")!=null?"FreeCompanyChest":
+            SellerAddon("RetainerList")!=null?"RetainerList":null;
+        if(storage!=null)
+        {
+            var inventory=FFXIVClientStructs.FFXIV.Client.Game.InventoryManager.Instance();
+            if(inventory==null)return true;
+            foreach(var op in inventory->PendingOperations)if(!op.IsEmpty)return true;
+            transitionMenuNext=now.AddSeconds(1);
+            RecordTravelPrompt("Closing idle storage before next action",new{storage});
+            CloseSellerAddon(storage);
+            return true;
+        }
+        return FollowTransitionBusy();
+    }
     private DateTimeOffset nativeMovementDiagnosticAt;
     private bool NativeTravelMovementReady()
     {

@@ -6,12 +6,17 @@ internal static class SubmarineVoyageTests
     [ModuleInitializer]
     internal static void CheckDispatch()
     {
-        var logoutGate=new FleetLogoutGate();
+        if(WorkflowLogoutGate.ExitChoice(["Tend Crop","Quit."])!=1 ||
+            WorkflowLogoutGate.ExitChoice(["Yes","No"])!=-1 ||
+            WorkflowLogoutGate.ExitChoice(["Cancel","Quit"])!=-1 ||
+            WorkflowLogoutGate.ExitChoice(["Cancel delivery","Accept"])!=-1)
+            throw new Exception("Transition cleanup needs one unambiguous menu exit.");
+        var logoutGate=new WorkflowLogoutGate();
         var logoutAt=DateTimeOffset.UnixEpoch;
         logoutGate.Sent(logoutAt);
         logoutGate.Observe(logoutAt,"Unable to execute command while occupied.");
-        if(!FleetLogoutGate.ManagementMenu(["Airship Management","Submersible Management","Cancel"]) ||
-            FleetLogoutGate.ManagementMenu(["Cancel"]) ||
+        if(!WorkflowLogoutGate.ManagementMenu(["Airship Management","Submersible Management","Cancel"]) ||
+            WorkflowLogoutGate.ManagementMenu(["Cancel"]) ||
             logoutGate.Retry(logoutAt.AddSeconds(1),false) || logoutGate.Retry(logoutAt.AddSeconds(4),true) ||
             logoutGate.Retry(logoutAt.AddSeconds(5),false) || !logoutGate.Retry(logoutAt.AddSeconds(7),false) ||
             logoutGate.Retry(logoutAt.AddSeconds(9),false) || logoutGate.Retry(logoutAt.AddSeconds(15),false))

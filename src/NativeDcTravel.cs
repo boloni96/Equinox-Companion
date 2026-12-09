@@ -9,6 +9,12 @@ public sealed partial class Plugin
         if(trip.Stage==NativeTravelStage.Logout){
             if(Player.IsLoaded){
                 var yes=(AddonSelectYesno*)SellerAddon("SelectYesno");
+                if(!trip.LogoutConfirmed && yes==null && trip.LogoutGate.Retry(now,WorkflowTransitionBusy(now)))
+                {
+                    trip.LogoutCommandSent=false;
+                    RecordTravelPrompt("Retrying travel logout after occupied error",new{trip.LogoutGate.Retries});
+                    return;
+                }
                 var expected=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRowOrDefault(115)?.Text.ToString()??"";
                 if(!trip.LogoutConfirmed&&yes!=null&&yes->PromptText!=null&&NativeEventPolicy.Prompt(expected,TravelMenuText(yes->PromptText->NodeText.StringPtr)??""))trip.LogoutConfirmed=NativeEventButton((AtkUnitBase*)yes,yes->YesButton);
                 return;
