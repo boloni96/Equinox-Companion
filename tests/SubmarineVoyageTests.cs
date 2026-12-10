@@ -14,6 +14,9 @@ internal static class SubmarineVoyageTests
            SubmarineVoyagePolicy.SupplyVisit(1,true)!=SubmarineVoyagePolicy.ChestVisit.AfterReports ||
            SubmarineVoyagePolicy.SupplyVisit(2,false)!=SubmarineVoyagePolicy.ChestVisit.Now)
             throw new Exception("Only a shortage warrants an early chest visit. Collect outstanding reports first.");
+        var returnTimes = new long[]{0,99,100,105,110,111};
+        if (!returnTimes.Where(t=>SubmarineVoyagePolicy.ReturnedDuringRound(100,110,t)).SequenceEqual(new long[]{100,105,110}))
+            throw new Exception("Include both round boundaries and ignore idle, old, and future voyages.");
         var defaults=System.Text.Json.JsonSerializer.Deserialize<Configuration>("{}")!;
         var optedOut=System.Text.Json.JsonSerializer.Deserialize<Configuration>("""{"RestockSubmarinesFromChest":false}""")!;
         if(!new Configuration().RestockSubmarinesFromChest || !defaults.RestockSubmarinesFromChest || optedOut.RestockSubmarinesFromChest)

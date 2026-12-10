@@ -12,6 +12,12 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
     // must not override a measured departure whose return is still in the future.
     public long? NextEnabledReturn(string fc, Func<string, bool> enabled, long now)
     {
+        var times = RecordedTimers(fc, enabled, now);
+        return times.Count == 0 ? null : times.Values.Min();
+    }
+
+    internal Dictionary<string,long> RecordedTimers(string fc, Func<string,bool> enabled, long now)
+    {
         Direct.TryGetValue(fc, out var observed);
         CompanyCaches.TryGetValue(fc, out var cached);
         var times = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -28,7 +34,7 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
                 times[vessel.Name] = vessel.ReturnTime;
             }
         }
-        return times.Count == 0 ? null : times.Values.Min();
+        return times;
     }
     public sealed record Totals(int Companies,int Subs,int Returned,int Away,int Idle,int Repairs,int OpenSlots,long? Next);
     public Totals Summary(IEnumerable<string> companies,long now)

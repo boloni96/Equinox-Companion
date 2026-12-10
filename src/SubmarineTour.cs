@@ -40,8 +40,12 @@ public sealed partial class Plugin
         public readonly HashSet<string> FinishedCompanies = new();
         public bool RunningFleet;
         public int Visited;
-        public readonly HashSet<string> DueRevisits = new();
-        public readonly Dictionary<string, (SharedCharacter Target, long Return)> Upcoming = new();
+        public readonly long StartedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        public readonly Dictionary<string,SharedCharacter> Operators = stops.DistinctBy(c=>c.FcId).ToDictionary(c=>c.FcId);
+        public readonly Dictionary<string,(DateTimeOffset At, Dictionary<string,long> Timers)> WorkshopTimers = new();
+        public readonly HashSet<(string Fc,string Vessel,long Return)> Rechecked = new();
+        public bool CatchingUp;
+        public long? NextReturn;
         public DateTimeOffset Deadline = DateTimeOffset.UtcNow.AddMinutes(6);
     }
 
@@ -169,6 +173,24 @@ public sealed partial class Plugin
             VoyageEdited();
         }
         ImGui.EndPopup();
+    }
+
+    private bool InFleetRound(FleetRun run,string name,long returns,DateTimeOffset now) =>
+        fleetTour is not { CatchingUp:true } tour || run.Collected.Contains(name) ||
+        SubmarineVoyagePolicy.ReturnedDuringRound(tour.StartedAt,now.ToUnixTimeSeconds(),returns);
+
+    private Dictionary<string,long> TourTimers(FleetTour tour, SubmarineDisplayIndex? index, string fc, DateTimeOffset now)
+    {
+        bool Enabled(string name) => Order(fc,name) != "Off";
+        var timers = index?.RecordedTimers(fc,Enabled,now.ToUnixTimeSeconds()) ?? new Dictionary<string,long>();
+        if (tour.WorkshopTimers.TryGetValue(fc,out var live) &&
+            (index?.Direct.GetValueOrDefault(fc) is not {} shared || live.At >= shared.At))
+        {
+            foreach (var (name,time) in live.Timers)
+                if (Enabled(name) && !(index?.CompanyCaches.GetValueOrDefault(fc) is {} cache && cache.ImportedAt > live.At &&
+                    timers.GetValueOrDefault(name) > Math.Max(now.ToUnixTimeSeconds(),time))) timers[name] = time;
+        }
+        return timers;
     }
 
     private static void QueueFleetReturn(FleetTour tour, SharedCharacter target)
@@ -344,23 +366,10 @@ public sealed partial class Plugin
             tour.RunningFleet = false;
             tour.Deadline = now.AddMinutes(6);
         }
-        if (!tour.Returning && (tour.Stops.Count == 0 || SubmarineVoyagePolicy.RoleOrder(tour.Stops.Peek()) > 0))
-        {
-            int nextRole = tour.Stops.Count == 0 ? int.MaxValue : SubmarineVoyagePolicy.RoleOrder(tour.Stops.Peek());
-            foreach (var entry in tour.Upcoming.Values.Where(entry => entry.Return <= now.ToUnixTimeSeconds()
-                && SubmarineVoyagePolicy.RoleOrder(entry.Target) < nextRole).ToArray())
-            {
-                tour.Upcoming.Remove(entry.Target.FcId);
-                tour.DueRevisits.Add(entry.Target.FcId);
-                tour.FinishedCompanies.Remove(entry.Target.FcId);
-                QueueFleetReturn(tour, entry.Target);
-                LogVoyage("", $"Revisiting {entry.Target.Name} · submarine returned during this run");
-            }
-        }
         void FinishTour(string returnStatus = "")
         {
             fleetMessage = tour.Visited == 0 ? tour.Label + " · no workshops visited." : tour.Label + " · fleet run finished.";
-            if (tour.Upcoming.Values.Select(entry => (long?)entry.Return).Min() is long next) fleetMessage += " Next recorded return: " + DateTimeOffset.FromUnixTimeSeconds(next).ToLocalTime().ToString("g") + ".";
+            if (tour.NextReturn is long next) fleetMessage += " Next recorded return: " + DateTimeOffset.FromUnixTimeSeconds(next).ToLocalTime().ToString("g") + ".";
             if (returnStatus.Length > 0) fleetMessage += " " + returnStatus;
             fleetMessage += " See Activity & errors.";
             LogVoyage("", fleetMessage);
@@ -369,6 +378,38 @@ public sealed partial class Plugin
         }
         if (tour.Stops.Count == 0 && !tour.Returning)
         {
+            var view = GetFleetView();
+            if (submarineDisplayCache.Busy)
+            {
+                fleetMessage = "Reading recorded voyage timers";
+                return;
+            }
+            tour.CatchingUp = true;
+            tour.NextReturn = null;
+            int checkedVessels = 0;
+            foreach (var (fc, targetOperator) in tour.Operators)
+            {
+                var timers = TourTimers(tour,view?.Index,fc,now);
+                checkedVessels += timers.Count;
+                bool due = false;
+                foreach (var (name, returns) in timers)
+                {
+                    if (returns > now.ToUnixTimeSeconds())
+                        tour.NextReturn = Math.Min(tour.NextReturn ?? long.MaxValue,returns);
+                    else if (SubmarineVoyagePolicy.ReturnedDuringRound(tour.StartedAt,now.ToUnixTimeSeconds(),returns)
+                        && tour.Rechecked.Add((fc,name,returns))) due = true;
+                }
+                if (!due) continue;
+                tour.FinishedCompanies.Remove(fc);
+                QueueFleetReturn(tour,targetOperator);
+            }
+            fleetMessage = $"Rechecked recorded voyage timers · {checkedVessels} enabled submarines · {tour.Stops.Count} workshops to revisit";
+            LogVoyage("",fleetMessage);
+            if (tour.Stops.Count > 0)
+            {
+                tour.Deadline = now.AddMinutes(6);
+                return;
+            }
             if (tour.Starter == null || Player.IsLoaded && Player.ContentId.ToString() == tour.Starter.ContentId)
             { FinishTour(); return; }
             tour.Returning = true;
@@ -431,9 +472,16 @@ public sealed partial class Plugin
             var view = GetFleetView();
             if (submarineDisplayCache.Busy) { fleetMessage = "Reading recorded voyage timers"; return; }
             var earliest = view?.Index.NextEnabledReturn(target.FcId, name => Order(target.FcId, name) != "Off", now.ToUnixTimeSeconds());
+            if (tour.CatchingUp && (!TourTimers(tour,view?.Index,target.FcId,now).Values.Any(
+                t => SubmarineVoyagePolicy.ReturnedDuringRound(tour.StartedAt,now.ToUnixTimeSeconds(),t))))
+            {
+                tour.Stops.Dequeue();
+                tour.Switching = "";
+                return;
+            }
             var rights = FleetOperator(target);
             if (!rights.Voyages) { Skip("Submarine operator unavailable"); return; }
-            var registrationCost = config.AutoRegisterSubmarines && rights.Registration ? view?.Index.NextRegistrationCost(target.FcId) : null;
+            var registrationCost = !tour.CatchingUp && config.AutoRegisterSubmarines && rights.Registration ? view?.Index.NextRegistrationCost(target.FcId) : null;
             if (registrationCost is int cost && current?.Id == target.Id && !OwnFleetWorkshop())
             {
                 if (!FleetBagsLoaded()) return;
@@ -444,13 +492,9 @@ public sealed partial class Plugin
                         LogVoyage("", "Skipped registration · " + missing);
                 }
             }
-            if (!tour.DueRevisits.Contains(target.FcId) && registrationCost == null && (earliest == null || earliest > now.ToUnixTimeSeconds()))
+            if (!tour.CatchingUp && registrationCost == null && (earliest == null || earliest > now.ToUnixTimeSeconds()))
             {
-                if (earliest is long next)
-                {
-                    tour.Upcoming[target.FcId] = (target, next);
-                }
-                else LogVoyage("", $"{target.Name} @ {target.World} · No recorded timer for an enabled submarine");
+                if (earliest == null) LogVoyage("", $"{target.Name} @ {target.World} · No recorded timer for an enabled submarine");
                 tour.Stops.Dequeue();
                 tour.Switching = "";
                 tour.Deadline = now.AddMinutes(6);
@@ -483,7 +527,10 @@ public sealed partial class Plugin
         if (tour.Returning)
         {
             if (Player.IsLoaded && Player.ContentId.ToString() == target.ContentId)
-                FinishTour($"Returned to {target.Name} @ {target.World}.");
+            {
+                tour.Returning = false;
+                LogVoyage("", $"Returned to {target.Name} @ {target.World}.");
+            }
             return;
         }
         if (current.FcId != target.FcId || current.FcMember == false) { Skip("FC membership changed"); return; }
