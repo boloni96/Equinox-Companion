@@ -1,5 +1,22 @@
 namespace EquinoxCompanion;
 
+internal sealed class FleetStartWarning
+{
+    internal const int Duration = 15;
+    private ulong character;
+    private DateTimeOffset deadline;
+    internal bool Begin(ulong current,DateTimeOffset now)
+    {
+        if(character==current && deadline!=default)return false;
+        character=current;
+        deadline=now.AddSeconds(Duration);
+        return true;
+    }
+    internal int Remaining(DateTimeOffset now) => deadline==default ? 0 :
+        Math.Clamp((int)Math.Ceiling((deadline-now).TotalSeconds),0,Duration);
+    internal void Reset(){character=0;deadline=default;}
+}
+
 internal sealed class WorkflowLogoutGate
 {
     private DateTimeOffset? clearSince, sent, rejected;

@@ -12,6 +12,7 @@ public sealed partial class Plugin
         public readonly Dictionary<string,(DateTimeOffset At,Dictionary<string,long> Timers)> WorkshopTimers = new();
         public FleetTour? Run;
         public bool Preparing;
+        public readonly FleetStartWarning Warning=new();
         public DateTimeOffset NextCheck;
         public string Status = "Checking recorded voyage timers";
     }
@@ -57,15 +58,32 @@ public sealed partial class Plugin
         if(!Player.IsLoaded || Player.ContentId==0 || Conditions[ConditionFlag.BoundByDuty] ||
             Conditions[ConditionFlag.InDutyQueue] || Conditions[ConditionFlag.Crafting] || Conditions[ConditionFlag.Gathering] ||
             Conditions[ConditionFlag.TradeOpen] || Conditions[ConditionFlag.Unconscious] || Conditions[ConditionFlag.Casting] ||
-            Conditions[ConditionFlag.MountOrOrnamentTransition])
+            Conditions[ConditionFlag.MountOrOrnamentTransition] || Conditions[ConditionFlag.InCombat] || HelperInCutscene() ||
+            Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
+            Conditions[ConditionFlag.LoggingOut] || VisibleFollowAddon("SelectYesno"))
             reason="Waiting for the current game activity to finish";
         else if(CurrentIndicatorWork(includeWaitingFleet:false) is {} work)
             reason="Waiting for "+work.Label;
         else if(localStorageRunning || WorkflowTravelActive())
             reason="Waiting for storage or travel to finish";
         else
+        {
+            if(watch.Warning.Begin(Player.ContentId,now))
+                PrintEquinox($"Always ON Submarines will start in {FleetStartWarning.Duration} seconds.");
+            var remaining=watch.Warning.Remaining(now);
+            if(remaining>0)
+            {
+                watch.Status=$"{returned} returned · starting in {remaining}s";
+                watch.NextCheck=now.AddSeconds(1);
+                return false;
+            }
             reason=WorkflowWait(now,leaveBell:true);
-        if(reason==null)return true;
+            if(reason==null)return true;
+            watch.Status=$"{returned} returned · {reason}";
+            watch.NextCheck=now.AddSeconds(2);
+            return false;
+        }
+        watch.Warning.Reset();
         watch.Status=$"{returned} returned · {reason}";
         watch.NextCheck=now.AddSeconds(2);
         return false;
@@ -94,12 +112,14 @@ public sealed partial class Plugin
         if (fleetWatch is not {} watch) return;
         if (watch.Pairing != config.PairingKey) { StopFleetWatch(); return; }
         if (watch.Run != null || now < watch.NextCheck || fleetTour != null || fleetRun != null || voyageStart != null) return;
+        if(watch.Preparing) watch.Warning.Reset();
         watch.Preparing = false;
         watch.NextCheck = now.AddSeconds(10);
         var current = CurrentSharedCharacter();
         var person = config.SharedRoster?.People.FirstOrDefault(p => p.Id == watch.PersonId);
         if (!Player.IsLoaded || current == null || person == null || !person.Characters.Any(c => c.Id == current.Id))
         {
+            watch.Warning.Reset();
             watch.Status = "Waiting for the selected person to log in";
             return;
         }
@@ -108,6 +128,7 @@ public sealed partial class Plugin
         var due = WatchReturns(watch,person,index,now,out var next);
         if (due.Count == 0)
         {
+            watch.Warning.Reset();
             watch.Status = next is long time ? "Waiting · next submarine " + VoyageTimer(time) : "Waiting for a recorded voyage return";
             return;
         }
@@ -123,8 +144,10 @@ public sealed partial class Plugin
             if (latest == null) return;
             var start = DateTimeOffset.UtcNow;
             var ready = WatchReturns(watch,latest,fresh,start,out _);
-            if (ready.Count == 0 || !PrepareWatchedFleet(watch,ready.Count,start)) return;
+            if (ready.Count == 0) { watch.Warning.Reset(); return; }
+            if (!PrepareWatchedFleet(watch,ready.Count,start)) return;
             var companies = ready.Select(r => r.Fc).ToHashSet();
+            watch.Warning.Reset();
             StartFleetTour(latest,latest.Characters.Where(c => companies.Contains(c.FcId)),alwaysOn:true);
             if (fleetTour is not {} tour)
             {

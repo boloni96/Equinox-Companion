@@ -20,6 +20,15 @@ internal static class SubmarineVoyageTests
             || SubmarineVoyagePolicy.IsActivityError("date · Sir · Waiting for the next voyage" + SubmarineVoyagePolicy.AlwaysOnMarker))
             throw new Exception("Always ON and error filters must combine and preserve untagged history.");
         var watchNow = DateTimeOffset.FromUnixTimeSeconds(100);
+        var warning=new FleetStartWarning();
+        if(warning.Remaining(watchNow)!=0 || !warning.Begin(1,watchNow) || warning.Remaining(watchNow)!=15 ||
+            warning.Begin(1,watchNow.AddSeconds(5)) || warning.Remaining(watchNow.AddMilliseconds(14999))!=1 ||
+            warning.Remaining(watchNow.AddSeconds(15))!=0 || !warning.Begin(2,watchNow.AddSeconds(15)) ||
+            warning.Remaining(watchNow.AddSeconds(15))!=15)
+            throw new Exception("Warn once per handoff and give a new character the full countdown.");
+        warning.Reset();
+        if(warning.Remaining(watchNow)!=0 || !warning.Begin(2,watchNow))
+            throw new Exception("Interrupted and later fleet runs need a fresh warning.");
         if (!SubmarineVoyagePolicy.WatchReturnDue(95,watchNow,default) ||
             !SubmarineVoyagePolicy.WatchReturnDue(100,watchNow,watchNow) ||
             SubmarineVoyagePolicy.WatchReturnDue(0,watchNow,default) ||

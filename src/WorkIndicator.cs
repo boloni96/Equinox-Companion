@@ -118,7 +118,11 @@ public sealed partial class Plugin
         if((FlightActive||independentSearch!=null||independentPath!=null||independentEntranceForward!=null)&&!independentUserPaused)
             return new("Navigation",independentWalkStatus,IndicatorWalkingCount(),StopIndicatorTravel);
         if(nativeFollowRequested&&followSession.Armed)return new("Following",followStatus,"",()=>StopFollowThem(IndicatorStopReason));
-        if(includeWaitingFleet && fleetWatch is {} watch)return new("Always ON Submarines",watch.Status,"",StopFleetWatch);
+        if(includeWaitingFleet && fleetWatch is {} watch)
+        {
+            var seconds=watch.Warning.Remaining(DateTimeOffset.UtcNow);
+            return new("Always ON Submarines",watch.Status,seconds>0 ? $"{seconds}s" : "",StopFleetWatch);
+        }
         return null;
     }
     private void DrawWorkIndicatorSettings()
