@@ -43,12 +43,37 @@ public sealed partial class Plugin
     private string deliveryItemQuery="";
     private int deliveryPickQuantity=1;
     private DeliveryItem[] deliveryPickBags=[];
+    private sealed record DeliveryDraftRow(string Label,DeliveryItem? Item);
+    private readonly Dictionary<string,(string Text,List<DeliveryDraftRow> Rows)> deliveryDraftRows=[];
+    private List<DeliveryDraftRow> LoadDeliveryRows(string group,string text)
+    {
+        if(deliveryDraftRows.TryGetValue(group,out var draft) && draft.Text==text)return draft.Rows;
+        List<DeliveryDraftRow> rows=[];
+        string Label(DeliveryItem item)=>SearchItemName(item.ItemId)+(item.Hq?" [HQ]":"");
+        if(!string.IsNullOrWhiteSpace(text)){
+            try{
+                foreach(var item in ParseDeliveryItems(text))rows.Add(new(Label(item),item));
+            }catch(InvalidOperationException){
+                // Retain incomplete lines from older editable plans until the user replaces them.
+                foreach(var line in text.Split('\n',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries)){
+                    try{
+                        var item=ParseDeliveryItems(line).Single();
+                        rows.Add(new(Label(item),item));
+                    }catch(InvalidOperationException){rows.Add(new(line,null));}
+                }
+            }
+        }
+        deliveryDraftRows[group]=(text,rows);
+        return rows;
+    }
     private void DrawRoundItemPicker(string group, ref string list)
     {
+        var rows=LoadDeliveryRows(group,list);
+        bool changed=false;
         ImGui.PushID(group);
         ImGui.TextUnformatted(group);
         ImGui.SameLine();
-        if(ImGui.SmallButton("Choose items")){
+        if(ImGui.SmallButton("Add item")){
             deliveryPickBags=ReadItemTradeBags().Where(x=>x.Tradable).GroupBy(x=>(x.Item,x.Hq))
                 .Select(g=>new DeliveryItem(g.Key.Item,g.Key.Hq,g.Sum(x=>x.Quantity))).ToArray();
             deliveryItemQuery="";deliveryPickQuantity=1;ImGui.OpenPopup("Items");
@@ -56,8 +81,8 @@ public sealed partial class Plugin
         if(ImGui.BeginPopup("Items")){
             ImGui.InputTextWithHint("##deliveryItem","Search item name or ID",ref deliveryItemQuery,120);
             ImGui.InputInt("Quantity",ref deliveryPickQuantity);
-            deliveryPickQuantity=Math.Clamp(deliveryPickQuantity,1,999999);
-            string? pick=null;
+            deliveryPickQuantity=Math.Clamp(deliveryPickQuantity,1,MarketShopping.MaxQuantity);
+            DeliveryItem? pick=null;
             bool Matches(string name,uint id)=>name.Contains(deliveryItemQuery,StringComparison.OrdinalIgnoreCase)||id.ToString()==deliveryItemQuery;
             ImGui.BeginChild("Item choices",new System.Numerics.Vector2(360,260));
             ImGui.TextDisabled("Carrier bags");
@@ -65,7 +90,7 @@ public sealed partial class Plugin
                 var name=SearchItemName(item.ItemId);
                 if(!Matches(name,item.ItemId))continue;
                 var label=name+(item.Hq?" [HQ]":"");
-                if(ImGui.Selectable($"{label} · {item.Quantity:N0} in bags##{item.ItemId}-{item.Hq}"))pick=label;
+                if(ImGui.Selectable($"{label} · {item.Quantity:N0} in bags##{item.ItemId}-{item.Hq}"))pick=item with { Quantity=deliveryPickQuantity };
             }
             if(deliveryItemQuery.Trim().Length>0){
                 BuildMarketItemIndex();
@@ -73,18 +98,65 @@ public sealed partial class Plugin
                 if(!marketIndexReady)ImGui.TextDisabled("Loading items…");
                 var sheet=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>(Dalamud.Game.ClientLanguage.English);
                 foreach(var entry in marketItemNames.Where(e=>e.Value>1 && Matches(e.Key,e.Value) && sheet.GetRowOrDefault(e.Value) is { IsUntradable:false }).Take(25)){
-                    if(ImGui.Selectable(entry.Key+"##catalog"+entry.Value))pick=entry.Key;
+                    if(ImGui.Selectable(entry.Key+"##catalog"+entry.Value))pick=new(entry.Value,false,deliveryPickQuantity);
                 }
             }
             ImGui.EndChild();
             if(pick!=null){
-                var line=deliveryPickQuantity+"x "+pick;
-                list=string.IsNullOrWhiteSpace(list)?line:list.TrimEnd()+"\n"+line;
+                var index=rows.FindIndex(r=>r.Item?.ItemId==pick.ItemId && r.Item.Hq==pick.Hq);
+                if(index<0 && rows.Count>=MarketShopping.MaxItems)
+                    deliveryNotice=$"A delivery supports up to {MarketShopping.MaxItems} items.";
+                else if(index>=0 && (long)rows[index].Item!.Quantity+pick.Quantity>MarketShopping.MaxQuantity)
+                    deliveryNotice=$"Combined quantity exceeds {MarketShopping.MaxQuantity:N0}.";
+                else{
+                    var name=SearchItemName(pick.ItemId)+(pick.Hq?" [HQ]":"");
+                    if(index<0)rows.Add(new(name,pick));
+                    else rows[index]=new(name,pick with { Quantity=rows[index].Item!.Quantity+pick.Quantity });
+                    changed=true;
+                }
                 ImGui.CloseCurrentPopup();
             }
             ImGui.EndPopup();
         }
-        ImGui.InputTextMultiline("##items",ref list,8000,new(-1,55));
+        if(rows.Count==0)ImGui.TextDisabled("No items selected.");
+        else if(ImGui.BeginTable("Delivery items",3,ImGuiTableFlags.SizingStretchProp)){
+            ImGui.TableSetupColumn("Item",ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Quantity",ImGuiTableColumnFlags.WidthFixed,100);
+            ImGui.TableSetupColumn("##actions",ImGuiTableColumnFlags.WidthFixed,65);
+            ImGui.TableHeadersRow();
+            int remove=-1;
+            for(int i=0;i<rows.Count;i++){
+                var row=rows[i];
+                ImGui.PushID(i);
+                ImGui.TableNextRow();ImGui.TableNextColumn();
+                if(row.Item is {} item){
+                    var icon=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(item.ItemId)?.Icon??0;
+                    if(icon>0 && Textures.GetFromGameIcon(icon).GetWrapOrDefault() is {} image){
+                        ImGui.Image(image.Handle,new System.Numerics.Vector2(ImGui.GetTextLineHeight()));
+                        ImGui.SameLine();
+                    }
+                    DrawOrganizerItemName(item.ItemId,row.Label);
+                    ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);
+                    int quantity=item.Quantity;
+                    if(ImGui.InputInt("##quantity",ref quantity,0,0)){
+                        rows[i]=row with { Item=item with { Quantity=Math.Clamp(quantity,1,MarketShopping.MaxQuantity) } };
+                        changed=true;
+                    }
+                }else{
+                    ImGui.TextWrapped(row.Label);
+                    ImGui.TableNextColumn();ImGui.TextDisabled("Reselect item");
+                }
+                ImGui.TableNextColumn();
+                if(ImGui.SmallButton("Remove"))remove=i;
+                ImGui.PopID();
+            }
+            ImGui.EndTable();
+            if(remove>=0){rows.RemoveAt(remove);changed=true;}
+        }
+        if(changed){
+            list=string.Join("\n",rows.Select(r=>r.Item is {} item ? $"{item.Quantity}x {r.Label}" : r.Label));
+            deliveryDraftRows[group]=(list,rows);
+        }
         ImGui.PopID();
     }
 

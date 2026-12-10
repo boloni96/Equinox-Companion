@@ -62,8 +62,8 @@ public sealed partial class Plugin
             DeliveryCharacterPicker("Supplier",ref deliverySource);DeliveryCharacterPicker("Recipient",ref deliveryRecipient);DeliveryCharacterPicker("Intermediary (same-account deliveries)",ref deliveryIntermediary);
             DeliveryHousePicker("Fallback meeting house",ref deliveryPreferred,false);DeliveryHousePicker("Materia fallback house",ref deliveryMateria,true);
             ImGui.TextWrapped("House priority: supplier, intermediary, recipient, then fallback. Cross-region handoffs use Materia houses. The chosen address is shared by both clients.");
-            ImGui.InputTextMultiline("Items · e.g. 8x Potting Soil",ref deliveryItemsText,8000,new Vector2(-1,85));
-            ImGui.TextDisabled("Exact NQ quantities · tradable items only · put supplies in bags before departure.");
+            DrawRoundItemPicker("Items",ref deliveryItemsText);
+            ImGui.TextDisabled("Put the selected items in the supplier’s bags before departure.");
             if(ImGui.Button("Create shared delivery")){
                 try{var items=ParseDeliveryItems(deliveryItemsText);
                     DeliveryPost(new{type="create",plan=new{source=deliverySource,recipient=deliveryRecipient,intermediary=deliveryIntermediary,preferredHouse=deliveryPreferred,materiaHouse=deliveryMateria,items}});
