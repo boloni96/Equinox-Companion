@@ -35,9 +35,9 @@ public sealed partial class Plugin
         var owner=Player.IsLoaded?Player.ContentId:0;
         if(owner!=itemTradeBagOwner){itemTradeBagOwner=owner;itemTradeSelection.Clear();itemTradeBags=[];itemTradeBagRefresh=default;}
         try{if(!TraderRunning&&DateTimeOffset.UtcNow>=itemTradeBagRefresh)RefreshItemTradePicker();}catch(Exception e){gilTradeNotice=e.Message;itemTradeBagRefresh=DateTimeOffset.UtcNow.AddSeconds(2);}
-        if(ImGui.BeginTable("TradeItemFilters",2,ImGuiTableFlags.SizingStretchSame)){
-            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##TradeItemSearch","Search bag items…",ref itemTradeSearch,80);
-            ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);DrawStorageCategoryPicker("##TradeItemCategories",itemTradeCategories,"All categories");
+        if(ImGui.BeginTable("TradeItemFilters", 2, ImGuiTableFlags.SizingFixedFit)){
+            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.InputTextWithHint("##TradeItemSearch","Search bag items…",ref itemTradeSearch,80);
+            ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);DrawStorageCategoryPicker("##TradeItemCategories",itemTradeCategories,"All categories");
             ImGui.EndTable();
         }
         if(ImGui.SmallButton("Organizer list")){try{LoadOrganizerTradeItems();}catch(Exception e){gilTradeNotice=e.Message;}}
@@ -53,8 +53,8 @@ public sealed partial class Plugin
         ImGui.TextDisabled($"{itemTradeSelection.Count} selected · {itemTradeSelection.Values.Sum():N0} items");
         MarketHelp("Only tradable copies in your bags and crystals. HQ and NQ are separate. Shift-hover an item to select it; Alt-hover to deselect. Each trade contains at most five stacks. Review quantities; nothing moves until Send items.");
         var height=Math.Max(90,Math.Min(260,ImGui.GetContentRegionAvail().Y-100));
-        if(ImGui.BeginTable("TradeBagItems",3,ImGuiTableFlags.ScrollY|ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingStretchProp,new(0,height))){
-            ImGui.TableSetupColumn("Item",ImGuiTableColumnFlags.WidthStretch);ImGui.TableSetupColumn("Have",ImGuiTableColumnFlags.WidthFixed,45);ImGui.TableSetupColumn("Send",ImGuiTableColumnFlags.WidthFixed,80);ImGui.TableSetupScrollFreeze(0,1);ImGui.TableHeadersRow();
+        if(ImGui.BeginTable("TradeBagItems", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollX, new(0,height))){
+            ImGui.TableSetupColumn("Item");ImGui.TableSetupColumn("Have");ImGui.TableSetupColumn("Send");ImGui.TableSetupScrollFreeze(0,1);ImGui.TableHeadersRow();
             foreach(var row in rows){ImGui.PushID(row.Key.Item+":"+row.Key.Hq);ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.BeginGroup();var selected=itemTradeSelection.ContainsKey(row.Key);
                 if(ImGui.Checkbox("##Selected",ref selected)){if(selected)itemTradeSelection[row.Key]=row.Count;else itemTradeSelection.Remove(row.Key);}ImGui.SameLine();
                 var iconSize=ImGui.GetTextLineHeight()+4;var iconId=itemTradeIcons.GetValueOrDefault(row.Key.Item);
@@ -64,7 +64,7 @@ public sealed partial class Plugin
                 if(!TraderRunning&&ImGui.IsItemHovered()&&!ImGui.GetIO().WantTextInput){if(ImGui.GetIO().KeyShift&&!ImGui.GetIO().KeyAlt)itemTradeSelection.TryAdd(row.Key,row.Count);else if(ImGui.GetIO().KeyAlt&&!ImGui.GetIO().KeyShift)itemTradeSelection.Remove(row.Key);}
                 selected=itemTradeSelection.ContainsKey(row.Key);
                 ImGui.TableNextColumn();ImGui.TextUnformatted(row.Count.ToString());ImGui.TableNextColumn();ImGui.BeginDisabled(!selected);
-                var qty=itemTradeSelection.GetValueOrDefault(row.Key);ImGui.SetNextItemWidth(-1);if(ImGui.InputInt("##Quantity",ref qty,0,0))itemTradeSelection[row.Key]=Math.Clamp(qty,1,row.Count);ImGui.EndDisabled();ImGui.PopID();
+                var qty=itemTradeSelection.GetValueOrDefault(row.Key);ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);if(ImGui.InputInt("##Quantity",ref qty,0,0))itemTradeSelection[row.Key]=Math.Clamp(qty,1,row.Count);ImGui.EndDisabled();ImGui.PopID();
             }ImGui.EndTable();
         }
     }

@@ -119,10 +119,10 @@ public sealed partial class Plugin
             ImGui.EndPopup();
         }
         if(rows.Count==0)ImGui.TextDisabled("No items selected.");
-        else if(ImGui.BeginTable("Delivery items",3,ImGuiTableFlags.SizingStretchProp)){
-            ImGui.TableSetupColumn("Item",ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn("Quantity",ImGuiTableColumnFlags.WidthFixed,100);
-            ImGui.TableSetupColumn("##actions",ImGuiTableColumnFlags.WidthFixed,65);
+        else if(ImGui.BeginTable("Delivery items", 3, ImGuiTableFlags.SizingFixedFit)){
+            ImGui.TableSetupColumn("Item");
+            ImGui.TableSetupColumn("Quantity");
+            ImGui.TableSetupColumn("##actions");
             ImGui.TableHeadersRow();
             int remove=-1;
             for(int i=0;i<rows.Count;i++){
@@ -136,7 +136,7 @@ public sealed partial class Plugin
                         ImGui.SameLine();
                     }
                     DrawOrganizerItemName(item.ItemId,row.Label);
-                    ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);
+                    ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*5);
                     int quantity=item.Quantity;
                     if(ImGui.InputInt("##quantity",ref quantity,0,0)){
                         rows[i]=row with { Item=item with { Quantity=Math.Clamp(quantity,1,MarketShopping.MaxQuantity) } };
@@ -258,7 +258,7 @@ public sealed partial class Plugin
             if (ImGui.SmallButton("Clear")) roundRecipients.ExceptWith(group.Select(c => c.Id));
             if (ImGui.TreeNode("Choose characters"))
             {
-                if(ImGui.BeginTable("Recipient companies",3,ImGuiTableFlags.Resizable|ImGuiTableFlags.RowBg)){
+                if(ImGui.BeginTable("Recipient companies", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg)){
                     ImGui.TableSetupColumn("Character / World");
                     ImGui.TableSetupColumn("Free Company");
                     ImGui.TableSetupColumn("FC master");

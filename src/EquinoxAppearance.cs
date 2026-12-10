@@ -15,6 +15,9 @@ internal readonly struct EquinoxAppearance : IDisposable
     [
         (ImGuiCol.Text, Ink(0xe5edf7)), (ImGuiCol.TextDisabled, Ink(0xa5b5c9)),
         (ImGuiCol.WindowBg, Ink(0x0d1724)), (ImGuiCol.ChildBg, Ink(0x0d1724)),
+        (ImGuiCol.TableHeaderBg, Ink(0x1f4264)), (ImGuiCol.TableBorderStrong, Ink(0x6589b0)),
+        (ImGuiCol.TableBorderLight, Ink(0x2d4056)), (ImGuiCol.TableRowBg, Ink(0x0d1724)),
+        (ImGuiCol.TableRowBgAlt, Ink(0x142437)),
         (ImGuiCol.PopupBg, Ink(0x122030)), (ImGuiCol.Border, Ink(0x6589b0)),
         (ImGuiCol.TitleBg, Ink(0x101c2b)), (ImGuiCol.TitleBgActive, Ink(0x1a2c40)),
         (ImGuiCol.TitleBgCollapsed, Ink(0x101c2b)),

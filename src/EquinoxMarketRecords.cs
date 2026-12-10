@@ -14,11 +14,11 @@ public sealed partial class Plugin
         if(rows.Any(x=>x.Gross.HasValue&&x.Id.StartsWith("inferred:",StringComparison.Ordinal)))ImGui.TextDisabled("Gold gross values: last observed listing price · hover for evidence");
         MarketPaging(rows.Length);
         if(!BeginMarketRecords("marketSales",5))return;
-        ImGui.TableSetupColumn("Item",ImGuiTableColumnFlags.WidthStretch,2.8f);
-        ImGui.TableSetupColumn("Retainer",ImGuiTableColumnFlags.WidthStretch,1.7f);
-        ImGui.TableSetupColumn("Qty",ImGuiTableColumnFlags.WidthFixed,ImGui.GetFontSize()*2.5f);
-        ImGui.TableSetupColumn("Gross gil",ImGuiTableColumnFlags.WidthFixed,ImGui.GetFontSize()*6);
-        ImGui.TableSetupColumn("Net gil",ImGuiTableColumnFlags.WidthFixed,ImGui.GetFontSize()*6);
+        ImGui.TableSetupColumn("Item");
+        ImGui.TableSetupColumn("Retainer");
+        ImGui.TableSetupColumn("Qty");
+        ImGui.TableSetupColumn("Gross gil");
+        ImGui.TableSetupColumn("Net gil");
         ImGui.TableHeadersRow();
         foreach(var x in rows.Skip(marketPage*80).Take(80)){
             ImGui.PushID(x.CharacterId+":"+x.Id);ImGui.TableNextRow();ImGui.TableNextColumn();
@@ -50,10 +50,10 @@ public sealed partial class Plugin
         if(rows.Length==0){ImGui.TextDisabled("No purchases match these filters.");return;}
         MarketPaging(rows.Length);
         if(!BeginMarketRecords("marketSpending",4))return;
-        ImGui.TableSetupColumn("Item",ImGuiTableColumnFlags.WidthStretch,2.8f);
-        ImGui.TableSetupColumn("Character",ImGuiTableColumnFlags.WidthStretch,1.7f);
-        ImGui.TableSetupColumn("Qty",ImGuiTableColumnFlags.WidthFixed,ImGui.GetFontSize()*2.5f);
-        ImGui.TableSetupColumn("Total gil",ImGuiTableColumnFlags.WidthFixed,ImGui.GetFontSize()*6);
+        ImGui.TableSetupColumn("Item");
+        ImGui.TableSetupColumn("Character");
+        ImGui.TableSetupColumn("Qty");
+        ImGui.TableSetupColumn("Total gil");
         ImGui.TableHeadersRow();
         foreach(var x in rows.Skip(marketPage*80).Take(80)){
             ImGui.PushID(x.CharacterId+":"+x.Id);ImGui.TableNextRow();ImGui.TableNextColumn();
@@ -79,11 +79,11 @@ public sealed partial class Plugin
         MarketPaging(rows.Length);
         var wide=ImGui.GetContentRegionAvail().X>=ImGui.GetFontSize()*38;
         if(!BeginMarketRecords("marketChanges"+(wide?"Wide":"Compact"),wide?5:4))return;
-        ImGui.TableSetupColumn("Item",ImGuiTableColumnFlags.WidthStretch,2.8f);
-        ImGui.TableSetupColumn("Retainer",ImGuiTableColumnFlags.WidthStretch,1.7f);
-        if(wide)ImGui.TableSetupColumn("Before",ImGuiTableColumnFlags.WidthFixed,ImGui.GetFontSize()*6);
-        ImGui.TableSetupColumn("Price",ImGuiTableColumnFlags.WidthFixed,ImGui.GetFontSize()*6);
-        ImGui.TableSetupColumn("Result",ImGuiTableColumnFlags.WidthFixed,ImGui.GetFontSize()*6);
+        ImGui.TableSetupColumn("Item");
+        ImGui.TableSetupColumn("Retainer");
+        if(wide)ImGui.TableSetupColumn("Before");
+        ImGui.TableSetupColumn("Price");
+        ImGui.TableSetupColumn("Result");
         ImGui.TableHeadersRow();
         var index=marketPage*80;
         foreach(var x in rows.Skip(index).Take(80)){

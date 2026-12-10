@@ -142,9 +142,9 @@ public sealed partial class Plugin
     private void DrawSubmarinesContents(bool showShortcut)
     {
         var iconSize = ImGui.GetFrameHeightWithSpacing() * 2f;
-        if (showShortcut && ImGui.BeginTable("##submarine-header", 2, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX))
+        if (showShortcut && ImGui.BeginTable("##submarine-header", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.NoPadOuterX))
         {
-            ImGui.TableSetupColumn("Controls", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Controls");
             ImGui.TableSetupColumn("Shortcut", ImGuiTableColumnFlags.WidthFixed, iconSize);
             ImGui.TableNextColumn();
             DrawSubmarineHeaderControls();

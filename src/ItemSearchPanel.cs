@@ -96,12 +96,12 @@ public sealed partial class Plugin
         var activeFilters=(itemLocationFilter>0?1:0)+(itemQualityFilter>0?1:0)+(itemFreshnessFilter>0?1:0)+(itemWorld.Length>0?1:0);
         if(ImGui.CollapsingHeader("Filters"+(activeFilters>0?$" · {activeFilters} active":"")+"###item-filters"))
         {
-            if(ImGui.BeginTable("item-filter-grid",2,ImGuiTableFlags.SizingStretchSame))
+            if(ImGui.BeginTable("item-filter-grid", 2, ImGuiTableFlags.SizingFixedFit))
             {
-                ImGui.TableNextColumn();ImGui.TextDisabled("Location");ImGui.SetNextItemWidth(-1);ImGui.Combo("###location",ref itemLocationFilter,ItemLocationNames,ItemLocationNames.Length);
-                ImGui.TableNextColumn();ImGui.TextDisabled("Quality");ImGui.SetNextItemWidth(-1);ImGui.Combo("###quality",ref itemQualityFilter,new[]{"Any quality","NQ","HQ","Not recorded"},4);
-                ImGui.TableNextColumn();ImGui.TextDisabled("Last checked");ImGui.SetNextItemWidth(-1);ImGui.Combo("###checked",ref itemFreshnessFilter,new[]{"Any time","Last 24 hours","Last 7 days","Last 30 days"},4);
-                ImGui.TableNextColumn();ImGui.TextDisabled("World");ImGui.SetNextItemWidth(-1);
+                ImGui.TableNextColumn();ImGui.TextDisabled("Location");ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.Combo("###location",ref itemLocationFilter,ItemLocationNames,ItemLocationNames.Length);
+                ImGui.TableNextColumn();ImGui.TextDisabled("Quality");ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.Combo("###quality",ref itemQualityFilter,new[]{"Any quality","NQ","HQ","Not recorded"},4);
+                ImGui.TableNextColumn();ImGui.TextDisabled("Last checked");ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.Combo("###checked",ref itemFreshnessFilter,new[]{"Any time","Last 24 hours","Last 7 days","Last 30 days"},4);
+                ImGui.TableNextColumn();ImGui.TextDisabled("World");ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);
                 if(ImGui.BeginCombo("###item-world",itemWorld.Length>0?itemWorld:"All worlds")){if(ImGui.Selectable("All worlds",itemWorld==""))itemWorld="";foreach(var world in (config.SharedRoster?.People??[]).SelectMany(p=>p.Characters).Select(c=>c.World).Distinct().Order())if(ImGui.Selectable(world,itemWorld==world))itemWorld=world;ImGui.EndCombo();}
                 ImGui.EndTable();
             }
@@ -130,12 +130,12 @@ public sealed partial class Plugin
         var accounts=scopePerson.Characters.GroupBy(c=>c.AccountId).ToArray();
 
         var scopeChars=scopePerson.Characters.Where(c=>itemCurrentOnly?c.Id==loggedCharacter?.Id:itemAccount==""||string.Equals(c.Account,itemAccount,StringComparison.OrdinalIgnoreCase)).Where(c=>itemWorld==""||c.World==itemWorld).ToArray();
-        if(ImGui.BeginTable("item-scope-grid",2,ImGuiTableFlags.SizingStretchSame))
+        if(ImGui.BeginTable("item-scope-grid", 2, ImGuiTableFlags.SizingFixedFit))
         {
-            ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);ImGui.BeginDisabled(itemCurrentOnly);
+            ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.BeginDisabled(itemCurrentOnly);
             if(ImGui.BeginCombo("###account",itemAccount.Length>0?itemAccount:"All accounts"))
             {if(ImGui.Selectable("All accounts",itemAccount==""))itemAccount="";foreach(var a in accounts)if(ImGui.Selectable(a.First().Account+"###"+a.Key,string.Equals(itemAccount,a.First().Account,StringComparison.OrdinalIgnoreCase)))itemAccount=a.First().Account;ImGui.EndCombo();}
-            ImGui.EndDisabled();ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);ImGui.BeginDisabled(itemCurrentOnly);
+            ImGui.EndDisabled();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.BeginDisabled(itemCurrentOnly);
             if(ImGui.BeginCombo("###character",people.SelectMany(p=>p.Characters).FirstOrDefault(c=>c.Id==itemCharacter)?.Name??"All characters"))
             {if(ImGui.Selectable("All characters",itemCharacter==""))itemCharacter="";foreach(var c in scopeChars)if(ImGui.Selectable(c.Name+" @ "+c.World+"###"+c.Id,itemCharacter==c.Id))itemCharacter=c.Id;ImGui.EndCombo();}
             ImGui.EndDisabled();ImGui.EndTable();

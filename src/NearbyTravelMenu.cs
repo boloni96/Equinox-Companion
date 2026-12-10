@@ -145,7 +145,7 @@ public sealed partial class Plugin
             if(nearbyHoverMenu=="World"){
                     EnsureBidWorlds();var region=TravelRegion(Player.CurrentWorld.RowId);
                     var groups=bidWorlds!.Where(w=>w.Region==region).GroupBy(w=>w.Dc).OrderBy(g=>g.Key).ToArray();
-                    if(groups.Length>0&&ImGui.BeginTable("NearbyWorlds",groups.Length,ImGuiTableFlags.BordersInnerV)){
+                    if(groups.Length>0&&ImGui.BeginTable("NearbyWorlds", groups.Length, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.BordersInnerV)){
                         foreach(var group in groups){ImGui.TableNextColumn();ImGui.TextDisabled(group.Key);
                             foreach(var world in group){
                                 if(world.Id==Player.HomeWorld.RowId){
@@ -200,7 +200,7 @@ public sealed partial class Plugin
                 }
                 if(nearbyHoverMenu=="Housing"){
                     ImGui.TextUnformatted(housingDistrict);
-                    if(ImGui.BeginTable("NearbyWards",5)){
+                    if(ImGui.BeginTable("NearbyWards", 5, ImGuiTableFlags.SizingFixedFit)){
                         for(var ward=1;ward<=30;ward++){
                             ImGui.TableNextColumn();
                             if(ImGui.Selectable("Ward "+ward)&&TargetWithinInteractionRange(source))

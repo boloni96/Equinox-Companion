@@ -31,12 +31,12 @@ public sealed partial class Plugin
         }
         if(plan.Protected.Length>0){ImGui.TextDisabled($"{plan.Protected.Length} protected items");MarketHelp("Protected items are excluded from Entrust. The imported protection snapshot is unchanged by withdrawal.");}
         ImGui.BeginChild("EntrustSelectionItems",new(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-8)),false);
-        if(ImGui.BeginTable("EntrustSelection",3,ImGuiTableFlags.RowBg|ImGuiTableFlags.ScrollY|ImGuiTableFlags.Resizable)){
-            ImGui.TableSetupColumn("Item",ImGuiTableColumnFlags.WidthStretch);ImGui.TableSetupColumn("Keep",ImGuiTableColumnFlags.WidthFixed,85);ImGui.TableSetupColumn("",ImGuiTableColumnFlags.WidthFixed,25);ImGui.TableHeadersRow();
+        if(ImGui.BeginTable("EntrustSelection", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX)){
+            ImGui.TableSetupColumn("Item");ImGui.TableSetupColumn("Keep");ImGui.TableSetupColumn("");ImGui.TableHeadersRow();
             var rows=FilteredPlanItems();var rowHeight=Math.Max(ImGui.GetFrameHeight(),ImGui.GetTextLineHeight()+4)+ImGui.GetStyle().CellPadding.Y*2;var clip=ImGui.ImGuiListClipper();clip.Begin(rows.Length,rowHeight);while(clip.Step())for(var index=clip.DisplayStart;index<clip.DisplayEnd;index++){var e=rows[index];
                 ImGui.PushID((int)e.ItemId);ImGui.TableNextRow(ImGuiTableRowFlags.None,rowHeight);ImGui.TableNextColumn();DrawRetrievalIcon(e.ItemId);ImGui.TextUnformatted(e.Name);
                 if(plan.Protected.Contains(e.ItemId)){ImGui.SameLine();ImGui.TextDisabled("(protected)");}
-                ImGui.TableNextColumn();var keep=plan.Keep.GetValueOrDefault(e.ItemId);ImGui.SetNextItemWidth(-1);
+                ImGui.TableNextColumn();var keep=plan.Keep.GetValueOrDefault(e.ItemId);ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);
                 if(ImGui.InputInt("##Keep",ref keep)){plan.Keep[e.ItemId]=Math.Clamp(keep,0,RetainerRetrieval.MaxQuantity);if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}
                 ImGui.TableNextColumn();if(ImGui.SmallButton("×")){retrievalItems=retrievalItems.Where(x=>x.ItemId!=e.ItemId).ToArray();retrievalSelected.Remove(e.ItemId);if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}ImGui.PopID();
             }clip.End();clip.Destroy();ImGui.EndTable();

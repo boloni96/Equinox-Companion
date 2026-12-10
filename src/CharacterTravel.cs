@@ -121,8 +121,8 @@ public sealed partial class Plugin
  {
   if(showHouses&&CharacterHouseIconCount(character)>0){
    var stack=ImGui.GetContentRegionAvail().X<ImGui.GetFontSize()*27;
-   if(ImGui.BeginTable("character-travel-actions",2,ImGuiTableFlags.SizingFixedFit)){
-    ImGui.TableSetupColumn("Character",ImGuiTableColumnFlags.WidthStretch);
+   if(ImGui.BeginTable("character-travel-actions", 2, ImGuiTableFlags.SizingFixedFit)){
+    ImGui.TableSetupColumn("Character");
     ImGui.TableSetupColumn("Houses",ImGuiTableColumnFlags.WidthFixed,CharacterHouseIconWidth(character,stack));
     ImGui.TableNextRow();ImGui.TableNextColumn();DrawCharacterTravel(character,false);
     ImGui.TableNextColumn();DrawCharacterHouseIcons(character,false,stack);ImGui.EndTable();

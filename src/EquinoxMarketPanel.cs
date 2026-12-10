@@ -250,7 +250,7 @@ public sealed partial class Plugin
     }
     private static bool BeginMarketRecords(string id,int columns)
     {
-        if(!ImGui.BeginTable(id,columns,ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerH|ImGuiTableFlags.SizingStretchProp|ImGuiTableFlags.Resizable|ImGuiTableFlags.ScrollY,new Vector2(0,Math.Max(1,ImGui.GetContentRegionAvail().Y))))return false;
+        if(!ImGui.BeginTable(id, columns, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX, new Vector2(0,Math.Max(1,ImGui.GetContentRegionAvail().Y))))return false;
         ImGui.TableSetupScrollFreeze(0,1);return true;
     }
     private void MarketItemName(uint id,string name,bool hq,string help)
@@ -349,12 +349,12 @@ public sealed partial class Plugin
             MarketRetainerHover(r);
             if(!open)continue;
             var wide=ImGui.GetContentRegionAvail().X>=ImGui.GetFontSize()*38;
-            if(ImGui.BeginTable("selling-"+r.Id+(wide?"Wide":"Compact"),wide?5:4,ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerH|ImGuiTableFlags.SizingStretchProp|ImGuiTableFlags.Resizable)){
-                ImGui.TableSetupColumn("Item",ImGuiTableColumnFlags.WidthStretch,3);
-                ImGui.TableSetupColumn("Qty",ImGuiTableColumnFlags.WidthFixed,ImGui.GetFontSize()*2.5f);
-                ImGui.TableSetupColumn("Each",ImGuiTableColumnFlags.WidthFixed,ImGui.GetFontSize()*6);
-                ImGui.TableSetupColumn("Suggested",ImGuiTableColumnFlags.WidthFixed,ImGui.GetFontSize()*6);
-                if(wide)ImGui.TableSetupColumn("Status",ImGuiTableColumnFlags.WidthStretch,1);
+            if(ImGui.BeginTable("selling-"+r.Id+(wide?"Wide":"Compact"), wide?5:4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH)){
+                ImGui.TableSetupColumn("Item");
+                ImGui.TableSetupColumn("Qty");
+                ImGui.TableSetupColumn("Each");
+                ImGui.TableSetupColumn("Suggested");
+                if(wide)ImGui.TableSetupColumn("Status");
                 ImGui.TableHeadersRow();
                 foreach(var x in rows){var decision=ReviewFor(r.Id,x.Slot);ImGui.PushID($"{r.Id}/{x.Slot}");
                     ImGui.TableNextRow();ImGui.TableNextColumn();
@@ -386,8 +386,8 @@ public sealed partial class Plugin
             var character=group.First();ImGui.Separator();
             MarketCharacterHeading(character);
             DrawMarketCharacterAction(character,group.ToArray());
-            if(!ImGui.BeginTable("retainers-"+group.Key,4,ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerH|ImGuiTableFlags.SizingStretchProp|ImGuiTableFlags.Resizable))continue;
-            ImGui.TableSetupColumn("Retainer");ImGui.TableSetupColumn("Selling",ImGuiTableColumnFlags.WidthStretch,1.6f);ImGui.TableSetupColumn("Asking value");ImGui.TableSetupColumn("Visit");ImGui.TableHeadersRow();
+            if(!ImGui.BeginTable("retainers-"+group.Key, 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH))continue;
+            ImGui.TableSetupColumn("Retainer");ImGui.TableSetupColumn("Selling");ImGui.TableSetupColumn("Asking value");ImGui.TableSetupColumn("Visit");ImGui.TableHeadersRow();
             foreach(var r in group){
                 var states=r.Stock.Select(x=>ReviewFor(r.Id,x.Slot)).ToArray();
                 var updates=states.Count(x=>x.NeedsAttention);var unknown=states.Count(x=>x.Status==SellerStatus.Unknown);

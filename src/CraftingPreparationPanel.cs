@@ -62,7 +62,7 @@ public sealed partial class Plugin
         ImGui.EndDisabled();if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("Send missing raw materials and quantities. Updates matching items; keeps other shopping entries.");
         ImGui.EndDisabled();DrawRetrievalArtisanExport();
         ImGui.TextDisabled($"{p.Steps.Length} recipes to craft · {p.Withdraw.Length} items to withdraw · {p.Missing.Length} ingredient shortages");
-        if(!ImGui.BeginTable("Preparation",6,ImGuiTableFlags.BordersInnerV|ImGuiTableFlags.RowBg|ImGuiTableFlags.ScrollY,new Vector2(0,Math.Max(100,ImGui.GetContentRegionAvail().Y))))return;
+        if(!ImGui.BeginTable("Preparation", 6, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX, new Vector2(0,Math.Max(100,ImGui.GetContentRegionAvail().Y))))return;
         foreach(var title in new[]{"Item / use","Required","Bags used","Retainers used","To craft","Still missing"})ImGui.TableSetupColumn(title);
         ImGui.TableSetupScrollFreeze(0,1);ImGui.TableHeadersRow();
         IEnumerable<PreparationRow> rows=p.Rows;

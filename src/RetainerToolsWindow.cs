@@ -110,9 +110,9 @@ public sealed partial class Plugin
         MarketHelp("Total = required by this plan. Bags = counted towards withdrawal. Withdraw = still needed. Hover an item for recorded retainer stock and missing quantities. Entrust uses Total, limited to what you hold.");
         if(retrievalPreview.Length==0){ImGui.TextDisabled("Choose a plan or add items in Edit.");return;}
         var height=Math.Min(8,retrievalPreview.Length)*(ImGui.GetTextLineHeight()+7)+ImGui.GetFrameHeight()+8;
-        if(ImGui.BeginTable("ToolbarMaterials",4,ImGuiTableFlags.ScrollY|ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerH,new Vector2(430,height))){
-            ImGui.TableSetupColumn("Item",ImGuiTableColumnFlags.WidthStretch);
-            foreach(var title in new[]{"Total","Bags","Withdraw"})ImGui.TableSetupColumn(title,ImGuiTableColumnFlags.WidthFixed,55);
+        if(ImGui.BeginTable("ToolbarMaterials", 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollX, new Vector2(430,height))){
+            ImGui.TableSetupColumn("Item");
+            foreach(var title in new[]{"Total","Bags","Withdraw"})ImGui.TableSetupColumn(title);
             ImGui.TableSetupScrollFreeze(0,1);ImGui.TableHeadersRow();
             foreach(var row in retrievalPreview){
                 ImGui.TableNextRow();ImGui.TableNextColumn();DrawRetrievalIcon(row.ItemId);ImGui.TextUnformatted(row.Name);

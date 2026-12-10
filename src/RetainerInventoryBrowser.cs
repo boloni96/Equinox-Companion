@@ -34,12 +34,12 @@ public sealed partial class Plugin
     private void DrawRetrievalBrowse()
     {
         if(browseOwner!=Player.ContentId){browseOwner=Player.ContentId;browseSelected.Clear();browseSource=null;browseDirty=true;}
-        if(ImGui.BeginTable("BrowseFilters",2,ImGuiTableFlags.SizingStretchSame)){
-            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);
+        if(ImGui.BeginTable("BrowseFilters", 2, ImGuiTableFlags.SizingFixedFit)){
+            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);
             if(ImGui.InputTextWithHint("##InventorySearch","Search inventory…",ref retrievalBrowseSearch,100))browseDirty=true;
-            ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);
+            ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);
             if(DrawStorageCategoryPicker("##InventoryCategories",browseCategories,browseAllCategories?"All categories":"None selected")){browseAllCategories=false;browseDirty=true;}
-            ImGui.TableNextRow();ImGui.TableNextColumn();var quality=(int)retrievalQuality;ImGui.SetNextItemWidth(-1);
+            ImGui.TableNextRow();ImGui.TableNextColumn();var quality=(int)retrievalQuality;ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);
             if(ImGui.Combo("##BrowseQuality",ref quality,"Any quality\0NQ only\0HQ only\0")){retrievalQuality=(RetrievalQuality)quality;retrievalPreviewDirty=true;}
             ImGui.TableNextColumn();DrawWithdrawTradableOption();ImGui.EndTable();
         }
@@ -96,7 +96,7 @@ public sealed partial class Plugin
     }
     private void DrawInventoryBrowseRows(BrowseRow[] rows,string key)
     {
-        if(!ImGui.BeginTable("Inventory##"+key,4,ImGuiTableFlags.RowBg|ImGuiTableFlags.Resizable))return;
+        if(!ImGui.BeginTable("Inventory##"+key, 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg))return;
         foreach(var title in new[]{"Item · select","Retainer stock","Bags at refresh","Holder"})ImGui.TableSetupColumn(title);ImGui.TableHeadersRow();
         var rowHeight=Math.Max(ImGui.GetFrameHeight(),ImGui.GetTextLineHeight()+4)+ImGui.GetStyle().CellPadding.Y*2;
         var clip=ImGui.ImGuiListClipper();clip.Begin(rows.Length,rowHeight);
