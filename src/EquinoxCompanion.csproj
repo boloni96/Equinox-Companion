@@ -1,6 +1,6 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
-    <Version>0.5.1.818</Version>
+    <Version>0.5.1.819</Version>
     <Author>Boloni</Author>
     <Name>Equinox Companion</Name>
     <Punchline>Your shared characters, estates, collections and timers.</Punchline>
@@ -11,6 +11,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup><Content Include="SUBMARINE-TRACKER-NOTICE.txt" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="garden-art/assets/submarines/journal-builds.png" CopyToOutputDirectory="PreserveNewest" /><EmbeddedResource Include="submarine-art.json" LogicalName="Equinox.submarine-art.json" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="submarine-loot.json" LogicalName="Equinox.submarine-loot.json" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="emote-bar-data.json" LogicalName="Equinox.emote-bar-data.json" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="event-vendors.json" LogicalName="Equinox.event-vendors.json" /></ItemGroup>

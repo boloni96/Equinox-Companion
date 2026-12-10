@@ -38,13 +38,12 @@ public sealed partial class Plugin
 
     private FleetView? fleetHoverView;
     private readonly Dictionary<string,(string Location,string Master,string Members)> fleetHoverCards=[];
-    private void DrawFleetTimerHover(FleetView view,FleetTimerRow row,bool showTime)
+    private (string Location,string Master,string Members) FleetOwnerCard(FleetView view,FleetTimerRow row)
     {
-        if(!ImGui.IsItemHovered())return;
         if(!ReferenceEquals(view,fleetHoverView)){fleetHoverView=view;fleetHoverCards.Clear();}
         if(!fleetHoverCards.TryGetValue(row.Fc,out var card)){
             var owner=view.Roster is {} roster?SharedHousePresentation.ResolveFleetOwner(roster,row.Fc,row.World,row.Company):null;
-            var location=string.Join(" · ",new[]{row.Company,row.World,owner?.Person,owner?.Account}.Where(v=>!string.IsNullOrWhiteSpace(v)));
+            var location=string.Join(" · ",new[]{row.Company,row.World,owner?.Person??"Owner unverified",owner?.Account??"Account unverified"}.Where(v=>!string.IsNullOrWhiteSpace(v)));
             var members=(view.Roster?.People??[]).SelectMany(p=>p.Characters.Where(c=>c.FcMember!=false && c.FcId==row.Fc &&
                 c.World==row.World && !string.Equals(c.Name.Trim(),owner?.Name,StringComparison.OrdinalIgnoreCase))
                 .Select(c=>(Floater:SharedCharacterGrouping.Group(c)=="Floaters",c.Name,Person:p.Name,c.Account)))
@@ -54,6 +53,12 @@ public sealed partial class Plugin
                 string.Join("\n",members));
             fleetHoverCards[row.Fc]=card;
         }
+        return card;
+    }
+    private void DrawFleetTimerHover(FleetView view,FleetTimerRow row,bool showTime)
+    {
+        if(!ImGui.IsItemHovered())return;
+        var card=FleetOwnerCard(view,row);
         ImGui.BeginTooltip();
         if(GoddessAppearance)ImGui.PushStyleColor(ImGuiCol.Text,EquinoxAppearance.GoddessAccent);
         ImGui.TextUnformatted(card.Master);
@@ -72,7 +77,7 @@ public sealed partial class Plugin
         ImGui.TableSetupScrollFreeze(0,1);
         ImGui.TableSetupColumn("Return");
         ImGui.TableSetupColumn("Submarine");
-        ImGui.TableSetupColumn("FC · World");
+        ImGui.TableSetupColumn("FC · World · Person · Account");
         ImGui.TableHeadersRow();
         foreach(var row in rows){
             ImGui.TableNextRow();ImGui.TableNextColumn();
@@ -88,9 +93,14 @@ public sealed partial class Plugin
             }
             DrawFleetTimerHover(view,row,true);
             ImGui.TableNextColumn();ImGui.TextUnformatted(row.Name);
-            DrawFleetTimerHover(view,row,false);
+            if(ImGui.IsItemHovered()){
+                var live=view.Index.Direct.GetValueOrDefault(row.Fc);
+                var cache=view.Index.CompanyCaches.GetValueOrDefault(row.Fc);
+                DrawVesselBuildHover(live?.Submarines.FirstOrDefault(s=>s.Name==row.Name),
+                    cache?.Data.Submarines.FirstOrDefault(s=>s.Name==row.Name),cache?.ImportedAt>live?.At);
+            }
             ImGui.TableNextColumn();
-            var location=row.World.Length>0?row.Company+" · "+row.World:row.Company;
+            var location=FleetOwnerCard(view,row).Location;
             if(GoddessAppearance)ImGui.TextColored(EquinoxAppearance.GoddessAccent,location);
             else ImGui.TextUnformatted(location);
             DrawFleetTimerHover(view,row,false);

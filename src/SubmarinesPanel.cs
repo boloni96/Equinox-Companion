@@ -268,7 +268,7 @@ public sealed partial class Plugin
                                 var rank=live?.Rank??saved?.Rank??0;var returns=live?.ReturnTime??saved?.ReturnTime??0;
                                 var subStatus=SubmarineAttention.Evaluate([returns],[live?.NeedsRepair],supply,null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve,status.Chest);
                                 var subOpen=VoyageModeBar($"{name} · R{rank} · {VoyageTimer(returns)}",$"sub-{name}",subStatus.Level,subStatus.VoyageComplete,c.FcId,[name],out var subIconHovered);
-                                if(!subIconHovered && ImGui.IsItemHovered())ImGui.SetTooltip(subStatus.Text+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+"\nExpand for parts and voyage details.");
+                                if(!subIconHovered && ImGui.IsItemHovered())DrawVesselBuildHover(live,saved,cache?.ImportedAt>observed?.At,subStatus.Text+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+"\nExpand for parts and voyage details.");
                                 if(!subOpen)continue;
                                 DrawVoyageOrder(c.FcId,name);
                                 if (ImGui.SmallButton("Open voyage planner"))
@@ -316,7 +316,9 @@ public sealed partial class Plugin
             ImGui.TextDisabled($"Workshop observed {DisplayTime.Local(v.At)}");
             foreach(var sub in v.Submarines){
                 var status=SubmarineAttention.Evaluate([sub.ReturnTime],[sub.NeedsRepair],null,null,now);
-                if(!VoyageModeBar($"{sub.Name} · {VoyageTimer(sub.ReturnTime)}",$"unassigned-sub-{sub.Slot}",status.Level,status.VoyageComplete,v.FcId,[sub.Name],out _))continue;
+                var expanded=VoyageModeBar($"{sub.Name} · {VoyageTimer(sub.ReturnTime)}",$"unassigned-sub-{sub.Slot}",status.Level,status.VoyageComplete,v.FcId,[sub.Name],out var iconHovered);
+                if(!iconHovered)DrawVesselBuildHover(sub,null,false);
+                if(!expanded)continue;
                 ImGui.TextUnformatted($"Rank {sub.Rank} · Parts: {string.Join(", ",sub.Parts)}");
                 DrawSubmarineRoute(sub.Route.Select(id=>(int)id));
                 ImGui.TreePop();

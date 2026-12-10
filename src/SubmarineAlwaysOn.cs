@@ -37,7 +37,7 @@ public sealed partial class Plugin
             else fleetMessage = "Log in to a paired character to start Always ON Submarines.";
         }
         ImGui.EndDisabled();
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Always ON Submarines checks recorded timers in the background and visits configured fleets for the logged-in person when voyages return. AutoRetainer stays paused until you turn it off.");
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Always ON Submarines checks recorded timers in the background and visits configured fleets for the logged-in person when voyages return. AutoRetainer stays paused until you turn it off. GatherBuddy Reborn can gather between voyages and resumes on your original character after each run.");
         if (fleetWatch is {} watch && watch.Run == null) ImGui.TextWrapped("Always ON · " + watch.Status);
     }
 
@@ -56,9 +56,8 @@ public sealed partial class Plugin
     {
         string? reason;
         if(!Player.IsLoaded || Player.ContentId==0 || Conditions[ConditionFlag.BoundByDuty] ||
-            Conditions[ConditionFlag.InDutyQueue] || Conditions[ConditionFlag.Crafting] || Conditions[ConditionFlag.Gathering] ||
-            Conditions[ConditionFlag.TradeOpen] || Conditions[ConditionFlag.Unconscious] || Conditions[ConditionFlag.Casting] ||
-            Conditions[ConditionFlag.MountOrOrnamentTransition] || Conditions[ConditionFlag.InCombat] || HelperInCutscene() ||
+            Conditions[ConditionFlag.InDutyQueue] || Conditions[ConditionFlag.Crafting] ||
+            Conditions[ConditionFlag.TradeOpen] || Conditions[ConditionFlag.Unconscious] || Conditions[ConditionFlag.InCombat] || HelperInCutscene() ||
             Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
             Conditions[ConditionFlag.LoggingOut] || VisibleFollowAddon("SelectYesno"))
             reason="Waiting for the current game activity to finish";
@@ -77,7 +76,11 @@ public sealed partial class Plugin
                 watch.NextCheck=now.AddSeconds(1);
                 return false;
             }
-            reason=WorkflowWait(now,leaveBell:true);
+            // Finish the current node before disabling AutoGather, which aborts its task queue.
+            if (Conditions[ConditionFlag.Gathering] || Conditions[ConditionFlag.Casting] || Conditions[ConditionFlag.MountOrOrnamentTransition])
+                reason = "Waiting for the current gathering node to finish";
+            else
+                reason = PauseGatheringForFleet(watch) ?? WorkflowWait(now,leaveBell:true);
             if(reason==null)return true;
             watch.Status=$"{returned} returned · {reason}";
             watch.NextCheck=now.AddSeconds(2);
@@ -113,10 +116,11 @@ public sealed partial class Plugin
 
     private void TickFleetWatch(DateTimeOffset now)
     {
+        RestoreFleetGathering(now);
         if (fleetWatch is not {} watch) return;
         if (watch.Pairing != config.PairingKey) { StopFleetWatch(); return; }
         if (watch.Run != null || now < watch.NextCheck || fleetTour != null || fleetRun != null || voyageStart != null) return;
-        if(watch.Preparing) watch.Warning.Reset();
+        if(watch.Preparing) { watch.Warning.Reset(); gatheringPausedFor = null; RestoreFleetGathering(now); }
         watch.Preparing = false;
         watch.NextCheck = now.AddSeconds(10);
         var current = CurrentSharedCharacter();
@@ -124,6 +128,7 @@ public sealed partial class Plugin
         if (!Player.IsLoaded || current == null || person == null || !person.Characters.Any(c => c.Id == current.Id))
         {
             watch.Warning.Reset();
+            gatheringPausedFor = null;
             watch.Status = "Waiting for the selected person to log in";
             return;
         }
@@ -133,6 +138,7 @@ public sealed partial class Plugin
         if (due.Count == 0)
         {
             watch.Warning.Reset();
+            gatheringPausedFor = null;
             watch.Status = retry is {} pending && (next==null || pending.ToUnixTimeSeconds()<=next.Value)
                 ? $"Returned voyage pending · retry at {pending.ToLocalTime():HH:mm:ss}" : next is long time ? "Waiting · next submarine " + VoyageTimer(time) : "Waiting for a recorded voyage return";
             return;
@@ -144,18 +150,19 @@ public sealed partial class Plugin
         WithPairedVoyages(() =>
         {
             watch.Preparing = false;
-            if (fleetWatch != watch || CurrentSharedCharacter()?.Id != current.Id || GetFleetView()?.Index is not {} fresh || submarineDisplayCache.Busy) return;
+            if (fleetWatch != watch || CurrentSharedCharacter()?.Id != current.Id || GetFleetView()?.Index is not {} fresh || submarineDisplayCache.Busy) { if (gatheringPausedFor == watch) gatheringPausedFor = null; return; }
             var latest = config.SharedRoster?.People.FirstOrDefault(p => p.Id == watch.PersonId);
-            if (latest == null) return;
+            if (latest == null) { gatheringPausedFor = null; return; }
             var start = DateTimeOffset.UtcNow;
             var ready = WatchReturns(watch,latest,fresh,start,out _,out _);
-            if (ready.Count == 0) { watch.Warning.Reset(); return; }
+            if (ready.Count == 0) { gatheringPausedFor = null; watch.Warning.Reset(); return; }
             if (!PrepareWatchedFleet(watch,ready.Count,start)) return;
             var companies = ready.Select(r => r.Fc).ToHashSet();
             watch.Warning.Reset();
             StartFleetTour(latest,latest.Characters.Where(c => companies.Contains(c.FcId)),alwaysOn:true);
             if (fleetTour is not {} tour)
             {
+                gatheringPausedFor = null;
                 watch.Status = fleetMessage;
                 LogVoyage("", "Always ON could not start · " + fleetMessage, true);
                 watch.NextCheck = start.AddMinutes(1);
@@ -173,6 +180,7 @@ public sealed partial class Plugin
     private void FinishWatchedFleet(FleetTour tour, string returnStatus)
     {
         if (fleetWatch is not {} watch || watch.Run != tour) return;
+        gatheringPausedFor = null;
         watch.Run = null;
         foreach (var pair in tour.WorkshopTimers) watch.WorkshopTimers[pair.Key] = pair.Value;
         var now = DateTimeOffset.UtcNow;
