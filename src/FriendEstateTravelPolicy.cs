@@ -4,6 +4,10 @@ public static class FriendEstateTravelPolicy
 {
  // Linked houses may arrive before the optional FC identifiers. The native menu still verifies the exact address.
  public static bool CanInspectFc(bool? member,string characterFc,string houseFc)=>member!=false&&(characterFc.Length==0||houseFc.Length==0||characterFc==houseFc);
+ // A tag only nominates a friend for inspection. The estate row must match the requested address.
+ public static bool MatchesFcTag(uint world,int ward,int plot,string target,uint homeWorld,string friendTag) =>
+     world!=0 && world==homeWorld && ward is >=1 and <=30 && plot is >=1 and <=60 &&
+     !string.IsNullOrWhiteSpace(target) && string.Equals(target.Trim(),friendTag.Trim(),StringComparison.OrdinalIgnoreCase);
  public static bool MatchesFriend(ulong candidateId,string candidateName,uint world,ulong friendId,string friendName,uint homeWorld)=>friendId!=0&&(candidateId!=0?candidateId==friendId:world==homeWorld&&string.Equals(candidateName.Trim(),friendName.Trim(),StringComparison.OrdinalIgnoreCase));
  public static bool MatchesRow(IEnumerable<string> values,string district,int ward,int plot)
  {
