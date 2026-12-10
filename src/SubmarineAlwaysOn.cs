@@ -90,10 +90,11 @@ public sealed partial class Plugin
     }
 
     private List<(string Fc,string Vessel,long Return)> WatchReturns(FleetWatch watch, SharedPerson person,
-        SubmarineDisplayIndex index, DateTimeOffset now, out long? next)
+        SubmarineDisplayIndex index, DateTimeOffset now, out long? next,out DateTimeOffset? retry)
     {
         List<(string Fc,string Vessel,long Return)> due = [];
         next = null;
+        retry = null;
         foreach (var group in person.Characters.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0").GroupBy(c => c.FcId))
         {
             if (!group.Any(c => FleetOperator(c).Voyages)) continue;
@@ -102,6 +103,9 @@ public sealed partial class Plugin
                 if (time > now.ToUnixTimeSeconds()) next = Math.Min(next ?? long.MaxValue,time);
                 else if (SubmarineVoyagePolicy.WatchReturnDue(time,now,watch.RetryAfter.GetValueOrDefault((group.Key,name,time))))
                     due.Add((group.Key,name,time));
+                else if(time>0 && watch.RetryAfter.TryGetValue((group.Key,name,time),out var attempt) && attempt>now &&
+                    (retry==null || attempt<retry.Value))
+                    retry=attempt;
             }
         }
         return due;
@@ -125,11 +129,12 @@ public sealed partial class Plugin
         }
         var index = GetFleetView()?.Index;
         if (index == null || submarineDisplayCache.Busy) { watch.Status = "Reading recorded voyage timers"; return; }
-        var due = WatchReturns(watch,person,index,now,out var next);
+        var due = WatchReturns(watch,person,index,now,out var next,out var retry);
         if (due.Count == 0)
         {
             watch.Warning.Reset();
-            watch.Status = next is long time ? "Waiting · next submarine " + VoyageTimer(time) : "Waiting for a recorded voyage return";
+            watch.Status = retry is {} pending && (next==null || pending.ToUnixTimeSeconds()<=next.Value)
+                ? $"Returned voyage pending · retry at {pending.ToLocalTime():HH:mm:ss}" : next is long time ? "Waiting · next submarine " + VoyageTimer(time) : "Waiting for a recorded voyage return";
             return;
         }
         watch.Status = $"{due.Count} returned · waiting to start";
@@ -143,7 +148,7 @@ public sealed partial class Plugin
             var latest = config.SharedRoster?.People.FirstOrDefault(p => p.Id == watch.PersonId);
             if (latest == null) return;
             var start = DateTimeOffset.UtcNow;
-            var ready = WatchReturns(watch,latest,fresh,start,out _);
+            var ready = WatchReturns(watch,latest,fresh,start,out _,out _);
             if (ready.Count == 0) { watch.Warning.Reset(); return; }
             if (!PrepareWatchedFleet(watch,ready.Count,start)) return;
             var companies = ready.Select(r => r.Fc).ToHashSet();

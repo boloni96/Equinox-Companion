@@ -38,6 +38,7 @@ public sealed partial class Plugin
         public readonly string Fc = fc;
         public readonly string? Only = only;
         public bool WorkshopStartPending;
+        public readonly QuestMovementPause MovementPause=new();
         public FleetStep Step = FleetStep.Workshop;
         public readonly HashSet<string> Collected = new();
         public readonly HashSet<string> Attempted = new();
@@ -394,6 +395,18 @@ public sealed partial class Plugin
         fleetMessage = message;
     }
 
+    private bool WatchingFleetMovement => fleetRun!=null && fleetWatch?.Run is {} tour && tour==fleetTour;
+
+    private void PauseWatchedWorkshop(FleetRun run,DateTimeOffset now)
+    {
+        run.MovementPause.Observe(now,true);
+        run.WorkshopStartPending=true;
+        run.Deadline=now.AddMinutes(6);
+        fleetMessage="Workshop approach paused for your movement · will retry this fleet";
+        LogVoyage("",fleetMessage);
+        StopEstateTravel(fleetMessage);
+    }
+
     private unsafe void TickFleet(DateTimeOffset now)
     {
         if (fleetRun is not { } run || now < fleetNext)
@@ -412,6 +425,12 @@ public sealed partial class Plugin
             if (Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty])
             {
                 run.Deadline = now.AddSeconds(run.Step == FleetStep.Workshop ? 360 : 50);
+                return;
+            }
+            if(WatchingFleetMovement && run.WorkshopStartPending &&
+                run.MovementPause.Observe(now,!FollowStopTextEntryActive() && FollowMovementKeysHeld())){
+                run.Deadline=now.AddMinutes(6);
+                fleetMessage="Waiting for your movement to finish before approaching the workshop";
                 return;
             }
             if (now > run.Deadline)
