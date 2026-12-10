@@ -14,6 +14,11 @@ internal static class SubmarineVoyageTests
            SubmarineVoyagePolicy.SupplyVisit(1,true)!=SubmarineVoyagePolicy.ChestVisit.AfterReports ||
            SubmarineVoyagePolicy.SupplyVisit(2,false)!=SubmarineVoyagePolicy.ChestVisit.Now)
             throw new Exception("Only a shortage warrants an early chest visit. Collect outstanding reports first.");
+        var tagged = "date · Sir · Hope · Skipped · Missing tanks" + SubmarineVoyagePolicy.AlwaysOnMarker;
+        if (!SubmarineVoyagePolicy.IsAlwaysOnEntry(tagged) || !SubmarineVoyagePolicy.IsActivityError(tagged)
+            || SubmarineVoyagePolicy.IsAlwaysOnEntry("date · Sir · Hope · Dispatched")
+            || SubmarineVoyagePolicy.IsActivityError("date · Sir · Waiting for the next voyage" + SubmarineVoyagePolicy.AlwaysOnMarker))
+            throw new Exception("Always ON and error filters must combine and preserve untagged history.");
         var watchNow = DateTimeOffset.FromUnixTimeSeconds(100);
         if (!SubmarineVoyagePolicy.WatchReturnDue(95,watchNow,default) ||
             !SubmarineVoyagePolicy.WatchReturnDue(100,watchNow,watchNow) ||

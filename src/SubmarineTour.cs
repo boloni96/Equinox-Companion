@@ -22,7 +22,8 @@ public sealed partial class Plugin
         submarineWindow.BringToFront();
     }
     private FleetTour? fleetTour;
-    private bool fleetErrorsOnly;
+    private bool fleetErrorsOnly, fleetAlwaysOnly;
+    private string[] fleetAlwaysActivity = [], fleetAlwaysErrors = [];
     private string[]? fleetErrors;
     private string[] fleetActivity = [];
     private DateTimeOffset fleetTourNext, fleetMenuNext;
@@ -122,12 +123,22 @@ public sealed partial class Plugin
                 {
                     fleetActivity = config.VoyageHistory.AsEnumerable().Reverse().ToArray();
                     fleetErrors = fleetActivity.Where(SubmarineVoyagePolicy.IsActivityError).ToArray();
+                    fleetAlwaysActivity = fleetActivity.Where(SubmarineVoyagePolicy.IsAlwaysOnEntry).ToArray();
+                    fleetAlwaysErrors = fleetErrors.Where(SubmarineVoyagePolicy.IsAlwaysOnEntry).ToArray();
                 }
                 ImGui.Checkbox("Errors only", ref fleetErrorsOnly);
-                var entries = fleetErrorsOnly ? fleetErrors : fleetActivity;
+                ImGui.SameLine();
+                ImGui.Checkbox("Always ON only", ref fleetAlwaysOnly);
+                var entries = (fleetAlwaysOnly, fleetErrorsOnly) switch
+                {
+                    (true, true) => fleetAlwaysErrors,
+                    (true, false) => fleetAlwaysActivity,
+                    (false, true) => fleetErrors,
+                    _ => fleetActivity
+                };
                 ImGui.SameLine();
                 ImGui.TextDisabled(fleetErrorsOnly ? $"{entries.Length} errors & skips" : $"{entries.Length} entries · newest first");
-                ImGui.BeginChild(fleetErrorsOnly ? "fleet-error-entries" : "fleet-activity-entries",System.Numerics.Vector2.Zero,false);
+                ImGui.BeginChild($"fleet-entries-{fleetErrorsOnly}-{fleetAlwaysOnly}",System.Numerics.Vector2.Zero,false);
                 ImGui.Separator();
                 if (entries.Length == 0) ImGui.TextDisabled(fleetErrorsOnly ? "No recorded errors or skips." : "No recorded activity.");
                 foreach (var entry in entries) ImGui.TextWrapped(entry);
@@ -139,12 +150,14 @@ public sealed partial class Plugin
         ImGui.PopStyleVar(2);
     }
 
-    private void LogVoyage(string vessel, string message)
+    private void LogVoyage(string vessel, string message, bool alwaysOn = false)
     {
         var who = Player.IsLoaded ? Player.CharacterName : fleetTour?.Label ?? "Submarines";
         AnnounceVoyageAction(who, vessel, message);
         fleetErrors = null;
-        config.VoyageHistory.Add($"{DateTimeOffset.Now:g} · {who}{(vessel.Length > 0 ? " · " + vessel : "")} · {message}");
+        var marker = alwaysOn || (fleetWatch?.Run is {} watched && watched == fleetTour)
+            ? SubmarineVoyagePolicy.AlwaysOnMarker : "";
+        config.VoyageHistory.Add($"{DateTimeOffset.Now:g} · {who}{(vessel.Length > 0 ? " · " + vessel : "")} · {message}{marker}");
         if (config.VoyageHistory.Count > 200) config.VoyageHistory.RemoveRange(0, config.VoyageHistory.Count - 200);
         SaveConfiguration();
     }
@@ -206,7 +219,7 @@ public sealed partial class Plugin
         tour.Total++;
     }
 
-    private void StartFleetTour(SharedPerson person, IEnumerable<SharedCharacter> members)
+    private void StartFleetTour(SharedPerson person, IEnumerable<SharedCharacter> members, bool alwaysOn = false)
     {
         var current = CurrentSharedCharacter();
         if (Player.IsLoaded && current?.ContentId != Player.ContentId.ToString())
@@ -239,7 +252,7 @@ public sealed partial class Plugin
             candidates=candidates.Where(c=>FleetOperator(c).Voyages).ToArray();
             foreach(var c in candidates) readiness[c.Id]=FleetOperator(c).VerifiedVoyages;
             if (candidates.Length > 0) stops.AddRange(candidates);
-            else LogVoyage("", "Skipped " + fc.First().Name + "'s fleet · no eligible submarine operator on this login");
+            else LogVoyage("", "Skipped " + fc.First().Name + "'s fleet · no eligible submarine operator on this login",alwaysOn);
         }
         if (stops.Count == 0) { fleetMessage = "No configured fleets with a verified login in this selection."; return; }
         fleetTour = new(config.PairingKey, person.Id, person.Name, current, stops
@@ -253,12 +266,16 @@ public sealed partial class Plugin
             .ToArray());
         PauseFleetDialogue(true);
         fleetMessage = $"Starting {person.Name} · {stops.Select(c => c.FcId).Distinct().Count()} workshops";
-        LogVoyage("", fleetMessage);
+        LogVoyage("", fleetMessage,alwaysOn);
     }
 
     private void StopAllFleets()
     {
-        if (fleetWatch is {} watch && (watch.Run != null || watch.Preparing)) fleetWatch = null;
+        if (fleetWatch is {} watch && (watch.Run != null || watch.Preparing))
+        {
+            LogVoyage("", "Always ON monitoring stopped.", true);
+            fleetWatch = null;
+        }
         voyageStart = null;
         if (fleetTour?.Switching is { Length: > 0 } id)
         {
