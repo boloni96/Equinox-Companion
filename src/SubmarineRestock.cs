@@ -6,37 +6,60 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private unsafe (int Fuel,int Kits,int Count) FleetRoundCost(FleetRun run,DateTimeOffset now)
+    private unsafe (int Fuel,int Kits,int Count,bool Collect) FleetRoundCost(FleetRun run,DateTimeOffset now,bool arrival=false)
     {
         var workshop=HousingManager.Instance()->WorkshopTerritory;
         var costs=new List<(int Fuel,int[] Parts)>();
         var definitions=DataManager.GetExcelSheet<SubmarinePart>();
         var sectors=DataManager.GetExcelSheet<SubmarineExploration>();
-        for(int slot=0;slot<workshop->Submersible.Data.Length;slot++)
+        bool collect=false, loaded=false;
+        void Include(string name,long returns,uint rank,ushort[] parts,uint[] previous)
         {
-            ref var vessel=ref workshop->Submersible.Data[slot];
-            if(!SubmarineVoyagePolicy.Ready(vessel.RegisterTime,vessel.ReturnTime,now.ToUnixTimeSeconds()))continue;
-            var name=vessel.NameString;
-            if(string.IsNullOrWhiteSpace(name) || run.Only!=null && name!=run.Only ||
-               run.Attempted.Contains(name) && name!=run.Vessel)continue;
+            if(returns<0 || returns>now.ToUnixTimeSeconds() || string.IsNullOrWhiteSpace(name) ||
+               run.Only!=null && name!=run.Only || run.Attempted.Contains(name) && name!=run.Vessel)return;
             var mode=Order(run.Fc,name);
-            if(mode=="Off")continue;
-            ushort[] parts=[vessel.HullId,vessel.SternId,vessel.BowId,vessel.BridgeId];
+            if(mode=="Off")return;
+            collect |= SubmarineVoyagePolicy.PendingReport(returns,now.ToUnixTimeSeconds(),run.Collected.Contains(name));
             var kits=parts.Select(id=>id!=0 && definitions.TryGetRow(id,out var part)?(int)part.RepairMaterials:0).ToArray();
             var route=ResolveVoyagePlan(mode);
             if(mode=="Redeploy")
-                route=vessel.CurrentExplorationPoints.ToArray().Where(id=>id>0).Select(id=>(uint)id).ToArray();
-            else if(mode is ("Level up" or "Level up + unlock") && vessel.RankId>0 && kits.All(n=>n>0))
+                route=previous;
+            else if(mode is ("Level up" or "Level up + unlock") && rank>0 && kits.All(n=>n>0))
             {
-                var stats=FleetStats(vessel.RankId,parts);
-                var options=BuildFleetSuggestions(vessel.RankId,mode,parts);
+                var stats=FleetStats(rank,parts);
+                var options=BuildFleetSuggestions(rank,mode,parts);
                 route=SuggestFleetRoute(options,stats.Speed,stats.Range,100000,mode=="Level up + unlock");
             }
             int fuel=route.Sum(id=>sectors.TryGetRow(id,out var sector)?(int)sector.CeruleumTankReq:0);
             costs.Add((fuel,kits));
         }
+        foreach(ref var vessel in workshop->Submersible.Data)
+        {
+            if(vessel.RegisterTime==0 || string.IsNullOrWhiteSpace(vessel.NameString))continue;
+            loaded=true;
+            Include(vessel.NameString,vessel.ReturnTime,vessel.RankId,
+                [vessel.HullId,vessel.SternId,vessel.BowId,vessel.BridgeId],
+                vessel.CurrentExplorationPoints.ToArray().Where(id=>id>0).Select(id=>(uint)id).ToArray());
+        }
+        // A cold workshop may have no roster until the first panel interaction.
+        // Use a measured FC snapshot for preparation only. Dispatch always reads live data.
+        var index=arrival && !loaded ? GetFleetView()?.Index : null;
+        if(arrival && !loaded && (index?.Direct.GetValueOrDefault(run.Fc) ??
+           config.SharedRoster?.Voyages?.Where(v=>v.FcId==run.Fc).MaxBy(v=>v.At)) is {} saved && now-saved.At<TimeSpan.FromDays(7))
+        {
+            foreach(var sub in saved.Submarines)
+            {
+                if(sub.RegisterTime==0 || sub.Parts is not {Length:4} || sub.Route==null || sub.Rank<0)return default;
+                var timer=sub.ReturnTime;
+                if(index?.CompanyCaches.GetValueOrDefault(run.Fc) is {} cache && cache.ImportedAt>saved.At &&
+                   cache.Data.Submarines.FirstOrDefault(x=>x.Name==sub.Name) is {} newer && newer.ReturnTime>now.ToUnixTimeSeconds())
+                    timer=newer.ReturnTime;
+                Include(sub.Name,timer,(uint)sub.Rank,sub.Parts,sub.Route.Where(id=>id>0).Select(id=>(uint)id).ToArray());
+            }
+            if(costs.Count>0 && !collect)LogVoyage("", "Preparing supplies from recorded FC fleet before opening the panel");
+        }
         var goals=SubmarineVoyagePolicy.RoundSupplyGoals(costs,config.SubmarineFuelReserve,config.SubmarineRepairReserve);
-        return (goals.Fuel,goals.Kits,costs.Count);
+        return (goals.Fuel,goals.Kits,costs.Count,collect);
     }
 
     private string FleetRestockNote(FleetRun run,uint item)
@@ -48,7 +71,8 @@ public sealed partial class Plugin
     private bool BeginFleetRestock(FleetRun run, DateTimeOffset now, uint item = 0, int needed = 0)
     {
         if(item!=0 && (!config.RestockSubmarinesFromChest || run.RestockUnavailable.Contains(item) || RetrievalHeld(item)>=needed))return false;
-        var round=FleetRoundCost(run,now);
+        var round=FleetRoundCost(run,now,run.Step==FleetStep.Workshop);
+        if(item==0 && round.Collect)return false;
         if(item==0 && round.Count==0)return false;
         run.SupplyPlanned=true;
         run.RestockGoals.Clear();

@@ -6,6 +6,9 @@ internal static class SubmarineVoyageTests
     [ModuleInitializer]
     internal static void CheckDispatch()
     {
+        if(SubmarineVoyagePolicy.PendingReport(0,100,false) || SubmarineVoyagePolicy.PendingReport(101,100,false)
+            || !SubmarineVoyagePolicy.PendingReport(100,100,false) || SubmarineVoyagePolicy.PendingReport(90,100,true))
+            throw new Exception("Only uncollected returns should delay the fleet chest visit.");
         var defaults=System.Text.Json.JsonSerializer.Deserialize<Configuration>("{}")!;
         var optedOut=System.Text.Json.JsonSerializer.Deserialize<Configuration>("""{"RestockSubmarinesFromChest":false}""")!;
         if(!new Configuration().RestockSubmarinesFromChest || !defaults.RestockSubmarinesFromChest || optedOut.RestockSubmarinesFromChest)
