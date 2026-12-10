@@ -256,6 +256,10 @@ internal static class SubmarineVoyagePolicy
         registrationPart || item is 10155 or 10373 or 22317 ? 0 :
         item is >=22500 and <=22507 ? held : Math.Clamp(tracked,0,held);
 
+    internal enum ChestVisit { NoRestock, AfterReports, Now }
+    internal static ChestVisit SupplyVisit(int missingItems,bool pendingReports) =>
+        missingItems==0 ? ChestVisit.NoRestock : pendingReports ? ChestVisit.AfterReports : ChestVisit.Now;
+
     internal static bool PendingReport(long returns,long now,bool collected) =>
         !collected && returns>0 && returns<=now;
 
