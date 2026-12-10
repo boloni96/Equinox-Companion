@@ -7,7 +7,7 @@ public sealed partial class Plugin
         DrawTravelExclusions();
         var mapTravel=config.MapAethernetTravel;
         if(ImGui.Checkbox("Click map shards to travel",ref mapTravel)){config.MapAethernetTravel=mapTravel;SaveConfiguration();}
-        ImGui.TextWrapped("Click an attuned city shard on the area map or local minimap. For another city, Companion teleports to its main crystal and continues to the selected shard. Nearby main crystals also use the aethernet. Ordinary long-distance aetheryte clicks keep the game's teleport prompt. Disabled by default; enable this in only one travel plugin.");
+        ImGui.TextWrapped("Click a residential shard in your current ward or an attuned city shard on the area map or local minimap. For another city, Companion teleports to its main crystal and continues to the selected shard. Nearby main crystals also use the aethernet. Ordinary long-distance aetheryte clicks keep the game's teleport prompt. Disabled by default; enable this in only one travel plugin.");
         if(mapTravel)ImGui.TextWrapped("Last map click: "+mapTravelLastResult);
         var nearby=config.NearbyTravelMenu;
         if(ImGui.Checkbox("Nearby travel menu",ref nearby)){config.NearbyTravelMenu=nearby;SaveConfiguration();}

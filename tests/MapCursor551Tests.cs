@@ -4,6 +4,12 @@ internal static class MapCursor551Tests
 {
     [ModuleInitializer] internal static void Run()
     {
+        const string division="Empyreum Southwest", subdivision="Empyreum Southwest Subdivision";
+        if(!MapTravelPolicy.ResidentialDestination([3723],[subdivision],3723,subdivision) ||
+            MapTravelPolicy.ResidentialDestination([3723],[subdivision],3717,division) ||
+            MapTravelPolicy.ResidentialDestination([3717,3723],[division],3723,subdivision) ||
+            !MapTravelPolicy.ResidentialDestination([3723],[],3723,subdivision))
+            throw new Exception("Empyreum residential destination mismatch");
         // Gridania uses keyed shard markers and a separately labelled airship icon.
         if(!MapTravelPolicy.MatchesDestination(4,783,60430,0,false,26,783) ||
            !MapTravelPolicy.MatchesDestination(0,0,60352,549,false,94,549) ||

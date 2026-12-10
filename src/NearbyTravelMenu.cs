@@ -52,12 +52,21 @@ public sealed partial class Plugin
     private ulong nearbyShardCharacter;
     private DateTimeOffset nearbyShardRefresh;
     private bool NearbyTravelBusy()=>!Player.IsLoaded||Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.Casting]||HelperInCutscene()||NativeGardenWalking||nativeWorldTrip!=null||nativeHousingTrip!=null||nativeAethernetTrip!=null||estateTrip!=null||assignedLogin!=null||gardenTendRoute!=null||shoppingTravel!=null||independentMoving||independentSearch!=null||followSession.Armed||estateHomeReturn!=null||eventAccountActive||goSeeHomeTrip!=null||goSeeFriendTrip!=null;
+    private uint NearbyEventLink(IGameObject obj)
+    {
+        if(obj.ObjectKind!=ObjectKind.EventObj)return 0;
+        var row=DataManager.GetExcelSheet<RawRow>(name:"EObj").GetRowOrDefault(obj.BaseId);
+        return row is {} data && data.Columns.Count>0 ? Convert.ToUInt32(data.ReadColumn(0)) : 0;
+    }
+    private bool ResidentialShardLink(uint link) =>
+        (link>>16)==0x1e && DataManager.GetExcelSheet<HousingAethernet>().GetRowOrDefault(link) is {} shard &&
+        shard.TerritoryType.RowId==Client.TerritoryType;
     private bool NearbyTransport(IGameObject obj)
     {
         if(obj.ObjectKind==ObjectKind.Aetheryte)return true;
         if(obj.ObjectKind==ObjectKind.EventObj){
-            var objRow=DataManager.GetExcelSheet<RawRow>(name:"EObj").GetRowOrDefault(obj.BaseId);
-            return objRow is {} dataRow&&dataRow.Columns.Count>0&&(Convert.ToUInt32(dataRow.ReadColumn(0))>>16)==2;
+            var link=NearbyEventLink(obj);
+            return (link>>16)==2 || ResidentialShardLink(link);
         }
         if(obj.ObjectKind!=ObjectKind.EventNpc)return false;
         if(nearbyTransportKinds.TryGetValue(obj.BaseId,out var known))return known;
@@ -93,13 +102,15 @@ public sealed partial class Plugin
         var source=Objects.FirstOrDefault(o=>o.GameObjectId==nearbyTravelObject);
         if(source==null||!source.IsTargetable){nearbyHoverMenu="";return;}
         // Resolve before opening ImGui scopes. Unavailable worlds must not leave a half-open UI stack.
-        EnsureBidWorlds();
+        if(source.ObjectKind==ObjectKind.Aetheryte && source.BaseId is 2 or 8 or 9)EnsureBidWorlds();
+        var residentialShard=ResidentialShardLink(NearbyEventLink(source));
         var housingDistrict=source.BaseId switch {2=>"The Lavender Beds",8=>"Mist",9=>"The Goblet",70=>"Empyreum",111=>"Shirogane",_=>""};
-        if(housingDistrict.Length==0&&source.ObjectKind!=ObjectKind.Aetheryte)
+        if(housingDistrict.Length==0&&!residentialShard&&source.ObjectKind!=ObjectKind.Aetheryte)
             housingDistrict=Client.TerritoryType switch{339=>"Mist",340=>"The Lavender Beds",341=>"The Goblet",641=>"Shirogane",979=>"Empyreum",_=>""};
         if(nearbyHoverSource!=source.GameObjectId){nearbyHoverSource=source.GameObjectId;nearbyHoverMenu="";}
         var headings=new List<string>();
         if(source.ObjectKind==ObjectKind.Aetheryte){if(source.BaseId is 2 or 8 or 9)headings.Add("World");headings.Add("Aethernet");}
+        if(residentialShard)headings.Add("Aethernet");
         if(housingDistrict.Length>0)headings.Add("Housing");
         if(headings.Count==0)headings.Add("Transport");
         var vp=ImGui.GetMainViewport();var pos=config.NearbyTravelMenuPosition;
