@@ -98,7 +98,7 @@ public sealed partial class Plugin
         var status=workshopStatus.Length>85?workshopStatus[..82]+"…":workshopStatus;
         ImGui.TextUnformatted(status);if(ImGui.IsItemHovered())ImGui.SetTooltip(workshopStatus);
         // Fixed controls stay outside the scrolling content and confirmation is rendered outside disabled scopes.
-        if(ImGui.BeginTable("WorkshopToolbar",2,ImGuiTableFlags.SizingStretchSame)){
+        if(ImGui.BeginTable("WorkshopToolbar", 2, ImGuiTableFlags.SizingFixedFit)){
             ImGui.TableNextColumn();
             if(workshopCombinedStage!=0){if(ImGui.Button("Stop withdraw + turn in",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}
             else if(workshopWithdrawalPending){if(ImGui.Button("Stop withdrawal",new Vector2(-1,0)))CancelWorkshopWithdrawal();}
@@ -148,7 +148,7 @@ public sealed partial class Plugin
     private void DrawWorkshopQueue(WorkshopQueueSave q)
     {
         ImGui.SetNextItemWidth(100);ImGui.InputInt("Copies",ref workshopAddQuantity);workshopAddQuantity=Math.Clamp(workshopAddQuantity,1,99);
-        if(ImGui.BeginTable("WorkshopAddActions",2,ImGuiTableFlags.SizingStretchSame)){
+        if(ImGui.BeginTable("WorkshopAddActions", 2, ImGuiTableFlags.SizingFixedFit)){
             ImGui.TableNextColumn();if(ImGui.Button("Add current list",new Vector2(-1,0)))RetrievalTry(()=>AddWorkshopProjects(RetainerRetrieval.Requested(retrievalItems,retrievalMultiplier,false,RetrievalRecipes())));
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Add the Organizer list's finished projects, using that list's quantities and multiplier.");
             ImGui.TableNextColumn();if(ImGui.Button("Add Shark set",new Vector2(-1,0)))RetrievalTry(()=>AddWorkshopProjects(retrievalCatalog!.Projects.Values.Where(p=>p.Name.StartsWith("Shark-class ",StringComparison.OrdinalIgnoreCase)).Select(p=>new RetrievalEntry(p.ItemId,p.Name,workshopAddQuantity)).ToArray()));
@@ -162,14 +162,14 @@ public sealed partial class Plugin
             ImGui.EndChild();
         }
         if(q.Items.Length==0){ImGui.TextDisabled("Queue empty · add a set, list, or search result.");return;}
-        if(ImGui.BeginTable("WorkshopQueueRows",4,ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerV)){
-            ImGui.TableSetupColumn("Project",ImGuiTableColumnFlags.WidthStretch);ImGui.TableSetupColumn("Done",ImGuiTableColumnFlags.WidthFixed,50);ImGui.TableSetupColumn("Left",ImGuiTableColumnFlags.WidthFixed,70);ImGui.TableSetupColumn("##Remove",ImGuiTableColumnFlags.WidthFixed,28);ImGui.TableHeadersRow();
+        if(ImGui.BeginTable("WorkshopQueueRows", 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV)){
+            ImGui.TableSetupColumn("Project");ImGui.TableSetupColumn("Done");ImGui.TableSetupColumn("Left");ImGui.TableSetupColumn("##Remove");ImGui.TableHeadersRow();
             var previous=0;var edited=-1;var requested=0;
             for(var i=0;i<q.Items.Length;i++){
                 var entry=q.Items[i];var done=Math.Clamp(q.Completed-previous,0,entry.Quantity);previous+=entry.Quantity;
                 var left=entry.Quantity-done;var minimum=WorkshopPolicy.MinimumRemaining(q,i);
                 ImGui.PushID(i);ImGui.TableNextRow();ImGui.TableNextColumn();DrawOrganizerItemName(entry.ItemId, entry.Name);if(ImGui.IsItemHovered())ImGui.SetTooltip("Left-click to copy · Right-click for item options");
-                ImGui.TableNextColumn();ImGui.TextUnformatted(done.ToString());ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);
+                ImGui.TableNextColumn();ImGui.TextUnformatted(done.ToString());ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);
                 if(ImGui.InputInt("##Remaining",ref left,0,0,"%d",ImGuiInputTextFlags.EnterReturnsTrue)){edited=i;requested=Math.Max(minimum,left);}
                 if(ImGui.IsItemHovered())ImGui.SetTooltip("Remaining copies · type a quantity and press Enter. Completed copies are kept.");
                 ImGui.TableNextColumn();ImGui.BeginDisabled(entry.Quantity==done||minimum>0);
@@ -271,7 +271,7 @@ public sealed partial class Plugin
             workshopRetryAt=workshopPreparation==null?now.AddSeconds(5):default;
         }
         var p=workshopPreparation;
-        if(ImGui.BeginTable("WorkshopMaterialActions",3,ImGuiTableFlags.SizingStretchSame)){
+        if(ImGui.BeginTable("WorkshopMaterialActions", 3, ImGuiTableFlags.SizingFixedFit)){
             ImGui.TableNextColumn();ImGui.BeginDisabled(p==null);
             if(ImGui.Button("Withdraw all",new Vector2(-1,0)))RetrievalTry(()=>BeginWorkshopPreparationWithdrawal(true,true));
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Withdraw turn-ins and ingredients still needed from recorded storage.");
@@ -314,9 +314,9 @@ public sealed partial class Plugin
         if(ImGui.CollapsingHeader("Details / quality notes"))ImGui.TextWrapped(workshopPreparationNotice);
         ImGui.SetNextItemWidth(-1);ImGui.Combo("##WorkshopMaterialView",ref workshopMaterialView,"All materials (turn-ins + ingredients)\0Turn-ins only\0Ingredients only (subcrafts + raw)\0");
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Filters this table only. An item needed both as a turn-in and an ingredient appears in both views; its totals stay shared across the queue.");
-        if(ImGui.BeginTable("WorkshopMaterialRows",6,ImGuiTableFlags.Sortable|ImGuiTableFlags.SortTristate|ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerV|ImGuiTableFlags.ScrollY|ImGuiTableFlags.ScrollX,new Vector2(0,Math.Max(100,ImGui.GetContentRegionAvail().Y)),560)){
-            ImGui.TableSetupColumn("Item",ImGuiTableColumnFlags.WidthFixed,170);
-            foreach(var name in new[]{"Need","Bags","Stored","Craft","Missing"})ImGui.TableSetupColumn(name,ImGuiTableColumnFlags.WidthStretch|ImGuiTableColumnFlags.PreferSortDescending);
+        if(ImGui.BeginTable("WorkshopMaterialRows", 6, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.Sortable | ImGuiTableFlags.SortTristate | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX, new Vector2(0,Math.Max(100,ImGui.GetContentRegionAvail().Y)))){
+            ImGui.TableSetupColumn("Item");
+            foreach(var name in new[]{"Need","Bags","Stored","Craft","Missing"})ImGui.TableSetupColumn(name, ImGuiTableColumnFlags.PreferSortDescending);
             ImGui.TableSetupScrollFreeze(1,1);ImGui.TableHeadersRow();
             foreach(var r in SortedWorkshopRows(p.Rows).Where(r=>r.MatchesView(workshopMaterialView))){ImGui.TableNextRow();OrganizerMaterialRow(r.Coverage);ImGui.TableNextColumn();DrawOrganizerItemName(r.ItemId, r.Name);if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(OrganizerMaterialDetails(r)+"\n\nRecorded storage:\n"+workshopMaterialSources.GetValueOrDefault(r.ItemId,"No recorded storage location"));ImGui.TableNextColumn();ImGui.TextUnformatted(r.Required.ToString("N0"));ImGui.TableNextColumn();ImGui.TextUnformatted(r.Bags.ToString("N0"));ImGui.TableNextColumn();ImGui.TextUnformatted(r.Retainers.ToString("N0"));ImGui.TableNextColumn();ImGui.TextUnformatted(r.CraftQuantity.ToString("N0"));ImGui.TableNextColumn();DrawOrganizerMissing(r);}
             ImGui.EndTable();

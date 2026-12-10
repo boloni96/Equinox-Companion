@@ -244,7 +244,7 @@ public sealed partial class Plugin
                 ImGui.PopStyleColor();
                 if(expanded)
                 {
-                    if(ImGui.BeginTable("beds",4,ImGuiTableFlags.BordersInnerH|ImGuiTableFlags.RowBg|ImGuiTableFlags.Resizable))
+                    if(ImGui.BeginTable("beds", 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg))
                     {
                         ImGui.TableSetupColumn("Bed / crop");ImGui.TableSetupColumn("Status");ImGui.TableSetupColumn("Tending");ImGui.TableSetupColumn("Harvest estimate");ImGui.TableHeadersRow();
                         foreach(var bed in batch.Beds.OrderBy(b=>b.Bed))

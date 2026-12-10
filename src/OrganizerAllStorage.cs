@@ -89,7 +89,7 @@ public sealed partial class Plugin
     private void DrawFlatStorageRows((SharedItemLocation Location,StorageStack Stack)[] rows)
     {
         if(rows.Length==0){ImGui.TextDisabled("No recorded items match these filters.");return;}
-        if(!ImGui.BeginTable("FlatStorage",3,ImGuiTableFlags.RowBg|ImGuiTableFlags.Resizable))return;
+        if(!ImGui.BeginTable("FlatStorage", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg))return;
         ImGui.TableSetupColumn("Item");ImGui.TableSetupColumn("Quantity");ImGui.TableSetupColumn("Location · choose to transfer");ImGui.TableHeadersRow();
         var height=Math.Max(ImGui.GetFrameHeight(),ImGui.GetTextLineHeight()+4)+ImGui.GetStyle().CellPadding.Y*2;
         var clip=ImGui.ImGuiListClipper();clip.Begin(rows.Length,height);

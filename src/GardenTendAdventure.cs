@@ -37,7 +37,7 @@ public sealed partial class Plugin
             ImGui.BeginDisabled(gardenTendRoute!=null);
             var tend=gardenAdventureTend;var plant=gardenAdventurePlant;var harvest=gardenAdventureHarvest;var switchCharacters=gardenAdventureSwitch;
             var inspect=config.GardenAdventureInspect;var optionsChanged=false;
-            if(ImGui.BeginTable("AutomaticGardenOptions",2,ImGuiTableFlags.SizingStretchSame)){
+            if(ImGui.BeginTable("AutomaticGardenOptions", 2, ImGuiTableFlags.SizingFixedFit)){
                 ImGui.TableNextRow();ImGui.TableNextColumn();optionsChanged|=ImGui.Checkbox("Tend due",ref tend);ImGui.TableNextColumn();optionsChanged|=ImGui.Checkbox("Plant saved plans",ref plant);
                 ImGui.TableNextRow();ImGui.TableNextColumn();optionsChanged|=ImGui.Checkbox("Harvest full batches",ref harvest);ImGui.TableNextColumn();optionsChanged|=ImGui.Checkbox("Inspect / sync beds",ref inspect);ImGui.EndTable();
             }

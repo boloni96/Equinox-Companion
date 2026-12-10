@@ -44,12 +44,12 @@ public sealed partial class Plugin
         EnsureMyInventoryCharacter();
         if(DateTimeOffset.UtcNow>=myInventoryRefresh){myInventoryStock=ReadMyInventory();myInventoryRefresh=DateTimeOffset.UtcNow.AddSeconds(1);myInventorySelected.Keys.Where(id=>!myInventoryStock.Any(s=>s.Item==id)).ToList().ForEach(id=>myInventorySelected.Remove(id));}
         ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);
-        if(ImGui.BeginTable("MyInventoryFilters",2,ImGuiTableFlags.SizingStretchSame)){
-            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##MyInventorySearch","Search my bags…",ref myInventorySearch,100);
-            ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);if(DrawStorageCategoryPicker("##MyInventoryCategories",myInventoryCategories,myInventoryAllCategories?"All categories":"None selected",myInventoryDestination==GlamourStorageDestination?GearCategoryGroups(false):null))myInventoryAllCategories=false;
-            ImGui.TableNextRow();ImGui.TableNextColumn();var quality=(int)myInventoryQuality;ImGui.SetNextItemWidth(-1);if(ImGui.Combo("##MyInventoryQuality",ref quality,"Any quality\0NQ only\0HQ only\0"))myInventoryQuality=(RetrievalQuality)quality;
+        if(ImGui.BeginTable("MyInventoryFilters", 2, ImGuiTableFlags.SizingFixedFit)){
+            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.InputTextWithHint("##MyInventorySearch","Search my bags…",ref myInventorySearch,100);
+            ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);if(DrawStorageCategoryPicker("##MyInventoryCategories",myInventoryCategories,myInventoryAllCategories?"All categories":"None selected",myInventoryDestination==GlamourStorageDestination?GearCategoryGroups(false):null))myInventoryAllCategories=false;
+            ImGui.TableNextRow();ImGui.TableNextColumn();var quality=(int)myInventoryQuality;ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);if(ImGui.Combo("##MyInventoryQuality",ref quality,"Any quality\0NQ only\0HQ only\0"))myInventoryQuality=(RetrievalQuality)quality;
             ImGui.TableNextColumn();if(ImGui.SmallButton("Reset filters")){myInventorySearch="";myInventoryCategories.Clear();myInventoryAllCategories=true;myInventoryQuality=RetrievalQuality.Any;myInventoryTradeFilter=0;gearStorageKind=gearAppearance=0;gearSourceGroup=gearSourceSubgroup=0;gearOrigin="";myInventoryRefresh=default;}
-            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);if(ImGui.Combo("##MyInventoryTradeFilter",ref myInventoryTradeFilter,"Any items\0Tradable only\0Untradable only\0Bound only\0Unbound only\0"))myInventoryRefresh=default;
+            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);if(ImGui.Combo("##MyInventoryTradeFilter",ref myInventoryTradeFilter,"Any items\0Tradable only\0Untradable only\0Bound only\0Unbound only\0"))myInventoryRefresh=default;
             MarketHelp("Filters actual copies, including bound gear and collectibles. Entrust selected uses this filter too.");ImGui.EndTable();
         }
         if(myInventoryDestination==GlamourStorageDestination){DrawGearAppearancePicker(ref gearAppearance);if(ImGui.CollapsingHeader("Storage eligibility / source filters"+((gearStorageKind!=0||gearSourceGroup!=0||gearSourceSubgroup!=0||gearOrigin.Length>0)?" · active":"")))DrawGearSourcePicker(false);}
@@ -93,8 +93,8 @@ public sealed partial class Plugin
         if(organizeMoves.Length>0||organizeRunning)ImGui.TextWrapped(organizeStatus);
         ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);
         if(ImGui.BeginChild("MyInventoryRows",new(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-8)),false)){
-            if(ImGui.BeginTable("MyInventoryItems",3,ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingStretchProp)){
-                ImGui.TableSetupColumn("Item",ImGuiTableColumnFlags.WidthStretch,3);ImGui.TableSetupColumn("In bags");ImGui.TableSetupColumn("Entrust quantity");ImGui.TableHeadersRow();
+            if(ImGui.BeginTable("MyInventoryItems", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg)){
+                ImGui.TableSetupColumn("Item");ImGui.TableSetupColumn("In bags");ImGui.TableSetupColumn("Entrust quantity");ImGui.TableHeadersRow();
                 var height=Math.Max(ImGui.GetFrameHeight(),ImGui.GetTextLineHeight()+4)+ImGui.GetStyle().CellPadding.Y*2;
                 var clip=ImGui.ImGuiListClipper();clip.Begin(rows.Length,height);
                 while(clip.Step())for(var i=clip.DisplayStart;i<clip.DisplayEnd;i++){
@@ -104,7 +104,7 @@ public sealed partial class Plugin
                     if(protectedItem){ImGui.SameLine();ImGui.TextDisabled("[Gear set]");if(ImGui.IsItemHovered())ImGui.SetTooltip(OrganizerGearProtectionLabel(row.Id));}
                     var pick=OrganizerHoverSelectionAction(protectedItem);if(pick>0)myInventorySelected.TryAdd(row.Id,row.Quantity);else if(pick<0)myInventorySelected.Remove(row.Id);
                     ImGui.TableNextColumn();ImGui.TextUnformatted(row.Quantity.ToString());ImGui.TableNextColumn();
-                    if(myInventorySelected.TryGetValue(row.Id,out var quantity)){quantity=Math.Clamp(quantity,1,row.Quantity);ImGui.SetNextItemWidth(-1);ImGui.InputInt("##Amount",ref quantity,0,0);myInventorySelected[row.Id]=Math.Clamp(quantity,1,row.Quantity);}else ImGui.TextDisabled("—");ImGui.PopID();
+                    if(myInventorySelected.TryGetValue(row.Id,out var quantity)){quantity=Math.Clamp(quantity,1,row.Quantity);ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);ImGui.InputInt("##Amount",ref quantity,0,0);myInventorySelected[row.Id]=Math.Clamp(quantity,1,row.Quantity);}else ImGui.TextDisabled("—");ImGui.PopID();
                 }
                 clip.End();clip.Destroy();ImGui.EndTable();
             }

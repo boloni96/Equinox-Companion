@@ -17,10 +17,10 @@ public sealed partial class Plugin
     }
     private void DrawChestCrystalOptions()
     {
-        if(ImGui.BeginTable("CrystalControls",2,ImGuiTableFlags.SizingStretchSame)){
-            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);ImGui.Combo("##CrystalFamily",ref chestCrystalFamily,"All crystals\0Shards\0Crystals\0Clusters\0");
-            ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);ImGui.Combo("##CrystalElement",ref chestCrystalElement,"All elements\0Fire\0Ice\0Wind\0Earth\0Lightning\0Water\0");
-            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);ImGui.InputInt("##CrystalQuantity",ref chestCrystalAmount,0,0);chestCrystalAmount=Math.Clamp(chestCrystalAmount,1,9999);MarketHelp("Withdraw this many more of each selected type, limited by stock and the 9,999 carrying cap.");
+        if(ImGui.BeginTable("CrystalControls", 2, ImGuiTableFlags.SizingFixedFit)){
+            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.Combo("##CrystalFamily",ref chestCrystalFamily,"All crystals\0Shards\0Crystals\0Clusters\0");
+            ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.Combo("##CrystalElement",ref chestCrystalElement,"All elements\0Fire\0Ice\0Wind\0Earth\0Lightning\0Water\0");
+            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);ImGui.InputInt("##CrystalQuantity",ref chestCrystalAmount,0,0);chestCrystalAmount=Math.Clamp(chestCrystalAmount,1,9999);MarketHelp("Withdraw this many more of each selected type, limited by stock and the 9,999 carrying cap.");
             ImGui.TableNextColumn();DrawChestKeepControl();ImGui.EndTable();
         }
         ImGui.TextDisabled("Withdraw: quantity each · Entrust: all above Keep");

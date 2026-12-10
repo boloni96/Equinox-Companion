@@ -89,9 +89,9 @@ public sealed partial class Plugin
   var portraitWidth=Math.Min((compact?60:88)*ImGui.GetFontSize()/17f,ImGui.GetContentRegionAvail().X*.20f);
   var size=new Vector2(portraitWidth,portraitWidth*1.25f);
   var hasHouses=CharacterHouseIconCount(character)>0;
-  if(ImGui.BeginTable("portrait-header",hasHouses?3:2,ImGuiTableFlags.SizingFixedFit)){
+  if(ImGui.BeginTable("portrait-header", hasHouses?3:2, ImGuiTableFlags.SizingFixedFit)){
    ImGui.TableSetupColumn("Portrait",ImGuiTableColumnFlags.WidthFixed,size.X);
-   ImGui.TableSetupColumn("Character",ImGuiTableColumnFlags.WidthStretch);
+   ImGui.TableSetupColumn("Character");
    if(hasHouses)ImGui.TableSetupColumn("Houses",ImGuiTableColumnFlags.WidthFixed,CharacterHouseIconWidth(character,compact));
    ImGui.TableNextRow();ImGui.TableNextColumn();
    if(picture is {} p){var scale=Math.Max(size.X/p.Texture.Width,size.Y/p.Texture.Height)*p.Frame.Z;var full=new Vector2(p.Texture.Width,p.Texture.Height)*scale;var offset=(full-size)*new Vector2(p.Frame.X/100,p.Frame.Y/100);ImGui.Image(p.Texture.Handle,size,offset/full,(offset+size)/full);}

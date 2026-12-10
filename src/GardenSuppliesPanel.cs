@@ -63,7 +63,7 @@ public sealed partial class Plugin
         if(ImGui.Button("Refresh counts"))RefreshGardenSupplyCounts();
         ImGui.SameLine();if(ImGui.Button("Paste Journal supplies"))PasteGardenSupplies();
         ImGui.TextWrapped(gardenSupplyError.Length>0?gardenSupplyError:gardenSupplyStockNote);
-        if(ImGui.BeginTable("GardenSupplies",5,ImGuiTableFlags.RowBg|ImGuiTableFlags.ScrollY,new Vector2(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-85)))){
+        if(ImGui.BeginTable("GardenSupplies", 5, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX, new Vector2(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-85)))){
             foreach(var label in new[]{"Item","Need","Bags","Retainers","Missing"})ImGui.TableSetupColumn(label);ImGui.TableHeadersRow();
             foreach(var e in gardenSupplyItems){var bag=gardenSupplyBags.GetValueOrDefault(e.ItemId);var retain=gardenSupplyRetainers.GetValueOrDefault(e.ItemId);ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.TextUnformatted(e.Name);foreach(var n in new[]{e.Quantity,bag,retain,Math.Max(0,e.Quantity-bag-retain)}){ImGui.TableNextColumn();ImGui.TextUnformatted(n.ToString());}}
             ImGui.EndTable();}

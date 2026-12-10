@@ -240,9 +240,9 @@ public sealed partial class Plugin
     }
     private void DrawMarketShoppingPlans(ShoppingEntry entry)
     {
-        if(!ImGui.BeginTable("WorldPlans", 8, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX | ImGuiTableFlags.Resizable, new Vector2(0, 210))) return;
-        foreach(var column in new[] { ("World",90f), ("DC / Region",145f), ("Option",125f), ("Buy quantity",125f), ("Gil / item",85f), ("Total gil",90f), ("Stacks",55f), ("Travel",60f) })
-            ImGui.TableSetupColumn(column.Item1, ImGuiTableColumnFlags.WidthFixed, column.Item2);
+        if(!ImGui.BeginTable("WorldPlans", 8, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX, new Vector2(0, 210))) return;
+        foreach(var column in new[] { "World","DC / Region","Option","Buy quantity","Gil / item","Total gil","Stacks","Travel" })
+            ImGui.TableSetupColumn(column);
         ImGui.TableSetupScrollFreeze(1, 1); ImGui.TableHeadersRow();
         foreach(var plan in entry.Plans)
         {

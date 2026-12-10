@@ -213,8 +213,8 @@ public sealed partial class Plugin
         if(retrievalError.Length>0)ImGui.TextWrapped(retrievalError);
         if(retrievalEntrust==null&&retrievalMode!=RetrievalMode.CompletedItems)DrawNonCraftableTransferNotice();
         ImGui.TextDisabled(retrievalPlan.Length+" items"+(retrievalPreviewSelected?" · selected only":""));
-        if(retrievalPreview.Length>0&&ImGui.BeginTable("RetrievalPreview",6,ImGuiTableFlags.RowBg|ImGuiTableFlags.Resizable|ImGuiTableFlags.BordersInnerH)){
-            ImGui.TableSetupColumn("Item",ImGuiTableColumnFlags.WidthStretch,3);foreach(var t in new[]{"Required","Bags used","To fetch","Retainers*","Missing*"})ImGui.TableSetupColumn(t,ImGuiTableColumnFlags.WidthStretch,1);ImGui.TableHeadersRow();
+        if(retrievalPreview.Length>0&&ImGui.BeginTable("RetrievalPreview", 6, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH)){
+            ImGui.TableSetupColumn("Item");foreach(var t in new[]{"Required","Bags used","To fetch","Retainers*","Missing*"})ImGui.TableSetupColumn(t);ImGui.TableHeadersRow();
             var previewRowHeight=ImGui.GetTextLineHeight()+4+ImGui.GetStyle().CellPadding.Y*2;var previewClip=ImGui.ImGuiListClipper();previewClip.Begin(retrievalPreview.Length,previewRowHeight);
             while(previewClip.Step())for(var previewIndex=previewClip.DisplayStart;previewIndex<previewClip.DisplayEnd;previewIndex++){var r=retrievalPreview[previewIndex];ImGui.TableNextRow(ImGuiTableRowFlags.None,previewRowHeight);ImGui.TableNextColumn();DrawRetrievalIcon(r.ItemId);DrawOrganizerItemName(r.ItemId, r.Name);
                 if(ImGui.IsItemHovered())ImGui.SetTooltip(r.Name+"\n"+string.Join("\n",retrievalStock.Where(x=>x.Item==r.ItemId&&RetainerRetrieval.AllowsQuality(x.Hq,retrievalQuality)).Select(x=>x.Holder+": "+x.Quantity)));
@@ -223,9 +223,9 @@ public sealed partial class Plugin
         if(retrievalCraftSteps.Length>0&&ImGui.CollapsingHeader("Subcrafts and outputs · craft order")){foreach(var step in retrievalCraftSteps){DrawRetrievalIcon(step.ItemId);ImGui.TextUnformatted($"{step.Name} · {step.Crafts} crafts → {step.Crafts*step.Yield} items");if(retrievalCatalog!.Recipes.TryGetValue(step.ItemId,out var alternatives)&&alternatives.Length>1){ImGui.SameLine();if(ImGui.SmallButton("Recipe##"+step.ItemId))retrievalRecipeChoice=step.ItemId;}}ImGui.TextWrapped("These are made from the ingredients above, not additional items to withdraw.");}
         if(retrievalItems.Length==0)ImGui.TextWrapped("Choose Plans → Saved lists / import / export, or Plans → Add items to build your own.");
         if(ImGui.CollapsingHeader("Edit requested items / selection"))
-        if(ImGui.BeginTable("RetrievalItems",4,ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerH|ImGuiTableFlags.Resizable)){
+        if(ImGui.BeginTable("RetrievalItems", 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH)){
             foreach(var title in new[]{"Item","Quantity","Recipe",""})ImGui.TableSetupColumn(title);ImGui.TableHeadersRow();
-            foreach(var e in FilteredPlanItems()){ImGui.PushID((int)e.ItemId);ImGui.TableNextRow();ImGui.TableNextColumn();var selected=retrievalSelected.Contains(e.ItemId);if(ImGui.Checkbox("##Selected",ref selected)){if(selected)retrievalSelected.Add(e.ItemId);else retrievalSelected.Remove(e.ItemId);if(retrievalPreviewSelected)retrievalPreviewDirty=true;}ImGui.SameLine();DrawRetrievalIcon(e.ItemId);DrawOrganizerItemName(e.ItemId, e.Name);ImGui.TableNextColumn();var q=e.Quantity;ImGui.SetNextItemWidth(-1);if(ImGui.InputInt("##Qty",ref q)){retrievalItems=retrievalItems.Select(x=>x.ItemId==e.ItemId?x with{Quantity=Math.Clamp(q,1,RetainerRetrieval.MaxQuantity)}:x).ToArray();retrievalPreview=[];retrievalPreviewDirty=true;}
+            foreach(var e in FilteredPlanItems()){ImGui.PushID((int)e.ItemId);ImGui.TableNextRow();ImGui.TableNextColumn();var selected=retrievalSelected.Contains(e.ItemId);if(ImGui.Checkbox("##Selected",ref selected)){if(selected)retrievalSelected.Add(e.ItemId);else retrievalSelected.Remove(e.ItemId);if(retrievalPreviewSelected)retrievalPreviewDirty=true;}ImGui.SameLine();DrawRetrievalIcon(e.ItemId);DrawOrganizerItemName(e.ItemId, e.Name);ImGui.TableNextColumn();var q=e.Quantity;ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);if(ImGui.InputInt("##Qty",ref q)){retrievalItems=retrievalItems.Select(x=>x.ItemId==e.ItemId?x with{Quantity=Math.Clamp(q,1,RetainerRetrieval.MaxQuantity)}:x).ToArray();retrievalPreview=[];retrievalPreviewDirty=true;}
                 ImGui.TableNextColumn();if(retrievalCatalog!.Recipes.TryGetValue(e.ItemId,out var choices)&&ImGui.BeginCombo("##Recipe",e.RecipeId>0?e.RecipeId.ToString():"Auto")){foreach(var choice in choices)if(ImGui.Selectable(choice.Job+" · "+choice.Id+" · yield "+choice.Yield,e.RecipeId==choice.Id)){retrievalRecipeOverrides[e.ItemId]=choice.Id;retrievalItems=retrievalItems.Select(x=>x.ItemId==e.ItemId?x with{RecipeId=choice.Id}:x).ToArray();retrievalPreviewDirty=true;}ImGui.EndCombo();}else if(!retrievalCatalog.Recipes.ContainsKey(e.ItemId)){ImGui.TextDisabled("—");MarketHelp("No crafting recipe; transferred as listed.");}ImGui.TableNextColumn();if(ImGui.SmallButton("×")){retrievalSelected.Remove(e.ItemId);retrievalItems=retrievalItems.Where(x=>x.ItemId!=e.ItemId).ToArray();retrievalPreview=[];retrievalPreviewDirty=true;InvalidateOrganizePreview();if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}ImGui.PopID();}
             ImGui.EndTable();}
         ImGui.EndChild();
@@ -300,14 +300,14 @@ public sealed partial class Plugin
 
     private void DrawRetrievalSources()
     {
-        if(ImGui.BeginTable("SourceFilters",2,ImGuiTableFlags.SizingStretchProp)){
-            ImGui.TableSetupColumn("Search",ImGuiTableColumnFlags.WidthStretch,2);ImGui.TableSetupColumn("Filters",ImGuiTableColumnFlags.WidthStretch,1);
-            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##SourceSearch","Search items…",ref retrievalSearch,100);
-            ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);ImGui.Combo("##Source",ref retrievalSource,"All items\0Crafting logs\0FC workshop turn-ins\0");MarketHelp("Item source");
-            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);
+        if(ImGui.BeginTable("SourceFilters", 2, ImGuiTableFlags.SizingFixedFit)){
+            ImGui.TableSetupColumn("Search");ImGui.TableSetupColumn("Filters");
+            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.InputTextWithHint("##SourceSearch","Search items…",ref retrievalSearch,100);
+            ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.Combo("##Source",ref retrievalSource,"All items\0Crafting logs\0FC workshop turn-ins\0");MarketHelp("Item source");
+            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);
             if(DrawStorageCategoryPicker("##SourceCategories",retrievalSourceCategories,retrievalSourceAllCategories?"All categories":"None selected")){retrievalSourceAllCategories=false;retrievalLastFilter="";}
-            ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);ImGui.InputInt("##Quantity",ref retrievalQuantity);retrievalQuantity=Math.Clamp(retrievalQuantity,1,RetainerRetrieval.MaxQuantity);MarketHelp("Quantity to add per item");
-            if(retrievalSource==1){ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);if(ImGui.BeginCombo("##Craft",retrievalJob)){foreach(var job in new[]{"All crafting logs"}.Concat(retrievalCatalog!.Recipes.Values.SelectMany(x=>x).Select(x=>x.Job).Distinct().Order()))if(ImGui.Selectable(job,retrievalJob==job))retrievalJob=job;ImGui.EndCombo();}}
+            ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);ImGui.InputInt("##Quantity",ref retrievalQuantity);retrievalQuantity=Math.Clamp(retrievalQuantity,1,RetainerRetrieval.MaxQuantity);MarketHelp("Quantity to add per item");
+            if(retrievalSource==1){ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);if(ImGui.BeginCombo("##Craft",retrievalJob)){foreach(var job in new[]{"All crafting logs"}.Concat(retrievalCatalog!.Recipes.Values.SelectMany(x=>x).Select(x=>x.Job).Distinct().Order()))if(ImGui.Selectable(job,retrievalJob==job))retrievalJob=job;ImGui.EndCombo();}}
             ImGui.EndTable();
         }
         bool MatchesCategory(uint id)=>retrievalSourceAllCategories||retrievalSourceCategories.Contains(OrganizeCategory(id));

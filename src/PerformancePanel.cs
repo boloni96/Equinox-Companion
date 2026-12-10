@@ -14,7 +14,7 @@ public sealed partial class Plugin
         if(clock>=nextPerformancePanelRead){performancePanelRows=rollingPerformance.Snapshot(clock);nextPerformancePanelRead=clock+.25;}
         ImGui.TextDisabled("Last 60 seconds · milliseconds");
         SettingsHelp("Average and peak use only samples from the last 60 seconds. Hover for the last measurement and session peak. Stages can overlap; do not add them together. These timings measure Companion work, not game FPS or other plugins.");
-        if(ImGui.BeginTable("Performance215",3,ImGuiTableFlags.SizingStretchProp))
+        if(ImGui.BeginTable("Performance215", 3, ImGuiTableFlags.SizingFixedFit))
         {
             ImGui.TableSetupColumn("Work");ImGui.TableSetupColumn("Average");ImGui.TableSetupColumn("Peak");ImGui.TableHeadersRow();
             foreach(var row in performancePanelRows)

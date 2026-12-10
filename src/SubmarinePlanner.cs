@@ -77,7 +77,7 @@ public sealed partial class Plugin
 
     private void DrawPlannerParts()
     {
-        if (!ImGui.BeginTable("planner-parts",5,ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV)) return;
+        if (!ImGui.BeginTable("planner-parts", 5, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV)) return;
         ImGui.TableSetupColumn("Class");
         foreach (var slot in PlannerSlots) ImGui.TableSetupColumn(slot);
         ImGui.TableHeadersRow();
@@ -115,11 +115,11 @@ public sealed partial class Plugin
         }
         DrawSubmarineRoute(planPoints.Select(x=>(int)x),$"Selected sectors · {planPoints.Count}/5");
         var unlocks=config.FleetUnlockedSectors.GetValueOrDefault(plannerFc);
-        if (ImGui.BeginTable("planner-sectors",3,ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV))
+        if (ImGui.BeginTable("planner-sectors", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV))
         {
-            ImGui.TableSetupColumn("Sector",ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn("Rank",ImGuiTableColumnFlags.WidthFixed,44);
-            ImGui.TableSetupColumn("FC unlock",ImGuiTableColumnFlags.WidthFixed,80);
+            ImGui.TableSetupColumn("Sector");
+            ImGui.TableSetupColumn("Rank");
+            ImGui.TableSetupColumn("FC unlock");
             ImGui.TableHeadersRow();
             foreach (var row in DataManager.GetExcelSheet<SubmarineExploration>())
             {
@@ -423,7 +423,7 @@ public sealed partial class Plugin
             plannerBuilds = results.OrderBy(r=>r.Seconds).ThenBy(r=>r.Repair).Take(10).ToArray();
         }
         if (plannerBuilds.Length == 0) ImGui.TextWrapped("No compatible build meets these requirements.");
-        if (plannerBuilds.Length==0 || !ImGui.BeginTable("build-comparison",6,ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerV)) return;
+        if (plannerBuilds.Length==0 || !ImGui.BeginTable("build-comparison", 6, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV)) return;
         ImGui.TableSetupColumn("Parts");
         ImGui.TableSetupColumn("Duration");
         ImGui.TableSetupColumn("R.K");

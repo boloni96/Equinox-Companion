@@ -33,13 +33,13 @@ public sealed partial class Plugin
         DrawRetainerAssignments();
         var names=retrievalKnownRetainers.GetValueOrDefault(Player.ContentId)??new Dictionary<ulong,string>();
         void Choose(string label,ref ulong id,bool all){if(ImGui.BeginCombo(label,id==StorageAutoRouting.AllRetainers?"All retainers":id==0?(all?"All other retainers":"Choose retainer"):names.GetValueOrDefault(id,id.ToString()))){if(!all&&ImGui.Selectable("All retainers · consolidate duplicates",id==StorageAutoRouting.AllRetainers)){id=StorageAutoRouting.AllRetainers;InvalidateOrganizePreview();}if(all&&ImGui.Selectable("All other retainers",id==0)){id=0;InvalidateOrganizePreview();}foreach(var n in names)if(ImGui.Selectable(n.Value+"##"+n.Key,id==n.Key)){id=n.Key;InvalidateOrganizePreview();}ImGui.EndCombo();}}
-        if(organizeSelectionMode&&ImGui.BeginTable("MovementTargets",2,ImGuiTableFlags.SizingStretchSame)){
-            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);Choose("##From",ref organizeFrom,true);MarketHelp("Source retainer");
-            ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);Choose("##To",ref organizeTo,false);MarketHelp("Destination retainer. All retainers uses assignments when enabled, otherwise duplicate consolidation.");ImGui.EndTable();
+        if(organizeSelectionMode&&ImGui.BeginTable("MovementTargets", 2, ImGuiTableFlags.SizingFixedFit)){
+            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);Choose("##From",ref organizeFrom,true);MarketHelp("Source retainer");
+            ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);Choose("##To",ref organizeTo,false);MarketHelp("Destination retainer. All retainers uses assignments when enabled, otherwise duplicate consolidation.");ImGui.EndTable();
         }
-        if(ImGui.BeginTable("MovementFilters",2,ImGuiTableFlags.SizingStretchSame)){
-            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);if(DrawStorageCategoryPicker("##MovementCategories",organizeCategories,"All categories"))InvalidateOrganizePreview();
-            ImGui.TableNextColumn();var q=(int)retrievalQuality;ImGui.SetNextItemWidth(-1);if(ImGui.Combo("##MovementQuality",ref q,"Any quality\0NQ only\0HQ only\0")){retrievalQuality=(RetrievalQuality)q;InvalidateOrganizePreview();retrievalPreviewDirty=true;}ImGui.EndTable();
+        if(ImGui.BeginTable("MovementFilters", 2, ImGuiTableFlags.SizingFixedFit)){
+            ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);if(DrawStorageCategoryPicker("##MovementCategories",organizeCategories,"All categories"))InvalidateOrganizePreview();
+            ImGui.TableNextColumn();var q=(int)retrievalQuality;ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);if(ImGui.Combo("##MovementQuality",ref q,"Any quality\0NQ only\0HQ only\0")){retrievalQuality=(RetrievalQuality)q;InvalidateOrganizePreview();retrievalPreviewDirty=true;}ImGui.EndTable();
         }
         if(ImGui.Button("Preview"))RetrievalTry(CheckOrganize);MarketHelp("Preview this scope without summoning retainers or moving items.");
         ImGui.SameLine();ImGui.BeginDisabled(VisibleOrganizeRules().Length==0||organizeSelectionMode&&organizeTo==0&&organizeRules.Count==0);

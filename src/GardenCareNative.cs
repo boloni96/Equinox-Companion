@@ -145,7 +145,7 @@ public sealed partial class Plugin
             if(ImGui.RadioButton("This batch",!gardenCareWholeHouse))gardenCareWholeHouse=false;
             ImGui.SameLine();if(ImGui.RadioButton("Whole house",gardenCareWholeHouse))gardenCareWholeHouse=true;
         }else gardenCareWholeHouse=false;
-        if(ImGui.BeginTable("GardenCareActions",2,ImGuiTableFlags.SizingStretchSame)){
+        if(ImGui.BeginTable("GardenCareActions", 2, ImGuiTableFlags.SizingFixedFit)){
             ImGui.TableNextRow();ImGui.TableNextColumn();
             if(ImGui.Button("Auto plant",new Vector2(-1,0))){
                 gardenHousePlantStatus="";

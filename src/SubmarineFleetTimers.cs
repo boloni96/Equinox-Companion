@@ -55,12 +55,12 @@ public sealed partial class Plugin
             fleetHoverCards[row.Fc]=card;
         }
         ImGui.BeginTooltip();
-        ImGui.PushStyleColor(ImGuiCol.Text,EquinoxAppearance.GoddessAccent);
+        if(GoddessAppearance)ImGui.PushStyleColor(ImGuiCol.Text,EquinoxAppearance.GoddessAccent);
         ImGui.TextUnformatted(card.Master);
         ImGui.TextUnformatted(card.Location);
         if(card.Members.Length>0){ImGui.Separator();ImGui.TextUnformatted(card.Members);}
         if(showTime && row.Return>0){ImGui.Separator();ImGui.TextUnformatted(DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(row.Return)));}
-        ImGui.PopStyleColor();
+        if(GoddessAppearance)ImGui.PopStyleColor();
         ImGui.EndTooltip();
     }
 
@@ -68,16 +68,19 @@ public sealed partial class Plugin
     {
         var rows=fleetTimerRows.Get(view,now.ToString(),Environment.TickCount64,()=>BuildFleetTimers(view,now));
         if(rows.Length==0){ImGui.TextDisabled("No submarine timers recorded yet.");return;}
-        if(!ImGui.BeginTable("all-fleet-timers",3,ImGuiTableFlags.ScrollY|ImGuiTableFlags.RowBg|
-            ImGuiTableFlags.Resizable|ImGuiTableFlags.SizingStretchProp))return;
+        if(!ImGui.BeginTable("all-fleet-timers", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollX))return;
         ImGui.TableSetupScrollFreeze(0,1);
-        ImGui.TableSetupColumn("Return",ImGuiTableColumnFlags.WidthStretch,.8f);
-        ImGui.TableSetupColumn("Submarine",ImGuiTableColumnFlags.WidthStretch,1f);
-        ImGui.TableSetupColumn("FC · World",ImGuiTableColumnFlags.WidthStretch,1.5f);
+        ImGui.TableSetupColumn("Return");
+        ImGui.TableSetupColumn("Submarine");
+        ImGui.TableSetupColumn("FC · World");
         ImGui.TableHeadersRow();
         foreach(var row in rows){
             ImGui.TableNextRow();ImGui.TableNextColumn();
-            if(row.Return<=0)ImGui.TextColored(EquinoxAppearance.GoddessAccent,row.Return==0?"Idle":"Unknown");
+            if(row.Return<=0){
+                var status=row.Return==0?"Idle":"Unknown";
+                if(GoddessAppearance)ImGui.TextColored(EquinoxAppearance.GoddessAccent,status);
+                else ImGui.TextDisabled(status);
+            }
             else if(row.Return<=now)ImGui.TextColored(new System.Numerics.Vector4(.4f,.9f,.55f,1),"Returned");
             else{
                 long minutes=(row.Return-now+59)/60;
@@ -88,7 +91,8 @@ public sealed partial class Plugin
             DrawFleetTimerHover(view,row,false);
             ImGui.TableNextColumn();
             var location=row.World.Length>0?row.Company+" · "+row.World:row.Company;
-            ImGui.TextColored(EquinoxAppearance.GoddessAccent,location);
+            if(GoddessAppearance)ImGui.TextColored(EquinoxAppearance.GoddessAccent,location);
+            else ImGui.TextUnformatted(location);
             DrawFleetTimerHover(view,row,false);
         }
         ImGui.EndTable();

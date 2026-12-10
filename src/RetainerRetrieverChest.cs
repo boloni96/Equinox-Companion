@@ -215,9 +215,9 @@ public sealed partial class Plugin
     private void DrawRetrievalChest()
     {
         ImGui.BeginDisabled(chestRunning||organizeRunning||retrievalRun.Running||TraderRunning);
-        if(ImGui.BeginTable("ChestHeader",2,ImGuiTableFlags.SizingStretchSame)){
+        if(ImGui.BeginTable("ChestHeader", 2, ImGuiTableFlags.SizingFixedFit)){
             ImGui.TableNextRow();ImGui.TableNextColumn();DrawChestSelection();ImGui.TableNextColumn();
-            ImGui.BeginDisabled(chestCrystals);ImGui.SetNextItemWidth(-1);ImGui.Combo("##ChestTabs",ref chestTab,"All accessible tabs\0Tab 1\0Tab 2\0Tab 3\0Tab 4\0Tab 5\0Crystals\0");ImGui.EndDisabled();ImGui.EndTable();
+            ImGui.BeginDisabled(chestCrystals);ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.Combo("##ChestTabs",ref chestTab,"All accessible tabs\0Tab 1\0Tab 2\0Tab 3\0Tab 4\0Tab 5\0Crystals\0");ImGui.EndDisabled();ImGui.EndTable();
         }
         if(chestCrystals)DrawChestCrystalOptions();else DrawTransferAmount();
         if(ImGui.Button("Withdraw"))StartChest(0);ImGui.SameLine();if(ImGui.Button("Entrust"))StartChest(4);ImGui.SameLine();

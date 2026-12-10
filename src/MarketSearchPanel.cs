@@ -221,15 +221,15 @@ public sealed partial class Plugin
     }
     private bool DrawMarketFilters()
     {
-        if(!ImGui.BeginTable("MarketFilterGrid", 4, ImGuiTableFlags.SizingStretchSame)) return false;
-        ImGui.TableNextColumn(); ImGui.TextDisabled("Region"); ImGui.SetNextItemWidth(-1);
+        if(!ImGui.BeginTable("MarketFilterGrid", 4, ImGuiTableFlags.SizingFixedFit)) return false;
+        ImGui.TableNextColumn(); ImGui.TextDisabled("Region"); ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);
         var changed = ImGui.Combo("##MarketRegion", ref marketRegion, "All regions\0North America\0Europe\0Japan\0Oceania\0");
         if(ImGui.IsItemHovered()) ImGui.SetTooltip("Region");
         if(changed) marketWorld = 0;
         marketWorlds ??= DataManager.GetExcelSheet<Lumina.Excel.Sheets.World>().Where(w => w.IsTravelWorld())
             .Select(w => (Id:w.RowId, Name:w.Name.ToString(), Region:(int)w.LogicalDc().Region.RowId switch { 1 => 3, 2 => 1, 3 => 2, 4 => 4, _ => 0 }))
             .Where(w => w.Region != 0).OrderBy(w => w.Name).ToArray();
-        ImGui.TableNextColumn(); ImGui.TextDisabled("World"); ImGui.SetNextItemWidth(-1);
+        ImGui.TableNextColumn(); ImGui.TextDisabled("World"); ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);
         if(ImGui.BeginCombo("##MarketWorld", marketWorld == 0 ? "All worlds" : marketWorlds.FirstOrDefault(w => w.Id == marketWorld).Name))
         {
             if(ImGui.Selectable("All worlds", marketWorld == 0)) { marketWorld = 0; changed = true; }
@@ -239,10 +239,10 @@ public sealed partial class Plugin
             ImGui.EndCombo();
         }
         if(ImGui.IsItemHovered()) ImGui.SetTooltip("World");
-        ImGui.TableNextColumn(); ImGui.TextDisabled("Quality"); ImGui.SetNextItemWidth(-1);
+        ImGui.TableNextColumn(); ImGui.TextDisabled("Quality"); ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);
         changed |= ImGui.Combo("##MarketQuality", ref marketQuality, "Any quality\0NQ only\0HQ only\0");
         if(ImGui.IsItemHovered()) ImGui.SetTooltip("Quality");
-        ImGui.TableNextColumn(); ImGui.TextDisabled("Auto-refresh"); ImGui.SetNextItemWidth(-1);
+        ImGui.TableNextColumn(); ImGui.TextDisabled("Auto-refresh"); ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);
         if(ImGui.Combo("##MarketAutoRefresh", ref marketRefreshChoice, "Refresh: 15s\0" + "Refresh: 30s\0" + "Refresh: 60s\0"))
         {
             config.MarketRefreshSeconds = MarketRefreshChoices[marketRefreshChoice]; SaveConfiguration();
@@ -255,10 +255,10 @@ public sealed partial class Plugin
     }
     private void DrawMarketListings(MarketResult result, string itemName, string tableId, float height = 0)
     {
-        if(ImGui.BeginTable(tableId, 9, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable, new Vector2(0, height)))
+        if(ImGui.BeginTable(tableId, 9, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX, new Vector2(0, height)))
         {
             foreach(var heading in new[] { "Unit gil", "Qty", "Stack gil", "Quality", "World", "DC / Region", "Checked", "Location" }) ImGui.TableSetupColumn(heading);
-            ImGui.TableSetupColumn("Travel", ImGuiTableColumnFlags.WidthFixed, 65);
+            ImGui.TableSetupColumn("Travel");
             ImGui.TableSetupScrollFreeze(0, 1); ImGui.TableHeadersRow();
             var now = DateTimeOffset.UtcNow;
             var clipper = ImGui.ImGuiListClipper(); clipper.Begin(result.Listings.Length);
