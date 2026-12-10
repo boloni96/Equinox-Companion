@@ -10,6 +10,7 @@ internal readonly struct EquinoxAppearance : IDisposable
     private readonly bool enabled;
     private readonly float previousTabBorderSize;
     private static Vector4 Ink(uint rgb) => new(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, 1);
+    internal static readonly Vector4 GoddessAccent=Ink(0x91c9ff);
     private static readonly (ImGuiCol Slot, Vector4 Color)[] Colors =
     [
         (ImGuiCol.Text, Ink(0xe5edf7)), (ImGuiCol.TextDisabled, Ink(0xa5b5c9)),
@@ -22,7 +23,7 @@ internal readonly struct EquinoxAppearance : IDisposable
         (ImGuiCol.Header, Ink(0x1f4264)), (ImGuiCol.HeaderHovered, Ink(0x253d56)), (ImGuiCol.HeaderActive, Ink(0x315a80)),
         (ImGuiCol.Tab, Ink(0x1a2c40)), (ImGuiCol.TabHovered, Ink(0x315a80)), (ImGuiCol.TabActive, Ink(0x1f4264)),
         (ImGuiCol.TabUnfocused, Ink(0x101c2b)), (ImGuiCol.TabUnfocusedActive, Ink(0x1a334d)),
-        (ImGuiCol.CheckMark, Ink(0x91c9ff)), (ImGuiCol.SliderGrab, Ink(0x91c9ff)), (ImGuiCol.SliderGrabActive, Ink(0xb7dbff)),
+        (ImGuiCol.CheckMark, GoddessAccent), (ImGuiCol.SliderGrab, Ink(0x91c9ff)), (ImGuiCol.SliderGrabActive, Ink(0xb7dbff)),
         (ImGuiCol.ScrollbarBg, Ink(0x0d1724)), (ImGuiCol.ScrollbarGrab, Ink(0x2d4056)),
         (ImGuiCol.ScrollbarGrabHovered, Ink(0x46627f)), (ImGuiCol.ScrollbarGrabActive, Ink(0x6589b0)),
         (ImGuiCol.Separator, Ink(0x2d4056)), (ImGuiCol.SeparatorHovered, Ink(0x6589b0)), (ImGuiCol.SeparatorActive, Ink(0x91c9ff)),

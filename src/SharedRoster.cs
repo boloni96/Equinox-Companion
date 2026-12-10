@@ -80,17 +80,24 @@ public static class SharedHousePresentation
         return names.Length==1 ? names[0] : null;
     }
 
-    internal static string FleetOwnerLabel(SharedRoster roster,string fcId,string world,string company)
+    internal sealed record FleetOwner(string Name,string? Person,string? Account)
+    {
+        internal string Label => Person==null ? $"FC master · {Name} · Journal link unverified" :
+            $"FC master · {Name} · {Person} / {Account}";
+    }
+
+    internal static FleetOwner? ResolveFleetOwner(SharedRoster roster,string fcId,string world,string company)
     {
         var name=CompanyMasterName(roster,fcId,world,company);
-        if(name==null)return "FC master unverified";
+        if(name==null)return null;
         var links=roster.People.SelectMany(person=>person.Characters
             .Where(c=>c.World==world && c.Name.Trim().Equals(name,StringComparison.OrdinalIgnoreCase))
             .Select(c=>(PersonId:person.Id,CharacterId:c.Id,Person:person.Name,Account:c.Account))).Distinct().Take(2).ToArray();
-        if(links.Length!=1)return $"FC master · {name} · Journal link unverified";
-        var link=links[0];
-        return $"FC master · {name} · {link.Person} / {link.Account}";
+        return links.Length==1 ? new(name,links[0].Person,links[0].Account) : new(name,null,null);
     }
+
+    internal static string FleetOwnerLabel(SharedRoster roster,string fcId,string world,string company) =>
+        ResolveFleetOwner(roster,fcId,world,company)?.Label??"FC master unverified";
 
     public static SharedCharacter? CompanyMaster(SharedRoster roster,string fcId,string world,string company)
     {

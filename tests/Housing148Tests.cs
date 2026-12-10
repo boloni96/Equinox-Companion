@@ -22,6 +22,7 @@ internal static class Housing148Tests
   Check(SubmarineDisplayIndex.Build(ownerRoster,[]).OwnerLabels[("42","World")]=="FC master · Master · EQUINOX / MAIN","floater displays master account across people");
   Check(SharedHousePresentation.FleetOwnerLabel(ownerRoster,"42","Other","FC")=="FC master unverified","owner world isolation");
   Check(SharedHousePresentation.FleetOwnerLabel(shared,"42","World","FC")=="FC master · Master · Journal link unverified","external owner has no invented account");
+  Check(SharedHousePresentation.ResolveFleetOwner(ownerRoster,"42","World","FC") is {Name:"Master",Person:"EQUINOX",Account:"MAIN"},"fleet card uses the master’s person and account");
   var time=DateTimeOffset.Parse("2026-10-16T00:00:00Z");
   var tab=new SharedItemLocation("fc:42","FC","fc:42:20000","Tab",time,[10155,10373],
       [new(10155,150,false,"Tank"),new(10373,50,false,"Kit")]);
