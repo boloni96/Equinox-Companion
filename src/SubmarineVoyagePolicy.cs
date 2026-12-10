@@ -256,6 +256,9 @@ internal static class SubmarineVoyagePolicy
         registrationPart || item is 10155 or 10373 or 22317 ? 0 :
         item is >=22500 and <=22507 ? held : Math.Clamp(tracked,0,held);
 
+    internal static bool PendingReport(long returns,long now,bool collected) =>
+        !collected && returns>0 && returns<=now;
+
     internal static bool Ready(long registered, long returns, long now) =>
         registered > 0 && returns <= now;
 

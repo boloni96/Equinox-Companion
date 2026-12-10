@@ -39,6 +39,7 @@ public sealed partial class Plugin
         public readonly string? Only = only;
         public bool WorkshopStartPending;
         public FleetStep Step = FleetStep.Workshop;
+        public readonly HashSet<string> Collected = new();
         public readonly HashSet<string> Attempted = new();
         public string Vessel = "", Order = "";
         public uint[] Points = [];
@@ -599,7 +600,10 @@ public sealed partial class Plugin
                             }
                         }
                     }
-                    if(!run.SupplyPlanned && FleetBagsLoaded() && BeginFleetRestock(run,now))return;
+                    if(!run.SupplyPlanned)
+                    {
+                        if(!FleetBagsLoaded() || BeginFleetRestock(run,now))return;
+                    }
                     bool vesselMenu = choices.Any(c => c.TrimEnd('.').Equals("Deploy submersible on subaquatic voyage", StringComparison.OrdinalIgnoreCase));
                     bool rosterVisible = registrationEntry != null;
                     for (int slot = 0; slot < fleet->Submersible.Data.Length; slot++)
@@ -615,6 +619,8 @@ public sealed partial class Plugin
                             continue;
                         var mode = Order(run.Fc, name);
                         if (run.Attempted.Contains(name) || mode == "Off" || run.Only != null && name != run.Only)
+                            continue;
+                        if(!run.SupplyPlanned && !SubmarineVoyagePolicy.PendingReport(v.ReturnTime,now.ToUnixTimeSeconds(),run.Collected.Contains(name)))
                             continue;
                         run.Vessel = name;
                         run.Order = mode;
@@ -737,6 +743,19 @@ public sealed partial class Plugin
                 if (report == null && menu != null){
                     if (!FleetBagsLoaded()) return;
                     ConfirmBagRewards(run);
+                    run.Collected.Add(run.Vessel);
+                    if(!run.SupplyPlanned)
+                    {
+                        if(FleetRoundCost(run,now).Collect)
+                        {
+                            // Keep the collected boat eligible for dispatch after the combined chest visit.
+                            run.Attempted.Remove(run.Vessel);
+                            run.Vessel="";
+                            Step(FleetStep.Select,"Collecting the next voyage report");
+                            return;
+                        }
+                        if(BeginFleetRestock(run,now))return;
+                    }
                     Step(FleetStep.Vessel, "Choosing the next voyage");
                 }
                 return;
