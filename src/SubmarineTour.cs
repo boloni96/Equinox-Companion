@@ -38,7 +38,6 @@ public sealed partial class Plugin
         public readonly HashSet<string> Retried = new();
         public string Switching = "";
         public readonly HashSet<string> FinishedCompanies = new();
-        public WorkflowLogoutGate Logout = new();
         public bool RunningFleet;
         public int Visited;
         public readonly HashSet<string> DueRevisits = new();
@@ -474,13 +473,7 @@ public sealed partial class Plugin
         if (current.Id != target.Id)
         {
             if (tour.Switching.Length > 0) { Skip("Login reached a different character"); return; }
-            if (!tour.Logout.Ready(now, WorkflowTransitionBusy(now)))
-            {
-                fleetMessage = "Waiting for the voyage panel to close and the game to allow logout";
-                return;
-            }
-            if (!StartAssignedCharacterSwitch(target, allowLinkedAccounts: true, fleetLogout: tour.Logout)) { Skip(characterTravelStatus); return; }
-            tour.Logout = new();
+            if (!StartAssignedCharacterSwitch(target, allowLinkedAccounts: true)) { Skip(characterTravelStatus); return; }
             tour.Switching = target.Id;
             fleetMessage = $"Switching to {target.Name} @ {target.World}";
             LogVoyage("", fleetMessage);

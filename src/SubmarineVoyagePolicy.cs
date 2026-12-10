@@ -4,6 +4,9 @@ internal sealed class WorkflowLogoutGate
 {
     private DateTimeOffset? clearSince, sent, rejected;
     internal bool Started => sent!=null;
+    internal bool Rejected => rejected!=null;
+    // The game may reject either the command or its later confirmation click.
+    internal void Confirming(DateTimeOffset now) => sent=now;
     internal static int ExitChoice(IReadOnlyList<string> choices)
     {
         int exit=-1;

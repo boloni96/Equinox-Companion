@@ -1357,6 +1357,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        switchRetainerPause.Release(DateTimeOffset.UtcNow);
         PauseFleetDialogue(false);
         roadAtlasStop.Cancel();
         surfaceBuildCancellation?.Cancel();
