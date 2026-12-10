@@ -9,6 +9,11 @@ internal static class SubmarineVoyageTests
         if(SubmarineVoyagePolicy.PendingReport(0,100,false) || SubmarineVoyagePolicy.PendingReport(101,100,false)
             || !SubmarineVoyagePolicy.PendingReport(100,100,false) || SubmarineVoyagePolicy.PendingReport(90,100,true))
             throw new Exception("Only uncollected returns should delay the fleet chest visit.");
+        if(SubmarineVoyagePolicy.SupplyVisit(0,true)!=SubmarineVoyagePolicy.ChestVisit.NoRestock ||
+           SubmarineVoyagePolicy.SupplyVisit(0,false)!=SubmarineVoyagePolicy.ChestVisit.NoRestock ||
+           SubmarineVoyagePolicy.SupplyVisit(1,true)!=SubmarineVoyagePolicy.ChestVisit.AfterReports ||
+           SubmarineVoyagePolicy.SupplyVisit(2,false)!=SubmarineVoyagePolicy.ChestVisit.Now)
+            throw new Exception("Only a shortage warrants an early chest visit. Collect outstanding reports first.");
         var defaults=System.Text.Json.JsonSerializer.Deserialize<Configuration>("{}")!;
         var optedOut=System.Text.Json.JsonSerializer.Deserialize<Configuration>("""{"RestockSubmarinesFromChest":false}""")!;
         if(!new Configuration().RestockSubmarinesFromChest || !defaults.RestockSubmarinesFromChest || optedOut.RestockSubmarinesFromChest)

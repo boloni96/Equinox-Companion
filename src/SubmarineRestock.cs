@@ -72,9 +72,7 @@ public sealed partial class Plugin
     {
         if(item!=0 && (!config.RestockSubmarinesFromChest || run.RestockUnavailable.Contains(item) || RetrievalHeld(item)>=needed))return false;
         var round=FleetRoundCost(run,now,run.Step==FleetStep.Workshop);
-        if(item==0 && round.Collect)return false;
         if(item==0 && round.Count==0)return false;
-        run.SupplyPlanned=true;
         run.RestockGoals.Clear();
         void Add(uint id, int reserve)
         {
@@ -86,15 +84,19 @@ public sealed partial class Plugin
             Add(10155,round.Fuel);
             Add(10373,round.Kits);
         }
-        if(run.RestockGoals.Count>0)
-            LogVoyage(run.Vessel,$"Fleet supplies · {round.Count} ready · bag targets {round.Fuel} tanks, {round.Kits} kits for all parts");
+        // A stocked fleet can collect and deploy each boat immediately. Leave
+        // its loot for Closing unless the next report needs bag space.
+        var visit=SubmarineVoyagePolicy.SupplyVisit(run.RestockGoals.Count,item==0 && round.Collect);
+        run.SupplyPlanned=visit!=SubmarineVoyagePolicy.ChestVisit.AfterReports;
+        if(visit!=SubmarineVoyagePolicy.ChestVisit.Now)return false;
+
+        LogVoyage(run.Vessel,$"Fleet supplies · {round.Count} ready · bag targets {round.Fuel} tanks, {round.Kits} kits for all parts");
         var supplies=run.RestockGoals;
         if(RewardDepositPolicy(run).Always && PrepareRewardSpace(run,run.Incoming,now,sweep:true))
         {
-            run.PendingSupplies=supplies.Count>0 ? supplies : null;
+            run.PendingSupplies=supplies;
             return true;
         }
-        if (run.RestockGoals.Count == 0) return false;
         run.Step = FleetStep.Restock;
         run.Deadline = now.AddMinutes(5);
         fleetMessage = "Restocking from the workshop FC chest";
