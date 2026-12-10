@@ -153,6 +153,7 @@ public sealed partial class Plugin
         }
         else if (ImGui.Button("Stop Auto Submarines"))
             StopAllFleets();
+        if (personWide) DrawFleetWatchButton();
         if (fleetMessage.Length > 0)
             ImGui.TextWrapped(fleetMessage);
         if (personWide && fleetRun is { Step: FleetStep.Route } currentVoyage)

@@ -68,7 +68,7 @@ public sealed partial class Plugin
     // previous search's point count. This is route progress, not whole-trip progress.
     private string IndicatorWalkingCount()=>independentPath is {Length:>1}
         ?$"{Math.Clamp(independentWaypoint,0,independentPath.Length-1)}/{independentPath.Length-1}":"";
-    private IndicatorWork? CurrentIndicatorWork()
+    private IndicatorWork? CurrentIndicatorWork(bool includeWaitingFleet=true)
     {
         if(fleetRun != null || fleetTour != null)
         {
@@ -118,6 +118,7 @@ public sealed partial class Plugin
         if((FlightActive||independentSearch!=null||independentPath!=null||independentEntranceForward!=null)&&!independentUserPaused)
             return new("Navigation",independentWalkStatus,IndicatorWalkingCount(),StopIndicatorTravel);
         if(nativeFollowRequested&&followSession.Armed)return new("Following",followStatus,"",()=>StopFollowThem(IndicatorStopReason));
+        if(includeWaitingFleet && fleetWatch is {} watch)return new("Always ON Submarines",watch.Status,"",StopFleetWatch);
         return null;
     }
     private void DrawWorkIndicatorSettings()

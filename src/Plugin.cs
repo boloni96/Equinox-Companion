@@ -411,6 +411,7 @@ public sealed partial class Plugin : IDalamudPlugin
         TickFleetTour(now);
         TickFleet(now);
         UpdateFleetChat(now);
+        TickFleetWatch(now);
         TrackPerformance("submarine cache", perf);
 
         if (!Player.IsLoaded || Player.ContentId == 0)

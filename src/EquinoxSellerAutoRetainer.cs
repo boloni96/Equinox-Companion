@@ -13,7 +13,7 @@ public sealed partial class Plugin
     private void UpdateWorkflowAutoRetainer(DateTimeOffset now)
     {
         // Parent runs stay active while their child actions change or the player logs out.
-        bool active = fleetTour != null || fleetRun != null || retainerAdventure != null ||
+        bool active = fleetWatch != null || fleetTour != null || fleetRun != null || retainerAdventure != null ||
             gardenTendRoute != null || eventAccountActive || questChainActive ||
             deliveryRun.Length > 0 || menuDelivery != null || roundAction.Length > 0 ||
             localStorageRunning || keyboundEnabled || CurrentIndicatorWork() != null;

@@ -263,6 +263,9 @@ internal static class SubmarineVoyagePolicy
     internal static ChestVisit SupplyVisit(int missingItems,bool pendingReports) =>
         missingItems==0 ? ChestVisit.NoRestock : pendingReports ? ChestVisit.AfterReports : ChestVisit.Now;
 
+    internal static bool WatchReturnDue(long returns,DateTimeOffset now,DateTimeOffset retryAfter) =>
+        returns > 0 && returns <= now.ToUnixTimeSeconds() && now >= retryAfter;
+
     internal static bool ReturnedDuringRound(long started,long now,long returns) =>
         returns > 0 && returns >= started && returns <= now;
 

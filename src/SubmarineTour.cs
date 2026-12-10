@@ -40,7 +40,7 @@ public sealed partial class Plugin
         public readonly HashSet<string> FinishedCompanies = new();
         public bool RunningFleet;
         public int Visited;
-        public readonly long StartedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        public long StartedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         public readonly Dictionary<string,SharedCharacter> Operators = stops.DistinctBy(c=>c.FcId).ToDictionary(c=>c.FcId);
         public readonly Dictionary<string,(DateTimeOffset At, Dictionary<string,long> Timers)> WorkshopTimers = new();
         public readonly HashSet<(string Fc,string Vessel,long Return)> Rechecked = new();
@@ -179,11 +179,15 @@ public sealed partial class Plugin
         fleetTour is not { CatchingUp:true } tour || run.Collected.Contains(name) ||
         SubmarineVoyagePolicy.ReturnedDuringRound(tour.StartedAt,now.ToUnixTimeSeconds(),returns);
 
-    private Dictionary<string,long> TourTimers(FleetTour tour, SubmarineDisplayIndex? index, string fc, DateTimeOffset now)
+    private Dictionary<string,long> TourTimers(FleetTour tour, SubmarineDisplayIndex? index, string fc, DateTimeOffset now) =>
+        RecordedTourTimers(tour.WorkshopTimers,index,fc,now);
+
+    private Dictionary<string,long> RecordedTourTimers(Dictionary<string,(DateTimeOffset At,Dictionary<string,long> Timers)> workshopTimers,
+        SubmarineDisplayIndex? index,string fc,DateTimeOffset now)
     {
         bool Enabled(string name) => Order(fc,name) != "Off";
         var timers = index?.RecordedTimers(fc,Enabled,now.ToUnixTimeSeconds()) ?? new Dictionary<string,long>();
-        if (tour.WorkshopTimers.TryGetValue(fc,out var live) &&
+        if (workshopTimers.TryGetValue(fc,out var live) &&
             (index?.Direct.GetValueOrDefault(fc) is not {} shared || live.At >= shared.At))
         {
             foreach (var (name,time) in live.Timers)
@@ -254,6 +258,7 @@ public sealed partial class Plugin
 
     private void StopAllFleets()
     {
+        if (fleetWatch is {} watch && (watch.Run != null || watch.Preparing)) fleetWatch = null;
         voyageStart = null;
         if (fleetTour?.Switching is { Length: > 0 } id)
         {
@@ -373,6 +378,7 @@ public sealed partial class Plugin
             if (returnStatus.Length > 0) fleetMessage += " " + returnStatus;
             fleetMessage += " See Activity & errors.";
             LogVoyage("", fleetMessage);
+            FinishWatchedFleet(tour,returnStatus);
             fleetTour = null;
             PauseFleetDialogue(false);
         }

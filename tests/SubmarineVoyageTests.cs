@@ -14,6 +14,13 @@ internal static class SubmarineVoyageTests
            SubmarineVoyagePolicy.SupplyVisit(1,true)!=SubmarineVoyagePolicy.ChestVisit.AfterReports ||
            SubmarineVoyagePolicy.SupplyVisit(2,false)!=SubmarineVoyagePolicy.ChestVisit.Now)
             throw new Exception("Only a shortage warrants an early chest visit. Collect outstanding reports first.");
+        var watchNow = DateTimeOffset.FromUnixTimeSeconds(100);
+        if (!SubmarineVoyagePolicy.WatchReturnDue(95,watchNow,default) ||
+            !SubmarineVoyagePolicy.WatchReturnDue(100,watchNow,watchNow) ||
+            SubmarineVoyagePolicy.WatchReturnDue(0,watchNow,default) ||
+            SubmarineVoyagePolicy.WatchReturnDue(101,watchNow,default) ||
+            SubmarineVoyagePolicy.WatchReturnDue(95,watchNow,watchNow.AddMinutes(10)))
+            throw new Exception("Always ON must pick up existing and newly due voyages and respect a delayed retry.");
         var returnTimes = new long[]{0,99,100,105,110,111};
         if (!returnTimes.Where(t=>SubmarineVoyagePolicy.ReturnedDuringRound(100,110,t)).SequenceEqual(new long[]{100,105,110}))
             throw new Exception("Include both round boundaries and ignore idle, old, and future voyages.");
