@@ -29,7 +29,10 @@ public sealed partial class Plugin
             if (enabled) StopFleetWatch();
             else if (Player.IsLoaded && CurrentSharedCharacter() is {} current &&
                 config.SharedRoster?.People.FirstOrDefault(p => p.Characters.Any(c => c.Id == current.Id)) is {} person)
+            {
                 fleetWatch = new(person.Id,config.PairingKey);
+                LogVoyage("", $"Always ON enabled for {person.Name}. Checking recorded timers.", true);
+            }
             else fleetMessage = "Log in to a paired character to start Always ON Submarines.";
         }
         ImGui.EndDisabled();
@@ -44,6 +47,7 @@ public sealed partial class Plugin
         if (watch == null) return;
         if (watch.Preparing) voyageStart = null;
         if (watch.Run != null && watch.Run == fleetTour) StopAllFleets();
+        LogVoyage("", "Always ON monitoring stopped.", true);
         PrintEquinox("Always ON Submarines stopped.");
     }
 
@@ -108,10 +112,11 @@ public sealed partial class Plugin
             var ready = WatchReturns(watch,latest,fresh,start,out _);
             if (ready.Count == 0) return;
             var companies = ready.Select(r => r.Fc).ToHashSet();
-            StartFleetTour(latest,latest.Characters.Where(c => companies.Contains(c.FcId)));
+            StartFleetTour(latest,latest.Characters.Where(c => companies.Contains(c.FcId)),alwaysOn:true);
             if (fleetTour is not {} tour)
             {
                 watch.Status = fleetMessage;
+                LogVoyage("", "Always ON could not start · " + fleetMessage, true);
                 watch.NextCheck = start.AddMinutes(1);
                 return;
             }
@@ -141,6 +146,7 @@ public sealed partial class Plugin
         }
         watch.NextCheck = default;
         watch.Status = "Waiting for the next voyage";
+        LogVoyage("", watch.Status, true);
         PrintEquinox("Always ON Submarines finished working! Waiting for the next one!");
     }
 }

@@ -81,6 +81,8 @@ public sealed partial class Plugin
                 var error = task.Exception?.GetBaseException().Message ?? "Request cancelled";
                 voyageSharingStatus = "Voyage settings could not sync · " + error;
                 if (voyageStart != null) fleetMessage = voyageSharingStatus + ". Press Start to retry.";
+                if (voyageStart != null && fleetWatch?.Preparing == true)
+                    LogVoyage("", "Always ON sync failed · " + error, true);
                 voyageStart = null;
                 voyagePoll = now.AddMinutes(1);
                 return;
