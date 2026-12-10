@@ -183,6 +183,7 @@ public sealed partial class Plugin
                     { run.Step=RetainerStep.Character;return; }
                     throw new InvalidOperationException("The selected estate interior was not reached. "+estateTravelStatus);
                 }
+                if(switchRetainerPause.Held)return;
                 var pause=sellerAutoRetainerPause.Acquire(now);
                 if (pause.Error.Length>0) { if(sellerAutoRetainerPause.Held) ReleaseSellerLocks(); throw new InvalidOperationException(pause.Error); }
                 run.BellPause=true;run.Step=RetainerStep.Bell;run.Deadline=now.AddMinutes(2);retainerAdventureStatus="Finding the summoning bell…";

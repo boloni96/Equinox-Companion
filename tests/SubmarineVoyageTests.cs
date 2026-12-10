@@ -33,6 +33,14 @@ internal static class SubmarineVoyageTests
             logoutGate.Retry(logoutAt.AddSeconds(5),false) || !logoutGate.Retry(logoutAt.AddSeconds(7),false) ||
             logoutGate.Retry(logoutAt.AddSeconds(9),false) || logoutGate.Retry(logoutAt.AddSeconds(15),false))
             throw new Exception("Wait out the late workshop menu and retry only a rejected logout.");
+        var confirmedGate=new WorkflowLogoutGate();
+        confirmedGate.Sent(logoutAt);
+        confirmedGate.Confirming(logoutAt.AddSeconds(8));
+        confirmedGate.Observe(logoutAt.AddSeconds(9),"Unable to execute command while occupied.");
+        if(!confirmedGate.Rejected || confirmedGate.Retry(logoutAt.AddSeconds(17),true) ||
+            confirmedGate.Retry(logoutAt.AddSeconds(20),false) || !confirmedGate.Retry(logoutAt.AddSeconds(23),false) ||
+            confirmedGate.Rejected)
+            throw new Exception("A rejected logout confirmation must wait for idle menus and retry.");
         if (!SubmarineVoyagePolicy.IsVesselEntry("Choice (voyage complete)", "Choice")
             || SubmarineVoyagePolicy.IsVesselEntry("Choices", "Choice")
             || SubmarineVoyagePolicy.IsVesselEntry("Submersible Management", "Choice"))
