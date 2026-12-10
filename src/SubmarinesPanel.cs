@@ -300,6 +300,11 @@ public sealed partial class Plugin
             }
             ImGui.EndChild();ImGui.PopID();ImGui.EndTabItem();
         }
+        if(ImGui.BeginTabItem("All Fleets###submarine-all-fleets")){
+            if(!showShortcut)DrawSubmarineHeaderControls();
+            DrawAllFleetTimers(view,now);
+            ImGui.EndTabItem();
+        }
         if(direct.Values.Any(v=>!represented.Contains(v.FcId))&&ImGui.BeginTabItem("Other fleets###submarine-unassigned")){
         ImGui.BeginChild("UnassignedFleetsBody",System.Numerics.Vector2.Zero,false);
         if(!showShortcut) DrawSubmarineHeaderControls();
