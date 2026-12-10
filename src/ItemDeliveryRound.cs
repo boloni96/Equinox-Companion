@@ -131,7 +131,7 @@ public sealed partial class Plugin
                 ImGui.TableNextRow();ImGui.TableNextColumn();
                 if(row.Item is {} item){
                     var icon=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(item.ItemId)?.Icon??0;
-                    if(icon>0 && Textures.GetFromGameIcon(icon).GetWrapOrDefault() is {} image){
+                    if(icon>0 && Textures.GetFromGameIcon((uint)icon).GetWrapOrDefault() is {} image){
                         ImGui.Image(image.Handle,new System.Numerics.Vector2(ImGui.GetTextLineHeight()));
                         ImGui.SameLine();
                     }
