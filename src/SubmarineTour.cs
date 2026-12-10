@@ -117,22 +117,17 @@ public sealed partial class Plugin
                 }
                 if (fleetErrors == null)
                 {
-                    var history = config.VoyageHistory.AsEnumerable().Reverse().ToLookup(SubmarineVoyagePolicy.IsActivityError);
-                    fleetErrors = history[true].ToArray();
-                    fleetActivity = history[false].ToArray();
+                    fleetActivity = config.VoyageHistory.AsEnumerable().Reverse().ToArray();
+                    fleetErrors = fleetActivity.Where(SubmarineVoyagePolicy.IsActivityError).ToArray();
                 }
                 ImGui.Checkbox("Errors only", ref fleetErrorsOnly);
-                ImGui.BeginChild("fleet-activity-entries",System.Numerics.Vector2.Zero,false);
+                var entries = fleetErrorsOnly ? fleetErrors : fleetActivity;
+                ImGui.SameLine();
+                ImGui.TextDisabled(fleetErrorsOnly ? $"{entries.Length} errors & skips" : $"{entries.Length} entries · newest first");
+                ImGui.BeginChild(fleetErrorsOnly ? "fleet-error-entries" : "fleet-activity-entries",System.Numerics.Vector2.Zero,false);
                 ImGui.Separator();
-                ImGui.TextUnformatted($"Errors & skips ({fleetErrors.Length})");
-                if (fleetErrors.Length == 0) ImGui.TextDisabled("No recorded errors or skips.");
-                foreach (var entry in fleetErrors) ImGui.TextWrapped(entry);
-                if (!fleetErrorsOnly && fleetActivity.Length > 0)
-                {
-                    ImGui.Separator();
-                    ImGui.TextUnformatted("Other activity");
-                    foreach (var entry in fleetActivity) ImGui.TextWrapped(entry);
-                }
+                if (entries.Length == 0) ImGui.TextDisabled(fleetErrorsOnly ? "No recorded errors or skips." : "No recorded activity.");
+                foreach (var entry in entries) ImGui.TextWrapped(entry);
                 ImGui.EndChild();
                 ImGui.EndTabItem();
             }
