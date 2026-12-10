@@ -11,6 +11,7 @@ public sealed record NamedDeliveryPlan(string Name,DeliveryRoundDraft? Round,Del
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
+    public ulong FleetGatherResumeCharacter { get; set; }
     public Dictionary<string,HouseRouteBook> HouseRouteBooks { get; set; } = new();
     public NamedDeliveryPlan[] DeliveryPlans { get; set; } = [];
     public void SaveDeliveryPlan(NamedDeliveryPlan plan) => DeliveryPlans=[..DeliveryPlans.Where(p=>
