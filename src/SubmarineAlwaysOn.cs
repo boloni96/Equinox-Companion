@@ -51,12 +51,25 @@ public sealed partial class Plugin
         PrintEquinox("Always ON Submarines stopped.");
     }
 
-    private bool CanStartWatchedFleet() => Player.IsLoaded && Player.ContentId != 0 &&
-        !FollowTransitionBusy() && !Conditions[ConditionFlag.InCombat] && !Conditions[ConditionFlag.BoundByDuty] &&
-        !Conditions[ConditionFlag.InDutyQueue] && !Conditions[ConditionFlag.Crafting] && !Conditions[ConditionFlag.Gathering] &&
-        !Conditions[ConditionFlag.TradeOpen] && !Conditions[ConditionFlag.Unconscious] &&
-        !VisibleFollowAddon("SelectYesno") && !VisibleFollowAddon("RetainerList") &&
-        !localStorageRunning && !WorkflowTravelActive() && CurrentIndicatorWork(includeWaitingFleet:false) == null;
+    private bool PrepareWatchedFleet(FleetWatch watch,int returned,DateTimeOffset now)
+    {
+        string? reason;
+        if(!Player.IsLoaded || Player.ContentId==0 || Conditions[ConditionFlag.BoundByDuty] ||
+            Conditions[ConditionFlag.InDutyQueue] || Conditions[ConditionFlag.Crafting] || Conditions[ConditionFlag.Gathering] ||
+            Conditions[ConditionFlag.TradeOpen] || Conditions[ConditionFlag.Unconscious] || Conditions[ConditionFlag.Casting] ||
+            Conditions[ConditionFlag.MountOrOrnamentTransition])
+            reason="Waiting for the current game activity to finish";
+        else if(CurrentIndicatorWork(includeWaitingFleet:false) is {} work)
+            reason="Waiting for "+work.Label;
+        else if(localStorageRunning || WorkflowTravelActive())
+            reason="Waiting for storage or travel to finish";
+        else
+            reason=WorkflowWait(now,leaveBell:true);
+        if(reason==null)return true;
+        watch.Status=$"{returned} returned · {reason}";
+        watch.NextCheck=now.AddSeconds(2);
+        return false;
+    }
 
     private List<(string Fc,string Vessel,long Return)> WatchReturns(FleetWatch watch, SharedPerson person,
         SubmarineDisplayIndex index, DateTimeOffset now, out long? next)
@@ -99,18 +112,18 @@ public sealed partial class Plugin
             return;
         }
         watch.Status = $"{due.Count} returned · waiting to start";
-        if (!CanStartWatchedFleet()) return;
+        if (!PrepareWatchedFleet(watch,due.Count,now)) return;
         watch.Preparing = true;
         watch.NextCheck = now.AddMinutes(1);
         WithPairedVoyages(() =>
         {
             watch.Preparing = false;
-            if (fleetWatch != watch || !CanStartWatchedFleet() || GetFleetView()?.Index is not {} fresh || submarineDisplayCache.Busy) return;
+            if (fleetWatch != watch || CurrentSharedCharacter()?.Id != current.Id || GetFleetView()?.Index is not {} fresh || submarineDisplayCache.Busy) return;
             var latest = config.SharedRoster?.People.FirstOrDefault(p => p.Id == watch.PersonId);
             if (latest == null) return;
             var start = DateTimeOffset.UtcNow;
             var ready = WatchReturns(watch,latest,fresh,start,out _);
-            if (ready.Count == 0) return;
+            if (ready.Count == 0 || !PrepareWatchedFleet(watch,ready.Count,start)) return;
             var companies = ready.Select(r => r.Fc).ToHashSet();
             StartFleetTour(latest,latest.Characters.Where(c => companies.Contains(c.FcId)),alwaysOn:true);
             if (fleetTour is not {} tour)
