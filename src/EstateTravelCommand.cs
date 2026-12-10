@@ -187,6 +187,11 @@ public sealed partial class Plugin
             if(Conditions[ConditionFlag.Casting]){if(trip.Stage==0)trip.TeleportCasting=true;estateTravelStatus="Casting estate teleport";return;}
             if(HelperInCutscene())return;
             if(Objects.LocalPlayer is not {} self)return;
+            if(WatchingFleetMovement && fleetRun is { Step:FleetStep.Workshop } activeFleet && trip.Mode==3 &&
+                trip.Stage is (1 or 2 or 5) && !FollowStopTextEntryActive() && FollowMovementKeysHeld()){
+                PauseWatchedWorkshop(activeFleet,now);
+                return;
+            }
             var manager=HousingManager.Instance();if(manager==null)return;
             if(trip.Stage==0&&trip.Aetheryte!=0){
                 var atWard=Client.TerritoryType==trip.Destination.TerritoryTypeId&&manager->GetCurrentWard()==trip.Destination.Ward-1;
@@ -468,6 +473,9 @@ public sealed partial class Plugin
             trip.MovementRetries++;trip.TryShortApproach=true;trip.RecoveryStep=null;
             StopIndependentWalk("Retrying the existing workshop approach");
             estateTravelStatus=$"Retrying the workshop entrance ({trip.MovementRetries}/3)";
+        }catch(InvalidOperationException ex) when(WatchingFleetMovement && trip.Mode==3 &&
+            fleetRun?.Step==FleetStep.Workshop && SubmarineVoyagePolicy.InterruptedApproach(ex.Message)){
+            PauseWatchedWorkshop(fleetRun!,now);
         }catch(Exception ex){
             var leg = trip.Stage switch { 1 => "plot entry", 2 => "FC house entrance", 5 => "workshop entrance", _ => "estate travel" };
             StopEstateTravel(fleetRun?.Step == FleetStep.Workshop ? $"{leg} · {ex.Message}" : ex.Message);

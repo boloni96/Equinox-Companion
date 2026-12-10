@@ -126,7 +126,7 @@ public sealed partial class Plugin
         independentInputReads++;
         if(controller==0||left==null||forward==null||turn==null||additive!=0)return;
         independentForwardReads++;
-        if(QuestOwnsMovement&&!WalkingInputLease.CanSupplyGround(*left,*forward,*turn)){
+        if((QuestOwnsMovement||WatchingFleetMovement)&&!WalkingInputLease.CanSupplyGround(*left,*forward,*turn)){
             questMovementPause.Observe(DateTimeOffset.UtcNow,true);
             independentLease.Revoke();return;
         }
@@ -340,12 +340,12 @@ public sealed partial class Plugin
                 independentWalkStatus="Paused · close chat or text input to resume";
                 independentInputBlock=independentWalkStatus;independentProgressAt=now;return;
             }
-            if((QuestOwnsMovement || independentSearch!=null || independentUserPaused) && QuestManualMovementHeld(now)){
+            if((QuestOwnsMovement || WatchingFleetMovement || independentSearch!=null || independentUserPaused) && QuestManualMovementHeld(now)){
                 independentUserPaused=true;independentNativeManualReads=0;independentHeading=null;
                 independentProgressAt=independentSince=now;independentPhaseTimer.Begin(now);
                 independentWalkStatus="Paused for your movement · resumes when released";return;
             }
-            if(!QuestOwnsMovement&&FollowMovementKeysHeld())throw new InvalidOperationException("Navigation stopped by your movement.");
+            if(!QuestOwnsMovement&&!WatchingFleetMovement&&FollowMovementKeysHeld())throw new InvalidOperationException("Navigation stopped by your movement.");
             if(independentInputYield.Expired(now))throw new InvalidOperationException("Navigation paused for 30 seconds because another movement input kept taking priority.");
             if(independentInputYield.Waiting(now)){
                 if(!independentInputPaused)RecordTravelPrompt("Navigation yielding to movement input",new{run=independentNavigationRun,left=independentConflictingAxes.X,forward=independentConflictingAxes.Y,turn=independentConflictingAxes.Z});

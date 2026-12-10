@@ -20,6 +20,11 @@ internal static class SubmarineVoyageTests
             || SubmarineVoyagePolicy.IsActivityError("date · Sir · Waiting for the next voyage" + SubmarineVoyagePolicy.AlwaysOnMarker))
             throw new Exception("Always ON and error filters must combine and preserve untagged history.");
         var watchNow = DateTimeOffset.FromUnixTimeSeconds(100);
+        if(!SubmarineVoyagePolicy.InterruptedApproach("plot entry · Navigation stopped by your movement.") ||
+           !SubmarineVoyagePolicy.InterruptedApproach("Saved route stopped by your movement.") ||
+           SubmarineVoyagePolicy.InterruptedApproach("Stopped by user") ||
+           SubmarineVoyagePolicy.InterruptedApproach("Saved route stopped · pairing or estate changed."))
+            throw new Exception("Only interrupted movement should automatically retry the same workshop.");
         var warning=new FleetStartWarning();
         if(warning.Remaining(watchNow)!=0 || !warning.Begin(1,watchNow) || warning.Remaining(watchNow)!=15 ||
             warning.Begin(1,watchNow.AddSeconds(5)) || warning.Remaining(watchNow.AddMilliseconds(14999))!=1 ||
