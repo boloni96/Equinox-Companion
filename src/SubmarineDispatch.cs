@@ -574,7 +574,7 @@ public sealed partial class Plugin
                 if (run.Vessel.Length == 0)
                 {
                     var registrationEntry = choices.FirstOrDefault(c => c.StartsWith("Outfit and register a submersible", StringComparison.OrdinalIgnoreCase));
-                    if (config.AutoRegisterSubmarines && run.Only == null && !run.RegistrationBlocked && registrationEntry != null
+                    if (fleetTour?.CatchingUp != true && config.AutoRegisterSubmarines && run.Only == null && !run.RegistrationBlocked && registrationEntry != null
                         && CurrentSharedCharacter() is {} operatorCharacter && FleetOperator(operatorCharacter).Registration)
                     {
                         if (!FleetBagsLoaded()) return;
@@ -618,7 +618,7 @@ public sealed partial class Plugin
                         if (!SubmarineVoyagePolicy.Ready(v.RegisterTime, v.ReturnTime, now.ToUnixTimeSeconds()))
                             continue;
                         var mode = Order(run.Fc, name);
-                        if (run.Attempted.Contains(name) || mode == "Off" || run.Only != null && name != run.Only)
+                        if (!InFleetRound(run,name,v.ReturnTime,now) || run.Attempted.Contains(name) || mode == "Off" || run.Only != null && name != run.Only)
                             continue;
                         if(!run.SupplyPlanned && !SubmarineVoyagePolicy.PendingReport(v.ReturnTime,now.ToUnixTimeSeconds(),run.Collected.Contains(name)))
                             continue;
@@ -648,11 +648,12 @@ public sealed partial class Plugin
                         {
                             if (!run.HadSkippedVessel && !run.RegistrationBlocked &&
                                 (!config.AutoRegisterSubmarines || registrationEntry == null || FleetOperator(target).Registration)) tour.FinishedCompanies.Add(run.Fc);
-                            long next = long.MaxValue;
+                            var timers = new Dictionary<string,long>();
                             foreach (ref var sub in fleet->Submersible.Data)
-                                if (sub.RegisterTime != 0 && sub.ReturnTime > now.ToUnixTimeSeconds() && Order(run.Fc, sub.NameString) != "Off")
-                                    next = Math.Min(next, sub.ReturnTime);
-                            if (next < long.MaxValue) tour.Upcoming[run.Fc] = (target, next);
+                                if (sub.RegisterTime != 0 && !string.IsNullOrWhiteSpace(sub.NameString))
+                                    timers[sub.NameString] = sub.ReturnTime;
+                            if (timers.Count != 0) tour.WorkshopTimers[run.Fc] = (now,timers);
+                            tour.Operators[run.Fc] = target;
                         }
                         Step(FleetStep.Closing, "Closing the voyage control panel");
                         return;

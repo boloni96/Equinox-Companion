@@ -15,6 +15,7 @@ public sealed partial class Plugin
         bool collect=false, loaded=false;
         void Include(string name,long returns,uint rank,ushort[] parts,uint[] previous)
         {
+            if(!InFleetRound(run,name,returns,now))return;
             if(returns<0 || returns>now.ToUnixTimeSeconds() || string.IsNullOrWhiteSpace(name) ||
                run.Only!=null && name!=run.Only || run.Attempted.Contains(name) && name!=run.Vessel)return;
             var mode=Order(run.Fc,name);
