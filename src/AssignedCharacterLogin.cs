@@ -14,7 +14,6 @@ public sealed partial class Plugin
         internal DateTimeOffset RequestedAt { get; set; }
     }
     private AssignedLogin? assignedLogin;
-    private readonly SellerAutoRetainerPause switchRetainerPause = new(new SellerAutoRetainerPort());
     private bool assignedDcSent,assignedServiceSent,assignedLoginSent,assignedLoginConfirmed,assignedLogoutConfirmed,assignedAccountReturnSent;
     private DateTimeOffset assignedLoginNext,loginWorldNext;
     private readonly HashSet<ushort> loginWorldChecked=[];
@@ -302,9 +301,6 @@ public sealed partial class Plugin
     }
     private unsafe void UpdateAssignedLogin(DateTimeOffset now)
     {
-        if (switchRetainerPause.RestorePending || (switchRetainerPause.Held &&
-            (assignedLogin == null || !Client.IsLoggedIn || Player.ContentId != assignedLogin.From)))
-            switchRetainerPause.Release(now);
         if(assignedLogin is not {} run||now<assignedLoginNext)return;assignedLoginNext=now.AddMilliseconds(500);
         try{
             if(config.PairingKey!=run.Pairing||now>=run.Deadline)throw new InvalidOperationException("Assigned login expired or pairing changed.");
@@ -314,12 +310,13 @@ public sealed partial class Plugin
                 var gate = run.LogoutGate;
                 if (gate == null) return;
                 if (assignedLogoutConfirmed && !gate.Rejected) return;
-                if (switchRetainerPause.RestorePending || sellerAutoRetainerPause.Held)
+                if (sellerAutoRetainerPause.RestorePending || sellerRun.Running || retainerAdventure?.BellPause == true)
                 {
                     characterTravelStatus="Waiting for the retainer operation to finish before logout";
                     return;
                 }
-                var pause=switchRetainerPause.Held ? switchRetainerPause.Check(now) : switchRetainerPause.Acquire(now);
+                sellerAutoRetainerPause.UpdateWorkflow(true, now);
+                var pause=sellerAutoRetainerPause.Check(now);
                 if (pause.Error.Length>0) throw new InvalidOperationException(pause.Error);
                 if (!pause.Ready)
                 {

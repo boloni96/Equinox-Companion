@@ -115,7 +115,7 @@ public sealed partial class Plugin
             ImGui.TextColored(SellerColor(d.VisualStatus),d.CanApply?$"Suggested: {d.Price:N0} gil":d.Status==SellerStatus.Competitive?"Price kept":"Skipped");
             MarketHelp((d.Source=="None"?"":d.Source+"\n")+d.Reason+"\nOpening an item only calculates a suggestion. Update prices applies permitted changes; Check prices does not.");
         }
-        if(sellerAutoRetainerPause.Held||sellerAutoRetainerPause.RestorePending){ImGui.TextDisabled(sellerAutoRetainerPause.RestorePending?"AutoRetainer: restoring…":"AutoRetainer: paused");MarketHelp(sellerAutoRetainerPause.Status+"\nStop or finish Seller to restore the previous pause state. Existing AutoRetainer settings are kept.");}
+        if(sellerAutoRetainerPause.Held||sellerAutoRetainerPause.RestorePending){ImGui.TextDisabled(sellerAutoRetainerPause.RestorePending?"AutoRetainer: restoring…":"AutoRetainer: paused");MarketHelp(sellerAutoRetainerPause.Status+"\nThe previous pause state is restored when all automatic work ends. Existing AutoRetainer settings are kept.");}
         if(ImGui.CollapsingHeader("Diagnostics##seller"))DrawSellerDiagnostics();
 
         windowFooter=()=>{if(ImGui.SmallButton("Market"))OpenEquinoxMarket();};

@@ -383,7 +383,7 @@ public sealed partial class Plugin
     }
     private unsafe void StartSeller(bool apply, HashSet<ulong>? adventureRetainers = null)
     {
-        if(switchRetainerPause.Held){sellerNotice="Waiting for the character switch to finish.";return;}
+        if(assignedLogin != null){sellerNotice="Waiting for the character switch to finish.";return;}
         if(adventureRetainers == null && retainerAdventure?.BellPause == true){sellerNotice="Automatic retainers is opening the bell.";return;}
         if(retainerGilRunning||organizeRunning||retrievalRun.Running||chestRunning){sellerNotice="Finish the retainer/chest transfer first.";return;}
         if(marketLoadFailed){sellerNotice="Retry loading the market records first.";return;}

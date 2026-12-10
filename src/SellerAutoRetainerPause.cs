@@ -21,7 +21,58 @@ public sealed class SellerAutoRetainerPause(ISellerAutoRetainer api)
     private DateTimeOffset? quietSince;
     private SellerPreparation last=new(false);
 
+    private bool workflowActive, sellerActive;
+    private DateTimeOffset nextWorkflowCheck;
+
     public SellerPreparation Acquire(DateTimeOffset now)
+    {
+        if (workflowActive && Held && !RestorePending && !sellerActive)
+        {
+            sellerActive = true;
+            return Check(now);
+        }
+        var result = AcquirePause(now);
+        sellerActive = Held && !RestorePending;
+        return result;
+    }
+
+    public void UpdateWorkflow(bool active, DateTimeOffset now)
+    {
+        if (active != workflowActive) nextWorkflowCheck = default;
+        workflowActive = active;
+        if (!active)
+        {
+            if (!sellerActive) Restore(now);
+            return;
+        }
+        if (now < nextWorkflowCheck) return;
+        nextWorkflowCheck = now.AddSeconds(1);
+        if (RestorePending) Restore(now);
+        if (!Held)
+        {
+            AcquirePause(now);
+            return;
+        }
+        // Recheck after a character transition or an AutoRetainer reload.
+        // Seller separately verifies its handoff while it is editing prices.
+        if (sellerActive || RestorePending) return;
+        try
+        {
+            if (api.Available && !api.GetSuppressed()) api.SetSuppressed(true);
+        }
+        catch (Exception ex)
+        {
+            Status = "Could not verify the AutoRetainer pause (" + ex.GetType().Name + "). Retrying.";
+        }
+    }
+
+    public void Shutdown(DateTimeOffset now)
+    {
+        workflowActive = false;
+        Release(now);
+    }
+
+    private SellerPreparation AcquirePause(DateTimeOffset now)
     {
         if(Held||RestorePending)return new(false,Status,"AutoRetainer pause from the previous run has not been released.");
         try {
@@ -51,12 +102,18 @@ public sealed class SellerAutoRetainerPause(ISellerAutoRetainer api)
                 Status="AutoRetainer paused · waiting for the menus to settle…";
                 return last=new(false,Status);
             }
-            Status=PreviouslySuppressed?"AutoRetainer remains paused (it was already paused).":"AutoRetainer paused by Seller.";
+            Status=PreviouslySuppressed?"AutoRetainer remains paused (it was already paused).":"AutoRetainer paused by Companion.";
             return last=new(true,Status);
         }catch(Exception ex){return Fail("AutoRetainer pause could not be verified ("+ex.GetType().Name+").");}
     }
     private SellerPreparation Fail(string message){Status=message;return last=new(false,message,message);}
     public void Release(DateTimeOffset now)
+    {
+        sellerActive = false;
+        if (!workflowActive) Restore(now);
+    }
+
+    private void Restore(DateTimeOffset now)
     {
         if(!Held&&!RestorePending)return;
         if(RestorePending&&now<nextRestore)return;
