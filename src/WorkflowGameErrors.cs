@@ -19,7 +19,7 @@ public sealed partial class Plugin
         assignedLogin?.LogoutGate?.Observe(DateTimeOffset.UtcNow,message.Trim());
         if(nativeWorldTrip is {Stage:NativeTravelStage.Logout} travel)
             travel.LogoutGate.Observe(DateTimeOffset.UtcNow,message.Trim());
-        if(CurrentIndicatorWork() is not {} work)return;
+        if(CurrentIndicatorWork(includeWaitingFleet:false) is not {} work)return;
         string text=message.Trim();
         if(text.Length==0)return;
         if(FlightActive){

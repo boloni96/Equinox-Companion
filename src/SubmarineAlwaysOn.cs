@@ -1,0 +1,146 @@
+using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Conditions;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private sealed class FleetWatch(string personId, string pairing)
+    {
+        public readonly string PersonId = personId, Pairing = pairing;
+        public readonly Dictionary<(string Fc,string Vessel,long Return),DateTimeOffset> RetryAfter = new();
+        public readonly Dictionary<string,(DateTimeOffset At,Dictionary<string,long> Timers)> WorkshopTimers = new();
+        public FleetTour? Run;
+        public bool Preparing;
+        public DateTimeOffset NextCheck;
+        public string Status = "Checking recorded voyage timers";
+    }
+
+    private FleetWatch? fleetWatch;
+
+    private void DrawFleetWatchButton()
+    {
+        bool enabled = fleetWatch != null;
+        string label = enabled ? "Stop Always ON Submarines" : "Start Always ON Submarines";
+        SameLineIfFits(ButtonWidth(label));
+        ImGui.BeginDisabled(!enabled && (fleetRun != null || fleetTour != null || voyageStart != null));
+        if (ImGui.Button(label))
+        {
+            if (enabled) StopFleetWatch();
+            else if (Player.IsLoaded && CurrentSharedCharacter() is {} current &&
+                config.SharedRoster?.People.FirstOrDefault(p => p.Characters.Any(c => c.Id == current.Id)) is {} person)
+                fleetWatch = new(person.Id,config.PairingKey);
+            else fleetMessage = "Log in to a paired character to start Always ON Submarines.";
+        }
+        ImGui.EndDisabled();
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Always ON Submarines checks recorded timers in the background and visits configured fleets for the logged-in person when voyages return. AutoRetainer stays paused until you turn it off.");
+        if (fleetWatch is {} watch && watch.Run == null) ImGui.TextWrapped("Always ON · " + watch.Status);
+    }
+
+    private void StopFleetWatch()
+    {
+        var watch = fleetWatch;
+        fleetWatch = null;
+        if (watch == null) return;
+        if (watch.Preparing) voyageStart = null;
+        if (watch.Run != null && watch.Run == fleetTour) StopAllFleets();
+        PrintEquinox("Always ON Submarines stopped.");
+    }
+
+    private bool CanStartWatchedFleet() => Player.IsLoaded && Player.ContentId != 0 &&
+        !FollowTransitionBusy() && !Conditions[ConditionFlag.InCombat] && !Conditions[ConditionFlag.BoundByDuty] &&
+        !Conditions[ConditionFlag.InDutyQueue] && !Conditions[ConditionFlag.Crafting] && !Conditions[ConditionFlag.Gathering] &&
+        !Conditions[ConditionFlag.TradeOpen] && !Conditions[ConditionFlag.Unconscious] &&
+        !VisibleFollowAddon("SelectYesno") && !VisibleFollowAddon("RetainerList") &&
+        !localStorageRunning && !WorkflowTravelActive() && CurrentIndicatorWork(includeWaitingFleet:false) == null;
+
+    private List<(string Fc,string Vessel,long Return)> WatchReturns(FleetWatch watch, SharedPerson person,
+        SubmarineDisplayIndex index, DateTimeOffset now, out long? next)
+    {
+        List<(string Fc,string Vessel,long Return)> due = [];
+        next = null;
+        foreach (var group in person.Characters.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0").GroupBy(c => c.FcId))
+        {
+            if (!group.Any(c => FleetOperator(c).Voyages)) continue;
+            foreach (var (name,time) in RecordedTourTimers(watch.WorkshopTimers,index,group.Key,now))
+            {
+                if (time > now.ToUnixTimeSeconds()) next = Math.Min(next ?? long.MaxValue,time);
+                else if (SubmarineVoyagePolicy.WatchReturnDue(time,now,watch.RetryAfter.GetValueOrDefault((group.Key,name,time))))
+                    due.Add((group.Key,name,time));
+            }
+        }
+        return due;
+    }
+
+    private void TickFleetWatch(DateTimeOffset now)
+    {
+        if (fleetWatch is not {} watch) return;
+        if (watch.Pairing != config.PairingKey) { StopFleetWatch(); return; }
+        if (watch.Run != null || now < watch.NextCheck || fleetTour != null || fleetRun != null || voyageStart != null) return;
+        watch.Preparing = false;
+        watch.NextCheck = now.AddSeconds(10);
+        var current = CurrentSharedCharacter();
+        var person = config.SharedRoster?.People.FirstOrDefault(p => p.Id == watch.PersonId);
+        if (!Player.IsLoaded || current == null || person == null || !person.Characters.Any(c => c.Id == current.Id))
+        {
+            watch.Status = "Waiting for the selected person to log in";
+            return;
+        }
+        var index = GetFleetView()?.Index;
+        if (index == null || submarineDisplayCache.Busy) { watch.Status = "Reading recorded voyage timers"; return; }
+        var due = WatchReturns(watch,person,index,now,out var next);
+        if (due.Count == 0)
+        {
+            watch.Status = next is long time ? "Waiting · next submarine " + VoyageTimer(time) : "Waiting for a recorded voyage return";
+            return;
+        }
+        watch.Status = $"{due.Count} returned · waiting to start";
+        if (!CanStartWatchedFleet()) return;
+        watch.Preparing = true;
+        watch.NextCheck = now.AddMinutes(1);
+        WithPairedVoyages(() =>
+        {
+            watch.Preparing = false;
+            if (fleetWatch != watch || !CanStartWatchedFleet() || GetFleetView()?.Index is not {} fresh || submarineDisplayCache.Busy) return;
+            var latest = config.SharedRoster?.People.FirstOrDefault(p => p.Id == watch.PersonId);
+            if (latest == null) return;
+            var start = DateTimeOffset.UtcNow;
+            var ready = WatchReturns(watch,latest,fresh,start,out _);
+            if (ready.Count == 0) return;
+            var companies = ready.Select(r => r.Fc).ToHashSet();
+            StartFleetTour(latest,latest.Characters.Where(c => companies.Contains(c.FcId)));
+            if (fleetTour is not {} tour)
+            {
+                watch.Status = fleetMessage;
+                watch.NextCheck = start.AddMinutes(1);
+                return;
+            }
+            watch.Run = tour;
+            tour.CatchingUp = true;
+            tour.StartedAt = ready.Min(r => r.Return);
+            foreach (var pair in watch.WorkshopTimers) tour.WorkshopTimers[pair.Key] = pair.Value;
+            foreach (var returned in ready) tour.Rechecked.Add(returned);
+            PrintEquinox("Always ON Submarines will start working now!");
+        });
+    }
+
+    private void FinishWatchedFleet(FleetTour tour, string returnStatus)
+    {
+        if (fleetWatch is not {} watch || watch.Run != tour) return;
+        watch.Run = null;
+        foreach (var pair in tour.WorkshopTimers) watch.WorkshopTimers[pair.Key] = pair.Value;
+        var now = DateTimeOffset.UtcNow;
+        foreach (var expired in watch.RetryAfter.Where(p => p.Value <= now).Select(p => p.Key).ToArray())
+            watch.RetryAfter.Remove(expired);
+        foreach (var attempted in tour.Rechecked) watch.RetryAfter[attempted] = now.AddMinutes(10);
+        if (returnStatus.Length > 0)
+        {
+            fleetWatch = null;
+            PrintEquinox("Always ON Submarines stopped. " + returnStatus);
+            return;
+        }
+        watch.NextCheck = default;
+        watch.Status = "Waiting for the next voyage";
+        PrintEquinox("Always ON Submarines finished working! Waiting for the next one!");
+    }
+}
