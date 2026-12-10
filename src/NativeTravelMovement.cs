@@ -4,13 +4,14 @@ public sealed partial class Plugin
 {
     private DateTimeOffset transitionMenuNext;
     // Call only before a new action. The running action owns its menus and receipts.
-    private string? WorkflowWait(DateTimeOffset now)
+    private string? WorkflowWait(DateTimeOffset now,bool leaveBell=false)
     {
-        if(!WorkflowTransitionBusy(now))return null;
+        if(!WorkflowTransitionBusy(now,leaveBell))return null;
         if(VisibleFollowAddon("SelectYesno"))return "Waiting for you to resolve the open confirmation";
         if(VisibleFollowAddon("Trade") || TraderRunning)return "Waiting for the current trade to finish";
         if(VisibleFollowAddon("Talk") || VisibleFollowAddon("JournalAccept") || VisibleFollowAddon("JournalResult"))
             return "Waiting for the open conversation or quest prompt to finish";
+        if(VisibleFollowAddon("RetainerList"))return "Waiting for the summoning bell to close";
         if(now<transitionMenuNext)return "Closing the previous menu";
         if(VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString") ||
             VisibleFollowAddon("ContextMenu") || VisibleFollowAddon("InputNumeric") || VisibleFollowAddon("Request"))
@@ -29,7 +30,7 @@ public sealed partial class Plugin
         until=default;
         return false;
     }
-    private unsafe bool WorkflowTransitionBusy(DateTimeOffset now)
+    private unsafe bool WorkflowTransitionBusy(DateTimeOffset now,bool leaveBell=false)
     {
         if(!Player.IsLoaded || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas] ||
            Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51] ||
@@ -52,6 +53,18 @@ public sealed partial class Plugin
             }
             return true;
         }
+        if(leaveBell && Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.OccupiedSummoningBell])
+        {
+            foreach(var name in idleSellerWindows)
+            {
+                if(SellerAddon(name)==null)continue;
+                if(StorageOperationsPending())return true;
+                transitionMenuNext=now.AddSeconds(1);
+                RecordTravelPrompt("Leaving idle Seller window before fleet run",new{addon=name});
+                CloseSellerAddon(name);
+                return true;
+            }
+        }
         if(!CloseFleetMenus(now))return true;
         var menu=SellerAddon("SelectString");
         if(menu!=null)
@@ -70,15 +83,21 @@ public sealed partial class Plugin
             SellerAddon("RetainerList")!=null?"RetainerList":null;
         if(storage!=null)
         {
-            var inventory=FFXIVClientStructs.FFXIV.Client.Game.InventoryManager.Instance();
-            if(inventory==null)return true;
-            foreach(var op in inventory->PendingOperations)if(!op.IsEmpty)return true;
+            if(StorageOperationsPending())return true;
             transitionMenuNext=now.AddSeconds(1);
             RecordTravelPrompt("Closing idle storage before next action",new{storage});
             CloseSellerAddon(storage);
             return true;
         }
         return FollowTransitionBusy();
+    }
+    private static readonly string[] idleSellerWindows=["ItemSearchHistory","ItemSearchResult","RetainerSell","RetainerSellList"];
+    private static unsafe bool StorageOperationsPending()
+    {
+        var inventory=FFXIVClientStructs.FFXIV.Client.Game.InventoryManager.Instance();
+        if(inventory==null)return true;
+        foreach(var op in inventory->PendingOperations)if(!op.IsEmpty)return true;
+        return false;
     }
     private DateTimeOffset nativeMovementDiagnosticAt;
     private bool NativeTravelMovementReady()
