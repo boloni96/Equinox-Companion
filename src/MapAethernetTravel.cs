@@ -1,4 +1,5 @@
 using System.Numerics;
+using FFXIVClientStructs.FFXIV.Client.Game;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Addon.Events;
 using Dalamud.Game.Addon.Lifecycle;
@@ -58,7 +59,9 @@ public sealed partial class Plugin
             if(labels.Count==0)labels=mapTravelPressLabels;
             if(args.AddonName=="TelepotTown"){TryMapTownClick((AtkUnitBase*)args.Addon.Address,data,labels);return;}
             if(args.AddonName=="_NaviMap"){
-                var localShard=MinimapShard((AddonNaviMap*)args.Addon.Address,map,mouse);
+                var destinationName=MinimapShardName((AddonNaviMap*)args.Addon.Address,map,mouse);
+                if(destinationName!=0 && TryResidentialMapShard(Client.TerritoryType,[destinationName],labels,data,clickedMap))return;
+                var localShard=CityMinimapShard(destinationName);
                 if(localShard is {} shard) StartMapShard(shard,data,clickedMap);
                 else TraceMapClick("No unique local minimap shard",new{map=clickedMap});
                 return;
@@ -89,6 +92,10 @@ public sealed partial class Plugin
                         hits=[icons[0].Marker];
                 }
             }
+            var shardNames=hits.Where(m=>m.DataType==4 && m.Icon==60430).Select(m=>m.DataKey.RowId).Distinct().ToArray();
+            if(shardNames.Length==0 && labels.Count>0)
+                shardNames=markers.Where(m=>m.DataType==4 && m.Icon==60430).Select(m=>m.DataKey.RowId).Distinct().ToArray();
+            if(TryResidentialMapShard(row.TerritoryType.RowId,shardNames,labels,data,clickedMap))return;
             var matches=DataManager.GetExcelSheet<Aetheryte>().Where(a=>a.AethernetGroup!=0 && a.Territory.RowId==row.TerritoryType.RowId &&
                 hits.Any(m=>MapTravelPolicy.MatchesDestination(m.DataType,m.DataKey.RowId,m.Icon,m.PlaceNameSubtext.RowId,a.IsAetheryte,a.RowId,a.AethernetName.RowId))).ToArray();
             labels.RemoveWhere(label=>label.Equals("Aethernet Shard",StringComparison.OrdinalIgnoreCase));
@@ -111,9 +118,28 @@ public sealed partial class Plugin
             StartMapShard(target,data,clickedMap);
         }catch(Exception ex){Log.Debug(ex,"Map aethernet click failed");RecordTravelPrompt("Map destination error",new{error=ex.GetType().Name});}
     }
-    private unsafe Aetheryte? MinimapShard(AddonNaviMap* addon,AgentMap* map,Vector2 mouse)
+    private unsafe bool TryResidentialMapShard(uint territory,uint[] placeNames,HashSet<string> labels,AtkEventData* input,uint mapId)
     {
-        if(addon==null || map->MiniMapMarkerCount>map->MiniMapMarkers.Length)return null;
+        if(placeNames.Length==0 || territory!=Client.TerritoryType)return false;
+        var housing=HousingManager.Instance();
+        if(housing==null || housing->GetCurrentHousingTerritoryType()!=HousingTerritoryType.Outdoor)return false;
+        var ward=BringWardDestination.Capture(territory,housing->GetCurrentWard()+1,true);
+        if(ward==null)return false;
+        var destinations=DataManager.GetExcelSheet<HousingAethernet>().Where(s=>s.TerritoryType.RowId==territory &&
+            MapTravelPolicy.ResidentialDestination(placeNames,labels,s.PlaceName.RowId,s.PlaceName.Value.Name.ToString())).Take(2).ToArray();
+        if(destinations.Length!=1)return false;
+        var target=destinations[0];
+        StartNativeHousing(Player.CurrentWorld.RowId,ward.District,ward.Ward,1,shardOnly:target.RowId);
+        if(nativeHousingTrip==null){TraceMapClick(bidTravelMessage);return true;}
+        input->MouseData.ButtonId=50;
+        mapTravelNext=DateTimeOffset.UtcNow.AddSeconds(1);
+        TraceMapClick("Residential shard selected",new{mapId,ward.Ward,shard=target.RowId});
+        FollowChatNotice("TRAVEL — Heading to "+target.PlaceName.Value.Name.ToString()+".");
+        return true;
+    }
+    private unsafe ushort MinimapShardName(AddonNaviMap* addon,AgentMap* map,Vector2 mouse)
+    {
+        if(addon==null || map->MiniMapMarkerCount>map->MiniMapMarkers.Length)return 0;
         ushort destinationName=0;
         foreach(var marker in addon->NaviMap.NaviMapMarkers){
             if(marker.IconId!=60430 || marker.ComponentNode==null)continue;
@@ -127,10 +153,14 @@ public sealed partial class Plugin
                 var live=map->MiniMapMarkers[i];
                 if(live.DataType!=4 || live.MapMarker.IconId!=marker.IconId ||
                     live.MapMarker.X!=marker.X || live.MapMarker.Y!=marker.Y)continue;
-                if(destinationName!=0 && destinationName!=live.DataKey)return null;
+                if(destinationName!=0 && destinationName!=live.DataKey)return 0;
                 destinationName=live.DataKey;
             }
         }
+        return destinationName;
+    }
+    private Aetheryte? CityMinimapShard(ushort destinationName)
+    {
         if(destinationName==0)return null;
         var rows=DataManager.GetExcelSheet<Aetheryte>().Where(a=>!a.IsAetheryte && a.AethernetGroup!=0 &&
             a.Territory.RowId==Client.TerritoryType && a.AethernetName.RowId==destinationName).Take(2).ToArray();

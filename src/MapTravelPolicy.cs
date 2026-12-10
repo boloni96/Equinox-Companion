@@ -17,6 +17,9 @@ public static class MapTravelPolicy
         return type == 4 && key == networkName || type == 0 && icon == 60352 && subtext == networkName;
     }
 
+    public static bool ResidentialDestination(uint[] markers, IReadOnlyCollection<string> labels, uint place, string name) =>
+        place!=0 && markers.Contains(place) && (labels.Count==0 || labels.Contains(TooltipName(name),StringComparer.OrdinalIgnoreCase));
+
     public static bool Hit(int markerX,int markerY,uint size,float hoverX,float hoverY)
     {
         if(size==0||!float.IsFinite(hoverX)||!float.IsFinite(hoverY))return false;

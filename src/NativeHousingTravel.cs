@@ -238,6 +238,8 @@ public sealed partial class Plugin
                 if(trip.ShardOnly!=0&&nearest?.Id==shard.Id&&Vector3.Distance(self.Position,shard.Position)<12){StopNativeHousing("Already at "+shard.Name+".");return;}
                 if(trip.ShardOnly==0&&(nearest?.Id==shard.Id||nearest!=null&&AethernetTravelPolicy.PreferWalking(self.Position,targetPlot,nearest.Position,shard.Position)||Vector3.Distance(self.Position,shard.Position)<12)){HousingStage(trip,10,"Walking to plot "+trip.Plot);return;}
                 var source=Objects.Where(x=>x.IsTargetable&&x.ObjectKind is ObjectKind.Aetheryte or ObjectKind.EventObj&&
+                    (trip.ShardOnly==0||trip.SourceObject==0||trip.SourceObject==x.GameObjectId)&&
+                    (x.ObjectKind==ObjectKind.Aetheryte||ResidentialShardLink(NearbyEventLink(x)))&&
                     trip.Geometry.Result.Shards.Any(s=>Vector3.DistanceSquared(s.Position,x.Position)<16)).MinBy(x=>Vector3.DistanceSquared(self.Position,x.Position));
                 if(source==null){
                     var near=trip.Geometry.Result.Shards.MinBy(s=>Vector3.DistanceSquared(self.Position,s.Position))!;
