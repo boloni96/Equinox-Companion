@@ -4,6 +4,22 @@ static class AutoRetainerPauseTests
 {
     public static void Run(Action<string,bool> check,DateTimeOffset now)
     {
+        foreach (bool previouslyPaused in new[]{ false, true })
+        {
+            var external = new FakeAutoRetainer { Suppressed = previouslyPaused };
+            var shared = new SellerAutoRetainerPause(external);
+            shared.UpdateWorkflow(true,now);
+            shared.Acquire(now.AddSeconds(1));
+            shared.Release(now.AddSeconds(2));
+            shared.UpdateWorkflow(true,now.AddSeconds(3));
+            check("nested Seller completion keeps the workflow pause",external.Suppressed);
+            shared.Acquire(now.AddSeconds(4));
+            shared.UpdateWorkflow(false,now.AddSeconds(5));
+            check("active Seller keeps pause when outer work ends",external.Suppressed);
+            shared.Release(now.AddSeconds(6));
+            check("last owner restores original state exactly once",external.Suppressed==previouslyPaused &&
+                external.Writes.Count==(previouslyPaused?0:2));
+        }
         var api=new FakeAutoRetainer();var pause=new SellerAutoRetainerPause(api);
         api.Loaded=false;check("without AutoRetainer Seller can start",pause.Acquire(now).Ready&&api.Writes.Count==0&&!pause.Held);
         api.Loaded=true;api.Busy=true;

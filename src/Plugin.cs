@@ -342,6 +342,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private unsafe void UpdateCore(IFramework framework)
     {
         var now = DateTimeOffset.UtcNow;
+        UpdateWorkflowAutoRetainer(now);
         UpdateTravelAvailability(now);
         UpdateMaintenanceNotices(now);
         UpdateTeleportTicketPrompt(now);
@@ -1357,7 +1358,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
-        switchRetainerPause.Release(DateTimeOffset.UtcNow);
+        sellerAutoRetainerPause.Shutdown(DateTimeOffset.UtcNow);
         PauseFleetDialogue(false);
         roadAtlasStop.Cancel();
         surfaceBuildCancellation?.Cancel();

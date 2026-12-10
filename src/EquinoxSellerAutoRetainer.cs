@@ -10,6 +10,15 @@ public sealed partial class Plugin
         public void SetSuppressed(bool value)=>Pi.GetIpcSubscriber<bool,object>("AutoRetainer.SetSuppressed").InvokeAction(value);
         public bool IsBusy()=>Pi.GetIpcSubscriber<bool>("AutoRetainer.PluginState.IsBusy").InvokeFunc();
     }
+    private void UpdateWorkflowAutoRetainer(DateTimeOffset now)
+    {
+        // Parent runs stay active while their child actions change or the player logs out.
+        bool active = fleetTour != null || fleetRun != null || retainerAdventure != null ||
+            gardenTendRoute != null || eventAccountActive || questChainActive ||
+            deliveryRun.Length > 0 || menuDelivery != null || roundAction.Length > 0 ||
+            localStorageRunning || keyboundEnabled || CurrentIndicatorWork() != null;
+        sellerAutoRetainerPause.UpdateWorkflow(active, now);
+    }
     private void TraceAutoRetainerHandoff()
     {
         if(sellerLastAutoRetainerStatus==sellerAutoRetainerPause.Status)return;
@@ -26,9 +35,6 @@ public sealed partial class Plugin
     }
     private void UpdateSellerAutoRetainer(DateTimeOffset now)
     {
-        // Restoration also runs after Market is disabled; a temporary IPC error
-        // must not silently leave another plugin paused forever.
-        if(sellerAutoRetainerPause.RestorePending)sellerAutoRetainerPause.Release(now);
         if(sellerRun.Running&&sellerRun.State!=SellerRun.Phase.Prepare&&sellerAutoRetainerPause.Held){
             var state=sellerAutoRetainerPause.Check(now);
             if(!state.Ready){
