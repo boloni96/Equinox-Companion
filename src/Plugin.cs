@@ -1221,11 +1221,11 @@ public sealed partial class Plugin : IDalamudPlugin
         RememberItemMenuWindow();
         if (GoddessAppearance) { DrawGoddessCompanion(); return; }
         if(configurationError.Length>0)ImGui.TextWrapped(configurationError);
-        if (ImGui.BeginTable("companion-header", 2, ImGuiTableFlags.SizingFixedFit))
+        if (ImGui.BeginTable("companion-header", 2, ImGuiTableFlags.SizingStretchProp))
         {
         var shortcutSize = ImGui.GetFontSize() * 2.1f;
         var houseShortcuts=CurrentHouseShortcuts();
-        ImGui.TableSetupColumn("Status");
+        ImGui.TableSetupColumn("Status",ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("Shortcuts", ImGuiTableColumnFlags.WidthFixed, shortcutSize*Math.Max(3,houseShortcuts.Length+1)+ImGui.GetStyle().ItemSpacing.X*Math.Max(2,houseShortcuts.Length));
         ImGui.TableNextColumn();
         var icon = Textures.GetFromFile(System.IO.Path.Combine(Pi.AssemblyLocation.DirectoryName!, "icon.png")).GetWrapOrDefault();

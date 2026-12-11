@@ -117,24 +117,38 @@ public sealed partial class Plugin
   if(world.Id==0||house.Ward is <1 or >30||house.Plot is <1 or >60){characterTravelStatus="This house needs a valid world, ward and plot from the Journal.";return;}
   GoSeeBid(world.Id,house.District,house.Ward,house.Plot);characterTravelStatus=bidTravelMessage;
  }
- private void DrawCharacterTravel(SharedCharacter character,bool showHouses=true)
+ private void DrawCharacterTravel(SharedCharacter character,bool showHouses=true,bool showRosterHeader=false)
  {
-  if(showHouses&&CharacterHouseIconCount(character)>0){
+  void DrawActions(){
+   if(showRosterHeader){
+    ImGui.TextWrapped(character.World+" · "+character.Dc+" · "+character.Region+" · "+character.Account);
+    if(ImGui.SmallButton("Open character in Journal"))
+     Dalamud.Utility.Util.OpenLink("https://equinoxjournal.pages.dev/#character="+Uri.EscapeDataString(character.Id));
+   }
+   DrawCharacterSwitchControls(character);
+  }
+  if(showHouses && CharacterHouseIconCount(character)>0){
    var stack=ImGui.GetContentRegionAvail().X<ImGui.GetFontSize()*27;
-   if(ImGui.BeginTable("character-travel-actions", 2, ImGuiTableFlags.SizingFixedFit)){
-    ImGui.TableSetupColumn("Character");
+   if(ImGui.BeginTable("character-travel-actions",2,ImGuiTableFlags.SizingStretchProp)){
+    ImGui.TableSetupColumn("Character",ImGuiTableColumnFlags.WidthStretch);
     ImGui.TableSetupColumn("Houses",ImGuiTableColumnFlags.WidthFixed,CharacterHouseIconWidth(character,stack));
-    ImGui.TableNextRow();ImGui.TableNextColumn();DrawCharacterTravel(character,false);
+    ImGui.TableNextRow();ImGui.TableNextColumn();DrawActions();
     ImGui.TableNextColumn();DrawCharacterHouseIcons(character,false,stack);ImGui.EndTable();
    }
-   return;
+  }else DrawActions();
+  if(characterTravelStatusOwner==character.Id){
+   if(characterTravelStatus.Length>0)ImGui.TextWrapped(characterTravelStatus);
+   DrawGoSeeHomeStop();
   }
+ }
+ private void DrawCharacterSwitchControls(SharedCharacter character)
+ {
   if(characterSwitchUntil!=default&&Player.IsLoaded&&Player.ContentId!=0&&Player.ContentId!=characterSwitchFrom){characterSwitchUntil=default;characterTravelStatus=characterSwitchTarget is {} requested&&CharacterTravelPolicy.IsCurrent(requested,ReadActor())?"Logged in as "+Player.CharacterName+".":"A different character logged in.";characterSwitchTarget=null;}
   var switching=loginMenuReturn.Active||titleLoginProbe.Active||DateTimeOffset.UtcNow<characterSwitchUntil;
   var mode=ReadCharacterLoginMode();
   ImGui.BeginDisabled(mode==CharacterLoginMode.Unavailable||switching);
   var travelLabel=CharacterLoginPolicy.Label(Player.IsLoaded);
-  if(ButtonWidth(travelLabel)>ImGui.GetContentRegionAvail().X)travelLabel=Player.IsLoaded?"Switch":"Log in";
+  if(!Player.IsLoaded && ButtonWidth(travelLabel)>ImGui.GetContentRegionAvail().X)travelLabel="Log in";
   if(ImGui.SmallButton(travelLabel+"###character-travel")){
    characterTravelStatusOwner=character.Id;
    var clickMode=ReadCharacterLoginMode(true);var from=CurrentCharacterSwitchScope(clickMode,true);var to=CharacterSwitchScope(character.Id);
@@ -183,7 +197,6 @@ public sealed partial class Plugin
     }
    }
   }
-  if(characterTravelStatusOwner==character.Id){if(characterTravelStatus.Length>0)ImGui.TextWrapped(characterTravelStatus);DrawGoSeeHomeStop();}
  }
  private void OpenCharacterLoginConfirmation(SharedCharacter character,CharacterLoginMode mode,bool openedFromTitle=false)
  {

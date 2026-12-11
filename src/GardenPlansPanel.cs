@@ -213,7 +213,7 @@ public sealed partial class Plugin
         ImGui.AlignTextToFramePadding();
         ImGui.TextUnformatted(planned.Length>0?$"{(complete?totalSteps:doneSteps)}/{totalSteps} steps":"Live garden");
         if(ImGui.IsItemHovered())ImGui.SetTooltip($"Batch {plan.Batch} · {(complete?"Planting complete":"Planting progress")}\nGoal: {plan.Target}\nTemporary starter and replant steps count separately. Hover a bed’s plan or care icon for details.");
-        ImGui.SameLine();DrawSharedStatus(showRefresh:false);
+        ImGui.SameLine();DrawSharedStatus();
         ImGui.SameLine();DrawGardenGuideHelp();
         if(gardenMarkerError&&gardenMarkerStatus.Length>0)ImGui.TextColored(new Vector4(1,.3f,.3f,1),gardenWrongBed is {} wrong?$"Wrong bed · open Bed {wrong.NextBed}":"Wrong batch · check the selected tab");
         if(gardenMarkerError&&ImGui.IsItemHovered())ImGui.SetTooltip(gardenMarkerStatus);

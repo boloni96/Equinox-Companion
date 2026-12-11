@@ -5,7 +5,7 @@ internal enum CharacterLoginAction { Wait, Proceed, Confirm, CheckList, Identify
 
 public static class CharacterLoginPolicy
 {
-    public static string Label(bool loaded) => loaded ? "Switch to this character" : "Log in as this character";
+    public static string Label(bool loaded) => loaded ? "Switch characters" : "Log in as this character";
 
     internal static CharacterLoginAction InitialAction(CharacterLoginMode mode,
         CharacterLoginRelationship relationship, bool currentLoginKnown) =>

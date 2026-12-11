@@ -58,11 +58,11 @@ public sealed partial class Plugin
     {
         if (configurationError.Length > 0) ImGui.TextWrapped(configurationError);
         var iconSize = ImGui.GetFontSize() * 1.65f;
-        if (ImGui.BeginTable("CompactCompanionHeader", 2, ImGuiTableFlags.SizingFixedFit))
+        if (ImGui.BeginTable("CompactCompanionHeader", 2, ImGuiTableFlags.SizingStretchProp))
         {
             var houses = CurrentHouseShortcuts();
-            ImGui.TableSetupColumn("Status");
-            ImGui.TableSetupColumn("Shortcuts", ImGuiTableColumnFlags.WidthFixed, (houses.Length + 2) * (iconSize + ImGui.GetStyle().ItemSpacing.X));
+            ImGui.TableSetupColumn("Status",ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Shortcuts", ImGuiTableColumnFlags.WidthFixed, (houses.Length + 2) * iconSize + (houses.Length + 1) * ImGui.GetStyle().ItemSpacing.X);
             ImGui.TableNextColumn();
             ImGui.TextColored(new Vector4(.57f, .79f, 1, 1), "EQUINOX");
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Companion " + CompanionVersion);

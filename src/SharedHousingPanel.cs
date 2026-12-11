@@ -55,7 +55,7 @@ public sealed partial class Plugin
         registrationRosterRequested=false;
         rosterTask = sync.ReadRoster(rosterTaskKey, registrationRosterInFlight?null:config.SharedRoster?.Revision);
     }
-    private void DrawSharedStatus(bool showRefresh=true)
+    private void DrawSharedStatus()
     {
         var incompatible=unsupportedSyncRecords>0;
         var attention=rosterReadFailed||sharedInventoryError.Length>0||faulted||syncFailures>0||configurationError.Length>0||incompatible||SyncValidation.ActionableHeld(heldSyncRecords,historicalHeldSyncRecords)>0;
@@ -73,11 +73,6 @@ public sealed partial class Plugin
             if(SyncValidation.ActionableHeld(heldSyncRecords,historicalHeldSyncRecords)>0)ImGui.TextUnformatted("Some incomplete observations need review; valid actions continue uploading. Open Diagnostics for details.");
             if(historicalHeldSyncRecords>0)ImGui.TextUnformatted($"{historicalHeldSyncRecords} historical FC/placard captures have an invalid placeholder FC ID. Retained locally in Diagnostics; they do not block current sync.");
             ImGui.PopTextWrapPos();ImGui.EndTooltip();
-        }
-        if(showRefresh)
-        {
-            ImGui.SameLine();if (ImGui.SmallButton("Refresh")) {nextRosterRead = default;nextInventoryRead=default;}
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("Check paired profiles now. Drag the tabs below to reorder them.");
         }
     }
     private static HousingBand? SummarizeBands(IEnumerable<HousingBand> source)
@@ -208,10 +203,7 @@ public sealed partial class Plugin
             if (DrawSplitHeader(c.Name+" · "+SharedLocation(c)+"###character",Status("Private house"),Status("Free Company house"),
                 timerHouses.Select(h=>EntryHover(h.Type,h.Ward,h.Plot,h.LastEntry,now,h.Paused))))
             {
-                ImGui.TextDisabled(c.World+" · "+c.Dc+" · "+c.Region+" · "+c.Account);
-                if (ImGui.SmallButton("Open character in Journal"))
-                    Dalamud.Utility.Util.OpenLink("https://equinoxjournal.pages.dev/#character=" + Uri.EscapeDataString(c.Id));
-                DrawCharacterTravel(c);
+                DrawCharacterTravel(c,showRosterHeader:true);
                 if(c.Houses.Length==0)ImGui.TextDisabled("No house recorded in the shared Journal.");
                 var firstEstate = true;
                 foreach(var h in houses)
