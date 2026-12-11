@@ -49,7 +49,7 @@ public sealed partial class Plugin
             ImGui.Dummy(new Vector2(contentWidth,100*scale));
             if(texture!=null)foreach(int i in artLayerOrder){
                 if(parts[i] is not {} p)continue;
-                float top=i==3?56-(parts[0]?.Height??39)/2+5-p.Height:56-p.Height/2;
+                float top=i==3?56-(parts[0]?.Height??39)/2+8-p.Height:56-p.Height/2;
                 var pos=origin+new Vector2(artLeft[i],top)*scale;
                 var dye=dyes[i];
                 int y=p.Y+(dye==null?0:960);
