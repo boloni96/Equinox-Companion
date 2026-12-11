@@ -31,7 +31,7 @@ public sealed partial class Plugin
         public ulong Door;
         public HouseStep[]? Trail;
         public int TrailIndex;
-        public bool YardChecked,InteriorChecked;
+        public bool YardChecked,InteriorChecked,SavedWorkshopEndpoint;
         public DateTimeOffset TrailProgress,PushUntil;
         public string TrailPairing="";
         public readonly GardenArrivalGate Arrival=new();
@@ -291,6 +291,16 @@ public sealed partial class Plugin
             if((trip.Stage is 1 or 2 or 5) && WaitForGroundDismount(now)){
                 estateTravelStatus=independentWalkStatus;return;
             }
+            // If the player opened the verified chambers menu, finish the same trip.
+            if(trip.Stage==5 && Targets.Target is { ObjectKind:ObjectKind.EventObj, BaseId:2004353 } chambers &&
+                VisibleFollowAddon("SelectString")){
+                var workshopText=DataManager.GetExcelSheet<NativeEventQuestText>(name:"custom/001/CmnDefHousingPersonalRoomEntrance_00178").GetRowOrDefault(11)?.Text??"";
+                var openMenu=KeyboundAddon("SelectString");
+                if(openMenu!=null && openMenu->IsReady && !string.IsNullOrWhiteSpace(workshopText) && HelperChoices(openMenu,"SelectString").Count(text=>NativeEventPolicy.Prompt(workshopText,text))==1){
+                    StopIndependentWalk("Workshop entrance menu open");
+                    trip.Trail=null;trip.Door=chambers.GameObjectId;trip.Stage=6;trip.ActionAt=now;
+                }
+            }
             if(trip.Stage is (1 or 2 or 5) && HouseRouteBook.UsesLeg(trip.Mode,trip.Stage==5) &&
                 ReplayHouseRoute(trip,self.Position,now))return;
             if(trip.Stage==1){
@@ -416,7 +426,11 @@ public sealed partial class Plugin
             if(trip.Door==0&&doors.Length>1&&Vector3.Distance(doors[1].Position,entranceOrigin)-Vector3.Distance(door.Position,entranceOrigin)<3)
                 throw new InvalidOperationException("Multiple entrances are equally close. Move nearer the correct door and retry.");
             trip.Door=door.GameObjectId;
-            if(!TargetWithinInteractionRange(door)){
+            // At the recorded interaction spot, let the game decide whether this door can be used.
+            // A furniture raycast can fail even when its nameplate is clickable.
+            bool useSavedEndpoint=workshop && trip.SavedWorkshopEndpoint && trip.DoorAttempt==0 &&
+                door.BaseId==2004353 && InteractionApproachPolicy.WithinDistance(self.Position,door.Position,InteractionLimit(door));
+            if(!useSavedEndpoint && !TargetWithinInteractionRange(door)){
             if(trip.Stage==2 && trip.DoorApproachSide<3 && trip.DoorApproachSteps<6){
                 if(!SameEstate(outside,trip.Destination)){
                     if(trip.RecoveryStep!=null)StopIndependentWalk("Left the door approach plot");
@@ -456,9 +470,10 @@ public sealed partial class Plugin
             if(!InteractionApproachPolicy.WithinDistance(self.Position,door.Position,InteractionLimit(door)))throw new InvalidOperationException("Door approach finished outside interaction distance; no entrance interaction sent.");
             var targetSystem=TargetSystem.Instance();if(targetSystem==null)return;
             Targets.Target=door;
-            RecordTravelPrompt("Estate entrance interaction requested",new{door=door.GameObjectId,dataId=door.BaseId,distance=Vector3.Distance(self.Position,door.Position),limit=InteractionLimit(door),trip.DoorAttempt,player=FollowTravelPosition.From(self.Position),target=FollowTravelPosition.From(door.Position)});
+            RecordTravelPrompt("Estate entrance interaction requested",new{door=door.GameObjectId,dataId=door.BaseId,distance=Vector3.Distance(self.Position,door.Position),limit=InteractionLimit(door),useSavedEndpoint,trip.DoorAttempt,player=FollowTravelPosition.From(self.Position),target=FollowTravelPosition.From(door.Position)});
             targetSystem->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)door.Address,false);
             trip.Stage=workshop?6:3;trip.ActionAt=now;
+            if(workshop)estateTravelStatus="Opening the additional chambers menu";
         }catch(InvalidOperationException ex) when (trip.Stage is (1 or 2 or 5) &&
             (ex is CollisionGeometryLoadingException || ex.Message==CollisionGeometryLoadingException.LoadingMessage)){
             // IndependentWalk can relay a previous frame's exception as plain text.

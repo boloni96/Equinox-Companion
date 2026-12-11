@@ -279,7 +279,10 @@ public sealed partial class Plugin
         }
         if(trip.TrailIndex==steps.Length){
             StopIndependentWalk("Saved route complete · checking entrance");
+            trip.SavedWorkshopEndpoint=indoor;
             trip.Trail=null;trip.Stage=indoor?5:2;trip.ActionAt=now.AddSeconds(-3);
+            estateTravelStatus=indoor?"Saved workshop route complete · checking the chambers entrance":"Saved door route complete · checking entrance";
+            return true;
         }
         estateTravelStatus=$"Saved {(indoor?"workshop":"door")} route · {Math.Min(trip.TrailIndex+1,steps.Length)}/{steps.Length}";
         return true;
