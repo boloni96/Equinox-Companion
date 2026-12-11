@@ -268,7 +268,7 @@ public sealed partial class Plugin
                                 var rank=live?.Rank??saved?.Rank??0;var returns=live?.ReturnTime??saved?.ReturnTime??0;
                                 var subStatus=SubmarineAttention.Evaluate([returns],[live?.NeedsRepair],supply,null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve,status.Chest);
                                 var subOpen=VoyageModeBar($"{name} · R{rank} · {VoyageTimer(returns)}",$"sub-{name}",subStatus.Level,subStatus.VoyageComplete,c.FcId,[name],out var subIconHovered);
-                                if(!subIconHovered && ImGui.IsItemHovered())DrawVesselBuildHover(live,saved,cache?.ImportedAt>observed?.At,subStatus.Text+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+"\nExpand for parts and voyage details.");
+                                if(!subIconHovered && ImGui.IsItemHovered())DrawVesselBuildHover(live,saved,cache?.ImportedAt>observed?.At,subStatus.Text+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+"\nVoyage settings and details are in the expanded row.");
                                 if(!subOpen)continue;
                                 DrawVoyageOrder(c.FcId,name);
                                 if (ImGui.SmallButton("Open voyage planner"))
@@ -277,16 +277,15 @@ public sealed partial class Plugin
                                 ImGui.TextWrapped(live?.NeedsRepair is {} repair?(repair?"Observed repair needed":"No broken parts at last workshop observation"):"Part condition not recorded — open workshop to refresh");
                                 if(live is not null)
                                 {
+                                    if(ImGui.IsItemHovered())ImGui.SetTooltip("Workshop part IDs: "+string.Join(", ",live.Parts));
                                     DrawSubmarineRoute(live.Route.Select(id=>(int)id));
-                                    ImGui.TextDisabled("Workshop observation · hover for part IDs");
-                                    if(ImGui.IsItemHovered())ImGui.SetTooltip("Parts: "+string.Join(", ",live.Parts));
                                 }
                                 if(saved is not null)
                                 {
-                                    if(live is not null)ImGui.TextUnformatted("Cached timer: "+VoyageTimer(saved.ReturnTime));
+                                    if(live is not null && live.ReturnTime!=saved.ReturnTime)ImGui.TextUnformatted("Cached timer: "+VoyageTimer(saved.ReturnTime));
                                     ImGui.TextUnformatted($"Cached EXP: {saved.CurrentExp:N0} / {saved.NextLevelExp:N0}");
-                                    foreach(var part in saved.PartItems.Select((id,i)=>i<saved.PartNames.Length&&saved.PartNames[i].Length>0?saved.PartNames[i]:$"Item #{id}"))ImGui.TextUnformatted(part);
-                                    DrawSubmarineRoute(saved.Route,"Cached route");
+                                    if(live is null || !live.Route.Where(id=>id>0).Select(id=>(int)id).SequenceEqual(saved.Route.Where(id=>id>0)))
+                                        DrawSubmarineRoute(saved.Route,"Cached route");
                                 }
                                 ImGui.TreePop();
                             }
@@ -319,7 +318,8 @@ public sealed partial class Plugin
                 var expanded=VoyageModeBar($"{sub.Name} · {VoyageTimer(sub.ReturnTime)}",$"unassigned-sub-{sub.Slot}",status.Level,status.VoyageComplete,v.FcId,[sub.Name],out var iconHovered);
                 if(!iconHovered)DrawVesselBuildHover(sub,null,false);
                 if(!expanded)continue;
-                ImGui.TextUnformatted($"Rank {sub.Rank} · Parts: {string.Join(", ",sub.Parts)}");
+                ImGui.TextUnformatted($"Rank {sub.Rank}");
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Workshop part IDs: "+string.Join(", ",sub.Parts));
                 DrawSubmarineRoute(sub.Route.Select(id=>(int)id));
                 ImGui.TreePop();
             }
