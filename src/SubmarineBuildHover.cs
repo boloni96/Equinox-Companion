@@ -14,7 +14,7 @@ public sealed partial class Plugin
         return JsonSerializer.Deserialize<JournalSubmarineArt>(stream)!;
     });
     private static readonly string[] artSlots=["Hull","Stern","Bow","Bridge"];
-    private static readonly float[] artWidths=[72,48,52,44],artLeft=[40,0,104,66];
+    private static readonly float[] artWidths=[72,48,52,44],artLeft=[40,0,104,40+(72-44)/2f];
     private static readonly int[] artLayerOrder=[1,0,2,3];
 
     private void DrawVesselBuildHover(SubmarineDetails? observed,CachedSubmarine? cached,bool newerCache,string? details=null)
