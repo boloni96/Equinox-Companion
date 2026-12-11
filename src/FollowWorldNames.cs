@@ -41,6 +41,9 @@ public static class EstateTravelCommand
         plotConfirmed?doorRevealSteps<1:entrySteps<6;
     public static string EntranceName(string name) =>
         System.Text.RegularExpressions.Regex.Replace(name,@"\[.*?\]","").Trim();
+    public static bool IsWorkshopDoor(uint id,string name,string localizedName) =>
+        id==2004353 || !string.IsNullOrWhiteSpace(localizedName) &&
+        string.Equals(EntranceName(name),localizedName,StringComparison.OrdinalIgnoreCase);
     public static bool WaitForEntrance(TimeSpan missingFor) => missingFor<TimeSpan.FromSeconds(15);
     public static bool CanConfirmDisplayedLogin(bool requested,ulong expectedCharacter,ulong displayedCharacter,
         int expectedSlot,int selectedSlot,int matchingEntries,string name,string prompt) =>

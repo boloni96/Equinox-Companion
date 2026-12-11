@@ -29,6 +29,12 @@ internal static class EstateTravel411Tests
             !EstateTravelCommand.WaitForEntrance(TimeSpan.FromSeconds(14))||
             EstateTravelCommand.WaitForEntrance(TimeSpan.FromSeconds(15)))
             throw new Exception("Estate entrance loading and localized name policy failed.");
+        const string chambers="Entrance to Additional Chambers";
+        if(!EstateTravelCommand.IsWorkshopDoor(2004353,"","") ||
+            !EstateTravelCommand.IsWorkshopDoor(42,"[en]"+chambers,chambers) ||
+            EstateTravelCommand.IsWorkshopDoor(42,"Exit",chambers) ||
+            EstateTravelCommand.IsWorkshopDoor(42,"",""))
+            throw new Exception("Workshop entrance ID and localized-name recognition disagree.");
         for(var steps=0;steps<6;steps++)
             if(!EstateTravelCommand.CanExtendEntry(false,steps,0))
                 throw new Exception("A plot farther than three yalms must allow another checked segment.");

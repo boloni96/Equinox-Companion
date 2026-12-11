@@ -128,7 +128,7 @@ public sealed partial class Plugin
         return outside==null || SameEstate(outside,a);
     }
     private ulong? TrailEntrance(Address plot,bool indoor,Vector3 position)=>indoor
-        ? Objects.FirstOrDefault(o=>o.ObjectKind==ObjectKind.EventObj && o.BaseId==2004353 && o.IsTargetable && TargetWithinInteractionRange(o))?.GameObjectId
+        ? Objects.FirstOrDefault(o=>o.IsTargetable && IsWorkshopDoor(o) && TargetWithinInteractionRange(o))?.GameObjectId
         : ReachablePlotDoor(plot,position);
 
     private void BeginTrail(HouseRouteBook book,Address plot,bool indoor,bool full)

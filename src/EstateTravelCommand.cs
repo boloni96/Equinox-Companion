@@ -31,7 +31,7 @@ public sealed partial class Plugin
         public ulong Door;
         public HouseStep[]? Trail;
         public int TrailIndex;
-        public bool YardChecked,InteriorChecked,SavedWorkshopEndpoint;
+        public bool YardChecked,InteriorChecked,SavedWorkshopEndpoint,WorkshopEndpointLogged;
         public DateTimeOffset TrailProgress,PushUntil;
         public string TrailPairing="";
         public readonly GardenArrivalGate Arrival=new();
@@ -56,6 +56,13 @@ public sealed partial class Plugin
         }
         return manager->GetCurrentHousingTerritoryType()==HousingTerritoryType.Indoor
             ?AddressOf(manager->GetCurrentIndoorHouseId()):null;
+    }
+    private string? workshopEntranceName;
+    private bool IsWorkshopDoor(Dalamud.Game.ClientState.Objects.Types.IGameObject obj)
+    {
+        if(obj.ObjectKind!=ObjectKind.EventObj)return false;
+        workshopEntranceName??=EstateTravelCommand.EntranceName(DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>().GetRow(2004353).Singular.ToString());
+        return EstateTravelCommand.IsWorkshopDoor(obj.BaseId,obj.Name.TextValue,workshopEntranceName);
     }
     private ulong? ReachablePlotDoor(Address address, Vector3 position)
     {
@@ -292,7 +299,7 @@ public sealed partial class Plugin
                 estateTravelStatus=independentWalkStatus;return;
             }
             // If the player opened the verified chambers menu, finish the same trip.
-            if(trip.Stage==5 && Targets.Target is { ObjectKind:ObjectKind.EventObj, BaseId:2004353 } chambers &&
+            if(trip.Stage==5 && Targets.Target is {} chambers && IsWorkshopDoor(chambers) &&
                 VisibleFollowAddon("SelectString")){
                 var workshopText=DataManager.GetExcelSheet<NativeEventQuestText>(name:"custom/001/CmnDefHousingPersonalRoomEntrance_00178").GetRowOrDefault(11)?.Text??"";
                 var openMenu=KeyboundAddon("SelectString");
@@ -382,10 +389,10 @@ public sealed partial class Plugin
             var workshop=trip.Stage==5;
             // Housing identity can arrive before its targetable entrances.
             if(workshop&&now-trip.ActionAt<TimeSpan.FromSeconds(3))return;
-            var ids=workshop?new uint[]{2004353}:new uint[]{2002737,2002739};
+            var ids=workshop?Array.Empty<uint>():new uint[]{2002737,2002739};
             var names=ids.Select(id=>DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>().GetRowOrDefault(id)?.Singular.ToString()??"").Select(EstateTravelCommand.EntranceName).Where(n=>n.Length>0).ToArray();
             var entranceOrigin = yardLanding ?? self.Position;
-            var doors=Objects.Where(o=>o.ObjectKind==ObjectKind.EventObj&&o.IsTargetable&&(ids.Contains(o.BaseId)||names.Contains(EstateTravelCommand.EntranceName(o.Name.ToString()),StringComparer.OrdinalIgnoreCase)))
+            var doors=Objects.Where(o=>o.ObjectKind==ObjectKind.EventObj&&o.IsTargetable&&(workshop?IsWorkshopDoor(o):ids.Contains(o.BaseId)||names.Contains(EstateTravelCommand.EntranceName(o.Name.ToString()),StringComparer.OrdinalIgnoreCase)))
                 .Where(o=>Vector3.Distance(o.Position,self.Position)<40)
                 .Where(o=>plotLayout == null || DoorMatchesPlot(plotLayout, trip.Destination.Plot, o.Position))
                 .OrderBy(o=>Vector3.DistanceSquared(o.Position,entranceOrigin)).ToArray();
@@ -429,7 +436,11 @@ public sealed partial class Plugin
             // At the recorded interaction spot, let the game decide whether this door can be used.
             // A furniture raycast can fail even when its nameplate is clickable.
             bool useSavedEndpoint=workshop && trip.SavedWorkshopEndpoint && trip.DoorAttempt==0 &&
-                door.BaseId==2004353 && InteractionApproachPolicy.WithinDistance(self.Position,door.Position,InteractionLimit(door));
+                InteractionApproachPolicy.WithinDistance(self.Position,door.Position,InteractionLimit(door));
+            if(workshop && trip.SavedWorkshopEndpoint && !trip.WorkshopEndpointLogged){
+                trip.WorkshopEndpointLogged=true;
+                RecordTravelPrompt("Saved workshop endpoint door check",new{door=door.GameObjectId,dataId=door.BaseId,name=door.Name.TextValue,distance=Vector3.Distance(self.Position,door.Position),limit=InteractionLimit(door),trip.DoorAttempt,useSavedEndpoint});
+            }
             if(!useSavedEndpoint && !TargetWithinInteractionRange(door)){
             if(trip.Stage==2 && trip.DoorApproachSide<3 && trip.DoorApproachSteps<6){
                 if(!SameEstate(outside,trip.Destination)){
