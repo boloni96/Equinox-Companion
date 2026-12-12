@@ -6,6 +6,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private readonly UiProjectionCache<VentureDirectory> ventureDirectory = new(5000);
+    private readonly UiProjectionCache<MarketIncome[]> ventureSales = new(0);
     private readonly UiProjectionCache<IGrouping<string,SharedCharacter>[]> ventureAccounts = new(1000);
     private readonly UiProjectionCache<Dictionary<string,VentureLine[]>> ventureLines = new(1000);
     private readonly Dictionary<string,bool> ventureOpen = [];
@@ -19,8 +20,12 @@ public sealed partial class Plugin
         var index=DiscoveryReads();
         var roster=config.SharedRoster!;
         var market=MarketRetainers;
-        return ventureDirectory.Get(roster,$"{ventureRevision}:{index.Revision}:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(market)}",
-            Environment.TickCount64,()=>new(roster,VSnapshot,market,retrievalKnownRetainers,index));
+        var income=MarketHistoryLedger.Income;
+        var sales=ventureSales.Get(income,"",Environment.TickCount64,()=>VentureDirectory.LatestSales(income));
+        var version=$"{ventureRevision}:{index.Revision}:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(market)}:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(sales)}";
+        return ventureDirectory.Get(roster,version,Environment.TickCount64,()=>
+            new(roster,VSnapshot,market,retrievalKnownRetainers,index,sales,config.OrganizerInventories,
+                config.Seller.SyncToJournal?config.MarketJournal.Snapshots.Values:null,VProgress));
     }
 
     private void SelectVenturePerson(string person,string current)
@@ -84,6 +89,45 @@ public sealed partial class Plugin
         return new(c.Name,profile,order,state,icon,warning,progress);
     }
 
+    private static string VentureProfileSummary(VentureProfile profile)
+    {
+        var saved=profile.Saved;
+        if(saved.Dispatch is {} dispatch)return "Expected back · "+DateTimeOffset.FromUnixTimeSeconds(dispatch.Timer).ToLocalTime().ToString("dd MMM HH:mm");
+        if(saved.Market is {} market)return $"{market.Listings} selling · {market.Gil:N0} gil";
+        if(saved.Inventory is {} inventory)return $"{inventory.Used}/175 slots";
+        if(saved.MainHand!="")return saved.MainHand;
+        if(saved.Pages>0)return $"Inventory · {saved.Pages}/7 pages";
+        return profile.Source;
+    }
+
+    private IEnumerable<string> VentureSavedDetails(VentureProfile profile)
+    {
+        var saved=profile.Saved;
+        if(!profile.Recorded)yield return $"Known from {profile.Source} · venture status unverified";
+        if(saved.Dispatch is {} dispatch && !profile.Recorded)
+        {
+            var when=DateTimeOffset.FromUnixTimeSeconds(dispatch.Timer);
+            yield return $"Last dispatched · {VInfo(dispatch.Last)?.Name??"Venture "+dispatch.Last} · expected back {DisplayTime.Local(when)}";
+        }
+        if(saved.Market is {} market)
+        {
+            yield return $"Market · {market.Gil:N0} gil · {market.Listings}/20 listings · {DisplayTime.Local(market.At)}";
+            if(!profile.Recorded && profile.Row.Job>0 && market.ProfileAt is {} at)yield return "Job recorded "+DisplayTime.Local(at);
+        }
+        if(saved.Inventory is {} inventory)
+            yield return $"Inventory · {inventory.Used}/175 slots used · {DisplayTime.Local(inventory.At)}";
+        else if(saved.Pages>0)yield return $"Inventory · {saved.Pages}/7 pages recorded · slot count unavailable";
+        if(saved.MainHand!="")yield return $"Main hand · {saved.MainHand} · {DisplayTime.Local(saved.EquipmentAt)}";
+        if(saved.Sale is {} sale)yield return $"Market history · {sale.Item} ×{sale.Quantity} · {DisplayTime.Local(sale.At)}";
+    }
+
+    private static string VentureProfileLabel(VentureProfile profile,string name)
+    {
+        if(profile.Recorded || profile.Row.Job>0)return name;
+        if(profile.Saved.Market?.Job is {Length:>0} job)name+=" · "+job;
+        return profile.Row.Level>0?name+" · Lv "+profile.Row.Level:name;
+    }
+
     private static string VentureCounts(VentureLine[] rows)
     {
         if(rows.Length==0)return "No records";
@@ -91,7 +135,7 @@ public sealed partial class Plugin
         foreach(var state in new[]{VentureState.Complete,VentureState.Away,VentureState.Idle,VentureState.Unrecorded})
         {
             int n=rows.Count(x=>x.State==state);
-            if(n>0)counts.Add(n+" "+(state==VentureState.Unrecorded?"unknown":state.ToString().ToLowerInvariant()));
+            if(n>0)counts.Add(n+" "+(state==VentureState.Unrecorded?"without timers":state.ToString().ToLowerInvariant()));
         }
         return string.Join(" · ",counts);
     }
@@ -161,8 +205,8 @@ public sealed partial class Plugin
             if(rows.Length>0)
             {
                 ImGui.TextDisabled($"{rows.Count(x=>x.Order.Enabled)} enabled · {VentureCounts(rows)}");
-                if(rows.Length==1 && !rows[0].Profile.Recorded)
-                    ImGui.TextUnformatted(rows[0].Profile.Source+" · Open the retainer list to record ventures.");
+                if(rows.Length==1)
+                    foreach(var detail in VentureSavedDetails(rows[0].Profile))ImGui.TextUnformatted(detail);
                 var details=rows.Where(x=>over!=null?x.Icon==over:rows.Length==1||x.Order.Enabled||x.Icon!=VentureIcon.Off)
                     .OrderBy(x=>x.Icon).ToArray();
                 foreach(var line in details.Take(10))ImGui.TextUnformatted(VentureDetail(line));
@@ -207,7 +251,7 @@ public sealed partial class Plugin
                 {
                     var groupRows=group.SelectMany(c=>lines[c.Id]).ToArray();
                     if(!VentureBar("role-"+account.Key+"-"+group.Key,$"{group.Key} · {group.Count()} · {VentureCounts(groupRows)}",groupRows,true))continue;
-                    foreach(var c in group)DrawVentureCharacter(person,c,own,c.Id==current,directory.For(c.Id),lines[c.Id]);
+                    foreach(var c in group)DrawVentureCharacter(person,c,own,c.Id==current,directory.For(c.Id),lines[c.Id],directory.FreeSpace(c.Id));
                     ImGui.TreePop();
                 }
                 ImGui.TreePop();
@@ -217,7 +261,7 @@ public sealed partial class Plugin
     }
 
     private void DrawVentureCharacter(SharedPerson person,SharedCharacter c,bool own,bool current,
-        IReadOnlyList<VentureProfile> profiles,VentureLine[] rows)
+        IReadOnlyList<VentureProfile> profiles,VentureLine[] rows,VentureSpaceReading? space)
     {
         ImGui.PushID(c.Id);
         var data=VSnapshot(c.Id);
@@ -234,18 +278,23 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(selection.Eligible==0?
             "Open the retainer list to record jobs.":$"{selection.Enabled}/{selection.Eligible} enabled · {(selection.All?"Disable":"Enable")} all eligible retainers on {c.Name}.\nKeeps each retainer's settings and progress.");
         ImGui.SameLine();
-        string count=selection.Eligible>0?$"{selection.Enabled}/{selection.Eligible} enabled":rows.Length>0?$"{rows.Length} known":"No records";
+        string count=rows.Length==0?"No retainers recorded":selection.Eligible==rows.Length?
+            $"{selection.Enabled}/{rows.Length} enabled":$"{rows.Length} known · {selection.Enabled} enabled";
         string title=(current?"Logged in · ":"")+c.Name+" · "+c.World+" · "+count;
         if(rows.Length>0)title+=" · "+VentureCounts(rows);
         if(VentureBar("character-"+c.Id,title,rows,current))
         {
+            ImGui.BeginDisabled(VentureBusy);
+            DrawCharacterTravel(c);
+            ImGui.EndDisabled();
             if(data!=null)ImGui.TextWrapped($"{data.Tokens} Ventures · {data.Free} free slots"+
                 (data.Tokens==0?" · No funds for a new assignment":""));
+            else if(space!=null)ImGui.TextWrapped($"{space.Free} free slots · {space.Source} · {DisplayTime.Local(space.At)}");
             if(rows.Length==0)ImGui.TextWrapped("Open the retainer list at a bell to record this character.");
             else
             {
                 if(rows.Any(x=>!x.Profile.Recorded))
-                    ImGui.TextWrapped("Known retainers without timers need one bell visit before they can run.");
+                    ImGui.TextWrapped("Open the retainer list to verify missing jobs and timers.");
                 if(rows.Any(x=>x.Profile.Recorded))
                 {
                     ImGui.BeginDisabled(!own||VentureBusy);

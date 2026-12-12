@@ -254,9 +254,11 @@ public sealed partial class Plugin
         if(ImGui.Checkbox("##on",ref on))VentureSet("o/"+key,order with{Enabled=on});
         ImGui.EndDisabled();
         ImGui.SameLine();
-        if(VentureBar("retainer-"+key,VentureLabel(row)+" · "+VTime(row,line.State),[line]))
+        var label=VentureProfileLabel(line.Profile,VentureLabel(row));
+        var status=line.Profile.Recorded?VTime(row,line.State):VentureProfileSummary(line.Profile);
+        if(VentureBar("retainer-"+key,label+" · "+status,[line]))
         {
-            if(!line.Profile.Recorded)ImGui.TextWrapped(line.Profile.Source+" · Waiting for a bell record.");
+            foreach(var detail in VentureSavedDetails(line.Profile))ImGui.TextWrapped(detail);
             if(!line.Profile.CanConfigure)
             {
                 ImGui.TextWrapped("A recorded retainer job is needed to choose a plan.");
@@ -320,14 +322,27 @@ public sealed partial class Plugin
             ImGui.TableNextRow();ImGui.TableNextColumn();
             if(clock=="Complete")ImGui.TextColored(new Vector4(.4f,.9f,.55f,1),clock);else ImGui.TextUnformatted(clock);
             ImGui.TableNextColumn();
+            var label=VentureProfileLabel(profile,VentureLabel(r));
             if(profile.CanConfigure)
             {
-                if(ImGui.Selectable(VentureLabel(r)+"##"+key))EditVenture(key);
+                if(ImGui.Selectable(label+"##"+key))EditVenture(key);
             }
-            else ImGui.TextDisabled(VentureLabel(r));
+            else ImGui.TextDisabled(label);
+            if(ImGui.IsItemHovered())
+            {
+                var details=string.Join("\n",VentureSavedDetails(profile));
+                if(details.Length>0)ImGui.SetTooltip(details);
+            }
             ImGui.TableNextColumn();ImGui.TextUnformatted(name);
             ImGui.TableNextColumn();ImGui.TextUnformatted(identity);
-            ImGui.TableNextColumn();ImGui.TextUnformatted(data==null?"–":$"{data.Tokens} · {data.Free}");
+            ImGui.TableNextColumn();
+            if(data!=null)ImGui.TextUnformatted($"{data.Tokens} · {data.Free}");
+            else if(directory.FreeSpace(c.Id) is {} space)
+            {
+                ImGui.TextDisabled($"– · {space.Free}");
+                if(ImGui.IsItemHovered())ImGui.SetTooltip(space.Source+" · "+DisplayTime.Local(space.At));
+            }
+            else ImGui.TextDisabled("–");
         }
         ImGui.EndTable();
     }

@@ -61,6 +61,47 @@ internal static class VentureDirectoryTests
             VenturePolicy.MatchesAsk(20,0,false,"Old World Fig Seeds","Old World Fig Seeds") &&
             !VenturePolicy.MatchesAsk(20,0,false,"Old World Fig","Old World Fig Seeds") &&
             !VenturePolicy.MatchesAsk(20,0,false,"","") && !VenturePolicy.MatchesAsk(20,20,true,"",""),"only matching ready dialogs");
+        var now=DateTimeOffset.FromUnixTimeSeconds(1800000000);
+        var sale=new MarketIncome("a",101,"Leonis",1,"Rafflesia",81,"Sales",12,"Logs",false,4,20,19,now,"receipt");
+        var actor=new Actor("101","Leonis",1,1,"Rafflesia","Rafflesia");
+        var stored=new SyncEvent("saved","market.retainers",now,actor,null,Market:new([
+            new("15","Fisher",0,2300,now,null,[],18,94,"FSH",now)]));
+        var saved=new VentureDirectory(roster,_=>null,records,organizer,new(),
+            VentureDirectory.LatestSales([sale with{Retainer="Old",At=now.AddHours(-2)},sale,
+                sale with{RetainerId=91,World="Balmung"},sale with{RetainerId=92,CharacterId=0}]),
+            savedMarket:[stored],progress:k=>k=="current/15"?new("",1,395,1800000200):null);
+        var known=saved.For("current");
+        var seller=known.Single(x=>x.Row.Id=="81");
+        Check(seller.Row.Name=="Sales" && seller.Saved.Sale?.Quantity==4 && known.All(x=>x.Row.Id is not ("91" or "92")),
+            "only latest personal sale for the correct world");
+        var fish=known.Single(x=>x.Row.Id=="15");
+        Check(fish.Row.Job==18 && fish.Row.Level==94 && fish.Saved.Market?.Gil==2300 && fish.Saved.Dispatch?.Last==395 &&
+            fish.CanConfigure && !fish.Recorded && fish.State(1800000100)==VentureState.Unrecorded,"stored details do not create timers");
+        Check(known.Single(x=>x.Row.Name=="Store").Saved is {Pages:2,Inventory:null},"partial inventory is not empty");
+        var equipped=new VentureEvidence();
+        equipped.Storage(11000,now,[new(1,1,false,"Hatchet",[new(1,1)])]);
+        for(int i=0;i<7;i++)equipped.Storage(10000+i,now,[new(2,10,false,"Stack",[new(1,9),new(2,1)])]);
+        Check(equipped.MainHand=="Hatchet" && equipped.Inventory?.Used==14,"inventory counts occupied slots instead of quantities");
+        equipped.Storage(10001,now.AddMinutes(1),null);
+        Check(equipped.Inventory==null,"newer incomplete page clears count");
+        var slots=Enumerable.Range(0,175).Select(i=>new ChestStack((uint)(10000+i/25),i%25,i<21?4u:0u,i<21?7:0,false,99)).ToArray();
+        var full=ten.Take(10).Select(x=>x.Row).ToArray();
+        var complete=new VentureDirectory(roster,id=>id=="current"?new(200,51,300,full):null,[market],[],new(),
+            inventories:[new(101,10,now,slots),new(102,10,now,slots)]);
+        Check(complete.For("current").Count==10 && complete.For("current").Last().Saved.Inventory?.Used==21 &&
+            complete.For("current").Last().Saved.Market!=null && complete.For("other").All(x=>x.Row.Id!="10"),
+            "ten-row roster keeps supplemental observations without crossing accounts");
+        var supplied=roster with{People=[people[0] with{Characters=[logged with{FcId="77"}]}],
+            SubmarineSupplies=[new("current",now,new("77",100,100,51,140)),new("current",now.AddMinutes(1),new("78",1,1,99,140))]};
+        Check(new VentureDirectory(supplied,_=>null,[],[],new()).FreeSpace("current")?.Free==51,"verified character and FC space");
+        var poll=new VentureObservation();
+        Check(poll.Due(101,false,false,now) && !poll.Due(101,false,false,now.AddSeconds(1)) &&
+            poll.Due(101,true,true,now.AddSeconds(1)) && !poll.Due(101,true,true,now.AddSeconds(1.1)),
+            "first bell frame bypasses inventory delay without polling every frame");
+        poll.Retry(now.AddSeconds(1),true);
+        Check(poll.Due(101,true,true,now.AddSeconds(1.3)) && poll.Due(102,false,false,now.AddSeconds(1.4)) &&
+            !poll.Due(0,false,false,now.AddSeconds(1.5)),"retry loading list, new character and logout");
+        Console.WriteLine("PASS Venture history, saved Market profiles, inventory, account isolation and brief bell visits");
         Console.WriteLine("PASS Venture directory, grouping, character checkboxes, funds and assignment identity");
     }
 }

@@ -103,3 +103,22 @@ internal static class VenturePolicy
         return result;
     }
 }
+
+// Bell openings must not inherit the idle inventory polling delay from another screen or character.
+internal sealed class VentureObservation
+{
+    private ulong owner;
+    private bool listVisible;
+    private DateTimeOffset next;
+    public void Reset(){owner=0;listVisible=false;next=default;}
+    public bool Due(ulong current,bool bell,bool list,DateTimeOffset now)
+    {
+        if(owner!=current){Reset();owner=current;}
+        bool opened=list&&!listVisible;
+        listVisible=list;
+        if(current==0 || (!opened && now<next))return false;
+        next=now.AddSeconds(bell?2:20);
+        return true;
+    }
+    public void Retry(DateTimeOffset now,bool bell)=>next=now.AddMilliseconds(bell?250:2000);
+}

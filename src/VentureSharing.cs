@@ -11,7 +11,8 @@ public sealed partial class Plugin
     private readonly Dictionary<string,object> ventureReadCache=[];
     private Task<VoyageReply>? ventureExchange;
     private Dictionary<string,string> ventureSent=[];
-    private DateTimeOffset venturePoll,ventureSaved,ventureObservation;
+    private DateTimeOffset venturePoll,ventureSaved;
+    private readonly VentureObservation ventureObservation=new();
     private bool ventureDirty, ventureSynced;
     private long ventureRevision, ventureSyncRevision;
     private Task<Dictionary<string,VenturePlan>>? ventureImport;
@@ -94,7 +95,7 @@ public sealed partial class Plugin
             ventureSynced=false;
             ventureRevision++;
             ventureExchange=null;
-            venturePoll=ventureObservation=default;
+            venturePoll=default;ventureObservation.Reset();
             ventureImport=null;
             ventureRetry.Clear();
             ClearVentureSelection();

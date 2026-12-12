@@ -160,10 +160,13 @@ public sealed partial class Plugin
         {
             TickVentureSharing(now);
             if(!VoyagesPaired)return;
-            if(now>=ventureObservation && Player.IsLoaded && now>=characterReadyAt && CurrentSharedCharacter() is {} current)
+            bool bell=Player.IsLoaded && Conditions[ConditionFlag.OccupiedSummoningBell];
+            bool list=bell && VisibleFollowAddon("RetainerList");
+            bool available=Player.IsLoaded && character==Player.ContentId && (now>=characterReadyAt || list);
+            if(ventureObservation.Due(available?Player.ContentId:0,bell,list,now))
             {
-                ventureObservation=now.AddSeconds(Conditions[ConditionFlag.OccupiedSummoningBell]?2:20);
-                CaptureVentures(current,now);
+                var current=CurrentSharedCharacter();
+                if(current==null || CaptureVentures(current,now)==null)ventureObservation.Retry(now,bell);
             }
             if(ventureRun is {} run)
             {
