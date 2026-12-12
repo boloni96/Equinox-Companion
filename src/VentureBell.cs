@@ -81,6 +81,7 @@ public sealed partial class Plugin
     private void RecordVentureLoot(VRun run)
     {
         run.Collected++;
+        SupplyLoot(run);
         foreach(var (id,count) in run.Rewards)
             VentureNote(run.Target.Name,run.Row.Name+" · "+count+" × "+SearchItemName(id),id,count);
         run.Rewards=[];
@@ -103,6 +104,8 @@ public sealed partial class Plugin
         if(run.Stage==VStage.List)
         {
             if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
+            if(run.Request.Action is SupplyAction.Scan or SupplyAction.Prepare){SupplyPrepareList(run,now,data);return;}
+            PrepareSupplyRound(run,data);
             var eligible=data.Rows.Where(x=>x.Job>0 && !run.Done.Contains(x.Id) && (x.Task==0 || x.Return>0 && x.Return<=stamp))
                 .Select(row=>(Row:row,Order:VOrder(VK(cid,row)))).Where(x=>x.Order.Enabled)
                 .OrderBy(x=>x.Row.Task==0).ThenBy(x=>x.Row.Return);
@@ -121,7 +124,7 @@ public sealed partial class Plugin
                         continue;
                     }
                     var reason=next.Block(row);
-                    if(reason=="")reason=VenturePolicy.Funds(data.Tokens,next.Cost);
+                    if(reason=="")reason=SupplyBlock(run,data.Tokens,next.Cost);
                     if(reason!=""){VentureSkippedOrder(run,row,reason);continue;}
                 }
                 work.Add(candidate);
@@ -149,7 +152,7 @@ public sealed partial class Plugin
             run.Retainer=ulong.Parse(run.Row.Id);
             run.Filtered=false;
             run.Plan=run.Order.Mode==VentureMode.Plan?VPlan(run.Order.Plan):null;
-            run.Task=NextVenture(run.Id,run.Row,run.Order);
+            run.Task=SupplyAssignment(run,run.Row);
             ventureStatus=run.Target.Name+" · "+run.Row.Name;
             run.Go(VStage.Select,now);return;
         }
@@ -171,6 +174,7 @@ public sealed partial class Plugin
         if(manager==null||!manager->IsReady||manager->LastSelectedRetainerId!=run.Retainer)return;
         var active=manager->GetActiveRetainer();
         if(active==null || active->RetainerId!=run.Retainer)return;
+        if(run.Request.Action==SupplyAction.Prepare){SupplyPrepareMenu(run,now,active->ClassJob,active->VentureId);return;}
         if(run.Stage!=VStage.Verify && (VOrder(run.Id)!=run.Order ||
             (run.Plan!=null && VPlan(run.Order.Plan)?.Version!=run.Plan.Version)))
         {StopVentures("Plan edited during a visit. Review the current retainer before continuing.",true);return;}
@@ -181,11 +185,12 @@ public sealed partial class Plugin
             var row=CaptureVentures(run.Target,now)?.Rows.FirstOrDefault(x=>x.Id==run.Row.Id);
             if(row==null||row.Task!=run.Row.Task||row.Return!=run.Row.Return)return;
             run.Row=row;
-            run.Task=NextVenture(run.Id,row,run.Order);
+            if(row.Task!=0 || run.Order.Mode!=VentureMode.Repeat || run.Task==null)
+                run.Task=SupplyAssignment(run,row);
             if(run.Task is {} next)
             {
                 string reason=next.Block(row);
-                if(reason=="")reason=VenturePolicy.Funds(VentureTokens(),next.Cost);
+                if(reason=="")reason=SupplyBlock(run,VentureTokens(),next.Cost);
                 if(reason!="")
                 {
                     VentureSkippedOrder(run,row,reason);run.Task=null;
@@ -213,6 +218,7 @@ public sealed partial class Plugin
                 if(item!=0&&count>0)rewards.Add((item,count));
             }
             run.Rewards=rewards.ToArray();
+            run.BeforeLoot=SupplySlots();
             bool same=run.Task!=null && run.Task.Id==run.Row.Task && VentureTokens()>=run.Task.Cost;
             if(!VentureClick(&result->AtkUnitBase,same?result->ReassignButton:result->ConfirmButton))return;
             run.Go(same?VStage.Ask:VStage.Category,now);return;
@@ -221,6 +227,11 @@ public sealed partial class Plugin
         {
             if(SellerAddon("RetainerTaskResult")!=null || active->VentureId!=0 || !RetrieverActive(run.Retainer))return;
             RecordVentureLoot(run);
+            if(run.Order.Mode==VentureMode.Repeat && run.Row.Task!=0 && run.Row.Task!=VenturePolicy.Quick)
+            {
+                // Keep a manually started Repeat target across collection, including reserve holds.
+                VentureSet("r/"+run.Id,new VentureProgress("",0,run.Row.Task,run.Row.Return));
+            }
             run.Row=run.Row with{Task=0,Return=0};
             if(run.Task==null){run.Go(VStage.Close,now);return;}
             run.Go(VStage.Menu,now);return;
@@ -244,7 +255,7 @@ public sealed partial class Plugin
                 if(ask==null){ventureStatus="Waiting for assignment · "+task.Name;return;}
                 int balance=VentureTokens();
                 if(balance<0){ventureStatus="Checking Venture balance";return;}
-                if(balance<task.Cost)throw new InvalidOperationException(VenturePolicy.Funds(balance,task.Cost));
+                if(SupplyBlock(run,balance,task.Cost) is {Length:>0} blocked)throw new InvalidOperationException(blocked);
                 if(!VentureAskMatches(ask,agent,task))
                 {
                     var status=agent==null?"menu unavailable":agent->IsLoading?"menu loading":$"expected task {task.Id}, menu reports {agent->RetainerTaskId}";
@@ -257,14 +268,15 @@ public sealed partial class Plugin
             case VStage.Verify:
                 if(active->VentureId!=task.Id || active->VentureComplete<=stamp || active->VentureComplete==run.Row.Return)return;
                 if(run.Row.Task!=0)RecordVentureLoot(run);
-                if(run.Order==VOrder(run.Id) && (run.Plan==null || VPlan(run.Order.Plan)?.Version==run.Plan.Version))
+                SupplyDispatch(run,task,active->VentureComplete,stamp);
+                if(run.Original==null && run.Order==VOrder(run.Id) && (run.Plan==null || VPlan(run.Order.Plan)?.Version==run.Plan.Version))
                 {
                     var progress=run.Plan==null?new VentureProgress("",0,task.Id,active->VentureComplete):
                         VenturePolicy.Advance(run.Plan,run.Order,VProgress(run.Id),task.Id,active->VentureComplete);
                     VentureSet("r/"+run.Id,progress);
                 }
                 run.Sent++;
-                VentureNote(run.Target.Name,run.Row.Name+" · sent for "+task.Name+" · "+VoyageTimer(active->VentureComplete));
+                VentureNote(run.Target.Name,run.Row.Name+(run.Original==null?" · sent for ":" · temporary recovery instead of "+run.Original.Name+" · ")+task.Name+" · "+VoyageTimer(active->VentureComplete));
                 CaptureVentures(run.Target,now);
                 run.Go(VStage.Close,now);break;
         }

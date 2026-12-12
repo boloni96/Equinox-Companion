@@ -38,7 +38,8 @@ public sealed class VentureBook
     public Dictionary<string,string> Baseline {get;set;}=[];
     public List<VentureLog> History {get;set;}=[];
     public HashSet<string> Imports {get;set;}=[];
-    public VentureBook Snapshot()=>new(){Local=new(Local),Baseline=new(Baseline),History=new(History),Imports=new(Imports)};
+    public VentureSupplies Supplies {get;set;}=new();
+    public VentureBook Snapshot()=>new(){Supplies=Supplies.Copy(),Local=new(Local),Baseline=new(Baseline),History=new(History),Imports=new(Imports)};
 }
 
 internal static class VenturePolicy

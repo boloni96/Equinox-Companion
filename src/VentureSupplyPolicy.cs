@@ -1,0 +1,95 @@
+namespace EquinoxCompanion;
+
+// Local to a pairing and a machine. A remote plan change never grants spending or turn-in permission.
+public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Deliver=false,
+    bool Assist=true, int Target=24, int Restock=8, int Recover=4, int Resume=8, int Reserve=1,
+    int KeepSeals=10000, int Batch=99, int Daily=500, int Helpers=10, bool BagGear=false,
+    int SaleLimit=0)
+{
+    public bool Valid() => Reserve>=0 && Reserve<Recover && Recover<=Restock && Recover<Resume
+        && Math.Max(Restock,Resume)<=Target && Target<=168 && KeepSeals is >=0 and <=100000
+        && Batch is >=1 and <=999 && Daily is >=1 and <=65000 && Helpers is >=1 and <=10 && SaleLimit>=0;
+}
+public sealed record SupplyRecord(long At,int Spent=0,int Bought=0,int Seals=0,int Quick=0,int FromQuick=0,int Gear=0);
+public sealed record SupplyOwner(int Company,int Rank,int Seals,int Max,int[] Levels);
+public sealed record SupplyOverride(uint Original,string Reset,long Timer);
+public sealed record SupplyStamp(uint Item,int Bag,int Slot,long At,bool Quick);
+public sealed record SupplyDuration(uint Task,int Level,int Minutes);
+public sealed class VentureSupplies
+{
+    public SupplySettings Defaults {get;set;}=new();
+    public Dictionary<string,SupplySettings> Custom {get;set;}=[];
+    public HashSet<string> Locked {get;set;}=[];
+    public HashSet<string> Recovering {get;set;}=[];
+    public HashSet<uint> Protect {get;set;}=[];
+    public Dictionary<string,SupplyOwner> Owners {get;set;}=[];
+    public Dictionary<string,SupplyOverride> Overrides {get;set;}=[];
+    public Dictionary<string,int> Prepare {get;set;}=[];
+    public Dictionary<string,SupplyDuration> Timings {get;set;}=[];
+    public Dictionary<string,List<SupplyRecord>> Ledger {get;set;}=[];
+    public Dictionary<string,List<SupplyStamp>> Loot {get;set;}=[];
+    public HashSet<string> Review {get;set;}=[];
+    public VentureSupplies Copy()=>new(){
+        Defaults=Defaults, Custom=new(Custom), Locked=new(Locked), Recovering=new(Recovering),
+        Protect=new(Protect), Owners=new(Owners), Overrides=new(Overrides), Prepare=new(Prepare),
+        Timings=new(Timings), Ledger=Ledger.ToDictionary(x=>x.Key,x=>new List<SupplyRecord>(x.Value)),
+        Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review)
+    };
+}
+
+internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active,int Unknown)
+{
+    public bool Known=>Rate>0 && Tokens>=0 && Unknown==0;
+    public double Hours=>Known?Tokens/Rate:0;
+    public int For(int hours)=>Known ? Math.Clamp((int)Math.Ceiling(hours*Rate-1e-8),0,65000) : 0;
+    public string Time=>Known ? $"{(int)Hours:N0}h {(int)Math.Floor(Hours*60+1e-7)%60:00}m" :
+        Unknown>0 ? "Verify assignments" : "No active spend";
+    public bool Below(int hours)=>Known && Tokens<For(hours);
+    public bool Recovery(SupplySettings s,bool prior)=>s.Enabled && s.Assist && Below(prior?s.Resume:s.Recover);
+    public bool CanSpend(SupplySettings s,int cost)=>Tokens>=cost && (!s.Enabled || !Known || Tokens-cost>=For(s.Reserve));
+    public int Buy(SupplySettings s,int seals,int today)
+    {
+        if(!Known || !s.Valid() || !s.Buy || !s.Enabled || seals<=s.KeepSeals || today<0)return 0;
+        return Math.Max(0,Math.Min(Math.Min(For(s.Target)-Tokens,s.Batch),Math.Min(s.Daily-today,(seals-s.KeepSeals)/200)));
+    }
+}
+
+internal static class VentureSupplyPolicy
+{
+    public static int Minutes(int minutes,int gap,bool targeted)=>
+        !targeted || minutes!=60 ? minutes : gap>=20?40:gap>=10?50:60;
+    public static double Rate(int cost,int minutes)=>minutes<=0 || cost<=0?0:60d*cost/minutes;
+    public static uint Repeat(VentureRetainer row,VentureOrder order,VentureProgress? saved,SupplyOverride? temporary)
+    {
+        if(temporary!=null && temporary.Reset==order.Reset && (row.Task==0 ||
+            row.Task==VenturePolicy.Quick && row.Return==temporary.Timer))return temporary.Original;
+        return row.Task==0?saved?.Last??0:row.Task;
+    }
+    public static int HelperCount(int maximum,int candidates,double rate,int quick,int seals,int existing)
+    {
+        // Small trial only. Do not amplify a losing cycle. Count failed drops as zero.
+        if(candidates<=0 || maximum<=0)return 0;
+        int limit=Math.Min(candidates,maximum);
+        if(quick<8)return Math.Min(limit,Math.Max(0,2-existing));
+        double gross=(double)seals/quick/200;
+        if(gross<=2)return 0;
+        // A helper replaces a normal assignment. Use the conservative full cost of Quick here.
+        return Math.Clamp((int)Math.Ceiling((rate+1-existing*gross)/(gross-2)),0,limit);
+    }
+    public static bool ExchangePrompt(string text,int count)
+    {
+        if(count is <1 or >999)return false;
+        var s=string.Concat(text.Where(c=>!char.IsWhiteSpace(c) && c!=',' && (c<'\uE000'||c>'\uF8FF'))).ToLowerInvariant();
+        return s==$"exchange{count*200}sealsfor{count}ventures?" || count==1 &&
+            (s=="exchange200sealsforaventure?" || s=="exchange200sealsfor1venture?" || s=="exchange200sealsforventure?");
+    }
+    public static bool MatchReceipt(int before,int after,int initial,int balance,int n)=>
+        n>0 && before>=0 && initial>=n*200 && after-before==n && initial-balance==200*n;
+    public static bool PriceAllowed(int limit,long median,long? ask,int samples,TimeSpan age)=>
+        limit>0 && samples>=3 && age>=TimeSpan.Zero && age<=TimeSpan.FromMinutes(15)
+        && median>0 && median<=limit && ask is >0 && ask<=limit;
+    public static int Cap(SupplyOwner? owner,int job)=>owner!=null && job>0 && job<owner.Levels.Length?owner.Levels[job]:-1;
+    public static (uint Item,int Price) Starter(int job)=>job switch{
+        1=>(1601,63),2=>(1680,89),3=>(1749,94),4=>(1819,109),5=>(1889,89),6=>(1995,94),7=>(2055,71),
+        26=>(2142,92),29=>(9184,151),16=>(2519,71),17=>(2545,69),18=>(2571,74),_=>(0,0)};
+}

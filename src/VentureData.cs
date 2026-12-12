@@ -13,6 +13,7 @@ public sealed partial class Plugin
         public string Block(VentureRetainer row)
         {
             if(!Compatible(row.Job))return "Different job";
+            if(Id==VenturePolicy.Quick && row.Level<10)return "Requires level 10";
             if(Level>row.Level)return "Requires level "+Level;
             if(row.Gear>=0 && Gear>row.Gear)return "Requires item level "+Gear;
             if(row.Gathering>=0 && Gathering>row.Gathering)return "Requires gathering "+Gathering;
@@ -24,8 +25,7 @@ public sealed partial class Plugin
             int stat=Category==34?row.Gear:row.Perception;
             return Yields[Math.Min(Yields.Length-1,Thresholds.Count(t=>stat>=t))];
         }
-        public int Duration(int level)=>Minutes!=60 || Id==VenturePolicy.Quick?Minutes:
-            level-Level>=10?40:level-Level>=5?50:60;
+        public int Duration(int level)=>VentureSupplyPolicy.Minutes(Minutes,level-Level,Item!=0);
     }
     private readonly Dictionary<uint,VentureInfo> ventureCatalog=[];
     private bool ventureCatalogReady;
@@ -76,11 +76,15 @@ public sealed partial class Plugin
         switch(order.Mode)
         {
             case VentureMode.Quick:return VInfo(VenturePolicy.Quick);
-            case VentureMode.Level:return VentureChoices(row.Job).Where(x=>x.Minutes==1080 && x.Block(row)=="").MaxBy(x=>x.Level);
+            case VentureMode.Level:
+                if(AtOwnerCap(id,row))return null;
+                if(row.Level>=10 && SupplyFor(id[..id.LastIndexOf('/')]).Enabled)return VInfo(VenturePolicy.Quick);
+                return VentureChoices(row.Job).Where(x=>x.Minutes==1080 && x.Block(row)=="").MaxBy(x=>x.Level)
+                    ?? VentureChoices(row.Job).FirstOrDefault(x=>x.Item>0 && x.Level==1 && x.Block(row)=="");
             case VentureMode.Plan:
                 var plan=VPlan(order.Plan);
                 return plan==null?null:VInfo(plan.Next(VenturePolicy.Index(plan,order,VProgress(id))));
-            case VentureMode.Repeat:return VInfo(row.Task==0?VProgress(id)?.Last??0:row.Task);
+            case VentureMode.Repeat:return VInfo(VentureSupplyPolicy.Repeat(row,order,VProgress(id),VS.Overrides.GetValueOrDefault(id)));
             default:return null;
         }
     }
@@ -128,6 +132,7 @@ public sealed partial class Plugin
         int free=VentureSpace(),tokens=VentureTokens();
         if(free<0 || tokens<0 || !Player.IsLoaded || Player.ContentId==0 || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId ||
             CurrentSharedCharacter()?.Id!=character.Id || Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.LoggingOut])return null;
+        SupplyObserve(character.Id);
         var old=VSnapshot(character.Id);
         var rows=old?.Rows??[];
         var manager=RetainerManager.Instance();

@@ -1,0 +1,150 @@
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private VentureSupplies VS=>ventureBook.Supplies;
+    private SupplySettings SupplyFor(string cid)
+    {
+        var settings=VS.Custom.GetValueOrDefault(cid)??VS.Defaults;
+        return settings.Valid()?settings:new();
+    }
+    private static long SupplyNow=>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    private static unsafe (int Company,int Rank,int Balance,int Max) SupplyFunds()
+    {
+        var state=PlayerState.Instance();
+        var inv=InventoryManager.Instance();
+        if(state==null || !state->IsLoaded || inv==null || state->GrandCompany is <1 or >3)return (0,0,0,0);
+        byte gc=state->GrandCompany;
+        return (gc,state->GetGrandCompanyRank(),(int)inv->GetCompanySeals(gc),(int)inv->GetMaxCompanySeals(gc));
+    }
+    private unsafe void SupplyObserve(string cid)
+    {
+        var state=PlayerState.Instance();
+        if(state==null || !state->IsLoaded)return;
+        var old=VS.Owners.GetValueOrDefault(cid);
+        var (gc,rank,balance,max)=SupplyFunds();
+        var levels=new int[64];
+        foreach(var job in DataManager.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>())
+            if(job.RowId>0 && job.RowId<levels.Length && job.ExpArrayIndex>=0)
+                levels[job.RowId]=state->GetClassJobLevel((int)job.RowId,false);
+        if(old!=null && old.Company==gc && old.Rank==rank && old.Seals==balance && old.Max==max && levels.SequenceEqual(old.Levels))return;
+        VS.Owners[cid]=new(gc,rank,balance,max,levels);
+        ventureDirty=true;
+    }
+    private void SupplyLog(string cid,SupplyRecord record)
+    {
+        if(!VS.Ledger.TryGetValue(cid,out var rows))VS.Ledger[cid]=rows=[];
+        // Hour buckets keep 30 days bounded even for fully staffed accounts.
+        long hour=record.At/3600*3600;
+        rows.RemoveAll(x=>x.At<hour-30*86400);
+        var old=rows.LastOrDefault();
+        if(old?.At==hour)
+            rows[^1]=new(hour,old.Spent+record.Spent,old.Bought+record.Bought,old.Seals+record.Seals,
+                old.Quick+record.Quick,old.FromQuick+record.FromQuick,old.Gear+record.Gear);
+        else rows.Add(record with{At=hour});
+        ventureDirty=true;
+    }
+    private int SupplyToday(string cid)=>VS.Ledger.GetValueOrDefault(cid)?.Where(x=>x.At>=SupplyNow/86400*86400).Sum(x=>x.Bought)??0;
+    private int SupplyMinutes(string key,VentureRetainer row,VentureInfo task)=>
+        VS.Timings.GetValueOrDefault(key) is {} m && m.Task==task.Id && m.Level==row.Level?m.Minutes:task.Duration(row.Level);
+    private SupplyForecast Forecast(string cid,VentureRoster data)
+    {
+        int active=0,unknown=0;
+        double rate=0;
+        foreach(var row in data.Rows)
+        {
+            var key=VK(cid,row);
+            var order=VOrder(key);
+            if(!order.Enabled || row.Job==0 || order.Mode==VentureMode.Collect)continue;
+            // Use normal work for the thresholds. Switching helpers must not move their own goalposts.
+            if(order.Mode==VentureMode.Level && AtOwnerCap(key,row))continue;
+            var info=NextVenture(key,row,order);
+            if(info==null)
+            {
+                if(order.Mode==VentureMode.Plan && VPlan(order.Plan) is {} p && p.Next(VenturePolicy.Index(p,order,VProgress(key)))==0)continue;
+                if(order.Mode==VentureMode.Repeat && row.Task==0 && VProgress(key)==null && !VS.Overrides.ContainsKey(key))continue;
+                unknown++;continue;
+            }
+            if(info.Block(row)!="")continue;
+            int minutes=SupplyMinutes(key,row,info);
+            if(minutes<=0){unknown++;continue;}
+            rate+=VentureSupplyPolicy.Rate(info.Cost,minutes);
+            active++;
+        }
+        return new(rate,data.Tokens,active,unknown);
+    }
+    private bool AtOwnerCap(string key,VentureRetainer row)
+    {
+        var max=VentureSupplyPolicy.Cap(VS.Owners.GetValueOrDefault(key[..key.LastIndexOf('/')]),row.Job);
+        return max>0 && row.Level>=max;
+    }
+    private void PrepareSupplyRound(VRun run,VentureRoster data)
+    {
+        if(run.Forecast!=null)return;
+        string cid=run.Target.Id;
+        var cfg=SupplyFor(cid);
+        var f=Forecast(cid,data);
+        run.Forecast=f;
+        if(!cfg.Enabled || !f.Known)return;
+        var was=VS.Recovering.Contains(cid);
+        bool recover=f.Recovery(cfg,was);
+        if(was!=recover)
+        {
+            if(recover)VS.Recovering.Add(cid);else VS.Recovering.Remove(cid);
+            VentureNote(run.Target.Name,(recover?"Recovery active":"Resuming saved assignments")+" · "+f.Time);
+        }
+        if(!recover || !cfg.Buy || !cfg.Deliver || VS.Review.Contains(cid))return;
+        var funds=SupplyFunds();
+        if(funds.Rank<6 || SupplyToday(cid)>=cfg.Daily || f.Tokens<=f.For(cfg.Reserve))return;
+        if(f.Buy(cfg,funds.Balance,SupplyToday(cid))>0)return;
+        var history=(VS.Ledger.GetValueOrDefault(cid)??[]).Where(x=>x.At>=SupplyNow-7*86400).ToArray();
+        var candidates=new List<VentureRetainer>();
+        int existing=0;
+        foreach(var r in data.Rows)
+        {
+            var key=VK(cid,r);var order=VOrder(key);
+            if(r.Job==0 || r.Level<10 || NextVenture(key,r,order) is not {} regular || regular.Block(r)!="")continue;
+            if(regular.Id==VenturePolicy.Quick){existing++;continue;}
+            if(VS.Locked.Contains(key) || order.Mode is not (VentureMode.Plan or VentureMode.Repeat) ||
+                r.Task!=0 && (r.Return<=0 || r.Return>SupplyNow))continue;
+            candidates.Add(r);
+        }
+        int count=VentureSupplyPolicy.HelperCount(cfg.Helpers,candidates.Count,f.Rate,history.Sum(x=>x.Quick),history.Sum(x=>x.FromQuick),existing);
+        foreach(var r in candidates.OrderByDescending(x=>VJobGroup(x.Job)==4).ThenByDescending(x=>x.Level).Take(count))
+            run.Helpers.Add(r.Id);
+        if(count==0 && candidates.Count>0)VentureNote(run.Target.Name,"Keeping current plans · insufficient net seal return or existing Quick coverage");
+    }
+    private VentureInfo? SupplyAssignment(VRun run,VentureRetainer row)
+    {
+        var regular=NextVenture(run.Id,row,run.Order);
+        run.Original=null;
+        if(!run.Helpers.Contains(row.Id) || regular==null || regular.Id==VenturePolicy.Quick ||
+            VS.Locked.Contains(run.Id) || !SupplyFor(run.Target.Id).Enabled || regular.Block(row)!="")return regular;
+        var quick=VInfo(VenturePolicy.Quick);
+        if(quick==null || quick.Block(row)!="")return regular;
+        run.Original=regular;
+        return quick;
+    }
+    private string SupplyBlock(VRun run,int tokens,int cost)
+    {
+        var reason=VenturePolicy.Funds(tokens,cost);
+        if(reason!="" || run.Forecast is not {} f)return reason;
+        var cfg=SupplyFor(run.Target.Id);
+        if(cfg.Enabled && f.Unknown>0)return "Check unavailable plans before spending";
+        return (f with{Tokens=tokens}).CanSpend(cfg,cost)?"":"Holding emergency Venture reserve";
+    }
+    private void SupplyDispatch(VRun run,VentureInfo task,long timer,long now)
+    {
+        SupplyLog(run.Target.Id,new(now,Spent:task.Cost));
+        int minutes=(int)Math.Round((timer-now)/60d);
+        if(minutes is 40 or 50 or 60 or 1080 && run.Original==null)
+            VS.Timings[run.Id]=new(task.Id,run.Row.Level,minutes);
+        if(run.Original!=null)
+            VS.Overrides[run.Id]=new(run.Original.Id,run.Order.Reset,timer);
+        else VS.Overrides.Remove(run.Id);
+        ventureDirty=true;
+    }
+}

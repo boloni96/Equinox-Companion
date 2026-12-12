@@ -1,0 +1,178 @@
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+using Dalamud.Game.ClientState.Conditions;
+
+namespace EquinoxCompanion;
+public sealed partial class Plugin
+{
+    private static readonly int[] StarterJobs=[1,2,3,4,5,6,7,26,29,16,17,18];
+    private sealed record SupplyNeed(int Job,uint Item,int Price,int Total,int Owned)
+    {
+        public int Missing=>Math.Max(0,Total-Owned);
+    }
+    private static unsafe List<(InventoryType Bag,ushort Slot)> StarterSlots(uint item)
+    {
+        List<(InventoryType,ushort)> result=[];
+        var inv=InventoryManager.Instance();
+        var sets=SupplyGearSets();
+        if(inv==null || sets==null || item==0 || sets.Contains(item))return result;
+        foreach(var bag in new[]{InventoryType.Inventory1,InventoryType.Inventory2,InventoryType.Inventory3,InventoryType.Inventory4,InventoryType.ArmoryMainHand})
+        {
+            var c=inv->GetInventoryContainer(bag);
+            if(c==null || !c->IsLoaded || c->Items==null || c->Size is <1 or >100)continue;
+            for(ushort i=0;i<c->Size;i++)
+                if(c->Items[i].ItemId==item && PlainPiece(c->GetInventorySlot(i)))result.Add((bag,i));
+        }
+        return result;
+    }
+    private SupplyNeed[] StarterNeeds(string cid)
+    {
+        if(VSnapshot(cid) is not {} data || CurrentSharedCharacter()?.Id!=cid)return [];
+        return data.Rows.Where(r=>r.Task==0 && (r.Job==0 || r.Gear<0))
+            .Select(r=>(row:r,job:VS.Prepare.GetValueOrDefault(VK(cid,r))))
+            .Where(x=>StarterJobs.Contains(x.job) && (x.row.Job==0 || x.row.Job==x.job) &&
+                VentureSupplyPolicy.Cap(VS.Owners.GetValueOrDefault(cid),x.job)>0)
+            .GroupBy(x=>x.job).Select(g=>{
+                var (id,price)=VentureSupplyPolicy.Starter(g.Key);
+                return new SupplyNeed(g.Key,id,price,g.Count(),StarterSlots(id).Count);
+            }).ToArray();
+    }
+    private void SupplyPrepareList(VRun run,DateTimeOffset now,VentureRoster data)
+    {
+        string cid=run.Target.Id;
+        if(run.Request.Action==SupplyAction.Prepare)
+        foreach(var row in data.Rows)
+        {
+            var id=VK(cid,row);
+            if(run.Done.Contains(row.Id) || !VS.Prepare.TryGetValue(id,out int job) || !StarterJobs.Contains(job))continue;
+            uint item=VentureSupplyPolicy.Starter(job).Item;
+            string skip=row.Job!=0 && row.Job!=job?"Class already assigned":row.Task!=0?"Already on a venture":
+                VentureSupplyPolicy.Cap(VS.Owners.GetValueOrDefault(cid),job)<=0?"Class locked":
+                StarterSlots(item).Count==0?"Need "+SearchItemName(item):"";
+            if(skip!=""){VentureSkippedOrder(run,row,skip);run.Done.Add(row.Id);continue;}
+            run.Port??=new(this){Character=Player.ContentId,World=Player.CurrentWorld.RowId};
+            if(!run.Port.Prepare())return;
+            run.Row=row;run.Id=id;run.Retainer=ulong.Parse(row.Id);run.PrepJob=job;run.Starter=item;
+            run.PrepStage=row.Job==0?0:3;
+            run.Go(VStage.Select,now);
+            ventureStatus="Preparing "+row.Name+" · "+VentureJob(job);return;
+        }
+        VentureNote(run.Target.Name,$"Bell verified · {data.Rows.Length} retainers · {data.Rows.Count(r=>r.Job==0)} without a class");
+        ReleaseVentureWork(run);
+        if(!run.Request.AtBell)CloseSellerAddon("RetainerList");
+        run.Go(VStage.Leave,now,40);
+    }
+    private unsafe void SupplyPrepareMenu(VRun run,DateTimeOffset now,int job,uint task)
+    {
+        var menu=SellerAddon("SelectString");
+        var yes=(AddonSelectYesno*)SellerAddon("SelectYesno");
+        int chosen=run.PrepJob;
+        if(task!=0 || job!=0 && job!=chosen || VS.Prepare.GetValueOrDefault(run.Id)!=chosen)
+            throw new InvalidOperationException("Retainer class or assignment changed.");
+        if(run.PrepStage==0)
+        {
+            if(job!=0)throw new InvalidOperationException("Existing class kept");
+            if(!RetrieverActive(run.Retainer) || menu==null){SellerRetainerTalk(run.Retainer);return;}
+            if(VentureChoice(2391))run.PrepStage=1;
+            return;
+        }
+        string title=DataManager.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>().GetRow((uint)chosen).Name.ExtractText();
+        if(run.PrepStage==1)
+        {
+            if(menu==null || title.Length==0)return;
+            var entries=TransportChoices(menu);
+            int index=entries.FindIndex(x=>RetainerMenuPolicy.Matches(x,title));
+            if(index<0 || FleetChoiceEnabled(menu,index)==false)return;
+            run.PrepStage=2;
+            SelectTravelChoice(menu,index);return;
+        }
+        if(run.PrepStage==2)
+        {
+            if(job==chosen && yes==null){run.PrepStage=3;return;}
+            if(yes==null || yes->PromptText==null)return;
+            string text=TravelMenuText(yes->PromptText->NodeText.StringPtr)??"";
+            if(text.Length==0)return;
+            var line=string.Join(" ",text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));
+            if(job!=0 || StarterSlots(run.Starter).Count==0 ||
+               !new[]{"a","an"}.Any(article=>line.Equals($"{run.Row.Name} will become {article} {title}. Are you certain you wish to proceed?",StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Unexpected class confirmation. Check the selected retainer and class.");
+            if(VentureClick(&yes->AtkUnitBase,yes->YesButton))run.PrepStage=3;
+            return;
+        }
+        if(job!=chosen || !RetrieverActive(run.Retainer)){SellerRetainerTalk(run.Retainer);return;}
+        var inv=InventoryManager.Instance();
+        if(inv==null)return;
+        var equipped=inv->GetInventoryContainer(InventoryType.RetainerEquippedItems);
+        if(equipped==null || !equipped->IsLoaded || equipped->Size<1 || equipped->Items==null)return;
+        var hand=equipped->Items[0].ItemId;
+        if(hand!=0)
+        {
+            if(run.PrepStage==4 && hand!=run.Starter)throw new InvalidOperationException("Starter gear receipt changed");
+            VS.Prepare.Remove(run.Id);
+            VentureNote(run.Target.Name,run.Row.Name+" · "+VentureJob(job)+" · "+SearchItemName(hand)+" · upgrades manual");
+            CaptureVentures(run.Target,now);
+            run.Go(VStage.Close,now);return;
+        }
+        if(run.PrepStage!=3 || menu==null)return;
+        var slots=StarterSlots(run.Starter);
+        if(slots.Count==0)throw new InvalidOperationException("Starting item no longer available");
+        run.PrepStage=4;
+        inv->MoveItemSlot(slots[0].Bag,slots[0].Slot,InventoryType.RetainerEquippedItems,0);
+    }
+
+    private unsafe void StarterShopTick(VRun run,SupplyVisit v,DateTimeOffset now)
+    {
+        string cid=run.Target.Id;
+        var shop=SellerAddon("Shop");
+        var menu=SellerAddon("SelectString");
+        if(v.Phase==SupplyPhase.Open)
+        {
+            if(shop!=null){v.To(SupplyPhase.StarterShop,now);return;}
+            if(menu==null)return;
+            var labels=TransportChoices(menu);
+            string type=v.ShopItem is 2519 or 2545 or 2571?"Disciple of the Land Tools":
+                v.ShopItem is 1995 or 2055 or 2142?"Disciple of Magic Arms":"Disciple of War Arms";
+            var index=labels.FindIndex(s=>s.Contains(type,StringComparison.OrdinalIgnoreCase) ||
+                s.StartsWith("Purchase ",StringComparison.OrdinalIgnoreCase) && (s.Contains("Lv. 1-9")||s.Contains("Lv. 1–9")));
+            if(index>=0 && FleetChoiceEnabled(menu,index)!=false){SelectTravelChoice(menu,index);run.Next=now.AddSeconds(1);}
+            return;
+        }
+        int gil=InventoryManager.Instance()->GetInventoryItemCount(1);
+        if(v.Phase==SupplyPhase.StarterReceipt)
+        {
+            if(gil==v.Seals-v.Amount && StarterSlots(v.ShopItem).Count==v.Before+1)
+            {
+                SupplyPending(cid,false);
+                VentureNote(run.Target.Name,$"Bought {SearchItemName(v.ShopItem)} · {v.Amount} gil");
+                v.To(SupplyPhase.Exit,now);v.Asked=false;return;
+            }
+            var yes=(AddonSelectYesno*)SellerAddon("SelectYesno");
+            if(yes!=null && !v.Asked && gil==v.Seals && yes->PromptText!=null)
+            {
+                var question=TravelMenuText(yes->PromptText->NodeText.StringPtr)??"";
+                if(!question.Contains(ExchangeItemName(v.ShopItem),StringComparison.OrdinalIgnoreCase) ||
+                    !question.Contains(v.Amount+" gil",StringComparison.OrdinalIgnoreCase) ||
+                    !question.StartsWith("Purchase ",StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Starter purchase differs. Check the game prompt.");
+                if(VentureClick(&yes->AtkUnitBase,yes->YesButton))v.Asked=true;
+            }
+            return;
+        }
+        if(shop==null || !ShopUInt(shop,2,out var count) || count is <1 or >122)return;
+        var need=StarterNeeds(cid).FirstOrDefault(x=>x.Item==v.ShopItem && x.Missing>0);
+        if(need==null || gil<need.Price || VentureSpace()<2 || SupplyGearSets() is not {} sets || sets.Contains(need.Item))
+            throw new InvalidOperationException("Check bag space, gil and starter item protection.");
+        for(int i=0;i<count;i++)
+        {
+            if(!ShopUInt(shop,441+i,out var item)||item!=need.Item || !ShopUInt(shop,75+i,out var price)||price!=need.Price)continue;
+            v.Seals=gil;v.Amount=need.Price;v.Before=need.Owned;v.Asked=false;
+            v.To(SupplyPhase.StarterReceipt,now);
+            SupplyPending(cid,true);
+            var args=stackalloc AtkValue[3];
+            for(int j=0;j<3;j++)args[j]=new(){Type=AtkValueType.Int,Int=j==0?0:j==1?i:1};
+            shop->FireCallback(3,args,true);return;
+        }
+        throw new InvalidOperationException("Expected starter item and price were not offered. Nothing purchased.");
+    }
+}

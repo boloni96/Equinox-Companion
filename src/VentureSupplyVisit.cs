@@ -1,0 +1,340 @@
+using System.Numerics;
+using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.ClientState.Objects.Enums;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Control;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+
+namespace EquinoxCompanion;
+public sealed partial class Plugin
+{
+    private readonly Dictionary<string,DateTimeOffset> supplyRetry=[];
+    private enum SupplyPhase { Reach, Open, List, Reward, Delivered, Shop, Amount, Exchange, Confirm, Purchased, Exit, StarterShop, StarterReceipt }
+    private sealed class SupplyVisit(int company, bool after, bool delivery, SupplyForecast forecast)
+    {
+        public readonly int Company=company;
+        public readonly bool After=after;
+        public bool Delivery=delivery,Teleported,Shard,Sharded,Tab,Rank,Category,Asked;
+        public SupplyForecast Forecast=forecast;
+        public int Before,Seals,Amount,Delivered,Scroll;
+        public uint ShopItem;
+        public ulong Npc;
+        public SupplyPiece? Piece;
+        public SupplyPiece[]? Approved;
+        public SupplyPhase Phase;
+        public DateTimeOffset Changed;
+        public void To(SupplyPhase phase,DateTimeOffset now){Phase=phase;Changed=now;}
+    }
+    private bool BeginSupply(VRun run,DateTimeOffset now,bool after)
+    {
+        var cid=run.Target.Id;
+        var mode=run.Request.Action;
+        bool auto=mode==SupplyAction.Normal;
+        if(run.Request.Joint || run.Request.AtBell || mode is SupplyAction.Scan or SupplyAction.Prepare ||
+            (auto && supplyRetry.GetValueOrDefault(cid)>now))return false;
+        var cfg=SupplyFor(cid);
+        if(auto && !cfg.Enabled)return false;
+        bool Skip(string reason)
+        {
+            supplyRetry[cid]=now.AddMinutes(20);
+            if(auto){VentureNote(run.Target.Name,reason);return false;}
+            SkipVentureStop(run,now,reason);return true;
+        }
+        if(VS.Review.Contains(cid))return Skip("Supply receipt needs review in Expert Delivery");
+        if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)return Skip("Visit the home world for supplies");
+        SupplyObserve(cid);
+        var (gc,rank,balance,max)=SupplyFunds();
+        var roster=VSnapshot(cid);
+        var f=roster==null?default:Forecast(cid,roster with{Tokens=VentureTokens()});
+        bool shop=mode==SupplyAction.Shop;
+        bool low=f.Below(cfg.Restock);
+        if(auto && !low && VentureSpace()>=5)return false;
+        bool canBuy=cfg.Enabled && cfg.Buy && f.Buy(cfg,balance,SupplyToday(cid))>0;
+        bool mayDeliver=cfg.Deliver && rank>=6 && max>balance && (mode==SupplyAction.Delivery ||
+            (auto && (VentureSpace()<5 || low && cfg.Buy && SupplyToday(cid)<cfg.Daily && !canBuy)));
+        bool deliver=mayDeliver && SupplyPreview(cid).Any(x=>x.Block=="");
+        if(!shop)
+        {
+            if(auto && !deliver && !canBuy && !after && f.Tokens>f.For(cfg.Reserve))return false;
+            if(gc==0 || rank==0 || max<=0)return Skip("Grand Company balance unavailable");
+            if(!deliver && (mode==SupplyAction.Delivery || !canBuy || auto && !low))
+                return Skip("No eligible delivery or purchase within limits");
+        }
+        else if(!StarterNeeds(cid).Any(x=>x.Missing>0))return Skip("No missing starter gear");
+        run.Supplied=true;
+        run.Visit=new(gc,after,deliver,f);
+        if(deliver)run.Visit.Approved=mode==SupplyAction.Delivery?supplyApproved:SupplyPreview(cid).Where(x=>x.Block=="").ToArray();
+        run.Visit.To(SupplyPhase.Reach,now);
+        run.Go(VStage.Supplies,now,300);
+        ventureStatus=run.Target.Name+" · "+(shop?"Starter equipment":deliver?"Expert Delivery":"Restocking Ventures");
+        return true;
+    }
+    private void EndSupply(VRun run,DateTimeOffset now,string reason)
+    {
+        var v=run.Visit!;
+        if(run.Walking){StopIndependentWalk("Supply stop finished");run.Walking=false;}
+        if(v.Shard && nativeAethernetTrip!=null)StopNativeAethernet(reason);
+        run.Visit=null;
+        var cid=run.Target.Id;
+        supplyRetry[cid]=now.AddMinutes(20);
+        CaptureVentures(run.Target,now);
+        if(v.Forecast.Known && VentureTokens()>=v.Forecast.For(SupplyFor(cid).Resume) && VS.Recovering.Remove(cid))
+            VentureNote(run.Target.Name,"Recovery complete · saved assignments restored");
+        VentureNote(run.Target.Name,reason);
+        if(v.After || run.Request.Action!=SupplyAction.Normal || FleetPriority(now,false))run.Go(VStage.Leave,now,40);
+        else run.Go(VStage.Prepare,now,120);
+    }
+    private static unsafe bool SupplyRadio(AtkUnitBase* addon,uint id)
+    {
+        var node=addon->GetNodeById(id);
+        return node!=null && VentureClick(addon,(AtkComponentButton*)node->GetAsAtkComponentRadioButton());
+    }
+    private unsafe void SupplyReach(VRun run,SupplyVisit v,DateTimeOffset now)
+    {
+        bool shop=run.Request.Action==SupplyAction.Shop;
+        var needs=shop?StarterNeeds(run.Target.Id).FirstOrDefault(x=>x.Missing>0):null;
+        if(shop && needs==null){EndSupply(run,now,"Starting gear ready");return;}
+        var (npc,zone,crystal,point)=v.Company switch{
+            1=>(1002387u,128u,41u,new Vector3(93,40,75)),
+            2=>(1002393u,132u,2u,new Vector3(-67,0,-8)),
+            _=>(1002390u,130u,9u,new Vector3(-141,4,-106))};
+        if(shop)
+        {
+            v.ShopItem=needs!.Item;
+            npc=needs.Job is 16 or 17 or 18?1000218u:1000217u;
+            zone=133;crystal=26;point=new(160,15,-45);
+        }
+        else if(v.Delivery)npc++;
+        if(v.Shard)
+        {
+            if(nativeAethernetTrip!=null){ventureStatus=nativeAethernetStatus;return;}
+            v.Shard=false;
+            if(!nativeAethernetSucceeded){EndSupply(run,now,"Supply travel failed · "+nativeAethernetStatus);return;}
+        }
+        if(WorkflowTravelActive() || WorkflowWait(now)!=null || Objects.LocalPlayer is not {} self)return;
+        if(Client.TerritoryType!=zone)
+        {
+            if(v.Teleported)return;
+            v.Teleported=true;
+            if(crystal is 26 or 41)
+            {
+                if(!BeginNativeAethernet(crystal,out var why)){EndSupply(run,now,why);return;}
+                v.Shard=v.Sharded=true;
+            }
+            else if(!RequestNativePublicTeleport(crystal)){EndSupply(run,now,"Company teleport unavailable");return;}
+            run.Next=now.AddSeconds(2);return;
+        }
+        var target=Objects.FirstOrDefault(x=>x.Address!=0 && x.ObjectKind==ObjectKind.EventNpc && x.BaseId==npc && x.IsTargetable);
+        if(target==null || !TargetWithinInteractionRange(target))
+        {
+            if(target==null && Vector3.Distance(self.Position,point)<7){EndSupply(run,now,"Supply NPC unavailable");return;}
+            run.Walking=true;
+            if(target==null)IndependentWalk(point,4,now,allowFlight:false,geometryOnly:true);
+            else IndependentWalk(target.Position,InteractionLimit(target),now,allowFlight:false,interactionTarget:target,useInteractionRegion:true);
+            return;
+        }
+        if(run.Walking){StopIndependentWalk("At supply NPC");run.Walking=false;}
+        if(VisibleFollowAddon("GrandCompanyExchange") || VisibleFollowAddon("GrandCompanySupplyList") ||
+           VisibleFollowAddon("ShopExchangeCurrencyDialog") || VisibleFollowAddon("GrandCompanySupplyReward") ||
+           VisibleFollowAddon("SelectString") || VisibleFollowAddon("Shop"))return;
+        if(Targets.Target?.GameObjectId!=target.GameObjectId){Targets.Target=target;return;}
+        v.Npc=target.GameObjectId;
+        v.To(SupplyPhase.Open,now);
+        TargetSystem.Instance()->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)target.Address,false);
+    }
+    private unsafe void TickSupplyVisit(VRun run,DateTimeOffset now)
+    {
+        var v=run.Visit!;
+        string cid=run.Target.Id;
+        var cfg=SupplyFor(cid);
+        bool starter=run.Request.Action==SupplyAction.Shop;
+        var funds=SupplyFunds();
+        if(!starter && funds.Company!=v.Company || v.Phase is not (SupplyPhase.Reach or SupplyPhase.Exit) && Targets.Target?.GameObjectId!=v.Npc)
+        {StopVentures("Supply vendor or company changed. Check the game window.",true);return;}
+        if(VisibleFollowAddon("SelectYesno") && v.Phase is not (SupplyPhase.Confirm or SupplyPhase.StarterReceipt))
+        {StopVentures("Unexpected prompt during supply visit. Nothing else confirmed.",true);return;}
+        if(v.Phase!=SupplyPhase.Reach && now-v.Changed>TimeSpan.FromSeconds(20))
+        {StopVentures("Supply step unverified · "+v.Phase+" · check the current menu.",true);return;}
+        if(v.Phase==SupplyPhase.Reach){SupplyReach(run,v,now);return;}
+        ventureStatus=run.Target.Name+" · "+(starter?"Starter gear":v.Delivery?"Expert Delivery":"Venture restock")+" · "+v.Phase;
+        var list=(AddonGrandCompanySupplyList*)SellerAddon("GrandCompanySupplyList");
+        var shop=SellerAddon("GrandCompanyExchange");
+        var menu=SellerAddon("SelectString");
+        if(v.Phase==SupplyPhase.Exit)
+        {
+            if(VisibleFollowAddon("GrandCompanySupplyReward") || VisibleFollowAddon("ShopExchangeCurrencyDialog"))return;
+            if(list!=null || shop!=null || VisibleFollowAddon("Shop"))
+            {
+                if(!v.Asked){CloseSellerAddon(starter?"Shop":v.Delivery?"GrandCompanySupplyList":"GrandCompanyExchange");v.Asked=true;}
+                return;
+            }
+            if(menu!=null){CloseSellerAddon("SelectString");return;}
+            if(WorkflowWait(now)!=null)return;
+            if(v.Delivery && run.Request.Action==SupplyAction.Normal && v.Forecast.Below(cfg.Restock) &&
+                v.Forecast.Buy(cfg,funds.Balance,SupplyToday(cid))>0)
+            {
+                v.Delivery=false;v.Asked=false;v.To(SupplyPhase.Reach,now);return;
+            }
+            if(starter && StarterNeeds(cid).Any(x=>x.Missing>0))
+            {v.Asked=false;v.To(SupplyPhase.Reach,now);return;}
+            EndSupply(run,now,starter?"Starter gear purchased":$"Supply visit finished · {v.Delivered} delivered · {VentureTokens()} Ventures");return;
+        }
+        if(starter){StarterShopTick(run,v,now);return;}
+        if(v.Phase==SupplyPhase.Open)
+        {
+            if(v.Delivery && list!=null)v.To(SupplyPhase.List,now);
+            else if(!v.Delivery && shop!=null)v.To(SupplyPhase.Shop,now);
+            else if(v.Delivery && menu!=null && !v.Asked)
+            {
+                string option=DataManager.GetExcelSheet<NativeEventQuestText>(name:"custom/000/ComDefGrandCompanyOfficer_00073").GetRowOrDefault(69)?.Text??"";
+                int pick=TransportChoices(menu).FindIndex(x=>RetainerMenuPolicy.Matches(x,option));
+                if(pick>=0 && FleetChoiceEnabled(menu,pick)!=false){v.Asked=true;SelectTravelChoice(menu,pick);}
+            }
+            return;
+        }
+        v.Asked=false;
+        if(v.Delivery)SupplyDeliverTick(run,v,now,funds.Balance,funds.Max);
+        else SupplyBuyTick(run,v,now,funds.Balance);
+    }
+    private void SupplyPending(string cid,bool pending)
+    {
+        if(pending)VS.Review.Add(cid);else VS.Review.Remove(cid);
+        ventureDirty=true;
+        if(pending)SaveConfiguration();
+    }
+    private unsafe void SupplyDeliverTick(VRun run,SupplyVisit v,DateTimeOffset now,int seals,int max)
+    {
+        var cid=run.Target.Id;
+        var cfg=SupplyFor(cid);
+        var list=(AddonGrandCompanySupplyList*)SellerAddon("GrandCompanySupplyList");
+        var reward=(AddonGrandCompanySupplyReward*)SellerAddon("GrandCompanySupplyReward");
+        if(v.Phase==SupplyPhase.Delivered)
+        {
+            var sent=v.Piece!;
+            if(reward!=null || seals<=v.Seals || SupplySlots() is not {Length:140} after || after.Contains(sent.Id))return;
+            VS.Loot.GetValueOrDefault(cid)?.RemoveAll(x=>x.Item==sent.Id);
+            int delta=seals-v.Seals;
+            SupplyLog(cid,new(SupplyNow,Seals:delta,FromQuick:sent.Quick?delta:0,Gear:1));
+            SupplyPending(cid,false);
+            VentureNote(run.Target.Name,$"Delivered {SearchItemName(sent.Id)} · +{delta:N0} seals");
+            v.Delivered++;v.Scroll=0;
+            v.To(SupplyPhase.List,now);run.Next=now.AddSeconds(1);return;
+        }
+        if(list==null || !cfg.Deliver || SupplyFunds().Rank<6)return;
+        if(v.Phase==SupplyPhase.List)
+        {
+            if(reward!=null){StopVentures("Unexpected delivery window.",true);return;}
+            if(list->SelectedTab!=2)
+            {
+                if(!v.Tab && VentureClick(&list->AtkUnitBase,(AtkComponentButton*)list->ExpertDeliveryRadioButton))v.Tab=true;
+                return;
+            }
+            if(now-v.Changed<TimeSpan.FromMilliseconds(800))return;
+            var candidates=SupplyList(cid);
+            if(candidates==null)return;
+            var selected=candidates.FirstOrDefault(x=>v.Approved?.Any(p=>p.Id==x.Id && p.Bag==x.Bag && p.Slot==x.Slot)==true && seals+Math.Ceiling(x.Seals*1.5)<=max);
+            if(selected==null)
+            {
+                var control=list->ExpertDeliveryList;
+                if(control!=null && control->ListLength is >0 and <=500 && control->FirstVisibleItemIndex<control->ScrollMaxIndex &&
+                    v.Scroll<control->ListLength-1)
+                {
+                    v.Scroll=Math.Min(control->ListLength-1,Math.Max(control->FirstVisibleItemIndex,v.Scroll)+Math.Max(1,(int)control->VisibleRowCount-1));
+                    control->ScrollToItem((short)v.Scroll);return;
+                }
+                v.To(SupplyPhase.Exit,now);return;
+            }
+            v.Piece=selected;v.Seals=seals;
+            v.To(SupplyPhase.Reward,now);
+            VentureCallback(&list->AtkUnitBase,1,selected.Index,true);return;
+        }
+        if(reward==null || !reward->IsReady)return;
+        var p=v.Piece!;
+        if(seals!=v.Seals || seals+Math.Ceiling(p.Seals*1.5)>max ||
+            SupplyList(cid)?.Contains(p)!=true ||
+            !TravelNodeText(&reward->UldManager).Any(t=>t.Trim()==ExchangeItemName(p.Id)))
+        {StopVentures("Expert Delivery item or balance could not be confirmed. Gear kept.",true);return;}
+        if(reward->DeliverButton==null || !reward->DeliverButton->IsEnabled)return;
+        SupplyPending(cid,true);
+        v.To(SupplyPhase.Delivered,now);
+        if(!VentureClick(&reward->AtkUnitBase,reward->DeliverButton))StopVentures("Review delivery dialog.",true);
+    }
+    private static unsafe int VentureExchangeIndex(AtkUnitBase* shop)
+    {
+        if(!ShopUInt(shop,1,out var count) || count is <1 or >50)return -1;
+        for(int i=0;i<count;i++)
+            if(ShopUInt(shop,317+i,out uint id) && id==21072 && ShopUInt(shop,67+i,out var price) && price==200 &&
+                ShopUInt(shop,417+i,out var rank) && rank<=SupplyFunds().Rank && shop->AtkValuesCount>467+i &&
+                shop->AtkValues[467+i].Type==AtkValueType.Bool && shop->AtkValues[467+i].Bool)return i;
+        return -1;
+    }
+    private unsafe void SupplyBuyTick(VRun run,SupplyVisit v,DateTimeOffset now,int seals)
+    {
+        var cid=run.Target.Id;
+        var cfg=SupplyFor(cid);
+        int tokens=VentureTokens();
+        if(tokens<0)return;
+        if(v.Phase==SupplyPhase.Purchased)
+        {
+            if(!VentureSupplyPolicy.MatchReceipt(v.Before,tokens,v.Seals,seals,v.Amount))return;
+            SupplyLog(cid,new(SupplyNow,Bought:v.Amount));
+            SupplyPending(cid,false);
+            VentureNote(run.Target.Name,$"Bought {v.Amount} Ventures · spent {v.Amount*200:N0} seals");
+            v.Forecast=v.Forecast with{Tokens=tokens};
+            v.To(SupplyPhase.Shop,now);run.Next=now.AddSeconds(1);
+            return;
+        }
+        var shop=SellerAddon("GrandCompanyExchange");
+        var dialog=SellerAddon("ShopExchangeCurrencyDialog");
+        if(shop==null || !shop->IsReady)return;
+        var forecast=v.Forecast with{Tokens=tokens};
+        int allowed=forecast.Buy(cfg,seals,SupplyToday(cid));
+        var row=VentureExchangeIndex(shop);
+        if(v.Phase==SupplyPhase.Shop)
+        {
+            if(dialog!=null || now-v.Changed<TimeSpan.FromMilliseconds(700))return;
+            if(allowed==0){v.To(SupplyPhase.Exit,now);return;}
+            if(row<0)
+            {
+                if(!v.Rank){v.Rank=SupplyRadio(shop,37);return;}
+                if(!v.Category){v.Category=SupplyRadio(shop,46);return;}
+                return;
+            }
+            if(VS.Review.Contains(cid))throw new InvalidOperationException("Review last purchase first");
+            v.Seals=seals;v.Before=tokens;v.Amount=allowed;
+            var args=stackalloc AtkValue[9];
+            for(int i=0;i<9;i++)args[i]=default;
+            args[0].Type=AtkValueType.Int;
+            args[1]=new(){Type=AtkValueType.Int,Int=row};
+            args[2]=new(){Type=AtkValueType.Int,Int=1};
+            args[4].SetBool(true);args[5].SetBool(true);
+            args[6]=new(){Type=AtkValueType.UInt,UInt=21072};
+            args[7]=new(){Type=AtkValueType.UInt,UInt=shop->AtkValues[167+row].UInt};
+            args[8]=new(){Type=AtkValueType.UInt,UInt=200};
+            v.To(SupplyPhase.Amount,now);
+            shop->FireCallback(9,args,true);return;
+        }
+        if(row<0 || tokens!=v.Before || seals!=v.Seals || allowed<v.Amount)
+        {StopVentures("Venture exchange changed. Nothing confirmed.",true);return;}
+        if(v.Phase is SupplyPhase.Amount or SupplyPhase.Exchange)
+        {
+            if(dialog==null || !dialog->IsReady || dialog->UldManager.NodeListCount<=8 || dialog->UldManager.NodeList[8]==null)return;
+            var amount=dialog->UldManager.NodeList[8]->GetAsAtkComponentNumericInput();
+            if(amount==null)return;
+            if(v.Phase==SupplyPhase.Amount){amount->SetValue(v.Amount);v.To(SupplyPhase.Exchange,now);return;}
+            if(amount->Value!=v.Amount){StopVentures("Venture quantity changed.",true);return;}
+            if(VentureClick(dialog,dialog->GetComponentButtonById(17)))v.To(SupplyPhase.Confirm,now);
+            return;
+        }
+        var confirm=(AddonSelectYesno*)SellerAddon("SelectYesno");
+        if(confirm==null || confirm->PromptText==null || confirm->YesButton==null || !confirm->YesButton->IsEnabled)return;
+        string prompt=TravelMenuText(confirm->PromptText->NodeText.StringPtr)??"";
+        if(prompt.Length==0)return;
+        if(!VentureSupplyPolicy.ExchangePrompt(prompt,v.Amount))
+        {StopVentures("Expected the exact Venture exchange amount. Check the confirmation.",true);return;}
+        SupplyPending(cid,true);
+        v.To(SupplyPhase.Purchased,now);
+        if(!VentureClick(&confirm->AtkUnitBase,confirm->YesButton))StopVentures("Review exchange dialog.",true);
+    }
+}

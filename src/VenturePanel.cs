@@ -135,6 +135,14 @@ public sealed partial class Plugin
         if(BeginFleetTab("Planner",flags:ventureFocus?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
         {ventureFocus=false;DrawVenturePlanner(people);EndFleetTab();}
         if(BeginFleetTab("Inventory")){DrawVentureInventory(person);EndFleetTab();}
+        if(BeginFleetTab("Preparation")){DrawPreparation(person,person.Id==logged?.Id);EndFleetTab();}
+        if(BeginFleetTab("Sustainability")){DrawSustainability(person);EndFleetTab();}
+        if(BeginFleetTab("Expert Delivery"))
+        {
+            if(current!=null && logged?.Id==person.Id)DrawExpertDelivery(person,current);
+            else ImGui.TextWrapped("Select your logged-in person to preview inventory.");
+            EndFleetTab();
+        }
         if(BeginFleetTab("Activity"))
         {
             foreach(var entry in ventureBook.History)
@@ -156,9 +164,7 @@ public sealed partial class Plugin
         {
             var balance=data.Tokens+" Ventures";
             SameLineIfFits(ImGui.CalcTextSize(balance).X);
-            if(data.Tokens==0)ImGui.TextColored(new Vector4(1,.61f,.26f,1),balance);
-            else ImGui.TextUnformatted(balance);
-            if(ImGui.IsItemHovered())ImGui.SetTooltip(current.Name+" · last recorded balance");
+            SupplyBadge(current.Id,data);
         }
         if(VentureBusy)
         {
@@ -267,6 +273,7 @@ public sealed partial class Plugin
             if(row.Task>0)ImGui.TextDisabled(VInfo(row.Task)?.Name??"Unknown venture");
             int mode=(int)order.Mode;string plan=order.Plan;
             ImGui.BeginDisabled(VentureBusy);
+            SupplyLock(key,row,order);
             if(VentureCombo("##next",ref mode,VentureModes))SetVentureOrder(key,on,(VentureMode)mode,plan);
             if(mode==2)
             {

@@ -287,8 +287,7 @@ public sealed partial class Plugin
             ImGui.BeginDisabled(VentureBusy);
             DrawCharacterTravel(c);
             ImGui.EndDisabled();
-            if(data!=null)ImGui.TextWrapped($"{data.Tokens} Ventures · {data.Free} free slots"+
-                (data.Tokens==0?" · No funds for a new assignment":""));
+            if(data!=null){SupplyBadge(c.Id,data);SameLineIfFits(105);ImGui.TextDisabled($"{data.Free} free slots");}
             else if(space!=null)ImGui.TextWrapped($"{space.Free} free slots · {space.Source} · {DisplayTime.Local(space.At)}");
             if(rows.Length==0)ImGui.TextWrapped("Open the retainer list at a bell to record this character.");
             else

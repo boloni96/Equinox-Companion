@@ -1,0 +1,58 @@
+using EquinoxCompanion;
+using System.Text.Json;
+
+internal static class VentureSupplyTests
+{
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Run()
+    {
+        void Test(bool expected,string name)
+        {
+            if(!expected)throw new Exception("Venture management: "+name);
+        }
+        var cfg=new SupplySettings(Enabled:true,Buy:true,Deliver:true);
+        var f=new SupplyForecast(15,137,10,0);
+        Test(f.Time=="9h 08m" && !f.Below(8),"Leonis, five quick and five targeted");
+        Test((f with{Rate=20}).Time=="6h 51m" && (f with{Rate=10}).Time=="13h 42m","coverage follows plan");
+        Test((f with{Rate=4,Active=2}).For(24)==96,"alt scale");
+        Test(VentureSupplyPolicy.Minutes(60,20,true)==40 && VentureSupplyPolicy.Minutes(60,10,true)==50 &&
+            VentureSupplyPolicy.Minutes(60,25,false)==60 && VentureSupplyPolicy.Minutes(1080,30,false)==1080,"duration");
+        Test(Math.Abs(VentureSupplyPolicy.Rate(2,1080)-1d/9)<.00001 && VentureSupplyPolicy.Rate(1,40)==1.5,"long and short tasks");
+        Test(!(f with{Tokens=60}).Recovery(cfg,false) && (f with{Tokens=59}).Recovery(cfg,false),"enter below four hours");
+        Test((f with{Tokens=119}).Recovery(cfg,true) && !(f with{Tokens=120}).Recovery(cfg,true),"release at eight, not twenty-four");
+        Test(!(f with{Tokens=16}).CanSpend(cfg,2) && (f with{Tokens=17}).CanSpend(cfg,2),"floor holds one hour");
+        Test(f.Buy(cfg,10999,0)==4 && f.Buy(cfg,9999,0)==0 && f.Buy(cfg,90000,0)==99 &&
+            f.Buy(cfg,90000,498)==2 && f.Buy(cfg,90000,501)==0,"reserve and spending limits");
+        Test((f with{Tokens=358}).Buy(cfg,90000,0)==2 && (f with{Tokens=361}).Buy(cfg,90000,0)==0 &&
+            (f with{Tokens=0}).Buy(cfg,12000,0)==10 && (f with{Unknown=1}).Buy(cfg,90000,0)==0,"target and unknown");
+        Test(f.Buy(new(),90000,0)==0 && !new SupplySettings(Recover:10).Valid(),"opt-in only");
+        var row=new VentureRetainer("11","Sir",16,100,395,500);
+        var order=new VentureOrder(true);
+        Test(VentureSupplyPolicy.Repeat(row,order,null,new(41,"",500))==41 &&
+            VentureSupplyPolicy.Repeat(row with{Task=0},order,null,new(41,"",500))==41 &&
+            VentureSupplyPolicy.Repeat(row,order,null,new(41,"",490))==395 &&
+            VentureSupplyPolicy.Repeat(row,order with{Reset="edited"},null,new(41,"",500))==395,"temporary repeat and manual changes");
+        Test(VentureSupplyPolicy.HelperCount(10,7,13,0,0,0)==2 && VentureSupplyPolicy.HelperCount(10,7,13,10,3100,0)==0 &&
+            VentureSupplyPolicy.HelperCount(2,7,13,20,12000,3)==2,"limited trial, losses and cap");
+        Test(VentureSupplyPolicy.PriceAllowed(5000,2000,1500,5,TimeSpan.FromMinutes(3)) &&
+            !VentureSupplyPolicy.PriceAllowed(5000,2000,null,5,TimeSpan.Zero) &&
+            !VentureSupplyPolicy.PriceAllowed(5000,2000,7500,5,TimeSpan.Zero) &&
+            !VentureSupplyPolicy.PriceAllowed(5000,2000,950,6,TimeSpan.FromHours(1)),"expensive or stale prices protected");
+        Test(VentureSupplyPolicy.MatchReceipt(7,17,15000,13000,10) &&
+            !VentureSupplyPolicy.MatchReceipt(7,17,15000,12000,10) && !VentureSupplyPolicy.MatchReceipt(7,15,15000,13000,10),"two-sided receipts");
+        Test(VentureSupplyPolicy.ExchangePrompt("Exchange 2,000 seals for 10 Ventures?",10) &&
+            !VentureSupplyPolicy.ExchangePrompt("Exchange 2,000 seals for 11 Ventures?",10) &&
+            !VentureSupplyPolicy.ExchangePrompt("Exchange 2,000 seals for 10 other items?",10),"exact confirmation");
+        var book=new VentureBook();
+        book.Supplies.Overrides["a/11"]=new(41,"",500);
+        book.Supplies.Ledger["a"]=[new(55,Spent:2)];
+        book.Supplies.Locked.Add("b/11");
+        var copy=book.Snapshot();
+        book.Supplies.Ledger["a"].Clear();
+        var saved=JsonSerializer.Deserialize<VentureBook>(JsonSerializer.Serialize(copy))!;
+        Test(saved.Supplies.Overrides["a/11"].Original==41 && saved.Supplies.Ledger["a"].Count==1 &&
+            saved.Supplies.Locked.SetEquals(["b/11"]) && saved.Local.Count==0,"isolated settings across save and pairing");
+        Test(VentureSupplyPolicy.Cap(new(2,6,5000,30000,[0,64]),1)==64,"character-specific cap");
+        Console.WriteLine("PASS Adaptive Ventures coverage, recovery, price checks, receipts and persistence");
+    }
+}

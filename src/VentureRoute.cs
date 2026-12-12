@@ -9,8 +9,9 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust }
-    private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint);
+    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies }
+    private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery }
+    private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,SupplyAction Action=SupplyAction.Normal);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -35,6 +36,14 @@ public sealed partial class Plugin
         public string Id="";
         public (uint Id,int Count)[] Rewards=[];
         public ChestMove? Merge;
+        public SupplyForecast? Forecast;
+        public readonly HashSet<string> Helpers=[];
+        public VentureInfo? Original;
+        public uint[] BeforeLoot=[];
+        public SupplyVisit? Visit;
+        public bool Supplied;
+        public int PrepStage,PrepJob;
+        public uint Starter;
 
         public void Go(VStage stage,DateTimeOffset now,int seconds=30)
         {
@@ -66,6 +75,11 @@ public sealed partial class Plugin
         if(automatic && ventureRetry.GetValueOrDefault(cid)>now)return false;
         if(VSnapshot(cid) is not {} data)return false;
         var times=new List<long>();
+        var cfg=SupplyFor(cid);
+        var forecast=cfg.Enabled?Forecast(cid,data):default;
+        bool canSupply=cfg.Enabled && cfg.Buy && forecast.Below(cfg.Restock) && !VS.Review.Contains(cid)
+            && supplyRetry.GetValueOrDefault(cid)<=now;
+        if(canSupply && data.Tokens<=forecast.For(cfg.Reserve) && forecast.Active>0)return true;
         foreach(var row in data.Rows)
         {
             string id=VK(cid,row);
@@ -74,14 +88,15 @@ public sealed partial class Plugin
             var task=NextVenture(id,row,order);
             if(task==null && row.Task==0)continue;
             if(row.Task==0 && task?.Block(row)!="")continue;
-            if(automatic && task!=null && data.Tokens<task.Cost)continue;
+            if(automatic && row.Task==0 && task!=null && !canSupply &&
+                (data.Tokens<task.Cost || cfg.Enabled && (forecast.Unknown>0 || !forecast.CanSpend(cfg,task.Cost))))continue;
             if(row.Task>0 && row.Return<=0)continue;
             times.Add(row.Task==0?0:row.Return);
         }
         long stamp=now.ToUnixTimeSeconds();
         return group?VenturePolicy.Ready(times.ToArray(),stamp):times.Any(t=>t<=stamp);
     }
-    private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false)
+    private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false,SupplyAction action=SupplyAction.Normal)
     {
         var current=CurrentSharedCharacter();
         if(!VoyagesPaired||current==null||current.ContentId!=Player.ContentId.ToString()||!person.Characters.Any(x=>x.Id==current.Id))
@@ -89,7 +104,7 @@ public sealed partial class Plugin
         if(VentureBusy||(!joint && (CurrentIndicatorWork(false)!=null || FleetPriority(DateTimeOffset.UtcNow,false))) || OtherRetainerAdventureWork() || assignedLogin!=null)
         {ventureStatus="Waiting for the active work to finish.";return;}
         if(atBell && !VisibleFollowAddon("RetainerList"))return;
-        ventureRequest=new(++ventureRevision,current.Id,person.Id,members.Select(x=>x.Id).Distinct().ToArray(),atBell,watch,joint);
+        ventureRequest=new(++ventureRevision,current.Id,person.Id,members.Select(x=>x.Id).Distinct().ToArray(),atBell,watch,joint,action);
         venturePoll=default;
         ventureStatus="Checking paired venture plans…";
     }
@@ -102,7 +117,7 @@ public sealed partial class Plugin
             (request.AtBell&&!VisibleFollowAddon("RetainerList"))||OtherRetainerAdventureWork()||assignedLogin!=null||VentureDuty())
         {ventureStatus="Start deferred. The character, bell or active work changed.";return;}
         var stops=person.Characters.Where(c=>request.Characters.Contains(c.Id) &&
-            (request.AtBell?c.Id==current.Id:VentureDue(c.Id,now,false,request.Watch || c.Id!=current.Id)) &&
+            (request.Action!=SupplyAction.Normal || (request.AtBell?c.Id==current.Id:VentureDue(c.Id,now,false,request.Watch || c.Id!=current.Id))) &&
             (c.Id==current.Id||GardenServiceAccount(c)>=0)).OrderByDescending(c=>c.Id==current.Id).ThenBy(c=>c.AccountId).ToArray();
         if(stops.Length==0){ventureStatus="No eligible retainers due on a verified character.";return;}
         ventureRun=new(request,current,stops){Owner=Player.ContentId};
@@ -119,6 +134,8 @@ public sealed partial class Plugin
     private void ReleaseVentureWork(VRun run)
     {
         run.Port?.Release();run.Port=null;
+        if(run.Visit?.Shard==true && nativeAethernetTrip!=null)StopNativeAethernet("Supply visit stopped");
+        run.Visit=null;
         if(run.Walking){StopIndependentWalk("Venture movement ended");run.Walking=false;}
         if(run.OwnStorage)
         {
@@ -203,6 +220,7 @@ public sealed partial class Plugin
         if(run.Request.Joint && fleetTour==null){StopVentures("Fleet stopped.");return;}
         if(now>run.Deadline)
         {
+            if(run.Stage==VStage.Supplies){StopVentures("Supply timeout · "+ventureStatus+" · inspect the game window before restarting.",true);return;}
             if(run.Stage is VStage.Walk or VStage.Open && run.Location<2 && !run.Request.AtBell){NextBell("Bell could not be reached");return;}
             if(run.Stage==VStage.Saddle){EndVenturePacking(run,now);return;}
             if(run.Stage is VStage.Prepare or VStage.Leave or VStage.Travel or VStage.Switch || run.Returning)
@@ -218,7 +236,8 @@ public sealed partial class Plugin
             SkipVentureStop(run,now,"Timeout during "+run.Stage);return;
         }
         if(!Player.IsLoaded || Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||Conditions[ConditionFlag.LoggingOut])return;
-        if(VentureDuty()||VisibleFollowAddon("SelectYesno")){ventureStatus="Waiting for the current game activity";return;}
+        if(VentureDuty()||VisibleFollowAddon("SelectYesno") && run.Stage!=VStage.Supplies &&
+            !(run.Stage==VStage.Menu && run.Request.Action==SupplyAction.Prepare && run.PrepStage==2)){ventureStatus="Waiting for the current game activity";return;}
         var current=CurrentSharedCharacter();
         if(current==null||current.ContentId!=Player.ContentId.ToString())return;
         var target=run.Target;
@@ -231,12 +250,22 @@ public sealed partial class Plugin
             return;
         }
         if(run.Owner!=Player.ContentId){StopVentures("Character changed outside the run.",true);return;}
+        if(run.Stage==VStage.Supplies)
+        {
+            if(current.Id!=target.Id || Player.HomeWorld.RowId!=Player.CurrentWorld.RowId || sellerRun.Running ||
+                organizeRunning || chestRunning || retrievalRun.Running || TraderRunning || retainerGilRunning)
+            {StopVentures("Supply context changed.",true);return;}
+            TickSupplyVisit(run,now);return;
+        }
         if(run.Stage==VStage.Leave)
         {
             if(run.Request.AtBell && SellerAddon("RetainerList")==null && Conditions[ConditionFlag.OccupiedSummoningBell])return;
             if(!run.Request.AtBell && WorkflowWait(now,true)!=null)return;
             ReleaseVentureWork(run);
+            if(current.Id==target.Id && run.Stage==VStage.Leave && run.Done.Count>0 && !run.Supplied &&
+                run.Request.Action==SupplyAction.Normal && !FleetPriority(now,false) && BeginSupply(run,now,true))return;
             run.Stops.Dequeue();
+            run.Supplied=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
             if(!run.Request.Joint && !run.Request.AtBell && FleetPriority(now,false))run.Stops.Clear();
             run.Returning=run.Stops.Count==0;
             run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
@@ -265,12 +294,15 @@ public sealed partial class Plugin
                 run.Go(VStage.Switch,now,360);return;
             }
             if(VentureSpace()<0)return;
+            if(open && run.Request.Action is SupplyAction.Restock or SupplyAction.Delivery or SupplyAction.Shop)
+            {StopVentures("Close the bell before starting a supply trip.");return;}
+            if(!open && !run.Supplied && !run.Returning && BeginSupply(run,now,false))return;
             if(open)
             {
                 run.Territory=Client.TerritoryType;
                 run.Go(VStage.List,now);return;
             }
-            if(VentureSpace()<5 && !run.SpaceTried){BeginVenturePacking(run,now);return;}
+            if(run.Request.Action==SupplyAction.Normal && VentureSpace()<5 && !run.SpaceTried){BeginVenturePacking(run,now);return;}
             run.Go(VStage.Locate,now,120);return;
         }
         if(current.Id!=target.Id){StopVentures("Unexpected character at the bell.",true);return;}
