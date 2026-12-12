@@ -164,12 +164,14 @@ public sealed partial class Plugin
 
     private void DrawFleetScope(SharedPerson person, string? account, SubmarineDisplayIndex index)
     {
-        var label = account == null ? "person" : "account";
         if (fleetTour != null || fleetRun != null) return;
         IEnumerable<SharedCharacter> Members() => person.Characters.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0"
             && (account == null || SharedCharacterGrouping.AccountKey(c) == account));
-        if (ImGui.SmallButton("Start " + label + " run")) WithPairedVoyages(() => StartFleetTour(person, Members()));
-        ImGui.SameLine();
+        if (account != null)
+        {
+            if (ImGui.SmallButton("Start account run")) WithPairedVoyages(() => StartFleetTour(person, Members()));
+            ImGui.SameLine();
+        }
         if (ImGui.SmallButton("Set all voyages…")) ImGui.OpenPopup("bulk-voyage");
         if (!ImGui.BeginPopup("bulk-voyage")) return;
         foreach (var mode in VoyageOptions())

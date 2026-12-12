@@ -87,7 +87,7 @@ public sealed partial class Plugin
         var key=VoyagesPaired?config.PairingKey:"";
         if(key!=ventureScope)
         {
-            StopVentures("Pairing changed.",true);
+            StopVentures(ventureScope.Length==0?"":"Pairing changed.",true);
             ventureScope=key;
             ventureBook=new();
             ventureReadCache.Clear();

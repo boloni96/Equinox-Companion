@@ -41,8 +41,10 @@ public sealed partial class Plugin
     }
     private void DrawVenturePlanner(SharedPerson[] people)
     {
-        var rows=(from p in people from c in p.Characters from r in VSnapshot(c.Id)?.Rows??[]
-            where r.Job>0 select (Key:VK(c.Id,r),Row:r,Label:$"{r.Name} · {VentureJob(r.Job)} {r.Level} · {c.Name} @ {c.World} · {p.Name} / {c.Account}")).ToArray();
+        var directory=VentureProfiles();
+        var rows=(from p in people from c in p.Characters from profile in directory.For(c.Id)
+            where profile.CanConfigure let r=profile.Row
+            select (Key:VK(c.Id,r),Row:r,profile.Recorded,Label:$"{VentureLabel(r)} · {c.Name} @ {c.World} · {p.Name} / {c.Account}")).ToArray();
         var selected=rows.FirstOrDefault(x=>x.Key==ventureEditor);
         if(selected.Row==null && rows.Length>0)
         {
@@ -84,6 +86,7 @@ public sealed partial class Plugin
         VentureCombo("On completion",ref ventureEnd,VentureEnds,195);
         if(venturePlanNotice!="")ImGui.TextWrapped(venturePlanNotice);
         if(selected.Row==null)return;
+        if(!selected.Recorded)ImGui.TextWrapped("Using the last known Market profile. Open the retainer list once before the plan can run.");
         var row=selected.Row;
         var saved=VPlan(ventureLoaded);
         var order=VOrder(ventureEditor);

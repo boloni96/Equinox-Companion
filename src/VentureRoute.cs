@@ -21,7 +21,9 @@ public sealed partial class Plugin
         public VStage Stage;
         public DateTimeOffset Next,Deadline,Started;
         public int Location,Sent,Collected,Skipped;
-        public bool Walking,SpaceTried,Returning,Reopened,OpenedSaddle,OwnStorage,Filtered,EntrustTried,SkipLogged;
+        public string LastSkip="";
+        public readonly HashSet<string> SkippedOrders=[];
+        public bool Walking,SpaceTried,Returning,Reopened,OpenedSaddle,OwnStorage,Filtered,EntrustTried;
         public ulong Owner,Bell,Retainer;
         public uint Territory;
         public RetrieverPort? Port;
@@ -148,7 +150,7 @@ public sealed partial class Plugin
         if(run.Returning){StopVentures("Return failed · "+reason,true);return;}
         ventureRetry[run.Target.Id]=now.AddMinutes(15);
         VentureNote(run.Target.Name,"Skipped · "+reason+" · retry in 15 min");
-        run.Skipped++;
+        run.Skipped++;run.LastSkip=reason;
         ReleaseVentureWork(run);
         run.Go(VStage.Leave,now,40);
     }
@@ -206,7 +208,8 @@ public sealed partial class Plugin
             {
                 // A missing receipt must never trigger a second dispatch.
                 ventureRetry[run.Target.Id]=now.AddMinutes(15);
-                StopVentures("Check the retainer menu · "+run.Stage+" was not confirmed.",true);
+                StopVentures(run.Stage is VStage.Ask or VStage.Verify ? "Timed out · "+ventureStatus :
+                    "Check the retainer menu · "+run.Stage+" was not confirmed.",true);
                 return;
             }
             SkipVentureStop(run,now,"Timeout during "+run.Stage);return;
@@ -241,7 +244,8 @@ public sealed partial class Plugin
             if(run.Request.AtBell && !run.Returning && !VisibleFollowAddon("RetainerList"))
             {StopVentures("The retainer list closed before starting.");return;}
             if(run.Returning && current.Id==target.Id)
-            {StopVentures($"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped");return;}
+            {StopVentures($"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped"+
+                (run.LastSkip==""?"":" · "+run.LastSkip));return;}
             if(Conditions[ConditionFlag.Gathering]||Conditions[ConditionFlag.Casting]||Conditions[ConditionFlag.MountOrOrnamentTransition])
             {ventureStatus="Finishing the current gathering node";return;}
             if(PauseGatheringForFleet(null) is {} wait){ventureStatus=wait;return;}

@@ -34,7 +34,7 @@ public sealed partial class Plugin
     private static int VJobGroup(int job)=>job switch{16=>1,17=>2,18=>3,_=>4};
     private void ClearVentureSelection()
     {
-        ventureSelected.Clear();ventureDraft.Clear();venturePerson=ventureEditor=venturePlanName=ventureBulkPlan=ventureTablePerson="";
+        SelectVenturePerson("","");ventureDraft.Clear();venturePerson=ventureEditor=venturePlanName=ventureBulkPlan=ventureTablePerson="";
         ventureLoaded=ventureLoadedVersion=venturePriceStatus=venturePlanNotice=ventureImportMessage="";venturePrices.Clear();venturePriceTask=null;
     }
     private static bool VentureCombo(string label,ref int choice,string[] labels,float width=158)
@@ -68,7 +68,7 @@ public sealed partial class Plugin
             var rows=CaptureVentures(current,DateTimeOffset.UtcNow)?.Rows??[];
             if(!rows.Any(r=>VOrder(VK(current.Id,r)).Enabled))
             {
-                venturePerson=person.Id;ventureStatus="Choose the retainers to enable on "+current.Name+".";
+                SelectVenturePerson(person.Id,current.Id);ventureStatus="Choose the retainers to enable on "+current.Name+".";
                 OpenVentures();
             }
             else RequestVentures(person,[current],atBell:true);
@@ -83,19 +83,68 @@ public sealed partial class Plugin
             Textures.GetFromGameIcon((uint)item.Icon).GetWrapOrDefault() is {} icon)
             ImGui.GetWindowDrawList().AddImage(icon.Handle,position+size*.46f,position+size);
     }
-    private void DrawVentureTab()
-    {
-        if(ImGui.SmallButton("Open Auto Ventures"))OpenVentures();
-        DrawVenturePanel();
-    }
-    private void DrawVenturePanel()
+    private void DrawVentureTab()=>DrawVenturePanel(true);
+    private void DrawVenturePanel()=>DrawVenturePanel(false);
+    private void DrawVenturePanel(bool showShortcut)
     {
         var people=config.SharedRoster?.People??[];
         if(!VoyagesPaired||people.Length==0){ImGui.TextWrapped("Pair with your Journal to share venture plans and retainer timers.");return;}
         var current=CurrentSharedCharacter();
         var logged=people.FirstOrDefault(p=>p.Characters.Any(c=>c.Id==current?.Id));
+        if(logged!=null && current!=null && current.Id!=ventureLogin)SelectVenturePerson(logged.Id,current.Id);
         var person=people.FirstOrDefault(x=>x.Id==venturePerson)??logged??people[0];
         venturePerson=person.Id;
+        var size=new Vector2(ImGui.GetFrameHeightWithSpacing()*2f);
+        if(showShortcut && ImGui.BeginTable("##venture-header",2,ImGuiTableFlags.SizingStretchProp|ImGuiTableFlags.NoPadOuterX))
+        {
+            ImGui.TableSetupColumn("Controls",ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupColumn("Shortcut",ImGuiTableColumnFlags.WidthFixed,size.X);
+            ImGui.TableNextColumn();
+            DrawVentureHeader(person,logged,current);
+            ImGui.TableNextColumn();
+            var at=ImGui.GetCursorScreenPos();
+            if(ImGui.InvisibleButton("Open standalone Auto Ventures",size))OpenVentures();
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Open Auto Ventures · /ventures");
+            DrawVentureIcon(at,size);
+            ImGui.EndTable();
+        }
+        else DrawVentureHeader(person,logged,current);
+        if(ventureWatcher!="")ImGui.TextWrapped("Always ON · "+people.FirstOrDefault(p=>p.Id==ventureWatcher)?.Name+" · "+ventureWaiting);
+        if(ventureStatus!="")ImGui.TextWrapped(ventureStatus);
+        if(!ImGui.BeginTabBar("VentureViews"))return;
+        if(ImGui.BeginTabItem("Retainers"))
+        {
+            if(ImGui.BeginTabBar("venture-people"))
+            {
+                var tab=ImGui.GetID("venture-selection");
+                bool changed=venturePersonTabs.GetValueOrDefault(tab)!=person.Id;
+                foreach(var entry in people.OrderByDescending(p=>p.Id==logged?.Id))
+                {
+                    var flags=changed && entry.Id==person.Id ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
+                    if(!ImGui.BeginTabItem(entry.Name.Replace("##","")+"###venture-person-"+entry.Id,flags))continue;
+                    if(!changed && entry.Id!=person.Id)SelectVenturePerson(entry.Id,ventureLogin);
+                    if(venturePerson==entry.Id)DrawVenturePeople(entry,entry.Id==logged?.Id,current?.Id??"");
+                    ImGui.EndTabItem();
+                }
+                venturePersonTabs[tab]=venturePerson;
+                ImGui.EndTabBar();
+            }
+            ImGui.EndTabItem();
+        }
+        if(ImGui.BeginTabItem("All Retainers")){DrawVentureTimers(people);ImGui.EndTabItem();}
+        if(BeginFleetTab("Planner",flags:ventureFocus?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
+        {ventureFocus=false;DrawVenturePlanner(people);EndFleetTab();}
+        if(BeginFleetTab("Inventory")){DrawVentureInventory(person);EndFleetTab();}
+        if(BeginFleetTab("Activity"))
+        {
+            foreach(var entry in ventureBook.History)
+                ImGui.TextWrapped($"{DateTimeOffset.FromUnixTimeSeconds(entry.At).ToLocalTime():dd MMM HH:mm} · {entry.Character} · {entry.Message}");
+            EndFleetTab();
+        }
+        ImGui.EndTabBar();
+    }
+    private void DrawVentureHeader(SharedPerson person,SharedPerson? logged,SharedCharacter? current)
+    {
         if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(21072) is {} token &&
             Textures.GetFromGameIcon((uint)token.Icon).GetWrapOrDefault() is {} icon)
         {
@@ -103,6 +152,14 @@ public sealed partial class Plugin
             ImGui.SameLine();
         }
         ImGui.TextDisabled(ventureSyncStatus==""?"Checking Journal…":ventureSyncStatus);
+        if(current!=null && logged?.Id==person.Id && VSnapshot(current.Id) is {} data)
+        {
+            var balance=data.Tokens+" Ventures";
+            SameLineIfFits(ImGui.CalcTextSize(balance).X);
+            if(data.Tokens==0)ImGui.TextColored(new Vector4(1,.61f,.26f,1),balance);
+            else ImGui.TextUnformatted(balance);
+            if(ImGui.IsItemHovered())ImGui.SetTooltip(current.Name+" · last recorded balance");
+        }
         if(VentureBusy)
         {
             if(ImGui.Button("Stop Auto Ventures"))StopVentures("Stopped by you.",true);
@@ -123,34 +180,11 @@ public sealed partial class Plugin
             else ventureWatcher="";
         }
         ImGui.EndDisabled();
-        if(ventureWatcher!="")ImGui.TextWrapped("Always ON · "+people.FirstOrDefault(p=>p.Id==ventureWatcher)?.Name+" · "+ventureWaiting);
-        ImGui.TextWrapped(ventureStatus);
-        if(!ImGui.BeginTabBar("VentureViews"))return;
-        if(BeginFleetTab("Retainers"))
-        {
-            for(int i=0;i<people.Length;i++)
-            {
-                if(i>0)SameLineIfFits(ButtonWidth(people[i].Name));
-                if(ImGui.RadioButton(people[i].Name,person.Id==people[i].Id))
-                {venturePerson=people[i].Id;ventureSelected.Clear();ventureSelectedOnly=false;}
-            }
-            DrawVenturePeople(person,person.Id==logged?.Id);
-            EndFleetTab();
-        }
-        if(ImGui.BeginTabItem("All Retainers")){DrawVentureTimers(people);ImGui.EndTabItem();}
-        if(BeginFleetTab("Planner",flags:ventureFocus?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
-        {ventureFocus=false;DrawVenturePlanner(people);EndFleetTab();}
-        if(BeginFleetTab("Inventory")){DrawVentureInventory(person);EndFleetTab();}
-        if(BeginFleetTab("Activity"))
-        {
-            foreach(var entry in ventureBook.History)
-                ImGui.TextWrapped($"{DateTimeOffset.FromUnixTimeSeconds(entry.At).ToLocalTime():dd MMM HH:mm} · {entry.Character} · {entry.Message}");
-            EndFleetTab();
-        }
-        ImGui.EndTabBar();
     }
-    private void DrawVenturePeople(SharedPerson person,bool own)
+    private readonly Dictionary<uint,string> venturePersonTabs=[];
+    private void DrawVenturePeople(SharedPerson person,bool own,string current)
     {
+        var directory=VentureProfiles();
         if(!own)ImGui.TextWrapped("Shared editing · Start runs on "+person.Name+"'s logged-in client.");
         if(ImGui.TreeNode("Bulk actions"))
         {
@@ -158,8 +192,24 @@ public sealed partial class Plugin
             SameLineIfFits(160);VentureCombo("##mode",ref ventureBulkMode,VentureModes);
             if(ventureBulkMode==2)PickVenturePlan("##bulkplan",ref ventureBulkPlan);
             ImGui.Checkbox($"Selected characters only ({ventureSelected.Count})",ref ventureSelectedOnly);
-            var members=person.Characters.Where(c=>!ventureSelectedOnly || ventureSelected.Contains(c.Id)).ToArray();
-            var eligible=members.SelectMany(c=>(VSnapshot(c.Id)?.Rows??[]).Where(r=>r.Job>0 && (ventureBulkJob==0||VJobGroup(r.Job)==ventureBulkJob))
+            SameLineIfFits(150);
+            if(ImGui.SmallButton("Choose characters"))ImGui.OpenPopup("Bulk selection");
+            if(ImGui.BeginPopup("Bulk selection"))
+            {
+                if(ImGui.SmallButton("Clear selection"))ventureSelected.Clear();
+                if(ImGui.BeginChild("choices",new Vector2(320,240)))
+                    foreach(var member in OrderedSharedCharacters(person))
+                    {
+                        bool selected=ventureSelected.Contains(member.Id);
+                        if(!ImGui.Checkbox($"{member.Name} · {member.World}##{member.Id}",ref selected))continue;
+                        if(selected)ventureSelected.Add(member.Id);else ventureSelected.Remove(member.Id);
+                        ventureSelectedOnly=true;
+                    }
+                ImGui.EndChild();
+                ImGui.EndPopup();
+            }
+            var members=OrderedSharedCharacters(person).Where(c=>!ventureSelectedOnly || ventureSelected.Contains(c.Id)).ToArray();
+            var eligible=members.SelectMany(c=>directory.For(c.Id).Where(x=>x.CanConfigure).Select(x=>x.Row).Where(r=>ventureBulkJob==0||VJobGroup(r.Job)==ventureBulkJob)
                 .Select(r=>(key:VK(c.Id,r),row:r))).ToArray();
             var compatible=eligible.Where(x=>ventureBulkMode!=2||VPlanFits(ventureBulkPlan,x.row.Job)).ToArray();
             ImGui.TextDisabled($"{compatible.Length} compatible · {eligible.Length-compatible.Length} skipped");
@@ -180,44 +230,7 @@ public sealed partial class Plugin
             }
             ImGui.TreePop();
         }
-        foreach(var account in person.Characters.GroupBy(c=>c.Account))
-        {
-            if(!ImGui.CollapsingHeader(account.Key+" · "+account.Count()+" characters"))continue;
-            ImGui.PushID(account.Key);
-            ImGui.BeginDisabled(!own||VentureBusy);
-            if(ImGui.SmallButton("Start account run"))RequestVentures(person,account);
-            ImGui.EndDisabled();
-            foreach(var c in account)
-            {
-                ImGui.PushID(c.Id);
-                var data=VSnapshot(c.Id);
-                var rows=data?.Rows??[];
-                bool selected=ventureSelected.Contains(c.Id);
-                if(ImGui.Checkbox("##select",ref selected))
-                {
-                    if(selected)ventureSelected.Add(c.Id);else ventureSelected.Remove(c.Id);
-                    ventureSelectedOnly=ventureSelected.Count!=0;
-                }
-                ImGui.SameLine();
-                var summary=data==null?"Visit a bell":$"{rows.Count(r=>VOrder(VK(c.Id,r)).Enabled)}/{rows.Length} · {data.Tokens} Ventures · {data.Free} free";
-                if(ImGui.TreeNode(c.Name+" · "+c.World+" · "+summary+"###character"))
-                {
-                    if(rows.Length==0)ImGui.TextDisabled("Open the retainer list once to record this character.");
-                    else
-                    {
-                        ImGui.BeginDisabled(!own||VentureBusy);
-                        if(ImGui.SmallButton("Start character run"))RequestVentures(person,[c]);
-                        ImGui.EndDisabled();
-                        if(ventureRetry.GetValueOrDefault(c.Id)>DateTimeOffset.UtcNow)
-                        {ImGui.SameLine();ImGui.TextDisabled("Retry "+ventureRetry[c.Id].ToLocalTime().ToString("HH:mm"));}
-                        foreach(var row in rows)DrawVentureOrder(c,row);
-                    }
-                    ImGui.TreePop();
-                }
-                ImGui.PopID();
-            }
-            ImGui.PopID();
-        }
+        DrawVentureTree(person,own,current,directory);
     }
     private bool VPlanFits(string name,int job)=>VPlan(name) is {} plan && plan.Steps.All(s=>VInfo(s.Id)?.Compatible(job)==true);
     private void SetVentureOrder(string key,bool enabled,VentureMode mode,string plan)
@@ -225,20 +238,30 @@ public sealed partial class Plugin
         var old=VOrder(key);
         VentureSet("o/"+key,new VentureOrder(enabled,mode,plan,mode==old.Mode && old.Plan==plan?old.Reset:Guid.NewGuid().ToString("N")));
     }
-    private string VTime(VentureRetainer row)=>row.Task==0?"Idle":row.Return==0?"Unknown":
-        row.Return<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()?"Complete":VoyageTimer(row.Return).Replace("Returns in ","");
-    private void DrawVentureOrder(SharedCharacter c,VentureRetainer row)
+    private static string VTime(VentureRetainer row,VentureState state)=>state switch {
+        VentureState.Away=>VoyageTimer(row.Return).Replace("Returns in ",""),
+        VentureState.Unrecorded=>"No timer",_=>state.ToString() };
+    private string VentureLabel(VentureRetainer row)=>row.Name+
+        (row.Job>0?" · "+VentureJob(row.Job)+(row.Level>0?" "+row.Level:""):"");
+    private void DrawVentureOrder(SharedCharacter c,VentureLine line)
     {
+        var row=line.Profile.Row;
         string key=VK(c.Id,row);
         var order=VOrder(key);
         bool on=order.Enabled;
         ImGui.PushID(key);
-        ImGui.BeginDisabled(VentureBusy||row.Job==0);
+        ImGui.BeginDisabled(VentureBusy||!line.Profile.CanConfigure);
         if(ImGui.Checkbox("##on",ref on))VentureSet("o/"+key,order with{Enabled=on});
         ImGui.EndDisabled();
         ImGui.SameLine();
-        if(ImGui.TreeNode($"{row.Name} · {VentureJob(row.Job)} {row.Level} · {VTime(row)}###retainer"))
+        if(VentureBar("retainer-"+key,VentureLabel(row)+" · "+VTime(row,line.State),[line]))
         {
+            if(!line.Profile.Recorded)ImGui.TextWrapped(line.Profile.Source+" · Waiting for a bell record.");
+            if(!line.Profile.CanConfigure)
+            {
+                ImGui.TextWrapped("A recorded retainer job is needed to choose a plan.");
+                ImGui.TreePop();ImGui.PopID();return;
+            }
             if(row.Task>0)ImGui.TextDisabled(VInfo(row.Task)?.Name??"Unknown venture");
             int mode=(int)order.Mode;string plan=order.Plan;
             ImGui.BeginDisabled(VentureBusy);
@@ -255,11 +278,8 @@ public sealed partial class Plugin
             }
             ImGui.EndDisabled();
             if(ImGui.SmallButton("Edit in planner"))EditVenture(key);
-            if(NextVenture(key,row,order) is {} next)
-            {
-                var block=next.Block(row);
-                ImGui.TextWrapped(block!=""?block:next.Cost>VSnapshot(c.Id)?.Tokens?"Insufficient Ventures":$"Next · {next.Name} · {next.Cost} Venture(s)");
-            }
+            if(line.Warning!="")ImGui.TextWrapped(line.Warning);
+            else if(NextVenture(key,row,order) is {} next)ImGui.TextWrapped($"Next · {next.Name} · {next.Cost} Venture(s)");
             ImGui.TreePop();
         }
         ImGui.PopID();
@@ -274,30 +294,40 @@ public sealed partial class Plugin
             ImGui.EndCombo();
         }
         SameLineIfFits(129);VentureCombo("##jobfilter",ref ventureFilterJob,VentureJobs,124);
-        SameLineIfFits(129);VentureCombo("##state",ref ventureFilterState,["All statuses","Complete","Away","Idle","Enabled"],124);
+        SameLineIfFits(129);VentureCombo("##state",ref ventureFilterState,["All statuses","Complete","Away","Idle","Enabled","No timer"],124);
         ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##search","Retainer, character, world, account or venture",ref ventureFilter,90);
         if(!ImGui.BeginTable("VentureTimers",5,ImGuiTableFlags.ScrollY|ImGuiTableFlags.ScrollX|ImGuiTableFlags.SizingFixedFit|ImGuiTableFlags.RowBg))return;
         ImGui.TableSetupScrollFreeze(0,1);
         foreach(string title in new[]{"Return","Retainer · Level","Venture","World · Character · Person · Account","Tokens · Free"})ImGui.TableSetupColumn(title);
         ImGui.TableHeadersRow();
+        var directory=VentureProfiles();
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var all=from p in people where ventureTablePerson==""||ventureTablePerson==p.Id
-                from c in p.Characters let data=VSnapshot(c.Id) from r in data?.Rows??[]
-                where ventureFilterJob==0||VJobGroup(r.Job)==ventureFilterJob
-                orderby r.Task==0?long.MaxValue:r.Return select (p,c,r,data);
-        foreach(var (p,c,r,data) in all)
+                from c in p.Characters let data=VSnapshot(c.Id) from profile in directory.For(c.Id)
+                let r=profile.Row let state=profile.State(now)
+                where ventureFilterJob==0 || (r.Job>0 && VJobGroup(r.Job)==ventureFilterJob)
+                orderby state==VentureState.Unrecorded?long.MaxValue:state==VentureState.Idle?long.MaxValue-1:r.Return
+                select (p,c,profile,data,state);
+        foreach(var (p,c,profile,data,state) in all)
         {
-            var key=VK(c.Id,r);var clock=VTime(r);
-            if(ventureFilterState switch{1=>clock!="Complete",2=>r.Return<=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),3=>r.Task>0,4=>!VOrder(key).Enabled,_=>false})continue;
+            var r=profile.Row;
+            var key=VK(c.Id,r);var clock=VTime(r,state);
+            if(ventureFilterState switch{1=>state!=VentureState.Complete,2=>state!=VentureState.Away,3=>state!=VentureState.Idle,
+                4=>!VOrder(key).Enabled,5=>state!=VentureState.Unrecorded,_=>false})continue;
             var identity=$"{c.World} · {c.Name} · {p.Name} · {c.Account}";
-            string name=VInfo(r.Task)?.Name??"–";
+            string name=profile.Recorded?VInfo(r.Task)?.Name??"–":profile.Source;
             if(ventureFilter!="" && !(identity+" "+r.Name+" "+name).Contains(ventureFilter,StringComparison.OrdinalIgnoreCase))continue;
             ImGui.TableNextRow();ImGui.TableNextColumn();
             if(clock=="Complete")ImGui.TextColored(new Vector4(.4f,.9f,.55f,1),clock);else ImGui.TextUnformatted(clock);
             ImGui.TableNextColumn();
-            if(ImGui.Selectable($"{r.Name} · {VentureJob(r.Job)} {r.Level}##{key}"))EditVenture(key);
+            if(profile.CanConfigure)
+            {
+                if(ImGui.Selectable(VentureLabel(r)+"##"+key))EditVenture(key);
+            }
+            else ImGui.TextDisabled(VentureLabel(r));
             ImGui.TableNextColumn();ImGui.TextUnformatted(name);
             ImGui.TableNextColumn();ImGui.TextUnformatted(identity);
-            ImGui.TableNextColumn();ImGui.TextUnformatted($"{data!.Tokens} · {data.Free}");
+            ImGui.TableNextColumn();ImGui.TextUnformatted(data==null?"–":$"{data.Tokens} · {data.Free}");
         }
         ImGui.EndTable();
     }

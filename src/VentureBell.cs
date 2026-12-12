@@ -20,8 +20,34 @@ public sealed partial class Plugin
         SelectTravelChoice(menu,index);
         return true;
     }
-    private static unsafe bool VentureClick(string addon,AtkComponentButton* button)=>
-        button!=null && button->OwnerNode!=null && button->IsEnabled && ClickLoginMenuButton(addon,button->OwnerNode->AtkResNode.NodeId);
+    private static unsafe bool VentureClick(AtkUnitBase* addon,AtkComponentButton* button)
+    {
+        if(addon==null || !addon->IsReady || !addon->IsVisible || button==null || !button->IsEnabled ||
+            button->OwnerNode==null || !button->OwnerNode->AtkResNode.IsVisible())return false;
+        // Use this dialog's typed button. Looking it up again by node ID can resolve a different component.
+        var evt=button->OwnerNode->AtkResNode.AtkEventManager.Event;
+        for(int i=0;evt!=null && i<32;i++,evt=evt->NextEvent)
+        {
+            if(evt->State.EventType is not (AtkEventType.ButtonClick or AtkEventType.MouseClick))continue;
+            addon->ReceiveEvent(evt->State.EventType,(int)evt->Param,evt);
+            return true;
+        }
+        return false;
+    }
+    private unsafe bool VentureAskMatches(AddonRetainerTaskAsk* ask,AgentRetainerTask* agent,VentureInfo task)
+    {
+        if(agent==null || agent->IsLoading)return false;
+        var observed=agent->RetainerTaskId;
+        if(VenturePolicy.MatchesAsk(task.Id,observed,false,"",""))return true;
+        // A new selection can reach Ask before the agent reflects it. Verify the exact
+        // localized reward or exploration name on this dialog, never the underlying list.
+        string expected="";
+        if(task.Item!=0)
+            expected=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(task.Item)?.Name.ExtractText()??"";
+        else if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.RetainerTask>().GetRowOrDefault(task.Id) is { IsRandom:true } random)
+            expected=DataManager.GetExcelSheet<Lumina.Excel.Sheets.RetainerTaskRandom>().GetRowOrDefault(random.Task.RowId)?.Name.ExtractText()??"";
+        return TravelNodeText(&ask->UldManager).Any(text=>VenturePolicy.MatchesAsk(task.Id,observed,false,expected,text));
+    }
     private static unsafe void VentureCallback(AtkUnitBase* addon,int action,int value,bool supply)
     {
         var args=stackalloc AtkValue[3];
@@ -59,6 +85,13 @@ public sealed partial class Plugin
             VentureNote(run.Target.Name,run.Row.Name+" · "+count+" × "+SearchItemName(id),id,count);
         run.Rewards=[];
     }
+    private void VentureSkippedOrder(VRun run,VentureRetainer row,string reason)
+    {
+        if(!run.SkippedOrders.Add(VK(run.Target.Id,row)))return;
+        run.Skipped++;
+        run.LastSkip=reason;
+        VentureNote(run.Target.Name,row.Name+" · skipped assignment · "+reason);
+    }
     private unsafe void TickVentureBell(VRun run,DateTimeOffset now)
     {
         if(!Conditions[ConditionFlag.OccupiedSummoningBell] || Client.TerritoryType!=run.Territory ||
@@ -70,11 +103,31 @@ public sealed partial class Plugin
         if(run.Stage==VStage.List)
         {
             if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
-            var work=data.Rows.Where(x=>x.Job>0 && !run.Done.Contains(x.Id) && (x.Task==0 || x.Return>0 && x.Return<=stamp))
-                .Select(row=>(Row:row,Order:VOrder(VK(cid,row))))
-                .Where(x=>x.Order.Enabled && (x.Row.Task!=0 || NextVenture(VK(cid,x.Row),x.Row,x.Order) is {} next && next.Block(x.Row)=="" && next.Cost<=data.Tokens))
-                .OrderBy(x=>x.Row.Task==0).ThenBy(x=>x.Row.Return).ToArray();
-            if(work.Length==0 || (!run.Request.Joint && !run.Request.AtBell && run.Done.Count>0 && FleetPriority(now,false)))
+            var eligible=data.Rows.Where(x=>x.Job>0 && !run.Done.Contains(x.Id) && (x.Task==0 || x.Return>0 && x.Return<=stamp))
+                .Select(row=>(Row:row,Order:VOrder(VK(cid,row)))).Where(x=>x.Order.Enabled)
+                .OrderBy(x=>x.Row.Task==0).ThenBy(x=>x.Row.Return);
+            var work=new List<(VentureRetainer Row,VentureOrder Order)>();
+            foreach(var candidate in eligible)
+            {
+                var (row,order)=candidate;
+                if(row.Task==0)
+                {
+                    var next=NextVenture(VK(cid,row),row,order);
+                    if(next==null)
+                    {
+                        if(order.Mode==VentureMode.Repeat)VentureSkippedOrder(run,row,"No previous venture · choose an assignment");
+                        else if(order.Mode==VentureMode.Plan && VPlan(order.Plan)==null)VentureSkippedOrder(run,row,"Choose a saved plan");
+                        else if(order.Mode==VentureMode.Level)VentureSkippedOrder(run,row,"No eligible level-up venture");
+                        continue;
+                    }
+                    var reason=next.Block(row);
+                    if(reason=="")reason=VenturePolicy.Funds(data.Tokens,next.Cost);
+                    if(reason!=""){VentureSkippedOrder(run,row,reason);continue;}
+                }
+                work.Add(candidate);
+            }
+            if(work.Count==0 && run.Done.Count>0)ventureRetry.Remove(cid);
+            if(work.Count==0 || (!run.Request.Joint && !run.Request.AtBell && run.Done.Count>0 && FleetPriority(now,false)))
             {
                 ReleaseVentureWork(run);
                 if(!run.Request.AtBell)CloseSellerAddon("RetainerList");
@@ -94,7 +147,7 @@ public sealed partial class Plugin
             (run.Row,run.Order)=work[0];
             run.Id=VK(cid,run.Row);
             run.Retainer=ulong.Parse(run.Row.Id);
-            run.Filtered=false;run.SkipLogged=false;
+            run.Filtered=false;
             run.Plan=run.Order.Mode==VentureMode.Plan?VPlan(run.Order.Plan):null;
             run.Task=NextVenture(run.Id,run.Row,run.Order);
             ventureStatus=run.Target.Name+" · "+run.Row.Name;
@@ -132,11 +185,10 @@ public sealed partial class Plugin
             if(run.Task is {} next)
             {
                 string reason=next.Block(row);
-                if(reason=="" && VentureTokens()<next.Cost)reason="Insufficient Ventures";
+                if(reason=="")reason=VenturePolicy.Funds(VentureTokens(),next.Cost);
                 if(reason!="")
                 {
-                    if(!run.SkipLogged)VentureNote(run.Target.Name,row.Name+" · "+reason);
-                    run.SkipLogged=true;run.Task=null;
+                    VentureSkippedOrder(run,row,reason);run.Task=null;
                 }
             }
             if(row.Task!=0)
@@ -162,7 +214,7 @@ public sealed partial class Plugin
             }
             run.Rewards=rewards.ToArray();
             bool same=run.Task!=null && run.Task.Id==run.Row.Task && VentureTokens()>=run.Task.Cost;
-            if(!VentureClick("RetainerTaskResult",same?result->ReassignButton:result->ConfirmButton))return;
+            if(!VentureClick(&result->AtkUnitBase,same?result->ReassignButton:result->ConfirmButton))return;
             run.Go(same?VStage.Ask:VStage.Category,now);return;
         }
         if(run.Stage==VStage.Category && run.Row.Task!=0)
@@ -189,9 +241,18 @@ public sealed partial class Plugin
                 run.Go(VStage.Ask,now);break;
             case VStage.Ask:
                 var ask=(AddonRetainerTaskAsk*)SellerAddon("RetainerTaskAsk");
-                if(ask==null||agent==null||agent->IsLoading||agent->RetainerTaskId!=task.Id)return;
-                if(VentureTokens()<task.Cost)throw new InvalidOperationException("Venture balance changed.");
-                if(!VentureClick("RetainerTaskAsk",ask->AssignButton))return;
+                if(ask==null){ventureStatus="Waiting for assignment · "+task.Name;return;}
+                int balance=VentureTokens();
+                if(balance<0){ventureStatus="Checking Venture balance";return;}
+                if(balance<task.Cost)throw new InvalidOperationException(VenturePolicy.Funds(balance,task.Cost));
+                if(!VentureAskMatches(ask,agent,task))
+                {
+                    var status=agent==null?"menu unavailable":agent->IsLoading?"menu loading":$"expected task {task.Id}, menu reports {agent->RetainerTaskId}";
+                    ventureStatus="Checking assignment · "+task.Name+" · "+status;return;
+                }
+                ventureStatus=$"{run.Row.Name} · waiting for Assign · {task.Name} · cost {task.Cost}, have {balance}";
+                if(!VentureClick(&ask->AtkUnitBase,ask->AssignButton))return;
+                ventureStatus=run.Row.Name+" · checking the return timer for "+task.Name;
                 run.Go(VStage.Verify,now);break;
             case VStage.Verify:
                 if(active->VentureId!=task.Id || active->VentureComplete<=stamp || active->VentureComplete==run.Row.Return)return;

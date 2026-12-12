@@ -81,7 +81,7 @@ public sealed partial class Plugin
     private void DrawSubmarineHeaderButtons()
     {
         var synced=VoyagesPaired && voyageSharingStatus==VoyageSyncSuccess;
-        ImGui.TextDisabled(config.SyncAutoRetainer ? (synced?"Voyage settings synced":"Paired fleets") : "Background sync off");
+        ImGui.TextDisabled(config.SyncAutoRetainer ? (synced?"Paired submarines synced":"Paired fleets") : "Background sync off");
         if(ImGui.IsItemHovered())
         {
             var inventory = !config.SyncEnabled || config.PairingKey.Length!=64 ? "Shared inventory sync off" :

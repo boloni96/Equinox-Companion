@@ -43,6 +43,13 @@ public sealed class VentureBook
 
 internal static class VenturePolicy
 {
+    public static string Funds(int tokens,int cost) => tokens<0 ? "Checking Venture balance" :
+        tokens<cost ? $"Insufficient Ventures · need {cost}, have {tokens}" : "";
+
+    public static bool MatchesAsk(uint expected,uint agentId,bool loading,string reward,string visible) =>
+        expected!=0 && !loading && (agentId==expected ||
+            (!string.IsNullOrWhiteSpace(reward) && string.Equals(reward.Trim(),visible.Trim(),StringComparison.OrdinalIgnoreCase)));
+
     public const uint Quick=395;
     public static int Category(int job)=>job switch{16=>17,17=>18,18=>19,0=>0,_=>34};
     public static bool CanPack(int stackLimit,bool gear,bool excluded,int total,int amount,int keep,int room)=>
