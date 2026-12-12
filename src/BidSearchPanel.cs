@@ -96,11 +96,22 @@ public sealed partial class Plugin
   ImGui.TextDisabled($"{bidShown.Length} matching plots · Hover paired bids for entry numbers. Reports can be outdated; confirm at the placard.");
   if(ImGui.BeginTable("BidPlots", 12, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH, new Vector2(0,0))){
    string[] headers=["District","Ward","Plot","Size","Price","Entries","Lottery Phase","Allowed Tenants","Last Updated","First Seen","Paired bids","Visit"];
-   for(var i=0;i<headers.Length;i++)ImGui.TableSetupColumn(headers[i]);ImGui.TableSetupScrollFreeze(0,1);ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
+   foreach(var header in headers) ImGui.TableSetupColumn(header);
+   ImGui.TableSetupScrollFreeze(0,2);
+   ImGui.TableHeadersRow();
+   ImGui.TableNextRow();
    for(var i=0;i<headers.Length;i++){
-    ImGui.TableNextColumn();ImGui.PushID(i);
-    if(i is >=3 and <=6 or 8 or 9){if(ImGui.SmallButton(headers[i]+(bidSort==i?(bidDescending?" ▼":" ▲"):" ↕"))){(bidSort,bidDescending)=BidSearch.NextSort(bidSort,bidDescending,i);bidDirty=true;}}
-    else ImGui.TextUnformatted(headers[i]);
+    ImGui.TableNextColumn();
+    ImGui.PushID(i);
+    if(i is >=3 and <=6 or 8 or 9){
+     var label=bidSort==i?(bidDescending?"Sort ▼":"Sort ▲"):"Sort";
+     if(ImGui.SmallButton(label)){
+      (bidSort,bidDescending)=BidSearch.NextSort(bidSort,bidDescending,i);
+      bidDirty=true;
+     }
+     if(ImGui.IsItemHovered()) ImGui.SetTooltip($"Sort by {headers[i]}");
+     if(i is 3 or 6) ImGui.SameLine();
+    }
     switch(i){
      case 0:DrawBidColumnFilter(headers[i],bidFilters.Districts,BidSearch.HousingLotteryDistricts);break;
      case 1:DrawBidColumnFilter(headers[i],bidFilters.Wards,BidNumbers,1);break;
@@ -177,14 +188,8 @@ public sealed partial class Plugin
  }
  private static readonly string[] BidNumbers=Enumerable.Range(1,60).Select(n=>n.ToString()).ToArray(),BidSizes=["Small","Medium","Large"],BidTenants=["Free Company","Individual"];
  private void DrawBidColumnFilter(string title,HashSet<int> selected,string[] labels,int start=0,int step=1){
-  ImGui.SameLine();
-  // Draw a funnel using the current font height, avoiding a separate icon font dependency.
-  var height=ImGui.GetFrameHeight();var pos=ImGui.GetCursorScreenPos();var active=selected.Count!=labels.Length;
-  if(ImGui.InvisibleButton("Filter",new Vector2(height+(active?ImGui.CalcTextSize(selected.Count.ToString()).X+3:0),height)))ImGui.OpenPopup("Choices");
-  var color=ImGui.GetColorU32(active?ImGuiCol.CheckMark:ImGuiCol.Text);var draw=ImGui.GetWindowDrawList();
-  draw.AddTriangleFilled(pos+new Vector2(4,5),pos+new Vector2(height-4,5),pos+new Vector2(height/2,height/2+2),color);
-  draw.AddRectFilled(pos+new Vector2(height/2-2,height/2),pos+new Vector2(height/2+2,height-4),color);
-  if(active)draw.AddText(pos+new Vector2(height,ImGui.GetStyle().FramePadding.Y),color,selected.Count.ToString());
+  var label=selected.Count==labels.Length?"Filter":$"Filter ({selected.Count})";
+  if(ImGui.SmallButton(label+"###Filter")) ImGui.OpenPopup("Choices");
   if(ImGui.IsItemHovered())ImGui.SetTooltip($"Filter {title} · {selected.Count} selected");
   if(ImGui.BeginPopup("Choices")){
    ImGui.TextUnformatted(title);ImGui.Separator();
