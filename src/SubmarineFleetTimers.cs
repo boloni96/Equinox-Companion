@@ -4,7 +4,7 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private sealed record FleetTimerRow(string Name,string Company,string World,string Fc,long Return);
+    private sealed record FleetTimerRow(string Name,int Rank,string Company,string World,string Fc,long Return);
     private readonly UiProjectionCache<FleetTimerRow[]> fleetTimerRows=new(0);
 
     private static FleetTimerRow[] BuildFleetTimers(FleetView view,long now)
@@ -22,15 +22,19 @@ public sealed partial class Plugin
             if(string.IsNullOrWhiteSpace(company)||company=="Free Company")company=cache?.FcName??"FC "+fc;
             var world=members[fc].FirstOrDefault().World??cache?.World??"";
 
+            int CachedRank(string name) =>
+                cache?.Data.Submarines.FirstOrDefault(s=>s.Name==name)?.Rank ?? 0;
+
             if(direct!=null){
                 foreach(var vessel in direct.Submarines){
                     long time=recorded.GetValueOrDefault(vessel.Name,vessel.ReturnTime);
-                    rows.Add(new(vessel.Name,company,world,fc,time));
+                    var rank=vessel.Rank>0 ? vessel.Rank : CachedRank(vessel.Name);
+                    rows.Add(new(vessel.Name,rank,company,world,fc,time));
                 }
             }
             foreach(var (name,time) in recorded)
                 if(direct==null || !direct.Submarines.Any(s=>s.Name==name))
-                    rows.Add(new(name,company,world,fc,time));
+                    rows.Add(new(name,CachedRank(name),company,world,fc,time));
         }
         return rows.OrderBy(r=>r.Return<=0).ThenBy(r=>r.Return).ThenBy(r=>r.World)
             .ThenBy(r=>r.Company).ThenBy(r=>r.Name).ToArray();
@@ -76,7 +80,7 @@ public sealed partial class Plugin
         if(!ImGui.BeginTable("all-fleet-timers", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollX))return;
         ImGui.TableSetupScrollFreeze(0,1);
         ImGui.TableSetupColumn("Return");
-        ImGui.TableSetupColumn("Submarine");
+        ImGui.TableSetupColumn("Submarine · Rank");
         ImGui.TableSetupColumn("FC · World · Person · Account");
         ImGui.TableHeadersRow();
         foreach(var row in rows){
@@ -92,7 +96,8 @@ public sealed partial class Plugin
                 ImGui.TextUnformatted(minutes>=60?$"{minutes/60}h {minutes%60}m":$"{minutes}m");
             }
             DrawFleetTimerHover(view,row,true);
-            ImGui.TableNextColumn();ImGui.TextUnformatted(row.Name);
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(row.Rank>0 ? $"{row.Name} · R{row.Rank}" : $"{row.Name} · R?");
             if(ImGui.IsItemHovered()){
                 var live=view.Index.Direct.GetValueOrDefault(row.Fc);
                 var cache=view.Index.CompanyCaches.GetValueOrDefault(row.Fc);

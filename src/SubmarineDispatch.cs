@@ -133,7 +133,13 @@ public sealed partial class Plugin
         ImGui.PopID();
     }
 
-    private void DrawFleetStart(bool personWide = false)
+    private void DrawFleetStart()
+    {
+        DrawFleetStartButtons(personWide: false);
+        DrawFleetDetails(personWide: false);
+    }
+
+    private void DrawFleetStartButtons(bool personWide)
     {
         if (VoyagesPaired && voyageSharingStatus.Length > 0 && (!personWide || voyageSharingStatus!=VoyageSyncSuccess))
             ImGui.TextWrapped(voyageSharingStatus);
@@ -155,6 +161,12 @@ public sealed partial class Plugin
         else if (ImGui.Button("Stop Auto Submarines"))
             StopAllFleets();
         if (personWide) DrawFleetWatchButton();
+    }
+
+    private void DrawFleetDetails(bool personWide)
+    {
+        if (personWide && fleetWatch is { Run: null } watch)
+            ImGui.TextWrapped("Always ON · " + watch.Status);
         if (fleetMessage.Length > 0)
             ImGui.TextWrapped(fleetMessage);
         if (personWide && fleetRun is { Step: FleetStep.Route } currentVoyage)
@@ -162,8 +174,6 @@ public sealed partial class Plugin
             DrawSubmarineRoute(currentVoyage.Points.Select(id => (int)id), currentVoyage.Vessel + " · planned order");
             ImGui.TextWrapped(currentVoyage.RouteSummary);
         }
-        if(personWide && fleetMessage.Length==0 && fleetRun==null && fleetTour==null && voyageStart==null)
-            SameLineIfFits(ButtonWidth("Voyage plans")+ImGui.GetTreeNodeToLabelSpacing());
         if (!ImGui.TreeNode("Voyage plans"))
             return;
         if(ImGui.SmallButton("Choose loot…")) OpenFleetLoot();

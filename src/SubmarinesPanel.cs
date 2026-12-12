@@ -74,6 +74,12 @@ public sealed partial class Plugin
 
     private void DrawSubmarineHeaderControls()
     {
+        DrawSubmarineHeaderButtons();
+        DrawFleetDetails(personWide: true);
+    }
+
+    private void DrawSubmarineHeaderButtons()
+    {
         var synced=VoyagesPaired && voyageSharingStatus==VoyageSyncSuccess;
         ImGui.TextDisabled(config.SyncAutoRetainer ? (synced?"Voyage settings synced":"Paired fleets") : "Background sync off");
         if(ImGui.IsItemHovered())
@@ -136,18 +142,18 @@ public sealed partial class Plugin
             }
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Restocking is off on this client. Enable it to withdraw tanks and repair kits from accessible FC chest tabs.");
         }
-        DrawFleetStart(personWide: true);
+        DrawFleetStartButtons(personWide: true);
     }
 
     private void DrawSubmarinesContents(bool showShortcut)
     {
         var iconSize = ImGui.GetFrameHeightWithSpacing() * 2f;
-        if (showShortcut && ImGui.BeginTable("##submarine-header", 2, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.NoPadOuterX))
+        if (showShortcut && ImGui.BeginTable("##submarine-header", 2, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoPadOuterX))
         {
-            ImGui.TableSetupColumn("Controls");
+            ImGui.TableSetupColumn("Controls", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Shortcut", ImGuiTableColumnFlags.WidthFixed, iconSize);
             ImGui.TableNextColumn();
-            DrawSubmarineHeaderControls();
+            DrawSubmarineHeaderButtons();
             ImGui.TableNextColumn();
             var at = ImGui.GetCursorScreenPos();
             var size = new System.Numerics.Vector2(iconSize);
@@ -155,6 +161,7 @@ public sealed partial class Plugin
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Open Submarines · /submarine");
             GardenImage("assets/category-icons/submarines.png", at, size);
             ImGui.EndTable();
+            DrawFleetDetails(personWide: true);
         }
         else if (showShortcut)
         {

@@ -38,7 +38,6 @@ public sealed partial class Plugin
         }
         ImGui.EndDisabled();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("Always ON Submarines checks recorded timers in the background and visits configured fleets for the logged-in person when voyages return. AutoRetainer stays paused until you turn it off. GatherBuddy Reborn can gather between voyages and resumes on your original character after each run.");
-        if (fleetWatch is {} watch && watch.Run == null) ImGui.TextWrapped("Always ON · " + watch.Status);
     }
 
     private void StopFleetWatch()
