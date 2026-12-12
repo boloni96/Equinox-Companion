@@ -227,7 +227,8 @@ public sealed partial class Plugin
         {
             if(SellerAddon("RetainerTaskResult")!=null || active->VentureId!=0 || !RetrieverActive(run.Retainer))return;
             RecordVentureLoot(run);
-            if(run.Order.Mode==VentureMode.Repeat && run.Row.Task!=0 && run.Row.Task!=VenturePolicy.Quick)
+            if(run.Order.Mode==VentureMode.Repeat && run.Row.Task!=0 && (run.Row.Task!=VenturePolicy.Quick ||
+                VS.Overrides.GetValueOrDefault(run.Id)?.Timer!=run.Row.Return))
             {
                 // Keep a manually started Repeat target across collection, including reserve holds.
                 VentureSet("r/"+run.Id,new VentureProgress("",0,run.Row.Task,run.Row.Return));

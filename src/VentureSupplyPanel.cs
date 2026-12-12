@@ -18,7 +18,7 @@ public sealed partial class Plugin
     {
         supplyDisplay.Clear();prepMembers.Clear();supplySelection.Clear();supplyView.Clear();
         supplyPageOwner=supplyFilter=supplyAccount="";
-        starterOwner="";supplyApproved=[];supplyPrices.Clear();supplyPriceRequest=null;previewRefresh=0;
+        starterOwner="";starterQuote.Clear();supplyApproved=[];supplyPrices.Clear();supplyPriceRequest=null;previewRefresh=0;
     }
     private SupplyForecast DisplayForecast(string cid,VentureRoster data)
     {
@@ -37,7 +37,7 @@ public sealed partial class Plugin
         ImGui.TextColored(!f.Known?SupplyBlue:mode=="Reserve"?SupplyRed:recovering?SupplyOrange:
             f.Below(s.Restock)?SupplyYellow:SupplyGreen,$"{data.Tokens} Ventures · {f.Time}"+(mode==""?"":" · "+mode));
         if(ImGui.IsItemHovered())ImGui.SetTooltip($"Last recorded balance · {f.Active} enabled assignments · {f.Rate:0.##} Ventures/h\n"+
-            "Estimate uses normal assignments and observed durations when available. Future plan steps can change it.\n"+
+            "Normal work · mixed plans weighted over 24 hours. Verified timers take precedence.\n"+
             $"Buy below {s.Restock}h ({f.For(s.Restock)}) up to {s.Target}h ({f.For(s.Target)}) · protected {f.For(s.Reserve)}\n"+
             $"Assist below {s.Recover}h · resume at {s.Resume}h ({f.For(s.Resume)})\n"+
             (s.Enabled?"Adaptive management enabled":"Estimate only · Adaptive management off"));
@@ -101,11 +101,12 @@ public sealed partial class Plugin
     private void DrawSustainability(SharedPerson person)
     {
         ImGui.TextWrapped("Saved assignments determine the hourly estimate. Recovery pauses plan progress and ends at the restore threshold.");
+        var currentId=CurrentSharedCharacter()?.Id;
         if(ImGui.TreeNode("Settings · all characters on this client"))
         {DrawSupplySettings(null);ImGui.TreePop();}
         VentureCombo("History",ref supplyWindow,["24 hours","7 days","30 days"]);
         long start=SupplyNow/3600*3600-((supplyWindow==0?1:supplyWindow==1?7:30)*24-1)*3600;
-        foreach(var c in OrderedSharedCharacters(person).OrderByDescending(x=>x.Id==CurrentSharedCharacter()?.Id))
+        foreach(var c in OrderedSharedCharacters(person).OrderByDescending(x=>x.Id==currentId))
         {
             if(VSnapshot(c.Id) is not {} data)continue;
             ImGui.PushID(c.Id);
@@ -115,7 +116,8 @@ public sealed partial class Plugin
             {
                 var f=DisplayForecast(c.Id,data);
                 var s=SupplyFor(c.Id);
-                if(VS.Owners.GetValueOrDefault(c.Id) is {} owner)
+                var owner=VS.Owners.GetValueOrDefault(c.Id);
+                if(owner!=null)
                 {
                     int n=f.Buy(s,owner.Seals,SupplyToday(c.Id));
                     ImGui.TextWrapped($"{owner.Seals:N0} seals · {s.KeepSeals:N0} protected · next batch if needed {n} Ventures for {n*200:N0} seals");
@@ -127,7 +129,23 @@ public sealed partial class Plugin
                 ImGui.TextWrapped($"{q} Quick results · {returns:N0} seals from Quick gear · "+
                     (spent>0?$"{returns/(200d*spent):P0} of spending covered by Quick gear":"No recorded spending"));
                 MarketHelp("Only confirmed Companion actions are counted. Other deliveries and manual activity do not inflate Quick returns.");
-                if(VS.Recovering.Contains(c.Id))ImGui.TextColored(SupplyOrange,$"Restore at {s.Resume}h · {Math.Max(0,f.For(s.Resume)-data.Tokens)} more Ventures");
+                if(f.Recovery(s,VS.Recovering.Contains(c.Id)))
+                {
+                    int gap=Math.Max(0,f.For(s.Resume)-data.Tokens);
+                    ImGui.TextColored(SupplyOrange,$"Resume at {s.Resume}h · need {gap} more Ventures");
+                    if(!s.Buy || !s.Deliver)ImGui.TextWrapped("Helpers need both purchasing and delivery permissions.");
+                    else if(owner?.Rank<6)ImGui.TextWrapped("This character needs Sergeant Second Class for delivery.");
+                    else if(f.Tokens<=f.For(s.Reserve))ImGui.TextWrapped("Collecting only · need seals or eligible gear to restart.");
+                    if(owner!=null)
+                    {
+                        var shortfall=Math.Max(0,gap*200+s.KeepSeals-owner.Seals);
+                        ImGui.TextWrapped($"Additional seals to restore saved plans · {shortfall:N0}");
+                    }
+                }
+                if(VS.Review.Contains(c.Id))ImGui.TextColored(SupplyOrange,"Check the last transaction in Expert Delivery.");
+                foreach(var row in data.Rows)
+                    if(VS.Overrides.GetValueOrDefault(VK(c.Id,row)) is {} active && row.Task==VenturePolicy.Quick && row.Return==active.Timer)
+                        ImGui.TextWrapped(row.Name+" · temporary Quick Exploration · saved "+(VInfo(active.Original)?.Name??"assignment"));
                 bool custom=VS.Custom.ContainsKey(c.Id);
                 ImGui.BeginDisabled(VentureBusy);
                 if(ImGui.Checkbox("Override defaults for "+c.Name,ref custom))
@@ -266,6 +284,7 @@ public sealed partial class Plugin
         ImGui.PopID();
     }
     private SupplyNeed[] starterList=[];
+    private Dictionary<uint,int> starterQuote=[];
     private long starterCheck;
     private string starterOwner="";
     private void DrawStarterList(SharedPerson person,SharedCharacter c)
@@ -282,7 +301,11 @@ public sealed partial class Plugin
         int cost=starterList.Sum(n=>n.Price*n.Missing);
         if(cost==0)return;
         ImGui.TextWrapped("Old Gridania · Admiranda (tools) / Geraint (arms) · excludes teleport fees.");
-        if(ImGui.SmallButton($"Buy missing starter gear · {cost} gil"))RequestVentures(person,[c],action:SupplyAction.Shop);
+        if(ImGui.SmallButton($"Buy missing starter gear · {cost} gil"))
+        {
+            starterQuote=starterList.Where(n=>n.Missing>0).ToDictionary(n=>n.Item,n=>n.Missing);
+            RequestVentures(person,[c],action:SupplyAction.Shop);
+        }
     }
     private void DrawExpertDelivery(SharedPerson person,SharedCharacter c)
     {

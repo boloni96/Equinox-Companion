@@ -144,6 +144,7 @@ public sealed partial class Plugin
             if(gil==v.Seals-v.Amount && StarterSlots(v.ShopItem).Count==v.Before+1)
             {
                 SupplyPending(cid,false);
+                starterQuote[v.ShopItem]=Math.Max(0,starterQuote.GetValueOrDefault(v.ShopItem)-1);
                 VentureNote(run.Target.Name,$"Bought {SearchItemName(v.ShopItem)} · {v.Amount} gil");
                 v.To(SupplyPhase.Exit,now);v.Asked=false;return;
             }
@@ -161,7 +162,7 @@ public sealed partial class Plugin
         }
         if(shop==null || !ShopUInt(shop,2,out var count) || count is <1 or >122)return;
         var need=StarterNeeds(cid).FirstOrDefault(x=>x.Item==v.ShopItem && x.Missing>0);
-        if(need==null || gil<need.Price || VentureSpace()<2 || SupplyGearSets() is not {} sets || sets.Contains(need.Item))
+        if(need==null || need.Missing>starterQuote.GetValueOrDefault(need.Item) || gil<need.Price || VentureSpace()<2 || SupplyGearSets() is not {} sets || sets.Contains(need.Item))
             throw new InvalidOperationException("Check bag space, gil and starter item protection.");
         for(int i=0;i<count;i++)
         {

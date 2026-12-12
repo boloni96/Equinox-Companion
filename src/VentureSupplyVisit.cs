@@ -15,7 +15,7 @@ public sealed partial class Plugin
     {
         public readonly int Company=company;
         public readonly bool After=after;
-        public bool Delivery=delivery,Teleported,Shard,Sharded,Tab,Rank,Category,Asked;
+        public bool Delivery=delivery,Teleported,Shard,Tab,Rank,Category,Asked;
         public SupplyForecast Forecast=forecast;
         public int Before,Seals,Amount,Delivered,Scroll;
         public uint ShopItem;
@@ -56,12 +56,17 @@ public sealed partial class Plugin
         bool deliver=mayDeliver && SupplyPreview(cid).Any(x=>x.Block=="");
         if(!shop)
         {
-            if(auto && !deliver && !canBuy && !after && f.Tokens>f.For(cfg.Reserve))return false;
+            if(auto && !deliver && !canBuy && !after && (f.Tokens>f.For(cfg.Reserve) || f.Tokens==0 && roster?.Rows.Any(r=>r.Task>0 && r.Return<=SupplyNow)==true))return false;
             if(gc==0 || rank==0 || max<=0)return Skip("Grand Company balance unavailable");
             if(!deliver && (mode==SupplyAction.Delivery || !canBuy || auto && !low))
                 return Skip("No eligible delivery or purchase within limits");
         }
-        else if(!StarterNeeds(cid).Any(x=>x.Missing>0))return Skip("No missing starter gear");
+        else
+        {
+            var needed=StarterNeeds(cid);
+            if(!needed.Any(x=>x.Missing>0))return Skip("No missing starter gear");
+            if(needed.Any(x=>x.Missing>starterQuote.GetValueOrDefault(x.Item)))return Skip("Starter list changed. Review the new cost.");
+        }
         run.Supplied=true;
         run.Visit=new(gc,after,deliver,f);
         if(deliver)run.Visit.Approved=mode==SupplyAction.Delivery?supplyApproved:SupplyPreview(cid).Where(x=>x.Block=="").ToArray();
@@ -120,7 +125,7 @@ public sealed partial class Plugin
             if(crystal is 26 or 41)
             {
                 if(!BeginNativeAethernet(crystal,out var why)){EndSupply(run,now,why);return;}
-                v.Shard=v.Sharded=true;
+                v.Shard=true;
             }
             else if(!RequestNativePublicTeleport(crystal)){EndSupply(run,now,"Company teleport unavailable");return;}
             run.Next=now.AddSeconds(2);return;

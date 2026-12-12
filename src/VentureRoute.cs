@@ -41,7 +41,7 @@ public sealed partial class Plugin
         public VentureInfo? Original;
         public uint[] BeforeLoot=[];
         public SupplyVisit? Visit;
-        public bool Supplied;
+        public bool Supplied,PublicBell;
         public int PrepStage,PrepJob;
         public uint Starter;
 
@@ -134,7 +134,7 @@ public sealed partial class Plugin
     private void ReleaseVentureWork(VRun run)
     {
         run.Port?.Release();run.Port=null;
-        if(run.Visit?.Shard==true && nativeAethernetTrip!=null)StopNativeAethernet("Supply visit stopped");
+        if((run.Visit?.Shard==true || run.PublicBell) && nativeAethernetTrip!=null)StopNativeAethernet("Supply visit stopped");
         run.Visit=null;
         if(run.Walking){StopIndependentWalk("Venture movement ended");run.Walking=false;}
         if(run.OwnStorage)
@@ -265,7 +265,7 @@ public sealed partial class Plugin
             if(current.Id==target.Id && run.Stage==VStage.Leave && run.Done.Count>0 && !run.Supplied &&
                 run.Request.Action==SupplyAction.Normal && !FleetPriority(now,false) && BeginSupply(run,now,true))return;
             run.Stops.Dequeue();
-            run.Supplied=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
+            run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
             if(!run.Request.Joint && !run.Request.AtBell && FleetPriority(now,false))run.Stops.Clear();
             run.Returning=run.Stops.Count==0;
             run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
@@ -338,7 +338,25 @@ public sealed partial class Plugin
                 run.Go(VStage.Walk,now,25);return;
             }
             if(run.Request.AtBell){SkipVentureStop(run,now,"Original bell unavailable");return;}
-            if(run.Location==2){SkipVentureStop(run,now,"No workshop, private or nearby bell available");return;}
+            if(run.Location==2)
+            {
+                if(!home || run.Request.Joint || !(run.Supplied || run.Request.Action is SupplyAction.Scan or SupplyAction.Prepare))
+                {SkipVentureStop(run,now,"No workshop, private or nearby bell available");return;}
+                // After a supply visit the original local bell may be in another zone.
+                // Only use the home-world Shaded Bower shard for these trips.
+                if(Client.TerritoryType!=133 && !run.PublicBell)
+                {
+                    if(!BeginNativeAethernet(26,out var reason)){SkipVentureStop(run,now,reason);return;}
+                    run.PublicBell=true;
+                    ventureStatus="Heading to the public bell in Old Gridania";
+                    run.Deadline=now.AddMinutes(4);return;
+                }
+                if(Client.TerritoryType!=133){SkipVentureStop(run,now,"Could not reach Old Gridania");return;}
+                if(VentureBell(player.Position,0) is not {} townBell || Vector3.Distance(player.Position,townBell.Position)>100)
+                {if(now-run.Started>TimeSpan.FromSeconds(45))SkipVentureStop(run,now,"Public bell unavailable");return;}
+                run.Bell=townBell.GameObjectId;run.Territory=Client.TerritoryType;
+                run.Go(VStage.Walk,now,90);return;
+            }
             if(Arrived()){run.Territory=Client.TerritoryType;run.Go(VStage.Walk,now,60);return;}
             if(home && (AddressOf(EstateDestinationHouse(dest.Property)) is not {Apartment:false} plot || plot.WorldId!=Player.HomeWorld.RowId))
             {if(now-run.Started<TimeSpan.FromSeconds(5))return;NextBell("No verified "+dest.Label);return;}

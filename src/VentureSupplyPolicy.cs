@@ -59,6 +59,45 @@ internal static class VentureSupplyPolicy
     public static int Minutes(int minutes,int gap,bool targeted)=>
         !targeted || minutes!=60 ? minutes : gap>=20?40:gap>=10?50:60;
     public static double Rate(int cost,int minutes)=>minutes<=0 || cost<=0?0:60d*cost/minutes;
+    // Weight the remaining work by time, not by number of distinct steps. Bound the
+    // calculation even for imported plans with hundreds of thousands of repeats.
+    public static double PlanRate(VenturePlan plan,int index,int horizon,Func<uint,(int Cost,int Minutes)> lookup)
+    {
+        if(horizon<1 || index<0 || plan.Steps.Length==0)return 0;
+        int length=plan.Length;
+        if(length<=0)return 0;
+        double spend=0;
+        int elapsed=0;
+        int steps=0;
+        while(elapsed<horizon && ++steps<=256)
+        {
+            if(index>=length && plan.End==VentureEnd.Restart)index%=length;
+            uint id=0;
+            int count=1;
+            if(index>=length)
+            {
+                if(plan.End==VentureEnd.Stop)break;
+                id=plan.End==VentureEnd.Quick?VenturePolicy.Quick:plan.Steps[^1].Id;
+                count=horizon;
+            }
+            else
+            {
+                int position=index;
+                foreach(var step in plan.Steps)
+                {
+                    if(position<step.Runs){id=step.Id;count=step.Runs-position;break;}
+                    position-=step.Runs;
+                }
+            }
+            var task=lookup(id);
+            if(task.Minutes<=0 || task.Cost<=0)break;
+            int use=(int)Math.Min(horizon-elapsed,(long)count*task.Minutes);
+            spend+=use*(double)task.Cost/task.Minutes;
+            elapsed+=use;
+            index+=count;
+        }
+        return elapsed==0?0:60*spend/elapsed;
+    }
     public static uint Repeat(VentureRetainer row,VentureOrder order,VentureProgress? saved,SupplyOverride? temporary)
     {
         if(temporary!=null && temporary.Reset==order.Reset && (row.Task==0 ||

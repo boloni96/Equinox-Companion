@@ -78,7 +78,6 @@ public sealed partial class Plugin
             case VentureMode.Quick:return VInfo(VenturePolicy.Quick);
             case VentureMode.Level:
                 if(AtOwnerCap(id,row))return null;
-                if(row.Level>=10 && SupplyFor(id[..id.LastIndexOf('/')]).Enabled)return VInfo(VenturePolicy.Quick);
                 return VentureChoices(row.Job).Where(x=>x.Minutes==1080 && x.Block(row)=="").MaxBy(x=>x.Level)
                     ?? VentureChoices(row.Job).FirstOrDefault(x=>x.Item>0 && x.Level==1 && x.Block(row)=="");
             case VentureMode.Plan:

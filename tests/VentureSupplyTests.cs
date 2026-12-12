@@ -26,6 +26,12 @@ internal static class VentureSupplyTests
         Test((f with{Tokens=358}).Buy(cfg,90000,0)==2 && (f with{Tokens=361}).Buy(cfg,90000,0)==0 &&
             (f with{Tokens=0}).Buy(cfg,12000,0)==10 && (f with{Unknown=1}).Buy(cfg,90000,0)==0,"target and unknown");
         Test(f.Buy(new(),90000,0)==0 && !new SupplySettings(Recover:10).Valid(),"opt-in only");
+        var plan=new VenturePlan([new(1,3),new(395,1)],VentureEnd.Restart,"r");
+        (int,int) Terms(uint id)=>id==395?(2,60):(1,40);
+        Test(Math.Abs(VentureSupplyPolicy.PlanRate(plan,0,1440,Terms)-5d/3)<1e-7,"time-weighted mixed plan");
+        Test(VentureSupplyPolicy.PlanRate(plan with{End=VentureEnd.Stop},4,1440,Terms)==0 &&
+            VentureSupplyPolicy.PlanRate(plan with{End=VentureEnd.Quick},4,1440,Terms)==2,"terminal and fallback rates");
+        Test(VentureSupplyPolicy.PlanRate(new([new(1,9999)],VentureEnd.Restart,"x"),8,1440,Terms)==1.5,"long repeat rate");
         var row=new VentureRetainer("11","Sir",16,100,395,500);
         var order=new VentureOrder(true);
         Test(VentureSupplyPolicy.Repeat(row,order,null,new(41,"",500))==41 &&

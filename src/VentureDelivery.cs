@@ -58,6 +58,7 @@ public sealed partial class Plugin
     private bool SupplyReserved(uint id)
     {
         if(VS.Protect.Contains(id) || config.DuplicateDepositExclusions.Contains(id) ||
+            config.Seller.ExcludedItems.Contains(id) || config.Seller.MinimumPrices.ContainsKey(id) ||
             retrievalPlan.Any(p=>p.ItemId==id) || retrievalEntrust?.Protected.Contains(id)==true ||
             config.ArmoireExcludedItems.GetValueOrDefault(Player.ContentId)?.Contains(id)==true)return true;
         var category=OrganizeCategory(id);
@@ -87,7 +88,7 @@ public sealed partial class Plugin
             var price=supplyPrices.GetValueOrDefault((Player.HomeWorld.RowId,id));
             string reason=sets==null?"Gear sets unavailable":sets.Contains(id)?"Gear set":
                 SupplyReserved(id)?"Protected / Organizer":counts[id]!=1?"Duplicate copies":
-                item.Rarity is <2 or >4 || item.IsCollectable?"Rarity / collectible":
+                item.Rarity is <2 or >3 || item.IsCollectable?"Rarity / collectible":
                 !PlainPiece(slot)?"HQ, worn, dyed, melded or special":
                 !cfg.BagGear && stamp==null?"No verified venture receipt":
                 !item.IsUntradable && cfg.SaleLimit==0?"Marketable":

@@ -71,7 +71,13 @@ public sealed partial class Plugin
             if(info.Block(row)!="")continue;
             int minutes=SupplyMinutes(key,row,info);
             if(minutes<=0){unknown++;continue;}
-            rate+=VentureSupplyPolicy.Rate(info.Cost,minutes);
+            if(order.Mode==VentureMode.Plan && VPlan(order.Plan) is {} plan && plan.Steps.Length>0)
+            {
+                double normal=VentureSupplyPolicy.PlanRate(plan,VenturePolicy.Index(plan,order,VProgress(key)),1440,
+                    task=>VInfo(task) is {} step && step.Block(row)=="" ? (step.Cost,SupplyMinutes(key,row,step)) : (0,0));
+                rate+=normal>0?normal:VentureSupplyPolicy.Rate(info.Cost,minutes);
+            }
+            else rate+=VentureSupplyPolicy.Rate(info.Cost,minutes);
             active++;
         }
         return new(rate,data.Tokens,active,unknown);
@@ -96,7 +102,7 @@ public sealed partial class Plugin
             if(recover)VS.Recovering.Add(cid);else VS.Recovering.Remove(cid);
             VentureNote(run.Target.Name,(recover?"Recovery active":"Resuming saved assignments")+" · "+f.Time);
         }
-        if(!recover || !cfg.Buy || !cfg.Deliver || VS.Review.Contains(cid))return;
+        if(!recover || !cfg.Buy || !cfg.Deliver || VS.Review.Contains(cid) || run.Request.Joint)return;
         var funds=SupplyFunds();
         if(funds.Rank<6 || SupplyToday(cid)>=cfg.Daily || f.Tokens<=f.For(cfg.Reserve))return;
         if(f.Buy(cfg,funds.Balance,SupplyToday(cid))>0)return;
@@ -123,6 +129,7 @@ public sealed partial class Plugin
         run.Original=null;
         if(!run.Helpers.Contains(row.Id) || regular==null || regular.Id==VenturePolicy.Quick ||
             VS.Locked.Contains(run.Id) || !SupplyFor(run.Target.Id).Enabled || regular.Block(row)!="")return regular;
+        if(run.Forecast is {} f && VentureTokens()>=f.For(SupplyFor(run.Target.Id).Resume))return regular;
         var quick=VInfo(VenturePolicy.Quick);
         if(quick==null || quick.Block(row)!="")return regular;
         run.Original=regular;
