@@ -1,6 +1,12 @@
 namespace EquinoxCompanion;
 public static class HouseShortcutSelection
 {
+    public static string? TravelCommand(SharedHouse house) => house.Type switch
+    {
+        "Private house" => "priv",
+        "Free Company house" => "fc",
+        _ => null
+    };
     public static bool Checked(SharedHouse house,DateTimeOffset now) => house.LastEntry is {} at&&at<=now&&now-at<TimeSpan.FromDays(7);
     public static SharedHouse[] For(Actor? actor,IEnumerable<SharedPerson> people)
     {

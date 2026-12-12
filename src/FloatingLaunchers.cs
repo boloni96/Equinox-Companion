@@ -67,7 +67,7 @@ public sealed partial class Plugin
         if(companionHelperWindow.IsOpen)minimizedLaunchers.Remove("Helper");
         if(submarineWindow.IsOpen)minimizedLaunchers.Remove("Submarines");
         if(ventureWindow.IsOpen)minimizedLaunchers.Remove("Auto Ventures");
-        DrawLauncher("Auto Ventures",16,"garden-art/assets/category-icons/retriever-goddess.png");
+        DrawLauncher("Auto Ventures",16,null);
         DrawLauncher("Submarines",15,"garden-art/assets/category-icons/submarines.png");
         DrawLauncher("Helper",14,"icon.png");
         if(equinoxMarketWindow.IsOpen)minimizedLaunchers.Remove("Equinox Market");
@@ -152,6 +152,7 @@ public sealed partial class Plugin
                 var tex = Textures.GetFromFile(Path.Combine(Pi.AssemblyLocation.DirectoryName!, artwork)).GetWrapOrDefault();
                 if (tex is not null) draw.AddImage(tex.Handle, p + Size(2,2), p + Size(62,62), Vector2.Zero, Vector2.One, tint);
             }
+            else if(name=="Auto Ventures")DrawVentureIcon(p+Size(2,2),Size(60,60),tint);
             else if(name=="Where is it cheapest?")DrawMarketSearchIcon(p,Size(64,64),o.Opacity);
             else if(name=="Do I already have it?")DrawItemSearchIcon(p,Size(64,64),o.Opacity);
             else

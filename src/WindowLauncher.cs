@@ -52,7 +52,8 @@ public sealed partial class Plugin
    if(isOpen || !OptionalToolAvailable(name))return;
    var compact=GoddessAppearance||welcomeWindow.IsOpen;
    var size=ImGui.GetTextLineHeight()*(compact?1.2f:1.65f);var at=ImGui.GetCursorScreenPos();ImGui.Dummy(new Vector2(size));
-   GardenImage("assets/category-icons/"+icon+".png",at,new Vector2(size));
+   if(name=="Auto Ventures")DrawVentureIcon(at,new Vector2(size));
+   else GardenImage("assets/category-icons/"+icon+".png",at,new Vector2(size));
    ImGui.SameLine();if(ImGui.Selectable(EquinoxWindowLabel(name)+"###"+name,false,ImGuiSelectableFlags.None,new Vector2(compact?ImGui.GetFontSize()*12:250,size))){open();ImGui.CloseCurrentPopup();}if(ImGui.IsItemHovered())ImGui.SetTooltip(command);
   }
   Row("Companion","/equinox","characters",()=>{visible=true;mainWindow.IsOpen=true;},mainWindow.IsOpen);

@@ -76,12 +76,12 @@ public sealed partial class Plugin
         ImGui.EndDisabled();
         MarketHelp("This character only. Uses this bell and leaves the list open. Enable retainers in Auto Ventures first.");
     }
-    private void DrawVentureIcon(Vector2 position,Vector2 size)
+    private void DrawVentureIcon(Vector2 position,Vector2 size,uint tint=uint.MaxValue)
     {
-        GardenImage("assets/category-icons/retriever-goddess.png",position,size);
+        GardenImage("assets/category-icons/retriever-goddess.png",position,size,tint);
         if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(21072) is {} item &&
             Textures.GetFromGameIcon((uint)item.Icon).GetWrapOrDefault() is {} icon)
-            ImGui.GetWindowDrawList().AddImage(icon.Handle,position+size*.46f,position+size);
+            ImGui.GetWindowDrawList().AddImage(icon.Handle,position+size*.46f,position+size,Vector2.Zero,Vector2.One,tint);
     }
     private void DrawVentureTab()=>DrawVenturePanel(true);
     private void DrawVenturePanel()=>DrawVenturePanel(false);

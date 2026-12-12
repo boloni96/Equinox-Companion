@@ -30,10 +30,10 @@ public sealed partial class Plugin
         } catch(Exception e){errorJournal.Record("garden-art","Artwork catalogue unavailable; text guide remains available.",exceptionType:e.GetType().Name);}
     }
     private string GardenCropName(string seed){LoadGardenPictures();return gardenTiming.TryGetValue(seed,out var t)?t.Crop:gardenPictures!.TryGetValue(seed,out var c)?c.GetProperty("cropLabel").GetString()!:seed;}
-    private void GardenImage(string path,Vector2 at,Vector2 size)
+    private void GardenImage(string path,Vector2 at,Vector2 size,uint tint=uint.MaxValue)
     {
         var image=Textures.GetFromFile(Path.Combine(Pi.AssemblyLocation.DirectoryName!,"garden-art",path)).GetWrapOrDefault();
-        if(image is not null)ImGui.GetWindowDrawList().AddImage(image.Handle,at,at+size);
+        if(image is not null)ImGui.GetWindowDrawList().AddImage(image.Handle,at,at+size,Vector2.Zero,Vector2.One,tint);
     }
     private static string GardenVisualState(SharedGardenBed b,bool planVisible,DateTimeOffset now) => EquinoxCompanion.GardenVisualState.For(b,planVisible,now);
     private static string GardenCareIcon(SharedGardenBed b, bool planVisible, bool wrongBed)

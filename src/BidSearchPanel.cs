@@ -96,7 +96,10 @@ public sealed partial class Plugin
   ImGui.TextDisabled($"{bidShown.Length} matching plots · Hover paired bids for entry numbers. Reports can be outdated; confirm at the placard.");
   if(ImGui.BeginTable("BidPlots", 12, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH, new Vector2(0,0))){
    string[] headers=["District","Ward","Plot","Size","Price","Entries","Lottery Phase","Allowed Tenants","Last Updated","First Seen","Paired bids","Visit"];
-   for(var i=0;i<headers.Length;i++)ImGui.TableSetupColumn(headers[i]);ImGui.TableSetupScrollFreeze(0,1);ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
+   for(var i=0;i<headers.Length;i++)ImGui.TableSetupColumn(headers[i]);
+   // Include the custom sort buttons and filters in auto-fit even when there are no plots.
+   ImGui.TableSetupScrollFreeze(0,1);ImGui.TableNextRow();
+   ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0,ImGui.GetColorU32(ImGuiCol.TableHeaderBg));
    for(var i=0;i<headers.Length;i++){
     ImGui.TableNextColumn();ImGui.PushID(i);
     if(i is >=3 and <=6 or 8 or 9){if(ImGui.SmallButton(headers[i]+(bidSort==i?(bidDescending?" ▼":" ▲"):" ↕"))){(bidSort,bidDescending)=BidSearch.NextSort(bidSort,bidDescending,i);bidDirty=true;}}
@@ -141,8 +144,10 @@ public sealed partial class Plugin
   var count=rows.Length;
   if(!history&&!ImGui.CollapsingHeader("Your paired bids###PairedBids"))return;
   if(count==0){ImGui.TextDisabled(history?"No finished bids match these filters.":"No active bids or outstanding refunds.");return;}
-  var height=history?Math.Max(100,ImGui.GetContentRegionAvail().Y-8):Math.Min(6,count)*ImGui.GetFrameHeightWithSpacing()+ImGui.GetStyle().ScrollbarSize+8;
-  if(!ImGui.BeginTable("MyBids", 5, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX | ImGuiTableFlags.RowBg, new Vector2(0,height)))return;
+  var style=ImGui.GetStyle();
+  var layout=BidTableLayout.Measure(ImGui.GetTextLineHeight(),ImGui.GetFrameHeight(),style.CellPadding.Y,style.ScrollbarSize,style.ItemSpacing.Y);
+  var height=layout.Height(count,ImGui.GetContentRegionAvail().Y,history);
+  if(!ImGui.BeginTable(history?"MyBidHistory":"MyBids", 5, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX | ImGuiTableFlags.RowBg, new Vector2(0,height)))return;
   ImGui.TableSetupColumn("Person / account");ImGui.TableSetupColumn("Plot");ImGui.TableSetupColumn("Entry");ImGui.TableSetupColumn("Result");ImGui.TableSetupColumn("Actions");ImGui.TableSetupScrollFreeze(0,1);ImGui.TableHeadersRow();
   var historyClip=ImGui.ImGuiListClipper();historyClip.Begin(rows.Length);
   while(historyClip.Step())for(var row=historyClip.DisplayStart;row<historyClip.DisplayEnd;row++){
@@ -151,7 +156,7 @@ public sealed partial class Plugin
    var details=$"{entry.Name} · {HousingLottery.BuyerLabel(b.Buyer)} · Entry #{b.Entry}";
    if(b.RefundedAt is not null)details+=" · refund collected";else if(b.Status=="lost")details+=" · refund not confirmed";
    if(b.FcClaimedAt is not null&&b.Status is not ("claimed" or "entered"))details+=" · FC estate claimed";
-   ImGui.PushID(row);ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.TextUnformatted(entry.Owner);CopyTextOnClick(entry.Owner);
+   ImGui.PushID(row);ImGui.TableNextRow(ImGuiTableRowFlags.None,layout.RowHeight);ImGui.TableNextColumn();ImGui.TextUnformatted(entry.Owner);CopyTextOnClick(entry.Owner);
    ImGui.TableNextColumn();ImGui.TextUnformatted(address);CopyTextOnClick(address);ImGui.TableNextColumn();ImGui.TextUnformatted(details);if(ImGui.IsItemHovered())ImGui.SetTooltip(HousingLottery.BidEvidence(b)+"\nClick to copy character name.");if(ImGui.IsItemClicked())ImGui.SetClipboardText(entry.Name);
    ImGui.TableNextColumn();ImGui.TextColored(b.Status is "won" or "claimed"?Green:b.Status=="lost"?Red:Orange,BidOutcome(b));if(ImGui.IsItemHovered())ImGui.SetTooltip(HousingLottery.BidEvidence(b));
    ImGui.TableNextColumn();if(ImGui.SmallButton("GO SEE"))GoSeeBid(b.WorldId,b.District,b.Ward,b.Plot);
