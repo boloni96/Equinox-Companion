@@ -57,16 +57,27 @@ public sealed partial class Plugin
     private void DrawGoddessCompanion()
     {
         if (configurationError.Length > 0) ImGui.TextWrapped(configurationError);
-        var iconSize = ImGui.GetFontSize() * 1.65f;
+        var font = ImGui.GetFontSize();
+        var iconsOnly = config.CompanionMenuCollapsed;
+        var menuWidth = font * (iconsOnly ? 2.25f : 7.75f);
+        var iconSize = MathF.Round(font * 1.65f);
         if (ImGui.BeginTable("CompactCompanionHeader", 2, ImGuiTableFlags.SizingStretchProp))
         {
             var houses = CurrentHouseShortcuts();
             ImGui.TableSetupColumn("Status",ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Shortcuts", ImGuiTableColumnFlags.WidthFixed, (houses.Length + 2) * iconSize + (houses.Length + 1) * ImGui.GetStyle().ItemSpacing.X);
             ImGui.TableNextColumn();
-            ImGui.TextColored(new Vector4(.57f, .79f, 1, 1), "EQUINOX");
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Companion " + CompanionVersion);
-            ImGui.SameLine(); DrawSharedStatus();
+            var emblem = Textures.GetFromFile(Path.Combine(Pi.AssemblyLocation.DirectoryName!, "icon.png")).GetWrapOrDefault();
+            if (emblem is not null)
+            {
+                if (iconsOnly) ImGui.SetCursorPosX(ImGui.GetCursorPosX() + MathF.Floor((menuWidth - iconSize) / 2));
+                ImGui.Image(emblem.Handle, new Vector2(iconSize));
+            }
+            else ImGui.TextColored(new Vector4(.57f, .79f, 1, 1), "EQUINOX");
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Equinox Companion " + CompanionVersion);
+            ImGui.SameLine();
+            if (emblem is not null) ImGui.SetCursorPosY(ImGui.GetCursorPosY() + MathF.Floor((iconSize - ImGui.GetTextLineHeight()) / 2));
+            DrawSharedStatus();
             ImGui.TableNextColumn();
             foreach (var house in houses) { DrawHouseShortcut(house, iconSize); ImGui.SameLine(); }
             DrawHeaderShortcut(false, iconSize); ImGui.SameLine(); DrawHeaderShortcut(true, iconSize);
@@ -79,10 +90,7 @@ public sealed partial class Plugin
         if (quickLootSelectTab) { SelectCompanionSection("quickloot"); quickLootSelectTab = false; }
         if (followThemSelectTab) { SelectCompanionSection("followthem"); followThemSelectTab = false; }
         var selected = AppearancePolicy.SelectSection(config.CompanionSection, tabs.Select(t => t.Id).Append("testing"));
-        var font = ImGui.GetFontSize();
-        var iconsOnly = config.CompanionMenuCollapsed;
-        var menuWidth = font * (iconsOnly ? 2.25f : 7.75f);
-        var rowHeight = font + 6;
+        var rowHeight = iconsOnly ? iconSize + 2 : font + 6;
         ImGui.BeginChild("CompanionMenu", new Vector2(menuWidth, 0), false);
         var menuHeight = Math.Max(1, ImGui.GetContentRegionAvail().Y - rowHeight - ImGui.GetStyle().ItemSpacing.Y * 2);
         if (ImGui.BeginChild("CompanionMenuRows", new Vector2(0, menuHeight), false))
@@ -126,8 +134,13 @@ public sealed partial class Plugin
             if (ImGui.IsItemHovered()) ImGui.SetTooltip(label);
             var list = ImGui.GetWindowDrawList();
             list.PushClipRect(at, at + new Vector2(width, rowHeight), true);
-            if(id=="ventures")DrawVentureIcon(at+new Vector2(2,1),new Vector2(rowHeight-2));
-            else GardenImage("assets/category-icons/" + category + ".png", at + new Vector2(2, 1), new Vector2(rowHeight - 2));
+            // A scrollbar can reduce the available width in short windows.
+            var side = iconsOnly ? Math.Clamp(width, 1, iconSize) : rowHeight - 2;
+            var corner = at + (iconsOnly
+                ? new Vector2(MathF.Floor((width - side) / 2), MathF.Floor((rowHeight - side) / 2))
+                : new Vector2(2, 1));
+            if (id == "ventures") DrawVentureIcon(corner, new Vector2(side));
+            else GardenImage("assets/category-icons/" + category + ".png", corner, new Vector2(side));
             if (!iconsOnly) list.AddText(at + new Vector2(rowHeight + 4, 3), ImGui.GetColorU32(ImGuiCol.Text), label);
             list.PopClipRect();
         }
