@@ -83,9 +83,14 @@ public sealed partial class Plugin
             Textures.GetFromGameIcon((uint)item.Icon).GetWrapOrDefault() is {} icon)
             ImGui.GetWindowDrawList().AddImage(icon.Handle,position+size*.46f,position+size,Vector2.Zero,Vector2.One,tint);
     }
-    private void DrawVentureTab()=>DrawVenturePanel(true);
-    private void DrawVenturePanel()=>DrawVenturePanel(false);
-    private void DrawVenturePanel(bool showShortcut)
+    private void OpenVenturePlanner(string key)
+    {
+        EditVenture(key);
+        OpenVentures();
+    }
+    private void DrawVentureTab()=>DrawVenturePanel(standalone:false);
+    private void DrawVenturePanel()=>DrawVenturePanel(standalone:true);
+    private void DrawVenturePanel(bool standalone)
     {
         var people=config.SharedRoster?.People??[];
         if(!VoyagesPaired||people.Length==0){ImGui.TextWrapped("Pair with your Journal to share venture plans and retainer timers.");return;}
@@ -95,7 +100,7 @@ public sealed partial class Plugin
         var person=people.FirstOrDefault(x=>x.Id==venturePerson)??logged??people[0];
         venturePerson=person.Id;
         var size=new Vector2(ImGui.GetFrameHeightWithSpacing()*2f);
-        if(showShortcut && ImGui.BeginTable("##venture-header",2,ImGuiTableFlags.SizingStretchProp|ImGuiTableFlags.NoPadOuterX))
+        if(!standalone && ImGui.BeginTable("##venture-header",2,ImGuiTableFlags.SizingStretchProp|ImGuiTableFlags.NoPadOuterX))
         {
             ImGui.TableSetupColumn("Controls",ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Shortcut",ImGuiTableColumnFlags.WidthFixed,size.X);
@@ -104,7 +109,7 @@ public sealed partial class Plugin
             ImGui.TableNextColumn();
             var at=ImGui.GetCursorScreenPos();
             if(ImGui.InvisibleButton("Open standalone Auto Ventures",size))OpenVentures();
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("Open Auto Ventures · /ventures");
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Open /ventures for Planner, Inventory, Preparation, Sustainability and Expert Delivery");
             DrawVentureIcon(at,size);
             ImGui.EndTable();
         }
@@ -132,16 +137,19 @@ public sealed partial class Plugin
             ImGui.EndTabItem();
         }
         if(ImGui.BeginTabItem("All Retainers")){DrawVentureTimers(people);ImGui.EndTabItem();}
-        if(BeginFleetTab("Planner",flags:ventureFocus?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
-        {ventureFocus=false;DrawVenturePlanner(people);EndFleetTab();}
-        if(BeginFleetTab("Inventory")){DrawVentureInventory(person);EndFleetTab();}
-        if(BeginFleetTab("Preparation")){DrawPreparation(person,person.Id==logged?.Id);EndFleetTab();}
-        if(BeginFleetTab("Sustainability")){DrawSustainability(person);EndFleetTab();}
-        if(BeginFleetTab("Expert Delivery"))
+        if(standalone)
         {
-            if(current!=null && logged?.Id==person.Id)DrawExpertDelivery(person,current);
-            else ImGui.TextWrapped("Select your logged-in person to preview inventory.");
-            EndFleetTab();
+            if(BeginFleetTab("Planner",flags:ventureFocus?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
+            {ventureFocus=false;DrawVenturePlanner(people);EndFleetTab();}
+            if(BeginFleetTab("Inventory")){DrawVentureInventory(person);EndFleetTab();}
+            if(BeginFleetTab("Preparation")){DrawPreparation(person,person.Id==logged?.Id);EndFleetTab();}
+            if(BeginFleetTab("Sustainability")){DrawSustainability(person);EndFleetTab();}
+            if(BeginFleetTab("Expert Delivery"))
+            {
+                if(current!=null && logged?.Id==person.Id)DrawExpertDelivery(person,current);
+                else ImGui.TextWrapped("Select your logged-in person to preview inventory.");
+                EndFleetTab();
+            }
         }
         if(BeginFleetTab("Activity"))
         {
@@ -286,7 +294,7 @@ public sealed partial class Plugin
                 }
             }
             ImGui.EndDisabled();
-            if(ImGui.SmallButton("Edit in planner"))EditVenture(key);
+            if(ImGui.SmallButton("Edit in planner"))OpenVenturePlanner(key);
             if(line.Warning!="")ImGui.TextWrapped(line.Warning);
             else if(NextVenture(key,row,order) is {} next)ImGui.TextWrapped($"Next · {next.Name} · {next.Cost} Venture(s)");
             ImGui.TreePop();
@@ -332,7 +340,7 @@ public sealed partial class Plugin
             var label=VentureProfileLabel(profile,VentureLabel(r));
             if(profile.CanConfigure)
             {
-                if(ImGui.Selectable(label+"##"+key))EditVenture(key);
+                if(ImGui.Selectable(label+"##"+key))OpenVenturePlanner(key);
             }
             else ImGui.TextDisabled(label);
             if(ImGui.IsItemHovered())
