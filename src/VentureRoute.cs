@@ -1,0 +1,344 @@
+using System.Numerics;
+using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Game.ClientState.Objects.Types;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Control;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust }
+    private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint);
+    private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
+    {
+        public readonly VRequest Request=request;
+        public readonly SharedCharacter Origin=origin;
+        public readonly Queue<SharedCharacter> Stops=new(stops);
+        public readonly int Count=stops.Length;
+        public SharedCharacter Target=>Stops.Count==0?Origin:Stops.Peek();
+        public VStage Stage;
+        public DateTimeOffset Next,Deadline,Started;
+        public int Location,Sent,Collected,Skipped;
+        public bool Walking,SpaceTried,Returning,Reopened,OpenedSaddle,OwnStorage,Filtered,EntrustTried,SkipLogged;
+        public ulong Owner,Bell,Retainer;
+        public uint Territory;
+        public RetrieverPort? Port;
+        public readonly HashSet<string> Done=[];
+        public VentureRetainer Row=null!;
+        public VentureOrder Order=null!;
+        public VenturePlan? Plan;
+        public VentureInfo? Task;
+        public string Id="";
+        public (uint Id,int Count)[] Rewards=[];
+        public ChestMove? Merge;
+
+        public void Go(VStage stage,DateTimeOffset now,int seconds=30)
+        {
+            Stage=stage;Started=now;Deadline=now.AddSeconds(seconds);Next=now.AddMilliseconds(350);
+        }
+    }
+    private HashSet<string>? ventureDialoguePause;
+    private VRun? ventureRun;
+    private VRequest? ventureRequest;
+    private string ventureWatcher="",ventureWaiting="";
+    private DateTimeOffset ventureCheck;
+    private readonly Dictionary<string,DateTimeOffset> ventureRetry=[];
+    private bool VentureBusy=>ventureRequest!=null || ventureRun!=null;
+    private bool VentureWithFleet=>ventureRequest?.Joint==true||ventureRun?.Request.Joint==true;
+    private bool VentureDuty()=>Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.InDutyQueue]||
+        Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.Crafting]||Conditions[ConditionFlag.Unconscious]||
+        Conditions[ConditionFlag.TradeOpen]||HelperInCutscene();
+    private bool FleetPriority(DateTimeOffset now,bool nearby)
+    {
+        if(fleetRun!=null||fleetTour!=null||voyageStart!=null||fleetWatch?.Preparing==true)return true;
+        if(fleetWatch is not {} watch || config.SharedRoster?.People.FirstOrDefault(p=>p.Id==watch.PersonId) is not {} person)return false;
+        var view=GetFleetView();
+        if(view==null||submarineDisplayCache.Busy)return true;
+        return WatchReturns(watch,person,view.Index,now,out var next,out _).Count>0 ||
+            (nearby && next is long t && t<=now.ToUnixTimeSeconds()+300);
+    }
+    private bool VentureDue(string cid,DateTimeOffset now,bool group,bool automatic)
+    {
+        if(automatic && ventureRetry.GetValueOrDefault(cid)>now)return false;
+        if(VSnapshot(cid) is not {} data)return false;
+        var times=new List<long>();
+        foreach(var row in data.Rows)
+        {
+            string id=VK(cid,row);
+            var order=VOrder(id);
+            if(!order.Enabled||row.Job==0)continue;
+            var task=NextVenture(id,row,order);
+            if(task==null && row.Task==0)continue;
+            if(row.Task==0 && task?.Block(row)!="")continue;
+            if(automatic && task!=null && data.Tokens<task.Cost)continue;
+            if(row.Task>0 && row.Return<=0)continue;
+            times.Add(row.Task==0?0:row.Return);
+        }
+        long stamp=now.ToUnixTimeSeconds();
+        return group?VenturePolicy.Ready(times.ToArray(),stamp):times.Any(t=>t<=stamp);
+    }
+    private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false)
+    {
+        var current=CurrentSharedCharacter();
+        if(!VoyagesPaired||current==null||current.ContentId!=Player.ContentId.ToString()||!person.Characters.Any(x=>x.Id==current.Id))
+        {ventureStatus="Log in on this person's verified character to start.";return;}
+        if(VentureBusy||(!joint && (CurrentIndicatorWork(false)!=null || FleetPriority(DateTimeOffset.UtcNow,false))) || OtherRetainerAdventureWork() || assignedLogin!=null)
+        {ventureStatus="Waiting for the active work to finish.";return;}
+        if(atBell && !VisibleFollowAddon("RetainerList"))return;
+        ventureRequest=new(++ventureRevision,current.Id,person.Id,members.Select(x=>x.Id).Distinct().ToArray(),atBell,watch,joint);
+        venturePoll=default;
+        ventureStatus="Checking paired venture plans…";
+    }
+    private void BeginVentureRoute(VRequest request,DateTimeOffset now)
+    {
+        var current=CurrentSharedCharacter();
+        var person=config.SharedRoster?.People.FirstOrDefault(x=>x.Id==request.Person);
+        if(person==null || current==null || current.Id!=request.Origin || current.ContentId!=Player.ContentId.ToString() ||
+            (request.Joint?fleetTour==null:CurrentIndicatorWork(false)!=null||FleetPriority(now,false)) ||
+            (request.AtBell&&!VisibleFollowAddon("RetainerList"))||OtherRetainerAdventureWork()||assignedLogin!=null||VentureDuty())
+        {ventureStatus="Start deferred. The character, bell or active work changed.";return;}
+        var stops=person.Characters.Where(c=>request.Characters.Contains(c.Id) &&
+            (request.AtBell?c.Id==current.Id:VentureDue(c.Id,now,false,request.Watch || c.Id!=current.Id)) &&
+            (c.Id==current.Id||GardenServiceAccount(c)>=0)).OrderByDescending(c=>c.Id==current.Id).ThenBy(c=>c.AccountId).ToArray();
+        if(stops.Length==0){ventureStatus="No eligible retainers due on a verified character.";return;}
+        ventureRun=new(request,current,stops){Owner=Player.ContentId};
+        ventureRun.Go(VStage.Prepare,now,180);
+        VentureNote(current.Name,$"Auto Ventures · {stops.Length} character(s)");
+    }
+    private bool TryJointVentures(DateTimeOffset now)
+    {
+        if(ventureWatcher.Length==0 || ventureWatcher!=fleetTour?.Person || CurrentSharedCharacter() is not {} current ||
+            !VentureDue(current.Id,now,false,true) || config.SharedRoster?.People.FirstOrDefault(x=>x.Id==ventureWatcher) is not {} person)return false;
+        RequestVentures(person,[current],watch:true,joint:true);
+        return VentureWithFleet;
+    }
+    private void ReleaseVentureWork(VRun run)
+    {
+        run.Port?.Release();run.Port=null;
+        if(run.Walking){StopIndependentWalk("Venture movement ended");run.Walking=false;}
+        if(run.OwnStorage)
+        {
+            if(localStorageRunning)StopChest("Venture packing stopped.");
+            if(organizeRunning)StopOrganize("Venture packing stopped.");
+            run.OwnStorage=false;
+        }
+        if(run.OpenedSaddle){CloseSellerAddon("InventoryBuddy");CloseSellerAddon("InventoryBuddy2");run.OpenedSaddle=false;}
+    }
+    private void StopVentures(string message,bool disable=false)
+    {
+        if(disable)ventureWatcher="";
+        ventureRequest=null;
+        if(ventureRun is {} run)
+        {
+            if(run.Stage==VStage.Switch && assignedLogin!=null)CancelAssignedLogin(message);
+            if(run.Stage==VStage.Travel && run.Location<2 && (estateTrip!=null||estateHomeReturn!=null))StopEstateTravel(message);
+            ReleaseVentureWork(run);
+            VentureNote(run.Target.Name,message);
+        }
+        SetYesAlreadyPause(ref ventureDialoguePause,"EquinoxCompanion.Ventures",false);
+        ventureRun=null;
+        venturePoll=default;
+        ventureStatus=message;
+        ventureCheck=DateTimeOffset.UtcNow.AddSeconds(10);
+    }
+    private void SkipVentureStop(VRun run,DateTimeOffset now,string reason)
+    {
+        if(run.Returning){StopVentures("Return failed · "+reason,true);return;}
+        ventureRetry[run.Target.Id]=now.AddMinutes(15);
+        VentureNote(run.Target.Name,"Skipped · "+reason+" · retry in 15 min");
+        run.Skipped++;
+        ReleaseVentureWork(run);
+        run.Go(VStage.Leave,now,40);
+    }
+    private void TickVentures(DateTimeOffset now)
+    {
+        try
+        {
+            TickVentureSharing(now);
+            if(!VoyagesPaired)return;
+            if(now>=ventureObservation && Player.IsLoaded && now>=characterReadyAt && CurrentSharedCharacter() is {} current)
+            {
+                ventureObservation=now.AddSeconds(Conditions[ConditionFlag.OccupiedSummoningBell]?2:20);
+                CaptureVentures(current,now);
+            }
+            if(ventureRun is {} run)
+            {
+                if(now>=run.Next)TickVentureRoute(run,now);
+                return;
+            }
+            if(ventureWatcher.Length==0 || ventureRequest!=null || now<ventureCheck)return;
+            ventureCheck=now.AddSeconds(10);
+            if(!ventureSynced){ventureWaiting="Waiting for Journal sync";return;}
+            if(!Player.IsLoaded || CurrentSharedCharacter() is not {} logged ||
+                config.SharedRoster?.People.FirstOrDefault(x=>x.Id==ventureWatcher && x.Characters.Any(c=>c.Id==logged.Id)) is not {} person)
+            {ventureWaiting="Waiting for the selected person";return;}
+            if(FleetPriority(now,true)){ventureWaiting="Submarines first";return;}
+            if(VentureDuty()||CurrentIndicatorWork(false)!=null||WorkflowTravelActive()||VisibleFollowAddon("SelectYesno"))
+            {ventureWaiting="Waiting for the game or another routine";return;}
+            var ready=person.Characters.Where(x=>VentureDue(x.Id,now,x.Id!=logged.Id,true) && (x.Id==logged.Id||GardenServiceAccount(x)>=0)).ToArray();
+            ventureWaiting=ready.Length==0?"Watching paired return timers":$"{ready.Length} characters ready";
+            if(ready.Length>0)RequestVentures(person,ready,watch:true);
+        }
+        catch(Exception ex){StopVentures("Auto Ventures paused · "+ex.Message,true);PrintEquinox(ventureStatus);}
+    }
+    private IGameObject? VentureBell(Vector3 pos,ulong id)
+    {
+        var name=DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>().GetRowOrDefault(2000401)?.Singular.ToString();
+        return Objects.Where(o=>o.Address!=0 && (id==0||o.GameObjectId==id) &&
+            o.ObjectKind is ObjectKind.EventObj or ObjectKind.HousingEventObject or ObjectKind.EventNpc &&
+            ((o.ObjectKind==ObjectKind.EventObj && o.BaseId==2000401)||(!string.IsNullOrEmpty(name)&&o.Name.TextValue.Equals(name,StringComparison.OrdinalIgnoreCase))||
+             o.Name.TextValue.Equals("Summoning Bell",StringComparison.OrdinalIgnoreCase)||o.Name.TextValue=="リテイナーベル"))
+            .OrderByDescending(o=>o.IsTargetable).ThenBy(o=>Vector3.DistanceSquared(pos,o.Position)).FirstOrDefault();
+    }
+    private unsafe void TickVentureRoute(VRun run,DateTimeOffset now)
+    {
+        run.Next=now.AddMilliseconds(300);
+        if(run.Request.Joint && fleetTour==null){StopVentures("Fleet stopped.");return;}
+        if(now>run.Deadline)
+        {
+            if(run.Stage is VStage.Walk or VStage.Open && run.Location<2 && !run.Request.AtBell){NextBell("Bell could not be reached");return;}
+            if(run.Stage==VStage.Saddle){EndVenturePacking(run,now);return;}
+            if(run.Stage is VStage.Prepare or VStage.Leave or VStage.Travel or VStage.Switch || run.Returning)
+            {StopVentures("Timed out · "+ventureStatus,true);return;}
+            if(run.Stage is >=VStage.Select and <=VStage.Verify or VStage.Merge or VStage.Pack or VStage.Entrust)
+            {
+                // A missing receipt must never trigger a second dispatch.
+                ventureRetry[run.Target.Id]=now.AddMinutes(15);
+                StopVentures("Check the retainer menu · "+run.Stage+" was not confirmed.",true);
+                return;
+            }
+            SkipVentureStop(run,now,"Timeout during "+run.Stage);return;
+        }
+        if(!Player.IsLoaded || Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||Conditions[ConditionFlag.LoggingOut])return;
+        if(VentureDuty()||VisibleFollowAddon("SelectYesno")){ventureStatus="Waiting for the current game activity";return;}
+        var current=CurrentSharedCharacter();
+        if(current==null||current.ContentId!=Player.ContentId.ToString())return;
+        var target=run.Target;
+        if(run.Stage==VStage.Switch)
+        {
+            if(assignedLogin!=null)return;
+            if(current.Id!=target.Id){SkipVentureStop(run,now,assignedLoginError);return;}
+            run.Owner=Player.ContentId;
+            run.Go(VStage.Prepare,now,120);
+            return;
+        }
+        if(run.Owner!=Player.ContentId){StopVentures("Character changed outside the run.",true);return;}
+        if(run.Stage==VStage.Leave)
+        {
+            if(run.Request.AtBell && SellerAddon("RetainerList")==null && Conditions[ConditionFlag.OccupiedSummoningBell])return;
+            if(!run.Request.AtBell && WorkflowWait(now,true)!=null)return;
+            ReleaseVentureWork(run);
+            run.Stops.Dequeue();
+            if(!run.Request.Joint && !run.Request.AtBell && FleetPriority(now,false))run.Stops.Clear();
+            run.Returning=run.Stops.Count==0;
+            run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
+            run.Go(VStage.Prepare,now,120);return;
+        }
+        if(run.Stage==VStage.Prepare)
+        {
+            if(run.Request.AtBell && !run.Returning && !VisibleFollowAddon("RetainerList"))
+            {StopVentures("The retainer list closed before starting.");return;}
+            if(run.Returning && current.Id==target.Id)
+            {StopVentures($"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped");return;}
+            if(Conditions[ConditionFlag.Gathering]||Conditions[ConditionFlag.Casting]||Conditions[ConditionFlag.MountOrOrnamentTransition])
+            {ventureStatus="Finishing the current gathering node";return;}
+            if(PauseGatheringForFleet(null) is {} wait){ventureStatus=wait;return;}
+            SetYesAlreadyPause(ref ventureDialoguePause,"EquinoxCompanion.Ventures",true);
+            if(WorkflowTravelActive()||OtherRetainerAdventureWork()||sellerRun.Running||localStorageRunning)return;
+            bool open=VisibleFollowAddon("RetainerList") && current.Id==target.Id;
+            if(!open && WorkflowWait(now,true) is {} busy){ventureStatus=busy;return;}
+            if(current.Id!=target.Id)
+            {
+                if(run.Request.AtBell || run.Request.Joint){StopVentures("Character changed.");return;}
+                if(!HasRecentWorldStatus(now)){ventureStatus=WorldStatusWait(now);return;}
+                if(!StartAssignedCharacterSwitch(target,allowLinkedAccounts:true)){SkipVentureStop(run,now,characterTravelStatus);return;}
+                ventureStatus=(run.Returning?"Returning to ":"Switching to ")+target.Name;
+                run.Go(VStage.Switch,now,360);return;
+            }
+            if(VentureSpace()<0)return;
+            if(open)
+            {
+                run.Territory=Client.TerritoryType;
+                run.Go(VStage.List,now);return;
+            }
+            if(VentureSpace()<5 && !run.SpaceTried){BeginVenturePacking(run,now);return;}
+            run.Go(VStage.Locate,now,120);return;
+        }
+        if(current.Id!=target.Id){StopVentures("Unexpected character at the bell.",true);return;}
+        if(run.Stage is VStage.Merge or VStage.Saddle or VStage.Pack or VStage.Entrust)
+        {TickVenturePacking(run,now);return;}
+        if(run.Stage is >=VStage.List and <=VStage.Close)
+        {TickVentureBell(run,now);return;}
+        if(Objects.LocalPlayer is not {} player)return;
+        var home=Player.CurrentWorld.RowId==Player.HomeWorld.RowId;
+        var dest=EstateTravelCommand.Parse(run.Location==0?"ws":"epriv")!.Value;
+        bool Arrived()
+        {
+            if(!home)return false;
+            var estate=AddressOf(EstateDestinationHouse(dest.Property));
+            var inside=ReadEstateInterior(HousingManager.Instance());
+            return estate!=null && inside!=null && EstateTravelCommand.InteriorArrived(dest.Mode,SameEstate(inside,estate),inside.Workshop,inside.Room);
+        }
+        void NextBell(string reason)
+        {
+            ReleaseVentureWork(run);run.Bell=0;
+            if(run.Request.AtBell || run.Request.Joint || ++run.Location>2)
+            {SkipVentureStop(run,now,reason);return;}
+            ventureStatus=reason+" · trying "+(run.Location==1?"private house":"nearby bell");
+            run.Go(VStage.Locate,now,120);
+        }
+        if(run.Stage==VStage.Locate)
+        {
+            if(WorkflowTravelActive() || WorkflowWait(now,true)!=null)return;
+            if(home && (run.Location==2 || run.Reopened || (!run.Request.Watch && current.Id==run.Origin.Id)) &&
+                VentureBell(player.Position,run.Bell) is {} nearby && TargetWithinInteractionRange(nearby))
+            {
+                run.Bell=nearby.GameObjectId;run.Territory=Client.TerritoryType;
+                run.Go(VStage.Walk,now,25);return;
+            }
+            if(run.Request.AtBell){SkipVentureStop(run,now,"Original bell unavailable");return;}
+            if(run.Location==2){SkipVentureStop(run,now,"No workshop, private or nearby bell available");return;}
+            if(Arrived()){run.Territory=Client.TerritoryType;run.Go(VStage.Walk,now,60);return;}
+            if(home && (AddressOf(EstateDestinationHouse(dest.Property)) is not {Apartment:false} plot || plot.WorldId!=Player.HomeWorld.RowId))
+            {if(now-run.Started<TimeSpan.FromSeconds(5))return;NextBell("No verified "+dest.Label);return;}
+            // Use the same Equinox estate runner as /et ws and /et epriv.
+            StartEstateTravelCommand(dest,refreshYard:true);
+            if(estateTrip==null&&estateHomeReturn==null){NextBell("Could not start estate travel");return;}
+            ventureStatus=target.Name+" · travelling to "+dest.Label;
+            run.Go(VStage.Travel,now,600);return;
+        }
+        if(run.Stage==VStage.Travel)
+        {
+            if(WorkflowTravelActive() || now-run.Started<TimeSpan.FromSeconds(4))return;
+            if(!Arrived()){NextBell("Destination unavailable");return;}
+            run.Territory=Client.TerritoryType;
+            run.Go(VStage.Walk,now,60);return;
+        }
+        if(!home || Client.TerritoryType!=run.Territory){StopVentures("Left the bell area.");return;}
+        if(run.Stage==VStage.Open)
+        {
+            if(VisibleFollowAddon("RetainerList"))run.Go(VStage.List,now);
+            return;
+        }
+        if(WorkflowWait(now)!=null)return;
+        var bell=VentureBell(player.Position,run.Bell);
+        if(bell==null)
+        {if(now-run.Started>TimeSpan.FromSeconds(6))NextBell("No Summoning Bell found");return;}
+        if(!TargetWithinInteractionRange(bell))
+        {
+            run.Walking=true;
+            IndependentWalk(bell.Position,3,now,allowFlight:false,geometryOnly:true,objectRangeArrival:true);
+            ventureStatus=target.Name+" · walking to the Summoning Bell";return;
+        }
+        if(run.Walking){StopIndependentWalk("Bell reached");run.Walking=false;}
+        if(!bell.IsTargetable)return;
+        var pause=sellerAutoRetainerPause.Check(now);
+        if(!pause.Ready){ventureStatus=pause.Status;return;}
+        run.Bell=bell.GameObjectId;
+        TargetSystem.Instance()->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)bell.Address,false);
+        ventureStatus="Opening the retainer list";
+        run.Go(VStage.Open,now,20);
+    }
+}

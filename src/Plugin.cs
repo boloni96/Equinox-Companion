@@ -217,6 +217,11 @@ public sealed partial class Plugin : IDalamudPlugin
         ContextMenu.OnMenuOpened += OnItemSearchMenu;
         itemSearchCommandRegistered=Commands.AddHandler("/doihaveit",new CommandInfo((_,args)=>OpenItemSearch(args)){HelpMessage="Search recorded item locations across paired characters."});
         InitializeCameraCommand();
+        ventureWindow=new(this);
+        windows.AddWindow(ventureWindow);
+        var ventureCommand=new CommandInfo((_,_)=>OpenVentures()){HelpMessage="Open Auto Ventures, shared plans and retainer timers."};
+        ventureCommandLong=Commands.AddHandler("/ventures",ventureCommand);
+        ventureCommandShort=Commands.AddHandler("/venture",ventureCommand);
         submarineWindow = new(this);
         windows.AddWindow(submarineWindow);
         var submarineCommand = new CommandInfo((_, _) => OpenSubmarines()) { HelpMessage = "Open fleets, automatic submarine runs and voyage history." };
@@ -412,6 +417,7 @@ public sealed partial class Plugin : IDalamudPlugin
         TickFleet(now);
         UpdateFleetChat(now);
         TickFleetWatch(now);
+        TickVentures(now);
         TrackPerformance("submarine cache", perf);
 
         if (!Player.IsLoaded || Player.ContentId == 0)
@@ -1359,6 +1365,10 @@ public sealed partial class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        StopVentures("Companion closing.",true);
+        if(ventureDirty)SaveConfiguration();
+        if(ventureCommandLong)Commands.RemoveHandler("/ventures");
+        if(ventureCommandShort)Commands.RemoveHandler("/venture");
         sellerAutoRetainerPause.Shutdown(DateTimeOffset.UtcNow);
         PauseFleetDialogue(false);
         roadAtlasStop.Cancel();

@@ -13,7 +13,7 @@ public sealed partial class Plugin
     private void EnableAutoGather(bool enabled) =>
         Pi.GetIpcSubscriber<bool,object>(GatherBuddyIpc+"SetAutoGatherEnabled").InvokeAction(enabled);
 
-    private string? PauseGatheringForFleet(FleetWatch watch)
+    private string? PauseGatheringForFleet(FleetWatch? watch)
     {
         if (!GatherBuddyLoaded()) return null;
         try
@@ -37,7 +37,7 @@ public sealed partial class Plugin
             gatheringPausedFor = watch;
             SaveConfiguration();
             if (AutoGatherEnabled()) return "Waiting for GatherBuddy Reborn to pause";
-            PrintEquinox("GatherBuddy Reborn paused for Always ON Submarines.");
+            PrintEquinox(watch==null?"GatherBuddy Reborn paused for Auto Ventures.":"GatherBuddy Reborn paused for Always ON Submarines.");
             return null;
         }
         catch (Exception) { return "Waiting for GatherBuddy Reborn to confirm its state"; }
@@ -45,7 +45,7 @@ public sealed partial class Plugin
 
     private void RestoreFleetGathering(DateTimeOffset now)
     {
-        if (config.FleetGatherResumeCharacter == 0 || (gatheringPausedFor != null && gatheringPausedFor == fleetWatch) ||
+        if (VentureBusy || config.FleetGatherResumeCharacter == 0 || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.OccupiedSummoningBell] || (gatheringPausedFor != null && gatheringPausedFor == fleetWatch) ||
             now < gatherRestoreCheck) return;
         gatherRestoreCheck = now.AddSeconds(3);
         if (!Player.IsLoaded || Player.ContentId != config.FleetGatherResumeCharacter || FollowTransitionBusy() ||

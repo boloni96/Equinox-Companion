@@ -118,7 +118,7 @@ public sealed partial class Plugin
         RestoreFleetGathering(now);
         if (fleetWatch is not {} watch) return;
         if (watch.Pairing != config.PairingKey) { StopFleetWatch(); return; }
-        if (watch.Run != null || now < watch.NextCheck || fleetTour != null || fleetRun != null || voyageStart != null) return;
+        if (VentureBusy || watch.Run != null || now < watch.NextCheck || fleetTour != null || fleetRun != null || voyageStart != null) return;
         if(watch.Preparing) { watch.Warning.Reset(); gatheringPausedFor = null; RestoreFleetGathering(now); }
         watch.Preparing = false;
         watch.NextCheck = now.AddSeconds(10);

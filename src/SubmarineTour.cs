@@ -234,7 +234,7 @@ public sealed partial class Plugin
             fleetMessage = "Select this person's verified service account to start their fleet run.";
             return;
         }
-        if (titleLoginProbe.Active || loginMenuReturn.Active || assignedLogin != null || estateTrip != null || estateHomeReturn != null || nativeWorldTrip != null || workshopRunning || retainerAdventure != null)
+        if (VentureBusy || titleLoginProbe.Active || loginMenuReturn.Active || assignedLogin != null || estateTrip != null || estateHomeReturn != null || nativeWorldTrip != null || workshopRunning || retainerAdventure != null)
         {
             fleetMessage = "Finish active travel or workshop work before starting the fleet run.";
             return;
@@ -364,6 +364,7 @@ public sealed partial class Plugin
     {
         TickVoyageSharing(now);
         if (fleetTour is not {} tour || now < fleetTourNext) return;
+        if(VentureWithFleet){tour.Deadline=now.AddMinutes(6);return;}
         fleetTourNext = now.AddMilliseconds(500);
         if (tour.Pairing != config.PairingKey)
         { StopAllFleets(); return; }
@@ -387,6 +388,7 @@ public sealed partial class Plugin
             tour.Stops.Dequeue();
             tour.RunningFleet = false;
             tour.Deadline = now.AddMinutes(6);
+            if(TryJointVentures(now))return;
         }
         void FinishTour(string returnStatus = "")
         {

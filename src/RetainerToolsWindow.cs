@@ -46,18 +46,19 @@ public sealed partial class Plugin
     private unsafe void TickRetainerTools(DateTimeOffset now)
     {
         // The game also uses this occupied flag for FC chest interaction.
-        var open=config.EnableRetriever&&Player.IsLoaded&&Conditions[ConditionFlag.OccupiedSummoningBell]&&SellerAddon("FreeCompanyChest")==null;
-        if(open&&retrievalPreviewOwner!=Player.ContentId){retrievalPreviewOwner=Player.ContentId;retrievalStock=[];retrievalStockComplete=false;retrievalPreview=[];retrievalPlan=[];retrievalPreviewDirty=true;retrievalRefreshPending=true;}
-        if(open&&!retainerToolsWasOpen){retainerToolsWindow.IsOpen=true;retrievalRefreshPending=true;LoadRetrievalCatalog();}
+        var open=(config.EnableRetriever||VoyagesPaired&&SellerAddon("RetainerList")!=null)&&Player.IsLoaded&&Conditions[ConditionFlag.OccupiedSummoningBell]&&SellerAddon("FreeCompanyChest")==null;
+        if(open&&config.EnableRetriever&&retrievalPreviewOwner!=Player.ContentId){retrievalPreviewOwner=Player.ContentId;retrievalStock=[];retrievalStockComplete=false;retrievalPreview=[];retrievalPlan=[];retrievalPreviewDirty=true;retrievalRefreshPending=true;}
+        if(open&&!retainerToolsWasOpen){retainerToolsWindow.IsOpen=true;if(config.EnableRetriever){retrievalRefreshPending=true;LoadRetrievalCatalog();}}
         if(!open){retainerToolsWindow.IsOpen=false;if(!retrieverWindow.IsOpen)retrievalPickItems=false;}
         retainerToolsWasOpen=open;
         if(retrievalCatalogTask?.IsCompleted==true){try{retrievalCatalog=retrievalCatalogTask.GetAwaiter().GetResult();}catch(Exception e){retrievalError=e.Message;}retrievalCatalogTask=null;retrievalPreviewDirty=true;}
-        if(open&&retrievalRefreshPending&&(!retrieverWindow.IsOpen||!organizerResizeGate.Active)&&!organizeRunning&&!retrievalRun.Running&&!retainerGilRunning){retrievalRefreshPending=false;RetrievalTry(RefreshRetrievalStock);}
+        if(open&&config.EnableRetriever&&retrievalRefreshPending&&(!retrieverWindow.IsOpen||!organizerResizeGate.Active)&&!organizeRunning&&!retrievalRun.Running&&!retainerGilRunning){retrievalRefreshPending=false;RetrievalTry(RefreshRetrievalStock);}
     }
     private bool retainerToolsMaterials=true;
     private unsafe void DrawRetainerTools()
     {
         var busy=craftingWithdrawalPending||organizeRunning||retrievalRun.Running||chestRunning||retainerGilRunning;
+        if(!config.EnableRetriever){DrawVentureBellButton(busy);return;}
         ImGui.BeginDisabled(busy);DrawRetrievalPlanSelector(true);ImGui.SameLine();
         if(ImGui.SmallButton("Edit")){OpenRetriever();retrievalShowList=true;}
         MarketHelp("Edit the requested outputs, quantities and recipes in Equinox Organizer.");
@@ -66,6 +67,8 @@ public sealed partial class Plugin
         MarketHelp("Crafting mode, HQ/NQ, entrust destination and inventory item picking.");ImGui.SameLine();
         if(ImGui.SmallButton("×##HideRetainerTools")){retainerToolsWindow.IsOpen=false;retrievalPickItems=false;}
         MarketHelp("Hide this toolbar until the next summoning bell visit.");
+        if(SellerAddon("RetainerList")!=null){ImGui.SameLine();DrawVentureBellButton(busy);}
+        ImGui.BeginDisabled(VentureBusy);
         ImGui.BeginDisabled(busy||retrievalCatalog==null);
         if(ImGui.SmallButton("Withdraw")){if(retrievalEntrust!=null){retrievalEntrustWithdrawal=true;retrievalPreviewDirty=true;OpenRetriever();retrievalShowList=true;}else StartRetrieval(false);}MarketHelp("Withdraw the calculated materials below, respecting the plan's quality and bag subtraction settings.");ImGui.SameLine();
         if(ImGui.SmallButton("Entrust"))SendRetrievalList(false);MarketHelp("Entrust the calculated quantities from your bags to the plan's destination. Entrust categories, if selected, are additional.");ImGui.SameLine();
@@ -97,6 +100,7 @@ public sealed partial class Plugin
         if(!busy&&!retrieverWindow.IsOpen&&retrievalCatalog!=null&&(retrievalPreviewDirty||retrievalPreviewSelected)){
             retrievalPreviewDirty=false;RetrievalTry(()=>PreviewRetrieval(false,false));
         }
+        ImGui.EndDisabled();
         var status=retainerGilRunning?retainerGilStatus:organizeRunning?organizeStatus:retrievalRun.Running?retrievalRun.Status:retrievalError.Length>0?retrievalError:retainerGilStatus;
         if(status.Length>0){ImGui.SameLine();ImGui.TextDisabled(busy?"…":"i");MarketHelp(status);}
         if(!retainerToolsMaterials)return;

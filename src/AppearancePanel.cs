@@ -89,7 +89,7 @@ public sealed partial class Plugin
         {
             foreach (var tab in tabs.Where(t => t.Id != "settings").OrderBy(t => order.IndexOf(t.Id)))
             {
-                var category = tab.Id == "planting" ? "gardening" : tab.Id == "submarines" ? "submarines" : "characters";
+                var category = tab.Id == "planting" ? "gardening" : tab.Id == "submarines" ? "submarines" : tab.Id=="ventures"?"retriever-goddess":"characters";
                 MenuRow(tab.Id, tab.Label.Split("###")[0], category, () => SelectCompanionSection(tab.Id));
             }
             ImGui.Separator();
@@ -126,7 +126,8 @@ public sealed partial class Plugin
             if (ImGui.IsItemHovered()) ImGui.SetTooltip(label);
             var list = ImGui.GetWindowDrawList();
             list.PushClipRect(at, at + new Vector2(width, rowHeight), true);
-            GardenImage("assets/category-icons/" + category + ".png", at + new Vector2(2, 1), new Vector2(rowHeight - 2));
+            if(id=="ventures")DrawVentureIcon(at+new Vector2(2,1),new Vector2(rowHeight-2));
+            else GardenImage("assets/category-icons/" + category + ".png", at + new Vector2(2, 1), new Vector2(rowHeight - 2));
             if (!iconsOnly) list.AddText(at + new Vector2(rowHeight + 4, 3), ImGui.GetColorU32(ImGuiCol.Text), label);
             list.PopClipRect();
         }

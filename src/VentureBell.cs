@@ -1,0 +1,211 @@
+using Dalamud.Game.ClientState.Conditions;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using FFXIVClientStructs.FFXIV.Component.GUI;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private unsafe bool VentureChoice(uint label,bool category=false)
+    {
+        var menu=SellerAddon("SelectString");
+        if(menu==null)return false;
+        string text=category?DataManager.GetExcelSheet<NativeEventQuestText>(name:"custom/000/CmnDefRetainerCall_00010").GetRowOrDefault(label)?.Text??"":
+            DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRow(label).Text.ExtractText();
+        var choices=TransportChoices(menu);
+        int index=choices.FindIndex(x=>RetainerMenuPolicy.Matches(x,text));
+        if(index<0 || FleetChoiceEnabled(menu,index)==false)return false;
+        SelectTravelChoice(menu,index);
+        return true;
+    }
+    private static unsafe bool VentureClick(string addon,AtkComponentButton* button)=>
+        button!=null && button->OwnerNode!=null && button->IsEnabled && ClickLoginMenuButton(addon,button->OwnerNode->AtkResNode.NodeId);
+    private static unsafe void VentureCallback(AtkUnitBase* addon,int action,int value,bool supply)
+    {
+        var args=stackalloc AtkValue[3];
+        args[0]=new(){Type=AtkValueType.Int,Int=action};
+        args[1]=new(){Type=AtkValueType.Int,Int=value};
+        args[2]=default;
+        addon->FireCallback(supply?3u:2u,args,supply);
+    }
+    private unsafe void PickVentureSupply(VRun run,DateTimeOffset now)
+    {
+        var list=SellerAddon("RetainerTaskSupply");
+        if(list==null||!list->IsReady||list->AtkValues==null||list->AtkValuesCount<=107)return;
+        var values=list->AtkValues;
+        int count=(int)values[107].UInt;
+        if(count is <1 or >65)return;
+        for(int i=0;i<count;i++)
+        {
+            var entry=values[42+i];
+            if(entry.Type!=AtkValueType.Pointer||entry.Pointer==null)continue;
+            if(*(uint*)entry.Pointer!=run.Task!.Id)continue;
+            VentureCallback(list,5,i,true);
+            run.Go(VStage.Ask,now);return;
+        }
+        if(run.Filtered || now-run.Started<TimeSpan.FromSeconds(1))return;
+        int index=values[40].Int-1-(run.Task!.Level-1)/5;
+        if(index<0 || index>=values[40].Int || values[40].Int>50)return;
+        run.Filtered=true;
+        VentureCallback(list,4,index,true);
+        run.Next=now.AddSeconds(1);
+    }
+    private void RecordVentureLoot(VRun run)
+    {
+        run.Collected++;
+        foreach(var (id,count) in run.Rewards)
+            VentureNote(run.Target.Name,run.Row.Name+" · "+count+" × "+SearchItemName(id),id,count);
+        run.Rewards=[];
+    }
+    private unsafe void TickVentureBell(VRun run,DateTimeOffset now)
+    {
+        if(!Conditions[ConditionFlag.OccupiedSummoningBell] || Client.TerritoryType!=run.Territory ||
+            Player.CurrentWorld.RowId!=Player.HomeWorld.RowId || sellerRun.Running || organizeRunning || retainerGilRunning ||
+            chestRunning || retrievalRun.Running || TraderRunning)
+        {StopVentures("Bell or inventory context changed.",true);return;}
+        long stamp=now.ToUnixTimeSeconds();
+        var cid=run.Target.Id;
+        if(run.Stage==VStage.List)
+        {
+            if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
+            var work=data.Rows.Where(x=>x.Job>0 && !run.Done.Contains(x.Id) && (x.Task==0 || x.Return>0 && x.Return<=stamp))
+                .Select(row=>(Row:row,Order:VOrder(VK(cid,row))))
+                .Where(x=>x.Order.Enabled && (x.Row.Task!=0 || NextVenture(VK(cid,x.Row),x.Row,x.Order) is {} next && next.Block(x.Row)=="" && next.Cost<=data.Tokens))
+                .OrderBy(x=>x.Row.Task==0).ThenBy(x=>x.Row.Return).ToArray();
+            if(work.Length==0 || (!run.Request.Joint && !run.Request.AtBell && run.Done.Count>0 && FleetPriority(now,false)))
+            {
+                ReleaseVentureWork(run);
+                if(!run.Request.AtBell)CloseSellerAddon("RetainerList");
+                run.Go(VStage.Leave,now,40);return;
+            }
+            if(data.Free<5 && !run.SpaceTried && Objects.LocalPlayer is {} player && VentureBell(player.Position,run.Bell) is {} nearby && TargetWithinInteractionRange(nearby))
+            {
+                run.Bell=nearby.GameObjectId;
+                ReleaseVentureWork(run);CloseSellerAddon("RetainerList");
+                run.Reopened=true;
+                BeginVenturePacking(run,now);return;
+            }
+            if(data.Free<5 && !run.EntrustTried && TryVentureEntrust(run,now))return;
+            if(data.Free<2 && work[0].Row.Task!=0){SkipVentureStop(run,now,"Not enough reward space. Gear and protected items kept.");return;}
+            run.Port??=new(this){Character=Player.ContentId,World=Player.CurrentWorld.RowId};
+            if(!run.Port.Prepare())return;
+            (run.Row,run.Order)=work[0];
+            run.Id=VK(cid,run.Row);
+            run.Retainer=ulong.Parse(run.Row.Id);
+            run.Filtered=false;run.SkipLogged=false;
+            run.Plan=run.Order.Mode==VentureMode.Plan?VPlan(run.Order.Plan):null;
+            run.Task=NextVenture(run.Id,run.Row,run.Order);
+            ventureStatus=run.Target.Name+" · "+run.Row.Name;
+            run.Go(VStage.Select,now);return;
+        }
+        var pause=run.Port!.Pause.Check(now);
+        if(pause.Error.Length>0)throw new InvalidOperationException(pause.Error);
+        if(!pause.Ready)return;
+        if(run.Stage==VStage.Select)
+        {
+            if(!run.Port.Select(run.Retainer)){SellerRetainerTalk(run.Retainer);return;}
+            run.Go(VStage.Menu,now);return;
+        }
+        if(run.Stage==VStage.Close)
+        {
+            if(SellerAddon("RetainerList")==null && !run.Port.Close(run.Retainer))return;
+            run.Done.Add(run.Row.Id);
+            run.Go(VStage.List,now);return;
+        }
+        var manager=RetainerManager.Instance();
+        if(manager==null||!manager->IsReady||manager->LastSelectedRetainerId!=run.Retainer)return;
+        var active=manager->GetActiveRetainer();
+        if(active==null || active->RetainerId!=run.Retainer)return;
+        if(run.Stage!=VStage.Verify && (VOrder(run.Id)!=run.Order ||
+            (run.Plan!=null && VPlan(run.Order.Plan)?.Version!=run.Plan.Version)))
+        {StopVentures("Plan edited during a visit. Review the current retainer before continuing.",true);return;}
+        if(run.Stage==VStage.Menu)
+        {
+            if(SellerAddon("SelectString")==null){SellerRetainerTalk(run.Retainer);return;}
+            if(!RetrieverActive(run.Retainer))return;
+            var row=CaptureVentures(run.Target,now)?.Rows.FirstOrDefault(x=>x.Id==run.Row.Id);
+            if(row==null||row.Task!=run.Row.Task||row.Return!=run.Row.Return)return;
+            run.Row=row;
+            run.Task=NextVenture(run.Id,row,run.Order);
+            if(run.Task is {} next)
+            {
+                string reason=next.Block(row);
+                if(reason=="" && VentureTokens()<next.Cost)reason="Insufficient Ventures";
+                if(reason!="")
+                {
+                    if(!run.SkipLogged)VentureNote(run.Target.Name,row.Name+" · "+reason);
+                    run.SkipLogged=true;run.Task=null;
+                }
+            }
+            if(row.Task!=0)
+            {
+                if(row.Return>stamp || row.Return<=0){run.Go(VStage.Close,now);return;}
+                if(VentureChoice(2385))run.Go(VStage.Report,now);
+            }
+            else if(run.Task==null)run.Go(VStage.Close,now);
+            else if(active->VentureId==0 && (VentureChoice(2386)||VentureChoice(2387)))run.Go(VStage.Category,now);
+            return;
+        }
+        var agent=AgentRetainerTask.Instance();
+        if(run.Stage==VStage.Report)
+        {
+            var result=(AddonRetainerTaskResult*)SellerAddon("RetainerTaskResult");
+            if(result==null || agent==null || agent->IsLoading || agent->RetainerData.RewardRetainerTaskId!=run.Row.Task)return;
+            var rewards=new List<(uint,int)>();
+            for(int i=0;i<2;i++)
+            {
+                var item=agent->RetainerData.RewardItemIds[i]%1_000_000;
+                int count=(int)agent->RetainerData.RewardItemCount[i];
+                if(item!=0&&count>0)rewards.Add((item,count));
+            }
+            run.Rewards=rewards.ToArray();
+            bool same=run.Task!=null && run.Task.Id==run.Row.Task && VentureTokens()>=run.Task.Cost;
+            if(!VentureClick("RetainerTaskResult",same?result->ReassignButton:result->ConfirmButton))return;
+            run.Go(same?VStage.Ask:VStage.Category,now);return;
+        }
+        if(run.Stage==VStage.Category && run.Row.Task!=0)
+        {
+            if(SellerAddon("RetainerTaskResult")!=null || active->VentureId!=0 || !RetrieverActive(run.Retainer))return;
+            RecordVentureLoot(run);
+            run.Row=run.Row with{Task=0,Return=0};
+            if(run.Task==null){run.Go(VStage.Close,now);return;}
+            run.Go(VStage.Menu,now);return;
+        }
+        if(run.Task is not {} task)throw new InvalidOperationException("Missing assignment.");
+        switch(run.Stage)
+        {
+            case VStage.Category:
+                uint category=task.Id==VenturePolicy.Quick?402u:(uint)((task.Category switch{17=>197,18=>199,19=>201,_=>195})+(task.Minutes==1080?1:0));
+                if(VentureChoice(category,true))
+                    run.Go(task.Id==VenturePolicy.Quick?VStage.Ask:task.Minutes==1080?VStage.Explore:VStage.Supply,now);
+                break;
+            case VStage.Supply:PickVentureSupply(run,now);break;
+            case VStage.Explore:
+                var list=SellerAddon("RetainerTaskList");
+                if(list==null||!list->IsReady)return;
+                VentureCallback(list,11,(int)task.Id,false);
+                run.Go(VStage.Ask,now);break;
+            case VStage.Ask:
+                var ask=(AddonRetainerTaskAsk*)SellerAddon("RetainerTaskAsk");
+                if(ask==null||agent==null||agent->IsLoading||agent->RetainerTaskId!=task.Id)return;
+                if(VentureTokens()<task.Cost)throw new InvalidOperationException("Venture balance changed.");
+                if(!VentureClick("RetainerTaskAsk",ask->AssignButton))return;
+                run.Go(VStage.Verify,now);break;
+            case VStage.Verify:
+                if(active->VentureId!=task.Id || active->VentureComplete<=stamp || active->VentureComplete==run.Row.Return)return;
+                if(run.Row.Task!=0)RecordVentureLoot(run);
+                if(run.Order==VOrder(run.Id) && (run.Plan==null || VPlan(run.Order.Plan)?.Version==run.Plan.Version))
+                {
+                    var progress=run.Plan==null?new VentureProgress("",0,task.Id,active->VentureComplete):
+                        VenturePolicy.Advance(run.Plan,run.Order,VProgress(run.Id),task.Id,active->VentureComplete);
+                    VentureSet("r/"+run.Id,progress);
+                }
+                run.Sent++;
+                VentureNote(run.Target.Name,run.Row.Name+" · sent for "+task.Name+" · "+VoyageTimer(active->VentureComplete));
+                CaptureVentures(run.Target,now);
+                run.Go(VStage.Close,now);break;
+        }
+    }
+}
