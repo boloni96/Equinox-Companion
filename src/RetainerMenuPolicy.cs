@@ -1,6 +1,16 @@
 namespace EquinoxCompanion;
 internal static class RetainerMenuPolicy
 {
+    // This informational Talk line has no speaker. It is never a menu action.
+    internal static bool AdvancedJobNotice(ulong expected, ulong selected, ulong active, bool atBell,
+        bool otherWindow, string? speaker, string? line)
+    {
+        if (expected == 0 || expected != selected || expected != active || !atBell || otherWindow ||
+            !string.IsNullOrWhiteSpace(speaker) || string.IsNullOrWhiteSpace(line)) return false;
+        const string notice = "Your retainer is qualified to be trained in more advanced traditions. Select Assign retainer a job to proceed.";
+        return string.Join(" ", line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) == notice;
+    }
+
     // Match the localized action, ignoring the game's trailing inventory/gil
     // counter. Never accept an arbitrary action prefix (e.g. Withdraw and sell).
     internal static string Normalize(string text)

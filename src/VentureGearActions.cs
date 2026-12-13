@@ -57,7 +57,7 @@ public sealed partial class Plugin
             CheckGearOrders(run);
             if(!b.Rules.Withdraw || VS.Review.Contains(cid) || inv->GetGil()!=b.Wallet || VisibleFollowAddon("Bank"))
                 throw new InvalidOperationException("Unexpected balance or bank window. No withdrawal sent.");
-            if(!run.Port!.Select(id)){SellerRetainerTalk(id);return;}
+            if(!run.Port!.Select(id)){VentureRetainerTalk(run,id,now);return;}
             b.To(VentureGearPhase.BankMenu,now);return;
         }
         var rm=RetainerManager.Instance();
@@ -76,7 +76,7 @@ public sealed partial class Plugin
         if(b.Phase==VentureGearPhase.BankMenu)
         {
             if(bank!=null)throw new InvalidOperationException("Unexpected gil window.");
-            if(!VentureChoice(2379)){SellerRetainerTalk(id);return;}
+            if(!VentureChoice(2379)){VentureRetainerTalk(run,id,now);return;}
             b.To(VentureGearPhase.Amount,now);return;
         }
         if(bank==null || !bank->IsReady || !bank->IsVisible)return;

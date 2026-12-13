@@ -8,6 +8,36 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
+    private unsafe void VentureRetainerTalk(VRun run, ulong id, DateTimeOffset now)
+    {
+        var talk = SellerAddon("Talk");
+        if (talk == null || talk->AtkValues == null || talk->AtkValuesCount < 2) return;
+        var speaker = talk->AtkValues[1];
+        var speakerType = (int)speaker.Type & 15;
+        if (speakerType is not (0 or 1 or 8 or 10)) return;
+        var name = speakerType is 8 or 10 ? TravelMenuText(speaker.String.Value) : null;
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            SellerRetainerTalk(id);
+            return;
+        }
+
+        // The level 30 job reminder interrupts the greeting before SelectString.
+        // Require the actual selected retainer and advance only the verified Talk line.
+        var line = talk->AtkValues[0];
+        var manager = RetainerManager.Instance();
+        if (((int)line.Type & 15) is not (8 or 10) || manager == null || !manager->IsReady) return;
+        var active = manager->GetActiveRetainer();
+        if (active == null || !active->Available || active->ClassJob == 0 ||
+            !RetainerMenuPolicy.AdvancedJobNotice(id, manager->LastSelectedRetainerId, active->RetainerId,
+                Conditions[ConditionFlag.OccupiedSummoningBell],
+                VisibleFollowAddon("RetainerList") || VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectYesno"),
+                name, TravelMenuText(line.String.Value))) return;
+        if (!ClickVisibleTalk()) return;
+        TraceRetainerNavigation("Advanced job eligibility notice acknowledged · waiting for the retainer menu");
+        run.Next = now.AddSeconds(1);
+    }
+
     private unsafe bool VentureChoice(uint label,bool category=false)
     {
         var menu=SellerAddon("SelectString");
@@ -187,7 +217,7 @@ public sealed partial class Plugin
         if(!pause.Ready)return;
         if(run.Stage==VStage.Select)
         {
-            if(!run.Port.Select(run.Retainer)){SellerRetainerTalk(run.Retainer);return;}
+            if(!run.Port.Select(run.Retainer)){VentureRetainerTalk(run,run.Retainer,now);return;}
             run.Go(VStage.Menu,now);return;
         }
         if(run.Stage==VStage.Close)
@@ -206,7 +236,7 @@ public sealed partial class Plugin
         {StopVentures("Plan edited during a visit. Review the current retainer before continuing.",true);return;}
         if(run.Stage==VStage.Menu)
         {
-            if(SellerAddon("SelectString")==null){SellerRetainerTalk(run.Retainer);return;}
+            if(SellerAddon("SelectString")==null){VentureRetainerTalk(run,run.Retainer,now);return;}
             if(!RetrieverActive(run.Retainer))return;
             var row=CaptureVentures(run.Target,now)?.Rows.FirstOrDefault(x=>x.Id==run.Row.Id);
             if(row==null||row.Task!=run.Row.Task||row.Return!=run.Row.Return)return;

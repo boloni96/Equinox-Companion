@@ -75,7 +75,7 @@ public sealed partial class Plugin
         if(run.PrepStage==0)
         {
             if(job!=0)throw new InvalidOperationException("Existing class kept");
-            if(!RetrieverActive(run.Retainer) || menu==null){SellerRetainerTalk(run.Retainer);return;}
+            if(!RetrieverActive(run.Retainer) || menu==null){VentureRetainerTalk(run,run.Retainer,now);return;}
             if(VentureChoice(2391))run.PrepStage=1;
             return;
         }
@@ -102,7 +102,7 @@ public sealed partial class Plugin
             if(VentureClick(&yes->AtkUnitBase,yes->YesButton))run.PrepStage=3;
             return;
         }
-        if(job!=chosen || !RetrieverActive(run.Retainer)){SellerRetainerTalk(run.Retainer);return;}
+        if(job!=chosen || !RetrieverActive(run.Retainer)){VentureRetainerTalk(run,run.Retainer,now);return;}
         var inv=InventoryManager.Instance();
         if(inv==null)return;
         var equipped=inv->GetInventoryContainer(InventoryType.RetainerEquippedItems);

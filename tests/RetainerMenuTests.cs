@@ -25,5 +25,17 @@ internal static class RetainerMenuTests
         Check("different active retainer rejected",!RetainerMenuPolicy.SelectedMenu(1,1,2,true,menu,menu[0],menu[1]));
         Check("unrelated menu rejected",!RetainerMenuPolicy.SelectedMenu(1,1,1,true,["Travel","Quit"],menu[0],menu[1]));
         Check("outside bell rejected",!RetainerMenuPolicy.SelectedMenu(1,1,1,false,menu,menu[0],menu[1]));
+        const string reminder="Your retainer is qualified to be trained in more advanced traditions. Select Assign retainer a job to proceed.";
+        Check("job notice without a speaker",RetainerMenuPolicy.AdvancedJobNotice(7,7,7,true,false,null,reminder));
+        Check("job notice with game line wrap",RetainerMenuPolicy.AdvancedJobNotice(7,7,7,true,false,"",reminder.Replace("Select Assign","Select \r\nAssign")));
+        Check("job notice rejects stale selection",!RetainerMenuPolicy.AdvancedJobNotice(7,8,7,true,false,null,reminder));
+        Check("job notice rejects wrong active retainer",!RetainerMenuPolicy.AdvancedJobNotice(7,7,8,true,false,null,reminder));
+        Check("job notice rejects missing identity",!RetainerMenuPolicy.AdvancedJobNotice(0,0,0,true,false,null,reminder));
+        Check("job notice requires bell",!RetainerMenuPolicy.AdvancedJobNotice(7,7,7,false,false,null,reminder));
+        Check("job notice yields to prompt",!RetainerMenuPolicy.AdvancedJobNotice(7,7,7,true,true,null,reminder));
+        Check("job notice rejects different speaker",!RetainerMenuPolicy.AdvancedJobNotice(7,7,7,true,false,"Other",reminder));
+        Check("job notice never picks menu action",!RetainerMenuPolicy.AdvancedJobNotice(7,7,7,true,false,null,"Assign retainer a job"));
+        Check("job notice rejects extra question",!RetainerMenuPolicy.AdvancedJobNotice(7,7,7,true,false,null,reminder+" Proceed?"));
+        Check("job notice rejects unrelated message",!RetainerMenuPolicy.AdvancedJobNotice(7,7,7,true,false,"","Your retainer has returned from a venture."));
     }
 }

@@ -90,7 +90,13 @@ public sealed partial class Plugin
             b.Rules!=GearRules(cid) || (VisibleFollowAddon("SelectYesno") && b.Phase!=VentureGearPhase.Receipt))
             throw new InvalidOperationException("Gear context changed. Check the last action before resuming.");
         if(now-b.Changed>TimeSpan.FromSeconds(b.Phase==VentureGearPhase.Travel?240:35))
+        {
+            if(b.Phase==VentureGearPhase.Read && b.Inspect.TryPeek(out var waiting))
+                throw new InvalidOperationException(waiting.Name+" · "+(VisibleFollowAddon("Talk")
+                    ? "Retainer dialogue is still open. Check the message at the bell."
+                    : "Could not verify the retainer menu for gear inspection."));
             throw new InvalidOperationException("Gear step unverified · "+b.Phase+" · check the game window.");
+        }
         ventureStatus=run.Target.Name+" · gear · "+b.Phase;
         if(b.Phase>=VentureGearPhase.Leave && b.Phase<=VentureGearPhase.Return){TickGearShop(run,now);return;}
         if(!Conditions[ConditionFlag.OccupiedSummoningBell] || Client.TerritoryType!=run.Territory ||
@@ -114,7 +120,7 @@ public sealed partial class Plugin
         ventureStatus=run.Target.Name+" · "+row.Name+(fit?" · equipping":" · checking gear")+" · "+b.Inspect.Count+" left";
         if(b.Phase is VentureGearPhase.Inspect or VentureGearPhase.Fit)
         {
-            if(!run.Port.Select(id)){SellerRetainerTalk(id);return;}
+            if(!run.Port.Select(id)){VentureRetainerTalk(run,id,now);return;}
             b.To(fit?VentureGearPhase.FitMenu:VentureGearPhase.Read,now);return;
         }
         if(b.Phase is VentureGearPhase.Close or VentureGearPhase.FitClose)
@@ -123,7 +129,7 @@ public sealed partial class Plugin
             b.Inspect.Dequeue();
             b.To(fit?VentureGearPhase.Fit:VentureGearPhase.Inspect,now);return;
         }
-        if(!RetrieverActive(id) || !VisibleFollowAddon("SelectString")){SellerRetainerTalk(id);return;}
+        if(!RetrieverActive(id) || !VisibleFollowAddon("SelectString")){VentureRetainerTalk(run,id,now);return;}
         if(CaptureVentures(run.Target,now)?.Rows.FirstOrDefault(x=>x.Id==row.Id) is not {} liveRow ||
            liveRow.Job!=row.Job || liveRow.Task!=row.Task || liveRow.Level!=row.Level)
             throw new InvalidOperationException("Retainer changed during gear inspection.");
