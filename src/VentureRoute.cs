@@ -22,6 +22,12 @@ public sealed partial class Plugin
         public VStage Stage;
         public DateTimeOffset Next,Deadline,Started;
         public int Location,Sent,Collected,Skipped;
+        public int InitialSkipped,CheckedCharacters,ScannedRetainers,NoneHired,HiringLocked;
+        public VentureBellResult BellNotice;
+        public Vector3[]? BellApproach;
+        public int ApproachIndex;
+        public Vector3 LastApproachPosition;
+        public DateTimeOffset ApproachProgress;
         public string LastSkip="";
         public readonly HashSet<string> SkippedOrders=[];
         public readonly Dictionary<string,VentureRetainer[]> Verify=[];
@@ -50,6 +56,11 @@ public sealed partial class Plugin
         public void Go(VStage stage,DateTimeOffset now,int seconds=30)
         {
             Stage=stage;Started=now;Deadline=now.AddSeconds(seconds);Next=now.AddMilliseconds(350);
+            if(stage==VStage.Walk)
+            {
+                BellApproach=null;ApproachIndex=0;ApproachProgress=default;
+            }
+            if(stage==VStage.Open)BellNotice=VentureBellResult.Unknown;
         }
     }
     private HashSet<string>? ventureDialoguePause;
@@ -79,6 +90,7 @@ public sealed partial class Plugin
 
     private bool VentureDue(string cid,DateTimeOffset now,bool group,bool automatic,bool verify)
     {
+        if(VS.BellResults.ContainsKey(cid))return false;
         if(automatic && ventureRetry.GetValueOrDefault(cid)>now)return false;
         if(verify)return true;
         if(VSnapshot(cid) is not {} data)return false;
@@ -148,10 +160,10 @@ public sealed partial class Plugin
         }
         var stops=planned.OrderByDescending(c=>c.Id==current.Id).ThenBy(c=>c.AccountId).ToArray();
         if(stops.Length==0){ventureStatus=skipped>0?$"{skipped} skipped · "+lastSkip:"No eligible retainers due on a verified character.";return;}
-        ventureRun=new(request,current,stops){Owner=Player.ContentId,Skipped=skipped,LastSkip=lastSkip};
+        ventureRun=new(request,current,stops){Owner=Player.ContentId,Skipped=skipped,InitialSkipped=skipped,LastSkip=lastSkip};
         foreach(var (cid,pending) in checks)ventureRun.Verify[cid]=pending;
         ventureRun.Go(VStage.Prepare,now,180);
-        VentureNote(current.Name,$"Auto Ventures · {stops.Length} character(s)");
+        VentureNote(current.Name,(request.Action==SupplyAction.Scan?"Retainer scan":"Auto Ventures")+$" · {stops.Length} character(s)");
     }
     private bool TryJointVentures(DateTimeOffset now)
     {
@@ -213,7 +225,8 @@ public sealed partial class Plugin
             if(ventureObservation.Due(available?Player.ContentId:0,bell,list,now))
             {
                 var current=CurrentSharedCharacter();
-                if(current==null || CaptureVentures(current,now)==null)ventureObservation.Retry(now,bell);
+                if(current==null || (CaptureVentures(current,now)==null &&
+                   (list || !VS.BellResults.ContainsKey(current.Id))))ventureObservation.Retry(now,bell);
             }
             if(ventureRun is {} run)
             {
@@ -315,8 +328,12 @@ public sealed partial class Plugin
             if(run.Request.AtBell && !run.Returning && !VisibleFollowAddon("RetainerList"))
             {StopVentures("The retainer list closed before starting.");return;}
             if(run.Returning && current.Id==target.Id)
-            {StopVentures($"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped"+
-                (run.LastSkip==""?"":" · "+run.LastSkip));return;}
+            {
+                var summary=run.Request.Action==SupplyAction.Scan
+                    ? VentureBellPolicy.ScanSummary(run.Count+run.InitialSkipped,run.CheckedCharacters,run.ScannedRetainers,run.NoneHired,run.HiringLocked,run.Skipped)
+                    : $"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped";
+                StopVentures(summary+(run.LastSkip==""?"":" · "+run.LastSkip));return;
+            }
             if(Conditions[ConditionFlag.Gathering]||Conditions[ConditionFlag.Casting]||Conditions[ConditionFlag.MountOrOrnamentTransition])
             {ventureStatus="Finishing the current gathering node";return;}
             if(PauseGatheringForFleet(null) is {} wait){ventureStatus=wait;return;}
@@ -421,6 +438,7 @@ public sealed partial class Plugin
         if(run.Stage==VStage.Open)
         {
             if(VisibleFollowAddon("RetainerList"))run.Go(VStage.List,now);
+            else CheckVentureBellNotice(run,now);
             return;
         }
         if(WorkflowWait(now)!=null)return;
@@ -430,7 +448,12 @@ public sealed partial class Plugin
         if(!TargetWithinInteractionRange(bell))
         {
             run.Walking=true;
-            IndependentWalk(bell.Position,3,now,allowFlight:false,geometryOnly:true,objectRangeArrival:true);
+            if(run.Location==2)
+            {
+                if(WalkVentureMarket(run,player.Position,bell,now))return;
+                IndependentWalk(bell.Position,InteractionLimit(bell),now,allowFlight:false,interactionTarget:bell,useInteractionRegion:true);
+            }
+            else IndependentWalk(bell.Position,3,now,allowFlight:false,geometryOnly:true,objectRangeArrival:true);
             ventureStatus=target.Name+" · walking to the Summoning Bell";return;
         }
         if(run.Walking){StopIndependentWalk("Bell reached");run.Walking=false;}
@@ -438,8 +461,38 @@ public sealed partial class Plugin
         var pause=sellerAutoRetainerPause.Check(now);
         if(!pause.Ready){ventureStatus=pause.Status;return;}
         run.Bell=bell.GameObjectId;
-        TargetSystem.Instance()->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)bell.Address,false);
         ventureStatus="Opening the retainer list";
         run.Go(VStage.Open,now,20);
+        TargetSystem.Instance()->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)bell.Address,false);
+    }
+
+    private bool WalkVentureMarket(VRun run,Vector3 position,IGameObject bell,DateTimeOffset now)
+    {
+        var steps=run.BellApproach??=VentureBellPolicy.Approach(run.Territory,position,bell.Position);
+        if(run.ApproachIndex>=steps.Length)return false;
+        while(run.ApproachIndex<steps.Length && VentureBellPolicy.Reached(position,steps[run.ApproachIndex]))
+        {
+            StopIndependentWalk("Reached the market approach");
+            run.ApproachIndex++;
+            run.ApproachProgress=default;
+            if(run.Deadline<now.AddSeconds(40))run.Deadline=now.AddSeconds(40);
+        }
+        if(run.ApproachIndex>=steps.Length)return false;
+        var next=steps[run.ApproachIndex];
+        if(run.ApproachProgress==default || Vector3.DistanceSquared(position,run.LastApproachPosition)>1)
+        {
+            run.ApproachProgress=now;
+            run.LastApproachPosition=position;
+        }
+        if(now-run.ApproachProgress>TimeSpan.FromSeconds(20) ||
+            independentWalkFailure.Length>0 && Vector3.DistanceSquared(independentGoal,next)<1)
+        {
+            StopIndependentWalk("Market approach blocked · checking the public road");
+            run.ApproachIndex=steps.Length;
+            return false;
+        }
+        IndependentWalk(next,1.3f,now,allowFlight:false,geometryOnly:true);
+        ventureStatus=$"{run.Target.Name} · Shaded Bower · {run.ApproachIndex+1}/{steps.Length}";
+        return true;
     }
 }

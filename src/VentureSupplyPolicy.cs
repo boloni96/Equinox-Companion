@@ -25,16 +25,20 @@ public sealed class VentureSupplies
     public Dictionary<string,SupplyOwner> Owners {get;set;}=[];
     public Dictionary<string,SupplyOverride> Overrides {get;set;}=[];
     public Dictionary<string,int> Prepare {get;set;}=[];
+    public bool ReviewedSingleClassDefaults {get;set;}
+    public Dictionary<string,int> HeldStarters {get;set;}=[];
     public Dictionary<string,SupplyDuration> Timings {get;set;}=[];
     public Dictionary<string,List<SupplyRecord>> Ledger {get;set;}=[];
     public Dictionary<string,List<SupplyStamp>> Loot {get;set;}=[];
     public HashSet<string> Review {get;set;}=[];
+    public Dictionary<string,VentureBellResult> BellResults {get;set;}=[];
     public Dictionary<string,VentureGearRules> GearRules {get;set;}=[];
     public Dictionary<string,VentureGearBill> GearBills {get;set;}=[];
     public Dictionary<string,VentureGearReport> GearReports {get;set;}=[];
     public VentureSupplies Copy()=>new(){
-        Defaults=Defaults, Custom=new(Custom), Locked=new(Locked), Recovering=new(Recovering),
+        Defaults=Defaults, Custom=new(Custom), Locked=new(Locked), Recovering=new(Recovering), BellResults=new(BellResults),
         Protect=new(Protect), Owners=new(Owners), Overrides=new(Overrides), Prepare=new(Prepare),
+        ReviewedSingleClassDefaults=ReviewedSingleClassDefaults, HeldStarters=new(HeldStarters),
         Timings=new(Timings), Ledger=Ledger.ToDictionary(x=>x.Key,x=>new List<SupplyRecord>(x.Value)),
         Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
         GearRules=new(GearRules), GearBills=new(GearBills), GearReports=new(GearReports)
@@ -60,6 +64,39 @@ internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active
 
 internal static class VentureSupplyPolicy
 {
+    internal static readonly int[] StarterJobs=[1,2,3,4,5,6,7,26,29,16,17,18];
+    private static int Role(int job) => job is 16 or 17 or 18 ? job : 0;
+    internal static bool HasStarterMix(SupplyOwner owner) =>
+        StarterJobs.Where(j=>Cap(owner,j)>0).Select(Role).Distinct().Skip(1).Any();
+
+    internal static int RecommendStarter(SupplyOwner owner, int size, IEnumerable<int> assigned)
+    {
+        if(!HasStarterMix(owner))return 0;
+        int combat=StarterJobs.Where(j=>Role(j)==0).MaxBy(j=>Cap(owner,j));
+        int[] desired=size<=2?[combat,16,17,combat]:[combat,16,17,combat,16,17,18,combat,16,17];
+        var counts=assigned.Where(j=>j>0).CountBy(Role).ToDictionary(x=>x.Key,x=>x.Value);
+        foreach(int job in desired)
+        {
+            if(Cap(owner,job)<1)continue;
+            int group=Role(job);
+            if(counts.GetValueOrDefault(group)==0)return job;
+            counts[group]--;
+        }
+        return 0;
+    }
+
+    // Older versions saved automatic and manual suggestions identically. Keep
+    // repeated one-class drafts recoverable, outside the actionable shopping list.
+    internal static void HoldRepeatedStarters(VentureSupplies supplies,string cid,SupplyOwner owner,VentureRetainer[] rows)
+    {
+        var keys=rows.Where(r=>r.Job==0).Select(r=>cid+"/"+r.Id).Where(supplies.Prepare.ContainsKey).ToArray();
+        if(keys.Length<2 || keys.Select(k=>supplies.Prepare[k]).Distinct().Count()!=1 ||
+            (keys.Length<=3 && HasStarterMix(owner)))return;
+        foreach(string key in keys)
+            if(supplies.Prepare.Remove(key,out int job))supplies.HeldStarters[key]=job;
+        // A quote that includes the suspended starter items is no longer valid.
+        supplies.GearReports.Remove(cid);
+    }
     public static int Minutes(int minutes,int gap,bool targeted)=>
         !targeted || minutes!=60 ? minutes : gap>=20?40:gap>=10?50:60;
     public static double Rate(int cost,int minutes)=>minutes<=0 || cost<=0?0:60d*cost/minutes;

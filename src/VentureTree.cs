@@ -25,7 +25,7 @@ public sealed partial class Plugin
         var version=$"{ventureRevision}:{index.Revision}:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(market)}:{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(sales)}";
         return ventureDirectory.Get(roster,version,Environment.TickCount64,()=>
             new(roster,VSnapshot,market,retrievalKnownRetainers,index,sales,config.OrganizerInventories,
-                config.Seller.SyncToJournal?config.MarketJournal.Snapshots.Values:null,VProgress));
+                config.Seller.SyncToJournal?config.MarketJournal.Snapshots.Values:null,VProgress,VS.BellResults.ContainsKey));
     }
 
     private void SelectVenturePerson(string person,string current)
@@ -279,7 +279,8 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(selection.Eligible==0?
             "Open the retainer list to record jobs.":$"{selection.Enabled}/{selection.Eligible} enabled · {(selection.All?"Disable":"Enable")} all eligible retainers on {c.Name}.\nKeeps each retainer's settings and progress.");
         ImGui.SameLine();
-        string count=rows.Length==0?"No retainers recorded":selection.Eligible==rows.Length?
+        string bellResult=VentureBellPolicy.Label(VS.BellResults.GetValueOrDefault(c.Id));
+        string count=bellResult!=""?bellResult:rows.Length==0?"No retainers recorded":selection.Eligible==rows.Length?
             $"{selection.Enabled}/{rows.Length} enabled":$"{rows.Length} known · {selection.Enabled} enabled";
         string title=(current?"Logged in · ":"")+c.Name+" · "+c.World+" · "+count;
         if(rows.Length>0)title+=" · "+VentureCounts(rows);
@@ -290,7 +291,8 @@ public sealed partial class Plugin
             ImGui.EndDisabled();
             if(data!=null){SupplyBadge(c.Id,data);SameLineIfFits(105);ImGui.TextDisabled($"{data.Free} free slots");}
             else if(space!=null)ImGui.TextWrapped($"{space.Free} free slots · {space.Source} · {DisplayTime.Local(space.At)}");
-            if(rows.Length==0)ImGui.TextWrapped("Open the retainer list at a bell to record this character.");
+            if(bellResult!="")ImGui.TextWrapped("Open the retainer list or scan again after hiring a retainer.");
+            else if(rows.Length==0)ImGui.TextWrapped("Open the retainer list at a bell to record this character.");
             else
             {
                 bool verify=rows.Any(x=>x.Profile.NeedsBell && x.Order.Enabled);

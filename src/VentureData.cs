@@ -136,6 +136,7 @@ public sealed partial class Plugin
         var rows=old?.Rows??[];
         var manager=RetainerManager.Instance();
         bool bell=Conditions[ConditionFlag.OccupiedSummoningBell];
+        if(VS.BellResults.ContainsKey(character.Id) && (!bell || !VisibleFollowAddon("RetainerList")))return null;
         if(manager!=null && manager->IsReady && bell && manager->GetRetainerCount() is >0 and <=10)
         {
             List<VentureRetainer> fresh=[];
@@ -151,6 +152,7 @@ public sealed partial class Plugin
                 fresh.Add(row);
             }
             if(fresh.Count==0)return null;
+            if(VS.BellResults.Remove(character.Id)){ventureRevision++;ventureDirty=true;}
             rows=fresh.ToArray();
         }
         else if(bell)return null;

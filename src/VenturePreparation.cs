@@ -6,7 +6,7 @@ using Dalamud.Game.ClientState.Conditions;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private static readonly int[] StarterJobs=[1,2,3,4,5,6,7,26,29,16,17,18];
+    private static readonly int[] StarterJobs=VentureSupplyPolicy.StarterJobs;
     private sealed record SupplyNeed(int Job,uint Item,int Price,int Total,int Owned)
     {
         public int Missing=>Math.Max(0,Total-Owned);
@@ -60,6 +60,7 @@ public sealed partial class Plugin
             run.Go(VStage.Select,now);
             ventureStatus="Preparing "+row.Name+" · "+VentureJob(job);return;
         }
+        if(run.Request.Action==SupplyAction.Scan){run.CheckedCharacters++;run.ScannedRetainers+=data.Rows.Length;}
         VentureNote(run.Target.Name,$"Bell verified · {data.Rows.Length} retainers · {data.Rows.Count(r=>r.Job==0)} without a class");
         ReleaseVentureWork(run);
         if(!run.Request.AtBell)CloseSellerAddon("RetainerList");

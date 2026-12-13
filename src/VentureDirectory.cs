@@ -91,14 +91,14 @@ internal sealed class VentureDirectory
         IEnumerable<MarketRetainer> market, Dictionary<ulong,Dictionary<ulong,string>> organizer,
         DiscoveryReadIndex discoveries, IEnumerable<MarketIncome>? sales=null,
         IEnumerable<RetainerInventoryRecord>? inventories=null, IEnumerable<SyncEvent>? savedMarket=null,
-        Func<string,VentureProgress?>? progress=null)
+        Func<string,VentureProgress?>? progress=null,Func<string,bool>? unavailable=null)
     {
         var characters = roster.People.SelectMany(p=>p.Characters).GroupBy(c=>c.Id)
             .Where(g=>g.Count()==1).Select(g=>g.First()).ToArray();
         var owners = characters.Where(c=>ulong.TryParse(c.ContentId,out var id) && id>0)
             .GroupBy(c=>ulong.Parse(c.ContentId)).Where(g=>g.Count()==1).ToDictionary(g=>g.Key,g=>g.First());
         var byId=characters.ToDictionary(c=>c.Id);
-        foreach(var c in characters)
+        foreach(var c in characters.Where(c=>unavailable?.Invoke(c.Id)!=true))
             entries[c.Id] = (snapshot(c.Id)?.Rows??[]).DistinctBy(r=>r.Id).Select(r=>new VentureProfile(r)).ToList();
 
         // Join on IDs only. A bell observation owns its identity, job, task and timer.

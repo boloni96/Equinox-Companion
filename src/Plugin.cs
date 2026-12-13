@@ -881,6 +881,8 @@ public sealed partial class Plugin : IDalamudPlugin
 
     private void OnGardenChat(IHandleableChatMessage message)
     {
+        if(ventureRun is {Stage:VStage.Open} && message.LogKind is (XivChatType.SystemMessage or XivChatType.Notice))
+            ObserveBellMessage(message.OriginalMessage.ExtractText());
         if(message.LogKind is XivChatType.ErrorMessage or XivChatType.SystemError)
             ObserveWorkflowError(message.OriginalMessage.ExtractText(),"chat");
         if(message.LogKind is XivChatType.SystemMessage or XivChatType.Notice&&message.OriginalMessage.ExtractText().Trim()=="No longer following a target."){

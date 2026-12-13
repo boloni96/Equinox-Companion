@@ -158,20 +158,6 @@ public sealed partial class Plugin
             ImGui.PopID();
         }
     }
-    private static int RecommendStarter(SupplyOwner owner,VentureRetainer[] rows,List<int> assigned)
-    {
-        var combat=StarterJobs.Where(j=>VJobGroup(j)==4).MaxBy(j=>VentureSupplyPolicy.Cap(owner,j));
-        int[] desired=rows.Length<=2?[combat,16,17,combat]:[combat,16,17,combat,16,17,18,combat,16,17];
-        var counts=assigned.CountBy(VJobGroup).ToDictionary(x=>x.Key,x=>x.Value);
-        foreach(int j in desired)
-        {
-            if(VentureSupplyPolicy.Cap(owner,j)<1)continue;
-            int group=VJobGroup(j);
-            if(counts.GetValueOrDefault(group)==0)return j;
-            counts[group]--;
-        }
-        return StarterJobs.MaxBy(j=>VentureSupplyPolicy.Cap(owner,j));
-    }
     private IEnumerable<(string Key,int Job)> StarterSuggestions(string cid)
     {
         if(!VS.Owners.TryGetValue(cid,out var owner) || VSnapshot(cid) is not {} data)yield break;
@@ -179,9 +165,9 @@ public sealed partial class Plugin
         foreach(var row in data.Rows)
         {
             string key=VK(cid,row);
-            if(row.Job!=0 || VS.Prepare.ContainsKey(key))continue;
-            int job=RecommendStarter(owner,data.Rows,assigned);
-            if(VentureSupplyPolicy.Cap(owner,job)<1)continue;
+            if(row.Job!=0 || VS.Prepare.ContainsKey(key) || VS.HeldStarters.ContainsKey(key))continue;
+            int job=VentureSupplyPolicy.RecommendStarter(owner,data.Rows.Length,assigned);
+            if(job==0)yield break;
             assigned.Add(job);
             yield return (key,job);
         }
@@ -236,7 +222,7 @@ public sealed partial class Plugin
             VentureCombo("Include in Auto Ventures",ref draft.Include,PreparationChoices,125);
             MarketHelp("Updates eligible retainers in the paired plans. Keeps assignments, plan progress and timers.");
             ImGui.Checkbox("Recommend classes for empty slots",ref draft.Recommend);
-            MarketHelp("Fills missing suggestions for scanned retainers with known character levels. Prepare selected still requires confirmation.");
+            MarketHelp("Suggests a mix of available roles. Leaves blanks when only one role is available or its share is already filled.");
             ImGui.Separator();
             ImGui.TextDisabled("Gear settings · per character on this client");
             VentureCombo("Auto buy and equip basic NPC gear",ref draft.Auto,PreparationChoices,125);
@@ -358,7 +344,8 @@ public sealed partial class Plugin
             var profiles=directory.For(c.Id);
             VentureOrder ReadOrder(VentureRetainer row)=>VOrder(VK(c.Id,row));
             var selection=VentureSelection.Count(profiles,ReadOrder);
-            string label=rows.Length==0?"Scan needed":$"{rows.Count(x=>x.Job>0)}/{rows.Length} assigned";
+            string bellResult=VentureBellPolicy.Label(VS.BellResults.GetValueOrDefault(c.Id));
+            string label=bellResult!=""?bellResult:rows.Length==0?"Scan needed":$"{rows.Count(x=>x.Job>0)}/{rows.Length} assigned";
             if(ImGui.TreeNode($"{c.Name} · {c.World} · {label} · {selection.Enabled} enabled###character"))
             {
                 ImGui.BeginDisabled(!own||VentureBusy);
@@ -371,17 +358,47 @@ public sealed partial class Plugin
                 if(selection.Partial)ImGuiP.PopItemFlag();
                 ImGui.EndDisabled();
                 MarketHelp("Toggles all retainers with a known class. Uses the same checkboxes, assignments and progress as Retainers.");
-                if(selection.Eligible==0)ImGui.TextWrapped("Scan at a bell and prepare a class before enabling retainers.");
+                if(bellResult!="")ImGui.TextWrapped("Open the retainer list or scan again after hiring a retainer.");
+                else if(selection.Eligible==0)ImGui.TextWrapped("Scan at a bell and prepare a class before enabling retainers.");
                 if(ImGui.SmallButton("Scan character"))RequestVentures(person,[c],action:SupplyAction.Scan);
                 MarketHelp("Checks all available retainers and shows a combined report. Scanning never spends gil, changes classes or equips items.");
                 if(owner!=null)
                 {
                     SameLineIfFits(180);
+                    bool mix=VentureSupplyPolicy.HasStarterMix(owner);
+                    ImGui.BeginDisabled(!mix);
                     if(ImGui.SmallButton("Recommend classes"))
                     {
                         foreach(var (key,job) in StarterSuggestions(c.Id)){VS.Prepare[key]=job;ventureDirty=true;}
                     }
-                    MarketHelp("Fills blank suggestions only. Check the proposed classes before starting. A short roster may still have unrecorded retainers.");
+                    ImGui.EndDisabled();
+                    MarketHelp("Suggests a mix of combat, miners, botanists and fishers. Leaves remaining slots blank.");
+                    var emptyKeys=rows.Where(r=>r.Job==0).Select(r=>VK(c.Id,r)).ToArray();
+                    if(!mix && emptyKeys.Length>0)
+                        ImGui.TextColored(SupplyYellow,"No class mix available · choose individually or leave blank.");
+                    var held=emptyKeys.Where(VS.HeldStarters.ContainsKey).ToArray();
+                    if(held.Length>0)
+                    {
+                        ImGui.TextWrapped($"{held.Length} previous {VentureJob(VS.HeldStarters[held[0]])} choices on hold · excluded from shopping and preparation.");
+                        if(ImGui.SmallButton("Clear held choices"))
+                        {
+                            foreach(var key in held)VS.HeldStarters.Remove(key);
+                            ventureDirty=true;
+                        }
+                        ImGui.SameLine();
+                        if(ImGui.SmallButton("Restore held choices"))
+                        {
+                            foreach(var key in held)
+                                if(VS.HeldStarters.Remove(key,out int job) && VentureSupplyPolicy.Cap(owner,job)>0)
+                                    VS.Prepare.TryAdd(key,job);
+                            ventureDirty=true;
+                        }
+                    }
+                    if(emptyKeys.Any(VS.Prepare.ContainsKey) && ImGui.SmallButton("Clear pending classes"))
+                    {
+                        foreach(var key in emptyKeys)VS.Prepare.Remove(key);
+                        ventureDirty=true;
+                    }
                     ImGui.TextColored(owner.Rank>=6?SupplyGreen:SupplyOrange,$"GC rank {owner.Rank} · {(owner.Rank>=6?"Expert Delivery unlocked":"Need Sergeant Second Class")} · {owner.Seals:N0} seals");
                 }
                 else ImGui.TextDisabled("Log in to record character levels and Company Seals on this client.");
@@ -422,14 +439,14 @@ public sealed partial class Plugin
         {
             int chosen=VS.Prepare.GetValueOrDefault(id);
             SameLineIfFits(165);ImGui.SetNextItemWidth(155);
-            if(ImGui.BeginCombo("##starter",chosen==0?"Skip":VentureJob(chosen)+" · starter"))
+            if(ImGui.BeginCombo("##starter",chosen==0?(r.Job==0?"Choose class":"Skip"):VentureJob(chosen)+" · starter"))
             {
-                if(ImGui.Selectable("Skip",chosen==0)){VS.Prepare.Remove(id);ventureDirty=true;}
+                if(ImGui.Selectable("Skip",chosen==0)){VS.Prepare.Remove(id);VS.HeldStarters.Remove(id);ventureDirty=true;}
                 foreach(int job in StarterJobs)
                 {
                     int maximum=VentureSupplyPolicy.Cap(owner,job);
                     if(maximum<=0 || r.Job>0 && r.Job!=job)continue;
-                    if(ImGui.Selectable($"{VentureJob(job)} · max {maximum}",job==chosen)){VS.Prepare[id]=job;ventureDirty=true;}
+                    if(ImGui.Selectable($"{VentureJob(job)} · max {maximum}",job==chosen)){VS.HeldStarters.Remove(id);VS.Prepare[id]=job;ventureDirty=true;}
                 }
                 ImGui.EndCombo();
             }

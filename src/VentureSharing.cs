@@ -37,7 +37,7 @@ public sealed partial class Plugin
         if(ventureRun==null)venturePoll=default;
         else if(venturePoll>DateTimeOffset.UtcNow.AddSeconds(10))venturePoll=DateTimeOffset.UtcNow.AddSeconds(10);
     }
-    private VentureRoster? VSnapshot(string cid)=>VentureRead<VentureRoster>("c/"+cid);
+    private VentureRoster? VSnapshot(string cid)=>VS.BellResults.ContainsKey(cid)?null:VentureRead<VentureRoster>("c/"+cid);
     private VentureOrder VOrder(string id)=>VentureRead<VentureOrder>("o/"+id)??new();
     private VentureProgress? VProgress(string id)=>VentureRead<VentureProgress>("r/"+id);
     private VenturePlan? VPlan(string name)=>VentureRead<VenturePlan>("p/"+name);
@@ -103,6 +103,14 @@ public sealed partial class Plugin
             var hash=MarketHistorySharing.Hash(key);
             if(!config.VentureBooks.TryGetValue(hash,out var book))config.VentureBooks[hash]=book=new();
             ventureBook=book;
+            if(!VS.ReviewedSingleClassDefaults)
+            {
+                foreach(var (cid,owner) in VS.Owners)
+                    if(VSnapshot(cid) is {} roster)
+                        VentureSupplyPolicy.HoldRepeatedStarters(VS,cid,owner,roster.Rows);
+                VS.ReviewedSingleClassDefaults=true;
+                ventureDirty=true;
+            }
             ScanVenturePlans();
         }
         if(key.Length==0)return;

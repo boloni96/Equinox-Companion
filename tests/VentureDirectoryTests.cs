@@ -33,6 +33,8 @@ internal static class VentureDirectoryTests
             market with{Id=18,CharacterId=102,Name="WrongOwner"}];
         var organizer=new Dictionary<ulong,Dictionary<ulong,string>>{[101]=new(){[10]="Old",[17]="Retainer 17",[20]="Storage"}};
         var captured=new VentureRoster(5,66,500,[]);
+        Check(new VentureDirectory(roster,_=>null,[market],[],new(),unavailable:id=>id=="current")
+            .For("current").Count==0,"confirmed empty bell overrides historical market and storage entries");
         VentureDirectory Build()=>new(roster,id=>id=="current"?captured:null,records,organizer,new());
         var dir=Build();
         var rows=dir.For("current");

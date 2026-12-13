@@ -8,6 +8,73 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
+    private string? ventureNoRetainersText, ventureHiringLockedText;
+    private VentureBellResult ReadBellNotice(string message)
+    {
+        if(ventureNoRetainersText==null)
+        {
+            ventureNoRetainersText=ventureHiringLockedText="";
+            try
+            {
+                var sheet=DataManager.GetExcelSheet<NativeEventQuestText>(name:"custom/000/CmnDefRetainerCall_00010");
+                if(sheet.GetRowOrDefault(162) is {} empty && empty.Key=="TEXT_CMNDEFRETAINERCALL_00010_NO_RETAINERS_AVAILABLE")
+                    ventureNoRetainersText=empty.Text;
+                if(sheet.GetRowOrDefault(161) is {} locked && locked.Key=="TEXT_CMNDEFRETAINERCALL_00010_DEFAULT_TALK")
+                    ventureHiringLockedText=locked.Text;
+            }
+            catch(Exception ex){Log.Debug(ex,"Localized retainer bell messages unavailable");}
+        }
+        return VentureBellPolicy.Notice(message,ventureNoRetainersText,ventureHiringLockedText);
+    }
+    private bool IsVentureBellVisit(VRun run) =>
+        Player.IsLoaded && VentureBellPolicy.MatchesVisit(run.Owner,Player.ContentId,run.Territory,Client.TerritoryType,
+            run.Bell,run.Stage==VStage.Open,VisibleFollowAddon("RetainerList")) && run.Target.ContentId==Player.ContentId.ToString();
+
+    private void ObserveBellMessage(string message)
+    {
+        if(ventureRun is not {Stage:VStage.Open} run || !IsVentureBellVisit(run))return;
+        var notice=ReadBellNotice(message);
+        if(notice!=VentureBellResult.Unknown)run.BellNotice=notice;
+    }
+    private unsafe void CheckVentureBellNotice(VRun run,DateTimeOffset now)
+    {
+        if(!IsVentureBellVisit(run) || VisibleFollowAddon("SelectYesno") ||
+           VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString"))return;
+        var ok=(AddonSelectOk*)SellerAddon("SelectOk");
+        var talk=SellerAddon("Talk");
+        if(ok!=null && talk!=null)return;
+        if(ok!=null)
+        {
+            if(ok->PromptText==null)return;
+            var result=ReadBellNotice(TravelMenuText(ok->PromptText->NodeText.StringPtr)??"");
+            if(result!=VentureBellResult.Unknown && VentureClick(&ok->AtkUnitBase,ok->OkButton))
+            {run.BellNotice=result;run.Next=now.AddMilliseconds(750);}
+            return;
+        }
+        if(talk!=null)
+        {
+            if(talk->AtkValues==null || talk->AtkValuesCount==0 || ((int)talk->AtkValues[0].Type&15) is not (8 or 10))return;
+            var result=ReadBellNotice(TravelMenuText(talk->AtkValues[0].String.Value)??"");
+            if(result!=VentureBellResult.Unknown && ClickVisibleTalk())
+            {run.BellNotice=result;run.Next=now.AddMilliseconds(750);}
+            return;
+        }
+        if(run.BellNotice==VentureBellResult.Unknown || VisibleFollowAddon("Talk") || VisibleFollowAddon("SelectOk"))return;
+        var cid=run.Target.Id;
+        VS.BellResults[cid]=run.BellNotice;
+        VS.GearReports.Remove(cid);
+        ventureRevision++;ventureDirty=true;
+        ventureRetry.Remove(cid);
+        run.CheckedCharacters++;
+        if(run.BellNotice==VentureBellResult.NoneHired)run.NoneHired++;
+        else run.HiringLocked++;
+        string label=VentureBellPolicy.Label(run.BellNotice);
+        VentureNote(run.Target.Name,"Bell verified · "+label);
+        PrintEquinox(run.Target.Name+" · "+label);
+        ReleaseVentureWork(run);
+        run.Go(VStage.Leave,now,40);
+    }
+
     private unsafe void VentureRetainerTalk(VRun run, ulong id, DateTimeOffset now)
     {
         var talk = SellerAddon("Talk");

@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+ <ItemGroup><Compile Include="../src/VentureBellPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/SubmarineWear.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VenturePolicy.cs" /><Compile Include="../src/VentureSupplyPolicy.cs" /><Compile Include="../src/VentureDirectory.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/NativeHousingPolicy.cs" /></ItemGroup>

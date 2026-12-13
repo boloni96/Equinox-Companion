@@ -16,6 +16,7 @@ public sealed partial class Plugin
 
     private void ObserveWorkflowError(string message,string source)
     {
+        ObserveBellMessage(message);
         assignedLogin?.LogoutGate?.Observe(DateTimeOffset.UtcNow,message.Trim());
         if(nativeWorldTrip is {Stage:NativeTravelStage.Logout} travel)
             travel.LogoutGate.Observe(DateTimeOffset.UtcNow,message.Trim());
