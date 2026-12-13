@@ -202,9 +202,9 @@ public sealed partial class Plugin
         if(v.Delivery)SupplyDeliverTick(run,v,now,funds.Balance,funds.Max);
         else SupplyBuyTick(run,v,now,funds.Balance);
     }
-    private void SupplyPending(string cid,string action)
+    private void SupplyPending(string cid,string action,bool vendor=false)
     {
-        VS.BeginReview(cid,action);
+        VS.BeginReview(cid,action,vendor);
         ventureDirty=true;
         SaveConfiguration();
     }

@@ -41,9 +41,9 @@ public sealed partial class Plugin
     private void SupplyPrepareList(VRun run,DateTimeOffset now,VentureRoster data)
     {
         string cid=run.Target.Id;
-        if(run.Request.Action==SupplyAction.Prepare && VS.Review.Contains(cid))
+        if(run.Request.Action==SupplyAction.Prepare && VS.Review.Contains(cid) && !run.Gear.OwnedOnly)
             throw new InvalidOperationException("Verify the last gear or supply transaction before preparing.");
-        if(run.Request.Action==SupplyAction.Prepare)
+        if(run.Request.Action==SupplyAction.Prepare && !run.Gear.OwnedOnly)
         foreach(var row in data.Rows)
         {
             var id=VK(cid,row);
@@ -175,7 +175,7 @@ public sealed partial class Plugin
             if(!ShopUInt(shop,441+i,out var item)||item!=need.Item || !ShopUInt(shop,75+i,out var price)||price!=need.Price)continue;
             v.Seals=gil;v.Amount=need.Price;v.Before=need.Owned;v.Asked=false;
             v.To(SupplyPhase.StarterReceipt,now);
-            SupplyPending(cid,$"Buy 1 × {SearchItemName(need.Item)} for {need.Price:N0} gil · {gil:N0} gil before purchase");
+            SupplyPending(cid,$"Buy 1 × {SearchItemName(need.Item)} for {need.Price:N0} gil · {gil:N0} gil before purchase",vendor:true);
             var args=stackalloc AtkValue[3];
             for(int j=0;j<3;j++)args[j]=new(){Type=AtkValueType.Int,Int=j==0?0:j==1?i:1};
             shop->FireCallback(3,args,true);return;

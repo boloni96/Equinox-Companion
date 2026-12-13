@@ -32,6 +32,8 @@ public sealed class VentureSupplies
     public Dictionary<string,List<SupplyStamp>> Loot {get;set;}=[];
     public HashSet<string> Review {get;set;}=[];
     public Dictionary<string,string> ReviewDetails {get;set;}=[];
+    public HashSet<string> VendorReviews {get;set;}=[];
+    public Dictionary<string,string> PendingFits {get;set;}=[];
     public Dictionary<string,VentureBellResult> BellResults {get;set;}=[];
     public Dictionary<string,VentureGearRules> GearRules {get;set;}=[];
     public Dictionary<string,VentureGearBill> GearBills {get;set;}=[];
@@ -42,23 +44,37 @@ public sealed class VentureSupplies
         ReviewedSingleClassDefaults=ReviewedSingleClassDefaults, HeldStarters=new(HeldStarters),
         Timings=new(Timings), Ledger=Ledger.ToDictionary(x=>x.Key,x=>new List<SupplyRecord>(x.Value)),
         Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
-        ReviewDetails=new(ReviewDetails), GearRules=new(GearRules), GearBills=new(GearBills), GearReports=new(GearReports)
+        ReviewDetails=new(ReviewDetails), VendorReviews=new(VendorReviews), PendingFits=new(PendingFits),
+        GearRules=new(GearRules), GearBills=new(GearBills), GearReports=new(GearReports)
     };
 
     // Older saves have only the hold. Missing details never authorize a second transaction.
-    internal void BeginReview(string cid,string action)
+    internal void BeginReview(string cid,string action,bool vendor=false)
     {
         if(!Review.Add(cid))throw new InvalidOperationException("Verify the previous transaction in Preparation first.");
         ReviewDetails[cid]=action;
+        if(vendor)VendorReviews.Add(cid);
     }
     internal void EndReview(string cid)
     {
         Review.Remove(cid);
         ReviewDetails.Remove(cid);
+        VendorReviews.Remove(cid);
+        PendingFits.Remove(cid);
     }
-    internal (SharedCharacter[] Ready,SharedCharacter[] Held) SplitPreparation(IEnumerable<SharedCharacter> selected)
+    // A fresh check may use stock already in bags during a purchase or legacy hold.
+    // Keep that hold separate from the equipment move until BOTH slots are verified.
+    internal bool CanFitOwned(string cid) => Review.Contains(cid) && GearRules.GetValueOrDefault(cid)?.Auto==true &&
+        !PendingFits.ContainsKey(cid) && (VendorReviews.Contains(cid) || !ReviewDetails.ContainsKey(cid));
+    internal void BeginOwnedFit(string cid,string action)
     {
-        var groups=selected.ToLookup(c=>Review.Contains(c.Id));
+        if(!CanFitOwned(cid))throw new InvalidOperationException("Verify the last gear move before equipping.");
+        PendingFits.Add(cid,action);
+    }
+    internal (SharedCharacter[] Ready,SharedCharacter[] Held) SplitPreparation(IEnumerable<SharedCharacter> selected,
+        Func<SharedCharacter,bool>? hasIdleTarget=null)
+    {
+        var groups=selected.ToLookup(c=>Review.Contains(c.Id) && !(CanFitOwned(c.Id) && hasIdleTarget?.Invoke(c)==true));
         return (groups[false].ToArray(),groups[true].ToArray());
     }
 }
@@ -100,20 +116,73 @@ internal static class VentureSupplyPolicy
     internal static bool HasStarterMix(SupplyOwner owner) =>
         StarterJobs.Where(j=>Cap(owner,j)>0).Select(Role).Distinct().Skip(1).Any();
 
-    internal static int RecommendStarter(SupplyOwner owner, int size, IEnumerable<int> assigned)
+    // Count existing and pending jobs first, then the pairs with just one gathering option.
+    // Balance the rest in a stable order independent of filters and the logged-in character.
+    internal static Dictionary<string,int> PairGatherers(VentureSupplies supplies,IEnumerable<string> characters,
+        Func<string,VentureRoster?> roster)
     {
-        if(!HasStarterMix(owner))return 0;
+        var result=new Dictionary<string,int>();
+        var flexible=new List<string>();
+        int miners=0,botanists=0;
+        foreach(string cid in characters)
+        {
+            if(roster(cid)?.Rows is not {Length:2} rows)continue;
+            bool gathering=false,empty=false;
+            foreach(var row in rows)
+            {
+                int job=row.Job>0?row.Job:supplies.Prepare.GetValueOrDefault(cid+"/"+row.Id);
+                if(job==16)miners++;
+                if(job==17)botanists++;
+                gathering|=job is 16 or 17 or 18;
+                empty|=job==0;
+            }
+            if(!empty || gathering || !supplies.Owners.TryGetValue(cid,out var owner))continue;
+            bool mine=Cap(owner,16)>0,botany=Cap(owner,17)>0;
+            if(mine && botany)flexible.Add(cid);
+            else if(mine){result[cid]=16;miners++;}
+            else if(botany){result[cid]=17;botanists++;}
+        }
+        foreach(var cid in flexible.Order(StringComparer.Ordinal))
+        {
+            if(miners<=botanists){result[cid]=16;miners++;}
+            else{result[cid]=17;botanists++;}
+        }
+        return result;
+    }
+    // Allocate the roster before checking unlocks. An unavailable role keeps its space.
+    private static int[] StarterTargets(SupplyOwner owner,int size,int preferredGatherer)
+    {
         int combat=StarterJobs.Where(j=>Role(j)==0).MaxBy(j=>Cap(owner,j));
-        int[] desired=size<=2?[combat,16,17,combat]:[combat,16,17,combat,16,17,18,combat,16,17];
+        if(size==2)return [combat,(preferredGatherer==17 || Cap(owner,16)<=0) && Cap(owner,17)>0?17:16];
+        int[] desired=[combat,16,17,combat,16,17,18,combat,16,17];
+        return desired.Take(size).ToArray();
+    }
+    internal static int RecommendStarter(SupplyOwner owner, int size, IEnumerable<int> assigned,int preferredGatherer=0)
+    {
         var counts=assigned.Where(j=>j>0).CountBy(Role).ToDictionary(x=>x.Key,x=>x.Value);
-        foreach(int job in desired)
+        foreach(int job in StarterTargets(owner,size,preferredGatherer))
         {
             if(Cap(owner,job)<1)continue;
             int group=Role(job);
+            if(size==2 && group!=0 && counts.Keys.Any(j=>j!=0))continue;
             if(counts.GetValueOrDefault(group)==0)return job;
             counts[group]--;
         }
         return 0;
+    }
+    internal static IEnumerable<(string Key,int Job)> SuggestStarters(VentureSupplies supplies,string cid,SupplyOwner owner,VentureRetainer[] rows,int preferredGatherer=0)
+    {
+        string Key(VentureRetainer row)=>cid+"/"+row.Id;
+        var assigned=rows.Select(r=>r.Job>0?r.Job:supplies.Prepare.GetValueOrDefault(Key(r))).Where(j=>j>0).ToList();
+        foreach(var row in rows)
+        {
+            var key=Key(row);
+            if(row.Job!=0 || supplies.Prepare.ContainsKey(key))continue;
+            int job=RecommendStarter(owner,rows.Length,assigned,preferredGatherer);
+            if(job==0)yield break;
+            assigned.Add(job);
+            yield return (key,job);
+        }
     }
 
     // Older versions saved automatic and manual suggestions identically. Keep
@@ -266,9 +335,13 @@ internal sealed class GearVendorMenu
 
 internal static class VentureGearPolicy
 {
+    internal static bool MayInspect(VentureRetainer row,bool prepare,long now) =>
+        row.Job>0 && (row.Task==0 || !prepare && row.Return>0 && row.Return<=now);
+    internal static bool CanEquip(uint task,uint liveTask) => task==0 && liveTask==0;
+
     // Total level points preserve fractional item levels until all twelve slots are counted.
     public static GearChange[] Plan(GearNeed need,GearWorn[] worn,IEnumerable<GearOffer> offers,
-        int level,Dictionary<uint,int> owned)
+        int level,Dictionary<uint,int> owned,bool ownedOnly=false)
     {
         if(need.Met)return [];
         var old=worn.ToDictionary(x=>x.Slot);
@@ -287,9 +360,13 @@ internal static class VentureGearPolicy
                 int gather=Math.Min(Math.Max(0,need.Gathering),x.Gathering-slot.Gathering);
                 int perception=Math.Min(Math.Max(0,need.Perception),x.Perception-slot.Perception);
                 return (Item:x,Owned:available.GetValueOrDefault(x.Item)>0,Main:need.MainHand && x.Slot==0,Gain:power+gather+perception);
-            }).Where(x=>x.Main || x.Gain>0).OrderByDescending(x=>x.Main).ThenByDescending(x=>x.Owned)
+            }).Where(x=>(x.Main || x.Gain>0) && (!ownedOnly || x.Owned)).OrderByDescending(x=>x.Main).ThenByDescending(x=>x.Owned)
                 .ThenByDescending(x=>x.Gain).ThenBy(x=>x.Item.Price).ThenBy(x=>x.Item.Item).FirstOrDefault();
-            if(choice.Item is not {} piece)return []; // No spending on a set that cannot meet the goal.
+            if(choice.Item is not {} piece)
+            {
+                if(ownedOnly)break; // An available upgrade can help even if the full set is missing.
+                return []; // Never spend on an unattainable set.
+            }
             var prior=old[piece.Slot];
             if(choice.Owned)available[piece.Item]--;
             result.Add(new(prior,piece,!choice.Owned));

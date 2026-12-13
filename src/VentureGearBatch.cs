@@ -9,7 +9,7 @@ public sealed partial class Plugin
     private sealed record GearWork(VentureRetainer Row,VentureOrder Order,GearChange[] Changes,int Starter=0,uint Goal=0);
     private sealed class GearBatch
     {
-        public bool Started,Checked,Travelling,Shard,Asked,Interrupted;
+        public bool Started,Checked,Travelling,Shard,Asked,Interrupted,OwnedOnly;
         public VentureGearPhase Phase;
         public VentureGearRules Rules=new();
         public VentureRetainer[] Rows=[];
@@ -32,6 +32,8 @@ public sealed partial class Plugin
         public void To(VentureGearPhase phase,DateTimeOffset now){Phase=phase;Changed=now;Asked=false;}
     }
     private readonly Dictionary<string,DateTimeOffset> gearCooldown=[];
+    private bool HasIdleGearTarget(SharedCharacter c) => VSnapshot(c.Id)?.Rows.Any(row=>
+        row.Task==0 && row.Job>0 && GearGoal(VK(c.Id,row),row,VOrder(VK(c.Id,row)))!=null)==true;
     private bool GearRetryDue(string cid,VentureRetainer row,VentureOrder order,DateTimeOffset now)
     {
         if(row.Task!=0 || !GearRules(cid).Auto || VS.Review.Contains(cid) || gearCooldown.GetValueOrDefault(cid)>now)return false;
@@ -47,16 +49,17 @@ public sealed partial class Plugin
         b.Rules=GearRules(cid);
         bool scan=run.Request.Action==SupplyAction.Scan;
         bool prepare=run.Request.Action==SupplyAction.Prepare;
+        b.OwnedOnly=!scan && VS.CanFitOwned(cid);
         if(!scan && (!b.Rules.Auto || run.Request.AtBell || run.Request.Joint ||
-            VS.Review.Contains(cid) || !prepare && run.Request.Watch && gearCooldown.GetValueOrDefault(cid)>now))return false;
+            !b.OwnedOnly && (VS.Review.Contains(cid) || !prepare && run.Request.Watch && gearCooldown.GetValueOrDefault(cid)>now)))return false;
         if(!scan && !prepare && run.Request.Action!=SupplyAction.Normal)return false;
         b.Rows=data.Rows;
         foreach(var row in b.Rows)
         {
             string key=VK(cid,row);
             if(row.Job==0)continue;
-            if(!scan && (row.Task!=0 && (prepare || row.Return<=0 || row.Return>now.ToUnixTimeSeconds()) ||
-                GearGoal(key,row,VOrder(key))==null && !(prepare && VS.Prepare.ContainsKey(key))))continue;
+            if(!scan && (!VentureGearPolicy.MayInspect(row,prepare,now.ToUnixTimeSeconds()) ||
+                GearGoal(key,row,VOrder(key))==null && !(prepare && !b.OwnedOnly && VS.Prepare.ContainsKey(key))))continue;
             b.Inspect.Enqueue(row);
         }
         if(b.Inspect.Count==0 && !scan && !prepare)return false;
@@ -135,8 +138,16 @@ public sealed partial class Plugin
             b.To(fit?VentureGearPhase.Fit:VentureGearPhase.Inspect,now);return;
         }
         if(!RetrieverActive(id) || !VisibleFollowAddon("SelectString")){VentureRetainerTalk(run,id,now);return;}
-        if(CaptureVentures(run.Target,now)?.Rows.FirstOrDefault(x=>x.Id==row.Id) is not {} liveRow ||
-           liveRow.Job!=row.Job || liveRow.Task!=row.Task || liveRow.Level!=row.Level)
+        var liveRow=CaptureVentures(run.Target,now)?.Rows.FirstOrDefault(x=>x.Id==row.Id);
+        if(fit && liveRow is {Task:>0} && b.Moving==null)
+        {
+            b.Jobs.Remove(row.Id);
+            b.Index=0;
+            VentureNote(run.Target.Name,row.Name+" · gear deferred until the venture reward is collected");
+            b.To(VentureGearPhase.FitClose,now);
+            return;
+        }
+        if(liveRow==null || liveRow.Job!=row.Job || liveRow.Task!=row.Task || liveRow.Level!=row.Level)
             throw new InvalidOperationException("Retainer changed during gear inspection.");
         if(fit)
         {
@@ -162,6 +173,11 @@ public sealed partial class Plugin
         if(inv==null || sets==null || stock==null)return;
         var owned=stock.ToDictionary(x=>x.Key,x=>x.Value.Count);
         var fares=GearFares();
+        if(b.OwnedOnly)
+        {
+            if(!VS.CanFitOwned(cid))throw new InvalidOperationException("Gear review changed during inspection.");
+            b.Lines.Add("Owned gear only · purchases and withdrawals on hold");
+        }
         var blocked=new Dictionary<uint,bool>();
         bool Safe(uint item)
         {
@@ -173,8 +189,14 @@ public sealed partial class Plugin
             var key=VK(cid,row);
             var order=VOrder(key);
             var name=row.Name+" · ";
+            if(!scan && row.Task!=0 && !VentureGearPolicy.MayInspect(row,prepare,now.ToUnixTimeSeconds()))
+            {
+                b.Lines.Add(name+"gear deferred until the venture reward is collected");
+                continue;
+            }
+            if(b.OwnedOnly && row.Job==0)continue;
             int starter=VS.Prepare.GetValueOrDefault(key);
-            if(row.Job==0 || (prepare || scan) && starter==row.Job && b.Readings.GetValueOrDefault(row.Id)?.FirstOrDefault()?.Item==0)
+            if(row.Job==0 || !b.OwnedOnly && (prepare || scan) && starter==row.Job && b.Readings.GetValueOrDefault(row.Id)?.FirstOrDefault()?.Item==0)
             {
                 if((scan || prepare) && starter>0 && (row.Job==0 || starter==row.Job) && row.Task==0 &&
                     VentureSupplyPolicy.Cap(VS.Owners.GetValueOrDefault(cid),starter)>0)
@@ -214,13 +236,15 @@ public sealed partial class Plugin
             if(need.Met){if(scan)b.Lines.Add(name+"ready");continue;}
             var offers=VendorPieces(row.Job).Where(x=>x.Level<=row.Level && (owned.GetValueOrDefault(x.Item)>0 ||
                 fares.ContainsKey(GearCity(x.Npc).City) || Client.TerritoryType==GearCity(x.Npc).Zone) && Safe(x.Item)).ToArray();
-            var changes=VentureGearPolicy.Plan(need,worn,offers,row.Level,owned);
+            var changes=VentureGearPolicy.Plan(need,worn,offers,row.Level,owned,b.OwnedOnly);
             if(changes.Length==0 && b.Rules.Yield)
-                changes=VentureGearPolicy.Plan(new(goal.Gear*12-points,goal.Gathering-gather,0,need.MainHand),worn,offers,row.Level,owned);
+                changes=VentureGearPolicy.Plan(new(goal.Gear*12-points,goal.Gathering-gather,0,need.MainHand),worn,offers,row.Level,owned,b.OwnedOnly);
+            if(changes.Length==0 && !scan && !b.OwnedOnly)
+                changes=VentureGearPolicy.Plan(need,worn,offers,row.Level,owned,ownedOnly:true);
             if(changes.Length==0)
             {
                 var gap=goal.Category==34?$"iLvl {target/12}":$"Gathering {goal.Gathering} · Perception {bonus}";
-                b.Lines.Add(name+goal.Name+" · "+gap+" · manual upgrade needed (Market Board or other source)");
+                b.Lines.Add(name+goal.Name+" · "+gap+(b.OwnedOnly?" · no matching owned upgrade":" · manual upgrade needed (Market Board or other source)"));
                 continue;
             }
             b.Jobs[row.Id]=new(row,order,changes,Goal:goal.Id);
@@ -237,24 +261,40 @@ public sealed partial class Plugin
             b.Lines.Add($"Buy {group.Count()} × {SearchItemName(group.Key.Item)} · {group.Count()*group.Key.Price:N0} gil");
         if(scan){GearResume(run,now,$"Scanned {live.Rows.Length} retainers · {shopping.Length} missing pieces · {b.Price:N0} gil · preview only",true);return;}
         if(shopping.Length==0){StartFitting(run,now);return;}
+        if(b.OwnedOnly)throw new InvalidOperationException("Owned gear only. No purchases or withdrawals allowed.");
+        void UseStock(string reason)
+        {
+            // Preserve the quantities already reserved by Plan. Do not take another retainer's piece.
+            foreach(var (id,job) in b.Jobs.ToArray())
+            {
+                var available=job.Changes.Where(change=>!change.Buy).ToArray();
+                if(available.Length==0)b.Jobs.Remove(id);
+                else b.Jobs[id]=job with{Changes=available};
+            }
+            b.Buy.Clear();
+            if(b.Jobs.Count==0){GearResume(run,now,reason,true);return;}
+            b.Lines.Add(reason+" · using owned gear only");
+            VentureNote(run.Target.Name,b.Lines[^1]);
+            StartFitting(run,now);
+        }
         if(VentureSpace()<shopping.Length+2 || FleetPriority(now,false))
         {GearResume(run,now,"Gear deferred · check bag space or submarine priority",true);return;}
         long fare=0;
         foreach(var city in shopping.Select(x=>GearCity(x.Npc)).Distinct().Where(x=>x.Zone!=Client.TerritoryType))
         {
-            if(!fares.TryGetValue(city.City,out uint fee)){GearResume(run,now,"Gear vendor city unavailable",true);return;}
+            if(!fares.TryGetValue(city.City,out uint fee)){UseStock("Gear vendor city unavailable");return;}
             fare+=fee;
         }
         b.Wallet=inv->GetGil();
         b.Reserved=Math.Min(b.Rules.Keep,(int)b.Wallet);
         long needGil=VentureGearPolicy.Shortfall(b.Rules with{Keep=b.Reserved},b.Price,fare,b.Wallet,GearSpent(cid));
-        if(needGil<0){GearResume(run,now,"Gear batch exceeds the gil limit",true);return;}
+        if(needGil<0){UseStock("Gear batch exceeds the gil limit");return;}
         GearSummary(run,$"{shopping.Length} pieces · {b.Price:N0} gil + estimated travel {fare:N0} · shortfall {needGil:N0}");
         if(needGil>0)
         {
             var donors=VentureGearPolicy.Funding(GearBalances(),needGil);
             if(!b.Rules.Withdraw || donors.Length==0)
-            {GearResume(run,now,$"Need {needGil:N0} more gil · no withdrawal or purchases",true);return;}
+            {UseStock($"Need {needGil:N0} more gil · no withdrawal or purchases");return;}
             b.Donors=new(donors);b.To(VentureGearPhase.Bank,now);return;
         }
         b.To(VentureGearPhase.Leave,now);

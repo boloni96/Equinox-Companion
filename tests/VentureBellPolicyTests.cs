@@ -51,8 +51,11 @@ internal static class VentureBellPolicyTests
 
         int[] levels=new int[64];levels[5]=levels[23]=100;
         var owner=new SupplyOwner(1,9,0,10000,levels);
-        Check(!VentureSupplyPolicy.HasStarterMix(owner) && VentureSupplyPolicy.RecommendStarter(owner,10,[])==0 &&
-              VentureSupplyPolicy.RecommendStarter(owner,2,[5])==0,"Archer and Bard alone have no mix");
+        Check(!VentureSupplyPolicy.HasStarterMix(owner) && VentureSupplyPolicy.RecommendStarter(owner,10,[])==5 &&
+              VentureSupplyPolicy.RecommendStarter(owner,10,[23,5])==5 &&
+              VentureSupplyPolicy.RecommendStarter(owner,10,[23,5,5])==0 &&
+              VentureSupplyPolicy.RecommendStarter(owner,2,[])==5 &&
+              VentureSupplyPolicy.RecommendStarter(owner,2,[5])==0,"Archer and Bard share one combat quota");
         var supplies=new VentureSupplies();
         var rows=Enumerable.Range(1,10).Select(i=>new VentureRetainer(i.ToString(),"Member",0,0,0,0)).ToArray();
         foreach(var row in rows)supplies.Prepare["a/"+row.Id]=5;
@@ -64,6 +67,17 @@ internal static class VentureBellPolicyTests
         supplies.BellResults["other"]=VentureBellResult.HiringLocked;
         var copy=supplies.Copy();copy.BellResults.Clear();copy.HeldStarters.Clear();
         Check(supplies.BellResults.Count==1 && supplies.HeldStarters.Count==9,"settings snapshot");
+        var drafts=VentureSupplyPolicy.SuggestStarters(supplies,"a",owner,rows).ToArray();
+        Check(drafts.Length==2 && drafts.All(x=>x.Job==5) && supplies.Prepare.Count==2,
+            "one actual archer leaves two suggestions even with old defaults on hold");
+        foreach(var (key,job) in drafts)supplies.Prepare[key]=job;
+        Check(!VentureSupplyPolicy.SuggestStarters(supplies,"a",owner,rows).Any(),"repeated recommendation cannot fill the remaining seven with combat");
+        Check(VentureSupplyPolicy.SuggestStarters(new(),"b",owner,rows[1..3]).Count()==1 &&
+            VentureSupplyPolicy.SuggestStarters(new(),"c",owner,rows[1..4]).Count()==1 &&
+            VentureSupplyPolicy.SuggestStarters(new(),"d",owner,rows[1..5]).Count()==2,"size the roster before skipping locked roles");
+        levels[17]=10;
+        Check(VentureSupplyPolicy.RecommendStarter(owner,2,[5])==17,"botanist can take the gathering slot on a pair");
+        levels[17]=0;
         levels[16]=80;
         var chosen=new List<int>();
         for(int i=0;i<10;i++)
@@ -76,6 +90,37 @@ internal static class VentureBellPolicyTests
             "no filling spare slots with the main class");
         levels[17]=90;levels[18]=75;
         Check(VentureSupplyPolicy.RecommendStarter(owner,10,[23,16])==17,"existing combat and mining count");
+        var later=VentureSupplyPolicy.SuggestStarters(supplies,"a",owner,rows).ToArray();
+        Check(later.Length==7 && later.Count(x=>x.Job==16)==3 && later.Count(x=>x.Job==17)==3 && later.Count(x=>x.Job==18)==1,
+            "unlocking later fills only the seven missing gathering roles");
+        Check(!VentureSupplyPolicy.SuggestStarters(new(),"e",owner with{Levels=new int[64]},rows).Any(),"unknown levels leave slots empty");
+        Console.WriteLine("PASS starter quotas, existing choices, held defaults and later gathering unlocks");
+        var pairs=new VentureSupplies();
+        var pairRows=rows[1..3];
+        var rosters=new Dictionary<string,VentureRoster>();
+        foreach(string id in new[]{"one","two","three","four"})
+        {
+            pairs.Owners[id]=owner;
+            rosters[id]=new(0,0,0,pairRows);
+        }
+        Dictionary<string,int> Balance(IEnumerable<string> ids)=>VentureSupplyPolicy.PairGatherers(pairs,ids,id=>rosters[id]);
+        var jobs=Balance(rosters.Keys);
+        var reverse=Balance(rosters.Keys.Reverse());
+        Check(jobs.Values.Count(j=>j==16)==2 && jobs.Values.Count(j=>j==17)==2 &&
+            jobs.All(pair=>reverse[pair.Key]==pair.Value),"pairs stay balanced in either display order");
+        foreach(var (id,gatherer) in jobs)
+            Check(VentureSupplyPolicy.SuggestStarters(pairs,id,owner,pairRows,gatherer).Select(x=>x.Job).SequenceEqual([5,gatherer]),
+                "one combat, one planned gatherer");
+        rosters["one"]=new(0,0,0,[pairRows[0] with{Job=16},pairRows[1]]);
+        pairs.Prepare["two/"+pairRows[1].Id]=16;
+        var minerLevels=(int[])levels.Clone();minerLevels[17]=0;
+        pairs.Owners["three"]=owner with{Levels=minerLevels};
+        jobs=Balance(rosters.Keys);
+        Check(jobs.Count==2 && jobs["three"]==16 && jobs["four"]==17,"existing, pending and forced choices count before flexible pairs");
+        Check(VentureSupplyPolicy.RecommendStarter(owner,2,[17],16)==5 &&
+            VentureSupplyPolicy.RecommendStarter(owner with{Levels=[..minerLevels.Select((v,i)=>i==16?v:0)]},2,[17])==0,
+            "preserve the combat slot when a gathering job already exists");
+        Console.WriteLine("PASS two-retainer Miner and Botanist balancing, unlocks and manual choices");
         Console.WriteLine("PASS bell messages, character scan results, Shaded Bower approach and single-class preparation");
     }
 }

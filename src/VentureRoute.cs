@@ -148,7 +148,7 @@ public sealed partial class Plugin
         SharedCharacter[] held=[];
         if(request.Action==SupplyAction.Prepare)
         {
-            (candidates,held)=VS.SplitPreparation(candidates);
+            (candidates,held)=VS.SplitPreparation(candidates,HasIdleGearTarget);
             foreach(var c in held)NotePreparationHold(c);
         }
         var holds=held.Select(c=>c.Name).ToList();

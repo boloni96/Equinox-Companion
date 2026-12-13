@@ -199,7 +199,7 @@ public sealed partial class Plugin
         if(held<0 || held<b.Expected[offer.Item])return;
         b.Wallet=gil;b.Count=held;
         b.ReceiptStatus=$"{SearchItemName(offer.Item)} · waiting for +1 item and {offer.Price:N0} gil";
-        SupplyPending(cid,$"Buy 1 × {SearchItemName(offer.Item)} for {offer.Price:N0} gil · {gil:N0} gil before purchase");
+        SupplyPending(cid,$"Buy 1 × {SearchItemName(offer.Item)} for {offer.Price:N0} gil · {gil:N0} gil before purchase",vendor:true);
         b.To(VentureGearPhase.Receipt,now);
         var args=stackalloc AtkValue[3];
         args[0]=new(){Type=AtkValueType.Int,Int=0};args[1]=new(){Type=AtkValueType.Int,Int=match};args[2]=new(){Type=AtkValueType.Int,Int=1};

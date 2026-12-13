@@ -202,7 +202,8 @@ public sealed partial class Plugin
         {
             if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
             // Recheck only on first arrival. A missing receipt during active work must still stop the run.
-            if(run.Request.Action==SupplyAction.Prepare && !run.Gear.Started && VS.Review.Contains(cid))
+            if(run.Request.Action==SupplyAction.Prepare && !run.Gear.Started && VS.Review.Contains(cid) &&
+                !(VS.CanFitOwned(cid) && HasIdleGearTarget(run.Target)))
             {
                 run.ReviewHolds.Add(run.Target.Name);
                 NotePreparationHold(run.Target);

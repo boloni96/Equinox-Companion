@@ -158,20 +158,19 @@ public sealed partial class Plugin
             ImGui.PopID();
         }
     }
-    private IEnumerable<(string Key,int Job)> StarterSuggestions(string cid)
+    private (string Key,int Job)[] StarterSuggestions(string cid,Dictionary<string,int> pairs) =>
+        VS.Owners.TryGetValue(cid,out var owner) && VSnapshot(cid) is {} data
+            ? VentureSupplyPolicy.SuggestStarters(VS,cid,owner,data.Rows,pairs.GetValueOrDefault(cid)).ToArray() : [];
+    private void ApplyStarterSuggestions(IEnumerable<(string Key,int Job)> suggestions)
     {
-        if(!VS.Owners.TryGetValue(cid,out var owner) || VSnapshot(cid) is not {} data)yield break;
-        var assigned=data.Rows.Select(r=>r.Job>0?r.Job:VS.Prepare.GetValueOrDefault(VK(cid,r))).Where(j=>j>0).ToList();
-        foreach(var row in data.Rows)
+        foreach(var (key,job) in suggestions)
         {
-            string key=VK(cid,row);
-            if(row.Job!=0 || VS.Prepare.ContainsKey(key) || VS.HeldStarters.ContainsKey(key))continue;
-            int job=VentureSupplyPolicy.RecommendStarter(owner,data.Rows.Length,assigned);
-            if(job==0)yield break;
-            assigned.Add(job);
-            yield return (key,job);
+            if(!VS.Prepare.TryAdd(key,job))continue;
+            VS.HeldStarters.Remove(key);
+            ventureDirty=true;
         }
     }
+    private const string StarterHelp="10 retainers · 3 combat, 3 MIN, 3 BTN, 1 FSH. Two retainers · 1 combat and 1 gatherer, balancing MIN and BTN across this person's pairs. Existing classes and pending choices count. Locked roles stay blank. Run Recommend classes again after unlocking them.";
     private sealed class PreparationDraft
     {
         public string Person="";
@@ -182,7 +181,7 @@ public sealed partial class Plugin
             SetDaily?Daily:null,SetKeep?Keep:null,Recommend);
     }
     private static readonly string[] PreparationChoices=["No change","Enable","Disable"];
-    private void DrawPreparationBulk(SharedPerson person,bool own,SharedCharacter[] visible,int selectedCount,VentureDirectory directory)
+    private void DrawPreparationBulk(SharedPerson person,bool own,SharedCharacter[] visible,int selectedCount,VentureDirectory directory,Dictionary<string,int> pairs)
     {
         SameLineIfFits(ButtonWidth("Bulk settings…"));
         if(ImGui.SmallButton("Bulk settings…"))
@@ -222,7 +221,7 @@ public sealed partial class Plugin
             VentureCombo("Include in Auto Ventures",ref draft.Include,PreparationChoices,125);
             MarketHelp("Updates eligible retainers in the paired plans. Keeps assignments, plan progress and timers.");
             ImGui.Checkbox("Recommend classes for empty slots",ref draft.Recommend);
-            MarketHelp("Suggests a mix of available roles. Leaves blanks when only one role is available or its share is already filled.");
+            MarketHelp(StarterHelp);
             ImGui.Separator();
             ImGui.TextDisabled("Gear settings · per character on this client");
             VentureCombo("Auto buy and equip basic NPC gear",ref draft.Auto,PreparationChoices,125);
@@ -259,7 +258,7 @@ public sealed partial class Plugin
                     if(next.Withdraw)withdraw++;
                     if(next.Daily==0)uncapped++;
                 }
-                if(edit.Recommend)classes.AddRange(StarterSuggestions(c.Id));
+                if(edit.Recommend)classes.AddRange(StarterSuggestions(c.Id,pairs));
                 if(edit.Include is not {} include)continue;
                 var profiles=directory.For(c.Id);
                 eligible+=profiles.Count(p=>p.CanConfigure);
@@ -270,7 +269,8 @@ public sealed partial class Plugin
             ImGui.TextUnformatted($"After applying · {automatic} auto gear · {withdraw} can use retainer gil");
             if(uncapped>0)ImGui.TextColored(SupplyOrange,$"{uncapped} with auto gear and no daily cap.");
             if(edit.Include!=null)ImGui.TextUnformatted($"{eligible} eligible retainers · {orders.Count} will change");
-            if(edit.Recommend)ImGui.TextUnformatted($"{classes.Count} new class suggestions");
+            if(edit.Recommend)ImGui.TextWrapped($"{classes.Count} new class suggestions"+
+                string.Concat(classes.GroupBy(x=>x.Job).Select(g=>$" · {g.Count()} {VentureJob(g.Key)}")));
             ImGui.TextDisabled("Gear settings also apply before a scan.");
             if(edit.Include==true)ImGui.TextDisabled("Retainers without a known class stay unchanged.");
             if(ventureWatcher==person.Id)ImGui.TextColored(SupplyOrange,"Always ON will use the updated settings.");
@@ -279,7 +279,7 @@ public sealed partial class Plugin
             if(ImGui.Button($"Apply to {targets.Length} characters") && changed)
             {
                 foreach(var (cid,rules) in gear){VS.GearRules[cid]=rules;gearCooldown.Remove(cid);}
-                foreach(var (key,job) in classes)VS.Prepare[key]=job;
+                ApplyStarterSuggestions(classes);
                 foreach(var (key,order) in orders)VentureSet("o/"+key,order);
                 ventureDirty=true;
                 ventureStatus=$"{name} · gear settings updated for {gear.Count} characters · {orders.Count} retainers changed · {classes.Count} suggestions";
@@ -318,7 +318,7 @@ public sealed partial class Plugin
         if(ImGui.BeginPopup("Apply starter classes"))
         {
             ImGui.TextWrapped("Apply chosen starter classes and equip starter main hands? Existing classes stay intact. Characters with automatic vendor gear enabled can also buy missing pieces and equip approved upgrades.");
-            var (ready,awaitingReview)=VS.SplitPreparation(selected);
+            var (ready,awaitingReview)=VS.SplitPreparation(selected,HasIdleGearTarget);
             if(awaitingReview.Length>0)
             {
                 ImGui.TextColored(SupplyOrange,$"{awaitingReview.Length} skipped until verified");
@@ -326,7 +326,8 @@ public sealed partial class Plugin
                 ImGui.TextWrapped("Log in on each affected character and expand their row in Preparation to check the last transaction. Scanning is still available.");
             }
             foreach(var c in ready.Where(c=>GearRules(c.Id).Auto))
-                ImGui.TextWrapped(c.Name+" · NPC gear"+(GearRules(c.Id).Withdraw?" · retainer gil allowed":" · inventory gil only"));
+                ImGui.TextWrapped(VS.Review.Contains(c.Id)?c.Name+" · owned gear only · no purchases or class changes":
+                    c.Name+" · NPC gear"+(GearRules(c.Id).Withdraw?" · retainer gil allowed":" · inventory gil only"));
             ImGui.BeginDisabled(ready.Length==0);
             if(ImGui.Button($"Prepare ({ready.Length})")){RequestVentures(person,selected,action:SupplyAction.Prepare);ImGui.CloseCurrentPopup();}
             ImGui.EndDisabled();
@@ -335,7 +336,8 @@ public sealed partial class Plugin
         }
         ImGui.EndDisabled();
         var directory=VentureProfiles();
-        DrawPreparationBulk(person,own,group,selected.Length,directory);
+        var pairs=VentureSupplyPolicy.PairGatherers(VS,person.Characters.Select(c=>c.Id),VSnapshot);
+        DrawPreparationBulk(person,own,group,selected.Length,directory,pairs);
         ImGui.EndDisabled();
         ImGui.TextWrapped("1. Scan every retainer on selected characters.  2. Review gear and choose classes.  3. Prepare selected. Auto Ventures maintains enabled retainers when automatic gear is on.");
         foreach(var c in group)
@@ -375,17 +377,18 @@ public sealed partial class Plugin
                 if(owner!=null)
                 {
                     SameLineIfFits(180);
-                    bool mix=VentureSupplyPolicy.HasStarterMix(owner);
-                    ImGui.BeginDisabled(!mix);
-                    if(ImGui.SmallButton("Recommend classes"))
-                    {
-                        foreach(var (key,job) in StarterSuggestions(c.Id)){VS.Prepare[key]=job;ventureDirty=true;}
-                    }
+                    var suggestions=StarterSuggestions(c.Id,pairs);
+                    ImGui.BeginDisabled(suggestions.Length==0);
+                    if(ImGui.SmallButton("Recommend classes"))ApplyStarterSuggestions(suggestions);
                     ImGui.EndDisabled();
-                    MarketHelp("Suggests a mix of combat, miners, botanists and fishers. Leaves remaining slots blank.");
+                    MarketHelp(StarterHelp);
                     var emptyKeys=rows.Where(r=>r.Job==0).Select(r=>VK(c.Id,r)).ToArray();
-                    if(!mix && emptyKeys.Length>0)
-                        ImGui.TextColored(SupplyYellow,"No class mix available · choose individually or leave blank.");
+                    int blanks=emptyKeys.Count(k=>!VS.Prepare.ContainsKey(k));
+                    if(suggestions.Length>0 && blanks>0)
+                        ImGui.TextWrapped("Suggested · "+string.Join(" · ",suggestions.GroupBy(x=>x.Job).Select(g=>$"{g.Count()} {VentureJob(g.Key)}"))+
+                            (blanks>suggestions.Length?$" · {blanks-suggestions.Length} left blank":""));
+                    else if(blanks>0)
+                        ImGui.TextWrapped($"{blanks} left blank · unlock another planned class or choose manually.");
                     var held=emptyKeys.Where(VS.HeldStarters.ContainsKey).ToArray();
                     if(held.Length>0)
                     {
@@ -483,12 +486,15 @@ public sealed partial class Plugin
         ImGui.TextColored(SupplyOrange,"Unverified transaction · "+c.Name);
         if(VS.ReviewDetails.TryGetValue(c.Id,out var detail))ImGui.TextWrapped(detail);
         else ImGui.TextWrapped("No saved details. Check the last gear or supply action in the game.");
+        if(VS.PendingFits.TryGetValue(c.Id,out var fit))ImGui.TextWrapped("Check the gear move as well · "+fit);
+        if(VS.CanFitOwned(c.Id))
+            ImGui.TextWrapped("Owned gear only. Enabled retainers can use matching pieces from bags or the Armoury Chest once idle. Purchases, withdrawals and class changes stay on hold.");
         if(CurrentSharedCharacter()?.Id!=c.Id || !Player.IsLoaded || c.ContentId!=Player.ContentId.ToString())
         {
             ImGui.TextWrapped("Log in on "+c.Name+" to verify items and balances here.");
             return;
         }
-        ImGui.TextWrapped("Check your items and balances before allowing preparation and purchases again.");
+        ImGui.TextWrapped("Check your items and balances before allowing purchases and full preparation again.");
         if(!VentureBusy && ImGui.SmallButton("I verified my items and balances"))
         {
             SupplyVerified(c.Id);

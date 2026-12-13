@@ -67,6 +67,41 @@ internal static class VentureGearTests
             !VentureGearPolicy.Receipt(10000,10000,2523,2,3) &&
             !VentureGearPolicy.Receipt(10000,7477,2523,2,2),"one new piece and exact gil even with pre-existing copies");
         Console.WriteLine("PASS vendor category, level band, navigation retry and Steel Sallet receipt");
+        var sallet=first with{Item=2753,Price=2523,Level=30,Ilvl=30};
+        var body=first with{Item=1111,Slot=3,Price=2400,Ilvl=35};
+        var owned=new Dictionary<uint,int>{{2753,1}};
+        var fromBags=VentureGearPolicy.Plan(new(60,0,0,false),worn,[sallet,body],30,owned,ownedOnly:true);
+        Check(fromBags is [{Buy:false,Offer.Item:2753}] && owned[2753]==0 &&
+            VentureGearPolicy.Plan(need,worn,[sallet],30,owned,ownedOnly:true).Length==0,
+            "one owned sallet covers only one retainer without purchasing the rest of a set");
+        owned[2753]=1;
+        Check(VentureGearPolicy.Plan(need,[worn[1] with{Protected=true}],[sallet],30,owned,true).Length==0 &&
+            VentureGearPolicy.Plan(need,worn,[sallet],29,owned,true).Length==0 && owned[2753]==1,
+            "owned gear still checks protection and level");
+        var away=new VentureRetainer("1","Test",5,30,51,200);
+        Check(!VentureGearPolicy.MayInspect(away,false,100) && !VentureGearPolicy.MayInspect(away,true,200) &&
+            VentureGearPolicy.MayInspect(away,false,200) && !VentureGearPolicy.CanEquip(away.Task,away.Task) &&
+            !VentureGearPolicy.CanEquip(0,away.Task) && !VentureGearPolicy.CanEquip(away.Task,0) &&
+            VentureGearPolicy.CanEquip(0,0),"wait until collection and verify live venture before equipping");
+        var holds=new VentureSupplies();
+        holds.Review.Add("pair");
+        Check(!holds.CanFitOwned("pair"),"old receipt does not enable automatic gear");
+        holds.GearRules["pair"]=rules;
+        SharedCharacter[] pair=[new("pair","Character","World","DC","Region","ALT",[])];
+        Check(holds.CanFitOwned("pair") && holds.SplitPreparation(pair,c=>false).Ready.Length==0 &&
+            holds.SplitPreparation(pair,c=>true).Ready.Length==1,"a held character needs a real idle gear target for preparation");
+        holds.BeginOwnedFit("pair","Equip");
+        var interrupted=holds.Copy();
+        holds.PendingFits.Remove("pair");
+        Check(!interrupted.CanFitOwned("pair") && holds.CanFitOwned("pair") && holds.Review.Contains("pair"),
+            "a missing move receipt prevents retries and a confirmed move keeps the purchase hold");
+        holds.EndReview("pair");
+        holds.BeginReview("pair","Withdraw");
+        Check(!holds.CanFitOwned("pair"),"do not bypass pending transfers");
+        holds.EndReview("pair");
+        holds.BeginReview("pair","Vendor",vendor:true);
+        Check(holds.Copy().CanFitOwned("pair"),"only vendor and legacy holds permit owned equipment");
+        Console.WriteLine("PASS owned gear, retained purchase holds and waiting for idle retainers");
         var local=new VentureSupplies();local.GearRules["first"]=rules;
         var copy=local.Copy();copy.GearRules.Clear();
         Check(local.GearRules.Count==1 && !local.GearRules.ContainsKey("second"),"character permissions do not leak");

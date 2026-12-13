@@ -120,7 +120,10 @@ public sealed partial class Plugin
         if(inv==null || !RetrieverActive(ulong.Parse(row.Id)) || !VisibleFollowAddon("SelectString"))return false;
         var target=inv->GetInventoryContainer(InventoryType.RetainerEquippedItems);
         if(target==null || !target->IsLoaded || target->Size<13 || target->Items==null)return false;
-        if(row.Task!=0 || row.Job!=job.Row.Job || row.Level<job.Row.Level)
+        var manager=RetainerManager.Instance();
+        var active=manager==null || !manager->IsReady?null:manager->GetActiveRetainer();
+        if(active==null || active->RetainerId!=ulong.Parse(row.Id))return false;
+        if(!VentureGearPolicy.CanEquip(row.Task,active->VentureId) || row.Job!=job.Row.Job || row.Level<job.Row.Level)
             throw new InvalidOperationException("Retainer changed before equipping.");
         if(b.Moving is {} moved)
         {
@@ -129,7 +132,13 @@ public sealed partial class Plugin
             if(stock==null || bag==null || !bag->IsLoaded || bag->Items==null || bag->Size<=b.Slot)return false;
             if(target->Items[moved.Offer.Slot].ItemId!=moved.Offer.Item ||
                 bag->Items[b.Slot].ItemId!=moved.Old.Item)return false;
-            SupplyVerified(cid);
+            if(b.OwnedOnly)
+            {
+                if(!VS.PendingFits.Remove(cid))throw new InvalidOperationException("Missing gear verification.");
+                ventureDirty=true;
+                SaveConfiguration();
+            }
+            else SupplyVerified(cid);
             VentureNote(run.Target.Name,row.Name+" · equipped "+SearchItemName(moved.Offer.Item));
             b.Index++;b.Moving=null;
             CaptureVentures(run.Target,now);
@@ -150,13 +159,21 @@ public sealed partial class Plugin
         var before=reading.FirstOrDefault(x=>x.Slot==offer.Slot);
         if(before!=change.Old || before.Protected || sets.Contains(offer.Item) || SupplyReserved(offer.Item) ||
             !inventory.TryGetValue(offer.Item,out var slots) || slots.Count==0 ||
-            !VendorPieces(row.Job).Contains(offer) || row.Level<offer.Level || VS.Review.Contains(cid) ||
+            !VendorPieces(row.Job).Contains(offer) || row.Level<offer.Level ||
+            (b.OwnedOnly ? change.Buy || !VS.CanFitOwned(cid) : VS.Review.Contains(cid)) ||
             offer.TwoHand && target->Items[1].ItemId!=0)
             throw new InvalidOperationException("Gear or protection changed. Check "+row.Name+" before continuing.");
         (b.Bag,b.Slot)=slots[0];
         // A single swap keeps the old piece. Require receipts at both ends before another move.
         b.Moving=change;
-        SupplyPending(cid,$"Equip {SearchItemName(offer.Item)} on {row.Name}");
+        var action=$"Equip {SearchItemName(offer.Item)} on {row.Name}";
+        if(b.OwnedOnly)
+        {
+            VS.BeginOwnedFit(cid,action);
+            ventureDirty=true;
+            SaveConfiguration();
+        }
+        else SupplyPending(cid,action);
         b.Changed=now;
         run.Deadline=now.AddSeconds(35);
         inv->MoveItemSlot(b.Bag,b.Slot,InventoryType.RetainerEquippedItems,(ushort)offer.Slot);
