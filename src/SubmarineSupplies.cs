@@ -58,11 +58,14 @@ public readonly record struct FleetChestStockView(int Pages, int Tanks, int Kits
 
 public static class VoyageBudget
 {
-    // Rotate through the fleet in roster order. Reserve one full service for
-    // each vessel at the start of each block of voyages assigned to that vessel.
     public static int Count(IReadOnlyList<(int Fuel, int Repair)> costs, int fuel, int kits, int interval)
+        => Count(costs.Select(c => new VesselBudget(c.Fuel, [new(c.Repair, interval, 0)])).ToArray(), fuel, kits);
+
+    // Rotate in roster order. Each component has its own first repair and cycle.
+    public static int Count(IReadOnlyList<VesselBudget> costs, int fuel, int kits)
     {
-        if (costs.Count == 0 || costs.Any(c => c.Fuel <= 0 || c.Repair <= 0) || interval < 1 || fuel < 0 || kits < 0) return 0;
+        if (costs.Count == 0 || fuel < 0 || kits < 0 || costs.Any(c => c.Fuel <= 0 || c.Parts.Length == 0 ||
+            c.Parts.Any(p => p.Kits <= 0 || p.Interval < 1 || p.Remaining < 0))) return 0;
         int low = 0, high = fuel / costs.Min(c => c.Fuel);
         while (low < high)
         {
@@ -72,7 +75,7 @@ public static class VoyageBudget
             {
                 long voyages = count / costs.Count + (i < count % costs.Count ? 1 : 0);
                 tanks += voyages * costs[i].Fuel;
-                repairs += ((voyages + interval - 1) / interval) * costs[i].Repair;
+                foreach (var part in costs[i].Parts) repairs += part.Cost(voyages);
             }
             if (tanks <= fuel && repairs <= kits) low = count;
             else high = count - 1;

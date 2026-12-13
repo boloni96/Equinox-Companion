@@ -126,7 +126,8 @@ public sealed partial class Plugin
             }
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Auto Submarines uses Dive Credits and four Shark-class parts from the character’s bags for an unlocked slot. New vessels use Level up + unlock.");
             ImGui.TextWrapped("Reserve reminders for recorded fleets");
-            DrawCommittedInteger("Estimated voyages per full repair",config.FleetVoyagesPerRepair,1,100,v=>config.FleetVoyagesPerRepair=v);
+            ImGui.TextWrapped("Automatic repair estimates · learned per submarine, build and route");
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Companion measures each part over the last 8 usable voyages on this client.\nWhile learning, the forecast allows one repair per unmeasured part per voyage.\nHover over Est. voyages for the planned routes. Actual repairs still wait for a broken part.");
             DrawCommittedInteger("Ceruleum reserve",config.SubmarineFuelReserve,1,100000,v=>config.SubmarineFuelReserve=v);
             DrawCommittedInteger("Repair-kit reserve",config.SubmarineRepairReserve,1,100000,v=>config.SubmarineRepairReserve=v);
             DrawCommittedInteger("Free inventory slots reserve",config.SubmarineSpaceReserve,1,140,v=>config.SubmarineSpaceReserve=v);
@@ -285,6 +286,13 @@ public sealed partial class Plugin
                                 if(live is not null)
                                 {
                                     if(ImGui.IsItemHovered())ImGui.SetTooltip("Workshop part IDs: "+string.Join(", ",live.Parts));
+                                    if (live.Route.Any(id => id != 0))
+                                    {
+                                        var estimate = config.FleetWear.Forecast(c.FcId, live.Slot, live.RegisterTime,
+                                            live.Parts, live.Route.Select(id => (uint)id).ToArray(), live.ReturnTime);
+                                        ImGui.TextWrapped("Last recorded route · " + RepairEstimate(estimate));
+                                        if (ImGui.IsItemHovered()) ImGui.SetTooltip(RepairDetail(estimate));
+                                    }
                                     DrawSubmarineRoute(live.Route.Select(id=>(int)id));
                                 }
                                 if(saved is not null)

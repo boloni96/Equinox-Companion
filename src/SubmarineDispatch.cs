@@ -734,6 +734,7 @@ public sealed partial class Plugin
                     {
                         if (fleetSceneArmed) ResetWorkshopCutscene();
                         run.Sent++;
+                        CaptureFleetWear(run, now);
                         RefreshFleetBudget(now);
                         RecordFleetAccess(run.Fc, launch: true);
                         var actual = v.CurrentExplorationPoints.ToArray().Where(id => id > 0).Select(id => (uint)id).ToArray();
@@ -774,6 +775,7 @@ public sealed partial class Plugin
                     && FleetBagsLoaded() && !EventExchangeHasSpace(1) && PrepareRewardSpace(run,run.Incoming,now,rejected:true))return;
                 if (report == null && menu != null){
                     if (!FleetBagsLoaded()) return;
+                    CaptureFleetWear(run, now, collected: true);
                     ConfirmBagRewards(run);
                     run.Collected.Add(run.Vessel);
                     if(!run.SupplyPlanned)
@@ -886,6 +888,7 @@ public sealed partial class Plugin
             {
                 if (run.ReportReturn > 0)
                 {
+                    CaptureFleetWear(run, now, collected: true);
                     var receipt = $"{run.Fc}/{active->RegisterTime}/{run.Vessel}/{run.ReportReturn}";
                     if (!config.VoyageLootReports.Any(x => x.Receipt == receipt))
                     {
@@ -981,6 +984,7 @@ public sealed partial class Plugin
                     return;
                 }
 
+                CaptureFleetWear(run, now, launching: true);
                 ResetWorkshopCutscene();
                 fleetSceneArmed = true;
                 run.DepartureSent = now;

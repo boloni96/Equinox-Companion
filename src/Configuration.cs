@@ -87,10 +87,12 @@ public sealed class Configuration : IPluginConfiguration
         // Published observation/roster records are immutable. Copy their mutable list
         // containers, but do not serialize the large history on the game's thread.
         var small=(Configuration)MemberwiseClone();
+        small.FleetWear=new();
         small.VentureBooks=[];small.SavedFcAccess=[];small.TestingByPairing=[];small.MarketJournal=new();small.OrganizerInventories=[];
         small.AdventureRounds=[];small.CachedAdventures=[];small.SharedRoster=null;small.Discoveries=[];small.Houses=[];
         small.Planting=[];small.Tending=[];small.SentEvents=[];small.RetrievalPresets=[];
         var copy=System.Text.Json.JsonSerializer.Deserialize<Configuration>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(small))!;
+        copy.FleetWear=FleetWear.Snapshot();
         copy.OrganizerInventories=OrganizerInventories.Select(r=>r with {Slots=r.Slots.ToArray()}).ToList();
         copy.RetrievalPresets=RetrievalPresets.Select(p=>p with {Items=p.Items.ToArray(),RecipeChoices=p.RecipeChoices is null?null:new(p.RecipeChoices),SendCategories=p.SendCategories?.ToArray(),Entrust=p.Entrust is {} e?new(new(e.Keep),new(e.CategoryKeep),e.Protected.ToArray()):null}).ToList();
         copy.VentureBooks=VentureBooks.ToDictionary(e=>e.Key,e=>e.Value.Snapshot());
@@ -184,7 +186,7 @@ public sealed class Configuration : IPluginConfiguration
     public Dictionary<string,FleetAccess> FleetAccessRecords { get; set; } = new();
     public Dictionary<string,FleetChestPage> FleetChestPages { get; set; } = new();
     public Dictionary<string,byte[]> FleetUnlockedSectors { get; set; } = new();
-    public int FleetVoyagesPerRepair { get; set; } = 1;
+    public SubmarineWear FleetWear { get; set; } = new();
     public bool NotifySubmarines { get; set; } = true;
     public bool NotifyGardenCare { get; set; } = true;
     public bool NotifyHouseEntries { get; set; }

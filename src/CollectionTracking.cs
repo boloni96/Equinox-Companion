@@ -159,12 +159,14 @@ public sealed partial class Plugin
         for(var part=0;part<4;part++){var item=container->GetInventorySlot(index*5+part);if(item==null||item->ItemId==0)return null;repair|=item->Condition==0;}
         return repair;
     }
-    private unsafe int[]? ReadSubmarineStains(int index, ushort[] parts)
+    private unsafe int[]? ReadSubmarineStains(int index, ushort[] parts, out int[]? condition)
     {
+        condition=null;
         var inventory=InventoryManager.Instance();if(inventory==null)return null;
         var container=inventory->GetInventoryContainer(InventoryType.HousingInteriorPlacedItems2);
         if(container==null||!container->IsLoaded||container->Size<index*5+4)return null;
         var stains=new int[4];
+        var health=new int[4];
         for(var part=0;part<4;part++)
         {
             var item=container->GetInventorySlot(index*5+part);
@@ -173,9 +175,38 @@ public sealed partial class Plugin
             // Never borrow colours from unrelated or not-yet-loaded equipment.
             if(definition is null||definition.Value.AdditionalData.RowId!=parts[part])return null;
             stains[part]=item->GetStain(0);
+            health[part]=item->Condition;
         }
+        condition=health;
         return stains;
     }
+
+    private unsafe SubmarineDetails? ReadWorkshopVessel(string fc, int slot, DateTimeOffset now,
+        string? expectedName = null, long collected = 0, bool launching = false)
+    {
+        var manager = HousingManager.Instance();
+        if (manager == null || manager->WorkshopTerritory == null || slot is < 0 or > 3) return null;
+        ref var s = ref manager->WorkshopTerritory->Submersible.Data[slot];
+        if (s.RegisterTime == 0 || s.RankId == 0 || string.IsNullOrWhiteSpace(s.NameString) ||
+            (expectedName != null && s.NameString != expectedName)) return null;
+        ushort[] parts = [s.HullId, s.SternId, s.BowId, s.BridgeId];
+        var route = s.CurrentExplorationPoints.ToArray();
+        var stains = ReadSubmarineStains(slot, parts, out var health);
+        if (health != null && config.FleetWear.Observe(fc, slot, s.RegisterTime, parts,
+            route.Select(id => (uint)id).ToArray(), s.ReturnTime, health, now.ToUnixTimeSeconds(), collected, launching))
+        {
+            voyageBudgetText.Clear();
+            SaveConfiguration();
+        }
+        return new(slot, s.NameString, s.RankId, s.ReturnTime, s.RegisterTime, parts, route,
+            health?.Contains(0) ?? ReadSubmarineRepair(slot), stains);
+    }
+
+    // Auto Submarines must capture these transitions even with activity sync off.
+    private void CaptureFleetWear(FleetRun run, DateTimeOffset now, bool collected = false, bool launching = false)
+        => ObserveSafely("submarine wear", () => ReadWorkshopVessel(run.Fc, run.VesselSlot, now,
+            run.Vessel, collected ? run.ReportReturn : 0, launching));
+
     private unsafe void ObserveActivities(DateTimeOffset now)
     {
         if (!config.SyncActivities) return;
@@ -194,9 +225,7 @@ public sealed partial class Plugin
         var subs = new List<SubmarineDetails>();
         for (var i=0;i<4;i++)
         {
-            ref var s = ref manager->WorkshopTerritory->Submersible.Data[i];
-            if (s.RegisterTime == 0 || s.RankId == 0 || string.IsNullOrWhiteSpace(s.NameString)) continue;
-            subs.Add(new(i,s.NameString,s.RankId,s.ReturnTime,s.RegisterTime,[s.HullId,s.SternId,s.BowId,s.BridgeId],s.CurrentExplorationPoints.ToArray(),ReadSubmarineRepair(i),ReadSubmarineStains(i,[s.HullId,s.SternId,s.BowId,s.BridgeId])));
+            if (ReadWorkshopVessel(fcId, i, now) is { } vessel) subs.Add(vessel);
         }
         // An unloaded panel is not evidence that all vessels have been deleted.
         if (subs.Count > 0) KeepDiscovery(new(Guid.NewGuid().ToString("N"), "submarines.observed", now, actor, null, Voyage: new(fcId,subs.ToArray(),1 + SubmarineVoyagePolicy.SlotSectors.Count(HousingManager.IsSubmarineExplorationExplored),config.FleetUnlockedSectors.GetValueOrDefault(fcId)?.Select(id=>(int)id).ToArray())));

@@ -15,6 +15,27 @@ public sealed partial class Plugin
     private SubmarineDisplayIndex? budgetIndex;
     private readonly Dictionary<string,uint[]> budgetRoutes = new();
     private readonly Dictionary<string,(DateTimeOffset Until,(string Text,string Tip) Budget)> voyageBudgetText = new();
+
+    private static string RepairEstimate(PartService[] parts)
+    {
+        var known = parts.Where(p => p.Samples > 0).ToArray();
+        if (known.Length == 0) return "Learning · awaiting a measured voyage";
+        int min = known.Min(p => p.Interval), max = known.Max(p => p.Interval);
+        string range = min == max ? $"{min}" : $"{min}–{max}";
+        return $"{range} {(max == 1 ? "voyage" : "voyages")} per part from full" +
+            (known.Length < 4 ? $" · learning {4 - known.Length} more" : "");
+    }
+
+    private static string RepairDetail(PartService[] parts)
+    {
+        string[] names = ["Hull", "Stern", "Bow", "Bridge"];
+        return string.Join("\n", parts.Select((p, i) => p.Samples == 0
+            ? $"{names[i]} · learning · budget one repair per voyage"
+            : $"{names[i]} · {p.Interval} from full · " +
+              (p.Remaining is int left ? $"{left} more launches before repair" : "condition unverified") +
+              $" · {p.Samples} measured {(p.Samples == 1 ? "voyage" : "voyages")}"));
+    }
+
     private void DrawCharacterVoyageBudget(SharedCharacter character, SubmarineDisplayIndex index, SubmarineSupplyView? bags,
         SharedVoyage? observed, SharedCachedVoyage? cache)
     {
@@ -64,7 +85,7 @@ public sealed partial class Plugin
             ? (bits == 0 ? "none" : "tabs " + string.Join(", ", Enumerable.Range(0,5).Where(i => (bits & (1 << i)) != 0).Select(i => i+1)))
             : "unverified · forecast assumes access to recorded tabs");
         (string, string) Pending(string why,string? shortReason=null) => (chest + "\nEstimate pending · "+(shortReason??why), coverage + "\n" + why);
-        var costs = new List<(int Fuel,int Repair)>();
+        var costs = new List<VesselBudget>();
         var assumptions = new List<string>();
         var names = (observed?.Submarines.Select(s => s.Name) ?? []).Union(cache?.Data.Submarines.Select(s => s.Name) ?? []);
         var remote=config.SharedRoster?.Voyages?.FirstOrDefault(v=>v.FcId==character.FcId)?.UnlockedSectors;
@@ -117,20 +138,23 @@ public sealed partial class Plugin
                 if (route.Length == 0 && available == 0) return (chest + "\nEst. voyages: 0 · no recorded tanks", coverage);
                 if (route.Length == 0) return Pending($"{name} · {mode}: no feasible route with the recorded build, sectors and fuel.");
             }
-            int fuel = 0, repair = 0;
+            int fuel = 0;
+            var repair = new int[4];
             foreach (uint id in route)
             {
                 var cost = DataManager.GetExcelSheet<SubmarineExploration>().GetRowOrDefault(id)?.CeruleumTankReq ?? 0;
                 if (cost <= 0) return Pending($"Unknown sector cost for {name}.");
                 fuel += cost;
             }
-            foreach (uint id in parts)
+            for (int i = 0; i < parts.Length; i++)
             {
-                var cost = DataManager.GetExcelSheet<SubmarinePart>().GetRowOrDefault(id)?.RepairMaterials ?? 0;
+                var cost = DataManager.GetExcelSheet<SubmarinePart>().GetRowOrDefault(parts[i])?.RepairMaterials ?? 0;
                 if (cost <= 0) return Pending($"Unknown repair cost for {name}.");
-                repair += cost;
+                repair[i] = cost;
             }
-            costs.Add((fuel, repair));
+            var services = config.FleetWear.Forecast(character.FcId, live?.Slot ?? -1,
+                live?.RegisterTime ?? 0, parts, route, live?.ReturnTime ?? 0, repair);
+            costs.Add(new(fuel, services));
             if(mode=="Level up + unlock")
             {
                 if(!route.Any(id=>SubmarineVoyagePolicy.CurrentUnlockTargets(id,(uint)rank,b=>unlocked.Contains(b),child=>Sector(child).RankReq).Any()))
@@ -144,16 +168,19 @@ public sealed partial class Plugin
                 else if(partialMap) mode="Leveling estimate · FC map unrecorded";
             }
             assumptions.Add($"{name} · {mode} · {string.Join(" → ", route.Select(id => Sector(id).Location.ToString()))} · {fuel} C.T");
+            assumptions.Add(RepairEstimate(services) + "\n" + RepairDetail(services));
 
         }
         if (costs.Count == 0) return Pending("Select a voyage mode for a submarine to estimate launches.");
         if (bags?.Ceruleum is not int carriedFuel || bags.RepairKits is not int carriedKits)
             return Pending("Character inventory has not been recorded.");
-        var interval = Math.Clamp(config.FleetVoyagesPerRepair, 1, 100);
-        var count = VoyageBudget.Count(costs, carriedFuel + tanks, carriedKits + kits, interval);
+        var count = VoyageBudget.Count(costs, carriedFuel + tanks, carriedKits + kits);
+        int learned = costs.Count(c => c.Parts.All(p => p.Samples > 0));
+        string progress = learned == costs.Count ? " · measured wear" : $" · wear learned {learned}/{costs.Count}";
         string basis = stock.Pages == 0 ? " · bags only" : stock.Pages < 5 ? $" · {stock.Pages}/5 FC tabs" : "";
-        return (chest + $"\nEst. voyages: {count:N0}{basis}{(partialMap?" · partial map":"")}",
+        return (chest + $"\nEst. voyages: {count:N0}{basis}{(partialMap?" · partial map":"")}{progress}",
             coverage + $"\nBags + recorded FC tabs: {carriedFuel+tanks:N0} ceruleum tanks and {carriedKits+kits:N0} repair kits."
-            + $"\n{costs.Count} individual launches per round use {costs.Sum(c => c.Fuel)} tanks. Budget {costs.Sum(c => c.Repair)} kits per {interval} round(s) for full repairs.\n" + string.Join("\n", assumptions) + "\nProjection repeats these routes at current ranks and unlocks.");
+            + $"\n{costs.Count} launches per round use {costs.Sum(c => c.Fuel)} tanks. Repairs are estimated separately for each part.\n" +
+            string.Join("\n", assumptions) + "\nProjection repeats these routes at current ranks and unlocks.");
     }
 }
