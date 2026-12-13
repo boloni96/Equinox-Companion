@@ -83,16 +83,26 @@ public sealed partial class Plugin
  {
   var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(config.PairingKey)));
   var old=config.CachedAdventures;
-  if(config.AdventurePairingHash==hash&&old.Length==adventureBoards.Length&&old.Zip(adventureBoards).All(x=>x.First.Id==x.Second.Id&&x.First.Revision==x.Second.Revision&&x.First.Index==x.Second.Index)&&config.SelectedAdventure==adventureSelected)return;
+  if(config.AdventurePairingHash==hash&&old.Length==adventureBoards.Length&&old.Zip(adventureBoards).All(x=>ReferenceEquals(x.First,x.Second))&&config.SelectedAdventure==adventureSelected)return;
   config.AdventurePairingHash=hash;config.CachedAdventures=adventureBoards;config.SelectedAdventure=adventureSelected;SaveConfiguration();
  }
  private readonly UiProjectionCache<AdventureProgress> adventureProgress=new(maxAgeMs:0);
+ private readonly UiProjectionCache<(int Open,int Total,int Next)> adventureFashionWork=new(maxAgeMs:0);
  private void DrawAdventureTotal(AdventureBoard board)=>MeasureWork("Adventure: summary",()=>DrawAdventureTotalMeasured(board));
  private void DrawAdventureTotalMeasured(AdventureBoard board)
  {
   var progress=adventureProgress.Get(board,"",Environment.TickCount64,()=>AdventureProgress.Count(board));
   ImGui.ProgressBar(progress.Total==0?0:(float)progress.Done/progress.Total,new Vector2(-1,ImGui.GetFrameHeight()),$"{progress.Done} / {progress.Total} done");
   if(ImGui.IsItemHovered())ImGui.SetTooltip(board.Title+"\nCompleted activities in the displayed account selection. Shared activities count once.\n"+$"{progress.StopsDone} / {progress.Stops} stops complete. Visiting a stop does not complete its activities.");
+  var fashion=adventureFashionWork.Get(board,"",Environment.TickCount64,()=>AdventurePolicy.FashionWork(board));
+  if(fashion.Total==0)return;
+  ImGui.TextUnformatted($"Fashion Report · {fashion.Open} open of {fashion.Total}");
+  if(fashion.Next>=0 && fashion.Next!=board.Index)
+  {
+   SameLineIfFits(ButtonWidth("Next unfinished"));
+   if(ImGui.SmallButton("Next unfinished"))AdventureAction(board,fashion.Next);
+   if(ImGui.IsItemHovered())ImGui.SetTooltip("Show "+AdventureText(board.Stops[fashion.Next].Title)+" on this client. No travel or changes to progress.");
+  }
  }
  private void DrawAdventureNavigation(AdventureBoard board,float width)
  {
@@ -125,7 +135,7 @@ public sealed partial class Plugin
  private AdventureBoard FilterAdventure(AdventureBoard board)
  {
   if(adventureFilterAll)return board;
-  var key=string.Join(",",adventureFilterAccounts.Order());
+  var key=adventureFilterPerson+"|"+string.Join(",",adventureFilterAccounts.Order());
   if(ReferenceEquals(board,adventureFilterSource)&&ReferenceEquals(config.SharedRoster,adventureFilterRoster)&&key==adventureFilterKey)return adventureFilterBoard!;
   var ids=AdventureFilterCharacters();var characters=(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters).ToArray();
   var selected=board.Stops.Select((stop,index)=>(stop,index)).Where(x=>x.stop.CharacterIds?.Any(ids.Contains)==true).ToArray();
@@ -168,7 +178,7 @@ public sealed partial class Plugin
  }
  private bool DrawAdventureStepsHeader(AdventureTask[] tasks)
  {
-  ImGui.SetNextItemOpen(false,ImGuiCond.Once);
+  ImGui.SetNextItemOpen(tasks.Any(t=>!t.Done && AdventurePolicy.IsFashion(t)),ImGuiCond.Once);
   return ImGui.CollapsingHeader($"{tasks.Count(t=>t.Done)} / {tasks.Length} confirmed · Steps###confirmed-steps");
  }
  private void DrawAdventureHouseControls(AdventureStop stop)

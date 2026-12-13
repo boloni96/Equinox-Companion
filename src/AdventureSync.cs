@@ -61,10 +61,49 @@ public static class AdventurePolicy
   if(houseId.Length>0){var eligible=characters.Where(c=>c.Houses.Any(h=>h.Id==houseId)).ToArray();var owner=eligible.FirstOrDefault(c=>c.Houses.Any(h=>h.Id==houseId&&string.Equals(h.OwnerName.Trim(),c.Name.Trim(),StringComparison.OrdinalIgnoreCase)));return owner?.Id??eligible.FirstOrDefault()?.Id??"";}
   return characters.FirstOrDefault(c=>task.Group.StartsWith(c.Name+" · ",StringComparison.Ordinal)||task.Group==c.Name)?.Id??"";
  }
+ // Journal may project new duties or scores without changing the saved route revision.
+ // Keep stable board identities on unchanged polls so the window can reuse its layout.
+ private static bool SameChecklist(AdventureBoard a,AdventureBoard b)
+ {
+  if(ReferenceEquals(a,b))return true;
+  if(a.Generation!=b.Generation || a.Revision!=b.Revision || a.Protocol!=b.Protocol ||
+     a.RoundAt!=b.RoundAt || a.Stops.Length!=b.Stops.Length)return false;
+  for(int i=0;i<a.Stops.Length;i++)
+  {
+   var s=a.Stops[i];var t=b.Stops[i];
+   if(ReferenceEquals(s,t))continue;
+   if(s.Title!=t.Title || s.Subtitle!=t.Subtitle || s.World!=t.World || s.HouseId!=t.HouseId ||
+      s.Batch!=t.Batch || s.Tasks.Length!=t.Tasks.Length ||
+      !(s.CharacterIds??[]).SequenceEqual(t.CharacterIds??[]))return false;
+   for(int j=0;j<s.Tasks.Length;j++)
+   {
+    var x=s.Tasks[j];var y=t.Tasks[j];
+    if(x.Id!=y.Id || x.Done!=y.Done || x.CanCheck!=y.CanCheck || x.ServerConfirmed!=y.ServerConfirmed ||
+       x.Status!=y.Status || x.Label!=y.Label || x.Group!=y.Group ||
+       x.Rule?.Kind!=y.Rule?.Kind || x.Rule?.Cid!=y.Rule?.Cid)return false;
+   }
+  }
+  return true;
+ }
+ public static (int Open,int Total,int Next) FashionWork(AdventureBoard board)
+ {
+  int open=0,total=0,first=-1,next=-1;
+  for(int i=0;i<board.Stops.Length;i++)
+   foreach(var task in board.Stops[i].Tasks)
+   {
+    if(!IsFashion(task))continue;
+    total++;
+    if(task.Done)continue;
+    open++;
+    if(first<0)first=i;
+    if(i>board.Index && next<0)next=i;
+   }
+  return (open,total,next>=0?next:first);
+ }
  public static AdventureBoard[] Reconcile(AdventureBoard[] current,AdventureBoard[] incoming,bool partial)
  {
   var old=current.ToDictionary(b=>b.Id);
-  var next=incoming.Select(b=>old.TryGetValue(b.Id,out var previous)&&previous.Generation==b.Generation&&previous.Revision==b.Revision&&previous.Protocol==b.Protocol?previous:b).ToArray();
+  var next=incoming.Select(b=>old.TryGetValue(b.Id,out var previous)&&SameChecklist(previous,b)?previous:b).ToArray();
   if(partial){var updates=next.ToDictionary(b=>b.Id);return current.Select(b=>updates.GetValueOrDefault(b.Id)??b).Concat(next.Where(b=>!old.ContainsKey(b.Id))).ToArray();}
   return current.Length==next.Length&&current.Zip(next).All(pair=>ReferenceEquals(pair.First,pair.Second))?current:next;
  }

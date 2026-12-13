@@ -77,7 +77,8 @@ public sealed partial class Plugin
             else if(data.Free<2 && state==VentureState.Complete)warning="Low inventory space";
             else if(order.Mode==VentureMode.Level)
             {
-                if(data.Tokens==0)warning="No Ventures";
+                if(AtOwnerCap(id,row))warning="At character level cap";
+                else if(data.Tokens==0)warning="No Ventures";
             }
             else if(NextVenture(id,row,order) is {} next)
             {
@@ -292,9 +293,12 @@ public sealed partial class Plugin
             if(rows.Length==0)ImGui.TextWrapped("Open the retainer list at a bell to record this character.");
             else
             {
-                if(rows.Any(x=>!x.Profile.Recorded))
+                bool verify=rows.Any(x=>x.Profile.NeedsBell && x.Order.Enabled);
+                if(verify)
+                    ImGui.TextWrapped("Auto Ventures will verify enabled retainers at the bell before dispatch.");
+                else if(rows.Any(x=>!x.Profile.Recorded))
                     ImGui.TextWrapped("Open the retainer list to verify missing jobs and timers.");
-                if(rows.Any(x=>x.Profile.Recorded))
+                if(verify || rows.Any(x=>x.Profile.Recorded))
                 {
                     ImGui.BeginDisabled(!own||VentureBusy);
                     if(ImGui.SmallButton("Start character run"))RequestVentures(person,[c]);

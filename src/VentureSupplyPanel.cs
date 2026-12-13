@@ -204,20 +204,37 @@ public sealed partial class Plugin
             ImGui.EndPopup();
         }
         ImGui.EndDisabled();ImGui.EndDisabled();
-        ImGui.TextWrapped("Scan at a bell first. Choose classes, check starter gear, then prepare. Further upgrades are manual. Use Level up in Retainers to train to the character’s own level.");
+        ImGui.TextWrapped("Select characters for Scan / Prepare. Expand a character to include retainers in Auto Ventures. Change assignments in Retainers. Gear upgrades are manual.");
+        var directory=VentureProfiles();
         foreach(var c in group)
         {
             ImGui.PushID(c.Id);
             var data=VSnapshot(c.Id);
             var owner=VS.Owners.GetValueOrDefault(c.Id);
             bool member=prepMembers.Contains(c.Id);
-            if(ImGui.Checkbox("##select",ref member)){if(member)prepMembers.Add(c.Id);else prepMembers.Remove(c.Id);}
-            ImGui.SameLine();
+            ImGui.BeginDisabled(!own||VentureBusy);
+            if(ImGui.Checkbox("Select for Scan / Prepare",ref member)){if(member)prepMembers.Add(c.Id);else prepMembers.Remove(c.Id);}
+            ImGui.EndDisabled();
+            MarketHelp("Only selects this character for the Scan selected and Prepare selected buttons.");
+            SameLineIfFits(300);
             var rows=data?.Rows??[];
+            var profiles=directory.For(c.Id);
+            VentureOrder ReadOrder(VentureRetainer row)=>VOrder(VK(c.Id,row));
+            var selection=VentureSelection.Count(profiles,ReadOrder);
             string label=rows.Length==0?"Scan needed":$"{rows.Count(x=>x.Job>0)}/{rows.Length} assigned";
-            if(ImGui.TreeNode($"{c.Name} · {c.World} · {label}###character"))
+            if(ImGui.TreeNode($"{c.Name} · {c.World} · {label} · {selection.Enabled} enabled###character"))
             {
                 ImGui.BeginDisabled(!own||VentureBusy);
+                bool include=selection.All;
+                ImGui.BeginDisabled(selection.Eligible==0);
+                if(selection.Partial)ImGuiP.PushItemFlag(ImGuiItemFlags.MixedValue,true);
+                if(ImGui.Checkbox($"Include in Auto Ventures · {selection.Enabled}/{selection.Eligible} eligible###all-ventures",ref include))
+                    foreach(var (row,order) in VentureSelection.Toggle(profiles,ReadOrder,include))
+                        VentureSet("o/"+VK(c.Id,row),order);
+                if(selection.Partial)ImGuiP.PopItemFlag();
+                ImGui.EndDisabled();
+                MarketHelp("Toggles all retainers with a known class. Uses the same checkboxes, assignments and progress as Retainers.");
+                if(selection.Eligible==0)ImGui.TextWrapped("Scan at a bell and prepare a class before enabling retainers.");
                 if(ImGui.SmallButton("Scan character"))RequestVentures(person,[c],action:SupplyAction.Scan);
                 if(owner!=null)
                 {
@@ -236,18 +253,35 @@ public sealed partial class Plugin
                     ImGui.TextColored(owner.Rank>=6?SupplyGreen:SupplyOrange,$"GC rank {owner.Rank} · {(owner.Rank>=6?"Expert Delivery unlocked":"Need Sergeant Second Class")} · {owner.Seals:N0} seals");
                 }
                 else ImGui.TextDisabled("Log in to record character levels and Company Seals on this client.");
-                foreach(var r in rows)DrawPreparationRow(c,r,owner);
+                foreach(var profile in profiles)DrawPreparationRow(c,profile,owner);
                 if(c.Id==current && owner!=null)DrawStarterList(person,c);
                 ImGui.EndDisabled();ImGui.TreePop();
             }
             ImGui.PopID();
         }
     }
-    private void DrawPreparationRow(SharedCharacter c,VentureRetainer r,SupplyOwner? owner)
+    private void DrawPreparationRow(SharedCharacter c,VentureProfile profile,SupplyOwner? owner)
     {
+        var r=profile.Row;
         string id=VK(c.Id,r);
         int cap=VentureSupplyPolicy.Cap(owner,r.Job);
         ImGui.PushID(id);
+        var order=VOrder(id);
+        bool included=order.Enabled;
+        ImGui.BeginDisabled(!profile.CanConfigure && !included);
+        if(ImGui.Checkbox("Include in Auto Ventures",ref included))
+            VentureSet("o/"+id,order with{Enabled=included});
+        ImGui.EndDisabled();
+        if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(!profile.CanConfigure?"Verify the class at a bell first.":
+                "Shares this retainer's checkbox with Retainers. Keeps the current assignment and progress.");
+        SameLineIfFits(185);
+        if(!profile.Recorded)
+        {
+            ImGui.TextColored(SupplyYellow,VentureLabel(r)+(profile.CanConfigure?" · verify at bell":" · scan needed"));
+            MarketHelp("Saved by "+profile.Source+". Auto Ventures visits the bell for enabled retainers and checks their current class, timer and balance.");
+            ImGui.PopID();return;
+        }
         ImGui.TextColored(r.Job==0?SupplyOrange:cap>0 && r.Level>=cap?SupplyGreen:SupplyBlue,
             r.Name+(r.Job==0?" · No class":$" · {VentureJob(r.Job)} {r.Level}/"+(cap>0?cap.ToString():"?")));
         MarketHelp("Retainer / character level · recorded at a bell. Green means at the character’s current cap.");

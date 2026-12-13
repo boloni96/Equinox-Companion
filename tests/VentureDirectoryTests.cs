@@ -71,6 +71,24 @@ internal static class VentureDirectoryTests
                 sale with{RetainerId=91,World="Balmung"},sale with{RetainerId=92,CharacterId=0}]),
             savedMarket:[stored],progress:k=>k=="current/15"?new("",1,395,1800000200):null);
         var known=saved.For("current");
+        var trainee=market with{JobId=5,Level=30,Name="Archer"};
+        var training=new VentureOrder(true,VentureMode.Level,"","keep");
+        VentureOrder Training(VentureRetainer r)=>r.Id=="10"?training:new();
+        var remaining=Enumerable.Range(11,9).ToDictionary(i=>(ulong)i,i=>"Unverified "+i);
+        var firstVisit=new VentureDirectory(roster,_=>null,[trainee],new(){[101]=remaining},new()).For("current");
+        var verify=VentureSelection.VerifyAtBell(firstVisit,Training,_=>false);
+        Check(firstVisit.Count==10 && verify.Length==1 && verify[0].Id=="10" &&
+            VentureSelection.Count(firstVisit,Training)==new VentureSelection(1,1),"one configured saved class queues a first visit");
+        Check(VentureSelection.Toggle(firstVisit,Training,false).Single().Order==training with{Enabled=false},
+            "Preparation toggle preserves training and leaves nine unknown jobs alone");
+        Check(VentureSelection.VerifyAtBell(firstVisit,_=>new(),_=>false).Length==0 &&
+            VentureSelection.VerifyAtBell(firstVisit,Training,_=>true).Length==0,"disabled and deferred visits stay out");
+        var live=new VentureProfile(verify[0] with{Task=395,Return=2000});
+        Check(VentureSelection.VerifyAtBell([live],Training,_=>false).Length==0 &&
+            VentureSelection.VerifyAtBell([live with{Row=live.Row with{Task=0,Return=0}}],Training,_=>false).Length==0 &&
+            VentureSelection.VerifyAtBell([live with{Row=live.Row with{Return=0}}],Training,_=>false).Length==1,
+            "an active task without a timer needs verification, verified away and idle rows use normal scheduling");
+        Console.WriteLine("PASS first Auto Ventures visit for one enabled retainer out of ten saved profiles");
         var seller=known.Single(x=>x.Row.Id=="81");
         Check(seller.Row.Name=="Sales" && seller.Saved.Sale?.Quantity==4 && known.All(x=>x.Row.Id is not ("91" or "92")),
             "only latest personal sale for the correct world");

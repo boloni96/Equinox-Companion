@@ -150,7 +150,8 @@ public sealed partial class Plugin
                 if(RetrieverActive(ret->RetainerId) && VisibleFollowAddon("SelectString"))row=ReadVentureGear(row);
                 fresh.Add(row);
             }
-            if(fresh.Count>0)rows=fresh.ToArray();
+            if(fresh.Count==0)return null;
+            rows=fresh.ToArray();
         }
         else if(bell)return null;
         if(old!=null && old.Free==free && old.Tokens==tokens && old.Rows.SequenceEqual(rows))return old;

@@ -105,6 +105,26 @@ public sealed partial class Plugin
         {
             if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
             if(run.Request.Action is SupplyAction.Scan or SupplyAction.Prepare){SupplyPrepareList(run,now,data);return;}
+            if(run.Verify.Remove(cid,out var pending))
+            {
+                foreach(var expected in pending)
+                {
+                    var key=VK(cid,expected);
+                    if(!VOrder(key).Enabled)continue;
+                    var observed=data.Rows.FirstOrDefault(r=>r.Id==expected.Id);
+                    if(observed==null || observed.Task>0 && observed.Return<=0)
+                    {
+                        ventureVerifyRetry[key]=now.AddHours(1);
+                        VentureSkippedOrder(run,expected,observed==null?"Unavailable at the bell":"Return time unavailable");
+                        continue;
+                    }
+                    ventureVerifyRetry.Remove(key);
+                    if(observed.Job==0)VentureSkippedOrder(run,observed,"No class · check Preparation");
+                    else if(observed.Task>0 && observed.Return>stamp)
+                        VentureNote(run.Target.Name,observed.Name+" · already away · timer verified");
+                    else VentureNote(run.Target.Name,observed.Name+" · verified at the bell");
+                }
+            }
             PrepareSupplyRound(run,data);
             var eligible=data.Rows.Where(x=>x.Job>0 && !run.Done.Contains(x.Id) && (x.Task==0 || x.Return>0 && x.Return<=stamp))
                 .Select(row=>(Row:row,Order:VOrder(VK(cid,row)))).Where(x=>x.Order.Enabled)
@@ -120,7 +140,8 @@ public sealed partial class Plugin
                     {
                         if(order.Mode==VentureMode.Repeat)VentureSkippedOrder(run,row,"No previous venture · choose an assignment");
                         else if(order.Mode==VentureMode.Plan && VPlan(order.Plan)==null)VentureSkippedOrder(run,row,"Choose a saved plan");
-                        else if(order.Mode==VentureMode.Level)VentureSkippedOrder(run,row,"No eligible level-up venture");
+                        else if(order.Mode==VentureMode.Level)VentureSkippedOrder(run,row,AtOwnerCap(VK(cid,row),row)?
+                            "At character level cap · choose another assignment":"No eligible level-up venture");
                         continue;
                     }
                     var reason=next.Block(row);

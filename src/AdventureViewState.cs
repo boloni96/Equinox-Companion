@@ -21,6 +21,8 @@ public sealed class AdventureViewState
     public AdventureBoard Move(AdventureBoard board,int index)
     {
         index=Math.Clamp(index,0,board.Stops.Length);
+        // An empty poll is not a deliberate visit to the review page.
+        if(board.Stops.Length==0)return board;
         var reviewed=index==board.Stops.Length;
         cursors[board.Id]=new(board.Generation,board.RoundAt,reviewed?"":StopKey(board.Stops[index]),index,reviewed);
         return index==board.Index?board:board with {Index=index};

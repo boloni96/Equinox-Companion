@@ -8,6 +8,7 @@ internal sealed record VentureProfile(VentureRetainer Row, string Source = "")
     public VentureEvidence Saved {get;}=new();
     public bool Recorded => Source.Length == 0;
     public bool CanConfigure => Row.Job > 0 && (Recorded || Row.Level > 0);
+    public bool NeedsBell => CanConfigure && (!Recorded || Row.Task>0 && Row.Return<=0);
     public VentureState State(long now) => !Recorded ? VentureState.Unrecorded :
         Row.Task == 0 ? VentureState.Idle : Row.Return <= 0 ? VentureState.Unrecorded :
         Row.Return <= now ? VentureState.Complete : VentureState.Away;
@@ -211,6 +212,11 @@ internal readonly record struct VentureSelection(int Enabled,int Eligible)
 {
     public bool All => Eligible>0 && Enabled==Eligible;
     public bool Partial => Enabled>0 && !All;
+
+    // These rows may request a visit. Only a live bell reading can authorize work.
+    public static VentureRetainer[] VerifyAtBell(IEnumerable<VentureProfile> profiles,
+        Func<VentureRetainer,VentureOrder> order, Func<VentureRetainer,bool> deferred) =>
+        profiles.Where(p=>p.NeedsBell && order(p.Row).Enabled && !deferred(p.Row)).Select(p=>p.Row).ToArray();
 
     public static VentureSelection Count(IEnumerable<VentureProfile> rows,Func<VentureRetainer,VentureOrder> order)
     {
