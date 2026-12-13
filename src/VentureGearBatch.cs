@@ -1,0 +1,255 @@
+using Dalamud.Game.ClientState.Conditions;
+using FFXIVClientStructs.FFXIV.Client.Game;
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private enum GearPhase { Inspect, Read, Close, Plan, Bank, BankMenu, Amount, Confirm, Received, BankClose,
+        Leave, Travel, Menu, Purchase, Receipt, Exit, Return, Fit, FitMenu, FitClose }
+    private sealed record GearWork(VentureRetainer Row,VentureOrder Order,GearChange[] Changes,int Starter=0);
+    private sealed class GearBatch
+    {
+        public bool Started,Checked,Travelling,Shard,Asked,Interrupted;
+        public GearPhase Phase;
+        public VentureGearRules Rules=new();
+        public VentureRetainer[] Rows=[];
+        public Queue<VentureRetainer> Inspect=new();
+        public Dictionary<string,GearWorn[]> Readings=[];
+        public Dictionary<string,GearWork> Jobs=[];
+        public Queue<GearOffer> Buy=new();
+        public List<string> Lines=[];
+        public Queue<(ulong Id,uint Amount)> Donors=new();
+        public int Price,Cost,Index,Count,MenuDepth,Reserved;
+        public uint Wallet,Source;
+        public ulong Npc;
+        public string Outcome="",LastChoice="";
+        public DateTimeOffset Changed;
+        public GearChange? Moving;
+        public InventoryType Bag;
+        public ushort Slot;
+        public void To(GearPhase phase,DateTimeOffset now){Phase=phase;Changed=now;Asked=false;}
+    }
+    private readonly Dictionary<string,DateTimeOffset> gearCooldown=[];
+    private bool GearRetryDue(string cid,VentureRetainer row,VentureOrder order,DateTimeOffset now)
+    {
+        if(row.Task!=0 || !GearRules(cid).Auto || VS.Review.Contains(cid) || gearCooldown.GetValueOrDefault(cid)>now)return false;
+        var goal=GearGoal(VK(cid,row),row,order);
+        return goal!=null && (row.Gear<0 || goal.Gear>row.Gear || goal.Gathering>row.Gathering);
+    }
+    private bool BeginGearBatch(VRun run,VentureRoster data,DateTimeOffset now)
+    {
+        var b=run.Gear;
+        if(b.Started)return false;
+        b.Started=true;
+        string cid=run.Target.Id;
+        b.Rules=GearRules(cid);
+        bool scan=run.Request.Action==SupplyAction.Scan;
+        bool prepare=run.Request.Action==SupplyAction.Prepare;
+        if(!scan && (!b.Rules.Auto || run.Request.AtBell || run.Request.Joint ||
+            VS.Review.Contains(cid) || !prepare && run.Request.Watch && gearCooldown.GetValueOrDefault(cid)>now))return false;
+        if(!scan && !prepare && run.Request.Action!=SupplyAction.Normal)return false;
+        b.Rows=data.Rows;
+        foreach(var row in b.Rows)
+        {
+            string key=VK(cid,row);
+            if(row.Job==0)continue;
+            if(!scan && (row.Task!=0 && (prepare || row.Return<=0 || row.Return>now.ToUnixTimeSeconds()) ||
+                GearGoal(key,row,VOrder(key))==null && !(prepare && VS.Prepare.ContainsKey(key))))continue;
+            b.Inspect.Enqueue(row);
+        }
+        if(b.Inspect.Count==0 && !scan && !prepare)return false;
+        run.Port??=new(this){Character=Player.ContentId,World=Player.CurrentWorld.RowId};
+        b.To(GearPhase.Inspect,now);
+        run.Go(VStage.Gear,now,900);
+        return true;
+    }
+    private void GearSummary(VRun run,string outcome)
+    {
+        var b=run.Gear;
+        b.Outcome=outcome;
+        VS.GearReports[run.Target.Id]=new(SupplyNow,b.Lines.ToArray(),b.Price,outcome);
+        ventureDirty=true;
+        VentureNote(run.Target.Name,outcome);
+    }
+    private void GearResume(VRun run,DateTimeOffset now,string outcome,bool discard=false)
+    {
+        var b=run.Gear;
+        if(discard){b.Jobs.Clear();b.Buy.Clear();}
+        b.Checked=true;
+        if(run.Request.Action!=SupplyAction.Scan)gearCooldown[run.Target.Id]=now.AddHours(1);
+        GearSummary(run,outcome);
+        run.Go(VStage.List,now);
+    }
+    private unsafe void TickVentureGear(VRun run,DateTimeOffset now)
+    {
+        var b=run.Gear;
+        var cid=run.Target.Id;
+        if(sellerRun.Running || organizeRunning || retainerGilRunning || chestRunning || retrievalRun.Running ||
+            TraderRunning || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId || b.Interrupted ||
+            b.Rules!=GearRules(cid) || (VisibleFollowAddon("SelectYesno") && b.Phase!=GearPhase.Receipt))
+            throw new InvalidOperationException("Gear context changed. Check the last action before resuming.");
+        if(now-b.Changed>TimeSpan.FromSeconds(b.Phase==GearPhase.Travel?240:35))
+            throw new InvalidOperationException("Gear step unverified · "+b.Phase+" · check the game window.");
+        ventureStatus=run.Target.Name+" · gear · "+b.Phase;
+        if(b.Phase>=GearPhase.Leave && b.Phase<=GearPhase.Return){TickGearShop(run,now);return;}
+        if(!Conditions[ConditionFlag.OccupiedSummoningBell] || Client.TerritoryType!=run.Territory || run.Port==null || !run.Port.ContextMatches)
+            throw new InvalidOperationException("Gear bell context changed.");
+        if(!run.Port.Prepare())return;
+        if(b.Phase is >=GearPhase.Bank and <=GearPhase.BankClose){TickGearFunds(run,now);return;}
+        if(b.Phase==GearPhase.Plan)
+        {
+            if(!VisibleFollowAddon("RetainerList") || CaptureVentures(run.Target,now) is not {} live)return;
+            PlanGearBatch(run,live,now);return;
+        }
+        bool fit=b.Phase>=GearPhase.Fit;
+        if(b.Inspect.Count==0)
+        {
+            if(fit){GearResume(run,now,$"Gear visit complete · {b.Cost:N0} gil spent");return;}
+            b.To(GearPhase.Plan,now);return;
+        }
+        var row=b.Inspect.Peek();
+        var id=ulong.Parse(row.Id);
+        ventureStatus=run.Target.Name+" · "+row.Name+(fit?" · equipping":" · checking gear")+" · "+b.Inspect.Count+" left";
+        if(b.Phase is GearPhase.Inspect or GearPhase.Fit)
+        {
+            if(!run.Port.Select(id)){SellerRetainerTalk(id);return;}
+            b.To(fit?GearPhase.FitMenu:GearPhase.Read,now);return;
+        }
+        if(b.Phase is GearPhase.Close or GearPhase.FitClose)
+        {
+            if(!VisibleFollowAddon("RetainerList") && !run.Port.Close(id))return;
+            b.Inspect.Dequeue();
+            b.To(fit?GearPhase.Fit:GearPhase.Inspect,now);return;
+        }
+        if(!RetrieverActive(id) || !VisibleFollowAddon("SelectString")){SellerRetainerTalk(id);return;}
+        if(CaptureVentures(run.Target,now)?.Rows.FirstOrDefault(x=>x.Id==row.Id) is not {} liveRow ||
+           liveRow.Job!=row.Job || liveRow.Task!=row.Task || liveRow.Level!=row.Level)
+            throw new InvalidOperationException("Retainer changed during gear inspection.");
+        if(fit)
+        {
+            if(!FitGear(run,liveRow,now))return;
+            run.Deadline=now.AddSeconds(600);
+            b.To(GearPhase.FitClose,now);return;
+        }
+        var reading=SupplyGearSets() is {} sets?GearReading(row.Job,sets):null;
+        if(reading==null && now-b.Changed<TimeSpan.FromSeconds(4))return;
+        if(reading!=null)b.Readings[row.Id]=reading;
+        b.To(GearPhase.Close,now);
+    }
+
+    private unsafe void PlanGearBatch(VRun run,VentureRoster live,DateTimeOffset now)
+    {
+        var b=run.Gear;
+        var cid=run.Target.Id;
+        bool scan=run.Request.Action==SupplyAction.Scan;
+        bool prepare=run.Request.Action==SupplyAction.Prepare;
+        var inv=InventoryManager.Instance();
+        var sets=SupplyGearSets();
+        var stock=GearStock();
+        if(inv==null || sets==null || stock==null)return;
+        var owned=stock.ToDictionary(x=>x.Key,x=>x.Value.Count);
+        var fares=GearFares();
+        var blocked=new Dictionary<uint,bool>();
+        bool Safe(uint item)
+        {
+            if(!blocked.TryGetValue(item,out bool protect))blocked[item]=protect=sets.Contains(item)||SupplyReserved(item);
+            return !protect;
+        }
+        foreach(var row in live.Rows)
+        {
+            var key=VK(cid,row);
+            var order=VOrder(key);
+            var name=row.Name+" · ";
+            int starter=VS.Prepare.GetValueOrDefault(key);
+            if(row.Job==0 || (prepare || scan) && starter==row.Job && b.Readings.GetValueOrDefault(row.Id)?.FirstOrDefault()?.Item==0)
+            {
+                if((scan || prepare) && starter>0 && (row.Job==0 || starter==row.Job) && row.Task==0 &&
+                    VentureSupplyPolicy.Cap(VS.Owners.GetValueOrDefault(cid),starter)>0)
+                {
+                    var first=VentureSupplyPolicy.Starter(starter);
+                    var offer=VendorPieces(starter).FirstOrDefault(x=>x.Item==first.Item && x.Price==first.Price && x.Level<=1 && Safe(x.Item));
+                    if(offer==null){b.Lines.Add(name+"verify starter gear manually");continue;}
+                    bool buy=owned.GetValueOrDefault(offer.Item)==0;
+                    if(!buy)owned[offer.Item]--;
+                    b.Jobs[row.Id]=new(row,order,[new(new(0,0,0,0,0),offer,buy)],starter);
+                    b.Lines.Add(name+SearchItemName(offer.Item)+(buy?$" · {offer.Price:N0} gil":" · owned"));
+                }
+                else if(scan)b.Lines.Add(name+"choose a starter class");
+                continue;
+            }
+            if(!b.Readings.TryGetValue(row.Id,out var worn))
+            {
+                if(scan || b.Rows.Any(r=>r.Id==row.Id && r.Job>0) && order.Enabled && row.Task==0)
+                    b.Lines.Add(name+"equipment unverified · check manually");
+                continue;
+            }
+            int points=worn.Sum(x=>x.Ilvl),gather=worn.Sum(x=>x.Gathering),perception=worn.Sum(x=>x.Perception);
+            if(scan)name+=row.Job is 16 or 17 or 18?$"Gathering {gather} · Perception {perception} · ":$"iLvl {points/12} · ";
+            if(GearGoal(key,row,order) is not {} goal)
+            {
+                if(scan)b.Lines.Add(name+(!order.Enabled?"disabled":"no gear target"));
+                continue;
+            }
+            int target=goal.Gear*12;
+            int bonus=0;
+            if(b.Rules.Yield && goal.Item>0 && goal.Yields.Length>0 && goal.Yield(row)<goal.Yields.Max())
+            {
+                if(goal.Category==34)target=Math.Max(target,goal.Thresholds.Where(t=>t>points/12).DefaultIfEmpty(0).Min()*12);
+                else bonus=goal.Thresholds.Where(t=>t>perception).DefaultIfEmpty(0).Min();
+            }
+            var need=new GearNeed(target-points,goal.Gathering-gather,bonus-perception,worn[0].Item==0);
+            if(need.Met){if(scan)b.Lines.Add(name+"ready");continue;}
+            var offers=VendorPieces(row.Job).Where(x=>x.Level<=row.Level && (owned.GetValueOrDefault(x.Item)>0 ||
+                fares.ContainsKey(GearCity(x.Npc).City) || Client.TerritoryType==GearCity(x.Npc).Zone) && Safe(x.Item)).ToArray();
+            var changes=VentureGearPolicy.Plan(need,worn,offers,row.Level,owned);
+            if(changes.Length==0 && b.Rules.Yield)
+                changes=VentureGearPolicy.Plan(new(goal.Gear*12-points,goal.Gathering-gather,0,need.MainHand),worn,offers,row.Level,owned);
+            if(changes.Length==0)
+            {
+                var gap=goal.Category==34?$"iLvl {target/12}":$"Gathering {goal.Gathering} · Perception {bonus}";
+                b.Lines.Add(name+goal.Name+" · "+gap+" · manual upgrade needed (Market Board or other source)");
+                continue;
+            }
+            b.Jobs[row.Id]=new(row,order,changes);
+            b.Lines.Add(name+string.Join(", ",changes.Select(x=>SearchItemName(x.Offer.Item)+(x.Buy?$" ({x.Offer.Price:N0} gil)":" (owned)"))));
+        }
+        var shopping=b.Jobs.Values.SelectMany(x=>x.Changes).Where(x=>x.Buy).Select(x=>x.Offer)
+            .OrderByDescending(x=>GearCity(x.Npc).Zone==Client.TerritoryType).ThenBy(x=>GearCity(x.Npc).City)
+            .ThenBy(x=>x.Npc).ThenBy(x=>x.Shop).ThenBy(x=>x.Item).ToArray();
+        b.Buy=new(shopping);
+        b.Price=shopping.Sum(x=>x.Price);
+        if(scan){GearResume(run,now,$"Scanned {live.Rows.Length} retainers · {shopping.Length} missing pieces · {b.Price:N0} gil · preview only",true);return;}
+        if(shopping.Length==0){StartFitting(run,now);return;}
+        if(VentureSpace()<shopping.Length+2 || FleetPriority(now,false))
+        {GearResume(run,now,"Gear deferred · check bag space or submarine priority",true);return;}
+        long fare=0;
+        foreach(var city in shopping.Select(x=>GearCity(x.Npc)).Distinct().Where(x=>x.Zone!=Client.TerritoryType))
+        {
+            if(!fares.TryGetValue(city.City,out uint fee)){GearResume(run,now,"Gear vendor city unavailable",true);return;}
+            fare+=fee;
+        }
+        b.Wallet=inv->GetGil();
+        b.Reserved=Math.Min(b.Rules.Keep,(int)b.Wallet);
+        long needGil=VentureGearPolicy.Shortfall(b.Rules with{Keep=b.Reserved},b.Price,fare,b.Wallet,GearSpent(cid));
+        if(needGil<0){GearResume(run,now,"Gear batch exceeds the gil limit",true);return;}
+        GearSummary(run,$"{shopping.Length} pieces · {b.Price:N0} gil + estimated travel {fare:N0} · shortfall {needGil:N0}");
+        if(needGil>0)
+        {
+            var donors=VentureGearPolicy.Funding(GearBalances(),needGil);
+            if(!b.Rules.Withdraw || donors.Length==0)
+            {GearResume(run,now,$"Need {needGil:N0} more gil · no withdrawal or purchases",true);return;}
+            b.Donors=new(donors);b.To(GearPhase.Bank,now);return;
+        }
+        b.To(GearPhase.Leave,now);
+    }
+    private void StartFitting(VRun run,DateTimeOffset now)
+    {
+        var b=run.Gear;
+        b.Checked=true;
+        // Completed assignments can only be fitted after their reward has been collected.
+        b.Inspect=new(b.Jobs.Values.Where(x=>x.Starter==0 && x.Row.Task==0).Select(x=>x.Row));
+        if(b.Inspect.Count==0){GearResume(run,now,$"Gear review complete · {b.Cost:N0} gil spent");return;}
+        run.Port??=new(this){Character=Player.ContentId,World=Player.CurrentWorld.RowId};
+        b.To(GearPhase.Fit,now);run.Go(VStage.Gear,now,600);
+    }
+}

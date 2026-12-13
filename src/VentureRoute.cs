@@ -9,7 +9,7 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies }
+    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear }
     private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery }
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,SupplyAction Action=SupplyAction.Normal);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
@@ -25,6 +25,7 @@ public sealed partial class Plugin
         public string LastSkip="";
         public readonly HashSet<string> SkippedOrders=[];
         public readonly Dictionary<string,VentureRetainer[]> Verify=[];
+        public GearBatch Gear=new();
         public bool Walking,SpaceTried,Returning,Reopened,OpenedSaddle,OwnStorage,Filtered,EntrustTried;
         public ulong Owner,Bell,Retainer;
         public uint Territory;
@@ -92,6 +93,7 @@ public sealed partial class Plugin
             string id=VK(cid,row);
             var order=VOrder(id);
             if(!order.Enabled||row.Job==0)continue;
+            if(GearRetryDue(cid,row,order,now))return true;
             var task=NextVenture(id,row,order);
             if(task==null && row.Task==0)continue;
             if(row.Task==0 && task?.Block(row)!="")continue;
@@ -162,7 +164,7 @@ public sealed partial class Plugin
     private void ReleaseVentureWork(VRun run)
     {
         run.Port?.Release();run.Port=null;
-        if((run.Visit?.Shard==true || run.PublicBell) && nativeAethernetTrip!=null)StopNativeAethernet("Supply visit stopped");
+        if((run.Visit?.Shard==true || run.PublicBell || run.Gear.Shard) && nativeAethernetTrip!=null)StopNativeAethernet("Supply visit stopped");
         run.Visit=null;
         if(run.Walking){StopIndependentWalk("Venture movement ended");run.Walking=false;}
         if(run.OwnStorage)
@@ -250,6 +252,7 @@ public sealed partial class Plugin
         if(run.Request.Joint && fleetTour==null){StopVentures("Fleet stopped.");return;}
         if(now>run.Deadline)
         {
+            if(run.Stage==VStage.Gear || run.Gear.Moving!=null){StopVentures("Gear action timed out · check the last action before retrying",true);return;}
             if(run.Stage==VStage.Supplies){StopVentures("Supply timeout · "+ventureStatus+" · inspect the game window before restarting.",true);return;}
             if(run.Stage is VStage.Walk or VStage.Open && run.Location<2 && !run.Request.AtBell){NextBell("Bell could not be reached");return;}
             if(run.Stage==VStage.Saddle){EndVenturePacking(run,now);return;}
@@ -266,7 +269,7 @@ public sealed partial class Plugin
             SkipVentureStop(run,now,"Timeout during "+run.Stage);return;
         }
         if(!Player.IsLoaded || Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||Conditions[ConditionFlag.LoggingOut])return;
-        if(VentureDuty()||VisibleFollowAddon("SelectYesno") && run.Stage!=VStage.Supplies &&
+        if(VentureDuty()||VisibleFollowAddon("SelectYesno") && run.Stage is not (VStage.Supplies or VStage.Gear) &&
             !(run.Stage==VStage.Menu && run.Request.Action==SupplyAction.Prepare && run.PrepStage==2)){ventureStatus="Waiting for the current game activity";return;}
         var current=CurrentSharedCharacter();
         if(current==null||current.ContentId!=Player.ContentId.ToString())return;
@@ -280,6 +283,11 @@ public sealed partial class Plugin
             return;
         }
         if(run.Owner!=Player.ContentId){StopVentures("Character changed outside the run.",true);return;}
+        if(run.Stage==VStage.Gear)
+        {
+            if(current.Id!=target.Id){StopVentures("Character changed during a gear visit.",true);return;}
+            TickVentureGear(run,now);return;
+        }
         if(run.Stage==VStage.Supplies)
         {
             if(current.Id!=target.Id || Player.HomeWorld.RowId!=Player.CurrentWorld.RowId || sellerRun.Running ||
@@ -295,6 +303,7 @@ public sealed partial class Plugin
             if(current.Id==target.Id && run.Stage==VStage.Leave && run.Done.Count>0 && !run.Supplied &&
                 run.Request.Action==SupplyAction.Normal && !FleetPriority(now,false) && BeginSupply(run,now,true))return;
             run.Stops.Dequeue();
+            run.Gear=new();
             run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
             if(!run.Request.Joint && !run.Request.AtBell && FleetPriority(now,false))run.Stops.Clear();
             run.Returning=run.Stops.Count==0;
@@ -370,8 +379,14 @@ public sealed partial class Plugin
             if(run.Request.AtBell){SkipVentureStop(run,now,"Original bell unavailable");return;}
             if(run.Location==2)
             {
-                if(!home || run.Request.Joint || !(run.Supplied || run.Verify.ContainsKey(target.Id) || run.Request.Action is SupplyAction.Scan or SupplyAction.Prepare))
+                bool returningWithGear=run.Gear.Started && run.Gear.Phase==GearPhase.Return;
+                if(!home || run.Request.Joint || !(returningWithGear || run.Supplied || run.Verify.ContainsKey(target.Id) || run.Request.Action is SupplyAction.Scan or SupplyAction.Prepare))
                 {SkipVentureStop(run,now,"No workshop, private or nearby bell available");return;}
+                if(returningWithGear && VentureBell(player.Position,0) is {} marketBell && Vector3.Distance(player.Position,marketBell.Position)<=90)
+                {
+                    run.Bell=marketBell.GameObjectId;run.Territory=Client.TerritoryType;
+                    run.Go(VStage.Walk,now,90);return;
+                }
                 // Supply and verification trips may use the home-world Shaded Bower bell.
                 if(Client.TerritoryType!=133 && !run.PublicBell)
                 {

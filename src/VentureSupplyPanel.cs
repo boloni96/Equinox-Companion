@@ -198,13 +198,15 @@ public sealed partial class Plugin
         SameLineIfFits(152);if(ImGui.SmallButton("Prepare selected"))ImGui.OpenPopup("Apply starter classes");
         if(ImGui.BeginPopup("Apply starter classes"))
         {
-            ImGui.TextWrapped("Apply only chosen starter classes and equip their available starting main hands on selected characters? Existing classes and gear stay intact. Missing items are skipped.");
+            ImGui.TextWrapped("Apply chosen starter classes and equip starter main hands? Existing classes stay intact. Characters with automatic vendor gear enabled can also buy missing pieces and equip approved upgrades.");
+            foreach(var c in selected.Where(c=>GearRules(c.Id).Auto))
+                ImGui.TextWrapped(c.Name+" · NPC gear"+(GearRules(c.Id).Withdraw?" · retainer gil allowed":" · inventory gil only"));
             if(ImGui.Button("Prepare")){RequestVentures(person,selected,action:SupplyAction.Prepare);ImGui.CloseCurrentPopup();}
             ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
             ImGui.EndPopup();
         }
         ImGui.EndDisabled();ImGui.EndDisabled();
-        ImGui.TextWrapped("Select characters for Scan / Prepare. Expand a character to include retainers in Auto Ventures. Change assignments in Retainers. Gear upgrades are manual.");
+        ImGui.TextWrapped("1. Scan every retainer on selected characters.  2. Review gear and choose classes.  3. Prepare selected. Auto Ventures maintains enabled retainers when automatic gear is on.");
         var directory=VentureProfiles();
         foreach(var c in group)
         {
@@ -213,7 +215,7 @@ public sealed partial class Plugin
             var owner=VS.Owners.GetValueOrDefault(c.Id);
             bool member=prepMembers.Contains(c.Id);
             ImGui.BeginDisabled(!own||VentureBusy);
-            if(ImGui.Checkbox("Select for Scan / Prepare",ref member)){if(member)prepMembers.Add(c.Id);else prepMembers.Remove(c.Id);}
+            if(ImGui.Checkbox("Select character",ref member)){if(member)prepMembers.Add(c.Id);else prepMembers.Remove(c.Id);}
             ImGui.EndDisabled();
             MarketHelp("Only selects this character for the Scan selected and Prepare selected buttons.");
             SameLineIfFits(300);
@@ -236,6 +238,7 @@ public sealed partial class Plugin
                 MarketHelp("Toggles all retainers with a known class. Uses the same checkboxes, assignments and progress as Retainers.");
                 if(selection.Eligible==0)ImGui.TextWrapped("Scan at a bell and prepare a class before enabling retainers.");
                 if(ImGui.SmallButton("Scan character"))RequestVentures(person,[c],action:SupplyAction.Scan);
+                MarketHelp("Checks all available retainers and shows a combined report. Scanning never spends gil, changes classes or equips items.");
                 if(owner!=null)
                 {
                     SameLineIfFits(180);
@@ -253,6 +256,7 @@ public sealed partial class Plugin
                     ImGui.TextColored(owner.Rank>=6?SupplyGreen:SupplyOrange,$"GC rank {owner.Rank} · {(owner.Rank>=6?"Expert Delivery unlocked":"Need Sergeant Second Class")} · {owner.Seals:N0} seals");
                 }
                 else ImGui.TextDisabled("Log in to record character levels and Company Seals on this client.");
+                DrawGearRules(c);
                 foreach(var profile in profiles)DrawPreparationRow(c,profile,owner);
                 if(c.Id==current && owner!=null)DrawStarterList(person,c);
                 ImGui.EndDisabled();ImGui.TreePop();
@@ -312,10 +316,49 @@ public sealed partial class Plugin
             {
                 SameLineIfFits(150);ImGui.TextColored(hint=="Upgrade required"?SupplyOrange:SupplyYellow,hint);
                 MarketHelp($"iLvl {r.Gear} · Gathering {r.Gathering} · Perception {r.Perception}\n"+
-                    (r.Gear<0?"Inspect this retainer at the bell to read equipment.":$"{task?.Name} · {reason} · required iLvl {task?.Gear}, gathering {task?.Gathering}\nManual upgrades only."));
+                    (r.Gear<0?"Scan this character to read equipment.":$"{task?.Name} · {reason} · required iLvl {task?.Gear}, gathering {task?.Gathering}\nOnly basic gil vendor gear can be automated."));
             }
         }
         ImGui.PopID();
+    }
+    private void DrawGearRules(SharedCharacter c)
+    {
+        string cid=c.Id;
+        var s=GearRules(cid);
+        bool auto=s.Auto,withdraw=s.Withdraw,yieldBonus=s.Yield;
+        int limit=s.Daily,keep=s.Keep;
+        ImGui.Separator();
+        ImGui.Checkbox("Auto buy and equip basic NPC gear",ref auto);
+        MarketHelp("This character on this client only. Prepare can buy chosen starter gear. Auto Ventures checks enabled assignments, uses plain matching gear first, then shops at ordinary gil vendors. Market Board and other currencies stay manual.");
+        if(auto)
+        {
+            ImGui.Checkbox("Use retainer gil for the shortfall",ref withdraw);
+            MarketHelp("Uses available retainers on this character, starting with the largest balance. Takes only the shortfall including estimated outward fares and any configured reserve. If the combined funds are short, nothing is withdrawn.");
+            ImGui.Checkbox("Also upgrade for better yields",ref yieldBonus);
+            MarketHelp("Aim for the next yield threshold. Otherwise only upgrade for the assignment or a higher unlocked level-up venture.");
+            ImGui.SetNextItemWidth(120);ImGui.InputInt("Daily gear limit (gil)",ref limit);
+            MarketHelp("Zero means no additional cap. Counts confirmed NPC gear purchases per character on this client, resetting at 00:00 UTC. Travel is separate.");
+            ImGui.SetNextItemWidth(120);ImGui.InputInt("Keep in inventory (gil)",ref keep);
+            ImGui.TextWrapped($"Gear today · {GearSpent(cid):N0} gil · basic NPC gear only. Protected, HQ, dyed, melded and glamoured gear stays untouched.");
+        }
+        var next=new VentureGearRules(auto,withdraw,Math.Clamp(limit,0,999999999),Math.Clamp(keep,0,999999999),yieldBonus);
+        if(next!=s){VS.GearRules[cid]=next;gearCooldown.Remove(cid);ventureDirty=true;}
+        if(VS.Review.Contains(cid))
+        {
+            ImGui.TextColored(SupplyOrange,"Check the previous transaction before continuing.");
+            if(CurrentSharedCharacter()?.Id==cid && ImGui.SmallButton("I verified my items and balances"))SupplyPending(cid,false);
+        }
+        if(VS.GearReports.TryGetValue(cid,out var report))
+        {
+            ImGui.TextWrapped(report.Outcome);
+            if(ImGui.TreeNode($"Last gear check · {report.Price:N0} gil quoted###gear-report"))
+            {
+                ImGui.TextDisabled(DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(report.At)));
+                foreach(string line in report.Lines)ImGui.TextWrapped(line);
+                ImGui.TreePop();
+            }
+        }
+        ImGui.Separator();
     }
     private SupplyNeed[] starterList=[];
     private Dictionary<uint,int> starterQuote=[];
@@ -334,6 +377,7 @@ public sealed partial class Plugin
                 $"{SearchItemName(n.Item)} · need {n.Total} · have {n.Owned} · missing {n.Missing} · {n.Price*n.Missing} gil");
         int cost=starterList.Sum(n=>n.Price*n.Missing);
         if(cost==0)return;
+        if(GearRules(c.Id).Auto){ImGui.TextWrapped("Prepare selected handles missing starter gear in the same vendor round.");return;}
         ImGui.TextWrapped("Old Gridania · Admiranda (tools) / Geraint (arms) · excludes teleport fees.");
         if(ImGui.SmallButton($"Buy missing starter gear · {cost} gil"))
         {

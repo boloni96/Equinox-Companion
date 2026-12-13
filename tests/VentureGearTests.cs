@@ -1,0 +1,50 @@
+using EquinoxCompanion;
+
+internal static class VentureGearTests
+{
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Run()
+    {
+        static void Check(bool ok,string name){if(!ok)throw new Exception("Gear · "+name);}
+        var off=new VentureGearRules();
+        var rules=new VentureGearRules(true,true,5000,100);
+        Check(VentureGearPolicy.Shortfall(off,20,0,100,0)<0,"never spend by default");
+        Check(VentureGearPolicy.Shortfall(rules,3000,80,4000,0)==0 &&
+            VentureGearPolicy.Shortfall(rules,3000,80,2000,0)==1180 &&
+            VentureGearPolicy.Shortfall(rules,3000,80,4000,2001)<0,"live wallet, travel, reserve and daily cap");
+        (ulong Id,uint Gil)[] sources=[(1,260),(2,1000),(3,50)];
+        Check(VentureGearPolicy.Funding(sources,0).Length==0 &&
+            VentureGearPolicy.Funding(sources,1180).SequenceEqual([(2UL,1000U),(1UL,180U)]) &&
+            VentureGearPolicy.Funding(sources,2000).Length==0 &&
+            VentureGearPolicy.Funding([(2,50),(2,50)],100).Length==0,"single funding pass and no partial withdrawal");
+        var first=new GearOffer(12,2,10,20,8,3,200,1,2,0);
+        var high=first with{Item=13,Level=31,Ilvl=50};
+        GearWorn[] worn=[new(0,99,40,0,0),new(2,0,0,0,0),new(3,0,0,0,0)];
+        var need=new GearNeed(20,0,0,false);
+        Dictionary<uint,int> stock=new(){[12]=1};
+        var a=VentureGearPolicy.Plan(need,worn,[first,high],30,stock);
+        var b=VentureGearPolicy.Plan(need,worn,[first,high],30,stock);
+        Check(a is [{Buy:false}] && b is [{Buy:true}] && b[0].Offer.Item==12 &&
+            a.Concat(b).Where(x=>x.Buy).Sum(x=>x.Offer.Price)==200,"one copy can only cover one retainer");
+        Check(VentureGearPolicy.Plan(need,worn,[high],30,stock).Length==0 &&
+            VentureGearPolicy.Plan(need,[worn[1] with{Protected=true}],[first],30,stock).Length==0,"level and protection");
+        stock[12]=1;
+        Check(VentureGearPolicy.Plan(new(0,10,0,false),worn,[first],30,stock).Length==0 && stock[12]==1,
+            "no unattainable set and no reservation leak");
+        Check(VentureGearPolicy.Plan(new(0,8,3,false),worn,[first],30,stock).Length==1 &&
+            VentureGearPolicy.Plan(new(0,0,3,false),[new(2,9,1,10,0)],[first],30,stock).Length==0,"gathering and perception must not regress");
+        Check(VentureGearPolicy.Plan(new(0,0,0,true),[new(0,0,0,0,0),new(1,44,10,0,0)],
+            [first with{Slot=0,TwoHand=true}],30,stock).Length==0,"never displace off-hand gear");
+        Check(VentureGearPolicy.Prompt("Purchase a Bronze Hat for 1,200 gil?","Bronze Hat",1200) &&
+            !VentureGearPolicy.Prompt("Purchase a Bronze Hat for 1,200 gil?","Bronze Hat",200) &&
+            !VentureGearPolicy.Prompt("Purchase a Bronze Hat for 1,200 gil?","Hat",1200) &&
+            !VentureGearPolicy.Prompt("Purchase a Bronze Hat for 4 seals?","Bronze Hat",4),"exact accessory, price and gil only");
+        Check(VentureGearPolicy.Receipt(500,300,200,0,1) && !VentureGearPolicy.Receipt(500,300,200,1,1) &&
+            !VentureGearPolicy.Receipt(500,301,200,0,1) && !VentureGearPolicy.Receipt(500,300,200,0,2),
+            "inventory and gil receipt required");
+        var local=new VentureSupplies();local.GearRules["first"]=rules;
+        var copy=local.Copy();copy.GearRules.Clear();
+        Check(local.GearRules.Count==1 && !local.GearRules.ContainsKey("second"),"character permissions do not leak");
+        Console.WriteLine("PASS batched retainer gear, eligibility, gil limits, shortfall funding and exact purchase receipts");
+    }
+}

@@ -42,7 +42,12 @@ public sealed partial class Plugin
     private uint retainerGilBefore,retainerGilAmount;private ulong retainerGilTotal;
     private DateTimeOffset retainerGilNext,retainerGilDeadline;
     private string retainerGilButton="";private string retainerGilStatus="";private bool retainerGilOpened;private uint retainerGilSource;
-    private void ObserveRetainerBankInput(AddonEvent type,AddonArgs args){if(retainerGilRunning&&args is AddonReceiveEventArgs ev&&(AtkEventType)ev.AtkEventType is AtkEventType.ButtonClick or AtkEventType.MouseClick)StopRetainerGil("Stopped: you interacted with the gil window. No further transfer sent.");}
+    private void ObserveRetainerBankInput(AddonEvent type,AddonArgs args)
+    {
+        if(args is not AddonReceiveEventArgs ev || (AtkEventType)ev.AtkEventType is not (AtkEventType.ButtonClick or AtkEventType.MouseClick))return;
+        if(retainerGilRunning)StopRetainerGil("Stopped: you interacted with the gil window. No further transfer sent.");
+        if(ventureRun is {Stage:VStage.Gear} run)run.Gear.Interrupted=true;
+    }
     private static unsafe uint? ReadRetainerBankSource(AtkUnitBase* bank)
     {
         if(bank==null||bank->UldManager.NodeListCount<=27)return null;

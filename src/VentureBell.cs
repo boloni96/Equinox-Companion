@@ -104,6 +104,11 @@ public sealed partial class Plugin
         if(run.Stage==VStage.List)
         {
             if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
+            if(BeginGearBatch(run,data,now))return;
+            if(run.Gear.Started && !run.Gear.Checked && run.Gear.Phase==GearPhase.Return)
+            {
+                CheckGearOrders(run);StartFitting(run,now);return;
+            }
             if(run.Request.Action is SupplyAction.Scan or SupplyAction.Prepare){SupplyPrepareList(run,now,data);return;}
             if(run.Verify.Remove(cid,out var pending))
             {
@@ -205,6 +210,12 @@ public sealed partial class Plugin
             if(!RetrieverActive(run.Retainer))return;
             var row=CaptureVentures(run.Target,now)?.Rows.FirstOrDefault(x=>x.Id==run.Row.Id);
             if(row==null||row.Task!=run.Row.Task||row.Return!=run.Row.Return)return;
+            if(row.Task==0 && run.Gear.Jobs.ContainsKey(row.Id))
+            {
+                if(!FitGear(run,row,now))return;
+                run.Deadline=now.AddSeconds(30);
+                return;
+            }
             run.Row=row;
             if(row.Task!=0 || run.Order.Mode!=VentureMode.Repeat || run.Task==null)
                 run.Task=SupplyAssignment(run,row);
@@ -240,7 +251,7 @@ public sealed partial class Plugin
             }
             run.Rewards=rewards.ToArray();
             run.BeforeLoot=SupplySlots();
-            bool same=run.Task!=null && run.Task.Id==run.Row.Task && VentureTokens()>=run.Task.Cost;
+            bool same=run.Task!=null && run.Task.Id==run.Row.Task && VentureTokens()>=run.Task.Cost && !run.Gear.Jobs.ContainsKey(run.Row.Id);
             if(!VentureClick(&result->AtkUnitBase,same?result->ReassignButton:result->ConfirmButton))return;
             run.Go(same?VStage.Ask:VStage.Category,now);return;
         }
@@ -255,7 +266,7 @@ public sealed partial class Plugin
                 VentureSet("r/"+run.Id,new VentureProgress("",0,run.Row.Task,run.Row.Return));
             }
             run.Row=run.Row with{Task=0,Return=0};
-            if(run.Task==null){run.Go(VStage.Close,now);return;}
+            if(run.Task==null && !run.Gear.Jobs.ContainsKey(run.Row.Id)){run.Go(VStage.Close,now);return;}
             run.Go(VStage.Menu,now);return;
         }
         if(run.Task is not {} task)throw new InvalidOperationException("Missing assignment.");

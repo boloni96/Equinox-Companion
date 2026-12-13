@@ -29,11 +29,15 @@ public sealed class VentureSupplies
     public Dictionary<string,List<SupplyRecord>> Ledger {get;set;}=[];
     public Dictionary<string,List<SupplyStamp>> Loot {get;set;}=[];
     public HashSet<string> Review {get;set;}=[];
+    public Dictionary<string,VentureGearRules> GearRules {get;set;}=[];
+    public Dictionary<string,VentureGearBill> GearBills {get;set;}=[];
+    public Dictionary<string,VentureGearReport> GearReports {get;set;}=[];
     public VentureSupplies Copy()=>new(){
         Defaults=Defaults, Custom=new(Custom), Locked=new(Locked), Recovering=new(Recovering),
         Protect=new(Protect), Owners=new(Owners), Overrides=new(Overrides), Prepare=new(Prepare),
         Timings=new(Timings), Ledger=Ledger.ToDictionary(x=>x.Key,x=>new List<SupplyRecord>(x.Value)),
-        Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review)
+        Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
+        GearRules=new(GearRules), GearBills=new(GearBills), GearReports=new(GearReports)
     };
 }
 
@@ -131,4 +135,87 @@ internal static class VentureSupplyPolicy
     public static (uint Item,int Price) Starter(int job)=>job switch{
         1=>(1601,63),2=>(1680,89),3=>(1749,94),4=>(1819,109),5=>(1889,89),6=>(1995,94),7=>(2055,71),
         26=>(2142,92),29=>(9184,151),16=>(2519,71),17=>(2545,69),18=>(2571,74),_=>(0,0)};
+}
+
+public sealed record VentureGearRules(bool Auto=false,bool Withdraw=false,int Daily=0,int Keep=0,bool Yield=false);
+public sealed record VentureGearBill(long Day,int Spent);
+public sealed record VentureGearReport(long At,string[] Lines,int Price,string Outcome);
+
+internal sealed record GearOffer(uint Item,int Slot,int Level,int Ilvl,int Gathering,int Perception,int Price,
+    uint Npc,uint Shop,uint Topic,bool TwoHand=false);
+internal sealed record GearWorn(int Slot,uint Item,int Ilvl,int Gathering,int Perception,bool Protected=false);
+internal sealed record GearNeed(int Levels,int Gathering,int Perception,bool MainHand)
+{
+    public bool Met=>Levels<=0 && Gathering<=0 && Perception<=0 && !MainHand;
+}
+internal sealed record GearChange(GearWorn Old,GearOffer Offer,bool Buy);
+internal static class VentureGearPolicy
+{
+    // Total level points preserve fractional item levels until all twelve slots are counted.
+    public static GearChange[] Plan(GearNeed need,GearWorn[] worn,IEnumerable<GearOffer> offers,
+        int level,Dictionary<uint,int> owned)
+    {
+        if(need.Met)return [];
+        var old=worn.ToDictionary(x=>x.Slot);
+        var candidates=offers.Where(x=>x.Item>0 && x.Price>0 && x.Level<=level && x.Ilvl>0 &&
+            old.TryGetValue(x.Slot,out var slot) && !slot.Protected && slot.Item!=x.Item &&
+            x.Ilvl>=slot.Ilvl && x.Gathering>=slot.Gathering && x.Perception>=slot.Perception &&
+            !(x.TwoHand && old.GetValueOrDefault(1)?.Item>0)).DistinctBy(x=>(x.Item,x.Slot)).ToList();
+        var available=new Dictionary<uint,int>(owned);
+        var result=new List<GearChange>();
+        var used=new HashSet<int>();
+        while(!need.Met)
+        {
+            var choice=candidates.Where(x=>!used.Contains(x.Slot)).Select(x=>{
+                var slot=old[x.Slot];
+                int power=Math.Min(Math.Max(0,need.Levels),x.Ilvl-slot.Ilvl);
+                int gather=Math.Min(Math.Max(0,need.Gathering),x.Gathering-slot.Gathering);
+                int perception=Math.Min(Math.Max(0,need.Perception),x.Perception-slot.Perception);
+                return (Item:x,Owned:available.GetValueOrDefault(x.Item)>0,Main:need.MainHand && x.Slot==0,Gain:power+gather+perception);
+            }).Where(x=>x.Main || x.Gain>0).OrderByDescending(x=>x.Main).ThenByDescending(x=>x.Owned)
+                .ThenByDescending(x=>x.Gain).ThenBy(x=>x.Item.Price).ThenBy(x=>x.Item.Item).FirstOrDefault();
+            if(choice.Item is not {} piece)return []; // No spending on a set that cannot meet the goal.
+            var prior=old[piece.Slot];
+            if(choice.Owned)available[piece.Item]--;
+            result.Add(new(prior,piece,!choice.Owned));
+            used.Add(piece.Slot);
+            if(piece.TwoHand)used.Add(1);
+            if(piece.Slot==1)candidates.RemoveAll(x=>x.TwoHand);
+            need=new(need.Levels-(piece.Ilvl-prior.Ilvl),need.Gathering-(piece.Gathering-prior.Gathering),
+                need.Perception-(piece.Perception-prior.Perception),need.MainHand && piece.Slot!=0);
+        }
+        foreach(var change in result.Where(x=>!x.Buy))owned[change.Offer.Item]--;
+        return result.ToArray();
+    }
+
+    public static long Shortfall(VentureGearRules rules,long price,long fare,long gil,int spent)
+    {
+        if(!rules.Auto || price<0 || fare<0 || gil is <0 or >999999999 || spent<0 || rules.Keep<0 ||
+            rules.Daily<0 || price>999999999 || fare>999999999 || price+fare+rules.Keep>999999999 ||
+            rules.Daily>0 && price+spent>rules.Daily)return -1;
+        return Math.Max(0,price+fare+rules.Keep-gil);
+    }
+    public static (ulong Id,uint Amount)[] Funding(IEnumerable<(ulong Id,uint Gil)> sources,long need)
+    {
+        if(need<=0 || need>999999999)return [];
+        var moves=new List<(ulong,uint)>();
+        foreach(var source in sources.Where(x=>x.Id!=0 && x.Gil>0).DistinctBy(x=>x.Id).OrderByDescending(x=>x.Gil))
+        {
+            uint amount=(uint)Math.Min(need,source.Gil);
+            moves.Add((source.Id,amount));
+            need-=amount;
+            if(need==0)return moves.ToArray();
+        }
+        return [];
+    }
+    public static bool Receipt(long before,long after,int cost,int oldCount,int newCount)=>
+        cost>0 && before>=cost && after==before-cost && oldCount>=0 && newCount==oldCount+1;
+    public static bool Prompt(string question,string name,int price)
+    {
+        if(price<=0 || string.IsNullOrWhiteSpace(name) || !question.StartsWith("Purchase ",StringComparison.OrdinalIgnoreCase))return false;
+        var match=System.Text.RegularExpressions.Regex.Match(question,@"\bfor\s+([0-9,]+)\s+gil\s*\?\s*$",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if(!match.Success || !int.TryParse(match.Groups[1].Value.Replace(",",""),out var amount) || amount!=price)return false;
+        var item=question[9..match.Index].Trim();
+        return new[]{"","a ","an ","1 ","one ","a pair of ","a set of "}.Any(prefix=>item.Equals(prefix+name,StringComparison.OrdinalIgnoreCase));
+    }
 }

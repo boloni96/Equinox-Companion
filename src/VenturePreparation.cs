@@ -11,18 +11,18 @@ public sealed partial class Plugin
     {
         public int Missing=>Math.Max(0,Total-Owned);
     }
-    private static unsafe List<(InventoryType Bag,ushort Slot)> StarterSlots(uint item)
+    private unsafe List<(InventoryType Bag,ushort Slot)> StarterSlots(uint item)
     {
         List<(InventoryType,ushort)> result=[];
         var inv=InventoryManager.Instance();
         var sets=SupplyGearSets();
-        if(inv==null || sets==null || item==0 || sets.Contains(item))return result;
+        if(inv==null || sets==null || item==0 || sets.Contains(item) || SupplyReserved(item))return result;
         foreach(var bag in new[]{InventoryType.Inventory1,InventoryType.Inventory2,InventoryType.Inventory3,InventoryType.Inventory4,InventoryType.ArmoryMainHand})
         {
             var c=inv->GetInventoryContainer(bag);
             if(c==null || !c->IsLoaded || c->Items==null || c->Size is <1 or >100)continue;
             for(ushort i=0;i<c->Size;i++)
-                if(c->Items[i].ItemId==item && PlainPiece(c->GetInventorySlot(i)))result.Add((bag,i));
+                if(c->Items[i].ItemId==item && c->Items[i].Condition>0 && PlainPiece(c->GetInventorySlot(i)))result.Add((bag,i));
         }
         return result;
     }
@@ -41,6 +41,8 @@ public sealed partial class Plugin
     private void SupplyPrepareList(VRun run,DateTimeOffset now,VentureRoster data)
     {
         string cid=run.Target.Id;
+        if(run.Request.Action==SupplyAction.Prepare && VS.Review.Contains(cid))
+            throw new InvalidOperationException("Verify the last gear or supply transaction before preparing.");
         if(run.Request.Action==SupplyAction.Prepare)
         foreach(var row in data.Rows)
         {
@@ -109,6 +111,7 @@ public sealed partial class Plugin
         if(hand!=0)
         {
             if(run.PrepStage==4 && hand!=run.Starter)throw new InvalidOperationException("Starter gear receipt changed");
+            if(run.PrepStage==4)SupplyPending(run.Target.Id,false);
             VS.Prepare.Remove(run.Id);
             VentureNote(run.Target.Name,run.Row.Name+" · "+VentureJob(job)+" · "+SearchItemName(hand)+" · upgrades manual");
             CaptureVentures(run.Target,now);
@@ -118,6 +121,7 @@ public sealed partial class Plugin
         var slots=StarterSlots(run.Starter);
         if(slots.Count==0)throw new InvalidOperationException("Starting item no longer available");
         run.PrepStage=4;
+        SupplyPending(run.Target.Id,true);
         inv->MoveItemSlot(slots[0].Bag,slots[0].Slot,InventoryType.RetainerEquippedItems,0);
     }
 
