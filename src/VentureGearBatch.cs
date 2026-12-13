@@ -6,7 +6,7 @@ public sealed partial class Plugin
 {
     private enum GearPhase { Inspect, Read, Close, Plan, Bank, BankMenu, Amount, Confirm, Received, BankClose,
         Leave, Travel, Menu, Purchase, Receipt, Exit, Return, Fit, FitMenu, FitClose }
-    private sealed record GearWork(VentureRetainer Row,VentureOrder Order,GearChange[] Changes,int Starter=0);
+    private sealed record GearWork(VentureRetainer Row,VentureOrder Order,GearChange[] Changes,int Starter=0,uint Goal=0);
     private sealed class GearBatch
     {
         public bool Started,Checked,Travelling,Shard,Asked,Interrupted;
@@ -16,6 +16,7 @@ public sealed partial class Plugin
         public Queue<VentureRetainer> Inspect=new();
         public Dictionary<string,GearWorn[]> Readings=[];
         public Dictionary<string,GearWork> Jobs=[];
+        public Dictionary<uint,int> Expected=[];
         public Queue<GearOffer> Buy=new();
         public List<string> Lines=[];
         public Queue<(ulong Id,uint Amount)> Donors=new();
@@ -92,7 +93,8 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Gear step unverified · "+b.Phase+" · check the game window.");
         ventureStatus=run.Target.Name+" · gear · "+b.Phase;
         if(b.Phase>=GearPhase.Leave && b.Phase<=GearPhase.Return){TickGearShop(run,now);return;}
-        if(!Conditions[ConditionFlag.OccupiedSummoningBell] || Client.TerritoryType!=run.Territory || run.Port==null || !run.Port.ContextMatches)
+        if(!Conditions[ConditionFlag.OccupiedSummoningBell] || Client.TerritoryType!=run.Territory ||
+            run.Port==null || run.Port.Character!=Player.ContentId || run.Port.World!=Player.CurrentWorld.RowId)
             throw new InvalidOperationException("Gear bell context changed.");
         if(!run.Port.Prepare())return;
         if(b.Phase is >=GearPhase.Bank and <=GearPhase.BankClose){TickGearFunds(run,now);return;}
@@ -210,14 +212,18 @@ public sealed partial class Plugin
                 b.Lines.Add(name+goal.Name+" · "+gap+" · manual upgrade needed (Market Board or other source)");
                 continue;
             }
-            b.Jobs[row.Id]=new(row,order,changes);
+            b.Jobs[row.Id]=new(row,order,changes,Goal:goal.Id);
             b.Lines.Add(name+string.Join(", ",changes.Select(x=>SearchItemName(x.Offer.Item)+(x.Buy?$" ({x.Offer.Price:N0} gil)":" (owned)"))));
         }
         var shopping=b.Jobs.Values.SelectMany(x=>x.Changes).Where(x=>x.Buy).Select(x=>x.Offer)
             .OrderByDescending(x=>GearCity(x.Npc).Zone==Client.TerritoryType).ThenBy(x=>GearCity(x.Npc).City)
             .ThenBy(x=>x.Npc).ThenBy(x=>x.Shop).ThenBy(x=>x.Item).ToArray();
         b.Buy=new(shopping);
+        b.Expected=b.Jobs.Values.SelectMany(x=>x.Changes).Select(x=>x.Offer.Item).Distinct()
+            .ToDictionary(x=>x,x=>stock.GetValueOrDefault(x)?.Count??0);
         b.Price=shopping.Sum(x=>x.Price);
+        foreach(var group in shopping.GroupBy(x=>(x.Item,x.Price)))
+            b.Lines.Add($"Buy {group.Count()} × {SearchItemName(group.Key.Item)} · {group.Count()*group.Key.Price:N0} gil");
         if(scan){GearResume(run,now,$"Scanned {live.Rows.Length} retainers · {shopping.Length} missing pieces · {b.Price:N0} gil · preview only",true);return;}
         if(shopping.Length==0){StartFitting(run,now);return;}
         if(VentureSpace()<shopping.Length+2 || FleetPriority(now,false))

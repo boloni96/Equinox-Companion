@@ -113,7 +113,7 @@ public sealed partial class Plugin
             if(run.PrepStage==4 && hand!=run.Starter)throw new InvalidOperationException("Starter gear receipt changed");
             if(run.PrepStage==4)SupplyPending(run.Target.Id,false);
             VS.Prepare.Remove(run.Id);
-            VentureNote(run.Target.Name,run.Row.Name+" · "+VentureJob(job)+" · "+SearchItemName(hand)+" · upgrades manual");
+            VentureNote(run.Target.Name,run.Row.Name+" · "+VentureJob(job)+" · "+SearchItemName(hand)+" · starter verified");
             CaptureVentures(run.Target,now);
             run.Go(VStage.Close,now);return;
         }

@@ -27,9 +27,17 @@ public sealed partial class Plugin
         {
             var key=VK(cid,job.Row);
             if(job.Starter>0 ? VS.Prepare.GetValueOrDefault(key)!=job.Starter :
-                VOrder(key)!=job.Order || !job.Order.Enabled || GearGoal(key,job.Row,job.Order)==null)
+                VOrder(key)!=job.Order || !job.Order.Enabled || GearGoal(key,job.Row,job.Order)?.Id!=job.Goal)
                 throw new InvalidOperationException("Gear assignment changed for "+job.Row.Name);
         }
+    }
+    private void CheckGearStock(GearBatch b)
+    {
+        var stock=GearStock();
+        var sets=SupplyGearSets();
+        if(stock==null || sets==null || b.Expected.Any(e=>(stock.GetValueOrDefault(e.Key)?.Count??0)!=e.Value ||
+            sets.Contains(e.Key) || SupplyReserved(e.Key)))
+            throw new InvalidOperationException("Gear stock or protection changed. Recheck the combined shopping list.");
     }
     private unsafe void TickGearFunds(VRun run,DateTimeOffset now)
     {
@@ -54,7 +62,7 @@ public sealed partial class Plugin
         }
         var rm=RetainerManager.Instance();
         var ret=rm==null?null:rm->GetActiveRetainer();
-        if(ret==null || ret->RetainerId!=id || !RetrieverActive(id))return;
+        if(ret==null || ret->RetainerId!=id || rm->LastSelectedRetainerId!=id || !rm->IsReady)return;
         var bank=SellerAddon("Bank");
         if(b.Phase==GearPhase.Received)
         {
@@ -73,7 +81,13 @@ public sealed partial class Plugin
         }
         if(bank==null || !bank->IsReady || !bank->IsVisible)return;
         var button=bank->GetComponentButtonById(35);
-        if(button==null || !button->IsEnabled)return;
+        if(button==null || button->ButtonTextNode==null)return;
+        var action=TravelMenuText(button->ButtonTextNode->NodeText.StringPtr)??"";
+        var labels=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>();
+        bool withdraw=RetainerMenuPolicy.Matches(action,labels.GetRow(922).Text.ExtractText());
+        bool proceed=RetainerMenuPolicy.Matches(action,labels.GetRow(924).Text.ExtractText());
+        if(!withdraw && (!proceed || ret->Gil==b.Wallet))
+            throw new InvalidOperationException("Cannot verify withdrawal direction. No transfer confirmed.");
         if(ret->Gil<amount || b.Wallet!=inv->GetGil() || ReadRetainerBankSource(bank)!=ret->Gil)
             throw new InvalidOperationException("Retainer balance changed. No withdrawal confirmed.");
         if(b.Phase==GearPhase.Amount)
@@ -83,11 +97,13 @@ public sealed partial class Plugin
             args[0]=new(){Type=AtkValueType.Int,Int=3};args[1]=new(){Type=AtkValueType.UInt,UInt=amount};
             b.To(GearPhase.Confirm,now);bank->FireCallback(2,args);return;
         }
+        if(!button->IsEnabled)return;
         var input=bank->GetComponentNodeById(32);
         var numeric=input==null?null:input->GetAsAtkComponentNumericInput();
         if(numeric==null || numeric->Value!=amount || ret->Gil!=b.Source || VS.Review.Contains(cid))
             throw new InvalidOperationException("Gear withdrawal amount changed. Nothing confirmed.");
         CheckGearOrders(run);
+        CheckGearStock(b);
         var confirm=stackalloc AtkValue[2];
         confirm[0]=new(){Type=AtkValueType.Int,Int=0};confirm[1]=default;
         SupplyPending(cid,true);

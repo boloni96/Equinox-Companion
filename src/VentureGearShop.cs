@@ -18,6 +18,7 @@ public sealed partial class Plugin
         if(b.Phase==GearPhase.Leave)
         {
             CheckGearOrders(run);
+            CheckGearStock(b);
             if(inv->GetGil()!=b.Wallet || b.Wallet<(long)b.Price+b.Reserved || VS.Review.Contains(cid))
                 throw new InvalidOperationException("Gear balance changed before travel.");
             if(VisibleFollowAddon("RetainerList"))
@@ -121,6 +122,7 @@ public sealed partial class Plugin
             if(VentureGearPolicy.Receipt(b.Wallet,gil,offer.Price,b.Count,held))
             {
                 b.Cost+=offer.Price;
+                b.Expected[offer.Item]=held;
                 VS.GearBills[cid]=new(SupplyNow/86400,checked(GearSpent(cid)+offer.Price));
                 b.Buy.Dequeue();
                 SupplyPending(cid,false);
@@ -132,6 +134,7 @@ public sealed partial class Plugin
             var yes=(AddonSelectYesno*)SellerAddon("SelectYesno");
             if(yes==null || b.Asked || gil!=b.Wallet || held!=b.Count || yes->PromptText==null)return;
             CheckGearOrders(run);
+            CheckGearStock(b);
             string question=TravelMenuText(yes->PromptText->NodeText.StringPtr)??"";
             if(!VentureGearPolicy.Prompt(question,ExchangeItemName(offer.Item),offer.Price))
                 throw new InvalidOperationException("Vendor item or price differs. Check the prompt.");
@@ -140,6 +143,7 @@ public sealed partial class Plugin
         }
         if(shop==null || !shop->IsReady || !shop->IsVisible || !ShopUInt(shop,2,out var count) || count is 0 or >122)return;
         CheckGearOrders(run);
+        CheckGearStock(b);
         long shortage=VentureGearPolicy.Shortfall(b.Rules with{Keep=b.Reserved},b.Price-b.Cost,0,gil,GearSpent(cid));
         if(shortage>0)throw new InvalidOperationException($"Gear purchase needs {shortage:N0} more gil.");
         if(shortage<0 || VS.Review.Contains(cid) || VentureSpace()<b.Buy.Count+2 ||
