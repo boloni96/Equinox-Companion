@@ -42,6 +42,31 @@ internal static class VentureGearTests
         Check(VentureGearPolicy.Receipt(500,300,200,0,1) && !VentureGearPolicy.Receipt(500,300,200,1,1) &&
             !VentureGearPolicy.Receipt(500,301,200,0,1) && !VentureGearPolicy.Receipt(500,300,200,0,2),
             "inventory and gil receipt required");
+        string[] categories=["Purchase Disciple of War Gear","Purchase Disciple of Magic Gear",
+            "Purchase Disciple of the Hand/Land Gear","Nothing"];
+        string[] levels=["Purchase Gear (Lv. 1-9)","Purchase Gear (Lv. 10-19)","Purchase Gear (Lv. 20-29)",
+            "Purchase Gear (Lv. 30-39)","Purchase Gear (Lv. 40-49)","Cancel"];
+        var clock=DateTimeOffset.UnixEpoch;
+        for(int i=0;i<3;i++)
+        {
+            var menu=new GearVendorMenu();
+            Check(menu.Select(categories,categories[i],levels[3],clock)==i &&
+                menu.Select(categories,categories[i],levels[3],clock.AddMilliseconds(500))<0 &&
+                menu.Select(levels,categories[i],levels[3],clock.AddSeconds(1))==3 &&
+                menu.Select(categories,categories[i],levels[3],clock.AddSeconds(5))<0,
+                "category, level band and no backward click");
+        }
+        var retry=new GearVendorMenu();
+        Check(Enumerable.Range(0,5).Select(i=>retry.Select(categories,categories[0],levels[3],clock.AddSeconds(3*i)))
+            .SequenceEqual([0,0,0,-1,-1]),"ignored menu clicks are bounded");
+        Check(new GearVendorMenu().Select([categories[1],categories[1],"Nothing"],categories[1],levels[3],clock)<0 &&
+            new GearVendorMenu().Select(categories,"Purchase Disciple of War Arms",levels[3],clock)<0 &&
+            new GearVendorMenu().Select(["Nothing"],categories[1],levels[3],clock)<0,"reject ambiguous and unrelated options");
+        Check(VentureGearPolicy.Prompt("Purchase 1 steel sallet for 2,523 gil?","Steel Sallet",2523) &&
+            VentureGearPolicy.Receipt(10000,7477,2523,2,3) &&
+            !VentureGearPolicy.Receipt(10000,10000,2523,2,3) &&
+            !VentureGearPolicy.Receipt(10000,7477,2523,2,2),"one new piece and exact gil even with pre-existing copies");
+        Console.WriteLine("PASS vendor category, level band, navigation retry and Steel Sallet receipt");
         var local=new VentureSupplies();local.GearRules["first"]=rules;
         var copy=local.Copy();copy.GearRules.Clear();
         Check(local.GearRules.Count==1 && !local.GearRules.ContainsKey("second"),"character permissions do not leak");

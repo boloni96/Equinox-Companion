@@ -149,6 +149,53 @@ internal sealed record GearNeed(int Levels,int Gathering,int Perception,bool Mai
     public bool Met=>Levels<=0 && Gathering<=0 && Perception<=0 && !MainHand;
 }
 internal sealed record GearChange(GearWorn Old,GearOffer Offer,bool Buy);
+
+// Navigation only. A click does not establish that the vendor changed menus.
+internal sealed class GearVendorMenu
+{
+    private int step, attempts;
+    private DateTimeOffset retryAt;
+    public string Status { get; private set; } = "Waiting for the vendor menu";
+
+    internal int Select(IReadOnlyList<string> options, string topic, string shop, DateTimeOffset now)
+    {
+        if (options.Count == 0) return -1;
+        int index = -1, next = 0;
+        string label = "";
+        for (int i = 0; i < options.Count; i++)
+        {
+            string option = options[i];
+            bool category = RetainerMenuPolicy.Matches(option, topic);
+            bool section = RetainerMenuPolicy.Matches(option, shop);
+            if (!category && !section) continue;
+            if (index >= 0)
+            {
+                Status = "Ambiguous vendor options · no selection made";
+                return -1;
+            }
+            next = section ? 2 : 1;
+            index = i;
+            label = option;
+        }
+        if (index < 0 || next < step)
+        {
+            Status = "Waiting for " + (step == 0 && topic.Length > 0 ? topic : shop);
+            return -1;
+        }
+        if (step != next) { step = next; attempts = 0; }
+        else if (now < retryAt) return -1;
+        if (attempts >= 3)
+        {
+            Status = "Vendor did not open " + label;
+            return -1;
+        }
+        attempts++;
+        Status = label + (attempts == 1 ? "" : $" · retry {attempts - 1}/2");
+        retryAt = now.AddSeconds(2);
+        return index;
+    }
+}
+
 internal static class VentureGearPolicy
 {
     // Total level points preserve fractional item levels until all twelve slots are counted.

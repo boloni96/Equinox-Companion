@@ -9,6 +9,46 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
+    private unsafe void ChooseGearShop(VRun run, GearOffer offer, DateTimeOffset now)
+    {
+        var b = run.Gear;
+        var icon = SellerAddon("SelectIconString");
+        var plain = SellerAddon("SelectString");
+        if ((icon == null) == (plain == null) || VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("Talk")) return;
+        var menu = icon != null ? icon : plain;
+        string topic = offer.Topic == 0 ? "" : DataManager.GetExcelSheet<Lumina.Excel.Sheets.TopicSelect>()
+            .GetRow(offer.Topic).Name.ExtractText();
+        string label = DataManager.GetExcelSheet<Lumina.Excel.Sheets.GilShop>().GetRow(offer.Shop).Name.ExtractText();
+        List<string> options;
+        if (icon != null)
+        {
+            // SelectIconString stores one icon/text/flag triple per row. Keep all
+            // indexes (including Nothing) aligned with the native callback.
+            if (ShopUInt(icon, 5, out var count) && count is > 0 and <= 32 && icon->AtkValuesCount >= 6 + 3 * count)
+            {
+                options = [];
+                for (int i = 0; i < count; i++)
+                {
+                    var entry = icon->AtkValues[7 + 3 * i];
+                    if (((int)entry.Type & 15) is not (8 or 10)) return;
+                    options.Add(TravelMenuText(entry.String.Value) ?? "");
+                }
+            }
+            else options = HelperChoices(icon, "SelectIconString");
+        }
+        else options = TransportChoices(plain);
+        if (options.Count == 0 || options.Any(string.IsNullOrWhiteSpace)) return;
+        var list = icon != null ? ((AddonSelectIconString*)icon)->PopupMenu.PopupMenu.List
+                                : ((AddonSelectString*)plain)->PopupMenu.PopupMenu.List;
+        if (list != null && (!list->IsItemInteractionEnabled || list->ListLength < options.Count)) return;
+        int index = b.VendorMenu.Select(options, topic, label, now);
+        ventureStatus = run.Target.Name + " · " + b.VendorMenu.Status;
+        if (index < 0 || (list != null && list->GetItemDisabledState(index))) return;
+        TraceRetainerNavigation("Gear vendor · " + (icon != null ? "SelectIconString" : "SelectString") + " · " + options[index]);
+        SelectTravelChoice(menu, index);
+        run.Next = now.AddMilliseconds(650);
+    }
+
     private unsafe void TickGearShop(VRun run,DateTimeOffset now)
     {
         var b=run.Gear;
@@ -36,7 +76,13 @@ public sealed partial class Plugin
                 if(!b.Asked){CloseSellerAddon("Shop");b.Asked=true;}
                 return;
             }
-            if(VisibleFollowAddon("SelectString")){CloseSellerAddon("SelectString");return;}
+            if(VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString"))
+            {
+                if(Targets.Target?.GameObjectId!=b.Npc)throw new InvalidOperationException("Gear vendor changed while leaving.");
+                CloseSellerAddon(VisibleFollowAddon("SelectString")?"SelectString":"SelectIconString");
+                run.Next=now.AddMilliseconds(700);
+                return;
+            }
             if(WorkflowWait(now)!=null)return;
             b.To(b.Buy.Count==0?VentureGearPhase.Return:VentureGearPhase.Travel,now);return;
         }
@@ -83,10 +129,10 @@ public sealed partial class Plugin
                 return;
             }
             if(run.Walking){StopIndependentWalk("At gear vendor");run.Walking=false;}
-            if(VisibleFollowAddon("Shop") || VisibleFollowAddon("SelectString"))return;
+            if(VisibleFollowAddon("Shop") || VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString"))return;
             if(Targets.Target?.GameObjectId!=npc.GameObjectId){Targets.Target=npc;return;}
             b.Npc=npc.GameObjectId;
-            b.LastChoice="";b.MenuDepth=0;
+            b.VendorMenu=new();
             b.To(VentureGearPhase.Menu,now);
             TargetSystem.Instance()->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)npc.Address,false);
             return;
@@ -98,37 +144,29 @@ public sealed partial class Plugin
         if(b.Phase==VentureGearPhase.Menu)
         {
             if(shop!=null){b.To(VentureGearPhase.Purchase,now);return;}
-            var menu=SellerAddon("SelectString");
-            if(menu==null || !menu->IsReady)return;
-            var options=TransportChoices(menu);
-            string topic=offer.Topic==0?"":DataManager.GetExcelSheet<Lumina.Excel.Sheets.TopicSelect>().GetRow(offer.Topic).Name.ExtractText();
-            string label=DataManager.GetExcelSheet<Lumina.Excel.Sheets.GilShop>().GetRow(offer.Shop).Name.ExtractText();
-            foreach(string text in new[]{topic,label})
-            {
-                if(string.IsNullOrWhiteSpace(text) || b.LastChoice==text)continue;
-                int index=options.FindIndex(x=>RetainerMenuPolicy.Matches(x,text));
-                if(index<0 || options.Count(x=>RetainerMenuPolicy.Matches(x,text))!=1 || FleetChoiceEnabled(menu,index)==false)continue;
-                if(++b.MenuDepth>2)throw new InvalidOperationException("Unexpected vendor menu.");
-                b.LastChoice=text;SelectTravelChoice(menu,index);run.Next=now.AddSeconds(1);return;
-            }
+            ChooseGearShop(run,offer,now);
             return;
         }
-        var stock=GearStock();
-        if(stock==null)return;
-        int held=stock.GetValueOrDefault(offer.Item)?.Count??0;
+        // A purchase is a change in NQ ownership, independent of whether the
+        // new slot is eligible to equip. Include automatic Armoury Chest deposits.
+        int held=inv->GetInventoryItemCount(offer.Item,false,false,true);
         uint gil=inv->GetGil();
         if(b.Phase==VentureGearPhase.Receipt)
         {
+            b.ReceiptStatus=$"{SearchItemName(offer.Item)} · expected +1 for {offer.Price:N0} gil · observed {held-b.Count:+0;-0;0} item(s), {(long)b.Wallet-gil:N0} gil spent";
+            ventureStatus=run.Target.Name+" · "+b.ReceiptStatus;
             if(VentureGearPolicy.Receipt(b.Wallet,gil,offer.Price,b.Count,held))
             {
                 b.Cost+=offer.Price;
-                b.Expected[offer.Item]=held;
+                // Protected copies count towards ownership but never towards fitting.
+                b.Expected[offer.Item]++;
                 VS.GearBills[cid]=new(SupplyNow/86400,checked(GearSpent(cid)+offer.Price));
                 b.Buy.Dequeue();
                 SupplyPending(cid,false);
                 GearSummary(run,$"Bought {SearchItemName(offer.Item)} · {offer.Price:N0} gil · {b.Buy.Count} left");
                 b.To(b.Buy.TryPeek(out var next) && next.Npc==offer.Npc && next.Shop==offer.Shop?
                     VentureGearPhase.Purchase:VentureGearPhase.Exit,now);
+                run.Next=now.AddMilliseconds(850);
                 return;
             }
             var yes=(AddonSelectYesno*)SellerAddon("SelectYesno");
@@ -158,7 +196,9 @@ public sealed partial class Plugin
             match=i;
         }
         if(match<0)throw new InvalidOperationException("No matching basic gil offer. Check the gear list.");
+        if(held<0 || held<b.Expected[offer.Item])return;
         b.Wallet=gil;b.Count=held;
+        b.ReceiptStatus=$"{SearchItemName(offer.Item)} · waiting for +1 item and {offer.Price:N0} gil";
         SupplyPending(cid,true);
         b.To(VentureGearPhase.Receipt,now);
         var args=stackalloc AtkValue[3];

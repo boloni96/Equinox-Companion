@@ -20,10 +20,11 @@ public sealed partial class Plugin
         public Queue<GearOffer> Buy=new();
         public List<string> Lines=[];
         public Queue<(ulong Id,uint Amount)> Donors=new();
-        public int Price,Cost,Index,Count,MenuDepth,Reserved;
+        public int Price,Cost,Index,Count,Reserved;
+        public GearVendorMenu VendorMenu=new();
         public uint Wallet,Source;
         public ulong Npc;
-        public string Outcome="",LastChoice="";
+        public string Outcome="",ReceiptStatus="";
         public DateTimeOffset Changed;
         public GearChange? Moving;
         public InventoryType Bag;
@@ -91,6 +92,10 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Gear context changed. Check the last action before resuming.");
         if(now-b.Changed>TimeSpan.FromSeconds(b.Phase==VentureGearPhase.Travel?240:35))
         {
+            if(b.Phase==VentureGearPhase.Menu)
+                throw new InvalidOperationException(b.VendorMenu.Status+" · check the vendor menu.");
+            if(b.Phase==VentureGearPhase.Receipt)
+                throw new InvalidOperationException("Purchase unverified · "+b.ReceiptStatus+" · no repeat purchase. Check items and gil in Preparation.");
             if(b.Phase==VentureGearPhase.Read && b.Inspect.TryPeek(out var waiting))
                 throw new InvalidOperationException(waiting.Name+" · "+(VisibleFollowAddon("Talk")
                     ? "Retainer dialogue is still open. Check the message at the bell."
