@@ -208,6 +208,33 @@ internal sealed class VentureDirectory
             .ThenBy(g=>g.Key switch{"Regulars"=>0,"Floaters"=>1,"Empty"=>2,_=>3}).ToArray();
 }
 
+internal enum PreparationScope { Selected, Visible, All }
+
+// A one-time edit. Null keeps the character's existing value, including a nonzero gil cap.
+internal readonly record struct PreparationEdit(bool? Include=null,bool? Auto=null,bool? Withdraw=null,
+    bool? Yield=null,int? Daily=null,int? Keep=null,bool Recommend=false)
+{
+    public bool Valid => (Daily is null or >=0 and <=999999999) && (Keep is null or >=0 and <=999999999);
+    public VentureGearRules Apply(VentureGearRules current)
+    {
+        if(!Valid)throw new ArgumentOutOfRangeException(nameof(PreparationEdit));
+        return current with{Auto=Auto??current.Auto,Withdraw=Withdraw??current.Withdraw,
+            Yield=Yield??current.Yield,Daily=Daily??current.Daily,Keep=Keep??current.Keep};
+    }
+
+    public static SharedCharacter[] Targets(SharedPerson person,SharedCharacter[] visible,
+        IReadOnlySet<string> selected,PreparationScope scope)
+    {
+        var allowed=person.Characters.Select(c=>c.Id).Where(id=>!string.IsNullOrWhiteSpace(id)).ToHashSet();
+        IEnumerable<SharedCharacter> source=scope switch{
+            PreparationScope.Selected=>visible.Where(c=>selected.Contains(c.Id)),
+            PreparationScope.Visible=>visible,
+            PreparationScope.All=>person.Characters,
+            _=>Array.Empty<SharedCharacter>()};
+        return source.Where(c=>allowed.Contains(c.Id)).DistinctBy(c=>c.Id).ToArray();
+    }
+}
+
 internal readonly record struct VentureSelection(int Enabled,int Eligible)
 {
     public bool All => Eligible>0 && Enabled==Eligible;

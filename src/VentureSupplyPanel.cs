@@ -8,6 +8,7 @@ public sealed partial class Plugin
         SupplyRed=new(1,.42f,.42f,1), SupplyOrange=new(1,.64f,.3f,1), SupplyYellow=new(1,.86f,.38f,1);
     private readonly Dictionary<string,(long Revision,long Until,SupplyForecast Value)> supplyDisplay=[];
     private readonly HashSet<string> prepMembers=[];
+    private PreparationDraft prepDraft=new();
     private readonly HashSet<uint> supplySelection=[];
     private List<SupplyPiece> supplyView=[];
     private string supplyPageOwner="",supplyAccount="",supplyFilter="";
@@ -16,7 +17,7 @@ public sealed partial class Plugin
     private long previewRefresh;
     private void ClearSupplyView()
     {
-        supplyDisplay.Clear();prepMembers.Clear();supplySelection.Clear();supplyView.Clear();
+        supplyDisplay.Clear();prepMembers.Clear();prepDraft=new();supplySelection.Clear();supplyView.Clear();
         supplyPageOwner=supplyFilter=supplyAccount="";
         starterOwner="";starterQuote.Clear();supplyApproved=[];supplyPrices.Clear();supplyPriceRequest=null;previewRefresh=0;
     }
@@ -171,6 +172,138 @@ public sealed partial class Plugin
         }
         return StarterJobs.MaxBy(j=>VentureSupplyPolicy.Cap(owner,j));
     }
+    private IEnumerable<(string Key,int Job)> StarterSuggestions(string cid)
+    {
+        if(!VS.Owners.TryGetValue(cid,out var owner) || VSnapshot(cid) is not {} data)yield break;
+        var assigned=data.Rows.Select(r=>r.Job>0?r.Job:VS.Prepare.GetValueOrDefault(VK(cid,r))).Where(j=>j>0).ToList();
+        foreach(var row in data.Rows)
+        {
+            string key=VK(cid,row);
+            if(row.Job!=0 || VS.Prepare.ContainsKey(key))continue;
+            int job=RecommendStarter(owner,data.Rows,assigned);
+            if(VentureSupplyPolicy.Cap(owner,job)<1)continue;
+            assigned.Add(job);
+            yield return (key,job);
+        }
+    }
+    private sealed class PreparationDraft
+    {
+        public string Person="";
+        public int Scope,Include,Auto,Withdraw,Yield,Daily,Keep;
+        public bool SetDaily,SetKeep,Recommend;
+        private static bool? Change(int value)=>value switch{1=>true,2=>false,_=>null};
+        public PreparationEdit Edit=>new(Change(Include),Change(Auto),Change(Withdraw),Change(Yield),
+            SetDaily?Daily:null,SetKeep?Keep:null,Recommend);
+    }
+    private static readonly string[] PreparationChoices=["No change","Enable","Disable"];
+    private void DrawPreparationBulk(SharedPerson person,bool own,SharedCharacter[] visible,int selectedCount,VentureDirectory directory)
+    {
+        SameLineIfFits(ButtonWidth("Bulk settings…"));
+        if(ImGui.SmallButton("Bulk settings…"))
+        {
+            prepDraft=new(){Person=person.Id,Scope=(int)(selectedCount>0?PreparationScope.Selected:PreparationScope.Visible)};
+            ImGui.OpenPopup("Bulk preparation");
+        }
+        MarketHelp("Change individual settings for selected, visible or all characters belonging to "+person.Name+".");
+        if(!ImGui.BeginPopup("Bulk preparation"))return;
+        try
+        {
+            var draft=prepDraft;
+            if(!own || draft.Person!=person.Id || VentureBusy){ImGui.CloseCurrentPopup();return;}
+            string name=person.Name.Replace("##","");
+            ImGui.TextUnformatted("Bulk preparation · "+name);
+            VentureCombo("Characters",ref draft.Scope,[$"Selected ({selectedCount})",$"Visible ({visible.Length})",
+                $"All {name} ({person.Characters.Length})"],210);
+            var scope=(PreparationScope)draft.Scope;
+            var targets=PreparationEdit.Targets(person,visible,prepMembers,scope);
+            if(scope==PreparationScope.All)ImGui.TextColored(SupplyOrange,"All accounts and groups, including hidden characters.");
+            else ImGui.TextDisabled("Only characters that match the current filters.");
+            if(ImGui.TreeNode($"Review {targets.Length} characters###review-members"))
+            {
+                if(ImGui.BeginChild("##bulk-members",new Vector2(0,ImGui.GetFrameHeightWithSpacing()*4)))
+                    foreach(var member in targets)
+                    {
+                        var settings=GearRules(member.Id);
+                        var preview=draft.Edit.Valid?draft.Edit.Apply(settings):settings;
+                        string access=!preview.Auto?"gear off":preview.Withdraw?"gear + retainer gil":"gear · inventory gil";
+                        ImGui.TextUnformatted(member.Name+" · "+member.World+" · "+member.Account+" · "+access);
+                        if(ImGui.IsItemHovered())ImGui.SetTooltip($"Daily gear limit · {(preview.Daily==0?"No cap":preview.Daily.ToString("N0"))}\nKeep in inventory · {preview.Keep:N0} gil");
+                    }
+                ImGui.EndChild();
+                ImGui.TreePop();
+            }
+            ImGui.Separator();
+            VentureCombo("Include in Auto Ventures",ref draft.Include,PreparationChoices,125);
+            MarketHelp("Updates eligible retainers in the paired plans. Keeps assignments, plan progress and timers.");
+            ImGui.Checkbox("Recommend classes for empty slots",ref draft.Recommend);
+            MarketHelp("Fills missing suggestions for scanned retainers with known character levels. Prepare selected still requires confirmation.");
+            ImGui.Separator();
+            ImGui.TextDisabled("Gear settings · per character on this client");
+            VentureCombo("Auto buy and equip basic NPC gear",ref draft.Auto,PreparationChoices,125);
+            VentureCombo("Use retainer gil for the shortfall",ref draft.Withdraw,PreparationChoices,125);
+            MarketHelp("Only takes effect with automatic gear enabled. No change preserves each character's existing permission.");
+            VentureCombo("Also upgrade for better yields",ref draft.Yield,PreparationChoices,125);
+            ImGui.Checkbox("Set daily gear limit (gil)",ref draft.SetDaily);
+            if(draft.SetDaily)
+            {
+                ImGui.SameLine();ImGui.SetNextItemWidth(138);ImGui.InputInt("##bulk-daily",ref draft.Daily);
+                if(draft.Daily==0)ImGui.TextColored(SupplyOrange,"Zero removes the daily gear cap for every target.");
+            }
+            ImGui.Checkbox("Set gil to keep in inventory",ref draft.SetKeep);
+            if(draft.SetKeep){ImGui.SameLine();ImGui.SetNextItemWidth(138);ImGui.InputInt("##bulk-keep",ref draft.Keep);}
+            var edit=draft.Edit;
+            if(!edit.Valid)
+            {
+                ImGui.TextColored(SupplyOrange,"Enter amounts from 0 to 999,999,999 gil.");
+                if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
+                return;
+            }
+            var gear=new List<(string Id,VentureGearRules Rules)>();
+            var orders=new List<(string Key,VentureOrder Order)>();
+            var classes=new List<(string Key,int Job)>();
+            int eligible=0,automatic=0,withdraw=0,uncapped=0;
+            foreach(var c in targets)
+            {
+                var previous=GearRules(c.Id);
+                var next=edit.Apply(previous);
+                if(previous!=next)gear.Add((c.Id,next));
+                if(next.Auto)
+                {
+                    automatic++;
+                    if(next.Withdraw)withdraw++;
+                    if(next.Daily==0)uncapped++;
+                }
+                if(edit.Recommend)classes.AddRange(StarterSuggestions(c.Id));
+                if(edit.Include is not {} include)continue;
+                var profiles=directory.For(c.Id);
+                eligible+=profiles.Count(p=>p.CanConfigure);
+                foreach(var (row,order) in VentureSelection.Toggle(profiles,r=>VOrder(VK(c.Id,r)),include))
+                    orders.Add((VK(c.Id,row),order));
+            }
+            ImGui.Separator();
+            ImGui.TextUnformatted($"After applying · {automatic} auto gear · {withdraw} can use retainer gil");
+            if(uncapped>0)ImGui.TextColored(SupplyOrange,$"{uncapped} with auto gear and no daily cap.");
+            if(edit.Include!=null)ImGui.TextUnformatted($"{eligible} eligible retainers · {orders.Count} will change");
+            if(edit.Recommend)ImGui.TextUnformatted($"{classes.Count} new class suggestions");
+            ImGui.TextDisabled("Gear settings also apply before a scan.");
+            if(edit.Include==true)ImGui.TextDisabled("Retainers without a known class stay unchanged.");
+            if(ventureWatcher==person.Id)ImGui.TextColored(SupplyOrange,"Always ON will use the updated settings.");
+            bool changed=gear.Count+classes.Count+orders.Count>0;
+            ImGui.BeginDisabled(!changed);
+            if(ImGui.Button($"Apply to {targets.Length} characters") && changed)
+            {
+                foreach(var (cid,rules) in gear){VS.GearRules[cid]=rules;gearCooldown.Remove(cid);}
+                foreach(var (key,job) in classes)VS.Prepare[key]=job;
+                foreach(var (key,order) in orders)VentureSet("o/"+key,order);
+                ventureDirty=true;
+                ventureStatus=$"{name} · gear settings updated for {gear.Count} characters · {orders.Count} retainers changed · {classes.Count} suggestions";
+                ImGui.CloseCurrentPopup();
+            }
+            ImGui.EndDisabled();
+            ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
+        }
+        finally{ImGui.EndPopup();}
+    }
     private void DrawPreparation(SharedPerson person,bool own)
     {
         var current=CurrentSharedCharacter()?.Id;
@@ -205,9 +338,11 @@ public sealed partial class Plugin
             ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
             ImGui.EndPopup();
         }
-        ImGui.EndDisabled();ImGui.EndDisabled();
-        ImGui.TextWrapped("1. Scan every retainer on selected characters.  2. Review gear and choose classes.  3. Prepare selected. Auto Ventures maintains enabled retainers when automatic gear is on.");
+        ImGui.EndDisabled();
         var directory=VentureProfiles();
+        DrawPreparationBulk(person,own,group,selected.Length,directory);
+        ImGui.EndDisabled();
+        ImGui.TextWrapped("1. Scan every retainer on selected characters.  2. Review gear and choose classes.  3. Prepare selected. Auto Ventures maintains enabled retainers when automatic gear is on.");
         foreach(var c in group)
         {
             ImGui.PushID(c.Id);
@@ -217,7 +352,7 @@ public sealed partial class Plugin
             ImGui.BeginDisabled(!own||VentureBusy);
             if(ImGui.Checkbox("Select character",ref member)){if(member)prepMembers.Add(c.Id);else prepMembers.Remove(c.Id);}
             ImGui.EndDisabled();
-            MarketHelp("Only selects this character for the Scan selected and Prepare selected buttons.");
+            MarketHelp("Include this character in Scan selected, Prepare selected and the Selected group in Bulk settings.");
             SameLineIfFits(300);
             var rows=data?.Rows??[];
             var profiles=directory.For(c.Id);
@@ -244,13 +379,7 @@ public sealed partial class Plugin
                     SameLineIfFits(180);
                     if(ImGui.SmallButton("Recommend classes"))
                     {
-                        var assigned=rows.Select(r=>r.Job>0?r.Job:VS.Prepare.GetValueOrDefault(VK(c.Id,r))).Where(j=>j>0).ToList();
-                        foreach(var r in rows.Where(x=>x.Job==0 && !VS.Prepare.ContainsKey(VK(c.Id,x))))
-                        {
-                            int job=RecommendStarter(owner,rows,assigned);
-                            if(VentureSupplyPolicy.Cap(owner,job)<1)continue;
-                            VS.Prepare[VK(c.Id,r)]=job;assigned.Add(job);ventureDirty=true;
-                        }
+                        foreach(var (key,job) in StarterSuggestions(c.Id)){VS.Prepare[key]=job;ventureDirty=true;}
                     }
                     MarketHelp("Fills blank suggestions only. Check the proposed classes before starting. A short roster may still have unrecorded retainers.");
                     ImGui.TextColored(owner.Rank>=6?SupplyGreen:SupplyOrange,$"GC rank {owner.Rank} · {(owner.Rank>=6?"Expert Delivery unlocked":"Need Sergeant Second Class")} · {owner.Seals:N0} seals");
