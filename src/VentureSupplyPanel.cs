@@ -318,9 +318,18 @@ public sealed partial class Plugin
         if(ImGui.BeginPopup("Apply starter classes"))
         {
             ImGui.TextWrapped("Apply chosen starter classes and equip starter main hands? Existing classes stay intact. Characters with automatic vendor gear enabled can also buy missing pieces and equip approved upgrades.");
-            foreach(var c in selected.Where(c=>GearRules(c.Id).Auto))
+            var (ready,awaitingReview)=VS.SplitPreparation(selected);
+            if(awaitingReview.Length>0)
+            {
+                ImGui.TextColored(SupplyOrange,$"{awaitingReview.Length} skipped until verified");
+                ImGui.TextWrapped(string.Join(", ",awaitingReview.Select(c=>c.Name+" · "+c.World)));
+                ImGui.TextWrapped("Log in on each affected character and expand their row in Preparation to check the last transaction. Scanning is still available.");
+            }
+            foreach(var c in ready.Where(c=>GearRules(c.Id).Auto))
                 ImGui.TextWrapped(c.Name+" · NPC gear"+(GearRules(c.Id).Withdraw?" · retainer gil allowed":" · inventory gil only"));
-            if(ImGui.Button("Prepare")){RequestVentures(person,selected,action:SupplyAction.Prepare);ImGui.CloseCurrentPopup();}
+            ImGui.BeginDisabled(ready.Length==0);
+            if(ImGui.Button($"Prepare ({ready.Length})")){RequestVentures(person,selected,action:SupplyAction.Prepare);ImGui.CloseCurrentPopup();}
+            ImGui.EndDisabled();
             ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
             ImGui.EndPopup();
         }
@@ -346,6 +355,7 @@ public sealed partial class Plugin
             var selection=VentureSelection.Count(profiles,ReadOrder);
             string bellResult=VentureBellPolicy.Label(VS.BellResults.GetValueOrDefault(c.Id));
             string label=bellResult!=""?bellResult:rows.Length==0?"Scan needed":$"{rows.Count(x=>x.Job>0)}/{rows.Length} assigned";
+            if(VS.Review.Contains(c.Id))label="Review needed · "+label;
             if(ImGui.TreeNode($"{c.Name} · {c.World} · {label} · {selection.Enabled} enabled###character"))
             {
                 ImGui.BeginDisabled(!own||VentureBusy);
@@ -467,6 +477,24 @@ public sealed partial class Plugin
         }
         ImGui.PopID();
     }
+    private void DrawSupplyReview(SharedCharacter c)
+    {
+        if(!VS.Review.Contains(c.Id))return;
+        ImGui.TextColored(SupplyOrange,"Unverified transaction · "+c.Name);
+        if(VS.ReviewDetails.TryGetValue(c.Id,out var detail))ImGui.TextWrapped(detail);
+        else ImGui.TextWrapped("No saved details. Check the last gear or supply action in the game.");
+        if(CurrentSharedCharacter()?.Id!=c.Id || !Player.IsLoaded || c.ContentId!=Player.ContentId.ToString())
+        {
+            ImGui.TextWrapped("Log in on "+c.Name+" to verify items and balances here.");
+            return;
+        }
+        ImGui.TextWrapped("Check your items and balances before allowing preparation and purchases again.");
+        if(!VentureBusy && ImGui.SmallButton("I verified my items and balances"))
+        {
+            SupplyVerified(c.Id);
+            SaveConfiguration();
+        }
+    }
     private void DrawGearRules(SharedCharacter c)
     {
         string cid=c.Id;
@@ -474,6 +502,7 @@ public sealed partial class Plugin
         bool auto=s.Auto,withdraw=s.Withdraw,yieldBonus=s.Yield;
         int limit=s.Daily,keep=s.Keep;
         ImGui.Separator();
+        DrawSupplyReview(c);
         ImGui.Checkbox("Auto buy and equip basic NPC gear",ref auto);
         MarketHelp("This character on this client only. Prepare can buy chosen starter gear. Auto Ventures checks enabled assignments, uses plain matching gear first, then shops at ordinary gil vendors. Market Board and other currencies stay manual.");
         if(auto)
@@ -489,11 +518,6 @@ public sealed partial class Plugin
         }
         var next=new VentureGearRules(auto,withdraw,Math.Clamp(limit,0,999999999),Math.Clamp(keep,0,999999999),yieldBonus);
         if(next!=s){VS.GearRules[cid]=next;gearCooldown.Remove(cid);ventureDirty=true;}
-        if(VS.Review.Contains(cid))
-        {
-            ImGui.TextColored(SupplyOrange,"Check the previous transaction before continuing.");
-            if(CurrentSharedCharacter()?.Id==cid && ImGui.SmallButton("I verified my items and balances"))SupplyPending(cid,false);
-        }
         if(VS.GearReports.TryGetValue(cid,out var report))
         {
             ImGui.TextWrapped(report.Outcome);
@@ -525,11 +549,13 @@ public sealed partial class Plugin
         if(cost==0)return;
         if(GearRules(c.Id).Auto){ImGui.TextWrapped("Prepare selected handles missing starter gear in the same vendor round.");return;}
         ImGui.TextWrapped("Old Gridania · Admiranda (tools) / Geraint (arms) · excludes teleport fees.");
+        ImGui.BeginDisabled(VS.Review.Contains(c.Id));
         if(ImGui.SmallButton($"Buy missing starter gear · {cost} gil"))
         {
             starterQuote=starterList.Where(n=>n.Missing>0).ToDictionary(n=>n.Item,n=>n.Missing);
             RequestVentures(person,[c],action:SupplyAction.Shop);
         }
+        ImGui.EndDisabled();
     }
     private void DrawExpertDelivery(SharedPerson person,SharedCharacter c)
     {
@@ -550,22 +576,18 @@ public sealed partial class Plugin
             ImGui.TreePop();
         }
         ImGui.BeginDisabled(VentureBusy);
-        if(VS.Review.Contains(c.Id))
-        {
-            ImGui.TextColored(SupplyOrange,"Unverified transaction · check the game and balances before continuing");
-            if(ImGui.SmallButton("I checked the last transaction"))SupplyPending(c.Id,false);
-        }
+        DrawSupplyReview(c);
         if(Environment.TickCount64>=previewRefresh)
         {
             supplyView=SupplyPreview(c.Id);previewRefresh=Environment.TickCount64+1500;
             supplySelection.RemoveWhere(id=>!supplyView.Any(p=>p.Id==id && p.Block==""));
         }
-        ImGui.BeginDisabled(!cfg.Enabled || !cfg.Buy || funds.Company==0);
+        ImGui.BeginDisabled(VS.Review.Contains(c.Id) || !cfg.Enabled || !cfg.Buy || funds.Company==0);
         if(ImGui.SmallButton("Restock to target"))RequestVentures(person,[c],action:SupplyAction.Restock);
         ImGui.EndDisabled();
         MarketHelp("Requires Adaptive and purchase permissions. Uses the configured daily limit and seal reserve.");
         int count=supplyView.Count(x=>x.Block=="");
-        ImGui.BeginDisabled(!cfg.Deliver || funds.Rank<6 || count==0);
+        ImGui.BeginDisabled(VS.Review.Contains(c.Id) || !cfg.Deliver || funds.Rank<6 || count==0);
         SameLineIfFits(170);if(ImGui.SmallButton($"Deliver eligible ({count})"))ImGui.OpenPopup("Confirm hand-in");
         if(ImGui.BeginPopup("Confirm hand-in"))
         {

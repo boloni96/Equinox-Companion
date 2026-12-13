@@ -202,11 +202,16 @@ public sealed partial class Plugin
         if(v.Delivery)SupplyDeliverTick(run,v,now,funds.Balance,funds.Max);
         else SupplyBuyTick(run,v,now,funds.Balance);
     }
-    private void SupplyPending(string cid,bool pending)
+    private void SupplyPending(string cid,string action)
     {
-        if(pending)VS.Review.Add(cid);else VS.Review.Remove(cid);
+        VS.BeginReview(cid,action);
         ventureDirty=true;
-        if(pending)SaveConfiguration();
+        SaveConfiguration();
+    }
+    private void SupplyVerified(string cid)
+    {
+        VS.EndReview(cid);
+        ventureDirty=true;
     }
     private unsafe void SupplyDeliverTick(VRun run,SupplyVisit v,DateTimeOffset now,int seals,int max)
     {
@@ -221,7 +226,7 @@ public sealed partial class Plugin
             VS.Loot.GetValueOrDefault(cid)?.RemoveAll(x=>x.Item==sent.Id);
             int delta=seals-v.Seals;
             SupplyLog(cid,new(SupplyNow,Seals:delta,FromQuick:sent.Quick?delta:0,Gear:1));
-            SupplyPending(cid,false);
+            SupplyVerified(cid);
             VentureNote(run.Target.Name,$"Delivered {SearchItemName(sent.Id)} · +{delta:N0} seals");
             v.Delivered++;v.Scroll=0;
             v.To(SupplyPhase.List,now);run.Next=now.AddSeconds(1);return;
@@ -261,7 +266,7 @@ public sealed partial class Plugin
             !TravelNodeText(&reward->UldManager).Any(t=>t.Trim()==ExchangeItemName(p.Id)))
         {StopVentures("Expert Delivery item or balance could not be confirmed. Gear kept.",true);return;}
         if(reward->DeliverButton==null || !reward->DeliverButton->IsEnabled)return;
-        SupplyPending(cid,true);
+        SupplyPending(cid,$"Expert Delivery · {SearchItemName(p.Id)} · {seals:N0} seals before delivery");
         v.To(SupplyPhase.Delivered,now);
         if(!VentureClick(&reward->AtkUnitBase,reward->DeliverButton))StopVentures("Review delivery dialog.",true);
     }
@@ -284,7 +289,7 @@ public sealed partial class Plugin
         {
             if(!VentureSupplyPolicy.MatchReceipt(v.Before,tokens,v.Seals,seals,v.Amount))return;
             SupplyLog(cid,new(SupplyNow,Bought:v.Amount));
-            SupplyPending(cid,false);
+            SupplyVerified(cid);
             VentureNote(run.Target.Name,$"Bought {v.Amount} Ventures · spent {v.Amount*200:N0} seals");
             v.Forecast=v.Forecast with{Tokens=tokens};
             v.To(SupplyPhase.Shop,now);run.Next=now.AddSeconds(1);
@@ -338,7 +343,7 @@ public sealed partial class Plugin
         if(prompt.Length==0)return;
         if(!VentureSupplyPolicy.ExchangePrompt(prompt,v.Amount))
         {StopVentures("Expected the exact Venture exchange amount. Check the confirmation.",true);return;}
-        SupplyPending(cid,true);
+        SupplyPending(cid,$"Exchange for {v.Amount:N0} Ventures · {200*v.Amount:N0} seals · {seals:N0} seals before exchange");
         v.To(SupplyPhase.Purchased,now);
         if(!VentureClick(&confirm->AtkUnitBase,confirm->YesButton))StopVentures("Review exchange dialog.",true);
     }

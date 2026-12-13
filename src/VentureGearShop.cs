@@ -162,7 +162,7 @@ public sealed partial class Plugin
                 b.Expected[offer.Item]++;
                 VS.GearBills[cid]=new(SupplyNow/86400,checked(GearSpent(cid)+offer.Price));
                 b.Buy.Dequeue();
-                SupplyPending(cid,false);
+                SupplyVerified(cid);
                 GearSummary(run,$"Bought {SearchItemName(offer.Item)} · {offer.Price:N0} gil · {b.Buy.Count} left");
                 b.To(b.Buy.TryPeek(out var next) && next.Npc==offer.Npc && next.Shop==offer.Shop?
                     VentureGearPhase.Purchase:VentureGearPhase.Exit,now);
@@ -199,7 +199,7 @@ public sealed partial class Plugin
         if(held<0 || held<b.Expected[offer.Item])return;
         b.Wallet=gil;b.Count=held;
         b.ReceiptStatus=$"{SearchItemName(offer.Item)} · waiting for +1 item and {offer.Price:N0} gil";
-        SupplyPending(cid,true);
+        SupplyPending(cid,$"Buy 1 × {SearchItemName(offer.Item)} for {offer.Price:N0} gil · {gil:N0} gil before purchase");
         b.To(VentureGearPhase.Receipt,now);
         var args=stackalloc AtkValue[3];
         args[0]=new(){Type=AtkValueType.Int,Int=0};args[1]=new(){Type=AtkValueType.Int,Int=match};args[2]=new(){Type=AtkValueType.Int,Int=1};

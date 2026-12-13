@@ -31,6 +31,7 @@ public sealed class VentureSupplies
     public Dictionary<string,List<SupplyRecord>> Ledger {get;set;}=[];
     public Dictionary<string,List<SupplyStamp>> Loot {get;set;}=[];
     public HashSet<string> Review {get;set;}=[];
+    public Dictionary<string,string> ReviewDetails {get;set;}=[];
     public Dictionary<string,VentureBellResult> BellResults {get;set;}=[];
     public Dictionary<string,VentureGearRules> GearRules {get;set;}=[];
     public Dictionary<string,VentureGearBill> GearBills {get;set;}=[];
@@ -41,8 +42,25 @@ public sealed class VentureSupplies
         ReviewedSingleClassDefaults=ReviewedSingleClassDefaults, HeldStarters=new(HeldStarters),
         Timings=new(Timings), Ledger=Ledger.ToDictionary(x=>x.Key,x=>new List<SupplyRecord>(x.Value)),
         Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
-        GearRules=new(GearRules), GearBills=new(GearBills), GearReports=new(GearReports)
+        ReviewDetails=new(ReviewDetails), GearRules=new(GearRules), GearBills=new(GearBills), GearReports=new(GearReports)
     };
+
+    // Older saves have only the hold. Missing details never authorize a second transaction.
+    internal void BeginReview(string cid,string action)
+    {
+        if(!Review.Add(cid))throw new InvalidOperationException("Verify the previous transaction in Preparation first.");
+        ReviewDetails[cid]=action;
+    }
+    internal void EndReview(string cid)
+    {
+        Review.Remove(cid);
+        ReviewDetails.Remove(cid);
+    }
+    internal (SharedCharacter[] Ready,SharedCharacter[] Held) SplitPreparation(IEnumerable<SharedCharacter> selected)
+    {
+        var groups=selected.ToLookup(c=>Review.Contains(c.Id));
+        return (groups[false].ToArray(),groups[true].ToArray());
+    }
 }
 
 internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active,int Unknown)
@@ -64,6 +82,19 @@ internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active
 
 internal static class VentureSupplyPolicy
 {
+    internal static string ReviewSummary(IReadOnlyList<string> names) => names.Count==0 ? "" :
+        $" · {names.Count} awaiting review · "+string.Join(", ",names.Take(3))+(names.Count>3?$" +{names.Count-3}":"");
+
+    internal static string PreparationSummary(int planned,int checkedCharacters,int empty,int locked,
+        int skippedCharacters,int skippedRetainers,IReadOnlyList<string> held)
+    {
+        int remaining=planned-checkedCharacters-skippedCharacters-held.Count;
+        return $"Preparation · {checkedCharacters}/{planned} characters checked"+ReviewSummary(held)+
+            (empty>0?$" · {empty} without retainers":"")+(locked>0?$" · {locked} hiring locked":"")+
+            (skippedCharacters>0?$" · {skippedCharacters} characters skipped":"")+
+            (skippedRetainers>0?$" · {skippedRetainers} retainers skipped":"")+
+            (remaining>0?$" · {remaining} remaining":"");
+    }
     internal static readonly int[] StarterJobs=[1,2,3,4,5,6,7,26,29,16,17,18];
     private static int Role(int job) => job is 16 or 17 or 18 ? job : 0;
     internal static bool HasStarterMix(SupplyOwner owner) =>

@@ -68,7 +68,7 @@ public sealed partial class Plugin
         {
             if(inv->GetGil()!=b.Wallet+amount || ret->Gil!=b.Source-amount)return;
             b.Wallet+=amount;
-            SupplyPending(cid,false);
+            SupplyVerified(cid);
             VentureNote(run.Target.Name,$"Gear · received {amount:N0} gil from {ret->NameString}");
             if(bank!=null)bank->Close(true);
             b.To(VentureGearPhase.BankClose,now);return;
@@ -106,7 +106,7 @@ public sealed partial class Plugin
         CheckGearStock(b);
         var confirm=stackalloc AtkValue[2];
         confirm[0]=new(){Type=AtkValueType.Int,Int=0};confirm[1]=default;
-        SupplyPending(cid,true);
+        SupplyPending(cid,$"Withdraw {amount:N0} gil from {ret->NameString} · {b.Wallet:N0} gil in bags before withdrawal");
         b.To(VentureGearPhase.Received,now);
         bank->FireCallback(2,confirm);
     }
@@ -129,7 +129,7 @@ public sealed partial class Plugin
             if(stock==null || bag==null || !bag->IsLoaded || bag->Items==null || bag->Size<=b.Slot)return false;
             if(target->Items[moved.Offer.Slot].ItemId!=moved.Offer.Item ||
                 bag->Items[b.Slot].ItemId!=moved.Old.Item)return false;
-            SupplyPending(cid,false);
+            SupplyVerified(cid);
             VentureNote(run.Target.Name,row.Name+" · equipped "+SearchItemName(moved.Offer.Item));
             b.Index++;b.Moving=null;
             CaptureVentures(run.Target,now);
@@ -156,7 +156,7 @@ public sealed partial class Plugin
         (b.Bag,b.Slot)=slots[0];
         // A single swap keeps the old piece. Require receipts at both ends before another move.
         b.Moving=change;
-        SupplyPending(cid,true);
+        SupplyPending(cid,$"Equip {SearchItemName(offer.Item)} on {row.Name}");
         b.Changed=now;
         run.Deadline=now.AddSeconds(35);
         inv->MoveItemSlot(b.Bag,b.Slot,InventoryType.RetainerEquippedItems,(ushort)offer.Slot);

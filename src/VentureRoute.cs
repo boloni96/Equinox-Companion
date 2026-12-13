@@ -23,6 +23,7 @@ public sealed partial class Plugin
         public DateTimeOffset Next,Deadline,Started;
         public int Location,Sent,Collected,Skipped;
         public int InitialSkipped,CheckedCharacters,ScannedRetainers,NoneHired,HiringLocked;
+        public List<string> ReviewHolds=[];
         public VentureBellResult BellNotice;
         public Vector3[]? BellApproach;
         public int ApproachIndex;
@@ -142,9 +143,17 @@ public sealed partial class Plugin
         var checks=new Dictionary<string,VentureRetainer[]>();
         int skipped=0;
         string lastSkip="";
-        foreach(var c in person.Characters.Where(c=>request.Characters.Contains(c.Id)))
+        var candidates=person.Characters.Where(c=>request.Characters.Contains(c.Id) && (!request.AtBell || c.Id==current.Id)).ToArray();
+        // A previous unverified receipt blocks preparation on its owner only. Scans and dispatch stay available.
+        SharedCharacter[] held=[];
+        if(request.Action==SupplyAction.Prepare)
         {
-            if(request.AtBell && c.Id!=current.Id)continue;
+            (candidates,held)=VS.SplitPreparation(candidates);
+            foreach(var c in held)NotePreparationHold(c);
+        }
+        var holds=held.Select(c=>c.Name).ToList();
+        foreach(var c in candidates)
+        {
             VentureRetainer[] pending=directory==null?[]:VentureChecks(directory,c.Id,now,request.Watch);
             if(directory!=null && !request.AtBell && !VentureDue(c.Id,now,false,
                 request.Watch || c.Id!=current.Id,pending.Length>0))continue;
@@ -159,12 +168,21 @@ public sealed partial class Plugin
             if(pending.Length>0)checks[c.Id]=pending;
         }
         var stops=planned.OrderByDescending(c=>c.Id==current.Id).ThenBy(c=>c.AccountId).ToArray();
-        if(stops.Length==0){ventureStatus=skipped>0?$"{skipped} skipped · "+lastSkip:"No eligible retainers due on a verified character.";return;}
-        ventureRun=new(request,current,stops){Owner=Player.ContentId,Skipped=skipped,InitialSkipped=skipped,LastSkip=lastSkip};
+        if(stops.Length==0)
+        {
+            ventureStatus=held.Length>0?"Preparation"+VentureSupplyPolicy.ReviewSummary(holds)+" · verify items and balances on each character"+
+                (skipped>0?$" · {skipped} skipped · "+lastSkip:""):
+                skipped>0?$"{skipped} skipped · "+lastSkip:"No eligible retainers due on a verified character.";
+            return;
+        }
+        ventureRun=new(request,current,stops){Owner=Player.ContentId,Skipped=skipped,InitialSkipped=skipped+held.Length,LastSkip=lastSkip,ReviewHolds=holds};
         foreach(var (cid,pending) in checks)ventureRun.Verify[cid]=pending;
         ventureRun.Go(VStage.Prepare,now,180);
-        VentureNote(current.Name,(request.Action==SupplyAction.Scan?"Retainer scan":"Auto Ventures")+$" · {stops.Length} character(s)");
+        string title=request.Action switch{SupplyAction.Scan=>"Retainer scan",SupplyAction.Prepare=>"Preparation",_=>"Auto Ventures"};
+        VentureNote(current.Name,title+$" · {stops.Length} character(s)"+VentureSupplyPolicy.ReviewSummary(holds));
     }
+    private void NotePreparationHold(SharedCharacter c) =>
+        VentureNote(c.Name,"Preparation skipped · verify the last transaction under Preparation on "+c.Name);
     private bool TryJointVentures(DateTimeOffset now)
     {
         if(ventureWatcher.Length==0 || ventureWatcher!=fleetTour?.Person || CurrentSharedCharacter() is not {} current ||
@@ -329,9 +347,14 @@ public sealed partial class Plugin
             {StopVentures("The retainer list closed before starting.");return;}
             if(run.Returning && current.Id==target.Id)
             {
-                var summary=run.Request.Action==SupplyAction.Scan
-                    ? VentureBellPolicy.ScanSummary(run.Count+run.InitialSkipped,run.CheckedCharacters,run.ScannedRetainers,run.NoneHired,run.HiringLocked,run.Skipped)
-                    : $"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped";
+                int total=run.Count+run.InitialSkipped;
+                var summary=run.Request.Action switch
+                {
+                    SupplyAction.Scan=>VentureBellPolicy.ScanSummary(total,run.CheckedCharacters,run.ScannedRetainers,run.NoneHired,run.HiringLocked,run.Skipped),
+                    SupplyAction.Prepare=>VentureSupplyPolicy.PreparationSummary(total,run.CheckedCharacters,run.NoneHired,run.HiringLocked,
+                        run.Skipped-run.SkippedOrders.Count,run.SkippedOrders.Count,run.ReviewHolds),
+                    _=>$"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped"
+                };
                 StopVentures(summary+(run.LastSkip==""?"":" · "+run.LastSkip));return;
             }
             if(Conditions[ConditionFlag.Gathering]||Conditions[ConditionFlag.Casting]||Conditions[ConditionFlag.MountOrOrnamentTransition])

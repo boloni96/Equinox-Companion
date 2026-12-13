@@ -60,7 +60,8 @@ public sealed partial class Plugin
             run.Go(VStage.Select,now);
             ventureStatus="Preparing "+row.Name+" · "+VentureJob(job);return;
         }
-        if(run.Request.Action==SupplyAction.Scan){run.CheckedCharacters++;run.ScannedRetainers+=data.Rows.Length;}
+        run.CheckedCharacters++;
+        if(run.Request.Action==SupplyAction.Scan)run.ScannedRetainers+=data.Rows.Length;
         VentureNote(run.Target.Name,$"Bell verified · {data.Rows.Length} retainers · {data.Rows.Count(r=>r.Job==0)} without a class");
         ReleaseVentureWork(run);
         if(!run.Request.AtBell)CloseSellerAddon("RetainerList");
@@ -112,7 +113,7 @@ public sealed partial class Plugin
         if(hand!=0)
         {
             if(run.PrepStage==4 && hand!=run.Starter)throw new InvalidOperationException("Starter gear receipt changed");
-            if(run.PrepStage==4)SupplyPending(run.Target.Id,false);
+            if(run.PrepStage==4)SupplyVerified(run.Target.Id);
             VS.Prepare.Remove(run.Id);
             VentureNote(run.Target.Name,run.Row.Name+" · "+VentureJob(job)+" · "+SearchItemName(hand)+" · starter verified");
             CaptureVentures(run.Target,now);
@@ -122,7 +123,7 @@ public sealed partial class Plugin
         var slots=StarterSlots(run.Starter);
         if(slots.Count==0)throw new InvalidOperationException("Starting item no longer available");
         run.PrepStage=4;
-        SupplyPending(run.Target.Id,true);
+        SupplyPending(run.Target.Id,$"Equip {SearchItemName(run.Starter)} on {run.Row.Name}");
         inv->MoveItemSlot(slots[0].Bag,slots[0].Slot,InventoryType.RetainerEquippedItems,0);
     }
 
@@ -148,7 +149,7 @@ public sealed partial class Plugin
         {
             if(gil==v.Seals-v.Amount && StarterSlots(v.ShopItem).Count==v.Before+1)
             {
-                SupplyPending(cid,false);
+                SupplyVerified(cid);
                 starterQuote[v.ShopItem]=Math.Max(0,starterQuote.GetValueOrDefault(v.ShopItem)-1);
                 VentureNote(run.Target.Name,$"Bought {SearchItemName(v.ShopItem)} · {v.Amount} gil");
                 v.To(SupplyPhase.Exit,now);v.Asked=false;return;
@@ -174,7 +175,7 @@ public sealed partial class Plugin
             if(!ShopUInt(shop,441+i,out var item)||item!=need.Item || !ShopUInt(shop,75+i,out var price)||price!=need.Price)continue;
             v.Seals=gil;v.Amount=need.Price;v.Before=need.Owned;v.Asked=false;
             v.To(SupplyPhase.StarterReceipt,now);
-            SupplyPending(cid,true);
+            SupplyPending(cid,$"Buy 1 × {SearchItemName(need.Item)} for {need.Price:N0} gil · {gil:N0} gil before purchase");
             var args=stackalloc AtkValue[3];
             for(int j=0;j<3;j++)args[j]=new(){Type=AtkValueType.Int,Int=j==0?0:j==1?i:1};
             shop->FireCallback(3,args,true);return;
