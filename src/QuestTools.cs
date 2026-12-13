@@ -12,7 +12,7 @@ public sealed partial class Plugin
     private bool questToolsCommand,companionHelperCommand,companionFollowCommand;
     private CompanionHelperWindow companionHelperWindow=null!;
     private Task<QuestCatalogueRow[]>? questCatalogueTask;
-    private QuestCatalogueRow[] questCatalogue=[],questSearchRows=[];
+    private QuestCatalogueRow[] questCatalogue=[];
     private string questSearch="",questToolsStatus="Choose a quest, or record one manually.";
     private void InitializeQuestTools()
     {
@@ -56,7 +56,7 @@ public sealed partial class Plugin
     private unsafe void UpdateQuestTools(DateTimeOffset now)
     {
         if(questCatalogueTask?.IsCompleted==true){
-            if(questCatalogueTask.IsCompletedSuccessfully){questCatalogue=questCatalogueTask.Result;eventRouteIds.UnionWith(questCatalogue.Select(q=>q.Id));FilterQuestCatalogue();}
+            if(questCatalogueTask.IsCompletedSuccessfully){questCatalogue=questCatalogueTask.Result;eventRouteIds.UnionWith(questCatalogue.Select(q=>q.Id));IndexQuestLibrary();}
             else{_ = questCatalogueTask.Exception;questToolsStatus="Quest catalogue could not load; recorder remains available.";}
             questCatalogueTask=null;
         }
@@ -70,32 +70,14 @@ public sealed partial class Plugin
         UpdateEventRewards(now);
         UpdateWorkBar(now);
     }
-    private void FilterQuestCatalogue()=>questSearchRows=questCatalogue.Where(q=>questSearch.Length==0||
-        (q.Id+" "+q.Name+" "+q.Group).Contains(questSearch,StringComparison.OrdinalIgnoreCase)).Take(100).ToArray();
     private void DrawQuestTools(bool includeEvents=true)
     {
         if(ImGui.BeginTabBar("QuestToolsTabs")){
             if(includeEvents && ImGui.BeginTabItem("Events")){DrawQuestEvents();ImGui.EndTabItem();}
-            if(ImGui.BeginTabItem("Quest library")){
-                ImGui.TextWrapped("Companion runs imported quest steps directly with local collision navigation. Questionable and vnavmesh are not required. Unsupported steps remain pending with a reason; duties are manual.");
-                ImGui.TextDisabled($"{questCatalogue.Length:N0} indexed quests · Questionable route catalogue");
-                if(ImGui.InputTextWithHint("##QuestSearch","Quest name, ID, expansion or category",ref questSearch,160))FilterQuestCatalogue();
-                DrawQuestChainOptions();
-                ImGui.TextWrapped(questToolsStatus);
-                if(independentQuestId!=0&&ImGui.Button("Stop quest"))StopIndependentQuest("Stopped by you.");
-                ImGui.TextDisabled($"Independent route data: {independentBook?.Routes.Count ?? 0:N0}");
-                if(independentQuestBookError.Length>0)ImGui.TextWrapped(independentQuestBookError);
-                ImGui.TextWrapped(independentWalkStatus);
-                if(ImGui.BeginChild("QuestCatalogue",Vector2.Zero,true)){
-                    foreach(var q in questSearchRows){
-                        ImGui.PushID((int)q.Id);ImGui.BeginDisabled(nativeEventActive||questChainActive||independentQuestId!=0||eventAccountActive||questRecorderActive);
-                        if(ImGui.SmallButton("Start")){if(q.Id==NativeEventPolicy.Quest)StartNativeEventQuest();else if(IsInfernalQuest(q.Id))StartInfernalFlow();else BeginQuestChain(q.Id);}
-                        ImGui.EndDisabled();ImGui.SameLine();ImGui.TextUnformatted(q.Name+" · "+q.Id);
-                        if(ImGui.IsItemHovered())ImGui.SetTooltip(q.Group);
-                        ImGui.PopID();
-                    }
-                    if(questSearchRows.Length==100)ImGui.TextDisabled("Showing first 100 matches; refine search.");
-                }ImGui.EndChild();ImGui.EndTabItem();
+            if(ImGui.BeginTabItem("Quest library",includeEvents && selectQuestLibrary?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){
+                if(includeEvents)selectQuestLibrary=false;
+                DrawQuestLibrary();
+                ImGui.EndTabItem();
             }
             if(ImGui.BeginTabItem("Recorder")){DrawQuestRecorder();ImGui.EndTabItem();}
             ImGui.EndTabBar();

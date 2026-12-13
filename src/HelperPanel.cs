@@ -29,6 +29,9 @@ public sealed partial class Plugin
             if(ImGui.BeginTabItem("FollowThem")){if(ImGui.BeginChild("FollowThemBody",Vector2.Zero,false))DrawFollowThem();ImGui.EndChild();ImGui.EndTabItem();}
             if(ImGui.BeginTabItem("Quest Helper")){
                 ImGui.BeginChild("QuestHelperBody",Vector2.Zero,false);
+                if(ImGui.Button("Quest library"))OpenQuestLibrary();
+                SameLineIfFits(260);ImGui.TextDisabled("Class & job quests · Navigator · Map");
+                ImGui.Separator();
                 SettingsHelp("Mirror only the followed character's quest conversations during an active session. Ordinary vendor dialogue and NPC chatter are ignored. Event purchases require the explicit Follower will buy the same button. Both characters need Journal V7.11.87 on Cloudflare and the same pairing key.",false);
                 MessageToggle("Share my NPC and dialogue actions with active followers",config.FollowThem.ShareQuestActions,v=>config.FollowThem.ShareQuestActions=v);
                 MessageToggle("Enable Quest Helper for my next follow session",config.FollowThem.QuestHelper,v=>config.FollowThem.QuestHelper=v);

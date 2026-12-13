@@ -54,6 +54,7 @@ public sealed partial class Plugin
         infernalDutyPending=infernalDutyEntered=infernalProceedSent=false;
         if(reason.Contains("by you",StringComparison.OrdinalIgnoreCase) && RouteBeingNavigated)
             RememberStoppedRoute(reason);
+        questNavigationPoint=null;
         independentQuestId=0;independentRoute=null;independentScene=false;independentDeferred=deferred;
         StopIndependentWalk(reason);CancelIndependentQuestTravel();questToolsStatus=reason;
     }
@@ -110,6 +111,7 @@ public sealed partial class Plugin
         try{
             if(NavigationArrivalPending(now)){questToolsStatus=ArrivalWaitStatus;return;}
             if(!Player.IsLoaded||Player.ContentId!=independentQuestCharacter)throw new InvalidOperationException("Character changed or logged out.");
+            if(questNavigationPoint is {} point){UpdateQuestNavigation(point,now);return;}
             if(infernalDutyPending && (Conditions[ConditionFlag.BoundByDuty] || Conditions[ConditionFlag.InDutyQueue])){
                 infernalDutyEntered=true;independentStepSince=now;
                 questToolsStatus="Complete the solo battle. Companion resumes when the quest advances.";return;

@@ -36,6 +36,8 @@ public sealed partial class Plugin
     private void DrawNavigationSystem()
     {
         ImGui.TextUnformatted("Navigation system · "+navigationPhase);
+        if(ImGui.SmallButton("Quest library"))OpenQuestLibrary();
+        if(questNavigationPoint!=null){ImGui.SameLine();ImGui.TextWrapped(questToolsStatus);}
         ImGui.TextWrapped(navigationDetail);
         ImGui.Separator();
         ImGui.TextUnformatted("Ground and flight · collision-checked routes");
@@ -47,7 +49,7 @@ public sealed partial class Plugin
             ImGui.TextDisabled($"Territory {independentTerritory} · destination {independentGoal.X:F1}, {independentGoal.Y:F1}, {independentGoal.Z:F1}");
         }
         ImGui.TextWrapped("The camera stays under your control. Nearby route points are skipped only after a live collision check. Planning caches are local to one search; walking checks the route again.");
-        ImGui.BeginDisabled(!FlightActive&&independentSearch==null&&independentPath==null);
+        ImGui.BeginDisabled(questNavigationPoint==null&&!FlightActive&&independentSearch==null&&independentPath==null);
         if(ImGui.Button("Stop current navigation")){
             if(eventAccountActive)StopEventAccount("Navigation stopped by you.");
             else if(nativeEventActive)StopNativeEventQuest("Navigation stopped by you.");
