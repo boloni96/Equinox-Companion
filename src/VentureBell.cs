@@ -105,7 +105,7 @@ public sealed partial class Plugin
         {
             if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
             if(BeginGearBatch(run,data,now))return;
-            if(run.Gear.Started && !run.Gear.Checked && run.Gear.Phase==GearPhase.Return)
+            if(run.Gear.Started && !run.Gear.Checked && run.Gear.Phase==VentureGearPhase.Return)
             {
                 CheckGearOrders(run);StartFitting(run,now);return;
             }

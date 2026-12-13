@@ -15,7 +15,7 @@ public sealed partial class Plugin
         var cid=run.Target.Id;
         var inv=InventoryManager.Instance();
         if(inv==null)return;
-        if(b.Phase==GearPhase.Leave)
+        if(b.Phase==VentureGearPhase.Leave)
         {
             CheckGearOrders(run);
             CheckGearStock(b);
@@ -27,9 +27,9 @@ public sealed partial class Plugin
                 return;
             }
             if(Conditions[ConditionFlag.OccupiedSummoningBell] || WorkflowWait(now,true)!=null)return;
-            b.To(GearPhase.Travel,now);return;
+            b.To(VentureGearPhase.Travel,now);return;
         }
-        if(b.Phase==GearPhase.Exit)
+        if(b.Phase==VentureGearPhase.Exit)
         {
             if(VisibleFollowAddon("Shop"))
             {
@@ -38,16 +38,16 @@ public sealed partial class Plugin
             }
             if(VisibleFollowAddon("SelectString")){CloseSellerAddon("SelectString");return;}
             if(WorkflowWait(now)!=null)return;
-            b.To(b.Buy.Count==0?GearPhase.Return:GearPhase.Travel,now);return;
+            b.To(b.Buy.Count==0?VentureGearPhase.Return:VentureGearPhase.Travel,now);return;
         }
-        if(b.Phase==GearPhase.Return)
+        if(b.Phase==VentureGearPhase.Return)
         {
             run.Location=2;run.Bell=0;run.PublicBell=false;run.Reopened=true;
             run.Go(VStage.Locate,now,180);return;
         }
         var offer=b.Buy.Peek();
         var city=GearCity(offer.Npc);
-        if(b.Phase==GearPhase.Travel)
+        if(b.Phase==VentureGearPhase.Travel)
         {
             if(b.Shard)
             {
@@ -87,7 +87,7 @@ public sealed partial class Plugin
             if(Targets.Target?.GameObjectId!=npc.GameObjectId){Targets.Target=npc;return;}
             b.Npc=npc.GameObjectId;
             b.LastChoice="";b.MenuDepth=0;
-            b.To(GearPhase.Menu,now);
+            b.To(VentureGearPhase.Menu,now);
             TargetSystem.Instance()->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)npc.Address,false);
             return;
         }
@@ -95,9 +95,9 @@ public sealed partial class Plugin
             Client.TerritoryType!=city.Zone || !TargetWithinInteractionRange(target))
             throw new InvalidOperationException("Gear vendor changed.");
         var shop=SellerAddon("Shop");
-        if(b.Phase==GearPhase.Menu)
+        if(b.Phase==VentureGearPhase.Menu)
         {
-            if(shop!=null){b.To(GearPhase.Purchase,now);return;}
+            if(shop!=null){b.To(VentureGearPhase.Purchase,now);return;}
             var menu=SellerAddon("SelectString");
             if(menu==null || !menu->IsReady)return;
             var options=TransportChoices(menu);
@@ -117,7 +117,7 @@ public sealed partial class Plugin
         if(stock==null)return;
         int held=stock.GetValueOrDefault(offer.Item)?.Count??0;
         uint gil=inv->GetGil();
-        if(b.Phase==GearPhase.Receipt)
+        if(b.Phase==VentureGearPhase.Receipt)
         {
             if(VentureGearPolicy.Receipt(b.Wallet,gil,offer.Price,b.Count,held))
             {
@@ -128,7 +128,7 @@ public sealed partial class Plugin
                 SupplyPending(cid,false);
                 GearSummary(run,$"Bought {SearchItemName(offer.Item)} · {offer.Price:N0} gil · {b.Buy.Count} left");
                 b.To(b.Buy.TryPeek(out var next) && next.Npc==offer.Npc && next.Shop==offer.Shop?
-                    GearPhase.Purchase:GearPhase.Exit,now);
+                    VentureGearPhase.Purchase:VentureGearPhase.Exit,now);
                 return;
             }
             var yes=(AddonSelectYesno*)SellerAddon("SelectYesno");
@@ -160,7 +160,7 @@ public sealed partial class Plugin
         if(match<0)throw new InvalidOperationException("No matching basic gil offer. Check the gear list.");
         b.Wallet=gil;b.Count=held;
         SupplyPending(cid,true);
-        b.To(GearPhase.Receipt,now);
+        b.To(VentureGearPhase.Receipt,now);
         var args=stackalloc AtkValue[3];
         args[0]=new(){Type=AtkValueType.Int,Int=0};args[1]=new(){Type=AtkValueType.Int,Int=match};args[2]=new(){Type=AtkValueType.Int,Int=1};
         shop->FireCallback(3,args,true);

@@ -379,7 +379,7 @@ public sealed partial class Plugin
             if(run.Request.AtBell){SkipVentureStop(run,now,"Original bell unavailable");return;}
             if(run.Location==2)
             {
-                bool returningWithGear=run.Gear.Started && run.Gear.Phase==GearPhase.Return;
+                bool returningWithGear=run.Gear.Started && run.Gear.Phase==VentureGearPhase.Return;
                 if(!home || run.Request.Joint || !(returningWithGear || run.Supplied || run.Verify.ContainsKey(target.Id) || run.Request.Action is SupplyAction.Scan or SupplyAction.Prepare))
                 {SkipVentureStop(run,now,"No workshop, private or nearby bell available");return;}
                 if(returningWithGear && VentureBell(player.Position,0) is {} marketBell && Vector3.Distance(player.Position,marketBell.Position)<=90)

@@ -46,38 +46,38 @@ public sealed partial class Plugin
         var (id,amount)=b.Donors.Peek();
         var inv=InventoryManager.Instance();
         if(inv==null)return;
-        if(b.Phase==GearPhase.BankClose)
+        if(b.Phase==VentureGearPhase.BankClose)
         {
             if(!VisibleFollowAddon("RetainerList") && !run.Port!.Close(id))return;
             b.Donors.Dequeue();
-            b.To(b.Donors.Count>0?GearPhase.Bank:GearPhase.Leave,now);return;
+            b.To(b.Donors.Count>0?VentureGearPhase.Bank:VentureGearPhase.Leave,now);return;
         }
-        if(b.Phase==GearPhase.Bank)
+        if(b.Phase==VentureGearPhase.Bank)
         {
             CheckGearOrders(run);
             if(!b.Rules.Withdraw || VS.Review.Contains(cid) || inv->GetGil()!=b.Wallet || VisibleFollowAddon("Bank"))
                 throw new InvalidOperationException("Unexpected balance or bank window. No withdrawal sent.");
             if(!run.Port!.Select(id)){SellerRetainerTalk(id);return;}
-            b.To(GearPhase.BankMenu,now);return;
+            b.To(VentureGearPhase.BankMenu,now);return;
         }
         var rm=RetainerManager.Instance();
         var ret=rm==null?null:rm->GetActiveRetainer();
         if(ret==null || ret->RetainerId!=id || rm->LastSelectedRetainerId!=id || !rm->IsReady)return;
         var bank=SellerAddon("Bank");
-        if(b.Phase==GearPhase.Received)
+        if(b.Phase==VentureGearPhase.Received)
         {
             if(inv->GetGil()!=b.Wallet+amount || ret->Gil!=b.Source-amount)return;
             b.Wallet+=amount;
             SupplyPending(cid,false);
             VentureNote(run.Target.Name,$"Gear · received {amount:N0} gil from {ret->NameString}");
             if(bank!=null)bank->Close(true);
-            b.To(GearPhase.BankClose,now);return;
+            b.To(VentureGearPhase.BankClose,now);return;
         }
-        if(b.Phase==GearPhase.BankMenu)
+        if(b.Phase==VentureGearPhase.BankMenu)
         {
             if(bank!=null)throw new InvalidOperationException("Unexpected gil window.");
             if(!VentureChoice(2379)){SellerRetainerTalk(id);return;}
-            b.To(GearPhase.Amount,now);return;
+            b.To(VentureGearPhase.Amount,now);return;
         }
         if(bank==null || !bank->IsReady || !bank->IsVisible)return;
         var button=bank->GetComponentButtonById(35);
@@ -90,12 +90,12 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Cannot verify withdrawal direction. No transfer confirmed.");
         if(ret->Gil<amount || b.Wallet!=inv->GetGil() || ReadRetainerBankSource(bank)!=ret->Gil)
             throw new InvalidOperationException("Retainer balance changed. No withdrawal confirmed.");
-        if(b.Phase==GearPhase.Amount)
+        if(b.Phase==VentureGearPhase.Amount)
         {
             b.Source=ret->Gil;
             var args=stackalloc AtkValue[2];
             args[0]=new(){Type=AtkValueType.Int,Int=3};args[1]=new(){Type=AtkValueType.UInt,UInt=amount};
-            b.To(GearPhase.Confirm,now);bank->FireCallback(2,args);return;
+            b.To(VentureGearPhase.Confirm,now);bank->FireCallback(2,args);return;
         }
         if(!button->IsEnabled)return;
         var input=bank->GetComponentNodeById(32);
@@ -107,7 +107,7 @@ public sealed partial class Plugin
         var confirm=stackalloc AtkValue[2];
         confirm[0]=new(){Type=AtkValueType.Int,Int=0};confirm[1]=default;
         SupplyPending(cid,true);
-        b.To(GearPhase.Received,now);
+        b.To(VentureGearPhase.Received,now);
         bank->FireCallback(2,confirm);
     }
 

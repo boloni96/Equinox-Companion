@@ -4,13 +4,13 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum GearPhase { Inspect, Read, Close, Plan, Bank, BankMenu, Amount, Confirm, Received, BankClose,
+    private enum VentureGearPhase { Inspect, Read, Close, Plan, Bank, BankMenu, Amount, Confirm, Received, BankClose,
         Leave, Travel, Menu, Purchase, Receipt, Exit, Return, Fit, FitMenu, FitClose }
     private sealed record GearWork(VentureRetainer Row,VentureOrder Order,GearChange[] Changes,int Starter=0,uint Goal=0);
     private sealed class GearBatch
     {
         public bool Started,Checked,Travelling,Shard,Asked,Interrupted;
-        public GearPhase Phase;
+        public VentureGearPhase Phase;
         public VentureGearRules Rules=new();
         public VentureRetainer[] Rows=[];
         public Queue<VentureRetainer> Inspect=new();
@@ -28,7 +28,7 @@ public sealed partial class Plugin
         public GearChange? Moving;
         public InventoryType Bag;
         public ushort Slot;
-        public void To(GearPhase phase,DateTimeOffset now){Phase=phase;Changed=now;Asked=false;}
+        public void To(VentureGearPhase phase,DateTimeOffset now){Phase=phase;Changed=now;Asked=false;}
     }
     private readonly Dictionary<string,DateTimeOffset> gearCooldown=[];
     private bool GearRetryDue(string cid,VentureRetainer row,VentureOrder order,DateTimeOffset now)
@@ -60,7 +60,7 @@ public sealed partial class Plugin
         }
         if(b.Inspect.Count==0 && !scan && !prepare)return false;
         run.Port??=new(this){Character=Player.ContentId,World=Player.CurrentWorld.RowId};
-        b.To(GearPhase.Inspect,now);
+        b.To(VentureGearPhase.Inspect,now);
         run.Go(VStage.Gear,now,900);
         return true;
     }
@@ -87,41 +87,41 @@ public sealed partial class Plugin
         var cid=run.Target.Id;
         if(sellerRun.Running || organizeRunning || retainerGilRunning || chestRunning || retrievalRun.Running ||
             TraderRunning || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId || b.Interrupted ||
-            b.Rules!=GearRules(cid) || (VisibleFollowAddon("SelectYesno") && b.Phase!=GearPhase.Receipt))
+            b.Rules!=GearRules(cid) || (VisibleFollowAddon("SelectYesno") && b.Phase!=VentureGearPhase.Receipt))
             throw new InvalidOperationException("Gear context changed. Check the last action before resuming.");
-        if(now-b.Changed>TimeSpan.FromSeconds(b.Phase==GearPhase.Travel?240:35))
+        if(now-b.Changed>TimeSpan.FromSeconds(b.Phase==VentureGearPhase.Travel?240:35))
             throw new InvalidOperationException("Gear step unverified · "+b.Phase+" · check the game window.");
         ventureStatus=run.Target.Name+" · gear · "+b.Phase;
-        if(b.Phase>=GearPhase.Leave && b.Phase<=GearPhase.Return){TickGearShop(run,now);return;}
+        if(b.Phase>=VentureGearPhase.Leave && b.Phase<=VentureGearPhase.Return){TickGearShop(run,now);return;}
         if(!Conditions[ConditionFlag.OccupiedSummoningBell] || Client.TerritoryType!=run.Territory ||
             run.Port==null || run.Port.Character!=Player.ContentId || run.Port.World!=Player.CurrentWorld.RowId)
             throw new InvalidOperationException("Gear bell context changed.");
         if(!run.Port.Prepare())return;
-        if(b.Phase is >=GearPhase.Bank and <=GearPhase.BankClose){TickGearFunds(run,now);return;}
-        if(b.Phase==GearPhase.Plan)
+        if(b.Phase is >=VentureGearPhase.Bank and <=VentureGearPhase.BankClose){TickGearFunds(run,now);return;}
+        if(b.Phase==VentureGearPhase.Plan)
         {
             if(!VisibleFollowAddon("RetainerList") || CaptureVentures(run.Target,now) is not {} live)return;
             PlanGearBatch(run,live,now);return;
         }
-        bool fit=b.Phase>=GearPhase.Fit;
+        bool fit=b.Phase>=VentureGearPhase.Fit;
         if(b.Inspect.Count==0)
         {
             if(fit){GearResume(run,now,$"Gear visit complete · {b.Cost:N0} gil spent");return;}
-            b.To(GearPhase.Plan,now);return;
+            b.To(VentureGearPhase.Plan,now);return;
         }
         var row=b.Inspect.Peek();
         var id=ulong.Parse(row.Id);
         ventureStatus=run.Target.Name+" · "+row.Name+(fit?" · equipping":" · checking gear")+" · "+b.Inspect.Count+" left";
-        if(b.Phase is GearPhase.Inspect or GearPhase.Fit)
+        if(b.Phase is VentureGearPhase.Inspect or VentureGearPhase.Fit)
         {
             if(!run.Port.Select(id)){SellerRetainerTalk(id);return;}
-            b.To(fit?GearPhase.FitMenu:GearPhase.Read,now);return;
+            b.To(fit?VentureGearPhase.FitMenu:VentureGearPhase.Read,now);return;
         }
-        if(b.Phase is GearPhase.Close or GearPhase.FitClose)
+        if(b.Phase is VentureGearPhase.Close or VentureGearPhase.FitClose)
         {
             if(!VisibleFollowAddon("RetainerList") && !run.Port.Close(id))return;
             b.Inspect.Dequeue();
-            b.To(fit?GearPhase.Fit:GearPhase.Inspect,now);return;
+            b.To(fit?VentureGearPhase.Fit:VentureGearPhase.Inspect,now);return;
         }
         if(!RetrieverActive(id) || !VisibleFollowAddon("SelectString")){SellerRetainerTalk(id);return;}
         if(CaptureVentures(run.Target,now)?.Rows.FirstOrDefault(x=>x.Id==row.Id) is not {} liveRow ||
@@ -131,12 +131,12 @@ public sealed partial class Plugin
         {
             if(!FitGear(run,liveRow,now))return;
             run.Deadline=now.AddSeconds(600);
-            b.To(GearPhase.FitClose,now);return;
+            b.To(VentureGearPhase.FitClose,now);return;
         }
         var reading=SupplyGearSets() is {} sets?GearReading(row.Job,sets):null;
         if(reading==null && now-b.Changed<TimeSpan.FromSeconds(4))return;
         if(reading!=null)b.Readings[row.Id]=reading;
-        b.To(GearPhase.Close,now);
+        b.To(VentureGearPhase.Close,now);
     }
 
     private unsafe void PlanGearBatch(VRun run,VentureRoster live,DateTimeOffset now)
@@ -244,9 +244,9 @@ public sealed partial class Plugin
             var donors=VentureGearPolicy.Funding(GearBalances(),needGil);
             if(!b.Rules.Withdraw || donors.Length==0)
             {GearResume(run,now,$"Need {needGil:N0} more gil · no withdrawal or purchases",true);return;}
-            b.Donors=new(donors);b.To(GearPhase.Bank,now);return;
+            b.Donors=new(donors);b.To(VentureGearPhase.Bank,now);return;
         }
-        b.To(GearPhase.Leave,now);
+        b.To(VentureGearPhase.Leave,now);
     }
     private void StartFitting(VRun run,DateTimeOffset now)
     {
@@ -256,6 +256,6 @@ public sealed partial class Plugin
         b.Inspect=new(b.Jobs.Values.Where(x=>x.Starter==0 && x.Row.Task==0).Select(x=>x.Row));
         if(b.Inspect.Count==0){GearResume(run,now,$"Gear review complete · {b.Cost:N0} gil spent");return;}
         run.Port??=new(this){Character=Player.ContentId,World=Player.CurrentWorld.RowId};
-        b.To(GearPhase.Fit,now);run.Go(VStage.Gear,now,600);
+        b.To(VentureGearPhase.Fit,now);run.Go(VStage.Gear,now,600);
     }
 }
