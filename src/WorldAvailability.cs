@@ -8,6 +8,16 @@ internal sealed record WorldAvailability(DateTimeOffset Updated, Dictionary<stri
 {
     internal bool IsFresh(DateTimeOffset now)=>Updated<=now.AddMinutes(1)&&Updated>=now.AddMinutes(-3);
 
+    // An assigned switch already passed a live World check before logout. Keep that
+    // evidence only for this switch, until its original deadline. New status wins.
+    internal static WorldAvailability? ForLogin(WorldAvailability? verified,WorldAvailability? latest,
+        DateTimeOffset now,DateTimeOffset deadline)
+    {
+        if(now>=deadline)return null;
+        if(latest?.IsFresh(now)==true && (verified==null || latest.Updated>=verified.Updated))return latest;
+        return verified;
+    }
+
     // Keep the fleet's last verified snapshot through refresh gaps. A newer
     // verified observation can still report a newly offline or reopened World.
     internal static WorldAvailability? ForTour(WorldAvailability? saved,WorldAvailability? latest,DateTimeOffset now)=>

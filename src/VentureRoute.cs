@@ -24,6 +24,7 @@ public sealed partial class Plugin
         public int Location,Sent,Collected,Skipped;
         public int InitialSkipped,CheckedCharacters,ScannedRetainers,NoneHired,HiringLocked;
         public List<string> ReviewHolds=[];
+        public readonly List<string> UnlockNeeded=[];
         public VentureBellResult BellNotice;
         public Vector3[]? BellApproach;
         public int ApproachIndex;
@@ -76,12 +77,13 @@ public sealed partial class Plugin
     private bool VentureDuty()=>Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.InDutyQueue]||
         Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.Crafting]||Conditions[ConditionFlag.Unconscious]||
         Conditions[ConditionFlag.TradeOpen]||HelperInCutscene();
-    private bool FleetPriority(DateTimeOffset now,bool nearby)
+    private bool FleetPriority(DateTimeOffset now,bool nearby)=>FleetPriorityState(now,nearby)!=false;
+    private bool? FleetPriorityState(DateTimeOffset now,bool nearby)
     {
         if(fleetRun!=null||fleetTour!=null||voyageStart!=null||fleetWatch?.Preparing==true)return true;
         if(fleetWatch is not {} watch || config.SharedRoster?.People.FirstOrDefault(p=>p.Id==watch.PersonId) is not {} person)return false;
         var view=GetFleetView();
-        if(view==null||submarineDisplayCache.Busy)return true;
+        if(view==null||submarineDisplayCache.Busy)return null;
         return WatchReturns(watch,person,view.Index,now,out var next,out _).Count>0 ||
             (nearby && next is long t && t<=now.ToUnixTimeSeconds()+300);
     }
@@ -91,7 +93,7 @@ public sealed partial class Plugin
 
     private bool VentureDue(string cid,DateTimeOffset now,bool group,bool automatic,bool verify)
     {
-        if(VS.BellResults.ContainsKey(cid))return false;
+        if(VS.BellResults.ContainsKey(cid) || automatic && VS.VentureQuestNeeded.Contains(cid))return false;
         if(automatic && ventureRetry.GetValueOrDefault(cid)>now)return false;
         if(verify)return true;
         if(VSnapshot(cid) is not {} data)return false;
@@ -183,6 +185,30 @@ public sealed partial class Plugin
     }
     private void NotePreparationHold(SharedCharacter c) =>
         VentureNote(c.Name,"Preparation skipped · verify the last transaction under Preparation on "+c.Name);
+    // Check before a supply trip and again on the first bell list, never in the
+    // middle of a purchase or equipment transfer. A scan can still read the roster.
+    private bool WaitForVentureAccess(VRun run,DateTimeOffset now,bool list)
+    {
+        if(run.Request.Action is not (SupplyAction.Prepare or SupplyAction.Normal or SupplyAction.Shop or SupplyAction.Scan))return false;
+        var access=ObserveVentureAccess(run.Target,now);
+        if(access==VentureAccess.Unlocked)return false;
+        if(access==VentureAccess.Unknown && now-run.Started<TimeSpan.FromSeconds(22))
+        {
+            ventureStatus=run.Target.Name+" · checking Retainer Ventures unlock";
+            return true;
+        }
+        if(access==VentureAccess.Locked && !run.UnlockNeeded.Contains(run.Target.Name))
+            run.UnlockNeeded.Add(run.Target.Name);
+        if(run.Request.Action==SupplyAction.Scan)return false;
+        string reason=access==VentureAccess.Locked?"complete "+VentureBellPolicy.UnlockQuest:"could not verify the quest journal";
+        run.Skipped++;
+        if(access==VentureAccess.Unknown)run.LastSkip=run.Target.Name+" · "+reason;
+        VentureNote(run.Target.Name,"Skipped · "+reason+" · no gear purchased or classes changed");
+        ReleaseVentureWork(run);
+        if(list && !run.Request.AtBell)CloseSellerAddon("RetainerList");
+        run.Go(VStage.Leave,now,40);
+        return true;
+    }
     private bool TryJointVentures(DateTimeOffset now)
     {
         if(ventureWatcher.Length==0 || ventureWatcher!=fleetTour?.Person || CurrentSharedCharacter() is not {} current ||
@@ -330,13 +356,25 @@ public sealed partial class Plugin
         {
             if(run.Request.AtBell && SellerAddon("RetainerList")==null && Conditions[ConditionFlag.OccupiedSummoningBell])return;
             if(!run.Request.AtBell && WorkflowWait(now,true)!=null)return;
+            var priority=run.Request.Joint || run.Request.AtBell ? false : FleetPriorityState(now,false);
+            var next=VentureBellPolicy.NextCharacter(run.Stops.Count-1,priority);
+            if(next==VentureContinuation.Wait)
+            {
+                ventureStatus=$"Checking submarine timers · {run.Stops.Count-1} characters remaining";
+                return;
+            }
             ReleaseVentureWork(run);
             if(current.Id==target.Id && run.Stage==VStage.Leave && run.Done.Count>0 && !run.Supplied &&
-                run.Request.Action==SupplyAction.Normal && !FleetPriority(now,false) && BeginSupply(run,now,true))return;
+                run.Request.Action==SupplyAction.Normal && priority==false && BeginSupply(run,now,true))return;
             run.Stops.Dequeue();
             run.Gear=new();
             run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
-            if(!run.Request.Joint && !run.Request.AtBell && FleetPriority(now,false))run.Stops.Clear();
+            if(next==VentureContinuation.Submarines)
+            {
+                run.LastSkip="Submarines first";
+                VentureNote(target.Name,$"Submarines first · {run.Stops.Count} characters remaining");
+                run.Stops.Clear();
+            }
             run.Returning=run.Stops.Count==0;
             run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
             run.Go(VStage.Prepare,now,120);return;
@@ -355,7 +393,7 @@ public sealed partial class Plugin
                         run.Skipped-run.SkippedOrders.Count,run.SkippedOrders.Count,run.ReviewHolds),
                     _=>$"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped"
                 };
-                StopVentures(summary+(run.LastSkip==""?"":" · "+run.LastSkip));return;
+                StopVentures(summary+VentureBellPolicy.UnlockSummary(run.UnlockNeeded)+(run.LastSkip==""?"":" · "+run.LastSkip));return;
             }
             if(Conditions[ConditionFlag.Gathering]||Conditions[ConditionFlag.Casting]||Conditions[ConditionFlag.MountOrOrnamentTransition])
             {ventureStatus="Finishing the current gathering node";return;}
@@ -375,6 +413,9 @@ public sealed partial class Plugin
             if(VentureSpace()<0)return;
             if(open && run.Request.Action is SupplyAction.Restock or SupplyAction.Delivery or SupplyAction.Shop)
             {StopVentures("Close the bell before starting a supply trip.");return;}
+            if(!open && !run.Supplied && !run.Returning && run.Request.Action!=SupplyAction.Scan &&
+                (run.Request.Action!=SupplyAction.Prepare || VSnapshot(target.Id)?.Rows.Length>0) &&
+                WaitForVentureAccess(run,now,false))return;
             if(!open && !run.Supplied && !run.Returning && BeginSupply(run,now,false))return;
             if(open)
             {

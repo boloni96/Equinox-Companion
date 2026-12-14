@@ -290,6 +290,25 @@ public sealed partial class Plugin
         }
         finally{ImGui.EndPopup();}
     }
+    private void DrawVentureUnlock(SharedCharacter c)
+    {
+        ImGui.TextColored(SupplyOrange,"Retainer Ventures locked");
+        ImGui.TextWrapped("Complete An Ill-conceived Venture in one starting city. Your class choices are saved. Preparation skips gear purchases until the quest is complete.");
+        if(CurrentSharedCharacter()?.Id!=c.Id)
+        {
+            ImGui.TextDisabled("Log in on "+c.Name+" to check quest progress.");
+            return;
+        }
+        if(ImGui.SmallButton("Open unlock quests"))
+        {
+            libraryJob=libraryType=libraryExpansion=libraryProgress="";
+            questSearch=VentureBellPolicy.UnlockQuest;
+            questPage=0;questShowSteps=0;questMapMessage="";questProgressRefresh=0;
+            FilterQuestCatalogue();
+            OpenQuestLibrary();
+        }
+        MarketHelp("Choose your current city or the quest already accepted. Map marks the next location, Navigate travels there, and Helper runs supported steps. Combat is manual.");
+    }
     private void DrawPreparation(SharedPerson person,bool own)
     {
         var current=CurrentSharedCharacter()?.Id;
@@ -306,7 +325,7 @@ public sealed partial class Plugin
         var group=all.Where(c=>(supplyAccount==""||c.Account==supplyAccount) &&
             (!supplyRegulars || SharedCharacterGrouping.Group(c)=="Regulars") &&
             (c.Name+" "+c.World).Contains(supplyFilter,StringComparison.OrdinalIgnoreCase) &&
-            (!supplyOnlyMissing || VSnapshot(c.Id) is not {} d || d.Rows.Length==0 || d.Rows.Any(r=>r.Job==0||r.Gear<0))).ToArray();
+            (!supplyOnlyMissing || VS.VentureQuestNeeded.Contains(c.Id) || VSnapshot(c.Id) is not {} d || d.Rows.Length==0 || d.Rows.Any(r=>r.Job==0||r.Gear<0))).ToArray();
         ImGui.BeginDisabled(!own||VentureBusy);
         if(ImGui.SmallButton("Select visible"))foreach(var c in group)prepMembers.Add(c.Id);
         ImGui.SameLine();if(ImGui.SmallButton("Clear"))prepMembers.Clear();
@@ -325,7 +344,9 @@ public sealed partial class Plugin
                 ImGui.TextWrapped(string.Join(", ",awaitingReview.Select(c=>c.Name+" · "+c.World)));
                 ImGui.TextWrapped("Log in on each affected character and expand their row in Preparation to check the last transaction. Scanning is still available.");
             }
-            foreach(var c in ready.Where(c=>GearRules(c.Id).Auto))
+            foreach(var c in ready.Where(c=>VS.VentureQuestNeeded.Contains(c.Id)))
+                ImGui.TextWrapped(c.Name+" · venture quest required · skipped if still locked");
+            foreach(var c in ready.Where(c=>GearRules(c.Id).Auto && !VS.VentureQuestNeeded.Contains(c.Id)))
                 ImGui.TextWrapped(VS.Review.Contains(c.Id)?c.Name+" · owned gear only · no purchases or class changes":
                     c.Name+" · NPC gear"+(GearRules(c.Id).Withdraw?" · retainer gil allowed":" · inventory gil only"));
             ImGui.BeginDisabled(ready.Length==0);
@@ -357,6 +378,8 @@ public sealed partial class Plugin
             var selection=VentureSelection.Count(profiles,ReadOrder);
             string bellResult=VentureBellPolicy.Label(VS.BellResults.GetValueOrDefault(c.Id));
             string label=bellResult!=""?bellResult:rows.Length==0?"Scan needed":$"{rows.Count(x=>x.Job>0)}/{rows.Length} assigned";
+            bool locked=bellResult=="" && VS.VentureQuestNeeded.Contains(c.Id);
+            if(locked)label="Unlock Ventures · "+label;
             if(VS.Review.Contains(c.Id))label="Review needed · "+label;
             if(ImGui.TreeNode($"{c.Name} · {c.World} · {label} · {selection.Enabled} enabled###character"))
             {
@@ -371,6 +394,7 @@ public sealed partial class Plugin
                 ImGui.EndDisabled();
                 MarketHelp("Toggles all retainers with a known class. Uses the same checkboxes, assignments and progress as Retainers.");
                 if(bellResult!="")ImGui.TextWrapped("Open the retainer list or scan again after hiring a retainer.");
+                else if(locked)DrawVentureUnlock(c);
                 else if(selection.Eligible==0)ImGui.TextWrapped("Scan at a bell and prepare a class before enabling retainers.");
                 if(ImGui.SmallButton("Scan character"))RequestVentures(person,[c],action:SupplyAction.Scan);
                 MarketHelp("Checks all available retainers and shows a combined report. Scanning never spends gil, changes classes or equips items.");
@@ -417,7 +441,7 @@ public sealed partial class Plugin
                 else ImGui.TextDisabled("Log in to record character levels and Company Seals on this client.");
                 DrawGearRules(c);
                 foreach(var profile in profiles)DrawPreparationRow(c,profile,owner);
-                if(c.Id==current && owner!=null)DrawStarterList(person,c);
+                if(c.Id==current && owner!=null && !locked)DrawStarterList(person,c);
                 ImGui.EndDisabled();ImGui.TreePop();
             }
             ImGui.PopID();

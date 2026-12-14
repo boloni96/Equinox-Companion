@@ -3,9 +3,29 @@ using System.Numerics;
 namespace EquinoxCompanion;
 
 public enum VentureBellResult { Unknown, NoneHired, HiringLocked }
+internal enum VentureAccess { Unknown, Locked, Unlocked }
+internal enum VentureContinuation { Continue, Wait, Submarines }
 
 internal static class VentureBellPolicy
 {
+    // A rebuilding display cache is not a confirmed submarine return.
+    internal static VentureContinuation NextCharacter(int remaining,bool? fleetPriority)=>
+        remaining<=0 || fleetPriority==false ? VentureContinuation.Continue :
+        fleetPriority==true ? VentureContinuation.Submarines : VentureContinuation.Wait;
+
+    internal const string UnlockQuest="An Ill-conceived Venture";
+    internal static VentureAccess Access(bool journalReady,bool settled,Func<uint,bool> complete)
+    {
+        if(!journalReady || !settled)return VentureAccess.Unknown;
+        // Gridania, Limsa Lominsa and Ul'dah are alternatives for the same unlock.
+        if(complete(1432) || complete(1433) || complete(1434))return VentureAccess.Unlocked;
+        return VentureAccess.Locked;
+    }
+
+    internal static string UnlockSummary(IReadOnlyList<string> names)=>names.Count==0?"":
+        $" · {names.Count} need {UnlockQuest} · "+string.Join(", ",names.Take(3))+
+        (names.Count>3?$" +{names.Count-3}":"");
+
     public static VentureBellResult Notice(string? message, string? none = null, string? locked = null)
     {
         static string Plain(string? s) => string.Join(" ", (s ?? "").Split((char[]?)null,

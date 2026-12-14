@@ -27,5 +27,8 @@ internal static class RetainerMenuPolicy
     }
     internal static bool Matches(string? actual,string? expected)=>!string.IsNullOrWhiteSpace(expected)&&Normalize(actual??"").Equals(Normalize(expected),StringComparison.OrdinalIgnoreCase);
     internal static bool SelectedMenu(ulong expected,ulong selected,ulong active,bool atBell,IEnumerable<string> entries,string items,string gil)=>expected!=0&&expected==selected&&expected==active&&atBell&&entries.Any(x=>Matches(x,items))&&entries.Any(x=>Matches(x,gil));
+    internal static bool ClassOptionMissing(IReadOnlyList<string> entries,string items,string gil,string quit,string assign)=>
+        !string.IsNullOrWhiteSpace(assign) && entries.Any(x=>Matches(x,items)) && entries.Any(x=>Matches(x,gil)) &&
+        entries.Any(x=>Matches(x,quit)) && !entries.Any(x=>Matches(x,assign));
 }
 

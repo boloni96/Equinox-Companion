@@ -35,6 +35,7 @@ public sealed class VentureSupplies
     public HashSet<string> VendorReviews {get;set;}=[];
     public Dictionary<string,string> PendingFits {get;set;}=[];
     public Dictionary<string,VentureBellResult> BellResults {get;set;}=[];
+    public HashSet<string> VentureQuestNeeded {get;set;}=[];
     public Dictionary<string,VentureGearRules> GearRules {get;set;}=[];
     public Dictionary<string,VentureGearBill> GearBills {get;set;}=[];
     public Dictionary<string,VentureGearReport> GearReports {get;set;}=[];
@@ -45,6 +46,7 @@ public sealed class VentureSupplies
         Timings=new(Timings), Ledger=Ledger.ToDictionary(x=>x.Key,x=>new List<SupplyRecord>(x.Value)),
         Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
         ReviewDetails=new(ReviewDetails), VendorReviews=new(VendorReviews), PendingFits=new(PendingFits),
+        VentureQuestNeeded=new(VentureQuestNeeded),
         GearRules=new(GearRules), GearBills=new(GearBills), GearReports=new(GearReports)
     };
 

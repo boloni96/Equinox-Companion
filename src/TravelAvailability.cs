@@ -38,7 +38,8 @@ public sealed partial class Plugin
     private bool HasRecentWorldStatus(DateTimeOffset now)=>availability?.IsFresh(now)==true;
     private static string AutomationRegion(int id)=>id switch {1=>"Japan",2=>"North America",3=>"Europe",4=>"Oceania",_=>""};
 
-    private string? WorldRestriction(string world)
+    private string? WorldRestriction(string world)=>WorldRestriction(world,null);
+    private string? WorldRestriction(string world,AssignedLogin? login)
     {
         EnsureBidWorlds();
         var row=bidWorlds!.FirstOrDefault(w=>string.Equals(w.Name,world,StringComparison.OrdinalIgnoreCase));
@@ -50,6 +51,8 @@ public sealed partial class Plugin
         var status=availability;
         if(fleetTour is {} tour)
             status=tour.WorldStatus=WorldAvailability.ForTour(tour.WorldStatus,status,now);
+        else if(login!=null)
+            status=login.VerifiedWorldStatus=WorldAvailability.ForLogin(login.VerifiedWorldStatus,status,now,login.Deadline);
         else if(status?.IsFresh(now)!=true)status=null;
         if(status==null)return "Waiting for current World status before travelling to "+row.Name+".";
         return status.Worlds.GetValueOrDefault(row.Name)?null:row.Name+" is offline or its availability is unconfirmed.";

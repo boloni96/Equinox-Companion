@@ -283,6 +283,8 @@ public sealed partial class Plugin
         string count=bellResult!=""?bellResult:rows.Length==0?"No retainers recorded":selection.Eligible==rows.Length?
             $"{selection.Enabled}/{rows.Length} enabled":$"{rows.Length} known · {selection.Enabled} enabled";
         string title=(current?"Logged in · ":"")+c.Name+" · "+c.World+" · "+count;
+        bool needsQuest=bellResult=="" && VS.VentureQuestNeeded.Contains(c.Id);
+        if(needsQuest)title+=" · Unlock Ventures";
         if(rows.Length>0)title+=" · "+VentureCounts(rows);
         if(VentureBar("character-"+c.Id,title,rows,current))
         {
@@ -291,6 +293,7 @@ public sealed partial class Plugin
             ImGui.EndDisabled();
             if(data!=null){SupplyBadge(c.Id,data);SameLineIfFits(105);ImGui.TextDisabled($"{data.Free} free slots");}
             else if(space!=null)ImGui.TextWrapped($"{space.Free} free slots · {space.Source} · {DisplayTime.Local(space.At)}");
+            if(needsQuest)DrawVentureUnlock(c);
             if(bellResult!="")ImGui.TextWrapped("Open the retainer list or scan again after hiring a retainer.");
             else if(rows.Length==0)ImGui.TextWrapped("Open the retainer list at a bell to record this character.");
             else

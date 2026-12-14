@@ -126,11 +126,29 @@ public sealed partial class Plugin
         }
         return row with{Gear=levels/12,Gathering=gather,Perception=perception};
     }
+    private unsafe VentureAccess ObserveVentureAccess(SharedCharacter target,DateTimeOffset now)
+    {
+        if(!Player.IsLoaded || Player.ContentId==0 || target.ContentId!=Player.ContentId.ToString() ||
+            CurrentSharedCharacter()?.Id!=target.Id || Conditions[ConditionFlag.BetweenAreas] ||
+            Conditions[ConditionFlag.BetweenAreas51] || Conditions[ConditionFlag.LoggingOut])return VentureAccess.Unknown;
+        var access=VentureBellPolicy.Access(QuestManager.Instance()!=null,
+            character==Player.ContentId && now>=characterReadyAt,QuestManager.IsQuestComplete);
+        if(access==VentureAccess.Unknown)return access;
+        bool changed=access==VentureAccess.Locked ? VS.VentureQuestNeeded.Add(target.Id) : VS.VentureQuestNeeded.Remove(target.Id);
+        if(changed)
+        {
+            ventureDirty=true;
+            gearCooldown.Remove(target.Id);
+            ventureRetry.Remove(target.Id);
+        }
+        return access;
+    }
     private unsafe VentureRoster? CaptureVentures(SharedCharacter character,DateTimeOffset now)
     {
         int free=VentureSpace(),tokens=VentureTokens();
         if(free<0 || tokens<0 || !Player.IsLoaded || Player.ContentId==0 || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId ||
             CurrentSharedCharacter()?.Id!=character.Id || Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.LoggingOut])return null;
+        ObserveVentureAccess(character,now);
         SupplyObserve(character.Id);
         var old=VSnapshot(character.Id);
         var rows=old?.Rows??[];

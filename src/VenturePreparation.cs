@@ -78,7 +78,15 @@ public sealed partial class Plugin
         {
             if(job!=0)throw new InvalidOperationException("Existing class kept");
             if(!RetrieverActive(run.Retainer) || menu==null){VentureRetainerTalk(run,run.Retainer,now);return;}
-            if(VentureChoice(2391))run.PrepStage=1;
+            if(VentureChoice(2391)){run.PrepStage=1;return;}
+            // Only dismiss a settled, positively identified retainer main menu.
+            // An unexpected confirmation, sub-menu or transfer must remain untouched.
+            if(yes!=null || now-run.Started<TimeSpan.FromSeconds(2))return;
+            var labels=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>();
+            string Label(uint id)=>labels.GetRow(id).Text.ExtractText();
+            if(!RetainerMenuPolicy.ClassOptionMissing(TransportChoices(menu),Label(2378),Label(2379),Label(2383),Label(2391)))return;
+            VentureSkippedOrder(run,run.Row,"Assign retainer class is missing · check the venture unlock · starter gear kept");
+            run.Go(VStage.Close,now);
             return;
         }
         string title=DataManager.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>().GetRow((uint)chosen).Name.ExtractText();

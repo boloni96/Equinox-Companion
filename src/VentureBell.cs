@@ -201,6 +201,7 @@ public sealed partial class Plugin
         if(run.Stage==VStage.List)
         {
             if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
+            if(!run.Gear.Started && WaitForVentureAccess(run,now,true))return;
             // Recheck only on first arrival. A missing receipt during active work must still stop the run.
             if(run.Request.Action==SupplyAction.Prepare && !run.Gear.Started && VS.Review.Contains(cid) &&
                 !(VS.CanFitOwned(cid) && HasIdleGearTarget(run.Target)))

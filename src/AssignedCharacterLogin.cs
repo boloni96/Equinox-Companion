@@ -10,6 +10,7 @@ public sealed partial class Plugin
     {
         internal TravelLoginListGate ListGate { get; } = new();
         internal WorkflowLogoutGate? LogoutGate { get; init; }
+        internal WorldAvailability? VerifiedWorldStatus { get; set; }
         internal int StaleRetries { get; set; }
         internal DateTimeOffset RequestedAt { get; set; }
     }
@@ -57,7 +58,9 @@ public sealed partial class Plugin
         if(nativeWorldTrip!=null||estateHomeReturn!=null||estateTrip!=null||LifestreamBusy()||followSession.Armed||TraderRunning||HelperInCutscene()){characterTravelStatus="Finish the active operation before switching.";return false;}
         try{
             var ui=UIModule.Instance();if(ui==null)throw new InvalidOperationException("Game menu unavailable.");
-            assignedLogin=new(target,Player.ContentId,index,config.PairingKey,LastLoginWorld(target),DateTimeOffset.UtcNow.AddMinutes(5)){LogoutGate=new()};
+            var now=DateTimeOffset.UtcNow;
+            assignedLogin=new(target,Player.ContentId,index,config.PairingKey,LastLoginWorld(target),now.AddMinutes(5))
+                {LogoutGate=new(),VerifiedWorldStatus=availability?.IsFresh(now)==true?availability:null};
 
             assignedVisitingReturnFromDc=0;assignedDcSent=assignedServiceSent=assignedLoginSent=assignedLoginConfirmed=assignedLogoutConfirmed=assignedAccountReturnSent=false;assignedLoginNext=default;loginWorldChecked.Clear();loginWorldNext=default;loginWorldPending=loginWorldSample=0;assignedLoginError="";
             characterSwitchFrom=Player.ContentId;characterSwitchTarget=target;characterSwitchUntil=assignedLogin.Deadline;
@@ -69,7 +72,9 @@ public sealed partial class Plugin
         if(LoginRestriction(target) is {} blocked){characterTravelStatus=blocked;return false;}
         var slot=CurrentLoginServiceAccount();
         if(slot is <0 or >15||assignedLogin!=null)return false;
-        assignedLogin=new(target,0,slot,config.PairingKey,LastLoginWorld(target),DateTimeOffset.UtcNow.AddMinutes(5));
+        var now=DateTimeOffset.UtcNow;
+        assignedLogin=new(target,0,slot,config.PairingKey,LastLoginWorld(target),now.AddMinutes(5))
+            {VerifiedWorldStatus=availability?.IsFresh(now)==true?availability:null};
         assignedVisitingReturnFromDc=0;assignedDcSent=assignedServiceSent=assignedLoginSent=assignedLoginConfirmed=assignedLogoutConfirmed=assignedAccountReturnSent=false;
         assignedLoginNext=default;loginWorldChecked.Clear();loginWorldNext=default;loginWorldPending=loginWorldSample=0;assignedLoginError="";
         characterSwitchFrom=0;characterSwitchTarget=target;characterSwitchUntil=assignedLogin.Deadline;
@@ -97,7 +102,7 @@ public sealed partial class Plugin
                 (entry->LoginFlags&CharaSelectCharacterEntryLoginFlags.Locked)==0){
                 var listDc=CharacterLoginWorldPolicy.ListDc(TravelDc(entry->HomeWorldId),TravelDc(entry->CurrentWorldId),TravelRegion(entry->HomeWorldId),TravelRegion(entry->CurrentWorldId));
                 if(listDc==0||listDc!=TravelDc(lobby->WorldId))return false;
-                if(WorldRestriction(WorldName(entry->CurrentWorldId)??target.World) is {} blocked)throw new InvalidOperationException(blocked);
+                if(WorldRestriction(WorldName(entry->CurrentWorldId)??target.World,run) is {} blocked)throw new InvalidOperationException(blocked);
                 index=current;matches++;
             }
             current++;
@@ -212,7 +217,7 @@ public sealed partial class Plugin
         list->DispatchItemEvent(index,AtkEventType.ListItemClick);return true;
     }
     // A ready empty world is a search result, not proof of the wrong account.
-    private unsafe bool SelectNextKnownLoginWorld(string targetContent,string targetWorld,DateTimeOffset now)
+    private unsafe bool SelectNextKnownLoginWorld(string targetContent,string targetWorld,DateTimeOffset now,AssignedLogin? login=null)
     {
         if(now<loginWorldNext)return true;
         var lobby=AgentLobby.Instance();
@@ -247,7 +252,7 @@ public sealed partial class Plugin
         foreach(var c in lobby->LobbyData.LobbyUIClient.CurrentDataCenterCharacters)if(c.ContentId.ToString()==targetContent&&c.DeletedFlag==0&&(c.LoginFlags&CharaSelectCharacterEntryLoginFlags.Locked)==0)preferred=(ushort)CharacterLoginWorldPolicy.ListWorld(c.HomeWorldId,c.CurrentWorldId,TravelDc(c.HomeWorldId),TravelDc(c.CurrentWorldId),TravelRegion(c.HomeWorldId),TravelRegion(c.CurrentWorldId));
         var known=DeliveryCharacters().GroupBy(x=>x.Character.World).ToDictionary(g=>g.Key,g=>g.Select(x=>x.Person.Id+"/"+x.Character.AccountId).Distinct().Count());
         var worlds=new List<(ushort Id,int Index,string Name,int Priority)>();
-        foreach(var w in available){var name=w.NameString;var menuIndex=CurrentLoginIdentification.WorldMenuIndex(menuNames,name);if(menuIndex>=0 && WorldRestriction(name)==null)worlds.Add((w.Id,menuIndex,name,name==targetWorld?1000:w.Id==preferred?500:known.GetValueOrDefault(name)*10));}
+        foreach(var w in available){var name=w.NameString;var menuIndex=CurrentLoginIdentification.WorldMenuIndex(menuNames,name);if(menuIndex>=0 && WorldRestriction(name,login)==null)worlds.Add((w.Id,menuIndex,name,name==targetWorld?1000:w.Id==preferred?500:known.GetValueOrDefault(name)*10));}
         loginWorldChecked.Add(lobby->WorldId);
         var next=worlds.Where(w=>!loginWorldChecked.Contains(w.Id)).OrderByDescending(w=>w.Priority).ThenBy(w=>w.Index).FirstOrDefault();
         if(next.Id==0)return false;
@@ -283,7 +288,7 @@ public sealed partial class Plugin
         var listWorld=CharacterLoginWorldPolicy.Resolve(run.Target.World,visiting,TravelDc(match->HomeWorldId),visitingDc,TravelRegion(match->HomeWorldId),TravelRegion(match->CurrentWorldId));
         var listDc=CharacterLoginWorldPolicy.ListDc(TravelDc(match->HomeWorldId),visitingDc,TravelRegion(match->HomeWorldId),TravelRegion(match->CurrentWorldId));
         if(visitingDc==0||displayedDc==0||string.IsNullOrEmpty(visiting))throw new InvalidOperationException("This character is visiting another data center, but its current world could not be verified. Export diagnostics or select its visiting data center manually.");
-        if(WorldRestriction(visiting) is {} blocked)throw new InvalidOperationException(blocked);
+        if(WorldRestriction(visiting,run) is {} blocked)throw new InvalidOperationException(blocked);
         if(listDc==displayedDc){
             if((match->LoginFlags&CharaSelectCharacterEntryLoginFlags.DCTraveling)!=0&&visitingDc==TravelDc(match->HomeWorldId))
                 throw new InvalidOperationException("The game marks this character as visiting another data center, but has not supplied its visiting world. Select its visiting data center manually and retry; no home-world login was attempted.");
@@ -304,7 +309,7 @@ public sealed partial class Plugin
         if(assignedLogin is not {} run||now<assignedLoginNext)return;assignedLoginNext=now.AddMilliseconds(500);
         try{
             if(config.PairingKey!=run.Pairing||now>=run.Deadline)throw new InvalidOperationException("Assigned login expired or pairing changed.");
-            if(!assignedLoginConfirmed && (WorldRestriction(run.World)??WorldRestriction(run.Target.World)) is {} blocked)throw new InvalidOperationException(blocked);
+            if(!assignedLoginConfirmed && (WorldRestriction(run.World,run)??WorldRestriction(run.Target.World,run)) is {} blocked)throw new InvalidOperationException(blocked);
             if(Player.IsLoaded){if(Player.ContentId==run.From){
                 if (Conditions[ConditionFlag.LoggingOut]) return;
                 var gate = run.LogoutGate;
@@ -434,7 +439,7 @@ public sealed partial class Plugin
                 return;
             }
             run.ListGate.Ready(-1,now);
-            if(!SelectNextKnownLoginWorld(run.Target.ContentId,run.World,now))throw new InvalidOperationException("No matching character found on the selected account and data center. No alternate account was tried.");
+            if(!SelectNextKnownLoginWorld(run.Target.ContentId,run.World,now,run))throw new InvalidOperationException("No matching character found on the selected account and data center. No alternate account was tried.");
         }catch(Exception e){CancelAssignedLogin(e.Message);}
     }
 }
