@@ -28,6 +28,24 @@ internal static class VentureAccessTests
         copy.VentureQuestNeeded.Remove("a");
         Check(supplies.VentureQuestNeeded.SetEquals(["a"]),"isolate unlock observations");
 
+        const string live="Verifying Next Member @ Home on service account 2.";
+        Check(VentureBellPolicy.SwitchStatus("Next Member","Home",false,live,null)==live &&
+            VentureBellPolicy.SwitchStatus("Next Member","Home",false,"Checking Home…",null)=="Next Member · Checking Home…" &&
+            VentureBellPolicy.SwitchStatus("Next Member","Home",true,live,null)=="Returning · "+live &&
+            VentureBellPolicy.SwitchStatus("Next Member","Home",false,null,null)=="Loading Next Member @ Home" &&
+            VentureBellPolicy.SwitchStatus("Next Member","Home",false,null,"World offline")=="Next Member · World offline",
+            "show the live login, return, loading or failure for the active character");
+        supplies.Review.Add("legacy");
+        supplies.BeginReview("vendor","Buy one item",vendor:true);
+        supplies.BeginReview("other","Withdraw gil");
+        Check(supplies.ReviewMessage("legacy").Contains("no saved details") &&
+            supplies.ReviewMessage("vendor").Contains("Vendor purchase") &&
+            supplies.ReviewMessage("other").Contains("Preparation") &&
+            !supplies.ReviewMessage("other").Contains("Expert Delivery") &&
+            supplies.ReviewMessage("clear")=="" && supplies.Review.Count==3,
+            "review messages preserve holds and distinguish old and vendor transactions");
+        Console.WriteLine("PASS live venture switch status and transaction review messages");
+
         const string items="Entrust or withdraw items.",gil="Entrust or withdraw gil.",quit="Quit.",assign="Assign retainer class.";
         string[] menu=[items+" (Slots filled: 84)",gil+" (Gil entrusted: 0\uE049)","Sell items.",quit];
         Check(RetainerMenuPolicy.ClassOptionMissing(menu,items,gil,quit,assign) &&

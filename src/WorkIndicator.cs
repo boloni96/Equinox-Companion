@@ -70,7 +70,7 @@ public sealed partial class Plugin
         ?$"{Math.Clamp(independentWaypoint,0,independentPath.Length-1)}/{independentPath.Length-1}":"";
     private IndicatorWork? CurrentIndicatorWork(bool includeWaitingFleet=true)
     {
-        if(ventureRun is {} vr)return new("Auto Ventures",ventureStatus,$"{Math.Min(vr.Count,vr.Count-vr.Stops.Count+1)}/{vr.Count}",()=>StopVentures(IndicatorStopReason,true));
+        if(ventureRun is {} vr)return new(vr.Title,VentureLiveStatus,vr.Progress,()=>StopVentures(IndicatorStopReason,true));
         if(fleetRun != null || fleetTour != null)
         {
             var progress = fleetTour is {} tour ? $"{Math.Min(tour.Total, tour.Total - tour.Stops.Count + 1)}/{tour.Total}" : "";

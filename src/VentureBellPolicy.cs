@@ -8,6 +8,14 @@ internal enum VentureContinuation { Continue, Wait, Submarines }
 
 internal static class VentureBellPolicy
 {
+    internal static string SwitchStatus(string target,string world,bool returning,string? live,string? failure)
+    {
+        if(!string.IsNullOrWhiteSpace(failure))return target+" · "+failure;
+        if(string.IsNullOrWhiteSpace(live))return (returning?"Returning to ":"Loading ")+target+" @ "+world;
+        var detail=live.Contains(target,StringComparison.OrdinalIgnoreCase)?live:target+" · "+live;
+        return returning?"Returning · "+detail:detail;
+    }
+
     // A rebuilding display cache is not a confirmed submarine return.
     internal static VentureContinuation NextCharacter(int remaining,bool? fleetPriority)=>
         remaining<=0 || fleetPriority==false ? VentureContinuation.Continue :

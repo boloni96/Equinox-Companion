@@ -114,8 +114,11 @@ public sealed partial class Plugin
             ImGui.EndTable();
         }
         else DrawVentureHeader(person,logged,current);
-        if(ventureWatcher!="")ImGui.TextWrapped("Always ON · "+people.FirstOrDefault(p=>p.Id==ventureWatcher)?.Name+" · "+ventureWaiting);
-        if(ventureStatus!="")ImGui.TextWrapped(ventureStatus);
+        if(ventureWatcher!="")ImGui.TextWrapped("Always ON · "+people.FirstOrDefault(p=>p.Id==ventureWatcher)?.Name+
+            (VentureWaitStatus==""?"":" · "+VentureWaitStatus));
+        if(ventureRun is {} activeRun)
+            ImGui.TextWrapped((activeRun.Title+" "+activeRun.Progress).TrimEnd()+" · "+VentureLiveStatus);
+        else if(ventureStatus!="")ImGui.TextWrapped(ventureStatus);
         if(!ImGui.BeginTabBar("VentureViews"))return;
         if(ImGui.BeginTabItem("Retainers"))
         {

@@ -325,7 +325,7 @@ public sealed partial class Plugin
         var group=all.Where(c=>(supplyAccount==""||c.Account==supplyAccount) &&
             (!supplyRegulars || SharedCharacterGrouping.Group(c)=="Regulars") &&
             (c.Name+" "+c.World).Contains(supplyFilter,StringComparison.OrdinalIgnoreCase) &&
-            (!supplyOnlyMissing || VS.VentureQuestNeeded.Contains(c.Id) || VSnapshot(c.Id) is not {} d || d.Rows.Length==0 || d.Rows.Any(r=>r.Job==0||r.Gear<0))).ToArray();
+            (!supplyOnlyMissing || VS.Review.Contains(c.Id) || VS.VentureQuestNeeded.Contains(c.Id) || VSnapshot(c.Id) is not {} d || d.Rows.Length==0 || d.Rows.Any(r=>r.Job==0||r.Gear<0))).ToArray();
         ImGui.BeginDisabled(!own||VentureBusy);
         if(ImGui.SmallButton("Select visible"))foreach(var c in group)prepMembers.Add(c.Id);
         ImGui.SameLine();if(ImGui.SmallButton("Clear"))prepMembers.Clear();

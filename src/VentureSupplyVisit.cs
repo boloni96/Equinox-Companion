@@ -41,7 +41,7 @@ public sealed partial class Plugin
             if(auto){VentureNote(run.Target.Name,reason);return false;}
             SkipVentureStop(run,now,reason);return true;
         }
-        if(VS.Review.Contains(cid))return Skip("Supply receipt needs review in Expert Delivery");
+        if(VS.Review.Contains(cid))return Skip("Supplies on hold · "+VS.ReviewMessage(cid));
         if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)return Skip("Visit the home world for supplies");
         SupplyObserve(cid);
         var (gc,rank,balance,max)=SupplyFunds();

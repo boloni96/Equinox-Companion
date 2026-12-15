@@ -51,6 +51,14 @@ public sealed class VentureSupplies
     };
 
     // Older saves have only the hold. Missing details never authorize a second transaction.
+    internal string ReviewMessage(string cid)
+    {
+        if(!Review.Contains(cid))return "";
+        string action=PendingFits.ContainsKey(cid)?"Gear move unverified":
+            VendorReviews.Contains(cid)?"Vendor purchase unverified":
+            !ReviewDetails.ContainsKey(cid)?"Previous transaction unverified (no saved details)":"Transaction unverified";
+        return action+" · check items and balances in Preparation";
+    }
     internal void BeginReview(string cid,string action,bool vendor=false)
     {
         if(!Review.Add(cid))throw new InvalidOperationException("Verify the previous transaction in Preparation first.");

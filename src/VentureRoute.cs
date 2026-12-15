@@ -19,6 +19,12 @@ public sealed partial class Plugin
         public readonly Queue<SharedCharacter> Stops=new(stops);
         public readonly int Count=stops.Length;
         public SharedCharacter Target=>Stops.Count==0?Origin:Stops.Peek();
+        public string Progress=>Returning?"":$"{Math.Min(Count,Count-Stops.Count+1)}/{Count}";
+        public string Title=>Request.Action switch
+        {
+            SupplyAction.Scan=>"Retainer scan",SupplyAction.Prepare=>"Preparation",SupplyAction.Shop=>"Starter gear",
+            SupplyAction.Restock=>"Venture restock",SupplyAction.Delivery=>"Expert Delivery",_=>"Auto Ventures"
+        };
         public VStage Stage;
         public DateTimeOffset Next,Deadline,Started;
         public int Location,Sent,Collected,Skipped;
@@ -73,6 +79,18 @@ public sealed partial class Plugin
     private readonly Dictionary<string,DateTimeOffset> ventureRetry=[];
     private readonly Dictionary<string,DateTimeOffset> ventureVerifyRetry=[];
     private bool VentureBusy=>ventureRequest!=null || ventureRun!=null;
+    // Login keeps progressing at the title screen while venture ticks wait for a loaded player.
+    private string VentureLiveStatus
+    {
+        get
+        {
+            if(ventureRun is not {Stage:VStage.Switch} run)return ventureStatus;
+            var target=run.Target;
+            return VentureBellPolicy.SwitchStatus(target.Name,target.World,run.Returning,
+                assignedLogin?.Target.Id==target.Id?characterTravelStatus:null,assignedLogin==null?assignedLoginError:null);
+        }
+    }
+    private string VentureWaitStatus=>ventureWatcher!="" && !VentureBusy?ventureWaiting:"";
     private bool VentureWithFleet=>ventureRequest?.Joint==true||ventureRun?.Request.Joint==true;
     private bool VentureDuty()=>Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.InDutyQueue]||
         Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.Crafting]||Conditions[ConditionFlag.Unconscious]||
@@ -180,11 +198,10 @@ public sealed partial class Plugin
         ventureRun=new(request,current,stops){Owner=Player.ContentId,Skipped=skipped,InitialSkipped=skipped+held.Length,LastSkip=lastSkip,ReviewHolds=holds};
         foreach(var (cid,pending) in checks)ventureRun.Verify[cid]=pending;
         ventureRun.Go(VStage.Prepare,now,180);
-        string title=request.Action switch{SupplyAction.Scan=>"Retainer scan",SupplyAction.Prepare=>"Preparation",_=>"Auto Ventures"};
-        VentureNote(current.Name,title+$" · {stops.Length} character(s)"+VentureSupplyPolicy.ReviewSummary(holds));
+        VentureNote(current.Name,ventureRun.Title+$" · {stops.Length} character(s)"+VentureSupplyPolicy.ReviewSummary(holds));
     }
     private void NotePreparationHold(SharedCharacter c) =>
-        VentureNote(c.Name,"Preparation skipped · verify the last transaction under Preparation on "+c.Name);
+        VentureNote(c.Name,"Preparation skipped · "+VS.ReviewMessage(c.Id));
     // Check before a supply trip and again on the first bell list, never in the
     // middle of a purchase or equipment transfer. A scan can still read the roster.
     private bool WaitForVentureAccess(VRun run,DateTimeOffset now,bool list)
@@ -314,7 +331,7 @@ public sealed partial class Plugin
             if(run.Stage is VStage.Walk or VStage.Open && run.Location<2 && !run.Request.AtBell){NextBell("Bell could not be reached");return;}
             if(run.Stage==VStage.Saddle){EndVenturePacking(run,now);return;}
             if(run.Stage is VStage.Prepare or VStage.Leave or VStage.Travel or VStage.Switch || run.Returning)
-            {StopVentures("Timed out · "+ventureStatus,true);return;}
+            {StopVentures("Timed out · "+VentureLiveStatus,true);return;}
             if(run.Stage is >=VStage.Select and <=VStage.Verify or VStage.Merge or VStage.Pack or VStage.Entrust)
             {
                 // A missing receipt must never trigger a second dispatch.
@@ -336,6 +353,7 @@ public sealed partial class Plugin
             if(assignedLogin!=null)return;
             if(current.Id!=target.Id){SkipVentureStop(run,now,assignedLoginError);return;}
             run.Owner=Player.ContentId;
+            ventureStatus=target.Name+" · checking character data";
             run.Go(VStage.Prepare,now,120);
             return;
         }
