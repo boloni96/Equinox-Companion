@@ -25,6 +25,64 @@ public sealed partial class Plugin
         }
         return ids;
     }
+    private sealed record RewardRead(string Cid,string Owner,long Through,Task<SupplyStamp[]> Task);
+    private RewardRead? rewardRead;
+    private DateTimeOffset rewardPoll;
+    private readonly HashSet<string> supplyEmpty=[];
+    private void RewardAvailable(string cid)
+    {
+        previewRefresh=0;
+        ventureDirty=true;
+        // Only an empty check is stale. Travel failure and completed trip cooldowns remain.
+        if(supplyEmpty.Remove(cid))supplyRetry.Remove(cid);
+    }
+
+    private void CheckRewardHistory(DateTimeOffset now)
+    {
+        if(now<rewardPoll)return;
+        rewardPoll=now.AddSeconds(3);
+        if(CurrentSharedCharacter() is not {} c || Player.ContentId==0 ||
+            c.ContentId!=Player.ContentId.ToString() || Player.HomeWorld.RowId!=Player.CurrentWorld.RowId)return;
+        string cid=c.Id,owner=Player.ContentId.ToString();
+        long stamp=now.ToUnixTimeSeconds();
+        var cfg=SupplyFor(cid);
+        if(rewardRead is {} pending)
+        {
+            if(!pending.Task.IsCompleted)return;
+            rewardRead=null;
+            if(!pending.Task.IsCompletedSuccessfully || pending.Cid!=cid || pending.Owner!=owner ||
+                !cfg.ArmouryRewards || !cfg.Deliver || SupplySlots() is not {} live)return;
+            VS.RewardHistoryThrough[cid]=pending.Through;
+            ventureDirty=true;
+            foreach(var reward in pending.Task.Result)
+            {
+                if(reward.At<stamp-86400 || live.GetValueOrDefault((reward.Bag,reward.Slot))!=reward.Item ||
+                    live.Values.Count(x=>x==reward.Item)!=1)continue;
+                if(!VS.Loot.TryGetValue(cid,out var loot))VS.Loot[cid]=loot=[];
+                if(loot.Any(s=>s.Item==reward.Item && s.At>=reward.At))continue;
+                loot.RemoveAll(s=>s.Item==reward.Item);
+                loot.Add(reward);
+                RewardAvailable(cid);
+                VentureNote(c.Name,"Verified recent Armoury reward · "+SearchItemName(reward.Item)+" · subject to delivery protections");
+            }
+            return;
+        }
+        if(!cfg.Deliver || !cfg.ArmouryRewards || VSnapshot(cid)?.Rows is not {Length:>0} rows)return;
+        rewardPoll=now.AddSeconds(15);
+        long through=VS.RewardHistoryThrough.GetValueOrDefault(cid);
+        if(!ventureBook.History.Any(h=>h.Character==c.Name && h.Item!=0 && h.Quantity==1 && h.At>through &&
+            h.At>=stamp-86400 && h.At<=stamp-15 && VS.Loot.GetValueOrDefault(cid)?.Any(s=>s.Item==h.Item && s.At>=h.At-1)!=true &&
+            DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(h.Item) is {} item &&
+            item.EquipSlotCategory.RowId!=0))return;
+        if(SupplySlots() is not {} slots)return;
+        var snapshots=config.Discoveries.ToArray();
+        var history=ventureBook.History.ToArray();
+        string name=c.Name,quick=VInfo(VenturePolicy.Quick)?.Name??"";
+        rewardRead=new(cid,owner,stamp-15,Task.Run(()=>VentureReceiptPolicy.RecoverRewards(
+            owner,name,rows,history,snapshots,slots,through,stamp,quick)));
+        rewardPoll=now.AddSeconds(1);
+    }
+
     private void SupplyLoot(VRun run)
     {
         string cid=run.Target.Id;
@@ -42,8 +100,7 @@ public sealed partial class Plugin
                DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item || item.EquipSlotCategory.RowId==0)continue;
             loot.RemoveAll(s=>s.Item==id);
             loot.Add(new(id,location.Bag,location.Slot,SupplyNow,quick));
-            previewRefresh=0;
-            ventureDirty=true;
+            RewardAvailable(cid);
         }
     }
     private static unsafe HashSet<uint>? SupplyGearSets()

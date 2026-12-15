@@ -35,8 +35,9 @@ public sealed partial class Plugin
             (auto && supplyRetry.GetValueOrDefault(cid)>now))return false;
         var cfg=SupplyFor(cid);
         if(auto && !cfg.Enabled)return false;
-        bool Skip(string reason)
+        bool Skip(string reason,bool empty=false)
         {
+            if(empty)supplyEmpty.Add(cid);else supplyEmpty.Remove(cid);
             supplyRetry[cid]=now.AddMinutes(20);
             if(auto){VentureNote(run.Target.Name,reason);return false;}
             SkipVentureStop(run,now,reason);return true;
@@ -61,7 +62,8 @@ public sealed partial class Plugin
                 roster?.Rows.Any(r=>r.Task>0 && r.Return<=SupplyNow && VOrder(VK(cid,r)).Enabled)==true))return false;
             if(gc==0 || rank==0 || max<=0)return Skip("Grand Company balance unavailable");
             if(!deliver && (mode==SupplyAction.Delivery || !canBuy || auto && !low))
-                return Skip("No eligible delivery or purchase within limits");
+                return Skip(auto && low && mayDeliver?DeliveryWaitReason(cid,balance,cfg):
+                    "No eligible delivery or purchase within limits",auto && low && mayDeliver);
         }
         else
         {
@@ -69,6 +71,7 @@ public sealed partial class Plugin
             if(!needed.Any(x=>x.Missing>0))return Skip("No missing starter gear");
             if(needed.Any(x=>x.Missing>starterQuote.GetValueOrDefault(x.Item)))return Skip("Starter list changed. Review the new cost.");
         }
+        supplyEmpty.Remove(cid);
         run.Supplied=true;
         run.Visit=new(gc,after,deliver,f);
         if(deliver)run.Visit.Approved=mode==SupplyAction.Delivery?supplyApproved:SupplyPreview(cid).Where(x=>x.Block=="").ToArray();
@@ -213,6 +216,8 @@ public sealed partial class Plugin
     private void SupplyVerified(string cid)
     {
         VS.EndReview(cid);
+        receiptReasons.Remove(cid);
+        receiptRetry.Remove(cid);
         ventureDirty=true;
     }
     private unsafe void SupplyDeliverTick(VRun run,SupplyVisit v,DateTimeOffset now,int seals,int max)

@@ -95,6 +95,11 @@ public sealed partial class Plugin
             if(next.Valid())
             {
                 if(cid==null)VS.Defaults=next;else VS.Custom[cid]=next;
+                foreach(var id in supplyEmpty.Where(id=>cid==null?!VS.Custom.ContainsKey(id):cid==id).ToArray())
+                {
+                    supplyRetry.Remove(id);supplyEmpty.Remove(id);
+                }
+                rewardPoll=default;
                 ventureDirty=true;previewRefresh=0;
             }
             else ImGui.TextColored(SupplyRed,"Keep reserve < assist < resume ≤ target, assist ≤ restock ≤ target and nonzero limits.");
@@ -148,7 +153,7 @@ public sealed partial class Plugin
                             int first=Math.Max(0,s.KeepSeals+200-owner.Seals);
                             if(first>0)ImGui.TextWrapped($"Need {first:N0} more seals for the first Venture.");
                             if(SupplyToday(c.Id)>=s.Daily)ImGui.TextWrapped("Daily purchase limit reached.");
-                            else if(supplyRetry.GetValueOrDefault(c.Id)>DateTimeOffset.UtcNow)
+                            else if(supplyRetry.GetValueOrDefault(c.Id)>DateTimeOffset.UtcNow && !supplyEmpty.Contains(c.Id))
                                 ImGui.TextWrapped("Supply checks resume after "+supplyRetry[c.Id].ToLocalTime().ToString("HH:mm")+".");
                             else if(first>0)
                             {
@@ -589,7 +594,7 @@ public sealed partial class Plugin
         else if(!CanCheckPurchase(c))ImGui.TextWrapped("No saved details. Check the last gear or supply action in the game.");
         bool check=CanCheckPurchase(c);
         if(check)ImGui.TextWrapped(receiptRetry.GetValueOrDefault(c.Id)>DateTimeOffset.UtcNow?
-            "Automatic check inconclusive. Purchases stay on hold. Prepare selected retries the check.":
+            (receiptReasons.GetValueOrDefault(c.Id)??"Automatic check inconclusive.")+" Purchases stay on hold. Prepare selected retries the check.":
             "Companion checks the purchase automatically on this character or during the next selected run.");
         if(VS.PendingFits.TryGetValue(c.Id,out var fit))ImGui.TextWrapped("Check the gear move as well · "+fit);
         if(VS.CanFitOwned(c.Id))

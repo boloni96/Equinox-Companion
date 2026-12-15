@@ -30,6 +30,7 @@ public sealed class VentureSupplies
     public Dictionary<string,SupplyDuration> Timings {get;set;}=[];
     public Dictionary<string,List<SupplyRecord>> Ledger {get;set;}=[];
     public Dictionary<string,List<SupplyStamp>> Loot {get;set;}=[];
+    public Dictionary<string,long> RewardHistoryThrough {get;set;}=[];
     public HashSet<string> Review {get;set;}=[];
     public Dictionary<string,string> ReviewDetails {get;set;}=[];
     public HashSet<string> VendorReviews {get;set;}=[];
@@ -45,7 +46,7 @@ public sealed class VentureSupplies
         Protect=new(Protect), Owners=new(Owners), Overrides=new(Overrides), Prepare=new(Prepare),
         ReviewedSingleClassDefaults=ReviewedSingleClassDefaults, HeldStarters=new(HeldStarters),
         Timings=new(Timings), Ledger=Ledger.ToDictionary(x=>x.Key,x=>new List<SupplyRecord>(x.Value)),
-        Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
+        RewardHistoryThrough=new(RewardHistoryThrough), Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
         ReviewDetails=new(ReviewDetails), VendorReviews=new(VendorReviews), PendingFits=new(PendingFits),
         PendingPurchases=new(PendingPurchases),
         VentureQuestNeeded=new(VentureQuestNeeded),

@@ -5,7 +5,8 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private readonly Dictionary<string,DateTimeOffset> receiptRetry=[];
-    private readonly Dictionary<(string Owner,long At),Task<PriorGearPurchase?>> priorReceipts=[];
+    private readonly Dictionary<(string Owner,long At),Task<PurchaseSearch>> priorReceipts=[];
+    private readonly Dictionary<string,string> receiptReasons=[];
     private DateTimeOffset receiptPoll;
 
     private static unsafe int GearCount(uint item)
@@ -63,6 +64,7 @@ public sealed partial class Plugin
             VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("Shop"))return true;
         string owner=Player.ContentId.ToString();
         string? message=null;
+        string reason="Item count or gil balance differs from the expected receipt.";
         if(VS.PendingPurchases.TryGetValue(cid,out var pending))
         {
             int held=GearCount(pending.Item);
@@ -76,31 +78,53 @@ public sealed partial class Plugin
             if(!priorReceipts.TryGetValue(key,out var task))
             {
                 string dir=Path.Combine(Pi.GetPluginConfigDirectory(),"exports"), name=c.Name;
-                priorReceipts[key]=Task.Run(()=>VentureReceiptPolicy.Find(dir,owner,name,key.Item2));
+                var local=config.Discoveries.ToArray();
+                priorReceipts[key]=Task.Run(()=>VentureReceiptPolicy.Search(dir,owner,name,key.Item2,local));
                 return true;
             }
             if(!task.IsCompleted)return true;
-            if(task.IsCompletedSuccessfully && task.Result is {} prior && prior.At/86400<now.ToUnixTimeSeconds()/86400 &&
-                DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(prior.Item) is {} item &&
-                item.Rarity==1 && item.EquipSlotCategory.RowId!=0 && item.PriceMid is >0 and <=999999999 &&
-                VentureGearPolicy.Prompt(prior.Prompt,ExchangeItemName(prior.Item),(int)item.PriceMid))
+            var search=task.IsCompletedSuccessfully?task.Result:new PurchaseSearch(null,"Vendor report read failed.");
+            reason=search.Reason;
+            if(search.Purchase is {} prior)
             {
-                int held=GearCount(prior.Item);
-                if(held<0)return true;
-                if(held==1 && GearStock()?.GetValueOrDefault(prior.Item)?.Count==1)
+                if(prior.At/86400>=now.ToUnixTimeSeconds()/86400)
+                    reason="Earlier purchase has no wallet snapshot. Waiting for the next UTC day.";
+                else if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(prior.Item) is not {} item ||
+                    item.Rarity!=1 || item.EquipSlotCategory.RowId==0 || item.PriceMid is 0 or >999999999)
+                    reason="Previous item is not recognized as basic vendor equipment.";
+                else if(!prior.FromHistory && !VentureGearPolicy.Prompt(prior.Prompt,ExchangeItemName(prior.Item),(int)item.PriceMid))
+                    reason="Vendor prompt did not match the exact item and price.";
+                else if(prior.FromHistory && !(VSnapshot(cid)?.Rows.Any(r=>r.Job>0 && r.Level>=item.LevelEquip &&
+                    VendorPieces(r.Job).Any(o=>o.Item==prior.Item && o.Price==item.PriceMid))==true))
+                    reason="No matching basic vendor offer for this character’s retainers.";
+                else
                 {
-                    SupplyVerified(cid);
-                    message=$"Earlier item received · {SearchItemName(prior.Item)} · matched vendor prompt and storage history · no saved gil balance";
+                    int held=GearCount(prior.Item);
+                    if(held<0 || SupplySlots() is not {} slots)return true;
+                    // Receipt verification is separate from permission to equip the item.
+                    if(held!=1 || slots.Values.Count(id=>id==prior.Item)!=1)
+                        reason=$"Expected one normal-quality {SearchItemName(prior.Item)}. Found {held}.";
+                    else if(prior.Slot<0 || slots.GetValueOrDefault((prior.Bag,prior.Slot))!=prior.Item)
+                        reason=SearchItemName(prior.Item)+" is not in its recorded slot.";
+                    else
+                    {
+                        SupplyVerified(cid);
+                        string proof=prior.FromHistory?"matched timeout, storage history and vendor offer":"matched vendor prompt and storage history";
+                        message=$"Earlier item received · {SearchItemName(prior.Item)} · {proof} · no saved gil balance";
+                    }
                 }
             }
+            priorReceipts.Remove(key);
         }
         if(message==null)
         {
-            if(receiptRetry.GetValueOrDefault(cid)<=now)
-                VentureNote(c.Name,"Could not verify vendor receipt · full preparation remains on hold. Check Preparation.");
+            if(receiptRetry.GetValueOrDefault(cid)<=now || receiptReasons.GetValueOrDefault(cid)!=reason)
+                VentureNote(c.Name,"Vendor purchase on hold · "+reason);
+            receiptReasons[cid]=reason;
             receiptRetry[cid]=now.AddHours(1);
             return false;
         }
+        receiptReasons.Remove(cid);
         receiptRetry.Remove(cid);
         gearCooldown.Remove(cid);
         supplyRetry.Remove(cid);

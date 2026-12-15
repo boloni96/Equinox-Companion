@@ -31,9 +31,64 @@ public sealed partial class Plugin
             if(job.RowId>0 && job.RowId<levels.Length && job.ExpArrayIndex>=0)
                 levels[job.RowId]=state->GetClassJobLevel((int)job.RowId,false);
         if(old!=null && old.Company==gc && old.Rank==rank && old.Seals==balance && old.Max==max && levels.SequenceEqual(old.Levels))return;
+        if(old?.Seals!=balance && supplyEmpty.Remove(cid))supplyRetry.Remove(cid);
         VS.Owners[cid]=new(gc,rank,balance,max,levels);
         ventureDirty=true;
     }
+    private string DeliveryWaitReason(string cid,int seals,SupplySettings cfg)
+    {
+        var preview=SupplyPreview(cid);
+        int ready=preview.Count(p=>p.Block=="");
+        if(ready>0)return $"{ready} candidates for Expert Delivery";
+        int needed=Math.Max(0,cfg.KeepSeals+200-seals);
+        var loot=VS.Loot.GetValueOrDefault(cid);
+        var blocked=preview.FirstOrDefault(p=>loot?.Any(s=>s.Item==p.Id && s.Slot==p.Slot &&
+            s.Bag==p.Bag && s.At>=SupplyNow-86400)==true);
+        string why=blocked!=null?SearchItemName(blocked.Id)+" · "+blocked.Block:"No eligible gear";
+        return needed>0?$"{why} · need {needed:N0} more seals for 1 Venture":why;
+    }
+
+    private string SupplyWaitReason(SharedCharacter c,DateTimeOffset now)
+    {
+        const string waiting="Watching paired return timers";
+        string cid=c.Id;
+        var cfg=SupplyFor(cid);
+        if(!cfg.Enabled || VSnapshot(cid) is not {} roster ||
+            !Forecast(cid,roster).Recovery(cfg,VS.Recovering.Contains(cid)))return waiting;
+        if(VS.Review.Contains(cid))return "Recovery on hold · check Preparation";
+        if(!cfg.Buy || !cfg.Deliver)return "Recovery needs purchase and delivery permissions";
+        if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)return "Recovery needs the home world";
+        var funds=SupplyFunds();
+        if(funds.Rank<6)return "Check Grand Company rank for Expert Delivery";
+        if(SupplyToday(cid)>=cfg.Daily)return "Daily Venture purchase limit reached";
+        if(rewardRead?.Cid==cid)return "Checking recent Armoury rewards";
+        if(supplyRetry.GetValueOrDefault(cid)>now && !supplyEmpty.Contains(cid))
+            return "Supply checks resume after "+supplyRetry[cid].ToLocalTime().ToString("HH:mm");
+        if(funds.Balance>=cfg.KeepSeals+200)return waiting;
+        return DeliveryWaitReason(cid,funds.Balance,cfg);
+    }
+
+    private object? SupplyDiagnostic()
+    {
+        if(!Player.IsLoaded || CurrentSharedCharacter() is not {} c || c.ContentId!=Player.ContentId.ToString())return null;
+        string cid=c.Id;
+        var cfg=SupplyFor(cid);
+        var funds=SupplyFunds();
+        var preview=SupplyPreview(cid);
+        return new{character=c.Name,custom=VS.Custom.ContainsKey(cid),permissions=cfg,
+            seals=funds.Balance,rank=funds.Rank,tokens=VentureTokens(),today=SupplyToday(cid),
+            review=VS.ReviewMessage(cid),receipt=receiptReasons.GetValueOrDefault(cid),
+            retry=supplyRetry.GetValueOrDefault(cid),emptyCheck=supplyEmpty.Contains(cid),
+            candidates=preview.Count(p=>p.Block==""),
+            blocks=preview.Where(p=>p.Block!="").GroupBy(p=>p.Block).ToDictionary(g=>g.Key,g=>g.Count()),
+            rewards=(VS.Loot.GetValueOrDefault(cid)??[]).Where(s=>s.At>=SupplyNow-86400).TakeLast(30)
+                .Select(s=>new{s.Item,s.At,s.Bag,s.Slot,s.Quick,reason=preview.FirstOrDefault(p=>
+                    p.Bag==s.Bag && p.Slot==s.Slot && p.Id==s.Item)?.Block??"Gear set, moved or unavailable"}).ToArray(),
+            otherReceiptChecks=receiptReasons.Take(30).Select(entry=>new{
+                character=config.SharedRoster?.People.SelectMany(p=>p.Characters).FirstOrDefault(x=>x.Id==entry.Key)?.Name,
+                reason=entry.Value}).ToArray()};
+    }
+
     private void SupplyLog(string cid,SupplyRecord record)
     {
         if(!VS.Ledger.TryGetValue(cid,out var rows))VS.Ledger[cid]=rows=[];
@@ -121,7 +176,13 @@ public sealed partial class Plugin
         int count=VentureSupplyPolicy.HelperCount(cfg.Helpers,candidates.Count,f.Rate,history.Sum(x=>x.Quick),history.Sum(x=>x.FromQuick),existing);
         foreach(var r in candidates.OrderByDescending(x=>VJobGroup(x.Job)==4).ThenByDescending(x=>x.Level).Take(count))
             run.Helpers.Add(r.Id);
-        if(count==0 && candidates.Count>0)VentureNote(run.Target.Name,"Keeping current plans · insufficient net seal return or existing Quick coverage");
+        if(count==0 && candidates.Count>0)
+        {
+            int quick=history.Sum(x=>x.Quick),returned=history.Sum(x=>x.FromQuick);
+            VentureNote(run.Target.Name,quick>=8 && returned<=400L*quick?
+                $"No extra helpers · {quick} Quick results returned {returned:N0} seals for {400L*quick:N0} seals of Venture cost":
+                $"Keeping current plans · {existing} Quick assignments already cover the estimate");
+        }
     }
     private VentureInfo? SupplyAssignment(VRun run,VentureRetainer row)
     {

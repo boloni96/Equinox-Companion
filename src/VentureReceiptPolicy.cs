@@ -6,7 +6,8 @@ using System.Text.Json;
 namespace EquinoxCompanion;
 
 public sealed record VenturePurchase(string Owner,uint Item,int Price,long Gil,int Before,long At,bool ChargeGear);
-internal sealed record PriorGearPurchase(uint Item,string Prompt,long At);
+internal sealed record PriorGearPurchase(uint Item,string Prompt,long At,int Bag=-1,int Slot=-1,bool FromHistory=false);
+internal sealed record PurchaseSearch(PriorGearPurchase? Purchase,string Reason);
 
 internal static class VentureReceiptPolicy
 {
@@ -32,28 +33,90 @@ internal static class VentureReceiptPolicy
         return true;
     }
 
-    // Older builds saved only a hold. Recover solely from this installation's export
-    // of the same timeout, the accepted purchase prompt and an observed new item.
-    internal static PriorGearPurchase? Find(string directory,string owner,string name,long failed)
+    internal static PriorGearPurchase? Find(string directory,string owner,string name,long failed)=>
+        Search(directory,owner,name,failed,[]).Purchase;
+
+    // The original report has an accepted vendor prompt. Later exports can retain the
+    // same timeout and stock timeline after the prompt ring buffer has rolled over.
+    internal static PurchaseSearch Search(string directory,string owner,string name,long failed,SyncEvent[] local)
     {
+        string why="Original vendor report unavailable.";
+        PriorGearPurchase? fallback=null;
+        bool original=false;
         try
         {
-            foreach(var path in Directory.EnumerateFiles(directory,"equinox-test-*-v0.5.1.840-*.zip"))
+            if(Directory.Exists(directory))
+            foreach(var path in Directory.EnumerateFiles(directory,"equinox-test-*-v0.5.1.84?-*.zip")
+                .OrderBy(p=>Path.GetFileName(p),StringComparer.Ordinal))
             {
                 string stem=Path.GetFileNameWithoutExtension(path);
                 if(stem.Length<29 || !DateTimeOffset.TryParseExact(stem.Substring(13,16),"yyyyMMdd-HHmmss'Z'",
                     CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var created) ||
-                    created.ToUnixTimeSeconds()-failed is <0 or >600)continue;
-                using var zip=ZipFile.OpenRead(path);
-                if(zip.Entries.Count!=1 || zip.GetEntry(stem+".json") is not {} entry ||
-                    entry.Length is <1 or >33554432)continue;
-                using var input=entry.Open();
-                using var doc=JsonDocument.Parse(input);
-                if(Read(doc.RootElement,owner,name,failed) is {} receipt)return receipt;
+                    created.ToUnixTimeSeconds()-failed is <0 or >14400)continue;
+                try
+                {
+                    using var zip=ZipFile.OpenRead(path);
+                    if(zip.Entries.Count!=1 || zip.Entries[0] is not {} entry || !entry.Name.EndsWith(".json",StringComparison.OrdinalIgnoreCase) ||
+                        entry.Length is <1 or >33554432)continue;
+                    using var input=entry.Open();
+                    using var doc=JsonDocument.Parse(input);
+                    var root=doc.RootElement;
+                    if(root.GetProperty("pluginVersion").GetString()=="0.5.1.840" && created.ToUnixTimeSeconds()-failed<=600)
+                    {
+                        var first=root.GetProperty("autoVentures").GetProperty("history")[0];
+                        if(first.GetProperty("at").GetInt64()!=failed || first.GetProperty("character").GetString()!=name)continue;
+                        original=true;
+                        if(Read(root,owner,name,failed) is {} receipt)return new(receipt,"");
+                        why="Original report did not confirm the vendor action and inventory change.";
+                    }
+                    else if(!original && fallback==null)
+                        fallback=LaterReport(root,owner,name,failed);
+                }
+                catch(Exception e){why="Could not read a matching vendor report ("+e.GetType().Name+").";}
             }
         }
-        catch(Exception){ /* Missing, locked or malformed evidence leaves the hold intact. */ }
-        return null;
+        catch(Exception e){why="Vendor report folder unavailable ("+e.GetType().Name+").";}
+        if(original)return new(null,why);
+        fallback??=HistoricalPurchase(local.Where(x=>x.Kind=="storage.observed" && x.Actor.ContentId==owner &&
+            x.Actor.Name==name && x.Storage!=null).Select(x=>(x.At.ToUnixTimeSeconds(),x.Storage!)),failed);
+        return new(fallback,fallback==null?why+" No matching storage history.":"");
+    }
+
+    private static PriorGearPurchase? LaterReport(JsonElement root,string owner,string name,long failed)
+    {
+        if(!root.GetProperty("autoVentures").GetProperty("history").EnumerateArray().Any(x=>
+            x.GetProperty("character").GetString()==name && x.GetProperty("at").GetInt64()==failed &&
+            x.GetProperty("message").GetString()==Timeout))return null;
+        var views=root.GetProperty("observedDetails").EnumerateArray().Where(x=>
+            x.GetProperty("kind").GetString()=="storage.observed" &&
+            x.GetProperty("actor").GetProperty("contentId").GetString()==owner &&
+            x.GetProperty("actor").GetProperty("name").GetString()==name)
+            .Select(x=>(At:x.GetProperty("at").GetDateTimeOffset().ToUnixTimeSeconds(),Data:x.GetProperty("storage")))
+            .Where(x=>x.At>=failed-2200 && x.At<=failed+14400)
+            .Select(x=>(x.At,x.Data.Deserialize<StorageDetails>(JsonSerializerOptions.Web)!));
+        return HistoricalPurchase(views,failed);
+    }
+
+    // The receipt stage times out after 35s. Require just one changed Armoury
+    // container during the purchase window, a unique addition and later corroboration.
+    internal static PriorGearPurchase? HistoricalPurchase(IEnumerable<(long At,StorageDetails Storage)> observed,long failed)
+    {
+        var views=observed.Where(x=>x.At>=failed-2200 && x.At<=failed+14400 &&
+            x.Storage.Key.StartsWith("bag:",StringComparison.Ordinal)).OrderBy(x=>x.At).ToArray();
+        var changes=views.Where(x=>x.At>=failed-36 && x.At<=failed).ToArray();
+        if(changes.Length!=1 || changes[0].At>failed-15)return null;
+        var stock=changes[0].Storage;
+        if(!int.TryParse(stock.Key.AsSpan(4),out int bag) ||
+            bag is not (>=3200 and <=3203 or >=3205 and <=3209 or 3300 or 3500))return null;
+        var tab=views.Where(x=>x.Storage.Key==stock.Key).ToArray();
+        var before=tab.LastOrDefault(x=>x.At<failed-36);
+        if(before.Storage==null || !tab.Any(x=>x.At>failed+60))return null;
+        var added=stock.Items.Except(before.Storage.Items).ToArray();
+        if(added.Length!=1 || Slots(stock) is not {} slots)return null;
+        var matches=slots.Where(x=>x.Value==added[0]).ToArray();
+        if(matches.Length!=1 || !StableAddition(tab,added[0],matches[0].Key,failed-36,failed-15) ||
+            views.Any(x=>x.Storage.Key!=stock.Key && x.Storage.Items.Contains(added[0])))return null;
+        return new(added[0],"",failed,bag,matches[0].Key,true);
     }
 
     internal static PriorGearPurchase? Read(JsonElement root,string owner,string name,long failed)
@@ -91,7 +154,9 @@ internal static class VentureReceiptPolicy
             var stack=after.Storage.GetProperty("stacks").EnumerateArray().Single(x=>x.GetProperty("itemId").GetUInt32()==item);
             if(receipt!=null || item==0 || stack.GetProperty("quantity").GetInt32()!=1 ||
                stack.GetProperty("hq").GetBoolean() || stack.GetProperty("bound").GetBoolean())return null;
-            receipt=new(item,question,failed);
+            int slot=stack.TryGetProperty("positions",out var positions) && positions.GetArrayLength()==1?
+                positions[0].GetProperty("slot").GetInt32()-1:-1;
+            receipt=new(item,question,failed,bag,slot);
         }
         return receipt;
     }
@@ -111,6 +176,86 @@ internal static class VentureReceiptPolicy
         }
         return found;
     }
+    // Storage reports count slots from one. The live inventory counts from zero.
+    private static Dictionary<int,uint>? Slots(StorageDetails storage)
+    {
+        if(storage.Stacks==null)return null;
+        var slots=new Dictionary<int,uint>();
+        foreach(var stack in storage.Stacks)
+        {
+            if(stack.ItemId==0 || stack.Positions is not {Length:>0} positions ||
+               positions.Length!=stack.Quantity)return null;
+            foreach(var p in positions)
+                if(p.Quantity!=1 || p.Slot is <1 or >100 || !slots.TryAdd(p.Slot-1,stack.ItemId))return null;
+        }
+        return storage.Items.ToHashSet().SetEquals(slots.Values)?slots:null;
+    }
+
+    // A return log alone cannot authorize delivery. Prove a unique addition to an empty
+    // slot and require every later observation of that slot to agree with live stock.
+    internal static bool StableAddition(IEnumerable<(long At,StorageDetails Storage)> views,
+        uint item,int slot,long earliest,long latest)
+    {
+        if(item==0 || slot<0 || latest<earliest)return false;
+        var ordered=views.OrderBy(x=>x.At).ToArray();
+        int index=Array.FindIndex(ordered,x=>x.At>=earliest && x.Storage.Items.Contains(item));
+        if(index<=0 || ordered[index].At>latest)return false;
+        var prior=ordered[index-1];
+        if(prior.At>=ordered[index].At || earliest-prior.At>2100 || Slots(prior.Storage) is not {} before ||
+            before.ContainsKey(slot) || before.ContainsValue(item))return false;
+        for(int i=index;i<ordered.Length;i++)
+        {
+            var storage=ordered[i].Storage;
+            if(storage.Stacks==null)return false;
+            var matches=storage.Stacks.Where(s=>s.ItemId==item).ToArray();
+            if(matches.Length!=1 || matches[0] is not {Quantity:1,Hq:false,Bound:false,Positions:[var position]} ||
+                position.Slot!=slot+1 || position.Quantity!=1 || position.Bound!=false)return false;
+            if(i!=index)continue;
+            if(Slots(storage) is not {} after || after.Count!=before.Count+1 ||
+                before.Any(kv=>after.GetValueOrDefault(kv.Key)!=kv.Value))return false;
+        }
+        return true;
+    }
+
+    internal static SupplyStamp[] RecoverRewards(string owner,string name,VentureRetainer[] rows,
+        VentureLog[] history,SyncEvent[] observations,Dictionary<(int Bag,int Slot),uint> live,
+        long through,long now,string quickName)
+    {
+        if(string.IsNullOrEmpty(owner) || string.IsNullOrEmpty(name))return [];
+        var returns=history.Where(x=>x.Character==name && x.Quantity==1 && x.Item>0 &&
+            x.At>through && x.At>=now-86400 && x.At<=now-15).GroupBy(x=>x.Item).ToArray();
+        var result=new List<SupplyStamp>();
+        if(returns.Length==0)return [];
+        var snapshots=observations.Where(e=>e.Kind=="storage.observed" && e.Actor.ContentId==owner &&
+            e.Actor.Name==name && e.Storage!=null && e.At.ToUnixTimeSeconds()>=now-88500 &&
+            e.At.ToUnixTimeSeconds()<=now).ToLookup(e=>e.Storage!.Key);
+        foreach(var group in returns)
+        {
+            if(group.Count()!=1)continue;
+            var reward=group.First();
+            var retainer=rows.Where(r=>r.Name.Length>0 &&
+                reward.Message.StartsWith(r.Name+" · 1 × ",StringComparison.Ordinal)).ToArray();
+            if(retainer.Length!=1)continue;
+            var matches=live.Where(kv=>kv.Value==reward.Item).ToArray();
+            if(matches.Length!=1)continue;
+            var (bag,slot)=matches[0].Key;
+            if(bag is not (>=3200 and <=3203 or >=3205 and <=3209 or 3300 or 3500))continue;
+            var key="bag:"+bag;
+            var views=snapshots[key].Select(x=>(At:x.At.ToUnixTimeSeconds(),Storage:x.Storage!));
+            if(!StableAddition(views,reward.Item,slot,reward.At-2,reward.At+12))continue;
+            // Any evidence of a competing or moved copy in bags, equipment or another
+            // Armoury tab during this interval disqualifies the inferred receipt.
+            if(snapshots.Any(g=>g.Key!=key && g.Key.StartsWith("bag:",StringComparison.Ordinal) &&
+                g.Any(e=>e.At.ToUnixTimeSeconds()>=reward.At-2100 && e.Storage!.Items.Contains(reward.Item))))continue;
+            var sent=history.Where(x=>x.Character==name && x.At<reward.At &&
+                x.Message.StartsWith(retainer[0].Name+" · sent for ",StringComparison.Ordinal)).MaxBy(x=>x.At);
+            bool quick=quickName.Length>0 && sent!=null &&
+                sent.Message.StartsWith(retainer[0].Name+" · sent for "+quickName+" · ",StringComparison.Ordinal);
+            result.Add(new(reward.Item,bag,slot,reward.At,quick));
+        }
+        return result.ToArray();
+    }
+
     internal static bool EligibleSource(SupplySettings cfg,int bag,bool stamped)=>
         bag is >=0 and <=3 ? stamped || cfg.BagGear : bag>=3200 && bag<=3500 && stamped && cfg.ArmouryRewards;
     internal static int FilterIndex(IEnumerable<string> labels,string target)

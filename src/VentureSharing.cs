@@ -99,6 +99,7 @@ public sealed partial class Plugin
             ventureImport=null;
             ventureRetry.Clear();ventureVerifyRetry.Clear();gearCooldown.Clear();supplyRetry.Clear();ClearSupplyView();
             receiptRetry.Clear();priorReceipts.Clear();receiptPoll=default;
+            rewardRead=null;rewardPoll=default;supplyEmpty.Clear();receiptReasons.Clear();
             ClearVentureSelection();
             if(key.Length==0)return;
             var hash=MarketHistorySharing.Hash(key);

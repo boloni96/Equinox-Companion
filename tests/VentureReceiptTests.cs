@@ -42,7 +42,7 @@ internal static class VentureReceiptTests
         object View(int delta,bool added)=>new{kind="storage.observed",at=click.AddSeconds(delta),
             actor=new{contentId="7",name="Example"},
             storage=new{key="bag:3201",items=added?new[]{101,123}:new[]{101},
-                stacks=new[]{new{itemId=123,quantity=1,hq=false,bound=false}}}};
+                stacks=new[]{new{itemId=123,quantity=1,hq=false,bound=false,positions=new[]{new{slot=7}}}}}};
         string Report(int choice,bool added)=>JsonSerializer.Serialize(new{
             pluginVersion="0.5.1.840",
             autoVentures=new{history=new[]{new{at=failed,character="Example",message=VentureReceiptPolicy.Timeout}}},
@@ -63,7 +63,7 @@ internal static class VentureReceiptTests
             using(var zip=ZipFile.Open(Path.Combine(path,stem+".zip"),ZipArchiveMode.Create))
             using(var output=new StreamWriter(zip.CreateEntry(stem+".json").Open()))output.Write(Report(0,true));
             var prior=VentureReceiptPolicy.Find(path,"7","Example",failed);
-            Check(prior?.Item==123 && VentureGearPolicy.Prompt(prior.Prompt,"Plain Cap",650) &&
+            Check(prior?.Item==123 && prior.Bag==3201 && prior.Slot==6 && VentureGearPolicy.Prompt(prior.Prompt,"Plain Cap",650) &&
                 !VentureGearPolicy.Prompt(prior.Prompt,"Plain Cap",651) &&
                 !VentureGearPolicy.Prompt(prior.Prompt,"Heavy Cap",650),"matched prior report, exact item and price");
             Check(VentureReceiptPolicy.Find(path,"7","Example",failed+1)==null,"unrelated timeout");
@@ -88,6 +88,55 @@ internal static class VentureReceiptTests
             VentureReceiptPolicy.FilterIndex(["All","Chest","Sets"],"Sets")==2 &&
             VentureReceiptPolicy.FilterIndex(["All","Chest","Unknown"],"Sets")==-1 &&
             VentureReceiptPolicy.FilterIndex(["All","Sets","Sets"],"Sets")==-1,"gear set filter follows labels and rejects ambiguity");
+        StorageDetails Tab(bool added,int position=7,bool bound=false)
+        {
+            var stacks=new List<StorageStack>{new(10,1,false,"Existing",[new(1,1,false)],false)};
+            if(added)stacks.Add(new(123,1,false,"Example piece",[new(position,1,bound)],bound));
+            return new("bag:3208","Armoury",stacks.Select(x=>x.ItemId).ToArray(),stacks.ToArray());
+        }
+        var at=click.ToUnixTimeSeconds();
+        SyncEvent Snapshot(int seconds,StorageDetails storage,string owner="7")=>new("event","storage.observed",
+            click.AddSeconds(seconds),new(owner,"Example",1,1),null,Storage:storage);
+        var first=Snapshot(-650,Tab(false));
+        var added=Snapshot(3,Tab(true));
+        var later=Snapshot(500,Tab(true));
+        var receipt=new VentureLog(at,"Example","Helper · 1 × Example piece",123,1);
+        var sent=new VentureLog(at-3700,"Example","Helper · sent for Quick Exploration · Returns in 1h");
+        var inventory=new Dictionary<(int Bag,int Slot),uint>{[(3208,6)]=123};
+        SupplyStamp[] Recover(SyncEvent[] events,long through=0,long elapsed=42000)=>
+            VentureReceiptPolicy.RecoverRewards("7","Example",[new("id","Helper",1,100,0,0)],
+                [receipt,sent],events,inventory,through,at+elapsed,"Quick Exploration");
+        Check(Recover([first,added,later]).Single()==new SupplyStamp(123,3208,6,at,true),
+            "late reward from matching history keeps original time and converts one-based slot");
+        Check(Recover([first,added,later],at).Length==0 && Recover([first,added,later],0,86401).Length==0,
+            "one check per return and original 24 hour expiry");
+        Check(Recover([first,Snapshot(15,Tab(true))]).Length==0 && Recover([added,later]).Length==0 &&
+            Recover([first,Snapshot(4,Tab(true),"8")]).Length==0 && Recover([first,Snapshot(3,Tab(true,7,true))]).Length==0,
+            "reject late item, missing before image, wrong owner and bound item");
+        Check(Recover([first,added,Snapshot(15,Tab(true,9)),later]).Length==0 &&
+            Recover([first,added,Snapshot(5,Tab(true) with{Key="bag:0"})]).Length==0,"moves or conflicting copies stay protected");
+        inventory[(0,1)]=123;
+        Check(Recover([first,added]).Length==0,"duplicate copy today stays protected");
+        inventory.Remove((0,1));
+        Check(VentureReceiptPolicy.HistoricalPurchase([(at-700,Tab(false)),(at+5,Tab(true)),(at+400,Tab(true))],failed)
+            is {Item:123,Bag:3208,Slot:6,FromHistory:true},"vendor timeout corroborated in later stock");
+        Check(VentureReceiptPolicy.HistoricalPurchase([(at-700,Tab(false)),(at+5,Tab(true))],failed)==null &&
+            VentureReceiptPolicy.HistoricalPurchase([(at-700,Tab(false)),(at+5,Tab(true)),(at+6,Tab(true)),(at+400,Tab(true))],failed)==null,
+            "no fallback on incomplete or conflicting vendor history");
+        var dir=Directory.CreateTempSubdirectory("venture-retry-").FullName;
+        try
+        {
+            var stem="equinox-test-20260101-110000Z-v0.5.1.842-example";
+            var evidence=JsonSerializer.Serialize(new{pluginVersion="0.5.1.842",autoVentures=new{
+                history=new[]{new{character="Example",at=failed,message=VentureReceiptPolicy.Timeout}}},
+                observedDetails=new[]{first,added,later}},JsonSerializerOptions.Web);
+            using(var zip=ZipFile.Open(Path.Combine(dir,stem+".zip"),ZipArchiveMode.Create))
+            using(var stream=new StreamWriter(zip.CreateEntry(stem+".json").Open()))stream.Write(evidence);
+            Check(VentureReceiptPolicy.Find(dir,"7","Example",failed) is {Slot:6,FromHistory:true} &&
+                VentureReceiptPolicy.Find(dir,"8","Example",failed)==null,"later reports require matching timeout and owner");
+        }
+        finally{Directory.Delete(dir,true);}
+        Console.WriteLine("PASS verified Armoury history, stale reward exclusions and retry from a later vendor report");
         Console.WriteLine("PASS automatic vendor receipts, protected Armoury rewards and Expert Delivery filter");
     }
 }

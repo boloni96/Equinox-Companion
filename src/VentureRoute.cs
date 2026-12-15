@@ -316,6 +316,7 @@ public sealed partial class Plugin
                 if(now>=run.Next)TickVentureRoute(run,now);
                 return;
             }
+            if(available && !bell && ventureRequest==null && now>=rewardPoll)CheckRewardHistory(now);
             if(available && now>=receiptPoll && VS.Review.Count>0)
             {
                 receiptPoll=now.AddSeconds(2);
@@ -334,7 +335,7 @@ public sealed partial class Plugin
             var directory=VentureProfiles();
             var ready=person.Characters.Where(x=>VentureDue(x.Id,now,x.Id!=logged.Id,true,VentureChecks(directory,x.Id,now,true).Length>0)
                 && (x.Id==logged.Id||GardenServiceAccount(x)>=0)).ToArray();
-            ventureWaiting=ready.Length==0?"Watching paired return timers":$"{ready.Length} characters ready";
+            ventureWaiting=ready.Length==0?SupplyWaitReason(logged,now):$"{ready.Length} characters ready";
             if(ready.Length>0)RequestVentures(person,ready,watch:true);
         }
         catch(Exception ex){StopVentures("Auto Ventures paused · "+ex.Message,true);PrintEquinox(ventureStatus);}
