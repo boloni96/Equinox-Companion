@@ -118,6 +118,40 @@ internal static class VentureReceiptTests
         Check(!manual.Automatic && manual.Approves(manual) && !manual.Approves(approved) &&
             !(approved with{Block="Excluded"}).Automatic && !(approved with{Slot=5}).Automatic,
             "manual permission cannot add outside gear to an automatic trip");
+
+        // Once selected, the row renderer disappears. A fresh inventory preview
+        // has no row index or officer quote. Only the original drop may pass.
+        var trousers=new SupplyPiece(17400,3205,3,"",new(17400,3205,3,at,true),false);
+        var row=trousers with{Index=2,Seals=1240};
+        string? Block(SupplyPiece current,int balance=36,int cap=80000,bool filtered=true)=>
+            VentureReceiptPolicy.DeliveryBlock(row,filtered,[trousers],true,[current],36,balance,cap);
+        const string name="Filibuster's Trousers of Striking";
+        Check(Block(trousers)==null && VentureReceiptPolicy.DeliveryName(name,["Expert Delivery"," "+name+" ","1240"]),
+            "verified selection survives a hidden list");
+        Check(!VentureReceiptPolicy.DeliveryName(name,["Filibuster's Trousers of Aiming","1240"]) &&
+            !VentureReceiptPolicy.DeliveryName("",[""]) && !VentureReceiptPolicy.DeliveryName(name,[]),
+            "reject a different or unreadable reward");
+        Check(Block(trousers,filtered:false)!=null && Block(trousers,balance:37)!=null &&
+            Block(trousers,cap:1800)!=null && Block(trousers with{Slot=5})!=null &&
+            Block(trousers with{Block="Protected"})!=null && Block(trousers with{Receipt=null})!=null &&
+            Block(trousers with{Receipt=trousers.Receipt! with{At=at+1}})!=null &&
+            VentureReceiptPolicy.DeliveryBlock(row,true,[trousers],true,[],36,36,80000)!=null &&
+            VentureReceiptPolicy.DeliveryBlock(row,true,[trousers],true,[trousers,trousers],36,36,80000)!=null &&
+            VentureReceiptPolicy.DeliveryBlock(row,true,[manual],true,[trousers],36,36,80000)!=null,
+            "filter, balance, cap, slot, exclusions, receipt, gear sets, duplicates and original approval");
+        var bagRow=manual with{Index=0,Seals=100};
+        Check(VentureReceiptPolicy.DeliveryBlock(bagRow,true,[manual],true,[manual],36,36,80000)!=null &&
+            VentureReceiptPolicy.DeliveryBlock(bagRow,true,[manual],false,[manual],36,36,80000)==null,
+            "other bag gear stays manual at confirmation");
+        var removed=new Dictionary<(int Bag,int Slot),uint>{[(3205,3)]=0};
+        Check(!VentureReceiptPolicy.DeliveryReceived(row,36,1276,true,removed) &&
+            !VentureReceiptPolicy.DeliveryReceived(row,36,36,false,removed) &&
+            !VentureReceiptPolicy.DeliveryReceived(row,36,1276,false,null) &&
+            !VentureReceiptPolicy.DeliveryReceived(row,36,1276,false,new(){[(3205,3)]=17400}) &&
+            !VentureReceiptPolicy.DeliveryReceived(row,36,1276,false,new(){[(3205,3)]=0,[(0,5)]=17400}) &&
+            VentureReceiptPolicy.DeliveryReceived(row,36,1276,false,removed),
+            "wait for dialog closure, item removal and credited seals together");
+        Console.WriteLine("PASS Expert Delivery confirmation with hidden list, live protections and seal receipt");
         var legacy=JsonSerializer.Deserialize<SupplyStamp>("""{"Item":123,"Bag":3208,"Slot":6,"At":12,"Quick":true}""")!;
         Check(!legacy.Retired && VentureReceiptPolicy.RewardRetainer(legacy with{At=at},"Example",[receipt])=="Helper" &&
             VentureReceiptPolicy.RewardRetainer(legacy with{At=at},"Other",[receipt])=="","restore labels only for matching history");

@@ -297,6 +297,31 @@ internal static class VentureReceiptPolicy
 
     internal static bool EligibleSource(SupplySettings cfg,int bag,bool stamped)=>
         bag is >=0 and <=3 ? stamped || cfg.BagGear : bag>=3200 && bag<=3500 && stamped && cfg.ArmouryRewards;
+
+    // The officer can hide the entire list behind the confirmation. The row and
+    // filter were verified at selection. Recheck the approved drop against live
+    // inventory, gear sets and exclusions without needing that row's renderer.
+    internal static string? DeliveryBlock(SupplyPiece selected,bool filterVerified,SupplyPiece[]? approved,
+        bool automatic,IReadOnlyList<SupplyPiece> current,int before,int balance,int cap)
+    {
+        if(!filterVerified || selected.Index<0 || selected.Seals is <=0 or >10000 ||
+            approved?.Any(p=>p.Approves(selected))!=true || automatic && !selected.Automatic)
+            return "No approved Expert Delivery selection";
+        if(balance!=before || balance<0 || balance+Math.Ceiling(selected.Seals*1.5)>cap)
+            return "Company Seal balance or available space changed";
+        var matches=current.Where(p=>p.Id==selected.Id).ToArray();
+        if(matches.Length!=1 || !selected.Approves(matches[0]))
+            return "Gear, venture receipt or protection changed";
+        return null;
+    }
+
+    internal static bool DeliveryName(string expected,IEnumerable<string> visible)=>
+        !string.IsNullOrWhiteSpace(expected) && visible.Any(t=>t.Trim()==expected);
+
+    internal static bool DeliveryReceived(SupplyPiece sent,int before,int balance,bool dialogOpen,
+        Dictionary<(int Bag,int Slot),uint>? live)=>
+        !dialogOpen && balance>before && live!=null && live.ContainsKey((sent.Bag,sent.Slot)) &&
+        !live.ContainsValue(sent.Id);
     internal static int FilterIndex(IEnumerable<string> labels,string target)
     {
         if(string.IsNullOrWhiteSpace(target))return -1;

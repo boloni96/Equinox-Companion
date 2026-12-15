@@ -22,9 +22,10 @@ public sealed partial class Plugin
         public ulong Npc;
         public SupplyPiece? Piece;
         public SupplyPiece[]? Approved;
+        public string DeliveryWait="";
         public SupplyPhase Phase;
         public DateTimeOffset Changed;
-        public void To(SupplyPhase phase,DateTimeOffset now){Phase=phase;Changed=now;}
+        public void To(SupplyPhase phase,DateTimeOffset now){Phase=phase;Changed=now;DeliveryWait="";}
     }
     private bool BeginSupply(VRun run,DateTimeOffset now,bool after)
     {
@@ -167,7 +168,11 @@ public sealed partial class Plugin
         if(VisibleFollowAddon("SelectYesno") && v.Phase is not (SupplyPhase.Confirm or SupplyPhase.StarterReceipt))
         {StopVentures("Unexpected prompt during supply visit. Nothing else confirmed.",true);return;}
         if(v.Phase!=SupplyPhase.Reach && now-v.Changed>TimeSpan.FromSeconds(20))
-        {StopVentures("Supply step unverified · "+v.Phase+" · check the current menu.",true);return;}
+        {
+            StopVentures(v.DeliveryWait!=""?"Expert Delivery timed out · "+v.DeliveryWait:
+                "Supply step unverified · "+v.Phase+" · check the current menu.",true);
+            return;
+        }
         if(v.Phase==SupplyPhase.Reach){SupplyReach(run,v,now);return;}
         ventureStatus=run.Target.Name+" · "+(starter?"Starter gear":v.Delivery?"Expert Delivery":"Venture restock")+" · "+v.Phase;
         var list=(AddonGrandCompanySupplyList*)SellerAddon("GrandCompanySupplyList");
@@ -226,24 +231,38 @@ public sealed partial class Plugin
     {
         var cid=run.Target.Id;
         var cfg=SupplyFor(cid);
-        var list=(AddonGrandCompanySupplyList*)SellerAddon("GrandCompanySupplyList");
         var reward=(AddonGrandCompanySupplyReward*)SellerAddon("GrandCompanySupplyReward");
+        void Waiting(string reason)
+        {
+            v.DeliveryWait=reason;
+            ventureStatus+=" · "+reason;
+        }
         if(v.Phase==SupplyPhase.Delivered)
         {
             var sent=v.Piece!;
-            if(reward!=null || seals<=v.Seals || SupplySlots() is not {} after || after.ContainsValue(sent.Id))return;
-            if(VS.Loot.GetValueOrDefault(cid) is {} loot)RefreshReceipts(loot,after,SupplyNow);
+            var after=SupplySlots();
+            if(!VentureReceiptPolicy.DeliveryReceived(sent,v.Seals,seals,reward!=null,after))
+            {
+                Waiting(reward!=null?"Deliver pressed · waiting for the dialog to close":
+                    seals<=v.Seals?"Waiting for Company Seals":"Waiting for the delivered item to leave inventory");
+                return;
+            }
+            if(VS.Loot.GetValueOrDefault(cid) is {} loot)RefreshReceipts(loot,after!,SupplyNow);
             int delta=seals-v.Seals;
             SupplyLog(cid,new(SupplyNow,Seals:delta,FromQuick:sent.Quick?delta:0,Gear:1));
             SupplyVerified(cid);
             VentureNote(run.Target.Name,$"Delivered {SearchItemName(sent.Id)} · +{delta:N0} seals");
-            v.Delivered++;v.Scroll=0;
+            v.Delivered++;v.Scroll=0;v.Piece=null;
             v.To(SupplyPhase.List,now);run.Next=now.AddSeconds(1);return;
         }
-        if(list==null || !cfg.Deliver || SupplyFunds().Rank<6)return;
+        if(!cfg.Deliver || run.Request.Action==SupplyAction.Normal && !cfg.Enabled || SupplyFunds().Rank<6)
+        {StopVentures("Expert Delivery permission or rank changed.",true);return;}
         if(v.Phase==SupplyPhase.List)
         {
             if(reward!=null){StopVentures("Unexpected delivery window.",true);return;}
+            var list=(AddonGrandCompanySupplyList*)SellerAddon("GrandCompanySupplyList");
+            if(list==null){Waiting("Waiting for the officer's item list");return;}
+            v.DeliveryWait="";
             if(list->SelectedTab!=2)
             {
                 if(!v.Tab && VentureClick(&list->AtkUnitBase,(AtkComponentButton*)list->ExpertDeliveryRadioButton))v.Tab=true;
@@ -286,16 +305,32 @@ public sealed partial class Plugin
             v.To(SupplyPhase.Reward,now);
             VentureCallback(&list->AtkUnitBase,1,selected.Index,true);return;
         }
-        if(reward==null || !reward->IsReady)return;
-        var p=v.Piece!;
-        if(seals!=v.Seals || seals+Math.Ceiling(p.Seals*1.5)>max ||
-            SupplyList(cid)?.Contains(p)!=true ||
-            !TravelNodeText(&reward->UldManager).Any(t=>t.Trim()==ExchangeItemName(p.Id)))
-        {StopVentures("Expert Delivery item or balance could not be confirmed. Gear kept.",true);return;}
-        if(reward->DeliverButton==null || !reward->DeliverButton->IsEnabled)return;
+        // GrandCompanySupplyList can become invisible as soon as the officer
+        // opens GrandCompanySupplyReward. Never wait on its renderer here.
+        if(v.Phase!=SupplyPhase.Reward || v.Piece is not {} p)
+        {StopVentures("Expert Delivery selection missing. Gear kept.",true);return;}
+        if(reward==null){Waiting("Waiting for the reward dialog");return;}
+        var button=reward->DeliverButton;
+        if(button==null || button->OwnerNode==null || !button->OwnerNode->AtkResNode.IsVisible() || !button->IsEnabled)
+        {Waiting("Waiting for the Deliver button to become available");return;}
+        if(!VentureReceiptPolicy.DeliveryName(ExchangeItemName(p.Id),TravelNodeText(&reward->UldManager)))
+        {
+            if(now-v.Changed<TimeSpan.FromSeconds(2)){Waiting("Checking the reward item name");return;}
+            RecordTravelPrompt("Expert Delivery name mismatch",new{expected=p.Id,menu=ReadTravelMenuDiagnostic(&reward->AtkUnitBase)});
+            StopVentures("Could not verify "+SearchItemName(p.Id)+" in the reward dialog. Gear kept.",true);
+            return;
+        }
+        if(VentureReceiptPolicy.DeliveryBlock(p,v.FilterVerified,v.Approved,run.Request.Action!=SupplyAction.Delivery,
+            SupplyPreview(cid),v.Seals,seals,max) is {} block)
+        {StopVentures("Expert Delivery · "+block+". Gear kept.",true);return;}
         SupplyPending(cid,$"Expert Delivery · {SearchItemName(p.Id)} · {seals:N0} seals before delivery");
         v.To(SupplyPhase.Delivered,now);
-        if(!VentureClick(&reward->AtkUnitBase,reward->DeliverButton))StopVentures("Review delivery dialog.",true);
+        if(!VentureClick(&reward->AtkUnitBase,button))
+        {
+            // VentureClick returns false only when it sent no event.
+            SupplyVerified(cid);
+            StopVentures("Deliver button has no usable click event. Gear kept.",true);
+        }
     }
     private static unsafe int VentureExchangeIndex(AtkUnitBase* shop)
     {
