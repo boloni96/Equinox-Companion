@@ -26,12 +26,12 @@ public sealed partial class Plugin
     {
         independentBookTask=Task.Run(()=>{using var stream=File.OpenRead(Path.Combine(directory??"","quest-routes.zip"));return IndependentQuestBook.Load(stream);});
     }
-    private unsafe bool StartIndependentQuest(uint id)
+    private unsafe bool StartIndependentQuest(uint id,bool ventureHelper=false)
     {
         try{
             if(independentBook==null)throw new InvalidOperationException(independentQuestBookError.Length>0?independentQuestBookError:"Quest data is still loading.");
             if(!Player.IsLoaded||QuestManager.Instance()==null)throw new InvalidOperationException("Log in first.");
-            if(independentQuestId!=0||nativeEventActive||QuestToolsOtherOperation()||questRecorderActive)throw new InvalidOperationException("Stop the other helper first.");
+            if(independentQuestId!=0||nativeEventActive||QuestToolsOtherOperation(ventureHelper)||questRecorderActive)throw new InvalidOperationException("Stop the other helper first.");
             if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue])throw new InvalidOperationException("Finish the open conversation or duty first.");
             var routes=independentBook.Find(id.ToString());if(routes.Length!=1)throw new InvalidOperationException("Quest route missing or ambiguous.");
             var route=routes[0];if(route.Definition.TryGetProperty("Disabled",out var disabled)&&disabled.ValueKind==JsonValueKind.True)throw new InvalidOperationException("Upstream marks this route disabled.");
@@ -49,6 +49,7 @@ public sealed partial class Plugin
     private void StopIndependentQuest(string reason,bool deferred=false)
     {
         if(independentQuestId==0)return;
+        if(OwnedVentureQuest is {} visit)visit.Stopped=reason;
         TraceKeyboundRun(independentQuestRun,"quest-stopped",$"Quest {independentQuestId}, sequence {independentSequence}, step {independentStep}: {reason}","companion-quest",false);
         ResetQuestCutscene();independentQuestSceneIdentity="";
         infernalDutyPending=infernalDutyEntered=infernalProceedSent=false;
@@ -112,6 +113,15 @@ public sealed partial class Plugin
             if(NavigationArrivalPending(now)){questToolsStatus=ArrivalWaitStatus;return;}
             if(!Player.IsLoaded||Player.ContentId!=independentQuestCharacter)throw new InvalidOperationException("Character changed or logged out.");
             if(questNavigationPoint is {} point){UpdateQuestNavigation(point,now);return;}
+            var ventureQuest=OwnedVentureQuest;
+            if(ventureQuest!=null && Conditions[ConditionFlag.InCombat])
+            {
+                if(!ventureQuest.Fighting)StopIndependentWalk("Manual combat");
+                ventureQuest.Fighting=true;
+                independentStepSince=now;
+                questToolsStatus="Finish combat manually · waiting for the next quest objective";
+                return;
+            }
             if(infernalDutyPending && (Conditions[ConditionFlag.BoundByDuty] || Conditions[ConditionFlag.InDutyQueue])){
                 infernalDutyEntered=true;independentStepSince=now;
                 questToolsStatus="Complete the solo battle. Companion resumes when the quest advances.";return;
@@ -125,7 +135,7 @@ public sealed partial class Plugin
                 infernalDutyPending=infernalDutyEntered=infernalProceedSent=false;
             }
             if(QuestManualMovementHeld(now)){independentLease.Revoke();independentMoving=false;independentStepSince=now;if(independentActionAt!=default)independentActionAt=now;questToolsStatus="Paused for your movement · resumes when released";return;}
-            if(QuestToolsOtherOperation()||questRecorderActive)throw new InvalidOperationException("Another helper started.");
+            if(QuestToolsOtherOperation(ventureQuest!=null)||questRecorderActive)throw new InvalidOperationException("Another helper started.");
             if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue]||Conditions[ConditionFlag.InCombat]){StopIndependentQuest("Combat / duty left for manual play.",true);return;}
             if(QuestStartPending(ref independentStartUntil,now,ref questToolsStatus))return;
             if(QuestManager.IsQuestComplete(independentQuestId)){ClearQuestCheckpoint();StopIndependentQuest("Quest completion confirmed.");return;}
@@ -161,7 +171,8 @@ public sealed partial class Plugin
             var eventDuty=independentQuestId==4798 && sequence==1 && kind=="SinglePlayerDuty" &&
                 IndependentStepPolicy.Number(step,"DataId")==1046055;
             infernalDutyPending=eventDuty;
-            var reason=eventDuty?"":IndependentStepPolicy.Review(step);if(reason.Length>0){StopIndependentQuest(reason,true);return;}
+            bool ventureEncounter=ventureQuest!=null && kind=="Combat";
+            var reason=eventDuty || ventureEncounter?"":IndependentStepPolicy.Review(step);if(reason.Length>0){StopIndependentQuest(reason,true);return;}
             if(IndependentSkip(step,"StepIf")){NextIndependentStep(now);return;}
             if(step.TryGetProperty("CompletionQuestVariablesFlags",out var flags)&&IndependentStepPolicy.CompletedFlags(flags,IndependentWork())){NextIndependentStep(now);return;}
             if(now-independentStepSince>TimeSpan.FromMinutes(15))throw new InvalidOperationException("Quest step timed out: "+questToolsStatus);
@@ -199,6 +210,11 @@ public sealed partial class Plugin
             if(VisibleFollowAddon("TelepotTown")){questToolsStatus+=" · close the open aethernet window to continue";return;}
             if(Conditions[ConditionFlag.OccupiedInEvent]||Conditions[ConditionFlag.OccupiedInQuestEvent]||HelperInCutscene()||Conditions[ConditionFlag.Casting]){questToolsStatus+=" · waiting for the current game interaction / cast";return;}
             var territory=IndependentStepPolicy.Number(step,"TerritoryId");
+            if(ventureEncounter)
+            {
+                NavigateVentureEncounter(ventureQuest!,step,steps,territory,now);
+                return;
+            }
             if(independentStepSent){
                 if(eventDuty){
                     questToolsStatus="Waiting for the event battle. Confirm the duty prompt if needed.";

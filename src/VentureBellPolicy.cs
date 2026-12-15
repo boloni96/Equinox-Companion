@@ -5,6 +5,46 @@ namespace EquinoxCompanion;
 public enum VentureBellResult { Unknown, NoneHired, HiringLocked }
 internal enum VentureAccess { Unknown, Locked, Unlocked }
 internal enum VentureContinuation { Continue, Wait, Submarines }
+internal enum VentureUnlockNext { Wait, StartHelper, Pause, Prepare }
+
+internal static class VentureUnlockPolicy
+{
+    internal const uint Gridania=1432, Limsa=1433, Uldah=1434;
+    internal static bool Supported(uint id)=>id is Gridania or Limsa or Uldah;
+    internal static bool Candidate(bool flagged,bool emptyBell,bool held,int hired)=>
+        flagged && !emptyBell && !held && hired>0;
+    internal static VentureUnlockNext Next(VentureAccess access,bool busy,bool helperEnded,bool retry)=>
+        busy || access==VentureAccess.Unknown ? VentureUnlockNext.Wait :
+        access==VentureAccess.Unlocked ? VentureUnlockNext.Prepare :
+        helperEnded && !retry ? VentureUnlockNext.Pause : VentureUnlockNext.StartHelper;
+
+    // An accepted city version always wins, even when a closer offer is available.
+    internal static uint Choose(uint territory,Func<uint,bool> accepted,Func<uint,bool> reachable)
+    {
+        uint[] cities=[Gridania,Limsa,Uldah];
+        var active=cities.Where(accepted).ToArray();
+        if(active.Length>0)return active.Length==1?active[0]:0;
+        uint nearby=territory switch{132 or 133=>Gridania,128 or 129=>Limsa,130 or 131=>Uldah,_=>0};
+        return nearby!=0 && reachable(nearby)?nearby:cities.FirstOrDefault(reachable);
+    }
+
+    internal static bool Encounter(uint quest,int sequence,uint territory,uint nextNpc)=>
+        sequence==1 && (quest,territory,nextNpc) is
+            (Gridania,152,1008951) or (Limsa,138,1005413) or (Uldah,145,1008799);
+
+    internal static bool CanResume(bool fighting,bool npcPresent,bool sawFight,bool changed,bool confirmed)=>
+        !fighting && npcPresent && (sawFight || changed || confirmed);
+
+    internal static string Summary(int planned,int unlocked,int already,int checkedAtBell,int skipped,
+        int assignments,int held)
+    {
+        int remaining=Math.Max(0,planned-checkedAtBell-skipped-held);
+        return $"Unlock & prepare · {unlocked} unlocked · {checkedAtBell}/{planned} checked at the bell"+
+            (already>0?$" · {already} already unlocked":"")+(skipped>0?$" · {skipped} characters skipped":"")+
+            (held>0?$" · {held} awaiting review":"")+(assignments>0?$" · {assignments} assignments skipped":"")+
+            (remaining>0?$" · {remaining} remaining":"");
+    }
+}
 
 internal static class VentureBellPolicy
 {
@@ -26,7 +66,8 @@ internal static class VentureBellPolicy
     {
         if(!journalReady || !settled)return VentureAccess.Unknown;
         // Gridania, Limsa Lominsa and Ul'dah are alternatives for the same unlock.
-        if(complete(1432) || complete(1433) || complete(1434))return VentureAccess.Unlocked;
+        if(complete(VentureUnlockPolicy.Gridania) || complete(VentureUnlockPolicy.Limsa) ||
+            complete(VentureUnlockPolicy.Uldah))return VentureAccess.Unlocked;
         return VentureAccess.Locked;
     }
 

@@ -117,7 +117,10 @@ public sealed partial class Plugin
         if(ventureWatcher!="")ImGui.TextWrapped("Always ON · "+people.FirstOrDefault(p=>p.Id==ventureWatcher)?.Name+
             (VentureWaitStatus==""?"":" · "+VentureWaitStatus));
         if(ventureRun is {} activeRun)
+        {
             ImGui.TextWrapped((activeRun.Title+" "+activeRun.Progress).TrimEnd()+" · "+VentureLiveStatus);
+            if(activeRun.UnlockVisit is {} visit)DrawVentureQuestControls(visit);
+        }
         else if(ventureStatus!="")ImGui.TextWrapped(ventureStatus);
         if(!ImGui.BeginTabBar("VentureViews"))return;
         if(ImGui.BeginTabItem("Retainers"))
@@ -179,7 +182,7 @@ public sealed partial class Plugin
         }
         if(VentureBusy)
         {
-            if(ImGui.Button("Stop Auto Ventures"))StopVentures("Stopped by you.",true);
+            if(ImGui.Button(ventureRun?.Request.Unlock==true?"Stop unlock & prepare":"Stop Auto Ventures"))StopVentures("Stopped by you.",true);
         }
         else
         {

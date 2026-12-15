@@ -9,9 +9,9 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear }
+    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock }
     private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery }
-    private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,SupplyAction Action=SupplyAction.Normal);
+    private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,SupplyAction Action=SupplyAction.Normal,bool Unlock=false);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -20,7 +20,7 @@ public sealed partial class Plugin
         public readonly int Count=stops.Length;
         public SharedCharacter Target=>Stops.Count==0?Origin:Stops.Peek();
         public string Progress=>Returning?"":$"{Math.Min(Count,Count-Stops.Count+1)}/{Count}";
-        public string Title=>Request.Action switch
+        public string Title=>Request.Unlock?"Unlock & prepare":Request.Action switch
         {
             SupplyAction.Scan=>"Retainer scan",SupplyAction.Prepare=>"Preparation",SupplyAction.Shop=>"Starter gear",
             SupplyAction.Restock=>"Venture restock",SupplyAction.Delivery=>"Expert Delivery",_=>"Auto Ventures"
@@ -29,6 +29,9 @@ public sealed partial class Plugin
         public DateTimeOffset Next,Deadline,Started;
         public int Location,Sent,Collected,Skipped;
         public int InitialSkipped,CheckedCharacters,ScannedRetainers,NoneHired,HiringLocked;
+        public VentureQuestVisit? UnlockVisit;
+        public int Unlocked,AlreadyUnlocked;
+        public bool UnlockVerified;
         public List<string> ReviewHolds=[];
         public readonly List<string> UnlockNeeded=[];
         public VentureBellResult BellNotice;
@@ -138,15 +141,17 @@ public sealed partial class Plugin
         long stamp=now.ToUnixTimeSeconds();
         return group?VenturePolicy.Ready(times.ToArray(),stamp):times.Any(t=>t<=stamp);
     }
-    private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false,SupplyAction action=SupplyAction.Normal)
+    private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false,SupplyAction action=SupplyAction.Normal,bool unlock=false)
     {
+        if(unlock && (action!=SupplyAction.Prepare || atBell || watch || joint || QuestActionBusy))
+        {ventureStatus="Finish the current quest or helper before starting unlocks.";return;}
         var current=CurrentSharedCharacter();
         if(!VoyagesPaired||current==null||current.ContentId!=Player.ContentId.ToString()||!person.Characters.Any(x=>x.Id==current.Id))
         {ventureStatus="Log in on this person's verified character to start.";return;}
         if(VentureBusy||(!joint && (CurrentIndicatorWork(false)!=null || FleetPriority(DateTimeOffset.UtcNow,false))) || OtherRetainerAdventureWork() || assignedLogin!=null)
         {ventureStatus="Waiting for the active work to finish.";return;}
         if(atBell && !VisibleFollowAddon("RetainerList"))return;
-        ventureRequest=new(++ventureRevision,current.Id,person.Id,members.Select(x=>x.Id).Distinct().ToArray(),atBell,watch,joint,action);
+        ventureRequest=new(++ventureRevision,current.Id,person.Id,members.Select(x=>x.Id).Distinct().ToArray(),atBell,watch,joint,action,unlock);
         venturePoll=default;
         ventureStatus="Checking paired venture plans…";
     }
@@ -164,6 +169,9 @@ public sealed partial class Plugin
         int skipped=0;
         string lastSkip="";
         var candidates=person.Characters.Where(c=>request.Characters.Contains(c.Id) && (!request.AtBell || c.Id==current.Id)).ToArray();
+        if(request.Unlock && (QuestActionBusy || candidates.Length!=request.Characters.Length ||
+            candidates.Any(c=>VS.Review.Contains(c.Id) || VS.BellResults.ContainsKey(c.Id) || VSnapshot(c.Id)?.Rows.Length is not >0)))
+        {ventureStatus="Unlock list changed. Review the characters in Preparation and start again.";return;}
         // A previous unverified receipt blocks preparation on its owner only. Scans and dispatch stay available.
         SharedCharacter[] held=[];
         if(request.Action==SupplyAction.Prepare)
@@ -254,6 +262,7 @@ public sealed partial class Plugin
         ventureRequest=null;
         if(ventureRun is {} run)
         {
+            StopVentureUnlock(run,message);
             if(run.Stage==VStage.Switch && assignedLogin!=null)CancelAssignedLogin(message);
             if(run.Stage==VStage.Travel && run.Location<2 && (estateTrip!=null||estateHomeReturn!=null))StopEstateTravel(message);
             ReleaseVentureWork(run);
@@ -324,6 +333,8 @@ public sealed partial class Plugin
     {
         run.Next=now.AddMilliseconds(300);
         if(run.Request.Joint && fleetTour==null){StopVentures("Fleet stopped.");return;}
+        // The quest runner owns its dialogs, combat handoff and per-step timeouts.
+        if(run.Stage==VStage.Unlock){TickVentureUnlock(run,now);return;}
         if(now>run.Deadline)
         {
             if(run.Stage==VStage.Gear || run.Gear.Moving!=null){StopVentures("Gear action timed out · check the last action before retrying",true);return;}
@@ -385,6 +396,7 @@ public sealed partial class Plugin
             if(current.Id==target.Id && run.Stage==VStage.Leave && run.Done.Count>0 && !run.Supplied &&
                 run.Request.Action==SupplyAction.Normal && priority==false && BeginSupply(run,now,true))return;
             run.Stops.Dequeue();
+            run.UnlockVerified=false;
             run.Gear=new();
             run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
             if(next==VentureContinuation.Submarines)
@@ -407,6 +419,8 @@ public sealed partial class Plugin
                 var summary=run.Request.Action switch
                 {
                     SupplyAction.Scan=>VentureBellPolicy.ScanSummary(total,run.CheckedCharacters,run.ScannedRetainers,run.NoneHired,run.HiringLocked,run.Skipped),
+                    SupplyAction.Prepare when run.Request.Unlock=>VentureUnlockPolicy.Summary(total,run.Unlocked,run.AlreadyUnlocked,
+                        run.CheckedCharacters,run.Skipped-run.SkippedOrders.Count,run.SkippedOrders.Count,run.ReviewHolds.Count),
                     SupplyAction.Prepare=>VentureSupplyPolicy.PreparationSummary(total,run.CheckedCharacters,run.NoneHired,run.HiringLocked,
                         run.Skipped-run.SkippedOrders.Count,run.SkippedOrders.Count,run.ReviewHolds),
                     _=>$"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped"
@@ -419,7 +433,7 @@ public sealed partial class Plugin
             SetYesAlreadyPause(ref ventureDialoguePause,"EquinoxCompanion.Ventures",true);
             if(WorkflowTravelActive()||OtherRetainerAdventureWork()||sellerRun.Running||localStorageRunning)return;
             bool open=VisibleFollowAddon("RetainerList") && current.Id==target.Id;
-            if(!open && WorkflowWait(now,true) is {} busy){ventureStatus=busy;return;}
+            if((!open || run.Request.Unlock && !run.UnlockVerified) && WorkflowWait(now,true) is {} busy){ventureStatus=busy;return;}
             if(current.Id!=target.Id)
             {
                 if(run.Request.AtBell || run.Request.Joint){StopVentures("Character changed.");return;}
@@ -429,6 +443,11 @@ public sealed partial class Plugin
                 run.Go(VStage.Switch,now,360);return;
             }
             if(VentureSpace()<0)return;
+            if(run.Request.Unlock && !run.UnlockVerified && !run.Returning)
+            {
+                if(open || Conditions[ConditionFlag.OccupiedSummoningBell]){ventureStatus="Leaving the bell before starting the quest";return;}
+                BeginVentureUnlock(run,now);return;
+            }
             if(open && run.Request.Action is SupplyAction.Restock or SupplyAction.Delivery or SupplyAction.Shop)
             {StopVentures("Close the bell before starting a supply trip.");return;}
             if(!open && !run.Supplied && !run.Returning && run.Request.Action!=SupplyAction.Scan &&

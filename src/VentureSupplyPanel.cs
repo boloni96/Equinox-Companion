@@ -8,6 +8,7 @@ public sealed partial class Plugin
         SupplyRed=new(1,.42f,.42f,1), SupplyOrange=new(1,.64f,.3f,1), SupplyYellow=new(1,.86f,.38f,1);
     private readonly Dictionary<string,(long Revision,long Until,SupplyForecast Value)> supplyDisplay=[];
     private readonly HashSet<string> prepMembers=[];
+    private readonly HashSet<string> unlockMembers=[];
     private PreparationDraft prepDraft=new();
     private readonly HashSet<uint> supplySelection=[];
     private List<SupplyPiece> supplyView=[];
@@ -17,7 +18,7 @@ public sealed partial class Plugin
     private long previewRefresh;
     private void ClearSupplyView()
     {
-        supplyDisplay.Clear();prepMembers.Clear();prepDraft=new();supplySelection.Clear();supplyView.Clear();
+        supplyDisplay.Clear();prepMembers.Clear();unlockMembers.Clear();prepDraft=new();supplySelection.Clear();supplyView.Clear();
         supplyPageOwner=supplyFilter=supplyAccount="";
         starterOwner="";starterQuote.Clear();supplyApproved=[];supplyPrices.Clear();supplyPriceRequest=null;previewRefresh=0;
     }
@@ -299,15 +300,71 @@ public sealed partial class Plugin
             ImGui.TextDisabled("Log in on "+c.Name+" to check quest progress.");
             return;
         }
-        if(ImGui.SmallButton("Open unlock quests"))
-        {
-            libraryJob=libraryType=libraryExpansion=libraryProgress="";
-            questSearch=VentureBellPolicy.UnlockQuest;
-            questPage=0;questShowSteps=0;questMapMessage="";questProgressRefresh=0;
-            FilterQuestCatalogue();
-            OpenQuestLibrary();
-        }
+        if(ImGui.SmallButton("Open unlock quests"))OpenVentureQuestLibrary();
         MarketHelp("Choose your current city or the quest already accepted. Map marks the next location, Navigate travels there, and Helper runs supported steps. Combat is manual.");
+    }
+    private void OpenVentureQuestLibrary()
+    {
+        libraryJob=libraryType=libraryExpansion=libraryProgress="";
+        questSearch=VentureBellPolicy.UnlockQuest;
+        questPage=0;questShowSteps=0;questMapMessage="";questProgressRefresh=0;
+        FilterQuestCatalogue();
+        OpenQuestLibrary();
+    }
+    private void DrawUnlockBatch(SharedPerson person,SharedCharacter[] group,SharedCharacter[] selected)
+    {
+        var eligible=group.Where(UnlockCandidate).ToArray();
+        if(eligible.Length==0)return;
+        SameLineIfFits(185);
+        if(ImGui.SmallButton($"Unlock & prepare ({eligible.Length})###open-venture-unlocks"))
+        {
+            unlockMembers.Clear();
+            foreach(var c in eligible)
+                if(selected.Length==0 || prepMembers.Contains(c.Id))unlockMembers.Add(c.Id);
+            ImGui.OpenPopup("Unlock Retainer Ventures");
+        }
+        MarketHelp("Review visible characters flagged for An Ill-conceived Venture. Characters without hired retainers or with an unresolved transaction stay out.");
+        if(!ImGui.BeginPopup("Unlock Retainer Ventures"))return;
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+ImGui.GetFontSize()*32);
+        ImGui.TextColored(SupplyBlue,"An Ill-conceived Venture · "+person.Name);
+        ImGui.TextWrapped("Helper resumes an accepted quest or picks a reachable city. Navigator takes you to the fight. Fight manually on each character. Normal teleport costs apply.");
+        ImGui.TextWrapped("After the journal confirms the unlock, Companion prepares that character at the bell using your saved classes, gear settings and gil limits. Blank classes stay blank.");
+        if(ImGui.SmallButton("All listed"))foreach(var c in eligible)unlockMembers.Add(c.Id);
+        ImGui.SameLine();
+        if(ImGui.SmallButton("Clear list"))unlockMembers.Clear();
+        if(ImGui.BeginChild("##unlock-members",new Vector2(ImGui.GetFontSize()*32,
+            ImGui.GetFrameHeightWithSpacing()*Math.Min(9,eligible.Length)+6)))
+        {
+            foreach(var c in eligible)
+            {
+                bool include=unlockMembers.Contains(c.Id);
+                var rows=VSnapshot(c.Id)?.Rows??[];
+                int classes=rows.Count(r=>r.Job==0 && VS.Prepare.GetValueOrDefault(VK(c.Id,r))>0);
+                if(ImGui.Checkbox($"{c.Name} · {c.World} · {classes} class choices###unlock-{c.Id}",ref include))
+                {
+                    if(include)unlockMembers.Add(c.Id);else unlockMembers.Remove(c.Id);
+                }
+                var rules=GearRules(c.Id);
+                MarketHelp(!rules.Auto?"Automatic gear purchases off.":
+                    "Basic NPC gear · "+(rules.Daily==0?"no daily cap":$"{rules.Daily:N0} gil daily")+
+                    $" · keep {rules.Keep:N0} gil"+(rules.Withdraw?" · retainer gil allowed":" · inventory gil only"));
+            }
+        }
+        ImGui.EndChild();
+        var batch=eligible.Where(c=>unlockMembers.Contains(c.Id)).ToArray();
+        if(batch.Any(c=>GearRules(c.Id).Auto))
+            ImGui.TextColored(SupplyOrange,"NPC gear purchases enabled · hover a row for limits");
+        ImGui.BeginDisabled(batch.Length==0 || QuestActionBusy);
+        if(ImGui.Button($"Start unlock & prepare ({batch.Length})"))
+        {
+            RequestVentures(person,batch,action:SupplyAction.Prepare,unlock:true);
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
+        ImGui.PopTextWrapPos();
+        ImGui.EndPopup();
     }
     private void DrawPreparation(SharedPerson person,bool own)
     {
@@ -356,6 +413,7 @@ public sealed partial class Plugin
             ImGui.EndPopup();
         }
         ImGui.EndDisabled();
+        DrawUnlockBatch(person,group,selected);
         var directory=VentureProfiles();
         var pairs=VentureSupplyPolicy.PairGatherers(VS,person.Characters.Select(c=>c.Id),VSnapshot);
         DrawPreparationBulk(person,own,group,selected.Length,directory,pairs);
