@@ -59,6 +59,38 @@ internal static class VentureSupplyTests
         Test(saved.Supplies.Overrides["a/11"].Original==41 && saved.Supplies.Ledger["a"].Count==1 &&
             saved.Supplies.Locked.SetEquals(["b/11"]) && saved.Local.Count==0,"isolated settings across save and pairing");
         Test(VentureSupplyPolicy.Cap(new(2,6,5000,30000,[0,64]),1)==64,"character-specific cap");
+        var config=new Configuration();
+        config.UseRetainerAssignments.Add(7);
+        config.RetainerAssignments[7]=[new(123,[36,40,42],[501])];
+        var protections=new VentureGearProtection(config,new(),7,[],null);
+        foreach(var (item,category) in new (uint,uint)[]{(101,36),(102,40),(103,42),(501,35)})
+        {
+            Test(protections.DeliveryExclusion(item,category)==null,"storage destinations allow delivery");
+            Test(protections.ReservedForPreparation(item,category),"preserve preparation reservations");
+        }
+        Test(!(protections with{Owner=8}).ReservedForPreparation(101,36),"no cross-character assignment");
+        protections.Supplies.Protect.Add(101);
+        Test(protections.DeliveryExclusion(101,36)=="Expert Delivery exclusion" &&
+            protections.DeliveryExclusion(104,36)==null,"explicit Protect only covers that item");
+        config.Seller.ExcludedItems.Add(102);
+        config.Seller.MinimumPrices[103]=500;
+        config.DuplicateDepositExclusions.Add(501);
+        config.ArmoireExcludedItems[7]=[104];
+        Test(protections.DeliveryExclusion(102,40)=="Seller exclusion" &&
+            protections.DeliveryExclusion(103,42)=="Seller minimum price" &&
+            protections.DeliveryExclusion(501,35)=="Duplicate deposit exclusion" &&
+            protections.DeliveryExclusion(104,36)=="Armoire exclusion","independent exclusions still win");
+        var active=protections with{Plan=[new(105,"Example",1)],Entrust=new([],[],[106])};
+        Test(active.DeliveryExclusion(105,40)=="Current retrieval plan" &&
+            active.DeliveryExclusion(106,42)=="Protected in Organizer","live reservations survive assignments");
+        config.RetrievalPresets.Add(new("Saved",[new(107,"Example",1)],Entrust:new(
+            new(){[108]=1},new(){[36]=1,[42]=0},[109])));
+        Test(protections.DeliveryExclusion(107,40)=="Retrieval plan · Saved" &&
+            protections.DeliveryExclusion(108,40)=="Keep item · Saved" &&
+            protections.DeliveryExclusion(109,42)=="Protected by plan · Saved" &&
+            protections.DeliveryExclusion(110,36)=="Keep category · Saved" &&
+            protections.DeliveryExclusion(111,42)==null,"saved keep rules are independent of storage categories");
+        Console.WriteLine("PASS Expert Delivery ignores item and category assignments while preserving exclusions and preparation");
         Console.WriteLine("PASS Adaptive Ventures coverage, recovery, price checks, receipts and persistence");
     }
 }

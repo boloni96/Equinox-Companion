@@ -108,7 +108,7 @@ public sealed partial class Plugin
     }
     private void DrawSustainability(SharedPerson person)
     {
-        ImGui.TextWrapped("Saved assignments determine the hourly estimate. Recovery pauses plan progress and ends at the restore threshold.");
+        ImGui.TextWrapped("Saved assignments determine the hourly estimate. Recovery pauses plan progress only for temporary helpers. Other retainers follow their assignments down to the emergency reserve.");
         var currentId=CurrentSharedCharacter()?.Id;
         if(ImGui.TreeNode("Settings · all characters on this client"))
         {DrawSupplySettings(null);ImGui.TreePop();}
@@ -687,7 +687,8 @@ public sealed partial class Plugin
         var funds=SupplyFunds();
         ImGui.TextWrapped($"{c.Name} · {funds.Balance:N0}/{funds.Max:N0} seals · keep {cfg.KeepSeals:N0} · bought today {SupplyToday(c.Id)}/{cfg.Daily}");
         if(funds.Rank<6)ImGui.TextColored(SupplyOrange,"Expert Delivery needs Sergeant Second Class.");
-        ImGui.TextWrapped("The personnel officer confirms eligibility. Companion selects Hide Gear Set Items and rechecks saved sets before each delivery. Only verified venture rewards can qualify from the Armoury Chest within 24 hours.");
+        ImGui.TextWrapped("Companion selects Hide Gear Set Items and rechecks saved sets before each delivery. Only verified venture rewards from the last 24 hours can qualify from the Armoury Chest.");
+        ImGui.TextWrapped("Organizer assignments only choose storage destinations. Use Protect to exclude an item from Expert Delivery.");
         if(ImGui.TreeNode("Permissions for this character"))
         {
             if(!VS.Custom.ContainsKey(c.Id))

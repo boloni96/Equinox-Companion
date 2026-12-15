@@ -111,6 +111,36 @@ internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active
     }
 }
 
+// Storage destinations keep the existing preparation safeguards. Expert Delivery
+// checks independent exclusions and reservations even when an item has a destination.
+internal readonly record struct VentureGearProtection(Configuration Config,VentureSupplies Supplies,
+    ulong Owner,RetrievalEntry[] Plan,EntrustSelection? Entrust)
+{
+    internal string? DeliveryExclusion(uint id,uint category)
+    {
+        if(Supplies.Protect.Contains(id))return "Expert Delivery exclusion";
+        if(Config.DuplicateDepositExclusions.Contains(id))return "Duplicate deposit exclusion";
+        if(Config.Seller.ExcludedItems.Contains(id))return "Seller exclusion";
+        if(Config.Seller.MinimumPrices.ContainsKey(id))return "Seller minimum price";
+        if(Config.ArmoireExcludedItems.GetValueOrDefault(Owner)?.Contains(id)==true)return "Armoire exclusion";
+        if(Plan.Any(p=>p.ItemId==id))return "Current retrieval plan";
+        if(Entrust?.Protected.Contains(id)==true)return "Protected in Organizer";
+        foreach(var preset in Config.RetrievalPresets)
+        {
+            if(preset.Items.Any(i=>i.ItemId==id))return "Retrieval plan · "+preset.Name;
+            if(preset.Entrust is not {} rules)continue;
+            if(rules.Protected.Contains(id))return "Protected by plan · "+preset.Name;
+            if(rules.Keep.GetValueOrDefault(id)>0)return "Keep item · "+preset.Name;
+            if(rules.CategoryKeep.GetValueOrDefault(category)>0)return "Keep category · "+preset.Name;
+        }
+        return null;
+    }
+
+    internal bool ReservedForPreparation(uint id,uint category)=>
+        DeliveryExclusion(id,category)!=null ||
+        Config.RetainerAssignments.GetValueOrDefault(Owner)?.Any(x=>x.Items.Contains(id)||x.Categories.Contains(category))==true;
+}
+
 internal static class VentureSupplyPolicy
 {
     internal static string ReviewSummary(IReadOnlyList<string> names) => names.Count==0 ? "" :

@@ -113,17 +113,8 @@ public sealed partial class Plugin
                 foreach(var item in entry.Items)ids.Add(item.ItemId%1000000);
         return ids;
     }
-    private bool SupplyReserved(uint id)
-    {
-        if(VS.Protect.Contains(id) || config.DuplicateDepositExclusions.Contains(id) ||
-            config.Seller.ExcludedItems.Contains(id) || config.Seller.MinimumPrices.ContainsKey(id) ||
-            retrievalPlan.Any(p=>p.ItemId==id) || retrievalEntrust?.Protected.Contains(id)==true ||
-            config.ArmoireExcludedItems.GetValueOrDefault(Player.ContentId)?.Contains(id)==true)return true;
-        var category=OrganizeCategory(id);
-        return (config.RetainerAssignments.GetValueOrDefault(Player.ContentId)??[]).Any(x=>x.Items.Contains(id)||x.Categories.Contains(category)) ||
-            config.RetrievalPresets.Any(p=>p.Items.Any(i=>i.ItemId==id) || p.Entrust?.Protected.Contains(id)==true ||
-                p.Entrust?.Keep.GetValueOrDefault(id)>0 || p.Entrust?.CategoryKeep.GetValueOrDefault(category)>0);
-    }
+    private VentureGearProtection GearProtections()=>new(config,VS,Player.ContentId,retrievalPlan,retrievalEntrust);
+    private bool SupplyReserved(uint id)=>GearProtections().ReservedForPreparation(id,OrganizeCategory(id));
     private static unsafe bool PlainPiece(InventoryItem* slot)=>slot!=null && !slot->IsSymbolic && slot->Quantity==1 &&
         slot->Flags==InventoryItem.ItemFlags.None && slot->GlamourId==0 && slot->SpiritbondOrCollectability==0 &&
         slot->GetMateriaCount()==0 && slot->GetStain(0)==0 && slot->GetStain(1)==0;
@@ -136,6 +127,7 @@ public sealed partial class Plugin
         if(ids==null || CurrentSharedCharacter()?.Id!=cid)return pieces;
         var counts=ids.Values.CountBy(x=>x).ToDictionary(x=>x.Key,x=>x.Value);
         var rewards=VS.Loot.GetValueOrDefault(cid);
+        var protection=GearProtections();
         long now=SupplyNow;
         foreach(var (location,id) in ids)
         {
@@ -148,7 +140,8 @@ public sealed partial class Plugin
             var slot=InventoryManager.Instance()->GetInventoryContainer((InventoryType)bag)->GetInventorySlot(index);
             var price=supplyPrices.GetValueOrDefault((Player.HomeWorld.RowId,id));
             string reason=sets==null?"Gear sets unavailable":
-                SupplyReserved(id)?"Protected / Organizer":counts[id]!=1?"Duplicate copies":
+                protection.DeliveryExclusion(id,OrganizeCategory(id)) is {} exclusion?exclusion:
+                counts[id]!=1?"Duplicate copies":
                 item.Rarity is <2 or >3 || item.IsCollectable?"Rarity / collectible":
                 !PlainPiece(slot)?"HQ, worn, dyed, melded or special":
                 !VentureReceiptPolicy.EligibleSource(cfg,bag,stamp!=null)?
