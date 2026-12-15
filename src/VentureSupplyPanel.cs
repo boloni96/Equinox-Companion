@@ -135,9 +135,14 @@ public sealed partial class Plugin
                 var spent=history.Sum(x=>x.Spent);int seals=history.Sum(x=>x.Seals),bought=history.Sum(x=>x.Bought);
                 int q=history.Sum(x=>x.Quick),returns=history.Sum(x=>x.FromQuick);
                 ImGui.TextWrapped($"Companion · {spent} spent · {bought} bought · net {bought-spent:+0;-0;0} · {history.Sum(x=>x.Gear)} deliveries · {seals:N0} seals");
-                ImGui.TextWrapped($"{q} Quick results · {returns:N0} seals from Quick gear · "+
+                ImGui.TextWrapped($"{q} Quick results · {returns:N0} seals received from Quick gear · "+
                     (spent>0?$"{returns/(200d*spent):P0} of spending covered by Quick gear":"No recorded spending"));
                 MarketHelp("Only confirmed Companion actions are counted. Other deliveries and manual activity do not inflate Quick returns.");
+                var sample=VS.QuickSample(c.Id,SupplyNow);
+                ImGui.TextWrapped("Quick helper estimate · 7 days · "+
+                    (sample.Trial?$"trial {sample.Rated}/8 rated":$"{sample.Rated} rated")+
+                    $" · {sample.Value:N0} seals offered · {sample.Unrated} unrated");
+                MarketHelp("Based on verified officer offers and confirmed non-gear returns. Unpriced gear and old totals stay out of this estimate. Only confirmed deliveries earn seals.\nDuring the trial, aim for up to four Quick assignments below the assist threshold and two otherwise in Recovery. Locks, helper limits and the Venture reserve still apply.");
                 if(f.Recovery(s,VS.Recovering.Contains(c.Id)))
                 {
                     int gap=Math.Max(0,f.For(s.Resume)-data.Tokens);

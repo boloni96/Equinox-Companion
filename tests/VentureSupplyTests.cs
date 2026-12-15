@@ -70,8 +70,7 @@ internal static class VentureSupplyTests
             VentureSupplyPolicy.Repeat(row with{Task=0},order,null,new(41,"",500))==41 &&
             VentureSupplyPolicy.Repeat(row,order,null,new(41,"",490))==395 &&
             VentureSupplyPolicy.Repeat(row,order with{Reset="edited"},null,new(41,"",500))==395,"temporary repeat and manual changes");
-        Test(VentureSupplyPolicy.HelperCount(10,7,13,0,0,0)==2 && VentureSupplyPolicy.HelperCount(10,7,13,10,3100,0)==0 &&
-            VentureSupplyPolicy.HelperCount(2,7,13,20,12000,3)==2,"limited trial, losses and cap");
+        QuickHelperTests(cfg);
         Test(VentureSupplyPolicy.PriceAllowed(5000,2000,1500,5,TimeSpan.FromMinutes(3)) &&
             !VentureSupplyPolicy.PriceAllowed(5000,2000,null,5,TimeSpan.Zero) &&
             !VentureSupplyPolicy.PriceAllowed(5000,2000,7500,5,TimeSpan.Zero) &&
@@ -124,5 +123,62 @@ internal static class VentureSupplyTests
             protections.DeliveryExclusion(111,42)==null,"saved keep rules are independent of storage categories");
         Console.WriteLine("PASS Expert Delivery ignores item and category assignments while preserving exclusions and preparation");
         Console.WriteLine("PASS Adaptive Ventures coverage, recovery, price checks, receipts and persistence");
+    }
+
+    private static void QuickHelperTests(SupplySettings cfg)
+    {
+        static void Check(bool ok,string why)
+        {
+            if(!ok)throw new InvalidOperationException("Quick helper sample · "+why);
+        }
+        const long now=1700000000;
+        var legacy=JsonSerializer.Deserialize<VentureSupplies>(
+            """{"Ledger":{"a":[{"At":1700000000,"Quick":16,"FromQuick":0,"Spent":32,"Bought":15}]}}""")!;
+        var forecast=new SupplyForecast(16,51,10,0);
+        int Helpers(QuickPerformance sample,int underway=0)=>VentureSupplyPolicy.HelperCount(cfg,forecast,8,sample,2,underway);
+        Check(legacy.QuickSample("a",now)==default && Helpers(legacy.QuickSample("a",now))==2 &&
+            legacy.Ledger["a"].Single().Bought==15,"unpaired totals stay in history and do not suppress the trial");
+        Check(Helpers(default,1)==1 && Helpers(default,2)==0 &&
+            VentureSupplyPolicy.HelperCount(cfg with{Helpers=1},forecast,8,default,2,0)==1 &&
+            VentureSupplyPolicy.HelperCount(cfg,forecast with{Tokens=17},8,default,2,0)==0 &&
+            VentureSupplyPolicy.HelperCount(cfg,forecast with{Tokens=64},8,default,2,0)==0 &&
+            VentureSupplyPolicy.HelperCount(cfg,forecast,1,default,2,0)==1,"trial limits, existing Quick work, reserve and severity");
+
+        static bool? Equipment(uint id)=>id switch{101 or 102=>true,50=>false,_=>null};
+        Check(VentureSupplyPolicy.QuickGear([(50,3)],Equipment)==0 &&
+            VentureSupplyPolicy.QuickGear([(50,3),(101,1)],Equipment)==101 &&
+            VentureSupplyPolicy.QuickGear([(101,1),(102,1)],Equipment)==null &&
+            VentureSupplyPolicy.QuickGear([(999,1)],Equipment)==null &&
+            VentureSupplyPolicy.QuickGear([],Equipment)==null,"one assessment per result, unknown rewards stay unrated");
+        legacy.TrackQuick("a",now,"Helper",now-2,101);
+        legacy.TrackQuick("a",now,"Helper",now-2,101);
+        legacy.TrackQuick("a",now,"Other",now-2,null);
+        Check(legacy.QuickSample("a",now)==new QuickPerformance(0,0,2),"pending gear and unknown drops are not losses");
+        var stamp=new SupplyStamp(101,3209,8,now,true,"Helper");
+        var offer=new SupplyPiece(101,3209,8,"",stamp,false,1,2039);
+        Check(!legacy.ObserveQuickOffer("b",offer) &&
+            !legacy.ObserveQuickOffer("a",offer with{Receipt=stamp with{Quick=false}}) &&
+            !legacy.ObserveQuickOffer("a",offer with{Receipt=stamp with{Retired=true}}) &&
+            !legacy.ObserveQuickOffer("a",offer with{Receipt=stamp with{Retainer="Other"}}) &&
+            !legacy.ObserveQuickOffer("a",offer with{Receipt=stamp with{At=now-10}}) &&
+            !legacy.ObserveQuickOffer("a",offer with{Block="Protected"}) &&
+            !legacy.ObserveQuickOffer("a",offer with{Slot=3}) &&
+            !legacy.ObserveQuickOffer("a",offer with{Seals=0}),"only a verified matching Quick reward can supply the offer");
+        Check(legacy.ObserveQuickOffer("a",offer) && !legacy.ObserveQuickOffer("a",offer) &&
+            legacy.QuickSample("a",now)==new QuickPerformance(1,2039,1) &&
+            legacy.Ledger["a"].Single() is {Quick:16,Spent:32,Seals:0,FromQuick:0,Gear:0},
+            "a failed delivery keeps the quote once and never credits seals");
+        var saved=JsonSerializer.Deserialize<VentureSupplies>(JsonSerializer.Serialize(legacy.Copy()))!;
+        legacy.QuickReturns["a"].Clear();
+        Check(!saved.ObserveQuickOffer("a",offer) && saved.QuickSample("a",now)==new QuickPerformance(1,2039,1) &&
+            saved.QuickSample("b",now)==default && saved.QuickSample("a",now+7*86400+1)==default,
+            "persistence, character isolation and seven-day expiry");
+        for(int i=0;i<7;i++)saved.TrackQuick("a",now,"Miss"+i,now-1,0);
+        var measured=saved.QuickSample("a",now);
+        Check(measured==new QuickPerformance(8,2039,1) && !measured.Trial && Helpers(measured)==0 &&
+            Helpers(new(8,3200,1))==0 && Helpers(new(8,7200,1))>0 &&
+            VentureSupplyPolicy.HelperCount(cfg with{Helpers=2},forecast,7,new(20,12000,0),3,0)==2,
+            "genuine non-gear results still cost Ventures and successful trials respect helper limits");
+        Console.WriteLine("PASS Quick helper trial, independent gear offers, failed delivery, historical totals and real misses");
     }
 }

@@ -109,7 +109,15 @@ public sealed partial class Plugin
     {
         string cid=run.Target.Id;
         bool quick=run.Row.Task==VenturePolicy.Quick;
-        if(quick)SupplyLog(cid,new(SupplyNow,Quick:1));
+        long collected=SupplyNow;
+        if(quick)
+        {
+            uint? gear=VentureSupplyPolicy.QuickGear(run.Rewards,id=>
+                DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is {} item
+                    ?item.EquipSlotCategory.RowId!=0:null);
+            VS.TrackQuick(cid,collected,run.Row.Name,run.Row.Return,gear);
+            SupplyLog(cid,new(collected,Quick:1));
+        }
         var before=run.BeforeLoot;
         run.BeforeLoot=null;
         if(after==null || before==null)return;
@@ -120,7 +128,7 @@ public sealed partial class Plugin
             if(count!=1 || !VentureReceiptPolicy.NewReward(before,after,id,out var location) ||
                DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item || item.EquipSlotCategory.RowId==0)continue;
             loot.RemoveAll(s=>s.Item==id);
-            loot.Add(new(id,location.Bag,location.Slot,SupplyNow,quick,run.Row.Name));
+            loot.Add(new(id,location.Bag,location.Slot,collected,quick,run.Row.Name));
             RewardAvailable(cid);
         }
     }
@@ -218,7 +226,9 @@ public sealed partial class Plugin
             {
                 var renderer=control->GetItemRenderer(j);
                 if(renderer==null || !TravelNodeText(&renderer->UldManager).Any(x=>x.Trim()==name))continue;
-                result.Add(p with{Index=j,Seals=entry.SealReward});break;
+                var offer=p with{Index=j,Seals=entry.SealReward};
+                if(VS.ObserveQuickOffer(cid,offer))ventureDirty=true;
+                result.Add(offer);break;
             }
         }
         return result;

@@ -11,6 +11,13 @@ public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Del
         && Batch is >=1 and <=999 && Daily is >=1 and <=65000 && Helpers is >=1 and <=10 && SaleLimit>=0;
 }
 public sealed record SupplyRecord(long At,int Spent=0,int Bought=0,int Seals=0,int Quick=0,int FromQuick=0,int Gear=0);
+// Separate from cash flow. Null gear means unknown, zero means confirmed non-equipment.
+public sealed record QuickReturn(long At,string Retainer,long Timer,uint? Gear,int Offer=0);
+internal readonly record struct QuickPerformance(int Rated,int Value,int Unrated)
+{
+    internal bool Trial=>Rated<8;
+    internal bool CoversCost=>Value>400L*Rated;
+}
 public sealed record SupplyOwner(int Company,int Rank,int Seals,int Max,int[] Levels);
 public sealed record SupplyOverride(uint Original,string Reset,long Timer);
 public sealed record SupplyStamp(uint Item,int Bag,int Slot,long At,bool Quick,string Retainer="",bool Retired=false);
@@ -38,6 +45,7 @@ public sealed class VentureSupplies
     public Dictionary<string,int> HeldStarters {get;set;}=[];
     public Dictionary<string,SupplyDuration> Timings {get;set;}=[];
     public Dictionary<string,List<SupplyRecord>> Ledger {get;set;}=[];
+    public Dictionary<string,List<QuickReturn>> QuickReturns {get;set;}=[];
     public Dictionary<string,List<SupplyStamp>> Loot {get;set;}=[];
     public Dictionary<string,long> RewardHistoryThrough {get;set;}=[];
     public HashSet<string> Review {get;set;}=[];
@@ -55,12 +63,51 @@ public sealed class VentureSupplies
         Protect=new(Protect), Owners=new(Owners), Overrides=new(Overrides), Prepare=new(Prepare),
         ReviewedSingleClassDefaults=ReviewedSingleClassDefaults, HeldStarters=new(HeldStarters),
         Timings=new(Timings), Ledger=Ledger.ToDictionary(x=>x.Key,x=>new List<SupplyRecord>(x.Value)),
+        QuickReturns=QuickReturns.ToDictionary(x=>x.Key,x=>new List<QuickReturn>(x.Value)),
         RewardHistoryThrough=new(RewardHistoryThrough), Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
         ReviewDetails=new(ReviewDetails), VendorReviews=new(VendorReviews), PendingFits=new(PendingFits),
         PendingPurchases=new(PendingPurchases),
         VentureQuestNeeded=new(VentureQuestNeeded),
         GearRules=new(GearRules), GearBills=new(GearBills), GearReports=new(GearReports)
     };
+
+    // Legacy ledger totals cannot tell a failed delivery from a poor drop. Keep
+    // them for accounting, but start the helper sample with observed results.
+    internal void TrackQuick(string cid,long at,string retainer,long timer,uint? gear)
+    {
+        if(at<=0 || timer<=0 || string.IsNullOrWhiteSpace(retainer))return;
+        if(!QuickReturns.TryGetValue(cid,out var rows))QuickReturns[cid]=rows=[];
+        rows.RemoveAll(r=>r.At<at-7*86400);
+        if(rows.Any(r=>r.Timer==timer && r.Retainer==retainer))return;
+        rows.Add(new(at,retainer,timer,gear));
+    }
+
+    // Price a return exactly once from a verified officer row. No credit to
+    // the seal balance, no change to its receipt and no delivery permission.
+    internal bool ObserveQuickOffer(string cid,SupplyPiece piece)
+    {
+        if(!piece.Automatic || !piece.Quick || piece.Index<0 || piece.Seals is <=0 or >10000 ||
+            piece.Receipt is not {} stamp || !QuickReturns.TryGetValue(cid,out var rows))return false;
+        int index=rows.FindLastIndex(r=>r.Retainer==stamp.Retainer && r.Gear==stamp.Item &&
+            r.At>=stamp.At-1 && r.At<=stamp.At+1);
+        if(index<0 || rows[index].Offer!=0)return false;
+        rows[index]=rows[index] with{Offer=piece.Seals};
+        return true;
+    }
+
+    internal QuickPerformance QuickSample(string cid,long now)
+    {
+        if(!QuickReturns.TryGetValue(cid,out var rows))return default;
+        int rated=0,value=0,unrated=0;
+        foreach(var r in rows)
+        {
+            if(r.At<now-7*86400 || r.At>now)continue;
+            if(r.Gear==0)rated++;
+            else if(r.Gear is >0 && r.Offer is >0 and <=10000){rated++;value+=r.Offer;}
+            else unrated++;
+        }
+        return new(rated,value,unrated);
+    }
 
     // Legacy holds require independent evidence. They never authorize another purchase.
     internal string ReviewMessage(string cid)
@@ -309,16 +356,36 @@ internal static class VentureSupplyPolicy
             row.Task==VenturePolicy.Quick && row.Return==temporary.Timer))return temporary.Original;
         return row.Task==0?saved?.Last??0:row.Task;
     }
-    public static int HelperCount(int maximum,int candidates,double rate,int quick,int seals,int existing)
+    internal static uint? QuickGear((uint Id,int Count)[] rewards,Func<uint,bool?> equipment)
     {
-        // Small trial only. Do not amplify a losing cycle. Count failed drops as zero.
-        if(candidates<=0 || maximum<=0)return 0;
-        int limit=Math.Min(candidates,maximum);
-        if(quick<8)return Math.Min(limit,Math.Max(0,2-existing));
-        double gross=(double)seals/quick/200;
-        if(gross<=2)return 0;
+        if(rewards.Length==0)return null;
+        uint gear=0;
+        foreach(var (id,count) in rewards)
+        {
+            if(id==0 || count<=0 || equipment(id) is not bool isGear)return null;
+            if(!isGear)continue;
+            if(count!=1 || gear!=0)return null;
+            gear=id;
+        }
+        return gear;
+    }
+    internal static int HelperCount(SupplySettings cfg,SupplyForecast forecast,int candidates,
+        QuickPerformance sample,int existing,int underway)
+    {
+        // Count temporary helpers already away across separate bell visits.
+        int available=(forecast.Tokens-forecast.For(cfg.Reserve))/2;
+        int limit=Math.Min(available,Math.Min(candidates,cfg.Helpers-underway));
+        if(!forecast.Known || !cfg.Enabled || !cfg.Assist || limit<=0)return 0;
+        int running=existing+underway;
+        if(sample.Trial)
+        {
+            int target=forecast.Below(cfg.Recover)?4:2;
+            return Math.Clamp(target-running,0,limit);
+        }
+        if(!sample.CoversCost)return 0;
+        double gross=(double)sample.Value/sample.Rated/200;
         // A helper replaces a normal assignment. Use the conservative full cost of Quick here.
-        return Math.Clamp((int)Math.Ceiling((rate+1-existing*gross)/(gross-2)),0,limit);
+        return Math.Clamp((int)Math.Ceiling((forecast.Rate+1-running*gross)/(gross-2)),0,limit);
     }
     public static bool ExchangePrompt(string text,int count)
     {

@@ -75,6 +75,7 @@ public sealed partial class Plugin
         var preview=SupplyPreview(cid);
         return new{character=c.Name,custom=VS.Custom.ContainsKey(cid),permissions=cfg,
             seals=funds.Balance,rank=funds.Rank,tokens=VentureTokens(),today=SupplyToday(cid),
+            quickHelperSample7Days=VS.QuickSample(cid,SupplyNow),
             review=VS.ReviewMessage(cid),receipt=receiptReasons.GetValueOrDefault(cid),
             retry=supplyRetry.GetValueOrDefault(cid),emptyCheck=supplyEmpty.Contains(cid),
             candidates=preview.Count(p=>p.Automatic),
@@ -159,28 +160,30 @@ public sealed partial class Plugin
         var funds=SupplyFunds();
         if(funds.Rank<6 || SupplyToday(cid)>=cfg.Daily || f.Tokens<=f.For(cfg.Reserve))return;
         if(f.Buy(cfg,funds.Balance,SupplyToday(cid))>0)return;
-        var history=(VS.Ledger.GetValueOrDefault(cid)??[]).Where(x=>x.At>=SupplyNow-7*86400).ToArray();
+        long now=SupplyNow;
+        var sample=VS.QuickSample(cid,now);
         var candidates=new List<VentureRetainer>();
-        int existing=0;
+        int existing=0,underway=0;
         foreach(var r in data.Rows)
         {
             var key=VK(cid,r);var order=VOrder(key);
+            if(r.Task==VenturePolicy.Quick && r.Return>now && VS.Overrides.GetValueOrDefault(key)?.Timer==r.Return)
+            {underway++;continue;}
             if(r.Job==0 || r.Level<10 || NextVenture(key,r,order) is not {} regular || regular.Block(r)!="")continue;
             if(regular.Id==VenturePolicy.Quick){existing++;continue;}
             if(VS.Locked.Contains(key) || order.Mode is not (VentureMode.Plan or VentureMode.Repeat) ||
-                r.Task!=0 && (r.Return<=0 || r.Return>SupplyNow))continue;
+                r.Task!=0 && (r.Return<=0 || r.Return>now) || VInfo(VenturePolicy.Quick)?.Block(r)!="")continue;
             candidates.Add(r);
         }
-        int count=VentureSupplyPolicy.HelperCount(cfg.Helpers,candidates.Count,f.Rate,history.Sum(x=>x.Quick),history.Sum(x=>x.FromQuick),existing);
+        int count=VentureSupplyPolicy.HelperCount(cfg,f,candidates.Count,sample,existing,underway);
         foreach(var r in candidates.OrderByDescending(x=>VJobGroup(x.Job)==4).ThenByDescending(x=>x.Level).Take(count))
             run.Helpers.Add(r.Id);
-        if(count==0 && candidates.Count>0)
-        {
-            int quick=history.Sum(x=>x.Quick),returned=history.Sum(x=>x.FromQuick);
-            VentureNote(run.Target.Name,quick>=8 && returned<=400L*quick?
-                $"No extra helpers · {quick} Quick results returned {returned:N0} seals for {400L*quick:N0} seals of Venture cost":
-                $"Keeping current plans · {existing} Quick assignments already cover the estimate");
-        }
+        if(candidates.Count==0)return;
+        if(!sample.Trial && !sample.CoversCost)
+            VentureNote(run.Target.Name,$"No extra helpers · {sample.Rated} rated Quick results · {sample.Value:N0} seals offered vs {400L*sample.Rated:N0} cost · {sample.Unrated} unrated");
+        else
+            VentureNote(run.Target.Name,(sample.Trial?$"Quick trial · {sample.Rated}/8 rated":"Quick recovery")+
+                $" · {existing} planned · {underway} helpers away · {count} extra selected · {sample.Unrated} unrated");
     }
     private VentureInfo? SupplyAssignment(VRun run,VentureRetainer row)
     {
