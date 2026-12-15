@@ -10,7 +10,8 @@ public sealed partial class Plugin
     private readonly HashSet<string> prepMembers=[];
     private readonly HashSet<string> unlockMembers=[];
     private PreparationDraft prepDraft=new();
-    private readonly HashSet<uint> supplySelection=[];
+    private readonly HashSet<SupplyPiece> supplySelection=[];
+    private int supplySource;
     private List<SupplyPiece> supplyView=[];
     private string supplyPageOwner="",supplyAccount="",supplyFilter="";
     private bool supplyRegulars=true,supplyOnlyMissing;
@@ -85,7 +86,7 @@ public sealed partial class Plugin
         {
             ImGui.TextWrapped("Only verified venture rewards in their original slot qualify by default. Gear sets stay protected in both locations.");
             next=next with{ArmouryRewards=Toggle("Include verified venture gear in Armoury Chest",s.ArmouryRewards),
-                BagGear=Toggle("Include eligible non-venture gear in bags",s.BagGear),
+                BagGear=Toggle("Allow manual delivery of other bag gear",s.BagGear),
                 SaleLimit=Input("Marketable gear ceiling (gil)",s.SaleLimit,99999999)};
             MarketHelp("Both recent median and asking price must be within the limit. Missing, stale or insufficient price data always protects the item.");
             ImGui.TreePop();
@@ -158,7 +159,7 @@ public sealed partial class Plugin
                             else if(first>0)
                             {
                                 RefreshSupplyPreview(c.Id);
-                                int eligible=supplyView.Count(p=>p.Block=="");
+                                int eligible=supplyView.Count(p=>p.Automatic);
                                 int blocked=supplyView.Count(p=>p.Block=="Armoury rewards off");
                                 ImGui.TextWrapped(eligible>0?$"Next full run · {eligible} pieces to check at Expert Delivery.":
                                     "No eligible gear yet. See Expert Delivery for exclusions.");
@@ -675,11 +676,11 @@ public sealed partial class Plugin
     }
     private void RefreshSupplyPreview(string cid)
     {
-        if(supplyPageOwner!=cid){previewRefresh=0;supplySelection.Clear();supplyPageOwner=cid;supplyView.Clear();}
+        if(supplyPageOwner!=cid){previewRefresh=0;supplySelection.Clear();supplyPageOwner=cid;supplyView.Clear();supplySource=0;}
         if(Environment.TickCount64<previewRefresh)return;
         supplyView=SupplyPreview(cid);
         previewRefresh=Environment.TickCount64+1500;
-        supplySelection.RemoveWhere(id=>!supplyView.Any(p=>p.Id==id && p.Block==""));
+        supplySelection.RemoveWhere(p=>p.Block!="" || !supplyView.Contains(p));
     }
     private void DrawExpertDelivery(SharedPerson person,SharedCharacter c)
     {
@@ -687,7 +688,7 @@ public sealed partial class Plugin
         var funds=SupplyFunds();
         ImGui.TextWrapped($"{c.Name} · {funds.Balance:N0}/{funds.Max:N0} seals · keep {cfg.KeepSeals:N0} · bought today {SupplyToday(c.Id)}/{cfg.Daily}");
         if(funds.Rank<6)ImGui.TextColored(SupplyOrange,"Expert Delivery needs Sergeant Second Class.");
-        ImGui.TextWrapped("Companion selects Hide Gear Set Items and rechecks saved sets before each delivery. Only verified venture rewards from the last 24 hours can qualify from the Armoury Chest.");
+        ImGui.TextWrapped("Auto Ventures only turns in verified rewards from the last 24 hours. Companion selects Hide Gear Set Items and rechecks saved sets before each delivery.");
         ImGui.TextWrapped("Organizer assignments only choose storage destinations. Use Protect to exclude an item from Expert Delivery.");
         if(ImGui.TreeNode("Permissions for this character"))
         {
@@ -702,30 +703,51 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(VentureBusy);
         DrawSupplyReview(c);
         RefreshSupplyPreview(c.Id);
+        if(VentureCombo("Source",ref supplySource,["Verified venture gear","Other bag gear"],190))
+        {
+            supplySelection.Clear();
+            supplyApproved=[];
+        }
+        bool other=supplySource==1;
+        var view=supplyView.Where(p=>other?!p.Verified && p.Bag<=3:p.Verified).ToArray();
+        if(other)ImGui.TextWrapped(cfg.BagGear?
+            "Manual only. Select individual items to turn in. This gear has no current venture receipt.":
+            "Preview only. Manual delivery of other bag gear is off in Delivery permissions.");
+        else if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
         ImGui.BeginDisabled(VS.Review.Contains(c.Id) || !cfg.Enabled || !cfg.Buy || funds.Company==0);
         if(ImGui.SmallButton("Restock to target"))RequestVentures(person,[c],action:SupplyAction.Restock);
         ImGui.EndDisabled();
         MarketHelp("Requires Adaptive and purchase permissions. Uses the configured daily limit and seal reserve.");
-        int count=supplyView.Count(x=>x.Block=="");
+        int count=view.Count(x=>x.Block=="");
         ImGui.BeginDisabled(VS.Review.Contains(c.Id) || !cfg.Deliver || funds.Rank<6 || count==0);
-        SameLineIfFits(170);if(ImGui.SmallButton($"Deliver eligible ({count})"))ImGui.OpenPopup("Confirm hand-in");
+        if(!other)
+        {
+            SameLineIfFits(175);
+            if(ImGui.SmallButton($"Deliver eligible ({count})"))
+            {
+                supplyApproved=view.Where(x=>x.Automatic).ToArray();
+                ImGui.OpenPopup("Confirm hand-in");
+            }
+        }
+        SameLineIfFits(160);ImGui.BeginDisabled(supplySelection.Count==0);
+        if(ImGui.SmallButton("Deliver selected"))
+        {
+            supplyApproved=view.Where(x=>x.Block=="" && supplySelection.Contains(x)).ToArray();
+            if(other)ImGui.OpenPopup("Confirm hand-in");
+            else RequestVentures(person,[c],action:SupplyAction.Delivery);
+        }
+        ImGui.EndDisabled();
         if(ImGui.BeginPopup("Confirm hand-in"))
         {
-            ImGui.TextWrapped($"Submit up to {count} eligible items from this preview? The game cannot undo Expert Delivery.");
+            string source=other?"selected items without venture receipts":"verified venture rewards";
+            ImGui.TextWrapped($"Submit up to {supplyApproved.Length} {source}? The game cannot undo Expert Delivery.");
             if(ImGui.Button("Deliver"))
             {
-                supplyApproved=supplyView.Where(x=>x.Block=="").ToArray();
                 RequestVentures(person,[c],action:SupplyAction.Delivery);ImGui.CloseCurrentPopup();
             }
             ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();ImGui.EndPopup();
         }
-        SameLineIfFits(150);ImGui.BeginDisabled(supplySelection.Count==0);
-        if(ImGui.SmallButton("Deliver selected"))
-        {
-            supplyApproved=supplyView.Where(x=>x.Block=="" && supplySelection.Contains(x.Id)).ToArray();
-            RequestVentures(person,[c],action:SupplyAction.Delivery);
-        }
-        ImGui.EndDisabled();ImGui.EndDisabled();
+        ImGui.EndDisabled();
         if(supplyPriceRequest is {IsCompleted:true} query)
         {
             if(query.IsCompletedSuccessfully)
@@ -736,7 +758,7 @@ public sealed partial class Plugin
             else supplyPriceNext=DateTimeOffset.UtcNow.AddMinutes(1);
             supplyPriceRequest=null;previewRefresh=0;
         }
-        var market=supplyView.Where(x=>x.Market).Select(x=>x.Id).Distinct().Take(40).ToArray();
+        var market=view.Where(x=>x.Market).Select(x=>x.Id).Distinct().Take(40).ToArray();
         if(market.Length>0)
         {
             ImGui.BeginDisabled(supplyPriceRequest!=null || DateTimeOffset.UtcNow<supplyPriceNext);
@@ -754,17 +776,25 @@ public sealed partial class Plugin
                 if(ImGui.SmallButton("Remove · "+SearchItemName(id)+"##"+id)){VS.Protect.Remove(id);ventureDirty=true;previewRefresh=0;}
             ImGui.TreePop();
         }
-        foreach(var p in supplyView)
+        foreach(var p in view)
         {
             ImGui.PushID(p.Bag*100+p.Slot);
-            bool select=supplySelection.Contains(p.Id);
+            bool select=supplySelection.Contains(p);
             ImGui.BeginDisabled(p.Block!="");
-            if(ImGui.Checkbox("##include",ref select)){if(select)supplySelection.Add(p.Id);else supplySelection.Remove(p.Id);}
+            if(ImGui.Checkbox("##include",ref select)){if(select)supplySelection.Add(p);else supplySelection.Remove(p);}
             ImGui.EndDisabled();ImGui.SameLine();
             if(ImGui.SmallButton("Protect")){VS.Protect.Add(p.Id);ventureDirty=true;previewRefresh=0;}
-            ImGui.SameLine();ImGui.TextColored(p.Block==""?SupplyGreen:SupplyYellow,SearchItemName(p.Id)+(p.Bag>3?" · Armoury Chest":"")+" · "+(p.Block==""?"Check at GC":p.Block));
+            ImGui.SameLine();
+            ImGui.TextColored(p.Block==""?SupplyGreen:SupplyYellow,SearchItemName(p.Id)+" · "+(p.Block==""?"Check at GC":p.Block));
             var price=supplyPrices.GetValueOrDefault((Player.HomeWorld.RowId,p.Id));
             MarketHelp((p.Bag>3?"Armoury Chest":$"Bag {p.Bag+1}")+$" · slot {p.Slot+1}\n"+(price==null?"No price checked":$"Median {price.Median:N0} gil · asking {price.Asking:N0} gil"));
+            if(p.Receipt is {} r)
+            {
+                string retainer=VentureReceiptPolicy.RewardRetainer(r,c.Name,ventureBook.History);
+                string origin=(retainer==""?"":retainer+" · ")+(r.Quick?"Quick Exploration":"Venture");
+                ImGui.TextDisabled(origin+" · "+DateTimeOffset.FromUnixTimeSeconds(r.At).ToLocalTime().ToString("dd MMM HH:mm")+
+                    " · "+(p.Bag>3?"Armoury Chest":$"Bag {p.Bag+1}")+$" · slot {p.Slot+1}");
+            }
             ImGui.PopID();
         }
         ImGui.EndDisabled();

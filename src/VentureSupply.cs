@@ -38,13 +38,11 @@ public sealed partial class Plugin
     private string DeliveryWaitReason(string cid,int seals,SupplySettings cfg)
     {
         var preview=SupplyPreview(cid);
-        int ready=preview.Count(p=>p.Block=="");
+        int ready=preview.Count(p=>p.Automatic);
         if(ready>0)return $"{ready} candidates for Expert Delivery";
         int needed=Math.Max(0,cfg.KeepSeals+200-seals);
-        var loot=VS.Loot.GetValueOrDefault(cid);
-        var blocked=preview.FirstOrDefault(p=>loot?.Any(s=>s.Item==p.Id && s.Slot==p.Slot &&
-            s.Bag==p.Bag && s.At>=SupplyNow-86400)==true);
-        string why=blocked!=null?SearchItemName(blocked.Id)+" · "+blocked.Block:"No eligible gear";
+        var blocked=preview.FirstOrDefault(p=>p.Verified);
+        string why=blocked!=null?SearchItemName(blocked.Id)+" · "+blocked.Block:"No eligible venture gear";
         return needed>0?$"{why} · need {needed:N0} more seals for 1 Venture":why;
     }
 
@@ -79,11 +77,11 @@ public sealed partial class Plugin
             seals=funds.Balance,rank=funds.Rank,tokens=VentureTokens(),today=SupplyToday(cid),
             review=VS.ReviewMessage(cid),receipt=receiptReasons.GetValueOrDefault(cid),
             retry=supplyRetry.GetValueOrDefault(cid),emptyCheck=supplyEmpty.Contains(cid),
-            candidates=preview.Count(p=>p.Block==""),
+            candidates=preview.Count(p=>p.Automatic),
             blocks=preview.Where(p=>p.Block!="").GroupBy(p=>p.Block).ToDictionary(g=>g.Key,g=>g.Count()),
             rewards=(VS.Loot.GetValueOrDefault(cid)??[]).Where(s=>s.At>=SupplyNow-86400).TakeLast(30)
-                .Select(s=>new{s.Item,s.At,s.Bag,s.Slot,s.Quick,reason=preview.FirstOrDefault(p=>
-                    p.Bag==s.Bag && p.Slot==s.Slot && p.Id==s.Item)?.Block??"Gear set, moved or unavailable"}).ToArray(),
+                .Select(s=>new{s.Item,s.At,s.Bag,s.Slot,s.Quick,s.Retainer,s.Retired,
+                    reason=s.Retired?"No longer tracked":preview.FirstOrDefault(p=>p.Receipt==s)?.Block??"Gear set or unavailable"}).ToArray(),
             otherReceiptChecks=receiptReasons.Take(30).Select(entry=>new{
                 character=config.SharedRoster?.People.SelectMany(p=>p.Characters).FirstOrDefault(x=>x.Id==entry.Key)?.Name,
                 reason=entry.Value}).ToArray()};

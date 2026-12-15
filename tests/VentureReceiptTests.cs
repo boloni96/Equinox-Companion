@@ -106,8 +106,33 @@ internal static class VentureReceiptTests
         SupplyStamp[] Recover(SyncEvent[] events,long through=0,long elapsed=42000)=>
             VentureReceiptPolicy.RecoverRewards("7","Example",[new("id","Helper",1,100,0,0)],
                 [receipt,sent],events,inventory,through,at+elapsed,"Quick Exploration");
-        Check(Recover([first,added,later]).Single()==new SupplyStamp(123,3208,6,at,true),
+        Check(Recover([first,added,later]).Single()==new SupplyStamp(123,3208,6,at,true,"Helper"),
             "late reward from matching history keeps original time and converts one-based slot");
+        var tracked=new SupplyStamp(123,3208,6,at,true,"Helper");
+        var approved=new SupplyPiece(123,3208,6,"",tracked,false);
+        Check(approved.Automatic && approved.Approves(approved with{Index=2,Seals=100}) &&
+              !approved.Approves(approved with{Receipt=tracked with{At=at+1}}) &&
+              !approved.Approves(approved with{Receipt=null}) &&
+              !approved.Approves(approved with{Block="Expert Delivery exclusion"}),"approval binds to the original reward");
+        var manual=new SupplyPiece(123,0,1,"",null,false);
+        Check(!manual.Automatic && manual.Approves(manual) && !manual.Approves(approved) &&
+            !(approved with{Block="Excluded"}).Automatic && !(approved with{Slot=5}).Automatic,
+            "manual permission cannot add outside gear to an automatic trip");
+        var legacy=JsonSerializer.Deserialize<SupplyStamp>("""{"Item":123,"Bag":3208,"Slot":6,"At":12,"Quick":true}""")!;
+        Check(!legacy.Retired && VentureReceiptPolicy.RewardRetainer(legacy with{At=at},"Example",[receipt])=="Helper" &&
+            VentureReceiptPolicy.RewardRetainer(legacy with{At=at},"Other",[receipt])=="","restore labels only for matching history");
+        var trackedList=new List<SupplyStamp>{tracked};
+        Check(!VentureReceiptPolicy.Reconcile(trackedList,inventory,at+1),"unchanged reward stays valid");
+        Check(VentureReceiptPolicy.Reconcile(trackedList,[],at+2) && trackedList.Single().Retired &&
+            !VentureReceiptPolicy.Reconcile(trackedList,inventory,at+3) && trackedList.Single().Retired,
+            "an observed empty slot cannot pass a receipt on to another copy");
+        trackedList[0]=tracked;
+        Check(VentureReceiptPolicy.Reconcile(trackedList,new(){[(0,1)]=123,[(3208,6)]=123},at+4) &&
+            trackedList.Single().Retired && !(approved with{Receipt=trackedList[0]}).Automatic,
+            "a duplicate from another source retires the old receipt");
+        Check(VentureReceiptPolicy.Reconcile(trackedList,inventory,at+86401) && trackedList.Count==0,
+            "retired records expire after the original window");
+        Console.WriteLine("PASS venture source isolation, retainer labels, invalidated receipts and hand-in rechecks");
         Check(Recover([first,added,later],at).Length==0 && Recover([first,added,later],0,86401).Length==0,
             "one check per return and original 24 hour expiry");
         Check(Recover([first,Snapshot(15,Tab(true))]).Length==0 && Recover([added,later]).Length==0 &&

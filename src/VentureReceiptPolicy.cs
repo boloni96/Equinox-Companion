@@ -176,6 +176,45 @@ internal static class VentureReceiptPolicy
         }
         return found;
     }
+    // Keep invalidated receipts until their original expiry. The history reader
+    // must never restore an old reward after it has been replaced or delivered.
+    internal static bool Reconcile(List<SupplyStamp> receipts,Dictionary<(int Bag,int Slot),uint> live,long now)
+    {
+        bool changed=receipts.RemoveAll(s=>s.At<now-86400)>0;
+        if(!receipts.Any(s=>!s.Retired))return changed;
+        var seen=new HashSet<uint>();
+        var duplicates=new HashSet<uint>();
+        foreach(uint id in live.Values)
+            if(id!=0 && !seen.Add(id))duplicates.Add(id);
+        for(int i=0;i<receipts.Count;i++)
+        {
+            var r=receipts[i];
+            if(r.Retired || r.At<=now && r.Item!=0 && !duplicates.Contains(r.Item) &&
+               live.GetValueOrDefault((r.Bag,r.Slot))==r.Item)continue;
+            receipts[i]=r with{Retired=true};
+            changed=true;
+        }
+        return changed;
+    }
+
+    // Older receipts did not include the retainer name. This lookup supplies a
+    // display label only and can never grant or extend a receipt.
+    internal static string RewardRetainer(SupplyStamp stamp,string character,IEnumerable<VentureLog> history)
+    {
+        if(!string.IsNullOrWhiteSpace(stamp.Retainer))return stamp.Retainer;
+        string found="";
+        foreach(var log in history)
+        {
+            if(log.Character!=character || log.Item!=stamp.Item || log.Quantity!=1 ||
+                log.At<stamp.At-1 || log.At>stamp.At+1)continue;
+            int split=log.Message.IndexOf(" · 1 × ",StringComparison.Ordinal);
+            if(split<=0)continue;
+            if(found!="" && found!=log.Message[..split])return "";
+            found=log.Message[..split];
+        }
+        return found;
+    }
+
     // Storage reports count slots from one. The live inventory counts from zero.
     private static Dictionary<int,uint>? Slots(StorageDetails storage)
     {
@@ -251,7 +290,7 @@ internal static class VentureReceiptPolicy
                 x.Message.StartsWith(retainer[0].Name+" · sent for ",StringComparison.Ordinal)).MaxBy(x=>x.At);
             bool quick=quickName.Length>0 && sent!=null &&
                 sent.Message.StartsWith(retainer[0].Name+" · sent for "+quickName+" · ",StringComparison.Ordinal);
-            result.Add(new(reward.Item,bag,slot,reward.At,quick));
+            result.Add(new(reward.Item,bag,slot,reward.At,quick,retainer[0].Name));
         }
         return result.ToArray();
     }

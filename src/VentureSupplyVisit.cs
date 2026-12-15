@@ -54,7 +54,9 @@ public sealed partial class Plugin
         bool canBuy=cfg.Enabled && cfg.Buy && f.Buy(cfg,balance,SupplyToday(cid))>0;
         bool mayDeliver=cfg.Deliver && rank>=6 && max>balance && (mode==SupplyAction.Delivery ||
             (auto && (VentureSpace()<5 || low && cfg.Buy && SupplyToday(cid)<cfg.Daily && !canBuy)));
-        bool deliver=mayDeliver && SupplyPreview(cid).Any(x=>x.Block=="");
+        SupplyPiece[] approved=mayDeliver?SupplyPreview(cid).Where(live=>
+            auto?live.Automatic:supplyApproved.Any(p=>p.Approves(live))).ToArray():[];
+        bool deliver=approved.Length>0;
         if(!shop)
         {
             // A ready retainer may supply the missing gear. Leave the post-bell check available.
@@ -74,7 +76,7 @@ public sealed partial class Plugin
         supplyEmpty.Remove(cid);
         run.Supplied=true;
         run.Visit=new(gc,after,deliver,f);
-        if(deliver)run.Visit.Approved=mode==SupplyAction.Delivery?supplyApproved:SupplyPreview(cid).Where(x=>x.Block=="").ToArray();
+        if(deliver)run.Visit.Approved=approved;
         run.Visit.To(SupplyPhase.Reach,now);
         run.Go(VStage.Supplies,now,300);
         ventureStatus=run.Target.Name+" · "+(shop?"Starter equipment":deliver?"Expert Delivery":"Restocking Ventures");
@@ -230,7 +232,7 @@ public sealed partial class Plugin
         {
             var sent=v.Piece!;
             if(reward!=null || seals<=v.Seals || SupplySlots() is not {} after || after.ContainsValue(sent.Id))return;
-            VS.Loot.GetValueOrDefault(cid)?.RemoveAll(x=>x.Item==sent.Id);
+            if(VS.Loot.GetValueOrDefault(cid) is {} loot)RefreshReceipts(loot,after,SupplyNow);
             int delta=seals-v.Seals;
             SupplyLog(cid,new(SupplyNow,Seals:delta,FromQuick:sent.Quick?delta:0,Gear:1));
             SupplyVerified(cid);
@@ -267,7 +269,8 @@ public sealed partial class Plugin
             v.FilterVerified=true;
             var candidates=SupplyList(cid);
             if(candidates==null)return;
-            var selected=candidates.FirstOrDefault(x=>v.Approved?.Any(p=>p.Id==x.Id && p.Bag==x.Bag && p.Slot==x.Slot)==true && seals+Math.Ceiling(x.Seals*1.5)<=max);
+            var selected=candidates.FirstOrDefault(x=>v.Approved?.Any(p=>p.Approves(x))==true &&
+                (run.Request.Action==SupplyAction.Delivery || x.Automatic) && seals+Math.Ceiling(x.Seals*1.5)<=max);
             if(selected==null)
             {
                 var control=list->ExpertDeliveryList;

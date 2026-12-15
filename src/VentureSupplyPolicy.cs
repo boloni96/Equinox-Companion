@@ -13,7 +13,16 @@ public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Del
 public sealed record SupplyRecord(long At,int Spent=0,int Bought=0,int Seals=0,int Quick=0,int FromQuick=0,int Gear=0);
 public sealed record SupplyOwner(int Company,int Rank,int Seals,int Max,int[] Levels);
 public sealed record SupplyOverride(uint Original,string Reset,long Timer);
-public sealed record SupplyStamp(uint Item,int Bag,int Slot,long At,bool Quick);
+public sealed record SupplyStamp(uint Item,int Bag,int Slot,long At,bool Quick,string Retainer="",bool Retired=false);
+internal sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,SupplyStamp? Receipt,bool Market,int Index=-1,int Seals=0)
+{
+    public bool Quick=>Receipt?.Quick==true;
+    public bool Verified=>Receipt is {Retired:false} r && r.Item==Id && r.Bag==Bag && r.Slot==Slot;
+    public bool Automatic=>Verified && Block=="";
+    // Approval is for the same drop. A replacement in the same slot needs its own decision.
+    public bool Approves(SupplyPiece live)=>Block=="" && live.Block=="" && Id==live.Id &&
+        Bag==live.Bag && Slot==live.Slot && Receipt==live.Receipt;
+}
 public sealed record SupplyDuration(uint Task,int Level,int Minutes);
 public sealed class VentureSupplies
 {

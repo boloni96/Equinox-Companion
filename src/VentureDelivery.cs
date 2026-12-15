@@ -6,7 +6,6 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,bool Quick,bool Market,int Index=-1,int Seals=0);
     private readonly Dictionary<(uint World,uint Item),MarketSearch.LootPrices> supplyPrices=[];
     private Task<MarketSearch.LootBatch>? supplyPriceRequest;
     private uint supplyPriceWorld;
@@ -29,6 +28,29 @@ public sealed partial class Plugin
     private RewardRead? rewardRead;
     private DateTimeOffset rewardPoll;
     private readonly HashSet<string> supplyEmpty=[];
+    private int rewardInventoryRevision;
+    private ulong rewardInventoryOwner;
+    private DateTimeOffset rewardInventoryNext;
+
+    private void CheckRecordedRewards(DateTimeOffset now)
+    {
+        if(VS.Loot.Count==0 || Player.ContentId==0)return;
+        int revision=System.Threading.Volatile.Read(ref workshopInventoryRevision);
+        if(rewardInventoryOwner==Player.ContentId && revision==rewardInventoryRevision && now<rewardInventoryNext)return;
+        rewardInventoryOwner=Player.ContentId;
+        rewardInventoryRevision=revision;
+        rewardInventoryNext=now.AddSeconds(5);
+        if(CurrentSharedCharacter() is not {} c || c.ContentId!=Player.ContentId.ToString() ||
+            VS.Loot.GetValueOrDefault(c.Id) is not {Count:>0} loot || !loot.Any(s=>!s.Retired) ||
+            SupplySlots() is not {} live)return;
+        RefreshReceipts(loot,live,now.ToUnixTimeSeconds());
+    }
+    private void RefreshReceipts(List<SupplyStamp> loot,Dictionary<(int Bag,int Slot),uint> live,long now)
+    {
+        if(!VentureReceiptPolicy.Reconcile(loot,live,now))return;
+        ventureDirty=true;
+        previewRefresh=0;
+    }
     private void RewardAvailable(string cid)
     {
         previewRefresh=0;
@@ -59,7 +81,7 @@ public sealed partial class Plugin
                 if(reward.At<stamp-86400 || live.GetValueOrDefault((reward.Bag,reward.Slot))!=reward.Item ||
                     live.Values.Count(x=>x==reward.Item)!=1)continue;
                 if(!VS.Loot.TryGetValue(cid,out var loot))VS.Loot[cid]=loot=[];
-                if(loot.Any(s=>s.Item==reward.Item && s.At>=reward.At))continue;
+                if(loot.Any(s=>s.Item==reward.Item && s.At>=reward.At-1))continue;
                 loot.RemoveAll(s=>s.Item==reward.Item);
                 loot.Add(reward);
                 RewardAvailable(cid);
@@ -83,23 +105,22 @@ public sealed partial class Plugin
         rewardPoll=now.AddSeconds(1);
     }
 
-    private void SupplyLoot(VRun run)
+    private void SupplyLoot(VRun run,Dictionary<(int Bag,int Slot),uint>? after)
     {
         string cid=run.Target.Id;
         bool quick=run.Row.Task==VenturePolicy.Quick;
         if(quick)SupplyLog(cid,new(SupplyNow,Quick:1));
-        var after=SupplySlots();
         var before=run.BeforeLoot;
         run.BeforeLoot=null;
         if(after==null || before==null)return;
         if(!VS.Loot.TryGetValue(cid,out var loot))VS.Loot[cid]=loot=[];
-        loot.RemoveAll(s=>s.At<SupplyNow-86400 || after.GetValueOrDefault((s.Bag,s.Slot))!=s.Item);
+        RefreshReceipts(loot,after,SupplyNow);
         foreach(var (id,count) in run.Rewards)
         {
             if(count!=1 || !VentureReceiptPolicy.NewReward(before,after,id,out var location) ||
                DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item || item.EquipSlotCategory.RowId==0)continue;
             loot.RemoveAll(s=>s.Item==id);
-            loot.Add(new(id,location.Bag,location.Slot,SupplyNow,quick));
+            loot.Add(new(id,location.Bag,location.Slot,SupplyNow,quick,run.Row.Name));
             RewardAvailable(cid);
         }
     }
@@ -124,16 +145,18 @@ public sealed partial class Plugin
         var cfg=SupplyFor(cid);
         var ids=SupplySlots();
         var sets=SupplyGearSets();
-        if(ids==null || CurrentSharedCharacter()?.Id!=cid)return pieces;
+        if(ids==null || !Player.IsLoaded || Player.ContentId==0 || CurrentSharedCharacter() is not {} c ||
+            c.Id!=cid || c.ContentId!=Player.ContentId.ToString())return pieces;
         var counts=ids.Values.CountBy(x=>x).ToDictionary(x=>x.Key,x=>x.Value);
         var rewards=VS.Loot.GetValueOrDefault(cid);
         var protection=GearProtections();
         long now=SupplyNow;
+        if(rewards is {Count:>0})RefreshReceipts(rewards,ids,now);
         foreach(var (location,id) in ids)
         {
             if(id==0 || sets?.Contains(id)==true)continue;
             var (bag,index)=location;
-            var stamp=rewards?.FirstOrDefault(x=>x.Item==id && x.Bag==bag && x.Slot==index && x.At>=now-86400 && x.At<=now);
+            var stamp=rewards?.FirstOrDefault(x=>!x.Retired && x.Item==id && x.Bag==bag && x.Slot==index && x.At>=now-86400 && x.At<=now);
             if(bag>3 && stamp==null)continue;
             if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item ||
                 item.EquipSlotCategory.RowId==0)continue;
@@ -149,7 +172,7 @@ public sealed partial class Plugin
                 !item.IsUntradable && cfg.SaleLimit==0?"Marketable":
                 !item.IsUntradable && (price==null || !VentureSupplyPolicy.PriceAllowed(cfg.SaleLimit,price.Median,price.Asking,price.Sales,
                     DateTimeOffset.UtcNow-price.Checked))?"High or unverified market value":"";
-            pieces.Add(new(id,bag,index,reason,stamp?.Quick==true,!item.IsUntradable));
+            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable));
         }
         return pieces;
     }

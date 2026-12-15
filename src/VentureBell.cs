@@ -175,13 +175,27 @@ public sealed partial class Plugin
         VentureCallback(list,4,index,true);
         run.Next=now.AddSeconds(1);
     }
-    private void RecordVentureLoot(VRun run)
+    private bool RecordVentureLoot(VRun run,DateTimeOffset now)
     {
+        var after=SupplySlots();
+        // The task state can update before the item reaches inventory. Stay on this
+        // retainer for a bounded read-only retry. Never repeat the collection click.
+        if(now-run.Started<TimeSpan.FromSeconds(3) && run.BeforeLoot is {} before &&
+            run.Rewards.Any(x=>x.Count==1 && !before.ContainsValue(x.Id) &&
+                (after==null || !after.ContainsValue(x.Id)) &&
+                DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(x.Id) is {} item &&
+                item.EquipSlotCategory.RowId!=0))
+        {
+            ventureStatus=run.Row.Name+" · waiting for venture gear to reach inventory";
+            run.Next=now.AddMilliseconds(200);
+            return false;
+        }
         run.Collected++;
-        SupplyLoot(run);
+        SupplyLoot(run,after);
         foreach(var (id,count) in run.Rewards)
             VentureNote(run.Target.Name,run.Row.Name+" · "+count+" × "+SearchItemName(id),id,count);
         run.Rewards=[];
+        return true;
     }
     private void VentureSkippedOrder(VRun run,VentureRetainer row,string reason)
     {
@@ -366,7 +380,7 @@ public sealed partial class Plugin
         if(run.Stage==VStage.Category && run.Row.Task!=0)
         {
             if(SellerAddon("RetainerTaskResult")!=null || active->VentureId!=0 || !RetrieverActive(run.Retainer))return;
-            RecordVentureLoot(run);
+            if(!RecordVentureLoot(run,now))return;
             if(run.Order.Mode==VentureMode.Repeat && run.Row.Task!=0 && (run.Row.Task!=VenturePolicy.Quick ||
                 VS.Overrides.GetValueOrDefault(run.Id)?.Timer!=run.Row.Return))
             {
@@ -408,7 +422,7 @@ public sealed partial class Plugin
                 run.Go(VStage.Verify,now);break;
             case VStage.Verify:
                 if(active->VentureId!=task.Id || active->VentureComplete<=stamp || active->VentureComplete==run.Row.Return)return;
-                if(run.Row.Task!=0)RecordVentureLoot(run);
+                if(run.Row.Task!=0 && !RecordVentureLoot(run,now))return;
                 SupplyDispatch(run,task,active->VentureComplete,stamp);
                 if(run.Original==null && run.Order==VOrder(run.Id) && (run.Plan==null || VPlan(run.Order.Plan)?.Version==run.Plan.Version))
                 {

@@ -134,7 +134,7 @@ public sealed partial class Plugin
                 var funds=SupplyFunds();
                 if(funds.Company>0 && funds.Rank>0 && funds.Max>0 &&
                     (live.Buy(cfg,funds.Balance,SupplyToday(cid))>0 ||
-                     cfg.Deliver && funds.Rank>=6 && funds.Balance<funds.Max && SupplyPreview(cid).Any(p=>p.Block=="")))return true;
+                     cfg.Deliver && funds.Rank>=6 && funds.Balance<funds.Max && SupplyPreview(cid).Any(p=>p.Automatic)))return true;
             }
         }
         foreach(var row in data.Rows)
@@ -305,6 +305,8 @@ public sealed partial class Plugin
             bool bell=Player.IsLoaded && Conditions[ConditionFlag.OccupiedSummoningBell];
             bool list=bell && VisibleFollowAddon("RetainerList");
             bool available=Player.IsLoaded && character==Player.ContentId && (now>=characterReadyAt || list);
+            if(available && !Conditions[ConditionFlag.BetweenAreas] && !Conditions[ConditionFlag.LoggingOut])
+                CheckRecordedRewards(now);
             if(ventureObservation.Due(available?Player.ContentId:0,bell,list,now))
             {
                 var current=CurrentSharedCharacter();
