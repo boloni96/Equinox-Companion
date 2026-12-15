@@ -51,10 +51,12 @@ public sealed partial class Plugin
         var f=roster==null?default:Forecast(cid,roster with{Tokens=VentureTokens()});
         bool shop=mode==SupplyAction.Shop;
         bool low=f.Below(cfg.Restock);
-        if(auto && !low && VentureSpace()>=5)return false;
-        bool canBuy=cfg.Enabled && cfg.Buy && f.Buy(cfg,balance,SupplyToday(cid))>0;
+        bool tight=auto && VentureSpace()<5;
+        if(auto && !low && !tight)return false;
+        int today=SupplyToday(cid);
+        bool canBuy=f.Buy(cfg,balance,today)>0;
         bool mayDeliver=cfg.Deliver && rank>=6 && max>balance && (mode==SupplyAction.Delivery ||
-            (auto && (VentureSpace()<5 || low && cfg.Buy && SupplyToday(cid)<cfg.Daily && !canBuy)));
+            tight || auto && f.NeedsDeliveryForRestock(cfg,balance,today,VS.Recovering.Contains(cid)));
         SupplyPiece[] approved=mayDeliver?SupplyPreview(cid).Where(live=>
             auto?live.Automatic:supplyApproved.Any(p=>p.Approves(live))).ToArray():[];
         bool deliver=approved.Length>0;
@@ -75,6 +77,8 @@ public sealed partial class Plugin
             if(needed.Any(x=>x.Missing>starterQuote.GetValueOrDefault(x.Item)))return Skip("Starter list changed. Review the new cost.");
         }
         supplyEmpty.Remove(cid);
+        if(auto && deliver && canBuy && !tight)
+            VentureNote(run.Target.Name,$"Recovery · checking {approved.Length} verified venture rewards before restocking · {balance:N0} seals, {cfg.KeepSeals:N0} protected");
         run.Supplied=true;
         run.Visit=new(gc,after,deliver,f);
         if(deliver)run.Visit.Approved=approved;

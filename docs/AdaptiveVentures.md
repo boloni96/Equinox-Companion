@@ -26,6 +26,8 @@ The estimate is based on normal enabled work. A targeted assignment costs one Ve
 
 Company Seal purchases cost 200 seals each. Defaults keep 10,000 seals and limit purchases to 99 per batch and 500 per character per UTC day. Other currencies are never spent. Travel and starter gear can cost gil. The market lookup never buys gear.
 
+During Recovery, a full Auto Ventures run below the restock threshold checks verified rewards at Expert Delivery before shopping if the available seals cannot cover the return to saved plans. Companion counts all affordable batches up to the remaining daily allowance. If no gear qualifies, it can still buy a partial restock. After delivery it uses the updated seal balance and keeps the configured reserve. The manual **Restock to target** button only buys Ventures.
+
 ## Recovery and protection
 
 - Temporary helpers are chosen from unlocked, eligible Repeat and Saved plan retainers. Combat gets first preference. A helper keeps its class. A saved plan holds its position while the temporary assignment runs. Changes to the saved work take priority.

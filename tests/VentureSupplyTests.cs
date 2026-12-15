@@ -26,6 +26,38 @@ internal static class VentureSupplyTests
         Test((f with{Tokens=358}).Buy(cfg,90000,0)==2 && (f with{Tokens=361}).Buy(cfg,90000,0)==0 &&
             (f with{Tokens=0}).Buy(cfg,12000,0)==10 && (f with{Unknown=1}).Buy(cfg,90000,0)==0,"target and unknown");
         Test(f.Buy(new(),90000,0)==0 && !new SupplySettings(Recover:10).Valid(),"opt-in only");
+        // A partial purchase used to suppress all deliveries for the entire visit.
+        var recovery=new SupplyForecast(16,16,10,0);
+        var reserve=cfg with{KeepSeals=100};
+        Test(recovery.Buy(reserve,3105,0)==15 &&
+            recovery.NeedsDeliveryForRestock(reserve,3105,0,false) &&
+            recovery.Buy(reserve,3105+2039+2029,0)==35,
+            "check eligible drops on entry even if a small purchase is possible");
+        var afterPurchase=recovery with{Tokens=31};
+        Test(afterPurchase.NeedsDeliveryForRestock(reserve,105,15,true) && afterPurchase.Buy(reserve,105,15)==0 &&
+            afterPurchase.Buy(reserve,105+2039+2029,15)==20 &&
+            afterPurchase.Buy(cfg,105+2039+2029,15)==0,"fresh seals after delivery and exact configured reserve");
+        var sustained=recovery with{Tokens=80};
+        Test(!sustained.NeedsDeliveryForRestock(reserve,3105,0,false) &&
+            sustained.NeedsDeliveryForRestock(reserve,3105,0,true) &&
+            sustained.NeedsDeliveryForRestock(reserve,100+48*200-1,0,true) &&
+            !sustained.NeedsDeliveryForRestock(reserve,100+48*200,0,true),
+            "recovery persists to the restore threshold while ordinary restocks use seals first");
+        Test(recovery.Buy(reserve,22500,0)==99 &&
+            !recovery.NeedsDeliveryForRestock(reserve,22500,0,true) &&
+            !recovery.NeedsDeliveryForRestock(reserve,3105,485,true) &&
+            recovery.NeedsDeliveryForRestock(reserve,3105,484,true) &&
+            !recovery.NeedsDeliveryForRestock(reserve,105,500,true),
+            "no extra delivery just because the batch or daily limit constrains purchases");
+        Test(!recovery.NeedsDeliveryForRestock(reserve with{Deliver=false},3105,0,true) &&
+            !recovery.NeedsDeliveryForRestock(reserve with{Buy=false},3105,0,true) &&
+            !recovery.NeedsDeliveryForRestock(reserve with{Enabled=false},3105,0,true) &&
+            !recovery.NeedsDeliveryForRestock(reserve with{Assist=false},3105,0,true) &&
+            !(recovery with{Unknown=1}).NeedsDeliveryForRestock(reserve,105,0,true) &&
+            !(recovery with{Tokens=128}).NeedsDeliveryForRestock(reserve,105,0,true) &&
+            sustained.NeedsDeliveryForRestock(reserve,299,0,false),
+            "respect permissions and known demand, keep normal delivery when a purchase is impossible");
+        Console.WriteLine("PASS Recovery checks delivery before a partial restock and respects seal and purchase limits");
         var plan=new VenturePlan([new(1,3),new(395,1)],VentureEnd.Restart,"r");
         (int,int) Terms(uint id)=>id==395?(2,60):(1,40);
         Test(Math.Abs(VentureSupplyPolicy.PlanRate(plan,0,1440,Terms)-5d/3)<1e-7,"time-weighted mixed plan");

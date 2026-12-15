@@ -156,13 +156,14 @@ public sealed partial class Plugin
                             if(SupplyToday(c.Id)>=s.Daily)ImGui.TextWrapped("Daily purchase limit reached.");
                             else if(supplyRetry.GetValueOrDefault(c.Id)>DateTimeOffset.UtcNow && !supplyEmpty.Contains(c.Id))
                                 ImGui.TextWrapped("Supply checks resume after "+supplyRetry[c.Id].ToLocalTime().ToString("HH:mm")+".");
-                            else if(first>0)
+                            else if(f.NeedsDeliveryForRestock(s,owner.Seals,SupplyToday(c.Id),VS.Recovering.Contains(c.Id)))
                             {
                                 RefreshSupplyPreview(c.Id);
                                 int eligible=supplyView.Count(p=>p.Automatic);
                                 int blocked=supplyView.Count(p=>p.Block=="Armoury rewards off");
-                                ImGui.TextWrapped(eligible>0?$"Next full run · {eligible} pieces to check at Expert Delivery.":
-                                    "No eligible gear yet. See Expert Delivery for exclusions.");
+                                ImGui.TextWrapped(eligible>0?$"Next full run · check {eligible} verified pieces at Expert Delivery before buying Ventures.":
+                                    first>0?"No eligible gear yet. See Expert Delivery for exclusions.":
+                                    "No eligible gear yet. Companion can still buy Ventures with available seals.");
                                 if(blocked>0)ImGui.TextColored(SupplyYellow,$"{blocked} verified drops · Armoury Chest permission off");
                             }
                         }

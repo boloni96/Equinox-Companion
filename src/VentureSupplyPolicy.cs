@@ -113,6 +113,16 @@ internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active
     public bool Below(int hours)=>Known && Tokens<For(hours);
     public bool Recovery(SupplySettings s,bool prior)=>s.Enabled && s.Assist && Below(prior?s.Resume:s.Recover);
     public bool CanSpend(SupplySettings s,int cost)=>Tokens>=cost && (!s.Enabled || !Known || Tokens-cost>=For(s.Reserve));
+    public bool NeedsDeliveryForRestock(SupplySettings s,int seals,int today,bool recovering)
+    {
+        if(!s.Enabled || !s.Deliver || !s.Buy || !s.Valid() || !Below(s.Restock) ||
+           seals<0 || today<0 || today>=s.Daily)return false;
+        // One shop visit can buy several batches. Only a shortage of spendable
+        // seals can be fixed by turning in gear, never a batch or daily limit.
+        int affordable=Math.Max(0,seals-s.KeepSeals)/200;
+        if(affordable==0)return true;
+        return Recovery(s,recovering) && affordable<Math.Min(For(s.Resume)-Tokens,s.Daily-today);
+    }
     public int Buy(SupplySettings s,int seals,int today)
     {
         if(!Known || !s.Valid() || !s.Buy || !s.Enabled || seals<=s.KeepSeals || today<0)return 0;
