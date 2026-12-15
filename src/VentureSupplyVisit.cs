@@ -15,7 +15,7 @@ public sealed partial class Plugin
     {
         public readonly int Company=company;
         public readonly bool After=after;
-        public bool Delivery=delivery,Teleported,Shard,Tab,Rank,Category,Asked;
+        public bool Delivery=delivery,Teleported,Shard,Tab,Rank,Category,Asked,FilterRequested,FilterVerified;
         public SupplyForecast Forecast=forecast;
         public int Before,Seals,Amount,Delivered,Scroll;
         public uint ShopItem;
@@ -56,7 +56,9 @@ public sealed partial class Plugin
         bool deliver=mayDeliver && SupplyPreview(cid).Any(x=>x.Block=="");
         if(!shop)
         {
-            if(auto && !deliver && !canBuy && !after && (f.Tokens>f.For(cfg.Reserve) || f.Tokens==0 && roster?.Rows.Any(r=>r.Task>0 && r.Return<=SupplyNow)==true))return false;
+            // A ready retainer may supply the missing gear. Leave the post-bell check available.
+            if(auto && !deliver && !canBuy && !after && (f.Tokens>f.For(cfg.Reserve) ||
+                roster?.Rows.Any(r=>r.Task>0 && r.Return<=SupplyNow && VOrder(VK(cid,r)).Enabled)==true))return false;
             if(gc==0 || rank==0 || max<=0)return Skip("Grand Company balance unavailable");
             if(!deliver && (mode==SupplyAction.Delivery || !canBuy || auto && !low))
                 return Skip("No eligible delivery or purchase within limits");
@@ -222,7 +224,7 @@ public sealed partial class Plugin
         if(v.Phase==SupplyPhase.Delivered)
         {
             var sent=v.Piece!;
-            if(reward!=null || seals<=v.Seals || SupplySlots() is not {Length:140} after || after.Contains(sent.Id))return;
+            if(reward!=null || seals<=v.Seals || SupplySlots() is not {} after || after.ContainsValue(sent.Id))return;
             VS.Loot.GetValueOrDefault(cid)?.RemoveAll(x=>x.Item==sent.Id);
             int delta=seals-v.Seals;
             SupplyLog(cid,new(SupplyNow,Seals:delta,FromQuick:sent.Quick?delta:0,Gear:1));
@@ -241,6 +243,23 @@ public sealed partial class Plugin
                 return;
             }
             if(now-v.Changed<TimeSpan.FromMilliseconds(800))return;
+            int filter=GearSetFilter(list,out bool filtered);
+            if(!filtered)
+            {
+                if(v.FilterVerified || now-v.Changed>TimeSpan.FromSeconds(6))
+                {
+                    StopVentures("Could not verify Hide Gear Set Items. Remaining gear kept.",true);return;
+                }
+                if(filter>=0 && !v.FilterRequested)
+                {
+                    v.FilterRequested=true;
+                    v.Changed=now;
+                    VentureCallback(&list->AtkUnitBase,5,filter,true);
+                    run.Next=now.AddMilliseconds(900);
+                }
+                return;
+            }
+            v.FilterVerified=true;
             var candidates=SupplyList(cid);
             if(candidates==null)return;
             var selected=candidates.FirstOrDefault(x=>v.Approved?.Any(p=>p.Id==x.Id && p.Bag==x.Bag && p.Slot==x.Slot)==true && seals+Math.Ceiling(x.Seals*1.5)<=max);

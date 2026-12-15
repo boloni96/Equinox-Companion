@@ -149,7 +149,7 @@ public sealed partial class Plugin
         }
         // A purchase is a change in NQ ownership, independent of whether the
         // new slot is eligible to equip. Include automatic Armoury Chest deposits.
-        int held=inv->GetInventoryItemCount(offer.Item,false,false,true);
+        int held=GearCount(offer.Item);
         uint gil=inv->GetGil();
         if(b.Phase==VentureGearPhase.Receipt)
         {
@@ -199,7 +199,7 @@ public sealed partial class Plugin
         if(held<0 || held<b.Expected[offer.Item])return;
         b.Wallet=gil;b.Count=held;
         b.ReceiptStatus=$"{SearchItemName(offer.Item)} · waiting for +1 item and {offer.Price:N0} gil";
-        SupplyPending(cid,$"Buy 1 × {SearchItemName(offer.Item)} for {offer.Price:N0} gil · {gil:N0} gil before purchase",vendor:true);
+        StartVendorReview(cid,offer.Item,offer.Price,gil,held,true);
         b.To(VentureGearPhase.Receipt,now);
         var args=stackalloc AtkValue[3];
         args[0]=new(){Type=AtkValueType.Int,Int=0};args[1]=new(){Type=AtkValueType.Int,Int=match};args[2]=new(){Type=AtkValueType.Int,Int=1};

@@ -152,10 +152,10 @@ public sealed partial class Plugin
             if(index>=0 && FleetChoiceEnabled(menu,index)!=false){SelectTravelChoice(menu,index);run.Next=now.AddSeconds(1);}
             return;
         }
-        int gil=InventoryManager.Instance()->GetInventoryItemCount(1);
+        int gil=checked((int)InventoryManager.Instance()->GetGil());
         if(v.Phase==SupplyPhase.StarterReceipt)
         {
-            if(gil==v.Seals-v.Amount && StarterSlots(v.ShopItem).Count==v.Before+1)
+            if(VentureGearPolicy.Receipt(v.Seals,gil,v.Amount,v.Before,GearCount(v.ShopItem)))
             {
                 SupplyVerified(cid);
                 starterQuote[v.ShopItem]=Math.Max(0,starterQuote.GetValueOrDefault(v.ShopItem)-1);
@@ -163,12 +163,10 @@ public sealed partial class Plugin
                 v.To(SupplyPhase.Exit,now);v.Asked=false;return;
             }
             var yes=(AddonSelectYesno*)SellerAddon("SelectYesno");
-            if(yes!=null && !v.Asked && gil==v.Seals && yes->PromptText!=null)
+            if(yes!=null && !v.Asked && gil==v.Seals && GearCount(v.ShopItem)==v.Before && yes->PromptText!=null)
             {
                 var question=TravelMenuText(yes->PromptText->NodeText.StringPtr)??"";
-                if(!question.Contains(ExchangeItemName(v.ShopItem),StringComparison.OrdinalIgnoreCase) ||
-                    !question.Contains(v.Amount+" gil",StringComparison.OrdinalIgnoreCase) ||
-                    !question.StartsWith("Purchase ",StringComparison.OrdinalIgnoreCase))
+                if(!VentureGearPolicy.Prompt(question,ExchangeItemName(v.ShopItem),v.Amount))
                     throw new InvalidOperationException("Starter purchase differs. Check the game prompt.");
                 if(VentureClick(&yes->AtkUnitBase,yes->YesButton))v.Asked=true;
             }
@@ -181,9 +179,10 @@ public sealed partial class Plugin
         for(int i=0;i<count;i++)
         {
             if(!ShopUInt(shop,441+i,out var item)||item!=need.Item || !ShopUInt(shop,75+i,out var price)||price!=need.Price)continue;
-            v.Seals=gil;v.Amount=need.Price;v.Before=need.Owned;v.Asked=false;
+            v.Seals=gil;v.Amount=need.Price;v.Before=GearCount(need.Item);v.Asked=false;
+            if(v.Before<0)return;
             v.To(SupplyPhase.StarterReceipt,now);
-            SupplyPending(cid,$"Buy 1 × {SearchItemName(need.Item)} for {need.Price:N0} gil · {gil:N0} gil before purchase",vendor:true);
+            StartVendorReview(cid,need.Item,need.Price,gil,v.Before,false);
             var args=stackalloc AtkValue[3];
             for(int j=0;j<3;j++)args[j]=new(){Type=AtkValueType.Int,Int=j==0?0:j==1?i:1};
             shop->FireCallback(3,args,true);return;

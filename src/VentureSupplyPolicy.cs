@@ -4,7 +4,7 @@ namespace EquinoxCompanion;
 public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Deliver=false,
     bool Assist=true, int Target=24, int Restock=8, int Recover=4, int Resume=8, int Reserve=1,
     int KeepSeals=10000, int Batch=99, int Daily=500, int Helpers=10, bool BagGear=false,
-    int SaleLimit=0)
+    int SaleLimit=0, bool ArmouryRewards=false)
 {
     public bool Valid() => Reserve>=0 && Reserve<Recover && Recover<=Restock && Recover<Resume
         && Math.Max(Restock,Resume)<=Target && Target<=168 && KeepSeals is >=0 and <=100000
@@ -33,6 +33,7 @@ public sealed class VentureSupplies
     public HashSet<string> Review {get;set;}=[];
     public Dictionary<string,string> ReviewDetails {get;set;}=[];
     public HashSet<string> VendorReviews {get;set;}=[];
+    public Dictionary<string,VenturePurchase> PendingPurchases {get;set;}=[];
     public Dictionary<string,string> PendingFits {get;set;}=[];
     public Dictionary<string,VentureBellResult> BellResults {get;set;}=[];
     public HashSet<string> VentureQuestNeeded {get;set;}=[];
@@ -46,11 +47,12 @@ public sealed class VentureSupplies
         Timings=new(Timings), Ledger=Ledger.ToDictionary(x=>x.Key,x=>new List<SupplyRecord>(x.Value)),
         Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
         ReviewDetails=new(ReviewDetails), VendorReviews=new(VendorReviews), PendingFits=new(PendingFits),
+        PendingPurchases=new(PendingPurchases),
         VentureQuestNeeded=new(VentureQuestNeeded),
         GearRules=new(GearRules), GearBills=new(GearBills), GearReports=new(GearReports)
     };
 
-    // Older saves have only the hold. Missing details never authorize a second transaction.
+    // Legacy holds require independent evidence. They never authorize another purchase.
     internal string ReviewMessage(string cid)
     {
         if(!Review.Contains(cid))return "";
@@ -70,6 +72,7 @@ public sealed class VentureSupplies
         Review.Remove(cid);
         ReviewDetails.Remove(cid);
         VendorReviews.Remove(cid);
+        PendingPurchases.Remove(cid);
         PendingFits.Remove(cid);
     }
     // A fresh check may use stock already in bags during a purchase or legacy hold.
@@ -82,9 +85,10 @@ public sealed class VentureSupplies
         PendingFits.Add(cid,action);
     }
     internal (SharedCharacter[] Ready,SharedCharacter[] Held) SplitPreparation(IEnumerable<SharedCharacter> selected,
-        Func<SharedCharacter,bool>? hasIdleTarget=null)
+        Func<SharedCharacter,bool>? hasIdleTarget=null,Func<SharedCharacter,bool>? canCheck=null)
     {
-        var groups=selected.ToLookup(c=>Review.Contains(c.Id) && !(CanFitOwned(c.Id) && hasIdleTarget?.Invoke(c)==true));
+        var groups=selected.ToLookup(c=>Review.Contains(c.Id) && canCheck?.Invoke(c)!=true &&
+            !(CanFitOwned(c.Id) && hasIdleTarget?.Invoke(c)==true));
         return (groups[false].ToArray(),groups[true].ToArray());
     }
 }

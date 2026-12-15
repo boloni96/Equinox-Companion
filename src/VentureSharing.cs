@@ -98,6 +98,7 @@ public sealed partial class Plugin
             venturePoll=default;ventureObservation.Reset();
             ventureImport=null;
             ventureRetry.Clear();ventureVerifyRetry.Clear();gearCooldown.Clear();supplyRetry.Clear();ClearSupplyView();
+            receiptRetry.Clear();priorReceipts.Clear();receiptPoll=default;
             ClearVentureSelection();
             if(key.Length==0)return;
             var hash=MarketHistorySharing.Hash(key);

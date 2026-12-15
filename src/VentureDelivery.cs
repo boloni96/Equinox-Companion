@@ -11,16 +11,17 @@ public sealed partial class Plugin
     private Task<MarketSearch.LootBatch>? supplyPriceRequest;
     private uint supplyPriceWorld;
     private DateTimeOffset supplyPriceNext;
-    private static unsafe uint[] SupplySlots()
+    private static unsafe Dictionary<(int Bag,int Slot),uint>? SupplySlots()
     {
         var inv=InventoryManager.Instance();
-        if(inv==null)return [];
-        uint[] ids=new uint[140];
-        for(int i=0;i<4;i++)
+        if(inv==null)return null;
+        var ids=new Dictionary<(int Bag,int Slot),uint>(640);
+        foreach(var type in GearBags)
         {
-            var bag=inv->GetInventoryContainer((InventoryType)i);
-            if(bag==null || !bag->IsLoaded || bag->Size!=35 || bag->Items==null)return [];
-            for(int j=0;j<35;j++)ids[i*35+j]=bag->Items[j].ItemId;
+            var bag=inv->GetInventoryContainer(type);
+            if(bag==null || !bag->IsLoaded || bag->Size is <1 or >100 || bag->Items==null ||
+               (int)type<4 && bag->Size!=35)return null;
+            for(int j=0;j<bag->Size;j++)ids[((int)type,j)]=bag->Items[j].ItemId;
         }
         return ids;
     }
@@ -30,20 +31,20 @@ public sealed partial class Plugin
         bool quick=run.Row.Task==VenturePolicy.Quick;
         if(quick)SupplyLog(cid,new(SupplyNow,Quick:1));
         var after=SupplySlots();
-        if(after.Length!=140 || run.BeforeLoot.Length!=140)return;
+        var before=run.BeforeLoot;
+        run.BeforeLoot=null;
+        if(after==null || before==null)return;
         if(!VS.Loot.TryGetValue(cid,out var loot))VS.Loot[cid]=loot=[];
-        loot.RemoveAll(s=>s.At<SupplyNow-86400 || s.Bag is <0 or >3 || s.Slot is <0 or >34 || after[s.Bag*35+s.Slot]!=s.Item);
+        loot.RemoveAll(s=>s.At<SupplyNow-86400 || after.GetValueOrDefault((s.Bag,s.Slot))!=s.Item);
         foreach(var (id,count) in run.Rewards)
         {
-            if(count!=1 || run.BeforeLoot.Contains(id) || after.Count(x=>x==id)!=1 ||
+            if(count!=1 || !VentureReceiptPolicy.NewReward(before,after,id,out var location) ||
                DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item || item.EquipSlotCategory.RowId==0)continue;
-            int index=Array.IndexOf(after,id);
-            if(index<0 || run.BeforeLoot[index]!=0)continue;
             loot.RemoveAll(s=>s.Item==id);
-            loot.Add(new(id,index/35,index%35,SupplyNow,quick));
+            loot.Add(new(id,location.Bag,location.Slot,SupplyNow,quick));
+            previewRefresh=0;
             ventureDirty=true;
         }
-        run.BeforeLoot=[];
     }
     private static unsafe HashSet<uint>? SupplyGearSets()
     {
@@ -75,28 +76,48 @@ public sealed partial class Plugin
         var cfg=SupplyFor(cid);
         var ids=SupplySlots();
         var sets=SupplyGearSets();
-        if(ids.Length!=140 || CurrentSharedCharacter()?.Id!=cid)return pieces;
-        var counts=ids.CountBy(x=>x).ToDictionary(x=>x.Key,x=>x.Value);
+        if(ids==null || CurrentSharedCharacter()?.Id!=cid)return pieces;
+        var counts=ids.Values.CountBy(x=>x).ToDictionary(x=>x.Key,x=>x.Value);
         var rewards=VS.Loot.GetValueOrDefault(cid);
-        for(int i=0;i<ids.Length;i++)
+        long now=SupplyNow;
+        foreach(var (location,id) in ids)
         {
-            uint id=ids[i];
-            if(id==0 || DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item ||
+            if(id==0 || sets?.Contains(id)==true)continue;
+            var (bag,index)=location;
+            var stamp=rewards?.FirstOrDefault(x=>x.Item==id && x.Bag==bag && x.Slot==index && x.At>=now-86400 && x.At<=now);
+            if(bag>3 && stamp==null)continue;
+            if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item ||
                 item.EquipSlotCategory.RowId==0)continue;
-            var slot=InventoryManager.Instance()->GetInventoryContainer((InventoryType)(i/35))->GetInventorySlot(i%35);
-            var stamp=rewards?.FirstOrDefault(x=>x.Item==id && x.Bag==i/35 && x.Slot==i%35 && x.At>=SupplyNow-86400);
+            var slot=InventoryManager.Instance()->GetInventoryContainer((InventoryType)bag)->GetInventorySlot(index);
             var price=supplyPrices.GetValueOrDefault((Player.HomeWorld.RowId,id));
-            string reason=sets==null?"Gear sets unavailable":sets.Contains(id)?"Gear set":
+            string reason=sets==null?"Gear sets unavailable":
                 SupplyReserved(id)?"Protected / Organizer":counts[id]!=1?"Duplicate copies":
                 item.Rarity is <2 or >3 || item.IsCollectable?"Rarity / collectible":
                 !PlainPiece(slot)?"HQ, worn, dyed, melded or special":
-                !cfg.BagGear && stamp==null?"No verified venture receipt":
+                !VentureReceiptPolicy.EligibleSource(cfg,bag,stamp!=null)?
+                    (bag>3?"Armoury rewards off":"No verified venture receipt"):
                 !item.IsUntradable && cfg.SaleLimit==0?"Marketable":
                 !item.IsUntradable && (price==null || !VentureSupplyPolicy.PriceAllowed(cfg.SaleLimit,price.Median,price.Asking,price.Sales,
                     DateTimeOffset.UtcNow-price.Checked))?"High or unverified market value":"";
-            pieces.Add(new(id,i/35,i%35,reason,stamp?.Quick==true,!item.IsUntradable));
+            pieces.Add(new(id,bag,index,reason,stamp?.Quick==true,!item.IsUntradable));
         }
         return pieces;
+    }
+
+    // Find the localized entry instead of assuming the order of the three filters.
+    private unsafe int GearSetFilter(AddonGrandCompanySupplyList* list,out bool selected)
+    {
+        selected=false;
+        if(list==null || !list->AtkUnitBase.IsReady || list->SelectedTab!=2)return -1;
+        var drop=list->FilterDropdown;
+        if(drop==null || drop->IsOpen || drop->List==null || drop->List->GetItemCount() is not 3)return -1;
+        string target=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRowOrDefault(4618)?.Text.ToString()??"";
+        string[] labels=new string[3];
+        for(int i=0;i<3;i++)labels[i]=TravelMenuText(drop->List->GetItemLabel(i).Value)??"";
+        int index=VentureReceiptPolicy.FilterIndex(labels,target);
+        if(index<0 || drop->List->GetItemDisabledState(index))return -1;
+        selected=drop->GetSelectedItemIndex()==index;
+        return index;
     }
 
     // Only entries also offered by the current Expert Delivery list qualify.
@@ -105,7 +126,7 @@ public sealed partial class Plugin
     {
         var list=(AddonGrandCompanySupplyList*)SellerAddon("GrandCompanySupplyList");
         var agent=AgentGrandCompanySupply.Instance();
-        if(list==null || list->SelectedTab!=2 || agent==null || agent->ItemArray==null ||
+        if(GearSetFilter(list,out bool filtered)<0 || !filtered || agent==null || agent->ItemArray==null ||
            agent->NumItems is <0 or >600 || !ShopUInt(&list->AtkUnitBase,6,out uint count) || count>500)return null;
         var result=new List<SupplyPiece>();
         if(count==0)return result;
@@ -113,7 +134,7 @@ public sealed partial class Plugin
         for(int i=11;i<agent->NumItems;i++)
         {
             ref var entry=ref agent->ItemArray[i];
-            if(!eligible.TryGetValue(entry.ItemId,out var p) || entry.ItemLocation!=1 || (int)entry.Inventory!=p.Bag ||
+            if(!eligible.TryGetValue(entry.ItemId,out var p) || entry.ItemLocation!=(p.Bag>3?2:1) || (int)entry.Inventory!=p.Bag ||
                 entry.Slot!=p.Slot || entry.IsHighQuality || entry.IsArmouryGearsetItem || entry.SealReward is <=0 or >10000)continue;
             // Filters/sorting differ by client. Use the exact displayed row name, never the inventory sort order.
             var control=list->ExpertDeliveryList;

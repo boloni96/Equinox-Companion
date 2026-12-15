@@ -58,7 +58,7 @@ public sealed partial class Plugin
         public SupplyForecast? Forecast;
         public readonly HashSet<string> Helpers=[];
         public VentureInfo? Original;
-        public uint[] BeforeLoot=[];
+        public Dictionary<(int Bag,int Slot),uint>? BeforeLoot;
         public SupplyVisit? Visit;
         public bool Supplied,PublicBell;
         public int PrepStage,PrepJob;
@@ -112,18 +112,31 @@ public sealed partial class Plugin
         VentureSelection.VerifyAtBell(directory.For(cid),r=>VOrder(VK(cid,r)),
             r=>watch && ventureVerifyRetry.GetValueOrDefault(VK(cid,r))>now);
 
-    private bool VentureDue(string cid,DateTimeOffset now,bool group,bool automatic,bool verify)
+    private bool VentureDue(string cid,DateTimeOffset now,bool group,bool automatic,bool verify,bool joint=false)
     {
         if(VS.BellResults.ContainsKey(cid) || automatic && VS.VentureQuestNeeded.Contains(cid))return false;
         if(automatic && ventureRetry.GetValueOrDefault(cid)>now)return false;
         if(verify)return true;
         if(VSnapshot(cid) is not {} data)return false;
+        if(ReceiptDue(cid,now) && data.Rows.Any(r=>VOrder(VK(cid,r)).Enabled))return true;
         var times=new List<long>();
         var cfg=SupplyFor(cid);
         var forecast=cfg.Enabled?Forecast(cid,data):default;
         bool canSupply=cfg.Enabled && cfg.Buy && forecast.Below(cfg.Restock) && !VS.Review.Contains(cid)
             && supplyRetry.GetValueOrDefault(cid)<=now;
         if(canSupply && data.Tokens<=forecast.For(cfg.Reserve) && forecast.Active>0)return true;
+        if(canSupply && !joint && !group && Player.IsLoaded && Player.CurrentWorld.RowId==Player.HomeWorld.RowId &&
+           CurrentSharedCharacter()?.Id==cid && !Conditions[ConditionFlag.OccupiedSummoningBell])
+        {
+            var live=forecast with{Tokens=VentureTokens()};
+            if(live.Below(cfg.Restock) && live.Recovery(cfg,VS.Recovering.Contains(cid)) && SupplyToday(cid)<cfg.Daily)
+            {
+                var funds=SupplyFunds();
+                if(funds.Company>0 && funds.Rank>0 && funds.Max>0 &&
+                    (live.Buy(cfg,funds.Balance,SupplyToday(cid))>0 ||
+                     cfg.Deliver && funds.Rank>=6 && funds.Balance<funds.Max && SupplyPreview(cid).Any(p=>p.Block=="")))return true;
+            }
+        }
         foreach(var row in data.Rows)
         {
             string id=VK(cid,row);
@@ -176,7 +189,7 @@ public sealed partial class Plugin
         SharedCharacter[] held=[];
         if(request.Action==SupplyAction.Prepare)
         {
-            (candidates,held)=VS.SplitPreparation(candidates,HasIdleGearTarget);
+            (candidates,held)=VS.SplitPreparation(candidates,HasIdleGearTarget,CanCheckPurchase);
             foreach(var c in held)NotePreparationHold(c);
         }
         var holds=held.Select(c=>c.Name).ToList();
@@ -184,7 +197,7 @@ public sealed partial class Plugin
         {
             VentureRetainer[] pending=directory==null?[]:VentureChecks(directory,c.Id,now,request.Watch);
             if(directory!=null && !request.AtBell && !VentureDue(c.Id,now,false,
-                request.Watch || c.Id!=current.Id,pending.Length>0))continue;
+                request.Watch || c.Id!=current.Id,pending.Length>0,request.Joint))continue;
             if(c.Id!=current.Id && GardenServiceAccount(c)<0)
             {
                 skipped++;
@@ -238,7 +251,7 @@ public sealed partial class Plugin
     {
         if(ventureWatcher.Length==0 || ventureWatcher!=fleetTour?.Person || CurrentSharedCharacter() is not {} current ||
             config.SharedRoster?.People.FirstOrDefault(x=>x.Id==ventureWatcher) is not {} person ||
-            !VentureDue(current.Id,now,false,true,VentureChecks(VentureProfiles(),current.Id,now,true).Length>0))return false;
+            !VentureDue(current.Id,now,false,true,VentureChecks(VentureProfiles(),current.Id,now,true).Length>0,joint:true))return false;
         RequestVentures(person,[current],watch:true,joint:true);
         return VentureWithFleet;
     }
@@ -302,6 +315,12 @@ public sealed partial class Plugin
             {
                 if(now>=run.Next)TickVentureRoute(run,now);
                 return;
+            }
+            if(available && now>=receiptPoll && VS.Review.Count>0)
+            {
+                receiptPoll=now.AddSeconds(2);
+                if(CurrentSharedCharacter() is {} idle && receiptRetry.GetValueOrDefault(idle.Id)<=now)
+                    CheckPendingPurchase(idle,now);
             }
             if(ventureWatcher.Length==0 || ventureRequest!=null || now<ventureCheck)return;
             ventureCheck=now.AddSeconds(10);
@@ -443,6 +462,18 @@ public sealed partial class Plugin
                 run.Go(VStage.Switch,now,360);return;
             }
             if(VentureSpace()<0)return;
+            if(!run.Returning && !run.Supplied && !run.Gear.Started && CanCheckPurchase(target) &&
+                CheckPendingPurchase(target,now))
+            {
+                if(now-run.Started<TimeSpan.FromSeconds(30))
+                {
+                    ventureStatus=target.Name+" · checking previous vendor purchase";
+                    run.Next=now.AddMilliseconds(350);
+                    return;
+                }
+                receiptRetry[target.Id]=now.AddHours(1);
+                VentureNote(target.Name,"Inventory or receipt unavailable · previous purchase remains on hold");
+            }
             if(run.Request.Unlock && !run.UnlockVerified && !run.Returning)
             {
                 if(open || Conditions[ConditionFlag.OccupiedSummoningBell]){ventureStatus="Leaving the bell before starting the quest";return;}

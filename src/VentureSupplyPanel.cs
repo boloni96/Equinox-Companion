@@ -83,8 +83,9 @@ public sealed partial class Plugin
             Daily=Input("Maximum per day (UTC)",s.Daily,65000)};
         if(ImGui.TreeNode("Delivery permissions"))
         {
-            ImGui.TextWrapped("Default · only new, uniquely identified venture equipment in its original bag slot. Marketable items are protected at zero.");
-            next=next with{BagGear=Toggle("Include eligible non-venture gear in bags",s.BagGear),
+            ImGui.TextWrapped("Only verified venture rewards in their original slot qualify by default. Gear sets stay protected in both locations.");
+            next=next with{ArmouryRewards=Toggle("Include verified venture gear in Armoury Chest",s.ArmouryRewards),
+                BagGear=Toggle("Include eligible non-venture gear in bags",s.BagGear),
                 SaleLimit=Input("Marketable gear ceiling (gil)",s.SaleLimit,99999999)};
             MarketHelp("Both recent median and asking price must be within the limit. Missing, stale or insufficient price data always protects the item.");
             ImGui.TreePop();
@@ -142,6 +143,23 @@ public sealed partial class Plugin
                     {
                         var shortfall=Math.Max(0,gap*200+s.KeepSeals-owner.Seals);
                         ImGui.TextWrapped($"Additional seals to restore saved plans · {shortfall:N0}");
+                        if(c.Id==currentId && s.Enabled && s.Deliver && s.Buy && owner.Rank>=6 && !VS.Review.Contains(c.Id))
+                        {
+                            int first=Math.Max(0,s.KeepSeals+200-owner.Seals);
+                            if(first>0)ImGui.TextWrapped($"Need {first:N0} more seals for the first Venture.");
+                            if(SupplyToday(c.Id)>=s.Daily)ImGui.TextWrapped("Daily purchase limit reached.");
+                            else if(supplyRetry.GetValueOrDefault(c.Id)>DateTimeOffset.UtcNow)
+                                ImGui.TextWrapped("Supply checks resume after "+supplyRetry[c.Id].ToLocalTime().ToString("HH:mm")+".");
+                            else if(first>0)
+                            {
+                                RefreshSupplyPreview(c.Id);
+                                int eligible=supplyView.Count(p=>p.Block=="");
+                                int blocked=supplyView.Count(p=>p.Block=="Armoury rewards off");
+                                ImGui.TextWrapped(eligible>0?$"Next full run · {eligible} pieces to check at Expert Delivery.":
+                                    "No eligible gear yet. See Expert Delivery for exclusions.");
+                                if(blocked>0)ImGui.TextColored(SupplyYellow,$"{blocked} verified drops · Armoury Chest permission off");
+                            }
+                        }
                     }
                 }
                 if(VS.Review.Contains(c.Id))ImGui.TextColored(SupplyOrange,"Check the last transaction in Expert Delivery.");
@@ -394,7 +412,7 @@ public sealed partial class Plugin
         if(ImGui.BeginPopup("Apply starter classes"))
         {
             ImGui.TextWrapped("Apply chosen starter classes and equip starter main hands? Existing classes stay intact. Characters with automatic vendor gear enabled can also buy missing pieces and equip approved upgrades.");
-            var (ready,awaitingReview)=VS.SplitPreparation(selected,HasIdleGearTarget);
+            var (ready,awaitingReview)=VS.SplitPreparation(selected,HasIdleGearTarget,CanCheckPurchase);
             if(awaitingReview.Length>0)
             {
                 ImGui.TextColored(SupplyOrange,$"{awaitingReview.Length} skipped until verified");
@@ -404,7 +422,8 @@ public sealed partial class Plugin
             foreach(var c in ready.Where(c=>VS.VentureQuestNeeded.Contains(c.Id)))
                 ImGui.TextWrapped(c.Name+" · venture quest required · skipped if still locked");
             foreach(var c in ready.Where(c=>GearRules(c.Id).Auto && !VS.VentureQuestNeeded.Contains(c.Id)))
-                ImGui.TextWrapped(VS.Review.Contains(c.Id)?c.Name+" · owned gear only · no purchases or class changes":
+                ImGui.TextWrapped(CanCheckPurchase(c)?c.Name+" · verify vendor purchase first":
+                    VS.Review.Contains(c.Id)?c.Name+" · owned gear only · no purchases or class changes":
                     c.Name+" · NPC gear"+(GearRules(c.Id).Withdraw?" · retainer gil allowed":" · inventory gil only"));
             ImGui.BeginDisabled(ready.Length==0);
             if(ImGui.Button($"Prepare ({ready.Length})")){RequestVentures(person,selected,action:SupplyAction.Prepare);ImGui.CloseCurrentPopup();}
@@ -567,13 +586,17 @@ public sealed partial class Plugin
         if(!VS.Review.Contains(c.Id))return;
         ImGui.TextColored(SupplyOrange,"Unverified transaction · "+c.Name);
         if(VS.ReviewDetails.TryGetValue(c.Id,out var detail))ImGui.TextWrapped(detail);
-        else ImGui.TextWrapped("No saved details. Check the last gear or supply action in the game.");
+        else if(!CanCheckPurchase(c))ImGui.TextWrapped("No saved details. Check the last gear or supply action in the game.");
+        bool check=CanCheckPurchase(c);
+        if(check)ImGui.TextWrapped(receiptRetry.GetValueOrDefault(c.Id)>DateTimeOffset.UtcNow?
+            "Automatic check inconclusive. Purchases stay on hold. Prepare selected retries the check.":
+            "Companion checks the purchase automatically on this character or during the next selected run.");
         if(VS.PendingFits.TryGetValue(c.Id,out var fit))ImGui.TextWrapped("Check the gear move as well · "+fit);
         if(VS.CanFitOwned(c.Id))
             ImGui.TextWrapped("Owned gear only. Enabled retainers can use matching pieces from bags or the Armoury Chest once idle. Purchases, withdrawals and class changes stay on hold.");
         if(CurrentSharedCharacter()?.Id!=c.Id || !Player.IsLoaded || c.ContentId!=Player.ContentId.ToString())
         {
-            ImGui.TextWrapped("Log in on "+c.Name+" to verify items and balances here.");
+            if(!check)ImGui.TextWrapped("Log in on "+c.Name+" to verify items and balances here.");
             return;
         }
         ImGui.TextWrapped("Check your items and balances before allowing purchases and full preparation again.");
@@ -645,14 +668,21 @@ public sealed partial class Plugin
         }
         ImGui.EndDisabled();
     }
+    private void RefreshSupplyPreview(string cid)
+    {
+        if(supplyPageOwner!=cid){previewRefresh=0;supplySelection.Clear();supplyPageOwner=cid;supplyView.Clear();}
+        if(Environment.TickCount64<previewRefresh)return;
+        supplyView=SupplyPreview(cid);
+        previewRefresh=Environment.TickCount64+1500;
+        supplySelection.RemoveWhere(id=>!supplyView.Any(p=>p.Id==id && p.Block==""));
+    }
     private void DrawExpertDelivery(SharedPerson person,SharedCharacter c)
     {
-        if(supplyPageOwner!=c.Id){previewRefresh=0;supplySelection.Clear();supplyPageOwner=c.Id;}
         var cfg=SupplyFor(c.Id);
         var funds=SupplyFunds();
         ImGui.TextWrapped($"{c.Name} · {funds.Balance:N0}/{funds.Max:N0} seals · keep {cfg.KeepSeals:N0} · bought today {SupplyToday(c.Id)}/{cfg.Daily}");
         if(funds.Rank<6)ImGui.TextColored(SupplyOrange,"Expert Delivery needs Sergeant Second Class.");
-        ImGui.TextWrapped("Preview only until the personnel officer verifies eligibility. Protect gear by item ID across this pairing. Armoury and equipped gear never enter the delivery list.");
+        ImGui.TextWrapped("The personnel officer confirms eligibility. Companion selects Hide Gear Set Items and rechecks saved sets before each delivery. Only verified venture rewards can qualify from the Armoury Chest within 24 hours.");
         if(ImGui.TreeNode("Permissions for this character"))
         {
             if(!VS.Custom.ContainsKey(c.Id))
@@ -665,11 +695,7 @@ public sealed partial class Plugin
         }
         ImGui.BeginDisabled(VentureBusy);
         DrawSupplyReview(c);
-        if(Environment.TickCount64>=previewRefresh)
-        {
-            supplyView=SupplyPreview(c.Id);previewRefresh=Environment.TickCount64+1500;
-            supplySelection.RemoveWhere(id=>!supplyView.Any(p=>p.Id==id && p.Block==""));
-        }
+        RefreshSupplyPreview(c.Id);
         ImGui.BeginDisabled(VS.Review.Contains(c.Id) || !cfg.Enabled || !cfg.Buy || funds.Company==0);
         if(ImGui.SmallButton("Restock to target"))RequestVentures(person,[c],action:SupplyAction.Restock);
         ImGui.EndDisabled();
@@ -724,15 +750,15 @@ public sealed partial class Plugin
         }
         foreach(var p in supplyView)
         {
-            ImGui.PushID(p.Bag*35+p.Slot);
+            ImGui.PushID(p.Bag*100+p.Slot);
             bool select=supplySelection.Contains(p.Id);
             ImGui.BeginDisabled(p.Block!="");
             if(ImGui.Checkbox("##include",ref select)){if(select)supplySelection.Add(p.Id);else supplySelection.Remove(p.Id);}
             ImGui.EndDisabled();ImGui.SameLine();
             if(ImGui.SmallButton("Protect")){VS.Protect.Add(p.Id);ventureDirty=true;previewRefresh=0;}
-            ImGui.SameLine();ImGui.TextColored(p.Block==""?SupplyGreen:SupplyYellow,SearchItemName(p.Id)+" · "+(p.Block==""?"Check at GC":p.Block));
+            ImGui.SameLine();ImGui.TextColored(p.Block==""?SupplyGreen:SupplyYellow,SearchItemName(p.Id)+(p.Bag>3?" · Armoury Chest":"")+" · "+(p.Block==""?"Check at GC":p.Block));
             var price=supplyPrices.GetValueOrDefault((Player.HomeWorld.RowId,p.Id));
-            MarketHelp($"Bag {p.Bag+1} · slot {p.Slot+1}\n"+(price==null?"No price checked":$"Median {price.Median:N0} gil · asking {price.Asking:N0} gil"));
+            MarketHelp((p.Bag>3?"Armoury Chest":$"Bag {p.Bag+1}")+$" · slot {p.Slot+1}\n"+(price==null?"No price checked":$"Median {price.Median:N0} gil · asking {price.Asking:N0} gil"));
             ImGui.PopID();
         }
         ImGui.EndDisabled();
