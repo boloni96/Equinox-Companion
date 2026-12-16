@@ -30,6 +30,9 @@ During Recovery, a full Auto Ventures run below the restock threshold checks ver
 
 ## Recovery and protection
 
+- Old Gridania gear and starter visits use the Shaded Bower ramp and the public aisle around the stalls. Companion checks each leg against the live terrain and verifies the vendor is within reach before interacting.
+- If the route planner times out on the walk before the first gear purchase, Auto Ventures can defer that shopping trip for an hour and return to the bell for eligible work. A pending transaction, a changed shopping list or an open vendor menu still requires verification. Manual preparation retains its existing stop behavior.
+
 - Temporary helpers are chosen from unlocked, eligible Repeat and Saved plan retainers. Combat gets first preference. A helper keeps its class. A saved plan holds its position while the temporary assignment runs. Changes to the saved work take priority.
 - Recovery starts with a fresh trial for each character. Until eight results can be rated in the past seven days, the trial aims for four total Quick assignments below the assist threshold and two during the rest of Recovery. Planned Quick assignments and temporary helpers already away count toward that total. The helper limit, locks and emergency reserve still apply.
 - The helper estimate uses the officer's verified seal offer for each matching Quick reward once, even if the hand-in fails. A confirmed non-gear return counts as zero. Gear without a verified offer and unreadable results stay unrated. After eight rated returns, Companion stops adding helpers if the average offer is at or below the 400 seals needed to replace two Ventures. Gear drops and recovery are never guaranteed.

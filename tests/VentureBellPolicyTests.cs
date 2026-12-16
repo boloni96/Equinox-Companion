@@ -49,6 +49,34 @@ internal static class VentureBellPolicyTests
               VentureBellPolicy.Approach(653,first,bell).Length==0 &&
               !VentureBellPolicy.Reached(bell,bell-Vector3.UnitY*2),"isolate the public bell and height");
 
+        var west=new Vector3(155.35205f,15.699997f,-70.26782f);
+        var east=new Vector3(170.30591f,15.7f,-73.16705f);
+        var stalls=VentureBellPolicy.VendorApproach(133,first,1000215,west);
+        Check(stalls.Length>8 && stalls.Take(8).SequenceEqual(VentureBellPolicy.Approach(133,first,bell).Take(8)) &&
+            Vector3.Distance(stalls[^1],west)<3.2f,"reuse the successful climb from the shard and reach the public side");
+        var previous=first;
+        foreach(var point in stalls)
+        {
+            Check(Vector3.Distance(previous,point)<12,"local vendor legs");
+            Check(!(point.Z is >-94 and <-83) || point.X>164,"bend around the market divider");
+            previous=point;
+        }
+        var fromBell=VentureBellPolicy.VendorApproach(133,bell,1000217,east);
+        Check(fromBell.Length>3 && fromBell.All(p=>p.Y>=15) && Vector3.Distance(fromBell[^1],east)<9,
+            "approach the east stalls from the bell without going downhill");
+        var back=VentureBellPolicy.Approach(133,stalls[^1],bell);
+        Check(back.Take(stalls.Length-8).SequenceEqual(stalls.Skip(8).Reverse()) &&
+            back[^1]==fromBell[0],"return along the open aisle to the bell");
+        Check(VentureBellPolicy.VendorApproach(133,stalls[4],1000215,west).SequenceEqual(stalls.Skip(4)) &&
+            VentureBellPolicy.Approach(133,stalls[4],bell).First()==stalls[4],"resume partway up the ramp");
+        Check(VentureBellPolicy.VendorApproach(133,stalls[^1],1000215,west).Length==0 &&
+            VentureBellPolicy.VendorApproach(133,first,999999,west).Length==0 &&
+            VentureBellPolicy.VendorApproach(133,first,1000215,bell).Length==0 &&
+            VentureBellPolicy.VendorApproach(133,new(160,5,-96),1000215,west).Length==0 &&
+            VentureBellPolicy.VendorApproach(653,first,1000215,west).Length==0,
+            "nearby vendors, unrelated targets, other floors and territories keep normal interaction checks");
+        Console.WriteLine("PASS Old Gridania vendor ramp, aisle, mid-route recovery and return to the bell");
+
         int[] levels=new int[64];levels[5]=levels[23]=100;
         var owner=new SupplyOwner(1,9,0,10000,levels);
         Check(!VentureSupplyPolicy.HasStarterMix(owner) && VentureSupplyPolicy.RecommendStarter(owner,10,[])==5 &&

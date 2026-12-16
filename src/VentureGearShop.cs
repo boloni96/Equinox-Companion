@@ -124,6 +124,7 @@ public sealed partial class Plugin
                 if(npc==null && (city.Point==Vector3.Zero || Vector3.Distance(self.Position,city.Point)<7))
                 {if(now-b.Changed>TimeSpan.FromSeconds(15))throw new InvalidOperationException("Gear vendor unavailable. Check the shopping list.");return;}
                 run.Walking=true;
+                if(WalkVentureMarket(run,self.Position,npc?.Position??city.Point,now,offer.Npc))return;
                 if(npc==null)IndependentWalk(city.Point,4,now,allowFlight:false,geometryOnly:true);
                 else IndependentWalk(npc.Position,InteractionLimit(npc),now,allowFlight:false,interactionTarget:npc,useInteractionRegion:true);
                 return;

@@ -35,7 +35,8 @@ public sealed partial class Plugin
         public List<string> ReviewHolds=[];
         public readonly List<string> UnlockNeeded=[];
         public VentureBellResult BellNotice;
-        public Vector3[]? BellApproach;
+        public Vector3[]? MarketApproach;
+        public uint ApproachVendor;
         public int ApproachIndex;
         public Vector3 LastApproachPosition;
         public DateTimeOffset ApproachProgress;
@@ -67,9 +68,9 @@ public sealed partial class Plugin
         public void Go(VStage stage,DateTimeOffset now,int seconds=30)
         {
             Stage=stage;Started=now;Deadline=now.AddSeconds(seconds);Next=now.AddMilliseconds(350);
-            if(stage==VStage.Walk)
+            if(stage is VStage.Walk or VStage.Gear or VStage.Supplies)
             {
-                BellApproach=null;ApproachIndex=0;ApproachProgress=default;
+                MarketApproach=null;ApproachVendor=0;ApproachIndex=0;ApproachProgress=default;
             }
             if(stage==VStage.Open)BellNotice=VentureBellResult.Unknown;
         }
@@ -585,7 +586,7 @@ public sealed partial class Plugin
             run.Walking=true;
             if(run.Location==2)
             {
-                if(WalkVentureMarket(run,player.Position,bell,now))return;
+                if(WalkVentureMarket(run,player.Position,bell.Position,now))return;
                 IndependentWalk(bell.Position,InteractionLimit(bell),now,allowFlight:false,interactionTarget:bell,useInteractionRegion:true);
             }
             else IndependentWalk(bell.Position,3,now,allowFlight:false,geometryOnly:true,objectRangeArrival:true);
@@ -601,16 +602,25 @@ public sealed partial class Plugin
         TargetSystem.Instance()->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)bell.Address,false);
     }
 
-    private bool WalkVentureMarket(VRun run,Vector3 position,IGameObject bell,DateTimeOffset now)
+    private bool WalkVentureMarket(VRun run,Vector3 position,Vector3 target,DateTimeOffset now,uint vendor=0)
     {
-        var steps=run.BellApproach??=VentureBellPolicy.Approach(run.Territory,position,bell.Position);
+        if(Client.TerritoryType!=133)return false;
+        if(run.MarketApproach==null || run.ApproachVendor!=vendor)
+        {
+            run.ApproachVendor=vendor;
+            run.ApproachIndex=0;
+            run.ApproachProgress=default;
+            run.MarketApproach=vendor==0?VentureBellPolicy.Approach(Client.TerritoryType,position,target):
+                VentureBellPolicy.VendorApproach(Client.TerritoryType,position,vendor,target);
+        }
+        var steps=run.MarketApproach;
         if(run.ApproachIndex>=steps.Length)return false;
         while(run.ApproachIndex<steps.Length && VentureBellPolicy.Reached(position,steps[run.ApproachIndex]))
         {
             StopIndependentWalk("Reached the market approach");
             run.ApproachIndex++;
             run.ApproachProgress=default;
-            if(run.Deadline<now.AddSeconds(40))run.Deadline=now.AddSeconds(40);
+            if(vendor==0 && run.Deadline<now.AddSeconds(40))run.Deadline=now.AddSeconds(40);
         }
         if(run.ApproachIndex>=steps.Length)return false;
         var next=steps[run.ApproachIndex];

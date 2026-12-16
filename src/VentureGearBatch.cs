@@ -95,6 +95,26 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Gear context changed. Check the last action before resuming.");
         if(now-b.Changed>TimeSpan.FromSeconds(b.Phase==VentureGearPhase.Travel?240:35))
         {
+            // A stalled walk before the first purchase is safe to defer. Never
+            // release an unresolved transaction or continue through an open shop.
+            if(b.Phase==VentureGearPhase.Travel && run.Request.Action==SupplyAction.Normal &&
+                run.Walking && !b.Shard && !b.Travelling && !independentUserPaused &&
+                (independentSearch!=null || independentRetryAt!=default) &&
+                b.Cost==0 && b.Moving==null && !VS.Review.Contains(cid) &&
+                !VisibleFollowAddon("Shop") && !VisibleFollowAddon("Bank") && !VisibleFollowAddon("Talk") &&
+                !VisibleFollowAddon("SelectString") && !VisibleFollowAddon("SelectIconString") &&
+                !WorkflowTravelActive() && WorkflowWait(now)==null)
+            {
+                CheckGearOrders(run);
+                CheckGearStock(b);
+                StopIndependentWalk("Vendor route timed out · returning to the bell");
+                run.Walking=false;
+                b.Jobs.Clear();b.Buy.Clear();b.Checked=true;
+                gearCooldown[cid]=now.AddHours(1);
+                GearSummary(run,"Vendor route timed out before purchase · gear deferred for 1h · returning to the bell");
+                b.To(VentureGearPhase.Return,now);
+                return;
+            }
             if(b.Phase==VentureGearPhase.Menu)
                 throw new InvalidOperationException(b.VendorMenu.Status+" · check the vendor menu.");
             if(b.Phase==VentureGearPhase.Receipt)

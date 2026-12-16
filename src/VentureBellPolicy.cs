@@ -119,13 +119,57 @@ internal static class VentureBellPolicy
         new(161.2f,15.5f,-114.5f)
     ];
 
+    // The southern stalls are around a divider, not straight across the deck.
+    // Use the public aisle in either direction. The walker checks each segment
+    // against live geometry and the final approach uses the actual NPC.
+    private static readonly Vector3[] VendorLane =
+    [
+        new(164.5f,15.5f,-93.5f), new(166.6f,15.5f,-90.1f),
+        new(167.8f,15.5f,-87.5f), new(166.8f,15.5f,-84.7f),
+        new(164.4f,15.5f,-81.5f), new(162.5f,15.5f,-75.9f),
+        new(160.4f,15.7f,-72.5f), new(158.3f,15.7f,-70.5f)
+    ];
+
+    private static int Nearest(Vector3[] route,Vector3 at)
+    {
+        int best=0;
+        for(int i=1;i<route.Length;i++)
+            if(Vector3.DistanceSquared(at,route[i])<Vector3.DistanceSquared(at,route[best]))best=i;
+        return best;
+    }
+
+    public static Vector3[] VendorApproach(uint territory,Vector3 player,uint npc,Vector3 target)
+    {
+        if(territory!=133 || npc is <1000215 or >1000218 ||
+            target.X is <150 or >176 || target.Y is <14 or >17 || target.Z is <-88 or >-60 ||
+            Vector3.DistanceSquared(player,target)<=12*12)return [];
+        var aisle=VendorLane[..(Nearest(VendorLane,target)+1)];
+        Vector3[] route=[..MarketRoute[..^1],..aisle];
+        if(Vector3.DistanceSquared(player,new(102.2f,8.55f,-108.5f))<=64)
+            return route;
+        // Coming from the public bell, stay on the raised market deck.
+        if(player is {X:>=153 and <=168,Y:>=15 and <=16.5f,Z:>=-140 and <-99})
+            return player.Z<-117 ? [MarketRoute[8],MarketRoute[7],..aisle] : [MarketRoute[7],..aisle];
+        int join=Nearest(route,player);
+        if(Vector3.DistanceSquared(player,route[join])>36 || MathF.Abs(player.Y-route[join].Y)>1.2f)return [];
+        return route[join..];
+    }
+
     public static Vector3[] Approach(uint territory, Vector3 player, Vector3 bell)
     {
         if (territory != 133 || Vector3.DistanceSquared(bell, new(160.23f,15.67f,-136.37f)) > 9) return [];
         if (Vector3.DistanceSquared(player, new(102.2f,8.55f,-108.5f)) <= 64) return MarketRoute;
         // Rejoin from the market after gear shopping, without going back down.
         if (player.Y is >= 15 and <= 16.5f && player.X is >= 150 and <= 174 &&
-            player.Z is >= -99 and <= -64) return MarketRoute[7..];
+            player.Z is >= -99 and <= -64)
+        {
+            if(player.Z<=-94)return MarketRoute[7..];
+            return [..VendorLane.Take(Nearest(VendorLane,player)+1).Reverse(),..MarketRoute[7..]];
+        }
+        // Resume from the ramp if shopping was deferred on the way up.
+        int join=Nearest(MarketRoute,player);
+        if(join<7 && Vector3.DistanceSquared(player,MarketRoute[join])<=25 &&
+            MathF.Abs(player.Y-MarketRoute[join].Y)<=1.2f)return MarketRoute[join..];
         return [];
     }
 

@@ -147,6 +147,7 @@ public sealed partial class Plugin
         {
             if(target==null && Vector3.Distance(self.Position,point)<7){EndSupply(run,now,"Supply NPC unavailable");return;}
             run.Walking=true;
+            if(shop && WalkVentureMarket(run,self.Position,target?.Position??point,now,npc))return;
             if(target==null)IndependentWalk(point,4,now,allowFlight:false,geometryOnly:true);
             else IndependentWalk(target.Position,InteractionLimit(target),now,allowFlight:false,interactionTarget:target,useInteractionRegion:true);
             return;
