@@ -138,7 +138,19 @@ public sealed partial class Plugin
             if(QuestToolsOtherOperation(ventureQuest!=null)||questRecorderActive)throw new InvalidOperationException("Another helper started.");
             if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue]||Conditions[ConditionFlag.InCombat]){StopIndependentQuest("Combat / duty left for manual play.",true);return;}
             if(QuestStartPending(ref independentStartUntil,now,ref questToolsStatus))return;
-            if(QuestManager.IsQuestComplete(independentQuestId)){ClearQuestCheckpoint();StopIndependentQuest("Quest completion confirmed.");return;}
+            if(QuestManager.IsQuestComplete(independentQuestId)){
+                // Completion can arrive while the guildmaster still has a final page.
+                // Keep the exact scene until it closes, without submitting another result.
+                if(ventureQuest!=null && independentScene && independentNpc!=0 &&
+                    now-independentActionAt<TimeSpan.FromSeconds(30) && VisibleFollowAddon("Talk") &&
+                    !VisibleFollowAddon("SelectOk") && !HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon)){
+                    questToolsStatus="Finishing dialogue · "+QuestTitle(independentQuestId);
+                    if(now-independentActionAt>=TimeSpan.FromMilliseconds(750) && ClickVisibleTalk())
+                        independentActionAt=now;
+                    return;
+                }
+                ClearQuestCheckpoint();StopIndependentQuest("Quest completion confirmed.");return;
+            }
             var journal=QuestManager.Instance();
             if(journal==null)return;
             var sequence=QuestManager.GetQuestSequence(independentQuestId);
@@ -171,8 +183,13 @@ public sealed partial class Plugin
             var eventDuty=independentQuestId==4798 && sequence==1 && kind=="SinglePlayerDuty" &&
                 IndependentStepPolicy.Number(step,"DataId")==1046055;
             infernalDutyPending=eventDuty;
-            bool ventureEncounter=ventureQuest!=null && kind=="Combat";
+            bool ventureEncounter=ventureQuest!=null && VentureUnlockPolicy.City(ventureQuest.Quest) && kind=="Combat";
             var reason=eventDuty || ventureEncounter?"":IndependentStepPolicy.Review(step);if(reason.Length>0){StopIndependentQuest(reason,true);return;}
+            // The first Miner/Botanist shortcut is only for players standing near
+            // a particular shard. From another city the next step routes from the plaza.
+            if(ventureQuest is {Guild:>0,Quest:192 or 193} && kind=="None" && independentStep==0 &&
+                Client.TerritoryType!=IndependentStepPolicy.Number(step,"TerritoryId"))
+            {NextIndependentStep(now);return;}
             if(IndependentSkip(step,"StepIf")){NextIndependentStep(now);return;}
             if(step.TryGetProperty("CompletionQuestVariablesFlags",out var flags)&&IndependentStepPolicy.CompletedFlags(flags,IndependentWork())){NextIndependentStep(now);return;}
             if(now-independentStepSince>TimeSpan.FromMinutes(15))throw new InvalidOperationException("Quest step timed out: "+questToolsStatus);
@@ -192,8 +209,13 @@ public sealed partial class Plugin
                 return;
             }
             // Some one-interaction quests show their verified result during AcceptQuest.
-            if(independentStepSent&&independentNpc!=0&&kind is ("AcceptQuest" or "CompleteQuest")&&
-                HandleQuestJournal(independentQuestId,kind=="AcceptQuest",true,ref independentAcceptSent,
+            // The Fisher receptionist can present the offer during the preceding
+            // conversation. The journal must still name this exact quest.
+            bool fisherOffer=ventureQuest is {Guild:18,Quest:1134} && kind=="Interact" && independentNpc==1000859 &&
+                independentStep+1<steps.GetArrayLength() && IndependentStepPolicy.Text(steps[independentStep+1],"InteractionType")=="AcceptQuest" &&
+                IndependentStepPolicy.Number(steps[independentStep+1],"DataId")==independentNpc;
+            if(independentStepSent&&independentNpc!=0&&(kind is "AcceptQuest" or "CompleteQuest" || fisherOffer)&&
+                HandleQuestJournal(independentQuestId,kind=="AcceptQuest" || fisherOffer,true,ref independentAcceptSent,
                     ref independentResultSent,ref independentActionAt,ref questToolsStatus,now))return;
             var cliveStop=independentQuestId==4797 && sequence is >=3 and <=6 && kind=="Interact" &&
                 IndependentStepPolicy.Number(step,"DataId")==1046048;

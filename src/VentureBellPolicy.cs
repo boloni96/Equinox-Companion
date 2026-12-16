@@ -10,7 +10,19 @@ internal enum VentureUnlockNext { Wait, StartHelper, Pause, Prepare }
 internal static class VentureUnlockPolicy
 {
     internal const uint Gridania=1432, Limsa=1433, Uldah=1434;
-    internal static bool Supported(uint id)=>id is Gridania or Limsa or Uldah;
+    internal static bool City(uint id)=>id is Gridania or Limsa or Uldah;
+    // Each guild has an introductory conversation and a separate class unlock.
+    internal static (uint Intro,uint Join) Guild(int job)=>job switch
+    {
+        16=>(192,597),17=>(193,3),18=>(1134,1107),_=>(0,0)
+    };
+    internal static bool Supported(uint id)=>City(id) || id is 192 or 597 or 193 or 3 or 1134 or 1107;
+    internal static uint NextGuildQuest(int job,int level,Func<uint,bool> accepted,Func<uint,bool> complete)
+    {
+        var (intro,join)=Guild(job);
+        if(level!=0 || join==0 || complete(join))return 0;
+        return accepted(join) || complete(intro)?join:intro;
+    }
     internal static bool Candidate(bool flagged,bool emptyBell,bool held,int hired)=>
         flagged && !emptyBell && !held && hired>0;
     internal static VentureUnlockNext Next(VentureAccess access,bool busy,bool helperEnded,bool retry)=>

@@ -179,6 +179,7 @@ public sealed partial class Plugin
             return;
         }
         if(v.Phase==SupplyPhase.Reach){SupplyReach(run,v,now);return;}
+        if(WaitForVentureVendor(run,v.Npc,now))return;
         ventureStatus=run.Target.Name+" · "+(starter?"Starter gear":v.Delivery?"Expert Delivery":"Venture restock")+" · "+v.Phase;
         var list=(AddonGrandCompanySupplyList*)SellerAddon("GrandCompanySupplyList");
         var shop=SellerAddon("GrandCompanyExchange");

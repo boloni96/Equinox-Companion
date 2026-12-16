@@ -158,6 +158,7 @@ public sealed partial class Plugin
         var row=b.Inspect.Peek();
         var id=ulong.Parse(row.Id);
         ventureStatus=run.Target.Name+" · "+row.Name+(fit?" · equipping":" · checking gear")+" · "+b.Inspect.Count+" left";
+        if(WaitForRetainerDialogue(id))return;
         if(b.Phase is VentureGearPhase.Inspect or VentureGearPhase.Fit)
         {
             if(!run.Port.Select(id)){VentureRetainerTalk(run,id,now);return;}

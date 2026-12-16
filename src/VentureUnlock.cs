@@ -3,6 +3,7 @@ using System.Text.Json;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
 
 namespace EquinoxCompanion;
 
@@ -12,6 +13,8 @@ public sealed partial class Plugin
     private sealed class VentureQuestVisit
     {
         public uint Quest;
+        public int Guild;
+        public DateTimeOffset WaitingForLevel;
         public string Helper="",Stopped="",EncounterWork="",MapMessage="";
         public bool Fighting,SawFight,AtEncounter,Confirmed,Retry,Skip;
     }
@@ -21,9 +24,14 @@ public sealed partial class Plugin
         visit.Helper!="" && visit.Helper==independentQuestRun && visit.Quest==independentQuestId &&
         VentureUnlockPolicy.Supported(visit.Quest) ? visit : null;
 
-    private bool UnlockCandidate(SharedCharacter c)=>VentureUnlockPolicy.Candidate(
-        VS.VentureQuestNeeded.Contains(c.Id),VS.BellResults.ContainsKey(c.Id),VS.Review.Contains(c.Id),
-        VSnapshot(c.Id)?.Rows.Length??0);
+    private bool UnlockCandidate(SharedCharacter c)
+    {
+        var rows=VSnapshot(c.Id)?.Rows;
+        return VentureUnlockPolicy.Candidate(VS.VentureQuestNeeded.Contains(c.Id) ||
+            rows!=null && VS.Owners.ContainsKey(c.Id) &&
+            rows.Any(r=>r.Job==0 && r.Task==0 && !VS.HeldStarters.ContainsKey(VK(c.Id,r))),
+            VS.BellResults.ContainsKey(c.Id),VS.Review.Contains(c.Id),rows?.Length??0);
+    }
 
     private void DrawVentureQuestControls(VentureQuestVisit visit)
     {
@@ -87,7 +95,7 @@ public sealed partial class Plugin
         _=>false
     };
 
-    private unsafe void StartVentureHelper(VRun run,VentureQuestVisit visit,DateTimeOffset now)
+    private unsafe void StartVentureHelper(VRun run,VentureQuestVisit visit,DateTimeOffset now,uint guildQuest=0)
     {
         var journal=QuestManager.Instance();
         if(journal==null || Objects.LocalPlayer is not {} self)return;
@@ -97,7 +105,7 @@ public sealed partial class Plugin
             visit.Stopped="Quest routes unavailable. Check the quest library.";
             return;
         }
-        visit.Quest=VentureUnlockPolicy.Choose(Client.TerritoryType,
+        visit.Quest=guildQuest!=0?guildQuest:VentureUnlockPolicy.Choose(Client.TerritoryType,
             id=>QuestManager.Instance()->IsQuestAccepted(id),VentureCityReady);
         if(visit.Quest==0)
         {
@@ -106,17 +114,75 @@ public sealed partial class Plugin
         }
         if(!journal->IsQuestAccepted(visit.Quest) && journal->NumAcceptedQuests>=30)
         {visit.Stopped="Free a quest journal slot, then retry Helper.";return;}
-        if(self.Level<17 || self.ClassJob.RowId is 0 or >=8 and <=18)
+        if(!VentureUnlockPolicy.Supported(visit.Quest) || guildQuest!=0 &&
+            guildQuest!=VentureUnlockPolicy.Guild(visit.Guild).Intro && guildQuest!=VentureUnlockPolicy.Guild(visit.Guild).Join)
+        {visit.Stopped="This quest is outside the selected retainer classes.";return;}
+        if(guildQuest==0 && (self.Level<17 || self.ClassJob.RowId is 0 or >=8 and <=18))
         {visit.Stopped="Switch to a level 17 or higher combat class and retry Helper.";return;}
+        if(guildQuest!=0 && VentureSpace()<1)
+        {visit.Stopped="Free space for the guild reward and retry Helper.";return;}
         // Run just this route. Never inherit the user's quest leveling or follow-up options.
         if(!StartIndependentQuest(visit.Quest,ventureHelper:true)){visit.Stopped=questToolsStatus;return;}
         visit.Helper=independentQuestRun;
         run.Deadline=now.AddMinutes(20);
-        VentureNote(run.Target.Name,"Quest Helper · "+VentureBellPolicy.UnlockQuest+" · "+
-            (visit.Quest==VentureUnlockPolicy.Gridania?"Gridania":visit.Quest==VentureUnlockPolicy.Limsa?"Limsa Lominsa":"Ul'dah"));
+        VentureNote(run.Target.Name,"Quest Helper · "+QuestTitle(visit.Quest)+" · "+
+            (guildQuest!=0?VentureJob(visit.Guild):visit.Quest==VentureUnlockPolicy.Gridania?"Gridania":
+                visit.Quest==VentureUnlockPolicy.Limsa?"Limsa Lominsa":"Ul'dah"));
     }
 
-    private bool VentureUnlockBusy()=>VentureDuty() || QuestConversationVisible() || VisibleFollowAddon("SelectYesno") ||
+    // The two guild quests can finish independently. Re-read the journal and the
+    // character's actual class levels between each route, including after a retry.
+    private unsafe void ContinueVentureClasses(VRun run,VentureQuestVisit visit,DateTimeOffset now)
+    {
+        var target=run.Target;
+        var state=PlayerState.Instance();
+        if(state==null || !state->IsLoaded || QuestManager.Instance()==null)return;
+        if(VSnapshot(target.Id) is not {} roster || !VentureSupplyPolicy.ChoicesMatch(VS,target.Id,roster.Rows,run.ClassPlan))
+        {StopVentures("Class choices changed. Review Unlock & prepare again.");return;}
+        SupplyObserve(target.Id);
+        var owner=VS.Owners.GetValueOrDefault(target.Id);
+        if(owner==null)return;
+        if(visit.Guild!=0 && visit.Quest!=0 && QuestManager.IsQuestComplete(visit.Quest))
+        {
+            if(visit.Quest==VentureUnlockPolicy.Guild(visit.Guild).Join)
+            {
+                run.GuildsUnlocked++;
+                VentureNote(target.Name,QuestTitle(visit.Quest)+" · guild quest complete");
+            }
+            run.UnlockVisit=visit=new();
+        }
+        if(visit.Retry){run.UnlockVisit=visit=new();run.Deadline=now.AddMinutes(20);}
+        foreach(int job in run.ClassPlan.Select(c=>c.Job).Distinct())
+        {
+            int level=VentureSupplyPolicy.Cap(owner,job);
+            if(level>0)continue;
+            uint next=VentureUnlockPolicy.NextGuildQuest(job,level,
+                id=>QuestManager.Instance()->IsQuestAccepted(id),QuestManager.IsQuestComplete);
+            visit.Guild=job;
+            if(next==0)
+            {
+                if(visit.WaitingForLevel==default)visit.WaitingForLevel=now;
+                ventureStatus=target.Name+" · verifying "+VentureJob(job)+" level";
+                if(now-visit.WaitingForLevel<TimeSpan.FromSeconds(8))return;
+                visit.Stopped="Check that "+VentureJob(job)+" is unlocked on this character and retry Helper.";
+            }
+            if(visit.Stopped!="" || visit.Helper!="")
+            {
+                run.Deadline=now.AddMinutes(20);
+                ventureStatus=target.Name+" · "+VentureJob(job)+" · Helper paused · "+
+                    (visit.Stopped!=""?visit.Stopped:"Check the guild quest in your journal.");
+                return;
+            }
+            StartVentureHelper(run,visit,now,next);
+            return;
+        }
+        run.UnlockVerified=true;
+        run.UnlockVisit=null;
+        VentureNote(target.Name,"Class checks complete · continuing preparation at the bell");
+        run.Go(VStage.Prepare,now,120);
+    }
+
+    private bool VentureUnlockBusy()=>VentureDuty() || QuestConversationVisible() || VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("SelectOk") ||
         Conditions[ConditionFlag.Casting] || Conditions[ConditionFlag.OccupiedInEvent] ||
         Conditions[ConditionFlag.OccupiedInQuestEvent] || Conditions[ConditionFlag.MountOrOrnamentTransition] ||
         Conditions[ConditionFlag.OccupiedSummoningBell] || WorkflowTravelActive();
@@ -160,14 +226,18 @@ public sealed partial class Plugin
         }
         if(next==VentureUnlockNext.Prepare)
         {
-            bool already=visit.Helper=="" && visit.Stopped=="";
-            if(already)run.AlreadyUnlocked++;else run.Unlocked++;
-            run.UnlockVerified=true;
-            run.UnlockVisit=null;
-            VentureNote(target.Name,(already?"Already unlocked":"Retainer Ventures unlocked")+" · continuing preparation");
-            run.Go(VStage.Prepare,now,120);
+            if(!run.AccessCounted)
+            {
+                bool already=visit.Helper=="" && visit.Stopped=="";
+                if(already)run.AlreadyUnlocked++;else run.Unlocked++;
+                run.AccessCounted=true;
+                VentureNote(target.Name,(already?"Retainer Ventures already unlocked":"Retainer Ventures unlocked")+" · checking classes");
+                run.UnlockVisit=visit=new();
+            }
+            ContinueVentureClasses(run,visit,now);
             return;
         }
+        if(run.AccessCounted){StopVentures("Venture access changed during a guild visit. Check the journal.");return;}
         if(visit.Retry)
         {
             run.UnlockVisit=visit=new();

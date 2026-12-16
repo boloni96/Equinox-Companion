@@ -584,8 +584,9 @@ public sealed partial class Plugin
                 var text=TravelMenuText(menu->PopupMenu.PopupMenu.EntryNames[i].Value);if(text!=label)continue;requestedMarket=id;menu->FireCallbackInt(i);return false;
             }return false;
         }
-        public MarketStock[]? ReadStock(ulong r)=>p.ReadSellerStock(r);
+        public MarketStock[]? ReadStock(ulong r)=>p.WaitForRetainerDialogue(r)?null:p.ReadSellerStock(r);
         public unsafe bool OpenEditor(ulong r,MarketStock item){
+            if(p.WaitForRetainerDialogue(r))return false;
             if(p.SellerEditorMatches(r,item))return true;
             if(SellerAddon("RetainerSell")!=null||requestedEditor==(r,item.Slot))return false;
             var stock=p.ReadSellerStock(r)?.FirstOrDefault(x=>x.SamePricingItem(item));if(stock==null||stock.Price!=item.Price)return false;
@@ -596,12 +597,13 @@ public sealed partial class Plugin
         public bool BeginComparison(uint item)=>p.BeginSellerComparison(item);
         public SellerComparison? Comparison=>p.ReadSellerComparison();
         public unsafe bool ApplyPrice(ulong r,MarketStock item,int price){
+            if(p.WaitForRetainerDialogue(r))return false;
             if(!p.SellerEditorMatches(r,item)||price is <=0 or >SellerPricing.MaxPrice)return false;
             CloseSellerAddon("ItemSearchHistory");CloseSellerAddon("ItemSearchResult");
             var edit=(AddonRetainerSell*)SellerAddon("RetainerSell");if(edit==null)return false;
             edit->AskingPrice->SetValue(price);return p.SellerButton((AtkUnitBase*)edit,edit->Confirm,21);
         }
-        public unsafe bool PriceConfirmed(ulong r,MarketStock item,int price)=>SellerAddon("RetainerSell")==null&&p.ReadSellerStock(r)?.Any(x=>x.SamePricingItem(item)&&x.Price==price)==true;
+        public unsafe bool PriceConfirmed(ulong r,MarketStock item,int price)=>!p.WaitForRetainerDialogue(r)&&SellerAddon("RetainerSell")==null&&p.ReadSellerStock(r)?.Any(x=>x.SamePricingItem(item)&&x.Price==price)==true;
         public bool CancelEditor(ulong r,MarketStock item){var ok=p.CancelSellerEditor(r,item);if(ok)requestedEditor=null;return ok;}
         public unsafe bool CloseRetainer(ulong id){
             if(SellerAddon("RetainerList")!=null)return true;

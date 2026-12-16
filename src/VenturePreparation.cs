@@ -48,6 +48,13 @@ public sealed partial class Plugin
         {
             var id=VK(cid,row);
             if(run.Done.Contains(row.Id) || !VS.Prepare.TryGetValue(id,out int job) || !StarterJobs.Contains(job))continue;
+            if(run.RefreshedStarters.Contains(id) && row.Job==0)
+            {
+                if(now-run.Started<TimeSpan.FromSeconds(5))return;
+                VentureSkippedOrder(run,row,"Class still unconfirmed after refreshing the bell. Starter kept.");
+                run.Done.Add(row.Id);
+                continue;
+            }
             uint item=VentureSupplyPolicy.Starter(job).Item;
             bool hasHand=row.Job==job && run.Gear.Readings.GetValueOrDefault(row.Id)?.FirstOrDefault()?.Item is >0;
             string skip=row.Job!=0 && row.Job!=job?"Class already assigned":row.Task!=0?"Already on a venture":
@@ -59,6 +66,7 @@ public sealed partial class Plugin
             if(!run.Port.Prepare())return;
             run.Row=row;run.Id=id;run.Retainer=ulong.Parse(row.Id);run.PrepJob=job;run.Starter=item;
             run.PrepStage=row.Job==0?0:3;
+            run.ClassConfirmed=default;
             run.Go(VStage.Select,now);
             ventureStatus="Preparing "+row.Name+" · "+VentureJob(job);return;
         }
@@ -79,7 +87,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Retainer class or assignment changed.");
         // The class explanation comes before SelectYesno. Result and equipment
         // tutorials can also interrupt the return to the normal retainer menu.
-        if(run.PrepStage==2 && job==chosen && yes==null)run.PrepStage=3;
+        if(run.PrepStage==2 && job==chosen && yes==null){run.PrepStage=3;run.ClassConfirmed=now;}
         var page=RetainerMenuPolicy.PreparationPage(run.PrepStage);
         if(WaitForRetainerDialogue(run.Retainer,page,chosen))
         {
@@ -120,14 +128,32 @@ public sealed partial class Plugin
             if(job!=0 || StarterSlots(run.Starter).Count==0 ||
                !RetainerMenuPolicy.ClassConfirmation(text,run.Row.Name,title))
                 throw new InvalidOperationException("Unexpected class confirmation. Check the selected retainer and class.");
-            if(VentureClick(&yes->AtkUnitBase,yes->YesButton))run.PrepStage=3;
+            if(VentureClick(&yes->AtkUnitBase,yes->YesButton)){run.PrepStage=3;run.ClassConfirmed=now;}
             return;
         }
-        if(job!=chosen || !RetrieverActive(run.Retainer))return;
+        if(yes!=null || menu==null || !RetrieverActive(run.Retainer))return;
         var inv=InventoryManager.Instance();
         if(inv==null)return;
         var equipped=inv->GetInventoryContainer(InventoryType.RetainerEquippedItems);
-        if(equipped==null || !equipped->IsLoaded || equipped->Size<1 || equipped->Items==null)return;
+        bool ready=equipped!=null && equipped->IsLoaded && equipped->Size>0 && equipped->Items!=null;
+        if(run.ClassConfirmed!=default && RetainerMenuPolicy.RefreshClass(run.PrepStage,chosen,job,ready,
+            true,run.RefreshedStarters.Contains(run.Id),now-run.ClassConfirmed))
+        {
+            var labels=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>();
+            string Label(uint id)=>labels.GetRow(id).Text.ExtractText();
+            if(!RetainerMenuPolicy.ClassOptionMissing(TransportChoices(menu),Label(2378),Label(2379),Label(2383),Label(2391)))return;
+            run.RefreshedStarters.Add(run.Id);
+            run.RefreshStarter=true;
+            VentureNote(run.Target.Name,run.Row.Name+" · refreshing class and equipment at the bell");
+            run.Go(VStage.Close,now);
+            return;
+        }
+        if(job!=chosen || !ready)
+        {
+            ventureStatus=run.Row.Name+(job!=chosen?" · waiting for class confirmation":" · waiting for equipped items");
+            TraceRetainerNavigation(ventureStatus);
+            return;
+        }
         var hand=equipped->Items[0].ItemId;
         if(hand!=0)
         {

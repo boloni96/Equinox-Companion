@@ -207,6 +207,8 @@ internal readonly record struct VentureGearProtection(Configuration Config,Ventu
         Config.RetainerAssignments.GetValueOrDefault(Owner)?.Any(x=>x.Items.Contains(id)||x.Categories.Contains(category))==true;
 }
 
+internal sealed record VentureClassChoice(string Key,int Job,bool Suggested);
+
 internal static class VentureSupplyPolicy
 {
     internal static string ReviewSummary(IReadOnlyList<string> names) => names.Count==0 ? "" :
@@ -230,7 +232,7 @@ internal static class VentureSupplyPolicy
     // Count existing and pending jobs first, then the pairs with just one gathering option.
     // Balance the rest in a stable order independent of filters and the logged-in character.
     internal static Dictionary<string,int> PairGatherers(VentureSupplies supplies,IEnumerable<string> characters,
-        Func<string,VentureRoster?> roster)
+        Func<string,VentureRoster?> roster,bool planUnlocks=false)
     {
         var result=new Dictionary<string,int>();
         var flexible=new List<string>();
@@ -249,7 +251,7 @@ internal static class VentureSupplyPolicy
             }
             if(!empty || gathering || !supplies.Owners.TryGetValue(cid,out var owner))continue;
             bool mine=Cap(owner,16)>0,botany=Cap(owner,17)>0;
-            if(mine && botany)flexible.Add(cid);
+            if(mine && botany || planUnlocks && !mine && !botany)flexible.Add(cid);
             else if(mine){result[cid]=16;miners++;}
             else if(botany){result[cid]=17;botanists++;}
         }
@@ -261,25 +263,60 @@ internal static class VentureSupplyPolicy
         return result;
     }
     // Allocate the roster before checking unlocks. An unavailable role keeps its space.
-    private static int[] StarterTargets(SupplyOwner owner,int size,int preferredGatherer)
+    private static int[] StarterTargets(SupplyOwner owner,int size,int preferredGatherer,bool planUnlocks)
     {
         int combat=StarterJobs.Where(j=>Role(j)==0).MaxBy(j=>Cap(owner,j));
-        if(size==2)return [combat,(preferredGatherer==17 || Cap(owner,16)<=0) && Cap(owner,17)>0?17:16];
+        if(size==2)return [combat,(preferredGatherer==17 && planUnlocks ||
+            (preferredGatherer==17 || Cap(owner,16)<=0) && Cap(owner,17)>0)?17:16];
         int[] desired=[combat,16,17,combat,16,17,18,combat,16,17];
         return desired.Take(size).ToArray();
     }
-    internal static int RecommendStarter(SupplyOwner owner, int size, IEnumerable<int> assigned,int preferredGatherer=0)
+    internal static int RecommendStarter(SupplyOwner owner, int size, IEnumerable<int> assigned,int preferredGatherer=0,bool planUnlocks=false)
     {
         var counts=assigned.Where(j=>j>0).CountBy(Role).ToDictionary(x=>x.Key,x=>x.Value);
-        foreach(int job in StarterTargets(owner,size,preferredGatherer))
+        foreach(int job in StarterTargets(owner,size,preferredGatherer,planUnlocks))
         {
-            if(Cap(owner,job)<1)continue;
+            if(Cap(owner,job)<1 && !(planUnlocks && Role(job)>0 && Cap(owner,job)==0))continue;
             int group=Role(job);
             if(size==2 && group!=0 && counts.Keys.Any(j=>j!=0))continue;
             if(counts.GetValueOrDefault(group)==0)return job;
             counts[group]--;
         }
         return 0;
+    }
+    // A preview never grants a level or writes to the shopping list. Existing choices
+    // count toward the composition even when they appear after the first empty slot.
+    internal static VentureClassChoice[] UnlockChoices(VentureSupplies supplies,string cid,VentureRetainer[] rows,
+        int preferredGatherer,bool suggest)
+    {
+        if(!supplies.Owners.TryGetValue(cid,out var owner) || !StarterJobs.Any(j=>Cap(owner,j)>0))return [];
+        var assigned=rows.Select(r=>r.Job>0?r.Job:supplies.Prepare.GetValueOrDefault(cid+"/"+r.Id)).Where(j=>j>0).ToList();
+        var result=new List<VentureClassChoice>();
+        foreach(var row in rows)
+        {
+            string key=cid+"/"+row.Id;
+            if(row.Job!=0 || row.Task!=0 || supplies.HeldStarters.ContainsKey(key))continue;
+            int job=supplies.Prepare.GetValueOrDefault(key);
+            bool proposed=job==0;
+            if(proposed && suggest)
+            {
+                job=RecommendStarter(owner,rows.Length,assigned,preferredGatherer,true);
+                if(job>0)assigned.Add(job);
+            }
+            if(StarterJobs.Contains(job))result.Add(new(key,job,proposed));
+        }
+        return result.ToArray();
+    }
+    internal static bool ChoicesMatch(VentureSupplies supplies,string cid,VentureRetainer[] rows,VentureClassChoice[] choices)
+    {
+        foreach(var choice in choices)
+        {
+            var row=rows.FirstOrDefault(r=>cid+"/"+r.Id==choice.Key);
+            if(row==null || row.Job!=0 || row.Task!=0 || supplies.HeldStarters.ContainsKey(choice.Key) ||
+                supplies.Prepare.GetValueOrDefault(choice.Key)!=(choice.Suggested?0:choice.Job))return false;
+        }
+        return rows.All(r=>r.Job!=0 || r.Task!=0 || !supplies.Prepare.ContainsKey(cid+"/"+r.Id) ||
+            choices.Any(x=>x.Key==cid+"/"+r.Id && !x.Suggested));
     }
     internal static IEnumerable<(string Key,int Job)> SuggestStarters(VentureSupplies supplies,string cid,SupplyOwner owner,VentureRetainer[] rows,int preferredGatherer=0)
     {

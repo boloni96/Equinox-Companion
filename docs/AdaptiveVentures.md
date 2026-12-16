@@ -12,7 +12,17 @@ Open `/ventures`. The existing Retainers and Planner tabs still control which re
 6. In Sustainability, expand one character and check Override defaults. Enable adaptive management, Venture purchases and native Expert Delivery there. Check the protected seal amount. A new install keeps purchasing and delivery off. Defaults affect other characters without an override on this client.
 7. Review Expert Delivery on that character. Mark valuable items with Protect. Try one character run before Always ON. The at-bell shortcut never travels to the Grand Company.
 
+## Unlock and prepare
+
+In **Preparation**, choose **Unlock & prepare** to review the characters in the current filter. Hover a character to see which retainers have saved choices and which would get new ones. Clear **Fill blank slots with the recommended classes** to work from your saved choices alone. You can select a locked Miner, Botanist or Fisher in a blank retainer's class list before opening this review.
+
+With recommendations enabled, a roster of ten aims for three combat retainers, three Miners, three Botanists and one Fisher. A pair gets one combat class and one Miner or Botanist. Existing and pending classes count toward those totals. Held choices remain on hold.
+
+Quest Helper resumes An Ill-conceived Venture when needed. Handle the fight yourself. Navigator then visits only the guilds needed for the selected classes. The helper checks the journal before each introductory quest and guild enrollment. It waits for a positive class level on the character and verifies the retainer list at the bell before applying the preview. If a prerequisite or travel destination is unavailable, use **Map**, **Retry Helper** or **Skip character**. This run does not level the character's classes. **Scan selected**, **Prepare selected** and Always ON never start guild quests.
+
 ## Gear checks and preparation
+
+After class confirmation, if the main menu returns before the class or equipment updates, Companion can close and reopen that retainer once. It checks the class and main hand again before moving an item. It never retries a purchase or an unverified equipment move during this refresh.
 
 At the bell, Companion advances recognized retainer tutorials as they appear. Preparation checks the explanation for the selected class, handles the class confirmation separately, and waits for the actual class and starter equipment before counting a retainer as prepared. The advanced job reminder can also appear before a price check or update. Seller dismisses that reminder and continues to sale history without assigning a job. Unknown messages and unrelated prompts stay open. Recent recognized and unmatched notices appear in the retainer navigation trace in test reports.
 

@@ -9,6 +9,28 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
+    // A greeting or farewell can interrupt the shop, Company exchange or delivery.
+    // Only advance Talk from the NPC this visit actually interacted with.
+    private unsafe bool WaitForVentureVendor(VRun run,ulong npc,DateTimeOffset now)
+    {
+        if(!VisibleFollowAddon("Talk") && !VisibleFollowAddon("SelectOk"))return false;
+        ventureStatus=run.Target.Name+" · checking vendor message";
+        var talk=SellerAddon("Talk");
+        if(talk==null || npc==0 || Targets.Target is not {} target || target.GameObjectId!=npc ||
+            target.ObjectKind!=ObjectKind.EventNpc || !TargetWithinInteractionRange(target) ||
+            talk->AtkValues==null || talk->AtkValuesCount<2 || HelperInCutscene() ||
+            VisibleFollowAddon("SelectOk") || HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon) ||
+            VisibleFollowAddon("GrandCompanySupplyReward") || VisibleFollowAddon("ShopExchangeCurrencyDialog") ||
+            VisibleFollowAddon("Shop") || VisibleFollowAddon("InputNumeric"))return true;
+        var speaker=talk->AtkValues[1];
+        var line=talk->AtkValues[0];
+        if(((int)speaker.Type&15) is not (8 or 10) || ((int)line.Type&15) is not (8 or 10) ||
+            string.IsNullOrWhiteSpace(target.Name.TextValue) ||
+            TravelMenuText(speaker.String.Value)!=target.Name.TextValue || string.IsNullOrWhiteSpace(TravelMenuText(line.String.Value)))return true;
+        if(ClickVisibleTalk())run.Next=now.AddMilliseconds(850);
+        return true;
+    }
+
     private unsafe void ChooseGearShop(VRun run, GearOffer offer, DateTimeOffset now)
     {
         var b = run.Gear;
@@ -55,6 +77,7 @@ public sealed partial class Plugin
         var cid=run.Target.Id;
         var inv=InventoryManager.Instance();
         if(inv==null)return;
+        if(b.Phase is >=VentureGearPhase.Menu and <=VentureGearPhase.Exit && WaitForVentureVendor(run,b.Npc,now))return;
         if(b.Phase==VentureGearPhase.Leave)
         {
             CheckGearOrders(run);

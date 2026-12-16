@@ -44,6 +44,7 @@ public sealed partial class Plugin
         var b=run.Gear;
         var cid=run.Target.Id;
         var (id,amount)=b.Donors.Peek();
+        if(WaitForRetainerDialogue(id))return;
         var inv=InventoryManager.Instance();
         if(inv==null)return;
         if(b.Phase==VentureGearPhase.BankClose)

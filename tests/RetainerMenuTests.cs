@@ -79,5 +79,22 @@ internal static class RetainerMenuTests
         Check("venture tutorial is restricted to the correct action",
             RetainerMenuPolicy.Information(RetainerPage.VentureSent,5,0,"Test","","First venture reminder.",pages) &&
             !Page(0,5,0,"First venture reminder.") && Page(0,5,0,"Quick Exploration unlocked."));
+        foreach(var phase in Enum.GetValues<RetainerPage>())
+            Check("routine notices can arrive between actions · "+phase,
+                RetainerMenuPolicy.Information(phase,5,5,"Emerald'","archer",reminder,pages) &&
+                RetainerMenuPolicy.Information(phase,5,5,"Emerald'","archer","Main hand needed.",pages) &&
+                !RetainerMenuPolicy.Information(phase,5,5,"Emerald'","archer",confirm,pages) &&
+                !RetainerMenuPolicy.Information(phase,5,5,"Emerald'","archer","Reset this class?",pages));
+        var settled=TimeSpan.FromSeconds(4);
+        Check("refresh a stale class or equipment once, never repeat a confirmation or equipment move",
+            RetainerMenuPolicy.RefreshClass(3,5,0,true,true,false,settled) &&
+            RetainerMenuPolicy.RefreshClass(3,5,5,false,true,false,settled) &&
+            !RetainerMenuPolicy.RefreshClass(3,5,5,true,true,false,settled) &&
+            !RetainerMenuPolicy.RefreshClass(3,5,0,true,true,false,TimeSpan.Zero) &&
+            !RetainerMenuPolicy.RefreshClass(3,5,0,true,false,false,settled) &&
+            !RetainerMenuPolicy.RefreshClass(3,5,0,true,true,true,settled) &&
+            !RetainerMenuPolicy.RefreshClass(3,5,16,false,true,false,settled) &&
+            !RetainerMenuPolicy.RefreshClass(4,5,0,false,true,false,settled));
+        Console.WriteLine("PASS retainer notices across workflow stages and once-only class refresh");
     }
 }

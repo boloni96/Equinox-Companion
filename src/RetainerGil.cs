@@ -80,12 +80,12 @@ public sealed partial class Plugin
             if(retainerGilStage==0){if(retainerGilPort.Prepare())GilStage(1);return;}
             var pause=retainerGilPort.Pause.Check(now);if(pause.Error.Length>0)throw new InvalidOperationException(pause.Error);if(!pause.Ready)return;
             var id=retainerGilTargets[retainerGilIndex];var inv=InventoryManager.Instance();if(inv==null)return;
+            if(WaitForRetainerDialogue(id))return;
             switch(retainerGilStage){
                 case 1:if(retainerGilPort.Select(id))GilStage(2);break;
                 case 2:
                     if(SellerAddon("InventoryRetainer")!=null||SellerAddon("InventoryRetainerLarge")!=null){var agent=AgentRetainer.Instance();if(agent!=null)agent->Hide();break;}
                     var bank=SellerAddon("Bank");if(bank!=null){GilStage(3);break;}
-                    if(WaitForRetainerDialogue(id))break;
                     var menu=(AddonSelectString*)SellerAddon("SelectString");if(menu==null)break;
                     var label=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRow(2379).Text.ExtractText();
                     for(var i=0;i<Math.Min(20,(int)menu->PopupMenu.PopupMenu.EntryCount);i++)if(RetainerMenuPolicy.Matches(TravelMenuText(menu->PopupMenu.PopupMenu.EntryNames[i].Value),label)){SelectTravelChoice((AtkUnitBase*)menu,i);retainerGilOpened=true;retainerGilNext=now.AddSeconds(1);break;}break;

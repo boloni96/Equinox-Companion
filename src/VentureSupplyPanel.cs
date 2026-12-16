@@ -9,6 +9,7 @@ public sealed partial class Plugin
     private readonly Dictionary<string,(long Revision,long Until,SupplyForecast Value)> supplyDisplay=[];
     private readonly HashSet<string> prepMembers=[];
     private readonly HashSet<string> unlockMembers=[];
+    private bool unlockRecommendations=true;
     private PreparationDraft prepDraft=new();
     private readonly HashSet<SupplyPiece> supplySelection=[];
     private int supplySource;
@@ -201,7 +202,7 @@ public sealed partial class Plugin
             ventureDirty=true;
         }
     }
-    private const string StarterHelp="10 retainers · 3 combat, 3 MIN, 3 BTN, 1 FSH. Two retainers · 1 combat and 1 gatherer, balancing MIN and BTN across this person's pairs. Existing classes and pending choices count. Locked roles stay blank. Run Recommend classes again after unlocking them.";
+    private const string StarterHelp="10 retainers · 3 combat, 3 MIN, 3 BTN, 1 FSH. Two retainers · 1 combat and 1 gatherer, balancing MIN and BTN across this person's pairs. Existing classes and pending choices count. Recommend classes leaves locked roles blank. Unlock & prepare can visit their guilds first.";
     private sealed class PreparationDraft
     {
         public string Person="";
@@ -349,45 +350,61 @@ public sealed partial class Plugin
         if(ImGui.SmallButton($"Unlock & prepare ({eligible.Length})###open-venture-unlocks"))
         {
             unlockMembers.Clear();
+            unlockRecommendations=true;
             foreach(var c in eligible)
                 if(selected.Length==0 || prepMembers.Contains(c.Id))unlockMembers.Add(c.Id);
             ImGui.OpenPopup("Unlock Retainer Ventures");
         }
-        MarketHelp("Review visible characters flagged for An Ill-conceived Venture. Characters without hired retainers or with an unresolved transaction stay out.");
+        MarketHelp("Review the venture quest and missing gathering classes. Includes characters who already unlocked Ventures. Characters without hired retainers or with an unresolved transaction stay out.");
         if(!ImGui.BeginPopup("Unlock Retainer Ventures"))return;
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+ImGui.GetFontSize()*32);
-        ImGui.TextColored(SupplyBlue,"An Ill-conceived Venture · "+person.Name);
-        ImGui.TextWrapped("Helper resumes an accepted quest or picks a reachable city. Navigator takes you to the fight. Fight manually on each character. Normal teleport costs apply.");
-        ImGui.TextWrapped("After the journal confirms the unlock, Companion prepares that character at the bell using your saved classes, gear settings and gil limits. Blank classes stay blank.");
+        ImGui.TextColored(SupplyBlue,"Ventures and retainer classes · "+person.Name);
+        ImGui.TextWrapped("Quest Helper resumes unfinished quests. Fight manually if An Ill-conceived Venture is needed. Navigator visits the required guilds, then returns to the bell. Normal teleport costs apply.");
+        ImGui.Checkbox("Fill blank slots with the recommended classes",ref unlockRecommendations);
+        MarketHelp(StarterHelp);
+        ImGui.TextWrapped("Only listed choices are added. Existing choices, gear settings and gil limits apply. Hover a character to review the retainers.");
+        var pairs=VentureSupplyPolicy.PairGatherers(VS,person.Characters.Select(c=>c.Id),VSnapshot,true);
+        var plans=eligible.ToDictionary(c=>c.Id,c=>VentureSupplyPolicy.UnlockChoices(VS,c.Id,VSnapshot(c.Id)!.Rows,
+            pairs.GetValueOrDefault(c.Id),unlockRecommendations));
         if(ImGui.SmallButton("All listed"))foreach(var c in eligible)unlockMembers.Add(c.Id);
         ImGui.SameLine();
         if(ImGui.SmallButton("Clear list"))unlockMembers.Clear();
         if(ImGui.BeginChild("##unlock-members",new Vector2(ImGui.GetFontSize()*32,
-            ImGui.GetFrameHeightWithSpacing()*Math.Min(9,eligible.Length)+6)))
+            ImGui.GetFrameHeightWithSpacing()*Math.Min(10,2*eligible.Length)+6)))
         {
             foreach(var c in eligible)
             {
                 bool include=unlockMembers.Contains(c.Id);
                 var rows=VSnapshot(c.Id)?.Rows??[];
-                int classes=rows.Count(r=>r.Job==0 && VS.Prepare.GetValueOrDefault(VK(c.Id,r))>0);
-                if(ImGui.Checkbox($"{c.Name} · {c.World} · {classes} class choices###unlock-{c.Id}",ref include))
+                var plan=plans[c.Id];
+                var owner=VS.Owners.GetValueOrDefault(c.Id);
+                var tasks=plan.Select(x=>x.Job).Distinct().Where(job=>VentureUnlockPolicy.Guild(job).Join>0 &&
+                    VentureSupplyPolicy.Cap(owner,job)==0).Select(VentureJob).ToList();
+                if(VS.VentureQuestNeeded.Contains(c.Id))tasks.Insert(0,"Ventures");
+                string work=tasks.Count==0?"Check at bell":"Unlock "+string.Join(", ",tasks);
+                if(ImGui.Checkbox($"{c.Name} · {c.World} · {work}###unlock-{c.Id}",ref include))
                 {
                     if(include)unlockMembers.Add(c.Id);else unlockMembers.Remove(c.Id);
                 }
                 var rules=GearRules(c.Id);
-                MarketHelp(!rules.Auto?"Automatic gear purchases off.":
+                string roster=string.Join("\n",plan.Select(x=>rows.First(r=>VK(c.Id,r)==x.Key).Name+" · "+VentureJob(x.Job)+(x.Suggested?" · recommended":" · saved")));
+                MarketHelp((roster.Length==0?"":roster+"\n")+(!rules.Auto?"Automatic gear purchases off.":
                     "Basic NPC gear · "+(rules.Daily==0?"no daily cap":$"{rules.Daily:N0} gil daily")+
-                    $" · keep {rules.Keep:N0} gil"+(rules.Withdraw?" · retainer gil allowed":" · inventory gil only"));
+                    $" · keep {rules.Keep:N0} gil"+(rules.Withdraw?" · retainer gil allowed":" · inventory gil only")));
+                ImGui.TextColored(SupplyBlue,plan.Length==0?"    No new assignments":"    "+
+                    string.Join(" · ",plan.GroupBy(x=>x.Job).Select(g=>$"{g.Count()} {VentureJob(g.Key)}")));
             }
         }
         ImGui.EndChild();
-        var batch=eligible.Where(c=>unlockMembers.Contains(c.Id)).ToArray();
+        var batch=eligible.Where(c=>unlockMembers.Contains(c.Id) &&
+            (VS.VentureQuestNeeded.Contains(c.Id) || plans[c.Id].Length>0)).ToArray();
         if(batch.Any(c=>GearRules(c.Id).Auto))
             ImGui.TextColored(SupplyOrange,"NPC gear purchases enabled · hover a row for limits");
         ImGui.BeginDisabled(batch.Length==0 || QuestActionBusy);
         if(ImGui.Button($"Start unlock & prepare ({batch.Length})"))
         {
-            RequestVentures(person,batch,action:SupplyAction.Prepare,unlock:true);
+            RequestVentures(person,batch,action:SupplyAction.Prepare,unlock:true,
+                classPlans:batch.ToDictionary(c=>c.Id,c=>plans[c.Id]));
             ImGui.CloseCurrentPopup();
         }
         ImGui.EndDisabled();
@@ -565,14 +582,16 @@ public sealed partial class Plugin
         {
             int chosen=VS.Prepare.GetValueOrDefault(id);
             SameLineIfFits(165);ImGui.SetNextItemWidth(155);
-            if(ImGui.BeginCombo("##starter",chosen==0?(r.Job==0?"Choose class":"Skip"):VentureJob(chosen)+" · starter"))
+            if(ImGui.BeginCombo("##starter",chosen==0?(r.Job==0?"Choose class":"Skip"):
+                VentureJob(chosen)+(VentureSupplyPolicy.Cap(owner,chosen)==0?" · unlock":" · starter")))
             {
                 if(ImGui.Selectable("Skip",chosen==0)){VS.Prepare.Remove(id);VS.HeldStarters.Remove(id);ventureDirty=true;}
                 foreach(int job in StarterJobs)
                 {
                     int maximum=VentureSupplyPolicy.Cap(owner,job);
-                    if(maximum<=0 || r.Job>0 && r.Job!=job)continue;
-                    if(ImGui.Selectable($"{VentureJob(job)} · max {maximum}",job==chosen)){VS.HeldStarters.Remove(id);VS.Prepare[id]=job;ventureDirty=true;}
+                    bool guild=r.Job==0 && maximum==0 && VentureUnlockPolicy.Guild(job).Join>0;
+                    if(!guild && maximum<=0 || r.Job>0 && r.Job!=job)continue;
+                    if(ImGui.Selectable(VentureJob(job)+(guild?" · Unlock & prepare":$" · max {maximum}"),job==chosen)){VS.HeldStarters.Remove(id);VS.Prepare[id]=job;ventureDirty=true;}
                 }
                 ImGui.EndCombo();
             }

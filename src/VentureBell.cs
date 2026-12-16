@@ -199,6 +199,15 @@ public sealed partial class Plugin
         {
             if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
             if(!run.Gear.Started && WaitForVentureAccess(run,now,true))return;
+            if(!run.Gear.Started && run.Request.Unlock)
+            {
+                var owner=VS.Owners.GetValueOrDefault(cid);
+                if(!run.UnlockVerified || VS.Review.Contains(cid) ||
+                    !VentureSupplyPolicy.ChoicesMatch(VS,cid,data.Rows,run.ClassPlan) ||
+                    run.ClassPlan.Any(c=>VentureSupplyPolicy.Cap(owner,c.Job)<1))
+                {StopVentures("Retainers, class levels or choices changed. Review Unlock & prepare before shopping.");return;}
+                ApplyStarterSuggestions(run.ClassPlan.Where(c=>c.Suggested).Select(c=>(c.Key,c.Job)));
+            }
             // Recheck only on first arrival. A missing receipt during active work must still stop the run.
             if(run.Request.Action==SupplyAction.Prepare && !run.Gear.Started && VS.Review.Contains(cid) &&
                 !(VS.CanFitOwned(cid) && HasIdleGearTarget(run.Target)))
@@ -313,7 +322,8 @@ public sealed partial class Plugin
                     run.Task!=null?RetainerPage.VentureSent:RetainerPage.VentureReturn;
                 if(WaitForRetainerDialogue(run.Retainer,closingPage,run.PrepJob,closing:true) || !run.Port.Close(run.Retainer))return;
             }
-            run.Done.Add(run.Row.Id);
+            if(!run.RefreshStarter)run.Done.Add(run.Row.Id);
+            run.RefreshStarter=false;
             run.Go(VStage.List,now);return;
         }
         var manager=RetainerManager.Instance();
@@ -324,7 +334,7 @@ public sealed partial class Plugin
         if(run.Stage!=VStage.Verify && (VOrder(run.Id)!=run.Order ||
             (run.Plan!=null && VPlan(run.Order.Plan)?.Version!=run.Plan.Version)))
         {StopVentures("Plan edited during a visit. Review the current retainer before continuing.",true);return;}
-        if(SellerAddon("Talk")!=null)
+        if(VisibleFollowAddon("Talk") || VisibleFollowAddon("SelectOk"))
         {
             var page=run.Stage switch
             {

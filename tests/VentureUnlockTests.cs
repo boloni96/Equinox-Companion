@@ -55,5 +55,49 @@ internal static class VentureUnlockTests
             VentureUnlockPolicy.Summary(9,3,1,4,1,2,0).Contains("4 remaining"),
             "character progress is independent of skipped retainer assignments");
         Console.WriteLine("PASS bulk venture unlock selection, quest routing, manual combat and preparation gate");
+        foreach(var (job,intro,join) in new[]{(16,192u,597u),(17,193u,3u),(18,1134u,1107u)})
+        {
+            uint Next(int level,uint accepted=0,uint completed=0)=>VentureUnlockPolicy.NextGuildQuest(
+                job,level,id=>id==accepted,id=>id==completed);
+            Check(Next(0)==intro && Next(0,intro)==intro && Next(0,join)==join &&
+                Next(0,0,intro)==join && Next(0,0,join)==0 && Next(1)==0 && Next(-1)==0 &&
+                VentureUnlockPolicy.Supported(intro) && VentureUnlockPolicy.Supported(join) &&
+                !VentureUnlockPolicy.City(intro) && !VentureUnlockPolicy.City(join),
+                "resume the exact guild quest, never turn a completed quest into a fabricated class level");
+        }
+        Check(VentureUnlockPolicy.NextGuildQuest(5,0,_=>false,_=>false)==0 &&
+            !VentureUnlockPolicy.Supported(0) && !VentureUnlockPolicy.Supported(131),"no unrelated guild unlock");
+        var supplies=new VentureSupplies();
+        var levels=new int[64];levels[5]=91;
+        supplies.Owners["d"]=new(1,1,0,0,levels);
+        VentureRetainer[] Empty(int n)=>Enumerable.Range(1,n).Select(i=>new VentureRetainer(i.ToString(),"R"+i,0,0,0,0)).ToArray();
+        var rows=Empty(10);
+        rows[0]=rows[0] with{Job=5,Task=395};
+        supplies.Prepare["d/2"]=supplies.Prepare["d/3"]=5;
+        var plan=VentureSupplyPolicy.UnlockChoices(supplies,"d",rows,0,true);
+        Check(plan.Length==9 && plan.Count(x=>x.Suggested)==7 && plan.Count(x=>x.Job==16)==3 &&
+            plan.Count(x=>x.Job==17)==3 && plan.Count(x=>x.Job==18)==1 &&
+            VentureSupplyPolicy.ChoicesMatch(supplies,"d",rows,plan) && levels[16]==0 && supplies.Prepare.Count==2 &&
+            VentureSupplyPolicy.UnlockChoices(supplies,"d",rows,0,false).Length==2 &&
+            !VentureSupplyPolicy.SuggestStarters(supplies,"d",supplies.Owners["d"],rows).Any(),
+            "Dorian keeps one away and two pending archers, previews only seven new gatherers");
+        rows[3]=rows[3] with{Job=17};
+        Check(!VentureSupplyPolicy.ChoicesMatch(supplies,"d",rows,plan),"recheck the roster before applying");
+        rows[3]=rows[3] with{Job=0};
+        supplies.Prepare["d/4"]=18;
+        Check(!VentureSupplyPolicy.ChoicesMatch(supplies,"d",rows,plan),"a manual edit invalidates approval");
+        supplies.Owners["a"]=supplies.Owners["b"]=supplies.Owners["d"];
+        var pair=Empty(2);
+        var balanced=VentureSupplyPolicy.PairGatherers(supplies,["b","a"],_=>new VentureRoster(0,0,0,pair),true);
+        Check(balanced["a"]==16 && balanced["b"]==17 &&
+            VentureSupplyPolicy.UnlockChoices(supplies,"b",pair,balanced["b"],true).Select(x=>x.Job).SequenceEqual(new[]{5,17}),
+            "one combat plus one balanced gatherer per locked pair");
+        supplies.Prepare["a/2"]=18;
+        supplies.HeldStarters["b/1"]=5;
+        Check(VentureSupplyPolicy.UnlockChoices(supplies,"a",pair,16,true).All(x=>x.Job is 5 or 18) &&
+            VentureSupplyPolicy.UnlockChoices(supplies,"b",pair,17,true).All(x=>x.Key!="b/1") &&
+            VentureSupplyPolicy.UnlockChoices(supplies,"unknown",pair,16,true).Length==0,
+            "preserve a saved fisher, held drafts and unscanned owners");
+        Console.WriteLine("PASS class unlock plans, guild quest continuation and bell revalidation");
     }
 }

@@ -8,6 +8,27 @@ internal static class RetainerMenuPolicy
     internal static bool TalkOwner(ulong expected,ulong selected,ulong active,bool atBell,bool otherWindow)=>
         expected!=0 && expected==selected && expected==active && atBell && !otherWindow;
 
+    internal static bool RefreshClass(int step,int chosen,int observed,bool ready,bool menu,bool refreshed,
+        TimeSpan elapsed)=>step==3 && chosen>0 && (observed==0 || observed==chosen && !ready) &&
+        menu && !refreshed && elapsed>=TimeSpan.FromSeconds(3);
+
+    // These pages can arrive a menu transition late, including during a different
+    // retainer operation. A choice, reset or transaction never qualifies here.
+    internal static bool Notice(int job,string name,string? line,IReadOnlyDictionary<string,string> labels)
+    {
+        string text=Plain(line);
+        if(text.Length==0 || string.IsNullOrWhiteSpace(name))return false;
+        if(Introduction(text,labels))return true;
+        if(job<=0)return false;
+        bool Match(string key)=>labels.TryGetValue(key,out var value) && text==Plain(value);
+        return Match("RECOMMEND_JOB_CHANGE") || Match("SUGGEST_JOB_CHANGE") ||
+            Match("FORTUNE_TASK_UNLOCK_1") || Match("FORTUNE_TASK_UNLOCK_2") ||
+            Match("FIRST_COMPLETED_2") || text==$"{name} has completed a venture!" ||
+            Match("TUTORIAL_EQUIP_1") || Match("TUTORIAL_EQUIP_2") ||
+            Match("TUTORIAL_FIRST_CLASS_2") || Match("TUTORIAL_FIRST_CLASS_3") ||
+            Match("TUTORIAL_SECOND_CLASS_2");
+    }
+
     internal static RetainerPage PreparationPage(int step)=>step switch
     {
         1=>RetainerPage.ChooseClass,2=>RetainerPage.ExplainClass,
@@ -51,10 +72,8 @@ internal static class RetainerMenuPolicy
             for(int i=start;i<=end;i++)if(Is(prefix+i))return true;
             return false;
         }
-        if(page==RetainerPage.Menu)
-            return Introduction(text,labels) || job>0 && (Is("RECOMMEND_JOB_CHANGE") ||
-                Is("SUGGEST_JOB_CHANGE") || Series("FORTUNE_TASK_UNLOCK_",1,2) ||
-                text==$"{name} has completed a venture!" || Is("FIRST_COMPLETED_2"));
+        if((chosen==0 || job==0 || job==chosen) && Notice(job,name,text,labels))return true;
+        if(page==RetainerPage.Menu)return false;
         if(page==RetainerPage.ChooseClass)
             return job==0 && chosen>0 && (Series("TUTORIAL_CLASS_",1,4) || Is("CLASS_EXPLAIN_START"));
         if(page==RetainerPage.ExplainClass)

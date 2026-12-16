@@ -11,7 +11,8 @@ public sealed partial class Plugin
 {
     private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock }
     private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery }
-    private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,SupplyAction Action=SupplyAction.Normal,bool Unlock=false);
+    private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
+        SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -32,8 +33,9 @@ public sealed partial class Plugin
         public long GearSpent;
         public int InitialSkipped,CheckedCharacters,ScannedRetainers,NoneHired,HiringLocked;
         public VentureQuestVisit? UnlockVisit;
-        public int Unlocked,AlreadyUnlocked;
-        public bool UnlockVerified;
+        public int Unlocked,AlreadyUnlocked,GuildsUnlocked;
+        public VentureClassChoice[] ClassPlan=>Request.ClassPlans?.GetValueOrDefault(Target.Id)??[];
+        public bool UnlockVerified,AccessCounted;
         public List<string> ReviewHolds=[];
         public readonly List<string> UnlockNeeded=[];
         public VentureBellResult BellNotice;
@@ -65,6 +67,9 @@ public sealed partial class Plugin
         public SupplyVisit? Visit;
         public bool Supplied,PublicBell;
         public int PrepStage,PrepJob;
+        public DateTimeOffset ClassConfirmed;
+        public bool RefreshStarter;
+        public readonly HashSet<string> RefreshedStarters=[];
         public uint Starter;
 
         public void Go(VStage stage,DateTimeOffset now,int seconds=30)
@@ -157,7 +162,8 @@ public sealed partial class Plugin
         long stamp=now.ToUnixTimeSeconds();
         return group?VenturePolicy.Ready(times.ToArray(),stamp):times.Any(t=>t<=stamp);
     }
-    private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false,SupplyAction action=SupplyAction.Normal,bool unlock=false)
+    private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false,SupplyAction action=SupplyAction.Normal,bool unlock=false,
+        Dictionary<string,VentureClassChoice[]>? classPlans=null)
     {
         if(unlock && (action!=SupplyAction.Prepare || atBell || watch || joint || QuestActionBusy))
         {ventureStatus="Finish the current quest or helper before starting unlocks.";return;}
@@ -167,7 +173,7 @@ public sealed partial class Plugin
         if(VentureBusy||(!joint && (CurrentIndicatorWork(false)!=null || FleetPriority(DateTimeOffset.UtcNow,false))) || OtherRetainerAdventureWork() || assignedLogin!=null)
         {ventureStatus="Waiting for the active work to finish.";return;}
         if(atBell && !VisibleFollowAddon("RetainerList"))return;
-        ventureRequest=new(++ventureRevision,current.Id,person.Id,members.Select(x=>x.Id).Distinct().ToArray(),atBell,watch,joint,action,unlock);
+        ventureRequest=new(++ventureRevision,current.Id,person.Id,members.Select(x=>x.Id).Distinct().ToArray(),atBell,watch,joint,action,unlock,classPlans);
         venturePoll=default;
         ventureStatus="Checking paired venture plans…";
     }
@@ -186,7 +192,9 @@ public sealed partial class Plugin
         string lastSkip="";
         var candidates=person.Characters.Where(c=>request.Characters.Contains(c.Id) && (!request.AtBell || c.Id==current.Id)).ToArray();
         if(request.Unlock && (QuestActionBusy || candidates.Length!=request.Characters.Length ||
-            candidates.Any(c=>VS.Review.Contains(c.Id) || VS.BellResults.ContainsKey(c.Id) || VSnapshot(c.Id)?.Rows.Length is not >0)))
+            candidates.Any(c=>VS.Review.Contains(c.Id) || VS.BellResults.ContainsKey(c.Id) ||
+                VSnapshot(c.Id)?.Rows is not {Length:>0} rows || request.ClassPlans?.GetValueOrDefault(c.Id) is not {} plan ||
+                !VentureSupplyPolicy.ChoicesMatch(VS,c.Id,rows,plan))))
         {ventureStatus="Unlock list changed. Review the characters in Preparation and start again.";return;}
         // A previous unverified receipt blocks preparation on its owner only. Scans and dispatch stay available.
         SharedCharacter[] held=[];
@@ -427,7 +435,8 @@ public sealed partial class Plugin
             ReleaseVentureWork(run);
             if(checkSupply && priority==false && BeginSupply(run,now,true))return;
             run.Stops.Dequeue();
-            run.UnlockVerified=false;
+            run.UnlockVerified=run.AccessCounted=false;
+            run.RefreshStarter=false;
             run.Gear=new();
             run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
             if(next==VentureContinuation.Submarines)
@@ -456,6 +465,7 @@ public sealed partial class Plugin
                         run.Skipped-run.SkippedOrders.Count,run.SkippedOrders.Count,run.ReviewHolds),
                     _=>$"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped"
                 };
+                if(run.Request.Unlock)summary+=$" · {run.GuildsUnlocked} classes unlocked";
                 if(run.Request.Action==SupplyAction.Prepare)
                     summary+=$" · {run.Starters} starters verified · {run.Equipped} pieces equipped · {run.GearSpent:N0} gil spent on gear";
                 StopVentures(summary+VentureBellPolicy.UnlockSummary(run.UnlockNeeded)+(run.LastSkip==""?"":" · "+run.LastSkip));return;
