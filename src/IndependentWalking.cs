@@ -212,6 +212,7 @@ public sealed partial class Plugin
         if(independentSearch!=null||independentPath!=null||independentEntranceForward!=null)TraceKeyboundRun(independentNavigationRun,"navigation-stopped",reason,"companion-navigation",false);
         independentBacktracking=false;independentInteractionTarget=0;independentEntranceForward=null;independentGroundReadiness.Reset();independentSupportPaused=false;independentFacingAt=default;independentFacingOnly=false;
         StopIndependentFlight();
+        hawthorneApproach=null;hawthorneJumpAt=default;
         independentManualOpening=false;independentUserPaused=false;independentGameGateBlocked=false;independentGatePauseSince=default;independentHeading=null;independentMoving=false;independentPulseUntil=default;independentLease.Revoke();independentForwardHook?.Disable();
         independentSearch=null;independentPath=null;independentPendingPath=null;independentArrived=false;independentDirectOnly=false;independentWalkStatus=reason;independentWalkFailure="";
         if(resetFailure)independentLastWalkFailure="";
@@ -316,6 +317,30 @@ public sealed partial class Plugin
     private bool StartManualOpening(Vector3 start,bool nearby=false)
     {
         LoadIndependentRoutes();
+        hawthorneApproach=null;hawthorneJumpAt=default;
+        if(!independentFullRoute && !independentDirectOnly && !independentEscortWaypoint && !independentBacktracking)
+        {
+            var path=WalkingRouteMemory.CompleteManual(independentSavedRoutes!,independentTerritory,start,
+                independentGoal,independentRange,IndependentTraversableConnector,independentBlockedTargets);
+            bool shortcut=false;
+            if(path==null && HawthorneRouteActive()){
+                path=HawthorneLeg(start);
+                shortcut=path!=null;
+            }
+            if(path!=null && (!independentObjectRangeArrival || ObjectApproachReached(path[^1],independentGoal,independentRange)) &&
+                (independentInteractionTarget==0 || independentCollision.InteractionVisible(path[^1],independentGoal)))
+            {
+                independentSearch=null;independentPendingPath=null;independentManualOpening=true;
+                independentPath=path;independentWaypoint=1;independentCheckedWaypoint=-1;
+                independentLastRoutePoints=path.Length;shortTargetCandidate=ShortTargetApproach.CandidateCount;
+                independentPhaseTimer.SetPlanning(false,DateTimeOffset.UtcNow);
+                independentWalkStatus=shortcut?"Following the Hawthorne Hut shortcut":"Following your recorded walk";
+                RecordTravelPrompt(shortcut?"Following Hawthorne Hut route":"Following complete manual walk",
+                    new{run=independentNavigationRun,territory=independentTerritory,points=path.Length,
+                        start=FollowTravelPosition.From(start),end=FollowTravelPosition.From(path[^1])});
+                return true;
+            }
+        }
         var points=WalkingRouteMemory.ManualOpening(independentSavedRoutes!,independentTerritory,start,independentGoal,IndependentTraversableConnector,nearby);
         if(points==null)return false;
         independentManualOpening=true;
@@ -378,6 +403,11 @@ public sealed partial class Plugin
                     independentLastProgress=independentPrevious=moved.Position;independentReplans=0;
                     independentProgressAt=independentPlanningSince=independentSince=now;independentPhaseTimer.Begin(now);
                     FinishLearnedWalk();
+                    if(independentInteractionTarget==0 && !independentObjectRangeArrival &&
+                        CollisionRouteSearch.Horizontal(moved.Position,independentGoal)<=independentRange &&
+                        MathF.Abs(moved.Position.Y-independentGoal.Y)<=1.2f){
+                        StopIndependentWalk("Reached the destination manually");independentArrived=true;return;
+                    }
                     if(independentEscortWaypoint || !StartManualOpening(moved.Position)){
                         independentManualOpening=false;
                         independentSearch=CreateIndependentSearch(moved.Position,independentGoal,independentRange);
@@ -424,6 +454,8 @@ public sealed partial class Plugin
                 independentWalkStatus="Paused · game movement locked; waiting for scene or transition";return;
             }
             independentGatePauseSince=default;
+            if(hawthorneApproach!=null && independentPath==hawthorneApproach &&
+                UpdateHawthorneCrossing(self.Position,now,ref renewed))return;
             if(independentEntranceForward is {} entrance){
                 var progress=entrance.Observe(self.Position,now);
                 if(progress==EntranceProgress.Arrived){

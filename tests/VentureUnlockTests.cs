@@ -32,7 +32,29 @@ internal static class VentureUnlockTests
             !VentureUnlockPolicy.Encounter(1432,1,138,1005413) &&
             !VentureUnlockPolicy.Encounter(1434,255,145,1008799) &&
             !VentureUnlockPolicy.Encounter(9999,1,152,1008951),
-            "manual combat navigation is scoped to the three exact route transitions");
+            "rescue navigation is scoped to the three exact route transitions");
+        var gridania=new System.Numerics.Vector3(-53.214554f,-8.980761f,297.15152f);
+        Check(VentureUnlockPolicy.Rescue(1432,1,152,1008951,12,gridania) &&
+            VentureUnlockPolicy.Rescue(1433,1,138,1005413,397,new(248.49304f,-11.838913f,97.45935f)) &&
+            VentureUnlockPolicy.Rescue(1434,1,145,1008799,138,new(-240.09776f,-37.803402f,105.18645f)) &&
+            !VentureUnlockPolicy.Rescue(1432,1,152,1008951,397,gridania) &&
+            !VentureUnlockPolicy.Rescue(1432,1,152,1008951,12,default),
+            "only known rescue markers and enemy rows are accepted");
+        static bool Enemy(uint actual=12,uint fate=0,uint icon=60100,uint owner=0,bool other=false,float range=9)=>
+            VentureUnlockPolicy.RescueEnemy(1432,12,actual,fate,icon,owner,other,range,range);
+        Check(Enemy() && Enemy(icon:0,owner:65536+1432) && !Enemy(icon:0) && !Enemy(fate:1) &&
+            !Enemy(icon:60093) && !Enemy(icon:60732) && !Enemy(owner:65536+1433) &&
+            !Enemy(other:true) && !Enemy(actual:397) && !Enemy(range:30),
+            "skip FATEs, other players, ordinary mobs, different quests and distant enemies");
+        var sent=new HashSet<ulong>();
+        bool Shot(ulong id,uint action=16495,uint job=23,bool enabled=true)=>
+            VentureUnlockPolicy.CanStrike(enabled,id,sent,job,action);
+        Check(Shot(7) && Shot(7,97,5) && !Shot(7,enabled:false) && !Shot(7,0,16) &&
+            !Shot(7,16495,31) && !Shot(7,110) && !Shot(0) && !Shot(0xE0000000),
+            "require a supported single-target action and enabled batch");
+        sent.Add(7);
+        Check(!Shot(7) && Shot(8),"separate enemies with the same row each get one shot");
+        Console.WriteLine("PASS rescue quest scope, FATE exclusions, ranged actions and one shot per enemy");
         Check(!VentureUnlockPolicy.CanResume(true,true,true,true,true) &&
             !VentureUnlockPolicy.CanResume(false,false,true,true,true) &&
             !VentureUnlockPolicy.CanResume(false,true,false,false,false) &&

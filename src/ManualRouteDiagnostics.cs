@@ -124,7 +124,7 @@ public sealed partial class Plugin
         learnedGoal=goal; learnedAirborne=airborne; learnedTerritory=Client.TerritoryType; learnedWorld=Player.CurrentWorld.RowId; learnedCharacter=Player.ContentId;
         lastWalkSample=now;
         if(learnedWalk.Count>0 && Vector3.DistanceSquared(point,learnedWalk[^1])<.36f)return;
-        if(learnedWalk.Count>=128){
+        if(learnedWalk.Count>=1024){
             var end=learnedWalk[^1];FinishLearnedWalk();learnedWalk.Add(end);
         }
         learnedWalk.Add(point);

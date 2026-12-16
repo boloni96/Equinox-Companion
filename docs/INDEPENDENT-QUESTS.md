@@ -15,6 +15,12 @@ Companion now bundles the complete pinned quest-data pack and executes supported
 - Reports include navigation state, waypoint, goal, search count, replan count and quest sequence/step/action state.
 - CI tests full data preservation, deterministic packing, independent reading, travel/emote mapping, bounded/cancellable path search, collision corridor routing, disconnected floors, unknown-condition rejection and quest-variable matching. Full plugin compile also passes.
 
+## Recorded ground routes
+
+Navigator checks for a complete manual walk before planning a ground route. It can join at a nearby point, including on recordings saved in sections that share an endpoint. It checks the connector and then checks each movement against live geometry. A partial recording can still help start a route. Taking over movement pauses navigation.
+
+**Unlock & prepare** handles two specific exceptions to the general limits below. The three versions of **An Ill-conceived Venture** support one optional ranged action per verified rescue enemy. The Gridania rescue also has a checked jump near Hawthorne Hut. Arbitrary gaps in recordings cannot trigger a jump.
+
 ## Practical limits and live validation
 
 This is local collision-sampled ground navigation, not a prebuilt full-zone mesh. It can fail in narrow passages, steep surfaces, long routes, unloaded collision regions and unusual geometry. Replanning is bounded. Its frame budget is checked between edge queries; an individual native raycast cannot be preempted.

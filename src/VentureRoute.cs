@@ -13,7 +13,7 @@ public sealed partial class Plugin
     private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery }
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
-        bool ContinueBlockedGuilds=false);
+        bool ContinueBlockedGuilds=false,bool RescueAttacks=false);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -174,7 +174,7 @@ public sealed partial class Plugin
         return group?VenturePolicy.Ready(times.ToArray(),stamp):times.Any(t=>t<=stamp);
     }
     private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false,SupplyAction action=SupplyAction.Normal,bool unlock=false,
-        Dictionary<string,VentureClassChoice[]>? classPlans=null,bool continueBlockedGuilds=false)
+        Dictionary<string,VentureClassChoice[]>? classPlans=null,bool continueBlockedGuilds=false,bool rescueAttacks=false)
     {
         if(unlock && (action!=SupplyAction.Prepare || atBell || watch || joint || QuestActionBusy))
         {ventureStatus="Finish the current quest or helper before starting unlocks.";return;}
@@ -184,7 +184,7 @@ public sealed partial class Plugin
         if(VentureBusy||(!joint && (CurrentIndicatorWork(false)!=null || FleetPriority(DateTimeOffset.UtcNow,false))) || OtherRetainerAdventureWork() || assignedLogin!=null)
         {ventureStatus="Waiting for the active work to finish.";return;}
         if(atBell && !VisibleFollowAddon("RetainerList"))return;
-        ventureRequest=new(++ventureRevision,current.Id,person.Id,members.Select(x=>x.Id).Distinct().ToArray(),atBell,watch,joint,action,unlock,classPlans,continueBlockedGuilds);
+        ventureRequest=new(++ventureRevision,current.Id,person.Id,members.Select(x=>x.Id).Distinct().ToArray(),atBell,watch,joint,action,unlock,classPlans,continueBlockedGuilds,unlock && rescueAttacks);
         venturePoll=default;
         ventureStatus="Checking paired venture plans…";
     }

@@ -119,10 +119,12 @@ public sealed partial class Plugin
             var ventureQuest=OwnedVentureQuest;
             if(ventureQuest!=null && Conditions[ConditionFlag.InCombat])
             {
-                if(!ventureQuest.Fighting)StopIndependentWalk("Manual combat");
+                if(!ventureQuest.Fighting)StopIndependentWalk("Combat at the quest step");
                 ventureQuest.Fighting=true;
+                ventureQuest.RescueQuietSince=default;
                 independentStepSince=now;
-                questToolsStatus="Finish combat manually · waiting for the next quest objective";
+                if(!HandleRescueEnemies(ventureQuest,now))
+                    questToolsStatus="Finish combat manually · waiting for the next quest objective";
                 return;
             }
             if(infernalDutyPending && (Conditions[ConditionFlag.BoundByDuty] || Conditions[ConditionFlag.InDutyQueue])){

@@ -65,6 +65,59 @@ internal static class WalkingRouteMemory
         }
         if(chunk.Count>=2)yield return route with { Goal=chunk[^1], Range=.25f, Points=chunk.ToArray() };
     }
+    // Older recordings were saved in 128-point sections. Join only an exact
+    // shared sample. Never bridge a drop or two unrelated recordings on nearby floors.
+    internal static Vector3[]? CompleteManual(IEnumerable<RememberedWalkingRoute> routes,uint territory,
+        Vector3 start,Vector3 goal,float range,Func<Vector3,Vector3,bool> clear,IReadOnlyList<Vector3> blocked)
+    {
+        bool Arrives(Vector3 p)=>CollisionRouteSearch.Horizontal(p,goal)<=range && MathF.Abs(p.Y-goal.Y)<=1.2f;
+        var eligible=routes.Where(r=>r.Manual && !r.Airborne && r.Territory==territory && r.Points.Length>=2 &&
+            (r.IntendedGoal is not {} g || Vector3.DistanceSquared(g,goal)<=4)).ToArray();
+        foreach(var tail in eligible.Reverse().Where(r=>Arrives(r.Points[^1]) ||
+            Vector3.DistanceSquared(r.Points[^1],goal)<=4.84f).Take(12))
+        {
+            var points=new List<Vector3>(tail.Points);
+            for(int i=Array.IndexOf(eligible,tail)-1;i>=0;i--){
+                var earlier=eligible[i].Points;
+                if(earlier[^1]!=points[0] || earlier.Length+points.Count>2049)continue;
+                points.InsertRange(0,earlier.Take(earlier.Length-1));
+            }
+            // A mid-route restart must not send the player back to the beginning.
+            int join=-1;
+            float best=100;
+            for(int i=0;i<points.Count;i++){
+                float d=Vector3.DistanceSquared(start,points[i]);
+                if(d<=best && MathF.Abs(start.Y-points[i].Y)<=1.2f){best=d;join=i;}
+            }
+            if(join<0)continue;
+            var path=new List<Vector3>{start};
+            var steps=(int)MathF.Ceiling(MathF.Sqrt(best)/2.2f);
+            for(int i=1;i<=steps;i++){
+                var p=i==steps?points[join]:Vector3.Lerp(start,points[join],(float)i/steps);
+                if(!clear(path[^1],p))break;
+                path.Add(p);
+            }
+            if(path[^1]!=points[join])continue;
+            if(!Arrives(points[^1])){
+                if(!clear(points[^1],goal))continue;
+                points.Add(goal);
+            }
+            path.AddRange(points.Skip(join+1));
+            if(path.Count<2)continue;
+            bool valid=true;
+            for(int i=1;i<path.Count;i++){
+                if(Vector3.DistanceSquared(path[i-1],path[i])>8.41f || MathF.Abs(path[i-1].Y-path[i].Y)>1.2f ||
+                    blocked.Count!=0 && !AvoidStalledTargets.ClearOfBlocked(path[i-1],path[i],blocked)){
+                    valid=false;break;
+                }
+            }
+            // Only check the join and first edge now. The steering loop checks
+            // each following edge against live geometry as it comes into range.
+            if(valid && (steps+1>=path.Count || clear(path[steps],path[steps+1])))return path.ToArray();
+        }
+        return null;
+    }
+
     public static Vector3[]? ManualOpening(IEnumerable<RememberedWalkingRoute> routes,uint territory,Vector3 start,Vector3 goal,Func<Vector3,Vector3,bool> clear,bool nearby=false)
     {
         var candidates = routes.Reverse().Where(r => r.Manual && !r.Airborne && r.Territory == territory && r.Points.Length >= 2)
@@ -187,4 +240,40 @@ internal sealed class EntranceForwardProgress
         if(along>=best+.1f){best=along;progressed=now;}
         return now-progressed>=TimeSpan.FromSeconds(1.5)?EntranceProgress.Blocked:EntranceProgress.Walking;
     }
+}
+
+// The Hawthorne Hut shortcut has two independent stretches of ground.
+// The intervening ledge is never a walkable edge in route memory.
+internal static class HawthorneRescue
+{
+    internal static readonly Vector3 Marker=new(-53.215f,-8.981f,297.152f);
+    internal static readonly Vector3 Launch=new(-173.1f,3.1f,291.68f);
+    internal static readonly Vector3 Landing=new(-165.84f,-7.25f,291.82f);
+    internal static bool Matches(uint quest,int sequence,uint territory,Vector3 goal)=>
+        quest==1432 && sequence==1 && territory==152 && Vector3.DistanceSquared(goal,Marker)<.04f;
+    internal static bool AtLaunch(Vector3 p)=>MathF.Abs(p.X-Launch.X)<=.4f &&
+        MathF.Abs(p.Z-Launch.Z)<=.4f && MathF.Abs(p.Y-Launch.Y)<=.55f;
+    internal static bool InCrossing(Vector3 p,TimeSpan elapsed)=>elapsed<=TimeSpan.FromSeconds(2.25) &&
+        MathF.Abs(p.Z-Landing.Z)<=1 && p.X>=Launch.X-.5f && p.X<=Landing.X+2.5f &&
+        p.Y>=Landing.Y-.8f && p.Y<=Launch.Y+2.4f;
+    internal static bool AtLanding(Vector3 p)=>p.X>=Landing.X-1.6f && p.X<=Landing.X+2.5f &&
+        MathF.Abs(p.Y-Landing.Y)<.6f && MathF.Abs(p.Z-Landing.Z)<=1;
+    private static RememberedWalkingRoute Leg(params Vector3[] bends)
+    {
+        var points=new List<Vector3>{bends[0]};
+        for(int i=1;i<bends.Length;i++){
+            int steps=(int)MathF.Ceiling(Vector3.Distance(bends[i-1],bends[i])/1.4f);
+            for(int n=1;n<=steps;n++)points.Add(n==steps?bends[i]:Vector3.Lerp(bends[i-1],bends[i],(float)n/steps));
+        }
+        return new(152,bends[^1],.6f,points.ToArray(),true);
+    }
+    internal static readonly RememberedWalkingRoute Approach=Leg(
+        new(-196.3f,2.72f,290),new(-191.2f,3.58f,290.15f),new(-188.3f,4.36f,290),
+        new(-185.45f,4.7f,290.33f),new(-179.6f,3.59f,291.17f),new(-175.3f,3.38f,291.6f),Launch);
+    internal static readonly RememberedWalkingRoute Exit=Leg(
+        Landing,new(-153.1f,-7.31f,291.68f),new(-146,-7.11f,291.6f),new(-142.6f,-7,291.3f),
+        new(-135.85f,-7,289.55f),new(-132.3f,-7,289),new(-129,-7,289.23f),new(-103,-7,293.9f),
+        new(-100,-7.1f,294.2f),new(-93.4f,-7.56f,294.45f),new(-86.9f,-7.74f,294.69f),
+        new(-80.4f,-7.78f,296.31f),new(-77,-7.8f,296.52f),new(-73.76f,-8.21f,296.59f),
+        new(-70.48f,-9.31f,296.66f),new(-67.23f,-9.52f,296.73f),new(-64,-9.58f,296.8f),Marker);
 }

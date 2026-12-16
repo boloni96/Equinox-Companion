@@ -50,6 +50,42 @@ internal static class VentureUnlockPolicy
         sequence==1 && (quest,territory,nextNpc) is
             (Gridania,152,1008951) or (Limsa,138,1005413) or (Uldah,145,1008799);
 
+    internal static bool Rescue(uint quest,int sequence,uint territory,uint npc,uint enemy,Vector3 marker)
+    {
+        if(!Encounter(quest,sequence,territory,npc))return false;
+        return (quest,enemy) switch {
+            (Gridania,12)=>Vector3.DistanceSquared(marker,new(-53.215f,-8.981f,297.152f))<.04f,
+            (Limsa,397)=>Vector3.DistanceSquared(marker,new(248.493f,-11.839f,97.459f))<.04f,
+            (Uldah,138)=>Vector3.DistanceSquared(marker,new(-240.098f,-37.803f,105.186f))<.04f,
+            _=>false
+        };
+    }
+
+    internal static bool RescueEnemy(uint quest,uint expected,uint actual,uint fate,uint icon,uint eventId,
+        bool otherTarget,float distanceFromMarker,float distanceFromPlayer)=>
+        City(quest) && expected!=0 && actual==expected && fate==0 && icon is not (60093 or 60732) &&
+        !otherTarget && distanceFromMarker<=20 && distanceFromPlayer<=25 &&
+        (eventId==(65536u|quest) || (eventId>>16)!=1 && icon!=0);
+
+    // Only basic single-target actions. Reject adjusted buttons that turn into
+    // another ability (e.g. a temporary area attack) rather than a direct upgrade.
+    internal static uint RescueAction(uint job)=>job switch {
+        1 or 19=>24, 3 or 21=>46, 4 or 22=>90, 5 or 23=>97, 6 or 24=>119, 7 or 25=>142,
+        26 or 27=>163, 28=>17869, 29 or 30=>2247, 31=>2866, 32=>3624, 33=>3596, 34=>7486,
+        35=>7503, 37=>16143, 38=>15989, 39=>24386, 40=>24283, 41=>34632, 42=>34650,
+        _=>0
+    };
+
+    internal static bool CanStrike(bool enabled,ulong id,ISet<ulong> sent,uint job,uint adjusted)
+    {
+        if(!enabled || id is 0 or 0xE0000000 || sent.Contains(id))return false;
+        uint basic=RescueAction(job);
+        return basic!=0 && (basic==adjusted || (basic,adjusted) is
+            (97,16495) or (119,127 or 3568 or 7431 or 16533 or 25859) or (163,172 or 3579) or
+            (17869,3584 or 7435 or 16541 or 25865) or (2866,7411) or (3596,3598 or 7442 or 16555 or 25871) or
+            (7503,7524 or 37004) or (24283,24306 or 24312) or (34650,34651 or 34652 or 34653 or 34654 or 34655));
+    }
+
     internal static bool CanResume(bool fighting,bool npcPresent,bool sawFight,bool changed,bool confirmed)=>
         !fighting && npcPresent && (sawFight || changed || confirmed);
 

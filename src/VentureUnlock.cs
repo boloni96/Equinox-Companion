@@ -19,6 +19,12 @@ public sealed partial class Plugin
         public DateTimeOffset WaitingForLevel;
         public string Helper="",Stopped="",EncounterWork="",MapMessage="";
         public bool Fighting,SawFight,AtEncounter,Confirmed,Retry,Skip;
+        public int RescueStep=-1;
+        public uint RescueTerritory,RescueNpc,Enemy;
+        public Vector3 Marker;
+        public bool JumpSent;
+        public readonly HashSet<ulong> Struck=[];
+        public DateTimeOffset NextStrike,RescueQuietSince;
     }
 
     private VentureQuestVisit? OwnedVentureQuest =>
@@ -271,7 +277,7 @@ public sealed partial class Plugin
         StartVentureHelper(run,visit,now);
     }
 
-    // Only the three known approach markers are routed. All combat is manual.
+    // Bind the encounter to the actual route and the immediately following interaction.
     private void NavigateVentureEncounter(VentureQuestVisit visit,JsonElement step,JsonElement steps,uint territory,DateTimeOffset now)
     {
         if(independentStep+1>=steps.GetArrayLength() || IndependentStepPolicy.Text(step,"EnemySpawnType")!="AutoOnEnterArea" ||
@@ -284,35 +290,59 @@ public sealed partial class Plugin
             IndependentStepPolicy.Number(after,"TerritoryId")!=territory)
         {StopIndependentQuest("Encounter route changed. Check the next journal step.",true);return;}
         var marker=new Vector3(pos.GetProperty("X").GetSingle(),pos.GetProperty("Y").GetSingle(),pos.GetProperty("Z").GetSingle());
+        if(!step.TryGetProperty("KillEnemyDataIds",out var kills) || kills.ValueKind!=JsonValueKind.Array ||
+            kills.GetArrayLength()!=1 || !kills[0].TryGetUInt32(out var enemy) ||
+            !VentureUnlockPolicy.Rescue(visit.Quest,independentSequence,territory,npc,enemy,marker))
+        {StopIndependentQuest("Unrecognized rescue objective. Continue manually.",true);return;}
+        visit.RescueStep=independentStep;
+        visit.RescueTerritory=territory;visit.RescueNpc=npc;visit.Enemy=enemy;visit.Marker=marker;
         string work=Convert.ToHexString(IndependentWork());
         if(visit.EncounterWork=="")visit.EncounterWork=work;
         if(visit.Fighting)
         {
             visit.Fighting=false;
             if(Client.TerritoryType==territory && Objects.LocalPlayer is {} player &&
-                Vector3.DistanceSquared(player.Position,marker)<60*60)visit.SawFight=true;
+                Vector3.DistanceSquared(player.Position,marker)<25*25)visit.SawFight=true;
         }
         bool present=Client.TerritoryType==territory && Objects.Any(o=>o.BaseId==npc && o.IsTargetable &&
             Vector3.DistanceSquared(o.Position,marker)<25*25);
-        if(VentureUnlockPolicy.CanResume(Conditions[ConditionFlag.InCombat],present,visit.SawFight,
+        bool close=Client.TerritoryType==territory && Objects.LocalPlayer is {} local &&
+            Vector3.DistanceSquared(local.Position,marker)<=25*25;
+        if(close && (visit.AtEncounter || visit.SawFight || visit.Struck.Count>0) &&
+            HandleRescueEnemies(visit,now))
+        {
+            independentStepSince=now;
+            return;
+        }
+        if(close && VentureUnlockPolicy.CanResume(Conditions[ConditionFlag.InCombat],present,visit.SawFight,
             visit.EncounterWork!=work,visit.Confirmed))
         {
+            // A single hit may end the encounter between journal polls. Allow
+            // the object table to settle before clicking through to the NPC.
+            if(visit.RescueQuietSince==default)visit.RescueQuietSince=now;
+            if(now-visit.RescueQuietSince<TimeSpan.FromSeconds(1)){
+                questToolsStatus="Checking the rescued NPC";return;
+            }
+            StopIndependentWalk("Rescue complete");
             visit.AtEncounter=false;
             visit.Confirmed=visit.SawFight=false;
+            visit.RescueStep=-1;
             NextIndependentStep(now);
             return;
         }
+        visit.RescueQuietSince=default;
         if(!visit.AtEncounter)
         {
-            questToolsStatus="Navigator · approaching the manual fight";
+            questToolsStatus="Navigator · approaching the rescue";
             if(!IndependentQuestTravel(step,territory,now) || Client.TerritoryType!=territory)return;
             if(!IndependentWalk(marker,.6f,now,allowFlight:false))return;
-            StopIndependentWalk("Reached the manual fight");
+            StopIndependentWalk("Reached the rescue");
             visit.AtEncounter=true;
         }
         independentStepSince=now;
         questToolsStatus=visit.SawFight || visit.Confirmed ?
             "Waiting for the rescued NPC or a journal update" :
+            ventureRun?.Request.RescueAttacks==true?"Waiting for verified rescue enemies · manual combat also works":
             "Fight manually here · Helper resumes when the rescued NPC is available";
     }
 }

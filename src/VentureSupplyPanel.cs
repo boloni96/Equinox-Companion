@@ -10,6 +10,7 @@ public sealed partial class Plugin
     private readonly HashSet<string> prepMembers=[];
     private readonly HashSet<string> unlockMembers=[];
     private bool unlockRecommendations=true;
+    private bool unlockRescueAttacks=true;
     private bool continueBlockedGuilds;
     private PreparationDraft prepDraft=new();
     private readonly HashSet<SupplyPiece> supplySelection=[];
@@ -352,6 +353,7 @@ public sealed partial class Plugin
         {
             unlockMembers.Clear();
             unlockRecommendations=true;
+            unlockRescueAttacks=true;
             foreach(var c in eligible)
                 if(selected.Length==0 || prepMembers.Contains(c.Id))unlockMembers.Add(c.Id);
             continueBlockedGuilds=unlockMembers.Count>1;
@@ -361,7 +363,9 @@ public sealed partial class Plugin
         if(!ImGui.BeginPopup("Unlock Retainer Ventures"))return;
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+ImGui.GetFontSize()*32);
         ImGui.TextColored(SupplyBlue,"Ventures and retainer classes · "+person.Name);
-        ImGui.TextWrapped("Quest Helper resumes unfinished quests. Fight manually if An Ill-conceived Venture is needed. Navigator visits the required guilds, then returns to the bell. Normal teleport costs apply.");
+        ImGui.TextWrapped("Quest Helper resumes unfinished quests. Navigator visits the required guilds, then returns to the bell. Normal teleport costs apply.");
+        ImGui.Checkbox("Use one ranged attack per rescue enemy",ref unlockRescueAttacks);
+        MarketHelp("Only during An Ill-conceived Venture for this batch. Skips FATEs and other enemies. Finish any survivors manually. Helper talks to the rescued NPC when the fight ends.");
         ImGui.Checkbox("Fill blank slots with the recommended classes",ref unlockRecommendations);
         MarketHelp(StarterHelp);
         ImGui.Checkbox("Continue other classes if a guild route fails",ref continueBlockedGuilds);
@@ -408,7 +412,8 @@ public sealed partial class Plugin
         if(ImGui.Button($"Start unlock & prepare ({batch.Length})"))
         {
             RequestVentures(person,batch,action:SupplyAction.Prepare,unlock:true,
-                classPlans:batch.ToDictionary(c=>c.Id,c=>plans[c.Id]),continueBlockedGuilds:continueBlockedGuilds);
+                classPlans:batch.ToDictionary(c=>c.Id,c=>plans[c.Id]),continueBlockedGuilds:continueBlockedGuilds,
+                rescueAttacks:unlockRescueAttacks);
             ImGui.CloseCurrentPopup();
         }
         ImGui.EndDisabled();
