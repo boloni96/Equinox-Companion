@@ -103,9 +103,11 @@ public sealed partial class Plugin
         // blocked map line four times. Try the floor mesh without map bias,
         // then prioritize finer edge probes with and without road guidance.
         bool unlock=OwnedVentureQuest!=null;
-        int unlockRetry=unlock?independentRouteRetries:0;
+        var recovery=ActiveVentureRecovery(goal);
+        int unlockRetry=recovery?.Strategy??(unlock?independentRouteRetries:0);
         bool differentLevels=unlock && !independentEscortWaypoint && !independentGeometryOnly &&
-            range>=1 && MathF.Abs(start.Y-goal.Y)>=2 && CollisionRouteSearch.Horizontal(start,goal) is >=12 and <=90;
+            (range>=1 && MathF.Abs(start.Y-goal.Y)>=2 && CollisionRouteSearch.Horizontal(start,goal) is >=12 and <=90 ||
+             recovery!=null && CollisionRouteSearch.Horizontal(start,goal) is >=5 and <=240);
         // The receptionist can be outside object range at the shard. Use the
         // journal marker's ordinary arrival rule until the NPC can be targeted.
         // Only IndependentQuestRuntime can initiate the actual conversation.
@@ -113,7 +115,7 @@ public sealed partial class Plugin
             arrival=p=>CollisionRouteSearch.Horizontal(p,goal)<=range && MathF.Abs(p.Y-goal.Y)<=1.2f;
         // A continuous line on the map can go over the street instead of
         // joining it. Probe actual floors first, then change the search on retry.
-        float probe=differentLevels?unlockRetry switch{0=>1.25f,2=>.85f,3=>1f,_=>0}:0;
+        float probe=differentLevels?unlockRetry switch{0=>recovery==null?1.25f:1.5f,2=>.85f,3=>1f,_=>0}:0;
         bool ignoreRoads=independentGeometryOnly || unlockRetry is 1 or 3 || differentLevels && unlockRetry==0;
         var road = ignoreRoads ? null : independentRoadGuide;
         var crossing=differentLevels || surface?.CrossesStackedSurfaces(start,goal,street??(ignoreRoads?null:independentRoadRoute?.Points))==true;
@@ -225,6 +227,35 @@ public sealed partial class Plugin
         independentSearch=null;independentPath=null;independentPendingPath=null;independentArrived=false;independentDirectOnly=false;independentWalkStatus=reason;independentWalkFailure="";
         if(resetFailure)independentLastWalkFailure="";
     }
+    private VentureRouteRecovery? ActiveVentureRecovery(Vector3 goal)=>
+        OwnedVentureQuest is {Recovery:{} retry} visit &&
+        retry.Matches(visit.Quest,independentSequence,independentStep,Client.TerritoryType,goal)?retry:null;
+
+    private bool CanRerouteVenture()=>!independentDirectOnly && !independentEscortWaypoint &&
+        !independentStepSent && !independentTravelOwned && nativeAethernetTrip==null &&
+        OwnedVentureQuest is {Skip:false} && Player.IsLoaded && Player.ContentId==independentCharacter &&
+        Client.TerritoryType==independentTerritory && Objects.LocalPlayer!=null;
+
+    private void RerouteVenture(DateTimeOffset now,string reason,bool shortcut=false,bool flight=false)
+    {
+        var visit=OwnedVentureQuest!;
+        var recovery=ActiveVentureRecovery(independentGoal)??new VentureRouteRecovery(visit.Quest,independentSequence,
+            independentStep,independentTerritory,independentGoal);
+        var start=Objects.LocalPlayer!.Position;
+        recovery.Failed(now,start,shortcut,flight);
+        visit.Recovery=recovery;
+        visit.BlockedWalk=independentNavigationRun;
+        visit.BlockedSequence=independentSequence;
+        visit.RouteFailure=reason;
+        RecordTravelPrompt("Venture route recovery",new{run=independentNavigationRun,visit.Quest,independentSequence,
+            independentStep,reason,recovery.Attempts,recovery.Strategy,shortcut,flight,start=FollowTravelPosition.From(start),
+            goal=FollowTravelPosition.From(independentGoal)});
+        RememberStoppedRoute(reason);
+        StopIndependentWalk("Checking an alternative route");
+        independentStepSince=now;
+        questToolsStatus=$"Trying another route · same objective · attempt {recovery.Attempts+1}";
+    }
+
     private unsafe bool IndependentWalk(Vector3 destination,float range,DateTimeOffset now,bool allowFlight=true,bool preferFlight=false,bool directOnly=false,float directDistance=4,Dalamud.Game.ClientState.Objects.Types.IGameObject? interactionTarget=null,bool geometryOnly=false,bool useInteractionRegion=false,bool objectRangeArrival=false,bool escortWaypoint=false)
     {
         if(NavigationArrivalPending(now)){independentWalkStatus=ArrivalWaitStatus;return false;}
@@ -245,6 +276,19 @@ public sealed partial class Plugin
         }
         var distance=Vector3.Distance(self.Position,destination);
         if (!directOnly && !escortWaypoint) PrepareTerritorySurface();
+        if(!directOnly && !escortWaypoint && ActiveVentureRecovery(destination) is {} recovery)
+        {
+            if(!recovery.Ready(now,self.Position)){
+                independentWalkStatus=$"Rechecking this route · attempt {recovery.Attempts+1}";return false;
+            }
+            var rescue=OwnedVentureQuest is {} visit && RescueJournalMatches(visit);
+            if(recovery.TryFlight(rescue,Control.CanFly,Conditions[ConditionFlag.InFlight],distance) &&
+                StartIndependentFlight(destination,range,now,true)){
+                RecordTravelPrompt("Venture alternate flight",new{run=independentNavigationRun,independentQuestId,independentStep});
+                return false;
+            }
+            allowFlight=preferFlight=false;
+        }
         var requestedFlight=preferFlight&&allowFlight&&distance>12;
         var airborne=Conditions[ConditionFlag.InFlight];
         if(requestedFlight||FlightNavigationPolicy.Prefer(Control.CanFly,allowFlight,airborne,distance)){
@@ -258,6 +302,11 @@ public sealed partial class Plugin
         if(!directOnly&&!independentCollision.Ground(self.Position,out _)){
             independentWalkStatus="Waiting for walkable ground at the arrival point (up to 10s)";
             if(independentGroundReadiness.MayWait(self.Position,Client.TerritoryType,Player.ContentId,now))return false;
+            if(!escortWaypoint && OwnedVentureQuest is {Skip:false} && !independentStepSent){
+                independentStepSince=now;
+                independentWalkStatus="Rechecking ground at the current position · waiting for a supported start";
+                return false;
+            }
             throw new InvalidOperationException($"No walkable ground beneath the character after 10s · {independentCollision.GroundFailure} · territory {Client.TerritoryType} · position {self.Position}.");
         }
         independentGroundReadiness.Reset();
@@ -354,6 +403,7 @@ public sealed partial class Plugin
                 return true;
             }
         }
+        if(ActiveVentureRecovery(independentGoal)!=null)return false;
         var points=WalkingRouteMemory.ManualOpening(independentSavedRoutes!,independentTerritory,start,independentGoal,IndependentTraversableConnector,nearby);
         if(points==null)return false;
         independentManualOpening=true;
@@ -627,6 +677,8 @@ public sealed partial class Plugin
             var noConnector=Vector3.DistanceSquared(self.Position,target)<.0001f;
             if(noConnector||stalled||!AvoidStalledTargets.ClearOfBlocked(self.Position,target,independentBlockedTargets)||checkCollision&&!independentCollision.Traverse(self.Position,target)){
                 independentMoving=false;independentForwardHook?.Disable();
+                if(hawthorneApproach!=null && independentPath==hawthorneApproach && HawthorneRouteActive())
+                    throw new HawthorneBlocked("The checked route to the ledge is obstructed");
                 if(independentInputOverrides==0&&now-independentProgressAt>TimeSpan.FromSeconds(4))throw new InvalidOperationException($"Movement not delivered · ground reads {independentForwardReads}, game blocked {independentNativeGateRejects}, other input {independentNativeManualReads}, expired {independentExpiredReads}. {independentInputBlock}");
                 if(independentBacktracking)throw new WalkingRouteException("The checked backtrack became blocked; movement stopped.");
                 if(independentDirectOnly)throw new InvalidOperationException("The short plot-entry step became blocked; stopped without circling the plot.");
@@ -679,6 +731,11 @@ public sealed partial class Plugin
         {
             renewed=false;
             StopIndependentWalk(e.Message,true);
+        }
+        catch (Exception e) when ((e is WalkingRouteException or HawthorneBlocked) && CanRerouteVenture())
+        {
+            renewed=false;
+            RerouteVenture(now,e.Message,shortcut:e is HawthorneBlocked);
         }
         catch (WalkingRouteException e) when (!independentDirectOnly && independentRouteRetries < MaxRouteRetries &&
             !(estateTrip is { Mode:3, Stage:2, Door:>0, MovementRetries:0 } && fleetRun?.Step==FleetStep.Workshop &&

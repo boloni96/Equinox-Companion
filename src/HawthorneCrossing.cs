@@ -9,6 +9,7 @@ public sealed partial class Plugin
 {
     private Vector3[]? hawthorneApproach;
     private DateTimeOffset hawthorneJumpAt;
+    private sealed class HawthorneBlocked(string message):InvalidOperationException(message) { }
 
     private bool HawthorneRouteActive()=>OwnedVentureQuest is {} visit &&
         visit.RescueStep==independentStep && visit.Enemy==12 &&
@@ -19,27 +20,34 @@ public sealed partial class Plugin
         // Resume on the lower trail directly if we are already past the ledge.
         var exit=WalkingRouteMemory.CompleteManual([HawthorneRescue.Exit],152,start,independentGoal,
             independentRange,IndependentTraversableConnector,independentBlockedTargets);
-        if(exit!=null || OwnedVentureQuest is not {JumpSent:false})return exit;
+        if(exit!=null || HawthorneRescue.OnLowerTrail(start) || OwnedVentureQuest is not {JumpSent:false} ||
+            ActiveVentureRecovery(independentGoal)?.AvoidShortcut==true)return exit;
         if(HawthorneRescue.AtLaunch(start))return hawthorneApproach=[start,HawthorneRescue.Launch];
         return hawthorneApproach=WalkingRouteMemory.CompleteManual([HawthorneRescue.Approach],152,start,
             HawthorneRescue.Launch,.1f,IndependentTraversableConnector,independentBlockedTargets);
     }
 
-    private bool HawthorneLandingClear(Vector3 start)
+    private void VerifyHawthorneJump(Vector3 start)
     {
-        var end=HawthorneRescue.Landing;
-        if(!independentCollision.Ground(start,out var floor) || MathF.Abs(floor.Y-start.Y)>.3f ||
-            !independentCollision.Ground(end,out var landing) || MathF.Abs(landing.Y-end.Y)>.4f ||
-            !IndependentTraversableConnector(landing,landing+Vector3.UnitX*1.5f))return false;
-        // Test the observed arc in short sections, including headroom and width.
+        var end=HawthorneRescue.ExpectedLanding(start);
+        if(!independentCollision.Ground(start,out var floor) || MathF.Abs(floor.Y-start.Y)>.3f)
+            throw new HawthorneBlocked("Takeoff surface unavailable");
+        if(!independentCollision.Ground(end,out var landing) || MathF.Abs(landing.Y-end.Y)>.4f ||
+            !IndependentTraversableConnector(landing-Vector3.UnitX,landing) ||
+            !IndependentTraversableConnector(landing,landing+Vector3.UnitX*1.5f))
+            throw new HawthorneBlocked("Landing or onward trail blocked");
+        // Translate the recorded arc to the actual launch point. No fixed
+        // world-space samples from the old, later takeoff.
         var sweep=new GameFlightCollision();
-        Vector3[] bends=[new(-172.4f,4,291.7f),new(-171,4.6f,291.72f),new(-169.5f,3.4f,291.75f),
-            new(-168,0.5f,291.77f),new(-166.6f,-4.08f,291.8f),landing];
-        foreach(var next in bends){
-            if(!AvoidStalledTargets.ClearOfBlocked(start,next,independentBlockedTargets) || !sweep.Clear(start,next))return false;
+        var segment=0;
+        foreach(var next in HawthorneRescue.Arc(start,landing)){
+            segment++;
+            if(!AvoidStalledTargets.ClearOfBlocked(start,next,independentBlockedTargets))
+                throw new HawthorneBlocked("Previous obstruction on the jump arc");
+            if(!sweep.Clear(start,next))
+                throw new HawthorneBlocked($"Jump clearance failed at segment {segment} · {sweep.LastProbe}");
             start=next;
         }
-        return true;
     }
 
     private unsafe bool UpdateHawthorneCrossing(Vector3 p,DateTimeOffset now,ref bool renewed)
@@ -53,17 +61,19 @@ public sealed partial class Plugin
         {
             var actions=ActionManager.Instance();
             if(visit.JumpSent || actions==null || actions->ActionQueued || actions->AnimationLock>0 ||
-                actions->GetActionStatus(ActionType.GeneralAction,2)!=0 || !HawthorneLandingClear(p))
-                throw new InvalidOperationException("Could not verify the Hawthorne jump and landing. Cross manually and retry Helper.");
+                actions->GetActionStatus(ActionType.GeneralAction,2)!=0)
+                throw new HawthorneBlocked("Jump action unavailable");
+            VerifyHawthorneJump(p);
             if(!TryMovementInput(ActivateGroundInput))return true;
             if(!actions->UseAction(ActionType.GeneralAction,2))
-                throw new InvalidOperationException("The game declined the Hawthorne jump. Cross manually and retry Helper.");
+                throw new HawthorneBlocked("The game declined the Hawthorne jump");
             visit.JumpSent=true;
             hawthorneJumpAt=now;
-            RecordTravelPrompt("Hawthorne jump requested",new{run=independentNavigationRun});
+            RecordTravelPrompt("Hawthorne jump requested",new{run=independentNavigationRun,
+                start=FollowTravelPosition.From(p),landing=FollowTravelPosition.From(HawthorneRescue.ExpectedLanding(p))});
         }
         else if(!HawthorneRescue.InCrossing(p,now-hawthorneJumpAt))
-            throw new InvalidOperationException("Hawthorne landing unconfirmed. Check your position and retry Helper.");
+            throw new HawthorneBlocked("Hawthorne landing unconfirmed");
         else if(HawthorneRescue.AtLanding(p) && independentCollision.Ground(p,out var ground) && MathF.Abs(p.Y-ground.Y)<.15f)
         {
             RecordTravelPrompt("Hawthorne landing confirmed",new{run=independentNavigationRun});
@@ -72,11 +82,11 @@ public sealed partial class Plugin
             independentProgressAt=now;
             independentPath=null;
             if(!StartManualOpening(p))
-                throw new InvalidOperationException("The lower Hawthorne trail is blocked. Check your position and retry Helper.");
+                throw new HawthorneBlocked("The lower Hawthorne trail is blocked");
             return true;
         }
         else if(now-hawthorneJumpAt>TimeSpan.FromMilliseconds(420) && p.X<HawthorneRescue.Launch.X+1)
-            throw new InvalidOperationException("Hawthorne jump was blocked. Check your position and retry Helper.");
+            throw new HawthorneBlocked("Hawthorne jump was blocked");
 
         // Keep the existing revocable movement lease. Normal input, chat, combat,
         // loss of the quest, or a missed frame still returns control to the player.

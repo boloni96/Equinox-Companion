@@ -46,7 +46,7 @@ public sealed partial class Plugin
     private bool PendingVentureWalk(RouteContext route)=>
         ventureRun is {Stage:VStage.Unlock,UnlockVisit:{} visit} && visit.BlockedWalk==route.Run &&
         visit.Quest==route.Quest && visit.BlockedSequence==route.Sequence && visit.RouteFailure!="" &&
-        visit.Stopped=="Stopped: "+visit.RouteFailure;
+        (OwnedVentureQuest==visit && visit.Recovery!=null || visit.Stopped=="Stopped: "+visit.RouteFailure);
 
     private void ObserveManualRoute(DateTimeOffset now)
     {

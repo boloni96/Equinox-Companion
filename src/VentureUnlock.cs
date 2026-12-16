@@ -19,7 +19,8 @@ public sealed partial class Plugin
         public string BlockedWalk="";
         public uint OfferNpc,OfferTerritory;
         public DateTimeOffset ResumeReadySince;
-        public DateTimeOffset ContinueAt;
+        public VentureRouteRecovery? Recovery;
+        public bool WalkInsteadOfShard;
         public DateTimeOffset WaitingForLevel;
         public string Helper="",Stopped="",EncounterWork="",MapMessage="";
         public bool Fighting,SawFight,AtEncounter,Confirmed,Retry,Skip;
@@ -164,24 +165,8 @@ public sealed partial class Plugin
             run.UnlockVisit=visit=new();
         }
         if(visit.Retry){run.UnlockVisit=visit=new();run.Deadline=now.AddMinutes(20);}
-        if(VentureUnlockPolicy.CanDeferGuild(run.Request.ContinueBlockedGuilds,visit.Guild,visit.Quest,
-            visit.RouteFailure,visit.Stopped))
-        {
-            if(visit.ContinueAt==default)visit.ContinueAt=now.AddSeconds(15);
-            if(now<visit.ContinueAt)
-            {
-                ventureStatus=$"{target.Name} · {VentureJob(visit.Guild)} route blocked · Retry Helper or continue other classes in {Math.Ceiling((visit.ContinueAt-now).TotalSeconds)}s";
-                return;
-            }
-            run.DeferredGuilds.Add(visit.Guild);
-            run.PendingGuilds.Add(target.Name+" "+VentureJob(visit.Guild));
-            VentureNote(target.Name,VentureJob(visit.Guild)+" pending · "+QuestTitle(visit.Quest)+" · "+visit.RouteFailure);
-            run.UnlockVisit=visit=new();
-            run.Deadline=now.AddMinutes(20);
-        }
         foreach(int job in run.ClassPlan.Select(c=>c.Job).Distinct())
         {
-            if(run.DeferredGuilds.Contains(job))continue;
             int level=VentureSupplyPolicy.Cap(owner,job);
             if(level>0)continue;
             uint next=VentureUnlockPolicy.NextGuildQuest(job,level,
@@ -206,8 +191,7 @@ public sealed partial class Plugin
         }
         run.UnlockVerified=true;
         run.UnlockVisit=null;
-        VentureNote(target.Name,(run.DeferredGuilds.Count==0?"Class checks complete":
-            "Still pending · "+string.Join(", ",run.DeferredGuilds.Select(VentureJob)))+" · continuing preparation at the bell");
+        VentureNote(target.Name,"Class checks complete · continuing preparation at the bell");
         run.Go(VStage.Prepare,now,120);
     }
 
@@ -241,8 +225,8 @@ public sealed partial class Plugin
         }
         if(OwnedVentureQuest==visit)
         {
-            if(visit.AtEncounter || Conditions[ConditionFlag.InCombat])run.Deadline=now.AddMinutes(20);
-            ventureStatus=target.Name+" · "+questToolsStatus;
+            if(visit.AtEncounter || visit.Recovery!=null || Conditions[ConditionFlag.InCombat])run.Deadline=now.AddMinutes(20);
+            ventureStatus=target.Name+" · "+(visit.Recovery is {} recovery?$"Route {recovery.Attempts+1} · ":"")+questToolsStatus;
             return;
         }
         var access=ObserveVentureAccess(target,now);
@@ -341,7 +325,8 @@ public sealed partial class Plugin
             Vector3.DistanceSquared(o.Position,marker)<25*25);
         bool close=Client.TerritoryType==territory && Objects.LocalPlayer is {} local &&
             Vector3.DistanceSquared(local.Position,marker)<=25*25;
-        if(close && (visit.AtEncounter || visit.SawFight || visit.Struck.Count>0) &&
+        if(close && !FlightActive && !Conditions[ConditionFlag.Mounted] &&
+            (visit.AtEncounter || visit.SawFight || visit.Struck.Count>0 || visit.Recovery!=null) &&
             HandleRescueEnemies(visit,now))
         {
             independentStepSince=now;
@@ -368,7 +353,7 @@ public sealed partial class Plugin
         {
             questToolsStatus="Navigator · approaching the rescue";
             if(!IndependentQuestTravel(step,territory,now) || Client.TerritoryType!=territory)return;
-            if(!IndependentWalk(marker,.6f,now,allowFlight:false))return;
+            if(!IndependentWalk(marker,.6f,now,allowFlight:false)){questToolsStatus+=" · "+independentWalkStatus;return;}
             StopIndependentWalk("Reached the rescue");
             visit.AtEncounter=true;
         }

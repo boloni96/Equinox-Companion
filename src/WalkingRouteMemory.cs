@@ -250,8 +250,10 @@ internal sealed class EntranceForwardProgress
 internal static class HawthorneRescue
 {
     internal static readonly Vector3 Marker=new(-53.215f,-8.981f,297.152f);
-    internal static readonly Vector3 Launch=new(-173.1f,3.1f,291.68f);
-    internal static readonly Vector3 Landing=new(-165.84f,-7.25f,291.82f);
+    // The footprint sweep loses side support at X=-174.20. Start on the
+    // supported approach, before requesting any walk up to the lip.
+    internal static readonly Vector3 Launch=new(-175.05f,3.38f,291.60f);
+    internal static readonly Vector3 Landing=new(-167.78f,-7.36f,291.74f);
     internal static bool Matches(uint quest,int sequence,uint territory,Vector3 goal)=>
         quest==1432 && sequence==1 && territory==152 && Vector3.DistanceSquared(goal,Marker)<.04f;
     internal static bool AtLaunch(Vector3 p)=>MathF.Abs(p.X-Launch.X)<=.4f &&
@@ -261,6 +263,13 @@ internal static class HawthorneRescue
         p.Y>=Landing.Y-.8f && p.Y<=Launch.Y+2.4f;
     internal static bool AtLanding(Vector3 p)=>p.X>=Landing.X-1.6f && p.X<=Landing.X+2.5f &&
         MathF.Abs(p.Y-Landing.Y)<.6f && MathF.Abs(p.Z-Landing.Z)<=1;
+    internal static Vector3 ExpectedLanding(Vector3 start)=>new(start.X+7.27f,Landing.Y,start.Z+.14f);
+    internal static Vector3[] Arc(Vector3 start,Vector3 landing)=>
+        [start+new Vector3(.70f,.90f,.01f),start+new Vector3(2.14f,1.52f,.04f),
+         start+new Vector3(3.62f,.32f,.07f),start+new Vector3(5.06f,-2.6f,.10f),
+         start+new Vector3(6.48f,-7.18f,.12f),landing];
+    internal static bool OnLowerTrail(Vector3 p)=>Exit.Points.Any(point=>
+        MathF.Abs(point.Y-p.Y)<=1.2f && CollisionRouteSearch.Horizontal(point,p)<=5);
     private static RememberedWalkingRoute Leg(params Vector3[] bends)
     {
         var points=new List<Vector3>{bends[0]};
@@ -272,9 +281,9 @@ internal static class HawthorneRescue
     }
     internal static readonly RememberedWalkingRoute Approach=Leg(
         new(-196.3f,2.72f,290),new(-191.2f,3.58f,290.15f),new(-188.3f,4.36f,290),
-        new(-185.45f,4.7f,290.33f),new(-179.6f,3.59f,291.17f),new(-175.3f,3.38f,291.6f),Launch);
+        new(-185.45f,4.7f,290.33f),new(-179.6f,3.59f,291.17f),new(-176.72f,3.45f,291.51f),Launch);
     internal static readonly RememberedWalkingRoute Exit=Leg(
-        Landing,new(-153.1f,-7.31f,291.68f),new(-146,-7.11f,291.6f),new(-142.6f,-7,291.3f),
+        Landing,new(-165.84f,-7.25f,291.82f),new(-153.1f,-7.31f,291.68f),new(-146,-7.11f,291.6f),new(-142.6f,-7,291.3f),
         new(-135.85f,-7,289.55f),new(-132.3f,-7,289),new(-129,-7,289.23f),new(-103,-7,293.9f),
         new(-100,-7.1f,294.2f),new(-93.4f,-7.56f,294.45f),new(-86.9f,-7.74f,294.69f),
         new(-80.4f,-7.78f,296.31f),new(-77,-7.8f,296.52f),new(-73.76f,-8.21f,296.59f),

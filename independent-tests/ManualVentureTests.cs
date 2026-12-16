@@ -49,6 +49,16 @@ internal static class ManualVentureTests
             !HawthorneRescue.InCrossing(landing+Vector3.UnitZ*2,TimeSpan.FromSeconds(1)) &&
             HawthorneRescue.AtLanding(landing) && !HawthorneRescue.AtLanding(landing+Vector3.UnitY*2),
             "bounded launch, arc, timeout and landing confirmation");
+        Vector3 stopped=new(-174.77228f,3.390692f,291.62067f);
+        var expected=HawthorneRescue.ExpectedLanding(stopped);
+        var bends=HawthorneRescue.Arc(stopped,expected);
+        Check(HawthorneRescue.AtLaunch(stopped) && !HawthorneRescue.AtLaunch(new(-174.2f,3.24f,291.64f)) &&
+            approach.Points.All(pt=>pt.X< -174.2f) && HawthorneRescue.AtLanding(expected) &&
+            HawthorneRescue.OnLowerTrail(expected) && !HawthorneRescue.OnLowerTrail(stopped) &&
+            Leg(expected,goal)?[^1]==goal && bends.Length==6 && bends[^1]==expected &&
+            bends.All(pt=>HawthorneRescue.InCrossing(pt,TimeSpan.FromSeconds(1.25))),
+            "launch at the last supported position and reconnect below without the rejected waypoint");
+        Console.WriteLine("PASS Hawthorne supported takeoff, translated arc and lower trail rejoin");
         Console.WriteLine("PASS recorded walk replay, partial resume, obstacle checks and Hawthorne rescue crossing");
         Vector3 plaza=new(29.32126f,1.2f,22.86718f),offer=new(29.19043f,-1.41232f,52.65881f);
         // The report has an upper plaza at 1.2 and a street at -2.8 directly

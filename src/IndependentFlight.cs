@@ -144,11 +144,12 @@ public sealed partial class Plugin
         }
     }
 
+    private sealed class FlightRouteBlocked(string reason):InvalidOperationException(reason) { }
     private unsafe void TickIndependentFlight(DateTimeOffset now){
         flightLease.Revoke();independentMoving=false;usingCheckedFlight=false;
         try{
             if(!Player.IsLoaded||Player.ContentId!=flightCharacter||Client.TerritoryType!=flightTerritory)throw new InvalidOperationException("Flight stopped: character or territory changed.");
-            if(now-flightStarted>TimeSpan.FromMinutes(10))throw new InvalidOperationException("Flight timed out.");
+            if(now-flightStarted>TimeSpan.FromMinutes(10))throw new FlightRouteBlocked("Flight timed out.");
             if(Conditions[ConditionFlag.InCombat])throw new InvalidOperationException("Flight stopped for combat.");
             if(Conditions[ConditionFlag.BoundByDuty])throw new InvalidOperationException("Flight stopped on entering a duty.");
             if(Conditions[ConditionFlag.Diving])throw new InvalidOperationException("Flight stopped while diving.");
@@ -172,16 +173,16 @@ public sealed partial class Plugin
                         flightActionAt=now.AddMilliseconds(250);
                         return;
                     }
-                    throw new InvalidOperationException("Mounting is unavailable here.");
+                    throw new FlightRouteBlocked("Mounting is unavailable here.");
                 }
-                if(flightActions++>=3)throw new InvalidOperationException("Mounting was not confirmed.");
+                if(flightActions++>=3)throw new FlightRouteBlocked("Mounting was not confirmed.");
                 action->UseAction(ActionType.GeneralAction,9);flightActionAt=now.AddSeconds(5);return;
             }
             if(flightPhase=="takeoff"){
                 if(Conditions[ConditionFlag.InFlight]){flightPhase="plan";flightActionAt=default;return;}
-                if(!Control.CanFly)throw new InvalidOperationException("Flight is not unlocked or allowed here.");
+                if(!Control.CanFly)throw new FlightRouteBlocked("Flight is not unlocked or allowed here.");
                 independentWalkStatus="Taking off · waiting for flight confirmation";
-                if(now<flightActionAt)return;if(flightActions++>=3)throw new InvalidOperationException("Take-off was not confirmed.");
+                if(now<flightActionAt)return;if(flightActions++>=3)throw new FlightRouteBlocked("Take-off was not confirmed.");
                 action->UseAction(ActionType.GeneralAction,2);flightActionAt=now.AddSeconds(1);return;
             }
             if(flightPhase=="dismount"){
@@ -192,7 +193,7 @@ public sealed partial class Plugin
             }
             if(!Conditions[ConditionFlag.InFlight]){
                 if(flightPhase=="land"&&FlightNavigationPolicy.Arrived(self.Position,flightLanding,1.5f)){flightPhase="dismount";flightActionAt=default;flightActions=0;return;}
-                throw new InvalidOperationException("Flight ended before the landing point was reached.");
+                throw new FlightRouteBlocked("Flight ended before the landing point was reached.");
             }
             if(Interlocked.Exchange(ref flightCeilingSignal,0)!=0 && flightPhase is ("cruise" or "plan")){
                 var previousCeiling=flightCollision.Ceiling;
@@ -230,7 +231,7 @@ public sealed partial class Plugin
                     if(flightRecoveryPoint is {} escape){next=escape;flightFinalApproach=false;flightRecoveryPoint=null;}
                     else if(flightFinalApproach){
                         if(!independentCollision.Ground(flightGoal,out flightLanding)||!flightCollision.Clear(FlightNavigationPolicy.LandingApproach(flightLanding,flightCollision.Ceiling),flightLanding))
-                            throw new InvalidOperationException("No clear landing at the quest destination.");
+                            throw new FlightRouteBlocked("No clear landing at the quest destination.");
                         next=FlightNavigationPolicy.LandingApproach(flightLanding,flightCollision.Ceiling);
                     }else{
                         next=CruiseDestination(self.Position);
@@ -265,7 +266,7 @@ public sealed partial class Plugin
                         return;
                     }
                     if(flightPlanClimbs>=4 || escape==Vector3.Zero)
-                        throw new InvalidOperationException("Flight could not find a clear corridor or another safe detour.");
+                        throw new FlightRouteBlocked("Flight could not find a clear corridor or another safe detour.");
                     flightPlanClimbs++;
                     flightRecoveryPoint=self.Position+escape;
                     flightSearch=null;
@@ -273,7 +274,7 @@ public sealed partial class Plugin
                     return;
                 }
                 if(flightSearch.Path!=null && flightCruiseSearch) flightPlanClimbs=0;
-                if(flightSearch.Error.Length>0)throw new InvalidOperationException(flightSearch.Error);
+                if(flightSearch.Error.Length>0)throw new FlightRouteBlocked(flightSearch.Error);
                 if(flightSearch.Path==null)return;flightPath=flightSearch.Path;flightWaypoint=1;flightSearch=null;flightPhase="cruise";flightWaypointProgress.Reset();flightProgressAt=now;
             }
             if(flightPhase=="cruise"){
@@ -330,10 +331,10 @@ public sealed partial class Plugin
                     flightMapRejected=true;flightUsedMap=false;flightPath=null;flightPhase="plan";
                     flightProgressAt=now;return;
                 }
-                if(flightPhase=="land")throw new InvalidOperationException("Landing corridor became blocked; flight input released.");
-                if(!flightRecovery.Try(self.Position))throw new InvalidOperationException("Flight remained blocked after four route checks.");
+                if(flightPhase=="land")throw new FlightRouteBlocked("Landing corridor became blocked; flight input released.");
+                if(!flightRecovery.Try(self.Position))throw new FlightRouteBlocked("Flight remained blocked after four route checks.");
                 // Gain clearance before attempting the same horizontal corridor again.
-                if(flightEscapeCount>=4)throw new InvalidOperationException("Could not reconnect the flight corridor after four clearance detours.");
+                if(flightEscapeCount>=4)throw new FlightRouteBlocked("Could not reconnect the flight corridor after four clearance detours.");
                 if (!flightFinalApproach && FlightRouteSearch.LocalCruise(flightCollision,self.Position,flightGoal)?.Path is {} corridor)
                     flightRecoveryPoint=corridor[^1];
                 else foreach(var offset in new[]{new Vector3(0,6,0),new Vector3(4,4,0),new Vector3(-4,4,0),new Vector3(0,4,4),new Vector3(0,4,-4)}){
@@ -369,6 +370,8 @@ public sealed partial class Plugin
                 independentWalkStatus="Flying along checked corridor while terrain loads";
             }else independentWalkStatus="Flight waiting for terrain to load";
 
+        }catch(FlightRouteBlocked e) when(CanRerouteVenture()){
+            RerouteVenture(now,e.Message,flight:true);
         }catch(Exception e){
             RecordTravelPrompt("Flight stopped", new { run=independentNavigationRun, phase=flightPhase,
                 position=Objects.LocalPlayer is {} player ? FollowTravelPosition.From(player.Position) : null,

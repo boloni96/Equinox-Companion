@@ -11,6 +11,9 @@ internal static class VentureUnlockPolicy
 {
     internal const uint Gridania=1432, Limsa=1433, Uldah=1434;
     internal static bool City(uint id)=>id is Gridania or Limsa or Uldah;
+    internal static bool LocalApproach(uint quest,uint current,uint territory,uint npc,string kind,bool position)=>
+        Supported(quest) && current!=0 && current==territory && npc!=0 && position &&
+        kind is "AcceptQuest" or "CompleteQuest" or "Interact";
     internal static bool MayResumeRoute(uint quest,int blockedSequence,string failure,string stopped,
         bool accepted,int sequence,bool atOffer)=>
         City(quest) && failure.Length>0 && stopped=="Stopped: "+failure &&
@@ -22,12 +25,6 @@ internal static class VentureUnlockPolicy
         16=>(192,597),17=>(193,3),18=>(1134,1107),_=>(0,0)
     };
     internal static bool Supported(uint id)=>City(id) || id is 192 or 597 or 193 or 3 or 1134 or 1107;
-    internal static bool CanDeferGuild(bool enabled,int job,uint quest,string routeFailure,string stopped)
-    {
-        var (intro,join)=Guild(job);
-        return enabled && quest!=0 && (quest==intro || quest==join) && routeFailure.Length>0 &&
-            stopped=="Stopped: "+routeFailure;
-    }
     internal static uint NextGuildQuest(int job,int level,Func<uint,bool> accepted,Func<uint,bool> complete)
     {
         var (intro,join)=Guild(job);
@@ -240,4 +237,35 @@ internal static class VentureBellPolicy
 
     public static bool Reached(Vector3 player, Vector3 point) =>
         MathF.Abs(player.Y - point.Y) < 1.2f && Vector3.DistanceSquared(player, point) <= 1.6f * 1.6f;
+}
+
+// Local route recovery owns no quest progress and never changes the batch.
+internal sealed class VentureRouteRecovery(uint quest,int sequence,int step,uint territory,Vector3 goal)
+{
+    internal bool Matches(uint id,int seq,int index,uint zone,Vector3 destination)=>
+        id==quest && seq==sequence && index==step && zone==territory && Vector3.DistanceSquared(goal,destination)<4;
+    internal int Attempts { get; private set; }
+    internal bool AvoidShortcut { get; private set; }
+    internal bool FlightTried { get; private set; }
+    internal Vector3 Origin { get; private set; }
+    internal DateTimeOffset RecheckAt { get; private set; }
+    // Switch between coarse live floor checks, the terrain mesh, map bends
+    // with fine probes, and a narrower search independent of the map.
+    internal int Strategy=>Attempts==0?0:(Attempts-1)%4;
+    internal void Failed(DateTimeOffset now,Vector3 origin,bool shortcut,bool flight)
+    {
+        Origin=origin;
+        Attempts++;
+        AvoidShortcut|=shortcut;
+        FlightTried|=flight;
+        RecheckAt=now.AddMilliseconds(Attempts<=2?350:Math.Min(6000,500*Attempts));
+    }
+    internal bool Ready(DateTimeOffset now,Vector3 position)=>now>=RecheckAt || Vector3.DistanceSquared(Origin,position)>1;
+    internal bool TryFlight(bool rescue,bool unlocked,bool airborne,float distance)
+    {
+        if(airborne)return true;
+        if(!rescue || !unlocked || FlightTried || distance<=12)return false;
+        FlightTried=true;
+        return true;
+    }
 }

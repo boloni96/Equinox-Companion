@@ -15,8 +15,9 @@ public sealed partial class Plugin
         if(independentTravelOwned){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}}
         independentTravelOwned=false;independentTravelDestination=0;
     }
-    private unsafe bool RequestIndependentTeleport(uint destination,DateTimeOffset now)
+    private unsafe bool RequestIndependentTeleport(uint destination,DateTimeOffset now,bool localApproach=false)
     {
+        if(localApproach && destination==0)return WalkToLocalQuestTarget("No optional teleport is available");
         if(destination==0){StopIndependentQuest("No unlocked teleport or aethernet connection found for this destination.",true);return false;}
         var telepo=Telepo.Instance();if(telepo==null)return false;telepo->UpdateAetheryteList();
         foreach(var entry in telepo->TeleportList)if(entry.AetheryteId==destination){
@@ -24,16 +25,48 @@ public sealed partial class Plugin
             if(!telepo->Teleport(destination,entry.SubIndex))throw new InvalidOperationException("Teleport was refused.");
             independentTravelSent=true;independentTravelDestination=destination;independentTravelAt=now;return false;
         }
+        if(localApproach)return WalkToLocalQuestTarget("Optional teleport is unavailable on this character");
         StopIndependentQuest("Required aetheryte is not unlocked.",true);return false;
     }
     private unsafe bool IndependentQuestTravel(JsonElement step,uint territory,DateTimeOffset now,Dalamud.Game.ClientState.Objects.Types.IGameObject? interactionTarget=null)
+    {
+        var visit=OwnedVentureQuest;
+        bool local=visit!=null && VentureUnlockPolicy.LocalApproach(visit.Quest,Client.TerritoryType,territory,
+            IndependentStepPolicy.Number(step,"DataId"),IndependentStepPolicy.Text(step,"InteractionType"),
+            step.TryGetProperty("Position",out _));
+        if(local && visit!.WalkInsteadOfShard && !independentTravelOwned && independentTravelDestination==0)return true;
+        try{return RouteIndependentQuest(step,territory,now,interactionTarget,local);}
+        catch(InvalidOperationException ex) when(local && !independentTravelOwned && independentTravelDestination==0 &&
+            nativeAethernetTrip==null && !independentStepSent && !WorkflowTravelActive())
+        {
+            RecordTravelPrompt("Quest travel lookup failed",new{quest=independentQuestId,independentStep,
+                method=ex.TargetSite?.Name,frames=new System.Diagnostics.StackTrace(ex,false).GetFrames()
+                    .Take(8).Select(f=>f.GetMethod()?.Name).ToArray()});
+            return WalkToLocalQuestTarget(ex.Message);
+        }
+    }
+    private bool WalkToLocalQuestTarget(string reason)
+    {
+        if(OwnedVentureQuest is not {} visit)return false;
+        visit.WalkInsteadOfShard=true;
+        independentTravelOwned=false;independentTravelDestination=0;
+        RecordTravelPrompt("Quest walking alternative",new{visit.Quest,independentSequence,independentStep,reason});
+        questToolsStatus="Using the local route to the same quest target";
+        return true;
+    }
+    private unsafe bool RouteIndependentQuest(JsonElement step,uint territory,DateTimeOffset now,Dalamud.Game.ClientState.Objects.Types.IGameObject? interactionTarget,bool localApproach)
     {
         var sheet=DataManager.GetExcelSheet<Aetheryte>();
         if(independentTravelOwned){
             questToolsStatus+=" · "+nativeAethernetStatus;
             if(now-independentTravelAt>TimeSpan.FromSeconds(195))throw new InvalidOperationException("Aethernet arrival timed out.");
             if(nativeAethernetTrip!=null||LifestreamBusy()||now-independentTravelAt<TimeSpan.FromSeconds(3))return false;
-            if(!nativeAethernetSucceeded)throw new InvalidOperationException(nativeAethernetStatus);
+            if(!nativeAethernetSucceeded){
+                if(localApproach && !nativeAethernetStatus.Contains("by you",StringComparison.OrdinalIgnoreCase))
+                    return WalkToLocalQuestTarget(nativeAethernetStatus);
+                throw new InvalidOperationException(nativeAethernetStatus);
+            }
+            if(localApproach)return WalkToLocalQuestTarget("Aethernet finished in the objective's territory");
             var expected=sheet.GetRowOrDefault(independentTravelDestination)?.Territory.RowId??0;
             if(expected!=0&&Client.TerritoryType!=expected)return false;
             var destinationPosition=IndependentCrystalPosition(independentTravelDestination);
@@ -71,6 +104,10 @@ public sealed partial class Plugin
         var sourceId=hasNet?independentBook!.TravelId(route[0].GetString()??""):0;
         var source=sheet.GetRowOrDefault(sourceId);
         if(hasNet && OwnedVentureQuest is {Guild:>0} && !independentAethernetSent &&
+            (!localApproach || !step.TryGetProperty("Position",out var guildMarker) ||
+             Objects.LocalPlayer is {} nearby && Vector3.Distance(nearby.Position,new Vector3(
+                guildMarker.GetProperty("X").GetSingle(),guildMarker.GetProperty("Y").GetSingle(),
+                guildMarker.GetProperty("Z").GetSingle()))<60) &&
             Client.TerritoryType==territory && netId!=0 && sheet.GetRowOrDefault(netId)?.Territory.RowId==territory &&
             Objects.LocalPlayer is {} atGuild && IndependentCrystalPosition(netId) is {} shard &&
             Vector3.Distance(atGuild.Position,shard)<=10)
@@ -80,10 +117,14 @@ public sealed partial class Plugin
         var self=Objects.LocalPlayer;if(self==null)return false;
         // Process aethernet before demanding the final territory: city shards can cross zones.
         if(netNeeded){
+            if(localApproach && (netId==0 || source==null || source.Value.AethernetGroup==0))
+                return WalkToLocalQuestTarget("No usable local shard mapping");
             if(netId==0||source==null){StopIndependentQuest("Imported aethernet destination is not mapped.",true);return false;}
             var unlocked=AethernetUnlocked(netId);
+            if(unlocked==null && localApproach)return WalkToLocalQuestTarget("Optional shard could not be verified");
             if(unlocked==null){questToolsStatus+=" · waiting for aethernet unlock data";return false;}
             if(unlocked==false){
+                if(localApproach)return WalkToLocalQuestTarget("Destination shard is not attuned");
                 if(IndependentStepPolicy.CanWalkWithoutShortcut(IndependentStepPolicy.Text(step,"InteractionType"),step.TryGetProperty("Position",out _),Client.TerritoryType,territory,sheet.GetRowOrDefault(netId)?.Territory.RowId??0)){
                     questToolsStatus+=" · shard not attuned; walking to the quest target";
                     return true;
@@ -100,16 +141,19 @@ public sealed partial class Plugin
                 if(!RequestUnlockedAethernet(netId,out var travelReason))throw new InvalidOperationException(travelReason);
                 independentTravelOwned=true;independentTravelDestination=netId;independentTravelAt=now;return false;
             }
-            var main=sheet.FirstOrDefault(a=>a.IsAetheryte&&a.AethernetGroup==group&&group!=0).RowId;
+            var main=source.Value.IsAetheryte?sourceId:
+                sheet.Where(a=>a.IsAetheryte&&a.AethernetGroup==group&&group!=0).Select(a=>a.RowId).FirstOrDefault();
+            if(localApproach && (main==0 || independentTravelSent || AethernetUnlocked(main)!=true))
+                return WalkToLocalQuestTarget("No usable crystal in range");
             if(independentTravelSent){StopIndependentQuest("No matching aethernet crystal loaded after teleport arrival.",true);return false;}
-            return RequestIndependentTeleport(main,now);
+            return RequestIndependentTeleport(main,now,localApproach);
         }
         if(independentAethernetSent&&IndependentStepPolicy.Text(step,"InteractionType")=="None")return true;
         var destination=independentBook!.TravelId(IndependentStepPolicy.Text(step,"AetheryteShortcut"));
         var far=step.TryGetProperty("Position",out var p)&&Vector3.Distance(self.Position,new(p.GetProperty("X").GetSingle(),p.GetProperty("Y").GetSingle(),p.GetProperty("Z").GetSingle()))>120;
         if(territory!=0&&Client.TerritoryType!=territory||destination!=0&&far&&!independentTravelSent&&!IndependentSkip(step,"AetheryteShortcutIf")){
             if(independentTravelSent){StopIndependentQuest("Travel connection did not reach the required territory.",true);return false;}
-            if(destination==0)destination=sheet.FirstOrDefault(a=>a.IsAetheryte&&a.Territory.RowId==territory).RowId;
+            if(destination==0)destination=sheet.Where(a=>a.IsAetheryte&&a.Territory.RowId==territory).Select(a=>a.RowId).FirstOrDefault();
             // City subzones have no main crystal: recover a connection from the same quest's data.
             if(destination==0&&independentRoute!=null){
                 foreach(var seq in independentRoute.Definition.GetProperty("QuestSequence").EnumerateArray()){
@@ -118,7 +162,7 @@ public sealed partial class Plugin
                         return IndependentQuestTravel(candidate,territory,now);
                 }
             }
-            return RequestIndependentTeleport(destination,now);
+            return RequestIndependentTeleport(destination,now,localApproach);
         }
         return true;
     }

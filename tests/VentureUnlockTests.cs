@@ -130,16 +130,36 @@ internal static class VentureUnlockTests
             !Resume(0,1,reason:"Review the quest choices") && !Resume(-1,1),
             "resume only confirmed progress on the stalled venture quest or arrival at its offer");
         Console.WriteLine("PASS venture route pause, manual acceptance, next objective and stop protection");
-        Check(VentureUnlockPolicy.CanDeferGuild(true,16,192,failed,"Stopped: "+failed) &&
-            VentureUnlockPolicy.CanDeferGuild(true,17,3,failed,"Stopped: "+failed) &&
-            !VentureUnlockPolicy.CanDeferGuild(false,16,192,failed,"Stopped: "+failed) &&
-            !VentureUnlockPolicy.CanDeferGuild(true,16,193,failed,"Stopped: "+failed) &&
-            !VentureUnlockPolicy.CanDeferGuild(true,0,1432,failed,"Stopped: "+failed) &&
-            !VentureUnlockPolicy.CanDeferGuild(true,16,192,"","Stopped: "+failed) &&
-            !VentureUnlockPolicy.CanDeferGuild(true,16,192,failed,"Stopped by you") &&
-            !VentureUnlockPolicy.CanDeferGuild(true,16,192,failed,"Check quest rewards"),
-            "only the opted-in guild with an exhausted navigation failure can be deferred");
-        Console.WriteLine("PASS guild navigation failure isolation");
+        var retrying=new VentureRouteRecovery(1432,1,2,152,gridania);
+        var clock=DateTimeOffset.UnixEpoch;
+        var ledge=new System.Numerics.Vector3(-174.77228f,3.390692f,291.62067f);
+        Check(retrying.Matches(1432,1,2,152,gridania) && !retrying.Matches(1433,1,2,152,gridania) &&
+            !retrying.Matches(1432,0,2,152,gridania) && !retrying.Matches(1432,1,3,152,gridania) &&
+            !retrying.Matches(1432,1,2,133,gridania) && !retrying.Matches(1432,1,2,152,ledge),
+            "route recovery cannot leak to a different quest, step, zone or destination");
+        retrying.Failed(clock,ledge,true,false);
+        Check(retrying.Strategy==0 && retrying.AvoidShortcut && !retrying.Ready(clock,ledge) &&
+            retrying.Ready(clock,ledge+System.Numerics.Vector3.UnitX*2) &&
+            !retrying.TryFlight(false,true,false,120) && !retrying.TryFlight(true,false,false,120) &&
+            !retrying.TryFlight(true,true,false,4) && retrying.TryFlight(true,true,false,120) &&
+            !retrying.TryFlight(true,true,false,120),
+            "respect manual progress and only try a new flight once for an eligible rescue");
+        for(int i=1;i<=16;i++){
+            retrying.Failed(clock,ledge,false,i==1);
+            Check(retrying.Attempts==i+1 && retrying.Strategy==i%4 && retrying.AvoidShortcut &&
+                retrying.FlightTried && !retrying.Ready(clock,ledge) && retrying.Ready(clock.AddSeconds(6),ledge),
+                "keep rotating routes without losing the failed shortcut or requiring a manual retry");
+        }
+        Console.WriteLine("PASS same-objective recovery, manual movement, rescue flight and repeated obstruction");
+        Check(VentureUnlockPolicy.LocalApproach(193,133,133,1000294,"AcceptQuest",true) &&
+            VentureUnlockPolicy.LocalApproach(3,133,133,1000294,"Interact",true) &&
+            !VentureUnlockPolicy.LocalApproach(193,132,133,1000294,"AcceptQuest",true) &&
+            !VentureUnlockPolicy.LocalApproach(193,133,133,0,"AcceptQuest",true) &&
+            !VentureUnlockPolicy.LocalApproach(193,133,133,1000294,"AcceptQuest",false) &&
+            !VentureUnlockPolicy.LocalApproach(193,133,133,1000294,"Duty",true) &&
+            !VentureUnlockPolicy.LocalApproach(131,133,133,1000294,"AcceptQuest",true),
+            "unavailable optional travel can only give way to a local approach with an identified target");
+        Console.WriteLine("PASS Botanist guild local route and territory guards");
         Check(VentureBellPolicy.AfterBell(10,true)==10 && VentureBellPolicy.AfterBell(10,false)==9 &&
             VentureBellPolicy.NextCharacter(VentureBellPolicy.AfterBell(1,true),true)==VentureContinuation.Submarines &&
             VentureBellPolicy.NextCharacter(VentureBellPolicy.AfterBell(1,false),true)==VentureContinuation.Continue &&

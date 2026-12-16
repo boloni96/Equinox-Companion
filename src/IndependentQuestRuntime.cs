@@ -62,6 +62,11 @@ public sealed partial class Plugin
     }
     private void ResetIndependentStep(DateTimeOffset now,bool preserveScene=false)
     {
+        if(OwnedVentureQuest is {} visit)
+        {
+            visit.Recovery=null;visit.BlockedWalk=visit.RouteFailure="";
+            visit.BlockedSequence=-1;visit.WalkInsteadOfShard=false;
+        }
         ClearEscortTrail();
         independentCancellationSeen=independentSurveySeen=false;
         independentCancelRetries=0;
@@ -397,7 +402,13 @@ public sealed partial class Plugin
         }catch(CollisionGeometryLoadingException e){
             StopIndependentWalk(e.Message,true);
             questToolsStatus=e.Message;
-        }catch(Exception e){StopIndependentQuest("Stopped: "+e.Message);Log.Warning(e,"Independent quest stopped");}
+        }catch(Exception e){
+            if(OwnedVentureQuest is {} visit)
+                RecordTravelPrompt("Venture quest exception",new{visit.Quest,independentSequence,independentStep,
+                    stage=questToolsStatus,exception=e.GetType().Name,method=e.TargetSite?.Name,
+                    frames=new System.Diagnostics.StackTrace(e,false).GetFrames().Take(8).Select(f=>f.GetMethod()?.Name).ToArray()});
+            StopIndependentQuest("Stopped: "+e.Message);Log.Warning(e,"Independent quest stopped");
+        }
     }
 }
 

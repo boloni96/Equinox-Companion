@@ -17,7 +17,11 @@ public sealed partial class Plugin
         if(live!=null)return live.Position;
         var row=DataManager.GetExcelSheet<Aetheryte>().GetRowOrDefault(id);
         if(!row.HasValue||row.Value.Territory.RowId!=Client.TerritoryType)return null;
-        foreach(var location in row.Value.Level)if(location.RowId!=0){var p=location.Value;if(p.Territory.RowId==Client.TerritoryType)return new(p.X,p.Y,p.Z);}
+        // A shard can have level references that do not resolve in the
+        // current sheet. A missing map location is not a failed interaction.
+        foreach(var location in row.Value.Level)
+            if(location.RowId!=0 && location.ValueNullable is {} p && p.Territory.RowId==Client.TerritoryType)
+                return new(p.X,p.Y,p.Z);
         return null;
     }
     private unsafe bool UpdateIndependentAttunement(JsonElement step,string kind,DateTimeOffset now)
