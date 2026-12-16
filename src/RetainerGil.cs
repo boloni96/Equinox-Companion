@@ -85,7 +85,8 @@ public sealed partial class Plugin
                 case 2:
                     if(SellerAddon("InventoryRetainer")!=null||SellerAddon("InventoryRetainerLarge")!=null){var agent=AgentRetainer.Instance();if(agent!=null)agent->Hide();break;}
                     var bank=SellerAddon("Bank");if(bank!=null){GilStage(3);break;}
-                    var menu=(AddonSelectString*)SellerAddon("SelectString");if(menu==null){SellerRetainerTalk(id);break;}
+                    if(WaitForRetainerDialogue(id))break;
+                    var menu=(AddonSelectString*)SellerAddon("SelectString");if(menu==null)break;
                     var label=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRow(2379).Text.ExtractText();
                     for(var i=0;i<Math.Min(20,(int)menu->PopupMenu.PopupMenu.EntryCount);i++)if(RetainerMenuPolicy.Matches(TravelMenuText(menu->PopupMenu.PopupMenu.EntryNames[i].Value),label)){SelectTravelChoice((AtkUnitBase*)menu,i);retainerGilOpened=true;retainerGilNext=now.AddSeconds(1);break;}break;
                 case 3:

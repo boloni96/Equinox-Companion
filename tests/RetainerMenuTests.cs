@@ -37,5 +37,47 @@ internal static class RetainerMenuTests
         Check("job notice never picks menu action",!RetainerMenuPolicy.AdvancedJobNotice(7,7,7,true,false,null,"Assign retainer a job"));
         Check("job notice rejects extra question",!RetainerMenuPolicy.AdvancedJobNotice(7,7,7,true,false,null,reminder+" Proceed?"));
         Check("job notice rejects unrelated message",!RetainerMenuPolicy.AdvancedJobNotice(7,7,7,true,false,"","Your retainer has returned from a venture."));
+        const string combat="As a Disciple of War or Magic, your retainer will be able to undertake hunting and field exploration ventures.";
+        const string confirm="Emerald' will become an archer. Are you certain you wish to proceed?";
+        var pages=new Dictionary<string,string>{
+            ["RECOMMEND_JOB_CHANGE"]=reminder,
+            ["TUTORIAL_INTRO_1"]="Introduction to ventures.",
+            ["CLASS_EXPLAIN_MINER"]="Miner explanation.",
+            ["CLASS_EXPLAIN_BOTANIST"]="Botanist explanation.",
+            ["CLASS_EXPLAIN_FISHER"]="Fisher explanation.",
+            ["TUTORIAL_CLASS_1"]="Choose your class.",
+            ["TUTORIAL_FIRST_CLASS_2"]="Main hand needed.",
+            ["TUTORIAL_FIRST_WEAPON_2"]="Main hand equipped.",
+            ["CLASS_CONFIRM_ASK"]=confirm,["RESET_CLASS_QUESTION"]="Reset this class?",
+            ["FIRST_VENTURE_4"]="First venture reminder.",
+            ["FORTUNE_TASK_UNLOCK_1"]="Quick Exploration unlocked."};
+        bool Page(int step,int job,int chosen,string line)=>RetainerMenuPolicy.Information(
+            RetainerMenuPolicy.PreparationPage(step),job,chosen,"Emerald'","archer",line,pages);
+        Check("bell introduction only",RetainerMenuPolicy.Introduction("Introduction to ventures.",pages) &&
+            !RetainerMenuPolicy.Introduction(combat,pages) && !RetainerMenuPolicy.Introduction("Reset this class?",pages));
+        Check("Seller and Ventures accept the verified job reminder on an assigned retainer",
+            Page(0,5,0,reminder) && !Page(0,0,0,reminder) && !Page(0,5,0,reminder+" Reset?"));
+        Check("before and after Archer selection",
+            Page(1,0,5,"Choose your class.") && !Page(1,0,5,combat) && Page(2,0,5,combat.Replace("and field","\r\nand field")) &&
+            !Page(2,0,16,combat) && !Page(2,5,5,combat) && !Page(2,0,0,combat) && !Page(2,0,5,combat+" Proceed?"));
+        Check("only the selected gathering class",
+            Page(2,0,16,"Miner explanation.") && Page(2,0,17,"Botanist explanation.") &&
+            Page(2,0,18,"Fisher explanation.") && !Page(2,0,17,"Miner explanation.") && !Page(2,0,5,"Fisher explanation."));
+        Check("class confirmation is never skipped as tutorial text",Enumerable.Range(0,5).All(step=>
+            !Page(step,0,5,confirm) && !Page(step,5,5,"Reset this class?")) &&
+            RetainerMenuPolicy.ClassConfirmation(confirm,"Emerald'","Archer") &&
+            !RetainerMenuPolicy.ClassConfirmation(confirm,"Goddess","archer") &&
+            !RetainerMenuPolicy.ClassConfirmation(confirm,"Emerald'","miner") &&
+            !RetainerMenuPolicy.ClassConfirmation(confirm+" Reset?","Emerald'","archer"));
+        Check("class result matches the retainer and chosen job while the menu catches up",
+            Page(3,0,5,"Emerald' has become an archer!") && Page(3,5,5,"Main hand needed.") &&
+            !Page(3,5,5,"Goddess has become an archer!") && !Page(3,5,5,"Emerald' has become a miner!") &&
+            !Page(3,17,5,"Main hand needed.") && !Page(3,5,5,"Main hand equipped."));
+        Check("starter equipped pages require matching class and retainer",
+            Page(4,5,5,"You have equipped a main arm to Emerald'!") && Page(4,5,5,"Main hand equipped.") &&
+            !Page(4,5,5,"You have equipped a main arm to Goddess!") && !Page(4,0,5,"Main hand equipped."));
+        Check("venture tutorial is restricted to the correct action",
+            RetainerMenuPolicy.Information(RetainerPage.VentureSent,5,0,"Test","","First venture reminder.",pages) &&
+            !Page(0,5,0,"First venture reminder.") && Page(0,5,0,"Quick Exploration unlocked."));
     }
 }

@@ -73,6 +73,7 @@ public sealed partial class Plugin
         public bool ContextMatches=>p.config.EnableRetriever&&Player.IsLoaded&&Player.ContentId==Character&&Player.CurrentWorld.RowId==World&&Player.HomeWorld.RowId==World&&Conditions[ConditionFlag.OccupiedSummoningBell]&&!Conditions[ConditionFlag.InCombat]&&!Conditions[ConditionFlag.BetweenAreas]&&!Conditions[ConditionFlag.BetweenAreas51]&&!p.HelperInCutscene()&&!p.sellerRun.Running&&!p.TraderRunning;
         public bool Prepare(){var result=prepared?Pause.Check(DateTimeOffset.UtcNow):Pause.Acquire(DateTimeOffset.UtcNow);prepared=true;if(result.Error.Length>0)throw new InvalidOperationException(result.Error);if(Pi.InstalledPlugins.Any(x=>x.IsLoaded&&x.InternalName=="Artisan")&&Pi.GetIpcSubscriber<bool>("Artisan.IsBusy").InvokeFunc())throw new InvalidOperationException("Artisan is busy. Stop its current task first.");return result.Ready;}
         public bool Select(ulong id){
+            if(p.WaitForRetainerDialogue(id))return false;
             var rm=RetainerManager.Instance();var current=rm==null?0:rm->LastSelectedRetainerId;
             if(current!=id&&RetrieverActive(current)&&InventoryOpen){Close(current);return false;}
             if(RetrieverActive(id)){InventoryStatus="Selected retainer confirmed by game menu";return true;}
@@ -84,6 +85,7 @@ public sealed partial class Plugin
         private DateTimeOffset inventoryMenuNext;
         public bool OpenInventory(ulong id)
         {
+            if(p.WaitForRetainerDialogue(id)){InventoryStatus="Waiting for retainer dialogue";return false;}
             if(!RetrieverActive(id)){InventoryStatus="Waiting for selected retainer identity";return false;}
             if(AgentRetainer.Instance()!=null&&AgentRetainer.Instance()->IsAgentActive()&&InventoryOpen){
                 if(inventoryRetainer!=id){inventoryRetainer=id;inventoryReadyAt=DateTimeOffset.UtcNow.AddSeconds(1);}
@@ -91,7 +93,7 @@ public sealed partial class Plugin
                 return DateTimeOffset.UtcNow>=inventoryReadyAt;
             }
             var menu=(AddonSelectString*)SellerAddon("SelectString");
-            if(menu==null){InventoryStatus="Waiting for retainer menu / greeting";p.SellerRetainerTalk(id);return false;}
+            if(menu==null){InventoryStatus="Waiting for retainer menu / greeting";return false;}
             var label=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRow(2378).Text.ExtractText();
             var entries=new List<string>();
             for(var i=0;i<Math.Min(20,(int)menu->PopupMenu.PopupMenu.EntryCount);i++){

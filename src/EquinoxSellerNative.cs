@@ -564,6 +564,7 @@ public sealed partial class Plugin
         public SellerPreparation ReadSaleHistory(ulong id)=>p.ReadSellerSaleHistory(id,historyVisit);
         public bool ContextMatches(ulong c,uint w)=>p.SellerContext(c,w);
         public unsafe bool SelectRetainer(SellerRetainerRef r){
+            if(p.WaitForRetainerDialogue(r.Id))return false;
             if(SellerActive(r.Id))return true;
             var active=RetainerManager.Instance()==null?0:RetainerManager.Instance()->LastSelectedRetainerId;
             if(SellerActive(active)){CloseRetainer(active);return false;}
@@ -574,9 +575,10 @@ public sealed partial class Plugin
                 a->FireCallback(4,v,true);p.sellerSelectRetry=DateTimeOffset.UtcNow.AddSeconds(2);return false;}return false;
         }
         public unsafe bool OpenMarket(ulong id){
+            if(p.WaitForRetainerDialogue(id))return false;
             if(!SellerActive(id))return false;if(SellerAddon("RetainerSellList")!=null){requestedMarket=0;return true;}
             if(requestedMarket==id)return false;
-            var menu=(AddonSelectString*)SellerAddon("SelectString");if(menu==null){p.SellerRetainerTalk(id);return false;}
+            var menu=(AddonSelectString*)SellerAddon("SelectString");if(menu==null)return false;
             var label=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRowOrDefault(2380)?.Text.ToString();if(string.IsNullOrEmpty(label))return false;
             for(var i=0;i<Math.Min(20,(int)menu->PopupMenu.PopupMenu.EntryCount);i++){
                 var text=TravelMenuText(menu->PopupMenu.PopupMenu.EntryNames[i].Value);if(text!=label)continue;requestedMarket=id;menu->FireCallbackInt(i);return false;
@@ -603,6 +605,7 @@ public sealed partial class Plugin
         public bool CancelEditor(ulong r,MarketStock item){var ok=p.CancelSellerEditor(r,item);if(ok)requestedEditor=null;return ok;}
         public unsafe bool CloseRetainer(ulong id){
             if(SellerAddon("RetainerList")!=null)return true;
+            if(p.WaitForRetainerDialogue(id))return false;
             if(!SellerActive(id))return false;
             var list=SellerAddon("RetainerSellList");if(list!=null){list->Close(true);return false;}
             var menu=(AddonSelectString*)SellerAddon("SelectString");if(menu!=null){
@@ -610,7 +613,7 @@ public sealed partial class Plugin
                 for(var i=0;i<Math.Min(20,(int)menu->PopupMenu.PopupMenu.EntryCount);i++)if(TravelMenuText(menu->PopupMenu.PopupMenu.EntryNames[i].Value)==quit){menu->FireCallbackInt(i);break;}
                 return false;
             }
-            p.SellerRetainerTalk(id);return false;
+            return false;
         }
         public void Review(SellerRetainerRef r,MarketStock item,SellerDecision d,bool applied){
             p.TraceSellerDecision(r.Id,item,d,applied,"Run");
@@ -619,15 +622,6 @@ public sealed partial class Plugin
             p.marketLedger=p.marketLedger with {Prices=[..p.marketLedger.Prices.TakeLast(1999),entry]};p.DirtyMarket();
         }
         public unsafe void Release(){historyVisit.Reset();requestedEditor=null;requestedMarket=0;if(SellerAddon("RetainerSell")!=null)p.manualSuspendUntilClose=true;p.ReleaseSellerLocks();}
-    }
-    private unsafe void SellerRetainerTalk(ulong id)
-    {
-        // Only advance the selected retainer's greeting/farewell, never general dialogue.
-        if(!SellerActive(id))return;var talk=SellerAddon("Talk");if(talk==null)return;
-        var r=ReadSellerRetainers().FirstOrDefault(x=>x.Id==id);
-        if(talk->AtkValues==null||talk->AtkValuesCount<2||r==null)return;
-        var speaker=talk->AtkValues[1];if(((int)speaker.Type&15) is not (8 or 10)||TravelMenuText(speaker.String.Value)!=r.Name)return;
-        ClickVisibleTalk();
     }
     private void DisposeEquinoxMarket()
     {

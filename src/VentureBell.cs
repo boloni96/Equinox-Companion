@@ -54,9 +54,17 @@ public sealed partial class Plugin
         if(talk!=null)
         {
             if(talk->AtkValues==null || talk->AtkValuesCount==0 || ((int)talk->AtkValues[0].Type&15) is not (8 or 10))return;
-            var result=ReadBellNotice(TravelMenuText(talk->AtkValues[0].String.Value)??"");
+            string text=TravelMenuText(talk->AtkValues[0].String.Value)??"";
+            var result=ReadBellNotice(text);
             if(result!=VentureBellResult.Unknown && ClickVisibleTalk())
             {run.BellNotice=result;run.Next=now.AddMilliseconds(750);}
+            else if(result==VentureBellResult.Unknown && talk->AtkValuesCount>=2 && RetainerMenuPolicy.Introduction(text,RetainerPageText()))
+            {
+                var speaker=talk->AtkValues[1];
+                int type=(int)speaker.Type&15;
+                if((type is 0 or 1 || type is 8 or 10 && string.IsNullOrWhiteSpace(TravelMenuText(speaker.String.Value))) &&
+                    ClickVisibleTalk())run.Next=now.AddMilliseconds(900);
+            }
             return;
         }
         if(run.BellNotice==VentureBellResult.Unknown || VisibleFollowAddon("Talk") || VisibleFollowAddon("SelectOk"))return;
@@ -75,34 +83,9 @@ public sealed partial class Plugin
         run.Go(VStage.Leave,now,40);
     }
 
-    private unsafe void VentureRetainerTalk(VRun run, ulong id, DateTimeOffset now)
+    private void VentureRetainerTalk(VRun run,ulong id,DateTimeOffset now)
     {
-        var talk = SellerAddon("Talk");
-        if (talk == null || talk->AtkValues == null || talk->AtkValuesCount < 2) return;
-        var speaker = talk->AtkValues[1];
-        var speakerType = (int)speaker.Type & 15;
-        if (speakerType is not (0 or 1 or 8 or 10)) return;
-        var name = speakerType is 8 or 10 ? TravelMenuText(speaker.String.Value) : null;
-        if (!string.IsNullOrWhiteSpace(name))
-        {
-            SellerRetainerTalk(id);
-            return;
-        }
-
-        // The level 30 job reminder interrupts the greeting before SelectString.
-        // Require the actual selected retainer and advance only the verified Talk line.
-        var line = talk->AtkValues[0];
-        var manager = RetainerManager.Instance();
-        if (((int)line.Type & 15) is not (8 or 10) || manager == null || !manager->IsReady) return;
-        var active = manager->GetActiveRetainer();
-        if (active == null || !active->Available || active->ClassJob == 0 ||
-            !RetainerMenuPolicy.AdvancedJobNotice(id, manager->LastSelectedRetainerId, active->RetainerId,
-                Conditions[ConditionFlag.OccupiedSummoningBell],
-                VisibleFollowAddon("RetainerList") || VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectYesno"),
-                name, TravelMenuText(line.String.Value))) return;
-        if (!ClickVisibleTalk()) return;
-        TraceRetainerNavigation("Advanced job eligibility notice acknowledged · waiting for the retainer menu");
-        run.Next = now.AddSeconds(1);
+        if(WaitForRetainerDialogue(id))run.Next=now.AddMilliseconds(500);
     }
 
     private unsafe bool VentureChoice(uint label,bool category=false)
@@ -319,12 +302,17 @@ public sealed partial class Plugin
         if(!pause.Ready)return;
         if(run.Stage==VStage.Select)
         {
-            if(!run.Port.Select(run.Retainer)){VentureRetainerTalk(run,run.Retainer,now);return;}
+            if(!run.Port.Select(run.Retainer))return;
             run.Go(VStage.Menu,now);return;
         }
         if(run.Stage==VStage.Close)
         {
-            if(SellerAddon("RetainerList")==null && !run.Port.Close(run.Retainer))return;
+            if(SellerAddon("RetainerList")==null)
+            {
+                var closingPage=run.Request.Action==SupplyAction.Prepare?RetainerMenuPolicy.PreparationPage(run.PrepStage):
+                    run.Task!=null?RetainerPage.VentureSent:RetainerPage.VentureReturn;
+                if(WaitForRetainerDialogue(run.Retainer,closingPage,run.PrepJob,closing:true) || !run.Port.Close(run.Retainer))return;
+            }
             run.Done.Add(run.Row.Id);
             run.Go(VStage.List,now);return;
         }
@@ -336,9 +324,20 @@ public sealed partial class Plugin
         if(run.Stage!=VStage.Verify && (VOrder(run.Id)!=run.Order ||
             (run.Plan!=null && VPlan(run.Order.Plan)?.Version!=run.Plan.Version)))
         {StopVentures("Plan edited during a visit. Review the current retainer before continuing.",true);return;}
+        if(SellerAddon("Talk")!=null)
+        {
+            var page=run.Stage switch
+            {
+                VStage.Verify=>RetainerPage.VentureSent,
+                VStage.Category when run.Row.Task!=0=>RetainerPage.VentureReturn,
+                VStage.Category or VStage.Supply or VStage.Explore or VStage.Ask=>RetainerPage.VentureMenu,
+                _=>RetainerPage.Menu
+            };
+            if(WaitForRetainerDialogue(run.Retainer,page))return;
+        }
         if(run.Stage==VStage.Menu)
         {
-            if(SellerAddon("SelectString")==null){VentureRetainerTalk(run,run.Retainer,now);return;}
+            if(SellerAddon("SelectString")==null)return;
             if(!RetrieverActive(run.Retainer))return;
             var row=CaptureVentures(run.Target,now)?.Rows.FirstOrDefault(x=>x.Id==run.Row.Id);
             if(row==null||row.Task!=run.Row.Task||row.Return!=run.Row.Return)return;

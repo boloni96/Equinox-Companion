@@ -12,6 +12,7 @@ internal readonly struct NativeEventQuestText : IExcelRow<NativeEventQuestText>
     private NativeEventQuestText(ExcelPage page,uint offset,uint row){this.page=page;this.offset=offset;RowId=row;}
     internal string Key=>page.ReadString(offset,offset).ToString();
     internal string Text=>page.ReadString(offset+4,offset).ToString();
+    internal string PlainText=>page.ReadString(offset+4,offset).ExtractText();
     ExcelPage IExcelRow<NativeEventQuestText>.ExcelPage=>page;
     uint IExcelRow<NativeEventQuestText>.RowOffset=>offset;
     static NativeEventQuestText IExcelRow<NativeEventQuestText>.Create(ExcelPage page,uint offset,uint row)=>new(page,offset,row);

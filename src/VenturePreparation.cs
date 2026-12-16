@@ -77,10 +77,20 @@ public sealed partial class Plugin
         int chosen=run.PrepJob;
         if(task!=0 || job!=0 && job!=chosen || VS.Prepare.GetValueOrDefault(run.Id)!=chosen)
             throw new InvalidOperationException("Retainer class or assignment changed.");
+        // The class explanation comes before SelectYesno. Result and equipment
+        // tutorials can also interrupt the return to the normal retainer menu.
+        if(run.PrepStage==2 && job==chosen && yes==null)run.PrepStage=3;
+        var page=RetainerMenuPolicy.PreparationPage(run.PrepStage);
+        if(WaitForRetainerDialogue(run.Retainer,page,chosen))
+        {
+            ventureStatus=run.Row.Name+" · checking retainer dialogue · "+VentureJob(chosen);
+            run.Next=now.AddMilliseconds(500);
+            return;
+        }
         if(run.PrepStage==0)
         {
             if(job!=0)throw new InvalidOperationException("Existing class kept");
-            if(!RetrieverActive(run.Retainer) || menu==null){VentureRetainerTalk(run,run.Retainer,now);return;}
+            if(!RetrieverActive(run.Retainer) || menu==null)return;
             if(VentureChoice(2391)){run.PrepStage=1;return;}
             // Only dismiss a settled, positively identified retainer main menu.
             // An unexpected confirmation, sub-menu or transfer must remain untouched.
@@ -104,18 +114,16 @@ public sealed partial class Plugin
         }
         if(run.PrepStage==2)
         {
-            if(job==chosen && yes==null){run.PrepStage=3;return;}
             if(yes==null || yes->PromptText==null)return;
             string text=TravelMenuText(yes->PromptText->NodeText.StringPtr)??"";
             if(text.Length==0)return;
-            var line=string.Join(" ",text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));
             if(job!=0 || StarterSlots(run.Starter).Count==0 ||
-               !new[]{"a","an"}.Any(article=>line.Equals($"{run.Row.Name} will become {article} {title}. Are you certain you wish to proceed?",StringComparison.OrdinalIgnoreCase)))
+               !RetainerMenuPolicy.ClassConfirmation(text,run.Row.Name,title))
                 throw new InvalidOperationException("Unexpected class confirmation. Check the selected retainer and class.");
             if(VentureClick(&yes->AtkUnitBase,yes->YesButton))run.PrepStage=3;
             return;
         }
-        if(job!=chosen || !RetrieverActive(run.Retainer)){VentureRetainerTalk(run,run.Retainer,now);return;}
+        if(job!=chosen || !RetrieverActive(run.Retainer))return;
         var inv=InventoryManager.Instance();
         if(inv==null)return;
         var equipped=inv->GetInventoryContainer(InventoryType.RetainerEquippedItems);
