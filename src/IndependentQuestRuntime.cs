@@ -56,6 +56,7 @@ public sealed partial class Plugin
         if(reason.Contains("by you",StringComparison.OrdinalIgnoreCase) && RouteBeingNavigated)
             RememberStoppedRoute(reason);
         questNavigationPoint=null;
+        guildContact=null;
         independentQuestId=0;independentRoute=null;independentScene=false;independentDeferred=deferred;
         StopIndependentWalk(reason);CancelIndependentQuestTravel();questToolsStatus=reason;
     }
@@ -80,6 +81,8 @@ public sealed partial class Plugin
     private void ObserveIndependentQuest(uint eventId,uint npc,short scene)
     {
         if(independentQuestId==0)return;
+        if(guildContact is {} contact && contact.Run==independentQuestRun)
+        {contact.Event=eventId;contact.Source=npc;}
         independentScene=IndependentDialoguePolicy.OwnedScene(independentQuestId,eventId,npc,independentNpc,independentScene,
             DateTimeOffset.UtcNow-independentActionAt<=TimeSpan.FromSeconds(30),independentScene&&HelperInCutscene());
         independentQuestSceneIdentity=independentScene?eventId+":"+scene:"";
@@ -138,7 +141,9 @@ public sealed partial class Plugin
             if(QuestToolsOtherOperation(ventureQuest!=null)||questRecorderActive)throw new InvalidOperationException("Another helper started.");
             if(Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InDutyQueue]||Conditions[ConditionFlag.InCombat]){StopIndependentQuest("Combat / duty left for manual play.",true);return;}
             if(QuestStartPending(ref independentStartUntil,now,ref questToolsStatus))return;
-            if(QuestManager.IsQuestComplete(independentQuestId)){
+            bool completed=QuestManager.IsQuestComplete(independentQuestId);
+            if(ventureQuest is {Guild:>0} && !independentScene && AdvanceGuildPage(ventureQuest,now))return;
+            if(completed){
                 // Completion can arrive while the guildmaster still has a final page.
                 // Keep the exact scene until it closes, without submitting another result.
                 if(ventureQuest!=null && independentScene && independentNpc!=0 &&
@@ -149,6 +154,7 @@ public sealed partial class Plugin
                         independentActionAt=now;
                     return;
                 }
+                if(ventureQuest is {Guild:>0} && WaitForGuildClose(now))return;
                 ClearQuestCheckpoint();StopIndependentQuest("Quest completion confirmed.");return;
             }
             var journal=QuestManager.Instance();
@@ -258,6 +264,7 @@ public sealed partial class Plugin
                     TraceKeyboundRun(independentQuestRun,"quest-offer-retry",
                         $"Quest {independentQuestId}, NPC {independentNpc}, attempt {independentCancelRetries}, accept sent {independentAcceptSent}","companion-quest",false);
                     independentAcceptSent=independentStepSent=independentScene=independentSceneSeen=false;
+                    guildContact=null;
                     independentNpc=0;independentQuestSceneIdentity="";
                     ResetQuestCutscene();
                     questToolsStatus+=$" · approaching the quest giver again ({independentCancelRetries}/3)";
@@ -369,6 +376,8 @@ public sealed partial class Plugin
                 var system=TargetSystem.Instance();if(system==null)return;
                 TraceKeyboundRun(independentQuestRun,"quest-interaction-requested",$"{kind}: NPC {id}, sequence {sequence}, step {independentStep}","companion-quest",false);
                 independentNpc=id;Targets.Target=npc;independentActionAt=now;independentStepSent=true;independentWorkBefore=Convert.ToHexString(IndependentWork());
+                guildContact=ventureQuest is {Guild:>0}?
+                    new GuildContact(independentQuestRun,Client.TerritoryType,npc.GameObjectId,id,npc.Name.TextValue.Trim(),now):null;
                 helperReplaying=true;try{system->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)npc.Address,false);}finally{helperReplaying=false;}
                 return;
             }

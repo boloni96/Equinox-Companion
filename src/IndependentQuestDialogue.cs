@@ -61,7 +61,9 @@ public sealed partial class Plugin
                 !WorkflowTravelActive() && WorkflowWait(now) is {} menuWait){
                 questToolsStatus+=" · "+menuWait;return true;
             }
-            questToolsStatus+=" · waiting for a verified quest conversation";return true;
+            questToolsStatus+=" · waiting for a verified quest conversation";
+            NoteGuildWindow();
+            return true;
         }
         if(HandleQuestJournal(independentQuestId,kind=="AcceptQuest",kind is "CompleteQuest" or "AcceptQuest",
             ref independentAcceptSent,ref independentResultSent,ref independentActionAt,ref questToolsStatus,now))return true;
@@ -103,6 +105,8 @@ public sealed partial class Plugin
                     }
                 }
             }
-        questToolsStatus+=" · unrecognized dialogue; choose manually";return true;
+        questToolsStatus+=" · unrecognized dialogue; choose manually";
+        NoteGuildWindow();
+        return true;
     }
 }

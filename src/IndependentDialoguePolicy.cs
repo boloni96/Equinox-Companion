@@ -23,4 +23,16 @@ internal static class IndependentDialoguePolicy
     }
     public static bool OwnedScene(uint quest,uint eventId,uint npc,uint intended,bool alreadyOwned,bool recent,bool continuingCutscene=false)=>
         quest!=0&&eventId==65536+quest&&((intended!=0&&npc==intended&&(recent||alreadyOwned))||(alreadyOwned&&(npc==0||continuingCutscene)));
+
+    // Separate from OwnedScene. A receptionist greeting can prove one Talk
+    // page, never ownership of a cutscene, a confirmation, or a quest result.
+    internal static bool GuildPage(uint quest,uint intro,uint join,uint intended,uint eventId,uint source,
+        bool sameTarget,bool named,bool speakerMatches,bool localizedLine,bool blocked,double age)
+    {
+        if(quest==0 || intro==0 || join==0 || quest!=intro && quest!=join || intended==0 ||
+            blocked || age is <.75 or >30 || source!=0 && source!=intended)return false;
+        if((eventId>>16)==1 && eventId!=65536+quest && !(quest==join && eventId==65536+intro))return false;
+        if(!sameTarget && source!=intended)return false;
+        return named?speakerMatches:localizedLine;
+    }
 }

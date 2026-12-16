@@ -22,6 +22,8 @@ Quest Helper resumes An Ill-conceived Venture when needed. Handle the fight your
 
 **Continue other classes if a guild route fails** starts checked when the review opens with multiple characters selected. If walking to a guild exhausts all retries, use **Retry Helper** during the 15-second countdown to retry immediately. Otherwise the affected class stays pending in Activity. The remaining classes and characters continue. Companion leaves the affected retainers unassigned and excludes their starter gear from that run. Reopen **Unlock & prepare** to retry pending guilds. Manual fights, unknown prompts and transaction reviews still wait for you.
 
+Quest Helper waits for the receptionist to finish speaking before starting the next guild quest. If the game omits the quest scene identifier, it can still advance a plain dialogue page from the same nearby NPC. Unnamed pages need a match in the selected guild's game text. Choices, confirmations and rewards keep their own checks. A wait for an unverified conversation shows the window and NPC in the status line.
+
 ## Gear checks and preparation
 
 After class confirmation, if the main menu returns before the class or equipment updates, Companion can close and reopen that retainer once. It checks the class and main hand again before moving an item. It never retries a purchase or an unverified equipment move during this refresh.

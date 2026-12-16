@@ -1,10 +1,10 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using EquinoxCompanion;
 
 internal static class GuildApproach861Tests
 {
-    [ModuleInitializer]
+    // Run from Program after module initialization so worker tasks can enter
+    // the assembly to supply the same background floor guide as the client.
     internal static void Run()
     {
         // Heights and rejected face directions at the upper street in Ul'dah.
@@ -34,6 +34,10 @@ internal static class GuildApproach861Tests
         var original=new WalkingRoadSeed(street,start,guide,true,true);
         for(int i=0;i<1000&&!original.Finished;i++)original.Step();
         if(original.BlockedPoint==null)throw new Exception("Test street must reproduce the blocked corner.");
+        var repaired=new WalkingRoadSeed(street,start,guide,true,true,repairCorners:true);
+        for(int i=0;i<1000&&!repaired.Finished;i++)repaired.Step();
+        if(!repaired.Finished || repaired.BlockedPoint!=null || Vector3.Distance(repaired.End,goal)>1)
+            throw new Exception($"Checked corner did not rejoin the descending street at {repaired.End}: {repaired.StopReason}");
         bool Arrived(Vector3 p)=>Vector3.Distance(p,goal)<3;
         var search=new CollisionRouteSearch(street,start,goal,3,arrival:Arrived,layeredCrossing:true,
             geometryGuide:_=>guide);
@@ -42,7 +46,8 @@ internal static class GuildApproach861Tests
         {
             search.Advance(10,1);
             if(search.TakeVerifiedPrefix()!=null)throw new Exception("Released an unfinished layered detour.");
-            if(search.Expanded>10)throw new Exception("The short bend should be resolved before a grid search.");
+            if(search.Expanded>10)throw new Exception($"The short bend should be resolved before a grid search. {search.DiagnosticSnapshot().RoadSeedStop}");
+            if(search.DiagnosticSnapshot().RoadSeedPoints==0)Thread.Sleep(1);
         }
         if(search.Path is not {Length:>1} path || !Arrived(path[^1]) || !path.Any(p=>p.Z>164.4f) ||
             path.Zip(path.Skip(1)).Any(pair=>!street.Traverse(pair.First,pair.Second)))

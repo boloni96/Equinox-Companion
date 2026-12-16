@@ -1,6 +1,7 @@
 using EquinoxCompanion;
 using System.Numerics;
 RoadGuidance459Tests.Run();
+GuildApproach861Tests.Run();
 GenericRoad480Tests.Run();
 TerritoryGeometryTests.Run();
 Check(IndependentDialoguePolicy.FirstAnswer(["Part ways.","Nothing.","Talk."],["Talk.","Part ways.","Nothing."],string.Equals)==2,"Clive menu picks Talk in display order");
