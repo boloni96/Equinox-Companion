@@ -68,16 +68,19 @@ internal static class WalkingRouteMemory
     // Older recordings were saved in 128-point sections. Join only an exact
     // shared sample. Never bridge a drop or two unrelated recordings on nearby floors.
     internal static Vector3[]? CompleteManual(IEnumerable<RememberedWalkingRoute> routes,uint territory,
-        Vector3 start,Vector3 goal,float range,Func<Vector3,Vector3,bool> clear,IReadOnlyList<Vector3> blocked)
+        Vector3 start,Vector3 goal,float range,Func<Vector3,Vector3,bool> clear,IReadOnlyList<Vector3> blocked,
+        bool reuseArrivals=false)
     {
         bool Arrives(Vector3 p)=>CollisionRouteSearch.Horizontal(p,goal)<=range && MathF.Abs(p.Y-goal.Y)<=1.2f;
-        var eligible=routes.Where(r=>r.Manual && !r.Airborne && r.Territory==territory && r.Points.Length>=2 &&
-            (r.IntendedGoal is not {} g || Vector3.DistanceSquared(g,goal)<=4)).ToArray();
+        var eligible=routes.Where(r=>!r.Airborne && r.Territory==territory && r.Points.Length>=2 &&
+            (r.Manual ? r.IntendedGoal is not {} g || Vector3.DistanceSquared(g,goal)<=4 :
+             reuseArrivals && r.Range>=1 && Vector3.DistanceSquared(r.Goal,goal)<=1 && Arrives(r.Points[^1])))
+            .OrderBy(r=>r.Manual).ToArray();
         foreach(var tail in eligible.Reverse().Where(r=>Arrives(r.Points[^1]) ||
             Vector3.DistanceSquared(r.Points[^1],goal)<=4.84f).Take(12))
         {
             var points=new List<Vector3>(tail.Points);
-            for(int i=Array.IndexOf(eligible,tail)-1;i>=0;i--){
+            for(int i=Array.IndexOf(eligible,tail)-1;tail.Manual && i>=0 && eligible[i].Manual;i--){
                 var earlier=eligible[i].Points;
                 if(earlier[^1]!=points[0] || earlier.Length+points.Count>2049)continue;
                 points.InsertRange(0,earlier.Take(earlier.Length-1));

@@ -15,6 +15,10 @@ public sealed partial class Plugin
         public uint Quest;
         public int Guild;
         public string RouteFailure="";
+        public int BlockedSequence=-1;
+        public string BlockedWalk="";
+        public uint OfferNpc,OfferTerritory;
+        public DateTimeOffset ResumeReadySince;
         public DateTimeOffset ContinueAt;
         public DateTimeOffset WaitingForLevel;
         public string Helper="",Stopped="",EncounterWork="",MapMessage="";
@@ -242,7 +246,14 @@ public sealed partial class Plugin
             return;
         }
         var access=ObserveVentureAccess(target,now);
-        var next=VentureUnlockPolicy.Next(access,VentureUnlockBusy(),visit.Stopped!="" || visit.Helper!="",visit.Retry);
+        bool busy=VentureUnlockBusy();
+        if(!visit.Retry && !visit.Skip && access==VentureAccess.Locked && visit.BlockedSequence>=0 &&
+            VentureUnlockPolicy.City(visit.Quest) && ResumeVentureRoute(visit,busy,now))
+        {
+            visit.Retry=true;
+            VentureNote(target.Name,"Unlock route resumed · verified quest progress or quest giver in reach");
+        }
+        var next=VentureUnlockPolicy.Next(access,busy,visit.Stopped!="" || visit.Helper!="",visit.Retry);
         if(next==VentureUnlockNext.Wait)
         {
             ventureStatus=target.Name+(access==VentureAccess.Unknown?" · waiting for the quest journal":
@@ -271,10 +282,32 @@ public sealed partial class Plugin
         if(next==VentureUnlockNext.Pause)
         {
             run.Deadline=now.AddMinutes(20);
-            ventureStatus=target.Name+" · Helper paused · "+(visit.Stopped!=""?visit.Stopped:"Check your quest journal");
+            ventureStatus=target.Name+" · Helper paused · "+(visit.BlockedSequence==0 && visit.OfferNpc!=0 &&
+                visit.Stopped=="Stopped: "+visit.RouteFailure?
+                "Route blocked. Walk up to the quest giver or accept the quest to resume.":
+                visit.Stopped!=""?visit.Stopped:"Check your quest journal");
             return;
         }
         StartVentureHelper(run,visit,now);
+    }
+
+    private unsafe bool ResumeVentureRoute(VentureQuestVisit visit,bool busy,DateTimeOffset now)
+    {
+        var journal=QuestManager.Instance();
+        if(busy || journal==null || independentQuestId!=0 || HelperInCutscene() || FollowStopTextEntryActive() ||
+            QuestManualMovementHeld(now) || QuestToolsOtherOperation(true) || Conditions[ConditionFlag.InCombat] ||
+            Conditions[ConditionFlag.Unconscious] || Conditions[ConditionFlag.InFlight] || IndependentMovementWindow())
+        {visit.ResumeReadySince=default;return false;}
+        bool accepted=journal->IsQuestAccepted(visit.Quest);
+        bool atOffer=!accepted && visit.OfferNpc!=0 && Client.TerritoryType==visit.OfferTerritory &&
+            Objects.Any(o=>o.BaseId==visit.OfferNpc && TargetWithinInteractionRange(o));
+        int sequence=accepted?QuestManager.GetQuestSequence(visit.Quest):0;
+        if(!VentureUnlockPolicy.MayResumeRoute(visit.Quest,visit.BlockedSequence,visit.RouteFailure,
+            visit.Stopped,accepted,sequence,atOffer))
+        {visit.ResumeReadySince=default;return false;}
+        // Do not seize a manually opened conversation between dialogue pages.
+        if(visit.ResumeReadySince==default)visit.ResumeReadySince=now;
+        return now-visit.ResumeReadySince>=TimeSpan.FromSeconds(1.5);
     }
 
     // Bind the encounter to the actual route and the immediately following interaction.

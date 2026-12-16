@@ -18,6 +18,8 @@ public interface IWalkingCollision
     void BeginSlice(double milliseconds) { }
     void EndSlice() { }
     bool Ground(Vector3 near,out Vector3 ground);
+    // Candidate rejection only. A positive result never replaces Traverse.
+    bool GuidePassage(Vector3 from,Vector3 to)=>true;
     bool Traverse(Vector3 from,Vector3 to);
     float WallPenalty(Vector3 point)=>0;
     float RoutePenalty(Vector3 point)=>0;
@@ -66,7 +68,9 @@ public sealed class CollisionRouteSearch
     private int interactionSeedIndex;
     public int CompletedRoadDetours { get; private set; }
     public int RoadDetours=>roadDetours;
-    public string PlanningActivity=>connectFloors?$"Finding stairs or a ramp · {Expanded} areas checked":roadDetourTask!=null?"Finding another road around the obstruction":
+    private readonly WalkingFloorProbe? floorProbe;
+    public string PlanningActivity=>floorProbe is {Finished:false}?floorProbe.Status:
+        connectFloors?$"Finding stairs or a ramp · {Expanded} areas checked":roadDetourTask!=null?"Finding another road around the obstruction":
         roadSeed!=null?"Checking the road ahead":directApproach!=null?"Checking the approach":
         $"Finding a walkable passage · {Expanded} areas checked";
     private float ForwardProgress(Vector3 from,Vector3 to){
@@ -134,7 +138,7 @@ public sealed class CollisionRouteSearch
     private static readonly (int X,int Z)[] Directions=[(4,0),(-4,0),(0,4),(0,-4),(4,4),(4,-4),(-4,4),(-4,-4),(2,0),(-2,0),(0,2),(0,-2),(2,2),(2,-2),(-2,2),(-2,-2)];
     public string Error { get; private set; }="";
     public Vector3[]? Path { get; private set; }
-    public int Expanded=>priorExpanded+forward.Closed.Count+(backward?.Closed.Count??0);
+    public int Expanded=>priorExpanded+forward.Closed.Count+(backward?.Closed.Count??0)+(floorProbe?.Expanded??0);
     public int BudgetYields { get; private set; }
     public bool Finished=>Path!=null||Error.Length>0;
     public NavigationSearchDiagnostic DiagnosticSnapshot(){
@@ -190,7 +194,7 @@ public sealed class CollisionRouteSearch
     private readonly Func<Vector3[],Vector3[]?>? floorPlanner;
     private bool checkingFloorGuide;
     private long surfaceGuideStarted;
-    public CollisionRouteSearch(IWalkingCollision collision,Vector3 start,Vector3 goal,float range,float spacing=1f,float heuristicWeight=4f,NavigationRoadRoute? roads=null,bool bidirectional=true,IReadOnlyList<Vector3>? streetGuide=null,Func<Func<NavigationRoadRoute?>,Task<NavigationRoadRoute?>>? mapDetourWorker=null,Func<Vector3,bool>? arrival=null,bool narrowApproach=false,Func<Vector3[],Vector3[]?>? geometryGuide=null,bool layeredCrossing=false)
+    public CollisionRouteSearch(IWalkingCollision collision,Vector3 start,Vector3 goal,float range,float spacing=1f,float heuristicWeight=4f,NavigationRoadRoute? roads=null,bool bidirectional=true,IReadOnlyList<Vector3>? streetGuide=null,Func<Func<NavigationRoadRoute?>,Task<NavigationRoadRoute?>>? mapDetourWorker=null,Func<Vector3,bool>? arrival=null,bool narrowApproach=false,Func<Vector3[],Vector3[]?>? geometryGuide=null,bool layeredCrossing=false,float floorProbeStride=0)
     {
         this.layeredCrossing=layeredCrossing;
         floorPlanner=geometryGuide;
@@ -203,6 +207,9 @@ public sealed class CollisionRouteSearch
         if(!Finite(start)||!Finite(goal)||!float.IsFinite(spacing)||spacing<.25f||spacing>2)throw new ArgumentException("Invalid navigation coordinates");
         if(Vector3.Distance(start,goal)>2048)throw new InvalidOperationException("Local route exceeds 2048 yalms; use travel first.");
         if(!collision.Ground(start,out origin)){Error="No walkable ground beneath the character.";return;}
+        if(floorProbeStride>0)
+            floorProbe=new(collision,origin,goal,floorProbeStride,p=>MathF.Abs(p.Y-goal.Y)<=1.2f &&
+                (arrival?.Invoke(p)??Horizontal(p,goal)<=this.range));
         connectFloors=HasStackedFloors(collision,origin,goal);
         if(connectFloors || layeredCrossing){
             // A flat map cannot choose a deck. When the endpoints share a
@@ -246,6 +253,12 @@ public sealed class CollisionRouteSearch
         try{
             while(edgeBudget-->0&&clock.Elapsed.TotalMilliseconds<milliseconds){
                 cancellation.ThrowIfCancellationRequested();
+                if(floorProbe is {Finished:false} probe){
+                    probe.Step();
+                    if(probe.Path!=null){Path=probe.Path;return;}
+                    if(probe.Finished)roadSeedStop=probe.Rejection??"No continuous connection between the floors";
+                    continue;
+                }
                 if(surfaceGuideTask is {IsCompleted:false} && Environment.TickCount64-surfaceGuideStarted<50) return;
                 if(surfaceGuideTask?.IsCompleted==true){
                     var surface=surfaceGuideTask;surfaceGuideTask=null;

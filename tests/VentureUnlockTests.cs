@@ -122,6 +122,14 @@ internal static class VentureUnlockTests
             "preserve a saved fisher, held drafts and unscanned owners");
         Console.WriteLine("PASS class unlock plans, guild quest continuation and bell revalidation");
         const string failed="Route calculation timed out after 90 seconds. Route retries used: 3/3.";
+        bool Resume(int before,int after,bool accepted=true,bool nearby=false,uint quest=1432,string? reason=null)=>
+            VentureUnlockPolicy.MayResumeRoute(quest,before,failed,reason??"Stopped: "+failed,accepted,after,nearby);
+        Check(Resume(0,1) && Resume(0,255) && Resume(1,255,quest:1433) && Resume(0,0,false,true,1434) &&
+            !Resume(0,0) && !Resume(1,1) && !Resume(0,0,false) && !Resume(0,1,false) && !Resume(1,0,false,true) &&
+            !Resume(255,1) && !Resume(0,1,quest:192) && !Resume(0,1,reason:"Stopped by you") &&
+            !Resume(0,1,reason:"Review the quest choices") && !Resume(-1,1),
+            "resume only confirmed progress on the stalled venture quest or arrival at its offer");
+        Console.WriteLine("PASS venture route pause, manual acceptance, next objective and stop protection");
         Check(VentureUnlockPolicy.CanDeferGuild(true,16,192,failed,"Stopped: "+failed) &&
             VentureUnlockPolicy.CanDeferGuild(true,17,3,failed,"Stopped: "+failed) &&
             !VentureUnlockPolicy.CanDeferGuild(false,16,192,failed,"Stopped: "+failed) &&

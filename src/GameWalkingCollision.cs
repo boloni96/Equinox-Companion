@@ -69,6 +69,7 @@ internal sealed class GameWalkingCollision:IWalkingCollision
     private string DescribeSweepFailure(string reason)=>sweepRayEvidence is {} ray?reason+"; "+ray:
         GroundFailure.Length>0?reason+"; "+GroundFailure:reason;
     private bool Blocked(Vector3 a,Vector3 b)=>WalkingClearance.SegmentBlocked(a,b,OneWayBlocked);
+    public bool GuidePassage(Vector3 from,Vector3 to)=>!Blocked(from+Vector3.UnitY,to+Vector3.UnitY);
     internal static unsafe bool Available(){
         var f=GameFramework.Instance();var c=f==null?null:f->BGCollisionModule;
         return c!=null&&!c->ShuttingDown&&c->LoadInProgressCounter==0;

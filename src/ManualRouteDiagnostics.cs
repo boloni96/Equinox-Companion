@@ -41,10 +41,17 @@ public sealed partial class Plugin
     private bool RouteBeingNavigated => FlightActive || independentPath != null || independentSearch != null ||
             independentEntranceForward != null || independentRetryAt != default;
 
+    // A paused batch can stay at the same stop while the player walks over
+    // or finishes the dialogue. Keep the correction tied to that exact run.
+    private bool PendingVentureWalk(RouteContext route)=>
+        ventureRun is {Stage:VStage.Unlock,UnlockVisit:{} visit} && visit.BlockedWalk==route.Run &&
+        visit.Quest==route.Quest && visit.BlockedSequence==route.Sequence && visit.RouteFailure!="" &&
+        visit.Stopped=="Stopped: "+visit.RouteFailure;
+
     private void ObserveManualRoute(DateTimeOffset now)
     {
         bool navigating = RouteBeingNavigated;
-        if (navigating || now > stoppedRouteUntil) stoppedRoute = null;
+        if (navigating || now > stoppedRouteUntil && (stoppedRoute==null || !PendingVentureWalk(stoppedRoute))) stoppedRoute = null;
         if ((!navigating && stoppedRoute == null) || !Player.IsLoaded || Objects.LocalPlayer is not {} player ||
             Player.ContentId != (stoppedRoute?.Character ?? independentCharacter) ||
             Client.TerritoryType != (stoppedRoute?.Territory ?? independentTerritory) ||
@@ -116,7 +123,7 @@ public sealed partial class Plugin
         var airborne=Conditions[ConditionFlag.InFlight];
         var point=self.Position;
         Vector3? goal=RouteBeingNavigated ? independentGoal :
-            stoppedRoute is {} previous && now <= stoppedRouteUntil && previous.Character == Player.ContentId &&
+            stoppedRoute is {} previous && (now <= stoppedRouteUntil || PendingVentureWalk(previous)) && previous.Character == Player.ContentId &&
             previous.World == Player.CurrentWorld.RowId && previous.Territory == Client.TerritoryType ? previous.Goal.Point : null;
         if(learnedWalk.Count>0 && (learnedTerritory!=Client.TerritoryType || learnedWorld!=Player.CurrentWorld.RowId ||
             learnedCharacter!=Player.ContentId || learnedAirborne!=airborne || learnedGoal!=goal || Vector3.DistanceSquared(point,learnedWalk[^1])>(airborne?49:8) ||

@@ -102,21 +102,29 @@ public sealed partial class Plugin
         // A fresh search from the same shard should not replay an identical
         // blocked map line four times. Try the floor mesh without map bias,
         // then prioritize finer edge probes with and without road guidance.
-        bool guild=OwnedVentureQuest is {Guild:>0};
-        int guildRetry=guild?independentRouteRetries:0;
+        bool unlock=OwnedVentureQuest!=null;
+        int unlockRetry=unlock?independentRouteRetries:0;
+        bool differentLevels=unlock && !independentEscortWaypoint && !independentGeometryOnly &&
+            range>=1 && MathF.Abs(start.Y-goal.Y)>=2 && CollisionRouteSearch.Horizontal(start,goal) is >=12 and <=90;
         // The receptionist can be outside object range at the shard. Use the
         // journal marker's ordinary arrival rule until the NPC can be targeted.
         // Only IndependentQuestRuntime can initiate the actual conversation.
-        if(guild && arrival==null && range>=1)
+        if(unlock && arrival==null && range>=1)
             arrival=p=>CollisionRouteSearch.Horizontal(p,goal)<=range && MathF.Abs(p.Y-goal.Y)<=1.2f;
-        bool ignoreRoads=independentGeometryOnly || guildRetry is 1 or 3;
+        // A continuous line on the map can go over the street instead of
+        // joining it. Probe actual floors first, then change the search on retry.
+        float probe=differentLevels?unlockRetry switch{0=>1.25f,2=>.85f,3=>1f,_=>0}:0;
+        bool ignoreRoads=independentGeometryOnly || unlockRetry is 1 or 3 || differentLevels && unlockRetry==0;
         var road = ignoreRoads ? null : independentRoadGuide;
-        var crossing=surface?.CrossesStackedSurfaces(start,goal,street??(independentGeometryOnly?null:independentRoadRoute?.Points))==true;
+        var crossing=differentLevels || surface?.CrossesStackedSurfaces(start,goal,street??(ignoreRoads?null:independentRoadRoute?.Points))==true;
+        if(differentLevels)RecordTravelPrompt("Venture route between floors",new{run=independentNavigationRun,
+            attempt=unlockRetry+1,probe,ignoreRoads,surfaceReady=surface!=null});
         return new(new AvoidStalledTargets(new GameWalkingCollision(cacheGround:true,roadGuide:road),independentBlockedTargets.ToArray()),
             start,goal,range,independentBlockedTargets.Count>0&&Vector3.Distance(start,goal)<12?.5f:1f,
             roads:ignoreRoads||independentFullRoute?null:independentRoadRoute,streetGuide:street,layeredCrossing:crossing,
             geometryGuide:surface==null?null:blocked=>surface.FloorGuide(start,goal,road==null?null:road.Penalty,blocked),
-            arrival:arrival,narrowApproach:guildRetry>=2 || independentGeometryOnly&&Vector3.Distance(start,goal)<=30);
+            arrival:arrival,narrowApproach:unlockRetry>=2 || independentGeometryOnly&&Vector3.Distance(start,goal)<=30,
+            floorProbeStride:probe);
     }
     private bool ObjectApproachReached(Vector3 position,Vector3 target,float range)=>InteractionApproachPolicy.WithinDistance(position,target,range)&&independentCollision.InteractionVisible(position,target)&&!CollisionRouteSearch.HasStackedFloors(independentCollision,position,target);
     private bool IndependentTraversableConnector(Vector3 from,Vector3 to)=>AvoidStalledTargets.ClearOfBlocked(from,to,independentBlockedTargets)&&independentCollision.Traverse(from,to);
@@ -309,7 +317,7 @@ public sealed partial class Plugin
     private readonly List<Vector3> manualJoinAttempts=[];
     private bool TryManualJoinWhileWaiting(Vector3 start){
         if(independentEscortWaypoint || independentBacktracking || independentFullRoute ||
-            independentSearch==null || independentSearch.Expanded<64 ||
+            independentSearch==null || !independentManualOpening && independentSearch.Expanded<64 ||
             manualJoinAttempts.Any(p=>Vector3.DistanceSquared(p,start)<4))return false;
         manualJoinAttempts.Add(start);
         return StartManualOpening(start,nearby:true);
@@ -320,14 +328,19 @@ public sealed partial class Plugin
         hawthorneApproach=null;hawthorneJumpAt=default;
         if(!independentFullRoute && !independentDirectOnly && !independentEscortWaypoint && !independentBacktracking)
         {
+            var actor=independentInteractionRegion && independentInteractionTarget!=0
+                ? Objects.FirstOrDefault(o=>o.GameObjectId==independentInteractionTarget && o.IsTargetable):null;
+            var limit=actor==null?independentRange:InteractionLimit(actor);
             var path=WalkingRouteMemory.CompleteManual(independentSavedRoutes!,independentTerritory,start,
-                independentGoal,independentRange,IndependentTraversableConnector,independentBlockedTargets);
+                independentGoal,limit,IndependentTraversableConnector,independentBlockedTargets,
+                reuseArrivals:OwnedVentureQuest!=null);
             bool shortcut=false;
             if(path==null && HawthorneRouteActive()){
                 path=HawthorneLeg(start);
                 shortcut=path!=null;
             }
-            if(path!=null && (!independentObjectRangeArrival || ObjectApproachReached(path[^1],independentGoal,independentRange)) &&
+            if(path!=null && (actor==null || InteractionApproachPolicy.WithinDistance(path[^1],actor.Position,limit)) &&
+                (!independentObjectRangeArrival || ObjectApproachReached(path[^1],independentGoal,independentRange)) &&
                 (independentInteractionTarget==0 || independentCollision.InteractionVisible(path[^1],independentGoal)))
             {
                 independentSearch=null;independentPendingPath=null;independentManualOpening=true;
@@ -687,8 +700,12 @@ public sealed partial class Plugin
                 ? $"{e.Message} Route retries used: {independentRouteRetries}/{MaxRouteRetries}."
                 : e.Message;
             if(e is WalkingRouteException {SearchFailed:true} && independentRouteRetries==MaxRouteRetries &&
-                OwnedVentureQuest is {Guild:>0} visit && !independentStepSent)
+                OwnedVentureQuest is {} visit && !independentStepSent)
+            {
                 visit.RouteFailure=reason;
+                visit.BlockedSequence=independentSequence;
+                visit.BlockedWalk=independentNavigationRun;
+            }
             RememberStoppedRoute(reason);
             StopIndependentWalk(reason);
             independentWalkFailure = independentLastWalkFailure = reason;

@@ -27,6 +27,11 @@ internal static class ManualVentureTests
         Check(WalkingRouteMemory.CompleteManual([a,b],152,p[0],p[^1],.6f,(_,_)=>false,[])==null &&
             WalkingRouteMemory.CompleteManual([a,b],152,p[0],p[^1],.6f,Clear,[p[182]])==null,
             "reject failed live connectors and known obstructions further ahead");
+        var arrival=new RememberedWalkingRoute(131,p[^1],2.95f,p[..^4]);
+        Check(WalkingRouteMemory.CompleteManual([arrival],131,p[0],p[^1],3.2f,Clear,[])==null &&
+            WalkingRouteMemory.CompleteManual([arrival],131,p[0],p[^1],3.2f,Clear,[],true)?[^1]==p[^5] &&
+            WalkingRouteMemory.CompleteManual([arrival],131,p[0],p[^1],3.2f,Clear,[p[100]],true)==null,
+            "only opted-in visits can reuse a checked interaction approach and still avoid blocked edges");
 
         var launch=HawthorneRescue.Launch;var landing=HawthorneRescue.Landing;var goal=HawthorneRescue.Marker;
         Check(HawthorneRescue.Matches(1432,1,152,goal) && !HawthorneRescue.Matches(1433,1,152,goal) &&
@@ -45,5 +50,46 @@ internal static class ManualVentureTests
             HawthorneRescue.AtLanding(landing) && !HawthorneRescue.AtLanding(landing+Vector3.UnitY*2),
             "bounded launch, arc, timeout and landing confirmation");
         Console.WriteLine("PASS recorded walk replay, partial resume, obstacle checks and Hawthorne rescue crossing");
+        Vector3 plaza=new(29.32126f,1.2f,22.86718f),offer=new(29.19043f,-1.41232f,52.65881f);
+        // The report has an upper plaza at 1.2 and a street at -2.8 directly
+        // below. This synthetic ramp is deliberately off the straight line.
+        foreach(var stride in new[]{1.25f,.85f,1f})
+        {
+            var street=new LayeredStreet();
+            var search=new CollisionRouteSearch(street,plaza,offer,2.5f,
+                arrival:x=>Vector3.Distance(x,offer)<=2.5f,layeredCrossing:true,floorProbeStride:stride);
+            for(int i=0;i<3000 && !search.Finished;i++){
+                search.Advance(milliseconds:20,edgeBudget:24);
+                Check(search.TakeVerifiedPrefix()==null,"no prefix escapes from the wrong deck");
+            }
+            Check(search.Path is {} path && path.Any(x=>x.X>42) && Vector3.Distance(path[^1],offer)<=2.5f &&
+                path.Zip(path.Skip(1)).All(pair=>street.Traverse(pair.First,pair.Second)) &&
+                search.BudgetYields>0 && search.Expanded<5200,"take a supported side ramp and resume interrupted floor probes");
+        }
+        var sealedStreet=new LayeredStreet{Sealed=true};
+        var blocked=new WalkingFloorProbe(sealedStreet,plaza,offer,1.25f,x=>Vector3.Distance(x,offer)<=2.5f);
+        for(int i=0;i<80000 && !blocked.Finished;i++)blocked.Step();
+        Check(blocked.Finished && blocked.Path==null,"an apparent connection with a blocked sweep stays private");
+        Console.WriteLine("PASS layered venture street, alternate ramp, interrupted probe and no unchecked movement");
+    }
+    private sealed class LayeredStreet:IWalkingCollision
+    {
+        internal bool Sealed;
+        private int reads;
+        public bool Ground(Vector3 p,out Vector3 floor)
+        {
+            if(!Sealed && ++reads==73)throw new NavigationSliceExpiredException();
+            floor=p;
+            if(p.X<18 || p.X>49 || p.Z<20 || p.Z>56)return false;
+            float lower=-2.8f+Math.Clamp((p.Z-48)*.3f,0,1.4f);
+            float y=p.X>=42 ? MathF.Max(lower,1.2f-Math.Clamp((p.Z-32)*.4f,0,4)) :
+                p.Z<=41 && p.Y>-.8f?1.2f:lower;
+            floor.Y=y;
+            return MathF.Abs(p.Y-y)<=.72f;
+        }
+        public bool GuidePassage(Vector3 a,Vector3 b)=>!((a.X<42)!=(b.X<42) &&
+            MathF.Max(a.Z,b.Z)>31 && MathF.Min(a.Z,b.Z)<43);
+        public bool Traverse(Vector3 a,Vector3 b)=>GuidePassage(a,b) && MathF.Abs(a.Y-b.Y)<=.45f &&
+            Vector3.Distance(a,b)<1 && (!Sealed || MathF.Max(a.Z,b.Z)<34);
     }
 }

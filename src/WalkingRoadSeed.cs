@@ -200,3 +200,102 @@ internal sealed class WalkingDirectApproach(IWalkingCollision collision,Vector3 
         points.Add(floor);
     }
 }
+
+// In layered streets the fastest route can start by moving away from the
+// marker. Find a provisional chain of supported positions before spending
+// full collision sweeps on it. Never expose a partial or unverified chain.
+internal sealed class WalkingFloorProbe
+{
+    private readonly record struct Cell(int X,int Y,int Z);
+    private sealed record Node(Cell Cell,Vector3 Position,float Cost,Node? Previous);
+    private readonly IWalkingCollision collision;
+    private readonly Vector3 origin,goal;
+    private readonly Func<Vector3,bool> arrived;
+    private readonly float stride;
+    private readonly PriorityQueue<Node,float> open=new();
+    private readonly Dictionary<Cell,float> best=[];
+    private readonly HashSet<Cell> closed=[];
+    private readonly List<Vector3> blocked=[];
+    private static readonly (int X,int Z)[] Moves=[(1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,1),(1,-1),(-1,-1)];
+    private Node? current;
+    private int neighbor;
+    private WalkingRoadSeed? checking;
+    internal int Expanded { get; private set; }
+    internal string? Rejection { get; private set; }
+    internal bool Finished { get; private set; }
+    internal Vector3[]? Path { get; private set; }
+    internal string Status=>checking!=null?"Verifying the route between floors":$"Looking for stairs or a ramp · {Expanded} areas checked";
+
+    internal WalkingFloorProbe(IWalkingCollision collision,Vector3 origin,Vector3 goal,float stride,Func<Vector3,bool> arrived)
+    {
+        this.collision=collision;this.origin=origin;this.goal=goal;
+        this.stride=Math.Clamp(stride,.75f,1.5f);this.arrived=arrived;
+        Start();
+    }
+    private void Start()
+    {
+        current=null;checking=null;
+        best.Clear();open.Clear();closed.Clear();
+        var key=new Cell(0,(int)MathF.Round(origin.Y*2),0);
+        best[key]=0;open.Enqueue(new(key,origin,0,null),0);
+    }
+    internal void Step()
+    {
+        if(Finished)return;
+        if(checking is {} seed)
+        {
+            seed.Step();
+            if(seed.Count>1 && arrived(seed.End))
+            {
+                Path=seed.Points;Finished=true;return;
+            }
+            if(!seed.Finished)return;
+            Rejection=seed.StopReason;
+            if(seed.BlockedPoint is not {} failed || blocked.Count>=3)
+            {Finished=true;return;}
+            blocked.Add(failed);
+            Start();
+            return;
+        }
+        if(current==null)
+        {
+            if(Expanded>=5200 || !open.TryDequeue(out var node,out _)){Finished=true;return;}
+            if(!closed.Add(node.Cell))return;
+            current=node;neighbor=-1;Expanded++;
+        }
+        // A frame budget exception may interrupt any ray. Only advance the
+        // cursor after all probes for the current candidate have returned.
+        if(neighbor<0)
+        {
+            if(current.Previous!=null && arrived(current.Position))
+            {
+                var path=new List<Vector3>();
+                for(Node? n=current;n!=null;n=n.Previous)path.Add(n.Position);
+                path.Reverse();
+                checking=new(collision,origin,path,preserveBends:true,matchHeight:true,repairCorners:true);
+                return;
+            }
+            neighbor=0;
+        }
+        Consider(current,Moves[neighbor]);
+        if(++neighbor==Moves.Length)current=null;
+    }
+    private void Consider(Node from,(int X,int Z) move)
+    {
+        int x=from.Cell.X+move.X,z=from.Cell.Z+move.Z;
+        var sample=new Vector3(origin.X+x*stride,from.Position.Y,origin.Z+z*stride);
+        if(!collision.Ground(sample,out var floor) &&
+           !collision.Ground(sample+Vector3.UnitY*.4f,out floor) &&
+           !collision.Ground(sample-Vector3.UnitY*.4f,out floor))return;
+        if(MathF.Abs(floor.Y-from.Position.Y)>1.05f)return;
+        var key=new Cell(x,(int)MathF.Round(floor.Y*2),z);
+        if(closed.Contains(key))return;
+        float cost=from.Cost+Vector3.Distance(from.Position,floor);
+        if(best.TryGetValue(key,out var prior) && prior<=cost+.001f)return;
+        if(blocked.Any(p=>MathF.Abs(p.Y-floor.Y)<1.25f && CollisionRouteSearch.Horizontal(p,floor)<1.6f) ||
+            !collision.GuidePassage(from.Position,floor))return;
+        best[key]=cost;
+        float estimate=CollisionRouteSearch.Horizontal(floor,goal)+2*MathF.Abs(goal.Y-floor.Y);
+        open.Enqueue(new(key,floor,cost,from),cost+1.6f*estimate);
+    }
+}

@@ -232,6 +232,7 @@ internal sealed class AvoidStalledTargets(IWalkingCollision inner,Vector3[] bloc
     public void BeginSlice(double milliseconds)=>inner.BeginSlice(milliseconds);
     public void EndSlice()=>inner.EndSlice();
     public bool Ground(Vector3 near,out Vector3 ground)=>inner.Ground(near,out ground);
+    public bool GuidePassage(Vector3 from,Vector3 to)=>ClearOfBlocked(from,to,blocked)&&inner.GuidePassage(from,to);
     public float WallPenalty(Vector3 point){
         var result=inner.WallPenalty(point);
         foreach(var p in blocked)if(MathF.Abs(p.Y-point.Y)<1)result=MathF.Max(result,Math.Clamp(1-CollisionRouteSearch.Horizontal(p,point)/3,0,1));

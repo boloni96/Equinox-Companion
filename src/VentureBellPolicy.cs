@@ -11,6 +11,11 @@ internal static class VentureUnlockPolicy
 {
     internal const uint Gridania=1432, Limsa=1433, Uldah=1434;
     internal static bool City(uint id)=>id is Gridania or Limsa or Uldah;
+    internal static bool MayResumeRoute(uint quest,int blockedSequence,string failure,string stopped,
+        bool accepted,int sequence,bool atOffer)=>
+        City(quest) && failure.Length>0 && stopped=="Stopped: "+failure &&
+        (accepted ? (blockedSequence,sequence) is (0,1) or (0,255) or (1,255) :
+            blockedSequence==0 && sequence==0 && atOffer);
     // Each guild has an introductory conversation and a separate class unlock.
     internal static (uint Intro,uint Join) Guild(int job)=>job switch
     {

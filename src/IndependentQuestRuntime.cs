@@ -310,6 +310,11 @@ public sealed partial class Plugin
                 return;
             }
             var id=IndependentStepPolicy.Number(step,"DataId");
+            if(ventureQuest!=null && VentureUnlockPolicy.City(ventureQuest.Quest) && sequence==0 && kind=="AcceptQuest")
+            {
+                ventureQuest.OfferNpc=id;
+                ventureQuest.OfferTerritory=territory;
+            }
             var npc=id==0?null:Objects.FirstOrDefault(o=>o.BaseId==id&&o.IsTargetable);
             var targetAction=kind is "AcceptQuest" or "CompleteQuest" or "Interact" or "Emote" or "UseItem" or "SinglePlayerDuty";
             if(!IndependentQuestTravel(step,territory,now,targetAction?npc:null))return;
