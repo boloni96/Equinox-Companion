@@ -327,9 +327,16 @@ public sealed partial class Plugin
         if(ready is GearReadiness.Submarines or GearReadiness.TimersUnavailable)
         {
             var reason=ready==GearReadiness.Submarines?"Submarines first":"Submarine timers unavailable";
-            run.LastSkip=run.Target.Name+" · gear deferred · "+reason;
-            run.Skipped++;
-            GearSummary(run,$"Gear deferred · {reason} · {live.Free} free slots · class choices kept");
+            run.RecheckGear=ready==GearReadiness.Submarines &&
+                VentureBellPolicy.SafeToRequote(MayPauseForFleet(run),VS.Review.Contains(cid),b.Cost,b.Moving!=null,b.Interrupted);
+            if(run.RecheckGear)
+                GearSummary(run,"Gear paused before shopping · rechecking at the bell after submarines");
+            else
+            {
+                run.LastSkip=run.Target.Name+" · gear deferred · "+reason;
+                run.Skipped++;
+                GearSummary(run,$"Gear deferred · {reason} · {live.Free} free slots · class choices kept");
+            }
             ReleaseVentureWork(run);
             CloseSellerAddon("RetainerList");
             run.Go(VStage.Leave,now,40);

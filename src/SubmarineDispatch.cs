@@ -336,7 +336,8 @@ public sealed partial class Plugin
 
     private unsafe void StartFleet(string? only)
     {
-        if(VentureBusy){fleetMessage="Waiting for Auto Ventures to finish the current menu.";return;}
+        if(VentureBusy && !(WaitingForVentureFleet && fleetTour!=null && fleetWatch?.Run==fleetTour))
+        {fleetMessage="Waiting for Auto Ventures to finish the current menu.";return;}
         var fc = CurrentSharedCharacter()?.FcId;
         if (!Player.IsLoaded || string.IsNullOrEmpty(fc) || workshopRunning || estateTrip != null || nativeWorldTrip != null)
         {

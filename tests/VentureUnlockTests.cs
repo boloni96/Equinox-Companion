@@ -110,5 +110,28 @@ internal static class VentureUnlockTests
             !VentureUnlockPolicy.CanDeferGuild(true,16,192,failed,"Check quest rewards"),
             "only the opted-in guild with an exhausted navigation failure can be deferred");
         Console.WriteLine("PASS guild navigation failure isolation");
+        Check(VentureBellPolicy.AfterBell(10,true)==10 && VentureBellPolicy.AfterBell(10,false)==9 &&
+            VentureBellPolicy.NextCharacter(VentureBellPolicy.AfterBell(1,true),true)==VentureContinuation.Submarines &&
+            VentureBellPolicy.NextCharacter(VentureBellPolicy.AfterBell(1,false),true)==VentureContinuation.Continue &&
+            VentureBellPolicy.NextCharacter(VentureBellPolicy.AfterBell(10,true),false)==VentureContinuation.Continue,
+            "an unpurchased quote keeps the current character at the head, including the last stop");
+        Check(VentureBellPolicy.SafeToRequote(true,false,0,false,false) &&
+            !VentureBellPolicy.SafeToRequote(false,false,0,false,false) &&
+            !VentureBellPolicy.SafeToRequote(true,true,0,false,false) &&
+            !VentureBellPolicy.SafeToRequote(true,false,89,false,false) &&
+            !VentureBellPolicy.SafeToRequote(true,false,0,true,false) &&
+            !VentureBellPolicy.SafeToRequote(true,false,0,false,true),
+            "resuming cannot replay purchases, inventory moves or interrupted work");
+        supplies.Prepare.Remove("d/4");
+        var savedChoices=VentureSupplyPolicy.SavedAtBell(plan,[17]);
+        foreach(var c in plan.Where(c=>c.Suggested && c.Job!=17))supplies.Prepare[c.Key]=c.Job;
+        Check(VentureSupplyPolicy.ChoicesMatch(supplies,"d",rows,savedChoices) &&
+            savedChoices.Count(c=>c.Suggested)==3 && plan.Count(c=>c.Suggested)==7 &&
+            !VentureSupplyPolicy.ChoicesMatch(supplies,"d",rows,plan),
+            "the new bell revalidates committed suggestions while a pending guild stays blank");
+        supplies.Prepare["d/2"]=18;
+        Check(!VentureSupplyPolicy.ChoicesMatch(supplies,"d",rows,savedChoices),
+            "a class edit during submarine work must block shopping");
+        Console.WriteLine("PASS preparation resumes after submarine priority · ten stops, final stop, receipts and saved classes");
     }
 }

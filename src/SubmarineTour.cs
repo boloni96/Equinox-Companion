@@ -236,7 +236,7 @@ public sealed partial class Plugin
             fleetMessage = "Select this person's verified service account to start their fleet run.";
             return;
         }
-        if (VentureBusy || titleLoginProbe.Active || loginMenuReturn.Active || assignedLogin != null || estateTrip != null || estateHomeReturn != null || nativeWorldTrip != null || workshopRunning || retainerAdventure != null)
+        if (VentureBusy && !(alwaysOn && WaitingForVentureFleet) || titleLoginProbe.Active || loginMenuReturn.Active || assignedLogin != null || estateTrip != null || estateHomeReturn != null || nativeWorldTrip != null || workshopRunning || retainerAdventure != null)
         {
             fleetMessage = "Finish active travel or workshop work before starting the fleet run.";
             return;

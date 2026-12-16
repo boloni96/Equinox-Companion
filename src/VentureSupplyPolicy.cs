@@ -307,6 +307,11 @@ internal static class VentureSupplyPolicy
         }
         return result.ToArray();
     }
+    // Only the suggestions applied at the first bell became saved choices.
+    // A second visit must match them exactly, including any deferred blanks.
+    internal static VentureClassChoice[] SavedAtBell(VentureClassChoice[] choices,HashSet<int> deferred)=>
+        choices.Select(c=>c.Suggested && !deferred.Contains(c.Job)?c with{Suggested=false}:c).ToArray();
+
     internal static bool ChoicesMatch(VentureSupplies supplies,string cid,VentureRetainer[] rows,VentureClassChoice[] choices)
     {
         foreach(var choice in choices)
@@ -502,6 +507,30 @@ internal sealed class GearVendorMenu
 }
 
 internal enum GearReadiness { Wait, Submarines, TimersUnavailable, NoSpace, Ready }
+internal enum VendorPromptStep { Unknown, Wait, Check, Equipment, Price }
+
+internal static class VentureVendorPrompt
+{
+    internal static bool Warning(string prompt,string check,string accept,string cancel)
+    {
+        static string Label(string value)=>string.Join(" ",value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));
+        return Label(prompt)=="You cannot currently equip this item. Proceed with the transaction?" &&
+            Label(check)=="Purchase despite being unable to equip." && Label(accept)=="OK" && Label(cancel)=="Cancel";
+    }
+    internal static bool Selection(int row,long selected,long quantity,int matchingRow,int matches)=>
+        row is >=0 and <122 && selected==row && matchingRow==row && matches==1 && quantity==1;
+
+    // The warning and the price confirmation can arrive in either order.
+    internal static VendorPromptStep Next(bool warning,bool price,bool checkedBox,bool enabled,
+        bool sentCheck,bool sentEquipment,bool sentPrice)
+    {
+        if(warning==price)return VendorPromptStep.Unknown;
+        if(price)return enabled && !sentPrice?VendorPromptStep.Price:VendorPromptStep.Wait;
+        if(sentEquipment)return VendorPromptStep.Wait;
+        if(!checkedBox)return sentCheck?VendorPromptStep.Wait:VendorPromptStep.Check;
+        return enabled?VendorPromptStep.Equipment:VendorPromptStep.Wait;
+    }
+}
 
 internal static class VentureGearPolicy
 {

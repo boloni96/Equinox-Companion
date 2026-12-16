@@ -82,6 +82,12 @@ public sealed partial class Plugin
     private unsafe void RecordNativeTravelCallback(AtkUnitBase* addon,uint count,AtkValue* args)
     {
         if(addon==null||args==null||count>16||!RecordedTravelMenus.Contains(addon->NameString))return;
+        if(!usingSharedTravel && !helperReplaying && addon->NameString=="SelectYesno" &&
+            count==1 && ((int)args[0].Type&15)==3 && args[0].Int==1 &&
+            ventureRun is {Selection:{} selection} run && run.Owner==Player.ContentId &&
+            selection.VerifiedDialog==(nint)addon && selection.Cancelled==default &&
+            run.Stage is VStage.Gear or VStage.Supplies)
+            selection.Cancelled=DateTimeOffset.UtcNow;
         var values=new List<object>();
         for(var i=0;i<count;i++){
             var type=(int)args[i].Type&15;

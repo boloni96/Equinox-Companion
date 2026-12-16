@@ -12,6 +12,82 @@ internal sealed record PurchaseSearch(PriorGearPurchase? Purchase,string Reason)
 internal static class VentureReceiptPolicy
 {
     internal const string Timeout="Auto Ventures paused · Gear step unverified · Receipt · check the game window.";
+    internal const string WarningHold="Auto Ventures paused · Vendor item or price differs. Check the prompt.";
+    // Older clients stopped at the checkbox before observing a later Cancel.
+    // Unchanged balances alone are insufficient evidence of a cancellation.
+    internal static bool CancelledWarning(JsonElement root,VenturePurchase pending,string name)
+    {
+        if(!pending.ChargeGear || pending.At<=0 || pending.Owner.Length==0 || pending.Item==0 ||
+            root.GetProperty("pluginVersion").GetString()!="0.5.1.860")return false;
+        var history=root.GetProperty("autoVentures").GetProperty("history").EnumerateArray();
+        if(!history.Any(x=>x.GetProperty("character").GetString()==name &&
+            x.GetProperty("message").GetString()==WarningHold && x.GetProperty("at").GetInt64()-pending.At is >=0 and <=4))
+            return false;
+        bool Warning(JsonElement detail)
+        {
+            var values=detail.GetProperty("menu").GetProperty("values").EnumerateArray()
+                .Where(x=>x.TryGetProperty("text",out _)).ToDictionary(x=>x.GetProperty("index").GetInt32(),
+                    x=>x.GetProperty("text").GetString()??"");
+            return VentureVendorPrompt.Warning(values.GetValueOrDefault(0,""),values.GetValueOrDefault(8,""),
+                values.GetValueOrDefault(1,""),values.GetValueOrDefault(2,""));
+        }
+        bool owner=false,opened=false,cancel=false;
+        foreach(var record in root.GetProperty("travelPrompts").GetProperty("records").EnumerateArray())
+        {
+            var seconds=record.GetProperty("at").GetDateTimeOffset().ToUnixTimeSeconds()-pending.At;
+            var kind=record.GetProperty("kind").GetString();
+            var detail=record.GetProperty("detail");
+            if(kind=="Travel identity changed")
+            {
+                if(opened)return false;
+                owner=detail.GetProperty("loaded").GetBoolean() && detail.GetProperty("character").ToString()==pending.Owner;
+                continue;
+            }
+            if(seconds<0 || seconds>180 || detail.ValueKind!=JsonValueKind.Object ||
+                !detail.TryGetProperty("addon",out var addon) || addon.GetString()!="SelectYesno")continue;
+            if(kind=="Menu opened")
+            {
+                if(!owner || opened || seconds>4 || !Warning(detail))return false;
+                opened=true;
+            }
+            if(kind=="Menu callback")
+            {
+                var values=detail.GetProperty("values");
+                if(!opened || cancel || !Warning(detail) || detail.GetProperty("source").GetString()!="game or other input" ||
+                    values.GetArrayLength()!=1 || values[0].GetProperty("type").GetString()!="Int" ||
+                    values[0].GetProperty("value").GetInt32()!=1)return false;
+                cancel=true;
+            }
+            if(kind=="Menu closed" && opened)return cancel;
+        }
+        return false;
+    }
+    internal static bool FindCancellation(string directory,VenturePurchase pending,string name)
+    {
+        if(!Directory.Exists(directory))return false;
+        foreach(var path in Directory.EnumerateFiles(directory,"equinox-test-*-v0.5.1.860-*.zip"))
+        {
+            string file=Path.GetFileName(path);
+            if(file.Length<29 || !DateTimeOffset.TryParseExact(file.Substring(13,16),"yyyyMMdd-HHmmss'Z'",
+                CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var at) ||
+                at.ToUnixTimeSeconds()-pending.At is <0 or >1800)continue;
+            try
+            {
+                using var zip=ZipFile.OpenRead(path);
+                if(zip.Entries.Count!=1 || zip.Entries[0].Length is <1 or >33554432 ||
+                    !zip.Entries[0].Name.EndsWith(".json",StringComparison.OrdinalIgnoreCase))continue;
+                using var stream=zip.Entries[0].Open();
+                using var report=JsonDocument.Parse(stream);
+                if(CancelledWarning(report.RootElement,pending,name))return true;
+            }
+            catch(Exception){ /* Unreadable or incomplete reports provide no proof. */ }
+        }
+        return false;
+    }
+    internal static bool NoPurchase(VentureSupplies s,string cid,VenturePurchase p,string owner,long gil,int count,bool cancelled)=>
+        cancelled && p.Owner==owner && p.Price>0 && gil==p.Gil && count>=0 && count==p.Before &&
+        s.Review.Contains(cid) && s.VendorReviews.Contains(cid) && !s.PendingFits.ContainsKey(cid) &&
+        s.PendingPurchases.GetValueOrDefault(cid)==p;
     internal static bool Legacy(VentureSupplies s,string cid)=>s.Review.Contains(cid) &&
         !s.PendingFits.ContainsKey(cid) && !s.ReviewDetails.ContainsKey(cid) &&
         !s.VendorReviews.Contains(cid) && !s.PendingPurchases.ContainsKey(cid);

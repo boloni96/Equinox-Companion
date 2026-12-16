@@ -208,6 +208,7 @@ public sealed partial class Plugin
                     ready.Any(c=>VentureSupplyPolicy.Cap(owner,c.Job)<1))
                 {StopVentures("Retainers, class levels or choices changed. Review Unlock & prepare before shopping.");return;}
                 ApplyStarterSuggestions(ready.Where(c=>c.Suggested).Select(c=>(c.Key,c.Job)));
+                run.SavedChoices=VentureSupplyPolicy.SavedAtBell(run.ClassPlan,run.DeferredGuilds);
             }
             // Recheck only on first arrival. A missing receipt during active work must still stop the run.
             if(run.Request.Action==SupplyAction.Prepare && !run.Gear.Started && VS.Review.Contains(cid) &&

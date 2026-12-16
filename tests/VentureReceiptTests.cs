@@ -196,6 +196,58 @@ internal static class VentureReceiptTests
         }
         finally{Directory.Delete(dir,true);}
         Console.WriteLine("PASS verified Armoury history, stale reward exclusions and retry from a later vendor report");
+        CheckCancellation();
         Console.WriteLine("PASS automatic vendor receipts, protected Armoury rewards and Expert Delivery filter");
+    }
+
+    private static void CheckCancellation()
+    {
+        var opened=new DateTimeOffset(2026,1,1,10,59,20,TimeSpan.Zero);
+        var pending=new VenturePurchase("7",2519,71,1000,1,opened.ToUnixTimeSeconds(),true);
+        JsonElement Fixture(int button,bool closed=true)
+        {
+            var detail=new{addon="SelectYesno",source="game or other input",values=new[]{new{type="Int",value=button}},
+                menu=new{values=new[]{
+                    new{index=0,text="You cannot currently equip this item.\nProceed with the transaction?"},
+                    new{index=1,text="OK"},new{index=2,text="Cancel"},
+                    new{index=8,text="Purchase despite being unable to equip."}}}};
+            var records=new List<object>{
+                new{kind="Travel identity changed",at=opened.AddMinutes(-1),detail=new{loaded=true,character=7}},
+                new{kind="Menu opened",at=opened,detail},
+                new{kind="Menu callback",at=opened.AddSeconds(36),detail}};
+            if(closed)records.Add(new{kind="Menu closed",at=opened.AddSeconds(37),detail});
+            return JsonSerializer.SerializeToElement(new{pluginVersion="0.5.1.860",autoVentures=new{
+                history=new[]{new{character="Example",at=pending.At,message=VentureReceiptPolicy.WarningHold}}},
+                travelPrompts=new{records}});
+        }
+        var cancelled=Fixture(1);
+        if(!VentureReceiptPolicy.CancelledWarning(cancelled,pending,"Example") ||
+            VentureReceiptPolicy.CancelledWarning(cancelled,pending with{Owner="8"},"Example") ||
+            VentureReceiptPolicy.CancelledWarning(cancelled,pending with{At=pending.At-6},"Example") ||
+            VentureReceiptPolicy.CancelledWarning(Fixture(0),pending,"Example") ||
+            VentureReceiptPolicy.CancelledWarning(Fixture(1,false),pending,"Example"))
+            throw new InvalidOperationException("Only an explicit Cancel and close for the same owner and warning can clear a purchase.");
+        var directory=Directory.CreateTempSubdirectory("venture-cancel-").FullName;
+        try
+        {
+            const string file="equinox-test-20260101-110000Z-v0.5.1.860-example.zip";
+            using(var zip=ZipFile.Open(Path.Combine(directory,file),ZipArchiveMode.Create))
+            using(var writer=new StreamWriter(zip.CreateEntry("report.json").Open()))writer.Write(cancelled.GetRawText());
+            if(!VentureReceiptPolicy.FindCancellation(directory,pending,"Example") ||
+                VentureReceiptPolicy.FindCancellation(directory,pending,"Other"))
+                throw new InvalidOperationException("Match the cancellation in a local report only for this character.");
+        }
+        finally{Directory.Delete(directory,true);}
+        var state=new VentureSupplies();
+        state.BeginReview("c","Vendor",true);
+        state.PendingPurchases["c"]=pending;
+        if(!VentureReceiptPolicy.NoPurchase(state,"c",pending,"7",1000,1,true) ||
+            VentureReceiptPolicy.NoPurchase(state,"c",pending,"7",1000,1,false) ||
+            VentureReceiptPolicy.NoPurchase(state,"c",pending,"7",929,1,true) ||
+            VentureReceiptPolicy.NoPurchase(state,"c",pending,"7",1000,2,true) ||
+            VentureReceiptPolicy.NoPurchase(state,"c",pending,"8",1000,1,true) ||
+            VentureReceiptPolicy.NoPurchase(state,"c",pending with{Item=2545},"7",1000,1,true))
+            throw new InvalidOperationException("Cancellation requires unchanged item count, balance and reservation.");
+        Console.WriteLine("PASS cancelled vendor warning, closed dialog, matching local report and unchanged balances");
     }
 }

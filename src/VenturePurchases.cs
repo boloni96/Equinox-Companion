@@ -6,6 +6,7 @@ public sealed partial class Plugin
 {
     private readonly Dictionary<string,DateTimeOffset> receiptRetry=[];
     private readonly Dictionary<(string Owner,long At),Task<PurchaseSearch>> priorReceipts=[];
+    private readonly Dictionary<VenturePurchase,Task<bool>> vendorCancellations=[];
     private readonly Dictionary<string,string> receiptReasons=[];
     private DateTimeOffset receiptPoll;
 
@@ -71,6 +72,26 @@ public sealed partial class Plugin
             if(held<0 || now.ToUnixTimeSeconds()-pending.At<3)return true;
             if(VentureReceiptPolicy.Confirm(VS,cid,owner,now.ToUnixTimeSeconds(),inv->GetGil(),held))
                 message=$"Purchase verified · {SearchItemName(pending.Item)} · +1 item · {pending.Price:N0} gil spent";
+            else if(pending.ChargeGear && ventureBook.History.Any(x=>x.Character==c.Name &&
+                x.Message==VentureReceiptPolicy.WarningHold && x.At-pending.At is >=0 and <=4))
+            {
+                if(!vendorCancellations.TryGetValue(pending,out var proof))
+                {
+                    string dir=Path.Combine(Pi.GetPluginConfigDirectory(),"exports"),name=c.Name;
+                    vendorCancellations[pending]=Task.Run(()=>VentureReceiptPolicy.FindCancellation(dir,pending,name));
+                    return true;
+                }
+                if(!proof.IsCompleted)return true;
+                vendorCancellations.Remove(pending);
+                if(VentureReceiptPolicy.NoPurchase(VS,cid,pending,owner,inv->GetGil(),held,
+                    proof.IsCompletedSuccessfully && proof.Result))
+                {
+                    SupplyVerified(cid);
+                    message=$"Cancelled purchase verified · {SearchItemName(pending.Item)} · no gil spent";
+                }
+                else reason=$"Check {SearchItemName(pending.Item)} · {held} held (was {pending.Before}) · "+
+                    $"{inv->GetGil():N0} gil (was {pending.Gil:N0}) · cancellation unconfirmed.";
+            }
         }
         else
         {

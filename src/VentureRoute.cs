@@ -9,7 +9,7 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock }
+    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock, WaitFleet }
     private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery }
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
@@ -37,7 +37,13 @@ public sealed partial class Plugin
         public int Unlocked,AlreadyUnlocked,GuildsUnlocked;
         public readonly HashSet<int> DeferredGuilds=[];
         public readonly List<string> PendingGuilds=[];
-        public VentureClassChoice[] ClassPlan=>Request.ClassPlans?.GetValueOrDefault(Target.Id)??[];
+        public VentureClassChoice[]? SavedChoices;
+        public VentureClassChoice[] ClassPlan=>SavedChoices??Request.ClassPlans?.GetValueOrDefault(Target.Id)??[];
+        public bool RecheckGear;
+        public VentureFleetPause? Pause;
+        public VendorSelection? Selection;
+        public string PromptKey="",PromptWindow="";
+        public DateTimeOffset PromptAt;
         public bool UnlockVerified,AccessCounted;
         public List<string> ReviewHolds=[];
         public readonly List<string> UnlockNeeded=[];
@@ -98,6 +104,8 @@ public sealed partial class Plugin
     {
         get
         {
+            if(ventureRun is {PromptWindow.Length:>0} active && DateTimeOffset.UtcNow-active.PromptAt>TimeSpan.FromSeconds(2))
+                return ventureStatus+" · checking "+active.PromptWindow;
             if(ventureRun is not {Stage:VStage.Switch} run)return ventureStatus;
             var target=run.Target;
             return VentureBellPolicy.SwitchStatus(target.Name,target.World,run.Returning,
@@ -263,6 +271,7 @@ public sealed partial class Plugin
     }
     private bool TryJointVentures(DateTimeOffset now)
     {
+        if(WaitingForVentureFleet)return false;
         if(ventureWatcher.Length==0 || ventureWatcher!=fleetTour?.Person || CurrentSharedCharacter() is not {} current ||
             config.SharedRoster?.People.FirstOrDefault(x=>x.Id==ventureWatcher) is not {} person ||
             !VentureDue(current.Id,now,false,true,VentureChecks(VentureProfiles(),current.Id,now,true).Length>0,joint:true))return false;
@@ -368,6 +377,9 @@ public sealed partial class Plugin
     private unsafe void TickVentureRoute(VRun run,DateTimeOffset now)
     {
         run.Next=now.AddMilliseconds(300);
+        if(run.Stage==VStage.WaitFleet){TickVentureFleetPause(run,now);return;}
+        if(run.Stage!=VStage.Switch && Player.IsLoaded && run.Owner==Player.ContentId &&
+            CheckVentureWindows(run,now))return;
         if(run.Request.Joint && fleetTour==null){StopVentures("Fleet stopped.");return;}
         // The quest runner owns its dialogs, combat handoff and per-step timeouts.
         if(run.Stage==VStage.Unlock){TickVentureUnlock(run,now);return;}
@@ -424,7 +436,8 @@ public sealed partial class Plugin
             var priority=run.Request.Joint || run.Request.AtBell ? false : FleetPriorityState(now,false);
             bool checkSupply=current.Id==target.Id && run.Done.Count>0 && !run.Supplied &&
                 !run.Request.Joint && !run.Request.AtBell && run.Request.Action==SupplyAction.Normal;
-            var next=VentureBellPolicy.NextCharacter(run.Stops.Count-1,priority);
+            var remaining=VentureBellPolicy.AfterBell(run.Stops.Count,run.RecheckGear);
+            var next=VentureBellPolicy.NextCharacter(remaining,priority);
             if(checkSupply && priority==null && now-run.Started<TimeSpan.FromSeconds(15))
             {
                 ventureStatus=target.Name+" · checking submarine timers before the supply check";
@@ -432,25 +445,37 @@ public sealed partial class Plugin
             }
             if(next==VentureContinuation.Wait)
             {
-                ventureStatus=$"Checking submarine timers · {run.Stops.Count-1} characters remaining";
+                ventureStatus=$"Checking submarine timers · {remaining} characters remaining";
                 return;
             }
             ReleaseVentureWork(run);
             if(checkSupply && priority==false && BeginSupply(run,now,true))return;
-            run.Stops.Dequeue();
-            run.UnlockVerified=run.AccessCounted=false;
-            run.DeferredGuilds.Clear();
+            if(!run.RecheckGear)
+            {
+                run.Stops.Dequeue();
+                run.UnlockVerified=run.AccessCounted=false;
+                run.DeferredGuilds.Clear();
+                run.SavedChoices=null;
+            }
+            else if(!MayPauseForFleet(run) || run.Gear.Rules!=GearRules(target.Id) || VS.Review.Contains(target.Id))
+            {StopVentures("Gear pause changed. Review Preparation before shopping.");return;}
             run.RefreshStarter=false;
             run.Gear=new();
             run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
+            run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
             if(next==VentureContinuation.Submarines)
             {
+                if(MayPauseForFleet(run))
+                {
+                    PauseVenturesForFleet(run,current,now);
+                    return;
+                }
                 run.LastSkip="Submarines first";
                 VentureNote(target.Name,$"Submarines first · {run.Stops.Count} characters remaining");
                 run.Stops.Clear();
             }
+            run.RecheckGear=false;
             run.Returning=run.Stops.Count==0;
-            run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
             run.Go(VStage.Prepare,now,120);return;
         }
         if(run.Stage==VStage.Prepare)

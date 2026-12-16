@@ -70,7 +70,7 @@ public sealed partial class Plugin
         ?$"{Math.Clamp(independentWaypoint,0,independentPath.Length-1)}/{independentPath.Length-1}":"";
     private IndicatorWork? CurrentIndicatorWork(bool includeWaitingFleet=true)
     {
-        if(ventureRun is {} vr)return new(vr.Title,VentureLiveStatus,vr.Progress,()=>StopVentures(IndicatorStopReason,true));
+        if(ventureRun is {} vr && vr.Stage!=VStage.WaitFleet)return new(vr.Title,VentureLiveStatus,vr.Progress,()=>StopVentures(IndicatorStopReason,true));
         if(fleetRun != null || fleetTour != null)
         {
             var progress = fleetTour is {} tour ? $"{Math.Min(tour.Total, tour.Total - tour.Stops.Count + 1)}/{tour.Total}" : "";
@@ -119,6 +119,8 @@ public sealed partial class Plugin
         if((FlightActive||independentSearch!=null||independentPath!=null||independentEntranceForward!=null)&&!independentUserPaused)
             return new("Navigation",independentWalkStatus,IndicatorWalkingCount(),StopIndicatorTravel);
         if(nativeFollowRequested&&followSession.Armed)return new("Following",followStatus,"",()=>StopFollowThem(IndicatorStopReason));
+        if(includeWaitingFleet && ventureRun is {Stage:VStage.WaitFleet} pausedBatch)
+            return new(pausedBatch.Title,VentureLiveStatus,pausedBatch.Progress,()=>StopVentures(IndicatorStopReason,true));
         if(includeWaitingFleet && ventureWatcher.Length>0 && fleetWatch==null)
             return new("Always ON Ventures",ventureWaiting,"",()=>StopVentures(IndicatorStopReason,true));
         if(includeWaitingFleet && fleetWatch is {} watch)

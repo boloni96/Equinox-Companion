@@ -79,6 +79,12 @@ internal static class VentureBellPolicy
         remaining<=0 || fleetPriority==false ? VentureContinuation.Continue :
         fleetPriority==true ? VentureContinuation.Submarines : VentureContinuation.Wait;
 
+    // A suspended quote still belongs to the front character, even on a
+    // one-character run. A finished bell visit can leave the queue as usual.
+    internal static int AfterBell(int queued,bool unfinishedGear)=>Math.Max(0,queued-(unfinishedGear?0:1));
+    internal static bool SafeToRequote(bool sameFleet,bool reviewed,int paid,bool moving,bool interrupted)=>
+        sameFleet && !reviewed && paid==0 && !moving && !interrupted;
+
     internal const string UnlockQuest="An Ill-conceived Venture";
     internal static VentureAccess Access(bool journalReady,bool settled,Func<uint,bool> complete)
     {

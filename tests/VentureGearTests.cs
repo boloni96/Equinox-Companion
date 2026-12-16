@@ -132,6 +132,36 @@ internal static class VentureGearTests
         var local=new VentureSupplies();local.GearRules["first"]=rules;
         var copy=local.Copy();copy.GearRules.Clear();
         Check(local.GearRules.Count==1 && !local.GearRules.ContainsKey("second"),"character permissions do not leak");
+        const string warning="You cannot currently equip this item.\r\nProceed with the transaction?";
+        const string checkbox="Purchase despite being unable to equip.";
+        Check(VentureVendorPrompt.Warning(warning,checkbox,"OK","Cancel") &&
+            !VentureVendorPrompt.Warning(warning,"Discard this item.","OK","Cancel") &&
+            !VentureVendorPrompt.Warning(warning+" Continue?",checkbox,"OK","Cancel") &&
+            !VentureVendorPrompt.Warning(warning,checkbox,"Yes","No") &&
+            !VentureGearPolicy.Prompt(warning,"Weathered Pickaxe",71),"only the exact equipment warning and controls");
+        Check(VentureVendorPrompt.Selection(0,0,1,0,1) && VentureVendorPrompt.Selection(2,2,1,2,1) &&
+            !VentureVendorPrompt.Selection(0,2,1,0,1) && !VentureVendorPrompt.Selection(2,2,2,2,1) &&
+            !VentureVendorPrompt.Selection(2,2,1,3,1) && !VentureVendorPrompt.Selection(2,2,1,2,2) &&
+            !VentureVendorPrompt.Selection(-1,-1,1,-1,1),"only one matching single-unit shop row");
+        foreach(bool priceFirst in new[]{true,false})
+        {
+            if(priceFirst)Check(VentureVendorPrompt.Next(false,true,false,true,false,false,false)==VendorPromptStep.Price,
+                "price first");
+            Check(VentureVendorPrompt.Next(true,false,false,false,false,false,priceFirst)==VendorPromptStep.Check &&
+                VentureVendorPrompt.Next(true,false,false,false,true,false,priceFirst)==VendorPromptStep.Wait &&
+                VentureVendorPrompt.Next(true,false,true,false,true,false,priceFirst)==VendorPromptStep.Wait &&
+                VentureVendorPrompt.Next(true,false,true,true,true,false,priceFirst)==VendorPromptStep.Equipment &&
+                VentureVendorPrompt.Next(true,false,true,true,true,true,priceFirst)==VendorPromptStep.Wait,
+                "wait for checkbox and enabled OK, never send either event twice");
+            Check(VentureVendorPrompt.Next(false,true,false,true,true,true,priceFirst)==
+                (priceFirst?VendorPromptStep.Wait:VendorPromptStep.Price),"price confirmation exactly once");
+        }
+        Check(VentureVendorPrompt.Next(false,false,false,true,false,false,false)==VendorPromptStep.Unknown &&
+            VentureVendorPrompt.Next(true,true,true,true,false,false,false)==VendorPromptStep.Unknown &&
+            VentureVendorPrompt.Next(false,true,false,false,false,false,false)==VendorPromptStep.Wait &&
+            !VentureGearPolicy.Receipt(932441,932441,71,1,2) && !VentureGearPolicy.Receipt(932441,932370,71,1,1) &&
+            VentureGearPolicy.Receipt(932441,932370,71,1,2),"require both inventory and gil receipt");
+        Console.WriteLine("PASS vendor warning, selection, disabled buttons, both prompt orders and partial receipts");
         Console.WriteLine("PASS batched retainer gear, eligibility, gil limits, shortfall funding and exact purchase receipts");
     }
 }

@@ -155,9 +155,10 @@ public sealed partial class Plugin
         if(run.Walking){StopIndependentWalk("At supply NPC");run.Walking=false;}
         if(VisibleFollowAddon("GrandCompanyExchange") || VisibleFollowAddon("GrandCompanySupplyList") ||
            VisibleFollowAddon("ShopExchangeCurrencyDialog") || VisibleFollowAddon("GrandCompanySupplyReward") ||
-           VisibleFollowAddon("SelectString") || VisibleFollowAddon("Shop"))return;
+           VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString") || VisibleFollowAddon("Shop"))return;
         if(Targets.Target?.GameObjectId!=target.GameObjectId){Targets.Target=target;return;}
         v.Npc=target.GameObjectId;
+        if(shop)run.Gear.VendorMenu=new();
         v.To(SupplyPhase.Open,now);
         TargetSystem.Instance()->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)target.Address,false);
     }
@@ -192,7 +193,9 @@ public sealed partial class Plugin
                 if(!v.Asked){CloseSellerAddon(starter?"Shop":v.Delivery?"GrandCompanySupplyList":"GrandCompanyExchange");v.Asked=true;}
                 return;
             }
-            if(menu!=null){CloseSellerAddon("SelectString");return;}
+            if(starter && VisibleFollowAddon("SelectIconString") && Targets.Target?.GameObjectId==v.Npc)
+            {CloseSellerAddon("SelectIconString");return;}
+            if(menu!=null && Targets.Target?.GameObjectId==v.Npc){CloseSellerAddon("SelectString");return;}
             if(WorkflowWait(now)!=null)return;
             if(v.Delivery && run.Request.Action==SupplyAction.Normal && v.Forecast.Below(cfg.Restock) &&
                 v.Forecast.Buy(cfg,funds.Balance,SupplyToday(cid))>0)

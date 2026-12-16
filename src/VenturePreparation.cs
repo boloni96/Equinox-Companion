@@ -193,52 +193,56 @@ public sealed partial class Plugin
     {
         string cid=run.Target.Id;
         var shop=SellerAddon("Shop");
-        var menu=SellerAddon("SelectString");
         if(v.Phase==SupplyPhase.Open)
         {
             if(shop!=null){v.To(SupplyPhase.StarterShop,now);return;}
-            if(menu==null)return;
-            var labels=TransportChoices(menu);
-            string type=v.ShopItem is 2519 or 2545 or 2571?"Disciple of the Land Tools":
-                v.ShopItem is 1995 or 2055 or 2142?"Disciple of Magic Arms":"Disciple of War Arms";
-            var index=labels.FindIndex(s=>s.Contains(type,StringComparison.OrdinalIgnoreCase) ||
-                s.StartsWith("Purchase ",StringComparison.OrdinalIgnoreCase) && (s.Contains("Lv. 1-9")||s.Contains("Lv. 1–9")));
-            if(index>=0 && FleetChoiceEnabled(menu,index)!=false){SelectTravelChoice(menu,index);run.Next=now.AddSeconds(1);}
+            if(!VisibleFollowAddon("SelectString") && !VisibleFollowAddon("SelectIconString"))return;
+            var order=StarterNeeds(cid).FirstOrDefault(x=>x.Item==v.ShopItem && x.Missing>0);
+            var offer=order==null?null:VendorPieces(order.Job).FirstOrDefault(o=>o.Item==order.Item &&
+                o.Price==order.Price && o.Npc==Targets.Target?.BaseId && o.Level<=1);
+            if(offer==null){ventureStatus="Waiting for the exact starter gear vendor and menu";return;}
+            ChooseGearShop(run,offer,now);
             return;
         }
-        int gil=checked((int)InventoryManager.Instance()->GetGil());
+        var inventory=InventoryManager.Instance();
+        if(inventory==null)return;
+        int gil=checked((int)inventory->GetGil());
         if(v.Phase==SupplyPhase.StarterReceipt)
         {
-            if(VentureGearPolicy.Receipt(v.Seals,gil,v.Amount,v.Before,GearCount(v.ShopItem)))
+            int held=GearCount(v.ShopItem);
+            if(!VisibleFollowAddon("SelectYesno") && VentureGearPolicy.Receipt(v.Seals,gil,v.Amount,v.Before,held))
             {
+                run.Selection=null;
                 SupplyVerified(cid);
                 starterQuote[v.ShopItem]=Math.Max(0,starterQuote.GetValueOrDefault(v.ShopItem)-1);
                 VentureNote(run.Target.Name,$"Bought {SearchItemName(v.ShopItem)} · {v.Amount} gil");
                 v.To(SupplyPhase.Exit,now);v.Asked=false;return;
             }
-            var yes=(AddonSelectYesno*)SellerAddon("SelectYesno");
-            if(yes!=null && !v.Asked && gil==v.Seals && GearCount(v.ShopItem)==v.Before && yes->PromptText!=null)
-            {
-                var question=TravelMenuText(yes->PromptText->NodeText.StringPtr)??"";
-                if(!VentureGearPolicy.Prompt(question,ExchangeItemName(v.ShopItem),v.Amount))
-                    throw new InvalidOperationException("Starter purchase differs. Check the game prompt.");
-                if(VentureClick(&yes->AtkUnitBase,yes->YesButton))v.Asked=true;
-            }
+            CheckVendorPrompt(run,shop,v.ShopItem,v.Amount,gil,held,now);
             return;
         }
         if(shop==null || !ShopUInt(shop,2,out var count) || count is <1 or >122)return;
         var need=StarterNeeds(cid).FirstOrDefault(x=>x.Item==v.ShopItem && x.Missing>0);
-        if(need==null || need.Missing>starterQuote.GetValueOrDefault(need.Item) || gil<need.Price || VentureSpace()<2 || SupplyGearSets() is not {} sets || sets.Contains(need.Item))
+        if(need==null || need.Missing>starterQuote.GetValueOrDefault(need.Item) || gil<need.Price || VentureSpace()<2 ||
+            VS.Review.Contains(cid) || SupplyGearSets() is not {} sets || sets.Contains(need.Item) || SupplyReserved(need.Item))
             throw new InvalidOperationException("Check bag space, gil and starter item protection.");
+        int match=-1;
         for(int i=0;i<count;i++)
         {
-            if(!ShopUInt(shop,441+i,out var item)||item!=need.Item || !ShopUInt(shop,75+i,out var price)||price!=need.Price)continue;
+            if(!ShopUInt(shop,441+i,out var item)||item!=need.Item)continue;
+            if(match>=0 || !ShopUInt(shop,75+i,out var price)||price!=need.Price)
+                throw new InvalidOperationException("Starter price changed or offer is ambiguous.");
+            match=i;
+        }
+        if(match>=0)
+        {
             v.Seals=gil;v.Amount=need.Price;v.Before=GearCount(need.Item);v.Asked=false;
             if(v.Before<0)return;
             v.To(SupplyPhase.StarterReceipt,now);
             StartVendorReview(cid,need.Item,need.Price,gil,v.Before,false);
+            run.Selection=new(VS.PendingPurchases[cid],v.Npc,shop->Id,match);
             var args=stackalloc AtkValue[3];
-            for(int j=0;j<3;j++)args[j]=new(){Type=AtkValueType.Int,Int=j==0?0:j==1?i:1};
+            for(int j=0;j<3;j++)args[j]=new(){Type=AtkValueType.Int,Int=j==0?0:j==1?match:1};
             shop->FireCallback(3,args,true);return;
         }
         throw new InvalidOperationException("Expected starter item and price were not offered. Nothing purchased.");

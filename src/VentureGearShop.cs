@@ -179,7 +179,7 @@ public sealed partial class Plugin
         {
             b.ReceiptStatus=$"{SearchItemName(offer.Item)} · expected +1 for {offer.Price:N0} gil · observed {held-b.Count:+0;-0;0} item(s), {(long)b.Wallet-gil:N0} gil spent";
             ventureStatus=run.Target.Name+" · "+b.ReceiptStatus;
-            if(VentureGearPolicy.Receipt(b.Wallet,gil,offer.Price,b.Count,held))
+            if(!VisibleFollowAddon("SelectYesno") && VentureGearPolicy.Receipt(b.Wallet,gil,offer.Price,b.Count,held))
             {
                 b.Cost+=offer.Price;
                 run.GearSpent+=offer.Price;
@@ -187,6 +187,7 @@ public sealed partial class Plugin
                 b.Expected[offer.Item]++;
                 VS.GearBills[cid]=new(SupplyNow/86400,checked(GearSpent(cid)+offer.Price));
                 b.Buy.Dequeue();
+                run.Selection=null;
                 SupplyVerified(cid);
                 GearSummary(run,$"Bought {SearchItemName(offer.Item)} · {offer.Price:N0} gil · {b.Buy.Count} left");
                 b.To(b.Buy.TryPeek(out var next) && next.Npc==offer.Npc && next.Shop==offer.Shop?
@@ -194,14 +195,7 @@ public sealed partial class Plugin
                 run.Next=now.AddMilliseconds(850);
                 return;
             }
-            var yes=(AddonSelectYesno*)SellerAddon("SelectYesno");
-            if(yes==null || b.Asked || gil!=b.Wallet || held!=b.Count || yes->PromptText==null)return;
-            CheckGearOrders(run);
-            CheckGearStock(b);
-            string question=TravelMenuText(yes->PromptText->NodeText.StringPtr)??"";
-            if(!VentureGearPolicy.Prompt(question,ExchangeItemName(offer.Item),offer.Price))
-                throw new InvalidOperationException("Vendor item or price differs. Check the prompt.");
-            if(VentureClick(&yes->AtkUnitBase,yes->YesButton))b.Asked=true;
+            CheckVendorPrompt(run,shop,offer.Item,offer.Price,gil,held,now);
             return;
         }
         if(shop==null || !shop->IsReady || !shop->IsVisible || !ShopUInt(shop,2,out var count) || count is 0 or >122)return;
@@ -225,6 +219,7 @@ public sealed partial class Plugin
         b.Wallet=gil;b.Count=held;
         b.ReceiptStatus=$"{SearchItemName(offer.Item)} · waiting for +1 item and {offer.Price:N0} gil";
         StartVendorReview(cid,offer.Item,offer.Price,gil,held,true);
+        run.Selection=new(VS.PendingPurchases[cid],b.Npc,shop->Id,match);
         b.To(VentureGearPhase.Receipt,now);
         var args=stackalloc AtkValue[3];
         args[0]=new(){Type=AtkValueType.Int,Int=0};args[1]=new(){Type=AtkValueType.Int,Int=match};args[2]=new(){Type=AtkValueType.Int,Int=1};
