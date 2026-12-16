@@ -176,6 +176,8 @@ public sealed partial class Plugin
         if(v.Phase!=SupplyPhase.Reach && now-v.Changed>TimeSpan.FromSeconds(20))
         {
             StopVentures(v.DeliveryWait!=""?"Expert Delivery timed out · "+v.DeliveryWait:
+                v.Phase==SupplyPhase.StarterReceipt && run.Selection is {Wait.Length:>0} pending?
+                "Starter purchase unverified · "+pending.Wait+" · no repeat purchase.":
                 "Supply step unverified · "+v.Phase+" · check the current menu.",true);
             return;
         }

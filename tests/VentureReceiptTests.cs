@@ -204,7 +204,7 @@ internal static class VentureReceiptTests
     {
         var opened=new DateTimeOffset(2026,1,1,10,59,20,TimeSpan.Zero);
         var pending=new VenturePurchase("7",2519,71,1000,1,opened.ToUnixTimeSeconds(),true);
-        JsonElement Fixture(int button,bool closed=true)
+        JsonElement Fixture(int button,bool closed=true,bool timedOut=false,uint item=2519,int price=71)
         {
             var detail=new{addon="SelectYesno",source="game or other input",values=new[]{new{type="Int",value=button}},
                 menu=new{values=new[]{
@@ -213,11 +213,14 @@ internal static class VentureReceiptTests
                     new{index=8,text="Purchase despite being unable to equip."}}}};
             var records=new List<object>{
                 new{kind="Travel identity changed",at=opened.AddMinutes(-1),detail=new{loaded=true,character=7}},
-                new{kind="Menu opened",at=opened,detail},
-                new{kind="Menu callback",at=opened.AddSeconds(36),detail}};
-            if(closed)records.Add(new{kind="Menu closed",at=opened.AddSeconds(37),detail});
-            return JsonSerializer.SerializeToElement(new{pluginVersion="0.5.1.860",autoVentures=new{
-                history=new[]{new{character="Example",at=pending.At,message=VentureReceiptPolicy.WarningHold}}},
+                new{kind="Menu opened",at=opened,detail}};
+            if(timedOut)records.Add(new{kind="Venture window",at=opened.AddSeconds(1),
+                detail=new{phase="Gear/Receipt",addon="SelectYesno",item,price}});
+            records.Add(new{kind="Menu callback",at=opened.AddSeconds(timedOut?240:36),detail});
+            if(closed)records.Add(new{kind="Menu closed",at=opened.AddSeconds(timedOut?241:37),detail});
+            return JsonSerializer.SerializeToElement(new{pluginVersion=timedOut?"0.5.1.862":"0.5.1.860",autoVentures=new{
+                history=new[]{new{character="Example",at=pending.At+(timedOut?35:0),
+                    message=timedOut?VentureReceiptPolicy.ReceiptHold+"Vendor":VentureReceiptPolicy.WarningHold}}},
                 travelPrompts=new{records}});
         }
         var cancelled=Fixture(1);
@@ -227,6 +230,11 @@ internal static class VentureReceiptTests
             VentureReceiptPolicy.CancelledWarning(Fixture(0),pending,"Example") ||
             VentureReceiptPolicy.CancelledWarning(Fixture(1,false),pending,"Example"))
             throw new InvalidOperationException("Only an explicit Cancel and close for the same owner and warning can clear a purchase.");
+        if(!VentureReceiptPolicy.CancelledWarning(Fixture(1,timedOut:true),pending,"Example") ||
+            VentureReceiptPolicy.CancelledWarning(Fixture(0,timedOut:true),pending,"Example") ||
+            VentureReceiptPolicy.CancelledWarning(Fixture(1,timedOut:true,item:2545),pending,"Example") ||
+            VentureReceiptPolicy.CancelledWarning(Fixture(1,timedOut:true,price:69),pending,"Example"))
+            throw new InvalidOperationException("A timeout alone cannot clear a vendor hold. Check the quoted item and cancellation.");
         var directory=Directory.CreateTempSubdirectory("venture-cancel-").FullName;
         try
         {

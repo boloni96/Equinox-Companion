@@ -31,6 +31,9 @@ public sealed partial class Plugin
     }
     private unsafe void RecordTravelUiEvent(AddonEvent type,AddonArgs args){
         try{
+            if(type==AddonEvent.PostSetup && args.AddonName=="SelectYesno" &&
+                ventureRun is {Selection:{} order} run && run.Owner==Player.ContentId)
+                order.Order.Open(args.Addon.Address,Environment.TickCount64);
             if(type==AddonEvent.PreReceiveEvent&&args is AddonReceiveEventArgs e){
                 var kind=e.AtkEventType.ToString();if(!kind.Contains("Click",StringComparison.Ordinal)&&!kind.Contains("Change",StringComparison.Ordinal)||kind=="TimelineActiveLabelChanged")return;
                 var detail=new{addon=args.AddonName,eventType=kind,parameter=e.EventParam,source=usingSharedTravel||helperReplaying?"Companion":"game or other input",menu=ReadTravelMenuDiagnostic((AtkUnitBase*)args.Addon.Address)};
@@ -81,6 +84,14 @@ public sealed partial class Plugin
     }
     private unsafe void RecordNativeTravelCallback(AtkUnitBase* addon,uint count,AtkValue* args)
     {
+        if(addon!=null && ventureRun is {Selection:{} pending} && addon->NameString=="Shop")
+        {
+            bool tuple=args!=null && count==3 && args[0].Type==AtkValueType.Int &&
+                args[1].Type==AtkValueType.Int && args[2].Type==AtkValueType.Int;
+            pending.Order.Callback(tuple && pending.Submitting && (nint)addon==pending.ShopAddress,
+                tuple?args[0].Int:-1,tuple?args[1].Int:-1,tuple?args[2].Int:-1);
+            return;
+        }
         if(addon==null||args==null||count>16||!RecordedTravelMenus.Contains(addon->NameString))return;
         if(!usingSharedTravel && !helperReplaying && addon->NameString=="SelectYesno" &&
             count==1 && ((int)args[0].Type&15)==3 && args[0].Int==1 &&

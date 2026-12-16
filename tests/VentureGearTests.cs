@@ -162,6 +162,41 @@ internal static class VentureGearTests
             !VentureGearPolicy.Receipt(932441,932441,71,1,2) && !VentureGearPolicy.Receipt(932441,932370,71,1,1) &&
             VentureGearPolicy.Receipt(932441,932370,71,1,2),"require both inventory and gil receipt");
         Console.WriteLine("PASS vendor warning, selection, disabled buttons, both prompt orders and partial receipts");
+        foreach(var row in new[]{0,2,0,2})
+        {
+            var order=new VentureGilOrder(row);
+            Check(order.Issue(0,row,1,100),"submit one piece");
+            order.Callback(true,0,row,1);
+            Check(!order.Warning(44,row,1,true,true,row,1),"no pre-existing warning");
+            order.Open(44,120);
+            Check(order.Warning(44,row,1,true,false,-1,0) &&
+                order.Warning(44,row,1,true,true,0,0) &&
+                order.Warning(44,row,1,true,true,row,0) &&
+                order.Warning(44,row,1,true,true,row,1),"one gil order with blank or populated exchange fields");
+            Check(!order.Warning(45,row,1,true,false,-1,0) &&
+                !order.Warning(44,row+1,1,true,false,-1,0) &&
+                !order.Warning(44,row,2,true,false,-1,0) &&
+                !order.Warning(44,row,1,false,false,-1,0) &&
+                !order.Warning(44,row,1,true,true,row,2) &&
+                !order.Warning(44,row,1,true,true,row+1,1),
+                "stale, moved, ambiguous, stackable or conflicting order");
+            order.Confirmed(600);
+            Check(!order.Matches(44),"old window is no longer authorized");
+            order.Open(45,690);
+            Check(order.Matches(45),"the second prompt has a separate lifetime");
+            order.Callback(false,0,row,1);
+            Check(!order.Matches(45),"even an identical intervening order invalidates the dialog");
+        }
+        var late=new VentureGilOrder(2);
+        late.Issue(0,2,1,0);late.Open(4,5100);
+        var replaced=new VentureGilOrder(2);
+        replaced.Issue(0,2,1,0);replaced.Open(4,10);replaced.Open(5,20);
+        var conflict=new VentureGilOrder(2);
+        conflict.Issue(0,2,1,0);conflict.Callback(true,0,3,1);conflict.Open(4,10);
+        Check(!late.Matches(4) && !replaced.Matches(5) && !conflict.Matches(4) &&
+            !new VentureGilOrder(0).Issue(0,0,2,100) && !new VentureGilOrder(0).Issue(1,0,1,100),
+            "reject late, unsolicited, conflicting, multi-unit and non-buy callbacks");
+        Console.WriteLine("PASS gil shop checkbox · four single-piece orders, empty exchange fields and intervening dialogs");
         Console.WriteLine("PASS batched retainer gear, eligibility, gil limits, shortfall funding and exact purchase receipts");
     }
 }

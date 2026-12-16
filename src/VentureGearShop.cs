@@ -219,10 +219,7 @@ public sealed partial class Plugin
         b.Wallet=gil;b.Count=held;
         b.ReceiptStatus=$"{SearchItemName(offer.Item)} · waiting for +1 item and {offer.Price:N0} gil";
         StartVendorReview(cid,offer.Item,offer.Price,gil,held,true);
-        run.Selection=new(VS.PendingPurchases[cid],b.Npc,shop->Id,match);
         b.To(VentureGearPhase.Receipt,now);
-        var args=stackalloc AtkValue[3];
-        args[0]=new(){Type=AtkValueType.Int,Int=0};args[1]=new(){Type=AtkValueType.Int,Int=match};args[2]=new(){Type=AtkValueType.Int,Int=1};
-        shop->FireCallback(3,args,true);
+        SubmitVentureGear(run,shop,b.Npc,match);
     }
 }

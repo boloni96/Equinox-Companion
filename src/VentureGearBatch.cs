@@ -122,7 +122,8 @@ public sealed partial class Plugin
             if(b.Phase==VentureGearPhase.Menu)
                 throw new InvalidOperationException(b.VendorMenu.Status+" · check the vendor menu.");
             if(b.Phase==VentureGearPhase.Receipt)
-                throw new InvalidOperationException("Purchase unverified · "+b.ReceiptStatus+" · no repeat purchase. Check items and gil in Preparation.");
+                throw new InvalidOperationException("Purchase unverified · "+b.ReceiptStatus+
+                    (run.Selection is {Wait.Length:>0} pending?" · "+pending.Wait:"")+" · no repeat purchase. Check items and gil in Preparation.");
             if(b.Phase==VentureGearPhase.Read && b.Inspect.TryPeek(out var waiting))
                 throw new InvalidOperationException(waiting.Name+" · "+(VisibleFollowAddon("Talk")
                     ? "Retainer dialogue is still open. Check the message at the bell."

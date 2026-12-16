@@ -73,7 +73,7 @@ public sealed partial class Plugin
             if(VentureReceiptPolicy.Confirm(VS,cid,owner,now.ToUnixTimeSeconds(),inv->GetGil(),held))
                 message=$"Purchase verified · {SearchItemName(pending.Item)} · +1 item · {pending.Price:N0} gil spent";
             else if(pending.ChargeGear && ventureBook.History.Any(x=>x.Character==c.Name &&
-                x.Message==VentureReceiptPolicy.WarningHold && x.At-pending.At is >=0 and <=4))
+                VentureReceiptPolicy.WarningReview(x.Message,x.At-pending.At)))
             {
                 if(!vendorCancellations.TryGetValue(pending,out var proof))
                 {

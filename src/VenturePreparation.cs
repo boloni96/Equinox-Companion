@@ -240,10 +240,7 @@ public sealed partial class Plugin
             if(v.Before<0)return;
             v.To(SupplyPhase.StarterReceipt,now);
             StartVendorReview(cid,need.Item,need.Price,gil,v.Before,false);
-            run.Selection=new(VS.PendingPurchases[cid],v.Npc,shop->Id,match);
-            var args=stackalloc AtkValue[3];
-            for(int j=0;j<3;j++)args[j]=new(){Type=AtkValueType.Int,Int=j==0?0:j==1?match:1};
-            shop->FireCallback(3,args,true);return;
+            SubmitVentureGear(run,shop,v.Npc,match);return;
         }
         throw new InvalidOperationException("Expected starter item and price were not offered. Nothing purchased.");
     }

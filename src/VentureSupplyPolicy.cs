@@ -509,6 +509,49 @@ internal sealed class GearVendorMenu
 internal enum GearReadiness { Wait, Submarines, TimersUnavailable, NoSpace, Ready }
 internal enum VendorPromptStep { Unknown, Wait, Check, Equipment, Price }
 
+// An ordinary gil shop sends (Buy, row, quantity) before it opens SelectYesno.
+// Only accept a new dialog for this request. A second shop action or a
+// replacement dialog without an intervening confirmation invalidates it.
+internal sealed class VentureGilOrder(int row)
+{
+    private bool issued,observed;
+    private long until;
+    private nint dialog;
+    public bool Invalid { get; private set; }
+    internal bool Issue(int action,int index,int quantity,long now)
+    {
+        if(issued || Invalid || action!=0 || index!=row || row is <0 or >=122 || quantity!=1)
+        {Invalid=true;return false;}
+        issued=true;
+        until=now+5000;
+        return true;
+    }
+    internal void Callback(bool own,int action,int index,int quantity)
+    {
+        if(!issued || !own || observed || action!=0 || index!=row || quantity!=1)Invalid=true;
+        observed=true;
+    }
+    internal void Open(nint window,long now)
+    {
+        if(!issued || window==0 || dialog!=0 || now>until)Invalid=true;
+        dialog=window;
+    }
+    internal void Confirmed(long now)
+    {
+        dialog=0;
+        until=now+5000;
+    }
+    internal bool Matches(nint window)=>issued && !Invalid && window!=0 && window==dialog;
+    internal bool Warning(nint window,int liveRow,int matches,bool single,bool active,int selected,int quantity)
+    {
+        if(!Matches(window) || liveRow!=row || matches!=1 || !single)return false;
+        // A blank exchange selection cannot supply the count for a gil order.
+        // Use the exact one-piece request above. Reject a conflicting live order.
+        if(!active || quantity==0 && (selected is -1 or 0 || selected==row))return true;
+        return VentureVendorPrompt.Selection(row,selected,quantity,liveRow,matches);
+    }
+}
+
 internal static class VentureVendorPrompt
 {
     internal static bool Warning(string prompt,string check,string accept,string cancel)

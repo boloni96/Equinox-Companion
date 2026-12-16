@@ -74,15 +74,46 @@ public sealed partial class Plugin
         return true;
     }
 
-    private sealed class VendorSelection(VenturePurchase receipt,ulong vendor,uint shop,int row)
+    private sealed class VendorSelection(VenturePurchase receipt,ulong vendor,uint shop,nint shopAddress,int row)
     {
         public readonly VenturePurchase Receipt=receipt;
         public readonly ulong Vendor=vendor;
         public readonly uint Shop=shop;
         public readonly int Row=row;
-        public bool Checked,EquipmentSent,PriceSent,SelectionReported;
+        public readonly nint ShopAddress=shopAddress;
+        public readonly VentureGilOrder Order=new(row);
+        public bool Checked,EquipmentSent,PriceSent,Submitting;
+        public string Wait="";
         public nint VerifiedDialog;
         public DateTimeOffset Cancelled;
+    }
+
+    private unsafe void SubmitVentureGear(VRun run,AtkUnitBase* shop,ulong vendor,int row)
+    {
+        var receipt=VS.PendingPurchases[run.Target.Id];
+        var selected=new VendorSelection(receipt,vendor,shop->Id,(nint)shop,row);
+        var args=stackalloc AtkValue[3];
+        args[0]=new(){Type=AtkValueType.Int,Int=0};
+        args[1]=new(){Type=AtkValueType.Int,Int=row};
+        args[2]=new(){Type=AtkValueType.Int,Int=1};
+        if(VisibleFollowAddon("SelectYesno") || run.Selection!=null ||
+            !selected.Order.Issue(args[0].Int,args[1].Int,args[2].Int,Environment.TickCount64))
+            throw new InvalidOperationException("Another purchase or confirmation is already open.");
+        run.Selection=selected;
+        RecordTravelPrompt("Retainer gil order",new{item=receipt.Item,price=receipt.Price,vendor,row,quantity=args[2].Int});
+        bool replay=helperReplaying;
+        selected.Submitting=helperReplaying=true;
+        try{shop->FireCallback(3,args,true);}
+        finally{selected.Submitting=false;helperReplaying=replay;}
+    }
+
+    private void VendorWait(VendorSelection selected,string reason)
+    {
+        ventureStatus=SearchItemName(selected.Receipt.Item)+" · "+reason;
+        if(selected.Wait==reason)return;
+        selected.Wait=reason;
+        RecordTravelPrompt("Retainer vendor waiting",new{item=selected.Receipt.Item,price=selected.Receipt.Price,
+            row=selected.Row,reason,selected.Checked,selected.EquipmentSent,selected.PriceSent});
     }
 
     private static unsafe bool VendorButtonVisible(AtkComponentButton* button)
@@ -94,6 +125,42 @@ public sealed partial class Plugin
         return true;
     }
 
+    private unsafe string VendorPromptValue(AtkUnitBase* dialog,int index)
+    {
+        if(dialog->AtkValues==null || dialog->AtkValuesCount<=index)return "";
+        var entry=dialog->AtkValues[index];
+        return ((int)entry.Type&15) is 8 or 10 ? TravelMenuText(entry.String.Value)??"" : "";
+    }
+
+    private unsafe string VendorLabel(AtkComponentButton* button,AtkUnitBase* dialog,int index)
+    {
+        string value=button->ButtonTextNode==null?"":TravelMenuText(button->ButtonTextNode->NodeText.StringPtr)??"";
+        if(!string.IsNullOrWhiteSpace(value))return value;
+        return VendorPromptValue(dialog,index);
+    }
+
+    // Some SelectYesno layouts put the label in the dialog data rather than
+    // ButtonTextNode. Resolve the actual checkbox, never a fixed node number.
+    private static unsafe AtkComponentButton* VendorCheckbox(AddonSelectYesno* yes)
+    {
+        var check=(AtkComponentButton*)yes->ConfirmCheckBox;
+        if(VendorButtonVisible(check) && check->AtkComponentBase.GetComponentType()==ComponentType.CheckBox)return check;
+        var ui=&yes->AtkUnitBase.UldManager;
+        if(ui->NodeList==null || ui->NodeListCount>256)return null;
+        AtkComponentButton* found=null;
+        for(int i=0;i<ui->NodeListCount;i++)
+        {
+            var node=ui->NodeList[i];
+            if(node==null || (int)node->Type<1000 || !node->IsVisible())continue;
+            var component=node->GetComponent();
+            if(component==null || component->GetComponentType()!=ComponentType.CheckBox ||
+                !VendorButtonVisible((AtkComponentButton*)component))continue;
+            if(found!=null)return null;
+            found=(AtkComponentButton*)component;
+        }
+        return found;
+    }
+
     private unsafe void CheckVendorPrompt(VRun run,AtkUnitBase* shop,uint item,int price,long gil,int count,DateTimeOffset now)
     {
         var cid=run.Target.Id;
@@ -102,7 +169,8 @@ public sealed partial class Plugin
             !VS.PendingPurchases.TryGetValue(cid,out var p) || selected.Receipt!=p || p.Item!=item || p.Price!=price ||
             p.Owner!=Player.ContentId.ToString() || !VS.Review.Contains(cid) || VS.PendingFits.ContainsKey(cid))
             throw new InvalidOperationException("Vendor reservation changed. Check the pending receipt.");
-        if(count!=p.Before || gil!=p.Gil)return; // Wait for both sides of the receipt.
+        if(count!=p.Before || gil!=p.Gil)
+        {VendorWait(selected,"waiting for both item and gil changes");return;}
         if(selected.Cancelled!=default)
         {
             if(VisibleFollowAddon("SelectYesno") || now-selected.Cancelled<TimeSpan.FromSeconds(2) || StorageOperationsPending())return;
@@ -111,32 +179,34 @@ public sealed partial class Plugin
             StopVentures("Vendor purchase cancelled · unchanged item count and gil verified · no retry",true);
             return;
         }
-        if(yes==null || yes->PromptText==null || !yes->AtkUnitBase.IsReady)return;
-        if(shop==null || !shop->IsVisible || !shop->IsReady || shop->Id!=selected.Shop ||
+        if(yes==null || !yes->AtkUnitBase.IsReady)
+        {VendorWait(selected,"waiting for shop confirmation or receipt");return;}
+        if(!selected.Order.Matches((nint)yes))
+        {VendorWait(selected,selected.Order.Invalid?"shop selection changed":"waiting for the matching shop dialog");return;}
+        if(shop==null || (nint)shop!=selected.ShopAddress || shop->Id!=selected.Shop ||
             selected.Vendor==0 || Targets.Target is not {} npc || npc.GameObjectId!=selected.Vendor ||
-            !TargetWithinInteractionRange(npc) || !ShopUInt(shop,2,out var rows) || rows is <1 or >122 ||
-            !ventureSynced || VisibleFollowAddon("Talk") || VisibleFollowAddon("SelectOk") || VisibleFollowAddon("InputNumeric") ||
+            !TargetWithinInteractionRange(npc) || !ShopUInt(shop,2,out var rows) || rows is <1 or >122)
+        {VendorWait(selected,"waiting for the original vendor and stock list");return;}
+        if(!ventureSynced){VendorWait(selected,"waiting for venture sync");return;}
+        if(VisibleFollowAddon("Talk") || VisibleFollowAddon("SelectOk") || VisibleFollowAddon("InputNumeric") ||
             VisibleFollowAddon("Request") || VisibleFollowAddon("JournalAccept") || VisibleFollowAddon("JournalResult") ||
             VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString") ||
-            VisibleFollowAddon("ShopExchangeCurrencyDialog") || VisibleFollowAddon("ShopExchangeItemDialog"))return;
-        string question=TravelMenuText(yes->PromptText->NodeText.StringPtr)??"";
-        if(string.IsNullOrWhiteSpace(question))return;
-        var check=(AtkComponentButton*)yes->ConfirmCheckBox;
-        string Label(AtkComponentButton* button)=>button==null || button->ButtonTextNode==null?"":
-            TravelMenuText(button->ButtonTextNode->NodeText.StringPtr)??"";
-        if(!VendorButtonVisible(yes->YesButton) || !VendorButtonVisible(yes->NoButton))return;
-        bool hasBox=VendorButtonVisible(check);
-        string box=hasBox?Label(check):"";
-        if(hasBox && box.Length==0 && yes->AtkUnitBase.AtkValues!=null && yes->AtkUnitBase.AtkValuesCount>8)
-        {
-            var entry=yes->AtkUnitBase.AtkValues[8];
-            if(((int)entry.Type&15) is 8 or 10)box=TravelMenuText(entry.String.Value)??"";
-        }
-        bool warning=hasBox && VentureVendorPrompt.Warning(question,box,Label(yes->YesButton),Label(yes->NoButton));
+            VisibleFollowAddon("ShopExchangeCurrencyDialog") || VisibleFollowAddon("ShopExchangeItemDialog"))
+        {VendorWait(selected,"another window is open");return;}
+        var dialog=&yes->AtkUnitBase;
+        string question=yes->PromptText==null?"":TravelMenuText(yes->PromptText->NodeText.StringPtr)??"";
+        if(string.IsNullOrWhiteSpace(question))question=VendorPromptValue(dialog,0);
+        if(!VendorButtonVisible(yes->YesButton) || !VendorButtonVisible(yes->NoButton))
+        {VendorWait(selected,"waiting for both confirmation buttons");return;}
+        var check=VendorCheckbox(yes);
+        bool hasBox=check!=null;
+        string box=hasBox?VendorLabel(check,dialog,8):"";
+        bool warning=hasBox && VentureVendorPrompt.Warning(question,box,
+            VendorLabel(yes->YesButton,dialog,1),VendorLabel(yes->NoButton,dialog,2));
         bool named=!hasBox && VentureGearPolicy.Prompt(question,ExchangeItemName(item),price);
         if(!named && !warning)
         {
-            ventureStatus="Unverified shop prompt · "+question;
+            VendorWait(selected,"unverified shop "+(hasBox?"warning":"prompt")+" · "+question);
             return;
         }
         // Equipment warnings omit the item and the gil amount. Look up the
@@ -153,17 +223,12 @@ public sealed partial class Plugin
         if(warning)
         {
             var agent=AgentShop.Instance();
-            if(agent==null || !agent->IsAgentActive() ||
-                !VentureVendorPrompt.Selection(selected.Row,agent->SelectedItemIndex,agent->SelectedItemStackSize,row,matches))
+            bool active=agent!=null && agent->IsAgentActive();
+            int index=active?agent->SelectedItemIndex:-1,quantity=active?agent->SelectedItemStackSize:0;
+            bool single=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(item)?.StackSize==1;
+            if(!selected.Order.Warning((nint)yes,row,matches,single,active,index,quantity))
             {
-                if(!selected.SelectionReported)
-                {
-                    selected.SelectionReported=true;
-                    RecordTravelPrompt("Vendor selection mismatch",new{item,price,expectedRow=selected.Row,
-                        active=agent!=null && agent->IsAgentActive(),selectedRow=agent==null?-1L:(long)agent->SelectedItemIndex,
-                        quantity=agent==null?-1L:(long)agent->SelectedItemStackSize});
-                }
-                ventureStatus="Waiting to verify selected vendor row and quantity · "+SearchItemName(item);
+                VendorWait(selected,$"selection mismatch · expected row {row} × 1 · observed {index} × {quantity}");
                 return;
             }
         }
@@ -183,21 +248,32 @@ public sealed partial class Plugin
             selected.Checked,selected.EquipmentSent,selected.PriceSent);
         if(step==VendorPromptStep.Check)
         {
-            var evt=KeyboundButtonEvent(check);
-            if(evt==null)return;
+            if(!check->IsEnabled){VendorWait(selected,"waiting for the equipment checkbox to enable");return;}
             selected.Checked=true;
+            bool previous=helperReplaying;
             helperReplaying=true;
-            try{check->SetChecked(true);}finally{helperReplaying=false;}
-            SendKeyboundButtonEvent((AtkUnitBase*)yes,evt);
+            try{check->SetChecked(true);}finally{helperReplaying=previous;}
+            if(!yes->YesButton->IsEnabled && check->IsChecked)
+            {
+                var evt=KeyboundButtonEvent(check);
+                if(evt!=null)SendKeyboundButtonEvent(dialog,evt);
+            }
         }
         else if(step is VendorPromptStep.Equipment or VendorPromptStep.Price)
         {
             var evt=KeyboundButtonEvent(yes->YesButton);
-            if(evt==null)return;
+            if(evt==null){VendorWait(selected,"waiting for the confirmation button action");return;}
             if(step==VendorPromptStep.Equipment)selected.EquipmentSent=true;else selected.PriceSent=true;
-            SendKeyboundButtonEvent((AtkUnitBase*)yes,evt);
+            selected.Order.Confirmed(Environment.TickCount64);
+            SendKeyboundButtonEvent(dialog,evt);
         }
-        else return;
+        else
+        {
+            VendorWait(selected,warning && !check->IsChecked?"waiting for the checkbox to stay checked":
+                !yes->YesButton->IsEnabled?"waiting for OK to enable":"waiting for the shop to finish");
+            return;
+        }
+        selected.Wait="";
         ventureStatus=$"{SearchItemName(item)} · {price:N0} gil · "+(step==VendorPromptStep.Check?
             "equipment warning checked":"waiting for purchase receipt");
         RecordTravelPrompt("Verified vendor prompt",new{item,price,row,step=step.ToString(),vendor=selected.Vendor});

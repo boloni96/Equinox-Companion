@@ -13,15 +13,19 @@ internal static class VentureReceiptPolicy
 {
     internal const string Timeout="Auto Ventures paused · Gear step unverified · Receipt · check the game window.";
     internal const string WarningHold="Auto Ventures paused · Vendor item or price differs. Check the prompt.";
+    internal const string ReceiptHold="Auto Ventures paused · Purchase unverified · ";
+    internal static bool WarningReview(string message,long elapsed)=>message==WarningHold && elapsed is >=0 and <=4 ||
+        message.StartsWith(ReceiptHold,StringComparison.Ordinal) && elapsed is >=34 and <=60;
     // Older clients stopped at the checkbox before observing a later Cancel.
     // Unchanged balances alone are insufficient evidence of a cancellation.
     internal static bool CancelledWarning(JsonElement root,VenturePurchase pending,string name)
     {
+        string? version=root.GetProperty("pluginVersion").GetString();
         if(!pending.ChargeGear || pending.At<=0 || pending.Owner.Length==0 || pending.Item==0 ||
-            root.GetProperty("pluginVersion").GetString()!="0.5.1.860")return false;
+            version is not ("0.5.1.860" or "0.5.1.862" or "0.5.1.863"))return false;
         var history=root.GetProperty("autoVentures").GetProperty("history").EnumerateArray();
         if(!history.Any(x=>x.GetProperty("character").GetString()==name &&
-            x.GetProperty("message").GetString()==WarningHold && x.GetProperty("at").GetInt64()-pending.At is >=0 and <=4))
+            WarningReview(x.GetProperty("message").GetString()??"",x.GetProperty("at").GetInt64()-pending.At)))
             return false;
         bool Warning(JsonElement detail)
         {
@@ -31,7 +35,7 @@ internal static class VentureReceiptPolicy
             return VentureVendorPrompt.Warning(values.GetValueOrDefault(0,""),values.GetValueOrDefault(8,""),
                 values.GetValueOrDefault(1,""),values.GetValueOrDefault(2,""));
         }
-        bool owner=false,opened=false,cancel=false;
+        bool owner=false,opened=false,cancel=false,matched=version=="0.5.1.860";
         foreach(var record in root.GetProperty("travelPrompts").GetProperty("records").EnumerateArray())
         {
             var seconds=record.GetProperty("at").GetDateTimeOffset().ToUnixTimeSeconds()-pending.At;
@@ -43,8 +47,15 @@ internal static class VentureReceiptPolicy
                 owner=detail.GetProperty("loaded").GetBoolean() && detail.GetProperty("character").ToString()==pending.Owner;
                 continue;
             }
-            if(seconds<0 || seconds>180 || detail.ValueKind!=JsonValueKind.Object ||
-                !detail.TryGetProperty("addon",out var addon) || addon.GetString()!="SelectYesno")continue;
+            if(seconds<0 || seconds>1800 || detail.ValueKind!=JsonValueKind.Object)continue;
+            if(kind=="Venture window" && detail.TryGetProperty("phase",out var phase) &&
+                phase.GetString()=="Gear/Receipt" && seconds<=5)
+            {
+                if(!owner || !detail.TryGetProperty("item",out var id) || id.GetUInt32()!=pending.Item ||
+                    !detail.TryGetProperty("price",out var cost) || cost.GetInt32()!=pending.Price)return false;
+                matched=true;
+            }
+            if(!detail.TryGetProperty("addon",out var addon) || addon.GetString()!="SelectYesno")continue;
             if(kind=="Menu opened")
             {
                 if(!owner || opened || seconds>4 || !Warning(detail))return false;
@@ -58,14 +69,14 @@ internal static class VentureReceiptPolicy
                     values[0].GetProperty("value").GetInt32()!=1)return false;
                 cancel=true;
             }
-            if(kind=="Menu closed" && opened)return cancel;
+            if(kind=="Menu closed" && opened)return cancel && matched;
         }
         return false;
     }
     internal static bool FindCancellation(string directory,VenturePurchase pending,string name)
     {
         if(!Directory.Exists(directory))return false;
-        foreach(var path in Directory.EnumerateFiles(directory,"equinox-test-*-v0.5.1.860-*.zip"))
+        foreach(var path in Directory.EnumerateFiles(directory,"equinox-test-*-v0.5.1.86?-*.zip"))
         {
             string file=Path.GetFileName(path);
             if(file.Length<29 || !DateTimeOffset.TryParseExact(file.Substring(13,16),"yyyyMMdd-HHmmss'Z'",
