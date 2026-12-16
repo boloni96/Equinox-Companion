@@ -423,7 +423,7 @@ public sealed partial class Plugin
         SameLineIfFits(152);if(ImGui.SmallButton("Prepare selected"))ImGui.OpenPopup("Apply starter classes");
         if(ImGui.BeginPopup("Apply starter classes"))
         {
-            ImGui.TextWrapped("Apply chosen starter classes and equip starter main hands? Existing classes stay intact. Characters with automatic vendor gear enabled can also buy missing pieces and equip approved upgrades.");
+            ImGui.TextWrapped("Apply chosen starter classes and equip starter main hands? Existing classes stay intact. With automatic gear enabled, Companion fits eligible owned upgrades first, then buys missing pieces together. Retainers on a venture wait for collection.");
             var (ready,awaitingReview)=VS.SplitPreparation(selected,HasIdleGearTarget,CanCheckPurchase);
             if(awaitingReview.Length>0)
             {
@@ -627,7 +627,7 @@ public sealed partial class Plugin
         ImGui.Separator();
         DrawSupplyReview(c);
         ImGui.Checkbox("Auto buy and equip basic NPC gear",ref auto);
-        MarketHelp("This character on this client only. Prepare can buy chosen starter gear. Auto Ventures checks enabled assignments, uses plain matching gear first, then shops at ordinary gil vendors. Market Board and other currencies stay manual.");
+        MarketHelp("On this character, Preparation checks idle retainers and fits eligible owned upgrades from bags and Armoury Chest before shopping. It buys missing basic gear and chosen starters together. Auto Ventures checks enabled assignments. Market Board and other currencies stay manual.");
         if(auto)
         {
             ImGui.Checkbox("Use retainer gil for the shortfall",ref withdraw);

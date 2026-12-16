@@ -278,7 +278,17 @@ public sealed partial class Plugin
                 work.Add(candidate);
             }
             if(work.Count==0 && run.Done.Count>0)ventureRetry.Remove(cid);
-            if(work.Count==0 || (!run.Request.Joint && !run.Request.AtBell && run.Done.Count>0 && FleetPriority(now,false)))
+            var priority=run.Request.Joint || run.Request.AtBell || run.Done.Count==0 || work.Count==0?
+                false:FleetPriorityState(now,false);
+            var continuation=VentureBellPolicy.NextCharacter(work.Count,priority);
+            if(continuation==VentureContinuation.Wait && now-run.Started<TimeSpan.FromSeconds(15))
+            {
+                ventureStatus=$"{run.Target.Name} · checking submarine timers · {work.Count} retainers ready";
+                return;
+            }
+            if(continuation==VentureContinuation.Wait)
+                VentureNote(run.Target.Name,"Submarine timers unavailable · remaining retainers deferred");
+            if(work.Count==0 || continuation!=VentureContinuation.Continue)
             {
                 ReleaseVentureWork(run);
                 if(!run.Request.AtBell)CloseSellerAddon("RetainerList");

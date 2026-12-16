@@ -125,6 +125,7 @@ public sealed partial class Plugin
         if(active==null || active->RetainerId!=ulong.Parse(row.Id))return false;
         if(!VentureGearPolicy.CanEquip(row.Task,active->VentureId) || row.Job!=job.Row.Job || row.Level<job.Row.Level)
             throw new InvalidOperationException("Retainer changed before equipping.");
+        var changes=VentureGearPolicy.Fitting(job.Changes,b.FittingStock);
         if(b.Moving is {} moved)
         {
             var stock=GearStock();
@@ -139,20 +140,25 @@ public sealed partial class Plugin
                 SaveConfiguration();
             }
             else SupplyVerified(cid);
-            VentureNote(run.Target.Name,row.Name+" · equipped "+SearchItemName(moved.Offer.Item));
+            if(b.FittingStock)VentureGearPolicy.AccountForSwap(b.Expected,moved);
+            run.Equipped++;
+            b.Lines.Add(row.Name+" · equipped "+SearchItemName(moved.Offer.Item)+(moved.Buy?" · purchased":" · owned"));
+            VentureNote(run.Target.Name,b.Lines[^1]);
             b.Index++;b.Moving=null;
             CaptureVentures(run.Target,now);
         }
-        if(b.Index>=job.Changes.Length)
+        if(b.Index>=changes.Length)
         {
-            b.Lines.Add(row.Name+" · equipped and verified");
-            b.Index=0;b.Jobs.Remove(row.Id);
+            b.Index=0;
+            if(b.FittingStock && job.Changes.Any(c=>c.Buy))
+                b.Jobs[row.Id]=job with{Changes=job.Changes.Where(c=>c.Buy).ToArray()};
+            else b.Jobs.Remove(row.Id);
             VS.GearReports[cid]=new(SupplyNow,b.Lines.ToArray(),b.Price,b.Outcome);
             ventureDirty=true;
             return true;
         }
         CheckGearOrders(run);
-        var change=job.Changes[b.Index];
+        var change=changes[b.Index];
         var offer=change.Offer;
         var sets=SupplyGearSets();
         if(sets==null || GearReading(row.Job,sets) is not {} reading || GearStock() is not {} inventory)return false;

@@ -76,6 +76,9 @@ public sealed partial class Plugin
         return new{character=c.Name,custom=VS.Custom.ContainsKey(cid),permissions=cfg,
             seals=funds.Balance,rank=funds.Rank,tokens=VentureTokens(),today=SupplyToday(cid),
             quickHelperSample7Days=VS.QuickSample(cid,SupplyNow),
+            gearChecks=VS.GearReports.OrderByDescending(pair=>pair.Value.At).Take(12).Select(pair=>new{
+                character=config.SharedRoster?.People.SelectMany(p=>p.Characters).FirstOrDefault(x=>x.Id==pair.Key)?.Name,
+                pair.Value.At,pair.Value.Outcome,pair.Value.Price,lines=pair.Value.Lines.Take(48).ToArray()}).ToArray(),
             review=VS.ReviewMessage(cid),receipt=receiptReasons.GetValueOrDefault(cid),
             retry=supplyRetry.GetValueOrDefault(cid),emptyCheck=supplyEmpty.Contains(cid),
             candidates=preview.Count(p=>p.Automatic),

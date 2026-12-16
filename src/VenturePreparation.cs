@@ -49,9 +49,11 @@ public sealed partial class Plugin
             var id=VK(cid,row);
             if(run.Done.Contains(row.Id) || !VS.Prepare.TryGetValue(id,out int job) || !StarterJobs.Contains(job))continue;
             uint item=VentureSupplyPolicy.Starter(job).Item;
+            bool hasHand=row.Job==job && run.Gear.Readings.GetValueOrDefault(row.Id)?.FirstOrDefault()?.Item is >0;
             string skip=row.Job!=0 && row.Job!=job?"Class already assigned":row.Task!=0?"Already on a venture":
                 VentureSupplyPolicy.Cap(VS.Owners.GetValueOrDefault(cid),job)<=0?"Class locked":
-                StarterSlots(item).Count==0?"Need "+SearchItemName(item):"";
+                !hasHand && StarterSlots(item).Count==0?(run.Gear.Deferred.Length>0?run.Gear.Deferred:
+                    "Need an available "+SearchItemName(item)):"";
             if(skip!=""){VentureSkippedOrder(run,row,skip);run.Done.Add(row.Id);continue;}
             run.Port??=new(this){Character=Player.ContentId,World=Player.CurrentWorld.RowId};
             if(!run.Port.Prepare())return;
@@ -62,6 +64,7 @@ public sealed partial class Plugin
         }
         run.CheckedCharacters++;
         if(run.Request.Action==SupplyAction.Scan)run.ScannedRetainers+=data.Rows.Length;
+        if(run.Gear.Deferred.Length>0)run.LastSkip=run.Target.Name+" · "+run.Gear.Deferred;
         VentureNote(run.Target.Name,$"Bell verified · {data.Rows.Length} retainers · {data.Rows.Count(r=>r.Job==0)} without a class");
         ReleaseVentureWork(run);
         if(!run.Request.AtBell)CloseSellerAddon("RetainerList");
@@ -120,10 +123,25 @@ public sealed partial class Plugin
         var hand=equipped->Items[0].ItemId;
         if(hand!=0)
         {
-            if(run.PrepStage==4 && hand!=run.Starter)throw new InvalidOperationException("Starter gear receipt changed");
-            if(run.PrepStage==4)SupplyVerified(run.Target.Id);
+            if(run.PrepStage==4)
+            {
+                if(hand!=run.Starter)throw new InvalidOperationException("Starter gear receipt changed");
+                var source=inv->GetInventoryContainer(run.Gear.Bag);
+                if(source==null || !source->IsLoaded || source->Items==null || source->Size<=run.Gear.Slot ||
+                    source->Items[run.Gear.Slot].ItemId!=0)return;
+                SupplyVerified(run.Target.Id);
+                run.Equipped++;
+            }
+            run.Starters++;
             VS.Prepare.Remove(run.Id);
-            VentureNote(run.Target.Name,run.Row.Name+" · "+VentureJob(job)+" · "+SearchItemName(hand)+" · starter verified");
+            string detail=run.Row.Name+" · "+VentureJob(job)+" · "+SearchItemName(hand)+
+                (run.PrepStage==4?" · starter equipped and verified":" · existing main hand verified");
+            VentureNote(run.Target.Name,detail);
+            if(run.Gear.Checked)
+            {
+                run.Gear.Lines.Add(detail);
+                VS.GearReports[run.Target.Id]=new(SupplyNow,run.Gear.Lines.ToArray(),run.Gear.Price,run.Gear.Outcome);
+            }
             CaptureVentures(run.Target,now);
             run.Go(VStage.Close,now);return;
         }
@@ -131,8 +149,9 @@ public sealed partial class Plugin
         var slots=StarterSlots(run.Starter);
         if(slots.Count==0)throw new InvalidOperationException("Starting item no longer available");
         run.PrepStage=4;
+        (run.Gear.Bag,run.Gear.Slot)=slots[0];
         SupplyPending(run.Target.Id,$"Equip {SearchItemName(run.Starter)} on {run.Row.Name}");
-        inv->MoveItemSlot(slots[0].Bag,slots[0].Slot,InventoryType.RetainerEquippedItems,0);
+        inv->MoveItemSlot(run.Gear.Bag,run.Gear.Slot,InventoryType.RetainerEquippedItems,0);
     }
 
     private unsafe void StarterShopTick(VRun run,SupplyVisit v,DateTimeOffset now)

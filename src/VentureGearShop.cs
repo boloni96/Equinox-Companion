@@ -159,6 +159,7 @@ public sealed partial class Plugin
             if(VentureGearPolicy.Receipt(b.Wallet,gil,offer.Price,b.Count,held))
             {
                 b.Cost+=offer.Price;
+                run.GearSpent+=offer.Price;
                 // Protected copies count towards ownership but never towards fitting.
                 b.Expected[offer.Item]++;
                 VS.GearBills[cid]=new(SupplyNow/86400,checked(GearSpent(cid)+offer.Price));

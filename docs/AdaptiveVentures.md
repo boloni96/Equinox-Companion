@@ -12,6 +12,14 @@ Open `/ventures`. The existing Retainers and Planner tabs still control which re
 6. In Sustainability, expand one character and check Override defaults. Enable adaptive management, Venture purchases and native Expert Delivery there. Check the protected seal amount. A new install keeps purchasing and delivery off. Defaults affect other characters without an override on this client.
 7. Review Expert Delivery on that character. Mark valuable items with Protect. Try one character run before Always ON. The at-bell shortcut never travels to the Grand Company.
 
+## Gear checks and preparation
+
+**Scan selected** previews gear without spending gil or changing classes. The shopping total covers gear that can be fitted during preparation. Retainers still on a venture or waiting for collection appear separately in **Last gear check**.
+
+With automatic NPC gear enabled, **Prepare selected** checks idle retainers again at the bell. Companion verifies two matching equipment readings, fits eligible owned upgrades from bags and Armoury Chest, then checks the remaining list, bag space and gil before one shopping round. Chosen starter items stay reserved until the class is verified. The completion message counts verified starters, equipped pieces and gil spent on gear. Starter main hands count as pieces when newly equipped.
+
+A submarine timer refresh can take up to 15 seconds before shopping. Confirmed submarine work takes priority. If the timers remain unavailable, Companion keeps class choices and reports the delay without buying gear. If space is short, it reports free and required bag slots and can still use eligible gear already owned. Auto Ventures checks returning retainers again after manual preparation and only changes equipment once the reward is collected.
+
 ## Supply rules
 
 | Default | Meaning |

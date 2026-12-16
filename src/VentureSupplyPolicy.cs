@@ -464,11 +464,38 @@ internal sealed class GearVendorMenu
     }
 }
 
+internal enum GearReadiness { Wait, Submarines, TimersUnavailable, NoSpace, Ready }
+
 internal static class VentureGearPolicy
 {
     internal static bool MayInspect(VentureRetainer row,bool prepare,long now) =>
         row.Job>0 && (row.Task==0 || !prepare && row.Return>0 && row.Return<=now);
     internal static bool CanEquip(uint task,uint liveTask) => task==0 && liveTask==0;
+
+    internal static GearReadiness Ready(int free,int missing,bool? priority,TimeSpan elapsed)
+    {
+        if(priority==true)return GearReadiness.Submarines;
+        if(priority==null)return elapsed<TimeSpan.FromSeconds(15)?GearReadiness.Wait:GearReadiness.TimersUnavailable;
+        return free<missing+2?GearReadiness.NoSpace:GearReadiness.Ready;
+    }
+
+    // Only an idle, assigned retainer can take a reserved upgrade before shopping.
+    // Starters stay reserved until the class and the main hand can be checked together.
+    internal static bool FitBeforeShopping(uint task,int starter,GearChange[] changes)=>
+        task==0 && starter==0 && changes.Any(c=>!c.Buy);
+
+    internal static GearChange[] Fitting(GearChange[] changes,bool beforeShopping)=>
+        beforeShopping?changes.Where(c=>!c.Buy).ToArray():changes;
+
+    // Apply only the expected effects of a verified two-slot swap. An unrelated
+    // inventory change must still fail the stock check before withdrawing or buying.
+    internal static void AccountForSwap(Dictionary<uint,int> expected,GearChange moved)
+    {
+        if(moved.Buy || expected.GetValueOrDefault(moved.Offer.Item)<=0)
+            throw new InvalidOperationException("Unexpected gear reservation. Check the shopping list.");
+        expected[moved.Offer.Item]--;
+        if(expected.ContainsKey(moved.Old.Item))expected[moved.Old.Item]++;
+    }
 
     // Total level points preserve fractional item levels until all twelve slots are counted.
     public static GearChange[] Plan(GearNeed need,GearWorn[] worn,IEnumerable<GearOffer> offers,

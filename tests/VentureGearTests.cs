@@ -69,6 +69,33 @@ internal static class VentureGearTests
         Console.WriteLine("PASS vendor category, level band, navigation retry and Steel Sallet receipt");
         var sallet=first with{Item=2753,Price=2523,Level=30,Ilvl=30};
         var body=first with{Item=1111,Slot=3,Price=2400,Ilvl=35};
+        Check(VentureGearPolicy.Ready(52,10,null,TimeSpan.Zero)==GearReadiness.Wait &&
+            VentureGearPolicy.Ready(52,10,null,TimeSpan.FromSeconds(14))==GearReadiness.Wait &&
+            VentureGearPolicy.Ready(52,10,false,TimeSpan.FromSeconds(1))==GearReadiness.Ready &&
+            VentureGearPolicy.Ready(52,10,true,TimeSpan.Zero)==GearReadiness.Submarines &&
+            VentureGearPolicy.Ready(52,10,null,TimeSpan.FromSeconds(15))==GearReadiness.TimersUnavailable &&
+            VentureGearPolicy.Ready(11,10,false,TimeSpan.Zero)==GearReadiness.NoSpace &&
+            VentureGearPolicy.Ready(12,10,false,TimeSpan.Zero)==GearReadiness.Ready,
+            "a refreshing fleet index waits without discarding a 10-piece quote or guessing bag capacity");
+        var mixed=VentureGearPolicy.Plan(new(60,0,0,false),worn,[sallet,body],30,new(){{2753,1}});
+        var early=VentureGearPolicy.Fitting(mixed,true);
+        var later=mixed.Where(c=>c.Buy).ToArray();
+        Check(early is [{Buy:false,Offer.Item:2753}] && later is [{Buy:true,Offer.Item:1111}] &&
+            VentureGearPolicy.FitBeforeShopping(0,0,mixed) && !VentureGearPolicy.FitBeforeShopping(51,0,mixed) &&
+            !VentureGearPolicy.FitBeforeShopping(0,5,early) && !VentureGearPolicy.FitBeforeShopping(0,0,later) &&
+            VentureGearPolicy.Fitting(later,false).SequenceEqual(later),
+            "fit the owned sallet once before buying, keeping away retainers and starter reservations separate");
+        var expected=new Dictionary<uint,int>{{2753,1},{1111,0},{1889,2}};
+        VentureGearPolicy.AccountForSwap(expected,early[0]);
+        Check(expected[2753]==0 && expected[1111]==0 && expected[1889]==2,
+            "the two starter copies and the missing upgrade survive the verified swap");
+        bool rejected=false;
+        try{VentureGearPolicy.AccountForSwap(expected,early[0]);}catch(InvalidOperationException){rejected=true;}
+        Check(rejected,"cannot use the same sallet twice");
+        expected[2753]=1;
+        VentureGearPolicy.AccountForSwap(expected,early[0] with{Old=worn[1] with{Item=1111}});
+        Check(expected[1111]==1 && expected[2753]==0,"a tracked old piece returns to stock");
+        Console.WriteLine("PASS gear preparation waits for submarine timers and fits owned upgrades before shopping");
         var owned=new Dictionary<uint,int>{{2753,1}};
         var fromBags=VentureGearPolicy.Plan(new(60,0,0,false),worn,[sallet,body],30,owned,ownedOnly:true);
         Check(fromBags is [{Buy:false,Offer.Item:2753}] && owned[2753]==0 &&

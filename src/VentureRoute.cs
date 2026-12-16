@@ -28,6 +28,8 @@ public sealed partial class Plugin
         public VStage Stage;
         public DateTimeOffset Next,Deadline,Started;
         public int Location,Sent,Collected,Skipped;
+        public int Equipped,Starters;
+        public long GearSpent;
         public int InitialSkipped,CheckedCharacters,ScannedRetainers,NoneHired,HiringLocked;
         public VentureQuestVisit? UnlockVisit;
         public int Unlocked,AlreadyUnlocked;
@@ -409,15 +411,21 @@ public sealed partial class Plugin
             if(run.Request.AtBell && SellerAddon("RetainerList")==null && Conditions[ConditionFlag.OccupiedSummoningBell])return;
             if(!run.Request.AtBell && WorkflowWait(now,true)!=null)return;
             var priority=run.Request.Joint || run.Request.AtBell ? false : FleetPriorityState(now,false);
+            bool checkSupply=current.Id==target.Id && run.Done.Count>0 && !run.Supplied &&
+                !run.Request.Joint && !run.Request.AtBell && run.Request.Action==SupplyAction.Normal;
             var next=VentureBellPolicy.NextCharacter(run.Stops.Count-1,priority);
+            if(checkSupply && priority==null && now-run.Started<TimeSpan.FromSeconds(15))
+            {
+                ventureStatus=target.Name+" · checking submarine timers before the supply check";
+                return;
+            }
             if(next==VentureContinuation.Wait)
             {
                 ventureStatus=$"Checking submarine timers · {run.Stops.Count-1} characters remaining";
                 return;
             }
             ReleaseVentureWork(run);
-            if(current.Id==target.Id && run.Stage==VStage.Leave && run.Done.Count>0 && !run.Supplied &&
-                run.Request.Action==SupplyAction.Normal && priority==false && BeginSupply(run,now,true))return;
+            if(checkSupply && priority==false && BeginSupply(run,now,true))return;
             run.Stops.Dequeue();
             run.UnlockVerified=false;
             run.Gear=new();
@@ -448,6 +456,8 @@ public sealed partial class Plugin
                         run.Skipped-run.SkippedOrders.Count,run.SkippedOrders.Count,run.ReviewHolds),
                     _=>$"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped"
                 };
+                if(run.Request.Action==SupplyAction.Prepare)
+                    summary+=$" · {run.Starters} starters verified · {run.Equipped} pieces equipped · {run.GearSpent:N0} gil spent on gear";
                 StopVentures(summary+VentureBellPolicy.UnlockSummary(run.UnlockNeeded)+(run.LastSkip==""?"":" · "+run.LastSkip));return;
             }
             if(Conditions[ConditionFlag.Gathering]||Conditions[ConditionFlag.Casting]||Conditions[ConditionFlag.MountOrOrnamentTransition])
