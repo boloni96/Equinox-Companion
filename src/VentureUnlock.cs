@@ -14,6 +14,8 @@ public sealed partial class Plugin
     {
         public uint Quest;
         public int Guild;
+        public string RouteFailure="";
+        public DateTimeOffset ContinueAt;
         public DateTimeOffset WaitingForLevel;
         public string Helper="",Stopped="",EncounterWork="",MapMessage="";
         public bool Fighting,SawFight,AtEncounter,Confirmed,Retry,Skip;
@@ -152,8 +154,24 @@ public sealed partial class Plugin
             run.UnlockVisit=visit=new();
         }
         if(visit.Retry){run.UnlockVisit=visit=new();run.Deadline=now.AddMinutes(20);}
+        if(VentureUnlockPolicy.CanDeferGuild(run.Request.ContinueBlockedGuilds,visit.Guild,visit.Quest,
+            visit.RouteFailure,visit.Stopped))
+        {
+            if(visit.ContinueAt==default)visit.ContinueAt=now.AddSeconds(15);
+            if(now<visit.ContinueAt)
+            {
+                ventureStatus=$"{target.Name} · {VentureJob(visit.Guild)} route blocked · Retry Helper or continue other classes in {Math.Ceiling((visit.ContinueAt-now).TotalSeconds)}s";
+                return;
+            }
+            run.DeferredGuilds.Add(visit.Guild);
+            run.PendingGuilds.Add(target.Name+" "+VentureJob(visit.Guild));
+            VentureNote(target.Name,VentureJob(visit.Guild)+" pending · "+QuestTitle(visit.Quest)+" · "+visit.RouteFailure);
+            run.UnlockVisit=visit=new();
+            run.Deadline=now.AddMinutes(20);
+        }
         foreach(int job in run.ClassPlan.Select(c=>c.Job).Distinct())
         {
+            if(run.DeferredGuilds.Contains(job))continue;
             int level=VentureSupplyPolicy.Cap(owner,job);
             if(level>0)continue;
             uint next=VentureUnlockPolicy.NextGuildQuest(job,level,
@@ -178,7 +196,8 @@ public sealed partial class Plugin
         }
         run.UnlockVerified=true;
         run.UnlockVisit=null;
-        VentureNote(target.Name,"Class checks complete · continuing preparation at the bell");
+        VentureNote(target.Name,(run.DeferredGuilds.Count==0?"Class checks complete":
+            "Still pending · "+string.Join(", ",run.DeferredGuilds.Select(VentureJob)))+" · continuing preparation at the bell");
         run.Go(VStage.Prepare,now,120);
     }
 

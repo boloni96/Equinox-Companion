@@ -48,6 +48,7 @@ public sealed partial class Plugin
         {
             var id=VK(cid,row);
             if(run.Done.Contains(row.Id) || !VS.Prepare.TryGetValue(id,out int job) || !StarterJobs.Contains(job))continue;
+            if(row.Job==0 && run.DeferredGuilds.Contains(job))continue;
             if(run.RefreshedStarters.Contains(id) && row.Job==0)
             {
                 if(now-run.Started<TimeSpan.FromSeconds(5))return;

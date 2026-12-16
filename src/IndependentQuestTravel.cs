@@ -70,6 +70,11 @@ public sealed partial class Plugin
         var netId=hasNet?independentBook!.TravelId(route[1].GetString()??""):0;
         var sourceId=hasNet?independentBook!.TravelId(route[0].GetString()??""):0;
         var source=sheet.GetRowOrDefault(sourceId);
+        if(hasNet && OwnedVentureQuest is {Guild:>0} && !independentAethernetSent &&
+            Client.TerritoryType==territory && netId!=0 && sheet.GetRowOrDefault(netId)?.Territory.RowId==territory &&
+            Objects.LocalPlayer is {} atGuild && IndependentCrystalPosition(netId) is {} shard &&
+            Vector3.Distance(atGuild.Position,shard)<=10)
+            independentAethernetSent=true;
         if(hasNet&&Client.TerritoryType==territory&&step.TryGetProperty("Position",out var near)){var point=new Vector3(near.GetProperty("X").GetSingle(),near.GetProperty("Y").GetSingle(),near.GetProperty("Z").GetSingle());if(Objects.LocalPlayer is {} local&&Vector3.Distance(local.Position,point)<15)independentAethernetSent=true;}
         var netNeeded=hasNet&&!independentAethernetSent&&!IndependentSkip(step,"AethernetShortcutIf");
         var self=Objects.LocalPlayer;if(self==null)return false;

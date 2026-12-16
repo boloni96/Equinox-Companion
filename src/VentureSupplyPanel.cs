@@ -10,6 +10,7 @@ public sealed partial class Plugin
     private readonly HashSet<string> prepMembers=[];
     private readonly HashSet<string> unlockMembers=[];
     private bool unlockRecommendations=true;
+    private bool continueBlockedGuilds;
     private PreparationDraft prepDraft=new();
     private readonly HashSet<SupplyPiece> supplySelection=[];
     private int supplySource;
@@ -353,6 +354,7 @@ public sealed partial class Plugin
             unlockRecommendations=true;
             foreach(var c in eligible)
                 if(selected.Length==0 || prepMembers.Contains(c.Id))unlockMembers.Add(c.Id);
+            continueBlockedGuilds=unlockMembers.Count>1;
             ImGui.OpenPopup("Unlock Retainer Ventures");
         }
         MarketHelp("Review the venture quest and missing gathering classes. Includes characters who already unlocked Ventures. Characters without hired retainers or with an unresolved transaction stay out.");
@@ -362,6 +364,8 @@ public sealed partial class Plugin
         ImGui.TextWrapped("Quest Helper resumes unfinished quests. Fight manually if An Ill-conceived Venture is needed. Navigator visits the required guilds, then returns to the bell. Normal teleport costs apply.");
         ImGui.Checkbox("Fill blank slots with the recommended classes",ref unlockRecommendations);
         MarketHelp(StarterHelp);
+        ImGui.Checkbox("Continue other classes if a guild route fails",ref continueBlockedGuilds);
+        MarketHelp("After all walking retries fail, you have 15 seconds to retry. Otherwise that class stays pending and the other classes continue. No starter purchases for the deferred class. Quest choices and manual fights still wait for you.");
         ImGui.TextWrapped("Only listed choices are added. Existing choices, gear settings and gil limits apply. Hover a character to review the retainers.");
         var pairs=VentureSupplyPolicy.PairGatherers(VS,person.Characters.Select(c=>c.Id),VSnapshot,true);
         var plans=eligible.ToDictionary(c=>c.Id,c=>VentureSupplyPolicy.UnlockChoices(VS,c.Id,VSnapshot(c.Id)!.Rows,
@@ -404,7 +408,7 @@ public sealed partial class Plugin
         if(ImGui.Button($"Start unlock & prepare ({batch.Length})"))
         {
             RequestVentures(person,batch,action:SupplyAction.Prepare,unlock:true,
-                classPlans:batch.ToDictionary(c=>c.Id,c=>plans[c.Id]));
+                classPlans:batch.ToDictionary(c=>c.Id,c=>plans[c.Id]),continueBlockedGuilds:continueBlockedGuilds);
             ImGui.CloseCurrentPopup();
         }
         ImGui.EndDisabled();

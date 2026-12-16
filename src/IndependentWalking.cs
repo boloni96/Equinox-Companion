@@ -60,7 +60,10 @@ public sealed partial class Plugin
     private const int MaxRouteRetries = 3;
     private int independentRouteRetries;
     private DateTimeOffset independentRetryAt;
-    private sealed class WalkingRouteException(string message) : InvalidOperationException(message) { }
+    private sealed class WalkingRouteException(string message,bool searchFailed=false) : InvalidOperationException(message)
+    {
+        public bool SearchFailed { get; }=searchFailed;
+    }
     private readonly WalkingRecoveryBudget independentRecovery=new();
     private readonly List<Vector3> independentWalkedPoints=[];
     private ulong independentCharacter;
@@ -96,9 +99,24 @@ public sealed partial class Plugin
         if(independentEscortWaypoint)arrival=p=>CollisionRouteSearch.Horizontal(p,goal)<=range && MathF.Abs(p.Y-goal.Y)<=1.2f;
         if(independentObjectRangeArrival)arrival=p=>ObjectApproachReached(p,goal,range);
         var surface = independentEscortWaypoint ? null : SurfaceMap;
-        var road = independentGeometryOnly ? null : independentRoadGuide;
+        // A fresh search from the same shard should not replay an identical
+        // blocked map line four times. Try the floor mesh without map bias,
+        // then prioritize finer edge probes with and without road guidance.
+        bool guild=OwnedVentureQuest is {Guild:>0};
+        int guildRetry=guild?independentRouteRetries:0;
+        // The receptionist can be outside object range at the shard. Use the
+        // journal marker's ordinary arrival rule until the NPC can be targeted.
+        // Only IndependentQuestRuntime can initiate the actual conversation.
+        if(guild && arrival==null && range>=1)
+            arrival=p=>CollisionRouteSearch.Horizontal(p,goal)<=range && MathF.Abs(p.Y-goal.Y)<=1.2f;
+        bool ignoreRoads=independentGeometryOnly || guildRetry is 1 or 3;
+        var road = ignoreRoads ? null : independentRoadGuide;
         var crossing=surface?.CrossesStackedSurfaces(start,goal,street??(independentGeometryOnly?null:independentRoadRoute?.Points))==true;
-        return new(new AvoidStalledTargets(new GameWalkingCollision(cacheGround:true,roadGuide:independentGeometryOnly?null:independentRoadGuide),independentBlockedTargets.ToArray()),start,goal,range,independentBlockedTargets.Count>0&&Vector3.Distance(start,goal)<12?.5f:1f,roads:independentGeometryOnly||independentFullRoute?null:independentRoadRoute,streetGuide:street,layeredCrossing:crossing,geometryGuide:surface==null?null:blocked=>surface.FloorGuide(start,goal,road==null?null:road.Penalty,blocked),arrival:arrival,narrowApproach:independentGeometryOnly&&Vector3.Distance(start,goal)<=30);
+        return new(new AvoidStalledTargets(new GameWalkingCollision(cacheGround:true,roadGuide:road),independentBlockedTargets.ToArray()),
+            start,goal,range,independentBlockedTargets.Count>0&&Vector3.Distance(start,goal)<12?.5f:1f,
+            roads:ignoreRoads||independentFullRoute?null:independentRoadRoute,streetGuide:street,layeredCrossing:crossing,
+            geometryGuide:surface==null?null:blocked=>surface.FloorGuide(start,goal,road==null?null:road.Penalty,blocked),
+            arrival:arrival,narrowApproach:guildRetry>=2 || independentGeometryOnly&&Vector3.Distance(start,goal)<=30);
     }
     private bool ObjectApproachReached(Vector3 position,Vector3 target,float range)=>InteractionApproachPolicy.WithinDistance(position,target,range)&&independentCollision.InteractionVisible(position,target)&&!CollisionRouteSearch.HasStackedFloors(independentCollision,position,target);
     private bool IndependentTraversableConnector(Vector3 from,Vector3 to)=>AvoidStalledTargets.ClearOfBlocked(from,to,independentBlockedTargets)&&independentCollision.Traverse(from,to);
@@ -391,9 +409,9 @@ public sealed partial class Plugin
                 if (independentEscortWaypoint || !StartManualOpening(player.Position))
                     independentSearch = CreateIndependentSearch(player.Position, independentGoal, independentRange);
             }
-            if(independentSearch!=null&&independentNearbyApproach&&now-independentPlanningSince>TimeSpan.FromSeconds(5))throw new WalkingRouteException($"Nearby approach blocked: no route found within 5 seconds ({independentSearch.Expanded} areas checked). The local approach could not be completed.");
+            if(independentSearch!=null&&independentNearbyApproach&&now-independentPlanningSince>TimeSpan.FromSeconds(5))throw new WalkingRouteException($"Nearby approach blocked: no route found within 5 seconds ({independentSearch.Expanded} areas checked). The local approach could not be completed.",true);
             if(independentSearch!=null&&independentReplans>0&&now-independentPlanningSince>TimeSpan.FromSeconds(15))throw new WalkingRouteException("Blocked-route recovery found no alternative within 15 seconds; stopped without continuing to push the corner.");
-            if(independentSearch!=null&&independentPhaseTimer.Expired(now))throw new WalkingRouteException(independentSearch!=null?"Route calculation timed out after 90 seconds.":"Walking timed out after 90 seconds.");
+            if(independentSearch!=null&&independentPhaseTimer.Expired(now))throw new WalkingRouteException("Route calculation timed out after 90 seconds.",true);
             if(!GameWalkingCollision.Available()){independentWalkStatus="Waiting for collision geometry to load";return;}
             if(IndependentMovementWindow()||FollowStopTextEntryActive()||Conditions[ConditionFlag.OccupiedInEvent]||Conditions[ConditionFlag.OccupiedInQuestEvent]||HelperInCutscene()||Conditions[ConditionFlag.Casting]){independentWalkStatus="Paused · close the conversation or wait for the cast";independentInputBlock=independentWalkStatus;independentProgressAt=now;return;}
             var self=Objects.LocalPlayer;if(self==null)return;
@@ -465,7 +483,8 @@ public sealed partial class Plugin
                 independentLastExpanded=independentSearch.Expanded;independentPlanningSeconds=(DateTimeOffset.UtcNow-independentPlanningSince).TotalSeconds;
                 independentWalkStatus=independentSearch.PlanningActivity;
                 if(independentSearch.Error.Length>0){
-                    if(!independentManualOpening || independentPath==null)throw new WalkingRouteException(independentSearch.Error);
+                    if(!independentManualOpening || independentPath==null)throw new WalkingRouteException(independentSearch.Error,
+                        independentSearch.Error is "No connected walkable route found." or "Local navigation search limit reached.");
                     if(Vector3.DistanceSquared(self.Position,independentPath[^1])<.5f){
                         independentManualOpening=false;
                         independentPath=null;independentSearch=CreateIndependentSearch(self.Position,independentGoal,independentRange);
@@ -635,6 +654,9 @@ public sealed partial class Plugin
             var reason = e is WalkingRouteException && independentRouteRetries > 0
                 ? $"{e.Message} Route retries used: {independentRouteRetries}/{MaxRouteRetries}."
                 : e.Message;
+            if(e is WalkingRouteException {SearchFailed:true} && independentRouteRetries==MaxRouteRetries &&
+                OwnedVentureQuest is {Guild:>0} visit && !independentStepSent)
+                visit.RouteFailure=reason;
             RememberStoppedRoute(reason);
             StopIndependentWalk(reason);
             independentWalkFailure = independentLastWalkFailure = reason;

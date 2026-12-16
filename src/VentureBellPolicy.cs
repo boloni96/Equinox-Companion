@@ -17,6 +17,12 @@ internal static class VentureUnlockPolicy
         16=>(192,597),17=>(193,3),18=>(1134,1107),_=>(0,0)
     };
     internal static bool Supported(uint id)=>City(id) || id is 192 or 597 or 193 or 3 or 1134 or 1107;
+    internal static bool CanDeferGuild(bool enabled,int job,uint quest,string routeFailure,string stopped)
+    {
+        var (intro,join)=Guild(job);
+        return enabled && quest!=0 && (quest==intro || quest==join) && routeFailure.Length>0 &&
+            stopped=="Stopped: "+routeFailure;
+    }
     internal static uint NextGuildQuest(int job,int level,Func<uint,bool> accepted,Func<uint,bool> complete)
     {
         var (intro,join)=Guild(job);

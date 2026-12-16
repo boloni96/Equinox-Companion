@@ -108,7 +108,7 @@ internal sealed class GameWalkingCollision:IWalkingCollision
     private bool ReadGround(Vector3 near,out Vector3 ground)
     {
         Ready();ground=default;GroundFailure="";
-        if(!ReadSupport(near,out ground,out var missed)){
+        if(!ReadSupport(near,out ground,out var missed,checkBevel:true)){
             if(!missed)return false;
             if(!WalkingSupportSeam.Try(near,Sample,out ground)){
                 GroundFailure=$"No support at {near} or matching floors across a short seam";
@@ -120,14 +120,16 @@ internal sealed class GameWalkingCollision:IWalkingCollision
         return true;
     }
     private Vector3? Sample(Vector3 near)=>ReadSupport(near,out var ground,out _)?ground:null;
-    private bool ReadSupport(Vector3 near,out Vector3 ground,out bool missed)
+    private bool ReadSupport(Vector3 near,out Vector3 ground,out bool missed,bool checkBevel=false)
     {
         ground=default;
         missed=!Hit(near+new Vector3(0,.7f,0),-Vector3.UnitY,1.5f,out var hit);
         if(missed){GroundFailure="No support ray hit";return false;}
         var normal=hit.Normal;
         if(normal.LengthSquared()<.1f)normal=Vector3.Cross(hit.V2-hit.V1,hit.V3-hit.V1);
-        if(!WalkingSupportNormal.Walkable(normal)){GroundFailure=$"Support normal rejected: {normal}";return false;}
+        if(!WalkingSupportNormal.Walkable(normal) &&
+            !(checkBevel && WalkingSupportSeam.SmallBevel(near,hit.Point,normal,Sample)))
+        {GroundFailure=$"Support normal rejected: {normal}";return false;}
         if(hit.Point.Y-near.Y>.65f||near.Y-hit.Point.Y>.7f){GroundFailure=$"Support height rejected: {hit.Point.Y-near.Y}";return false;}
         ground=hit.Point;return true;
     }

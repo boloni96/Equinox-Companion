@@ -136,6 +136,18 @@ internal static class WalkingSupportNormal
 
 internal static class WalkingSupportSeam
 {
+    // A narrow raised edge can have a steep face between two level paving
+    // stones. Probe ACROSS the face, never along it. Both samples must be
+    // ordinary walkable hits, with no recursive seam or bevel recovery.
+    internal static bool SmallBevel(Vector3 near,Vector3 hit,Vector3 normal,Func<Vector3,Vector3?> sample)
+    {
+        var direction=Vector3.Normalize(normal);
+        if(!(direction.Y>=.55f && direction.Y<.65f && MathF.Abs(near.Y-hit.Y)<=.2f))return false;
+        var offset=Vector3.Normalize(new Vector3(direction.X,0,direction.Z))*.15f;
+        return sample(hit-offset) is {} a && sample(hit+offset) is {} b &&
+            MathF.Abs(a.Y-b.Y)<=.08f && MathF.Abs(hit.Y-a.Y)<=.08f && MathF.Abs(hit.Y-b.Y)<=.08f;
+    }
+
     // Bridge and stair meshes can meet between triangles. Only bridge a missed
     // center ray when two nearby native hits bracket it on the same tread.
     internal static bool Try(Vector3 point,Func<Vector3,Vector3?> sample,out Vector3 ground)

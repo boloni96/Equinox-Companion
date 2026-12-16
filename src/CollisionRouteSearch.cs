@@ -150,6 +150,14 @@ public sealed class CollisionRouteSearch
     private bool checkingLayeredRoad;
     private Task<(Vector3[]? Points,bool FromMap)> PlanSurfaceGuide(Vector3[] blocked){
         var map=roads;
+        // A city path can cross other floors without ending on one. For a
+        // distant NPC try the mapped bends from this exact start first. The
+        // entire approach stays private until a reachable interaction point is
+        // found. A failed bend still falls back to the floor planner below.
+        if(blocked.Length==0 && layeredCrossing && !connectFloors && arrival!=null &&
+            map is {Points.Length:>1} && Horizontal(origin,map.Points[0])<=1 &&
+            Horizontal(origin,goal)>range+16)
+            return Task.FromResult<(Vector3[]?,bool)>((map.Points,true));
         return Task.Run(()=>{
             var floor=floorPlanner!(blocked);
             if(floor is {Length:>0} || map==null)return (floor,false);
@@ -159,6 +167,26 @@ public sealed class CollisionRouteSearch
         });
     }
     private readonly List<Vector3> rejectedFloorPoints = [];
+    // A blocked guide may have already crossed most of the city. Keep a few
+    // supported approach points on the search frontier so a local side turn
+    // can complete the route. The original start remains available. This never
+    // commits a prefix or discards competing ways around the building.
+    private void QueueCheckedApproach(WalkingRoadSeed seed)
+    {
+        if(!layeredCrossing || connectFloors || arrival==null || seed.HasPublished ||
+            committedRoadEnd!=null || seed.Count<5 || Horizontal(origin,seed.End)<2)return;
+        var points=seed.Points;
+        Node? previous=null;
+        float cost=0;
+        for(int i=0;i<points.Length;i++){
+            if(previous!=null)cost+=Vector3.Distance(previous.Point,points[i]);
+            var point=points[i];
+            previous=new Node(Address(point),point,cost,previous,true);
+            int back=points.Length-1-i;
+            if(i>0 && back is 0 or 4 or 10 or 18 or 28)
+                forward.Open.Enqueue(previous,cost+heuristicWeight*RemainingDistance(point,goal,range));
+        }
+    }
     private readonly Func<Vector3[],Vector3[]?>? floorPlanner;
     private bool checkingFloorGuide;
     private long surfaceGuideStarted;
@@ -227,7 +255,7 @@ public sealed class CollisionRouteSearch
                         directApproach=null;roadDetourTask=null;rebasingRoadGuide=false;
                         checkingFloorGuide=true;
                         checkingLayeredRoad=surface.Result.FromMap;
-                        roadSeed=new(collision,origin,guide,preserveBends:true,matchHeight:!checkingLayeredRoad);
+                        roadSeed=new(collision,origin,guide,preserveBends:true,matchHeight:!checkingLayeredRoad,repairCorners:arrival!=null);
                     }
                 }
                 if(directApproach is {} direct){
@@ -275,16 +303,25 @@ public sealed class CollisionRouteSearch
                     if(seed.Finished){
                         if(checkingFloorGuide){
                             checkingFloorGuide=false;
-                            if(checkingLayeredRoad && seed.BlockedPoint==null){
+                            if((checkingLayeredRoad || layeredCrossing && arrival!=null) && seed.BlockedPoint==null){
                                 roadSeed=null;
                                 if(arrival==null && Horizontal(seed.End,goal)<=range && MathF.Abs(seed.End.Y-goal.Y)<=1.2f){
                                     Path=seed.Points;
                                     return;
                                 }
+                                // An inaccessible marker or a different deck is
+                                // not an interaction receipt. Try the floor guide.
+                                QueueCheckedApproach(seed);
+                                if(arrival!=null && floorPlanner!=null && rejectedFloorPoints.Count==0){
+                                    rejectedFloorPoints.Add(seed.End);
+                                    surfaceGuideStarted=Environment.TickCount64;
+                                    surfaceGuideTask=PlanSurfaceGuide(rejectedFloorPoints.ToArray());
+                                }
                                 continue;
                             }
                             if(seed.BlockedPoint is {} rejected){
                                 roadSeed=null;
+                                QueueCheckedApproach(seed);
                                 if(floorPlanner!=null && rejectedFloorPoints.Count<3){
                                     rejectedFloorPoints.Add(rejected);
                                     var blocked=rejectedFloorPoints.ToArray();

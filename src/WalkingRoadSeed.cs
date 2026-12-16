@@ -2,7 +2,8 @@ using System.Numerics;
 namespace EquinoxCompanion;
 // Validate the map's road line as small supported steps before expanding a grid.
 // Artwork supplies X/Z only. Ground height and every connection come from geometry.
-internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,IReadOnlyList<Vector3> guide,bool preserveBends=false,bool matchHeight=false)
+internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,IReadOnlyList<Vector3> guide,bool preserveBends=false,
+    bool matchHeight=false,bool repairCorners=false)
 {
     private readonly List<Vector3> points=[start];
     private const int MaxSamples=4097;
@@ -50,8 +51,77 @@ internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,
     public Vector3[] Points=>points.ToArray();
     public Vector3 End=>points[^1];
     public int Count=>points.Count;
+    private int repairs;
+    private CornerRepair? repair;
+    private sealed class CornerRepair(int anchor,int resume,Vector3 from,Vector3 to,Vector3 block,string reason)
+    {
+        public readonly int Anchor=anchor,Resume=resume;
+        public readonly Vector3 From=from,To=to,Block=block;
+        public readonly string Reason=reason;
+        public readonly List<Vector3> Candidate=[];
+        public int Attempt,Leg;
+    }
+
+    private void Blocked(Vector3 block,string reason)
+    {
+        // On a layered street nothing has been published yet. Try to go around
+        // a blocked map cell and rejoin a few cells later, before discarding the
+        // entire guide. Rewind only uncommitted probes, never the character.
+        if(repairCorners && repairs<4 && !HasPublished && points.Count+48<MaxSamples && next+1<guide.Count)
+        {
+            int anchor=points.Count-1;
+            while(anchor>0 && points.Count-anchor<8 && CollisionRouteSearch.Horizontal(points[anchor],End)<2.5f)anchor--;
+            int resume=next;
+            float span=CollisionRouteSearch.Horizontal(points[anchor],guide[resume]);
+            while(span<7 && resume+1<guide.Count && resume<next+5)
+            {
+                span+=CollisionRouteSearch.Horizontal(guide[resume],guide[resume+1]);
+                resume++;
+            }
+            if(span<=11 && CollisionRouteSearch.Horizontal(points[anchor],guide[resume])>=3)
+            {
+                repairs++;
+                repair=new(anchor,resume,points[anchor],guide[resume],block,reason);
+                return;
+            }
+        }
+        Finished=true;BlockedPoint=block;StopReason=reason;
+    }
+
+    private void RepairStep(CornerRepair r)
+    {
+        // Preserve the candidate across frame budgets. Publish no part of it
+        // until the entire bend, including the return to the guide, is checked.
+        ReadOnlySpan<float> widths=[0,1.25f,-1.25f,2.5f,-2.5f,3.75f,-3.75f,5,-5];
+        if(r.Attempt>=widths.Length)
+        {
+            Finished=true;BlockedPoint=r.Block;StopReason=r.Reason;repair=null;return;
+        }
+        var delta=r.To-r.From;
+        var offset=Vector3.Normalize(new Vector3(-delta.Z,0,delta.X))*widths[r.Attempt];
+        var target=r.Leg==2?r.To:Vector3.Lerp(r.From,r.To,r.Leg==0?.27f:.73f)+offset;
+        var from=r.Candidate.Count==0?r.From:r.Candidate[^1];
+        var step=target-from;step.Y=0;
+        if(step.Length()<.05f)
+        {
+            if(++r.Leg<3)return;
+            if(!matchHeight || MathF.Abs(from.Y-r.To.Y)<=1.25f)
+            {
+                points.RemoveRange(r.Anchor+1,points.Count-r.Anchor-1);
+                points.AddRange(r.Candidate);
+                next=r.Resume+1;repair=null;return;
+            }
+        }
+        else if(r.Candidate.Count<48 && collision.Ground(from+Vector3.Normalize(step)*MathF.Min(.5f,step.Length()),out var floor)
+            && MathF.Abs(floor.Y-from.Y)<=.45f && collision.Traverse(from,floor))
+        {
+            r.Candidate.Add(floor);return;
+        }
+        r.Candidate.Clear();r.Leg=0;r.Attempt++;
+    }
     public void Step(){
         if(Finished)return;
+        if(repair!=null){RepairStep(repair);return;}
         if(next>=guide.Count||points.Count>=MaxSamples){StopReason=next>=guide.Count?"Guide completed":"Step limit reached";Finished=true;return;}
         if(!preserveBends&&TryShortcut())return;
         var current=points[^1];var delta=guide[next]-current;delta.Y=0;
@@ -62,8 +132,8 @@ internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,
             next++;return;
         }
         var probe=current+Vector3.Normalize(delta)*MathF.Min(.5f,delta.Length());
-        if(!collision.Ground(probe,out var floor)){BlockedPoint=probe;StopReason=$"Ground unavailable at {probe}";Finished=true;return;}
-        if(MathF.Abs(floor.Y-current.Y)>.45f){BlockedPoint=floor;StopReason=$"Step height rejected from {current} to {floor}";Finished=true;return;}
+        if(!collision.Ground(probe,out var floor)){Blocked(probe,$"Ground unavailable at {probe}");return;}
+        if(MathF.Abs(floor.Y-current.Y)>.45f){Blocked(floor,$"Step height rejected from {current} to {floor}");return;}
         if(!collision.Traverse(current,floor)){
             var rejection=collision.TraversalFailure;
             // Map centerlines are only hints. Try a fully checked side passage
@@ -77,7 +147,7 @@ internal sealed class WalkingRoadSeed(IWalkingCollision collision,Vector3 start,
                 next++;
                 return;
             }
-            BlockedPoint=floor;StopReason=$"Connection blocked from {current} to {floor}: {rejection??"unspecified collision rejection"}";Finished=true;return;
+            Blocked(floor,$"Connection blocked from {current} to {floor}: {rejection??"unspecified collision rejection"}");return;
         }
         points.Add(floor);
     }

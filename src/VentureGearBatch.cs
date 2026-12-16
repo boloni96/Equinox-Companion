@@ -239,6 +239,8 @@ public sealed partial class Plugin
             }
             if(b.OwnedOnly && row.Job==0)continue;
             int starter=VS.Prepare.GetValueOrDefault(key);
+            if(row.Job==0 && run.DeferredGuilds.Contains(starter))
+            {b.Lines.Add(name+VentureJob(starter)+" guild pending · no purchase");continue;}
             if(row.Job==0 || !b.OwnedOnly && (prepare || scan) && starter==row.Job && b.Readings.GetValueOrDefault(row.Id)?.FirstOrDefault()?.Item==0)
             {
                 if((scan || prepare) && starter>0 && (row.Job==0 || starter==row.Job) && row.Task==0 &&

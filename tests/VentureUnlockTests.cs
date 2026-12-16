@@ -99,5 +99,16 @@ internal static class VentureUnlockTests
             VentureSupplyPolicy.UnlockChoices(supplies,"unknown",pair,16,true).Length==0,
             "preserve a saved fisher, held drafts and unscanned owners");
         Console.WriteLine("PASS class unlock plans, guild quest continuation and bell revalidation");
+        const string failed="Route calculation timed out after 90 seconds. Route retries used: 3/3.";
+        Check(VentureUnlockPolicy.CanDeferGuild(true,16,192,failed,"Stopped: "+failed) &&
+            VentureUnlockPolicy.CanDeferGuild(true,17,3,failed,"Stopped: "+failed) &&
+            !VentureUnlockPolicy.CanDeferGuild(false,16,192,failed,"Stopped: "+failed) &&
+            !VentureUnlockPolicy.CanDeferGuild(true,16,193,failed,"Stopped: "+failed) &&
+            !VentureUnlockPolicy.CanDeferGuild(true,0,1432,failed,"Stopped: "+failed) &&
+            !VentureUnlockPolicy.CanDeferGuild(true,16,192,"","Stopped: "+failed) &&
+            !VentureUnlockPolicy.CanDeferGuild(true,16,192,failed,"Stopped by you") &&
+            !VentureUnlockPolicy.CanDeferGuild(true,16,192,failed,"Check quest rewards"),
+            "only the opted-in guild with an exhausted navigation failure can be deferred");
+        Console.WriteLine("PASS guild navigation failure isolation");
     }
 }

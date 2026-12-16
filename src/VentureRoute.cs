@@ -12,7 +12,8 @@ public sealed partial class Plugin
     private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock }
     private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery }
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
-        SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null);
+        SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
+        bool ContinueBlockedGuilds=false);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -34,6 +35,8 @@ public sealed partial class Plugin
         public int InitialSkipped,CheckedCharacters,ScannedRetainers,NoneHired,HiringLocked;
         public VentureQuestVisit? UnlockVisit;
         public int Unlocked,AlreadyUnlocked,GuildsUnlocked;
+        public readonly HashSet<int> DeferredGuilds=[];
+        public readonly List<string> PendingGuilds=[];
         public VentureClassChoice[] ClassPlan=>Request.ClassPlans?.GetValueOrDefault(Target.Id)??[];
         public bool UnlockVerified,AccessCounted;
         public List<string> ReviewHolds=[];
@@ -163,7 +166,7 @@ public sealed partial class Plugin
         return group?VenturePolicy.Ready(times.ToArray(),stamp):times.Any(t=>t<=stamp);
     }
     private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false,SupplyAction action=SupplyAction.Normal,bool unlock=false,
-        Dictionary<string,VentureClassChoice[]>? classPlans=null)
+        Dictionary<string,VentureClassChoice[]>? classPlans=null,bool continueBlockedGuilds=false)
     {
         if(unlock && (action!=SupplyAction.Prepare || atBell || watch || joint || QuestActionBusy))
         {ventureStatus="Finish the current quest or helper before starting unlocks.";return;}
@@ -173,7 +176,7 @@ public sealed partial class Plugin
         if(VentureBusy||(!joint && (CurrentIndicatorWork(false)!=null || FleetPriority(DateTimeOffset.UtcNow,false))) || OtherRetainerAdventureWork() || assignedLogin!=null)
         {ventureStatus="Waiting for the active work to finish.";return;}
         if(atBell && !VisibleFollowAddon("RetainerList"))return;
-        ventureRequest=new(++ventureRevision,current.Id,person.Id,members.Select(x=>x.Id).Distinct().ToArray(),atBell,watch,joint,action,unlock,classPlans);
+        ventureRequest=new(++ventureRevision,current.Id,person.Id,members.Select(x=>x.Id).Distinct().ToArray(),atBell,watch,joint,action,unlock,classPlans,continueBlockedGuilds);
         venturePoll=default;
         ventureStatus="Checking paired venture plans…";
     }
@@ -436,6 +439,7 @@ public sealed partial class Plugin
             if(checkSupply && priority==false && BeginSupply(run,now,true))return;
             run.Stops.Dequeue();
             run.UnlockVerified=run.AccessCounted=false;
+            run.DeferredGuilds.Clear();
             run.RefreshStarter=false;
             run.Gear=new();
             run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
@@ -466,6 +470,8 @@ public sealed partial class Plugin
                     _=>$"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped"
                 };
                 if(run.Request.Unlock)summary+=$" · {run.GuildsUnlocked} classes unlocked";
+                if(run.PendingGuilds.Count>0)summary+=$" · {run.PendingGuilds.Count} guilds pending · "+
+                    string.Join(", ",run.PendingGuilds.Take(3))+(run.PendingGuilds.Count>3?" · see Activity":"");
                 if(run.Request.Action==SupplyAction.Prepare)
                     summary+=$" · {run.Starters} starters verified · {run.Equipped} pieces equipped · {run.GearSpent:N0} gil spent on gear";
                 StopVentures(summary+VentureBellPolicy.UnlockSummary(run.UnlockNeeded)+(run.LastSkip==""?"":" · "+run.LastSkip));return;

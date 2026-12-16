@@ -20,6 +20,8 @@ With recommendations enabled, a roster of ten aims for three combat retainers, t
 
 Quest Helper resumes An Ill-conceived Venture when needed. Handle the fight yourself. Navigator then visits only the guilds needed for the selected classes. The helper checks the journal before each introductory quest and guild enrollment. It waits for a positive class level on the character and verifies the retainer list at the bell before applying the preview. If a prerequisite or travel destination is unavailable, use **Map**, **Retry Helper** or **Skip character**. This run does not level the character's classes. **Scan selected**, **Prepare selected** and Always ON never start guild quests.
 
+**Continue other classes if a guild route fails** starts checked when the review opens with multiple characters selected. If walking to a guild exhausts all retries, use **Retry Helper** during the 15-second countdown to retry immediately. Otherwise the affected class stays pending in Activity. The remaining classes and characters continue. Companion leaves the affected retainers unassigned and excludes their starter gear from that run. Reopen **Unlock & prepare** to retry pending guilds. Manual fights, unknown prompts and transaction reviews still wait for you.
+
 ## Gear checks and preparation
 
 After class confirmation, if the main menu returns before the class or equipment updates, Companion can close and reopen that retainer once. It checks the class and main hand again before moving an item. It never retries a purchase or an unverified equipment move during this refresh.
