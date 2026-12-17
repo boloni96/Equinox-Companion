@@ -5,6 +5,7 @@ internal sealed class FleetStartWarning
     internal const int Duration = 15;
     private ulong character;
     private DateTimeOffset deadline;
+    internal bool Started=>deadline!=default;
     internal bool Begin(ulong current,DateTimeOffset now)
     {
         if(character==current && deadline!=default)return false;
@@ -46,7 +47,7 @@ internal sealed class WorkflowLogoutGate
     internal void Observe(DateTimeOffset now,string text)
     {
         if(sent is {} at && now>=at && now-at<=TimeSpan.FromSeconds(3) &&
-            text=="Unable to execute command while occupied.") rejected??=now;
+            text is "Unable to execute command while occupied." or "Unable to execute command while gathering.") rejected??=now;
     }
     internal bool Retry(DateTimeOffset now,bool busy)
     {

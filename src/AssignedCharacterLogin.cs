@@ -315,6 +315,17 @@ public sealed partial class Plugin
                 var gate = run.LogoutGate;
                 if (gate == null) return;
                 if (assignedLogoutConfirmed && !gate.Rejected) return;
+                if(GatheringDepartureWait(now) is {} gathering)
+                {
+                    gate.Ready(now,true);
+                    characterTravelStatus=gathering;
+                    if(run.Deadline-now<TimeSpan.FromMinutes(4))
+                    {
+                        assignedLogin=run with{Deadline=now.AddMinutes(5)};
+                        characterSwitchUntil=assignedLogin.Deadline;
+                    }
+                    return;
+                }
                 if (sellerAutoRetainerPause.RestorePending || sellerRun.Running || retainerAdventure?.BellPause == true)
                 {
                     characterTravelStatus="Waiting for the retainer operation to finish before logout";

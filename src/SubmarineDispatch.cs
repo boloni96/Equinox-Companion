@@ -434,6 +434,13 @@ public sealed partial class Plugin
 
         try
         {
+            if(run.WorkshopStartPending && Player.IsLoaded && Player.ContentId==run.Owner &&
+                GatheringDepartureWait(now) is {} gathering)
+            {
+                run.Deadline=now.AddMinutes(6);
+                fleetMessage=gathering;
+                return;
+            }
             if (Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty])
             {
                 run.Deadline = now.AddSeconds(run.Step == FleetStep.Workshop ? 360 : 50);

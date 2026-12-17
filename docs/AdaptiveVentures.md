@@ -70,6 +70,12 @@ During **Scan selected**, **Prepare selected** and **Unlock & prepare**, a retur
 
 This queue lasts for the current plugin session. Stopping the batch, stopping the active fleet, a different returning character or a change to the approved settings cancels automatic continuation. Review the remaining characters in **Preparation** to restart.
 
+## Finishing a gathering node
+
+Always ON Submarines and Auto Ventures let GatherBuddy Reborn finish the current node. Companion checks the gathering actions, the open gathering windows and the point being worked. When the point is gone and the game has stayed clear for 1.25 seconds, Companion can pause AutoGather. It checks again for 1.25 seconds before leaving. A late node on the same character lets an AutoGather session paused by Companion finish its work. Companion then pauses it again and continues the pending trip. A selected but unused point does not start a wait.
+
+Companion never confirms abandoning a node. It leaves temporary gathering lists and crafting queues alone. The original gathering character resumes AutoGather after the route. Test reports record the gathering state and handoff events alongside travel prompts.
+
 ## Supply rules
 
 | Default | Meaning |

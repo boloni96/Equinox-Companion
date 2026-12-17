@@ -75,14 +75,10 @@ public sealed partial class Plugin
                 watch.NextCheck=now.AddSeconds(1);
                 return false;
             }
-            // Finish the current node before disabling AutoGather, which aborts its task queue.
-            if (Conditions[ConditionFlag.Gathering] || Conditions[ConditionFlag.Casting] || Conditions[ConditionFlag.MountOrOrnamentTransition])
-                reason = "Waiting for the current gathering node to finish";
-            else
-                reason = PauseGatheringForFleet(watch) ?? WorkflowWait(now,leaveBell:true);
+            reason = PauseGatheringForFleet(watch,now) ?? WorkflowWait(now,leaveBell:true);
             if(reason==null)return true;
             watch.Status=$"{returned} returned · {reason}";
-            watch.NextCheck=now.AddSeconds(2);
+            watch.NextCheck=now.AddMilliseconds(reason is NodeWait or SettleWait?250:2000);
             return false;
         }
         watch.Warning.Reset();
@@ -132,7 +128,13 @@ public sealed partial class Plugin
             return;
         }
         var index = GetFleetView()?.Index;
-        if (index == null || submarineDisplayCache.Busy) { watch.Status = "Reading recorded voyage timers"; return; }
+        if (index == null || submarineDisplayCache.Busy)
+        {
+            // A storage refresh during the last swing must not hide the gap before the next node.
+            if(watch.Warning.Started)watch.NextCheck=now.AddMilliseconds(250);
+            watch.Status = "Reading recorded voyage timers";
+            return;
+        }
         var due = WatchReturns(watch,person,index,now,out var next,out var retry);
         if (due.Count == 0)
         {

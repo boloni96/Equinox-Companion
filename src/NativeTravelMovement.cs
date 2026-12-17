@@ -7,6 +7,7 @@ public sealed partial class Plugin
     private string? WorkflowWait(DateTimeOffset now,bool leaveBell=false)
     {
         if(!WorkflowTransitionBusy(now,leaveBell))return null;
+        if(gatherHandoff.Holding)return gatherHandoff.Active?NodeWait:SettleWait;
         if(VisibleFollowAddon("SelectYesno"))return "Waiting for you to resolve the open confirmation";
         if(VisibleFollowAddon("Trade") || TraderRunning)return "Waiting for the current trade to finish";
         if(VisibleFollowAddon("Talk") || VisibleFollowAddon("JournalAccept") || VisibleFollowAddon("JournalResult"))
@@ -32,6 +33,7 @@ public sealed partial class Plugin
     }
     private unsafe bool WorkflowTransitionBusy(DateTimeOffset now,bool leaveBell=false)
     {
+        if(Player.IsLoaded && GatheringDepartureWait(now)!=null)return true;
         if(!Player.IsLoaded || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas] ||
            Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51] ||
            Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.LoggingOut] ||

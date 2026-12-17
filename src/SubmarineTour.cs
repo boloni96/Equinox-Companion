@@ -370,6 +370,12 @@ public sealed partial class Plugin
         fleetTourNext = now.AddMilliseconds(500);
         if (tour.Pairing != config.PairingKey)
         { StopAllFleets(); return; }
+        if(fleetRun==null && Player.IsLoaded && GatheringDepartureWait(now) is {} gathering)
+        {
+            tour.Deadline=now.AddMinutes(6);
+            fleetMessage=gathering;
+            return;
+        }
         tour.WorldStatus=WorldAvailability.ForTour(tour.WorldStatus,availability,now);
         if(tour.WorldStatus==null)
         {

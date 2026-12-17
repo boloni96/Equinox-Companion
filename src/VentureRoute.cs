@@ -397,6 +397,15 @@ public sealed partial class Plugin
     {
         run.Next=now.AddMilliseconds(300);
         if(run.Stage==VStage.WaitFleet){TickVentureFleetPause(run,now);return;}
+        if(run.Stage is VStage.Prepare or VStage.Switch && Player.IsLoaded && run.Owner==Player.ContentId &&
+            GatheringDepartureWait(now) is {} gathering)
+        {
+            // Gathering and an in-flight last swing belong to the current character.
+            // They must not exhaust the timer for a trip that hasn't started yet.
+            run.Deadline=now.AddSeconds(run.Stage==VStage.Switch?360:180);
+            ventureStatus=gathering;
+            return;
+        }
         if(run.Stage!=VStage.Switch && Player.IsLoaded && run.Owner==Player.ContentId &&
             CheckVentureWindows(run,now))return;
         if(run.Request.Joint && fleetTour==null){StopVentures("Fleet stopped.");return;}
@@ -536,9 +545,7 @@ public sealed partial class Plugin
                     summary+=$" · {run.Starters} starters verified · {run.Equipped} pieces equipped · {run.GearSpent:N0} gil spent on gear";
                 StopVentures(summary+VentureBellPolicy.UnlockSummary(run.UnlockNeeded)+(run.LastSkip==""?"":" · "+run.LastSkip));return;
             }
-            if(Conditions[ConditionFlag.Gathering]||Conditions[ConditionFlag.Casting]||Conditions[ConditionFlag.MountOrOrnamentTransition])
-            {ventureStatus="Finishing the current gathering node";return;}
-            if(PauseGatheringForFleet(null) is {} wait){ventureStatus=wait;return;}
+            if(PauseGatheringForFleet(null,now) is {} wait){ventureStatus=wait;return;}
             SetYesAlreadyPause(ref ventureDialoguePause,"EquinoxCompanion.Ventures",true);
             if(WorkflowTravelActive()||OtherRetainerAdventureWork()||sellerRun.Running||localStorageRunning)return;
             bool open=VisibleFollowAddon("RetainerList") && current.Id==target.Id;

@@ -347,6 +347,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private unsafe void UpdateCore(IFramework framework)
     {
         var now = DateTimeOffset.UtcNow;
+        UpdateGatheringHandoff(now);
         UpdateWorkflowAutoRetainer(now);
         UpdateTravelAvailability(now);
         UpdateMaintenanceNotices(now);
