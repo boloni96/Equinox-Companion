@@ -185,9 +185,16 @@ public sealed partial class Plugin
         if(agent->OwnerAddonId!=window->Id || agent->TargetInventoryId!=v.Bag || agent->TargetInventorySlotId!=v.Slot ||
             agent->TargetInventorySlot==null || agent->TargetInventorySlot->ItemId!=v.Item)
             throw new InvalidOperationException("Retainer item menu owner or source changed.");
-        var labels=new List<string>();
-        foreach(var entry in agent->EventParams)
-            if(((int)entry.Type&15) is 8 or 10)labels.Add(TravelMenuText(entry.String.Value)??"");
+        // Only the active native entries belong to this menu. Keep indices
+        // intact even if a label is empty or an entry has a different type.
+        int count=agent->ContextItemCount;
+        if(count is <1 or >32 || agent->EventParams.Length<8+count)return;
+        var labels=new List<string>(count);
+        for(int i=0;i<count;i++)
+        {
+            var entry=agent->EventParams[8+i];
+            labels.Add(((int)entry.Type&15) is 8 or 10 ? TravelMenuText(entry.String.Value)??"" : "");
+        }
         var text=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRow(2372).Text.ExtractText();
         int index=VentureEquipmentPolicy.EquipIndex(labels,text,agent->ContextItemDisabledMask,agent->ContextItemSubmenuMask);
         if(index<0)
