@@ -54,6 +54,11 @@ internal static class VentureUnlockTests
             "require a supported single-target action and enabled batch");
         sent.Add(7);
         Check(!Shot(7) && Shot(8),"separate enemies with the same row each get one shot");
+        var picked=new HashSet<(ulong,int)>();
+        bool Select(ulong id,ulong? current,int attempt=1)=>VentureUnlockPolicy.SelectForStrike(id,current,attempt,picked);
+        Check(Select(7,null) && !Select(7,7) && !Select(7,null) && Select(8,7) && !Select(8,8) &&
+            Select(8,null,2) && !Select(8,7,2) && !Select(8,7,3) && !Select(0,8) && Shot(8),
+            "select the second live enemy independently, recheck once per attempt, and never count selecting as a hit");
         Console.WriteLine("PASS rescue quest scope, FATE exclusions, ranged actions and one shot per enemy");
         RescueReceipt Result(double seconds,bool rejected,uint hp=100,int attempts=1,bool present=true)=>
             VentureUnlockPolicy.Receipt(TimeSpan.FromSeconds(seconds),rejected,present,hp==0,100,hp,attempts);
@@ -167,6 +172,10 @@ internal static class VentureUnlockTests
                 retrying.FlightTried && !retrying.Ready(clock,ledge) && retrying.Ready(clock.AddSeconds(6),ledge),
                 "keep rotating routes without losing the failed shortcut or requiring a manual retry");
         }
+        Check(retrying.FailuresHere(ledge)==17 && retrying.FailuresHere(gridania)==0,
+            "change search parameters only after repeated failures at the same location");
+        retrying.Failed(clock,gridania,false,false);
+        Check(retrying.FailuresHere(gridania)==1,"manual progress starts a fresh search series");
         Console.WriteLine("PASS same-objective recovery, manual movement, rescue flight and repeated obstruction");
         Check(VentureUnlockPolicy.LocalApproach(193,133,133,1000294,"AcceptQuest",true) &&
             VentureUnlockPolicy.LocalApproach(3,133,133,1000294,"Interact",true) &&

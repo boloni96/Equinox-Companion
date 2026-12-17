@@ -82,6 +82,7 @@ public sealed partial class Plugin
         }catch(Exception ex){travelPromptCursor=0;travelPromptNext=now.AddSeconds(5);errorJournal.Record("travel-recorder",ex.Message,exceptionType:ex.GetType().Name);}
         finally{RecordPerformanceElapsed("Travel: prompt recorder slice",started);}
     }
+    private DateTimeOffset nextTownPointerSample;
     private unsafe void RecordNativeTravelCallback(AtkUnitBase* addon,uint count,AtkValue* args)
     {
         if(addon!=null && ventureRun is {Selection:{} pending} && addon->NameString=="Shop")
@@ -93,6 +94,16 @@ public sealed partial class Plugin
             return;
         }
         if(addon==null||args==null||count>16||!RecordedTravelMenus.Contains(addon->NameString))return;
+        // TelepotTown can emit the same pointer notification every frame.
+        // Preserve selections, menu changes and the events preceding the trip.
+        if(!usingSharedTravel && !helperReplaying && addon->NameString=="TelepotTown" && count==3 &&
+            args[0].Type==AtkValueType.Int && args[0].Int==15 && args[1].Type==AtkValueType.UInt &&
+            args[1].UInt==33554439 && args[2].Type==AtkValueType.Pointer)
+        {
+            var now=DateTimeOffset.UtcNow;
+            if(now<nextTownPointerSample)return;
+            nextTownPointerSample=now.AddSeconds(15);
+        }
         if(!usingSharedTravel && !helperReplaying && addon->NameString=="SelectYesno" &&
             count==1 && ((int)args[0].Type&15)==3 && args[0].Int==1 &&
             ventureRun is {Selection:{} selection} run && run.Owner==Player.ContentId &&

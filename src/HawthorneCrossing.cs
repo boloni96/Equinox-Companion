@@ -7,95 +7,120 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private Vector3[]? hawthorneApproach;
-    private DateTimeOffset hawthorneJumpAt;
-    private sealed class HawthorneBlocked(string message):InvalidOperationException(message) { }
+    private Vector3[]? crossingApproach;
+    private RecordedCrossing? crossingRoute;
+    private DateTimeOffset crossingAt;
+    private sealed class CrossingBlocked(string message):InvalidOperationException(message) { }
 
-    private bool HawthorneRouteActive()=>OwnedVentureQuest is {} visit &&
-        visit.RescueStep==independentStep && visit.Enemy==12 &&
-        HawthorneRescue.Matches(visit.Quest,independentSequence,independentTerritory,independentGoal);
-
-    private Vector3[]? HawthorneLeg(Vector3 start)
+    private void ClearCrossing()
     {
-        // Resume on the lower trail directly if we are already past the ledge.
-        var exit=WalkingRouteMemory.CompleteManual([HawthorneRescue.Exit],152,start,independentGoal,
-            independentRange,IndependentTraversableConnector,independentBlockedTargets);
-        if(exit!=null || HawthorneRescue.OnLowerTrail(start) || OwnedVentureQuest is not {JumpSent:false} ||
+        crossingApproach=null;crossingRoute=null;crossingAt=default;
+    }
+
+    private unsafe RecordedCrossing? ActiveCrossing()
+    {
+        if(OwnedVentureQuest is not {Skip:false} visit || independentStepSent || !Player.IsLoaded ||
+            Player.ContentId!=independentQuestCharacter || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId ||
+            Client.TerritoryType!=independentTerritory)return null;
+        var route=RecordedCrossing.For(visit.Quest,independentSequence,independentStep,independentTerritory,
+            independentQuestTargetId,independentGoal);
+        if(route==null)return null;
+        if(route==RecordedCrossing.Hawthorne)return visit.Enemy==12 && RescueJournalMatches(visit)?route:null;
+        var journal=QuestManager.Instance();
+        return visit.OfferNpc==1008950 && visit.OfferTerritory==132 && journal!=null &&
+            !journal->IsQuestAccepted(visit.Quest) && !QuestManager.IsQuestComplete(visit.Quest)?route:null;
+    }
+
+    private Vector3[]? CrossingLeg(RecordedCrossing route,Vector3 start,float limit)
+    {
+        // A manual crossing or a restart on the lower level needs only the exit.
+        var exit=WalkingRouteMemory.CompleteManual([route.Exit],route.Territory,start,independentGoal,
+            limit,IndependentTraversableConnector,independentBlockedTargets);
+        if(exit!=null || route.OnLowerTrail(start) || OwnedVentureQuest is not {} visit ||
+            (route.Jump?visit.PlazaJumpSent:visit.HawthorneDropStarted) ||
             ActiveVentureRecovery(independentGoal)?.AvoidShortcut==true)return exit;
-        if(HawthorneRescue.AtLaunch(start))return hawthorneApproach=[start,HawthorneRescue.Launch];
-        return hawthorneApproach=WalkingRouteMemory.CompleteManual([HawthorneRescue.Approach],152,start,
-            HawthorneRescue.Launch,.1f,IndependentTraversableConnector,independentBlockedTargets);
+        Vector3[]? approach=route.AtEntry(start)?[start,route.Entry]:
+            WalkingRouteMemory.CompleteManual([route.Approach],route.Territory,start,
+                route.Entry,.1f,IndependentTraversableConnector,independentBlockedTargets);
+        if(approach!=null){crossingApproach=approach;crossingRoute=route;}
+        return approach;
     }
 
-    private void VerifyHawthorneJump(Vector3 start)
+    private void VerifyCrossing(RecordedCrossing route,Vector3 p)
     {
-        var end=HawthorneRescue.ExpectedLanding(start);
-        if(!independentCollision.Ground(start,out var floor) || MathF.Abs(floor.Y-start.Y)>.3f)
-            throw new HawthorneBlocked("Takeoff surface unavailable");
-        if(!independentCollision.Ground(end,out var landing) || MathF.Abs(landing.Y-end.Y)>.4f ||
-            !IndependentTraversableConnector(landing-Vector3.UnitX,landing) ||
-            !IndependentTraversableConnector(landing,landing+Vector3.UnitX*1.5f))
-            throw new HawthorneBlocked("Landing or onward trail blocked");
-        // Translate the recorded arc to the actual launch point. No fixed
-        // world-space samples from the old, later takeoff.
-        var sweep=new GameFlightCollision();
-        var segment=0;
-        foreach(var next in HawthorneRescue.Arc(start,landing)){
-            segment++;
-            if(!AvoidStalledTargets.ClearOfBlocked(start,next,independentBlockedTargets))
-                throw new HawthorneBlocked("Previous obstruction on the jump arc");
-            if(!sweep.Clear(start,next))
-                throw new HawthorneBlocked($"Jump clearance failed at segment {segment} · {sweep.LastProbe}");
-            start=next;
-        }
+        if(!independentCollision.Ground(p,out var floor) || MathF.Abs(floor.Y-p.Y)>.3f)
+            throw new CrossingBlocked(route.Name+" · entry surface unavailable");
+        if(!independentCollision.Ground(route.Landing,out var landing) || MathF.Abs(landing.Y-route.Landing.Y)>.4f ||
+            !IndependentTraversableConnector(landing,route.Exit.Points[1]))
+            throw new CrossingBlocked(route.Name+" · landing or onward trail blocked");
+        int segment=route.BlockedSegment(p,independentCollision.Blocked,independentBlockedTargets);
+        if(segment>=0)throw new CrossingBlocked($"{route.Name} · recorded passage blocked at segment {segment}");
     }
 
-    private unsafe bool UpdateHawthorneCrossing(Vector3 p,DateTimeOffset now,ref bool renewed)
+    private unsafe bool UpdateRecordedCrossing(Vector3 p,DateTimeOffset now,ref bool renewed)
     {
-        if(hawthorneJumpAt==default && !HawthorneRescue.AtLaunch(p))return false;
-        if(!HawthorneRouteActive() || OwnedVentureQuest is not {} visit || !RescueJournalMatches(visit) ||
-            Conditions[ConditionFlag.Unconscious] || Conditions[ConditionFlag.InFlight] || Conditions[ConditionFlag.InDutyQueue] ||
-            visit.Skip || QuestToolsOtherOperation(true))
-            throw new InvalidOperationException("Hawthorne shortcut stopped because the quest or player state changed.");
-        if(hawthorneJumpAt==default)
+        if(crossingRoute is not {} route || crossingAt==default && !route.AtEntry(p))return false;
+        if(ActiveCrossing()!=route || OwnedVentureQuest is not {} visit ||
+            Conditions[ConditionFlag.Unconscious] || Conditions[ConditionFlag.InFlight] ||
+            Conditions[ConditionFlag.InDutyQueue] || QuestToolsOtherOperation(true))
+            throw new InvalidOperationException(route.Name+" · quest or player state changed.");
+        if(crossingAt==default)
         {
-            // This measured arc is for a jump on foot. Ride to the launch
-            // and recheck the surface after the transition completes.
-            if(WaitForGroundDismount(now)){independentProgressAt=now;return true;}
-            var actions=ActionManager.Instance();
-            if(visit.JumpSent || actions==null || actions->ActionQueued || actions->AnimationLock>0 ||
-                actions->GetActionStatus(ActionType.GeneralAction,2)!=0)
-                throw new HawthorneBlocked("Jump action unavailable");
-            VerifyHawthorneJump(p);
+            // Only the city recording includes an on-foot jump.
+            if(route.Jump && WaitForGroundDismount(now)){independentProgressAt=now;return true;}
+            if(route.Jump?visit.PlazaJumpSent:visit.HawthorneDropStarted)
+                throw new CrossingBlocked(route.Name+" · crossing already attempted");
+            VerifyCrossing(route,p);
             if(!TryMovementInput(ActivateGroundInput))return true;
-            if(!actions->UseAction(ActionType.GeneralAction,2))
-                throw new HawthorneBlocked("The game declined the Hawthorne jump");
-            visit.JumpSent=true;
-            hawthorneJumpAt=now;
-            RecordTravelPrompt("Hawthorne jump requested",new{run=independentNavigationRun,
-                start=FollowTravelPosition.From(p),landing=FollowTravelPosition.From(HawthorneRescue.ExpectedLanding(p))});
+            crossingAt=now;
+            if(!route.Jump)visit.HawthorneDropStarted=true;
+            RecordTravelPrompt("Venture crossing started",new{run=independentNavigationRun,route.Name,route.Jump,
+                start=FollowTravelPosition.From(p),landing=FollowTravelPosition.From(route.Landing)});
         }
-        else if(!HawthorneRescue.InCrossing(p,now-hawthorneJumpAt))
-            throw new HawthorneBlocked("Hawthorne landing unconfirmed");
-        else if(HawthorneRescue.AtLanding(p) && independentCollision.Ground(p,out var ground) && MathF.Abs(p.Y-ground.Y)<.15f)
+        else if(!route.InBounds(p,now-crossingAt))
+            throw new CrossingBlocked(route.Name+" · left the recorded passage or landing unconfirmed");
+        else if(route.AtLanding(p) && independentCollision.Ground(p,out var ground) && MathF.Abs(p.Y-ground.Y)<.2f)
         {
-            RecordTravelPrompt("Hawthorne landing confirmed",new{run=independentNavigationRun});
+            RecordTravelPrompt("Venture landing confirmed",new{run=independentNavigationRun,route.Name,at=FollowTravelPosition.From(p)});
             independentWalkedPoints.Clear();independentWalkedPoints.Add(p);
             independentPrevious=independentLastProgress=p;
-            independentProgressAt=now;
+            independentProgressAt=independentPlanningSince=now;
             independentPath=null;
             if(!StartManualOpening(p))
-                throw new HawthorneBlocked("The lower Hawthorne trail is blocked");
+            {
+                independentManualOpening=false;
+                if(route.Jump)shortTargetCandidate=0;
+                independentSearch=CreateIndependentSearch(p,independentGoal,independentRange);
+                independentPhaseTimer.Begin(now);
+            }
             return true;
         }
-        else if(now-hawthorneJumpAt>TimeSpan.FromMilliseconds(420) && p.X<HawthorneRescue.Launch.X+1)
-            throw new HawthorneBlocked("Hawthorne jump was blocked");
+        else if(now-crossingAt>TimeSpan.FromMilliseconds(550) && CollisionRouteSearch.Horizontal(p,route.Entry)<1)
+            throw new CrossingBlocked(route.Name+" · no movement from entry");
 
-        // Keep the existing revocable movement lease. Normal input, chat, combat,
-        // loss of the quest, or a missed frame still returns control to the player.
-        independentHeading=MathF.Atan2(1,.02f);independentSpeed=1;
+        if(route.Jump && !visit.PlazaJumpSent)
+        {
+            if(route.MissedJump(p))throw new CrossingBlocked(route.Name+" · missed takeoff");
+            if(route.JumpWindow(p))
+            {
+                var actions=ActionManager.Instance();
+                if(actions==null || actions->ActionQueued || actions->AnimationLock>0 ||
+                    actions->GetActionStatus(ActionType.GeneralAction,2)!=0)
+                {
+                    independentWalkStatus="Checking jump availability";
+                    return true;
+                }
+                if(!actions->UseAction(ActionType.GeneralAction,2))
+                    throw new CrossingBlocked(route.Name+" · game declined jump");
+                visit.PlazaJumpSent=true;
+                RecordTravelPrompt("Venture plaza jump requested",new{run=independentNavigationRun,at=FollowTravelPosition.From(p)});
+            }
+        }
+
+        var aim=route.Aim(p);
+        independentHeading=MathF.Atan2(aim.X-p.X,aim.Z-p.Z);independentSpeed=1;
         independentMoving=true;independentLease.Arm(DateTimeOffset.UtcNow);independentPulseUntil=independentLease.Until;
-        renewed=true;independentWalkStatus="Crossing the Hawthorne ledge · verifying landing";
+        renewed=true;independentWalkStatus=route.Name+" · following the recorded descent";
         return true;
     }
 }

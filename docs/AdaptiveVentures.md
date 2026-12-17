@@ -22,13 +22,15 @@ With recommendations enabled, a roster of ten aims for three combat retainers, t
 
 Quest Helper resumes **An Ill-conceived Venture** when needed. **Use one ranged attack per rescue enemy** starts checked each time you open the batch review. It applies only to the three city versions of that quest. Helper checks the quest marker, the enemy and the available single-target action. It skips FATE enemies. Turn the option off to handle the fight yourself. If your class has no supported ranged attack or an enemy survives, finish the fight manually. Once combat ends and the rescued NPC is available, Helper interacts and continues the quest.
 
-If the game explicitly rejects a ranged action and the same quest enemy is still eligible with unchanged HP, Helper can retry once. It holds further shots on that enemy when the result is uncertain. The next interaction still needs the rescued NPC and a progress signal.
+Helper selects each eligible enemy separately and checks it again before firing. The status shows when range, line of sight or action availability blocks the next shot. If the game explicitly rejects a ranged action and the same quest enemy is still eligible with unchanged HP, Helper can retry once. It holds further shots on that enemy when the result is uncertain. The next interaction still needs the rescued NPC and a progress signal.
 
 Navigator can join a saved walk partway through, including during a retry. **Saved route** means it is following a recording and checking the next section as it moves. At the end of a section it looks for another usable stretch before planning the gap. A recorded endpoint never counts as quest completion. If you walk part of the route, release movement to let Helper continue. **Stop** still ends the run.
 
 You can ride during ordinary quest travel. Navigation-only waypoints let you stay mounted. Helper can dismount at an interaction, at the rescue or for an on-foot jump. It can use flight on a long rescue approach when unlocked and permitted.
 
-For the Gridania rescue, Navigator checks the takeoff, arc and landing before jumping from the supported ground near Hawthorne Hut. If the crossing is blocked, it can try flight where unlocked and permitted or search for another ground route. If you cross yourself, it can rejoin the lower trail from your current position.
+For **An Ill-conceived Venture** in Gridania, Navigator can follow the recorded plaza jump to the quest giver. Near Hawthorne Hut it follows the slope down to the rescue trail on foot or on a ground mount. It checks the entry, passage and landing for each crossing. If you cross yourself, it can rejoin the lower trail. A blocked crossing sends it back to route planning for the same objective.
+
+On the way back to the public bell, Companion verifies the actual aethernet crystal and territory. It waits for the Shaded Bower bell to load after arrival. A previous destination shown on the aethernet menu cannot confirm arrival.
 
 Navigator then visits only the guilds needed for the selected classes. The helper checks the journal before each introductory quest and guild enrollment. It waits for a positive class level on the character and verifies the retainer list at the bell before applying the preview. If a prerequisite or travel destination is unavailable, use **Map**, **Retry Helper** or **Skip character**. This run does not level the character's classes. **Scan selected**, **Prepare selected** and Always ON never start guild quests.
 

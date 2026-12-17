@@ -254,7 +254,10 @@ internal sealed class EntranceForwardProgress
         var delta=current-start;var along=delta.X*direction.X+delta.Z*direction.Z;
         var sideways=new Vector2(delta.X-direction.X*along,delta.Z-direction.Z*along).Length();
         if(sideways>.75f||along<-.5f||along>length+1||delta.Y>2.5f||delta.Y<-.7f)return EntranceProgress.OutsideCorridor;
-        if(new Vector2(delta.X-direction.X*length,delta.Z-direction.Z*length).Length()<=.3f)return EntranceProgress.Arrived;
+        // A frame can cross the finish line between samples. Accept a short
+        // overshoot inside the lane, then let the estate runner check the door.
+        if(new Vector2(delta.X-direction.X*length,delta.Z-direction.Z*length).Length()<=.3f ||
+            along>=length && along<=length+.55f && sideways<=.5f)return EntranceProgress.Arrived;
         if(along>=length)return EntranceProgress.OutsideCorridor;
         if(now-began>=TimeSpan.FromSeconds(8))return EntranceProgress.Expired;
         if(along>=best+.1f){best=along;progressed=now;}
@@ -262,47 +265,124 @@ internal sealed class EntranceForwardProgress
     }
 }
 
-// The Hawthorne Hut shortcut has two independent stretches of ground.
-// The intervening ledge is never a walkable edge in route memory.
-internal static class HawthorneRescue
+// These two measured changes of floor are scoped to exact quest steps. They
+// are never edges in the ordinary walk graph, in either direction.
+internal sealed class RecordedCrossing
 {
-    internal static readonly Vector3 Marker=new(-53.215f,-8.981f,297.152f);
-    // The footprint sweep loses side support at X=-174.20. Start on the
-    // supported approach, before requesting any walk up to the lip.
-    internal static readonly Vector3 Launch=new(-175.05f,3.38f,291.60f);
-    internal static readonly Vector3 Landing=new(-167.78f,-7.36f,291.74f);
-    internal static bool Matches(uint quest,int sequence,uint territory,Vector3 goal)=>
-        quest==1432 && sequence==1 && territory==152 && Vector3.DistanceSquared(goal,Marker)<.04f;
-    internal static bool AtLaunch(Vector3 p)=>MathF.Abs(p.X-Launch.X)<=.4f &&
-        MathF.Abs(p.Z-Launch.Z)<=.4f && MathF.Abs(p.Y-Launch.Y)<=.55f;
-    internal static bool InCrossing(Vector3 p,TimeSpan elapsed)=>elapsed<=TimeSpan.FromSeconds(2.25) &&
-        MathF.Abs(p.Z-Landing.Z)<=1 && p.X>=Launch.X-.5f && p.X<=Landing.X+2.5f &&
-        p.Y>=Landing.Y-.8f && p.Y<=Launch.Y+2.4f;
-    internal static bool AtLanding(Vector3 p)=>p.X>=Landing.X-1.6f && p.X<=Landing.X+2.5f &&
-        MathF.Abs(p.Y-Landing.Y)<.6f && MathF.Abs(p.Z-Landing.Z)<=1;
-    internal static Vector3 ExpectedLanding(Vector3 start)=>new(start.X+7.27f,Landing.Y,start.Z+.14f);
-    internal static Vector3[] Arc(Vector3 start,Vector3 landing)=>
-        [start+new Vector3(.70f,.90f,.01f),start+new Vector3(2.14f,1.52f,.04f),
-         start+new Vector3(3.62f,.32f,.07f),start+new Vector3(5.06f,-2.6f,.10f),
-         start+new Vector3(6.48f,-7.18f,.12f),landing];
-    internal static bool OnLowerTrail(Vector3 p)=>Exit.Points.Any(point=>
-        MathF.Abs(point.Y-p.Y)<=1.2f && CollisionRouteSearch.Horizontal(point,p)<=5);
-    private static RememberedWalkingRoute Leg(params Vector3[] bends)
+    internal string Name {get;}
+    internal uint Territory {get;}
+    internal bool Jump {get;}
+    internal Vector3 Marker {get;}
+    internal Vector3 Entry=>Trace[0];
+    internal Vector3 Landing=>Trace[^1];
+    internal Vector3[] Trace {get;}
+    internal RememberedWalkingRoute Approach {get;}
+    internal RememberedWalkingRoute Exit {get;}
+
+    private RecordedCrossing(string name,uint territory,bool jump,Vector3 marker,
+        Vector3[] approach,Vector3[] trace,Vector3[] exit)
+    {
+        Name=name;Territory=territory;Jump=jump;Marker=marker;Trace=trace;
+        Approach=Leg(territory,[..approach,Entry]);
+        Exit=Leg(territory,[Landing,..exit]);
+    }
+
+    private static RememberedWalkingRoute Leg(uint territory,Vector3[] bends)
     {
         var points=new List<Vector3>{bends[0]};
         for(int i=1;i<bends.Length;i++){
             int steps=(int)MathF.Ceiling(Vector3.Distance(bends[i-1],bends[i])/1.4f);
             for(int n=1;n<=steps;n++)points.Add(n==steps?bends[i]:Vector3.Lerp(bends[i-1],bends[i],(float)n/steps));
         }
-        return new(152,bends[^1],.6f,points.ToArray(),true);
+        return new(territory,bends[^1],.6f,points.ToArray(),true);
     }
-    internal static readonly RememberedWalkingRoute Approach=Leg(
-        new(-196.3f,2.72f,290),new(-191.2f,3.58f,290.15f),new(-188.3f,4.36f,290),
-        new(-185.45f,4.7f,290.33f),new(-179.6f,3.59f,291.17f),new(-176.72f,3.45f,291.51f),Launch);
-    internal static readonly RememberedWalkingRoute Exit=Leg(
-        Landing,new(-165.84f,-7.25f,291.82f),new(-153.1f,-7.31f,291.68f),new(-146,-7.11f,291.6f),new(-142.6f,-7,291.3f),
-        new(-135.85f,-7,289.55f),new(-132.3f,-7,289),new(-129,-7,289.23f),new(-103,-7,293.9f),
-        new(-100,-7.1f,294.2f),new(-93.4f,-7.56f,294.45f),new(-86.9f,-7.74f,294.69f),
-        new(-80.4f,-7.78f,296.31f),new(-77,-7.8f,296.52f),new(-73.76f,-8.21f,296.59f),
-        new(-70.48f,-9.31f,296.66f),new(-67.23f,-9.52f,296.73f),new(-64,-9.58f,296.8f),Marker);
+
+    internal static readonly RecordedCrossing Plaza=new("New Gridania plaza",132,true,new(29.19043f,-1.41232f,52.65881f),
+        [new(29.32f,1.2f,22.87f),new(32.93f,1.2f,37.83f),new(33.87f,1.2f,38.44f),new(35.75f,1.2f,39.53f)],
+        [new(36.40f,1.2f,39.92f),new(36.88f,1.2f,40.38f),new(36.89f,1.30f,41.01f),
+         new(36.84f,1.16f,42.26f),new(36.72f,1.18f,42.84f),new(36.48f,1.32f,43.44f),
+         new(36.18f,2.24f,44.02f),new(35.83f,2.92f,44.69f),new(35.48f,3.12f,45.36f),
+         new(35.19f,2.93f,45.91f),new(34.89f,2.39f,46.49f),new(34.55f,1.34f,47.14f),
+         new(34.26f,.06f,47.71f),new(33.84f,-2.29f,48.50f),new(33.52f,-2.81f,48.94f)],
+        [new(33.12f,-2.76f,49.39f),new(32.67f,-2.69f,49.9f),new(32.22f,-2.62f,50.38f),
+         new(31.74f,-1.67f,50.84f),new(31.65f,-1.53f,50.92f)]);
+
+    // At Hawthorne the ground slopes down for the first six yalms. An
+    // earlier takeoff cannot be modelled by shifting a jump back up that slope.
+    internal static readonly RecordedCrossing Hawthorne=new("Hawthorne Hut",152,false,new(-53.215f,-8.981f,297.152f),
+        [new(-196.3f,2.72f,290),new(-191.2f,3.58f,290.15f),new(-188.3f,4.36f,290),
+         new(-185.45f,4.7f,290.33f),new(-179.6f,3.59f,291.17f),new(-176.72f,3.45f,291.51f)],
+        [new(-175,3.38f,291.60f),new(-174.67f,3.39f,291.61f),new(-173.97f,3.18f,291.62f),
+         new(-173.29f,2.82f,291.64f),new(-172.54f,2.75f,291.64f),new(-171.91f,2.62f,291.64f),
+         new(-171.2f,2.02f,291.63f),new(-170.53f,1.41f,291.62f),new(-169.8f,.95f,291.61f),
+         new(-169.29f,.71f,291.61f),new(-168.82f,.14f,291.60f),new(-168.32f,-.83f,291.59f),
+         new(-167.8f,-2.23f,291.59f),new(-167.26f,-4.11f,291.58f),new(-166.71f,-6.45f,291.57f),
+         new(-166.11f,-7.37f,291.56f)],
+        [new(-163.94f,-7.36f,291.52f),new(-156.03f,-7.33f,291.19f),new(-153.1f,-7.31f,291.68f),
+         new(-146,-7.11f,291.6f),new(-142.6f,-7,291.3f),new(-135.85f,-7,289.55f),new(-132.3f,-7,289),
+         new(-129,-7,289.23f),new(-103,-7,293.9f),new(-100,-7.1f,294.2f),new(-93.4f,-7.56f,294.45f),
+         new(-86.9f,-7.74f,294.69f),new(-80.4f,-7.78f,296.31f),new(-77,-7.8f,296.52f),new(-73.76f,-8.21f,296.59f),
+         new(-70.48f,-9.31f,296.66f),new(-67.23f,-9.52f,296.73f),new(-64,-9.58f,296.8f),new(-53.215f,-8.981f,297.152f)]);
+
+    internal static RecordedCrossing? For(uint quest,int sequence,int step,uint territory,uint target,Vector3 goal)
+    {
+        if(quest!=1432)return null;
+        var route=(sequence,step,territory,target) switch{
+            (0,0,132,1008950)=>Plaza,
+            (1,2,152,0)=>Hawthorne,
+            _=>null
+        };
+        return route!=null && Vector3.DistanceSquared(goal,route.Marker)<.04f?route:null;
+    }
+
+    internal bool AtEntry(Vector3 p)=>CollisionRouteSearch.Horizontal(p,Entry)<=.48f && MathF.Abs(p.Y-Entry.Y)<.5f;
+    internal bool AtLanding(Vector3 p)=>CollisionRouteSearch.Horizontal(p,Landing)<=(Jump?1.35f:2.15f) &&
+        MathF.Abs(p.Y-Landing.Y)<.5f;
+    internal bool OnLowerTrail(Vector3 p)=>Exit.Points.Any(point=>
+        MathF.Abs(point.Y-p.Y)<=1.2f && CollisionRouteSearch.Horizontal(point,p)<=5);
+    internal bool JumpWindow(Vector3 p)=>Jump && p.Z is >=43.12f and <=43.77f &&
+        MathF.Abs(p.X-36.48f)<.6f && MathF.Abs(p.Y-1.2f)<.45f;
+    internal bool MissedJump(Vector3 p)=>Jump && p.Z>43.77f;
+    internal Vector3 Aim(Vector3 p)
+    {
+        if(!Jump)return Landing+new Vector3(3,0,0);
+        if(p.Z<40.36f)return Trace[2];
+        if(p.Z<42.2f)return Trace[4];
+        return Landing+new Vector3(-.55f,0,1);
+    }
+
+    internal bool InBounds(Vector3 p,TimeSpan elapsed)
+    {
+        if(elapsed<TimeSpan.Zero || elapsed>TimeSpan.FromSeconds(2.8) ||
+            p.Y<Landing.Y-.7f || p.Y>Entry.Y+(Jump?2.5f:.7f))return false;
+        if(AtLanding(p))return true;
+        var pos=new Vector2(p.X,p.Z);
+        for(int i=1;i<Trace.Length;i++){
+            var a=new Vector2(Trace[i-1].X,Trace[i-1].Z);var b=new Vector2(Trace[i].X,Trace[i].Z);
+            float t=Math.Clamp(Vector2.Dot(pos-a,b-a)/Vector2.DistanceSquared(a,b),0,1);
+            if(Vector2.DistanceSquared(pos,Vector2.Lerp(a,b,t))<=.81f)return true;
+        }
+        return false;
+    }
+
+    // Use the on-foot body and the walking material filter along the recorded
+    // descent. No walking edge is inserted across unsupported ground.
+    internal int BlockedSegment(Vector3 start,Func<Vector3,Vector3,bool> blocked,IReadOnlyList<Vector3> avoid)
+    {
+        if(!AtEntry(start))return 0;
+        for(int i=1;i<Trace.Length;i++)
+        {
+            var next=Trace[i];var d=next-start;d.Y=0;
+            if(!AvoidStalledTargets.ClearOfBlocked(start,next,avoid))return i;
+            if(d.LengthSquared()<.0001f)d=Aim(start)-start;
+            var side=Vector3.Normalize(new Vector3(-d.Z,0,d.X))*.6f;
+            foreach(var offset in (ReadOnlySpan<Vector3>)[Vector3.Zero,-side,side])
+                foreach(float h in (ReadOnlySpan<float>)[offset==Vector3.Zero ? .3f : .65f,1.1f,1.85f])
+                    if(blocked(start+offset+Vector3.UnitY*h,next+offset+Vector3.UnitY*h))return i;
+            foreach(float h in (ReadOnlySpan<float>)[.65f,1.3f,1.85f])
+                if(blocked(next+Vector3.UnitY*h-side,next+Vector3.UnitY*h+side))return i;
+            start=next;
+        }
+        return -1;
+    }
 }

@@ -33,32 +33,50 @@ internal static class ManualVentureTests
             WalkingRouteMemory.CompleteManual([arrival],131,p[0],p[^1],3.2f,Clear,[p[100]],true)==null,
             "only opted-in visits can reuse a checked interaction approach and still avoid blocked edges");
 
-        var launch=HawthorneRescue.Launch;var landing=HawthorneRescue.Landing;var goal=HawthorneRescue.Marker;
-        Check(HawthorneRescue.Matches(1432,1,152,goal) && !HawthorneRescue.Matches(1433,1,152,goal) &&
-            !HawthorneRescue.Matches(1432,255,152,goal) && !HawthorneRescue.Matches(1432,1,152,launch),
-            "the shortcut belongs only to the Gridania rescue");
-        var approach=HawthorneRescue.Approach;var exit=HawthorneRescue.Exit;
-        Vector3[]? Leg(Vector3 pos,Vector3 end)=>WalkingRouteMemory.CompleteManual([approach,exit],152,pos,end,.6f,Clear,[]);
-        Check(Leg(new(-196.31f,2.72f,290.02f),launch)?[^1]==launch &&
-            Leg(landing,goal)?[^1]==goal && Leg(exit.Points[18],goal)?[1]==exit.Points[19],
-            "Hawthorne approach, confirmed landing and mid-trail resume");
-        Check(Leg(approach.Points[0],goal)==null && Leg(launch,goal)==null,"never walk across the ledge");
-        Check(HawthorneRescue.AtLaunch(launch) && !HawthorneRescue.AtLaunch(launch+Vector3.UnitZ) &&
-            HawthorneRescue.InCrossing(new(-170.96f,4.62f,291.72f),TimeSpan.FromSeconds(.36)) &&
-            !HawthorneRescue.InCrossing(landing,TimeSpan.FromSeconds(3)) &&
-            !HawthorneRescue.InCrossing(landing+Vector3.UnitZ*2,TimeSpan.FromSeconds(1)) &&
-            HawthorneRescue.AtLanding(landing) && !HawthorneRescue.AtLanding(landing+Vector3.UnitY*2),
-            "bounded launch, arc, timeout and landing confirmation");
+        var hut=RecordedCrossing.Hawthorne;
+        var city=RecordedCrossing.Plaza;
+        var goal=hut.Marker;
+        Check(RecordedCrossing.For(1432,1,2,152,0,goal)==hut &&
+            RecordedCrossing.For(1432,0,0,132,1008950,city.Marker)==city &&
+            RecordedCrossing.For(1433,1,2,152,0,goal)==null &&
+            RecordedCrossing.For(1432,1,1,152,0,goal)==null &&
+            RecordedCrossing.For(1432,1,2,152,0,hut.Entry)==null &&
+            RecordedCrossing.For(1432,0,0,132,1008951,city.Marker)==null &&
+            RecordedCrossing.For(1432,0,0,133,1008950,city.Marker)==null,
+            "crossings require the right city quest, territory, objective, step and actor");
+        Vector3[]? Leg(RememberedWalkingRoute route,Vector3 pos,Vector3 end,float limit=.6f)=>
+            WalkingRouteMemory.CompleteManual([route],route.Territory,pos,end,limit,Clear,[]);
+        var fromDeck=new Vector3(32.92708f,1.2f,37.82502f);
+        Check(Leg(city.Approach,fromDeck,city.Entry,.1f)?[^1]==city.Entry &&
+            Leg(city.Exit,fromDeck,city.Marker,3.2f)==null &&
+            Leg(city.Exit,city.Landing,city.Marker,3.2f)?[^1]==city.Exit.Points[^1] &&
+            city.OnLowerTrail(city.Exit.Points[2]) && !city.OnLowerTrail(fromDeck),
+            "join the upper plaza at the stalled point and rejoin the street after landing");
+        Check(!city.JumpWindow(city.Entry) && city.JumpWindow(new(36.48f,1.32f,43.44f)) &&
+            !city.JumpWindow(new(37.9f,1.32f,43.44f)) && city.MissedJump(new(36.4f,1.2f,44)) &&
+            !hut.Jump && !hut.JumpWindow(hut.Entry) && !hut.MissedJump(hut.Entry),
+            "only jump in the measured New Gridania takeoff window");
         Vector3 stopped=new(-174.77228f,3.390692f,291.62067f);
-        var expected=HawthorneRescue.ExpectedLanding(stopped);
-        var bends=HawthorneRescue.Arc(stopped,expected);
-        Check(HawthorneRescue.AtLaunch(stopped) && !HawthorneRescue.AtLaunch(new(-174.2f,3.24f,291.64f)) &&
-            approach.Points.All(pt=>pt.X< -174.2f) && HawthorneRescue.AtLanding(expected) &&
-            HawthorneRescue.OnLowerTrail(expected) && !HawthorneRescue.OnLowerTrail(stopped) &&
-            Leg(expected,goal)?[^1]==goal && bends.Length==6 && bends[^1]==expected &&
-            bends.All(pt=>HawthorneRescue.InCrossing(pt,TimeSpan.FromSeconds(1.25))),
-            "launch at the last supported position and reconnect below without the rejected waypoint");
-        Console.WriteLine("PASS Hawthorne supported takeoff, translated arc and lower trail rejoin");
+        Check(hut.AtEntry(stopped) && !hut.AtEntry(new(-174.2f,3.24f,291.64f)) &&
+            Leg(hut.Approach,new(-196.31f,2.72f,290.02f),hut.Entry)?[^1]==hut.Entry &&
+            Leg(hut.Exit,hut.Landing,goal)?[^1]==goal &&
+            Leg(hut.Exit,hut.Exit.Points[18],goal)?[1]==hut.Exit.Points[19] &&
+            hut.OnLowerTrail(hut.Landing) && !hut.OnLowerTrail(stopped) &&
+            Leg(hut.Exit,hut.Entry,goal)==null,"walk down the slope, never bridge the ledge with a ground path");
+        foreach(var c in new[]{hut,city}){
+            Check(c.Trace.All(pt=>c.InBounds(pt,TimeSpan.FromSeconds(1.7))) &&
+                !c.InBounds(c.Landing,TimeSpan.FromSeconds(3)) &&
+                !c.InBounds(c.Entry+Vector3.UnitX*4+Vector3.UnitZ*4,TimeSpan.FromSeconds(.3)) &&
+                c.AtLanding(c.Landing) && !c.AtLanding(c.Landing+Vector3.UnitY*2),
+                "check the recorded passage, timeout and landing height");
+            Check(c.BlockedSegment(c.Entry,(_,_)=>false,[])==-1 &&
+                c.BlockedSegment(c.Entry,(_,_)=>false,[c.Trace[6]])>0 &&
+                c.BlockedSegment(c.Entry+Vector3.UnitZ,(_,_)=>false,[])==0,
+                "the crossing only starts at the entrance and rejects known obstructions");
+        }
+        Check(hut.BlockedSegment(stopped,(from,to)=>from.X< -169 && to.X>= -169,[])>0,
+            "intermediate obstruction on the descent must prevent departure");
+        Console.WriteLine("PASS New Gridania plaza jump, Hawthorne walk-down, passage checks and lower trail resume");
         Console.WriteLine("PASS recorded walk replay, partial resume, obstacle checks and Hawthorne rescue crossing");
         var guild=RecordedQuestWalk.BotanistGoal;
         Vector3 shard=new(-308.385f,7.0605545f,-175.0074f),stalled=new(-288.4483f,7.651491f,-171.60503f);

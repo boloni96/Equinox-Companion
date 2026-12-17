@@ -28,13 +28,13 @@ public sealed partial class Plugin
         public int RescueStep=-1;
         public uint RescueTerritory,RescueNpc,Enemy;
         public Vector3 Marker;
-        public bool JumpSent,MountedFlightTried;
+        public bool PlazaJumpSent,HawthorneDropStarted,MountedFlightTried;
         public readonly HashSet<ulong> Struck=[];
         public readonly HashSet<ulong> Unconfirmed=[];
-        public readonly HashSet<ulong> Retargeted=[];
+        public readonly HashSet<(ulong Id,int Attempt)> Selected=[];
         public readonly Dictionary<ulong,int> Requests=[];
         public RescueRequest? PendingStrike;
-        public DateTimeOffset NextStrike,RescueQuietSince;
+        public DateTimeOffset NextStrike,RescueQuietSince,NextRescueDiagnostic;
     }
 
     private VentureQuestVisit? OwnedVentureQuest =>

@@ -89,6 +89,11 @@ internal static class VentureUnlockPolicy
             (7503,7524 or 37004) or (24283,24306 or 24312) or (34650,34651 or 34652 or 34653 or 34654 or 34655));
     }
 
+    // Selecting an actor never consumes a shot. Only reselect on a new
+    // attempt, so a manual change of target cannot start a targeting loop.
+    internal static bool SelectForStrike(ulong id,ulong? current,int attempt,ISet<(ulong,int)> selected)=>
+        id is not (0 or 0xE0000000) && current!=id && attempt is 1 or 2 && selected.Add((id,attempt));
+
     internal static bool CanResume(bool fighting,bool npcPresent,bool sawFight,bool changed,bool confirmed)=>
         !fighting && npcPresent && (sawFight || changed || confirmed);
 
@@ -268,6 +273,8 @@ internal sealed class VentureRouteRecovery(uint quest,int sequence,int step,uint
     internal bool Matches(uint id,int seq,int index,uint zone,Vector3 destination)=>
         id==quest && seq==sequence && index==step && zone==territory && Vector3.DistanceSquared(goal,destination)<4;
     internal int Attempts { get; private set; }
+    private int stationary;
+    internal int FailuresHere(Vector3 position)=>Vector3.DistanceSquared(Origin,position)<=4?stationary:0;
     internal bool AvoidShortcut { get; private set; }
     internal bool FlightTried { get; private set; }
     internal Vector3 Origin { get; private set; }
@@ -277,6 +284,7 @@ internal sealed class VentureRouteRecovery(uint quest,int sequence,int step,uint
     internal int Strategy=>Attempts==0?0:(Attempts-1)%4;
     internal void Failed(DateTimeOffset now,Vector3 origin,bool shortcut,bool flight)
     {
+        stationary=FailuresHere(origin)+1;
         Origin=origin;
         Attempts++;
         AvoidShortcut|=shortcut;

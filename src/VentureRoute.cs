@@ -73,6 +73,7 @@ public sealed partial class Plugin
         public Dictionary<(int Bag,int Slot),uint>? BeforeLoot;
         public SupplyVisit? Visit;
         public bool Supplied,PublicBell;
+        public DateTimeOffset BellArrival;
         public int PrepStage,PrepJob;
         public DateTimeOffset ClassConfirmed;
         public bool RefreshStarter;
@@ -569,8 +570,14 @@ public sealed partial class Plugin
         }
         if(run.Stage==VStage.Locate)
         {
-            if(WorkflowTravelActive() || WorkflowWait(now,true)!=null)return;
-            if(home && (run.Location==2 || run.Reopened || (!run.Request.Watch && current.Id==run.Origin.Id)) &&
+            if(WorkflowTravelActive())
+            {
+                if(run.PublicBell && nativeAethernetTrip!=null)ventureStatus="Shaded Bower · "+nativeAethernetStatus;
+                return;
+            }
+            if(WorkflowWait(now,true) is {} waiting){ventureStatus=waiting;return;}
+            if(home && (run.Location==2 || run.Reopened || run.Request.Unlock && run.UnlockVerified ||
+                (!run.Request.Watch && current.Id==run.Origin.Id)) &&
                 VentureBell(player.Position,run.Bell) is {} nearby && TargetWithinInteractionRange(nearby))
             {
                 run.Bell=nearby.GameObjectId;run.Territory=Client.TerritoryType;
@@ -587,17 +594,29 @@ public sealed partial class Plugin
                     run.Bell=marketBell.GameObjectId;run.Territory=Client.TerritoryType;
                     run.Go(VStage.Walk,now,90);return;
                 }
-                // Supply and verification trips may use the home-world Shaded Bower bell.
-                if(Client.TerritoryType!=133 && !run.PublicBell)
+                // Old Gridania includes the distant guilds. Being in the right
+                // territory alone does not mean the market bell is loaded.
+                var townBell=Client.TerritoryType==133?VentureBell(player.Position,0):null;
+                if(townBell==null || Vector3.Distance(player.Position,townBell.Position)>100)
                 {
-                    if(!BeginNativeAethernet(26,out var reason)){SkipVentureStop(run,now,reason);return;}
-                    run.PublicBell=true;
-                    ventureStatus="Heading to the public bell in Old Gridania";
-                    run.Deadline=now.AddMinutes(4);return;
+                    if(!run.PublicBell)
+                    {
+                        if(!RequestUnlockedAethernet(26,out var reason)){SkipVentureStop(run,now,reason);return;}
+                        run.PublicBell=true;run.BellArrival=default;
+                        ventureStatus="Heading to the public bell in Old Gridania";
+                        run.Deadline=now.AddMinutes(4);return;
+                    }
+                    if(!nativeAethernetSucceeded)
+                    {
+                        SkipVentureStop(run,now,"Public bell travel failed · "+nativeAethernetStatus);return;
+                    }
+                    // Allow object loading after actual arrival. Travel time is
+                    // independent of the time needed for the bell to appear.
+                    ventureStatus="Checking for the Shaded Bower bell";
+                    if(run.BellArrival==default)run.BellArrival=now;
+                    if(now-run.BellArrival>TimeSpan.FromSeconds(45))SkipVentureStop(run,now,"Public bell unavailable");
+                    return;
                 }
-                if(Client.TerritoryType!=133){SkipVentureStop(run,now,"Could not reach Old Gridania");return;}
-                if(VentureBell(player.Position,0) is not {} townBell || Vector3.Distance(player.Position,townBell.Position)>100)
-                {if(now-run.Started>TimeSpan.FromSeconds(45))SkipVentureStop(run,now,"Public bell unavailable");return;}
                 run.Bell=townBell.GameObjectId;run.Territory=Client.TerritoryType;
                 run.Go(VStage.Walk,now,90);return;
             }

@@ -111,6 +111,10 @@ public sealed partial class Plugin
         bool unlock=OwnedVentureQuest!=null;
         var recovery=ActiveVentureRecovery(goal);
         int unlockRetry=recovery?.Strategy??(unlock?independentRouteRetries:0);
+        // Vary the grid as well as the guide after repeated failures in place.
+        // A real move starts a fresh series and still prefers saved walks.
+        int stationary=recovery?.FailuresHere(start)??0;
+        if(stationary>=4 && stationary%2==0)surface=null;
         bool differentLevels=unlock && !independentEscortWaypoint && !independentGeometryOnly &&
             (range>=1 && MathF.Abs(start.Y-goal.Y)>=2 && CollisionRouteSearch.Horizontal(start,goal) is >=12 and <=90 ||
              recovery!=null && CollisionRouteSearch.Horizontal(start,goal) is >=5 and <=240);
@@ -125,10 +129,13 @@ public sealed partial class Plugin
         bool ignoreRoads=independentGeometryOnly || unlockRetry is 1 or 3 || differentLevels && unlockRetry==0;
         var road = ignoreRoads ? null : independentRoadGuide;
         var crossing=differentLevels || surface?.CrossesStackedSurfaces(start,goal,street??(ignoreRoads?null:independentRoadRoute?.Points))==true;
+        float spacing=independentBlockedTargets.Count>0 && Vector3.Distance(start,goal)<12 ? .5f :
+            stationary<4 ? 1f : stationary%2==0 ? .75f : 1.25f;
+        float priority=stationary<4 ? 4f : 1.5f+stationary%5*.5f;
         if(differentLevels)RecordTravelPrompt("Venture route between floors",new{run=independentNavigationRun,
-            attempt=unlockRetry+1,probe,ignoreRoads,surfaceReady=surface!=null});
+            attempt=unlockRetry+1,stationary,spacing,priority,probe,ignoreRoads,surfaceReady=surface!=null});
         return new(new AvoidStalledTargets(new GameWalkingCollision(cacheGround:true,roadGuide:road),independentBlockedTargets.ToArray()),
-            start,goal,range,independentBlockedTargets.Count>0&&Vector3.Distance(start,goal)<12?.5f:1f,
+            start,goal,range,spacing,heuristicWeight:priority,
             roads:ignoreRoads||independentFullRoute?null:independentRoadRoute,streetGuide:street,layeredCrossing:crossing,
             geometryGuide:surface==null?null:blocked=>surface.FloorGuide(start,goal,road==null?null:road.Penalty,blocked),
             arrival:arrival,narrowApproach:unlockRetry>=2 || independentGeometryOnly&&Vector3.Distance(start,goal)<=30,
@@ -229,7 +236,7 @@ public sealed partial class Plugin
         if(independentSearch!=null||independentPath!=null||independentEntranceForward!=null)TraceKeyboundRun(independentNavigationRun,"navigation-stopped",reason,"companion-navigation",false);
         independentBacktracking=false;independentInteractionTarget=0;independentEntranceForward=null;independentGroundReadiness.Reset();independentSupportPaused=false;independentFacingAt=default;independentFacingOnly=false;
         StopIndependentFlight();
-        hawthorneApproach=null;hawthorneJumpAt=default;
+        ClearCrossing();
         independentManualOpening=false;independentUserPaused=false;independentGameGateBlocked=false;independentGatePauseSince=default;independentHeading=null;independentMoving=false;independentPulseUntil=default;independentLease.Revoke();independentForwardHook?.Disable();
         independentSearch=null;independentPath=null;independentPendingPath=null;independentArrived=false;independentDirectOnly=false;independentWalkStatus=reason;independentWalkFailure="";
         if(resetFailure)independentLastWalkFailure="";
@@ -390,7 +397,7 @@ public sealed partial class Plugin
     {
         LoadIndependentRoutes();
         recordedLeg=null;
-        hawthorneApproach=null;hawthorneJumpAt=default;
+        ClearCrossing();
         if(!independentFullRoute && !independentDirectOnly && !independentEscortWaypoint && !independentBacktracking)
         {
             var actor=(independentInteractionRegion || independentQuestTargetId!=0) && independentInteractionTarget!=0
@@ -399,10 +406,12 @@ public sealed partial class Plugin
             var path=WalkingRouteMemory.CompleteManual(independentSavedRoutes!,independentTerritory,start,
                 independentGoal,limit,IndependentTraversableConnector,independentBlockedTargets,
                 reuseArrivals:OwnedVentureQuest!=null);
-            bool shortcut=false,guild=false,ramp=false;
-            if(path==null && HawthorneRouteActive()){
-                path=HawthorneLeg(start);
-                shortcut=path!=null;
+            bool guild=false,ramp=false;
+            var crossing=ActiveCrossing();
+            string? crossingLabel=null;
+            if(path==null && crossing!=null){
+                path=CrossingLeg(crossing,start,limit);
+                if(path!=null)crossingLabel=crossing.Name+" route";
             }
             if(path==null && independentQuestTargetId!=0){
                 path=RecordedQuestWalk.GuildApproach(independentQuestId,independentQuestTargetId,independentTerritory,
@@ -414,15 +423,18 @@ public sealed partial class Plugin
                     IndependentTraversableConnector,independentBlockedTargets);
                 ramp=path!=null;
             }
-            if(path!=null && (shortcut || Vector3.DistanceSquared(start,path[^1])>.25f) &&
-                (actor==null || InteractionApproachPolicy.WithinDistance(path[^1],actor.Position,limit)) &&
-                (!independentObjectRangeArrival || ObjectApproachReached(path[^1],independentGoal,independentRange)) &&
-                (independentInteractionTarget==0 || independentCollision.InteractionVisible(path[^1],independentGoal)))
+            // An upper approach ends at a checked crossing, outside NPC range.
+            // Only the normal live arrival checks can authorize interaction.
+            if(path!=null && (path==crossingApproach ||
+                (Vector3.DistanceSquared(start,path[^1])>.25f &&
+                 (actor==null || InteractionApproachPolicy.WithinDistance(path[^1],actor.Position,limit)) &&
+                 (!independentObjectRangeArrival || ObjectApproachReached(path[^1],independentGoal,independentRange)) &&
+                 (independentInteractionTarget==0 || independentCollision.InteractionVisible(path[^1],independentGoal)))))
             {
-                FollowRecordedLeg(path,shortcut?"Hawthorne Hut route":guild?"Botanists’ Guild route":ramp?"Limsa rescue ramp":"saved walk");
+                FollowRecordedLeg(path,crossingLabel??(guild?"Botanists’ Guild route":ramp?"Limsa rescue ramp":"saved walk"));
                 return true;
             }
-            if(independentQuestId!=0 && !independentObjectRangeArrival)
+            if(independentQuestId!=0 && !independentObjectRangeArrival && crossing==null)
             {
                 var section=RecordedQuestWalk.Section(independentSavedRoutes!,independentTerritory,start,
                     independentGoal,IndependentTraversableConnector,independentBlockedTargets);
@@ -561,8 +573,8 @@ public sealed partial class Plugin
                 independentWalkStatus="Paused · game movement locked; waiting for scene or transition";return;
             }
             independentGatePauseSince=default;
-            if(hawthorneApproach!=null && independentPath==hawthorneApproach &&
-                UpdateHawthorneCrossing(self.Position,now,ref renewed))return;
+            if(crossingApproach!=null && independentPath==crossingApproach &&
+                UpdateRecordedCrossing(self.Position,now,ref renewed))return;
             if(independentEntranceForward is {} entrance){
                 var progress=entrance.Observe(self.Position,now);
                 if(progress==EntranceProgress.Arrived){
@@ -673,7 +685,7 @@ public sealed partial class Plugin
                 independentWalkedPoints.Add(self.Position);RememberIndependentRoute(independentWalkedPoints.ToArray());
                 StopIndependentWalk("Arrived · movement released");independentArrived=true;return;
             }
-            if(OnRecordedLeg && independentQuestId!=0 && independentPath!=hawthorneApproach &&
+            if(OnRecordedLeg && independentQuestId!=0 && independentPath!=crossingApproach &&
                 independentWaypoint>=independentPath!.Length-2 && Vector3.DistanceSquared(self.Position,independentPath[^1])<=.16f)
             {
                 // The end of a recording is not an arrival. Rejoin another
@@ -734,8 +746,8 @@ public sealed partial class Plugin
             var noConnector=Vector3.DistanceSquared(self.Position,target)<.0001f;
             if(noConnector||stalled||!AvoidStalledTargets.ClearOfBlocked(self.Position,target,independentBlockedTargets)||checkCollision&&!independentCollision.Traverse(self.Position,target)){
                 independentMoving=false;independentForwardHook?.Disable();
-                if(hawthorneApproach!=null && independentPath==hawthorneApproach && HawthorneRouteActive())
-                    throw new HawthorneBlocked("The checked route to the ledge is obstructed");
+                if(crossingApproach!=null && independentPath==crossingApproach)
+                    throw new CrossingBlocked("The checked route to the ledge is obstructed");
                 if(independentInputOverrides==0&&now-independentProgressAt>TimeSpan.FromSeconds(4))throw new InvalidOperationException($"Movement not delivered · ground reads {independentForwardReads}, game blocked {independentNativeGateRejects}, other input {independentNativeManualReads}, expired {independentExpiredReads}. {independentInputBlock}");
                 if(independentBacktracking)throw new WalkingRouteException("The checked backtrack became blocked; movement stopped.");
                 if(independentDirectOnly)throw new InvalidOperationException("The short plot-entry step became blocked; stopped without circling the plot.");
@@ -793,10 +805,10 @@ public sealed partial class Plugin
             renewed=false;
             StopIndependentWalk(e.Message,true);
         }
-        catch (Exception e) when ((e is WalkingRouteException or HawthorneBlocked) && CanRerouteVenture())
+        catch (Exception e) when ((e is WalkingRouteException or CrossingBlocked) && CanRerouteVenture())
         {
             renewed=false;
-            RerouteVenture(now,e.Message,shortcut:e is HawthorneBlocked);
+            RerouteVenture(now,e.Message,shortcut:e is CrossingBlocked);
         }
         catch (WalkingRouteException e) when (!independentDirectOnly && independentRouteRetries < MaxRouteRetries &&
             !(estateTrip is { Mode:3, Stage:2, Door:>0, MovementRetries:0 } && fleetRun?.Step==FleetStep.Workshop &&

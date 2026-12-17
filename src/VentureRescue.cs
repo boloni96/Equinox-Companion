@@ -96,29 +96,39 @@ public sealed partial class Plugin
         var actions=ActionManager.Instance();
         if(actions==null || actions->ActionQueued || actions->AnimationLock>0)return true;
         uint action=actions->GetAdjustedActionId(basic);
-        foreach(var enemy in enemies.OrderBy(e=>Vector3.DistanceSquared(e.Position,self.Position)))
+        var selected=Targets.Target?.GameObjectId;
+        string blocked="No eligible action for this job";
+        foreach(var enemy in enemies.OrderByDescending(e=>e.GameObjectId==selected)
+            .ThenBy(e=>Vector3.DistanceSquared(e.Position,self.Position)))
         {
             ulong id=enemy.GameObjectId;
             if(visit.Unconfirmed.Contains(id) || visit.Requests.GetValueOrDefault(id)>=2 ||
                 !VentureUnlockPolicy.CanStrike(run.Request.RescueAttacks,id,visit.Struck,job,action) ||
                 !RescueTarget(visit,enemy,self))continue;
             var target=(NativeObject*)enemy.Address;
-            if(!ActionManager.CanUseActionOnTarget(action,target) ||
-                ActionManager.GetActionInRangeOrLoS(action,(NativeObject*)self.Address,target)!=0 ||
-                actions->GetActionStatus(ActionType.Action,action,id)!=0)continue;
+            var range=ActionManager.GetActionInRangeOrLoS(action,(NativeObject*)self.Address,target);
+            if(range!=0){blocked=$"Range or line of sight ({range})";continue;}
+            if(!ActionManager.CanUseActionOnTarget(action,target)){blocked="The game cannot target this enemy";continue;}
             if(!RescueJournalMatches(visit) || id!=enemy.GameObjectId || !RescueTarget(visit,enemy,self))return true;
+            var attempt=visit.Requests.GetValueOrDefault(id)+1;
+            if(VentureUnlockPolicy.SelectForStrike(id,Targets.Target?.GameObjectId,attempt,visit.Selected))
+            {
+                if(!visit.AtEncounter)StopIndependentWalk("Verified rescue target in range");
+                visit.AtEncounter=true;
+                Targets.Target=enemy;
+                visit.NextStrike=now.AddMilliseconds(250);
+                questToolsStatus="Rescue · checking the selected quest enemy";
+                RecordTravelPrompt("Venture rescue target selected",new{visit.Quest,visit.Enemy,job,action,attempt,
+                    candidates=enemies.Length,completed=visit.Struck.Count,distance=Vector3.Distance(enemy.Position,self.Position)});
+                return true;
+            }
+            if(Targets.Target?.GameObjectId!=id){blocked="Target selection changed";continue;}
+            var status=actions->GetActionStatus(ActionType.Action,action,id);
+            if(status!=0){blocked=$"Action unavailable ({status})";break;}
             if(!visit.AtEncounter)StopIndependentWalk("Verified rescue target in range");
             visit.AtEncounter=true;
             // The local client accepting UseAction is not a hit receipt.
             // Resolve the request on a subsequent tick before any other cast.
-            var attempt=visit.Requests.GetValueOrDefault(id)+1;
-            if(attempt>1 && Targets.Target?.GameObjectId!=id){
-                if(!visit.Retargeted.Add(id)){visit.Unconfirmed.Add(id);continue;}
-                Targets.Target=enemy;
-                visit.NextStrike=now.AddMilliseconds(350);
-                questToolsStatus="Rescue · rechecking the rejected quest target";
-                return true;
-            }
             visit.NextStrike=now.AddSeconds(1);
             visit.PendingStrike=new(id,enemy.CurrentHp,action,now);
             visit.Requests[id]=attempt;
@@ -134,7 +144,13 @@ public sealed partial class Plugin
                 distance=Vector3.Distance(enemy.Position,self.Position)});
             return true;
         }
-        questToolsStatus="Rescue · waiting for range or cooldown";
+        questToolsStatus="Rescue · "+blocked;
+        if(now>=visit.NextRescueDiagnostic)
+        {
+            visit.NextRescueDiagnostic=now.AddSeconds(3);
+            RecordTravelPrompt("Venture rescue action waiting",new{visit.Quest,visit.Enemy,job,action,blocked,
+                eligible=enemies.Length,completed=visit.Struck.Count,unconfirmed=visit.Unconfirmed.Count});
+        }
         return visit.AtEncounter || visit.Fighting;
     }
 }

@@ -11,6 +11,8 @@ public sealed partial class Plugin
     private sealed class NativeAethernetTrip
     {
         public required uint Destination,World;public required ulong Character;public required DateTimeOffset Started;
+        public uint Crystal,SourceTerritory;
+        public ulong CrystalObject;
         public DateTimeOffset Next,InteractionAt;public int Stage,Selections,ApproachAttempt;public bool Teleported;public Vector3 Source;public Vector3? ApproachGoal;
     }
     private NativeAethernetTrip? nativeAethernetTrip;
@@ -33,7 +35,13 @@ public sealed partial class Plugin
             if(Player.ContentId!=trip.Character||Player.CurrentWorld.RowId!=trip.World||Conditions[ConditionFlag.InCombat])throw new InvalidOperationException("Aethernet stopped: character, world or combat state changed.");
             var self=Objects.LocalPlayer;if(self==null)return;
             var sheet=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Aetheryte>();var destination=sheet.GetRow(trip.Destination);
-            if(trip.Selections>0&&Client.TerritoryType==destination.Territory.RowId&&Vector3.Distance(self.Position,trip.Source)>8&&IndependentCrystalPosition(trip.Destination) is {} point&&Vector3.Distance(self.Position,point)<30){StopNativeAethernet("Aethernet arrival confirmed",true);return;}
+            if(trip.Selections>0 && IndependentCrystalPosition(trip.Destination) is {} point &&
+                AethernetRecoveryPolicy.Arrival(Client.TerritoryType,destination.Territory.RowId,
+                    Vector3.Distance(self.Position,point),Client.TerritoryType!=trip.SourceTerritory,Vector3.Distance(self.Position,trip.Source)))
+            {
+                StopNativeAethernet("Aethernet arrival confirmed",true);
+                return;
+            }
             if(trip.Stage==0){
                 if(Conditions[ConditionFlag.Casting]||!NativeTravelMovementReady())return;
                 if(!trip.Teleported && WorkflowWait(now) is {} wait){nativeAethernetStatus=wait;return;}
@@ -57,9 +65,17 @@ public sealed partial class Plugin
                     }
                     nativeAethernetStatus="Approaching aethernet · "+independentWalkStatus;return;
                 }
+                if(AethernetRecoveryPolicy.AtSourceDestination(crystal.BaseId,trip.Destination,Client.TerritoryType,
+                    destination.Territory.RowId,true))
+                {
+                    // Do this before interacting so no town menu can block the caller.
+                    StopNativeAethernet("Already at the requested shard",true);
+                    return;
+                }
                 StopIndependentWalk("At aethernet");var system=TargetSystem.Instance();if(system==null)return;
                 if(Targets.Target?.Address!=crystal.Address){Targets.Target=crystal;return;}
                 RecordTravelPrompt("Aetheryte interaction",new{crystal=crystal.BaseId,distance=Vector3.Distance(self.Position,crystal.Position),trip.ApproachAttempt});
+                trip.Crystal=crystal.BaseId;trip.CrystalObject=crystal.GameObjectId;trip.SourceTerritory=Client.TerritoryType;
                 trip.Source=self.Position;trip.Stage=1;trip.InteractionAt=now;system->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)crystal.Address,false);return;
             }
             var menu=(AddonSelectString*)SellerAddon("SelectString");
@@ -81,8 +97,16 @@ public sealed partial class Plugin
             if(matches.Length!=1)return;
             var callback=matches[0].Callback;if(callback>=agent->Data->AetheryteCount)return;
             var entry=agent->Data->Entries[(int)callback];
-            if(entry.AetheryteId!=trip.Destination||entry.IsLocked||entry.IsUnusable)throw new InvalidOperationException("The selected shard is unavailable or differs from the requested destination.");
-            if(entry.IsCurrent&&trip.Selections==0){StopNativeAethernet("Already at the requested shard",true);return;}
+            var sourceVerified=Client.TerritoryType==trip.SourceTerritory && Vector3.DistanceSquared(self.Position,trip.Source)<4 &&
+                Objects.Any(o=>o.GameObjectId==trip.CrystalObject && o.BaseId==trip.Crystal && o.ObjectKind==ObjectKind.Aetheryte);
+            if(!AethernetRecoveryPolicy.CanSelect(trip.Crystal,trip.Destination,entry.AetheryteId,entry.IsLocked,
+                entry.IsUnusable,entry.IsCurrent,sourceVerified,AethernetUnlocked(trip.Destination)==true))
+            {
+                if(sourceVerified && trip.Selections==0)town->Close(true);
+                throw new InvalidOperationException("Could not verify the requested shard at this aethernet.");
+            }
+            if(entry.IsCurrent)RecordTravelPrompt("Aethernet flag disagrees with source crystal",new{
+                trip.Crystal,trip.SourceTerritory,trip.Destination,expected=destination.Territory.RowId,callback});
             NativeTravelCallback(town,11,(int)callback);trip.Selections++;trip.Stage=3;trip.Next=now.AddSeconds(2);nativeAethernetStatus="Travelling to "+destination.AethernetName.Value.Name.ToString();
         }catch(Exception ex){StopNativeAethernet(ex.Message);}
     }
