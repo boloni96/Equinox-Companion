@@ -54,12 +54,14 @@ public sealed class VentureSupplies
     public Dictionary<string,VenturePurchase> PendingPurchases {get;set;}=[];
     public Dictionary<string,string> PendingFits {get;set;}=[];
     public Dictionary<string,VentureBellResult> BellResults {get;set;}=[];
+    public Dictionary<string,int> RetainerTargets {get;set;}=[];
     public HashSet<string> VentureQuestNeeded {get;set;}=[];
     public Dictionary<string,VentureGearRules> GearRules {get;set;}=[];
     public Dictionary<string,VentureGearBill> GearBills {get;set;}=[];
     public Dictionary<string,VentureGearReport> GearReports {get;set;}=[];
     public VentureSupplies Copy()=>new(){
         Defaults=Defaults, Custom=new(Custom), Locked=new(Locked), Recovering=new(Recovering), BellResults=new(BellResults),
+        RetainerTargets=new(RetainerTargets),
         Protect=new(Protect), Owners=new(Owners), Overrides=new(Overrides), Prepare=new(Prepare),
         ReviewedSingleClassDefaults=ReviewedSingleClassDefaults, HeldStarters=new(HeldStarters),
         Timings=new(Timings), Ledger=Ledger.ToDictionary(x=>x.Key,x=>new List<SupplyRecord>(x.Value)),

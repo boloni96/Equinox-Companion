@@ -54,11 +54,14 @@ public sealed partial class Plugin
     {
         if(hawthorneJumpAt==default && !HawthorneRescue.AtLaunch(p))return false;
         if(!HawthorneRouteActive() || OwnedVentureQuest is not {} visit || !RescueJournalMatches(visit) ||
-            Conditions[ConditionFlag.Unconscious] || Conditions[ConditionFlag.Mounted] || Conditions[ConditionFlag.InDutyQueue] ||
+            Conditions[ConditionFlag.Unconscious] || Conditions[ConditionFlag.InFlight] || Conditions[ConditionFlag.InDutyQueue] ||
             visit.Skip || QuestToolsOtherOperation(true))
             throw new InvalidOperationException("Hawthorne shortcut stopped because the quest or player state changed.");
         if(hawthorneJumpAt==default)
         {
+            // This measured arc is for a jump on foot. Ride to the launch
+            // and recheck the surface after the transition completes.
+            if(WaitForGroundDismount(now)){independentProgressAt=now;return true;}
             var actions=ActionManager.Instance();
             if(visit.JumpSent || actions==null || actions->ActionQueued || actions->AnimationLock>0 ||
                 actions->GetActionStatus(ActionType.GeneralAction,2)!=0)

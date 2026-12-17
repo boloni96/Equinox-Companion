@@ -49,6 +49,23 @@ internal static class VerifiedWalkingOpening
 }
 internal static class WalkingRouteMemory
 {
+    // Keep the existing disk and sample limits. Manual corrections aimed at
+    // an objective survive a busy account's automatic and incidental walks.
+    internal static void Trim(List<RememberedWalkingRoute> routes)
+    {
+        int samples=routes.Sum(r=>r.Points.Length);
+        while(routes.Count>256 || samples>24000)
+        {
+            // Keep a recent working set for new automatic journeys too.
+            int older=Math.Max(0,routes.Count-32);
+            int index=routes.FindIndex(0,older,r=>!r.Manual);
+            if(index<0)index=routes.FindIndex(0,older,r=>r.IntendedGoal==null);
+            if(index<0)index=0;
+            samples-=routes[index].Points.Length;
+            routes.RemoveAt(index);
+        }
+    }
+
     // Split only connections near the obstruction. Other traversed sections
     // remain usable by the route network, including the opposite side.
     public static IEnumerable<RememberedWalkingRoute> Cut(RememberedWalkingRoute route,Vector3 blocked){

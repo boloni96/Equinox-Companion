@@ -42,12 +42,43 @@ public sealed partial class Plugin
     private void RememberIndependentRoute(Vector3[] points){
         StoreWalk(new(independentTerritory,independentGoal,independentRange,points));
     }
+    private void FollowRecordedLeg(Vector3[] path,string label)
+    {
+        independentSearch=null;independentPendingPath=null;independentManualOpening=true;
+        independentPath=recordedLeg=path;recordedLegLabel=label;
+        independentWaypoint=1;independentCheckedWaypoint=-1;independentLastRoutePoints=path.Length;
+        independentLastExpanded=0;independentPlanningSeconds=0;
+        shortTargetCandidate=ShortTargetApproach.CandidateCount;
+        independentPhaseTimer.SetPlanning(false,DateTimeOffset.UtcNow);
+        independentWalkStatus="Following "+label;
+        RecordTravelPrompt(independentWalkStatus,new{run=independentNavigationRun,territory=independentTerritory,
+            points=path.Length,quest=independentQuestId,independentQuestTargetId,
+            start=FollowTravelPosition.From(path[0]),end=FollowTravelPosition.From(path[^1]),
+            goal=FollowTravelPosition.From(independentGoal),retry=ActiveVentureRecovery(independentGoal)?.Attempts??0});
+    }
+    private void ReportRecordedWalkMiss(Vector3 start,float range)
+    {
+        var walks=independentSavedRoutes!.Where(r=>r.Manual && !r.Airborne && r.Territory==independentTerritory).ToArray();
+        var matches=walks.Where(r=>r.IntendedGoal is not {} g || Vector3.DistanceSquared(g,independentGoal)<=4).ToArray();
+        float nearest=matches.SelectMany(r=>r.Points).Select(p=>Vector3.Distance(p,start)).DefaultIfEmpty(-1).Min();
+        float end=matches.Select(r=>Vector3.Distance(r.Points[^1],independentGoal)).DefaultIfEmpty(-1).Min();
+        RecordTravelPrompt("Saved walk lookup",new{run=independentNavigationRun,territory=independentTerritory,
+            quest=independentQuestId,independentQuestTargetId,recordings=walks.Length,matching=matches.Length,
+            nearest,end,range,blocked=independentBlockedTargets.Count,start=FollowTravelPosition.From(start),
+            goal=FollowTravelPosition.From(independentGoal),
+            reason=walks.Length==0?"No manual ground recordings here":matches.Length==0?"Different destination":
+                nearest>10?"No recording within reach":"No safe forward connection to a recorded section"});
+    }
     private void StoreWalk(RememberedWalkingRoute route){
         if(route.Points.Length is <2 or >2048)return;LoadIndependentRoutes();
-        independentSavedRoutes!.RemoveAll(r=>r.Airborne==route.Airborne&&r.Manual==route.Manual&&r.Territory==route.Territory&&Vector3.Distance(r.Goal,route.Goal)<.1f&&Vector3.Distance(r.Points[0],route.Points[0])<2);
+        independentSavedRoutes!.RemoveAll(r=>r.Airborne==route.Airborne&&r.Manual==route.Manual&&r.Territory==route.Territory&&
+            r.IntendedGoal==route.IntendedGoal && Vector3.Distance(r.Goal,route.Goal)<.1f&&Vector3.Distance(r.Points[0],route.Points[0])<2);
         independentSavedRoutes.Add(route);
-        if(independentSavedRoutes.Count>256)independentSavedRoutes.RemoveRange(0,independentSavedRoutes.Count-256);
-        while(independentSavedRoutes.Count>0&&independentSavedRoutes.Sum(r=>r.Points.Length)>24000)independentSavedRoutes.RemoveAt(0);
+        WalkingRouteMemory.Trim(independentSavedRoutes);
+        if(route.Manual && route.IntendedGoal is {} intent)
+            RecordTravelPrompt("Manual route recorded",new{route.Territory,points=route.Points.Length,route.Airborne,
+                start=FollowTravelPosition.From(route.Points[0]),end=FollowTravelPosition.From(route.Points[^1]),
+                goal=FollowTravelPosition.From(intent),retained=independentSavedRoutes.Contains(route)});
         SaveIndependentRoutes();
     }
     private Vector3[]? RecallIndependentPrefix(Vector3 position,Vector3 goal){
@@ -67,8 +98,8 @@ public sealed partial class Plugin
         // persist a speculative planned path as a successfully travelled route.
         var travelled=independentWalkedPoints.Take(Math.Max(0,independentWalkedPoints.Count-2)).ToArray();
         if(travelled.Length>=2)retained.Add(new(independentTerritory,travelled[^1],.25f,travelled));
-        independentSavedRoutes=retained.TakeLast(256).ToList();
-        while(independentSavedRoutes.Count>0&&independentSavedRoutes.Sum(r=>r.Points.Length)>24000)independentSavedRoutes.RemoveAt(0);
+        WalkingRouteMemory.Trim(retained);
+        independentSavedRoutes=retained;
         SaveIndependentRoutes();
         RecordTravelPrompt("Navigation cache section invalidated",new{run=independentNavigationRun,blocked=FollowTravelPosition.From(blocked),retainedRoutes=independentSavedRoutes.Count,observedPointsSaved=travelled.Length});
     }

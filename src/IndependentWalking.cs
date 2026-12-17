@@ -8,6 +8,11 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private DateTimeOffset groundDismountSince, groundDismountNext;
+    private bool independentRide;
+    private uint independentQuestTargetId;
+    private Vector3[]? recordedLeg;
+    private string recordedLegLabel="";
+    private bool OnRecordedLeg=>recordedLeg!=null && independentPath==recordedLeg;
     private unsafe bool WaitForGroundDismount(DateTimeOffset now)
     {
         if(!Conditions[ConditionFlag.Mounted]){
@@ -16,13 +21,14 @@ public sealed partial class Plugin
         }
         independentLease.Revoke();
         independentMoving=false;
-        independentWalkStatus="Dismounting before walking";
+        independentWalkStatus="Dismounting for the next action";
         if(Conditions[ConditionFlag.InFlight] || Conditions[ConditionFlag.Diving])
             throw new InvalidOperationException("Ground approach requires a confirmed landing.");
         if(groundDismountSince==default)groundDismountSince=now;
         if(now-groundDismountSince>TimeSpan.FromSeconds(12))
             throw new InvalidOperationException("The game did not confirm dismounting for the ground approach.");
-        if(now>=groundDismountNext && !Conditions[ConditionFlag.BetweenAreas] && !Conditions[ConditionFlag.BetweenAreas51] &&
+        if(now>=groundDismountNext && !Conditions[ConditionFlag.MountOrOrnamentTransition] &&
+            !Conditions[ConditionFlag.BetweenAreas] && !Conditions[ConditionFlag.BetweenAreas51] &&
             !Conditions[ConditionFlag.InCombat] && !Conditions[ConditionFlag.BoundByDuty] && !Conditions[ConditionFlag.Casting]){
             var action=FFXIVClientStructs.FFXIV.Client.Game.ActionManager.Instance();
             if(action!=null && action->GetActionStatus(FFXIVClientStructs.FFXIV.Client.Game.ActionType.GeneralAction,23)==0)
@@ -211,6 +217,7 @@ public sealed partial class Plugin
     }
     private void StopIndependentWalk(string reason="Stopped",bool resetFailure=false)
     {
+        independentRide=false;independentQuestTargetId=0;recordedLeg=null;
         groundDismountSince=groundDismountNext=default;
         shortTargetCandidate = ShortTargetApproach.CandidateCount;
         independentRetryAt = default;
@@ -256,10 +263,17 @@ public sealed partial class Plugin
         questToolsStatus=$"Trying another route · same objective · attempt {recovery.Attempts+1}";
     }
 
-    private unsafe bool IndependentWalk(Vector3 destination,float range,DateTimeOffset now,bool allowFlight=true,bool preferFlight=false,bool directOnly=false,float directDistance=4,Dalamud.Game.ClientState.Objects.Types.IGameObject? interactionTarget=null,bool geometryOnly=false,bool useInteractionRegion=false,bool objectRangeArrival=false,bool escortWaypoint=false)
+    private unsafe bool IndependentWalk(Vector3 destination,float range,DateTimeOffset now,bool allowFlight=true,bool preferFlight=false,bool directOnly=false,float directDistance=4,Dalamud.Game.ClientState.Objects.Types.IGameObject? interactionTarget=null,bool geometryOnly=false,bool useInteractionRegion=false,bool objectRangeArrival=false,bool escortWaypoint=false,bool keepMount=false,uint questTargetId=0)
     {
         if(NavigationArrivalPending(now)){independentWalkStatus=ArrivalWaitStatus;return false;}
         if(Objects.LocalPlayer is not {} self)return false;
+        bool ride=QuestMountPolicy.Ride(keepMount,directOnly,escortWaypoint);
+        if(ride && Conditions[ConditionFlag.MountOrOrnamentTransition]){
+            independentWalkStatus="Waiting for the mount transition";return false;
+        }
+        if(ride && interactionTarget!=null && Conditions[ConditionFlag.Mounted] &&
+            QuestMountPolicy.AtAction(questNavigationPoint!=null,TargetWithinInteractionRange(interactionTarget),
+                Conditions[ConditionFlag.InFlight]) && WaitForGroundDismount(now))return false;
         if(interactionTarget!=null&&StopAtInteractionTarget(interactionTarget))return true;
         var interactionRegion=(geometryOnly||useInteractionRegion)&&interactionTarget!=null;
         if(interactionRegion){destination=interactionTarget!.Position;range=InteractionLimit(interactionTarget)-.25f;}
@@ -283,7 +297,7 @@ public sealed partial class Plugin
             }
             var rescue=OwnedVentureQuest is {} visit && RescueJournalMatches(visit);
             if(recovery.TryFlight(rescue,Control.CanFly,Conditions[ConditionFlag.InFlight],distance) &&
-                StartIndependentFlight(destination,range,now,true)){
+                StartIndependentFlight(destination,range,now,true,ride)){
                 RecordTravelPrompt("Venture alternate flight",new{run=independentNavigationRun,independentQuestId,independentStep});
                 return false;
             }
@@ -292,11 +306,11 @@ public sealed partial class Plugin
         var requestedFlight=preferFlight&&allowFlight&&distance>12;
         var airborne=Conditions[ConditionFlag.InFlight];
         if(requestedFlight||FlightNavigationPolicy.Prefer(Control.CanFly,allowFlight,airborne,distance)){
-            if(StartIndependentFlight(destination,range,now,requestedFlight))return false;
+            if(StartIndependentFlight(destination,range,now,requestedFlight,ride))return false;
             if(requestedFlight)throw new InvalidOperationException("Quest flight could not start here. Move to open ground and resume.");
         }
         if(Conditions[ConditionFlag.InFlight])throw new InvalidOperationException("No supported landing corridor at this destination; flight remains under your control.");
-        if(WaitForGroundDismount(now))return false;
+        if(!ride && WaitForGroundDismount(now))return false;
         // Geometry can report loaded before support at the teleport landing is queryable.
         // Retry fresh collision reads without sending movement or caching a failed origin.
         if(!directOnly&&!independentCollision.Ground(self.Position,out _)){
@@ -313,6 +327,7 @@ public sealed partial class Plugin
         geometryOnly |= escortWaypoint;
         if(!geometryOnly&&!PrepareNavigationMap(now,self.Position,destination))return false;
         independentEscortWaypoint=escortWaypoint;
+        independentRide=ride;independentQuestTargetId=questTargetId;
         independentGeometryOnly=geometryOnly;independentInteractionRegion=interactionRegion;independentObjectRangeArrival=objectRangeArrival;
         independentLastSearchDiagnostic=null;independentNavigationRun=Guid.NewGuid().ToString("N");independentInputReads=independentInputOverrides=0;
         independentInputYield.Clear();independentInputPaused=false;
@@ -374,36 +389,52 @@ public sealed partial class Plugin
     private bool StartManualOpening(Vector3 start,bool nearby=false)
     {
         LoadIndependentRoutes();
+        recordedLeg=null;
         hawthorneApproach=null;hawthorneJumpAt=default;
         if(!independentFullRoute && !independentDirectOnly && !independentEscortWaypoint && !independentBacktracking)
         {
-            var actor=independentInteractionRegion && independentInteractionTarget!=0
+            var actor=(independentInteractionRegion || independentQuestTargetId!=0) && independentInteractionTarget!=0
                 ? Objects.FirstOrDefault(o=>o.GameObjectId==independentInteractionTarget && o.IsTargetable):null;
-            var limit=actor==null?independentRange:InteractionLimit(actor);
+            var limit=actor==null?RecordedQuestWalk.ApproachRange(independentRange,independentQuestTargetId):InteractionLimit(actor);
             var path=WalkingRouteMemory.CompleteManual(independentSavedRoutes!,independentTerritory,start,
                 independentGoal,limit,IndependentTraversableConnector,independentBlockedTargets,
                 reuseArrivals:OwnedVentureQuest!=null);
-            bool shortcut=false;
+            bool shortcut=false,guild=false,ramp=false;
             if(path==null && HawthorneRouteActive()){
                 path=HawthorneLeg(start);
                 shortcut=path!=null;
             }
-            if(path!=null && (actor==null || InteractionApproachPolicy.WithinDistance(path[^1],actor.Position,limit)) &&
+            if(path==null && independentQuestTargetId!=0){
+                path=RecordedQuestWalk.GuildApproach(independentQuestId,independentQuestTargetId,independentTerritory,
+                    start,independentGoal,limit,IndependentTraversableConnector,independentBlockedTargets);
+                guild=path!=null;
+            }
+            if(path==null && OwnedVentureQuest is {Quest:1433} rescue && RescueJournalMatches(rescue)){
+                path=RecordedQuestWalk.RescueApproach(rescue.Quest,independentTerritory,start,independentGoal,
+                    IndependentTraversableConnector,independentBlockedTargets);
+                ramp=path!=null;
+            }
+            if(path!=null && (shortcut || Vector3.DistanceSquared(start,path[^1])>.25f) &&
+                (actor==null || InteractionApproachPolicy.WithinDistance(path[^1],actor.Position,limit)) &&
                 (!independentObjectRangeArrival || ObjectApproachReached(path[^1],independentGoal,independentRange)) &&
                 (independentInteractionTarget==0 || independentCollision.InteractionVisible(path[^1],independentGoal)))
             {
-                independentSearch=null;independentPendingPath=null;independentManualOpening=true;
-                independentPath=path;independentWaypoint=1;independentCheckedWaypoint=-1;
-                independentLastRoutePoints=path.Length;shortTargetCandidate=ShortTargetApproach.CandidateCount;
-                independentPhaseTimer.SetPlanning(false,DateTimeOffset.UtcNow);
-                independentWalkStatus=shortcut?"Following the Hawthorne Hut shortcut":"Following your recorded walk";
-                RecordTravelPrompt(shortcut?"Following Hawthorne Hut route":"Following complete manual walk",
-                    new{run=independentNavigationRun,territory=independentTerritory,points=path.Length,
-                        start=FollowTravelPosition.From(start),end=FollowTravelPosition.From(path[^1])});
+                FollowRecordedLeg(path,shortcut?"Hawthorne Hut route":guild?"Botanists’ Guild route":ramp?"Limsa rescue ramp":"saved walk");
                 return true;
             }
+            if(independentQuestId!=0 && !independentObjectRangeArrival)
+            {
+                var section=RecordedQuestWalk.Section(independentSavedRoutes!,independentTerritory,start,
+                    independentGoal,IndependentTraversableConnector,independentBlockedTargets);
+                if(section!=null){
+                    FollowRecordedLeg(section,"saved walking section");
+                    return true;
+                }
+                if(!nearby)ReportRecordedWalkMiss(start,limit);
+                return false;
+            }
         }
-        if(ActiveVentureRecovery(independentGoal)!=null)return false;
+        if(independentQuestId!=0)return false;
         var points=WalkingRouteMemory.ManualOpening(independentSavedRoutes!,independentTerritory,start,independentGoal,IndependentTraversableConnector,nearby);
         if(points==null)return false;
         independentManualOpening=true;
@@ -439,8 +470,16 @@ public sealed partial class Plugin
             if(independentNativeExceptions>0)throw new InvalidOperationException("Ground movement callback failed: "+independentInputBlock);
             if(IndependentOtherTravelBusy())throw new InvalidOperationException("Another travel task took control; local walking stopped.");
             if(!Player.IsLoaded||Player.ContentId!=independentCharacter||Client.TerritoryType!=independentTerritory)throw new InvalidOperationException("Navigation stopped: character or territory changed.");
+            if(independentRide && Conditions[ConditionFlag.InFlight] && !Conditions[ConditionFlag.InCombat] &&
+                !Conditions[ConditionFlag.BoundByDuty] && !Conditions[ConditionFlag.BetweenAreas] && !Conditions[ConditionFlag.BetweenAreas51]){
+                StopIndependentWalk("Airborne · rechecking the current quest destination");
+                return;
+            }
             if(Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InFlight])throw new InvalidOperationException("Ground navigation stopped for loading, combat, duty or airborne movement.");
-            if(WaitForGroundDismount(now)){independentProgressAt=now;return;}
+            if(independentRide && (Conditions[ConditionFlag.MountOrOrnamentTransition] || Conditions[ConditionFlag.Casting])){
+                independentWalkStatus="Waiting for the mount or cast";independentProgressAt=now;return;
+            }
+            if(!independentRide && WaitForGroundDismount(now)){independentProgressAt=now;return;}
             // Chat consumes movement-bound letters: do not treat typing as a walk cancellation.
             if(FollowStopTextEntryActive()){
                 independentWalkStatus="Paused · close chat or text input to resume";
@@ -505,6 +544,11 @@ public sealed partial class Plugin
             if(independentSearch!=null&&independentNearbyApproach&&now-independentPlanningSince>TimeSpan.FromSeconds(5))throw new WalkingRouteException($"Nearby approach blocked: no route found within 5 seconds ({independentSearch.Expanded} areas checked). The local approach could not be completed.",true);
             if(independentSearch!=null&&independentReplans>0&&now-independentPlanningSince>TimeSpan.FromSeconds(15))throw new WalkingRouteException("Blocked-route recovery found no alternative within 15 seconds; stopped without continuing to push the corner.");
             if(independentSearch!=null&&independentPhaseTimer.Expired(now))throw new WalkingRouteException("Route calculation timed out after 90 seconds.",true);
+            if(independentSearch!=null && independentPath==null && now-independentPlanningSince>TimeSpan.FromSeconds(8) &&
+                ActiveVentureRecovery(independentGoal)==null && CanRerouteVenture() && Control.CanFly &&
+                OwnedVentureQuest is {MountedFlightTried:false} rescueVisit && RescueJournalMatches(rescueVisit) &&
+                Vector3.DistanceSquared(Objects.LocalPlayer!.Position,independentGoal)>40*40)
+                throw new WalkingRouteException("Rescue path still pending · checking available flight");
             if(!GameWalkingCollision.Available()){independentWalkStatus="Waiting for collision geometry to load";return;}
             if(IndependentMovementWindow()||FollowStopTextEntryActive()||Conditions[ConditionFlag.OccupiedInEvent]||Conditions[ConditionFlag.OccupiedInQuestEvent]||HelperInCutscene()||Conditions[ConditionFlag.Casting]){independentWalkStatus="Paused · close the conversation or wait for the cast";independentInputBlock=independentWalkStatus;independentProgressAt=now;return;}
             var self=Objects.LocalPlayer;if(self==null)return;
@@ -629,6 +673,19 @@ public sealed partial class Plugin
                 independentWalkedPoints.Add(self.Position);RememberIndependentRoute(independentWalkedPoints.ToArray());
                 StopIndependentWalk("Arrived · movement released");independentArrived=true;return;
             }
+            if(OnRecordedLeg && independentQuestId!=0 && independentPath!=hawthorneApproach &&
+                independentWaypoint>=independentPath!.Length-2 && Vector3.DistanceSquared(self.Position,independentPath[^1])<=.16f)
+            {
+                // The end of a recording is not an arrival. Rejoin another
+                // segment before asking the solver about any missing distance.
+                independentPath=recordedLeg=null;independentManualOpening=false;
+                independentProgressAt=independentPlanningSince=now;
+                if(StartManualOpening(self.Position))return;
+                independentSearch=CreateIndependentSearch(self.Position,independentGoal,independentRange);
+                independentPhaseTimer.SetPlanning(true,now);
+                independentWalkStatus="Checking the remaining approach from the saved walk";
+                return;
+            }
             if(independentPath is {Length:>1} walking && independentWaypoint>=walking.Length-2 &&
                 independentPendingPath is {} onward){
                 int join=WalkingSteering.OnwardIndex(self.Position,walking[^1],onward,IndependentTraversableConnector);
@@ -686,7 +743,7 @@ public sealed partial class Plugin
                 if(!independentRecovery.Try(self.Position))throw new WalkingRouteException("Route remained blocked after four replans without sufficient progress; stopped.");
                 var blockedAt=noConnector?WalkingSteering.BoundedTarget(self.Position,independentPath[independentWaypoint]):stalled?Vector3.Lerp(self.Position,target,MathF.Min(1,.6f/MathF.Max(.01f,Vector3.Distance(self.Position,target)))):independentCollision.LastBlockedAt??target;
                 ForgetIndependentRoute(blockedAt);independentPendingPath=null;independentBlockedTargets.Add(blockedAt);
-                if(stalled)independentRecentBlocks.Add(Client.TerritoryType,Player.CurrentWorld.RowId,blockedAt,now);
+                if(stalled || OnRecordedLeg)independentRecentBlocks.Add(Client.TerritoryType,Player.CurrentWorld.RowId,blockedAt,now);
                 RecordNavigationObstruction(self.Position,target,blockedAt,stalled);independentPhaseTimer.SetPlanning(true,now);independentPlanningSince=now;
                 independentManualOpening=false;independentProgressAt=now;
                 if (!independentEscortWaypoint && StartManualOpening(self.Position)) return;
@@ -719,13 +776,17 @@ public sealed partial class Plugin
             // world heading again drifted off that chord and modulated speed.
             independentHeading=heading;independentSteeringAt=now;
             independentSpeed=independentEscortWaypoint?escortPace:1;
+            if(independentRide && Conditions[ConditionFlag.Mounted])
+                independentSpeed=Math.Clamp(Vector3.Distance(self.Position,independentPath[^1])/3,.32f,1);
             var reference=legacy?camera->DirH+MathF.PI:self.Rotation;
             independentAxes=WalkingSteering.HeadingAxes(heading,reference,independentSpeed);
             if(!TryMovementInput(ActivateGroundInput))return;
             // Start the lease AFTER collision work and hook setup, not at frame start.
 
             independentMoving=true;independentLease.Arm(DateTimeOffset.UtcNow);independentPulseUntil=independentLease.Until;renewed=true;
-            independentWalkStatus=independentPositionChanged?$"Walking · point {independentWaypoint}/{independentPath.Length-1}":"Ready to move · waiting for movement confirmation";independentPrevious=self.Position;
+            var movement=independentRide && Conditions[ConditionFlag.Mounted]?"Riding":"Walking";
+            if(OnRecordedLeg)movement+=" · "+recordedLegLabel;
+            independentWalkStatus=independentPositionChanged?$"{movement} · point {independentWaypoint}/{independentPath.Length-1}":"Ready to move · waiting for movement confirmation";independentPrevious=self.Position;
         }
         catch (CollisionGeometryLoadingException e)
         {

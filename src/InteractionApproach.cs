@@ -26,10 +26,13 @@ public sealed partial class Plugin
     {
         if(!TargetWithinInteractionRange(target))return false;
         var id=target!.GameObjectId;var position=Objects.LocalPlayer!.Position;
-        if(independentInteractionTarget==id && independentInteractionRegion && !independentEscortWaypoint &&
+        FinishManualApproach(position,target.Position);
+        if(independentInteractionTarget==id && (independentInteractionRegion ||
+            independentQuestTargetId!=0 && independentQuestTargetId==target.BaseId) && !independentEscortWaypoint &&
             independentTerritory==Client.TerritoryType && independentCharacter==Player.ContentId &&
             (independentSearch!=null || independentPath!=null) && independentWalkedPoints.Count>=2 &&
-            System.Numerics.Vector3.DistanceSquared(target.Position,independentGoal)<=1){
+            System.Numerics.Vector3.DistanceSquared(target.Position,independentGoal)<=1 &&
+            System.Numerics.Vector3.DistanceSquared(position,independentWalkedPoints[^1])<=8.41f){
             independentWalkedPoints.Add(position);
             RememberIndependentRoute(independentWalkedPoints.ToArray());
         }

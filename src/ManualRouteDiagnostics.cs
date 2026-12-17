@@ -101,6 +101,19 @@ public sealed partial class Plugin
     private bool learnedAirborne;
     private Vector3? learnedGoal;
     private DateTimeOffset nextWalkSample, lastWalkSample;
+    private void FinishManualApproach(Vector3 position,Vector3 target)
+    {
+        // The game can open the conversation between two 150 ms samples.
+        // Only append the observed stopping point for this exact approach.
+        if(learnedWalk.Count==0 || learnedAirborne || learnedTerritory!=Client.TerritoryType ||
+            learnedCharacter!=Player.ContentId || learnedWorld!=Player.CurrentWorld.RowId ||
+            learnedGoal is not {} goal || Vector3.DistanceSquared(target,goal)>1 ||
+            DateTimeOffset.UtcNow-lastWalkSample>TimeSpan.FromMilliseconds(500))return;
+        var prev=learnedWalk[^1];
+        if(Vector3.DistanceSquared(prev,position)>8 || MathF.Abs(prev.Y-position.Y)>1.2f)return;
+        if(Vector3.DistanceSquared(prev,position)>.0025f)learnedWalk.Add(position);
+        FinishLearnedWalk();
+    }
     private void FinishLearnedWalk()
     {
         if(learnedWalk.Count>=2 && learnedWalk.Any(p=>Vector3.DistanceSquared(p,learnedWalk[0])>=1))

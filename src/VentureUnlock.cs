@@ -4,6 +4,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
+using FFXIVClientStructs.FFXIV.Client.Game.Control;
 
 namespace EquinoxCompanion;
 
@@ -27,8 +28,12 @@ public sealed partial class Plugin
         public int RescueStep=-1;
         public uint RescueTerritory,RescueNpc,Enemy;
         public Vector3 Marker;
-        public bool JumpSent;
+        public bool JumpSent,MountedFlightTried;
         public readonly HashSet<ulong> Struck=[];
+        public readonly HashSet<ulong> Unconfirmed=[];
+        public readonly HashSet<ulong> Retargeted=[];
+        public readonly Dictionary<ulong,int> Requests=[];
+        public RescueRequest? PendingStrike;
         public DateTimeOffset NextStrike,RescueQuietSince;
     }
 
@@ -325,9 +330,16 @@ public sealed partial class Plugin
             Vector3.DistanceSquared(o.Position,marker)<25*25);
         bool close=Client.TerritoryType==territory && Objects.LocalPlayer is {} local &&
             Vector3.DistanceSquared(local.Position,marker)<=25*25;
+        if(close && !FlightActive && !Conditions[ConditionFlag.InFlight] && Objects.LocalPlayer is {} atRescue &&
+            (visit.AtEncounter || Vector3.DistanceSquared(atRescue.Position,marker)<=16 ||
+             ventureRun?.Request.RescueAttacks==true && Objects.OfType<Dalamud.Game.ClientState.Objects.Types.IBattleNpc>()
+                .Any(e=>RescueTarget(visit,e,atRescue) && Vector3.DistanceSquared(e.Position,atRescue.Position)<=15*15)) &&
+            (Conditions[ConditionFlag.MountOrOrnamentTransition] || WaitForGroundDismount(now)))
+        {
+            questToolsStatus="Dismounting at the rescue";return;
+        }
         if(close && !FlightActive && !Conditions[ConditionFlag.Mounted] &&
-            (visit.AtEncounter || visit.SawFight || visit.Struck.Count>0 || visit.Recovery!=null) &&
-            HandleRescueEnemies(visit,now))
+            !Conditions[ConditionFlag.InFlight] && HandleRescueEnemies(visit,now))
         {
             independentStepSince=now;
             return;
@@ -353,7 +365,19 @@ public sealed partial class Plugin
         {
             questToolsStatus="Navigator · approaching the rescue";
             if(!IndependentQuestTravel(step,territory,now) || Client.TerritoryType!=territory)return;
-            if(!IndependentWalk(marker,.6f,now,allowFlight:false)){questToolsStatus+=" · "+independentWalkStatus;return;}
+            bool airborne=Conditions[ConditionFlag.InFlight];
+            if(!FlightActive && !airborne && !Conditions[ConditionFlag.MountOrOrnamentTransition] &&
+                Objects.LocalPlayer is {} traveller && visit.Recovery==null && !IndependentOtherTravelBusy() &&
+                QuestMountPolicy.CanFlyToRescue(Conditions[ConditionFlag.Mounted],Control.CanFly,RescueJournalMatches(visit),
+                    visit.MountedFlightTried,Vector3.Distance(traveller.Position,marker)))
+            {
+                visit.MountedFlightTried=true;
+                if(StartIndependentFlight(marker,.6f,now,true,true)){
+                    RecordTravelPrompt("Venture mounted rescue flight",new{visit.Quest,territory});
+                    return;
+                }
+            }
+            if(!IndependentWalk(marker,.6f,now,allowFlight:airborne,preferFlight:airborne,keepMount:true)){questToolsStatus+=" · "+independentWalkStatus;return;}
             StopIndependentWalk("Reached the rescue");
             visit.AtEncounter=true;
         }

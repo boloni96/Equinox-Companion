@@ -34,13 +34,37 @@ public sealed partial class Plugin
             Vector3.Distance(enemy.Position,player.Position));
     }
 
-    // The combat branch runs before normal quest travel, which is suspended in
-    // combat. This method never targets by name, changes the selected target,
-    // queues another action or drives the NPC interaction itself.
+    private sealed record RescueRequest(ulong Id,uint Hp,uint Action,DateTimeOffset At)
+    {
+        internal bool InvalidTarget;
+    }
+
+    private bool PendingRescueResponse(VentureQuestVisit visit,DateTimeOffset now)
+    {
+        if(visit.PendingStrike is not {} pending)return false;
+        var actor=Objects.OfType<IBattleNpc>().FirstOrDefault(e=>e.GameObjectId==pending.Id && e.BaseId==visit.Enemy);
+        var requests=visit.Requests.GetValueOrDefault(pending.Id);
+        var result=VentureUnlockPolicy.Receipt(now-pending.At,pending.InvalidTarget,actor!=null,actor?.IsDead==true,
+            pending.Hp,actor?.CurrentHp??0,requests);
+        if(result==RescueReceipt.Wait){
+            questToolsStatus="Rescue · checking the ranged attack result";
+            return true;
+        }
+        visit.PendingStrike=null;
+        if(result==RescueReceipt.Gone || result==RescueReceipt.Damaged)visit.Struck.Add(pending.Id);
+        else if(result==RescueReceipt.Unconfirmed)visit.Unconfirmed.Add(pending.Id);
+        RecordTravelPrompt("Venture rescue result",new{visit.Quest,visit.Enemy,pending.Action,requests,
+            pending.InvalidTarget,result=result.ToString(),before=pending.Hp,after=actor?.CurrentHp});
+        return false;
+    }
+
+    // Keep approaching until the game confirms range and line of sight.
+    // Every request and retry uses the exact live quest actor and journal.
     private unsafe bool HandleRescueEnemies(VentureQuestVisit visit,DateTimeOffset now)
     {
         if(!RescueJournalMatches(visit) || Objects.LocalPlayer is not {} self || self.Address==0 ||
             Vector3.DistanceSquared(self.Position,visit.Marker)>25*25)return false;
+        if(PendingRescueResponse(visit,now))return true;
         var enemies=Objects.OfType<IBattleNpc>().Where(e=>RescueTarget(visit,e,self)).ToArray();
         if(enemies.Length==0)
         {
@@ -50,14 +74,14 @@ public sealed partial class Plugin
             return false;
         }
         visit.RescueQuietSince=default;
-        if(!visit.AtEncounter)StopIndependentWalk("Rescue enemies in range");
-        visit.AtEncounter=true;
         questToolsStatus="Finish the rescue manually · Helper will talk to the NPC";
         if(ventureRun is not {Request.RescueAttacks:true} run || visit.Confirmed ||
-            CurrentSharedCharacter()?.Id!=run.Target.Id || VS.Review.Contains(run.Target.Id))return true;
+            CurrentSharedCharacter()?.Id!=run.Target.Id || VS.Review.Contains(run.Target.Id))
+            return visit.AtEncounter || visit.Fighting;
 
         uint job=self.ClassJob.RowId, basic=VentureUnlockPolicy.RescueAction(job);
-        if(basic==0 || enemies.All(e=>visit.Struck.Contains(e.GameObjectId)))return true;
+        if(basic==0 || enemies.All(e=>visit.Struck.Contains(e.GameObjectId) || visit.Unconfirmed.Contains(e.GameObjectId)))
+            return visit.AtEncounter || visit.Fighting;
         questToolsStatus="Rescue · waiting for a clear ranged attack";
         if(now<visit.NextStrike || self.IsDead || self.CurrentHp==0 || Conditions[ConditionFlag.Unconscious] ||
             Conditions[ConditionFlag.BoundByDuty] || Conditions[ConditionFlag.InDutyQueue] ||
@@ -75,21 +99,42 @@ public sealed partial class Plugin
         foreach(var enemy in enemies.OrderBy(e=>Vector3.DistanceSquared(e.Position,self.Position)))
         {
             ulong id=enemy.GameObjectId;
-            if(!VentureUnlockPolicy.CanStrike(run.Request.RescueAttacks,id,visit.Struck,job,action) ||
+            if(visit.Unconfirmed.Contains(id) || visit.Requests.GetValueOrDefault(id)>=2 ||
+                !VentureUnlockPolicy.CanStrike(run.Request.RescueAttacks,id,visit.Struck,job,action) ||
                 !RescueTarget(visit,enemy,self))continue;
             var target=(NativeObject*)enemy.Address;
             if(!ActionManager.CanUseActionOnTarget(action,target) ||
                 ActionManager.GetActionInRangeOrLoS(action,(NativeObject*)self.Address,target)!=0 ||
                 actions->GetActionStatus(ActionType.Action,action,id)!=0)continue;
-            if(!RescueJournalMatches(visit) || id!=enemy.GameObjectId)return true;
+            if(!RescueJournalMatches(visit) || id!=enemy.GameObjectId || !RescueTarget(visit,enemy,self))return true;
+            if(!visit.AtEncounter)StopIndependentWalk("Verified rescue target in range");
+            visit.AtEncounter=true;
+            // The local client accepting UseAction is not a hit receipt.
+            // Resolve the request on a subsequent tick before any other cast.
+            var attempt=visit.Requests.GetValueOrDefault(id)+1;
+            if(attempt>1 && Targets.Target?.GameObjectId!=id){
+                if(!visit.Retargeted.Add(id)){visit.Unconfirmed.Add(id);continue;}
+                Targets.Target=enemy;
+                visit.NextStrike=now.AddMilliseconds(350);
+                questToolsStatus="Rescue · rechecking the rejected quest target";
+                return true;
+            }
             visit.NextStrike=now.AddSeconds(1);
-            if(!actions->UseAction(ActionType.Action,action,id))return true;
-            visit.Struck.Add(id);
-            questToolsStatus=$"Rescue · ranged attack sent to {visit.Struck.Count} enemies";
-            RecordTravelPrompt("Venture rescue ranged action",new{visit.Quest,visit.Enemy,job,action,count=visit.Struck.Count});
+            visit.PendingStrike=new(id,enemy.CurrentHp,action,now);
+            visit.Requests[id]=attempt;
+            if(!actions->UseAction(ActionType.Action,action,id)){
+                visit.PendingStrike=null;
+                if(attempt>=2)visit.Unconfirmed.Add(id);
+                questToolsStatus="Rescue · action refused by the game";
+                RecordTravelPrompt("Venture rescue action refused",new{visit.Quest,visit.Enemy,job,action,attempt});
+                return true;
+            }
+            questToolsStatus="Rescue · ranged attack requested · checking result";
+            RecordTravelPrompt("Venture rescue ranged action",new{visit.Quest,visit.Enemy,job,action,attempt,
+                distance=Vector3.Distance(enemy.Position,self.Position)});
             return true;
         }
-        questToolsStatus="Rescue · waiting for range or cooldown · finish manually if needed";
-        return true;
+        questToolsStatus="Rescue · waiting for range or cooldown";
+        return visit.AtEncounter || visit.Fighting;
     }
 }

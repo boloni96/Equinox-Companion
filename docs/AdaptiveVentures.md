@@ -14,13 +14,19 @@ Open `/ventures`. The existing Retainers and Planner tabs still control which re
 
 ## Unlock and prepare
 
+**Missing retainers** filters the list to characters with fewer hires than their account target. A row such as **Create 6 retainers** means six more hires would meet the target. **Retainer targets** lets you choose an expected count per account. Auto uses the largest known roster on that account, starting at two. This is an estimate of your preferred count. Companion cannot determine your subscription limit. Unknown rosters and characters with hiring locked stay separate. Hire at a Retainer Vocate, then scan again.
+
 In **Preparation**, choose **Unlock & prepare** to review the characters in the current filter. Hover a character to see which retainers have saved choices and which would get new ones. Clear **Fill blank slots with the recommended classes** to work from your saved choices alone. You can select a locked Miner, Botanist or Fisher in a blank retainer's class list before opening this review.
 
 With recommendations enabled, a roster of ten aims for three combat retainers, three Miners, three Botanists and one Fisher. A pair gets one combat class and one Miner or Botanist. Existing and pending classes count toward those totals. Held choices remain on hold.
 
 Quest Helper resumes **An Ill-conceived Venture** when needed. **Use one ranged attack per rescue enemy** starts checked each time you open the batch review. It applies only to the three city versions of that quest. Helper checks the quest marker, the enemy and the available single-target action. It skips FATE enemies. Turn the option off to handle the fight yourself. If your class has no supported ranged attack or an enemy survives, finish the fight manually. Once combat ends and the rescued NPC is available, Helper interacts and continues the quest.
 
-Navigator can reuse a previously completed walk to the same quest giver. For approaches between levels, it checks for a continuous route along stairs or ramps before following it. If the route to the venture quest giver fails, you can walk into interaction range or accept the quest yourself. Keep the batch running. Once you stop moving and dialogue closes, Helper checks the NPC and journal and resumes the same character. **Stop** still ends the run.
+If the game explicitly rejects a ranged action and the same quest enemy is still eligible with unchanged HP, Helper can retry once. It holds further shots on that enemy when the result is uncertain. The next interaction still needs the rescued NPC and a progress signal.
+
+Navigator can join a saved walk partway through, including during a retry. **Saved route** means it is following a recording and checking the next section as it moves. At the end of a section it looks for another usable stretch before planning the gap. A recorded endpoint never counts as quest completion. If you walk part of the route, release movement to let Helper continue. **Stop** still ends the run.
+
+You can ride during ordinary quest travel. Navigation-only waypoints let you stay mounted. Helper can dismount at an interaction, at the rescue or for an on-foot jump. It can use flight on a long rescue approach when unlocked and permitted.
 
 For the Gridania rescue, Navigator checks the takeoff, arc and landing before jumping from the supported ground near Hawthorne Hut. If the crossing is blocked, it can try flight where unlocked and permitted or search for another ground route. If you cross yourself, it can rejoin the lower trail from your current position.
 

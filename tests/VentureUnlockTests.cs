@@ -55,6 +55,23 @@ internal static class VentureUnlockTests
         sent.Add(7);
         Check(!Shot(7) && Shot(8),"separate enemies with the same row each get one shot");
         Console.WriteLine("PASS rescue quest scope, FATE exclusions, ranged actions and one shot per enemy");
+        RescueReceipt Result(double seconds,bool rejected,uint hp=100,int attempts=1,bool present=true)=>
+            VentureUnlockPolicy.Receipt(TimeSpan.FromSeconds(seconds),rejected,present,hp==0,100,hp,attempts);
+        Check(Result(.42,true)==RescueReceipt.Wait && Result(1.6,true)==RescueReceipt.Retry &&
+            Result(1.6,true,attempts:2)==RescueReceipt.Unconfirmed &&
+            Result(2,true,99)==RescueReceipt.Damaged && Result(2,true,0)==RescueReceipt.Gone &&
+            Result(2,true,present:false)==RescueReceipt.Gone && Result(6,false)==RescueReceipt.Unconfirmed &&
+            Result(1,false)==RescueReceipt.Wait,"retry a confirmed invalid target once and never replay ambiguous results");
+        Console.WriteLine("PASS rescue rejection, delayed damage, disappearance and one retry");
+        int Missing(int rows,int accountMax,int edit=0,VentureBellResult notice=VentureBellResult.Unknown,int hired=0)=>
+            VentureBellPolicy.MissingRetainers(VentureBellPolicy.HiredCount(notice,rows,hired),
+                VentureBellPolicy.RetainerTarget(edit,accountMax));
+        Check(Missing(4,10)==6 && Missing(3,10)==7 && Missing(10,10)==0 && Missing(2,2)==0 &&
+            Missing(2,10,2)==0 && Missing(0,10)==0 && Missing(0,10,notice:VentureBellResult.NoneHired)==10 &&
+            Missing(0,2,notice:VentureBellResult.NoneHired)==2 && Missing(4,10,hired:10)==0 &&
+            Missing(2,10,notice:VentureBellResult.HiringLocked)==0,
+            "per-account hiring targets distinguish unknown, unavailable, none hired, and locked");
+        Console.WriteLine("PASS missing retainers per account, unavailable hires and unscanned characters");
         Check(!VentureUnlockPolicy.CanResume(true,true,true,true,true) &&
             !VentureUnlockPolicy.CanResume(false,false,true,true,true) &&
             !VentureUnlockPolicy.CanResume(false,true,false,false,false) &&

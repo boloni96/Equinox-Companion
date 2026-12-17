@@ -23,6 +23,10 @@ public sealed partial class Plugin
         if(CurrentIndicatorWork(includeWaitingFleet:false) is not {} work)return;
         string text=message.Trim();
         if(text.Length==0)return;
+        if(source=="error toast" && text.TrimEnd('.').Equals("Invalid target",StringComparison.OrdinalIgnoreCase) &&
+            OwnedVentureQuest is {PendingStrike:{} request} &&
+            DateTimeOffset.UtcNow-request.At<TimeSpan.FromSeconds(1.5))
+            request.InvalidTarget=true;
         if(FlightActive){
             localizedCeilingText??=DataManager.GetExcelSheet<LogMessage>().GetRowOrDefault(FlightCeilingMessage)?.Text.ExtractText();
             if(text==localizedCeilingText || text=="Your mount can fly no higher.")

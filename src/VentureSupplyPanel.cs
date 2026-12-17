@@ -16,13 +16,14 @@ public sealed partial class Plugin
     private int supplySource;
     private List<SupplyPiece> supplyView=[];
     private string supplyPageOwner="",supplyAccount="",supplyFilter="";
-    private bool supplyRegulars=true,supplyOnlyMissing;
+    private bool supplyRegulars=true,supplyOnlyMissing,supplyMissingRetainers;
     private int supplyWindow=1;
     private long previewRefresh;
     private void ClearSupplyView()
     {
         supplyDisplay.Clear();prepMembers.Clear();unlockMembers.Clear();prepDraft=new();supplySelection.Clear();supplyView.Clear();
         supplyPageOwner=supplyFilter=supplyAccount="";
+        supplyMissingRetainers=false;
         starterOwner="";starterQuote.Clear();supplyApproved=[];supplyPrices.Clear();supplyPriceRequest=null;previewRefresh=0;
     }
     private SupplyForecast DisplayForecast(string cid,VentureRoster data)
@@ -424,6 +425,16 @@ public sealed partial class Plugin
         var current=CurrentSharedCharacter()?.Id;
         var all=OrderedSharedCharacters(person).OrderByDescending(x=>x.Id==current).ToArray();
         var accounts=all.Select(x=>x.Account).Distinct().ToArray();
+        string AccountKey(SharedCharacter c)=>person.Id+"/"+(string.IsNullOrEmpty(c.AccountId)?c.Account:c.AccountId);
+        int Hired(SharedCharacter c)
+        {
+            var roster=VSnapshot(c.Id);
+            return VentureBellPolicy.HiredCount(VS.BellResults.GetValueOrDefault(c.Id),roster?.Rows.Length??0,roster?.Hired??0);
+        }
+        // Measure across each account before applying the search and regulars filters.
+        var observed=all.GroupBy(AccountKey).ToDictionary(g=>g.Key,g=>g.Max(Hired));
+        int Target(string key)=>VentureBellPolicy.RetainerTarget(VS.RetainerTargets.GetValueOrDefault(key),observed[key]);
+        int Missing(SharedCharacter c)=>VentureBellPolicy.MissingRetainers(Hired(c),Target(AccountKey(c)));
         ImGui.SetNextItemWidth(136);
         if(ImGui.BeginCombo("##account",supplyAccount==""?"All accounts":supplyAccount))
         {
@@ -432,10 +443,46 @@ public sealed partial class Plugin
         }
         SameLineIfFits(150);ImGui.SetNextItemWidth(150);ImGui.InputTextWithHint("##character","Character / World",ref supplyFilter,80);
         ImGui.Checkbox("Regulars only",ref supplyRegulars);SameLineIfFits(190);ImGui.Checkbox("Needs preparation",ref supplyOnlyMissing);
+        SameLineIfFits(166);ImGui.Checkbox("Missing retainers",ref supplyMissingRetainers);
+        SameLineIfFits(142);
+        if(ImGui.SmallButton("Retainer targets"))ImGui.OpenPopup("Retainer targets##hire");
+        if(ImGui.BeginPopup("Retainer targets##hire"))
+        {
+            ImGui.TextUnformatted("Expected retainers per character");
+            ImGui.TextUnformatted("Auto uses the largest known roster on this account, starting at 2.");
+            ImGui.TextUnformatted("These counts are reminders. Hire new retainers at a Retainer Vocate.");
+            ImGui.BeginDisabled(!own);
+            foreach(var account in all.GroupBy(AccountKey))
+            {
+                var key=account.Key;
+                ImGui.PushID(key);
+                var configured=VS.RetainerTargets.GetValueOrDefault(key);
+                ImGui.SetNextItemWidth(104);
+                if(ImGui.BeginCombo("##expected",configured>0?Target(key).ToString():$"Auto ({Target(key)})"))
+                {
+                    for(int i=0;i<=10;i++)
+                        if(ImGui.Selectable(i==0?"Auto":i.ToString(),configured==i)){
+                            if(i==0)VS.RetainerTargets.Remove(key);else VS.RetainerTargets[key]=i;
+                            ventureDirty=true;
+                        }
+                    ImGui.EndCombo();
+                }
+                ImGui.SameLine();ImGui.TextUnformatted(account.First().Account);
+                ImGui.PopID();
+            }
+            ImGui.EndDisabled();
+            ImGui.EndPopup();
+        }
         var group=all.Where(c=>(supplyAccount==""||c.Account==supplyAccount) &&
             (!supplyRegulars || SharedCharacterGrouping.Group(c)=="Regulars") &&
             (c.Name+" "+c.World).Contains(supplyFilter,StringComparison.OrdinalIgnoreCase) &&
-            (!supplyOnlyMissing || VS.Review.Contains(c.Id) || VS.VentureQuestNeeded.Contains(c.Id) || VSnapshot(c.Id) is not {} d || d.Rows.Length==0 || d.Rows.Any(r=>r.Job==0||r.Gear<0))).ToArray();
+            (!supplyMissingRetainers || Missing(c)>0) &&
+            (!supplyOnlyMissing || Missing(c)>0 || VS.Review.Contains(c.Id) || VS.VentureQuestNeeded.Contains(c.Id) || VSnapshot(c.Id) is not {} d || d.Rows.Length==0 || d.Rows.Any(r=>r.Job==0||r.Gear<0))).ToArray();
+        int toHire=group.Sum(Missing);
+        if(toHire>0){
+            int characters=group.Count(c=>Missing(c)>0);
+            ImGui.TextColored(SupplyYellow,$"Create {toHire} more retainer{(toHire==1?"":"s")} for {characters} visible character{(characters==1?"":"s")}");
+        }
         ImGui.BeginDisabled(!own||VentureBusy);
         if(ImGui.SmallButton("Select visible"))foreach(var c in group)prepMembers.Add(c.Id);
         ImGui.SameLine();if(ImGui.SmallButton("Clear"))prepMembers.Clear();
@@ -492,9 +539,13 @@ public sealed partial class Plugin
             string label=bellResult!=""?bellResult:rows.Length==0?"Scan needed":$"{rows.Count(x=>x.Job>0)}/{rows.Length} assigned";
             bool locked=bellResult=="" && VS.VentureQuestNeeded.Contains(c.Id);
             if(locked)label="Unlock Ventures · "+label;
+            int missing=Missing(c);
+            if(missing>0)label=$"Create {missing} retainer{(missing==1?"":"s")} · "+label;
             if(VS.Review.Contains(c.Id))label="Review needed · "+label;
             if(ImGui.TreeNode($"{c.Name} · {c.World} · {label} · {selection.Enabled} enabled###character"))
             {
+                if(missing>0)
+                    ImGui.TextColored(SupplyYellow,$"{Hired(c)}/{Target(AccountKey(c))} hired · {c.Account} · Visit a Retainer Vocate, then scan again.");
                 ImGui.BeginDisabled(!own||VentureBusy);
                 bool include=selection.All;
                 ImGui.BeginDisabled(selection.Eligible==0);

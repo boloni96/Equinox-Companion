@@ -152,13 +152,16 @@ public sealed partial class Plugin
         SupplyObserve(character.Id);
         var old=VSnapshot(character.Id);
         var rows=old?.Rows??[];
+        int hired=old?.Hired??0;
         var manager=RetainerManager.Instance();
         bool bell=Conditions[ConditionFlag.OccupiedSummoningBell];
         if(VS.BellResults.ContainsKey(character.Id) && (!bell || !VisibleFollowAddon("RetainerList")))return null;
         if(manager!=null && manager->IsReady && bell && manager->GetRetainerCount() is >0 and <=10)
         {
+            // Temporarily unavailable retainers still occupy a hired slot.
+            hired=(int)manager->GetRetainerCount();
             List<VentureRetainer> fresh=[];
-            for(uint index=0;index<manager->GetRetainerCount();index++)
+            for(uint index=0;index<hired;index++)
             {
                 var ret=manager->GetRetainerBySortedIndex(index);
                 if(ret==null||ret->RetainerId==0||string.IsNullOrWhiteSpace(ret->NameString))return null;
@@ -174,8 +177,8 @@ public sealed partial class Plugin
             rows=fresh.ToArray();
         }
         else if(bell)return null;
-        if(old!=null && old.Free==free && old.Tokens==tokens && old.Rows.SequenceEqual(rows))return old;
-        var data=new VentureRoster(tokens,free,now.ToUnixTimeSeconds(),rows);
+        if(old!=null && old.Free==free && old.Tokens==tokens && old.Hired==hired && old.Rows.SequenceEqual(rows))return old;
+        var data=new VentureRoster(tokens,free,now.ToUnixTimeSeconds(),rows,hired);
         VentureSet("c/"+character.Id,data);
         return data;
     }

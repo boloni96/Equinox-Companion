@@ -340,7 +340,8 @@ public sealed partial class Plugin
             }
             var range=kind=="WalkTo"?.35f:2.5f;
             if(step.TryGetProperty("StopDistance",out var dist))range=Math.Clamp(dist.GetSingle(),.25f,5);
-            var allowFlight=(!step.TryGetProperty("Mount",out var mountPreference)||mountPreference.ValueKind!=JsonValueKind.False) && (!step.TryGetProperty("Fly",out var flightPreference)||flightPreference.ValueKind!=JsonValueKind.False);
+            var allowMount=!step.TryGetProperty("Mount",out var mountPreference)||mountPreference.ValueKind!=JsonValueKind.False;
+            var allowFlight=allowMount && (!step.TryGetProperty("Fly",out var flightPreference)||flightPreference.ValueKind!=JsonValueKind.False);
             if(followingTorgal&&position is {} escortMarker&&Objects.LocalPlayer is {} player){
                 if(!GameWalkingCollision.Available()){
                     questToolsStatus="Following Torgal · waiting for terrain to load";
@@ -380,9 +381,15 @@ public sealed partial class Plugin
                 var actor=Objects.FirstOrDefault(o=>o.BaseId==id);
                 if(!FollowQuestActor(actor,marker,now))return;
                 NextIndependentStep(now);return;
-            }else if(position is {} goal&&!IndependentWalk(goal,range,now,allowFlight,step.TryGetProperty("Fly",out var requestedFlight)&&requestedFlight.ValueKind==JsonValueKind.True,interactionTarget:targetAction?npc:null,useInteractionRegion:npc!=null&&targetAction)){questToolsStatus+=" · "+independentWalkStatus;return;}
+            }else if(position is {} goal&&!IndependentWalk(goal,range,now,allowFlight,
+                step.TryGetProperty("Fly",out var requestedFlight)&&requestedFlight.ValueKind==JsonValueKind.True,
+                interactionTarget:targetAction?npc:null,useInteractionRegion:npc!=null&&targetAction,
+                keepMount:allowMount,questTargetId:targetAction?id:0)){questToolsStatus+=" · "+independentWalkStatus;return;}
             if(kind is "None" or "WalkTo"){NextIndependentStep(now);return;}
             if(kind=="WaitForNpcAtPosition"){if(npc!=null)NextIndependentStep(now);return;}
+            if(Conditions[ConditionFlag.MountOrOrnamentTransition] || WaitForGroundDismount(now)){
+                questToolsStatus+=" · waiting to dismount at the objective";return;
+            }
             if(eventDuty || kind is "AcceptQuest" or "CompleteQuest" or "Interact"){
                 if(npc==null){questToolsStatus+=" · waiting for target NPC";return;}
                 var system=TargetSystem.Instance();if(system==null)return;

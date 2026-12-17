@@ -30,7 +30,7 @@ public sealed record VenturePlan(VentureStep[] Steps, VentureEnd End, string Ver
 public sealed record VentureOrder(bool Enabled=false,VentureMode Mode=VentureMode.Repeat,string Plan="",string Reset="");
 public sealed record VentureProgress(string Version,int Assigned,uint Last,long Timer);
 public sealed record VentureRetainer(string Id,string Name,int Job,int Level,uint Task,long Return,int Gear=-1,int Gathering=-1,int Perception=-1);
-public sealed record VentureRoster(int Tokens,int Free,long Seen,VentureRetainer[] Rows);
+public sealed record VentureRoster(int Tokens,int Free,long Seen,VentureRetainer[] Rows,int Hired=0);
 public sealed record VentureLog(long At,string Character,string Message,uint Item=0,int Quantity=0);
 public sealed class VentureBook
 {

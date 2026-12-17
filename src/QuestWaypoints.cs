@@ -149,7 +149,8 @@ public sealed partial class Plugin
             if(!IndependentQuestTravel(point.Step,point.Territory,now,target) || Client.TerritoryType!=point.Territory)return;
             bool flight=(!point.Step.TryGetProperty("Mount",out var mount)||mount.ValueKind!=JsonValueKind.False) &&
                 (!point.Step.TryGetProperty("Fly",out var fly)||fly.ValueKind!=JsonValueKind.False);
-            if(!IndependentWalk(where,range,now,allowFlight:flight,interactionTarget:target,useInteractionRegion:target!=null))return;
+            if(!IndependentWalk(where,range,now,allowFlight:flight,interactionTarget:target,useInteractionRegion:target!=null,
+                keepMount:mount.ValueKind!=JsonValueKind.False,questTargetId:id))return;
         }
         StopIndependentQuest("Arrived · "+name+" · continue manually.");
     }

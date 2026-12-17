@@ -65,12 +65,13 @@ public sealed partial class Plugin
         flightCollision.Ceiling=null;Interlocked.Exchange(ref flightCeilingSignal,0);
         checkedFlightAt=default;usingCheckedFlight=false;flightLease.Revoke();independentFlightHook?.Disable();flightPhase="";ClearFlightContinuation();flightSearch=null;flightPath=null;flightRecoveryPoint=null;flightEscapeCount=flightPlanClimbs=0;flightMapRejected=flightUsedMap=false;flightHeading=null;flightManual=flightFailed=false;
     }
-    private unsafe bool StartIndependentFlight(Vector3 goal,float range,DateTimeOffset now,bool requestedFlight){
+    private unsafe bool StartIndependentFlight(Vector3 goal,float range,DateTimeOffset now,bool requestedFlight,bool keepMount=false){
         var self=Objects.LocalPlayer;if(self==null)return false;
         if((!requestedFlight||CollisionRouteSearch.Horizontal(self.Position,goal)<=60)&&
             (!independentCollision.Ground(goal,out var landing)||!flightCollision.Clear(landing+Vector3.UnitY*4,landing)))return false;
         if(!Conditions[ConditionFlag.InFlight]&&!flightCollision.Clear(self.Position,self.Position+Vector3.UnitY*4))return false;
         StopIndependentWalk("Preparing flight");
+        independentRide=keepMount;
         independentNavigationRun=Guid.NewGuid().ToString("N");
         independentGoal=flightGoal=goal;flightLanding=default;flightRange=range;flightCharacter=Player.ContentId;flightTerritory=Client.TerritoryType;
         independentCharacter=flightCharacter;independentTerritory=flightTerritory;independentArrived=false;independentLastWalkFailure=independentWalkFailure="";
@@ -192,7 +193,12 @@ public sealed partial class Plugin
                 if(action->GetActionStatus(ActionType.GeneralAction,23)==0)action->UseAction(ActionType.GeneralAction,23);flightActionAt=now.AddSeconds(2);return;
             }
             if(!Conditions[ConditionFlag.InFlight]){
-                if(flightPhase=="land"&&FlightNavigationPolicy.Arrived(self.Position,flightLanding,1.5f)){flightPhase="dismount";flightActionAt=default;flightActions=0;return;}
+                if(flightPhase=="land"&&FlightNavigationPolicy.Arrived(self.Position,flightLanding,1.5f)){
+                    if(independentRide){
+                        StopIndependentFlight();independentWalkStatus="Landed · checking the remaining approach";return;
+                    }
+                    flightPhase="dismount";flightActionAt=default;flightActions=0;return;
+                }
                 throw new FlightRouteBlocked("Flight ended before the landing point was reached.");
             }
             if(Interlocked.Exchange(ref flightCeilingSignal,0)!=0 && flightPhase is ("cruise" or "plan")){

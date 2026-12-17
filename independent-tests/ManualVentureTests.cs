@@ -60,6 +60,55 @@ internal static class ManualVentureTests
             "launch at the last supported position and reconnect below without the rejected waypoint");
         Console.WriteLine("PASS Hawthorne supported takeoff, translated arc and lower trail rejoin");
         Console.WriteLine("PASS recorded walk replay, partial resume, obstacle checks and Hawthorne rescue crossing");
+        var guild=RecordedQuestWalk.BotanistGoal;
+        Vector3 shard=new(-308.385f,7.0605545f,-175.0074f),stalled=new(-288.4483f,7.651491f,-171.60503f);
+        Vector3 desk=new(-237.11385f,8,-145.86534f);
+        float npcLimit=RecordedQuestWalk.ApproachRange(2.5f,1000294);
+        Check(Vector3.Distance(desk,guild)>2.5f && InteractionApproachPolicy.WithinDistance(desk,guild,npcLimit) &&
+            RecordedQuestWalk.ApproachRange(.6f,0)==.6f,"NPC approach range never widens a combat marker");
+        Vector3[]? Guild(Vector3 from)=>RecordedQuestWalk.GuildApproach(193,1000294,133,from,guild,npcLimit,Clear,[]);
+        var onward=Guild(stalled);
+        Check(Guild(shard) is {Length:>60} && onward is {Length:>40} && onward.All(pt=>pt.X>=-289) &&
+            onward.Min(pt=>pt.Y)<6.1f && Vector3.Distance(onward[^1],guild)<2.5f &&
+            onward.Zip(onward.Skip(1)).All(pair=>Clear(pair.First,pair.Second)) &&
+            Guild(stalled+Vector3.UnitY*4)==null &&
+            RecordedQuestWalk.GuildApproach(193,1000294,133,stalled,guild,npcLimit,Clear,[new(-239.57f,5.99f,-162.27f)])==null &&
+            RecordedQuestWalk.GuildApproach(193,1000294,133,stalled,guild,npcLimit,(_,_)=>false,[])==null &&
+            RecordedQuestWalk.GuildApproach(193,1000295,133,stalled,guild,npcLimit,Clear,[])==null,
+            "replay from either the shard or the stopped position, respecting floors, collision and actor identity");
+        var partial=new RememberedWalkingRoute(133,p[36],.25f,p[..37],true,false,p[105]);
+        var resume=partial with {Points=p[39..96],Goal=p[95]};
+        var segments=new[]{partial,resume};
+        Vector3[]? Follow(Vector3 pos)=>RecordedQuestWalk.Section(segments,133,pos,p[105],Clear,[]);
+        Check(Follow(p[1])?[^1]==p[36] && Follow(p[36])?[^1]==p[95] && Follow(p[63])?[1]==p[64] &&
+            Follow(p[95])==null && Follow(p[1]+Vector3.UnitY*4)==null &&
+            RecordedQuestWalk.Section(segments,133,p[36],p[105],(_,_)=>false,[])==null &&
+            RecordedQuestWalk.Section(segments,133,p[36],p[105],Clear,[p[38]])==null &&
+            RecordedQuestWalk.Section([resume with{Airborne=true}],133,p[39],p[105],Clear,[])==null &&
+            RecordedQuestWalk.Section(segments,133,p[1],p[99],Clear,[])==null,
+            "follow beyond 12 samples, join a different recording and stop at a real gap without returning to the start");
+        var memory=new List<RememberedWalkingRoute>{partial};
+        memory.AddRange(Enumerable.Repeat(partial with{Manual=false,IntendedGoal=null},300));
+        WalkingRouteMemory.Trim(memory);
+        Check(memory.Count==256 && memory.Contains(partial),"automatic walks retain manually taught quest routes");
+        Console.WriteLine("PASS recorded Botanist approach, interrupted sections and full route cache");
+        var ramp=RecordedQuestWalk.RescueApproach(1433,138,new(260.50848f,-22.75f,212.88539f),
+            RecordedQuestWalk.LimsaGoal,Clear,[]);
+        Check(ramp is {Length:>55} && ramp[^1].X<215 && ramp.Min(pt=>pt.Y)<-24.9f &&
+            Vector3.Distance(ramp[^1],RecordedQuestWalk.LimsaGoal)>100 &&
+            RecordedQuestWalk.RescueApproach(1433,138,ramp[^1],RecordedQuestWalk.LimsaGoal,Clear,[])==null &&
+            RecordedQuestWalk.RescueApproach(1432,138,ramp[0],RecordedQuestWalk.LimsaGoal,Clear,[])==null,
+            "the Limsa ramp ends at the lower road and cannot complete the rescue");
+        Check(QuestMountPolicy.Ride(true,false,false) && !QuestMountPolicy.Ride(false,false,false) &&
+            !QuestMountPolicy.Ride(true,false,true) && !QuestMountPolicy.Ride(true,true,false) &&
+            QuestMountPolicy.AtAction(false,true,false) && !QuestMountPolicy.AtAction(true,true,false) &&
+            !QuestMountPolicy.AtAction(false,false,false) && !QuestMountPolicy.AtAction(false,true,true) &&
+            QuestMountPolicy.CanFlyToRescue(true,true,true,false,116) &&
+            !QuestMountPolicy.CanFlyToRescue(true,false,true,false,116) &&
+            !QuestMountPolicy.CanFlyToRescue(true,true,true,true,116) &&
+            !QuestMountPolicy.CanFlyToRescue(true,true,false,false,116),
+            "keep the mount between waypoints, only use verified rescue flight, never dismount in flight");
+        Console.WriteLine("PASS mounted navigation, rescue flight and Limsa ramp");
         Vector3 plaza=new(29.32126f,1.2f,22.86718f),offer=new(29.19043f,-1.41232f,52.65881f);
         // The report has an upper plaza at 1.2 and a street at -2.8 directly
         // below. This synthetic ramp is deliberately off the straight line.

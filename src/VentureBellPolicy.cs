@@ -6,6 +6,7 @@ public enum VentureBellResult { Unknown, NoneHired, HiringLocked }
 internal enum VentureAccess { Unknown, Locked, Unlocked }
 internal enum VentureContinuation { Continue, Wait, Submarines }
 internal enum VentureUnlockNext { Wait, StartHelper, Pause, Prepare }
+internal enum RescueReceipt { Wait, Gone, Damaged, Retry, Unconfirmed }
 
 internal static class VentureUnlockPolicy
 {
@@ -91,6 +92,18 @@ internal static class VentureUnlockPolicy
     internal static bool CanResume(bool fighting,bool npcPresent,bool sawFight,bool changed,bool confirmed)=>
         !fighting && npcPresent && (sawFight || changed || confirmed);
 
+    // A successful request can still be rejected by the server. Permit one
+    // retry only on an explicit rejection with unchanged HP on the same actor.
+    internal static RescueReceipt Receipt(TimeSpan elapsed,bool rejected,bool present,bool dead,
+        uint before,uint hp,int requests)
+    {
+        if(!present || dead || hp==0)return RescueReceipt.Gone;
+        if(hp<before)return RescueReceipt.Damaged;
+        if(rejected && elapsed.TotalSeconds>=1.5)
+            return requests==1 && hp==before ? RescueReceipt.Retry : RescueReceipt.Unconfirmed;
+        return elapsed.TotalSeconds>=6 ? RescueReceipt.Unconfirmed : RescueReceipt.Wait;
+    }
+
     internal static string Summary(int planned,int unlocked,int already,int checkedAtBell,int skipped,
         int assignments,int held)
     {
@@ -104,6 +117,16 @@ internal static class VentureUnlockPolicy
 
 internal static class VentureBellPolicy
 {
+    internal static int RetainerTarget(int configured,int observed)=>
+        configured is >=1 and <=10 ? configured : Math.Clamp(observed,2,10);
+
+    internal static int HiredCount(VentureBellResult result,int rows,int hired)=>
+        result==VentureBellResult.NoneHired ? 0 :
+        result==VentureBellResult.HiringLocked || Math.Max(rows,hired) is <=0 or >10 ? -1 : Math.Max(rows,hired);
+
+    internal static int MissingRetainers(int hired,int target)=>
+        hired<0 || target is <1 or >10 ? 0 : Math.Max(0,target-hired);
+
     internal static string SwitchStatus(string target,string world,bool returning,string? live,string? failure)
     {
         if(!string.IsNullOrWhiteSpace(failure))return target+" · "+failure;

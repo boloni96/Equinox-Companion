@@ -22,7 +22,9 @@ public sealed partial class Plugin
             else if(!GameWalkingCollision.Available()){navigationPhase="Reading geometry";tone="waiting";}
             else if(independentSearch!=null){navigationPhase="Calculating";tone="waiting";}
             else if(!independentMoving){navigationPhase="Paused";tone="waiting";}
-            else navigationPhase=independentPositionChanged?"Walking":"Ready to move";
+            else if(OnRecordedLeg)navigationPhase="Saved route";
+            else navigationPhase=independentPositionChanged?
+                (independentRide && Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.Mounted]?"Riding":"Walking"):"Ready to move";
             navigationDetail=independentWalkStatus;
         }
         else if(independentLastWalkFailure.Length>0){navigationPhase="Stopped";navigationDetail=independentLastWalkFailure;tone="error";}
