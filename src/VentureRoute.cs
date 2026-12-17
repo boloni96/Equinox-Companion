@@ -13,7 +13,8 @@ public sealed partial class Plugin
     private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery }
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
-        bool RescueAttacks=false,bool RainOfDeath=false,Dictionary<string,VentureStarterReview>? StarterReviews=null);
+        bool RescueAttacks=false,bool RainOfDeath=false,Dictionary<string,VentureStarterReview>? StarterReviews=null,
+        Dictionary<string,int>? PriorStarters=null);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -82,6 +83,7 @@ public sealed partial class Plugin
         public (uint Hand,uint Source,int Held,int Bag,int Slot)? StarterSample;
         public readonly HashSet<string> RefreshedStarters=[];
         public uint Starter;
+        public EquipmentVisit? Equipment;
 
         public void Go(VStage stage,DateTimeOffset now,int seconds=30)
         {
@@ -188,11 +190,15 @@ public sealed partial class Plugin
         if(atBell && !VisibleFollowAddon("RetainerList"))return;
         var targets=members.DistinctBy(x=>x.Id).ToArray();
         var reviews=new Dictionary<string,VentureStarterReview>();
+        var priorStarters=new Dictionary<string,int>();
         if(action==SupplyAction.Prepare)
             foreach(var c in targets)
+            {
+                foreach(var (key,job) in PriorStarterChoices(c))priorStarters[key]=job;
                 if(StarterReviewFor(c) is {} review)reviews[c.Id]=review;
+            }
         ventureRequest=new(++ventureRevision,current.Id,person.Id,targets.Select(x=>x.Id).ToArray(),atBell,watch,joint,
-            action,unlock,classPlans,unlock && rescueAttacks,unlock && rescueAttacks && rainOfDeath,reviews);
+            action,unlock,classPlans,unlock && rescueAttacks,unlock && rescueAttacks && rainOfDeath,reviews,priorStarters);
         venturePoll=default;
         ventureStatus="Checking paired venture plans…";
     }
@@ -394,6 +400,11 @@ public sealed partial class Plugin
         if(run.Stage==VStage.Unlock){TickVentureUnlock(run,now);return;}
         if(now>run.Deadline)
         {
+            if(run.Equipment is {} visit)
+            {
+                StopVentures(visit.Row.Name+" · gear check timed out during "+visit.Phase+" · "+ventureStatus,true);
+                return;
+            }
             if(run.Stage==VStage.Gear || run.Gear.Moving!=null){StopVentures("Gear action timed out · check the last action before retrying",true);return;}
             if(run.Stage==VStage.Supplies){StopVentures("Supply timeout · "+ventureStatus+" · inspect the game window before restarting.",true);return;}
             if(run.Stage is VStage.Walk or VStage.Open && run.Location<2 && !run.Request.AtBell){NextBell("Bell could not be reached");return;}
@@ -426,6 +437,12 @@ public sealed partial class Plugin
             return;
         }
         if(run.Owner!=Player.ContentId){StopVentures("Character changed outside the run.",true);return;}
+        if(run.Equipment is {} equipment)
+        {
+            if(current.Id!=target.Id)throw new InvalidOperationException("Character changed during equipment verification.");
+            TickEquipment(run,equipment,now);
+            return;
+        }
         if(run.Stage==VStage.Gear)
         {
             if(current.Id!=target.Id){StopVentures("Character changed during a gear visit.",true);return;}

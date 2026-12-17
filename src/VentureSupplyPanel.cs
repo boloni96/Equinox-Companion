@@ -514,6 +514,8 @@ public sealed partial class Plugin
                 ImGui.TextWrapped(c.Name+" · venture quest required · skipped if still locked");
             foreach(var c in ready.Where(CanCheckStarter))
                 ImGui.TextWrapped(c.Name+" · "+StarterReviewText(c));
+            if(ready.Any(c=>!CanCheckStarter(c) && PriorStarterChoices(c).Count>0))
+                ImGui.TextWrapped("Previously confirmed level-one starters will be checked again. Empty main hands can use matching owned gear.");
             foreach(var c in ready.Where(c=>!CanCheckStarter(c) && GearRules(c.Id).Auto && !VS.VentureQuestNeeded.Contains(c.Id)))
                 ImGui.TextWrapped(CanCheckPurchase(c)?c.Name+" · verify vendor purchase first":
                     VS.Review.Contains(c.Id)?c.Name+" · owned gear only · no purchases or class changes":

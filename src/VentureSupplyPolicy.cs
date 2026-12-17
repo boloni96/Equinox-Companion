@@ -19,33 +19,81 @@ internal readonly record struct QuickPerformance(int Rated,int Value,int Unrated
     internal bool CoversCost=>Value>400L*Rated;
 }
 public sealed record VentureStarterMove(string Owner,string Retainer,int Job,uint Item,int Bag,ushort Slot,
-    int Before,int Attempts,long At);
+    int Before,int Attempts,long At,bool GearWindow=false);
 internal enum StarterOutcome { Wait, Verified, Reopen, Retry, Hold }
+internal enum EquipmentReceipt { Wait, Verified, Unchanged, Conflict }
+internal static class VentureEquipmentPolicy
+{
+    internal static EquipmentReceipt Receipt(bool reselected,bool busy,bool stable,bool mainHasItem,
+        int destination,uint replacement,uint old,int before,uint worn,uint source,int held)
+    {
+        if(!reselected || busy || !stable || held<0)return EquipmentReceipt.Wait;
+        if(replacement==0 || before<=0 || old==replacement || destination is <0 or >12 or 5 ||
+            destination==0 && mainHasItem!=(worn!=0))return EquipmentReceipt.Conflict;
+        if(worn==replacement && source==old && held==before-1)return EquipmentReceipt.Verified;
+        if(worn==old && source==replacement && held==before)return EquipmentReceipt.Unchanged;
+        return EquipmentReceipt.Conflict;
+    }
+    internal static int EquipIndex(IReadOnlyList<string> labels,string equip,uint disabled,uint submenus)
+    {
+        if(string.IsNullOrWhiteSpace(equip) || labels.Count is 0 or >32)return -1;
+        int index=-1;
+        for(int i=0;i<labels.Count;i++)
+        {
+            if(labels[i]!=equip)continue;
+            if(index!=-1 || ((disabled|submenus)&(1u<<i))!=0)return -1;
+            index=i;
+        }
+        return index;
+    }
+}
 internal sealed record VentureStarterReview(string Owner,string Key,int Job,VentureClassChoice[] Remaining);
 
 internal static class VentureStarterPolicy
 {
+    internal static int AssignedJob(VentureSupplies state,string cid,VentureRetainer row)
+    {
+        string key=cid+"/"+row.Id;
+        return row.Level==1 && row.Job>0 && row.Task==0 && !state.HeldStarters.ContainsKey(key) &&
+            !state.Prepare.ContainsKey(key) && VentureSupplyPolicy.StarterJobs.Contains(row.Job) &&
+            VentureSupplyPolicy.Cap(state.Owners.GetValueOrDefault(cid),row.Job)>0 ? row.Job:0;
+    }
+
+    internal static int ReviewJob(VentureSupplies state,string cid,VentureRetainer row)=>
+        state.Prepare.GetValueOrDefault(cid+"/"+row.Id,AssignedJob(state,cid,row));
+
+    // Older releases tried moving the item without opening the gear window.
+    // A relog can reorder the Armoury Chest. Rebind only a unique, still-owned
+    // unprotected starter after the same empty hand has been checked again.
+    internal static bool Rebind(VentureStarterMove move,bool reopened,uint hand,int held,int eligible)=>
+        !move.GearWindow && reopened && hand==0 && move.Before==1 && held==1 && eligible==1;
+
     // Freeze the saved, unlocked assignments when the user starts the batch.
     // The interrupted retainer is verified separately before any class choice.
     internal static VentureStarterReview Review(VentureSupplies state,string cid,string owner,
-        VentureRetainer[] rows,VentureRetainer first)
+        VentureRetainer[] rows,VentureRetainer first,IReadOnlyDictionary<string,int>? prior=null)
     {
         string key=cid+"/"+first.Id;
         var levels=state.Owners.GetValueOrDefault(cid);
         var remaining=VentureSupplyPolicy.UnlockChoices(state,cid,rows,0,false)
             .Where(x=>x.Key!=key && !x.Suggested && VentureSupplyPolicy.Cap(levels,x.Job)>0).ToArray();
-        return new(owner,key,state.Prepare.GetValueOrDefault(key),remaining);
+        if(prior!=null)
+            remaining=[..remaining,..rows.Where(r=>r.Id!=first.Id && AssignedJob(state,cid,r)>0 &&
+                prior.GetValueOrDefault(cid+"/"+r.Id)==r.Job).Select(r=>new VentureClassChoice(cid+"/"+r.Id,r.Job,false))];
+        return new(owner,key,ReviewJob(state,cid,first),remaining);
     }
 
     internal static bool MayContinue(VentureSupplies state,string cid,string owner,VentureStarterReview? review,
-        VentureRetainer row,int job,bool verified,bool refreshing)
+        VentureRetainer row,int job,bool verified,bool refreshing,bool priorAssignment=false)
     {
         string key=cid+"/"+row.Id;
         return verified && review!=null && owner==review.Owner && key!=review.Key &&
             !state.Review.Contains(cid) && !state.PendingStarters.ContainsKey(cid) &&
             !state.PendingPurchases.ContainsKey(cid) && !state.PendingFits.ContainsKey(cid) &&
-            row.Task==0 && (row.Job==0 || refreshing && row.Job==job) && !state.HeldStarters.ContainsKey(key) &&
-            state.Prepare.GetValueOrDefault(key)==job && VentureSupplyPolicy.Cap(state.Owners.GetValueOrDefault(cid),job)>0 &&
+            row.Task==0 && !state.HeldStarters.ContainsKey(key) && job>0 &&
+            (priorAssignment ? AssignedJob(state,cid,row)==job :
+                (row.Job==0 || refreshing && row.Job==job) && state.Prepare.GetValueOrDefault(key)==job) &&
+            VentureSupplyPolicy.Cap(state.Owners.GetValueOrDefault(cid),job)>0 &&
             review.Remaining.Any(x=>x.Key==key && !x.Suggested && x.Job==job);
     }
 
@@ -56,7 +104,7 @@ internal static class VentureStarterPolicy
         if(!state.Review.Contains(cid) || state.PendingPurchases.ContainsKey(cid) || state.VendorReviews.Contains(cid) ||
             state.PendingFits.ContainsKey(cid) || state.HeldStarters.ContainsKey(key) ||
             !ulong.TryParse(owner,out var character) || character==0 || !ulong.TryParse(row.Id,out var id) || id==0 ||
-            string.IsNullOrWhiteSpace(row.Name) || state.Prepare.GetValueOrDefault(key)!=job ||
+            string.IsNullOrWhiteSpace(row.Name) || ReviewJob(state,cid,row)!=job ||
             row.Job!=0 && row.Job!=job || item==0 || VentureSupplyPolicy.Starter(job).Item!=item)return false;
         if(state.PendingStarters.TryGetValue(cid,out var move))
             return move.Owner==owner && move.Retainer==row.Id && move.Item==item && move.Job==job &&

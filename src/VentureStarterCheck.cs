@@ -11,7 +11,7 @@ public sealed partial class Plugin
         VentureRetainer? match=null;
         foreach(var row in rows)
         {
-            var job=VS.Prepare.GetValueOrDefault(VK(cid,row));
+            var job=VentureStarterPolicy.ReviewJob(VS,cid,row);
             uint item=VentureSupplyPolicy.Starter(job).Item;
             if(item==0 || !VentureStarterPolicy.Matches(VS,cid,owner.ContentId,row,job,item,SearchItemName(item)))continue;
             if(match!=null)return null;
@@ -23,9 +23,34 @@ public sealed partial class Plugin
         VSnapshot(owner.Id) is {} data && PendingStarterRow(owner,data.Rows)!=null;
     private bool CanCheckPreparation(SharedCharacter owner)=>CanCheckPurchase(owner) || CanCheckStarter(owner);
 
+    // Capture the previous report before the new gear scan replaces it.
+    // A previous success is a reason to inspect an empty hand, never a reason
+    // to replace equipment, buy anything, or change an existing class.
+    private Dictionary<string,int> PriorStarterChoices(SharedCharacter c)
+    {
+        Dictionary<string,int> result=[];
+        if(VSnapshot(c.Id) is not {} data || !VS.GearReports.TryGetValue(c.Id,out var report))return result;
+        foreach(var row in data.Rows)
+        {
+            int job=VentureStarterPolicy.AssignedJob(VS,c.Id,row);
+            if(job==0)continue;
+            var item=VentureSupplyPolicy.Starter(job).Item;
+            if(item!=0 && report.Lines.Contains($"{row.Name} · {VentureJob(job)} · {SearchItemName(item)} · starter equipped and verified"))
+                result[VK(c.Id,row)]=job;
+        }
+        return result;
+    }
+    private int RunStarterJob(VRun run,VentureRetainer row)
+    {
+        var cid=run.Target.Id;
+        string key=VK(cid,row);
+        if(VS.Prepare.TryGetValue(key,out var job))return job;
+        if(run.StarterOnly && run.ReviewPlan?.Key==key)return VentureStarterPolicy.ReviewJob(VS,cid,row);
+        return run.Request.PriorStarters?.GetValueOrDefault(key)==row.Job ? VentureStarterPolicy.AssignedJob(VS,cid,row):0;
+    }
     private VentureStarterReview? StarterReviewFor(SharedCharacter c)=>
         VS.Review.Contains(c.Id) && VSnapshot(c.Id) is {} data && PendingStarterRow(c,data.Rows) is {} first
-            ?VentureStarterPolicy.Review(VS,c.Id,c.ContentId,data.Rows,first):null;
+            ?VentureStarterPolicy.Review(VS,c.Id,c.ContentId,data.Rows,first,PriorStarterChoices(c)):null;
 
     private string StarterReviewText(SharedCharacter c)
     {
@@ -33,7 +58,7 @@ public sealed partial class Plugin
         if(StarterReviewFor(c) is not {Remaining.Length:>0} review || VSnapshot(c.Id) is not {} data)
             return check+" · owned item only";
         var names=review.Remaining.Select(x=>data.Rows.First(r=>VK(c.Id,r)==x.Key).Name+" · "+VentureJob(x.Job));
-        return check+", then finish saved classes with owned gear only. No shopping.\n"+string.Join("\n",names);
+        return check+", then check earlier equips and finish saved classes with owned gear only. No shopping.\n"+string.Join("\n",names);
     }
 
     private void LeaveStarterCheck(VRun run,DateTimeOffset now)
@@ -52,7 +77,7 @@ public sealed partial class Plugin
     {
         var cid=run.Target.Id;
         var row=PendingStarterRow(run.Target,roster.Rows);
-        int job=row==null?0:VS.Prepare.GetValueOrDefault(VK(cid,row));
+        int job=row==null?0:VentureStarterPolicy.ReviewJob(VS,cid,row);
         if(row==null || row.Job!=job || row.Task!=0 || row.Level<1 ||
             run.StarterOnly && !run.StarterVerified && (run.ReviewPlan is not {} plan ||
                 plan.Owner!=run.Target.ContentId || plan.Key!=VK(cid,row) || plan.Job!=job) ||
@@ -132,7 +157,8 @@ public sealed partial class Plugin
         if(held<0)return;
         var eligible=StarterSlots(item);
         var (bag,slot)=eligible.FirstOrDefault();
-        if(prior!=null){bag=(InventoryType)prior.Bag;slot=prior.Slot;}
+        bool rebind=prior!=null && VentureStarterPolicy.Rebind(prior,run.RecheckingStarter,hand,held,eligible.Count);
+        if(prior!=null && !rebind){bag=(InventoryType)prior.Bag;slot=prior.Slot;}
         uint source=0;
         if(prior!=null || eligible.Count!=0)
         {
@@ -152,6 +178,12 @@ public sealed partial class Plugin
             return;
         }
         if(now-run.StarterStableSince<TimeSpan.FromMilliseconds(550))return;
+        uint label=EquipmentMenu(run.Retainer);
+        if(label==0 || (label==2389)!=(hand==0))
+        {
+            ventureStatus=run.Row.Name+" · waiting for the menu and main hand to agree";
+            return;
+        }
         bool available=source==item && eligible.Contains((bag,slot)) && held>0;
         if(prior!=null)
         {
@@ -165,7 +197,10 @@ public sealed partial class Plugin
                 run.Go(VStage.Close,now);
                 return;
             }
-            if(outcome!=StarterOutcome.Retry){HoldStarter(run,now,"equipment or source could not be verified");return;}
+            bool previousMenu=!prior.GearWindow && run.RecheckingStarter && available && hand==0 &&
+                held==prior.Before && (rebind || prior.Bag==(int)bag && prior.Slot==slot);
+            if(outcome!=StarterOutcome.Retry && !previousMenu)
+            {HoldStarter(run,now,"equipment or source could not be verified");return;}
         }
         else if(hand!=0)
         {
@@ -180,17 +215,7 @@ public sealed partial class Plugin
             if(pending){HoldStarter(run,now,"the original item is unavailable or protected");return;}
             throw new InvalidOperationException("Starting item no longer available.");
         }
-        // The only retry is on a fresh selection with both ends unchanged.
-        // Save the evidence before submitting and never infer success from the return code.
-        int attempt=prior==null?(pending?2:1):prior.Attempts+1;
-        if(!pending)VS.BeginReview(cid,$"Equip {SearchItemName(item)} on {run.Row.Name}");
-        VS.PendingStarters[cid]=new(Player.ContentId.ToString(),run.Row.Id,job,item,(int)bag,slot,held,attempt,now.ToUnixTimeSeconds());
-        run.PrepStage=4;run.StarterSample=null;
-        run.Deadline=now.AddSeconds(25);
-        ventureDirty=true;
-        SaveConfiguration();
-        int result=inv->MoveItemSlot(bag,slot,InventoryType.RetainerEquippedItems,0);
-        ventureStatus=run.Row.Name+" · verifying "+SearchItemName(item);
-        RecordTravelPrompt("Venture starter move",new{run.Retainer,job,item,bag=(int)bag,slot,held,attempt,result});
+        int attempt=prior is {GearWindow:true}?prior.Attempts+1:1;
+        StartEquipment(run,new(run.Row,job,bag,slot,item,held,attempt,null,now),now);
     }
 }

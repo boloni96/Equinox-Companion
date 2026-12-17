@@ -170,20 +170,8 @@ public sealed partial class Plugin
             (b.OwnedOnly ? change.Buy || !VS.CanFitOwned(cid) : VS.Review.Contains(cid)) ||
             offer.TwoHand && target->Items[1].ItemId!=0)
             throw new InvalidOperationException("Gear or protection changed. Check "+row.Name+" before continuing.");
-        (b.Bag,b.Slot)=slots[0];
-        // A single swap keeps the old piece. Require receipts at both ends before another move.
-        b.Moving=change;
-        var action=$"Equip {SearchItemName(offer.Item)} on {row.Name}";
-        if(b.OwnedOnly)
-        {
-            VS.BeginOwnedFit(cid,action);
-            ventureDirty=true;
-            SaveConfiguration();
-        }
-        else SupplyPending(cid,action);
-        b.Changed=now;
-        run.Deadline=now.AddSeconds(35);
-        inv->MoveItemSlot(b.Bag,b.Slot,InventoryType.RetainerEquippedItems,(ushort)offer.Slot);
+        var (bag,slot)=slots[0];
+        StartEquipment(run,new(row,row.Job,bag,slot,offer.Item,GearCount(offer.Item),1,change,now),now);
         return false;
     }
 }

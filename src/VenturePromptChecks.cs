@@ -8,7 +8,7 @@ public sealed partial class Plugin
     private static readonly string[] VentureWindows=[
         "SelectYesno","SelectOk","InputNumeric","Request","JournalAccept","JournalResult","DifficultySelectYesNo",
         "CutSceneSelectString","GrandCompanySupplyReward","ShopExchangeCurrencyDialog","ShopExchangeItemDialog",
-        "RetainerTaskAsk","RetainerTaskResult","Talk","SelectIconString","SelectString"];
+        "RetainerTaskAsk","RetainerTaskResult","Talk","SelectIconString","SelectString","RetainerCharacter","ContextMenu"];
 
     private static bool VentureStepHandles(VRun run,string name)
     {
@@ -18,6 +18,8 @@ public sealed partial class Plugin
         bool supplies=stage==VStage.Supplies;
         return name switch
         {
+            "RetainerCharacter"=>run.Equipment!=null,
+            "ContextMenu"=>run.Equipment==null || run.Equipment.Phase is EquipmentPhase.Context or EquipmentPhase.Settle,
             "SelectYesno"=>gear && run.Gear.Phase==VentureGearPhase.Receipt ||
                 supplies && run.Visit?.Phase is SupplyPhase.Confirm or SupplyPhase.StarterReceipt ||
                 stage==VStage.Menu && run.Request.Action==SupplyAction.Prepare && run.PrepStage is 2 or 3,

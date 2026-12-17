@@ -47,9 +47,12 @@ public sealed partial class Plugin
         foreach(var row in data.Rows)
         {
             var id=VK(cid,row);
-            if(run.Done.Contains(row.Id) || !VS.Prepare.TryGetValue(id,out int job) || !StarterJobs.Contains(job))continue;
+            int job=RunStarterJob(run,row);
+            if(run.Done.Contains(row.Id) || !StarterJobs.Contains(job))continue;
+            bool previous=!VS.Prepare.ContainsKey(id);
+            if(previous && (row.Job!=job || run.Gear.Readings.GetValueOrDefault(row.Id)?.FirstOrDefault()?.Item>0))continue;
             if(run.StarterOnly && !VentureStarterPolicy.MayContinue(VS,cid,Player.ContentId.ToString(),run.ReviewPlan,
-                row,job,run.StarterVerified,run.RefreshedStarters.Contains(id)))continue;
+                row,job,run.StarterVerified,run.RefreshedStarters.Contains(id),previous))continue;
             if(run.RefreshedStarters.Contains(id) && row.Job==0)
             {
                 if(now-run.Started<TimeSpan.FromSeconds(5))return;
@@ -86,7 +89,7 @@ public sealed partial class Plugin
         var menu=SellerAddon("SelectString");
         var yes=(AddonSelectYesno*)SellerAddon("SelectYesno");
         int chosen=run.PrepJob;
-        if(task!=0 || job!=0 && job!=chosen || VS.Prepare.GetValueOrDefault(run.Id)!=chosen ||
+        if(task!=0 || job!=0 && job!=chosen || RunStarterJob(run,run.Row)!=chosen ||
             run.StarterOnly && run.StarterVerified && run.PrepStage<3 &&
             !VentureStarterPolicy.MayContinue(VS,run.Target.Id,Player.ContentId.ToString(),run.ReviewPlan,
                 run.Row,chosen,run.StarterVerified,false))

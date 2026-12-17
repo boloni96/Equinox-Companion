@@ -221,6 +221,25 @@ internal static class VentureGearTests
             Check(!guard.Matches(120),"different vendor, conflicting, malformed or cancelled order");
         }
         Console.WriteLine("PASS named gil price after same-shop notifications and rejected intervening orders");
+        EquipmentReceipt Equip(uint worn=1889,uint source=0,int held=2,bool reselected=true,bool busy=false,
+            bool stable=true,bool hasArm=true)=>VentureEquipmentPolicy.Receipt(reselected,busy,stable,hasArm,0,1889,0,3,worn,source,held);
+        Check(Equip(reselected:false)==EquipmentReceipt.Wait && Equip(busy:true)==EquipmentReceipt.Wait &&
+            Equip(stable:false)==EquipmentReceipt.Wait && Equip()==EquipmentReceipt.Verified &&
+            Equip(hasArm:false)==EquipmentReceipt.Conflict && Equip(0,1889,3,hasArm:false)==EquipmentReceipt.Unchanged &&
+            Equip(0,1889,2,hasArm:false)==EquipmentReceipt.Conflict && Equip(held:3)==EquipmentReceipt.Conflict &&
+            Equip(1889,1889)==EquipmentReceipt.Conflict && Equip(2010)==EquipmentReceipt.Conflict,
+            "reselect before credit, menu must agree with hand, original slot and count");
+        Check(VentureEquipmentPolicy.Receipt(true,false,true,true,3,205,201,1,205,201,0)==EquipmentReceipt.Verified &&
+            VentureEquipmentPolicy.Receipt(true,false,true,true,3,205,201,1,205,0,0)==EquipmentReceipt.Conflict,
+            "upgrade also requires the old item in the source slot");
+        const string equipLabel="Equip to Retainer";
+        Check(VentureEquipmentPolicy.EquipIndex(["Equip",equipLabel,"Discard"],equipLabel,0,0)==1 &&
+            VentureEquipmentPolicy.EquipIndex(["Equip"],equipLabel,0,0)<0 &&
+            VentureEquipmentPolicy.EquipIndex([equipLabel,equipLabel],equipLabel,0,0)<0 &&
+            VentureEquipmentPolicy.EquipIndex([equipLabel],equipLabel,1,0)<0 &&
+            VentureEquipmentPolicy.EquipIndex([equipLabel],equipLabel,0,1)<0,
+            "only an exact unique enabled retainer gear command can be selected");
+        Console.WriteLine("PASS retainer gear command and receipts after closing, reselection and rollback");
         Console.WriteLine("PASS batched retainer gear, eligibility, gil limits, shortfall funding and exact purchase receipts");
     }
 }

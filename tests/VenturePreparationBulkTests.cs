@@ -117,6 +117,32 @@ internal static class VenturePreparationBulkTests
         Check(!Next(spare,16) && !Next(miner,16) && !Next(miner,17) && !Next(plant,17),
             "a new, edited or held choice cannot enter an approved recovery visit");
         Console.WriteLine("PASS verified Fisher starter continues only saved Miner and Botanist choices");
+        var legacy=new VentureSupplies();
+        var archer=new VentureRetainer("1","Example Archer",5,1,0,0);
+        var existing=new VentureRetainer("2","Example Gatherer",16,1,0,0);
+        levels[5]=10;
+        legacy.Owners["old"]=new(1,8,0,0,levels);
+        legacy.BeginReview("old","Equip Weathered Shortbow on Example Archer");
+        bool LegacyMatch(VentureRetainer target)=>VentureStarterPolicy.Matches(legacy,"old","25",target,5,1889,"Weathered Shortbow");
+        Check(LegacyMatch(archer) && !LegacyMatch(archer with{Task=5}) && !LegacyMatch(archer with{Level=2}) &&
+            !LegacyMatch(archer with{Name="Example Archer II"}) && !LegacyMatch(archer with{Job=16}),
+            "a completed starter choice can be absent, but only the original idle level-one class is eligible");
+        var repairs=VentureStarterPolicy.Review(legacy,"old","25",[archer,existing,spare],archer,
+            new Dictionary<string,int>{{"old/1",5},{"old/2",16}});
+        Check(repairs.Job==5 && repairs.Remaining.Length==1 && repairs.Remaining[0].Key=="old/2" &&
+            !VentureStarterPolicy.MayContinue(legacy,"old","25",repairs,existing,16,true,false,true),
+            "unconfirmed prior move still blocks every later repair");
+        legacy.EndReview("old");
+        Check(VentureStarterPolicy.MayContinue(legacy,"old","25",repairs,existing,16,true,false,true) &&
+            !VentureStarterPolicy.MayContinue(legacy,"old","25",repairs,existing with{Job=0},16,true,false,true) &&
+            !VentureStarterPolicy.MayContinue(legacy,"old","25",repairs,existing with{Task=1},16,true,false,true),
+            "repair a formerly verified starter without granting permission to change a class");
+        Check(VentureStarterPolicy.Rebind(hatchet,true,0,1,1) &&
+            !VentureStarterPolicy.Rebind(hatchet with{GearWindow=true},true,0,1,1) &&
+            !VentureStarterPolicy.Rebind(hatchet,false,0,1,1) && !VentureStarterPolicy.Rebind(hatchet,true,0,1,0) &&
+            !VentureStarterPolicy.Rebind(hatchet,true,0,2,2) && !VentureStarterPolicy.Rebind(hatchet,true,2545,1,1),
+            "only one eligible legacy item can follow a rearranged Armoury Chest");
+        Console.WriteLine("PASS legacy empty hands, previously verified classes and reordered Armoury Chest");
         Console.WriteLine("PASS preparation review isolation, legacy receipts, summaries and verified retry");
     }
 }
