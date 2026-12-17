@@ -55,7 +55,7 @@ public sealed partial class Plugin
                 ImGui.TextWrapped(nativeTravelStatus);
                 if(ImGui.SmallButton("Stop travel"))StopNativeWorldTravel("Character-menu travel stopped.");
             }else if(loginTravelMessage.Length>0)ImGui.TextWrapped(loginTravelMessage);
-            if(loginTravelWorlds.Length>0&&ImGui.BeginTable("worlds", loginTravelWorlds.Length, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.BordersInnerV)){
+            if(loginTravelWorlds.Length>0&&ImGui.BeginTable("worlds", loginTravelWorlds.Length, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.ScrollX)){
                 foreach(var dc in loginTravelWorlds)ImGui.TableSetupColumn(dc[0].Dc);
                 ImGui.TableHeadersRow();ImGui.TableNextRow();
                 var sourceDc=TravelDc(target.Current);var homeDc=TravelDc(target.Home);
@@ -65,7 +65,7 @@ public sealed partial class Plugin
                     foreach(var world in dc){
                         var route=NativeTravelPolicy.FromCharacterList(target.Current,target.Home,world.Id,sourceDc,homeDc,destinationDc,loginTravelNoLogin,sourceRegion,homeRegion,destinationRegion);
                         ImGui.BeginDisabled(busy||!valid||route==LoginTravelRoute.Unavailable);
-                        if(ImGui.Button((world.Id==target.Home?"Home · ":"")+world.Name+"##"+world.Id,new Vector2(-1,0)))StartLoginTravel(target,world.Id);
+                        if(ImGui.Button((world.Id==target.Home?"Home · ":"")+world.Name+"##"+world.Id))StartLoginTravel(target,world.Id);
                         var hovered=ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled);ImGui.EndDisabled();
                         if(hovered&&route==LoginTravelRoute.Unavailable)ImGui.SetTooltip(world.Id==target.Current?"Already on this world.":"This destination requires logging in for World Visit. Uncheck Do not log in after transfer.");
                     }
