@@ -197,6 +197,30 @@ internal static class VentureGearTests
             !new VentureGilOrder(0).Issue(0,0,2,100) && !new VentureGilOrder(0).Issue(1,0,1,100),
             "reject late, unsolicited, conflicting, multi-unit and non-buy callbacks");
         Console.WriteLine("PASS gil shop checkbox · four single-piece orders, empty exchange fields and intervening dialogs");
+        var bow=new VentureGilOrder(15);
+        Check(bow.Issue(0,15,1,100),"reserve one bow");
+        bow.Observe(true,true,3,0,15,1);
+        bow.Observe(true,true,3,0,15,1);
+        bow.Open(120,400);
+        Check(bow.Matches(120) && !bow.NeedsItemName,"same submission observed twice");
+        bow.Observe(true,false,1,2,null,null);
+        Check(bow.Matches(120) && bow.NeedsItemName && !bow.Warning(120,15,1,true,false,0,0) &&
+            VentureGearPolicy.Prompt("Purchase 1 weathered shortbow for 89 gil?","Weathered Shortbow",89) &&
+            !VentureGearPolicy.Prompt("Purchase 1 weathered shortbow for 89 gil?","Weathered Shortbow",90) &&
+            !VentureGearPolicy.Prompt("Purchase 2 weathered shortbow for 89 gil?","Weathered Shortbow",89),
+            "shop notification requires an exact named single-item price");
+        bow.Observe(true,false,3,0,15,1);
+        Check(!bow.Matches(120),"second purchase blocks even a matching question");
+        foreach(var request in new[]{(false,false,3u,0,15,1),(true,false,3u,0,16,1),
+            (true,true,3u,0,15,2),(true,false,2u,0,15,0),(true,false,1u,-1,0,0)})
+        {
+            var guard=new VentureGilOrder(15);
+            guard.Issue(0,15,1,100);
+            guard.Observe(request.Item1,request.Item2,request.Item3,request.Item4,request.Item5,request.Item6);
+            guard.Open(120,400);
+            Check(!guard.Matches(120),"different vendor, conflicting, malformed or cancelled order");
+        }
+        Console.WriteLine("PASS named gil price after same-shop notifications and rejected intervening orders");
         Console.WriteLine("PASS batched retainer gear, eligibility, gil limits, shortfall funding and exact purchase receipts");
     }
 }

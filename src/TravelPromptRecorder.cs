@@ -87,10 +87,19 @@ public sealed partial class Plugin
     {
         if(addon!=null && ventureRun is {Selection:{} pending} && addon->NameString=="Shop")
         {
-            bool tuple=args!=null && count==3 && args[0].Type==AtkValueType.Int &&
-                args[1].Type==AtkValueType.Int && args[2].Type==AtkValueType.Int;
-            pending.Order.Callback(tuple && pending.Submitting && (nint)addon==pending.ShopAddress,
-                tuple?args[0].Int:-1,tuple?args[1].Int:-1,tuple?args[2].Int:-1);
+            int? Number(int i)=>args!=null && count<=16 && i<count && ((int)args[i].Type&15) is 3 or 5
+                ?args[i].Int:null;
+            bool same=(nint)addon==pending.ShopAddress && addon->Id==pending.Shop;
+            bool own=pending.Submission!=0 && (nint)args==pending.Submission;
+            int? action=Number(0),row=Number(1),quantity=Number(2);
+            pending.Order.Observe(same,own,count,action,row,quantity);
+            string signal=$"{same}/{own}/{count}/{action}/{row}/{quantity}";
+            if(signal!=pending.LastCallback)
+            {
+                pending.LastCallback=signal;
+                RecordTravelPrompt("Retainer shop callback",new{same,own,count,action,row,quantity,
+                    pending.Order.NeedsItemName,pending.Order.Conflict});
+            }
             return;
         }
         if(addon==null||args==null||count>16||!RecordedTravelMenus.Contains(addon->NameString))return;
@@ -105,9 +114,9 @@ public sealed partial class Plugin
             nextTownPointerSample=now.AddSeconds(15);
         }
         if(!usingSharedTravel && !helperReplaying && addon->NameString=="SelectYesno" &&
-            count==1 && ((int)args[0].Type&15)==3 && args[0].Int==1 &&
+            count==1 && ((int)args[0].Type&15)==3 && args[0].Int is 1 or -1 &&
             ventureRun is {Selection:{} selection} run && run.Owner==Player.ContentId &&
-            selection.VerifiedDialog==(nint)addon && selection.Cancelled==default &&
+            selection.VerifiedDialog==(nint)addon && selection.Order.Matches((nint)addon) && selection.Cancelled==default &&
             run.Stage is VStage.Gear or VStage.Supplies)
             selection.Cancelled=DateTimeOffset.UtcNow;
         var values=new List<object>();

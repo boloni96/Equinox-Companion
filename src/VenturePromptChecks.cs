@@ -82,7 +82,9 @@ public sealed partial class Plugin
         public readonly int Row=row;
         public readonly nint ShopAddress=shopAddress;
         public readonly VentureGilOrder Order=new(row);
-        public bool Checked,EquipmentSent,PriceSent,Submitting;
+        public bool Checked,EquipmentSent,PriceSent;
+        public nint Submission;
+        public string LastCallback="";
         public string Wait="";
         public nint VerifiedDialog;
         public DateTimeOffset Cancelled;
@@ -102,9 +104,10 @@ public sealed partial class Plugin
         run.Selection=selected;
         RecordTravelPrompt("Retainer gil order",new{item=receipt.Item,price=receipt.Price,vendor,row,quantity=args[2].Int});
         bool replay=helperReplaying;
-        selected.Submitting=helperReplaying=true;
+        selected.Submission=(nint)args;
+        helperReplaying=true;
         try{shop->FireCallback(3,args,true);}
-        finally{selected.Submitting=false;helperReplaying=replay;}
+        finally{selected.Submission=0;helperReplaying=replay;}
     }
 
     private void VendorWait(VendorSelection selected,string reason)
@@ -182,7 +185,7 @@ public sealed partial class Plugin
         if(yes==null || !yes->AtkUnitBase.IsReady)
         {VendorWait(selected,"waiting for shop confirmation or receipt");return;}
         if(!selected.Order.Matches((nint)yes))
-        {VendorWait(selected,selected.Order.Invalid?"shop selection changed":"waiting for the matching shop dialog");return;}
+        {VendorWait(selected,selected.Order.Invalid?selected.Order.Conflict:"waiting for the matching shop dialog");return;}
         if(shop==null || (nint)shop!=selected.ShopAddress || shop->Id!=selected.Shop ||
             selected.Vendor==0 || Targets.Target is not {} npc || npc.GameObjectId!=selected.Vendor ||
             !TargetWithinInteractionRange(npc) || !ShopUInt(shop,2,out var rows) || rows is <1 or >122)
@@ -222,6 +225,8 @@ public sealed partial class Plugin
         if(row!=selected.Row || matches!=1)throw new InvalidOperationException("Vendor row changed or ambiguous.");
         if(warning)
         {
+            if(selected.Order.NeedsItemName)
+            {VendorWait(selected,"shop changed before an unnamed equipment warning");return;}
             var agent=AgentShop.Instance();
             bool active=agent!=null && agent->IsAgentActive();
             int index=active?agent->SelectedItemIndex:-1,quantity=active?agent->SelectedItemStackSize:0;

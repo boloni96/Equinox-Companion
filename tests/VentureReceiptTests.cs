@@ -4,13 +4,14 @@ using EquinoxCompanion;
 
 internal static class VentureReceiptTests
 {
+    private static void Check(bool ok,string why)
+    {
+        if(!ok)throw new InvalidOperationException("Venture receipts · "+why);
+    }
+
     [System.Runtime.CompilerServices.ModuleInitializer]
     internal static void Run()
     {
-        static void Check(bool ok,string why)
-        {
-            if(!ok)throw new InvalidOperationException("Venture receipts · "+why);
-        }
         var s=new VentureSupplies();
         var c=new SharedCharacter("c","Example","World","DC","Region","MAIN",[],ContentId:"7");
         s.BeginReview("c","Vendor",true);
@@ -204,6 +205,51 @@ internal static class VentureReceiptTests
     {
         var opened=new DateTimeOffset(2026,1,1,10,59,20,TimeSpan.Zero);
         var pending=new VenturePurchase("7",2519,71,1000,1,opened.ToUnixTimeSeconds(),true);
+        var bow=pending with{Item=1889,Price=89};
+        JsonElement PriceReport(int button=-1,int quantity=1,bool closed=true,bool duplicate=true,
+            bool otherOrder=false,bool gap=false,bool confirm=false,string question="Purchase 1 weathered shortbow for 89 gil?")
+        {
+            var menu=new{truncated=false,values=new[]{new{index=0,text=question},
+                new{index=1,text="OK"},new{index=2,text="Cancel"}}};
+            var records=new List<object>();
+            int seq=8;
+            void Add(int ms,string kind,object detail)=>records.Add(new{sequence=++seq,at=opened.AddMilliseconds(ms),kind,detail});
+            Add(-5000,"Travel identity changed",new{loaded=true,character=7});
+            var order=new{item=1889,price=89,vendor=42,row=15,quantity};
+            Add(649,"Retainer gil order",order);
+            const string addon="SelectYesno";
+            Add(864,"Menu opened",new{addon,menu});
+            Add(949,"UI lifecycle",new{addon,eventType="PostSetup",menu});
+            Add(1008,"Venture window",new{phase="Gear/Receipt",item=1889,price=89});
+            if(gap)seq++;
+            Add(1010,"Retainer vendor waiting",new{reason="shop selection changed"});
+            Add(1645,"Menu changed",new{addon,menu});
+            if(otherOrder)Add(1800,"Retainer gil order",order);
+            if(confirm)Add(1900,"Verified vendor prompt",new{step="Price"});
+            var callback=new{addon,menu,source="game or other input",values=new[]{new{type="Int",value=button}}};
+            Add(507737,"Menu callback",callback);
+            if(duplicate)Add(507737,"Menu callback",callback);
+            Add(507882,"UI lifecycle",new{addon,eventType="PreFinalize"});
+            if(closed)Add(508103,"Menu closed",new{addon});
+            return JsonSerializer.SerializeToElement(new{pluginVersion="0.5.1.868",autoVentures=new{
+                history=new[]{new{character="Example",at=bow.At+35,message=VentureReceiptPolicy.ReceiptHold+
+                    "Weathered Shortbow · expected +1 for 89 gil · observed 0 item(s), 0 gil spent · shop selection changed"}}},
+                travelPrompts=new{records}});
+        }
+        const string itemName="Weathered Shortbow";
+        bool Cancelled(JsonElement report)=>VentureReceiptPolicy.CancelledPrice(report,bow,"Example",itemName);
+        var escaped=PriceReport();
+        Check(Cancelled(escaped) && Cancelled(PriceReport(1,duplicate:false)) &&
+            !Cancelled(PriceReport(0)) && !Cancelled(PriceReport(quantity:2)) && !Cancelled(PriceReport(closed:false)) &&
+            !Cancelled(PriceReport(otherOrder:true)) && !Cancelled(PriceReport(gap:true)) && !Cancelled(PriceReport(confirm:true)) &&
+            !Cancelled(PriceReport(question:"Purchase 1 weathered shortbow for 90 gil?")) &&
+            !Cancelled(PriceReport(question:"Purchase 2 weathered shortbow for 89 gil?")) &&
+            !VentureReceiptPolicy.CancelledPrice(escaped,bow with{Owner="8"},"Example",itemName) &&
+            !VentureReceiptPolicy.CancelledPrice(escaped,bow with{Item=1888},"Example",itemName) &&
+            !VentureReceiptPolicy.CancelledPrice(escaped,bow,"Other",itemName) &&
+            !VentureReceiptPolicy.CancelledPrice(escaped,bow,"Example","Other"),
+            "match the single original price, owner, complete history and real Cancel or Escape");
+        Console.WriteLine("PASS exact shortbow cancellation, duplicate Escape and conflicting purchase protection");
         JsonElement Fixture(int button,bool closed=true,bool timedOut=false,uint item=2519,int price=71)
         {
             var detail=new{addon="SelectYesno",source="game or other input",values=new[]{new{type="Int",value=button}},
@@ -244,6 +290,10 @@ internal static class VentureReceiptTests
             if(!VentureReceiptPolicy.FindCancellation(directory,pending,"Example") ||
                 VentureReceiptPolicy.FindCancellation(directory,pending,"Other"))
                 throw new InvalidOperationException("Match the cancellation in a local report only for this character.");
+            using(var zip=ZipFile.Open(Path.Combine(directory,"equinox-test-20260101-110805Z-v0.5.1.868-demo.zip"),ZipArchiveMode.Create))
+            using(var writer=new StreamWriter(zip.CreateEntry("report.json").Open()))writer.Write(escaped.GetRawText());
+            Check(VentureReceiptPolicy.FindCancellation(directory,bow,"Example",itemName) &&
+                !VentureReceiptPolicy.FindCancellation(directory,bow,"Example","Other"),"local named cancellation report");
         }
         finally{Directory.Delete(directory,true);}
         var state=new VentureSupplies();

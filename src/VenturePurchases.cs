@@ -78,7 +78,8 @@ public sealed partial class Plugin
                 if(!vendorCancellations.TryGetValue(pending,out var proof))
                 {
                     string dir=Path.Combine(Pi.GetPluginConfigDirectory(),"exports"),name=c.Name;
-                    vendorCancellations[pending]=Task.Run(()=>VentureReceiptPolicy.FindCancellation(dir,pending,name));
+                    string itemName=ExchangeItemName(pending.Item);
+                    vendorCancellations[pending]=Task.Run(()=>VentureReceiptPolicy.FindCancellation(dir,pending,name,itemName));
                     return true;
                 }
                 if(!proof.IsCompleted)return true;

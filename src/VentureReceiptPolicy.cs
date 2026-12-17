@@ -73,10 +73,105 @@ internal static class VentureReceiptPolicy
         }
         return false;
     }
-    internal static bool FindCancellation(string directory,VenturePurchase pending,string name)
+    // Price-only prompts may outlive the run. Only a complete, uninterrupted
+    // order -> matching dialog -> Cancel/Escape -> close is evidence.
+    internal static bool CancelledPrice(JsonElement root,VenturePurchase p,string name,string itemName)
+    {
+        if(!p.ChargeGear || p.At<=0 || p.Owner.Length==0 || p.Item==0 || p.Price<=0 ||
+            string.IsNullOrWhiteSpace(itemName) ||
+            root.GetProperty("pluginVersion").GetString() is not ("0.5.1.868" or "0.5.1.869" or "0.5.1.870"))return false;
+        if(!root.GetProperty("autoVentures").GetProperty("history").EnumerateArray().Any(x=>
+            x.GetProperty("character").GetString()==name && x.GetProperty("at").GetInt64()-p.At is >=34 and <=60 &&
+            x.GetProperty("message").GetString() is {} message && message.StartsWith(ReceiptHold,StringComparison.Ordinal) &&
+            message.Contains("observed 0 item(s), 0 gil spent",StringComparison.Ordinal)))return false;
+        bool SameItem(JsonElement data)=>data.GetProperty("item").GetUInt32()==p.Item &&
+            data.GetProperty("price").GetInt32()==p.Price;
+        bool Price(JsonElement data)
+        {
+            var menu=data.GetProperty("menu");
+            if(menu.GetProperty("truncated").GetBoolean())return false;
+            var fields=menu.GetProperty("values").EnumerateArray().Where(x=>x.TryGetProperty("text",out _))
+                .ToDictionary(x=>x.GetProperty("index").GetInt32(),x=>x.GetProperty("text").GetString()??"");
+            return fields.GetValueOrDefault(1)=="OK" && fields.GetValueOrDefault(2)=="Cancel" &&
+                string.IsNullOrEmpty(fields.GetValueOrDefault(8)) &&
+                VentureGearPolicy.Prompt(fields.GetValueOrDefault(0,""),itemName,p.Price);
+        }
+        bool owner=false,order=false,opened=false,setup=false,receipt=false,finalized=false;
+        int? cancel=null;
+        DateTimeOffset last=default,cancelAt=default;
+        long sequence=0;
+        foreach(var record in root.GetProperty("travelPrompts").GetProperty("records").EnumerateArray())
+        {
+            var at=record.GetProperty("at").GetDateTimeOffset();
+            long seconds=at.ToUnixTimeSeconds()-p.At;
+            var kind=record.GetProperty("kind").GetString();
+            var data=record.GetProperty("detail");
+            if(kind=="Travel identity changed")
+            {
+                if(order)return false;
+                owner=data.GetProperty("loaded").GetBoolean() && data.GetProperty("character").ToString()==p.Owner;
+                continue;
+            }
+            if(!order && (seconds<0 || seconds>2 || kind!="Retainer gil order"))continue;
+            long current=record.GetProperty("sequence").GetInt64();
+            if(order && (current!=sequence+1 || at<last || seconds>1800))return false;
+            sequence=current;
+            last=at;
+            if(kind=="Retainer gil order")
+            {
+                if(order || !owner || !SameItem(data) || data.GetProperty("quantity").GetInt32()!=1 ||
+                    data.GetProperty("row").GetInt32() is <0 or >=122 || data.GetProperty("vendor").GetUInt64()==0)return false;
+                order=true;
+                continue;
+            }
+            if(kind=="Verified vendor prompt" || kind=="Retainer shop callback" &&
+                data.GetProperty("conflict").GetString()!="")return false;
+            if(kind=="Venture window" && data.GetProperty("phase").GetString()=="Gear/Receipt")
+            {
+                if(!SameItem(data))return false;
+                if(seconds<=6)receipt=true;
+            }
+            if(data.ValueKind!=JsonValueKind.Object || !data.TryGetProperty("addon",out var addon) ||
+                addon.GetString()!="SelectYesno")continue;
+            if(kind=="Menu closed")return opened && setup && receipt && cancel.HasValue && finalized;
+            if(finalized)return false;
+            if(kind=="UI lifecycle" && data.GetProperty("eventType").GetString()=="PreFinalize")
+            {
+                if(!cancel.HasValue)return false;
+                finalized=true;
+                continue;
+            }
+            if(!Price(data))return false;
+            if(kind=="Menu opened")
+            {
+                if(opened || seconds>5)return false;
+                opened=true;
+            }
+            else if(kind=="UI lifecycle")
+            {
+                if(setup || seconds>5 || data.GetProperty("eventType").GetString()!="PostSetup")return false;
+                setup=true;
+            }
+            else if(kind=="Menu callback")
+            {
+                var values=data.GetProperty("values");
+                if(!opened || !setup || !receipt || data.GetProperty("source").GetString()!="game or other input" ||
+                    values.GetArrayLength()!=1 || values[0].GetProperty("type").GetString()!="Int")return false;
+                int button=values[0].GetProperty("value").GetInt32();
+                // FireCallbackInt can synchronously pass through FireCallback.
+                if(button is not (1 or -1) || cancel.HasValue &&
+                    (button!=cancel || at-cancelAt>TimeSpan.FromMilliseconds(10)))return false;
+                if(!cancel.HasValue)cancelAt=at;
+                cancel=button;
+            }
+            else if(kind is not ("Menu changed" or "UI input"))return false;
+        }
+        return false;
+    }
+    internal static bool FindCancellation(string directory,VenturePurchase pending,string name,string itemName="")
     {
         if(!Directory.Exists(directory))return false;
-        foreach(var path in Directory.EnumerateFiles(directory,"equinox-test-*-v0.5.1.86?-*.zip"))
+        foreach(var path in Directory.EnumerateFiles(directory,"equinox-test-*-v0.5.1.*-*.zip"))
         {
             string file=Path.GetFileName(path);
             if(file.Length<29 || !DateTimeOffset.TryParseExact(file.Substring(13,16),"yyyyMMdd-HHmmss'Z'",
@@ -89,7 +184,8 @@ internal static class VentureReceiptPolicy
                     !zip.Entries[0].Name.EndsWith(".json",StringComparison.OrdinalIgnoreCase))continue;
                 using var stream=zip.Entries[0].Open();
                 using var report=JsonDocument.Parse(stream);
-                if(CancelledWarning(report.RootElement,pending,name))return true;
+                if(CancelledWarning(report.RootElement,pending,name) ||
+                    CancelledPrice(report.RootElement,pending,name,itemName))return true;
             }
             catch(Exception){ /* Unreadable or incomplete reports provide no proof. */ }
         }

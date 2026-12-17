@@ -555,26 +555,41 @@ internal enum VendorPromptStep { Unknown, Wait, Check, Equipment, Price }
 // replacement dialog without an intervening confirmation invalidates it.
 internal sealed class VentureGilOrder(int row)
 {
-    private bool issued,observed;
+    private bool issued;
     private long until;
     private nint dialog;
-    public bool Invalid { get; private set; }
+    internal string Conflict { get; private set; }="";
+    internal bool Invalid=>Conflict.Length!=0;
+    internal bool NeedsItemName { get; private set; }
+    private void Reject(string reason){if(!Invalid)Conflict=reason;}
     internal bool Issue(int action,int index,int quantity,long now)
     {
         if(issued || Invalid || action!=0 || index!=row || row is <0 or >=122 || quantity!=1)
-        {Invalid=true;return false;}
+        {Reject("invalid purchase request");return false;}
         issued=true;
         until=now+5000;
         return true;
     }
     internal void Callback(bool own,int action,int index,int quantity)
     {
-        if(!issued || !own || observed || action!=0 || index!=row || quantity!=1)Invalid=true;
-        observed=true;
+        if(!issued || !own || action!=0 || index!=row || quantity!=1)
+            Reject("different shop order");
+    }
+    // Only the same synchronously submitted argument buffer can be our order.
+    // A shop UI notification has no authority to approve an unnamed warning.
+    internal void Observe(bool sameShop,bool own,uint count,int? action,int? index,int? quantity)
+    {
+        if(!sameShop || !issued){Reject("different shop window");return;}
+        if(count==3 && action==0 && index.HasValue && quantity.HasValue)
+            Callback(own,0,index.Value,quantity.Value);
+        else if(!own && count is >0 and <=16 && action is >0)
+            NeedsItemName=true;
+        else Reject("unrecognized shop callback");
     }
     internal void Open(nint window,long now)
     {
-        if(!issued || window==0 || dialog!=0 || now>until)Invalid=true;
+        if(!issued || window==0 || dialog!=0)Reject("unexpected confirmation window");
+        else if(now>until)Reject("late confirmation window");
         dialog=window;
     }
     internal void Confirmed(long now)
@@ -585,7 +600,7 @@ internal sealed class VentureGilOrder(int row)
     internal bool Matches(nint window)=>issued && !Invalid && window!=0 && window==dialog;
     internal bool Warning(nint window,int liveRow,int matches,bool single,bool active,int selected,int quantity)
     {
-        if(!Matches(window) || liveRow!=row || matches!=1 || !single)return false;
+        if(!Matches(window) || NeedsItemName || liveRow!=row || matches!=1 || !single)return false;
         // A blank exchange selection cannot supply the count for a gil order.
         // Use the exact one-piece request above. Reject a conflicting live order.
         if(!active || quantity==0 && (selected is -1 or 0 || selected==row))return true;
