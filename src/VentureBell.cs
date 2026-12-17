@@ -270,7 +270,7 @@ public sealed partial class Plugin
                         if(order.Mode==VentureMode.Repeat)VentureSkippedOrder(run,row,"No previous venture · choose an assignment");
                         else if(order.Mode==VentureMode.Plan && VPlan(order.Plan)==null)VentureSkippedOrder(run,row,"Choose a saved plan");
                         else if(order.Mode==VentureMode.Level)VentureSkippedOrder(run,row,AtOwnerCap(VK(cid,row),row)?
-                            "At character level cap · choose another assignment":"No eligible level-up venture");
+                            OwnerCapMessage(run,row)+" · choose another assignment":"No eligible level-up venture");
                         continue;
                     }
                     var reason=next.Block(row);
@@ -350,11 +350,12 @@ public sealed partial class Plugin
             var page=run.Stage switch
             {
                 VStage.Verify=>RetainerPage.VentureSent,
-                VStage.Category when run.Row.Task!=0=>RetainerPage.VentureReturn,
+                VStage.Report=>RetainerPage.VentureReturn,
+                VStage.Category or VStage.Ask when run.Row.Task!=0=>RetainerPage.VentureReturn,
                 VStage.Category or VStage.Supply or VStage.Explore or VStage.Ask=>RetainerPage.VentureMenu,
                 _=>RetainerPage.Menu
             };
-            if(WaitForRetainerDialogue(run.Retainer,page))return;
+            if(WaitForRetainerDialogue(run.Retainer,page,run.Row.Job))return;
         }
         if(run.Stage==VStage.Menu)
         {

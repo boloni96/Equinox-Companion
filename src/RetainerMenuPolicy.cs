@@ -35,6 +35,19 @@ internal static class RetainerMenuPolicy
         3=>RetainerPage.ClassResult,4=>RetainerPage.StarterResult,_=>RetainerPage.Menu
     };
 
+    // Only successful advances of distinct informational pages count as progress.
+    // A stuck page or a cycle must still time out.
+    internal static DateTimeOffset TutorialDeadline(DateTimeOffset started,DateTimeOffset deadline,
+        DateTimeOffset now,ISet<string> seen,string line)
+    {
+        string text=Plain(line);
+        if(now>deadline || text.Length==0 || !seen.Add(text))return deadline;
+        var next=now.AddSeconds(30);
+        var limit=started.AddSeconds(90);
+        if(next>limit)next=limit;
+        return next>deadline?next:deadline;
+    }
+
     // This informational Talk line has no speaker. It is never a menu action.
     internal static bool AdvancedJobNotice(ulong expected, ulong selected, ulong active, bool atBell,
         bool otherWindow, string? speaker, string? line)
@@ -72,21 +85,23 @@ internal static class RetainerMenuPolicy
             for(int i=start;i<=end;i++)if(Is(prefix+i))return true;
             return false;
         }
+        // The game reuses the class explanation after ABOUT_VENTURES_6.
+        // During preparation the class is proposed. During dispatch it is already assigned.
+        bool ClassReminder()=>Is("CLASS_EXPLAIN_START") ||
+            text=="As you may recall, the ventures your retainer can undertake are determined by his or her class.";
+        bool ClassPage(int role)=>role switch
+        {
+            >=1 and <=7 or >=19 and <=42=>Is("CLASS_EXPLAIN_BATTLE") ||
+                text=="As a Disciple of War or Magic, your retainer will be able to undertake hunting and field exploration ventures.",
+            16=>Is("CLASS_EXPLAIN_MINER"),17=>Is("CLASS_EXPLAIN_BOTANIST"),18=>Is("CLASS_EXPLAIN_FISHER"),
+            _=>false
+        };
         if((chosen==0 || job==0 || job==chosen) && Notice(job,name,text,labels))return true;
         if(page==RetainerPage.Menu)return false;
         if(page==RetainerPage.ChooseClass)
-            return job==0 && chosen>0 && (Series("TUTORIAL_CLASS_",1,4) || Is("CLASS_EXPLAIN_START"));
+            return job==0 && chosen>0 && (Series("TUTORIAL_CLASS_",1,4) || ClassReminder());
         if(page==RetainerPage.ExplainClass)
-        {
-            if(job!=0)return false;
-            return chosen switch
-            {
-                1 or 2 or 3 or 4 or 5 or 6 or 7 or 26 or 29=>Is("CLASS_EXPLAIN_BATTLE") ||
-                    text=="As a Disciple of War or Magic, your retainer will be able to undertake hunting and field exploration ventures.",
-                16=>Is("CLASS_EXPLAIN_MINER"),17=>Is("CLASS_EXPLAIN_BOTANIST"),18=>Is("CLASS_EXPLAIN_FISHER"),
-                _=>false
-            };
-        }
+            return job==0 && chosen is (>=1 and <=7 or 16 or 17 or 18 or 26 or 29) && ClassPage(chosen);
         if(page==RetainerPage.ClassResult)
         {
             if(chosen<=0 || job!=0 && job!=chosen || string.IsNullOrWhiteSpace(title))return false;
@@ -100,7 +115,9 @@ internal static class RetainerMenuPolicy
         {
             RetainerPage.StarterResult=>job==chosen && (text==$"You have equipped a main arm to {name}!" ||
                 Series("TUTORIAL_FIRST_WEAPON_",2,3)),
-            RetainerPage.VentureMenu=>Series("ABOUT_VENTURES_",1,6) || Series("ABOUT_FORTUNE_TASK_",1,4),
+            RetainerPage.VentureMenu=>(chosen==0 || job==chosen) && job is (>=1 and <=7 or >=16 and <=42) &&
+                (Series("ABOUT_VENTURES_",1,6) || ClassReminder() || ClassPage(job) ||
+                 Series("ABOUT_FORTUNE_TASK_",1,4) || Series("ABOUT_RETAINER_TIP_",1,3)),
             RetainerPage.VentureSent=>text==$"You have assigned {name} a venture!" || Series("FIRST_VENTURE_",2,6),
             RetainerPage.VentureReturn=>text==$"{name} has gained experience for completing a venture!" ||
                 Series("TUTORIAL_FINISHED_",2,4) || Series("FORTUNE_TASK_UNLOCK_",1,2),

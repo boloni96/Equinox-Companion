@@ -79,6 +79,38 @@ internal static class RetainerMenuTests
         Check("venture tutorial is restricted to the correct action",
             RetainerMenuPolicy.Information(RetainerPage.VentureSent,5,0,"Test","","First venture reminder.",pages) &&
             !Page(0,5,0,"First venture reminder.") && Page(0,5,0,"Quick Exploration unlocked."));
+        const string recall="As you may recall, the ventures your retainer can undertake are determined by his or her class.";
+        bool VenturePage(int job,string line,int expected=0)=>RetainerMenuPolicy.Information(
+            RetainerPage.VentureMenu,job,expected,"Emerald'","",line,pages);
+        var intro=Enumerable.Range(1,6).Select(i=>pages["ABOUT_VENTURES_"+i]="Venture introduction "+i).ToArray();
+        Check("first assignment continues from page six through the class reminder and Archer explanation",
+            intro.Append(recall.Replace("can undertake","can\r\nundertake")).Append(combat).All(line=>VenturePage(5,line,5)));
+        pages["CLASS_EXPLAIN_START"]="Localized class reminder.";
+        pages["CLASS_EXPLAIN_BATTLE"]="Localized combat explanation.";
+        pages["ABOUT_RETAINER_TIP_1"]="No currency available.";
+        Check("first assignment follows the current class even with localized pages",
+            VenturePage(23,"Localized class reminder.",23) && VenturePage(23,"Localized combat explanation.",23) &&
+            VenturePage(16,"Miner explanation.",16) && VenturePage(17,"Botanist explanation.",17) &&
+            VenturePage(18,"Fisher explanation.",18) && VenturePage(5,"No currency available.") &&
+            !VenturePage(5,"Miner explanation.") && !VenturePage(18,combat) && !VenturePage(16,"Fisher explanation.") &&
+            !VenturePage(16,recall,5) && !VenturePage(17,"Botanist explanation.",16));
+        Check("first assignment rejects wrong context, questions and unrelated prompts",
+            !VenturePage(0,recall) && !VenturePage(8,recall) && !VenturePage(5,recall+" Proceed?") &&
+            !VenturePage(5,confirm) && !VenturePage(5,"Reset this class?") && !VenturePage(5,"Assign venture") &&
+            !VenturePage(5,"First venture reminder.") && !VenturePage(5,"Main hand equipped.") &&
+            !Page(0,5,0,recall) && !Page(0,5,0,combat) && !Page(2,0,23,combat) && Page(1,0,5,recall));
+        var start=DateTimeOffset.UnixEpoch;
+        var seen=new HashSet<string>();
+        DateTimeOffset Advance(int deadline,int now,string line)=>RetainerMenuPolicy.TutorialDeadline(
+            start,start.AddSeconds(deadline),start.AddSeconds(now),seen,line);
+        Check("tutorial time only renews on fresh pages and stays bounded",
+            Advance(30,18,intro[0])==start.AddSeconds(48) &&
+            Advance(48,26,intro[0].Replace(" ","\n"))==start.AddSeconds(48) &&
+            Advance(48,45,intro[1])==start.AddSeconds(75) &&
+            Advance(75,61,intro[0])==start.AddSeconds(75) &&
+            Advance(75,68,recall)==start.AddSeconds(90) &&
+            Advance(90,88,combat)==start.AddSeconds(90) &&
+            Advance(30,31,intro[2])==start.AddSeconds(30));
         foreach(var phase in Enum.GetValues<RetainerPage>())
             Check("routine notices can arrive between actions · "+phase,
                 RetainerMenuPolicy.Information(phase,5,5,"Emerald'","archer",reminder,pages) &&

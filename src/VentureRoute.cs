@@ -43,6 +43,9 @@ public sealed partial class Plugin
         public VendorSelection? Selection;
         public string PromptKey="",PromptWindow="";
         public DateTimeOffset PromptAt;
+        public bool HasRetainerDialogue=>Stage is >=VStage.Select and <=VStage.Close && PromptWindow is "Talk" or "SelectOk";
+        public string DialogueStatus=>$"{Row.Name} · check retainer dialogue · "+RetainerMenuPolicy.Plain(PromptKey);
+        public readonly HashSet<string> TutorialPages=new(StringComparer.Ordinal);
         public bool UnlockVerified,AccessCounted;
         public List<string> ReviewHolds=[];
         public readonly List<string> UnlockNeeded=[];
@@ -88,6 +91,7 @@ public sealed partial class Plugin
         public void Go(VStage stage,DateTimeOffset now,int seconds=30)
         {
             Stage=stage;Started=now;Deadline=now.AddSeconds(seconds);Next=now.AddMilliseconds(350);
+            TutorialPages.Clear();
             if(stage is VStage.Walk or VStage.Gear or VStage.Supplies)
             {
                 MarketApproach=null;ApproachVendor=0;ApproachIndex=0;ApproachProgress=default;
@@ -109,7 +113,7 @@ public sealed partial class Plugin
         get
         {
             if(ventureRun is {PromptWindow.Length:>0} active && DateTimeOffset.UtcNow-active.PromptAt>TimeSpan.FromSeconds(2))
-                return ventureStatus+" · checking "+active.PromptWindow;
+                return active.HasRetainerDialogue?active.DialogueStatus:ventureStatus+" · checking "+active.PromptWindow;
             if(ventureRun is not {Stage:VStage.Switch} run)return ventureStatus;
             var target=run.Target;
             return VentureBellPolicy.SwitchStatus(target.Name,target.World,run.Returning,
@@ -411,6 +415,12 @@ public sealed partial class Plugin
             if(run.Stage==VStage.Saddle){EndVenturePacking(run,now);return;}
             if(run.Stage is VStage.Prepare or VStage.Leave or VStage.Travel or VStage.Switch || run.Returning)
             {StopVentures("Timed out · "+VentureLiveStatus,true);return;}
+            if(run.HasRetainerDialogue)
+            {
+                ventureRetry[run.Target.Id]=now.AddMinutes(15);
+                StopVentures(run.DialogueStatus,true);
+                return;
+            }
             if(run.Stage is >=VStage.Select and <=VStage.Verify or VStage.Merge or VStage.Pack or VStage.Entrust)
             {
                 // A missing receipt must never trigger a second dispatch.

@@ -231,7 +231,8 @@ public sealed partial class Plugin
         ventureStatus=v.Row.Name+" · "+SearchItemName(v.Item)+" · "+v.Phase;
         if(!run.Port.Prepare() || VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("InputNumeric") ||
             VisibleFollowAddon("Request") || VisibleFollowAddon("Bank") || VisibleFollowAddon("Shop"))return;
-        if(WaitForRetainerDialogue(v.Retainer,closing:v.Phase==EquipmentPhase.List))return;
+        var page=v.Sent && v.Destination==0?RetainerPage.StarterResult:RetainerPage.Menu;
+        if(WaitForRetainerDialogue(v.Retainer,page,v.Job,closing:v.Phase==EquipmentPhase.List))return;
         var inv=InventoryManager.Instance();
         if(inv==null || StorageOperationsPending())return;
         if(v.Phase==EquipmentPhase.List)

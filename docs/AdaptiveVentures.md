@@ -50,6 +50,10 @@ After class confirmation, if the main menu returns before the class or equipment
 
 At the bell, Companion advances recognized retainer tutorials as they appear. Preparation checks the explanation for the selected class, handles the class confirmation separately, and waits for the actual class and starter equipment before counting a retainer as prepared. The advanced job reminder can also appear before a price check or update. Seller dismisses that reminder and continues to sale history without assigning a job. Unknown messages and unrelated prompts stay open. Recent recognized and unmatched notices appear in the retainer navigation trace in test reports.
 
+On the first assignment, Auto Ventures follows the six introductory pages, the class reminder and the explanation for the retainer's current class. Each distinct tutorial page it advances gives the current step another 30 seconds, up to 90 seconds from the start of the step. Repeated pages do not extend the timer. If a dialogue blocks the step, the timeout identifies the retainer and the visible message when available. Dispatch still requires a matching venture and a new return timer.
+
+When a Level assignment reaches the character's level in that class, the activity and gear reports show the cap. The assignment stays saved. Raise the character's class level to resume leveling or select a different assignment to use the retainer at its current level.
+
 **Scan selected** previews gear without spending gil or changing classes. The shopping total covers gear that can be fitted during preparation. Retainers still on a venture or waiting for collection appear separately in **Last gear check**.
 
 With automatic NPC gear enabled, **Prepare selected** checks idle retainers again at the bell. Companion verifies two matching equipment readings, fits eligible owned upgrades from bags and Armoury Chest, then checks the remaining list, bag space and gil before one shopping round. Chosen starter items stay reserved until the class is verified. The completion message counts verified starters, equipped pieces and gil spent on gear. Starter main hands count as pieces when newly equipped.

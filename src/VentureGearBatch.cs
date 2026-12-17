@@ -35,6 +35,8 @@ public sealed partial class Plugin
     private readonly Dictionary<string,DateTimeOffset> gearCooldown=[];
     private bool HasIdleGearTarget(SharedCharacter c) => VSnapshot(c.Id)?.Rows.Any(row=>
         row.Task==0 && row.Job>0 && GearGoal(VK(c.Id,row),row,VOrder(VK(c.Id,row)))!=null)==true;
+    private string OwnerCapMessage(VRun run,VentureRetainer row)=>
+        $"Level paused · {run.Target.Name}'s {VentureJob(row.Job)} cap is {VentureSupplyPolicy.Cap(VS.Owners.GetValueOrDefault(run.Target.Id),row.Job)}";
     private bool GearRetryDue(string cid,VentureRetainer row,VentureOrder order,DateTimeOffset now)
     {
         if(row.Task!=0 || !GearRules(cid).Auto || VS.Review.Contains(cid) || gearCooldown.GetValueOrDefault(cid)>now)return false;
@@ -258,7 +260,9 @@ public sealed partial class Plugin
             }
             if(!b.Readings.TryGetValue(row.Id,out var worn))
             {
-                if(scan || prepare || b.Rows.Any(r=>r.Id==row.Id && r.Job>0) && order.Enabled && row.Task==0)
+                if(!scan && !prepare && order.Enabled && row.Task==0 && order.Mode==VentureMode.Level && AtOwnerCap(key,row))
+                    b.Lines.Add(name+OwnerCapMessage(run,row)+" · no gear check needed for leveling");
+                else if(scan || prepare || b.Rows.Any(r=>r.Id==row.Id && r.Job>0) && order.Enabled && row.Task==0)
                     b.Lines.Add(name+"equipment unverified · check manually");
                 continue;
             }

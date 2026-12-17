@@ -94,7 +94,14 @@ public sealed partial class Plugin
         if(ok!=null ? VentureClick(&ok->AtkUnitBase,ok->OkButton) : ClickVisibleTalk())
         {
             lastRetainerTalk=(Player.ContentId,id,text,now);
-            if(!named)TraceRetainerNavigation($"Retainer dialogue advanced · {(closing?"Closing":page.ToString())} · "+text[..Math.Min(140,text.Length)]);
+            if(!named)
+            {
+                TraceRetainerNavigation($"Retainer dialogue advanced · {(closing?"Closing":page.ToString())} · "+text[..Math.Min(140,text.Length)]);
+                if(ventureRun is {} run && run.Owner==Player.ContentId && run.Retainer==id &&
+                    run.Stage is >=VStage.Report and <=VStage.Close && run.Equipment==null &&
+                    page is RetainerPage.VentureMenu or RetainerPage.VentureReturn or RetainerPage.VentureSent)
+                    run.Deadline=RetainerMenuPolicy.TutorialDeadline(run.Started,run.Deadline,now,run.TutorialPages,text);
+            }
         }
         return true;
     }
