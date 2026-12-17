@@ -59,6 +59,38 @@ internal static class VentureUnlockTests
         Check(Select(7,null) && !Select(7,7) && !Select(7,null) && Select(8,7) && !Select(8,8) &&
             Select(8,null,2) && !Select(8,7,2) && !Select(8,7,3) && !Select(0,8) && Shot(8),
             "select the second live enemy independently, recheck once per attempt, and never count selecting as a hit");
+        bool Bow(uint raw=565,uint status=0,bool targeted=true,bool visible=true,float distance=3.61f)=>
+            VentureUnlockPolicy.RescueReady(23,16495,raw,status,targeted,visible,distance);
+        Check(Bow() && Bow(566) && Bow(0,targeted:false,visible:false) && !Bow(562) && !Bow(563) &&
+            !Bow(status:565) && !Bow(0,status:582) && !Bow(targeted:false) && !Bow(visible:false) &&
+            !Bow(distance:16) && !Bow(distance:float.NaN) &&
+            !VentureUnlockPolicy.RescueReady(31,2866,565,0,true,true,4),
+            "a contradictory raw range result requires selected-target range, visibility, proximity, job and action readiness");
+        var grouped=new[]{new RescueUnit(7,344,0,1,true),new RescueUnit(8,344,4,.8f,true)};
+        int Rain(RescueUnit[] units,uint job=23,int level=45,bool enabled=true,bool used=false,ulong center=7)=>
+            VentureUnlockPolicy.RainTargets(job,level,enabled,used,center,units).Length;
+        Check(Rain(grouped)==2 && Rain(grouped,job:5)==0 && Rain(grouped,level:44)==0 &&
+            Rain(grouped,enabled:false)==0 && Rain(grouped,used:true)==0 && Rain(grouped,center:8)==0 &&
+            Rain([grouped[0]])==0 && Rain([grouped[0],grouped[0]])==0 &&
+            Rain([grouped[0],grouped[1] with{Fresh=false}])==0 &&
+            Rain([..grouped,new(9,200,7,0,false)])==0 && Rain([..grouped,new(9,100,10,2,false)])==0 &&
+            Rain([..grouped,new(9,100,15,1,false)])==2 && Rain([..grouped,new(9,100,float.NaN,1,false)])==0,
+            "one Rain of Death only for fresh grouped quest actors with no nearby bystanders, FATE or prior target");
+        Check(VentureUnlockPolicy.RescueReady(23,117,565,0,true,true,3.6f) &&
+            !VentureUnlockPolicy.RescueReady(23,117,565,3,true,true,3.6f) &&
+            !VentureUnlockPolicy.RescueReady(5,117,565,0,true,true,3.6f),
+            "Rain needs an available Bard action on the selected visible enemy");
+        var rescueOrigin=new System.Numerics.Vector3(248.024f,-11.952f,98.572f);
+        var nearMantis=rescueOrigin+System.Numerics.Vector3.UnitZ*3.6f;
+        Check(VentureUnlockPolicy.RescueStep(rescueOrigin,nearMantis,rescueOrigin,565) is {} nudge &&
+            Math.Abs(System.Numerics.Vector3.Distance(nudge,rescueOrigin)-1.25f)<.001f &&
+            VentureUnlockPolicy.RescueStep(rescueOrigin,nearMantis,rescueOrigin,563)==null &&
+            VentureUnlockPolicy.RescueStep(rescueOrigin,nearMantis,gridania,565)==null &&
+            VentureUnlockPolicy.RescueStep(rescueOrigin,rescueOrigin,rescueOrigin,565)==null &&
+            VentureUnlockPolicy.RescueStep(rescueOrigin,nearMantis+System.Numerics.Vector3.UnitY*5,rescueOrigin,565)==null,
+            "bounded adjustment stays on the rescue floor and never chases a missing or invalid enemy");
+        Console.WriteLine("PASS Bard Rain of Death grouping, area exclusions, fallback and short rescue approach");
+        Console.WriteLine("PASS rescue selected bow target, contradictory range result, blocked view and cooldown");
         Console.WriteLine("PASS rescue quest scope, FATE exclusions, ranged actions and one shot per enemy");
         RescueReceipt Result(double seconds,bool rejected,uint hp=100,int attempts=1,bool present=true)=>
             VentureUnlockPolicy.Receipt(TimeSpan.FromSeconds(seconds),rejected,present,hp==0,100,hp,attempts);

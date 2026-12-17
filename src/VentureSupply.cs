@@ -79,7 +79,8 @@ public sealed partial class Plugin
             gearChecks=VS.GearReports.OrderByDescending(pair=>pair.Value.At).Take(12).Select(pair=>new{
                 character=config.SharedRoster?.People.SelectMany(p=>p.Characters).FirstOrDefault(x=>x.Id==pair.Key)?.Name,
                 pair.Value.At,pair.Value.Outcome,pair.Value.Price,lines=pair.Value.Lines.Take(48).ToArray()}).ToArray(),
-            review=VS.ReviewMessage(cid),receipt=receiptReasons.GetValueOrDefault(cid),
+            review=VS.ReviewMessage(cid),reviewAction=VS.ReviewDetails.GetValueOrDefault(cid),
+            starterMove=VS.PendingStarters.GetValueOrDefault(cid),receipt=receiptReasons.GetValueOrDefault(cid),
             retry=supplyRetry.GetValueOrDefault(cid),emptyCheck=supplyEmpty.Contains(cid),
             candidates=preview.Count(p=>p.Automatic),
             blocks=preview.Where(p=>p.Block!="").GroupBy(p=>p.Block).ToDictionary(g=>g.Key,g=>g.Count()),

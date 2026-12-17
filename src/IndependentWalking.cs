@@ -224,6 +224,7 @@ public sealed partial class Plugin
     }
     private void StopIndependentWalk(string reason="Stopped",bool resetFailure=false)
     {
+        rescueAdjustment=null;
         independentRide=false;independentQuestTargetId=0;recordedLeg=null;
         groundDismountSince=groundDismountNext=default;
         shortTargetCandidate = ShortTargetApproach.CandidateCount;
@@ -487,7 +488,14 @@ public sealed partial class Plugin
                 StopIndependentWalk("Airborne · rechecking the current quest destination");
                 return;
             }
-            if(Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.InFlight])throw new InvalidOperationException("Ground navigation stopped for loading, combat, duty or airborne movement.");
+            if(rescueAdjustment is {} adjustment && !ValidRescueAdjustment(adjustment,now))
+            {
+                StopIndependentWalk("Rescue step ended · checking the target again",true);
+                return;
+            }
+            if(Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
+                Conditions[ConditionFlag.InCombat] && rescueAdjustment==null || Conditions[ConditionFlag.BoundByDuty] ||
+                Conditions[ConditionFlag.InFlight])throw new InvalidOperationException("Ground navigation stopped for loading, combat, duty or airborne movement.");
             if(independentRide && (Conditions[ConditionFlag.MountOrOrnamentTransition] || Conditions[ConditionFlag.Casting])){
                 independentWalkStatus="Waiting for the mount or cast";independentProgressAt=now;return;
             }

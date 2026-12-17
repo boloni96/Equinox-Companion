@@ -199,6 +199,11 @@ public sealed partial class Plugin
         {
             if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
             if(!run.Gear.Started && WaitForVentureAccess(run,now,true))return;
+            if(run.Request.Action==SupplyAction.Prepare && (run.StarterOnly || run.RecheckingStarter))
+            {
+                ReopenStarter(run,data,now);
+                return;
+            }
             if(!run.Gear.Started && run.Request.Unlock)
             {
                 var owner=VS.Owners.GetValueOrDefault(cid);
@@ -324,6 +329,7 @@ public sealed partial class Plugin
                     run.Task!=null?RetainerPage.VentureSent:RetainerPage.VentureReturn;
                 if(WaitForRetainerDialogue(run.Retainer,closingPage,run.PrepJob,closing:true) || !run.Port.Close(run.Retainer))return;
             }
+            if(run.EndStarterVisit){LeaveStarterCheck(run,now);return;}
             if(!run.RefreshStarter)run.Done.Add(run.Row.Id);
             run.RefreshStarter=false;
             run.Go(VStage.List,now);return;

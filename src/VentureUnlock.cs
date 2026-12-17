@@ -31,8 +31,10 @@ public sealed partial class Plugin
         public bool PlazaJumpSent,HawthorneDropStarted,MountedFlightTried;
         public readonly HashSet<ulong> Struck=[];
         public readonly HashSet<ulong> Unconfirmed=[];
-        public readonly HashSet<(ulong Id,int Attempt)> Selected=[];
+        public readonly HashSet<(ulong Id,int Attempt)> Selected=[],Faced=[];
         public readonly Dictionary<ulong,int> Requests=[];
+        public bool RainTried;
+        public readonly HashSet<ulong> RescueSteps=[];
         public RescueRequest? PendingStrike;
         public DateTimeOffset NextStrike,RescueQuietSince,NextRescueDiagnostic;
     }
@@ -45,6 +47,7 @@ public sealed partial class Plugin
     private bool UnlockCandidate(SharedCharacter c)
     {
         var rows=VSnapshot(c.Id)?.Rows;
+        if(CanCheckStarter(c))return true;
         return VentureUnlockPolicy.Candidate(VS.VentureQuestNeeded.Contains(c.Id) ||
             rows!=null && VS.Owners.ContainsKey(c.Id) &&
             rows.Any(r=>r.Job==0 && r.Task==0 && !VS.HeldStarters.ContainsKey(VK(c.Id,r))),

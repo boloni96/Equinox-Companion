@@ -10,7 +10,7 @@ public sealed partial class Plugin
     private readonly HashSet<string> prepMembers=[];
     private readonly HashSet<string> unlockMembers=[];
     private bool unlockRecommendations=true;
-    private bool unlockRescueAttacks=true;
+    private bool unlockRescueAttacks=true,unlockRainOfDeath=true;
     private PreparationDraft prepDraft=new();
     private readonly HashSet<SupplyPiece> supplySelection=[];
     private int supplySource;
@@ -353,24 +353,29 @@ public sealed partial class Plugin
         {
             unlockMembers.Clear();
             unlockRecommendations=true;
-            unlockRescueAttacks=true;
+            unlockRescueAttacks=unlockRainOfDeath=true;
             foreach(var c in eligible)
                 if(selected.Length==0 || prepMembers.Contains(c.Id))unlockMembers.Add(c.Id);
             ImGui.OpenPopup("Unlock Retainer Ventures");
         }
-        MarketHelp("Review the venture quest and missing gathering classes. Includes characters who already unlocked Ventures. Characters without hired retainers or with an unresolved transaction stay out.");
+        MarketHelp("Review the venture quest and missing gathering classes. Includes characters who already unlocked Ventures. A starter equipment check can return to the bell. Other transaction holds stay out.");
         if(!ImGui.BeginPopup("Unlock Retainer Ventures"))return;
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+ImGui.GetFontSize()*32);
         ImGui.TextColored(SupplyBlue,"Ventures and retainer classes · "+person.Name);
         ImGui.TextWrapped("Quest Helper resumes unfinished quests. Navigator visits the required guilds, then returns to the bell. Normal teleport costs apply.");
         ImGui.Checkbox("Use one ranged attack per rescue enemy",ref unlockRescueAttacks);
         MarketHelp("Only during An Ill-conceived Venture for this batch. Skips FATEs and other enemies. Finish any survivors manually. Helper talks to the rescued NPC when the fight ends.");
+        if(unlockRescueAttacks)
+        {
+            ImGui.Checkbox("Bard · Rain of Death for grouped rescue enemies",ref unlockRainOfDeath);
+            MarketHelp("Use one area attack only when at least two fresh quest enemies are together and the area is clear of other enemies. Otherwise use individual shots.");
+        }
         ImGui.Checkbox("Fill blank slots with the recommended classes",ref unlockRecommendations);
         MarketHelp(StarterHelp);
         ImGui.TextWrapped("A blocked route keeps the same quest active. Navigator tries other paths and can use unlocked flight for a rescue. You can take over movement at any time.");
         ImGui.TextWrapped("Only listed choices are added. Existing choices, gear settings and gil limits apply. Hover a character to review the retainers.");
         var pairs=VentureSupplyPolicy.PairGatherers(VS,person.Characters.Select(c=>c.Id),VSnapshot,true);
-        var plans=eligible.ToDictionary(c=>c.Id,c=>VentureSupplyPolicy.UnlockChoices(VS,c.Id,VSnapshot(c.Id)!.Rows,
+        var plans=eligible.ToDictionary(c=>c.Id,c=>CanCheckStarter(c)?Array.Empty<VentureClassChoice>():VentureSupplyPolicy.UnlockChoices(VS,c.Id,VSnapshot(c.Id)!.Rows,
             pairs.GetValueOrDefault(c.Id),unlockRecommendations));
         if(ImGui.SmallButton("All listed"))foreach(var c in eligible)unlockMembers.Add(c.Id);
         ImGui.SameLine();
@@ -387,14 +392,15 @@ public sealed partial class Plugin
                 var tasks=plan.Select(x=>x.Job).Distinct().Where(job=>VentureUnlockPolicy.Guild(job).Join>0 &&
                     VentureSupplyPolicy.Cap(owner,job)==0).Select(VentureJob).ToList();
                 if(VS.VentureQuestNeeded.Contains(c.Id))tasks.Insert(0,"Ventures");
-                string work=tasks.Count==0?"Check at bell":"Unlock "+string.Join(", ",tasks);
+                string work=CanCheckStarter(c)?"Verify starter at bell":tasks.Count==0?"Check at bell":"Unlock "+string.Join(", ",tasks);
                 if(ImGui.Checkbox($"{c.Name} · {c.World} · {work}###unlock-{c.Id}",ref include))
                 {
                     if(include)unlockMembers.Add(c.Id);else unlockMembers.Remove(c.Id);
                 }
                 var rules=GearRules(c.Id);
                 string roster=string.Join("\n",plan.Select(x=>rows.First(r=>VK(c.Id,r)==x.Key).Name+" · "+VentureJob(x.Job)+(x.Suggested?" · recommended":" · saved")));
-                MarketHelp((roster.Length==0?"":roster+"\n")+(!rules.Auto?"Automatic gear purchases off.":
+                MarketHelp(CanCheckStarter(c)?"Recheck the saved retainer and fit only the matching owned starter. No purchases or class changes.":
+                    (roster.Length==0?"":roster+"\n")+(!rules.Auto?"Automatic gear purchases off.":
                     "Basic NPC gear · "+(rules.Daily==0?"no daily cap":$"{rules.Daily:N0} gil daily")+
                     $" · keep {rules.Keep:N0} gil"+(rules.Withdraw?" · retainer gil allowed":" · inventory gil only")));
                 ImGui.TextColored(SupplyBlue,plan.Length==0?"    No new assignments":"    "+
@@ -403,15 +409,15 @@ public sealed partial class Plugin
         }
         ImGui.EndChild();
         var batch=eligible.Where(c=>unlockMembers.Contains(c.Id) &&
-            (VS.VentureQuestNeeded.Contains(c.Id) || plans[c.Id].Length>0)).ToArray();
-        if(batch.Any(c=>GearRules(c.Id).Auto))
+            (CanCheckStarter(c) || VS.VentureQuestNeeded.Contains(c.Id) || plans[c.Id].Length>0)).ToArray();
+        if(batch.Any(c=>!CanCheckStarter(c) && GearRules(c.Id).Auto))
             ImGui.TextColored(SupplyOrange,"NPC gear purchases enabled · hover a row for limits");
         ImGui.BeginDisabled(batch.Length==0 || QuestActionBusy);
         if(ImGui.Button($"Start unlock & prepare ({batch.Length})"))
         {
             RequestVentures(person,batch,action:SupplyAction.Prepare,unlock:true,
                 classPlans:batch.ToDictionary(c=>c.Id,c=>plans[c.Id]),
-                rescueAttacks:unlockRescueAttacks);
+                rescueAttacks:unlockRescueAttacks,rainOfDeath:unlockRainOfDeath);
             ImGui.CloseCurrentPopup();
         }
         ImGui.EndDisabled();
@@ -494,7 +500,7 @@ public sealed partial class Plugin
         if(ImGui.BeginPopup("Apply starter classes"))
         {
             ImGui.TextWrapped("Apply chosen starter classes and equip starter main hands? Existing classes stay intact. With automatic gear enabled, Companion fits eligible owned upgrades first, then buys missing pieces together. Retainers on a venture wait for collection.");
-            var (ready,awaitingReview)=VS.SplitPreparation(selected,HasIdleGearTarget,CanCheckPurchase);
+            var (ready,awaitingReview)=VS.SplitPreparation(selected,HasIdleGearTarget,CanCheckPreparation);
             if(awaitingReview.Length>0)
             {
                 ImGui.TextColored(SupplyOrange,$"{awaitingReview.Length} skipped until verified");
@@ -503,7 +509,9 @@ public sealed partial class Plugin
             }
             foreach(var c in ready.Where(c=>VS.VentureQuestNeeded.Contains(c.Id)))
                 ImGui.TextWrapped(c.Name+" · venture quest required · skipped if still locked");
-            foreach(var c in ready.Where(c=>GearRules(c.Id).Auto && !VS.VentureQuestNeeded.Contains(c.Id)))
+            foreach(var c in ready.Where(CanCheckStarter))
+                ImGui.TextWrapped(c.Name+" · recheck starter at the bell · owned item only");
+            foreach(var c in ready.Where(c=>!CanCheckStarter(c) && GearRules(c.Id).Auto && !VS.VentureQuestNeeded.Contains(c.Id)))
                 ImGui.TextWrapped(CanCheckPurchase(c)?c.Name+" · verify vendor purchase first":
                     VS.Review.Contains(c.Id)?c.Name+" · owned gear only · no purchases or class changes":
                     c.Name+" · NPC gear"+(GearRules(c.Id).Withdraw?" · retainer gil allowed":" · inventory gil only"));
@@ -675,6 +683,8 @@ public sealed partial class Plugin
         ImGui.TextColored(SupplyOrange,"Unverified transaction · "+c.Name);
         if(VS.ReviewDetails.TryGetValue(c.Id,out var detail))ImGui.TextWrapped(detail);
         else if(!CanCheckPurchase(c))ImGui.TextWrapped("No saved details. Check the last gear or supply action in the game.");
+        bool starter=CanCheckStarter(c);
+        if(starter)ImGui.TextWrapped("Prepare selected or Unlock & prepare checks this retainer at the bell. Only the matching owned starter can be equipped. No purchases or class changes.");
         bool check=CanCheckPurchase(c);
         if(check)ImGui.TextWrapped(receiptRetry.GetValueOrDefault(c.Id)>DateTimeOffset.UtcNow?
             (receiptReasons.GetValueOrDefault(c.Id)??"Automatic check inconclusive.")+" Purchases stay on hold. Prepare selected retries the check.":
@@ -684,7 +694,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Owned gear only. Enabled retainers can use matching pieces from bags or the Armoury Chest once idle. Purchases, withdrawals and class changes stay on hold.");
         if(CurrentSharedCharacter()?.Id!=c.Id || !Player.IsLoaded || c.ContentId!=Player.ContentId.ToString())
         {
-            if(!check)ImGui.TextWrapped("Log in on "+c.Name+" to verify items and balances here.");
+            if(!check && !starter)ImGui.TextWrapped("Log in on "+c.Name+" to verify items and balances here.");
             return;
         }
         ImGui.TextWrapped("Check your items and balances before allowing purchases and full preparation again.");

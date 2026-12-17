@@ -65,6 +65,7 @@ public sealed partial class Plugin
             run.Port??=new(this){Character=Player.ContentId,World=Player.CurrentWorld.RowId};
             if(!run.Port.Prepare())return;
             run.Row=row;run.Id=id;run.Retainer=ulong.Parse(row.Id);run.PrepJob=job;run.Starter=item;
+            run.StarterSample=null;run.RecheckingStarter=false;
             run.PrepStage=row.Job==0?0:3;
             run.ClassConfirmed=default;
             run.Go(VStage.Select,now);
@@ -154,38 +155,7 @@ public sealed partial class Plugin
             TraceRetainerNavigation(ventureStatus);
             return;
         }
-        var hand=equipped->Items[0].ItemId;
-        if(hand!=0)
-        {
-            if(run.PrepStage==4)
-            {
-                if(hand!=run.Starter)throw new InvalidOperationException("Starter gear receipt changed");
-                var source=inv->GetInventoryContainer(run.Gear.Bag);
-                if(source==null || !source->IsLoaded || source->Items==null || source->Size<=run.Gear.Slot ||
-                    source->Items[run.Gear.Slot].ItemId!=0)return;
-                SupplyVerified(run.Target.Id);
-                run.Equipped++;
-            }
-            run.Starters++;
-            VS.Prepare.Remove(run.Id);
-            string detail=run.Row.Name+" · "+VentureJob(job)+" · "+SearchItemName(hand)+
-                (run.PrepStage==4?" · starter equipped and verified":" · existing main hand verified");
-            VentureNote(run.Target.Name,detail);
-            if(run.Gear.Checked)
-            {
-                run.Gear.Lines.Add(detail);
-                VS.GearReports[run.Target.Id]=new(SupplyNow,run.Gear.Lines.ToArray(),run.Gear.Price,run.Gear.Outcome);
-            }
-            CaptureVentures(run.Target,now);
-            run.Go(VStage.Close,now);return;
-        }
-        if(run.PrepStage!=3 || menu==null)return;
-        var slots=StarterSlots(run.Starter);
-        if(slots.Count==0)throw new InvalidOperationException("Starting item no longer available");
-        run.PrepStage=4;
-        (run.Gear.Bag,run.Gear.Slot)=slots[0];
-        SupplyPending(run.Target.Id,$"Equip {SearchItemName(run.Starter)} on {run.Row.Name}");
-        inv->MoveItemSlot(run.Gear.Bag,run.Gear.Slot,InventoryType.RetainerEquippedItems,0);
+        if(run.PrepStage is 3 or 4)CheckStarterHand(run,now,job,equipped->Items[0].ItemId,inv);
     }
 
     private unsafe void StarterShopTick(VRun run,SupplyVisit v,DateTimeOffset now)

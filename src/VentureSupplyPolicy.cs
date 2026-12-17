@@ -18,6 +18,42 @@ internal readonly record struct QuickPerformance(int Rated,int Value,int Unrated
     internal bool Trial=>Rated<8;
     internal bool CoversCost=>Value>400L*Rated;
 }
+public sealed record VentureStarterMove(string Owner,string Retainer,int Job,uint Item,int Bag,ushort Slot,
+    int Before,int Attempts,long At);
+internal enum StarterOutcome { Wait, Verified, Reopen, Retry, Hold }
+
+internal static class VentureStarterPolicy
+{
+    internal static bool Matches(VentureSupplies state,string cid,string owner,VentureRetainer row,
+        int job,uint item,string itemName)
+    {
+        var key=cid+"/"+row.Id;
+        if(!state.Review.Contains(cid) || state.PendingPurchases.ContainsKey(cid) || state.VendorReviews.Contains(cid) ||
+            state.PendingFits.ContainsKey(cid) || state.HeldStarters.ContainsKey(key) ||
+            !ulong.TryParse(owner,out var character) || character==0 || !ulong.TryParse(row.Id,out var id) || id==0 ||
+            string.IsNullOrWhiteSpace(row.Name) || state.Prepare.GetValueOrDefault(key)!=job ||
+            row.Job!=0 && row.Job!=job || item==0 || VentureSupplyPolicy.Starter(job).Item!=item)return false;
+        if(state.PendingStarters.TryGetValue(cid,out var move))
+            return move.Owner==owner && move.Retainer==row.Id && move.Item==item && move.Job==job &&
+                move.Attempts is 1 or 2 && move.Before>0;
+        // Older versions stored only the action text. Require the exact saved
+        // starter, retainer name and owner-scoped choice, never a prefix match.
+        return !string.IsNullOrWhiteSpace(itemName) &&
+            state.ReviewDetails.GetValueOrDefault(cid)==$"Equip {itemName} on {row.Name}";
+    }
+
+    internal static StarterOutcome Observe(VentureStarterMove move,uint hand,uint source,int held,
+        bool busy,bool eligible,bool reopened,long now)
+    {
+        if(busy || held<0 || now<move.At)return StarterOutcome.Wait;
+        if(hand==move.Item && source==0 && held==move.Before-1)return StarterOutcome.Verified;
+        if(now-move.At<5)return StarterOutcome.Wait;
+        if(!reopened)return StarterOutcome.Reopen;
+        return move.Attempts==1 && move.Before>0 && hand==0 && source==move.Item &&
+            held==move.Before && eligible ? StarterOutcome.Retry : StarterOutcome.Hold;
+    }
+}
+
 public sealed record SupplyOwner(int Company,int Rank,int Seals,int Max,int[] Levels);
 public sealed record SupplyOverride(uint Original,string Reset,long Timer);
 public sealed record SupplyStamp(uint Item,int Bag,int Slot,long At,bool Quick,string Retainer="",bool Retired=false);
@@ -53,6 +89,7 @@ public sealed class VentureSupplies
     public HashSet<string> VendorReviews {get;set;}=[];
     public Dictionary<string,VenturePurchase> PendingPurchases {get;set;}=[];
     public Dictionary<string,string> PendingFits {get;set;}=[];
+    public Dictionary<string,VentureStarterMove> PendingStarters {get;set;}=[];
     public Dictionary<string,VentureBellResult> BellResults {get;set;}=[];
     public Dictionary<string,int> RetainerTargets {get;set;}=[];
     public HashSet<string> VentureQuestNeeded {get;set;}=[];
@@ -68,7 +105,7 @@ public sealed class VentureSupplies
         QuickReturns=QuickReturns.ToDictionary(x=>x.Key,x=>new List<QuickReturn>(x.Value)),
         RewardHistoryThrough=new(RewardHistoryThrough), Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
         ReviewDetails=new(ReviewDetails), VendorReviews=new(VendorReviews), PendingFits=new(PendingFits),
-        PendingPurchases=new(PendingPurchases),
+        PendingPurchases=new(PendingPurchases), PendingStarters=new(PendingStarters),
         VentureQuestNeeded=new(VentureQuestNeeded),
         GearRules=new(GearRules), GearBills=new(GearBills), GearReports=new(GearReports)
     };
@@ -115,7 +152,8 @@ public sealed class VentureSupplies
     internal string ReviewMessage(string cid)
     {
         if(!Review.Contains(cid))return "";
-        string action=PendingFits.ContainsKey(cid)?"Gear move unverified":
+        string action=PendingStarters.ContainsKey(cid)?"Starter gear awaiting a bell check":
+            PendingFits.ContainsKey(cid)?"Gear move unverified":
             VendorReviews.Contains(cid)?"Vendor purchase unverified":
             !ReviewDetails.ContainsKey(cid)?"Previous transaction unverified (no saved details)":"Transaction unverified";
         return action+" · check items and balances in Preparation";
@@ -133,11 +171,12 @@ public sealed class VentureSupplies
         VendorReviews.Remove(cid);
         PendingPurchases.Remove(cid);
         PendingFits.Remove(cid);
+        PendingStarters.Remove(cid);
     }
     // A fresh check may use stock already in bags during a purchase or legacy hold.
     // Keep that hold separate from the equipment move until BOTH slots are verified.
     internal bool CanFitOwned(string cid) => Review.Contains(cid) && GearRules.GetValueOrDefault(cid)?.Auto==true &&
-        !PendingFits.ContainsKey(cid) && (VendorReviews.Contains(cid) || !ReviewDetails.ContainsKey(cid));
+        !PendingStarters.ContainsKey(cid) && !PendingFits.ContainsKey(cid) && (VendorReviews.Contains(cid) || !ReviewDetails.ContainsKey(cid));
     internal void BeginOwnedFit(string cid,string action)
     {
         if(!CanFitOwned(cid))throw new InvalidOperationException("Verify the last gear move before equipping.");

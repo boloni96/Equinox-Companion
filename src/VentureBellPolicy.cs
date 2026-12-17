@@ -6,6 +6,7 @@ public enum VentureBellResult { Unknown, NoneHired, HiringLocked }
 internal enum VentureAccess { Unknown, Locked, Unlocked }
 internal enum VentureContinuation { Continue, Wait, Submarines }
 internal enum VentureUnlockNext { Wait, StartHelper, Pause, Prepare }
+internal readonly record struct RescueUnit(ulong Id,uint Hp,float Distance,float Radius,bool Fresh);
 internal enum RescueReceipt { Wait, Gone, Damaged, Retry, Unconfirmed }
 
 internal static class VentureUnlockPolicy
@@ -93,6 +94,46 @@ internal static class VentureUnlockPolicy
     // attempt, so a manual change of target cannot start a targeting loop.
     internal static bool SelectForStrike(ulong id,ulong? current,int attempt,ISet<(ulong,int)> selected)=>
         id is not (0 or 0xE0000000) && current!=id && attempt is 1 or 2 && selected.Add((id,attempt));
+
+    internal static Vector3? RescueStep(Vector3 from,Vector3 target,Vector3 marker,uint range)
+    {
+        if(range is not (562 or 565 or 566) || !float.IsFinite(Vector3.DistanceSquared(from,target)) ||
+            !float.IsFinite(Vector3.DistanceSquared(from,marker)) || Vector3.DistanceSquared(from,marker)>12*12 ||
+            Vector3.DistanceSquared(target,marker)>20*20 || MathF.Abs(from.Y-target.Y)>3)return null;
+        var direction=target-from;
+        direction.Y=0;
+        if(direction.LengthSquared() is <6.25f or >625)return null;
+        var step=from+1.25f*Vector3.Normalize(direction);
+        return Vector3.DistanceSquared(step,marker)<=12*12 ? step : null;
+    }
+
+    internal const uint RainOfDeath=117;
+    // Rain is centred on the enemy, not the player. Keep a margin for
+    // moving enemies and for hitboxes just outside the eight-yalm area.
+    internal static RescueUnit[] RainTargets(uint job,int level,bool enabled,bool tried,ulong center,
+        IEnumerable<RescueUnit> nearby)
+    {
+        if(!enabled || tried || job!=23 || level<45 || center is 0 or 0xE0000000)return [];
+        var targets=new List<RescueUnit>();
+        foreach(var unit in nearby)
+        {
+            if(!float.IsFinite(unit.Distance) || !float.IsFinite(unit.Radius) ||
+                unit.Radius<0 || unit.Distance<0)return [];
+            if(unit.Distance>9+unit.Radius)continue;
+            if(!unit.Fresh || unit.Hp==0 || unit.Id is 0 or 0xE0000000 || unit.Distance>7.5f ||
+                targets.Any(x=>x.Id==unit.Id))return [];
+            targets.Add(unit);
+        }
+        return targets.Count>=2 && targets.Any(x=>x.Id==center && x.Distance<.1f)?targets.ToArray():[];
+    }
+
+    // A raw range probe may disagree with the targeted hotbar check on a
+    // weapon-range shot. Only accept a close, visible, verified bow target
+    // with both the selected-target check and the action status ready.
+    internal static bool RescueReady(uint job,uint action,uint raw,uint status,bool targetedRange,
+        bool sight,float distance) =>
+        status==0 && (raw==0 || raw is 565 or 566 && (job is 5 or 23 && action is 97 or 16495 || job==23 && action==RainOfDeath) &&
+            targetedRange && sight && distance is >=0 and <=15);
 
     internal static bool CanResume(bool fighting,bool npcPresent,bool sawFight,bool changed,bool confirmed)=>
         !fighting && npcPresent && (sawFight || changed || confirmed);

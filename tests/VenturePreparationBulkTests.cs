@@ -61,6 +61,37 @@ internal static class VenturePreparationBulkTests
             !snapshot.ReviewDetails.ContainsKey(ninth.Id),"review details persist separately from legacy holds");
         supplies.EndReview(ninth.Id);
         Check(supplies.SplitPreparation(route).Ready.SequenceEqual(route),"manual verification restores eligibility");
+        var starterState=new VentureSupplies();
+        var botanist=new VentureRetainer("12","Example-two",17,1,0,0);
+        starterState.Prepare["cid/12"]=17;
+        starterState.BeginReview("cid","Equip Weathered Hatchet on Example-two");
+        bool MatchStarter(string owner="500",VentureRetainer? candidate=null)=>
+            VentureStarterPolicy.Matches(starterState,"cid",owner,candidate??botanist,17,2545,"Weathered Hatchet");
+        Check(MatchStarter() && !MatchStarter(candidate:botanist with{Name="Exampletwo"}) &&
+            !MatchStarter(candidate:botanist with{Job=16}) && !MatchStarter(candidate:botanist with{Id="13"}),
+            "recover a prior owned hatchet action by exact name, saved retainer and class");
+        starterState.VendorReviews.Add("cid");
+        Check(!MatchStarter(),"a purchase cannot be cleared by equipment");
+        starterState.VendorReviews.Remove("cid");
+        var hatchet=new VentureStarterMove("500","12",17,2545,3500,6,1,1,100);
+        starterState.PendingStarters["cid"]=hatchet;
+        Check(MatchStarter() && !MatchStarter("501") && !MatchStarter(candidate:botanist with{Id="13"}),
+            "structured move is locked to one owner and retainer");
+        StarterOutcome Read(uint hand=0,uint source=2545,int held=1,bool busy=false,bool eligible=true,
+            bool reopened=true,long now=106,int attempts=1)=>VentureStarterPolicy.Observe(
+            hatchet with{Attempts=attempts},hand,source,held,busy,eligible,reopened,now);
+        Check(Read(reopened:false,now:101)==StarterOutcome.Wait && Read(busy:true)==StarterOutcome.Wait &&
+            Read(reopened:false)==StarterOutcome.Reopen && Read()==StarterOutcome.Retry &&
+            Read(eligible:false)==StarterOutcome.Hold && Read(attempts:2)==StarterOutcome.Hold &&
+            Read(1601)==StarterOutcome.Hold && Read(2545,2545,1)==StarterOutcome.Hold &&
+            Read(2545,0,1)==StarterOutcome.Hold && Read(0,0,0)==StarterOutcome.Hold &&
+            Read(2545,0,0)==StarterOutcome.Verified && Read(2545,0,0,attempts:2)==StarterOutcome.Verified,
+            "verify both slots and counts, retry once on an unchanged fresh menu, never overwrite an item");
+        var starterCopy=starterState.Copy();
+        starterState.EndReview("cid");
+        Check(starterCopy.PendingStarters["cid"]==hatchet && starterState.PendingStarters.Count==0 && !MatchStarter(),
+            "persist pending evidence independently and remove it with its own completed review");
+        Console.WriteLine("PASS starter equipment verification, exact legacy match, protection, refresh and bounded retry");
         Console.WriteLine("PASS preparation review isolation, legacy receipts, summaries and verified retry");
     }
 }
