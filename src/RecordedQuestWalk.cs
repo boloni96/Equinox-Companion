@@ -85,7 +85,7 @@ internal static class RecordedQuestWalk
     // away from the objective at first. Rejoin the normal terrain planner
     // below the settlement, where a verified path to the rescue was found.
     internal static readonly Vector3 LimsaGoal=new(248.49304f,-11.838913f,97.45935f);
-    private static readonly RememberedWalkingRoute LimsaRamp=FromBends(138,LimsaGoal,[
+    private static readonly RememberedWalkingRoute LimsaRamp=FromBends(138,null,[
         new(260.51f,-22.75f,212.89f),new(264.16f,-22.75f,215.03f),new(265.55f,-22.75f,219.41f),
         new(266.86f,-22.75f,223.65f),new(258.97f,-22.75f,228.33f),new(258.13f,-22.68f,228.82f),
         new(257.36f,-23.28f,229.89f),new(255.51f,-25,232.62f),new(252.98f,-25,234.75f),
@@ -125,14 +125,17 @@ internal static class RecordedQuestWalk
         return FromBends(133,BotanistGoal,bends);
     }
 
-    private static RememberedWalkingRoute FromBends(uint territory,Vector3 goal,Vector3[] bends)
+    private static RememberedWalkingRoute FromBends(uint territory,Vector3? actor,Vector3[] bends)
     {
         var points=new List<Vector3>{bends[0]};
         for(int i=1;i<bends.Length;i++){
             int n=(int)MathF.Ceiling(Vector3.Distance(bends[i-1],bends[i])/1.1f);
             for(int j=1;j<=n;j++)points.Add(j==n?bends[i]:Vector3.Lerp(bends[i-1],bends[i],(float)j/n));
         }
-        return new(territory,goal,3.2f,points.ToArray(),true,false,goal);
+        // A partial recording must match its own endpoint. The caller
+        // independently verifies the actual quest and final objective.
+        var goal=actor??bends[^1];
+        return new(territory,goal,actor.HasValue?3.2f:.4f,points.ToArray(),true,false,goal);
     }
 }
 
