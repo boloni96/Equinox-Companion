@@ -168,7 +168,8 @@ internal static class VentureReceiptPolicy
         }
         return false;
     }
-    internal static bool FindCancellation(string directory,VenturePurchase pending,string name,string itemName="")
+    internal static bool FindCancellation(string directory,VenturePurchase pending,string name,string itemName="",
+        bool immediateWarning=false)
     {
         if(!Directory.Exists(directory))return false;
         foreach(var path in Directory.EnumerateFiles(directory,"equinox-test-*-v0.5.1.*-*.zip"))
@@ -184,8 +185,11 @@ internal static class VentureReceiptPolicy
                     !zip.Entries[0].Name.EndsWith(".json",StringComparison.OrdinalIgnoreCase))continue;
                 using var stream=zip.Entries[0].Open();
                 using var report=JsonDocument.Parse(stream);
-                if(CancelledWarning(report.RootElement,pending,name) ||
-                    CancelledPrice(report.RootElement,pending,name,itemName))return true;
+                // 860 did not record an item ID. Its immediate warning cannot
+                // establish cancellation for a later receipt timeout.
+                var root=report.RootElement;
+                if(root.GetProperty("pluginVersion").GetString()=="0.5.1.860" && !immediateWarning)continue;
+                if(CancelledWarning(root,pending,name) || CancelledPrice(root,pending,name,itemName))return true;
             }
             catch(Exception){ /* Unreadable or incomplete reports provide no proof. */ }
         }

@@ -13,7 +13,7 @@ public sealed partial class Plugin
     private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery }
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
-        bool RescueAttacks=false,bool RainOfDeath=false);
+        bool RescueAttacks=false,bool RainOfDeath=false,Dictionary<string,VentureStarterReview>? StarterReviews=null);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -76,7 +76,8 @@ public sealed partial class Plugin
         public DateTimeOffset BellArrival;
         public int PrepStage,PrepJob;
         public DateTimeOffset ClassConfirmed;
-        public bool RefreshStarter,StarterOnly,RecheckingStarter,EndStarterVisit;
+        public bool RefreshStarter,StarterOnly,StarterVerified,RecheckingStarter,EndStarterVisit;
+        public VentureStarterReview? ReviewPlan=>Request.StarterReviews?.GetValueOrDefault(Target.Id);
         public DateTimeOffset StarterStableSince;
         public (uint Hand,uint Source,int Held,int Bag,int Slot)? StarterSample;
         public readonly HashSet<string> RefreshedStarters=[];
@@ -185,7 +186,13 @@ public sealed partial class Plugin
         if(VentureBusy||(!joint && (CurrentIndicatorWork(false)!=null || FleetPriority(DateTimeOffset.UtcNow,false))) || OtherRetainerAdventureWork() || assignedLogin!=null)
         {ventureStatus="Waiting for the active work to finish.";return;}
         if(atBell && !VisibleFollowAddon("RetainerList"))return;
-        ventureRequest=new(++ventureRevision,current.Id,person.Id,members.Select(x=>x.Id).Distinct().ToArray(),atBell,watch,joint,action,unlock,classPlans,unlock && rescueAttacks,unlock && rescueAttacks && rainOfDeath);
+        var targets=members.DistinctBy(x=>x.Id).ToArray();
+        var reviews=new Dictionary<string,VentureStarterReview>();
+        if(action==SupplyAction.Prepare)
+            foreach(var c in targets)
+                if(StarterReviewFor(c) is {} review)reviews[c.Id]=review;
+        ventureRequest=new(++ventureRevision,current.Id,person.Id,targets.Select(x=>x.Id).ToArray(),atBell,watch,joint,
+            action,unlock,classPlans,unlock && rescueAttacks,unlock && rescueAttacks && rainOfDeath,reviews);
         venturePoll=default;
         ventureStatus="Checking paired venture plans…";
     }
@@ -460,7 +467,7 @@ public sealed partial class Plugin
             }
             else if(!MayPauseForFleet(run) || run.Gear.Rules!=GearRules(target.Id) || VS.Review.Contains(target.Id))
             {StopVentures("Gear pause changed. Review Preparation before shopping.");return;}
-            run.RefreshStarter=run.StarterOnly=run.RecheckingStarter=run.EndStarterVisit=false;
+            run.RefreshStarter=run.StarterOnly=run.StarterVerified=run.RecheckingStarter=run.EndStarterVisit=false;
             run.StarterSample=null;
             run.Gear=new();
             run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
@@ -530,7 +537,8 @@ public sealed partial class Plugin
                 receiptRetry[target.Id]=now.AddHours(1);
                 VentureNote(target.Name,"Inventory or receipt unavailable · previous purchase remains on hold");
             }
-            if(!run.Returning && !run.Gear.Started && run.Request.Action==SupplyAction.Prepare && CanCheckStarter(target))
+            if(!run.Returning && !run.Gear.Started && run.Request.Action==SupplyAction.Prepare &&
+                (run.ReviewPlan!=null || CanCheckStarter(target)))
                 run.StarterOnly=true;
             if(run.Request.Unlock && !run.UnlockVerified && !run.Returning && !run.StarterOnly)
             {

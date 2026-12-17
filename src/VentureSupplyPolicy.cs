@@ -21,9 +21,34 @@ internal readonly record struct QuickPerformance(int Rated,int Value,int Unrated
 public sealed record VentureStarterMove(string Owner,string Retainer,int Job,uint Item,int Bag,ushort Slot,
     int Before,int Attempts,long At);
 internal enum StarterOutcome { Wait, Verified, Reopen, Retry, Hold }
+internal sealed record VentureStarterReview(string Owner,string Key,int Job,VentureClassChoice[] Remaining);
 
 internal static class VentureStarterPolicy
 {
+    // Freeze the saved, unlocked assignments when the user starts the batch.
+    // The interrupted retainer is verified separately before any class choice.
+    internal static VentureStarterReview Review(VentureSupplies state,string cid,string owner,
+        VentureRetainer[] rows,VentureRetainer first)
+    {
+        string key=cid+"/"+first.Id;
+        var levels=state.Owners.GetValueOrDefault(cid);
+        var remaining=VentureSupplyPolicy.UnlockChoices(state,cid,rows,0,false)
+            .Where(x=>x.Key!=key && !x.Suggested && VentureSupplyPolicy.Cap(levels,x.Job)>0).ToArray();
+        return new(owner,key,state.Prepare.GetValueOrDefault(key),remaining);
+    }
+
+    internal static bool MayContinue(VentureSupplies state,string cid,string owner,VentureStarterReview? review,
+        VentureRetainer row,int job,bool verified,bool refreshing)
+    {
+        string key=cid+"/"+row.Id;
+        return verified && review!=null && owner==review.Owner && key!=review.Key &&
+            !state.Review.Contains(cid) && !state.PendingStarters.ContainsKey(cid) &&
+            !state.PendingPurchases.ContainsKey(cid) && !state.PendingFits.ContainsKey(cid) &&
+            row.Task==0 && (row.Job==0 || refreshing && row.Job==job) && !state.HeldStarters.ContainsKey(key) &&
+            state.Prepare.GetValueOrDefault(key)==job && VentureSupplyPolicy.Cap(state.Owners.GetValueOrDefault(cid),job)>0 &&
+            review.Remaining.Any(x=>x.Key==key && !x.Suggested && x.Job==job);
+    }
+
     internal static bool Matches(VentureSupplies state,string cid,string owner,VentureRetainer row,
         int job,uint item,string itemName)
     {

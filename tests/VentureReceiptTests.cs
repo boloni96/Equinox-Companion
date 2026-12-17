@@ -287,8 +287,9 @@ internal static class VentureReceiptTests
             const string file="equinox-test-20260101-110000Z-v0.5.1.860-example.zip";
             using(var zip=ZipFile.Open(Path.Combine(directory,file),ZipArchiveMode.Create))
             using(var writer=new StreamWriter(zip.CreateEntry("report.json").Open()))writer.Write(cancelled.GetRawText());
-            if(!VentureReceiptPolicy.FindCancellation(directory,pending,"Example") ||
-                VentureReceiptPolicy.FindCancellation(directory,pending,"Other"))
+            if(!VentureReceiptPolicy.FindCancellation(directory,pending,"Example",immediateWarning:true) ||
+                VentureReceiptPolicy.FindCancellation(directory,pending,"Other",immediateWarning:true) ||
+                VentureReceiptPolicy.FindCancellation(directory,bow,"Example",itemName))
                 throw new InvalidOperationException("Match the cancellation in a local report only for this character.");
             using(var zip=ZipFile.Open(Path.Combine(directory,"equinox-test-20260101-110805Z-v0.5.1.868-demo.zip"),ZipArchiveMode.Create))
             using(var writer=new StreamWriter(zip.CreateEntry("report.json").Open()))writer.Write(escaped.GetRawText());

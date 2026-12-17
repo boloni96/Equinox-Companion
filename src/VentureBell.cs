@@ -201,7 +201,10 @@ public sealed partial class Plugin
             if(!run.Gear.Started && WaitForVentureAccess(run,now,true))return;
             if(run.Request.Action==SupplyAction.Prepare && (run.StarterOnly || run.RecheckingStarter))
             {
-                ReopenStarter(run,data,now);
+                // Recovery never enters the shop or the full gear batch.
+                if(run.StarterOnly && run.StarterVerified && !run.RecheckingStarter)
+                    SupplyPrepareList(run,now,data);
+                else ReopenStarter(run,data,now);
                 return;
             }
             if(!run.Gear.Started && run.Request.Unlock)

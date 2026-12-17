@@ -23,6 +23,19 @@ public sealed partial class Plugin
         VSnapshot(owner.Id) is {} data && PendingStarterRow(owner,data.Rows)!=null;
     private bool CanCheckPreparation(SharedCharacter owner)=>CanCheckPurchase(owner) || CanCheckStarter(owner);
 
+    private VentureStarterReview? StarterReviewFor(SharedCharacter c)=>
+        VS.Review.Contains(c.Id) && VSnapshot(c.Id) is {} data && PendingStarterRow(c,data.Rows) is {} first
+            ?VentureStarterPolicy.Review(VS,c.Id,c.ContentId,data.Rows,first):null;
+
+    private string StarterReviewText(SharedCharacter c)
+    {
+        const string check="Verify the interrupted starter at the bell";
+        if(StarterReviewFor(c) is not {Remaining.Length:>0} review || VSnapshot(c.Id) is not {} data)
+            return check+" · owned item only";
+        var names=review.Remaining.Select(x=>data.Rows.First(r=>VK(c.Id,r)==x.Key).Name+" · "+VentureJob(x.Job));
+        return check+", then finish saved classes with owned gear only. No shopping.\n"+string.Join("\n",names);
+    }
+
     private void LeaveStarterCheck(VRun run,DateTimeOffset now)
     {
         if(VS.Review.Contains(run.Target.Id))
@@ -41,6 +54,8 @@ public sealed partial class Plugin
         var row=PendingStarterRow(run.Target,roster.Rows);
         int job=row==null?0:VS.Prepare.GetValueOrDefault(VK(cid,row));
         if(row==null || row.Job!=job || row.Task!=0 || row.Level<1 ||
+            run.StarterOnly && !run.StarterVerified && (run.ReviewPlan is not {} plan ||
+                plan.Owner!=run.Target.ContentId || plan.Key!=VK(cid,row) || plan.Job!=job) ||
             VentureSupplyPolicy.Cap(VS.Owners.GetValueOrDefault(cid),job)<1 ||
             Player.ContentId.ToString()!=run.Target.ContentId)
         {
@@ -85,7 +100,13 @@ public sealed partial class Plugin
             VS.GearReports[cid]=report with{At=SupplyNow,Lines=[..report.Lines,detail]};
         CaptureVentures(run.Target,now);
         run.RecheckingStarter=false;
-        run.EndStarterVisit=run.StarterOnly;
+        if(run.StarterOnly && !run.StarterVerified)
+        {
+            run.StarterVerified=moved && !VS.Review.Contains(cid) && run.ReviewPlan is {} plan &&
+                plan.Key==run.Id && plan.Job==job && plan.Owner==Player.ContentId.ToString();
+            run.EndStarterVisit=!run.StarterVerified || run.ReviewPlan!.Remaining.Length==0;
+            if(!run.EndStarterVisit)VentureNote(run.Target.Name,"Starter verified · continuing saved classes with owned gear");
+        }
         run.Go(VStage.Close,now);
         if(moved)SaveConfiguration();
     }

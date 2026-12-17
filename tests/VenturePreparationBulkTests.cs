@@ -92,6 +92,31 @@ internal static class VenturePreparationBulkTests
         Check(starterCopy.PendingStarters["cid"]==hatchet && starterState.PendingStarters.Count==0 && !MatchStarter(),
             "persist pending evidence independently and remove it with its own completed review");
         Console.WriteLine("PASS starter equipment verification, exact legacy match, protection, refresh and bounded retry");
+        var resume=new VentureSupplies();
+        var levels=new int[32];levels[16]=levels[17]=levels[18]=1;
+        resume.Owners["c"]=new(1,8,0,0,levels);
+        var fisher=new VentureRetainer("8","Example Fisher",18,1,0,0);
+        var miner=new VentureRetainer("9","Example Miner",0,0,0,0);
+        var plant=new VentureRetainer("10","Example Botanist",0,0,0,0);
+        var spare=plant with{Id="11"};
+        var rows=new[]{fisher,miner,plant,spare,plant with{Id="13"},plant with{Id="14",Task=1}};
+        resume.Prepare["c/8"]=18;resume.Prepare["c/9"]=16;resume.Prepare["c/10"]=17;
+        resume.Prepare["c/13"]=5;resume.Prepare["c/14"]=16;
+        resume.BeginReview("c","Equip Weathered Fishing Rod on Example Fisher");
+        var plan=VentureStarterPolicy.Review(resume,"c","42",rows,fisher);
+        bool Next(VentureRetainer r,int job,bool verified=true,string owner="42",bool refresh=false)=>
+            VentureStarterPolicy.MayContinue(resume,"c",owner,plan,r,job,verified,refresh);
+        Check(plan.Key=="c/8" && plan.Job==18 && plan.Remaining.Select(x=>x.Key).SequenceEqual(new[]{"c/9","c/10"}) &&
+            !Next(miner,16),"pending rod blocks all remaining work, preview includes only unlocked saved jobs");
+        resume.EndReview("c");
+        Check(!Next(miner,16,false) && Next(miner,16) && Next(plant,17) && !Next(fisher,18) &&
+            !Next(plant,17,owner:"43") && !Next(miner with{Task=5},16) && !Next(miner with{Job=17},16) &&
+            !Next(miner with{Job=16},16) && Next(miner with{Job=16},16,refresh:true),
+            "after verification resume only those two idle rows on the same owner");
+        resume.Prepare["c/11"]=16;resume.Prepare["c/9"]=17;resume.HeldStarters["c/10"]=17;
+        Check(!Next(spare,16) && !Next(miner,16) && !Next(miner,17) && !Next(plant,17),
+            "a new, edited or held choice cannot enter an approved recovery visit");
+        Console.WriteLine("PASS verified Fisher starter continues only saved Miner and Botanist choices");
         Console.WriteLine("PASS preparation review isolation, legacy receipts, summaries and verified retry");
     }
 }

@@ -392,18 +392,21 @@ public sealed partial class Plugin
                 var tasks=plan.Select(x=>x.Job).Distinct().Where(job=>VentureUnlockPolicy.Guild(job).Join>0 &&
                     VentureSupplyPolicy.Cap(owner,job)==0).Select(VentureJob).ToList();
                 if(VS.VentureQuestNeeded.Contains(c.Id))tasks.Insert(0,"Ventures");
-                string work=CanCheckStarter(c)?"Verify starter at bell":tasks.Count==0?"Check at bell":"Unlock "+string.Join(", ",tasks);
+                var recovery=StarterReviewFor(c);
+                string work=recovery!=null?"Verify starter at bell":tasks.Count==0?"Check at bell":"Unlock "+string.Join(", ",tasks);
                 if(ImGui.Checkbox($"{c.Name} · {c.World} · {work}###unlock-{c.Id}",ref include))
                 {
                     if(include)unlockMembers.Add(c.Id);else unlockMembers.Remove(c.Id);
                 }
                 var rules=GearRules(c.Id);
                 string roster=string.Join("\n",plan.Select(x=>rows.First(r=>VK(c.Id,r)==x.Key).Name+" · "+VentureJob(x.Job)+(x.Suggested?" · recommended":" · saved")));
-                MarketHelp(CanCheckStarter(c)?"Recheck the saved retainer and fit only the matching owned starter. No purchases or class changes.":
+                MarketHelp(recovery!=null?StarterReviewText(c):
                     (roster.Length==0?"":roster+"\n")+(!rules.Auto?"Automatic gear purchases off.":
                     "Basic NPC gear · "+(rules.Daily==0?"no daily cap":$"{rules.Daily:N0} gil daily")+
                     $" · keep {rules.Keep:N0} gil"+(rules.Withdraw?" · retainer gil allowed":" · inventory gil only")));
-                ImGui.TextColored(SupplyBlue,plan.Length==0?"    No new assignments":"    "+
+                ImGui.TextColored(SupplyBlue,recovery is {Remaining.Length:>0}?
+                    $"    Then finish {recovery.Remaining.Length} saved choices · owned gear only":
+                    plan.Length==0?"    No new assignments":"    "+
                     string.Join(" · ",plan.GroupBy(x=>x.Job).Select(g=>$"{g.Count()} {VentureJob(g.Key)}")));
             }
         }
@@ -510,7 +513,7 @@ public sealed partial class Plugin
             foreach(var c in ready.Where(c=>VS.VentureQuestNeeded.Contains(c.Id)))
                 ImGui.TextWrapped(c.Name+" · venture quest required · skipped if still locked");
             foreach(var c in ready.Where(CanCheckStarter))
-                ImGui.TextWrapped(c.Name+" · recheck starter at the bell · owned item only");
+                ImGui.TextWrapped(c.Name+" · "+StarterReviewText(c));
             foreach(var c in ready.Where(c=>!CanCheckStarter(c) && GearRules(c.Id).Auto && !VS.VentureQuestNeeded.Contains(c.Id)))
                 ImGui.TextWrapped(CanCheckPurchase(c)?c.Name+" · verify vendor purchase first":
                     VS.Review.Contains(c.Id)?c.Name+" · owned gear only · no purchases or class changes":
@@ -684,7 +687,7 @@ public sealed partial class Plugin
         if(VS.ReviewDetails.TryGetValue(c.Id,out var detail))ImGui.TextWrapped(detail);
         else if(!CanCheckPurchase(c))ImGui.TextWrapped("No saved details. Check the last gear or supply action in the game.");
         bool starter=CanCheckStarter(c);
-        if(starter)ImGui.TextWrapped("Prepare selected or Unlock & prepare checks this retainer at the bell. Only the matching owned starter can be equipped. No purchases or class changes.");
+        if(starter)ImGui.TextWrapped("Prepare selected or Unlock & prepare · "+StarterReviewText(c));
         bool check=CanCheckPurchase(c);
         if(check)ImGui.TextWrapped(receiptRetry.GetValueOrDefault(c.Id)>DateTimeOffset.UtcNow?
             (receiptReasons.GetValueOrDefault(c.Id)??"Automatic check inconclusive.")+" Purchases stay on hold. Prepare selected retries the check.":

@@ -48,6 +48,8 @@ public sealed partial class Plugin
         {
             var id=VK(cid,row);
             if(run.Done.Contains(row.Id) || !VS.Prepare.TryGetValue(id,out int job) || !StarterJobs.Contains(job))continue;
+            if(run.StarterOnly && !VentureStarterPolicy.MayContinue(VS,cid,Player.ContentId.ToString(),run.ReviewPlan,
+                row,job,run.StarterVerified,run.RefreshedStarters.Contains(id)))continue;
             if(run.RefreshedStarters.Contains(id) && row.Job==0)
             {
                 if(now-run.Started<TimeSpan.FromSeconds(5))return;
@@ -84,7 +86,10 @@ public sealed partial class Plugin
         var menu=SellerAddon("SelectString");
         var yes=(AddonSelectYesno*)SellerAddon("SelectYesno");
         int chosen=run.PrepJob;
-        if(task!=0 || job!=0 && job!=chosen || VS.Prepare.GetValueOrDefault(run.Id)!=chosen)
+        if(task!=0 || job!=0 && job!=chosen || VS.Prepare.GetValueOrDefault(run.Id)!=chosen ||
+            run.StarterOnly && run.StarterVerified && run.PrepStage<3 &&
+            !VentureStarterPolicy.MayContinue(VS,run.Target.Id,Player.ContentId.ToString(),run.ReviewPlan,
+                run.Row,chosen,run.StarterVerified,false))
             throw new InvalidOperationException("Retainer class or assignment changed.");
         // The class explanation comes before SelectYesno. Result and equipment
         // tutorials can also interrupt the return to the normal retainer menu.
