@@ -199,6 +199,28 @@ internal static class SubmarineVoyageTests
             || SubmarineVoyagePolicy.RepairFunding(0, 5) != RepairBudget.Unknown)
             throw new Exception("Check the selected part's repair cost before spending the kits.");
 
+        int[] costPerPart = [1, 2, 1, 2];
+        var damaged = SubmarineVoyagePolicy.BrokenPartCost([0, 7500, 1, 0], costPerPart);
+        if (damaged != 3 ||
+            SubmarineVoyagePolicy.VesselRepairFunding(damaged, 0) != RepairBudget.Insufficient ||
+            SubmarineVoyagePolicy.VesselRepairFunding(damaged, 2) != RepairBudget.Insufficient ||
+            SubmarineVoyagePolicy.VesselRepairFunding(damaged, 3) != RepairBudget.Funded ||
+            SubmarineVoyagePolicy.BrokenPartCost([1, 100, 500, 9500], costPerPart) != 0 ||
+            SubmarineVoyagePolicy.BrokenPartCost([0, 0, 0, 0], [6, 6, 6, 6]) != 24)
+            throw new Exception("Check all broken parts before opening Repair. The bag reserve is not a repair cost.");
+        if (SubmarineVoyagePolicy.BrokenPartCost([], costPerPart) != null ||
+            SubmarineVoyagePolicy.BrokenPartCost([1, 0, 2, 0], [1, 0, 1, 2]) != null ||
+            SubmarineVoyagePolicy.VesselRepairFunding(null, 0) != RepairBudget.Insufficient ||
+            SubmarineVoyagePolicy.VesselRepairFunding(null, 2) != RepairBudget.Unknown)
+            throw new Exception("Unknown parts must not authorize Repair or leave a known empty bag waiting.");
+        const string shortage = "Unable to repair vessel. Insufficient sets of magitek repair materials.";
+        if (!SubmarineVoyagePolicy.RepairMaterialsRejected(shortage) ||
+            !SubmarineVoyagePolicy.RepairMaterialsRejected(shortage.Replace("sets", "\uE0BBsets")) ||
+            SubmarineVoyagePolicy.RepairMaterialsRejected("Unable to repair vessel. Insufficient permissions.") ||
+            SubmarineVoyagePolicy.RepairMaterialsRejected(hopePrompt))
+            throw new Exception("Identify the repair shortage in both chat and error toasts without matching a confirmation.");
+        Console.WriteLine("PASS submarine repair costs, empty and partial stock, and material rejection");
+
         uint[] saved = [3, 1, 2];
         var order = SubmarineVoyagePolicy.FastestOrder(saved, 0, 3,
             (a,b) => { int distance = Math.Abs((int)a - (int)b); return (distance * 10, distance); });

@@ -292,7 +292,16 @@ public sealed partial class Plugin
     private void SkipFleetVessel(FleetRun run, string reason)
     {
         if (fleetSceneArmed) ResetWorkshopCutscene();
-        if (run.Only != null) { EndFleet("Skipped · " + reason); return; }
+        if (run.Only != null)
+        {
+            if (run.Step != FleetStep.Vessel && !run.RepairWindowOwned) { EndFleet("Skipped · " + reason); return; }
+            // A single-vessel run also owns its open vessel menu. Unwind it before stopping.
+            run.FinishAfterRecovery = "Skipped · " + reason;
+            fleetMessage = run.FinishAfterRecovery;
+            run.Step = FleetStep.Recover;
+            run.Deadline = DateTimeOffset.UtcNow.AddSeconds(35);
+            return;
+        }
         run.HadSkippedVessel = true;
         LogVoyage(run.Vessel, "Skipped · " + reason);
         fleetMessage = "Skipping " + run.Vessel + " · " + reason;

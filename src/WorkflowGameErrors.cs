@@ -17,6 +17,9 @@ public sealed partial class Plugin
     private void ObserveWorkflowError(string message,string source)
     {
         ObserveBellMessage(message);
+        if (fleetRun is { RepairWindowOwned: true, Step: FleetStep.Repair or FleetStep.RepairPrompt or FleetStep.RepairReceipt } repair
+            && Player.IsLoaded && Player.ContentId == repair.Owner && SubmarineVoyagePolicy.RepairMaterialsRejected(message))
+            repair.RepairRejected = true;
         assignedLogin?.LogoutGate?.Observe(DateTimeOffset.UtcNow,message.Trim());
         if(nativeWorldTrip is {Stage:NativeTravelStage.Logout} travel)
             travel.LogoutGate.Observe(DateTimeOffset.UtcNow,message.Trim());

@@ -197,6 +197,32 @@ internal static class SubmarineVoyagePolicy
     internal static RepairBudget RepairFunding(uint cost, uint carried) =>
         cost == 0 ? RepairBudget.Unknown : carried < cost ? RepairBudget.Insufficient : RepairBudget.Funded;
 
+    // The fleet reserve is a shopping target. Only broken parts must be funded to launch.
+    internal static int? BrokenPartCost(ReadOnlySpan<int> condition, ReadOnlySpan<int> costs)
+    {
+        if (condition.Length != 4 || costs.Length != 4) return null;
+        int total = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            if (condition[i] < 0) return null;
+            if (condition[i] > 0) continue;
+            if (costs[i] <= 0) return null;
+            total += costs[i];
+        }
+        return total;
+    }
+
+    // Called only after at least one broken part has been observed. If its exact
+    // cost has not loaded yet, an empty bag is still a definite shortage.
+    internal static RepairBudget VesselRepairFunding(int? cost, int held) =>
+        cost is int required ? RepairFunding((uint)required, (uint)held) :
+        held == 0 ? RepairBudget.Insufficient : RepairBudget.Unknown;
+
+    internal static bool RepairMaterialsRejected(string text) =>
+        text.Contains("Unable to repair vessel", StringComparison.OrdinalIgnoreCase) &&
+        NormalizeRepairText(text.Replace("\uE0BB", "")).Equals(
+            "Unable to repair vessel. Insufficient sets of magitek repair materials.", StringComparison.OrdinalIgnoreCase);
+
     internal const string AlwaysOnMarker = " · [Always ON]";
     internal static bool IsAlwaysOnEntry(string entry) => entry.EndsWith(AlwaysOnMarker,StringComparison.Ordinal);
 

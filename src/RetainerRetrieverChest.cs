@@ -53,7 +53,7 @@ public sealed partial class Plugin
             rows.Add(CrystalStorage.Normalize(new(type,i,s.ItemId,s.Quantity,(s.Flags&InventoryItem.ItemFlags.HighQuality)!=0,item.HasValue?(int)item.Value.StackSize:0,item.HasValue&&!item.Value.IsUntradable&&s.SpiritbondOrCollectability==0)));
         }return rows.ToArray();
     }
-    private DateTimeOffset chestTabRetryAt;
+    private DateTimeOffset chestTabRetryAt, chestTabMissingSince;
     private unsafe AtkComponentRadioButton* ChestPageButton(uint page)
     {
         var addon=SellerAddon("FreeCompanyChest");if(addon==null||!addon->IsReady)return null;
@@ -67,7 +67,11 @@ public sealed partial class Plugin
     private unsafe bool ChestPageSelected(uint page,DateTimeOffset now)
     {
         var tab=ChestPageButton(page);
-        if(tab==null){chestStatus="Waiting for the company chest tab controls…";return false;}
+        if(tab==null){
+            if(chestTabMissingSince==default)chestTabMissingSince=now;
+            chestStatus="Waiting for the company chest tab controls…";return false;
+        }
+        chestTabMissingSince=default;
         var addon=SellerAddon("FreeCompanyChest");
         // StageFlag and IsDataNotReady disable tab work while a server request
         // or the game's UI lock is active. Cached containers alone are not ready.
@@ -86,7 +90,7 @@ public sealed partial class Plugin
     private void BeginChestPage(DateTimeOffset now)
     {
         chestDestinationRequested=chestMode!=3;chestPageReady=false;chestPageSample=null;
-        chestTabRetryAt=default;chestNext=now;chestDeadline=now.AddSeconds(20);
+        chestTabRetryAt=chestTabMissingSince=default;chestNext=now;chestDeadline=now.AddSeconds(20);
         chestStatus="Waiting for the chest tab to be ready…";
     }
     private void EnsureChestMove()
@@ -119,6 +123,13 @@ public sealed partial class Plugin
             BeginChestPage(DateTimeOffset.UtcNow);chestRunning=true;
         });
     }
+    private void AdvanceChestPage(DateTimeOffset now)
+    {
+        if(++chestPageIndex<chestPages.Length){BeginChestPage(now);return;}
+        if(fleetChestTransfer && fleetRun is {Depositing:true} batch)batch.ChestPhaseComplete=true;
+        var missing=chestMode==0&&chestAllAvailable?0:chestMode==0?chestGoals.Sum(x=>Math.Max(0,x.Value-RetrievalHeld(x.Key,chestQuality))):chestMode==4?chestGoals.Values.Sum():chestUnmoved;
+        StopChest($"{chestMoves} transfers confirmed"+(missing>0?$" · {missing} items remain (stock or destination capacity unavailable).":" · Finished."));
+    }
     private unsafe void TickChest(DateTimeOffset now)
     {
         UpdateLiveCompanyChest(now);
@@ -140,6 +151,12 @@ public sealed partial class Plugin
             var manager=InventoryManager.Instance();if(manager==null)throw new InvalidOperationException("Inventory unavailable.");
             foreach(var op in manager->PendingOperations)if(!op.IsEmpty){if(now>chestDeadline)StopChest("Stopped: inventory transaction timed out. Check the chest before retrying.");return;}
             if(!ChestPageSelected(page,now)){
+                if(fleetChestTransfer && fleetRun is {} ownerRun && chestPending==null && !chestPageReady &&
+                    liveChestGate.CanSkipMissingTab(chestOwner,chestCompany,chestWorld,page,chestTabMissingSince,now)){
+                    LogVoyage(ownerRun.Vessel,$"Skipped FC chest tab {page-19999} · tab control unavailable");
+                    AdvanceChestPage(now);
+                    return;
+                }
                 if(now>chestDeadline)StopChest("Stopped: the requested chest tab did not become ready. No new transfer sent.");
                 return;
             }
@@ -196,10 +213,7 @@ public sealed partial class Plugin
             var next=chestMode switch{0=>ChestTransferPlanner.Withdraw(chest,bags,chestGoals,chestQuality),1=>ChestTransferPlanner.Duplicates(chest,depositBags,chestKeep,config.ChestDuplicatesIncludeCrystals,config.DuplicateDepositExclusions),3=>ChestTransferPlanner.Transfer(chest,destination,chestGoals.Keys.ToHashSet(),chestQuality),4=>ChestTransferPlanner.Send(depositBags,chest,chestGoals,chestQuality),_=>ChestTransferPlanner.Merge(chest)};
             if(next==null){
                 if(chestMode==3)chestUnmoved+=chest.Where(x=>chestGoals.ContainsKey(x.Item)&&RetainerRetrieval.AllowsQuality(x.Hq,chestQuality)).Sum(x=>x.Quantity);
-                if(++chestPageIndex<chestPages.Length){BeginChestPage(now);return;}
-                if(fleetChestTransfer && fleetRun is {Depositing:true} batch)batch.ChestPhaseComplete=true;
-                var missing=chestMode==0&&chestAllAvailable?0:chestMode==0?chestGoals.Sum(x=>Math.Max(0,x.Value-RetrievalHeld(x.Key,chestQuality))):chestMode==4?chestGoals.Values.Sum():chestUnmoved;
-                StopChest($"{chestMoves} transfers confirmed"+(missing>0?$" · {missing} items remain (stock or destination capacity unavailable).":" · Finished."));return;
+                AdvanceChestPage(now);return;
             }
             chestPending=next;chestDeadline=now.AddSeconds(12);
             chestNext=now.AddMilliseconds(500);

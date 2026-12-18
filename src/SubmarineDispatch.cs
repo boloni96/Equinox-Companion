@@ -68,7 +68,8 @@ public sealed partial class Plugin
         public uint RepairItem, RepairCost;
         public DateTimeOffset RepairRetryAt;
         public string RepairConfirmation = "", RepairComponent = "", LastRepairPrompt = "";
-        public bool RepairWindowOwned;
+        public bool RepairWindowOwned, RepairRejected;
+        public string? FinishAfterRecovery;
         public string LastDistance = "";
         public DateTimeOffset Deadline = DateTimeOffset.UtcNow.AddMinutes(6);
     }
@@ -550,7 +551,9 @@ public sealed partial class Plugin
             if (HandleRegistrationDenial(run, Step)) return;
             if (run.Step == FleetStep.Recover)
             {
-                if (CloseFleetMenus(now)) Step(FleetStep.Panel, "Opening panel for next submarine");
+                if (!CloseFleetMenus(now)) return;
+                if (run.FinishAfterRecovery is {} reason) EndFleet(reason);
+                else Step(FleetStep.Panel, "Opening panel for next submarine");
                 return;
             }
 
@@ -874,9 +877,13 @@ public sealed partial class Plugin
                 if (repair == null) { fleetMessage = "Waiting for " + run.Vessel + "’s component condition"; return; }
                 if (repair.Value)
                 {
+                    if (deployIndex < 0 || !CanOpenVesselRepair(run, now)) return;
                     if (Choose("Repair submersible components"))
                     {
                         run.RepairWindowOwned = true;
+                        run.RepairRejected = false;
+                        run.RepairCost = 0;
+                        run.RepairConfirmation = run.RepairComponent = "";
                         Step(FleetStep.Repair, "Checking broken components");
                     }
                     return;

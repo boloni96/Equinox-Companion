@@ -13,6 +13,17 @@ internal static class Chest584Tests
         Check("withdrawal resets readiness",!gate.Observe(1,10,20,22001,Page(0),now.AddSeconds(2)));
         Check("confirmed zero is authoritative",gate.Observe(1,10,20,22001,Page(0),now.AddSeconds(3)));
         gate.Reset();Check("busy transition needs new stable samples",!gate.Observe(1,10,20,22001,Page(0),now.AddSeconds(4)));
+        var tabs=new ChestSnapshotGate();
+        bool Skip(int ms,uint page=20003,ulong fc=10) =>
+            tabs.CanSkipMissingTab(1,fc,20,page,now,now.AddMilliseconds(ms));
+        tabs.Observe(1,10,20,20002,[],now);
+        tabs.Observe(1,10,20,20002,[],now.AddMilliseconds(1800));
+        Check("transiently missing fleet tab stays pending",!Skip(1800));
+        tabs.Observe(1,10,20,20002,[],now.AddSeconds(2));
+        Check("stable alternate tab permits advancing past an absent control",Skip(2100));
+        Check("never skip current tab, crystal storage or another FC",!Skip(2100,20002)&&!Skip(2100,22001)&&!Skip(2100,fc:11));
+        Check("stale or locked chest cannot authorize a skip",!Skip(3000));
+        tabs.Reset();Check("reset invalidates missing tab evidence",!Skip(2100));
         Check("other FC cannot reuse readiness",!gate.Observe(1,11,20,22001,Page(0),now.AddSeconds(5)));
         Check("character change cannot reuse readiness",!gate.Observe(2,11,20,22001,Page(0),now.AddSeconds(6)));
         Check("page change cannot reuse readiness",!gate.Observe(2,11,20,20000,Page(0),now.AddSeconds(7)));
