@@ -173,7 +173,9 @@ public sealed partial class Plugin
             ImGui.Image(icon.Handle,new Vector2(ImGui.GetTextLineHeight()+3));
             ImGui.SameLine();
         }
-        ImGui.TextDisabled(ventureSyncStatus==""?"Checking Journal…":ventureSyncStatus);
+        if(ventureSyncStatus.Length==0)ImGui.TextDisabled("Checking Journal…");
+        else if(ventureSyncStatus=="Paired ventures synced")ImGui.TextDisabled(ventureSyncStatus);
+        else ImGui.TextWrapped(ventureSyncStatus);
         if(current!=null && logged?.Id==person.Id && VSnapshot(current.Id) is {} data)
         {
             var balance=data.Tokens+" Ventures";

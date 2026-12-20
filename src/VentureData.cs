@@ -170,15 +170,18 @@ public sealed partial class Plugin
                 var row=new VentureRetainer(ret->RetainerId.ToString(),ret->NameString,ret->ClassJob,ret->Level,ret->VentureId,ret->VentureComplete,
                     previous?.Gear??-1,previous?.Gathering??-1,previous?.Perception??-1);
                 if(RetrieverActive(ret->RetainerId) && VisibleFollowAddon("SelectString"))row=ReadVentureGear(row);
-                fresh.Add(row);
+                fresh.Add(VentureSyncPolicy.CleanGear(row));
             }
             if(fresh.Count==0)return null;
-            if(VS.BellResults.Remove(character.Id)){ventureRevision++;ventureDirty=true;}
             rows=fresh.ToArray();
         }
         else if(bell)return null;
-        if(old!=null && old.Free==free && old.Tokens==tokens && old.Hired==hired && old.Rows.SequenceEqual(rows))return old;
         var data=new VentureRoster(tokens,free,now.ToUnixTimeSeconds(),rows,hired);
+        // Sorted slots can be incomplete while the bell refreshes. Retry the
+        // reading before replacing the last good snapshot or acting on it.
+        if(!VentureSyncPolicy.ValidRoster(data))return null;
+        if(bell && VS.BellResults.Remove(character.Id)){ventureRevision++;ventureDirty=true;}
+        if(old!=null && old.Free==free && old.Tokens==tokens && old.Hired==hired && old.Rows.SequenceEqual(rows))return old;
         VentureSet("c/"+character.Id,data);
         return data;
     }

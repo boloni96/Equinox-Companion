@@ -10,7 +10,7 @@ public sealed partial class Plugin
     private string ventureScope="", ventureSyncStatus="", ventureStatus="Open a Summoning Bell to record your retainers.";
     private readonly Dictionary<string,object> ventureReadCache=[];
     private Task<VoyageReply>? ventureExchange;
-    private Dictionary<string,string> ventureSent=[];
+    private VentureSyncPolicy ventureSync=new();
     private DateTimeOffset venturePoll,ventureSaved;
     private readonly VentureObservation ventureObservation=new();
     private bool ventureDirty, ventureSynced;
@@ -49,25 +49,38 @@ public sealed partial class Plugin
         if(ventureBook.History.Count>400)ventureBook.History.RemoveRange(400,ventureBook.History.Count-400);
         ventureDirty=true;
     }
-    private async Task<VoyageReply> ExchangeVentures(string token,VoyageChange[] edits)
+    private async Task<VoyageReply> ExchangeVentures(string token,byte[] body)
     {
         using var request=new HttpRequestMessage(HttpMethod.Post,"https://equinoxjournal.pages.dev/api/companion/venture-settings");
         request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
-        request.Content=JsonContent.Create(edits);
+        request.Content=new ByteArrayContent(body);
+        request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/json"){CharSet="utf-8"};
         using var response=await voyageClient.SendAsync(request).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        if(!response.IsSuccessStatusCode)
+        {
+            var reason=(int)response.StatusCode switch
+            {
+                400=>"Journal rejected venture settings. Check plans and orders.",
+                401 or 403=>"Check your Journal pairing.",
+                404=>"Update Journal to support Auto Ventures.",
+                409=>"Review the saved plan linked to this retainer.",
+                413=>"Venture update too large.",
+                _=>"Journal unavailable. Try again shortly."
+            };
+            throw new HttpRequestException($"HTTP {(int)response.StatusCode} · {reason}",null,response.StatusCode);
+        }
         var reply=await response.Content.ReadFromJsonAsync<VoyageReply>().ConfigureAwait(false);
         if(reply?.Settings==null)throw new InvalidDataException("Missing venture settings");
         foreach(var (key,raw) in reply.Settings)
         {
-            bool valid=key[..2] switch
+            bool valid=key.Length>=2 && (key[..2] switch
             {
-                "c/"=>JsonSerializer.Deserialize<VentureRoster>(raw) is {Rows.Length:<=10} roster && roster.Rows.All(x=>x is {Id.Length:>0,Name.Length:>0,Return:>=0 and <=253402300799}),
+                "c/"=>VentureSyncPolicy.ValidRoster(JsonSerializer.Deserialize<VentureRoster>(raw)),
                 "p/"=>raw=="null"||VenturePolicy.Valid(JsonSerializer.Deserialize<VenturePlan>(raw)),
                 "o/"=>JsonSerializer.Deserialize<VentureOrder>(raw) is {Plan:not null,Reset:not null} order && Enum.IsDefined(order.Mode),
                 "r/"=>JsonSerializer.Deserialize<VentureProgress>(raw) is {Version:not null},
                 _=>false
-            };
+            });
             if(!valid)throw new InvalidDataException("Invalid venture settings");
         }
         return reply;
@@ -93,6 +106,8 @@ public sealed partial class Plugin
             ventureBook=new();
             ventureReadCache.Clear();
             ventureSynced=false;
+            ventureSync=new();
+            ventureSyncStatus="";
             ventureRevision++;
             ventureExchange=null;
             venturePoll=default;ventureObservation.Reset();
@@ -106,6 +121,8 @@ public sealed partial class Plugin
             var hash=MarketHistorySharing.Hash(key);
             if(!config.VentureBooks.TryGetValue(hash,out var book))config.VentureBooks[hash]=book=new();
             ventureBook=book;
+            int repaired=VentureSyncPolicy.RepairRosters(book);
+            if(repaired>0)VentureNote("Journal",$"Recovered {repaired} cached roster(s). Bell visits refresh retainer details.");
             if(!VS.ReviewedSingleClassDefaults)
             {
                 foreach(var (cid,owner) in VS.Owners)
@@ -146,32 +163,35 @@ public sealed partial class Plugin
         if(ventureExchange is {} task)
         {
             ventureExchange=null;
-            if(!task.IsCompletedSuccessfully)
+            if(!task.IsCompletedSuccessfully || !ventureSync.CompleteReply(task.Result.Settings))
             {
-                ventureSyncStatus="Sync unavailable · "+(task.Exception?.GetBaseException().Message??"cancelled");
-                venturePoll=now.AddMinutes(1);
                 ventureSynced=false;
-                if(ventureRequest!=null){ventureRequest=null;ventureStatus="Start skipped. Check the Journal connection and version.";}
+                var error=task.Exception?.GetBaseException();
+                if(ventureSync.RetrySettingsOnly((error as HttpRequestException)?.StatusCode,now))
+                {
+                    ventureSyncStatus="Checking plans again without roster updates…";
+                    venturePoll=default;
+                    return;
+                }
+                ventureSyncStatus="Venture sync failed · "+(error?.Message??(task.IsCanceled?
+                    "Journal request cancelled or timed out.":"Journal did not confirm every edit."));
+                venturePoll=now.AddMinutes(1);
+                if(ventureRequest!=null){ventureRequest=null;ventureStatus="Start skipped. Press Start to retry.";}
                 return;
             }
-            var conflict=false;
-            foreach(var (id,value) in task.Result.Settings)
+            var (changed,conflict)=ventureSync.Merge(ventureBook,task.Result.Settings);
+            if(changed)
             {
-                var sent=ventureSent.GetValueOrDefault(id);
-                if(ventureBook.Local.GetValueOrDefault(id)!=sent || sent==value)continue;
-                if(sent!=ventureBook.Baseline.GetValueOrDefault(id))conflict=true;
-                ventureBook.Local[id]=value;
-                ventureReadCache.Remove(id);
+                ventureReadCache.Clear();
                 ventureDirty=true;
                 ventureRevision++;
             }
-            if(ventureBook.Baseline.Count!=task.Result.Settings.Count || task.Result.Settings.Any(x=>ventureBook.Baseline.GetValueOrDefault(x.Key)!=x.Value))ventureDirty=true;
-            ventureBook.Baseline=task.Result.Settings;
-            ventureSyncStatus=conflict?"Journal kept a newer edit. Review your settings.":"Paired ventures synced";
-            ventureSynced=true;
+            ventureSynced=!ventureSync.Pending(ventureBook,now);
+            ventureSyncStatus=conflict?"Journal kept a newer edit. Review your settings.":
+                !ventureSynced?"Syncing venture settings…":
+                ventureSync.RostersWaiting(ventureBook,now)?"Plans synced · roster update will retry":"Paired ventures synced";
             if(conflict && ventureRequest!=null){ventureRequest=null;ventureStatus="Settings changed. Review them before starting.";}
-            if(!ventureBook.Local.Any(x=>ventureBook.Baseline.GetValueOrDefault(x.Key)!=x.Value) &&
-                (ventureRequest==null || ventureSyncRevision>=ventureRequest.Revision))
+            if(ventureSynced && (ventureRequest==null || ventureSyncRevision>=ventureRequest.Revision))
             {
                 venturePoll=now.AddMinutes(1);
                 if(ventureRequest is {} request){ventureRequest=null;BeginVentureRoute(request,now);}
@@ -180,13 +200,7 @@ public sealed partial class Plugin
             venturePoll=default;
         }
         if(now<venturePoll)return;
-        var edits=ventureBook.Local.OrderBy(x=>x.Key.StartsWith("p/")&&x.Value!="null"?0:1).Where(x=>ventureBook.Baseline.GetValueOrDefault(x.Key)!=x.Value)
-            .Select(x=>new VoyageChange(x.Key,ventureBook.Baseline.GetValueOrDefault(x.Key),x.Value)).Take(80).ToList();
-        // Only acknowledge edits actually sent. Later batches and simultaneous local edits remain pending.
-        while(edits.Count>1 && JsonSerializer.SerializeToUtf8Bytes(edits).Length>110000)edits.RemoveRange(edits.Count/2,edits.Count-edits.Count/2);
-        ventureSent=new(ventureBook.Baseline);
-        foreach(var edit in edits)ventureSent[edit.Id]=edit.Value;
         ventureSyncRevision=ventureRevision;
-        ventureExchange=ExchangeVentures(key,edits.ToArray());
+        ventureExchange=ExchangeVentures(key,ventureSync.Prepare(ventureBook,now));
     }
 }
