@@ -149,7 +149,8 @@ public sealed partial class Plugin
             ignoreRoads=true;
         }
         var road = ignoreRoads ? null : independentRoadGuide;
-        var crossing=differentLevels || housingRetry>0 || surface?.CrossesStackedSurfaces(start,goal,street??(ignoreRoads?null:independentRoadRoute?.Points))==true;
+        var crossing=differentLevels || housingRetry>0 || (street!=null && ElevatedHousingWalk(start,goal)) ||
+            surface?.CrossesStackedSurfaces(start,goal,street??(ignoreRoads?null:independentRoadRoute?.Points))==true;
         float spacing=independentBlockedTargets.Count>0 && Vector3.Distance(start,goal)<12 ? .5f :
             stationary<4 ? 1f : stationary%2==0 ? .75f : 1.25f;
         float priority=stationary<4 ? 4f : 1.5f+stationary%5*.5f;

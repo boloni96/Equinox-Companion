@@ -215,7 +215,7 @@ public sealed class CollisionRouteSearch
         connectFloors=HasStackedFloors(collision,origin,goal);
         // An explicit 3D street can connect two levels even where the flat road
         // mask cannot. Keep it private until it reaches the actual destination.
-        if(streetGuide is {Count:>1} && (connectFloors || layeredCrossing || arrival!=null)){
+        if(streetGuide is {Count:>1} && (connectFloors || layeredCrossing)){
             streetApproach=new(collision,origin,streetGuide,preserveBends:true,matchHeight:true,repairCorners:true);
             streetGuide=null;
         }
