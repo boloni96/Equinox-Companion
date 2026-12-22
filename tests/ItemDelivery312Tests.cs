@@ -32,6 +32,46 @@ internal static class ItemDelivery312Tests
   Check(index.Count("one",new(2,false))==91,"crystal quantities");
   index.Observe("one","bag:3",now.AddSeconds(1),[10155],null);
   Check(index.Count("one",tanks)==null,"ID-only storage cannot imply zero");
+  Check(index.Count("one",tanks,400,now)==null,"an older reading cannot skip a newer incomplete bag scan");
+  Check(index.Count("one",tanks,400,now.AddSeconds(2))==400,"newer independent supply observation can cover incomplete bag history");
+
+  DeliveryItem[] target=[new(10155,false,300),new(10373,false,100)];
+  DeliveryRoundStop[] selected=[
+    new("full",target,true),new("missing-kits",target,false),new("unknown",target,true),
+    new("exact",target,false),new("missing-tanks",target,false),new("additional",[..target,new(11000,true,1)],false)];
+  int? OnHand(string id,TradeItemKey key)=>(id,key.Item,key.Hq) switch {
+    ("unknown",10373,false)=>null,("missing-kits",10373,false)=>99,("missing-tanks",10155,false)=>299,
+    ("full",10155,false)=>382,("full",10373,false)=>242,
+    (_,10155,false)=>300,(_,10373,false)=>100,(_,11000,false)=>5,_=>null};
+  var visits=DeliveryRoundStop.Visits(selected,true,OnHand);
+  Check(visits.Select(s=>s.Recipient).SequenceEqual(["missing-kits","unknown","missing-tanks","additional"]),
+    "remove stocked and exact matches before menu login, preserve stop order and unknown items");
+  Check(visits[1].CheckEstate && visits[0].Items==target && target[1].Quantity==100 && selected.Length==6,
+    "retain FC checks, full live targets and original saved selection");
+  using(var payload=System.Text.Json.JsonSerializer.SerializeToDocument(visits,System.Text.Json.JsonSerializerOptions.Web)){
+   var body=payload.RootElement;
+   Check(body.GetArrayLength()==4 && body[0].GetProperty("recipient").GetString()=="missing-kits" &&
+         body[1].GetProperty("checkEstate").GetBoolean() && body[0].GetProperty("items")[1].GetProperty("quantity").GetInt32()==100,
+         "the shared round sends only visits and preserves the Journal stop format");
+  }
+  Check(DeliveryRoundStop.Visits([selected[0],selected[3]],true,OnHand).Length==0,"all stocked needs no session");
+  Check(DeliveryRoundStop.Visits(selected,false,(_,_)=>throw new Exception("fixed quantity lookup"))==selected,
+    "fixed-quantity deliveries visit everyone even when already stocked");
+  Check(DeliveryRoundStop.Visits(selected,true,(_,_)=>0).Length==6,"reusing a saved plan re-evaluates depleted stock");
+  Check(DeliveryLoginProof.PendingIdentity("old","123","new","456") &&
+        DeliveryLoginProof.PendingIdentity("old","123","","") &&
+        DeliveryLoginProof.PendingIdentity("new","123","new","456") &&
+        !DeliveryLoginProof.PendingIdentity("new","456","new","456"),"retry stale presence across logout and account login");
+  Check(DeliveryLoginProof.BetweenStops(1,"",false,false,0,0,0,0) &&
+        !DeliveryLoginProof.BetweenStops(0,"",false,false,0,0,0,0) &&
+        !DeliveryLoginProof.BetweenStops(1,"Manual pause",false,false,0,0,0,0) &&
+        !DeliveryLoginProof.BetweenStops(1,"",true,false,0,0,0,0) &&
+        !DeliveryLoginProof.BetweenStops(1,"",false,true,0,0,0,0) &&
+        !DeliveryLoginProof.BetweenStops(1,"",false,false,1,0,0,0) &&
+        !DeliveryLoginProof.BetweenStops(1,"",false,false,0,1,0,0) &&
+        !DeliveryLoginProof.BetweenStops(1,"",false,false,0,0,1,0) &&
+        !DeliveryLoginProof.BetweenStops(1,"",false,false,0,0,0,1),"automatic login recovery is limited to untouched next stops");
+  Console.WriteLine("PASS delivery skip before login and between-stop recovery");
   var total=new DeliverySupplyTotal().Add(200,true,119).Add(200,true,220).Add(200,true,null).Add(12,false,20);
   Check(total.Needed==93 && total.Maximum==293 && total.Unknown==1 && total.Estimated,"unknown recipients widen the range without hiding known deficits or changing fixed amounts");
   var context=new GilTradeFrame(11,true,true,22,100,false,0,false,0,0,1,1,false,false,false);

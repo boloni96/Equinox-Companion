@@ -1,6 +1,30 @@
 namespace EquinoxCompanion;
 
-// Saved inventory is a planning aid. Only a live recipient read may authorize a top-up.
+internal sealed record DeliveryItem(uint ItemId,bool Hq,int Quantity);
+
+// Filter once on the carrier, before Journal assigns the first login to the other client.
+// Keep the original targets on every remaining stop for the live recipient check.
+internal readonly record struct DeliveryRoundStop(string Recipient, DeliveryItem[] Items, bool CheckEstate)
+{
+    internal static DeliveryRoundStop[] Visits(DeliveryRoundStop[] selected, bool topUp,
+        Func<string, TradeItemKey, int?> onHand)
+    {
+        if (!topUp) return selected;
+        bool NeedsVisit(DeliveryRoundStop stop)
+        {
+            if (stop.Items.Length == 0) throw new InvalidOperationException("Choose at least one item per recipient.");
+            foreach (var item in stop.Items)
+            {
+                var held = onHand(stop.Recipient, new(item.ItemId, item.Hq));
+                if (!held.HasValue || held.Value < item.Quantity) return true;
+            }
+            return false;
+        }
+        return selected.Where(NeedsVisit).ToArray();
+    }
+}
+
+// Saved inventory can avoid a visit. Only a live recipient read may authorize a trade.
 internal sealed class DeliveryBagIndex
 {
     private sealed record Page(DateTimeOffset At, StorageStack[]? Stacks);
@@ -23,16 +47,19 @@ internal sealed class DeliveryBagIndex
     {
         long quantity = 0;
         var latest = DateTimeOffset.MinValue;
+        bool complete = true;
         bool crystals = CrystalStorage.IsItem(key.Item);
         for (int bag = crystals ? 4 : 0; bag < (crystals ? 5 : 4); bag++)
         {
-            if (!pages.TryGetValue((owner, bag), out var page) || page.Stacks == null) return supplyCount;
+            if (!pages.TryGetValue((owner, bag), out var page)) { complete = false; continue; }
             if (page.At > latest) latest = page.At;
+            if (page.Stacks == null) { complete = false; continue; }
             foreach (var stack in page.Stacks)
                 if (stack.ItemId == key.Item && stack.Hq == key.Hq) quantity += stack.Quantity;
         }
         if (supplyCount.HasValue && supplyAt >= latest) return supplyCount;
-        return quantity <= int.MaxValue ? (int)quantity : null;
+        // A newer partial scan may have invalidated an older full supply reading.
+        return complete && quantity <= int.MaxValue ? (int)quantity : null;
     }
 }
 
@@ -52,6 +79,16 @@ internal readonly record struct DeliverySupplyTotal(long Needed, long Maximum, i
 // Keep the original server reservation and require proof of this exact assigned login.
 internal sealed record DeliveryLoginProof(string Session, int Leg, int Slot, string Recipient, string ContentId)
 {
+    internal static bool PendingIdentity(string recorded, string recordedContent, string current, string currentContent) =>
+        recorded != current || recordedContent != currentContent;
+
+    // Journal pauses a previously active round if a heartbeat expires. Only an
+    // untouched next stop with no explicit pause reason may recover automatically.
+    internal static bool BetweenStops(int index, string reason, bool checkedBags, bool started, int attempt,
+        int armed, int baselines, int receipts) =>
+        index > 0 && reason == "" && !checkedBags && !started && attempt == 0 &&
+        armed == 0 && baselines == 0 && receipts == 0;
+
     internal bool Matches(string session, int leg, int slot, bool sending, string expected,
         string loaded, string contentId) =>
         !sending && Slot is >= 0 and <= 15 && Slot == slot && Session == session && Leg == leg &&

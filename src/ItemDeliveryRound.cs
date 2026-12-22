@@ -5,7 +5,6 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private sealed record RoundStop(string Recipient, DeliveryItem[] Items,bool CheckEstate);
     private string roundRecipientsAccount = "", roundFingerprint = "", roundAction = "", roundBoard = "";
     private string roundObservedFingerprint = "";
     private int roundServiceSlot = -1;
@@ -288,33 +287,52 @@ public sealed partial class Plugin
             DrawRoundItemPicker("Other characters",ref otherSupplies);
         ImGui.Checkbox("Top up to these bag quantities",ref roundTopUp);
         ImGui.Checkbox("Skip floaters without FC estate teleport",ref roundCheckEstate);
-        ImGui.TextDisabled(roundTopUp?"Only missing amounts are traded.":"Each recipient gets the listed amounts.");
+        ImGui.TextWrapped(roundTopUp?"Skip fully stocked recipients before login. Check missing or unknown amounts in game.":"Each recipient gets the listed amounts.");
         var targets = recipients.Where(c => roundRecipients.Contains(c.Id)).ToArray();
         if(targets.Length<roundRecipients.Count)ImGui.TextWrapped($"{roundRecipients.Count-targets.Length} selected recipients are unavailable on the receiving account.");
-        if(targets.Length>0){
-            try{
-                DrawDeliveryTotals(targets.Select(c=>(c.Id,RoundItems(c),roundTopUp)),true);
+        try{
+            if(targets.Length>0){
+                RefreshRoundStock();
+                var selectedStops=targets.Select(c=>new DeliveryRoundStop(c.Id,RoundItems(c),
+                    roundCheckEstate && SharedCharacterGrouping.Group(c)=="Floaters")).ToArray();
+                var stops=DeliveryRoundStop.Visits(selectedStops,roundTopUp,RoundOnHand);
+                var stocked=targets.Length-stops.Length;
+                if(stocked>0)ImGui.TextWrapped(stops.Length==0
+                    ?$"All {stocked} stocked in saved bags · no login or travel needed."
+                    :$"{stops.Length} to visit · {stocked} already stocked and skipped");
+                DrawDeliveryTotals(stops.Select(s=>(s.Recipient,s.Items,roundTopUp)),true);
                 if(roundTopUp && ImGui.TreeNode("What each recipient needs")){
                     try{
-                        foreach(var target in targets)
-                            ImGui.TextWrapped($"{target.Name} @ {target.World} · {RoundShortage(target.Id,RoundItems(target))}");
+                        var visits=stops.Select(s=>s.Recipient).ToHashSet();
+                        foreach(var target in targets){
+                            var detail=visits.Contains(target.Id)?RoundShortage(target.Id,RoundItems(target)):"Skip · stocked in saved bags";
+                            ImGui.TextWrapped($"{target.Name} @ {target.World} · {detail}");
+                        }
                     }finally{ImGui.TreePop();}
                 }
-            }catch(Exception e){ImGui.TextWrapped(e.Message);}
-        }
-        if (ImGui.Button($"Start carrier · {targets.Length} recipients"))
-        {
-            try
-            {
-                if (current == null || targets.Length == 0) throw new InvalidOperationException("Choose the receiving account and its characters.");
-                var stops=targets.Select(c=>new RoundStop(c.Id,RoundItems(c),roundCheckEstate && SharedCharacterGrouping.Group(c)=="Floaters")).ToArray();
-                CheckRoundClient();
-                roundAction = "create";
-                DeliveryPost(new {type="createSupplyRound", supplyProtocol=1, plan=new {source=current.Id, stops, topUp=roundTopUp}, clientId=deliveryClientId,
-                    accountKey=account, fingerprint=roundFingerprint, characterId=current.Id, contentId=current.ContentId});
+                ImGui.BeginDisabled(stops.Length==0);
+                var start=ImGui.Button($"Start carrier · {stops.Length} {(stops.Length==1?"recipient":"recipients")}");
+                ImGui.EndDisabled();
+                if(start && stops.Length>0){
+                    if(current==null)throw new InvalidOperationException("Log in on the carrier first.");
+                    // The other client can sync a fresh reading while the planner is open.
+                    if(roundTopUp){
+                        RefreshRoundStock(force:true);
+                        stops=DeliveryRoundStop.Visits(selectedStops,true,RoundOnHand);
+                    }
+                    if(stops.Length>0){
+                        CheckRoundClient();
+                        roundAction = "create";
+                        DeliveryPost(new {type="createSupplyRound", supplyProtocol=1, plan=new {source=current.Id, stops, topUp=roundTopUp}, clientId=deliveryClientId,
+                            accountKey=account, fingerprint=roundFingerprint, characterId=current.Id, contentId=current.ContentId});
+                    }else deliveryNotice="All selected recipients are stocked. No delivery started.";
+                }
+            }else{
+                ImGui.BeginDisabled(true);
+                ImGui.Button("Start carrier · 0 recipients");
+                ImGui.EndDisabled();
             }
-            catch (Exception e) { deliveryNotice = e.Message; }
-        }
+        }catch(Exception e){ImGui.TextWrapped(e.Message);}
         ImGui.EndDisabled();
     }
 
@@ -330,11 +348,11 @@ public sealed partial class Plugin
     private Dictionary<string,SharedSubmarineSupplies> roundSupplyReadings=[];
     private readonly Dictionary<uint,int> roundReserved=[];
     private readonly Dictionary<(string Owner,TradeItemKey Key),int?> roundEstimates=[];
-    private void RefreshRoundStock()
+    private void RefreshRoundStock(bool force=false)
     {
         var now=DateTimeOffset.UtcNow;
         var roster=config.SharedRoster;
-        if(roundStockActor==Player.ContentId && roundInventoryPairing==config.PairingKey &&
+        if(!force && roundStockActor==Player.ContentId && roundInventoryPairing==config.PairingKey &&
            roundInventoryRevision==roster?.Revision && now<roundStockRefresh)return;
         roundInventoryPairing=config.PairingKey;roundInventoryRevision=roster?.Revision;
         roundStockActor=Player.ContentId;roundStockRefresh=now.AddSeconds(3);
@@ -413,7 +431,7 @@ public sealed partial class Plugin
             }else if(carrier)stock=" · carrier bags unavailable";
             ImGui.TextWrapped($"{SearchItemName(key.Item)}{(key.Hq?" HQ":"")} · {need}{stock}");
         }
-        if(totals.Values.Any(t=>t.Estimated))ImGui.TextDisabled("Saved counts are estimates. Each recipient checks live bags before trading.");
+        if(totals.Values.Any(t=>t.Estimated))ImGui.TextWrapped("Each remaining recipient checks live bags before trading.");
     }
 
     private void CheckRoundClient()
@@ -571,23 +589,56 @@ public sealed partial class Plugin
         ImGui.EndDisabled();
     }
 
-    private void ReconcileRound(DeliverySession s,bool retry)
+    private int roundLoginRecoveryLeg=-1;
+    private bool RecoverRoundLogin(DeliverySession s,DateTimeOffset now)
+    {
+        if(!s.Plan.Round || !s.Plan.Supply || s.Stopped || activeRoundLeg!=s.Index ||
+           deliveryTrade.Length>0 || deliveryTrip.Length>0 || itemTrade.Running ||
+           s.Plan.Legs.ElementAtOrDefault(s.Index) is not {} leg ||
+           !DeliveryLoginProof.BetweenStops(s.Index,s.Reason,leg.Checked,leg.Started,leg.Attempt,
+               leg.Armed.Count,leg.Baseline.Count,leg.Receipts.Count))return false;
+        // Keep an already confirmed login alive. No trading or travel runs while paused.
+        if(assignedLogin is {} login)
+            return deliverySwitchRequested && login.Target.Id==leg.To && login.Pairing==deliveryPairing && login.ServiceAccount==roundServiceSlot;
+        if(!s.Paused || now<deliveryTick || roundLoginRecoveryLeg==s.Index ||
+           s.Resumed?.GetValueOrDefault(deliveryClientId)==true)return true;
+        deliveryTick=now.AddSeconds(1);
+        bool Present(string account,string id)=>DeliveryCharacter(id) is {} character &&
+            s.Members.Values.Any(m=>m.AccountKey==account && m.CharacterId==id && m.ContentId==character.ContentId &&
+                m.ContentId.Length>0 && now-m.Seen<TimeSpan.FromSeconds(15));
+        if(s.Members.Count!=2 || !Present(leg.FromAccount,leg.From) || !Present(leg.ToAccount,leg.To)){
+            deliveryNotice="Waiting for both assigned characters to reconnect after login.";return true;
+        }
+        // Each client independently submits fresh bags once. Journal still requires both.
+        if(ReconcileRound(s,true))roundLoginRecoveryLeg=s.Index;
+        return true;
+    }
+
+    private bool ReconcileRound(DeliverySession s,bool retry)
     {
         var leg=s.Plan.Legs[s.Index];
         var expected=deliveryAccount==leg.FromAccount?leg.From:leg.To;
-        if(s.Id!=deliveryRun || !s.Members.TryGetValue(deliveryClientId,out var member) ||
-           member.AccountKey!=deliveryAccount || member.Fingerprint!=roundFingerprint || member.CharacterId!=expected ||
-           !Player.IsLoaded || CurrentSharedCharacter()?.Id!=expected || CurrentDeliveryAccount()!=deliveryAccount ||
-           CurrentLoginServiceAccount()!=roundServiceSlot || RememberLoadedLoginAccount()!=roundObservedFingerprint ||
-           itemTrade.Running || NavigationArrivalPending(DateTimeOffset.UtcNow)){
-            deliveryNotice="Wait for the assigned character and service account to be verified before reconciling.";return;
+        if(s.Id!=deliveryRun || config.PairingKey!=deliveryPairing || s.Stopped || !s.Paused || DeliveryWriting ||
+           !s.Members.TryGetValue(deliveryClientId,out var member) || member.AccountKey!=deliveryAccount ||
+           member.Fingerprint!=roundFingerprint || RoundAccount(expected)!=deliveryAccount ||
+           !Player.IsLoaded || CurrentSharedCharacter() is not {} loaded || loaded.Id!=expected ||
+           loaded.ContentId!=Player.ContentId.ToString() || CurrentDeliveryAccount()!=deliveryAccount ||
+           assignedLogin!=null || itemTrade.Running || NavigationArrivalPending(DateTimeOffset.UtcNow)){
+            deliveryNotice="Wait for the assigned character and service account to be verified before reconciling.";return false;
+        }
+        if(DeliveryLoginProof.PendingIdentity(member.CharacterId,member.ContentId,expected,loaded.ContentId)){
+            deliveryNotice="Updating the assigned character in Journal before reconciling.";return false;
+        }
+        if(!RoundServiceVerified(s,leg,loaded,RememberLoadedLoginAccount())){
+            deliveryNotice="Could not verify the original delivery service account.";return false;
         }
         try{
             var counts=DeliveryCounts(leg);
             deliveryActionDeadline=DateTimeOffset.UtcNow.AddMinutes(15);
-            deliveryReconcile=(s.Id,leg.Id,leg.Attempt,retry && !leg.Started);
+            deliveryReconcile=(s.Id,leg.Id,leg.Attempt,s.Reason,retry && !leg.Started);
             DeliveryPost(new{type="reconcile",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,counts});
-        }catch(InvalidOperationException e){deliveryNotice=e.Message;}
+            return true;
+        }catch(InvalidOperationException e){deliveryNotice=e.Message;return false;}
     }
 
     private void RoundReply(DeliveryReply reply)
@@ -611,6 +662,8 @@ public sealed partial class Plugin
         roundBoard=deliveryRun=deliverySelected=s.Id;
         roundObservedFingerprint=roundFingerprint;
         roundLoginProof=null;
+        roundLoginRecoveryLeg=-1;
+        deliveryIdentityCheck=deliveryHeartbeat=default;
         deliveryAccountMismatchSince=default;
         deliveryAccount=member.AccountKey;
         deliveryTrip=deliveryTrade="";
