@@ -66,6 +66,33 @@ public static class NativeTravelPolicy
     }
 }
 
+// Lives on the original trip. Its travel deadline, cancellation and World
+// availability checks stay active while the game rebuilds the title screen.
+internal sealed class HomeReturnRetry
+{
+    internal int Attempts { get; private set; }
+    internal DateTimeOffset RetryAt { get; private set; }
+    internal bool Waiting => RetryAt != default;
+
+    internal bool CanDismiss(NativeTravelStage stage,bool returning,bool succeeded,uint leg,uint home,string message) =>
+        !Waiting && !succeeded && home!=0 && leg==home &&
+        NativeTravelPolicy.HomeReturnRejected(stage,returning,message);
+
+    internal void Dismissed(DateTimeOffset now)
+    {
+        if(Waiting)return;
+        Attempts++;
+        RetryAt=now.AddSeconds(Attempts switch { 1=>5, 2=>10, 3=>20, _=>30 });
+    }
+
+    internal bool Resume(DateTimeOffset now,bool dialogVisible)
+    {
+        if(!Waiting || dialogVisible || now<RetryAt)return false;
+        RetryAt=default;
+        return true;
+    }
+}
+
 internal enum TravelContextAction { Use, Wait, Reopen, Stop }
 internal sealed class TravelContextRecovery
 {

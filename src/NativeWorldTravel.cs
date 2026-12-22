@@ -27,6 +27,7 @@ public sealed partial class Plugin
         public DateTimeOffset LoginRequestedAt, NextWorldSelection;
         public int StaleLoginRetries;
         public readonly TravelContextRecovery ContextRecovery=new();
+        public readonly HomeReturnRetry HomeRetry=new();
         public bool WorldDcRequested;public DateTimeOffset WorldDcRequestedAt;
         public uint Gateway,PreferredGateway;public bool ServiceSent,LogoutConfirmed,IntroSent;public int ApproachAttempt;public Vector3? ApproachGoal;
     }

@@ -98,9 +98,7 @@ public sealed partial class Plugin
                 foreach(var item in leg.Items)ImGui.TextUnformatted($"{item.Quantity} × {SearchItemName(item.ItemId)}");}
         }
         if(deliveryRun.Length>0&&ImGui.Button("Stop local delivery / return journey")){
-            CancelAssignedLogin("Stopped by you.");if(itemTrade.Running)StopItemTrade("Stopped by you.");
-            if(deliveryTrip.Length>0||deliveryReturning){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");}
-            deliveryRun=deliveryTrip=deliveryTrade=deliveryResumeGarden="";deliveryReturning=false;deliveryNotice="Local delivery stopped. The partner will pause when this client stops reporting.";
+            StopLocalItemDelivery("Stopped by you.");
         }
         if(deliveryNotice.Length>0)ImGui.TextWrapped(deliveryNotice);
         ImGui.TextWrapped("Both clients must activate. Lost contact pauses the handoff; reconciliation checks both inventories before any resend. Housing travel uses existing GO SEE routes; inaccessible or blocked movement stops for review.");
@@ -175,6 +173,7 @@ public sealed partial class Plugin
                         try{if(!StartNativeWorldTravel(Player.HomeWorld.RowId,"delivery"))throw new InvalidOperationException("Home-world return was refused.");deliveryReturning=true;deliveryActionDeadline=now.AddMinutes(15);deliveryNotice="Delivery confirmed · returning to this character's home world.";}
                         catch(Exception e){deliveryNotice="Delivery confirmed. Return home manually: "+e.Message;deliveryRun=deliveryTrip=deliveryTrade=deliveryResumeGarden="";}return;
                     }
+                    if(nativeWorldTrip is { Owner:"delivery", HomeRetry.Attempts:>0 })deliveryNotice=nativeTravelStatus;
                     if(now<deliveryActionDeadline)return;
                     try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}StopNativeWorldTravel("Delivery return timed out");deliveryNotice="Delivery confirmed; return journey timed out. Return home manually.";deliveryRun=deliveryTrip=deliveryTrade=deliveryResumeGarden="";deliveryReturning=false;return;
                 }

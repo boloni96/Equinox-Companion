@@ -26,6 +26,19 @@ public sealed partial class Plugin
         // A rejection can arrive before the final confirmation advances the stage.
         // Inspect it before selecting another data center or waiting on lobby locks.
         var failure=(AddonSelectOk*)SellerAddon("SelectOk");
+        if(trip.HomeRetry.Waiting){
+            // The OK click can close the character list too. Never replay the
+            // destination click or use the row index from the dismissed list.
+            if(!trip.HomeRetry.Resume(now,failure!=null || SellerAddon("SelectYesno")!=null)){
+                var seconds=(int)Math.Ceiling((trip.HomeRetry.RetryAt-now).TotalSeconds);
+                nativeTravelStatus=seconds>0
+                    ? $"Home return [1000] · retry {trip.HomeRetry.Attempts} in {seconds}s · {trip.Name}"
+                    : "Waiting for the game dialog to close before retrying home return.";
+                return;
+            }
+            nativeTravelStatus=$"Retrying home return for {trip.Name} to {WorldName(trip.Home)} · attempt {trip.HomeRetry.Attempts}";
+            RecordTravelPrompt("Retrying home return",new{trip.HomeRetry.Attempts,trip.Character,trip.Service,trip.Source,trip.Home,trip.Destination,trip.Owner});
+        }
         if(failure!=null&&failure->PromptText!=null){
             var message=TravelMenuText(failure->PromptText->NodeText.StringPtr)??"";
             if(NativeTravelPolicy.HomeReturnSucceeded(trip.Stage,trip.ReturnHome,trip.TransferCommitted,trip.Leg,trip.Home,message)){
@@ -38,10 +51,25 @@ public sealed partial class Plugin
                 nativeTravelStatus="Home return succeeded; waiting for character world verification";
                 return;
             }
-            if(NativeTravelPolicy.HomeReturnRejected(trip.Stage,trip.ReturnHome,message)){
-                RecordTravelPrompt("Home return rejected",new{message,trip.Source,trip.Leg,stage=trip.Stage.ToString()});
-                trip.TransferCommitted=false;
-                StopNativeWorldTravel("The game refused the home-world return [1000]. Dismiss the game message before retrying.");
+            if(trip.HomeRetry.CanDismiss(trip.Stage,trip.ReturnHome,trip.HomeReturnAcknowledged,trip.Leg,trip.Home,message)){
+                var activeLobby=AgentLobby.Instance();
+                if(activeLobby!=null && activeLobby->ServiceAccountIndex>=0 && activeLobby->ServiceAccountIndex!=trip.Service)
+                    throw new InvalidOperationException("The displayed service account differs from the requested account.");
+                if(!NativeEventButton((AtkUnitBase*)failure,failure->OkButton)){
+                    nativeTravelStatus="Waiting for the home return [1000] OK button.";
+                    return;
+                }
+                trip.HomeRetry.Dismissed(now);
+                RecordTravelPrompt("Home return rejected",new{message,trip.Source,trip.Leg,stage=trip.Stage.ToString(),
+                    trip.Character,trip.Service,trip.Owner,trip.HomeRetry.Attempts,trip.HomeRetry.RetryAt});
+                // Keep the owner, delivery route, onward destination and original
+                // deadline. The normal character-menu path rechecks the service
+                // account, exact character and current World before a new request.
+                trip.TransferCommitted=trip.DcSelected=trip.ServiceSent=trip.ContextSent=trip.IntroSent=false;
+                trip.NextWorldSelection=default;
+                trip.ContextRecovery.Reset();
+                trip.LoginList.Ready(-1,now);
+                SetNativeTravelStage(trip,NativeTravelStage.CharacterMenu,"Home return [1000] dismissed · waiting to retry");
                 return;
             }
             // The destination list can remain locked until this receipt is dismissed.
@@ -116,7 +144,8 @@ public sealed partial class Plugin
         }
         if(lobby->TemporaryLocked){trip.LoginList.Ready(-1,now);nativeTravelStatus="Waiting for the character-selection server to unlock · "+trip.Stage;return;}
         if(trip.Stage==NativeTravelStage.CharacterMenu){
-            var menu=SellerAddon("_CharaSelectListMenu");if(menu==null)return;
+            var menu=SellerAddon("_CharaSelectListMenu");
+            if(menu==null || !menu->IsReady || SellerAddon("SelectOk")!=null || SellerAddon("SelectYesno")!=null)return;
             if(lobby->ServiceAccountIndex!=trip.Service)return;
             if(lobby->WorldId!=loginWorld){
                 nativeTravelStatus=$"Selecting {WorldName(loginWorld)} to find {trip.Name} visiting {WorldName(trip.Source)}";

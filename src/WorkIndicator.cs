@@ -13,16 +13,19 @@ public sealed partial class Plugin
         gardenHouseHarvest=null;StopHousePlant(IndicatorStopReason);
         StopNativeGardenMove(IndicatorStopReason);StopEstateTravel(IndicatorStopReason);StopNativeHousing(IndicatorStopReason);StopIndependentWalk(IndicatorStopReason);
     }
-    private void StopIndicatorDelivery()
+    private void StopIndicatorDelivery()=>StopLocalItemDelivery(IndicatorStopReason);
+    private void StopLocalItemDelivery(string reason)
     {
         ResetRoundApproach();roundAction="";
-        if(nativeWorldTrip?.Owner=="delivery")StopNativeWorldTravel(IndicatorStopReason);
-        CancelAssignedLogin(IndicatorStopReason);
-        if(itemTrade.Running)StopItemTrade(IndicatorStopReason);
-        if(deliveryTrip.Length>0||deliveryReturning){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing(IndicatorStopReason);}
+        if(nativeWorldTrip?.Owner=="delivery" ||
+           (deliveryTrip.Length>0 && goSeeHomeTrip is {} home && nativeWorldTrip is { Owner:"estate" } trip &&
+            trip.Character==home.Actor && trip.Destination==home.World))StopNativeWorldTravel(reason);
+        CancelAssignedLogin(reason);
+        if(itemTrade.Running)StopItemTrade(reason);
+        if(deliveryTrip.Length>0||deliveryReturning){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing(reason);}
         deliveryRun=deliveryTrip=deliveryTrade=deliveryResumeGarden="";deliveryReturning=false;
         deliveryNotice="Local delivery stopped. The partner will pause when this client stops reporting.";
-        StopIndependentWalk(IndicatorStopReason);
+        StopIndependentWalk(reason);
     }
     private void StopIndicatorTravel()
     {
@@ -30,7 +33,7 @@ public sealed partial class Plugin
         if(nativeHousingTrip!=null&&gardenTendRoute!=null)StopIndicatorGarden();
         if(nativeHousingTrip!=null&&deliveryRun.Length>0)StopIndicatorDelivery();
         var owner=nativeWorldTrip?.Owner;
-        if(owner=="delivery")StopIndicatorDelivery();
+        if(owner is "delivery" or "delivery-round")StopIndicatorDelivery();
         if(owner=="event")StopEventAccount(IndicatorStopReason);
         if(owner=="bring")bringTrip=null;
         if(owner=="estate")goSeeHomeTrip=null;
