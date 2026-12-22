@@ -1,7 +1,8 @@
 using Dalamud.Configuration;
 namespace EquinoxCompanion;
 public sealed record DeliveryRoundDraft(string Account,string[] Recipients,string Group,string Owner,string Search,
-    string RegularItems,string FloaterItems,string OtherItems,bool TopUp,bool CheckEstate);
+    string RegularItems,string FloaterItems,string OtherItems,bool TopUp,bool CheckEstate,
+    string SecondCarrier="",string[]? ReturnRecipients=null);
 
 public sealed record DeliveryHandoffDraft(string Source,string Recipient,string Intermediary,
     string PreferredHouse,string MateriaHouse,string Items);

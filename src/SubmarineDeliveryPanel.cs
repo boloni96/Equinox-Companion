@@ -11,31 +11,46 @@ public sealed partial class Plugin
     private string workshopKitPairing="";
     private sealed record KitShipment(string Session,Supply.Target[] Recipients,DeliveryRoundStop[] Stops,DeliveryItem[] Reserve);
     private KitShipment? kitShipment;
+    private class KitPickList(Dictionary<(string Fc,int Number),Supply.Recipient> assignments)
+    {
+        internal readonly Supply.Selection Selection=new(assignments);
+        internal string Account="",Group="",FcOwner="",Search="",SelectionNote="";
+        internal Supply.Target[] Selected=[];
+        internal virtual void SwitchAccount(string account)
+        {
+            if(Account==account)return;
+            Account=account;
+            Group=FcOwner=Search=SelectionNote="";
+            Selection.Clear();
+            Selected=[];
+        }
+    }
     private sealed class KitDeliveryDraft(ulong owner,string pairing,bool estate,
-        Dictionary<(string Fc,int Number),Supply.Recipient> assignments)
+        Dictionary<(string Fc,int Number),Supply.Recipient> assignments):KitPickList(assignments)
     {
         internal readonly ulong Owner=owner;
         internal readonly string Pairing=pairing;
         internal readonly HashSet<(string Fc,int Number)> Excluded=[];
-        internal readonly Supply.Selection Selection=new(assignments);
-        internal string Account="",Relay="";
-        internal string Group="",FcOwner="",Search="",SelectionNote="";
+        internal readonly KitPickList Back=new(assignments);
+        internal string Relay="";
         internal bool Estate=estate,Choosing;
         internal string FocusFc="";
         internal KitShipment? Pending;
         internal List<Kits.Slot>? Slots;
         internal Supply.Contact[] Contacts=[];
         internal Supply.Choice[] Choices=[];
-        internal Supply.Target[] Rows=[],Selected=[];
+        internal Supply.Target[] Rows=[];
 
-        internal void SwitchAccount(string account)
+        internal override void SwitchAccount(string account)
         {
             if(Account==account)return;
-            Account=account;
-            Relay=Group=FcOwner=Search=SelectionNote="";
-            Selection.Clear();
-            Selected=[];
+            base.SwitchAccount(account);
+            Back.SwitchAccount("");
+            Relay="";
         }
+
+        internal Supply.Choice[] ReturnOptions(string account)=>Choices.Where(o=>o.Member.Account==account &&
+            !Selection.Claimed(o)).ToArray();
 
         internal void Refresh(List<Kits.Slot> slots,SharedRoster roster)
         {
@@ -44,6 +59,7 @@ public sealed partial class Plugin
             Rows=Supply.Targets(slots,Contacts,Excluded);
             Choices=Supply.Choices(slots,Contacts,Excluded,Owner.ToString());
             Selected=Selection.ForRound(Account,slots,Choices,Contacts);
+            Back.Selected=Back.Selection.ForRound(Back.Account,slots,ReturnOptions(Back.Account),Contacts);
             Slots=slots;
         }
     }
@@ -131,7 +147,7 @@ public sealed partial class Plugin
         ImGui.EndChild();
     }
 
-    private bool DrawKitChoices(KitDeliveryDraft draft,Supply.Choice[] options)
+    private bool DrawKitChoices(KitPickList draft,Supply.Choice[] options)
     {
         var filter=DrawRecipientFilters(options.Select(o=>o.Member.Character),ref draft.Group,ref draft.FcOwner,ref draft.Search);
         var shown=options.Where(o=>filter.Matches(o.Member.Character,DeliveryCompany(o.Member.Character),o.Slot.Company)).ToArray();
@@ -269,7 +285,55 @@ public sealed partial class Plugin
                 return;
             }
             bool same=group.First().Member.SameService(source);
-            if(!same)ImGui.Checkbox("Skip floaters without FC estate teleport",ref draft.Estate);
+            ImGui.Checkbox("Skip floaters without FC estate teleport",ref draft.Estate);
+            var carriers=draft.Contacts.Where(c=>c.Synced && !c.SameService(source) &&
+                (same || c.Account==draft.Account)).ToArray();
+            bool newCarrier=DrawSecondCarrier(carriers,ref draft.Relay,same);
+            if(newCarrier){
+                draft.Back.SwitchAccount("");
+                if(!same && draft.Relay.Length>0){
+                    draft.Back.SwitchAccount(source.Account);
+                    // Default to remaining kits with a clear recipient on this account.
+                    // A checked outbound slot can never also be sent on the way back.
+                    int ambiguous=draft.Back.Selection.SelectShown(draft.ReturnOptions(source.Account)
+                        .Where(o=>o.Slot.Holder?.Owner!=source.Id && (!kitRecipients.TryGetValue(o.Key,out var picked) ||
+                            picked==o.Member.Pick)));
+                    if(ambiguous>0)draft.Back.SelectionNote=$"Choose a recipient for {ambiguous} more slots.";
+                }
+                kitRefresh=default;deliveryNotice="";
+                draft.Refresh(KnownKits(view.Index,planning:true),view.Roster);
+            }
+            if(same || draft.Relay.Length>0){
+                var relay=carriers.FirstOrDefault(c=>c.Id==draft.Relay);
+                if(relay==null){ImGui.TextWrapped("Choose a synced second carrier with FC estate access.");return;}
+                if(!same){
+                    if(draft.Back.SelectionNote.Length>0)ImGui.TextWrapped(draft.Back.SelectionNote);
+                    ImGui.PushID("returnKits");
+                    bool changed=false;
+                    if(ImGui.TreeNode($"Return to {source.AccountLabel} · {draft.Back.Selection.Count} slots selected###returnKitsList")){
+                        changed=DrawKitChoices(draft.Back,draft.ReturnOptions(source.Account));
+                        ImGui.TreePop();
+                    }
+                    ImGui.PopID();
+                    if(changed){
+                        kitRefresh=default;deliveryNotice="";
+                        draft.Refresh(KnownKits(view.Index,planning:true),view.Roster);
+                    }
+                }
+                if((same?draft.Selected:draft.Back.Selected).Length==0){
+                    ImGui.TextWrapped("Select the remaining slots on the original account or choose one-way delivery.");return;
+                }
+                DeliveryRelayPlan Build()=>Supply.Relay(source,relay,same?[]:draft.Selected,
+                    same?draft.Selected:draft.Back.Selected,draft.Rows,draft.Estate,RoundOnHand);
+                DrawRelayLaunch(Build(),()=>{
+                    draft.Refresh(KnownKits(view.Index,true,planning:true),view.Roster);
+                    if(draft.Pairing!=config.PairingKey || draft.Owner!=Player.ContentId ||
+                        !draft.Contacts.Any(c=>c.Pick==relay.Pick) || !draft.Contacts.Any(c=>c.Pick==source.Pick))
+                        throw new InvalidOperationException("Carrier changed. Review your kit delivery.");
+                    return Build();
+                });
+                return;
+            }
             var selected=draft.Selected;
             if(selected.Length==0){ImGui.TextDisabled("Choose a recipient or use Select all shown.");return;}
             foreach(var target in selected){
@@ -290,45 +354,28 @@ public sealed partial class Plugin
                 }
                 ImGui.TreePop();
             }
-            Supply.Contact? relay=null;
-            if(same){
-                ImGui.TextWrapped("Choose a carrier with an FC estate. On that client open Deliver submarine kits, select the same recipients and start the second round. Unverified bags use the maximum for loading.");
-                relay=draft.Contacts.FirstOrDefault(c=>c.Id==draft.Relay && c.Synced && !c.SameService(source));
-                if(ImGui.BeginCombo("Second carrier",relay?.Label??"Choose another account")){
-                    foreach(var contact in draft.Contacts.Where(c=>c.Synced && !c.SameService(source)).OrderBy(c=>c.Character.Name))
-                        if(ImGui.Selectable($"{contact.Label} · {contact.AccountLabel}##{contact.Id}",contact==relay)){
-                            relay=contact;draft.Relay=contact.Id;
-                        }
-                    ImGui.EndCombo();
-                }
-                if(relay==null)return;
-                if(draft.Rows.Any(t=>t.Receiver?.Id==relay.Id))
-                    ImGui.TextWrapped("The second carrier's own workshop supplies are reserved.");
-            }
-            var stops=Supply.Plan(source,selected,relay,draft.Rows,draft.Estate,RoundOnHand);
-            if(stops.Length==0){
-                ImGui.TextWrapped(same?"Second carrier already stocked. Start the distribution on that client.":"Everyone selected is stocked.");return;
-            }
+            var stops=Supply.Plan(source,selected,null,draft.Rows,draft.Estate,RoundOnHand);
+            if(stops.Length==0){ImGui.TextWrapped("Everyone selected is stocked.");return;}
             var reserve=own?.Goal??[];
             DrawDeliveryTotals(stops.Select(s=>(s.Recipient,s.Items,true)),true,reserve);
             var shortfall=Supply.Shortages(stops,RoundOnHand,roundStock,reserve);
             if(shortfall.Length>0)ImGui.TextWrapped("Still needed in the carrier's tradable bags · "+RoundAmounts(shortfall));
             ImGui.BeginDisabled(WorkshopUiBusy || shortfall.Length!=0 || !CanOpenKitDelivery);
-            bool start=ImGui.Button(same?"Load second carrier":$"Start carrier · {stops.Length} {(stops.Length==1?"recipient":"recipients")}",new Vector2(-1,0));
+            bool start=ImGui.Button($"Start carrier · {stops.Length} {(stops.Length==1?"recipient":"recipients")}",new Vector2(-1,0));
             ImGui.EndDisabled();
-            if(start)StartKitDelivery(draft,view,source,selected,relay,stops);
+            if(start)StartKitDelivery(draft,view,source,selected,stops);
         }catch(InvalidOperationException e){deliveryNotice=e.Message;}
         finally{ImGui.EndDisabled();}
     }
 
     private void StartKitDelivery(KitDeliveryDraft draft,FleetView view,Supply.Contact source,
-        Supply.Target[] selected,Supply.Contact? relay,DeliveryRoundStop[] preview)
+        Supply.Target[] selected,DeliveryRoundStop[] preview)
     {
         // Read both fresh stock and the slot assignments before creating the shared round.
         draft.Refresh(KnownKits(view.Index,true,planning:true),view.Roster!);
         var fresh=draft.Selected;
         var reserve=draft.Rows.FirstOrDefault(t=>t.Receiver?.Id==source.Id)?.Goal??[];
-        var stops=Supply.Plan(source,fresh,relay,draft.Rows,draft.Estate,RoundOnHand);
+        var stops=Supply.Plan(source,fresh,null,draft.Rows,draft.Estate,RoundOnHand);
         if(!CanOpenKitDelivery || WorkshopUiBusy || draft.Owner!=Player.ContentId || draft.Pairing!=config.PairingKey ||
             roundLiveRecipient!=source.Id || roundStock==null || fresh.Length!=selected.Length ||
             !Supply.Matches(preview,stops) || !fresh.Zip(selected).All(p=>p.First.Fc==p.Second.Fc &&
@@ -352,6 +399,14 @@ public sealed partial class Plugin
         if(character==null || character.FcMember==false || character.FcId!=planned.Fc ||
             character.ContentId!=planned.Receiver!.Character.ContentId || character.World!=planned.Receiver.Character.World ||
             leg.ToAccount!=planned.Receiver.Account || RoundAccount(leg.To)!=leg.ToAccount)
+            throw new InvalidOperationException("Submarine recipient changed. Review this delivery.");
+        return RelayKitReady(leg,new(planned.Fc,planned.Slots));
+    }
+
+    private bool RelayKitReady(DeliveryLeg leg,DeliveryKitCheck planned)
+    {
+        var recipient=DeliveryCharacter(leg.To);
+        if(recipient==null || recipient.FcMember==false || recipient.FcId!=planned.Fc || planned.Slots.Length==0)
             throw new InvalidOperationException("Submarine recipient changed. Review this delivery.");
         if(GetFleetView()?.Index is not {} index || submarineDisplayCache.Busy){
             deliveryNotice="Verifying the recipient’s open submarine slots.";

@@ -226,6 +226,47 @@ public sealed partial class Plugin
         return (select,ImGui.SmallButton(group==null?"Clear selection":"Clear"));
     }
 
+    private string roundSecondCarrier="",backGroup="",backOwner="",backSearch="";
+    private readonly HashSet<string> roundReturnRecipients=[];
+    private void DrawSupplyRecipients(SharedCharacter[] recipients,HashSet<string> chosen,
+        ref string characterGroup,ref string owner,ref string search)
+    {
+        var filter=DrawRecipientFilters(recipients,ref characterGroup,ref owner,ref search);
+        var shown=recipients.Where(c=>filter.Matches(c,DeliveryCompany(c))).ToArray();
+        var all=DeliverySelectionButtons();
+        if(all.Select)chosen.UnionWith(shown.Select(c=>c.Id));
+        if(all.Clear)chosen.Clear();
+        foreach (var group in shown.GroupBy(SharedCharacterGrouping.Group))
+        {
+            ImGui.PushID(group.Key);
+            var actions=DeliverySelectionButtons(group.Key);
+            if(actions.Select)chosen.UnionWith(group.Select(c=>c.Id));
+            if(actions.Clear)chosen.ExceptWith(group.Select(c=>c.Id));
+            if (ImGui.TreeNode("Choose characters"))
+            {
+                if(ImGui.BeginTable("Recipient companies", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg)){
+                    ImGui.TableSetupColumn("Character / World");
+                    ImGui.TableSetupColumn("Free Company");
+                    ImGui.TableSetupColumn("FC master");
+                    ImGui.TableHeadersRow();
+                    foreach(var character in group){
+                        var fc=DeliveryCompany(character);
+                        ImGui.TableNextRow();ImGui.TableNextColumn();
+                        var use=chosen.Contains(character.Id);
+                        if(ImGui.Checkbox($"{character.Name} @ {character.World}##{character.Id}",ref use)){
+                            if(use)chosen.Add(character.Id);else chosen.Remove(character.Id);
+                        }
+                        ImGui.TableNextColumn();ImGui.TextWrapped(fc.Company);
+                        ImGui.TableNextColumn();ImGui.TextWrapped(fc.Person.Length>0?fc.Master+" · "+fc.Person:fc.Master);
+                    }
+                    ImGui.EndTable();
+                }
+                ImGui.TreePop();
+            }
+            ImGui.PopID();
+        }
+    }
+
     private void DrawDeliveryRound()
     {
         var account = CurrentDeliveryAccount();
@@ -237,7 +278,7 @@ public sealed partial class Plugin
         foreach(var session in open){
             var next=session.Plan.Legs[session.Index];
             if((deliveryRun.Length==0 || deliveryRun==session.Id) && (menuDelivery==null || menuDelivery.Session==session.Id) &&
-                ImGui.Selectable($"Open delivery · {DeliveryCharacter(session.Plan.Source)?.Name} → {RoundAccountName(next.ToAccount)} · {session.Index}/{session.Plan.Legs.Length} done##{session.Id}",roundBoard==session.Id))
+                ImGui.Selectable($"Open delivery · {DeliveryCharacter(next.From)?.Name} → {RoundAccountName(next.ToAccount)} · {session.Index}/{session.Plan.Legs.Length} done##{session.Id}",roundBoard==session.Id))
                 roundBoard=session.Id;
         }
         if(deliveryRun.Length==0 && ImGui.TreeNode("Past deliveries"))
@@ -259,47 +300,36 @@ public sealed partial class Plugin
         string Label(IGrouping<string,(SharedPerson Person, SharedCharacter Character)> group) =>
             group.First().Person.Name + " / " + group.First().Character.Account;
         if(DrawReceivingAccount(accounts.Select(g=>(g.Key,Label(g))).ToArray(),ref roundRecipientsAccount))
-            roundRecipients.Clear();
+        {
+            roundRecipients.Clear();roundReturnRecipients.Clear();roundSecondCarrier="";
+        }
         var selected = accounts.FirstOrDefault(x => x.Key == roundRecipientsAccount);
         var recipients = selected?.Select(x => x.Character)
             .DistinctBy(c => c.Id).OrderBy(c => c.Name).ToArray() ?? [];
-        var filter=DrawRecipientFilters(recipients,ref roundGroup,ref roundOwner,ref roundSearch);
-        var shown=recipients.Where(c=>filter.Matches(c,DeliveryCompany(c))).ToArray();
-        var all=DeliverySelectionButtons();
-        if(all.Select)roundRecipients.UnionWith(shown.Select(c=>c.Id));
-        if(all.Clear)roundRecipients.Clear();
-        foreach (var group in shown.GroupBy(SharedCharacterGrouping.Group))
-        {
-            ImGui.PushID(group.Key);
-            var actions=DeliverySelectionButtons(group.Key);
-            if(actions.Select)roundRecipients.UnionWith(group.Select(c=>c.Id));
-            if(actions.Clear)roundRecipients.ExceptWith(group.Select(c=>c.Id));
-            if (ImGui.TreeNode("Choose characters"))
-            {
-                if(ImGui.BeginTable("Recipient companies", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg)){
-                    ImGui.TableSetupColumn("Character / World");
-                    ImGui.TableSetupColumn("Free Company");
-                    ImGui.TableSetupColumn("FC master");
-                    ImGui.TableHeadersRow();
-                    foreach(var character in group){
-                        var fc=DeliveryCompany(character);
-                        ImGui.TableNextRow();ImGui.TableNextColumn();
-                        var use=roundRecipients.Contains(character.Id);
-                        if(ImGui.Checkbox($"{character.Name} @ {character.World}##{character.Id}",ref use)){
-                            if(use)roundRecipients.Add(character.Id);else roundRecipients.Remove(character.Id);
-                        }
-                        ImGui.TableNextColumn();ImGui.TextWrapped(fc.Company);
-                        ImGui.TableNextColumn();ImGui.TextWrapped(fc.Person.Length>0?fc.Master+" · "+fc.Person:fc.Master);
-                    }
-                    ImGui.EndTable();
+        DrawSupplyRecipients(recipients,roundRecipients,ref roundGroup,ref roundOwner,ref roundSearch);
+        SharedCharacter[] returning=[];
+        if(selected!=null && current!=null){
+            var choices=SubmarineDelivery.Contacts(config.SharedRoster!).Where(c=>c.Account==roundRecipientsAccount &&
+                c.Synced && c.Character.GameAccountKey!=current.GameAccountKey).ToArray();
+            if(DrawSecondCarrier(choices,ref roundSecondCarrier))roundReturnRecipients.Clear();
+            if(roundSecondCarrier.Length!=0){
+                if(!choices.Any(c=>c.Id==roundSecondCarrier)){
+                    ImGui.TextWrapped("The second carrier is unavailable. Choose a synced character on this receiving account.");ImGui.EndDisabled();return;
                 }
-                ImGui.TreePop();
+                returning=DeliveryCharacters().Where(x=>x.Person.Id+"/"+x.Character.AccountId==currentAccount &&
+                    x.Character.Id!=current.Id && x.Character.ContentId.Length>0 && x.Character.GameAccountKey.Length>0)
+                    .Select(x=>x.Character).DistinctBy(c=>c.Id).OrderBy(c=>c.Name).ToArray();
+                ImGui.PushID("returnRecipients");
+                if(ImGui.TreeNode($"Return to {RoundAccountName(currentAccount)} · {roundReturnRecipients.Count} selected###roundBack")){
+                    DrawSupplyRecipients(returning,roundReturnRecipients,ref backGroup,ref backOwner,ref backSearch);
+                    ImGui.TreePop();
+                }
+                ImGui.PopID();
             }
-            ImGui.PopID();
         }
         DrawRoundItemPicker("Per regular",ref regularSupplies);
         DrawRoundItemPicker("Per floater",ref floaterSupplies);
-        if (recipients.Any(c => SharedCharacterGrouping.Group(c) is not ("Regulars" or "Floaters")))
+        if (recipients.Concat(returning).Any(c => SharedCharacterGrouping.Group(c) is not ("Regulars" or "Floaters")))
             DrawRoundItemPicker("Other characters",ref otherSupplies);
         ImGui.Checkbox("Top up to these bag quantities",ref roundTopUp);
         ImGui.Checkbox("Skip floaters without FC estate teleport",ref roundCheckEstate);
@@ -307,7 +337,18 @@ public sealed partial class Plugin
         var targets = recipients.Where(c => roundRecipients.Contains(c.Id)).ToArray();
         if(targets.Length<roundRecipients.Count)ImGui.TextWrapped($"{roundRecipients.Count-targets.Length} selected recipients are unavailable on the receiving account.");
         try{
-            if(targets.Length>0){
+            if(roundSecondCarrier.Length>0){
+                var reverse=returning.Where(c=>roundReturnRecipients.Contains(c.Id)).ToArray();
+                if(reverse.Length==0 || reverse.Length!=roundReturnRecipients.Count || targets.Length!=roundRecipients.Count ||
+                    current==null || selected==null)ImGui.TextWrapped("Choose the remaining recipients on the original account and review unavailable characters.");
+                else{
+                    RefreshRoundStock();
+                    DeliveryRoundStop Stop(SharedCharacter c)=>new(c.Id,RoundItems(c),roundCheckEstate && SharedCharacterGrouping.Group(c)=="Floaters");
+                    DeliveryRelayPlan Build()=>DeliveryRelayPlan.Build(current.Id,roundSecondCarrier,targets.Select(Stop).ToArray(),
+                        reverse.Select(Stop).ToArray(),roundTopUp,RoundOnHand);
+                    DrawRelayLaunch(Build(),Build);
+                }
+            }else if(targets.Length>0){
                 RefreshRoundStock();
                 var selectedStops=targets.Select(c=>new DeliveryRoundStop(c.Id,RoundItems(c),
                     roundCheckEstate && SharedCharacterGrouping.Group(c)=="Floaters")).ToArray();
@@ -447,7 +488,7 @@ public sealed partial class Plugin
             string stock="";
             if(carrier && roundStock!=null){
                 if(!roundReserved.TryGetValue(key.Item,out int reserve))roundReserved[key.Item]=reserve=GardenDeliveryReserve(key.Item);
-                reserve+=kitReserve?.FirstOrDefault(i=>i.ItemId==key.Item)?.Quantity??0;
+                reserve+=kitReserve?.FirstOrDefault(i=>i.ItemId==key.Item && i.Hq==key.Hq)?.Quantity??0;
                 int have=roundStock.GetValueOrDefault(key);
                 int available=Math.Max(0,have-reserve);
                 string result=available>=t.Maximum?(t.Estimated?"Covers estimate":"Enough for all"):
@@ -543,14 +584,17 @@ public sealed partial class Plugin
             CheckRoundClient();
             deliveryNotice="Logged in as "+c.Name+" · joining the delivery.";
             roundAction="menuJoin";
-            DeliveryPost(new{type="join",supplyProtocol=1,id=session.Id,revision=session.Revision,clientId=deliveryClientId,
+            DeliveryPost(new{type="join",supplyProtocol=session.Plan.Protocol,id=session.Id,revision=session.Revision,clientId=deliveryClientId,
                 accountKey=CurrentDeliveryAccount(),fingerprint=roundFingerprint,characterId=c.Id,contentId=c.ContentId});
         }catch(Exception e){ClearMenuDelivery(e.Message);}
     }
 
     private void DrawRoundBoard(DeliverySession s)
     {
-        ImGui.TextWrapped($"{DeliveryCharacter(s.Plan.Source)?.Name} · {RoundAccountName(s.Plan.AccountKeys[0])} → {RoundAccountName(s.Plan.AccountKeys[1])}");
+        if(s.Plan.Relay){
+            string stage=s.Index<s.Plan.HandoffIndex?"Outbound":s.Index==s.Plan.HandoffIndex?"Carrier handoff":"Return";
+            ImGui.TextWrapped($"{DeliveryCharacter(s.Plan.Source)?.Name} → {DeliveryCharacter(s.Plan.SecondCarrier)?.Name} · {stage} · {RoundAccountName(s.Plan.AccountKeys[0])} → {RoundAccountName(s.Plan.AccountKeys[1])} → {RoundAccountName(s.Plan.AccountKeys[0])}");
+        }else ImGui.TextWrapped($"{DeliveryCharacter(s.Plan.Source)?.Name} · {RoundAccountName(s.Plan.AccountKeys[0])} → {RoundAccountName(s.Plan.AccountKeys[1])}");
         ImGui.TextUnformatted($"{s.Index}/{s.Plan.Legs.Length} done · " + (s.Members.Count < 2 && !s.Stopped ? "Waiting for second client" : s.Status));
         RefreshRoundStock();
         var active=s.Plan.Legs.ElementAtOrDefault(s.Index);
@@ -569,6 +613,11 @@ public sealed partial class Plugin
         }
         for (int n = 0; n < s.Plan.Legs.Length; n++)
         {
+            if(s.Plan.Relay && (n==0 || n==s.Plan.HandoffIndex || n==s.Plan.HandoffIndex+1)){
+                ImGui.Separator();
+                ImGui.TextUnformatted(n==s.Plan.HandoffIndex?"Carrier handoff":
+                    "Carrier · "+DeliveryCharacter(s.Plan.Carrier(n))?.Name);
+            }
             var label = roundLabels[n];
             var leg=s.Plan.Legs[n];
             var state = n < s.Index ? (leg.Outcome==""?"Done":leg.Outcome) : n == s.Index && s.Members.Count == 2 && s.Status is "ready" or "trading" ? "Current" : "Waiting";
@@ -585,9 +634,10 @@ public sealed partial class Plugin
                 ImGui.EndTooltip();
             }
         }
-        if(s.Index<s.Plan.Legs.Length)
-            DrawDeliveryTotals(s.Plan.Legs.Skip(s.Index).Select(l=>(l.To,l.TopUp&&!l.Checked?l.Requested??l.Items:l.Items,l.TopUp&&!l.Checked)),CurrentSharedCharacter()?.Id==s.Plan.Source,
-                kitShipment?.Session==s.Id?kitShipment.Reserve:null);
+        if(active!=null)
+            DrawDeliveryTotals(s.Plan.Legs.Skip(s.Index).TakeWhile(l=>l.From==active.From)
+                .Select(l=>(l.To,l.TopUp&&!l.Checked?l.Requested??l.Items:l.Items,l.TopUp&&!l.Checked)),CurrentSharedCharacter()?.Id==active.From,
+                s.Plan.Reserve(s.Index)??(kitShipment?.Session==s.Id?kitShipment.Reserve:null));
         if (s.Reason is {Length:>0} && s.Status is "paused" or "stopped") ImGui.TextWrapped(s.Reason);
         if (s.Status is "complete" or "stopped") return;
         ImGui.BeginDisabled(DeliveryWriting);
@@ -599,10 +649,10 @@ public sealed partial class Plugin
                 CheckRoundClient();
                 var c = CurrentSharedCharacter();
                 var account = CurrentDeliveryAccount();
-                if(c==null || !s.Plan.AccountKeys.Contains(account) || (account==s.Plan.AccountKeys[0] && c.Id!=s.Plan.Source))
+                if(c==null || active==null || !s.Plan.AccountKeys.Contains(account) || (account==active.FromAccount && c.Id!=active.From))
                     throw new InvalidOperationException("Log in on the assigned carrier or receiving account.");
                 roundAction="join";
-                DeliveryPost(new {type="join",supplyProtocol=1,id=s.Id, revision=s.Revision,clientId=deliveryClientId,accountKey=account,
+                DeliveryPost(new {type="join",supplyProtocol=s.Plan.Protocol,id=s.Id, revision=s.Revision,clientId=deliveryClientId,accountKey=account,
                     fingerprint=roundFingerprint,characterId=c.Id,contentId=c.ContentId});
             }
             catch(Exception e){deliveryNotice=e.Message;}
@@ -679,6 +729,9 @@ public sealed partial class Plugin
             }
             menuDelivery=null;
         }
+        if(roundAction=="createRelay" && reply.Session==null &&
+            (reply.Error.Contains("session ID is required") || reply.Error.Contains("Unknown delivery action")))
+            deliveryNotice="Update Journal Pages to 7.11.327 or newer for two-way deliveries.";
         bool kits=roundAction=="createKits";
         roundAction="";
         if(reply.Session is not {Plan.Round:true} s || !s.Members.TryGetValue(deliveryClientId,out var member))

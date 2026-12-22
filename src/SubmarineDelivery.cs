@@ -65,6 +65,7 @@ internal static class SubmarineDelivery
         internal int Count=>selected.Count;
         internal bool Contains(Choice option)=>selected.Contains(option.Key) &&
             assignments.GetValueOrDefault(option.Key)==option.Member.Pick;
+        internal bool Claimed(Choice option)=>selected.Contains(option.Key);
         internal void Clear()=>selected.Clear();
         internal void Clear(IEnumerable<Choice> options)
         {
@@ -142,6 +143,30 @@ internal static class SubmarineDelivery
         var need=Sum(recipients.SelectMany(r=>r.Missing));
         return need.Select(i=>i with{Quantity=i.Quantity+
             (relayKit?.Goal.FirstOrDefault(x=>x.ItemId==i.ItemId)?.Quantity??0)}).ToArray();
+    }
+
+    internal static DeliveryRelayPlan Relay(Contact source,Contact second,Target[] outbound,Target[] returning,
+        Target[] all,bool checkEstate,Func<string,TradeItemKey,int?> onHand)
+    {
+        if(!source.Synced || !second.Synced || source.SameService(second) ||
+            outbound.Any(t=>t.Receiver==null || t.Receiver.Account!=second.Account || t.Receiver.SameService(source)) ||
+            returning.Any(t=>t.Receiver==null || t.Receiver.Account!=source.Account || t.Receiver.SameService(second)))
+            throw new InvalidOperationException("Review the two carriers and their receiving accounts.");
+        var used=new HashSet<(string,int)>();
+        DeliveryRoundStop Stop(Target target){
+            if(!target.Available || !target.NeedsVisit || target.Slots.Any(n=>!used.Add((target.Fc,n))))
+                throw new InvalidOperationException("Choose one synced recipient per open submarine slot.");
+            return target.Stop(checkEstate) with{Kit=new(target.Fc,target.Slots)};
+        }
+        var own=all.FirstOrDefault(t=>t.Receiver?.Id==source.Id);
+        var other=all.FirstOrDefault(t=>t.Receiver?.Id==second.Id);
+        // Keep the second carrier's already allocated parts even when they were
+        // not selected to receive a personal kit.
+        var protectedStock=other==null?Array.Empty<DeliveryItem>():other.Goal.Select(i=>i with{
+            Quantity=i.Quantity-(other.Missing.FirstOrDefault(m=>m.ItemId==i.ItemId)?.Quantity??0)
+        }).Where(i=>i.Quantity>0).ToArray();
+        return DeliveryRelayPlan.Build(source.Id,second.Id,outbound.Select(Stop).ToArray(),
+            returning.Select(Stop).ToArray(),true,onHand,own?.Goal,protectedStock);
     }
 
     internal static DeliveryRoundStop[] Plan(Contact source,Target[] selected,Contact? relay,Target[] all,

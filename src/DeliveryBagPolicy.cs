@@ -16,9 +16,9 @@ internal readonly record struct DeliveryRecipientFilter(string Group,string Owne
     }
 }
 
-// Filter once on the carrier, before Journal assigns the first login to the other client.
+internal sealed record DeliveryKitCheck(string Fc,int[] Slots);
 // Keep the original targets on every remaining stop for the live recipient check.
-internal readonly record struct DeliveryRoundStop(string Recipient, DeliveryItem[] Items, bool CheckEstate)
+internal readonly record struct DeliveryRoundStop(string Recipient, DeliveryItem[] Items, bool CheckEstate,DeliveryKitCheck? Kit=null)
 {
     internal static DeliveryRoundStop[] Visits(DeliveryRoundStop[] selected, bool topUp,
         Func<string, TradeItemKey, int?> onHand)
@@ -36,6 +36,51 @@ internal readonly record struct DeliveryRoundStop(string Recipient, DeliveryItem
         }
         return selected.Where(NeedsVisit).ToArray();
     }
+}
+
+// A relay is one shared round. Client roles change only after the last outward
+// stop is confirmed by Journal. That stop must run even if the saved bags look full.
+internal sealed record DeliveryRelayPlan(string Source,string SecondCarrier,bool TopUp,DeliveryRoundStop[] Stops,
+    DeliveryRoundStop[] Returns,DeliveryItem[] SourceReserve,DeliveryItem[] SecondReserve)
+{
+    private static DeliveryItem[] Combine(IEnumerable<DeliveryItem> items)
+    {
+        var totals=items.GroupBy(i=>(i.ItemId,i.Hq)).Select(g=>new DeliveryItem(g.Key.ItemId,g.Key.Hq,g.Sum(i=>i.Quantity)))
+            .OrderBy(i=>i.ItemId).ThenBy(i=>i.Hq).ToArray();
+        if(totals.Length>100 || totals.Any(i=>i.Quantity is <=0 or >999999))
+            throw new InvalidOperationException("The second carrier load is too large. Select fewer recipients.");
+        return totals;
+    }
+
+    internal static DeliveryRelayPlan Build(string source,string second,DeliveryRoundStop[] outbound,
+        DeliveryRoundStop[] returning,bool topUp,Func<string,TradeItemKey,int?> onHand,
+        DeliveryItem[]? sourceReserve=null,DeliveryItem[]? secondReserve=null)
+    {
+        if(source.Length==0 || second.Length==0 || source==second || returning.Length==0 ||
+           returning.Any(s=>s.Recipient==source || s.Recipient==second) || outbound.Any(s=>s.Recipient==source) ||
+           outbound.Concat(returning).Select(s=>s.Recipient).Distinct().Count()!=outbound.Length+returning.Length)
+            throw new InvalidOperationException("Review both carriers and choose distinct recipients.");
+        var back=DeliveryRoundStop.Visits(returning,topUp,onHand);
+        if(back.Length==0)return new(source,"",topUp,DeliveryRoundStop.Visits(outbound,topUp,onHand),[],sourceReserve??[],[]);
+        var needs=Combine(back.SelectMany(s=>s.Items.Select(i=>i with {
+            Quantity=topUp?DeliverySupplyTotal.Missing(i.Quantity,onHand(s.Recipient,new(i.ItemId,i.Hq)))??i.Quantity:i.Quantity
+        })).Where(i=>i.Quantity>0));
+        var personal=outbound.FirstOrDefault(s=>s.Recipient==second);
+        // If the carrier also needs supplies, combine both targets into one visit.
+        // Unselected carrier stock stays protected but is never a shopping list.
+        var reserve=personal.Items??secondReserve??[];
+        var load=Combine(needs.Concat(reserve.Where(i=>personal.Items!=null || needs.Any(n=>n.ItemId==i.ItemId && n.Hq==i.Hq))));
+        var direct=DeliveryRoundStop.Visits(outbound.Where(s=>s.Recipient!=second).ToArray(),topUp,onHand);
+        return new(source,second,topUp,[..direct,new(second,load,false,personal.Kit)],back,sourceReserve??[],reserve);
+    }
+
+    private static bool Same(DeliveryRoundStop[] a,DeliveryRoundStop[] b)=>a.Length==b.Length && a.Zip(b).All(pair=>
+        pair.First.Recipient==pair.Second.Recipient && pair.First.CheckEstate==pair.Second.CheckEstate &&
+        pair.First.Items.SequenceEqual(pair.Second.Items) && pair.First.Kit?.Fc==pair.Second.Kit?.Fc &&
+        (pair.First.Kit?.Slots??[]).SequenceEqual(pair.Second.Kit?.Slots??[]));
+    internal bool Matches(DeliveryRelayPlan other)=>Source==other.Source && SecondCarrier==other.SecondCarrier &&
+        TopUp==other.TopUp && Same(Stops,other.Stops) && Same(Returns,other.Returns) &&
+        SourceReserve.SequenceEqual(other.SourceReserve) && SecondReserve.SequenceEqual(other.SecondReserve);
 }
 
 // Saved inventory can avoid a visit. Only a live recipient read may authorize a trade.

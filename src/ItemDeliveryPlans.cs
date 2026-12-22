@@ -18,6 +18,9 @@ public sealed partial class Plugin
                     roundRecipientsAccount=r.Account;
                     roundRecipients.Clear();
                     roundRecipients.UnionWith(r.Recipients);
+                    roundSecondCarrier=r.SecondCarrier??"";
+                    roundReturnRecipients.Clear();roundReturnRecipients.UnionWith(r.ReturnRecipients??[]);
+                    backGroup=backOwner=backSearch="";
                     roundGroup=r.Group;roundOwner=r.Owner;roundSearch=r.Search;
                     regularSupplies=r.RegularItems;floaterSupplies=r.FloaterItems;otherSupplies=r.OtherItems;
                     roundTopUp=r.TopUp;roundCheckEstate=r.CheckEstate;
@@ -36,7 +39,7 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(label.Length==0);
         if(ImGui.SmallButton(replacing?"Replace saved plan":"Save plan")){
             DeliveryRoundDraft? r=round?new(roundRecipientsAccount,roundRecipients.ToArray(),roundGroup,roundOwner,roundSearch,
-                regularSupplies,floaterSupplies,otherSupplies,roundTopUp,roundCheckEstate):null;
+                regularSupplies,floaterSupplies,otherSupplies,roundTopUp,roundCheckEstate,roundSecondCarrier,roundReturnRecipients.ToArray()):null;
             DeliveryHandoffDraft? h=round?null:new(deliverySource,deliveryRecipient,deliveryIntermediary,deliveryPreferred,deliveryMateria,deliveryItemsText);
             config.SaveDeliveryPlan(new NamedDeliveryPlan(label,r,h));
             name=label;SaveConfiguration();

@@ -7,12 +7,21 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private sealed record DeliveryMeeting(string Id,string Name,string World,string District,int Ward,int Plot);
-    private sealed record DeliveryLeg(string Id,string From,string To,string FromAccount,string ToAccount,DeliveryMeeting Meeting,DeliveryItem[] Items,Dictionary<string,JsonElement> Receipts,Dictionary<string,Dictionary<string,int>> Baseline,Dictionary<string,bool> Armed,bool Started=false,int Attempt=0,DeliveryItem[]? Requested=null,bool CheckEstate=false,bool TopUp=false,bool Checked=false,string Outcome="");
-    private sealed record DeliveryPlan(string Source,string Recipient,string Intermediary,string[] AccountKeys,DeliveryLeg[] Legs,bool Round=false,bool Supply=false);
+    private sealed record DeliveryLeg(string Id,string From,string To,string FromAccount,string ToAccount,DeliveryMeeting Meeting,DeliveryItem[] Items,Dictionary<string,JsonElement> Receipts,Dictionary<string,Dictionary<string,int>> Baseline,Dictionary<string,bool> Armed,bool Started=false,int Attempt=0,DeliveryItem[]? Requested=null,bool CheckEstate=false,bool TopUp=false,bool Checked=false,string Outcome="",
+        string FromContentId="",string ToContentId="",DeliveryKitCheck? Kit=null);
+    private sealed record DeliveryPlan(string Source,string Recipient,string Intermediary,string[] AccountKeys,DeliveryLeg[] Legs,bool Round=false,bool Supply=false,
+        string SecondCarrier="",int HandoffIndex=-1,DeliveryItem[]? SourceReserve=null,DeliveryItem[]? SecondReserve=null)
+    {
+        internal bool Relay=>SecondCarrier.Length>0;
+        internal int Protocol=>Relay?2:1;
+        internal string Carrier(int index)=>Relay && index>HandoffIndex?SecondCarrier:Source;
+        internal DeliveryItem[]? Reserve(int index)=>Relay && index>HandoffIndex?SecondReserve:SourceReserve;
+    }
     private sealed record DeliveryMember(string AccountKey,string CharacterId,string ContentId,DateTimeOffset Seen,string Fingerprint="");
     private sealed record DeliverySession(string Id,DeliveryPlan Plan,int Index,Dictionary<string,DeliveryMember> Members,string Status,long Revision,bool Stopped=false,bool Paused=false,string Reason="",Dictionary<string,bool>? Resumed=null);
-    private sealed record DeliveryList(DeliverySession[] Sessions);
-    private sealed record DeliveryReply(DeliverySession[]? Sessions,DeliverySession? Session,string Error);
+    private sealed record DeliveryList(DeliverySession[] Sessions,int SupplyProtocol=1);
+    private sealed record DeliveryReply(DeliverySession[]? Sessions,DeliverySession? Session,string Error,int SupplyProtocol=1);
+    private int deliverySupplyProtocol;
     private sealed class DeliveryWindow(Plugin p):Window("Item delivery · Equinox###EquinoxDelivery")
     {
         public override void OnOpen()=>p.MeasureWindow(WindowName,OnOpenMeasured,"OnOpen");
@@ -117,7 +126,9 @@ public sealed partial class Plugin
         try{using var request=new HttpRequestMessage(body==null?HttpMethod.Get:HttpMethod.Post,"https://equinoxjournal.pages.dev/api/companion/item-deliveries");request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",pairing);if(body!=null)request.Content=JsonContent.Create(body,options:DeliveryJson);
             using var response=await itemDeliveryClient.SendAsync(request);await response.Content.LoadIntoBufferAsync(1000000);var text=await response.Content.ReadAsStringAsync();
             if(!response.IsSuccessStatusCode){using var error=JsonDocument.Parse(text);return new(null,null,error.RootElement.TryGetProperty("error",out var message)?message.GetString()??"Delivery request refused.":"Delivery request refused.");}
-            return body==null?new(JsonSerializer.Deserialize<DeliveryList>(text,DeliveryJson)?.Sessions,null,""):new(null,JsonSerializer.Deserialize<DeliverySession>(text,DeliveryJson),"");
+            if(body!=null)return new(null,JsonSerializer.Deserialize<DeliverySession>(text,DeliveryJson),"");
+            var list=JsonSerializer.Deserialize<DeliveryList>(text,DeliveryJson);
+            return new(list?.Sessions,null,"",list?.SupplyProtocol??1);
         }catch(Exception e){return new(null,null,"Delivery connection: "+e.Message);}
     }
     private void DeliveryPost(object body){if(DeliveryWriting)return;deliveryReading=false;deliveryRequest=DeliveryRequest(body,config.PairingKey);deliveryPoll=DateTimeOffset.UtcNow.AddSeconds(1);}
@@ -126,6 +137,7 @@ public sealed partial class Plugin
     private void UpdateItemDelivery(DateTimeOffset now)
     {
         if(deliveryRequest?.IsCompleted==true){var reply=deliveryRequest.IsCompletedSuccessfully?deliveryRequest.Result:new DeliveryReply(null,null,"Delivery request failed.");bool wasReading=deliveryReading;deliveryRequest=null;deliveryReading=false;
+            if(reply.Sessions!=null)deliverySupplyProtocol=reply.SupplyProtocol;
             if(reply.Error.Length==0)deliveryLastContact=now;if(reply.Sessions!=null)deliverySessions=reply.Sessions;if(reply.Session!=null){deliverySessions=deliverySessions.Where(s=>s.Id!=reply.Session.Id).Append(reply.Session).ToArray();deliverySelected=reply.Session.Id;}if(reply.Error.Length>0)deliveryNotice=reply.Error;RoundReply(reply);
             if(!wasReading && reply.Error.Length>0 && deliveryRun.Length>0 && config.PairingKey==deliveryPairing){
                 if(reply.Error is "Delivery changed; refresh before retrying" or "Another client updated the delivery. Refresh first."){
@@ -224,7 +236,7 @@ public sealed partial class Plugin
         if(fingerprint!=roundObservedFingerprint){
             bool sending=deliveryAccount==leg.FromAccount;
             if(sending){
-                if(loaded.Id!=s.Plan.Source || loaded.Id!=leg.From || leg.Started || leg.Armed.Count!=0 ||
+                if(loaded.Id!=s.Plan.Carrier(s.Index) || loaded.Id!=leg.From || leg.Started || leg.Armed.Count!=0 ||
                    roundCarrierArrival?.Matches(s.Id,s.Index,slot,Player.ContentId,Player.HomeWorld.RowId,Player.CurrentWorld.RowId)!=true)
                     return false;
                 RecordTravelPrompt("Verified carrier after delivery travel",new{leg=s.Index,slot,world=Player.CurrentWorld.RowId});
@@ -255,6 +267,16 @@ public sealed partial class Plugin
     private void TickItemDelivery(DeliverySession s,DeliveryMember member,DateTimeOffset now)
     {
         if(s.Index>=s.Plan.Legs.Length)return;var leg=s.Plan.Legs[s.Index];var sending=member.AccountKey==leg.FromAccount;var cid=sending?leg.From:leg.To;var partner=DeliveryCharacter(sending?leg.To:leg.From)??throw new InvalidOperationException("Delivery partner is unavailable.");
+        if(s.Plan.Relay){
+            var sender=DeliveryCharacter(leg.From);
+            var receiver=DeliveryCharacter(leg.To);
+            if(s.Plan.HandoffIndex<0 || s.Plan.HandoffIndex>=s.Plan.Legs.Length-1 ||
+                s.Plan.Legs[s.Plan.HandoffIndex].To!=s.Plan.SecondCarrier || s.Plan.Carrier(s.Index)!=leg.From ||
+                sender==null || receiver==null || sender.ContentId!=leg.FromContentId || receiver.ContentId!=leg.ToContentId ||
+                receiver.World!=leg.Meeting.World || RoundAccount(leg.From)!=leg.FromAccount || RoundAccount(leg.To)!=leg.ToAccount ||
+                leg.FromAccount==leg.ToAccount)
+                throw new InvalidOperationException("The carrier or recipient changed. Review the two-way delivery.");
+        }
         if(s.Plan.Round && activeRoundLeg!=s.Index){
             roundLoginProof=null;roundCarrierArrival=null;deliveryAccountMismatchSince=default;
             activeRoundLeg=s.Index;deliverySwitchRequested=false;deliveryTrip=deliveryTrade="";deliveryActionDeadline=now.AddMinutes(15);ResetRoundApproach();
@@ -328,12 +350,13 @@ public sealed partial class Plugin
             }
         }
         if(sending&&deliveryTrade!=trade){
-            var kits=kitShipment?.Session==s.Id?kitShipment:null;
+            var kits=kitShipment?.Session==s.Id && !s.Plan.Relay?kitShipment:null;
+            if(s.Plan.Relay && leg.Kit is {} guard && !leg.Started && !RelayKitReady(leg,guard))return;
             if(kits!=null && !leg.Started && leg.Attempt==0 && !KitShipmentReady(kits,leg))return;
             foreach(var i in leg.Items){
                 var have=bags.Where(b=>b.Item==i.ItemId&&b.Hq==i.Hq&&b.Tradable).Sum(b=>b.Quantity);
-                var reserve=cid==s.Plan.Source?GardenDeliveryReserve(i.ItemId):0;
-                reserve+=kits?.Reserve.FirstOrDefault(x=>x.ItemId==i.ItemId)?.Quantity??0;
+                var reserve=cid==s.Plan.Carrier(s.Index)?GardenDeliveryReserve(i.ItemId):0;
+                reserve+=(s.Plan.Reserve(s.Index)??kits?.Reserve)?.FirstOrDefault(x=>x.ItemId==i.ItemId && x.Hq==i.Hq)?.Quantity??0;
                 if(have-reserve<i.Quantity)throw new InvalidOperationException($"Put {i.Quantity+reserve} × {SearchItemName(i.ItemId)} in bags first ({reserve} reserved on this character).");
             }
         }
