@@ -27,12 +27,21 @@ internal static class MissingCharacterTests
         MissingCharacter[] Find(LoginProbeEntry[] rows, params string[] dc) =>
             MissingCharacterPolicy.Find(roster, "p", "a", "Maple", rows, dc.ToHashSet());
 
-        Check(MissingCharacterPolicy.Complete(["2/8", "MarK", "Maple"], "Maple", [first, other]), "full list");
+        Check(MissingCharacterPolicy.Complete(["2/8", "[ Test ]", "Maple"], "Maple", [first, other]), "full list");
         Check(!MissingCharacterPolicy.Complete(["2/8", "Maple"], "Maple", [first]) &&
               !MissingCharacterPolicy.Complete(["1/8", "Elm"], "Maple", [first]) &&
               !MissingCharacterPolicy.Complete(["Maple"], "Maple", []) &&
               !MissingCharacterPolicy.Complete(["2/8", "Maple"], "Maple", [first, first]) &&
               MissingCharacterPolicy.Complete(["0/8", "Maple"], "Maple", []), "never infer missing from a loading list");
+        var visitor = other with { World = "Elm" };
+        Check(MissingCharacterPolicy.Complete(["1/8", "Maple"], "Maple", [first, visitor]) &&
+              MissingCharacterPolicy.Complete(["0/8", "Maple"], "Maple", [visitor]) &&
+              !MissingCharacterPolicy.Complete(["2/8", "Maple"], "Maple", [first, visitor]) &&
+              !MissingCharacterPolicy.Complete(["1/8", "Elm"], "Maple", [first, visitor]),
+              "a visitor cannot fill a missing home slot or change the displayed World");
+        Check(Find([first, visitor]).Single().ContentId == "12" &&
+              Find([first, visitor with { ContentId = "12" }]).Length == 0,
+              "visitors still count as positive game ID evidence");
         var missing = Find([first, other]).Single();
         Check(missing.CharacterId == "ch12" && missing.ContentId == "12" && missing.PersonId == "p" &&
             missing.AccountId == "a" && missing.Name == "Second Two", "exact linked character even with slot refilled");
@@ -54,7 +63,7 @@ internal static class MissingCharacterTests
         Check(!Send().Removed && handler.Valid, "an unrelated receipt cannot confirm removal");
         handler.Exact = true;
         Check(Send().Removed, "exact Journal receipt");
-        Console.WriteLine("Missing character identity, temporary floaters, loading and removal receipts passed.");
+        Console.WriteLine("Missing character identity, temporary floaters, visitor slots, loading and removal receipts passed.");
     }
 
     private sealed class RemovalHandler : HttpMessageHandler

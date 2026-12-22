@@ -61,7 +61,7 @@ public sealed partial class Plugin
         var fingerprint = System.Text.Json.JsonSerializer.Serialize(new {
             pairing, slot, account.Person, account.Account, world, rows, present = present.Order(), candidates
         });
-        return new(pairing, fingerprint, rows.Length == 0, candidates);
+        return new(pairing, fingerprint, MissingCharacterPolicy.HomeSlots(world, rows) == 0, candidates);
     }
 
     private bool ExpectedOnDisplayedWorld(MissingCharacter target)

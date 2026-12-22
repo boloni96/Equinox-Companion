@@ -31,6 +31,11 @@ internal sealed class MissingCharacterPolicy
             now - since >= TimeSpan.FromMilliseconds(empty ? 2500 : 1000);
     }
 
+    // Visitors have visible rows but do not consume a home slot. Keep all rows
+    // for account identification and the content ID checks below.
+    internal static int HomeSlots(string world, LoginProbeEntry[] rows) =>
+        rows.Count(r => string.Equals(r.World, world, StringComparison.OrdinalIgnoreCase));
+
     internal static bool Complete(IEnumerable<string> labels, string world, LoginProbeEntry[] rows)
     {
         if (string.IsNullOrWhiteSpace(world) || rows.Any(r => string.IsNullOrWhiteSpace(r.Name) ||
@@ -46,7 +51,7 @@ internal sealed class MissingCharacterPolicy
             if (count >= 0 || capacity is < 1 or > 16 || used < 0 || used > capacity) return false;
             count = used;
         }
-        return named && count == rows.Length;
+        return named && count == HomeSlots(world, rows);
     }
 
     internal static MissingCharacter[] Find(SharedRoster roster, string personId, string accountId, string world,
