@@ -14,6 +14,7 @@ public sealed partial class Plugin
     {
         Restock,
         Register,
+        UpgradeBridge,
         Recover,
         Workshop,
         Panel,
@@ -56,6 +57,10 @@ public sealed partial class Plugin
         public bool RegistrationDenied;
         public bool RegistrationBlocked, PartPickerRequested, PartChoiceSent, RegistrationSubmitted, RegistrationConfirmed;
         public int RegistrationPart, RegistrationCost;
+        public int BridgeCost, UnkiuBefore;
+        public long BridgeRegistration;
+        public bool BridgePicker, BridgeSent, BridgeClosing;
+        public readonly HashSet<string> NewVessels=[];
         public Dictionary<uint,int> RestockGoals = [];
         public HashSet<uint> RestockUnavailable = [];
         public bool Depositing,SupplyPlanned,FinalDeposit,ChestPhaseComplete;
@@ -435,8 +440,8 @@ public sealed partial class Plugin
 
         try
         {
-            if(run.WorkshopStartPending && Player.IsLoaded && Player.ContentId==run.Owner &&
-                GatheringDepartureWait(now) is {} gathering)
+            if(Player.IsLoaded && Player.ContentId==run.Owner &&
+                (ArtisanDepartureWait(now) ?? (run.WorkshopStartPending?GatheringDepartureWait(now):null)) is {} gathering)
             {
                 run.Deadline=now.AddMinutes(6);
                 fleetMessage=gathering;
@@ -588,6 +593,11 @@ public sealed partial class Plugin
                 return;
             }
 
+            if (run.Step == FleetStep.UpgradeBridge)
+            {
+                TickBridgeChange(run,now,Step);
+                return;
+            }
             if (run.Step == FleetStep.Register)
             {
                 TickRegistration(run, now, Step);
@@ -616,7 +626,7 @@ public sealed partial class Plugin
                 if (run.Vessel.Length == 0)
                 {
                     var registrationEntry = choices.FirstOrDefault(c => c.StartsWith("Outfit and register a submersible", StringComparison.OrdinalIgnoreCase));
-                    if (fleetTour?.CatchingUp != true && config.AutoRegisterSubmarines && run.Only == null && !run.RegistrationBlocked && registrationEntry != null
+                    if (RegistrationVisit && config.AutoRegisterSubmarines && run.Only == null && !run.RegistrationBlocked && registrationEntry != null
                         && CurrentSharedCharacter() is {} operatorCharacter && FleetOperator(operatorCharacter).Registration)
                     {
                         if (!FleetBagsLoaded()) return;
@@ -626,13 +636,20 @@ public sealed partial class Plugin
                         int cost = 2 * names.Count + 1;
                         if (SubmarineVoyagePolicy.RegistrationOffer(registrationEntry, names.Count))
                         {
-                            if (MissingRegistrationSupplies(cost) is {} missing)
+                            if (CanSupplyUpgrade(cost) && FleetChoiceEnabled(menu,choices.IndexOf(registrationEntry))==true)
+                            {
+                                // Only a verified unlock and exact credit price can authorize this change.
+                                // Let the normal report collection finish before opening components.
+                                run.BridgeCost=cost;
+                            }
+                            else if (MissingRegistrationSupplies(cost) is {} missing)
                             {
                                 LogVoyage("", "Skipped registration · " + missing);
                                 run.RegistrationBlocked = true;
                             }
                             else if (Choose(registrationEntry))
                             {
+                                run.BridgeCost=0;
                                 run.BeforeRegistration = names;
                                 run.RegistrationCost = cost;
                                 run.RegistrationPart = 0;
@@ -824,6 +841,15 @@ public sealed partial class Plugin
                     return;
                 }
                 if (onRoute || deployIndex >= 0) ObserveFleetSectorUnlocks(run.Fc, now);
+                if(!onRoute && deployIndex>=0 && run.BridgeCost>0 && !run.RegistrationBlocked &&
+                    BridgeCandidate(run,now) && Choose("Change submersible components"))
+                {
+                    run.BridgeRegistration=active->RegisterTime;
+                    run.BridgePicker=run.BridgeSent=run.BridgeClosing=false;
+                    run.RegistrationBlocked=true;
+                    Step(FleetStep.UpgradeBridge,"Checking the Unkiu bridge for "+run.Vessel);
+                    return;
+                }
                 if (!run.RoutePrepared)
                 {
                     if (!FleetBagsLoaded()) return;

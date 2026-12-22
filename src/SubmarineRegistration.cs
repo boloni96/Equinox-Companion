@@ -8,9 +8,9 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private const uint DiveCredit = 22317;
-    // Workshop equipment slots are ordered hull, stern, bow, bridge.
-    private static readonly uint[] SharkRegistrationParts = [21794, 21795, 21792, 21793];
+    private const uint DiveCredit = SubmarineKits.Credit;
+    private static readonly uint[] SharkRegistrationParts = SubmarineKits.Basic;
+    private bool RegistrationVisit=>fleetTour?.CatchingUp!=true || fleetWatch?.Run is {} timed && timed==fleetTour;
 
     private string? registrationDenialText;
     private bool IsRegistrationDenial(string text)
@@ -57,6 +57,8 @@ public sealed partial class Plugin
             {
                 var name = sub.NameString;
                 if (sub.RegisterTime == 0 || string.IsNullOrWhiteSpace(name) || run.BeforeRegistration.Contains(name)) continue;
+                run.NewVessels.Add(name);
+                run.BridgeCost=0;
                 config.VoyageOrders[run.Fc + "/" + name] = "Level up + unlock";
                 run.SupplyPlanned=false;
                 VoyageEdited();
@@ -114,31 +116,117 @@ public sealed partial class Plugin
         }
         int slot = run.RegistrationPart;
         uint part = SharkRegistrationParts[slot];
-        AtkValue* args = stackalloc AtkValue[6];
-        new Span<AtkValue>(args, 6).Clear();
-        if (picker == null)
-        {
-            if (panel == null) return;
-            args[0].SetInt(2);
-            args[1].SetInt(1);
-            args[2].SetInt(slot);
-            run.PartPickerRequested = true;
-            panel->FireCallback(6, args, true);
-        }
-        else
-        {
-            if (!run.PartPickerRequested || picker->AtkValues == null || picker->AtkValuesCount < 5 || picker->AtkValues[4].Type != AtkValueType.UInt) return;
-            var expected = DataManager.GetExcelSheet<Item>().GetRow(part).Name.ExtractText();
-            for (int i = 0; i < picker->AtkValues[4].UInt && 13 + 8*i < picker->AtkValuesCount; i++)
-            {
-                if (!string.Equals(FleetText(picker, 13 + 8*i), expected, StringComparison.OrdinalIgnoreCase)) continue;
-                args[1].SetInt(i);
-                args[2].SetUInt(part);
-                picker->FireCallback(5, args, true);
-                run.PartChoiceSent = true;
-                break;
-            }
-        }
+        if(!run.PartPickerRequested && picker==null && panel!=null){
+            RequestVesselPart(panel,slot);
+            run.PartPickerRequested=true;
+        }else if(run.PartPickerRequested && picker!=null && panel!=null && PickVesselPart(picker,part))
+            run.PartChoiceSent=true;
         fleetNext = now.AddSeconds(1);
+    }
+
+    private static unsafe void RequestVesselPart(AtkUnitBase* panel,int slot)
+    {
+        AtkValue* args=stackalloc AtkValue[6];
+        new Span<AtkValue>(args,6).Clear();
+        args[0].SetInt(2);
+        args[1].SetInt(1);
+        args[2].SetInt(slot);
+        panel->FireCallback(6,args,true);
+    }
+
+    private unsafe bool PickVesselPart(AtkUnitBase* picker,uint part)
+    {
+        if(!picker->IsReady || picker->AtkValues==null || picker->AtkValuesCount<5 ||
+            picker->AtkValues[4].Type!=AtkValueType.UInt)return false;
+        var expected=DataManager.GetExcelSheet<Item>().GetRow(part).Name.ExtractText();
+        if(string.IsNullOrWhiteSpace(expected))return false;
+        for(int i=0;i<picker->AtkValues[4].UInt && 13+8*i<picker->AtkValuesCount;i++){
+            if(!string.Equals(FleetText(picker,13+8*i),expected,StringComparison.OrdinalIgnoreCase))continue;
+            AtkValue* args=stackalloc AtkValue[5];
+            new Span<AtkValue>(args,5).Clear();
+            args[1].SetInt(i);
+            args[2].SetUInt(part);
+            picker->FireCallback(5,args,true);
+            return true;
+        }
+        return false;
+    }
+
+    private bool CanSupplyUpgrade(int cost)=>config.AutoUpgradeSharkBridge && cost>=3 &&
+        SubmarineKits.CanSwap(config.AutoRegisterSubmarines,cost,RetrievalHeld(DiveCredit),
+            RetrievalHeld(SubmarineKits.Hull),RetrievalHeld(SubmarineKits.Stern),RetrievalHeld(SubmarineKits.Bow),
+            RetrievalHeld(SubmarineKits.Shark),RetrievalHeld(SubmarineKits.Unkiu));
+
+    private unsafe bool BridgeCandidate(FleetRun run,DateTimeOffset now)
+    {
+        if(!RegistrationVisit || run.Only!=null || !OwnFleetWorkshop() || !IsVoyagePanel(Targets.Target) ||
+            !Player.IsLoaded || Player.ContentId!=run.Owner || CurrentSharedCharacter() is not {} actor ||
+            actor.FcId!=run.Fc || !FleetOperator(actor).Registration || !FleetBagsLoaded() ||
+            StorageOperationsPending() || !CanSupplyUpgrade(run.BridgeCost))return false;
+        var workshop=HousingManager.Instance()->WorkshopTerritory;
+        var active=workshop->Submersible.DataPointers[4].Value;
+        ref var sub=ref workshop->Submersible.Data[run.VesselSlot];
+        if(active==null || active->NameString!=run.Vessel || active->RegisterTime!=sub.RegisterTime ||
+            sub.NameString!=run.Vessel || sub.RegisterTime==0 || sub.ReturnTime>now.ToUnixTimeSeconds() ||
+            (sub.ReturnTime!=0 && !run.Collected.Contains(run.Vessel)) ||
+            !SubmarineKits.AllShark(sub.HullId,sub.SternId,sub.BowId,sub.BridgeId) ||
+            !BridgeFits(sub.RankId) || active->BridgeId!=2)return false;
+        int registered=0;
+        foreach(ref var boat in workshop->Submersible.Data)if(boat.RegisterTime!=0)registered++;
+        return registered*2+1==run.BridgeCost && ReadSubmarineStains(run.VesselSlot,[3,4,1,2],out _)!=null;
+    }
+
+    private unsafe void TickBridgeChange(FleetRun run,DateTimeOffset now,Action<FleetStep,string> step)
+    {
+        if(!OwnFleetWorkshop() || CurrentSharedCharacter()?.FcId!=run.Fc || !IsVoyagePanel(Targets.Target)){
+            EndFleet("Bridge change stopped · workshop or character changed");return;
+        }
+        var workshop=HousingManager.Instance()->WorkshopTerritory;
+        ref var sub=ref workshop->Submersible.Data[run.VesselSlot];
+        if(sub.RegisterTime!=run.BridgeRegistration || sub.NameString!=run.Vessel){
+            EndFleet("Bridge change stopped · vessel changed");return;
+        }
+        var panel=SellerAddon("CompanyCraftSupply");
+        var picker=SellerAddon("ContextIconMenu");
+        if(SellerAddon("SelectYesno")!=null || SellerAddon("SelectOk")!=null)return;
+        if(run.BridgeClosing){
+            if(panel!=null || picker!=null)return;
+            var menu=SellerAddon("SelectString");
+            if(menu==null)return;
+            var options=TransportChoices(menu);
+            int quit=options.FindIndex(x=>x.Trim().TrimEnd('.').Equals("Quit",StringComparison.OrdinalIgnoreCase));
+            if(options.Any(x=>x.StartsWith("Deploy submersible",StringComparison.OrdinalIgnoreCase))){
+                if(FleetChoiceEnabled(menu,quit)!=true)return;
+                SelectTravelChoice(menu,quit);fleetNext=now.AddSeconds(1);
+            }else if(!options.Any(x=>SubmarineVoyagePolicy.IsVesselEntry(x,run.Vessel)))return;
+            // Re-enter through the ordinary registration path. It checks the live
+            // price and all four Shark parts again before selecting any component.
+            run.Attempted.Remove(run.Vessel);
+            run.Vessel="";run.BridgeCost=0;run.RegistrationBlocked=false;
+            run.RoutePrepared=run.SupplyPlanned=false;
+            step(FleetStep.Select,"Registering with the recovered Shark bridge");
+            return;
+        }
+        if(run.BridgeSent){
+            if(picker!=null || !FleetBagsLoaded() || StorageOperationsPending())return;
+            if(!SubmarineKits.ReceivedBridge(0,run.UnkiuBefore,RetrievalHeld(SubmarineKits.Shark),
+                RetrievalHeld(SubmarineKits.Unkiu),sub.BridgeId) ||
+                ReadSubmarineStains(run.VesselSlot,[3,4,1,6],out _)==null)return;
+            LogVoyage(run.Vessel,"SSSU verified · recovered the Shark bridge for registration");
+            RefreshFleetBudget(now);kitRefresh=default;
+            if(panel!=null)FleetCallback(panel,5);
+            run.BridgeClosing=true;fleetNext=now.AddSeconds(1);
+            return;
+        }
+        if(panel==null || !panel->IsReady || !BridgeCandidate(run,now))return;
+        if(!run.BridgePicker && picker==null){
+            RequestVesselPart(panel,3);
+            run.BridgePicker=true;fleetNext=now.AddSeconds(1);
+        }else if(run.BridgePicker && picker!=null){
+            run.UnkiuBefore=RetrievalHeld(SubmarineKits.Unkiu);
+            if(!PickVesselPart(picker,SubmarineKits.Unkiu))return;
+            run.BridgeSent=true;
+            step(FleetStep.UpgradeBridge,"Verifying equipped Unkiu bridge and returned Shark bridge");
+        }
     }
 }

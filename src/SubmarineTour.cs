@@ -191,7 +191,7 @@ public sealed partial class Plugin
     }
 
     private bool InFleetRound(FleetRun run,string name,long returns,DateTimeOffset now) =>
-        fleetTour is not { CatchingUp:true } tour || run.Collected.Contains(name) ||
+        fleetTour is not { CatchingUp:true } tour || run.Collected.Contains(name) || run.NewVessels.Contains(name) ||
         SubmarineVoyagePolicy.ReturnedDuringRound(tour.StartedAt,now.ToUnixTimeSeconds(),returns);
 
     private Dictionary<string,long> TourTimers(FleetTour tour, SubmarineDisplayIndex? index, string fc, DateTimeOffset now) =>
@@ -257,8 +257,14 @@ public sealed partial class Plugin
             else LogVoyage("", "Skipped " + fc.First().Name + "'s fleet · no eligible submarine operator on this login",alwaysOn);
         }
         if (stops.Count == 0) { fleetMessage = "No configured fleets with a verified login in this selection."; return; }
+        var prepared=new HashSet<string>();
+        if(config.AutoRegisterSubmarines && GetFleetView() is {} kits)
+            foreach(var slot in KnownKits(kits.Index,true))
+                if(slot.Supplied && slot.Holder is {Registration:true} holder &&
+                    (!slot.Upgrade || config.AutoUpgradeSharkBridge))prepared.Add(holder.Owner);
         fleetTour = new(config.PairingKey, person.Id, person.Name, current, stops
-            .OrderByDescending(c=>readiness[c.Id]==true)
+            .OrderByDescending(c=>prepared.Contains(c.Id))
+            .ThenByDescending(c=>readiness[c.Id]==true)
             .ThenByDescending(c=>config.AutoRegisterSubmarines && FleetOperator(c).Registration)
             .ThenByDescending(c=>c.Id==current?.Id)
             .ThenByDescending(c=>c.AccountId==source.AccountId)
@@ -379,7 +385,7 @@ public sealed partial class Plugin
         fleetTourNext = now.AddMilliseconds(500);
         if (tour.Pairing != config.PairingKey)
         { StopAllFleets(); return; }
-        if(fleetRun==null && Player.IsLoaded && GatheringDepartureWait(now) is {} gathering)
+        if(fleetRun==null && Player.IsLoaded && (ArtisanDepartureWait(now) ?? GatheringDepartureWait(now)) is {} gathering)
         {
             tour.Deadline=now.AddMinutes(6);
             fleetMessage=gathering;
@@ -527,7 +533,7 @@ public sealed partial class Plugin
             if (registrationCost is int cost && current?.Id == target.Id && !OwnFleetWorkshop())
             {
                 if (!FleetBagsLoaded()) return;
-                if (MissingRegistrationSupplies(cost) is {} missing)
+                if (!CanSupplyUpgrade(cost) && MissingRegistrationSupplies(cost) is {} missing)
                 {
                     registrationCost = null;
                     if (earliest == null || earliest > now.ToUnixTimeSeconds())

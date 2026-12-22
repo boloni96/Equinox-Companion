@@ -126,7 +126,7 @@ public sealed partial class Plugin
                 // Salvaged accessories are identifiable even in bags that predate tracking.
                 int held=g.Sum(s=>s.Quantity);
                 var reward=balance.GetValueOrDefault(RewardKey(g.Key,hq));
-                int amount=SubmarineVoyagePolicy.EntrustableReward(g.Key,held,reward?.Available(held)??0,SharkRegistrationParts.Contains(g.Key));
+                int amount=SubmarineVoyagePolicy.EntrustableReward(g.Key,held,reward?.Available(held)??0,SharkRegistrationParts.Contains(g.Key) || g.Key==SubmarineKits.Unkiu);
                 if(amount>0)goals[g.Key]=amount;
             }
             if(goals.Count==0 || !run.DepositAttempts.Add((run.FinalDeposit?"final/":"loot/")+run.Vessel+"/"+hq))continue;

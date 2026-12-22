@@ -24,12 +24,18 @@ public sealed partial class Plugin
     }
     private readonly UiProjectionCache<SubmarineDisplayIndex.Totals> allFleetTotals=new(0);
     private readonly UiProjectionCache<SubmarineDisplayIndex.Totals> personFleetTotals=new(0);
-    private static void DrawFleetTotals(string scope,SubmarineDisplayIndex.Totals totals)
+    private void DrawFleetTotals(string scope,SubmarineDisplayIndex.Totals totals,SubmarineDisplayIndex index,IEnumerable<SharedCharacter>? members=null)
     {
         ImGui.TextWrapped($"{scope} · {totals.Companies} FCs · {totals.Subs} subs · {totals.Returned} returned · {totals.Away} away · {totals.Idle} idle");
         if(!ImGui.IsItemHovered())return;
         ImGui.BeginTooltip();
         ImGui.TextUnformatted($"{totals.Subs} registered submarines · {totals.OpenSlots} known open slots");
+        if(totals.OpenSlots>0){
+            var fcIds=members?.Where(c=>c.FcMember!=false).Select(c=>c.FcId).ToHashSet();
+            var slots=KnownKits(index).Where(s=>fcIds==null || fcIds.Contains(s.Fc)).ToArray();
+            ImGui.TextUnformatted($"{slots.Count(s=>s.Supplied)} supplied · {slots.Count(s=>s.Known && s.Missing.Length>0)} missing parts · {slots.Count(s=>s.Known && s.Missing.Length==0 && s.CreditsMissing>0)} need credits only · {slots.Count(s=>!s.Known)} unverified");
+            ImGui.TextDisabled("Check saved kits and queue missing parts in Organizer → FC workshop.");
+        }
         ImGui.TextUnformatted($"{totals.Repairs} flagged for repair · {totals.Idle} without an active voyage");
         if(totals.Next is long next)ImGui.TextUnformatted("Next submarine · "+VoyageTimer(next));
         ImGui.TextDisabled("Each recorded FC counts once per summary. Shared FCs can appear under both people.");
@@ -124,7 +130,12 @@ public sealed partial class Plugin
                 config.AutoRegisterSubmarines = register;
                 SaveConfiguration();
             }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Auto Submarines uses Dive Credits and four Shark-class parts from the character’s bags for an unlocked slot. New vessels use Level up + unlock.");
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("New submarines always register with four Shark parts and use Level up + unlock. Only live bags and an unlocked slot authorize registration.");
+            var upgrade=config.AutoUpgradeSharkBridge;
+            if(ImGui.Checkbox("Reuse a Shark bridge when registering",ref upgrade)){
+                config.AutoUpgradeSharkBridge=upgrade;SaveConfiguration();
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("With auto-registration on and no spare Shark bridge, install a carried Unkiu bridge on a returned, compatible rank 15+ all-Shark sub. Use the recovered bridge on the new vessel.");
             ImGui.TextWrapped("Reserve reminders for recorded fleets");
             ImGui.TextWrapped("Automatic repair estimates · learned per submarine, build and route");
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Companion measures each part over the last 8 usable voyages on this client.\nWhile learning, the forecast allows one repair per unmeasured part per voyage.\nHover over Est. voyages for the planned routes. Actual repairs still wait for a broken part.");
@@ -198,7 +209,7 @@ public sealed partial class Plugin
             return;
         }
         DrawFleetTotals("All",allFleetTotals.Get(index,now.ToString(),Environment.TickCount64,
-            ()=>index.Summary(direct.Keys.Concat(index.CompanyCaches.Keys),now)));
+            ()=>index.Summary(direct.Keys.Concat(index.CompanyCaches.Keys),now)),index);
         if(!ImGui.BeginTabBar("submarine-persons"))return;
         foreach(var person in people.OrderBy(PersonRank))
         {
@@ -207,7 +218,7 @@ public sealed partial class Plugin
                 ()=>OrderedSharedCharacters(person).Where(c=>SharedCharacterGrouping.Group(c)!="Floaters" || FleetOperator(c).Voyages).Where(c=>c.FcMember!=false&&(direct.ContainsKey(c.FcId)||index.CompanyCaches.ContainsKey(c.FcId))||caches.ContainsKey(c.Id)||supplies.ContainsKey(c.Id)).GroupBy(SharedCharacterGrouping.AccountKey).ToArray());
             var hasData=accounts.Length>0;
             DrawFleetTotals($"{accounts.Sum(a=>a.Count())} characters",personFleetTotals.Get(accounts,now.ToString(),Environment.TickCount64,
-                ()=>index.Summary(accounts.SelectMany(a=>a).Where(c=>c.FcMember!=false).Select(c=>c.FcId),now)));
+                ()=>index.Summary(accounts.SelectMany(a=>a).Where(c=>c.FcMember!=false).Select(c=>c.FcId),now)),index,accounts.SelectMany(a=>a));
             ImGui.PushID(person.Id);
             ImGui.BeginChild("submarine-person-scroll",System.Numerics.Vector2.Zero);
             if(!showShortcut) DrawSubmarineHeaderControls();
@@ -243,7 +254,7 @@ public sealed partial class Plugin
                         var ownerLabel=c.FcMember==false ? "FC membership unverified" :
                             index.OwnerLabels.GetValueOrDefault((c.FcId,c.World),"FC master unverified");
                         var expanded=VoyageModeBar($"{c.Name} · {c.World}{timer}","character",status.Level,status.VoyageComplete,c.FcId,names,out var characterIconHovered);
-                        if(!characterIconHovered && ImGui.IsItemHovered())ImGui.SetTooltip(ownerLabel+"\n"+fcName+" · "+SharedCharacterGrouping.Group(c)+"\n"+status.Text+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+(supply is null?"":"\n"+SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow)));
+                        if(!characterIconHovered && ImGui.IsItemHovered())ImGui.SetTooltip(ownerLabel+"\n"+fcName+" · "+SharedCharacterGrouping.Group(c)+"\n"+status.Text+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+(supply is null?"":"\n"+SubmarineSupplyStatus.Freshness(supply,DateTimeOffset.UtcNow))+FleetKitNote(index,c));
                         if(expanded)
                         {
                             DrawCharacterTravel(c);
@@ -266,8 +277,9 @@ public sealed partial class Plugin
                                 ImGui.TextUnformatted("Parts per submarine · " + RegistrationParts);
                                 ImGui.EndTooltip();
                             }
-                            if (registered < 4 && knownSlots > registered && FleetOperator(c).Registration)
-                                ImGui.TextWrapped($"Register slot {registered + 1} with {RegistrationCredits(registered)} and {RegistrationParts}.");
+                            if (registered < 4 && knownSlots > registered)
+                                foreach(var slot in KnownKits(index).Where(x=>x.Fc==c.FcId))
+                                    ImGui.TextWrapped($"Slot {slot.Number} · "+KitNote(slot));
 
                             foreach(var name in names)
                             {

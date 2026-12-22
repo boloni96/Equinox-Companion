@@ -1,0 +1,168 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Lumina.Excel.Sheets;
+using Kits=EquinoxCompanion.SubmarineKits;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private bool workshopUpgradeKit=true;
+    private readonly HashSet<(string Fc,int Number)> workshopExcludedSlots=[];
+    private SubmarineDisplayIndex? kitIndex;
+    private DateTimeOffset kitRefresh;
+    private ulong kitCharacter;
+    private int kitAccessRevision;
+    private bool kitMode;
+    private List<Kits.Slot> kitSlots=[];
+
+    private bool BridgeFits(uint rank)
+    {
+        if(rank<15 || !DataManager.GetExcelSheet<SubmarineRank>().TryGetRow(rank,out var level))return false;
+        var parts=DataManager.GetExcelSheet<SubmarinePart>();
+        int capacity=0;
+        foreach(uint id in new uint[]{3,4,1,6}){
+            if(!parts.TryGetRow(id,out var part) || part.Rank>rank)return false;
+            capacity+=part.Components;
+        }
+        return capacity<=level.Capacity;
+    }
+
+    private Kits.Bag ReadKitBag(SharedCharacter c)
+    {
+        var counts=new Dictionary<uint,int>();
+        foreach(uint item in Kits.Items){
+            if(RoundOnHand(c.Id,new(item,false)) is not int n)break;
+            counts[item]=n;
+        }
+        return new(c.Id,c.Name+" @ "+c.World,FleetOperator(c).Registration,
+            c.Id==roundLiveRecipient,counts.Count==Kits.Items.Length?counts:null);
+    }
+
+    private List<Kits.Slot> KnownKits(SubmarineDisplayIndex index,bool force=false)
+    {
+        var now=DateTimeOffset.UtcNow;
+        if(!force && kitIndex==index && kitCharacter==Player.ContentId && kitMode==workshopUpgradeKit &&
+            kitAccessRevision==fcAccessRevision && now<kitRefresh)return kitSlots;
+        // Use the same owner-scoped, four-bag snapshots and live overrides as Item Delivery.
+        RefreshRoundStock(force);
+        var members=(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters)
+            .Where(c=>c.FcMember!=false).ToLookup(c=>c.FcId);
+        var companies=new List<Kits.Company>();
+        foreach(string fc in index.Direct.Keys.Concat(index.CompanyCaches.Keys).Distinct()){
+            if(index.NextRegistrationCost(fc)==null)continue;
+            var direct=index.Direct.GetValueOrDefault(fc);
+            var cache=index.CompanyCaches.GetValueOrDefault(fc);
+            int count=direct?.Submarines.Length??cache?.Data.Submarines.Length??0;
+            int unlocked=direct?.Slots??cache?.Data.Slots??0;
+            var donors=new List<Kits.Boat>();
+            if(direct!=null){
+                foreach(var v in direct.Submarines)
+                    if(v.RegisterTime>0 && v.Parts is [3,4,1,2])
+                        donors.Add(new(v.Name,BridgeFits((uint)v.Rank),v.ReturnTime>now.ToUnixTimeSeconds()));
+            }else if(cache!=null){
+                foreach(var v in cache.Data.Submarines)
+                    if(v.PartItems is [21794,21795,21792,21793])
+                        donors.Add(new(v.Name,BridgeFits((uint)v.Rank),v.ReturnTime>now.ToUnixTimeSeconds()));
+            }
+            companies.Add(new(fc,direct?.FcName??cache?.FcName??fc,count,unlocked,donors.ToArray(),
+                members[fc].Select(ReadKitBag).ToArray()));
+        }
+        kitSlots=Kits.Plan(companies,workshopUpgradeKit);
+        kitIndex=index;kitRefresh=now.AddSeconds(4);kitCharacter=Player.ContentId;
+        kitMode=workshopUpgradeKit;kitAccessRevision=fcAccessRevision;
+        return kitSlots;
+    }
+
+    private static string KitNote(Kits.Slot s)
+    {
+        string source=s.Holder?.Live==true?"Live bags":s.Known?"Saved bags":"No complete bag scan";
+        string parts=s.Upgrade?"SSSU · swap on "+s.Donor!.Name+" → SSSS":"SSSS";
+        string need=s.Missing.Length==0?"":" · missing "+string.Join(", ",s.Missing.Select(KitPart));
+        string credits=s.Known?$"{s.Cost-s.CreditsMissing}/{s.Cost} Dive Credits":$"?/{s.Cost} Dive Credits";
+        return $"{s.Readiness} · {parts} · {credits}{need}\n{source} · {s.Holder?.Label??s.Company}";
+    }
+    private static string KitPart(uint id)=>id switch{
+        Kits.Hull=>"Shark hull",Kits.Stern=>"Shark stern",Kits.Bow=>"Shark bow",
+        Kits.Shark=>"Shark bridge",Kits.Unkiu=>"Unkiu bridge",_=>"Unknown component"};
+
+    private string FleetKitNote(SubmarineDisplayIndex index,SharedCharacter c)
+    {
+        if(index.NextRegistrationCost(c.FcId)==null)return "";
+        var slot=KnownKits(index).FirstOrDefault(s=>s.Fc==c.FcId);
+        return slot==null?"":"\nSlot "+slot.Number+" · "+KitNote(slot);
+    }
+
+    private static Dictionary<uint,int> KitDeficit(IEnumerable<Kits.Slot> slots,WorkshopQueueSave queue)=>
+        Kits.ToQueue(slots,queue.Items.Select(i=>(i.ItemId,i.Quantity)),queue.Completed);
+
+    private void DrawWorkshopKits(WorkshopQueueSave queue)
+    {
+        if(ImGui.Button("Add missing submarines…",new Vector2(-1,0))){
+            kitRefresh=default;workshopExcludedSlots.Clear();ImGui.OpenPopup("Missing submarines");
+        }
+        if(!ImGui.BeginPopup("Missing submarines"))return;
+        try{
+            var view=GetFleetView();
+            if(view==null || view.Roster==null || submarineDisplayCache.Busy || submarineDisplayCache.Error.Length>0){
+                ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Waiting for paired fleet records…");return;
+            }
+            var width=ImGui.GetFontSize()*36;
+            ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+width);
+            try{
+                if(ImGui.RadioButton("SSSS · all Shark",!workshopUpgradeKit))workshopUpgradeKit=false;
+                ImGui.SameLine();
+                if(ImGui.RadioButton("SSSU · upgrade bridge",workshopUpgradeKit))workshopUpgradeKit=true;
+                ImGui.TextWrapped(workshopUpgradeKit?
+                    "Use an Unkiu bridge on a compatible rank 15+ Shark sub. Reuse its Shark bridge on the new sub. Other slots use SSSS.":
+                    "Queue Shark parts for new vessels. Supplied upgrade kits still count.");
+                var slots=KnownKits(view.Index);
+                int supplied=slots.Count(s=>s.Supplied);
+                int verify=slots.Count(s=>!s.Known);
+                ImGui.TextUnformatted($"{slots.Count} known open · {supplied} supplied · {slots.Count(s=>s.Known && s.Missing.Length>0)} need parts · {verify} unverified");
+                if(verify>0)ImGui.TextWrapped("Unverified bags are counted as empty. Untick any slot you already supplied. Log in with collection sync on to refresh saved bags.");
+                if(!config.AutoRegisterSubmarines)ImGui.TextWrapped("Automatic registration is off in Submarines options.");
+                else if(workshopUpgradeKit && !config.AutoUpgradeSharkBridge)
+                    ImGui.TextWrapped("Automatic bridge swaps are off in Submarines options.");
+                ImGui.BeginChild("KitSlots",new Vector2(width,ImGui.GetTextLineHeightWithSpacing()*11),true);
+                foreach(var slot in slots){
+                    var key=(slot.Fc,slot.Number);
+                    bool include=slot.Missing.Length>0 && !workshopExcludedSlots.Contains(key);
+                    ImGui.PushID(slot.Fc+"/"+slot.Number);
+                    ImGui.BeginDisabled(slot.Missing.Length==0);
+                    if(ImGui.Checkbox($"{slot.Company} · slot {slot.Number}##include",ref include)){
+                        if(include)workshopExcludedSlots.Remove(key);else workshopExcludedSlots.Add(key);
+                    }
+                    ImGui.EndDisabled();
+                    ImGui.TextWrapped(KitNote(slot));
+                    ImGui.Separator();ImGui.PopID();
+                }
+                ImGui.EndChild();
+                var selected=slots.Where(x=>!workshopExcludedSlots.Contains((x.Fc,x.Number))).ToArray();
+                var items=KitDeficit(selected,queue);
+                var credits=selected.Sum(x=>x.CreditsMissing);
+                ImGui.TextWrapped(items.Count==0?"No additional projects needed.":
+                    string.Join(" · ",items.Select(i=>$"{i.Value} × {KitPart(i.Key)}")));
+                ImGui.TextWrapped($"{credits} Dive Credits still needed separately · unfinished queue entries already deducted.");
+                if(retrievalCatalog==null)LoadRetrievalCatalog();
+                ImGui.BeginDisabled(WorkshopUiBusy || retrievalCatalog==null || items.Count==0);
+                if(ImGui.Button($"Add {items.Values.Sum()} missing parts",new Vector2(width,0))){
+                    bool added=false;
+                    RetrievalTry(()=>{
+                        var refreshed=KnownKits(view.Index,true).Where(x=>!workshopExcludedSlots.Contains((x.Fc,x.Number)));
+                        var latest=KitDeficit(refreshed,queue);
+                        if(latest.Count!=items.Count || latest.Any(p=>items.GetValueOrDefault(p.Key)!=p.Value))
+                            throw new InvalidOperationException("Inventory changed. Review the updated parts first.");
+                        var entries=latest.Select(i=>new RetrievalEntry(i.Key,retrievalCatalog!.Projects[i.Key].Name,i.Value)).ToArray();
+                        AddWorkshopProjects(entries);
+                        workshopView=2;workshopMaterialsOwner=Player.ContentId;workshopRetryAt=default;
+                        workshopArtisanPreview=null;workshopArtisanNotice="";added=true;
+                    });
+                    if(added)ImGui.CloseCurrentPopup();
+                }
+                ImGui.EndDisabled();
+                if(ImGui.SmallButton("Close"))ImGui.CloseCurrentPopup();
+            }finally{ImGui.PopTextWrapPos();}
+        }finally{ImGui.EndPopup();}
+    }
+}

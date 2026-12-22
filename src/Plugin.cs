@@ -350,6 +350,7 @@ public sealed partial class Plugin : IDalamudPlugin
         var now = DateTimeOffset.UtcNow;
         UpdateGatheringHandoff(now);
         UpdateWorkflowPauses(now);
+        RestoreArtisan(now);
         UpdateTravelAvailability(now);
         UpdateMaintenanceNotices(now);
         UpdateTeleportTicketPrompt(now);
@@ -1155,7 +1156,7 @@ public sealed partial class Plugin : IDalamudPlugin
                 lotteryDiagnostics = lotteryDiagnostic,
                 lotteryRefundDiagnostics = lotteryRefundDiagnostic,
                 companyProfileDiagnostics = new { latest = companyProfileDiagnostic, history = companyProfileHistory.ToArray(), status = discoveryStatus },
-                automationPauses = new { WorkflowPauses.Active, yesAlready=WorkflowPauses.DialogueHeld, WorkflowPauses.DialogueError, autoRetainer=sellerAutoRetainerPause.Held, sellerAutoRetainerPause.PreviouslySuppressed, sellerAutoRetainerPause.RestorePending, sellerAutoRetainerPause.Status },
+                automationPauses = new { WorkflowPauses.Active, artisan=artisanPause!=null, artisanStatus, artisanMode=artisanPause?.Task.ToString(), yesAlready=WorkflowPauses.DialogueHeld, WorkflowPauses.DialogueError, autoRetainer=sellerAutoRetainerPause.Held, sellerAutoRetainerPause.PreviouslySuppressed, sellerAutoRetainerPause.RestorePending, sellerAutoRetainerPause.Status },
                 itemDelivery = new { status=deliveryNotice, running=deliveryRun.Length>0, pendingRecipient=menuDelivery?.Target, joining=roundAction, selectedLeg=activeRoundLeg, lastContact=deliveryLastContact, sessions=deliverySessions.Where(s=>s.Id==deliveryRun||s.Id==menuDelivery?.Session||s.Id==roundBoard).Select(s=>new{s.Status,s.Index,s.Reason,clients=s.Members.Count,legs=s.Plan.Legs.Length}).ToArray() },
                 growingAdventure = new { selected=adventureSelected, automaticBoard=gardenTendBoard, currentCharacter=CurrentSharedCharacter()?.Id, eligibleCharacters=gardenAdventureCharacters.ToArray(), status=gardenTendStatus, scheduler=ReadGardenAdventureDiagnostics(), fresh=adventureFresh, fetched=adventureFetched, boards=adventureBoards.ToArray() },
                 keyboundRewards = new { balance=keyboundMgc, capacity=keyboundMgcLimit, beforeRound=keyboundRoundMgc, balanceChange=keyboundLastMgcChange, results=keyboundLastResults },
@@ -1380,6 +1381,7 @@ public sealed partial class Plugin : IDalamudPlugin
         if(ventureDirty)SaveConfiguration();
         if(ventureCommandLong)Commands.RemoveHandler("/ventures");
         if(ventureCommandShort)Commands.RemoveHandler("/venture");
+        RestoreArtisan(DateTimeOffset.UtcNow,shutdown:true);
         WorkflowPauses.Shutdown(DateTimeOffset.UtcNow);
         PauseFleetDialogue(false);
         roadAtlasStop.Cancel();

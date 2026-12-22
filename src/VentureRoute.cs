@@ -122,8 +122,8 @@ public sealed partial class Plugin
     }
     private string VentureWaitStatus=>ventureWatcher!="" && !VentureBusy?ventureWaiting:"";
     private bool VentureWithFleet=>ventureRequest?.Joint==true||ventureRun?.Request.Joint==true;
-    private bool VentureDuty()=>Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.InDutyQueue]||
-        Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.Crafting]||Conditions[ConditionFlag.Unconscious]||
+    private bool VentureDuty(bool preparing=false)=>Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.InDutyQueue]||
+        Conditions[ConditionFlag.BoundByDuty]||(Conditions[ConditionFlag.Crafting] && !(preparing && ArtisanInstalled()))||Conditions[ConditionFlag.Unconscious]||
         Conditions[ConditionFlag.TradeOpen]||HelperInCutscene();
     private bool FleetPriority(DateTimeOffset now,bool nearby)=>FleetPriorityState(now,nearby)!=false;
     private bool? FleetPriorityState(DateTimeOffset now,bool nearby)
@@ -212,7 +212,7 @@ public sealed partial class Plugin
         var person=config.SharedRoster?.People.FirstOrDefault(x=>x.Id==request.Person);
         if(person==null || current==null || current.Id!=request.Origin || current.ContentId!=Player.ContentId.ToString() ||
             (request.Joint?fleetTour==null:CurrentIndicatorWork(false)!=null||FleetPriority(now,false)) ||
-            (request.AtBell&&!VisibleFollowAddon("RetainerList"))||OtherRetainerAdventureWork()||assignedLogin!=null||VentureDuty())
+            (request.AtBell&&!VisibleFollowAddon("RetainerList"))||OtherRetainerAdventureWork()||assignedLogin!=null||VentureDuty(preparing:true))
         {ventureStatus="Start deferred. The character, bell or active work changed.";return;}
         var directory=request.Action==SupplyAction.Normal?VentureProfiles():null;
         var planned=new List<SharedCharacter>();
@@ -374,7 +374,7 @@ public sealed partial class Plugin
                 config.SharedRoster?.People.FirstOrDefault(x=>x.Id==ventureWatcher && x.Characters.Any(c=>c.Id==logged.Id)) is not {} person)
             {ventureWaiting="Waiting for the selected person";return;}
             if(FleetPriority(now,true)){ventureWaiting="Submarines first";return;}
-            if(VentureDuty()||CurrentIndicatorWork(false)!=null||WorkflowTravelActive()||VisibleFollowAddon("SelectYesno"))
+            if(VentureDuty(preparing:true)||CurrentIndicatorWork(false)!=null||WorkflowTravelActive()||VisibleFollowAddon("SelectYesno"))
             {ventureWaiting="Waiting for the game or another routine";return;}
             var directory=VentureProfiles();
             var ready=person.Characters.Where(x=>VentureDue(x.Id,now,x.Id!=logged.Id,true,VentureChecks(directory,x.Id,now,true).Length>0)
@@ -398,9 +398,9 @@ public sealed partial class Plugin
         run.Next=now.AddMilliseconds(300);
         if(run.Stage==VStage.WaitFleet){TickVentureFleetPause(run,now);return;}
         if(run.Stage is VStage.Prepare or VStage.Switch && Player.IsLoaded && run.Owner==Player.ContentId &&
-            GatheringDepartureWait(now) is {} gathering)
+            (ArtisanDepartureWait(now) ?? GatheringDepartureWait(now)) is {} gathering)
         {
-            // Gathering and an in-flight last swing belong to the current character.
+            // Wait for the current craft or gathering interaction on the original character.
             // They must not exhaust the timer for a trip that hasn't started yet.
             run.Deadline=now.AddSeconds(run.Stage==VStage.Switch?360:180);
             ventureStatus=gathering;

@@ -255,6 +255,9 @@ public sealed partial class Plugin
             deliveryAccountMismatchSince=default;
             deliveryNotice=nativeTravelStatus;return;
         }
+        if(Player.IsLoaded && deliveryTrade.Length==0 && !itemTrade.Running && ArtisanDepartureWait(now) is {} artisan){
+            deliveryNotice=artisan;deliveryActionDeadline=now.AddMinutes(15);return;
+        }
         if(now>=deliveryActionDeadline)throw new InvalidOperationException("Delivery step timed out. Review travel or bags.");
         if(!Player.IsLoaded || NavigationArrivalPending(now)){
             if(!Player.IsLoaded)roundCarrierArrival=null;

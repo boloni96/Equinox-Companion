@@ -121,6 +121,7 @@ public sealed class Configuration : IPluginConfiguration
     public Dictionary<string,Dictionary<uint,VoyageBagReward>> VoyageBagRewards { get; set; } = new();
     public bool RestockSubmarinesFromChest { get; set; } = true;
     public bool AutoRegisterSubmarines { get; set; }
+    public bool AutoUpgradeSharkBridge { get; set; } = true;
     public int SubmarineFuelReserve { get; set; } = 50;
     public int SubmarineRepairReserve { get; set; } = 10;
     public int SubmarineSpaceReserve { get; set; } = 20;

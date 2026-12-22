@@ -37,7 +37,7 @@ public sealed partial class Plugin
             else fleetMessage = "Log in to a paired character to start Always ON Submarines.";
         }
         ImGui.EndDisabled();
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Always ON Submarines checks recorded timers in the background and visits configured fleets for the logged-in person when voyages return. AutoRetainer stays paused until you turn it off. GatherBuddy Reborn can gather between voyages and resumes on your original character after each run.");
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Always ON Submarines checks recorded timers in the background and visits configured fleets for the logged-in person when voyages return. AutoRetainer stays paused until you turn it off. Artisan and GatherBuddy Reborn can work between voyages. Companion waits for the current craft or node, then resumes work on the original character.");
     }
 
     private void StopFleetWatch()
@@ -55,7 +55,7 @@ public sealed partial class Plugin
     {
         string? reason;
         if(!Player.IsLoaded || Player.ContentId==0 || Conditions[ConditionFlag.BoundByDuty] ||
-            Conditions[ConditionFlag.InDutyQueue] || Conditions[ConditionFlag.Crafting] ||
+            Conditions[ConditionFlag.InDutyQueue] || (Conditions[ConditionFlag.Crafting] && !ArtisanInstalled()) ||
             Conditions[ConditionFlag.TradeOpen] || Conditions[ConditionFlag.Unconscious] || Conditions[ConditionFlag.InCombat] || HelperInCutscene() ||
             Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
             Conditions[ConditionFlag.LoggingOut] || VisibleFollowAddon("SelectYesno"))
@@ -75,10 +75,10 @@ public sealed partial class Plugin
                 watch.NextCheck=now.AddSeconds(1);
                 return false;
             }
-            reason = PauseGatheringForFleet(watch,now) ?? WorkflowWait(now,leaveBell:true);
+            reason = ArtisanDepartureWait(now) ?? PauseGatheringForFleet(watch,now) ?? WorkflowWait(now,leaveBell:true);
             if(reason==null)return true;
             watch.Status=$"{returned} returned · {reason}";
-            watch.NextCheck=now.AddMilliseconds(reason is NodeWait or SettleWait?250:2000);
+            watch.NextCheck=now.AddMilliseconds(reason is NodeWait or SettleWait || reason.Contains("craft",StringComparison.OrdinalIgnoreCase)?250:2000);
             return false;
         }
         watch.Warning.Reset();

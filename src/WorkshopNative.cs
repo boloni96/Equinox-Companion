@@ -95,6 +95,10 @@ public sealed partial class Plugin
     {
         if(now<workshopNext)return;workshopNext=now.AddMilliseconds(250);
         try{
+            if((workshopRunning || workshopCombinedStage!=0 || workshopWithdrawalPending) &&
+                ArtisanDepartureWait(now) is {} craftWait){
+                workshopDeadline=now.AddSeconds(45);workshopStatus=craftWait;return;
+            }
             TickWorkshopWithdrawal();
             TickWorkshopCombined(now);if(workshopCombinedStage!=0)return;
             if(!VisibleFollowAddon("Request"))workshopManualRequestSeen=false;
