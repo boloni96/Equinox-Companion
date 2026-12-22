@@ -19,6 +19,15 @@ public static class NativeTravelPolicy
     public static bool HomeReturnSucceeded(NativeTravelStage stage,bool returning,bool committed,uint leg,uint home,string prompt)=>
         stage==NativeTravelStage.TransferWait&&returning&&committed&&home!=0&&leg==home&&
         System.Text.RegularExpressions.Regex.Replace(prompt,@"\s+"," ").Trim()=="Successfully returned to Home World.";
+    public static bool DcArrivalReceipt(NativeTravelStage stage,bool committed,string prompt,string character,string home,string destination,string dc)
+    {
+        if(stage!=NativeTravelStage.TransferWait||!committed||string.IsNullOrWhiteSpace(character)||
+           string.IsNullOrWhiteSpace(home)||string.IsNullOrWhiteSpace(destination)||string.IsNullOrWhiteSpace(dc))return false;
+        // The home-world icon can disappear when the game text is decoded.
+        var text=System.Text.RegularExpressions.Regex.Replace(prompt,@"\s+"," ").Trim();
+        var suffix=$" has arrived safely on {destination} in the {dc} data center!";
+        return text==character+home+suffix || text==character+" "+home+suffix || text==character+suffix;
+    }
     public static bool HomeReturnRejected(NativeTravelStage stage,bool returning,string prompt)=>
         returning && stage is NativeTravelStage.VisitIntro or NativeTravelStage.Destination or NativeTravelStage.TransferConfirm or NativeTravelStage.TransferWait &&
         System.Text.RegularExpressions.Regex.Replace(prompt,@"\s+"," ").Trim()=="Unable to return to Home World. [1000]";

@@ -4,6 +4,21 @@ namespace EquinoxCompanion;
 public sealed record NativeHousingDistrict(uint Territory,uint LandSet,uint Gateway,string Name);
 public static class NativeHousingPolicy
 {
+    // A residential shard is often a small event object. Its layout point
+    // guides discovery, but it is the live object that must be within reach.
+    internal static float ShardReach(int retry)=>retry<=0?2.8f:retry==1?2.2f:1.7f;
+    internal static bool NearShard(Vector3 position,Vector3 marker)=>
+        Position(position)&&Position(marker)&&MathF.Abs(position.Y-marker.Y)<=4f&&Vector3.DistanceSquared(position,marker)<=64;
+    internal static bool CanUseShard(uint place,uint primary,uint secondary,bool locked,bool unusable,bool current)=>
+        place!=0 && !locked && !unusable && !current &&
+        (primary==place || secondary==place || primary==0 && secondary==0);
+    internal static ShardMenuAction ShardMenu(bool open,int selections,int retries,TimeSpan elapsed)
+    {
+        if(open)return ShardMenuAction.Read;
+        if(selections>0)return ShardMenuAction.AwaitArrival;
+        if(elapsed<TimeSpan.FromSeconds(retries==0?3:5))return ShardMenuAction.Wait;
+        return retries<2?ShardMenuAction.MoveCloser:ShardMenuAction.Stop;
+    }
     public static NativeHousingDistrict? District(string name)=>name.Trim().ToLowerInvariant() switch {
         "mist"=>new(339,0,8,"Mist"),"lavender beds" or "the lavender beds"=>new(340,1,2,"The Lavender Beds"),
         "goblet" or "the goblet"=>new(341,2,9,"The Goblet"),"shirogane"=>new(641,3,111,"Shirogane"),"empyreum"=>new(979,4,70,"Empyreum"),_=>null};
@@ -28,6 +43,8 @@ public static class NativeHousingPolicy
     }
     public static bool Position(Vector3 p)=>float.IsFinite(p.X)&&float.IsFinite(p.Y)&&float.IsFinite(p.Z)&&p.LengthSquared()<100000000;
 }
+
+internal enum ShardMenuAction { Wait, Read, MoveCloser, AwaitArrival, Stop }
 
 public sealed record BringWardDestination(uint Territory,string District,int Ward)
 {

@@ -39,7 +39,7 @@ public sealed partial class Plugin
     private static string AutomationRegion(int id)=>id switch {1=>"Japan",2=>"North America",3=>"Europe",4=>"Oceania",_=>""};
 
     private string? WorldRestriction(string world)=>WorldRestriction(world,null);
-    private string? WorldRestriction(string world,AssignedLogin? login)
+    private string? WorldRestriction(string world,AssignedLogin? login,NativeWorldTrip? trip=null)
     {
         EnsureBidWorlds();
         var row=bidWorlds!.FirstOrDefault(w=>string.Equals(w.Name,world,StringComparison.OrdinalIgnoreCase));
@@ -53,6 +53,8 @@ public sealed partial class Plugin
             status=tour.WorldStatus=WorldAvailability.ForTour(tour.WorldStatus,status,now);
         else if(login!=null)
             status=login.VerifiedWorldStatus=WorldAvailability.ForLogin(login.VerifiedWorldStatus,status,now,login.Deadline);
+        else if(trip!=null)
+            status=trip.VerifiedWorldStatus=WorldAvailability.ForLogin(trip.VerifiedWorldStatus,status,now,trip.Deadline);
         else if(status?.IsFresh(now)!=true)status=null;
         if(status==null)return "Waiting for current World status before travelling to "+row.Name+".";
         return status.Worlds.GetValueOrDefault(row.Name)?null:row.Name+" is offline or its availability is unconfirmed.";
@@ -74,11 +76,13 @@ public sealed partial class Plugin
         var destination=bidWorlds!.First(w=>w.Name.Equals(home,StringComparison.OrdinalIgnoreCase));
         return UsesWorldVisit(source.Id,destination.Id)?null:DcTravelRestriction();
     }
-    private string? TripRestriction(uint destination,uint leg,uint source)
+    private string? TripRestriction(NativeWorldTrip trip)
     {
-        var reason=WorldRestriction(WorldName(destination)??"");
-        if(reason==null&&leg!=destination)reason=WorldRestriction(WorldName(leg)??"");
-        if(reason!=null || UsesWorldVisit(source,leg) && UsesWorldVisit(leg,destination))return reason;
+        // Capture a fresh check before departure, including character-list travel.
+        // A refresh gap must not orphan a transfer between the game and login.
+        var reason=WorldRestriction(WorldName(trip.Destination)??"",null,trip);
+        if(reason==null&&trip.Leg!=trip.Destination)reason=WorldRestriction(WorldName(trip.Leg)??"",null,trip);
+        if(reason!=null || UsesWorldVisit(trip.Source,trip.Leg) && UsesWorldVisit(trip.Leg,trip.Destination))return reason;
         return DcTravelRestriction();
     }
     private string? DcTravelRestriction()

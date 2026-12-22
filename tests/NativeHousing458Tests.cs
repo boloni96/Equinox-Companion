@@ -5,6 +5,24 @@ internal static class NativeHousing458Tests
 {
     [ModuleInitializer] internal static void Run()
     {
+        var delay=TimeSpan.FromSeconds(6);
+        if(NativeHousingPolicy.ShardMenu(true,0,0,TimeSpan.Zero)!=ShardMenuAction.Read ||
+           NativeHousingPolicy.ShardMenu(false,0,0,TimeSpan.FromSeconds(1))!=ShardMenuAction.Wait ||
+           NativeHousingPolicy.ShardMenu(false,0,0,delay)!=ShardMenuAction.MoveCloser ||
+           NativeHousingPolicy.ShardMenu(false,0,2,delay)!=ShardMenuAction.Stop ||
+           NativeHousingPolicy.ShardMenu(false,1,1,delay)!=ShardMenuAction.AwaitArrival ||
+           NativeHousingPolicy.ShardReach(0)<=NativeHousingPolicy.ShardReach(1) ||
+           NativeHousingPolicy.ShardReach(1)<=NativeHousingPolicy.ShardReach(2))
+            throw new Exception("Adopt an open menu, retry closer within bounds and wait after selection.");
+        if(!NativeHousingPolicy.NearShard(new(2,0,1),Vector3.Zero) ||
+           NativeHousingPolicy.NearShard(new(0,6,0),Vector3.Zero) ||
+           NativeHousingPolicy.NearShard(new(12,0,0),Vector3.Zero) ||
+           !NativeHousingPolicy.CanUseShard(4,3,4,false,false,false) ||
+           NativeHousingPolicy.CanUseShard(4,3,5,false,false,false) ||
+           NativeHousingPolicy.CanUseShard(4,4,0,true,false,false) ||
+           NativeHousingPolicy.CanUseShard(4,4,0,false,true,false) ||
+           NativeHousingPolicy.CanUseShard(4,4,0,false,false,true))
+            throw new Exception("Reject unrelated, locked, unusable and current shard entries.");
         foreach(var name in new[]{"Mist","Lavender Beds","The Lavender Beds","The Goblet","Goblet","Shirogane","Empyreum"})
             if(NativeHousingPolicy.District(name)==null)throw new Exception("Known district missing.");
         if(NativeHousingPolicy.District("unknown")!=null)throw new Exception("Unknown district accepted.");

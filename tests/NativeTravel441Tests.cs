@@ -12,6 +12,24 @@ internal static class NativeTravel441Tests
         if(!NativeTravelPolicy.WorldPrompt("Travel to Maduin?","Maduin")||NativeTravelPolicy.WorldPrompt("Travel to Golem?","Maduin")||NativeTravelPolicy.WorldPrompt("Cancel travel to Maduin?","Maduin"))throw new Exception("World travel confirmation must match the exact requested action.");
         foreach(var stage in Enum.GetValues<NativeTravelStage>())if(!NativeTravelPolicy.Progress(stage).Contains('/'))throw new Exception("Every travel stage needs indicator progress.");
         var gate=new ShoppingTravelGate();var now=DateTimeOffset.UtcNow;
+        var online=new WorldAvailability(now.AddMinutes(-4),new(){{"Phoenix",true}});
+        var offline=new WorldAvailability(now,new(){{"Phoenix",false}});
+        var deadline=now.AddMinutes(25);
+        if(WorldAvailability.ForLogin(null,online,now,deadline)!=null ||
+           WorldAvailability.ForLogin(online,online,now,deadline)!=online ||
+           WorldAvailability.ForLogin(online,null,now,deadline)!=online ||
+           WorldAvailability.ForLogin(online,offline,now,deadline)!=offline ||
+           WorldAvailability.ForLogin(online,online,deadline,deadline)!=null)
+            throw new Exception("A live trip survives a refresh gap, but respects offline updates and the original deadline.");
+        foreach(var (world,dc) in new[]{("Sephirot","Materia"),("Phoenix","Light")}){
+            var receipt=$"Example PlayerKraken has arrived safely on \r\n{world} in the {dc} data center!";
+            bool Match(string text,NativeTravelStage stage=NativeTravelStage.TransferWait,bool committed=true)=>
+                NativeTravelPolicy.DcArrivalReceipt(stage,committed,text,"Example Player","Kraken",world,dc);
+            if(!Match(receipt)||Match(receipt,NativeTravelStage.Login)||Match(receipt,committed:false)||
+               Match(receipt.Replace("Player","Other"))||Match(receipt.Replace(world,"Unknown"))||
+               Match(receipt.Replace(dc,"Unknown"))||Match("Cancel login queue?"))
+                throw new Exception("Only an exact committed transfer receipt may be acknowledged.");
+        }
         if(gate.Ready(now,true)||gate.Ready(now.AddSeconds(1),true)||!gate.Ready(now.AddSeconds(2),true))throw new Exception("Shopping must wait for stable arrival before city teleport.");
         if(!gate.MayRequest(now)||gate.MayRequest(now.AddMilliseconds(500))||!gate.MayRequest(now.AddSeconds(2)))throw new Exception("Refused city teleports must remain retryable without spamming the game.");
         gate.Ready(now.AddSeconds(3),false);

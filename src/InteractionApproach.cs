@@ -7,6 +7,8 @@ public sealed partial class Plugin
     private ulong independentInteractionTarget;
     private float InteractionLimit(IGameObject target)
     {
+        if(nativeHousingTrip is {Stage:7} housing && housing.ShardObject==target.GameObjectId)
+            return NativeHousingPolicy.ShardReach(housing.ShardRetries);
         var crystal=target.ObjectKind==ObjectKind.Aetheryte;
         var main=crystal&&DataManager.GetExcelSheet<Lumina.Excel.Sheets.Aetheryte>().GetRowOrDefault(target.BaseId)?.IsAetheryte==true;
         var attempt=crystal?(nativeWorldTrip?.ApproachAttempt??nativeAethernetTrip?.ApproachAttempt??nativeHousingTrip?.Attempt??0):

@@ -61,12 +61,24 @@ public sealed partial class Plugin
     private bool ResidentialShardLink(uint link) =>
         (link>>16)==0x1e && DataManager.GetExcelSheet<HousingAethernet>().GetRowOrDefault(link) is {} shard &&
         shard.TerritoryType.RowId==Client.TerritoryType;
+    private HashSet<string>? residentialShardNames;
+    private bool ResidentialShardObject(IGameObject obj)
+    {
+        if(obj.ObjectKind!=ObjectKind.EventObj || Client.TerritoryType is not (339 or 340 or 341 or 641 or 979))return false;
+        if(ResidentialShardLink(NearbyEventLink(obj)))return true;
+        // Some wards use a generic event object without a HousingAethernet row link.
+        // Match the game's own localized shard labels, never arbitrary nearby objects.
+        residentialShardNames??=new uint[]{2000151,2003395,2014665}
+            .Select(id=>DataManager.GetExcelSheet<EObjName>().GetRowOrDefault(id)?.Singular.ToString().Trim()??"")
+            .Where(name=>name.Length>0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return residentialShardNames.Contains(obj.Name.TextValue.Trim());
+    }
     private bool NearbyTransport(IGameObject obj)
     {
         if(obj.ObjectKind==ObjectKind.Aetheryte)return true;
         if(obj.ObjectKind==ObjectKind.EventObj){
             var link=NearbyEventLink(obj);
-            return (link>>16)==2 || ResidentialShardLink(link);
+            return (link>>16)==2 || ResidentialShardObject(obj);
         }
         if(obj.ObjectKind!=ObjectKind.EventNpc)return false;
         if(nearbyTransportKinds.TryGetValue(obj.BaseId,out var known))return known;
@@ -103,7 +115,7 @@ public sealed partial class Plugin
         if(source==null||!source.IsTargetable){nearbyHoverMenu="";return;}
         // Resolve before opening ImGui scopes. Unavailable worlds must not leave a half-open UI stack.
         if(source.ObjectKind==ObjectKind.Aetheryte && source.BaseId is 2 or 8 or 9)EnsureBidWorlds();
-        var residentialShard=ResidentialShardLink(NearbyEventLink(source));
+        var residentialShard=ResidentialShardObject(source);
         var housingDistrict=source.BaseId switch {2=>"The Lavender Beds",8=>"Mist",9=>"The Goblet",70=>"Empyreum",111=>"Shirogane",_=>""};
         if(housingDistrict.Length==0&&!residentialShard&&source.ObjectKind!=ObjectKind.Aetheryte)
             housingDistrict=Client.TerritoryType switch{339=>"Mist",340=>"The Lavender Beds",341=>"The Goblet",641=>"Shirogane",979=>"Empyreum",_=>""};

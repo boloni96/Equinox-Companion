@@ -8,8 +8,8 @@ internal sealed record WorldAvailability(DateTimeOffset Updated, Dictionary<stri
 {
     internal bool IsFresh(DateTimeOffset now)=>Updated<=now.AddMinutes(1)&&Updated>=now.AddMinutes(-3);
 
-    // An assigned switch already passed a live World check before logout. Keep that
-    // evidence only for this switch, until its original deadline. New status wins.
+    // Each switch or native journey owns its own evidence. A new trip needs a
+    // live check. Newer status (including offline) wins during the original trip.
     internal static WorldAvailability? ForLogin(WorldAvailability? verified,WorldAvailability? latest,
         DateTimeOffset now,DateTimeOffset deadline)
     {

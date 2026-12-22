@@ -363,7 +363,13 @@ public sealed partial class Plugin
                     assignedLogoutConfirmed=NativeEventButton((AtkUnitBase*)logout,logout->YesButton);
                 }
                 return;
-            }if(Player.ContentId.ToString()!=run.Target.ContentId)throw new InvalidOperationException("An unexpected character logged in.");assignedLogin=null;characterSwitchUntil=default;characterSwitchTarget=null;return;}
+            }
+            if(Player.ContentId.ToString()!=run.Target.ContentId)throw new InvalidOperationException("An unexpected character logged in.");
+            if(assignedLoginConfirmed && deliverySwitchRequested && deliveryRun.Length>0 &&
+               deliveryRun==roundBoard && deliveryPairing==run.Pairing && run.ServiceAccount==roundServiceSlot)
+                roundLoginProof=new(deliveryRun,activeRoundLeg,run.ServiceAccount,run.Target.Id,run.Target.ContentId);
+            characterTravelStatus="Logged in as "+run.Target.Name+".";
+            assignedLogin=null;characterSwitchUntil=default;characterSwitchTarget=null;return;}
             if(assignedLoginConfirmed){characterTravelStatus=$"Login accepted for {run.Target.Name}; waiting for the queue or loading.";return;}
             if(Client.IsLoggedIn||LifestreamBusy())return;
             if(SellerAddon("SelectString")!=null){if(!assignedServiceSent)assignedServiceSent=SelectVerifiedServiceAccount(run.ServiceAccount);return;}

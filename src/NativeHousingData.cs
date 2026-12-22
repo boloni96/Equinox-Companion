@@ -3,7 +3,7 @@ using Lumina.Data.Files;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private sealed record HousingShard(uint Id,uint Instance,string Name,byte Order,Vector3 Position);
+    private sealed record HousingShard(uint Id,uint Instance,uint Place,string Name,byte Order,Vector3 Position);
     private sealed record HousingGeometry(Vector3[] Placards,HousingShard[] Shards,Vector3?[] InteriorLandings);
     private readonly Dictionary<uint,Task<HousingGeometry>> nativeHousingGeometry=[];
     private Task<HousingGeometry> LoadHousingGeometry(NativeHousingDistrict district)
@@ -15,7 +15,7 @@ public sealed partial class Plugin
         var bg=DataManager.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>().GetRow(district.Territory).Bg.ToString();
         var root="bg/"+bg[..(bg.LastIndexOf('/')+1)];
         var shards=DataManager.GetExcelSheet<Lumina.Excel.Sheets.HousingAethernet>().Where(x=>x.TerritoryType.RowId==district.Territory)
-            .Select(x=>new HousingShard(x.RowId,x.Level.RowId,x.PlaceName.Value.Name.ToString(),x.Order,default)).ToArray();
+            .Select(x=>new HousingShard(x.RowId,x.Level.RowId,x.PlaceName.RowId,x.PlaceName.Value.Name.ToString(),x.Order,default)).ToArray();
         // File IO and layer parsing are kept out of Update/Draw. No game pointers on this worker.
         var task=Task.Run(()=>{
             var positions=new Dictionary<uint,Vector3>();

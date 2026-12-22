@@ -21,6 +21,7 @@ public sealed partial class Plugin
  {
   if(goSeeHomeTrip is not {} trip||now<goSeeHomeTick)return;goSeeHomeTick=now.AddMilliseconds(500);
   if(now-trip.Started>TimeSpan.FromMinutes(10)||trip.Pairing!=config.PairingKey||followSession.Armed||now<characterSwitchUntil){EndGoSeeHome("Estate travel continuation cancelled.");return;}
+  if(nativeWorldTrip is {Owner:"estate"}){bidTravelMessage=nativeTravelStatus;return;}
   if(!Player.IsLoaded)return; // DC travel can log out and back into the same character.
   if(!CharacterTravelPolicy.SameHomeTraveler(trip.Actor,Player.ContentId)){EndGoSeeHome("Estate travel cancelled: character changed.");return;}
   if(Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51])return;

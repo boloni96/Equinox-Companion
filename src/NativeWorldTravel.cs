@@ -15,6 +15,8 @@ public sealed partial class Plugin
         public string Id=Guid.NewGuid().ToString("N");public string Owner="command";
         public required ulong Character;public required string Name;public required uint Home,Source,Destination,Leg;
         public required int Service;public required DateTimeOffset Started;
+        public DateTimeOffset Deadline=>Started.AddMinutes(30);
+        public WorldAvailability? VerifiedWorldStatus;
         public NativeTravelStage Stage;public DateTimeOffset Next,StageAt;
         public bool NoLogin;
         public WorkflowLogoutGate LogoutGate=new();
@@ -64,7 +66,11 @@ public sealed partial class Plugin
         if(nativeWorldTrip is not {} trip)return;
         RecordTravelPrompt("Travel stopped",new{reason,trip.TransferCommitted});nativeWorldTrip=null;
         StopIndependentWalk("Travel: "+reason);nativeTravelStatus=reason+(trip.TransferCommitted&&!arrived?" An accepted game transfer may still finish.":"");
-        if(!arrived && trip.Owner=="estate"){estateHomeReturn=null;estateTravelStatus=nativeTravelStatus;}
+        if(!arrived && trip.Owner=="estate"){
+            estateHomeReturn=null;estateTravelStatus=nativeTravelStatus;
+            if(goSeeHomeTrip is {} home && home.Actor==trip.Character && home.World==trip.Destination)
+                EndGoSeeHome(nativeTravelStatus);
+        }
         if(trip.Owner=="login-menu")loginTravelMessage=nativeTravelStatus;
         FollowChatNotice("TRAVEL — "+nativeTravelStatus);
         if(!arrived&&trip.Owner=="bring"&&bringTrip!=null)EndBring(nativeTravelStatus);
@@ -83,7 +89,7 @@ public sealed partial class Plugin
         if(cross&&slot is <0 or >15){nativeTravelStatus="Identify this client's service account before DC travel (log in once with Companion).";return false;}
         var returning=cross&&NativeTravelPolicy.ReturnFirst(source,home,TravelDc(source),TravelDc(destination));
         var trip=new NativeWorldTrip{PreferredGateway=TravelCityPolicy.Preferred(config.TravelCity,config.ShoppingCity,owner=="shopping"),Owner=owner,Character=Player.ContentId,Name=Player.CharacterName,Home=home,Source=source,Destination=destination,Leg=returning?home:destination,Service=slot,Started=DateTimeOffset.UtcNow,ReturnHome=returning};
-        if(TripRestriction(destination,trip.Leg,source) is {} blocked){nativeTravelStatus=blocked;return false;}
+        if(TripRestriction(trip) is {} blocked){nativeTravelStatus=blocked;return false;}
         nativeWorldTrip=trip;StopIndependentWalk("Starting native travel",resetFailure:true);
         RecordTravelPrompt("Travel requested",new{trip.Character,trip.Name,trip.Home,trip.Source,trip.Destination,trip.Service,trip.Owner,trip.PreferredGateway});
         if(cross)BeginNativeTravelLogout(trip);else SetNativeTravelStage(trip,NativeTravelStage.Gateway,"Reaching a World Visit aetheryte");
@@ -114,8 +120,8 @@ public sealed partial class Plugin
         trip.Next=now.AddMilliseconds(500);
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
         try{
-            if(now-trip.Started>TimeSpan.FromMinutes(30))throw new InvalidOperationException("Travel exceeded 30 minutes. Check the game queue before retrying.");
-            if(!trip.LoginConfirmed && TripRestriction(trip.Destination,trip.Leg,trip.Source) is {} blocked)throw new InvalidOperationException(blocked);
+            if(now>=trip.Deadline)throw new InvalidOperationException("Travel exceeded 30 minutes. Check the game queue before retrying.");
+            if(!trip.LoginConfirmed && TripRestriction(trip) is {} blocked)throw new InvalidOperationException(blocked);
             var loading=Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51];
             if(Player.IsLoaded&&Player.ContentId!=trip.Character)throw new InvalidOperationException("A different character loaded; no further travel was requested.");
             if(Player.IsLoaded&&NativeTravelPolicy.Arrival(trip.Character,Player.ContentId,trip.Leg,Player.CurrentWorld.RowId,loading)){

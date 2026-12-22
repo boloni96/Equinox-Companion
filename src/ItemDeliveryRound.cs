@@ -7,12 +7,15 @@ public sealed partial class Plugin
 {
     private sealed record RoundStop(string Recipient, DeliveryItem[] Items,bool CheckEstate);
     private string roundRecipientsAccount = "", roundFingerprint = "", roundAction = "", roundBoard = "";
+    private string roundObservedFingerprint = "";
+    private int roundServiceSlot = -1;
+    private DeliveryLoginProof? roundLoginProof;
     private bool roundTopUp=true,roundCheckEstate=true;
     private string roundOwner="",roundGroup="",roundSearch="";
     private string otherSupplies = "";
     private int activeRoundLeg = -1;
     private bool deliveryReading;
-    private bool DeliveryWriting => deliveryRequest != null && !deliveryReading;
+    private bool DeliveryWriting => deliveryRevisionRefresh.Length>0 || deliveryRequest != null && !deliveryReading;
     private string regularSupplies = "150x Ceruleum Tank\n50x Magitek Repair Materials";
     private string floaterSupplies = "150x Ceruleum Tank\n50x Magitek Repair Materials";
     private readonly HashSet<string> roundRecipients = [];
@@ -291,6 +294,12 @@ public sealed partial class Plugin
         if(targets.Length>0){
             try{
                 DrawDeliveryTotals(targets.Select(c=>(c.Id,RoundItems(c),roundTopUp)),true);
+                if(roundTopUp && ImGui.TreeNode("What each recipient needs")){
+                    try{
+                        foreach(var target in targets)
+                            ImGui.TextWrapped($"{target.Name} @ {target.World} · {RoundShortage(target.Id,RoundItems(target))}");
+                    }finally{ImGui.TreePop();}
+                }
             }catch(Exception e){ImGui.TextWrapped(e.Message);}
         }
         if (ImGui.Button($"Start carrier · {targets.Length} recipients"))
@@ -314,52 +323,97 @@ public sealed partial class Plugin
 
     private DateTimeOffset roundStockRefresh;
     private ulong roundStockActor;
-    private bool roundStockCarrier;
-    private Dictionary<TradeItemKey,int>? roundStock;
+    private long? roundInventoryRevision;
+    private string roundInventoryPairing="",roundLiveRecipient="";
+    private DeliveryBagIndex roundBags=new();
+    private Dictionary<TradeItemKey,int>? roundStock,roundLiveBags;
     private Dictionary<string,SharedSubmarineSupplies> roundSupplyReadings=[];
     private readonly Dictionary<uint,int> roundReserved=[];
-    private void DrawDeliveryTotals(IEnumerable<(string Recipient,DeliveryItem[] Items,bool UncheckedTarget)> rows,bool carrier)
+    private readonly Dictionary<(string Owner,TradeItemKey Key),int?> roundEstimates=[];
+    private void RefreshRoundStock()
     {
         var now=DateTimeOffset.UtcNow;
-        if(roundStockCarrier!=carrier || roundStockActor!=Player.ContentId || now>=roundStockRefresh){
-            roundStockCarrier=carrier;roundStockActor=Player.ContentId;roundStockRefresh=now.AddSeconds(3);
-            roundStock=null;roundReserved.Clear();
-            if(Player.IsLoaded && carrier){
-                try{roundStock=ItemTradePlan.BagCounts(ReadItemTradeBags().Where(b=>b.Tradable));}
-                catch(InvalidOperationException){ }
-            }
-            roundSupplyReadings=SubmarineSupplyRecords();
+        var roster=config.SharedRoster;
+        if(roundStockActor==Player.ContentId && roundInventoryPairing==config.PairingKey &&
+           roundInventoryRevision==roster?.Revision && now<roundStockRefresh)return;
+        roundInventoryPairing=config.PairingKey;roundInventoryRevision=roster?.Revision;
+        roundStockActor=Player.ContentId;roundStockRefresh=now.AddSeconds(3);
+        roundStock=roundLiveBags=null;roundLiveRecipient="";
+        roundReserved.Clear();roundEstimates.Clear();
+        if(Player.IsLoaded && CurrentSharedCharacter() is {} current && !NavigationArrivalPending(now)){
+            try{
+                var bags=ReadItemTradeBags();
+                roundStock=ItemTradePlan.BagCounts(bags.Where(b=>b.Tradable));
+                roundLiveBags=ItemTradePlan.BagCounts(bags);
+                roundLiveRecipient=current.Id;
+            }catch(InvalidOperationException){ }
         }
-        var totals=new Dictionary<TradeItemKey,(long Max,long Estimate,int Unknown,bool Pending)>();
+        roundSupplyReadings=SubmarineSupplyRecords();
+        roundBags=new();
+        foreach(var location in roster?.ItemLocations??[])
+            roundBags.Observe(location.OwnerId,location.Key,location.At,location.Items,location.Stacks);
+        var reads=DiscoveryReads();
+        foreach(var (_,character) in DeliveryCharacters()){
+            if(!ulong.TryParse(character.ContentId,out var contentId) || contentId==0)continue;
+            foreach(var entry in reads.StorageFor(character.ContentId))
+                if(entry.Storage is {} page)roundBags.Observe(character.Id,page.Key,entry.At,page.Items,page.Stacks);
+        }
+    }
+
+    private int? RoundOnHand(string recipient,TradeItemKey key)
+    {
+        if(recipient==roundLiveRecipient && roundLiveBags!=null)return roundLiveBags.GetValueOrDefault(key);
+        if(roundEstimates.TryGetValue((recipient,key),out var cached))return cached;
+        roundSupplyReadings.TryGetValue(recipient,out var reading);
+        int? supply=key.Hq || reading==null || !SubmarineSupplyStatus.Valid(reading.Data)?null:key.Item switch{
+            10155=>reading.Data.Ceruleum,10373=>reading.Data.RepairKits,_=>null};
+        return roundEstimates[(recipient,key)]=roundBags.Count(recipient,key,supply,reading?.ObservedAt??default);
+    }
+
+    private string DeliveryItemLabel(DeliveryItem item)=>SearchItemName(item.ItemId)+(item.Hq?" HQ":"");
+    private string RoundAmounts(DeliveryItem[] items)=>string.Join(", ",items.Select(i=>$"{i.Quantity:N0} × {DeliveryItemLabel(i)}"));
+    private string RoundShortage(string recipient,DeliveryItem[] items)
+    {
+        var missing=new List<string>();
+        foreach(var item in items){
+            var seen=RoundOnHand(recipient,new(item.ItemId,item.Hq));
+            var need=DeliverySupplyTotal.Missing(item.Quantity,seen);
+            if(need==0)continue;
+            string amount=need.HasValue?$"{need.Value:N0}":$"? (up to {item.Quantity:N0})";
+            missing.Add($"{amount} × {DeliveryItemLabel(item)}");
+        }
+        var source=recipient==roundLiveRecipient?"Live":"Saved";
+        return missing.Count==0?source+" · stocked":source+" · need "+string.Join(", ",missing);
+    }
+
+    private void DrawDeliveryTotals(IEnumerable<(string Recipient,DeliveryItem[] Items,bool UncheckedTarget)> rows,bool carrier)
+    {
+        RefreshRoundStock();
+        var totals=new Dictionary<TradeItemKey,DeliverySupplyTotal>();
         foreach(var (recipient,items,uncheckedTarget) in rows){
-            roundSupplyReadings.TryGetValue(recipient,out var reading);
             foreach(var item in items){
                 var key=new TradeItemKey(item.ItemId,item.Hq);
-                var t=totals.GetValueOrDefault(key);
-                int? seen=reading==null || !SubmarineSupplyStatus.Valid(reading.Data)?null:item.ItemId switch{
-                    10155=>reading.Data.Ceruleum,10373=>reading.Data.RepairKits,_=>null};
-                t.Max+=item.Quantity;
-                t.Estimate+=uncheckedTarget?Math.Max(0,item.Quantity-(seen??0)):item.Quantity;
-                if(uncheckedTarget && seen==null)t.Unknown++;
-                t.Pending|=uncheckedTarget;totals[key]=t;
+                totals[key]=totals.GetValueOrDefault(key).Add(item.Quantity,uncheckedTarget,
+                    uncheckedTarget?RoundOnHand(recipient,key):null);
             }
         }
         if(totals.Count==0)return;
         ImGui.Separator();ImGui.TextUnformatted("Supply totals");
         foreach(var (key,t) in totals){
-            string need=t.Pending?$"up to {t.Max:N0}":$"{t.Max:N0} needed";
-            if(t.Pending && t.Unknown==0)need+=$" · last bag counts suggest {t.Estimate:N0}";
-            else if(t.Unknown>0)need+=$" · {t.Unknown} without bag counts";
+            string need=t.Unknown>0?$"{t.Needed:N0}–{t.Maximum:N0} needed · {t.Unknown} without bag counts"
+                :t.Estimated?$"estimated need {t.Needed:N0}":$"{t.Needed:N0} needed";
             string stock="";
             if(carrier && roundStock!=null){
                 if(!roundReserved.TryGetValue(key.Item,out int reserve))roundReserved[key.Item]=reserve=GardenDeliveryReserve(key.Item);
                 int have=roundStock.GetValueOrDefault(key);
                 int available=Math.Max(0,have-reserve);
-                string result=available>=t.Max?"Enough for all":t.Pending?$"{t.Max-available:N0} below maximum":$"Short {t.Max-available:N0}";
+                string result=available>=t.Maximum?(t.Estimated?"Covers estimate":"Enough for all"):
+                    available<t.Needed?$"Short {t.Needed-available:N0}":$"May need {t.Maximum-available:N0} more";
                 stock=$" · bags {have:N0}"+(reserve>0?$" ({reserve:N0} reserved)":"")+" · "+result;
             }else if(carrier)stock=" · carrier bags unavailable";
-            ImGui.TextWrapped($"{SearchItemName(key.Item)} · {need}{stock}");
+            ImGui.TextWrapped($"{SearchItemName(key.Item)}{(key.Hq?" HQ":"")} · {need}{stock}");
         }
+        if(totals.Values.Any(t=>t.Estimated))ImGui.TextDisabled("Saved counts are estimates. Each recipient checks live bags before trading.");
     }
 
     private void CheckRoundClient()
@@ -367,16 +421,16 @@ public sealed partial class Plugin
         if (!Player.IsLoaded || !config.EnableGilTrader || TraderRunning || retrievalRun.Running || organizeRunning || chestRunning || followSession.Armed)
             throw new InvalidOperationException("Log in, enable Gil & Item Trader and finish active trade or storage first.");
         roundFingerprint = RememberLoadedLoginAccount();
-        if (roundFingerprint.Length == 0) throw new InvalidOperationException("Waiting for service account verification.");
+        roundServiceSlot = CurrentLoginServiceAccount();
+        if (roundFingerprint.Length == 0 || roundServiceSlot is <0 or >15) throw new InvalidOperationException("Waiting for service account verification.");
         deliveryPairing = config.PairingKey;
     }
 
     private string RoundAccountName(string key) => DeliveryCharacters().Where(x => x.Person.Id + "/" + x.Character.AccountId == key)
         .Select(x => x.Person.Name + " / " + x.Character.Account).FirstOrDefault() ?? key;
 
-    private string roundLabelsId="";
-    private long? roundRosterRevision;
-    private (string Name,string Items)[] roundLabels=[];
+    private (string Session,int Index,bool Checked,int Attempt,DateTimeOffset Refreshed) roundLabelKey;
+    private (string Name,string Items,string Target)[] roundLabels=[];
 
     private sealed record MenuDelivery(string Session,string Target,int Leg,string Pairing,DateTimeOffset Deadline);
     private MenuDelivery? menuDelivery;
@@ -454,11 +508,20 @@ public sealed partial class Plugin
     {
         ImGui.TextWrapped($"{DeliveryCharacter(s.Plan.Source)?.Name} · {RoundAccountName(s.Plan.AccountKeys[0])} → {RoundAccountName(s.Plan.AccountKeys[1])}");
         ImGui.TextUnformatted($"{s.Index}/{s.Plan.Legs.Length} done · " + (s.Members.Count < 2 && !s.Stopped ? "Waiting for second client" : s.Status));
-        if(roundLabelsId!=s.Id || roundRosterRevision!=config.SharedRoster?.Revision)
+        RefreshRoundStock();
+        var active=s.Plan.Legs.ElementAtOrDefault(s.Index);
+        var labelKey=(s.Id,s.Index,active?.Checked??false,active?.Attempt??0,roundStockRefresh);
+        if(roundLabelKey!=labelKey)
         {
-            roundLabelsId=s.Id;roundRosterRevision=config.SharedRoster?.Revision;
-            roundLabels=s.Plan.Legs.Select(leg=>(Name:(DeliveryCharacter(leg.To)?.Name??leg.To)+" @ "+leg.Meeting.World,
-                Items:string.Join(", ",(leg.Requested??leg.Items).Select(i=>$"{i.Quantity:N0} × {SearchItemName(i.ItemId)}")))).ToArray();
+            var names=DeliveryCharacters().Select(x=>x.Character).DistinctBy(c=>c.Id).ToDictionary(c=>c.Id,c=>c.Name);
+            roundLabels=s.Plan.Legs.Select((leg,n)=>{
+                var name=names.GetValueOrDefault(leg.To,leg.To)+" @ "+leg.Meeting.World;
+                var target=leg.Requested??leg.Items;
+                var amounts=leg.TopUp && !leg.Checked && n>=s.Index ? RoundShortage(leg.To,target)
+                    :leg.Items.Length==0?"":(n<s.Index?"Delivered · ":"To trade · ")+RoundAmounts(leg.Items);
+                return (name,amounts,leg.TopUp?RoundAmounts(target):"");
+            }).ToArray();
+            roundLabelKey=labelKey;
         }
         for (int n = 0; n < s.Plan.Legs.Length; n++)
         {
@@ -467,11 +530,19 @@ public sealed partial class Plugin
             var state = n < s.Index ? (leg.Outcome==""?"Done":leg.Outcome) : n == s.Index && s.Members.Count == 2 && s.Status is "ready" or "trading" ? "Current" : "Waiting";
             var color = state is "Done" or "Already stocked" ? new System.Numerics.Vector4(.4f,.9f,.5f,1) : state == "Current" ? new System.Numerics.Vector4(.45f,.8f,1,1) : new System.Numerics.Vector4(.65f,.67f,.7f,1);
             ImGui.TextColored(color,$"{state} · {label.Name}");
-            ImGui.SameLine();ImGui.TextWrapped((leg.TopUp?"Target · ":"")+label.Items);
-            if(leg.TopUp && leg.Checked && n==s.Index && leg.Items.Length>0)ImGui.TextDisabled("To trade · "+string.Join(", ",leg.Items.Select(i=>$"{i.Quantity} × {SearchItemName(i.ItemId)}")));
+            if(label.Items.Length>0){ImGui.SameLine();ImGui.TextWrapped(label.Items);}
+            if(label.Target.Length>0 && ImGui.IsItemHovered()){
+                ImGui.BeginTooltip();
+                ImGui.TextUnformatted("Target · "+label.Target);
+                if(!leg.Checked && n>=s.Index)foreach(var item in leg.Requested??leg.Items){
+                    var seen=RoundOnHand(leg.To,new(item.ItemId,item.Hq));
+                    ImGui.TextUnformatted(DeliveryItemLabel(item)+" in bags · "+(seen?.ToString("N0")??"Unknown"));
+                }
+                ImGui.EndTooltip();
+            }
         }
         if(s.Index<s.Plan.Legs.Length)
-            DrawDeliveryTotals(s.Plan.Legs.Skip(s.Index).Select(l=>(l.To,l.Items,l.TopUp&&!l.Checked)),CurrentSharedCharacter()?.Id==s.Plan.Source);
+            DrawDeliveryTotals(s.Plan.Legs.Skip(s.Index).Select(l=>(l.To,l.TopUp&&!l.Checked?l.Requested??l.Items:l.Items,l.TopUp&&!l.Checked)),CurrentSharedCharacter()?.Id==s.Plan.Source);
         if (s.Reason is {Length:>0} && s.Status is "paused" or "stopped") ImGui.TextWrapped(s.Reason);
         if (s.Status is "complete" or "stopped") return;
         ImGui.BeginDisabled(DeliveryWriting);
@@ -495,16 +566,28 @@ public sealed partial class Plugin
         {
             if(ImGui.Button("Stop delivery"))DeliveryPost(new{type="stop",id=s.Id,revision=s.Revision,clientId=deliveryClientId});
             if(s.Paused && s.Index<s.Plan.Legs.Length && ImGui.Button("Reconcile bags & resume"))
-            {
-                var leg=s.Plan.Legs[s.Index];
-                if (Player.IsLoaded && CurrentSharedCharacter()?.Id==(CurrentDeliveryAccount()==leg.FromAccount?leg.From:leg.To))
-                {
-                    deliveryActionDeadline=DateTimeOffset.UtcNow.AddMinutes(15);
-                    DeliveryPost(new{type="reconcile",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,counts=DeliveryCounts(leg)});
-                }
-            }
+                ReconcileRound(s,true);
         }
         ImGui.EndDisabled();
+    }
+
+    private void ReconcileRound(DeliverySession s,bool retry)
+    {
+        var leg=s.Plan.Legs[s.Index];
+        var expected=deliveryAccount==leg.FromAccount?leg.From:leg.To;
+        if(s.Id!=deliveryRun || !s.Members.TryGetValue(deliveryClientId,out var member) ||
+           member.AccountKey!=deliveryAccount || member.Fingerprint!=roundFingerprint || member.CharacterId!=expected ||
+           !Player.IsLoaded || CurrentSharedCharacter()?.Id!=expected || CurrentDeliveryAccount()!=deliveryAccount ||
+           CurrentLoginServiceAccount()!=roundServiceSlot || RememberLoadedLoginAccount()!=roundObservedFingerprint ||
+           itemTrade.Running || NavigationArrivalPending(DateTimeOffset.UtcNow)){
+            deliveryNotice="Wait for the assigned character and service account to be verified before reconciling.";return;
+        }
+        try{
+            var counts=DeliveryCounts(leg);
+            deliveryActionDeadline=DateTimeOffset.UtcNow.AddMinutes(15);
+            deliveryReconcile=(s.Id,leg.Id,leg.Attempt,retry && !leg.Started);
+            DeliveryPost(new{type="reconcile",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,counts});
+        }catch(InvalidOperationException e){deliveryNotice=e.Message;}
     }
 
     private void RoundReply(DeliveryReply reply)
@@ -526,6 +609,9 @@ public sealed partial class Plugin
             return;
         }
         roundBoard=deliveryRun=deliverySelected=s.Id;
+        roundObservedFingerprint=roundFingerprint;
+        roundLoginProof=null;
+        deliveryAccountMismatchSince=default;
         deliveryAccount=member.AccountKey;
         deliveryTrip=deliveryTrade="";
         deliverySwitchRequested=deliveryMustReconcile=deliveryReturning=false;

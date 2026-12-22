@@ -106,6 +106,7 @@ public sealed partial class Plugin
         if(world.Id==0)throw new InvalidOperationException("Recipient world unavailable.");
         if(Player.CurrentWorld.RowId!=world.Id)
         {
+            if(!HasRecentWorldStatus(now)){deliveryNotice=WorldStatusWait(now);return false;}
             if(!StartNativeWorldTravel(world.Id,"delivery-round"))throw new InvalidOperationException(nativeTravelStatus);
             deliveryNotice="Travelling to "+recipient.World;return false;
         }

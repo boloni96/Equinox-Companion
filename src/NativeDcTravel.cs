@@ -44,6 +44,19 @@ public sealed partial class Plugin
                 StopNativeWorldTravel("The game refused the home-world return [1000]. Dismiss the game message before retrying.");
                 return;
             }
+            // The destination list can remain locked until this receipt is dismissed.
+            // Acknowledge only this trip. Login still verifies account, list and character.
+            if(NativeTravelPolicy.DcArrivalReceipt(trip.Stage,trip.TransferCommitted,message,trip.Name,
+                WorldName(trip.Home)??"",WorldName(trip.Leg)??"",TravelDcName(trip.Leg))){
+                var activeLobby=AgentLobby.Instance();
+                if(activeLobby!=null&&activeLobby->ServiceAccountIndex>=0&&activeLobby->ServiceAccountIndex!=trip.Service)
+                    throw new InvalidOperationException("The displayed service account differs from the requested account.");
+                if(NativeEventButton((AtkUnitBase*)failure,failure->OkButton)){
+                    RecordTravelPrompt("DC arrival acknowledged",new{trip.Character,trip.Leg,trip.Service});
+                    CompleteNativeTransfer(trip);
+                }
+                return;
+            }
         }
         if(SellerAddon("SelectString")!=null){if(!trip.ServiceSent&&SelectVerifiedServiceAccount(trip.Service)){trip.ServiceSent=true;RecordTravelPrompt("Service account selected",new{slot=trip.Service});}return;}
         trip.ServiceSent=false;
@@ -184,7 +197,8 @@ public sealed partial class Plugin
             if(ok!=null){
                 var text=ok->PromptText==null?"":TravelMenuText(ok->PromptText->NodeText.StringPtr)??"";
                 if(text.Contains(WorldName(trip.Leg)??"\0",StringComparison.Ordinal)&&
-                   (text.Contains("arrived safely",StringComparison.OrdinalIgnoreCase)||text.Contains("transfer successful",StringComparison.OrdinalIgnoreCase))){
+                   text.Contains("transfer successful",StringComparison.OrdinalIgnoreCase)&&
+                   NativeTravelCharacterIndex(trip,out var verified)>=0&&verified==trip.Leg){
                     if(NativeEventButton((AtkUnitBase*)ok,ok->OkButton)){CompleteNativeTransfer(trip);}
                 }else nativeTravelStatus="Waiting for game message (SelectOk): "+(string.IsNullOrWhiteSpace(text)?"[prompt text unavailable]":text)+" · Review and dismiss it in game to continue.";
                 return;
