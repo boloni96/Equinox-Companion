@@ -87,7 +87,9 @@ public sealed partial class Plugin
     }
     private void StopItemTrade(string reason)
     {
-        if(!itemTrade.Running)return;itemTrade.Stop(reason);RequestStorageRefresh();itemTradeCompletion.Clear();
+        if(!itemTrade.Running)return;
+        if(itemTrade.DeliveryOwned)StopDeliveryWalk(reason);
+        itemTrade.Stop(reason);RequestStorageRefresh();itemTradeCompletion.Clear();
         try{CancelOwnedItemTrade();}catch(Exception e){Log.Warning(e,"Item trade cancellation");}TraceGilTrade(itemTrade.Status);
     }
     private unsafe void BeginItemOffer(TradeBatchSlot slot,DateTimeOffset now)
@@ -188,12 +190,25 @@ public sealed partial class Plugin
             var frame=ReadItemTradeFrame();var f=frame.Context;
             if(f.TradeOpen&&f.Character==itemTrade.Character&&f.TradePartner==itemTrade.Partner)itemTradeOwned=true;
             if(itemTradePending!=null){TickItemOffer(frame,now);return;}
+            var carrier=itemTrade.DeliveryOwned && itemTrade.Sending;
+            if(carrier && !f.TradeOpen && (itemTrade.Stage is ItemTradeStage.Waiting or ItemTradeStage.Between or ItemTradeStage.Opening) &&
+                GilTradePartner() is {} recipient && recipient.EntityId==itemTrade.Partner && !WorkflowTravelActive())
+                frame=frame with{Position=DeliveryPosition(recipient)};
             var trades=itemTrade.Trades;var action=itemTrade.Step(frame,now);
+            if(carrier && action!=ItemTradeAction.Approach)StopDeliveryWalk("Delivery approach finished.");
             if(trades!=itemTrade.Trades){RequestStorageRefresh();if(itemTrade.Sending&&!itemTrade.Owner.HasValue){itemTradeSelection.Clear();foreach(var remaining in itemTrade.Remaining)itemTradeSelection[remaining.Key]=remaining.Quantity;}itemTradeCompletion.Clear();TraceGilTrade($"Items: {itemTrade.Done} confirmed in {itemTrade.Trades} trades");itemTradeBagRefresh=default;}
             var inv=InventoryManager.Instance();if(action!=ItemTradeAction.None&&inv==null)throw new InvalidOperationException("Trade manager unavailable.");
             switch(action){
+                case ItemTradeAction.Approach:
+                    if(frame.Position is not {} position)throw new InvalidOperationException("Trade positions unavailable.");
+                    if(!roundWalking)TraceGilTrade($"Delivery moving within {itemTrade.DeliveryReach:0.##} yalms of the recipient.");
+                    WalkToDeliveryPartner(position.Partner,itemTrade.DeliveryReach,now);
+                    break;
                 case ItemTradeAction.Request:
-                    var target=GilTradePartner()??throw new InvalidOperationException("Selected player moved away.");Targets.Target=target;itemTradeOwned=true;inv->SendTradeRequest(target.EntityId);break;
+                    var target=GilTradePartner()??throw new InvalidOperationException("Selected player moved away.");
+                    if(target.EntityId!=itemTrade.Partner)throw new InvalidOperationException("Selected player changed.");
+                    if(carrier && !itemTrade.VerifyDispatch(DeliveryPosition(target),now))return;
+                    Targets.Target=target;itemTradeOwned=true;inv->SendTradeRequest(target.EntityId);break;
                 case ItemTradeAction.AddItem:BeginItemOffer(itemTrade.NextItem!,now);break;
                 case ItemTradeAction.LockOffer:
                     var addon=SellerAddon("Trade");if(!GilTradeNative.TradeButtonEvent(addon,out var click))throw new InvalidOperationException("Trade button unavailable.");

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Dalamud.Game.ClientState.Objects.SubKinds;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
@@ -61,12 +62,54 @@ public sealed partial class Plugin
     private bool roundReceiverTravel;
     private bool roundWalking;
     private DateTimeOffset roundEstateRetry;
+    private void StopDeliveryWalk(string reason)
+    {
+        if(roundWalking)StopIndependentWalk(reason);
+        roundWalking=false;
+    }
+    private DeliveryTradePosition? DeliveryPosition(IPlayerCharacter partner)
+    {
+        if(Objects.LocalPlayer is not {} self || !GameWalkingCollision.Available())return null;
+        var from=self.Position;
+        var to=partner.Position;
+        var distance=Vector3.DistanceSquared(from,to);
+        if(!float.IsFinite(distance))return null;
+        return new(from,to,distance<=DeliveryTradePosition.Reach*DeliveryTradePosition.Reach &&
+            independentCollision.InteractionVisible(from,to));
+    }
+    private void WalkToDeliveryPartner(Vector3 target,float reach,DateTimeOffset now)
+    {
+        // Route to the live position. Passing the player as an interaction target
+        // would let the generic interaction check end this walk at 3.2 yalms.
+        roundWalking=true;
+        IndependentWalk(target,reach-.25f,now,allowFlight:false,objectRangeArrival:true);
+    }
+    private bool DeliveryPartnerReady(IPlayerCharacter? partner,bool sending,DateTimeOffset now)
+    {
+        if(partner==null || WorkflowTravelActive() || DeliveryPosition(partner) is not {} position){
+            StopDeliveryWalk("Waiting for the delivery partner.");
+            deliveryNotice="Waiting for "+gilPartnerName+" at the meeting point.";
+            return false;
+        }
+        if(position.InRange(DeliveryTradePosition.Reach)){
+            StopDeliveryWalk("Trade partner reached.");
+            deliveryNotice="In range · waiting for "+gilPartnerName+" to be ready.";
+            return true;
+        }
+        if(sending){
+            WalkToDeliveryPartner(position.Partner,DeliveryTradePosition.Reach,now);
+            deliveryNotice=$"Approaching {gilPartnerName} · {Vector3.Distance(position.Self,position.Partner):0.0} yalms";
+        }else{
+            deliveryActionDeadline=now.AddMinutes(15);
+            deliveryNotice="Waiting for "+gilPartnerName+" to walk closer.";
+        }
+        return false;
+    }
     private void ResetRoundApproach()
     {
         if(roundReceiverTravel && nativeHousingTrip!=null)StopNativeHousing("Delivery meeting ended.");
         roundReceiverTravel=false;
-        if(roundWalking)StopIndependentWalk("Delivery approach ended.");
-        roundWalking=false;
+        StopDeliveryWalk("Delivery approach ended.");
         if(goSeeFriendTrip?.Round==true)goSeeFriendTrip=null;
         if(nativeWorldTrip?.Owner=="delivery-round")StopNativeWorldTravel("Delivery travel ended.");
         roundEstateRetry=roundFcNegativeAt=roundFcProbe=default;
@@ -77,29 +120,14 @@ public sealed partial class Plugin
         var recipient=DeliveryCharacter(leg.To)??throw new InvalidOperationException("Recipient missing from the paired roster.");
         if(!session.Members.Values.Any(m=>m.AccountKey==leg.ToAccount && m.CharacterId==leg.To))
         {
+            StopDeliveryWalk("Waiting for the assigned recipient.");
             deliveryNotice="Waiting for "+recipient.Name+" to log in.";
             return false;
         }
         if(!sending && !ReceiverAtMeeting(now))return false;
-        var nearby=GilTradePartner();
-        if(nearby!=null && Objects.LocalPlayer is {} self)
-        {
-            if(Vector3.Distance(self.Position,nearby.Position)<=5)
-            {
-                if(roundWalking)StopIndependentWalk("Trade partner reached.");
-                roundWalking=false;
-                return true;
-            }
-            if(sending && nativeHousingTrip==null && nativeWorldTrip==null && goSeeFriendTrip==null && !LifestreamBusy())
-            {
-                roundWalking=true;
-                IndependentWalk(nearby.Position,3,now,allowFlight:false,interactionTarget:nearby,objectRangeArrival:true);
-                deliveryNotice="Approaching "+recipient.Name;
-                return false;
-            }
-        }
+        if(GilTradePartner() is {} nearby)return DeliveryPartnerReady(nearby,sending,now);
         if(!sending){deliveryActionDeadline=now.AddMinutes(15);deliveryNotice="Waiting for the carrier at "+recipient.Name+"’s FC estate.";return false;}
-        if(roundWalking){StopIndependentWalk("Trade partner moved out of sight.");roundWalking=false;}
+        StopDeliveryWalk("Trade partner moved out of sight.");
         if(nativeHousingTrip!=null || nativeWorldTrip!=null || goSeeFriendTrip!=null || LifestreamBusy())return false;
         if(now<roundEstateRetry)return false;
         var world=bidWorlds!.FirstOrDefault(w=>w.Name==recipient.World);

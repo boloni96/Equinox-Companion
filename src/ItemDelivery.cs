@@ -1,7 +1,6 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
 namespace EquinoxCompanion;
@@ -157,7 +156,7 @@ public sealed partial class Plugin
 
         var session=deliverySessions.FirstOrDefault(s=>s.Id==deliveryRun);
         if(session!=null&&!session.Members.ContainsKey(deliveryClientId)){
-            CancelAssignedLogin("Delivery client reservation is no longer active.");if(itemTrade.Running)StopItemTrade("Delivery client reservation is no longer active.");
+            ResetRoundApproach();CancelAssignedLogin("Delivery client reservation is no longer active.");if(itemTrade.Running)StopItemTrade("Delivery client reservation is no longer active.");
             if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");}
             deliveryRun=deliveryTrip=deliveryTrade="";deliveryNotice="Join this delivery again to verify this client's account.";return;
         }
@@ -321,14 +320,15 @@ public sealed partial class Plugin
         EnsureBidWorlds();
         var home=bidWorlds!.FirstOrDefault(w=>w.Name==partner.World);if(home.Id==0)throw new InvalidOperationException("Partner home world unavailable.");
         gilPartnerName=partner.Name;gilPartnerWorld=home.Id;gilPartnerContent=ulong.TryParse(partner.ContentId,out var content)?content:0;gilPartnerRequiresParty=false;
-        if(s.Plan.Round){
+        // Once armed, the item trader alone owns movement before a request.
+        // Never chase a player or restart travel during an offer or receipt.
+        if(deliveryTrade!=trade && s.Plan.Round){
             if(!RoundPartnersReady(s,leg,sending,now))return;
-        }else{
-        var world=bidWorlds!.FirstOrDefault(w=>w.Name==leg.Meeting.World);if(world.Id==0)throw new InvalidOperationException("Meeting world is unavailable.");
-        var atMeeting=atOutdoorEstate&&currentAddress?.WorldId==world.Id&&currentAddress.Ward==leg.Meeting.Ward&&currentAddress.Plot==leg.Meeting.Plot&&currentAddress.DistrictName.Replace("The ","")==leg.Meeting.District.Replace("The ","");
-        if(!atMeeting){if(deliveryTrip!=trip){if(LifestreamBusy()||followSession.Armed)throw new InvalidOperationException("Another travel operation is active.");GoSeeBid(world.Id,leg.Meeting.District,leg.Meeting.Ward,leg.Meeting.Plot);deliveryTrip=trip;}return;}
-        if(nativeHousingTrip!=null||LifestreamBusy()||goSeeHomeTrip!=null)return;
-        if(GilTradePartner() is not {} nearby||Objects.LocalPlayer is not {} self||Vector3.Distance(self.Position,nearby.Position)>5)return;
+        }else if(deliveryTrade!=trade){
+            var world=bidWorlds!.FirstOrDefault(w=>w.Name==leg.Meeting.World);if(world.Id==0)throw new InvalidOperationException("Meeting world is unavailable.");
+            var atMeeting=atOutdoorEstate&&currentAddress?.WorldId==world.Id&&currentAddress.Ward==leg.Meeting.Ward&&currentAddress.Plot==leg.Meeting.Plot&&currentAddress.DistrictName.Replace("The ","")==leg.Meeting.District.Replace("The ","");
+            if(!atMeeting){StopDeliveryWalk("Left the meeting point.");if(deliveryTrip!=trip){if(LifestreamBusy()||followSession.Armed)throw new InvalidOperationException("Another travel operation is active.");GoSeeBid(world.Id,leg.Meeting.District,leg.Meeting.Ward,leg.Meeting.Plot);deliveryTrip=trip;}return;}
+            if(!DeliveryPartnerReady(GilTradePartner(),sending,now))return;
         }
         if(!sending&&deliveryTrade!=trade&&!ItemTradePlan.CanReceiveManifest(leg.Items.Select(i=>new TradeItemAmount(i.ItemId,i.Hq,i.Quantity)).ToArray(),bags,id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id)))throw new InvalidOperationException("Free enough inventory space for the complete delivery.");
         if(sending&&deliveryTrade!=trade){PrepareTradeItemShortcutLabels();if(tradeItemLabelsTask?.IsFaulted==true)throw new InvalidOperationException("Item trade actions could not be loaded.");if(tradeItemLabelsTask?.IsCompletedSuccessfully!=true)return;}

@@ -94,7 +94,7 @@ public sealed partial class Plugin
         }
         var delivery=deliverySessions.FirstOrDefault(s=>s.Id==deliveryRun);
         if(deliveryRun.Length>0&&(deliveryReturning||delivery is {Paused:false,Stopped:false}&&delivery.Status is not ("paused" or "complete" or "stopped")))
-            return new("Delivery",deliveryNotice,"",StopIndicatorDelivery);
+            return new("Delivery",itemTrade.DeliveryOwned?itemTrade.Status:deliveryNotice,"",StopIndicatorDelivery);
         if(eventAccountActive)return new("Adventure",eventAccountStatus,$"{eventAccountCompleted}/{eventAccountCharacters.Length}",()=>StopEventAccount(IndicatorStopReason));
         if(questChainActive)return new("Quest routine",questChainStatus,"",()=>StopQuestChain(IndicatorStopReason));
         if(nativeEventActive)return new("Event quest",questToolsStatus,"",()=>StopNativeEventQuest(IndicatorStopReason));

@@ -1,4 +1,5 @@
 using EquinoxCompanion;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 internal static class ItemTrade292Tests
 {
@@ -10,21 +11,77 @@ internal static class ItemTrade292Tests
   var initial=new ItemTradeFrame(context,bags,[],[],true);
   var wants=Enumerable.Range(100,6).Select(i=>new TradeItemAmount((uint)i,false,5)).ToArray();
   var key=new DeliveryTradeKey("round","round:3:0");
+  ItemTradeFrame At(float distance,float height=0,bool visible=true)=>initial with{
+    Position=new DeliveryTradePosition(Vector3.Zero,new Vector3(distance,height,0),visible),
+    Context=context with{PartnerNearby=distance<=5}};
+  var beside=At(1.8f);
   var automated=new ItemTradeRun();
   Check("delivery sender works with both panels closed",automated.Start(true,wants,initial,t,owner:key)&&
-    automated.DeliveryOwned&&automated.CanContinue(true,false,key)&&automated.Step(initial,t)==ItemTradeAction.Request);
+    automated.DeliveryOwned&&automated.CanContinue(true,false,key)&&automated.Step(initial,t)==ItemTradeAction.None);
+  Check("walk past both previous cutoffs and follow a visible moving recipient",
+    automated.Step(At(5),t)==ItemTradeAction.Approach && automated.Step(At(3.2f),t)==ItemTradeAction.Approach &&
+    automated.Step(At(6),t)==ItemTradeAction.Approach && automated.Step(At(2.01f),t)==ItemTradeAction.Approach);
+  Check("height and walls count",automated.Step(At(1,2),t)==ItemTradeAction.Approach &&
+    automated.Step(At(1,visible:false),t)==ItemTradeAction.Approach);
+  Check("both players must stop before requesting",automated.Step(At(1.5f),t)==ItemTradeAction.None &&
+    automated.Step(beside,t.AddSeconds(1))==ItemTradeAction.None &&
+    automated.Step(beside,t.AddMilliseconds(1599))==ItemTradeAction.None &&
+    automated.Step(beside,t.AddMilliseconds(1600))==ItemTradeAction.Request);
+  Check("last moment movement cancels dispatch",!automated.VerifyDispatch(At(3).Position,t.AddMilliseconds(1600)) &&
+    automated.Step(At(3),t.AddSeconds(2))==ItemTradeAction.Approach);
+  Check("request once after a fresh stop",automated.Step(beside,t.AddSeconds(3))==ItemTradeAction.None &&
+    automated.Step(beside,t.AddSeconds(4))==ItemTradeAction.Request && automated.VerifyDispatch(beside.Position,t.AddSeconds(4)));
+  automated.ObserveRangeError("Too far away.",t.AddSeconds(4.2));
+  automated.ObserveRangeError("Too far away.",t.AddSeconds(4.3));
+  Check("one rejection waits for pending native request and approaches closer",
+    automated.Step(beside,t.AddSeconds(4.5))==ItemTradeAction.None &&
+    automated.Step(beside with{Context=context with{LocalState=2}},t.AddSeconds(5))==ItemTradeAction.None &&
+    automated.Step(beside,t.AddSeconds(5.2))==ItemTradeAction.Approach && automated.DeliveryReach==1.35f);
+  Check("retry preserves manifest and waits again",automated.Step(At(1.2f),t.AddSeconds(6))==ItemTradeAction.None &&
+    automated.Step(At(1.2f),t.AddSeconds(7))==ItemTradeAction.Request &&
+    automated.Done==0 && automated.Trades==0 && ItemTradePlan.Same(wants,automated.Remaining));
+  automated.ObserveRangeError("Too far away.",t.AddSeconds(7.1));
+  Check("second rejection steps closer again",automated.Step(At(1.2f),t.AddSeconds(8))==ItemTradeAction.Approach &&
+    automated.Step(At(.9f),t.AddSeconds(9))==ItemTradeAction.None && automated.Step(At(.9f),t.AddSeconds(10))==ItemTradeAction.Request);
   Check("delivery stops on disable, session change or retry even with panel open",
     !automated.CanContinue(false,true,key)&&!automated.CanContinue(true,true,key with{Run="other"})&&
     !automated.CanContinue(true,true,key with{Attempt="round:3:1"})&&!automated.CanContinue(true,false,default));
-  automated.Stop("explicit stop");
+  automated.ObserveRangeError("Too far away.",t.AddSeconds(10.1));
+  Check("persistent range errors stop after two retries",automated.Step(At(.9f),t.AddSeconds(11))==ItemTradeAction.None &&
+    !automated.Running && automated.Done==0);
   Check("manual trade cannot inherit delivery permissions",!automated.DeliveryOwned&&
     automated.Start(true,wants,initial,t)&&!automated.CanContinue(true,false,key)&&automated.CanContinue(true,true,key));
+  automated.Step(initial,t);
+  automated.ObserveRangeError("Too far away.",t.AddSeconds(.2));
+  Check("manual trader never walks or retries",automated.Step(At(4),t.AddSeconds(2))==ItemTradeAction.None &&
+    automated.Stage==ItemTradeStage.Opening);
   automated.Stop("close");
   Check("background receiver requires manifest",!automated.Start(false,[],initial,t,owner:key));
   Check("receiver works with panels closed",automated.Start(false,wants,initial,t,owner:key)&&automated.CanContinue(true,false,key));
+  Check("receiver holds position when carrier moves",automated.Step(At(6),t)==ItemTradeAction.None && automated.Running);
   var unexpected=initial with{Context=context with{TradeOpen=true,TradePartner=22,LocalState=3,RemoteState=4},Remote=[new(100,false,6)]};
   automated.Step(unexpected,t);automated.Step(unexpected,t.AddSeconds(1));
   Check("background receiver rejects unexpected quantity",!automated.Running);
+  ItemTradeRun Requesting(){
+    var sender=new ItemTradeRun();sender.Start(true,wants,beside,t,owner:key);
+    sender.Step(beside,t);sender.Step(beside,t.AddSeconds(1));return sender;
+  }
+  var pending=Requesting();
+  pending.ObserveRangeError("Invalid target.",t.AddSeconds(1.1));
+  pending.ObserveRangeError("Too far away.",t.AddSeconds(7));
+  Check("unrelated or stale error never resends",pending.Step(beside,t.AddSeconds(8))==ItemTradeAction.None &&
+    pending.Stage==ItemTradeStage.Opening);
+  pending=Requesting();
+  pending.ObserveRangeError("Too far away.",t.AddSeconds(1.1));
+  var loading=beside with{Context=context with{TradeOpen=true,TradePartner=22,TradeReady=false}};
+  pending.Step(loading,t.AddSeconds(1.3));
+  Check("even a partially opened trade blocks recovery",pending.Step(beside,t.AddSeconds(3))==ItemTradeAction.None && !pending.Running);
+  foreach(var unsafeFrame in new[]{beside with{Context=context with{PartnerEntity=24}},
+      beside with{Context=context with{Wallet=99}},beside with{Bags=bags.Skip(1).ToArray()}}){
+    pending=Requesting();
+    pending.ObserveRangeError("Too far away.",t.AddSeconds(1.1));
+    Check("range recovery requires same partner, gil and bags",pending.Step(unsafeFrame,t.AddSeconds(3))==ItemTradeAction.None && !pending.Running);
+  }
   var batch=ItemTradePlan.Next(wants,bags);Check("batch max five source stacks",batch.Length==5&&batch.All(x=>x.Quantity==5));
   Check("HQ is separate",ItemTradePlan.Next([new(100,true,5)],bags).Single().Source.Hq);
   var rejected=false;try{ItemTradePlan.Next([new(200,false,1)],bags);}catch(InvalidOperationException){rejected=true;}Check("untradable copies excluded",rejected);
@@ -35,10 +92,27 @@ internal static class ItemTrade292Tests
   Check("crystals use dedicated capacity",ItemTradePlan.CanReceive([new(2,false,9)],[new(2001,0,2,false,9990,9999,true)],_=>9999));
   Check("crystals cannot overflow into bags",!ItemTradePlan.CanReceive([new(2,false,10)],[new(2001,0,2,false,9990,9999,true),new(0,0,0,false,0,0,false)],_=>9999));
   var r=new ItemTradeRun();Check("empty sender rejected",!r.Start(true,[],initial,t));Check("wrong partner rejected at start",!r.Start(true,wants,initial with{Context=context with{PartnerNearby=false}},t));
-  Check("sender starts",r.Start(true,wants,initial,t));
+  foreach(var delivery in new[]{false,true}){
+  r=new();
+  Check("sender starts",r.Start(true,wants,initial,t,owner:delivery?key:null));
   var current=bags;
   for(var round=0;round<2;round++){
-   var idle=initial with{Bags=current};Check("one request",r.Step(idle,t)==ItemTradeAction.Request);Check("no duplicate request",r.Step(idle,t.AddMilliseconds(10))==ItemTradeAction.None);
+   var idle=beside with{Bags=current};
+   if(delivery){
+    Check("each batch rechecks range",r.Step(At(4) with{Bags=current},t)==ItemTradeAction.Approach);
+    Check("each batch settles",r.Step(idle,t)==ItemTradeAction.None);
+    t=t.AddSeconds(1);
+   }
+   Check("one request",r.Step(idle,t)==ItemTradeAction.Request);Check("no duplicate request",r.Step(idle,t.AddMilliseconds(10))==ItemTradeAction.None);
+   if(delivery && round==1){
+    r.ObserveRangeError("Too far away.",t.AddSeconds(.2));
+    Check("second batch reapproaches without replaying the first",r.Step(idle,t.AddSeconds(1))==ItemTradeAction.Approach &&
+      r.Done==25 && r.Remaining.Single().Item==105);
+    idle=At(1) with{Bags=current};
+    Check("retry only remaining items",r.Step(idle,t.AddSeconds(2))==ItemTradeAction.None &&
+      r.Step(idle,t.AddSeconds(3))==ItemTradeAction.Request && r.Offer.Single().Item==105);
+    t=t.AddSeconds(3);
+   }
    var trade=idle with{Context=context with{TradeOpen=true,TradePartner=22,LocalState=3,RemoteState=3}};
    var expected=ItemTradePlan.Next(r.Remaining,current);var offered=new List<TradeItemAmount>();
    for(var i=0;i<expected.Length;i++){
@@ -57,6 +131,7 @@ internal static class ItemTrade292Tests
    t=t.AddSeconds(7);
   }
   Check("all quantities sent across batches",r.Stage==ItemTradeStage.Complete&&r.Done==30&&r.Trades==2);
+  }
   var selected=new Dictionary<TradeItemKey,int>{{new(100,false),10},{new(100,true),8},{new(999,false),1},{new(200,false),1}};
   ItemTradePlan.RefreshSelection(selected,[new(0,0,100,false,3,99,true),new(0,1,100,true,20,99,true),new(0,2,200,false,1,99,false),new(0,3,300,false,4,99,true)]);
   Check("refresh removes missing and untradable selections without adding items",selected.Count==2&&!selected.ContainsKey(new(300,false)));
