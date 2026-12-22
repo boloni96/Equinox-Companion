@@ -95,15 +95,30 @@ public sealed partial class Plugin
     private DateTimeOffset independentBacktrackUntil;
     private int shortTargetCandidate = ShortTargetApproach.CandidateCount;
     private bool independentEscortWaypoint;
+    private bool ElevatedHousingWalk(Vector3 start,Vector3 goal)=>
+        (roundWalking || nativeHousingTrip is { Stage:10 }) &&
+        NavigationStreetCorridors.NeedsHousingDetour(Client.TerritoryType,start,goal);
+
+    private bool VisiblePlotApproach(Vector3 p,Vector3 placard,float range)=>
+        InteractionApproachPolicy.WithinDistance(p,placard,range) &&
+        MathF.Abs(p.Y-placard.Y)<=3 && independentCollision.InteractionVisible(p,placard);
+
     private CollisionRouteSearch CreateIndependentSearch(Vector3 start,Vector3 goal,float range){
         independentWaitForCompletion=false;
-        var street=independentGeometryOnly||independentFullRoute?null:NavigationStreetCorridors.Guide(Client.TerritoryType,start,goal);
+        var housingRetry=ElevatedHousingWalk(start,goal)?independentRouteRetries:0;
+        var street=independentGeometryOnly||independentFullRoute||housingRetry>0?null:NavigationStreetCorridors.Guide(Client.TerritoryType,start,goal);
         if(street!=null)RecordTravelPrompt("Navigation street corridor",new{run=independentNavigationRun,territory=Client.TerritoryType,points=street.Select(FollowTravelPosition.From).ToArray(),source="Known housing street corridor · every step requires native geometry validation"});
         var target=independentInteractionRegion&&independentInteractionTarget!=0?Objects.FirstOrDefault(x=>x.GameObjectId==independentInteractionTarget):null;
         var targetPosition=target?.Position;var limit=target==null?0:InteractionLimit(target)-.25f;
         Func<Vector3,bool>? arrival=targetPosition is {} position?p=>InteractionApproachPolicy.WithinDistance(p,position,limit)&&independentCollision.InteractionVisible(p,position):null;
         if(independentEscortWaypoint)arrival=p=>CollisionRouteSearch.Horizontal(p,goal)<=range && MathF.Abs(p.Y-goal.Y)<=1.2f;
         if(independentObjectRangeArrival)arrival=p=>ObjectApproachReached(p,goal,range);
+        // The live housing step accepts any visible placard approach. Avoid
+        // routing around a fence to an exact point chosen from the distant shard.
+        if(arrival==null && (street!=null || housingRetry>0) && nativeHousingTrip is { Stage:10, ShardOnly:0 } trip){
+            var placard=trip.Geometry.Result.Placards[trip.Plot-1];
+            arrival=p=>VisiblePlotApproach(p,placard,4.25f);
+        }
         var surface = independentEscortWaypoint ? null : SurfaceMap;
         // A fresh search from the same shard should not replay an identical
         // blocked map line four times. Try the floor mesh without map bias,
@@ -127,13 +142,21 @@ public sealed partial class Plugin
         // joining it. Probe actual floors first, then change the search on retry.
         float probe=differentLevels?unlockRetry switch{0=>recovery==null?1.25f:1.5f,2=>.85f,3=>1f,_=>0}:0;
         bool ignoreRoads=independentGeometryOnly || unlockRetry is 1 or 3 || differentLevels && unlockRetry==0;
+        // Change the search after a stationary housing failure. Probe the
+        // actual floors, try an unbiased surface route, then a finer probe.
+        if(housingRetry>0){
+            probe=housingRetry switch{1=>1.25f,3=>.85f,_=>0};
+            ignoreRoads=true;
+        }
         var road = ignoreRoads ? null : independentRoadGuide;
-        var crossing=differentLevels || surface?.CrossesStackedSurfaces(start,goal,street??(ignoreRoads?null:independentRoadRoute?.Points))==true;
+        var crossing=differentLevels || housingRetry>0 || surface?.CrossesStackedSurfaces(start,goal,street??(ignoreRoads?null:independentRoadRoute?.Points))==true;
         float spacing=independentBlockedTargets.Count>0 && Vector3.Distance(start,goal)<12 ? .5f :
             stationary<4 ? 1f : stationary%2==0 ? .75f : 1.25f;
         float priority=stationary<4 ? 4f : 1.5f+stationary%5*.5f;
         if(differentLevels)RecordTravelPrompt("Venture route between floors",new{run=independentNavigationRun,
             attempt=unlockRetry+1,stationary,spacing,priority,probe,ignoreRoads,surfaceReady=surface!=null});
+        if(housingRetry>0)RecordTravelPrompt("Housing route between floors",new{run=independentNavigationRun,
+            attempt=housingRetry+1,probe,ignoreRoads,surfaceReady=surface!=null});
         return new(new AvoidStalledTargets(new GameWalkingCollision(cacheGround:true,roadGuide:road),independentBlockedTargets.ToArray()),
             start,goal,range,spacing,heuristicWeight:priority,
             roads:ignoreRoads||independentFullRoute?null:independentRoadRoute,streetGuide:street,layeredCrossing:crossing,
@@ -563,6 +586,10 @@ public sealed partial class Plugin
             }
             if(independentSearch!=null&&independentNearbyApproach&&now-independentPlanningSince>TimeSpan.FromSeconds(5))throw new WalkingRouteException($"Nearby approach blocked: no route found within 5 seconds ({independentSearch.Expanded} areas checked). The local approach could not be completed.",true);
             if(independentSearch!=null&&independentReplans>0&&now-independentPlanningSince>TimeSpan.FromSeconds(15))throw new WalkingRouteException("Blocked-route recovery found no alternative within 15 seconds; stopped without continuing to push the corner.");
+            if(independentSearch!=null && independentPath==null && independentInputOverrides==0 &&
+                independentRouteRetries<MaxRouteRetries && now-independentPlanningSince>TimeSpan.FromSeconds(25) &&
+                Objects.LocalPlayer is {} waiting && ElevatedHousingWalk(waiting.Position,independentGoal))
+                throw new WalkingRouteException("No walkable connection between housing levels after 25 seconds. Trying another route.",true);
             if(independentSearch!=null&&independentPhaseTimer.Expired(now))throw new WalkingRouteException("Route calculation timed out after 90 seconds.",true);
             if(independentSearch!=null && independentPath==null && now-independentPlanningSince>TimeSpan.FromSeconds(8) &&
                 ActiveVentureRecovery(independentGoal)==null && CanRerouteVenture() && Control.CanFly &&
@@ -688,6 +715,10 @@ public sealed partial class Plugin
                     independentWalkStatus="Back on the travelled path · finding an alternative";return;
                 }
                 if(now>independentBacktrackUntil)throw new WalkingRouteException("Could not back away from the obstruction within 6 seconds; movement stopped.");
+            }
+            if(nativeHousingTrip is {Stage:10,ShardOnly:0,Approach:{} approach} housing && approach==independentGoal &&
+                VisiblePlotApproach(self.Position,housing.Geometry.Result.Placards[housing.Plot-1],4.5f)){
+                StopIndependentWalk("Plot entrance in reach · waiting for housing confirmation");return;
             }
             if(!(independentInteractionRegion&&independentInteractionTarget!=0)&&(independentObjectRangeArrival?ObjectApproachReached(self.Position,independentGoal,independentRange):CollisionRouteSearch.Horizontal(self.Position,independentGoal)<=independentRange&&MathF.Abs(self.Position.Y-independentGoal.Y)<=1.2f)){
                 independentWalkedPoints.Add(self.Position);RememberIndependentRoute(independentWalkedPoints.ToArray());

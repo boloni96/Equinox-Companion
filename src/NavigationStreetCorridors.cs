@@ -3,9 +3,41 @@ namespace EquinoxCompanion;
 // Known street geometry is a routing hint, never permission to walk through it.
 // Mist subdivision's lower-to-upper road includes a descent and two stair turns.
 // Coordinate reference: Lifestream HousingData.json at b36320170faafc8315f7585edb45cfbcd34e7046,
-// Factual street coordinates for the reported Mist 42, Goblet 22 and Shirogane 3/11 approaches.
+// Factual street coordinates for Mist 42/51, Goblet 22 and Shirogane 3/11.
 internal static class NavigationStreetCorridors
 {
+    // The closest shard by straight-line distance is on a terrace 19 yalms
+    // above plot 51. The lower subdivision road starts near the plot's elevation.
+    internal const uint MistLowerShard=1966092;
+    private static readonly Vector3 Mist51Placard=new(-765.53f,4.73f,-628.94f);
+    private static readonly Vector3[] Mist51=[
+        new(-717.35f,6,-693.28f),new(-736.75f,6.25f,-679.5f),
+        new(-742.75f,6.25f,-671),new(-766.75f,3.25f,-629.5f)];
+
+    // The checked bridge and recorded stair turn from the Shirogane 9 run.
+    // The flat road mask turns north into a wall near X=83.
+    private static readonly Vector3[] Shirogane9=[
+        new(64.37f,10.02f,114.81f),new(66,10.02f,114),new(69,10.02f,114),
+        new(72,11.32f,114),new(74,11.62f,114),new(76,11.05f,114),
+        new(78,10.02f,116),new(80,10.02f,116),new(82,10.02f,114),
+        new(96,10.02f,114),new(97.91f,10.02f,112.91f),new(111.02f,10.02f,103.62f),
+        new(112.12f,10.02f,102.67f),new(112.74f,10.02f,101.32f),new(112.82f,10.02f,99.73f),
+        new(112.4f,10.02f,98.12f),new(110.04f,12.53f,93.22f),new(108.14f,14.37f,90.08f),
+        new(106.9f,15.34f,88.59f),new(105.38f,16.07f,87.32f),new(103.57f,16.02f,86.53f),
+        new(101.62f,16,86.74f)];
+
+    internal static bool LowerStreetShard(uint territory,int plot,Vector3 placard,uint id,Vector3 position)=>
+        territory==339 && plot==51 && id==MistLowerShard && Vector3.DistanceSquared(placard,Mist51Placard)<=4 &&
+        Vector3.DistanceSquared(position,Mist51[0])<=36 && MathF.Abs(position.Y-Mist51[0].Y)<=2;
+
+    private static bool NearMist51(Vector3 goal)=>Vector3.DistanceSquared(goal,Mist51Placard)<=11*11 &&
+        MathF.Abs(goal.Y-Mist51Placard.Y)<=3;
+    internal static bool NeedsHousingDetour(uint territory,Vector3 start,Vector3 goal)=>
+        CollisionRouteSearch.Horizontal(start,goal) is >=12 and <=150 &&
+        (MathF.Abs(start.Y-goal.Y)>=2 || territory==339 && NearMist51(goal));
+    internal static bool OnUpperTerrace(uint territory,Vector3 from,Vector3 goal)=>
+        territory==339 && NearMist51(goal) && MathF.Abs(from.Y-24)<=2 &&
+        Vector3.DistanceSquared(from,new(-743.7f,24,-556.51f))<=9*9;
     private static readonly Vector3[] MistUpperStreet=[
         new(-689.5554f,17.994486f,-620.03986f),
         new(-686.25f,15.75f,-647.75f),new(-685,15.75f,-665),
@@ -44,17 +76,22 @@ internal static class NavigationStreetCorridors
         new(22.0f,6.5f,124.75f),
         new(16.72184f,5.999982f,130.41754f)];
     public static Vector3[]? Guide(uint territory,Vector3 start,Vector3 goal){
-        Vector3[][] streets=territory switch{339=>[MistUpperStreet],341=>[Goblet22],641=>[Shirogane11,Shirogane3],_=>[]};
+        Vector3[][] streets=territory switch{339=>[MistUpperStreet,Mist51],341=>[Goblet22],641=>[Shirogane11,Shirogane3,Shirogane9],_=>[]};
         foreach(var street in streets){
-            var arrivalMargin=territory==341?8:6;
-            if(Vector3.Distance(goal,street[^1])<=arrivalMargin){
-                if(Resume(street,start) is {} remaining)return remaining.Append(goal).ToArray();
-                if(Vector3.Distance(start,street[0])<=6)return street.Append(goal).ToArray();
+            var arrivalMargin=street==Shirogane9?9:territory==341?8:6;
+            if(street==Mist51?NearMist51(goal):Vector3.Distance(goal,street[^1])<=arrivalMargin &&
+                (street!=Shirogane9 || MathF.Abs(goal.Y-street[^1].Y)<=3)){
+                var remaining=Resume(street,start);
+                if(remaining==null && Vector3.Distance(start,street[0])<=6 && MathF.Abs(start.Y-street[0].Y)<=2)remaining=street;
+                if(remaining==null)continue;
+                if(street==Shirogane9 && goal.X<99 && goal.Z>89)
+                    return [..remaining,new(98.61f,16.08f,86.63f),new(97.59f,16.09f,87.66f),new(97.01f,16.52f,89.32f),goal];
+                return remaining.Append(goal).ToArray();
             }
-            if(Vector3.Distance(goal,street[0])<=6){
+            if(Vector3.Distance(goal,street[0])<=6 && MathF.Abs(goal.Y-street[0].Y)<=2){
                 var reverse=street.Reverse().ToArray();
                 if(Resume(reverse,start) is {} remaining)return remaining.Append(goal).ToArray();
-                if(Vector3.Distance(start,street[^1])<=arrivalMargin)return reverse.Append(goal).ToArray();
+                if(Vector3.Distance(start,street[^1])<=arrivalMargin && MathF.Abs(start.Y-street[^1].Y)<=2)return reverse.Append(goal).ToArray();
             }
         }
         return null;

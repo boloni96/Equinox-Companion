@@ -155,7 +155,10 @@ public sealed partial class Plugin
                 }
                 var placard=data.Placards[trip.Plot-1];
                 var ordered=data.Shards.OrderBy(s=>s.Order).ToArray();var half=ordered.Length/2;
-                trip.Shard=ordered.Where((s,i)=>(i>=half)==(trip.Plot>30)).MinBy(s=>Vector3.DistanceSquared(s.Position,placard));
+                var division=ordered.Where((s,i)=>(i>=half)==(trip.Plot>30)).ToArray();
+                trip.Shard=division.FirstOrDefault(s=>NavigationStreetCorridors.LowerStreetShard(
+                    trip.District.Territory,trip.Plot,placard,s.Id,s.Position)) ??
+                    division.MinBy(s=>Vector3.DistanceSquared(s.Position,placard));
                 if(trip.Shard==null)throw new InvalidOperationException("No verified shard for the plot's division.");
                 RecordTravelPrompt("Housing route planned",new{trip.World,trip.Ward,trip.Plot,shard=trip.Shard.Id,shardPosition=FollowTravelPosition.From(trip.Shard.Position),plotPosition=FollowTravelPosition.From(placard)});
                 HousingStage(trip,1,"Reaching the housing world");return;
@@ -247,7 +250,11 @@ public sealed partial class Plugin
                 // the current street/plot instead of approaching it and cancelling.
                 var nearest=trip.Geometry.Result.Shards.MinBy(s=>Vector3.DistanceSquared(self.Position,s.Position))!;
                 if(trip.ShardOnly!=0&&nearest.Id==shard.Id&&Vector3.Distance(self.Position,shard.Position)<12){StopNativeHousing("Already at "+shard.Name+".");return;}
-                if(trip.ShardOnly==0&&(nearest.Id==shard.Id||AethernetTravelPolicy.PreferWalking(self.Position,targetPlot,nearest.Position,shard.Position)||Vector3.Distance(self.Position,shard.Position)<12)){HousingStage(trip,10,"Walking to plot "+trip.Plot);return;}
+                var changeLevel=NavigationStreetCorridors.OnUpperTerrace(trip.District.Territory,self.Position,targetPlot) &&
+                    NavigationStreetCorridors.LowerStreetShard(trip.District.Territory,trip.Plot,targetPlot,shard.Id,shard.Position);
+                if(trip.ShardOnly==0 && !changeLevel && (nearest.Id==shard.Id ||
+                    AethernetTravelPolicy.PreferWalking(self.Position,targetPlot,nearest.Position,shard.Position) ||
+                    Vector3.Distance(self.Position,shard.Position)<12)){HousingStage(trip,10,"Walking to plot "+trip.Plot);return;}
                 // A late or manually opened menu can make the object untargetable.
                 // Use the open list before attempting another approach or interaction.
                 if(SellerAddon("TelepotTown")!=null && Vector3.Distance(self.Position,nearest.Position)<12){

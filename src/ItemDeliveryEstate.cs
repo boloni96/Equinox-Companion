@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Game.ClientState.Objects.SubKinds;
+using FFXIVClientStructs.FFXIV.Client.Game;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
@@ -52,14 +53,32 @@ public sealed partial class Plugin
         if(followSession.Armed || estateTrip!=null || nativeWorldTrip!=null)return false;
         if(TryGoSeeEstateTeleport(estate.WorldId,district,estate.Ward,estate.Plot))
         {
-            roundReceiverTravel=nativeHousingTrip!=null;
+            roundMeetingTrip=nativeHousingTrip;
             roundEstateRetry=now.AddSeconds(15);
             deliveryNotice="Recipient travelling to "+district+" W"+estate.Ward+" P"+estate.Plot+".";
         }
         return false;
     }
 
-    private bool roundReceiverTravel;
+    private NativeHousingTrip? roundMeetingTrip;
+    private bool roundLowerStreetRequested;
+    private unsafe bool TryLowerDeliveryStreet(Vector3 self,Vector3 partner)
+    {
+        // A visible partner can bypass normal estate routing after a resume.
+        // Change streets just once, within this ward, then follow the live actor.
+        if(roundWalking || roundLowerStreetRequested || !Player.IsLoaded ||
+            !NavigationStreetCorridors.OnUpperTerrace(Client.TerritoryType,self,partner))return false;
+        var housing=HousingManager.Instance();
+        if(housing==null || housing->GetCurrentHousingTerritoryType()!=HousingTerritoryType.Outdoor)return false;
+        var ward=housing->GetCurrentWard()+1;
+        if(ward is <1 or >30 || nativeHousingTrip!=null)return false;
+        roundLowerStreetRequested=true;
+        StartNativeHousing(Player.CurrentWorld.RowId,"Mist",ward,51,shardOnly:NavigationStreetCorridors.MistLowerShard);
+        if(nativeHousingTrip==null)return false;
+        roundMeetingTrip=nativeHousingTrip;
+        deliveryNotice="Taking the lower Mist shard to reach "+gilPartnerName+".";
+        return true;
+    }
     private bool roundWalking;
     private DateTimeOffset roundEstateRetry;
     private void StopDeliveryWalk(string reason)
@@ -97,6 +116,7 @@ public sealed partial class Plugin
             return true;
         }
         if(sending){
+            if(TryLowerDeliveryStreet(position.Self,position.Partner))return false;
             WalkToDeliveryPartner(position.Partner,DeliveryTradePosition.Reach,now);
             deliveryNotice=$"Approaching {gilPartnerName} · {Vector3.Distance(position.Self,position.Partner):0.0} yalms";
         }else{
@@ -107,8 +127,9 @@ public sealed partial class Plugin
     }
     private void ResetRoundApproach()
     {
-        if(roundReceiverTravel && nativeHousingTrip!=null)StopNativeHousing("Delivery meeting ended.");
-        roundReceiverTravel=false;
+        if(roundMeetingTrip!=null && nativeHousingTrip==roundMeetingTrip)StopNativeHousing("Delivery meeting ended.");
+        roundMeetingTrip=null;
+        roundLowerStreetRequested=false;
         StopDeliveryWalk("Delivery approach ended.");
         if(goSeeFriendTrip?.Round==true)goSeeFriendTrip=null;
         if(nativeWorldTrip?.Owner=="delivery-round")StopNativeWorldTravel("Delivery travel ended.");

@@ -52,6 +52,7 @@ public sealed class CollisionRouteSearch
     private Frontier? backward,active;
     private Node? closest;
     private WalkingRoadSeed? roadSeed;
+    private readonly WalkingRoadSeed? streetApproach;
     private WalkingDirectApproach? directApproach;
     private int directPoints;
     private string? directStopReason;
@@ -69,7 +70,8 @@ public sealed class CollisionRouteSearch
     public int CompletedRoadDetours { get; private set; }
     public int RoadDetours=>roadDetours;
     private readonly WalkingFloorProbe? floorProbe;
-    public string PlanningActivity=>floorProbe is {Finished:false}?floorProbe.Status:
+    public string PlanningActivity=>streetApproach is {Finished:false}?"Checking the housing street and stairs":
+        floorProbe is {Finished:false}?floorProbe.Status:
         connectFloors?$"Finding stairs or a ramp · {Expanded} areas checked":roadDetourTask!=null?"Finding another road around the obstruction":
         roadSeed!=null?"Checking the road ahead":directApproach!=null?"Checking the approach":
         $"Finding a walkable passage · {Expanded} areas checked";
@@ -211,6 +213,12 @@ public sealed class CollisionRouteSearch
             floorProbe=new(collision,origin,goal,floorProbeStride,p=>MathF.Abs(p.Y-goal.Y)<=1.2f &&
                 (arrival?.Invoke(p)??Horizontal(p,goal)<=this.range));
         connectFloors=HasStackedFloors(collision,origin,goal);
+        // An explicit 3D street can connect two levels even where the flat road
+        // mask cannot. Keep it private until it reaches the actual destination.
+        if(streetGuide is {Count:>1} && (connectFloors || layeredCrossing || arrival!=null)){
+            streetApproach=new(collision,origin,streetGuide,preserveBends:true,matchHeight:true,repairCorners:true);
+            streetGuide=null;
+        }
         if(connectFloors || layeredCrossing){
             // A flat map cannot choose a deck. When the endpoints share a
             // level, keep its road distances for ranking checked ground edges.
@@ -253,6 +261,17 @@ public sealed class CollisionRouteSearch
         try{
             while(edgeBudget-->0&&clock.Elapsed.TotalMilliseconds<milliseconds){
                 cancellation.ThrowIfCancellationRequested();
+                if(streetApproach is {Finished:false} street){
+                    street.Step();
+                    roadSeedPoints=street.Count;
+                    if(street.Count>1 && (arrival?.Invoke(street.End)??
+                        (Horizontal(street.End,goal)<=range && MathF.Abs(street.End.Y-goal.Y)<=1.2f))){
+                        Path=street.Points;
+                        return;
+                    }
+                    if(street.Finished)roadSeedStop=street.StopReason;
+                    continue;
+                }
                 if(floorProbe is {Finished:false} probe){
                     probe.Step();
                     if(probe.Path!=null){Path=probe.Path;return;}

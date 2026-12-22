@@ -17,8 +17,65 @@ internal static class MistCorridor474Tests
         for(var i=0;i<1000&&!blocked.Finished;i++)blocked.Advance(100,2000);
         if(blocked.Path!=null)throw new Exception("A known corridor cannot bypass physical blockage.");
         Console.WriteLine($"474 Mist street corridor passed: {search.DiagnosticSnapshot().RoadSeedPoints} checked points, {search.Expanded} grid nodes (synthetic geometry).");
+        DeliveryStreets();
     }
-    private sealed class CorridorFloor(Vector3[] guide):IWalkingCollision {
+    private static void DeliveryStreets(){
+        var terrace=new Vector3(-744.0712f,24,-557.3729f);
+        var lower=new Vector3(-717.35f,6,-693.28f);
+        var placard=new Vector3(-765.5294f,4.728532f,-628.9403f);
+        var recipient=new Vector3(-757.2024f,5,-622.1677f);
+        var wrongFloor=Vector3.UnitY*5;
+        if(!NavigationStreetCorridors.LowerStreetShard(339,51,placard,1966092,lower) ||
+            NavigationStreetCorridors.LowerStreetShard(339,51,placard,1966093,terrace) ||
+            NavigationStreetCorridors.LowerStreetShard(339,51,placard,1966092,lower+wrongFloor) ||
+            NavigationStreetCorridors.LowerStreetShard(339,51,placard+wrongFloor,1966092,lower) ||
+            NavigationStreetCorridors.LowerStreetShard(339,21,placard,1966092,lower) ||
+            NavigationStreetCorridors.LowerStreetShard(641,51,placard,1966092,lower))
+            throw new Exception("The lower shard requires the matching Mist subdivision, plot and floor.");
+        if(!NavigationStreetCorridors.OnUpperTerrace(339,terrace,recipient) ||
+            NavigationStreetCorridors.OnUpperTerrace(339,lower,recipient) ||
+            NavigationStreetCorridors.OnUpperTerrace(339,terrace,recipient+wrongFloor) ||
+            NavigationStreetCorridors.OnUpperTerrace(641,terrace,recipient) ||
+            NavigationStreetCorridors.Guide(339,terrace,recipient)!=null)
+            throw new Exception("Only the reported terrace needs another shard hop to this meeting.");
+        var bridge=new Vector3(64.37013f,10.02f,114.8109f);
+        var stairs=new Vector3(96.69678f,16.07648f,93.2486f);
+        if(!NavigationStreetCorridors.NeedsHousingDetour(641,bridge,stairs) ||
+            !NavigationStreetCorridors.NeedsHousingDetour(339,lower,recipient) ||
+            NavigationStreetCorridors.NeedsHousingDetour(339,placard,recipient) ||
+            NavigationStreetCorridors.NeedsHousingDetour(641,lower,recipient))
+            throw new Exception("Switch search strategies only on the longer housing approaches.");
+        if(NavigationStreetCorridors.Guide(641,bridge,stairs+wrongFloor)!=null ||
+            NavigationStreetCorridors.Guide(641,bridge+wrongFloor,stairs)!=null)
+            throw new Exception("A matching map coordinate on a different level is not a street connection.");
+        CheckStreet(339,lower,new(-766.42725f,4.11958f,-625.1451f),false);
+        CheckStreet(339,lower,recipient,true);
+        CheckStreet(641,bridge,new(101.09576f,16.072f,91.43427f),false);
+        CheckStreet(641,bridge,stairs,true);
+        Console.WriteLine("886 delivery streets passed for Mist 51 and Shirogane 9, including layered approaches and blocked paths.");
+    }
+    private static void CheckStreet(uint territory,Vector3 start,Vector3 goal,bool trade){
+        var guide=NavigationStreetCorridors.Guide(territory,start,goal)??throw new Exception($"Missing housing street in {territory}.");
+        if(territory==641 && (!guide.Any(p=>p.X>112.5f) || !guide.Any(p=>p.Z<88 && p.Y>=16)))
+            throw new Exception("The Shirogane route must go around the wall and up the stairs.");
+        var geometry=new CorridorFloor(guide,.15f);
+        var reach=trade?1.75f:.4f;
+        Func<Vector3,bool>? arrival=trade?p=>Vector3.Distance(p,goal)<=reach:null;
+        CollisionRouteSearch Search(IWalkingCollision map)=>new(map,guide[0],goal,reach,streetGuide:guide,
+            layeredCrossing:true,arrival:arrival);
+        var search=Search(geometry);
+        for(var i=0;i<2000&&!search.Finished;i++){
+            search.Advance(50,1);
+            if(!search.Finished && search.TakeVerifiedPrefix()!=null)throw new Exception("Incomplete layered street published.");
+        }
+        if(search.Path is not {Length:>1} path || search.Expanded!=0 || Vector3.Distance(path[^1],goal)>reach+.05f)
+            throw new Exception($"Street failed to reach {territory} meeting on the checked floor.");
+        for(var i=1;i<path.Length;i++)if(!geometry.Traverse(path[i-1],path[i]))throw new Exception("Unverified street segment.");
+        var blocked=Search(new Blocked());
+        for(var i=0;i<100&&!blocked.Finished;i++)blocked.Advance(50,100);
+        if(blocked.Path!=null || blocked.TakeVerifiedPrefix()!=null)throw new Exception("Obstructed street produced movement.");
+    }
+    private sealed class CorridorFloor(Vector3[] guide,float width=.05f):IWalkingCollision {
         public bool Ground(Vector3 p,out Vector3 floor){
             floor=default;var best=float.MaxValue;
             for(var i=1;i<guide.Length;i++){
@@ -27,7 +84,7 @@ internal static class MistCorridor474Tests
                 var q=Vector3.Lerp(a,b,t);var distance=CollisionRouteSearch.Horizontal(p,q);
                 if(distance>=best)continue;best=distance;floor=new(p.X,q.Y,p.Z);
             }
-            return best<.05f&&MathF.Abs(floor.Y-p.Y)<.7f;
+            return best<width&&MathF.Abs(floor.Y-p.Y)<.7f;
         }
         public bool Traverse(Vector3 a,Vector3 b)=>Vector3.Distance(a,b)<=.75f&&Ground(b,out var floor)&&MathF.Abs(floor.Y-b.Y)<.01f;
     }
