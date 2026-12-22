@@ -159,6 +159,9 @@ public sealed partial class Plugin
   var travelHovered=ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled);
   ImGui.EndDisabled();
   if(travelHovered)DrawCharacterTravelTooltip(character,mode,switching);
+  if(!switching && mode==CharacterLoginMode.CharacterSelect && missingReady && pendingRemoval==null &&
+     missingDeferred.FirstOrDefault(c=>c.CharacterId==character.Id&&c.ContentId==character.ContentId) is {} missing &&
+     ImGui.SmallButton("Review missing character") && ExpectedOnDisplayedWorld(missing))OpenMissingReview(missing);
   if(queuedLoginConfirmation==character.Id&&!switching&&mode!=CharacterLoginMode.Unavailable){
    queuedLoginConfirmation="";OpenCharacterLoginConfirmation(character,mode,true);
   }

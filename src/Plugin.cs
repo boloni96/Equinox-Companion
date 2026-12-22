@@ -259,6 +259,7 @@ public sealed partial class Plugin : IDalamudPlugin
         fashionWindow = new FashionReportWindow(this,OpenFashionBrowser); windows.AddWindow(fashionWindow); fashionWindow.Minimize = () => MinimizeLauncher("Fashion Report");
         plantingWindow = new PlantingGuideWindow(this); windows.AddWindow(plantingWindow);
         registrationWindow = new NewCharacterWindow(this); windows.AddWindow(registrationWindow);
+        missingWindow = new MissingCharacterWindow(this); windows.AddWindow(missingWindow);
         Pi.UiBuilder.Draw += Draw;
         Pi.UiBuilder.OpenMainUi += Open;
         Pi.UiBuilder.OpenConfigUi += OpenSettings;

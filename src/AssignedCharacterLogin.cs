@@ -232,6 +232,7 @@ public sealed partial class Plugin
         // retain the longer settling window so loading is not mistaken for empty.
         var populated=TryReadReadyLoginList(out var worldEntries)&&worldEntries.Length>0;
         if(!CurrentLoginIdentification.WorldSettled(now-loginWorldStableAt,populated))return true;
+        if(CheckMissingLogin(targetContent,login,now))return true;
         var targetAvailable=false;
         foreach(var candidate in available)if(candidate.NameString==targetWorld){targetAvailable=true;break;}
         if(!targetAvailable){

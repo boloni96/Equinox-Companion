@@ -73,6 +73,7 @@ public sealed partial class Plugin
             else CaptureRegistrationScreen();
             CurrentCharacterSwitchScope(ReadCharacterLoginMode());
         }
+        UpdateMissingCharacterReview(now);
     }
 
     // Registration only reads the visible rows. A login queue can lock navigation
