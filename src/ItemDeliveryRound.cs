@@ -661,6 +661,7 @@ public sealed partial class Plugin
         }
         roundBoard=deliveryRun=deliverySelected=s.Id;
         roundObservedFingerprint=roundFingerprint;
+        roundCarrierArrival=null;
         roundLoginProof=null;
         roundLoginRecoveryLeg=-1;
         deliveryIdentityCheck=deliveryHeartbeat=default;

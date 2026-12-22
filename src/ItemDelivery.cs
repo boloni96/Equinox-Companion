@@ -207,16 +207,23 @@ public sealed partial class Plugin
         if(now>=deliveryPoll&&(deliveryWindow?.IsOpen==true||deliveryRun.Length>0||menuDelivery!=null)){deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);deliveryPoll=now.AddSeconds(deliveryRun.Length>0?2:10);}
     }
     private DateTimeOffset deliveryAccountMismatchSince;
+    private DeliveryCarrierRoute? roundCarrierArrival;
     private bool RoundServiceVerified(DeliverySession s,DeliveryLeg leg,SharedCharacter loaded,string fingerprint)
     {
         int slot=CurrentLoginServiceAccount();
         if(slot!=roundServiceSlot || slot<0 || fingerprint.Length==0)return false;
         if(fingerprint!=roundObservedFingerprint){
-            if(!deliverySwitchRequested || assignedLogin!=null || assignedLoginError.Length>0 ||
-               roundLoginProof?.Matches(s.Id,s.Index,slot,deliveryAccount==leg.FromAccount,leg.To,loaded.Id,loaded.ContentId)!=true)
-                return false;
+            bool sending=deliveryAccount==leg.FromAccount;
+            if(sending){
+                if(loaded.Id!=s.Plan.Source || loaded.Id!=leg.From || leg.Started || leg.Armed.Count!=0 ||
+                   roundCarrierArrival?.Matches(s.Id,s.Index,slot,Player.ContentId,Player.HomeWorld.RowId,Player.CurrentWorld.RowId)!=true)
+                    return false;
+                RecordTravelPrompt("Verified carrier after delivery travel",new{leg=s.Index,slot,world=Player.CurrentWorld.RowId});
+            }else if(!deliverySwitchRequested || assignedLogin!=null || assignedLoginError.Length>0 ||
+               roundLoginProof?.Matches(s.Id,s.Index,slot,sending,leg.To,loaded.Id,loaded.ContentId)!=true)return false;
             roundObservedFingerprint=fingerprint;
         }
+        roundCarrierArrival=null;
         roundLoginProof=null;
         deliveryAccountMismatchSince=default;
         return true;
@@ -226,7 +233,7 @@ public sealed partial class Plugin
     {
         if(s.Index>=s.Plan.Legs.Length)return;var leg=s.Plan.Legs[s.Index];var sending=member.AccountKey==leg.FromAccount;var cid=sending?leg.From:leg.To;var partner=DeliveryCharacter(sending?leg.To:leg.From)??throw new InvalidOperationException("Delivery partner is unavailable.");
         if(s.Plan.Round && activeRoundLeg!=s.Index){
-            roundLoginProof=null;deliveryAccountMismatchSince=default;
+            roundLoginProof=null;roundCarrierArrival=null;deliveryAccountMismatchSince=default;
             activeRoundLeg=s.Index;deliverySwitchRequested=false;deliveryTrip=deliveryTrade="";deliveryActionDeadline=now.AddMinutes(15);ResetRoundApproach();
         }
         if(s.Plan.Round && nativeWorldTrip?.Owner=="delivery-round"){
@@ -237,6 +244,7 @@ public sealed partial class Plugin
         }
         if(now>=deliveryActionDeadline)throw new InvalidOperationException("Delivery step timed out. Review travel or bags.");
         if(!Player.IsLoaded || NavigationArrivalPending(now)){
+            if(!Player.IsLoaded)roundCarrierArrival=null;
             deliveryAccountMismatchSince=default;
             deliveryNotice="Waiting for "+(DeliveryCharacter(cid)?.Name??cid)+" to finish loading.";return;
         }

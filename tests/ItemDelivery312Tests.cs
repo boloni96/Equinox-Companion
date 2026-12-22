@@ -5,6 +5,25 @@ internal static class ItemDelivery312Tests
  [ModuleInitializer] internal static void Run(){
   void Check(bool ok,string why){if(!ok)throw new Exception("Delivery: "+why);}
   var now=DateTimeOffset.Parse("2026-10-30T00:00:00Z");
+  var route=new DeliveryCarrierRoute("round",3,0,42,410,404);
+  var home=route.Arrive(42,410,410,NativeTravelStage.Login,true,true);
+  var destination=home?.Arrive(42,410,404,NativeTravelStage.WorldQueue,true,false);
+  Check(home!=null && !home.Matches("round",3,0,42,410,410) &&
+        destination?.Matches("round",3,0,42,410,404)==true,"carrier login survives home return then World Visit");
+  Check(route.Arrive(42,410,404,NativeTravelStage.Login,true,true)?.Matches("round",3,0,42,410,404)==true,
+        "verified direct carrier login");
+  Check(route.Arrive(42,410,404,NativeTravelStage.WorldQueue,true,false)==null &&
+        route.Arrive(42,410,410,NativeTravelStage.Login,true,false)==null &&
+        route.Arrive(42,410,410,NativeTravelStage.Login,false,true)==null &&
+        route.Arrive(43,410,410,NativeTravelStage.Login,true,true)==null &&
+        home?.Arrive(42,410,405,NativeTravelStage.WorldQueue,true,false)==null &&
+        home?.Arrive(42,410,404,NativeTravelStage.WorldQueue,false,false)==null,
+        "do not authorize an unverified transfer or a different character or World");
+  Check(destination!=null && !destination.Matches("other",3,0,42,410,404) &&
+        !destination.Matches("round",4,0,42,410,404) && !destination.Matches("round",3,1,42,410,404) &&
+        !destination.Matches("round",3,0,43,410,404) && !destination.Matches("round",3,0,42,411,404) &&
+        !destination.Matches("round",3,0,42,410,405),"carrier proof is bound to the round, stop, service slot, character and both Worlds");
+  Console.WriteLine("PASS verified delivery carrier login across home return and World Visit");
   var proof=new DeliveryLoginProof("round",2,1,"recipient","123");
   Check(proof.Matches("round",2,1,false,"recipient","recipient","123"),"verified assigned receiver on the original service slot");
   Check(!proof.Matches("round",2,0,false,"recipient","recipient","123") &&

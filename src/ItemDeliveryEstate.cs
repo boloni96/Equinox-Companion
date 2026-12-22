@@ -107,7 +107,11 @@ public sealed partial class Plugin
         if(Player.CurrentWorld.RowId!=world.Id)
         {
             if(!HasRecentWorldStatus(now)){deliveryNotice=WorldStatusWait(now);return false;}
+            roundCarrierArrival=null;
             if(!StartNativeWorldTravel(world.Id,"delivery-round"))throw new InvalidOperationException(nativeTravelStatus);
+            if(nativeWorldTrip is {Owner:"delivery-round"} trip && trip.Service==roundServiceSlot &&
+               leg.From==session.Plan.Source && deliveryAccount==leg.FromAccount)
+                trip.CarrierRoute=new(session.Id,session.Index,trip.Service,trip.Character,trip.Home,trip.Destination);
             deliveryNotice="Travelling to "+recipient.World;return false;
         }
         var roster=DeliveryCharacters().Select(x=>x.Character).Where(c=>c.World==recipient.World).ToArray();

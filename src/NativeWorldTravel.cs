@@ -17,6 +17,7 @@ public sealed partial class Plugin
         public required int Service;public required DateTimeOffset Started;
         public DateTimeOffset Deadline=>Started.AddMinutes(30);
         public WorldAvailability? VerifiedWorldStatus;
+        public DeliveryCarrierRoute? CarrierRoute;
         public NativeTravelStage Stage;public DateTimeOffset Next,StageAt;
         public bool NoLogin;
         public WorkflowLogoutGate LogoutGate=new();
@@ -125,6 +126,12 @@ public sealed partial class Plugin
             var loading=Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51];
             if(Player.IsLoaded&&Player.ContentId!=trip.Character)throw new InvalidOperationException("A different character loaded; no further travel was requested.");
             if(Player.IsLoaded&&NativeTravelPolicy.Arrival(trip.Character,Player.ContentId,trip.Leg,Player.CurrentWorld.RowId,loading)){
+                if(trip.Owner=="delivery-round" && trip.CarrierRoute is {} route){
+                    trip.CarrierRoute=route.Arrive(Player.ContentId,Player.HomeWorld.RowId,Player.CurrentWorld.RowId,
+                        trip.Stage,trip.TransferCommitted,trip.LoginConfirmed);
+                    if(trip.Leg==trip.Destination && deliveryRun==route.Session && activeRoundLeg==route.Leg)
+                        roundCarrierArrival=trip.CarrierRoute;
+                }
                 if(trip.Leg==trip.Destination){var following=trip.Owner=="follow";StopNativeWorldTravel("Arrived at "+WorldName(trip.Destination)+".",arrived:true);if(following)ResumeAfterConfirmedTravel();return;}
                 PrepareNativeFinalLeg(trip);
                 if(UsesWorldVisit(trip.Source,trip.Destination))SetNativeTravelStage(trip,NativeTravelStage.Gateway,"Home return complete; continuing to the requested world");

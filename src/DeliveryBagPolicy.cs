@@ -94,3 +94,23 @@ internal sealed record DeliveryLoginProof(string Session, int Leg, int Slot, str
         !sending && Slot is >= 0 and <= 15 && Slot == slot && Session == session && Leg == leg &&
         Recipient == expected && Recipient == loaded && ContentId.Length > 0 && ContentId == contentId;
 }
+
+// A visiting carrier can return home through a verified DC login and finish
+// the journey with World Visit. Keep that login scoped to the original trip.
+internal sealed record DeliveryCarrierRoute(string Session, int Leg, int Slot, ulong Character, uint Home,
+    uint Destination, bool VerifiedLogin = false)
+{
+    internal DeliveryCarrierRoute? Arrive(ulong character, uint home, uint world, NativeTravelStage stage,
+        bool committed, bool confirmedLogin)
+    {
+        if (!committed || Character == 0 || Character != character || Home == 0 || Home != home ||
+            Destination == 0 || Slot is < 0 or > 15) return null;
+        if (stage == NativeTravelStage.Login && confirmedLogin && (world == Home || world == Destination))
+            return this with { VerifiedLogin = true };
+        return stage == NativeTravelStage.WorldQueue && VerifiedLogin && world == Destination ? this : null;
+    }
+
+    internal bool Matches(string session, int leg, int slot, ulong character, uint home, uint world) =>
+        VerifiedLogin && Session == session && Leg == leg && Slot == slot &&
+        Character == character && Home == home && Destination == world;
+}
