@@ -56,7 +56,7 @@ public sealed partial class Plugin
         context=context with{CompletionObserved=itemTradeCompletion.Completed(context.Character,itemTrade.Partner,1,DateTimeOffset.UtcNow)};
         return new(context,bags,local,remote,ItemTradePlan.CanReceive(remote,bags,id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id)));
     }
-    private unsafe void StartItemTrade(bool exactReceive=false)
+    private unsafe void StartItemTrade((DeliveryTradeKey Key,bool Sending,TradeItemAmount[] Items)? delivery=null)
     {
         gilTradeNotice="";
         try{
@@ -66,13 +66,16 @@ public sealed partial class Plugin
             gilTradePrompt=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRowOrDefault(102223)?.Text.ExtractText()??"";
             if(gilTradePrompt.Length==0)throw new InvalidOperationException("Trade confirmation text unavailable.");
             PrepareTradeItemShortcutLabels();
-            if(!gilReceive&&tradeItemLabelsTask?.IsCompletedSuccessfully!=true)throw new InvalidOperationException("Loading item trade actions. Try again in a moment.");
+            var sending=delivery?.Sending??!gilReceive;
+            if(sending&&tradeItemLabelsTask?.IsCompletedSuccessfully!=true)throw new InvalidOperationException("Loading item trade actions. Try again in a moment.");
             gilSessionWorld=Player.CurrentWorld.RowId;gilSessionTerritory=Client.TerritoryType;
-            var startFrame=ReadItemTradeFrame();if(!gilReceive)ItemTradePlan.RefreshSelection(itemTradeSelection,startFrame.Bags);
-            var selected=itemTradeSelection.Select(x=>new TradeItemAmount(x.Key.Item,x.Key.Hq,x.Value)).ToArray();
-            if(!itemTrade.Start(!gilReceive,selected,startFrame,DateTimeOffset.UtcNow,exactReceive)){gilTradeNotice=itemTrade.Status;TraceGilTrade("Items start: "+itemTrade.Status);return;}
+            var startFrame=ReadItemTradeFrame();
+            // Automated manifests must remain exact and separate from the manual item picker.
+            if(delivery==null&&sending)ItemTradePlan.RefreshSelection(itemTradeSelection,startFrame.Bags);
+            var selected=delivery?.Items??itemTradeSelection.Select(x=>new TradeItemAmount(x.Key.Item,x.Key.Hq,x.Value)).ToArray();
+            if(!itemTrade.Start(sending,selected,startFrame,DateTimeOffset.UtcNow,owner:delivery?.Key)){gilTradeNotice=itemTrade.Status;TraceGilTrade("Items start: "+itemTrade.Status);return;}
             itemTradePending=null;itemTradeOwned=false;itemTradePoll=default;itemTradeCompletion.Clear();
-            TraceGilTrade($"Items: {(gilReceive?"receive":"send")} with {gilPartnerName} @ {WorldName(gilPartnerWorld)}");
+            TraceGilTrade($"Items: {(sending?"send":"receive")} with {gilPartnerName} @ {WorldName(gilPartnerWorld)}");
         }catch(Exception e){gilTradeNotice=e.Message;}
     }
     private unsafe void CancelOwnedItemTrade()
@@ -178,12 +181,15 @@ public sealed partial class Plugin
     {
         if(!itemTrade.Running||now<itemTradePoll)return;itemTradePoll=now.AddMilliseconds(150);
         try{
-            if(!config.EnableGilTrader||!gilTraderWindow.IsOpen&&!minimizedLaunchers.Contains("Gil Trader")){StopItemTrade("Trader closed or disabled.");return;}
+            if(!itemTrade.CanContinue(config.EnableGilTrader,gilTraderWindow.IsOpen||minimizedLaunchers.Contains("Gil Trader"),
+                new(deliveryRun,deliveryTrade))){
+                StopItemTrade(itemTrade.DeliveryOwned?"Delivery attempt ended or Trader disabled.":"Trader closed or disabled.");return;
+            }
             var frame=ReadItemTradeFrame();var f=frame.Context;
             if(f.TradeOpen&&f.Character==itemTrade.Character&&f.TradePartner==itemTrade.Partner)itemTradeOwned=true;
             if(itemTradePending!=null){TickItemOffer(frame,now);return;}
             var trades=itemTrade.Trades;var action=itemTrade.Step(frame,now);
-            if(trades!=itemTrade.Trades){RequestStorageRefresh();if(itemTrade.Sending){itemTradeSelection.Clear();foreach(var remaining in itemTrade.Remaining)itemTradeSelection[remaining.Key]=remaining.Quantity;}itemTradeCompletion.Clear();TraceGilTrade($"Items: {itemTrade.Done} confirmed in {itemTrade.Trades} trades");itemTradeBagRefresh=default;}
+            if(trades!=itemTrade.Trades){RequestStorageRefresh();if(itemTrade.Sending&&!itemTrade.Owner.HasValue){itemTradeSelection.Clear();foreach(var remaining in itemTrade.Remaining)itemTradeSelection[remaining.Key]=remaining.Quantity;}itemTradeCompletion.Clear();TraceGilTrade($"Items: {itemTrade.Done} confirmed in {itemTrade.Trades} trades");itemTradeBagRefresh=default;}
             var inv=InventoryManager.Instance();if(action!=ItemTradeAction.None&&inv==null)throw new InvalidOperationException("Trade manager unavailable.");
             switch(action){
                 case ItemTradeAction.Request:

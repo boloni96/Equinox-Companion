@@ -9,6 +9,22 @@ internal static class ItemTrade292Tests
   var bags=Enumerable.Range(0,6).Select(i=>new TradeBagSlot(0,i,(uint)(100+i),false,20,99,true)).Append(new(0,6,100,true,15,99,true)).Append(new(0,7,200,false,1,1,false)).ToArray();
   var initial=new ItemTradeFrame(context,bags,[],[],true);
   var wants=Enumerable.Range(100,6).Select(i=>new TradeItemAmount((uint)i,false,5)).ToArray();
+  var key=new DeliveryTradeKey("round","round:3:0");
+  var automated=new ItemTradeRun();
+  Check("delivery sender works with both panels closed",automated.Start(true,wants,initial,t,owner:key)&&
+    automated.DeliveryOwned&&automated.CanContinue(true,false,key)&&automated.Step(initial,t)==ItemTradeAction.Request);
+  Check("delivery stops on disable, session change or retry even with panel open",
+    !automated.CanContinue(false,true,key)&&!automated.CanContinue(true,true,key with{Run="other"})&&
+    !automated.CanContinue(true,true,key with{Attempt="round:3:1"})&&!automated.CanContinue(true,false,default));
+  automated.Stop("explicit stop");
+  Check("manual trade cannot inherit delivery permissions",!automated.DeliveryOwned&&
+    automated.Start(true,wants,initial,t)&&!automated.CanContinue(true,false,key)&&automated.CanContinue(true,true,key));
+  automated.Stop("close");
+  Check("background receiver requires manifest",!automated.Start(false,[],initial,t,owner:key));
+  Check("receiver works with panels closed",automated.Start(false,wants,initial,t,owner:key)&&automated.CanContinue(true,false,key));
+  var unexpected=initial with{Context=context with{TradeOpen=true,TradePartner=22,LocalState=3,RemoteState=4},Remote=[new(100,false,6)]};
+  automated.Step(unexpected,t);automated.Step(unexpected,t.AddSeconds(1));
+  Check("background receiver rejects unexpected quantity",!automated.Running);
   var batch=ItemTradePlan.Next(wants,bags);Check("batch max five source stacks",batch.Length==5&&batch.All(x=>x.Quantity==5));
   Check("HQ is separate",ItemTradePlan.Next([new(100,true,5)],bags).Single().Source.Hq);
   var rejected=false;try{ItemTradePlan.Next([new(200,false,1)],bags);}catch(InvalidOperationException){rejected=true;}Check("untradable copies excluded",rejected);

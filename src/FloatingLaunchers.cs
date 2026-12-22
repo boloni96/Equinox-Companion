@@ -53,7 +53,7 @@ public sealed partial class Plugin
     {
         var now=ImGui.GetTime();
         if(pendingLauncher==name && now-launcherClickAt<=ImGui.GetIO().MouseDoubleClickTime)
-        { pendingLauncher=null; minimizedLaunchers.Remove(name); if(name=="Gil Trader")StopGilTrade("Gil Trader closed."); }
+        { pendingLauncher=null; minimizedLaunchers.Remove(name); if(name=="Gil Trader")CloseGilTraderPanel(); }
         else { pendingLauncher=name; launcherClickAt=now; }
     }
     private FloatingLauncherOptions LauncherOptions(string name, int index)

@@ -2,11 +2,18 @@ namespace EquinoxCompanion;
 internal enum ItemTradeAction { None,Request,AddItem,LockOffer,Confirm }
 internal enum ItemTradeStage { Stopped,Waiting,Opening,Filling,Locking,Confirming,Settling,Between,Complete }
 internal sealed record ItemTradeFrame(GilTradeFrame Context,TradeBagSlot[] Bags,TradeItemAmount[] Local,TradeItemAmount[] Remote,bool CanReceive);
+internal readonly record struct DeliveryTradeKey(string Run,string Attempt);
 internal sealed class ItemTradeRun
 {
     internal ItemTradeStage Stage{get;private set;}
     internal bool Running=>Stage is not (ItemTradeStage.Stopped or ItemTradeStage.Complete);
     internal bool Sending{get;private set;}
+    internal DeliveryTradeKey? Owner{get;private set;}
+    internal bool DeliveryOwned=>Running && Owner.HasValue;
+    // Manual trades stop when their panel closes. An automated trade belongs to
+    // one delivery attempt, even if a manual panel is also open.
+    internal bool CanContinue(bool enabled,bool panelAvailable,DeliveryTradeKey current)=>
+        enabled && Running && (Owner is {} owner ? owner==current : panelAvailable);
     internal ulong Character{get;private set;}
     internal uint Partner{get;private set;}
     internal int Trades{get;private set;}
@@ -21,9 +28,14 @@ internal sealed class ItemTradeRun
     private int submitted;
     private bool completion,confirmed,restrictedReceive;
     private DateTimeOffset started,stageAt,offerAt;
-    internal bool Start(bool send,TradeItemAmount[] items,ItemTradeFrame frame,DateTimeOffset now,bool exactReceive=false)
+    internal bool Start(bool send,TradeItemAmount[] items,ItemTradeFrame frame,DateTimeOffset now,bool exactReceive=false,DeliveryTradeKey? owner=null)
     {
         if(Running)return false;var f=frame.Context;
+        Owner=null;
+        if(owner is {} key){
+            if(string.IsNullOrEmpty(key.Run)||string.IsNullOrEmpty(key.Attempt)){Status="No active delivery attempt.";return false;}
+            exactReceive=!send;
+        }
         if(f.Character==0||!f.Ready||!f.PartnerNearby||f.PartnerEntity==0){Status="Stand beside the selected player before starting.";return false;}
         if(f.TradeOpen||f.OtherDialog||f.Confirmation){Status="Close the existing trade or dialog first.";return false;}
         try{
@@ -31,7 +43,7 @@ internal sealed class ItemTradeRun
             if((send||exactReceive)&&(Remaining.Length==0||Remaining.Any(x=>x.Quantity<=0)))throw new InvalidOperationException("Select items and quantities first.");
             if(send)ItemTradePlan.Next(Remaining,frame.Bags);
         }catch(Exception e){Status=e.Message;return false;}
-        restrictedReceive=!send&&exactReceive;Sending=send;Character=f.Character;Partner=f.PartnerEntity;wallet=f.Wallet;before=ItemTradePlan.BagCounts(frame.Bags);
+        Owner=owner;restrictedReceive=!send&&exactReceive;Sending=send;Character=f.Character;Partner=f.PartnerEntity;wallet=f.Wallet;before=ItemTradePlan.BagCounts(frame.Bags);
         started=now;Done=Trades=0;Offer=[];batch=[];NextItem=null;submitted=0;completion=confirmed=false;
         Move(ItemTradeStage.Waiting,now,send?"Ready to send items.":"Waiting for items from your selected player…");return true;
     }

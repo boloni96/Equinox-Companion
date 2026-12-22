@@ -25,7 +25,7 @@ public sealed partial class Plugin
         public override void OnClose()=>p.MeasureWindow(WindowName,OnCloseMeasured,"OnClose");
         private void OnCloseMeasured()
         {
-            if (!p.minimizedLaunchers.Contains("Gil Trader")) p.StopGilTrade("Gil & Item Trader closed.");
+            if (!p.minimizedLaunchers.Contains("Gil Trader")) p.CloseGilTraderPanel();
         }
         public override void PostDraw()=>p.MeasureWindow(WindowName,PostDrawMeasured,"PostDraw");
         private void PostDrawMeasured() => HandleNativeCollapse(this, () => p.MinimizeLauncher("Gil Trader"));
@@ -49,6 +49,10 @@ public sealed partial class Plugin
         gilTradeCompletion.Clear();
         if (gilTraderCommand) Commands.RemoveHandler("/eqtrade");
     }
+    private void CloseGilTraderPanel()
+    {
+        if(!itemTrade.DeliveryOwned)StopGilTrade("Gil & Item Trader closed.");
+    }
     private void OpenGilTrader() { if(!RequireOptionalTool("Gil Trader"))return; gilTraderWindow.IsOpen = true; minimizedLaunchers.Remove("Gil Trader"); }
     private void SetGilTraderEnabled(bool enabled)
     {
@@ -60,6 +64,11 @@ public sealed partial class Plugin
     private unsafe void DrawGilTrader()
     {
         if (!config.EnableGilTrader) return;
+        if(itemTrade.DeliveryOwned){
+            DrawDeliveryTradeStatus();
+            if(ImGui.Button("Stop trade"))StopItemTrade("Trade stopped by you.");
+            return;
+        }
         ImGui.BeginDisabled(TraderRunning);
         var mode=gilItemsMode?1:0;ImGui.SetNextItemWidth(-1);if(ImGui.Combo("##TraderMode",ref mode,"Gil\0Items\0")){gilItemsMode=mode==1;gilTradeNotice="";if(gilItemsMode)PrepareTradeItemShortcutLabels();}
         ImGui.SetNextItemWidth(-1);
