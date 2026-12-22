@@ -98,8 +98,19 @@ public sealed partial class Plugin
 
     private void DrawWorkshopKits(WorkshopQueueSave queue)
     {
-        if(ImGui.Button("Add missing submarines…",new Vector2(-1,0))){
-            kitRefresh=default;workshopExcludedSlots.Clear();ImGui.OpenPopup("Missing submarines");
+        bool plan=false;
+        if(ImGui.BeginTable("SubmarineKitActions",2,ImGuiTableFlags.SizingStretchSame)){
+            ImGui.TableNextColumn();
+            plan=ImGui.Button("Add missing submarines…",new Vector2(-1,0));
+            ImGui.TableNextColumn();
+            ImGui.BeginDisabled(!CanOpenKitDelivery);
+            if(ImGui.Button("Add to Item Delivery…",new Vector2(-1,0)))OpenKitDelivery(true);
+            ImGui.EndDisabled();
+            ImGui.EndTable();
+        }
+        if(plan){
+            kitRefresh=default;workshopExcludedSlots.Clear();workshopKitOwner=Player.ContentId;workshopKitPairing=config.PairingKey;
+            ImGui.OpenPopup("Missing submarines");
         }
         if(!ImGui.BeginPopup("Missing submarines"))return;
         try{
@@ -127,9 +138,9 @@ public sealed partial class Plugin
                 ImGui.BeginChild("KitSlots",new Vector2(width,ImGui.GetTextLineHeightWithSpacing()*11),true);
                 foreach(var slot in slots){
                     var key=(slot.Fc,slot.Number);
-                    bool include=slot.Missing.Length>0 && !workshopExcludedSlots.Contains(key);
+                    bool include=!slot.Supplied && !workshopExcludedSlots.Contains(key);
                     ImGui.PushID(slot.Fc+"/"+slot.Number);
-                    ImGui.BeginDisabled(slot.Missing.Length==0);
+                    ImGui.BeginDisabled(slot.Supplied);
                     if(ImGui.Checkbox($"{slot.Company} · slot {slot.Number}##include",ref include)){
                         if(include)workshopExcludedSlots.Remove(key);else workshopExcludedSlots.Add(key);
                     }
@@ -159,6 +170,11 @@ public sealed partial class Plugin
                         workshopArtisanPreview=null;workshopArtisanNotice="";added=true;
                     });
                     if(added)ImGui.CloseCurrentPopup();
+                }
+                ImGui.EndDisabled();
+                ImGui.BeginDisabled(!CanOpenKitDelivery || !selected.Any(s=>!s.Supplied));
+                if(ImGui.Button("Add selection to Item Delivery…",new Vector2(width,0))){
+                    OpenKitDelivery(true);ImGui.CloseCurrentPopup();
                 }
                 ImGui.EndDisabled();
                 if(ImGui.SmallButton("Close"))ImGui.CloseCurrentPopup();

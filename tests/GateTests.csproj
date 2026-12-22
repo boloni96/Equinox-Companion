@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
  <ItemGroup><Compile Include="../src/MissingCharacterPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/DeliveryBagPolicy.cs" /></ItemGroup>
- <ItemGroup><Compile Include="../src/SubmarineKits.cs" /><Compile Include="../src/ArtisanHandoff.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../src/SubmarineKits.cs" /><Compile Include="../src/SubmarineDelivery.cs" /><Compile Include="../src/ArtisanHandoff.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureSyncPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/GatheringHandoff.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureBellPolicy.cs" /></ItemGroup>

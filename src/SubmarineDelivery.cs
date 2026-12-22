@@ -1,0 +1,110 @@
+using K=EquinoxCompanion.SubmarineKits;
+
+namespace EquinoxCompanion;
+
+// A supply round is a set of bag targets. Journal subtracts the live counts
+// once, on the receiving client, before either side starts the trade.
+internal static class SubmarineDelivery
+{
+    internal sealed record Contact(SharedCharacter Character,string Account,string AccountLabel)
+    {
+        internal string Id=>Character.Id;
+        internal string Label=>Character.Name+" @ "+Character.World;
+        internal bool Synced=>Id.Length>0 && Character.AccountId.Length>0 && Character.GameAccountKey.Length>0 &&
+            Character.ContentId.Length>0 && Character.ContentId!="0";
+        internal bool SameService(Contact other)=>Account==other.Account ||
+            Character.GameAccountKey.Length>0 && Character.GameAccountKey==other.Character.GameAccountKey;
+        internal bool Floater=>SharedCharacterGrouping.Group(Character)=="Floaters";
+    }
+
+    internal sealed record Target(Contact? Receiver,string Company,string Fc,int[] Slots,bool Verified,bool Registration,
+        DeliveryItem[] Goal,DeliveryItem[] Missing)
+    {
+        internal bool NeedsVisit=>Slots.Length>0 && Missing.Length>0;
+        internal bool Available=>Receiver is {Synced:true} person && person.Character.FcMember!=false &&
+            person.Character.FcId==Fc;
+        internal DeliveryRoundStop Stop(bool checkEstate)=>new(Receiver!.Id,Goal,checkEstate && Receiver.Floater);
+    }
+
+    internal static Contact[] Contacts(SharedRoster roster)=>roster.People
+        .SelectMany(p=>p.Characters.Select(c=>new Contact(c,p.Id+"/"+c.AccountId,p.Name+" / "+c.Account)))
+        .GroupBy(c=>c.Id).Where(g=>g.Count()==1).Select(g=>g.Single()).ToArray();
+
+    internal static DeliveryItem[] Sum(IEnumerable<DeliveryItem> items)=>items.GroupBy(i=>i.ItemId)
+        .OrderBy(g=>g.Key).Select(g=>new DeliveryItem(g.Key,false,g.Sum(i=>i.Quantity))).ToArray();
+
+    internal static Target[] Targets(IEnumerable<K.Slot> slots,Contact[] contacts,
+        HashSet<(string Fc,int Number)> excluded)
+    {
+        var byId=contacts.ToDictionary(c=>c.Id);
+        var rows=new List<Target>();
+        foreach(var group in slots.DistinctBy(s=>(s.Fc,s.Number)).GroupBy(s=>(s.Fc,Owner:s.Holder?.Owner??""))){
+            var first=group.First();
+            List<DeliveryItem> goal=[],missing=[];
+            List<int> pending=[];
+            foreach(var slot in group){
+                bool selected=!excluded.Contains((slot.Fc,slot.Number));
+                if(selected && !slot.Supplied)pending.Add(slot.Number);
+                void Add(uint id,int count,int shortage){
+                    // Keep parts already assigned to another slot in this bag. Never
+                    // use a second slot's three credits again for the third slot.
+                    var amount=selected?count:count-shortage;
+                    if(amount>0)goal.Add(new(id,false,amount));
+                    if(selected && shortage>0)missing.Add(new(id,false,shortage));
+                }
+                foreach(var part in new[]{K.Hull,K.Stern,K.Bow,slot.Upgrade?K.Unkiu:K.Shark})
+                    Add(part,1,slot.Missing.Contains(part)?1:0);
+                Add(K.Credit,slot.Cost,slot.CreditsMissing);
+            }
+            rows.Add(new(byId.GetValueOrDefault(group.Key.Owner),first.Company,first.Fc,pending.ToArray(),
+                first.Known,first.Holder?.Registration==true,Sum(goal),Sum(missing)));
+        }
+        return rows.ToArray();
+    }
+
+    // A second carrier can receive the combined shortage for characters on the
+    // crafter's own account. Its own workshop stock stays allocated to its FC.
+    internal static DeliveryItem[] LoadForRelay(Target[] recipients,Target? relayKit)
+    {
+        var need=Sum(recipients.SelectMany(r=>r.Missing));
+        return need.Select(i=>i with{Quantity=i.Quantity+
+            (relayKit?.Goal.FirstOrDefault(x=>x.ItemId==i.ItemId)?.Quantity??0)}).ToArray();
+    }
+
+    internal static DeliveryRoundStop[] Plan(Contact source,Target[] selected,Contact? relay,Target[] all,
+        bool checkEstate,Func<string,TradeItemKey,int?> onHand)
+    {
+        if(!source.Synced)throw new InvalidOperationException("Sync the carrier and its service account first.");
+        if(selected.Length==0)return [];
+        if(selected.Any(t=>!t.Available || t.Receiver!.Id==source.Id || !t.NeedsVisit) ||
+            selected.Select(t=>t.Receiver!.Id).Distinct().Count()!=selected.Length ||
+            selected.Select(t=>t.Receiver!.Account).Distinct().Count()!=1)
+            throw new InvalidOperationException("Review the receiving account and character assignments.");
+        DeliveryRoundStop[] stops;
+        if(selected.Any(t=>t.Receiver!.SameService(source))){
+            if(relay==null || !relay.Synced || relay.SameService(source) ||
+               selected.Any(t=>!t.Receiver!.SameService(source) || relay.SameService(t.Receiver)))
+                throw new InvalidOperationException("Choose a carrier on another service account.");
+            var own=all.FirstOrDefault(t=>t.Receiver?.Id==relay.Id);
+            stops=[new(relay.Id,LoadForRelay(selected,own),false)];
+        }else{
+            if(relay!=null)throw new InvalidOperationException("Review the new receiving account.");
+            stops=selected.Select(t=>t.Stop(checkEstate)).ToArray();
+        }
+        return DeliveryRoundStop.Visits(stops,true,onHand);
+    }
+
+    internal static bool Matches(DeliveryRoundStop[] a,DeliveryRoundStop[] b)=>a.Length==b.Length &&
+        a.Zip(b).All(pair=>pair.First.Recipient==pair.Second.Recipient &&
+            pair.First.CheckEstate==pair.Second.CheckEstate && pair.First.Items.SequenceEqual(pair.Second.Items));
+
+    internal static DeliveryItem[] Shortages(DeliveryRoundStop[] stops,Func<string,TradeItemKey,int?> onHand,
+        Dictionary<TradeItemKey,int> available,DeliveryItem[] reserve)
+    {
+        var amounts=Sum(stops.SelectMany(stop=>stop.Items.Select(i=>i with{
+            Quantity=DeliverySupplyTotal.Missing(i.Quantity,onHand(stop.Recipient,new(i.ItemId,false)))??0})));
+        return amounts.Where(i=>i.Quantity>0).Select(i=>i with{Quantity=i.Quantity+
+            (reserve.FirstOrDefault(r=>r.ItemId==i.ItemId)?.Quantity??0)-available.GetValueOrDefault(new(i.ItemId,false))})
+            .Where(i=>i.Quantity>0).ToArray();
+    }
+}

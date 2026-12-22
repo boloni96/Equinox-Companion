@@ -321,10 +321,7 @@ public sealed partial class Plugin
                         stops=DeliveryRoundStop.Visits(selectedStops,true,RoundOnHand);
                     }
                     if(stops.Length>0){
-                        CheckRoundClient();
-                        roundAction = "create";
-                        DeliveryPost(new {type="createSupplyRound", supplyProtocol=1, plan=new {source=current.Id, stops, topUp=roundTopUp}, clientId=deliveryClientId,
-                            accountKey=account, fingerprint=roundFingerprint, characterId=current.Id, contentId=current.ContentId});
+                        StartSupplyRound(current,stops,roundTopUp);
                     }else deliveryNotice="All selected recipients are stocked. No delivery started.";
                 }
             }else{
@@ -334,6 +331,16 @@ public sealed partial class Plugin
             }
         }catch(Exception e){ImGui.TextWrapped(e.Message);}
         ImGui.EndDisabled();
+    }
+
+    private void StartSupplyRound(SharedCharacter current,DeliveryRoundStop[] stops,bool topUp,bool kits=false)
+    {
+        if(DeliveryWriting || deliveryRun.Length!=0 || menuDelivery!=null || roundAction.Length!=0)
+            throw new InvalidOperationException("Finish the active delivery first.");
+        CheckRoundClient();
+        roundAction=kits?"createKits":"create";
+        DeliveryPost(new {type="createSupplyRound", supplyProtocol=1, plan=new {source=current.Id, stops, topUp}, clientId=deliveryClientId,
+            accountKey=CurrentDeliveryAccount(), fingerprint=roundFingerprint, characterId=current.Id, contentId=current.ContentId});
     }
 
     private DeliveryItem[] RoundItems(SharedCharacter c)=>ParseDeliveryItems(SharedCharacterGrouping.Group(c) switch{
@@ -404,7 +411,8 @@ public sealed partial class Plugin
         return missing.Count==0?source+" · stocked":source+" · need "+string.Join(", ",missing);
     }
 
-    private void DrawDeliveryTotals(IEnumerable<(string Recipient,DeliveryItem[] Items,bool UncheckedTarget)> rows,bool carrier)
+    private void DrawDeliveryTotals(IEnumerable<(string Recipient,DeliveryItem[] Items,bool UncheckedTarget)> rows,bool carrier,
+        DeliveryItem[]? kitReserve=null)
     {
         RefreshRoundStock();
         var totals=new Dictionary<TradeItemKey,DeliverySupplyTotal>();
@@ -423,6 +431,7 @@ public sealed partial class Plugin
             string stock="";
             if(carrier && roundStock!=null){
                 if(!roundReserved.TryGetValue(key.Item,out int reserve))roundReserved[key.Item]=reserve=GardenDeliveryReserve(key.Item);
+                reserve+=kitReserve?.FirstOrDefault(i=>i.ItemId==key.Item)?.Quantity??0;
                 int have=roundStock.GetValueOrDefault(key);
                 int available=Math.Max(0,have-reserve);
                 string result=available>=t.Maximum?(t.Estimated?"Covers estimate":"Enough for all"):
@@ -561,7 +570,8 @@ public sealed partial class Plugin
             }
         }
         if(s.Index<s.Plan.Legs.Length)
-            DrawDeliveryTotals(s.Plan.Legs.Skip(s.Index).Select(l=>(l.To,l.TopUp&&!l.Checked?l.Requested??l.Items:l.Items,l.TopUp&&!l.Checked)),CurrentSharedCharacter()?.Id==s.Plan.Source);
+            DrawDeliveryTotals(s.Plan.Legs.Skip(s.Index).Select(l=>(l.To,l.TopUp&&!l.Checked?l.Requested??l.Items:l.Items,l.TopUp&&!l.Checked)),CurrentSharedCharacter()?.Id==s.Plan.Source,
+                kitShipment?.Session==s.Id?kitShipment.Reserve:null);
         if (s.Reason is {Length:>0} && s.Status is "paused" or "stopped") ImGui.TextWrapped(s.Reason);
         if (s.Status is "complete" or "stopped") return;
         ImGui.BeginDisabled(DeliveryWriting);
@@ -653,12 +663,17 @@ public sealed partial class Plugin
             }
             menuDelivery=null;
         }
+        bool kits=roundAction=="createKits";
         roundAction="";
         if(reply.Session is not {Plan.Round:true} s || !s.Members.TryGetValue(deliveryClientId,out var member))
         {
             if(reply.Error.Contains("Unknown delivery action") || reply.Error.Contains("Delivery not found"))
                 deliveryNotice="Deploy Journal 7.11.311 or later to enable shared account rounds.";
             return;
+        }
+        if(kits && kitDraft?.Pending is {} pending){
+            kitShipment=pending with{Session=s.Id};
+            kitDraft=null;
         }
         roundBoard=deliveryRun=deliverySelected=s.Id;
         roundObservedFingerprint=roundFingerprint;

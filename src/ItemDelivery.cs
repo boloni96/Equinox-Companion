@@ -52,6 +52,14 @@ public sealed partial class Plugin
     {
         if(!config.SyncEnabled||config.PairingKey.Length!=64){ImGui.TextWrapped("Pair both clients with the same Journal first.");return;}
         if(itemTrade.DeliveryOwned)DrawDeliveryTradeStatus();
+        if(deliveryRun.Length==0 && menuDelivery==null && Player.IsLoaded){
+            if(kitDraft==null && !DeliveryWriting && ImGui.SmallButton("Deliver submarine kits…"))OpenKitDelivery(false);
+            if(kitDraft is {} draft){
+                DrawKitDelivery(draft);
+                if(deliveryNotice.Length>0)ImGui.TextWrapped(deliveryNotice);
+                return;
+            }
+        }
         DrawDeliveryRound();
         if(!itemTrade.DeliveryOwned&&deliveryNotice.Length>0)ImGui.TextWrapped(deliveryNotice);
         if(deliveryRun.Length>0 && roundBoard==deliveryRun)return;
@@ -318,7 +326,14 @@ public sealed partial class Plugin
             }
         }
         if(sending&&deliveryTrade!=trade){
-            foreach(var i in leg.Items){var have=bags.Where(b=>b.Item==i.ItemId&&b.Hq==i.Hq&&b.Tradable).Sum(b=>b.Quantity);var reserve=cid==s.Plan.Source?GardenDeliveryReserve(i.ItemId):0;if(have-reserve<i.Quantity)throw new InvalidOperationException($"Put {i.Quantity+reserve} × {SearchItemName(i.ItemId)} in bags first ({reserve} reserved for this character's garden plans).");}
+            var kits=kitShipment?.Session==s.Id?kitShipment:null;
+            if(kits!=null && !leg.Started && leg.Attempt==0 && !KitShipmentReady(kits,leg))return;
+            foreach(var i in leg.Items){
+                var have=bags.Where(b=>b.Item==i.ItemId&&b.Hq==i.Hq&&b.Tradable).Sum(b=>b.Quantity);
+                var reserve=cid==s.Plan.Source?GardenDeliveryReserve(i.ItemId):0;
+                reserve+=kits?.Reserve.FirstOrDefault(x=>x.ItemId==i.ItemId)?.Quantity??0;
+                if(have-reserve<i.Quantity)throw new InvalidOperationException($"Put {i.Quantity+reserve} × {SearchItemName(i.ItemId)} in bags first ({reserve} reserved on this character).");
+            }
         }
         EnsureBidWorlds();
         var home=bidWorlds!.FirstOrDefault(w=>w.Name==partner.World);if(home.Id==0)throw new InvalidOperationException("Partner home world unavailable.");
