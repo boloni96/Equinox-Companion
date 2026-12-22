@@ -83,6 +83,17 @@ public sealed partial class Plugin
     private bool workshopArtisanSkipsStock=true;
     private bool workshopClearRequested,workshopOptionsRequested;
     private bool WorkshopUiBusy=>workshopCombinedStage!=0||workshopRunning||retrievalRun.Running||craftingWithdrawalPending||organizeRunning||chestRunning||gearRouting||armoireRunning||workshopWithdrawalPending;
+    private void ClearCompletedWorkshopProjects(WorkshopQueueSave q,int? row=null)
+    {
+        if(WorkshopUiBusy || !Player.IsLoaded || q.Character!=Player.ContentId)return;
+        var removed=WorkshopPolicy.ClearCompleted(q,row);
+        if(removed==0)return;
+        workshopPreparation=workshopArtisanPreview=null;
+        workshopPreparationOutputs=[];workshopNqWithdraw=[];workshopHqWithdraw=[];
+        workshopPreparationNotice=workshopArtisanNotice="";workshopRetryAt=default;
+        workshopStatus=removed==1?"Cleared 1 completed project.":$"Cleared {removed} completed projects.";
+        SaveConfiguration();
+    }
     private void ClearWorkshopQueue(WorkshopQueueSave q)
     {
         WorkshopPolicy.Clear(q,0,"");
@@ -95,6 +106,18 @@ public sealed partial class Plugin
         if(!Player.IsLoaded){ImGui.TextWrapped("Log in to view this character's queue.");return;}
         var q=WorkshopSaved();var total=q.Items.Sum(e=>e.Quantity);
         ImGui.TextUnformatted($"{q.Completed}/{total} collected · {Math.Max(0,total-q.Completed)} remaining");
+        if(q.Completed>0){
+            SameLineIfFits(ButtonWidth("Clear completed"));
+            ImGui.BeginDisabled(WorkshopUiBusy);
+            if(ImGui.SmallButton("Clear completed")){
+                ClearCompletedWorkshopProjects(q);
+                total=q.Items.Sum(e=>e.Quantity);
+            }
+            if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(WorkshopUiBusy?
+                "Finish the active workshop or storage task first.":
+                "Remove collected copies from this character's queue. Keep unfinished copies and pending transfers.");
+            ImGui.EndDisabled();
+        }
         var status=workshopStatus.Length>85?workshopStatus[..82]+"…":workshopStatus;
         ImGui.TextUnformatted(status);if(ImGui.IsItemHovered())ImGui.SetTooltip(workshopStatus);
         // Fixed controls stay outside the scrolling content and confirmation is rendered outside disabled scopes.
@@ -124,7 +147,7 @@ public sealed partial class Plugin
             var manual=config.WorkshopManualDelivery;
             if(ImGui.Checkbox("Complete turn-ins I click in game",ref manual)){config.WorkshopManualDelivery=manual;if(manual)config.EnableWorkshop=true;SaveConfiguration();if(!manual){if(workshopRunning&&workshopSingleDelivery)StopWorkshop("Manual assistance disabled.");else if(!workshopRunning)PauseWorkshop(false);}}
             ImGui.TextWrapped("Click a material in the game to deliver one full NQ or HQ set, including its confirmations. No queue required.");
-            ImGui.BeginDisabled(WorkshopUiBusy||total==0&&q.PendingCollection==0&&q.ReadyToCollect==0);
+            ImGui.BeginDisabled(WorkshopUiBusy||total==0&&q.PendingCollection==0&&q.ReadyToCollect==0&&q.PendingDeposit==0);
             if(ImGui.MenuItem("Clear queue…"))workshopClearRequested=true;
             ImGui.EndDisabled();
             ImGui.EndPopup();
@@ -163,10 +186,13 @@ public sealed partial class Plugin
             foreach(var project in retrievalCatalog.Projects.Values.Where(p=>p.Name.Contains(workshopSearch,StringComparison.OrdinalIgnoreCase)).OrderBy(p=>p.Name).Take(100))if(ImGui.Selectable(project.Name+"##"+project.Sequence))RetrievalTry(()=>AddWorkshopProjects([new(project.ItemId,project.Name,workshopAddQuantity)]));
             ImGui.EndChild();
         }
-        if(q.Items.Length==0){ImGui.TextDisabled("Queue empty · add a set, list, or search result.");return;}
+        if(q.Items.Length==0){
+            ImGui.TextDisabled(q.PendingDeposit!=0?"Finished part awaiting FC chest deposit.":"Queue empty · add a set, list, or search result.");
+            return;
+        }
         if(ImGui.BeginTable("WorkshopQueueRows", 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV)){
             ImGui.TableSetupColumn("Project");ImGui.TableSetupColumn("Done");ImGui.TableSetupColumn("Left");ImGui.TableSetupColumn("##Remove");ImGui.TableHeadersRow();
-            var previous=0;var edited=-1;var requested=0;
+            var previous=0;var edited=-1;var requested=0;var clearRow=-1;
             for(var i=0;i<q.Items.Length;i++){
                 var entry=q.Items[i];var done=Math.Clamp(q.Completed-previous,0,entry.Quantity);previous+=entry.Quantity;
                 var left=entry.Quantity-done;var minimum=WorkshopPolicy.MinimumRemaining(q,i);
@@ -174,13 +200,18 @@ public sealed partial class Plugin
                 ImGui.TableNextColumn();ImGui.TextUnformatted(done.ToString());ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);
                 if(ImGui.InputInt("##Remaining",ref left,0,0,"%d",ImGuiInputTextFlags.EnterReturnsTrue)){edited=i;requested=Math.Max(minimum,left);}
                 if(ImGui.IsItemHovered())ImGui.SetTooltip("Remaining copies · type a quantity and press Enter. Completed copies are kept.");
-                ImGui.TableNextColumn();ImGui.BeginDisabled(entry.Quantity==done||minimum>0);
-                if(ImGui.SmallButton("X")){edited=i;requested=0;}
-                if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(minimum>0?"Collect the pending part first.":"Remove remaining copies of this part. Completed copies are kept.");
+                ImGui.TableNextColumn();ImGui.BeginDisabled(minimum>0);
+                if(ImGui.SmallButton("X")){
+                    if(entry.Quantity==done)clearRow=i;
+                    else{edited=i;requested=0;}
+                }
+                if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(minimum>0?"Collect the pending part first.":
+                    entry.Quantity==done?"Clear this completed row.":"Remove remaining copies of this part. Completed copies are kept.");
                 ImGui.EndDisabled();ImGui.PopID();
             }
             ImGui.EndTable();
-            if(edited>=0)RetrievalTry(()=>{
+            if(clearRow>=0)ClearCompletedWorkshopProjects(q,clearRow);
+            else if(edited>=0)RetrievalTry(()=>{
                 WorkshopPolicy.EditRemaining(q,edited,requested);SaveConfiguration();
                 workshopPreparation=null;workshopNqWithdraw=[];workshopHqWithdraw=[];workshopPreparationNotice="";
                 workshopStatus="Queue updated. The in-game project is unchanged.";

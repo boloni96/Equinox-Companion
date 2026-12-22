@@ -190,11 +190,15 @@ public sealed partial class Plugin
         FleetAttention Attention(SharedCharacter c){
             var rights=FleetOperator(c);
             var chest = FleetChestStock(c, index, DisplayFleetAccess(c));
-            if (!rights.Voyages) return new(0,"Submarine operator unavailable") { Chest = chest };
             var cache=index.FleetCache(c);
             direct.TryGetValue(c.FcId,out var fleet);if(c.FcMember==false)fleet=null;
             supplies.TryGetValue(c.Id,out var supplied);
-            return SubmarineAttention.Evaluate(fleet?.Submarines.Select(x=>x.ReturnTime).ToArray()??cache?.Data.Submarines.Select(x=>x.ReturnTime).ToArray()??[],fleet?.Submarines.Select(x=>x.NeedsRepair).ToArray()??[],SubmarineSupplyStatus.Select(c.FcId,supplied,caches.GetValueOrDefault(c.Id)),rights.Registration ? fleet?.Slots ?? cache?.Data.Slots : null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve,chest) with { Chest = chest };
+            var status=SubmarineAttention.Evaluate(
+                fleet?.Submarines.Select(x=>x.ReturnTime).ToArray()??cache?.Data.Submarines.Select(x=>x.ReturnTime).ToArray()??[],
+                fleet?.Submarines.Select(x=>x.NeedsRepair).ToArray()??[],
+                SubmarineSupplyStatus.Select(c.FcId,supplied,caches.GetValueOrDefault(c.Id)),
+                fleet?.Slots??cache?.Data.Slots,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve,chest);
+            return status.ForOperator(rights) with { Chest = chest };
         }
         var attention=submarineAttentionCache.Get(index,$"{now}:{fcAccessRevision}:{config.SubmarineFuelReserve}:{config.SubmarineRepairReserve}:{config.SubmarineSpaceReserve}",Environment.TickCount64,
             ()=>people.SelectMany(p=>p.Characters).GroupBy(c=>c.Id).ToDictionary(g=>g.Key,g=>Attention(g.First())));
@@ -337,7 +341,7 @@ public sealed partial class Plugin
         foreach(var v in direct.Values.Where(v=>!represented.Contains(v.FcId)))
         {
             shown++;
-            var fleetStatus=SubmarineAttention.Evaluate(v.Submarines.Select(x=>x.ReturnTime).ToArray(),v.Submarines.Select(x=>x.NeedsRepair).ToArray(),null,null,now);
+            var fleetStatus=SubmarineAttention.Evaluate(v.Submarines.Select(x=>x.ReturnTime).ToArray(),v.Submarines.Select(x=>x.NeedsRepair).ToArray(),null,v.Slots,now);
             if(!VoyageModeBar($"{v.FcName} · character assignment pending",$"unassigned-{v.FcId}",fleetStatus.Level,fleetStatus.VoyageComplete,v.FcId,v.Submarines.Select(s=>s.Name).ToArray(),out _))continue;
             ImGui.TextDisabled($"Workshop observed {DisplayTime.Local(v.At)}");
             foreach(var sub in v.Submarines){

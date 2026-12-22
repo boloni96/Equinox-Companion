@@ -35,7 +35,10 @@ public sealed partial class Plugin
             }
             var id=workshopActive!.PendingDeposit;
             if(!WorkshopPolicy.DepositReceived(workshopChestBagBefore,RetrievalHeld(id),chestGoals.GetValueOrDefault(id)))throw new InvalidOperationException("Finished part was not confirmed in the selected FC chest tab. Check capacity and permissions, then resume.");
-            workshopActive.PendingDeposit=0;SaveConfiguration();
+            workshopActive.PendingDeposit=0;
+            if(workshopActive.Items.Length==0 && workshopActive.ReadyToCollect==0 && workshopActive.PendingCollection==0)
+                WorkshopPolicy.Clear(workshopActive,0,"");
+            SaveConfiguration();
             if(WorkshopPolicy.Next(workshopActive)==null){CloseSellerAddon("FreeCompanyChest");StopWorkshop("Queue complete · all finished parts entrusted to FC chest.");return;}
             workshopCombinedStage=3;workshopCombinedDeadline=now.AddMinutes(2);return;
         }

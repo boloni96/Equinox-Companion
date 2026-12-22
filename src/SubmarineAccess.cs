@@ -22,7 +22,9 @@ public sealed partial class Plugin
             .Where(c => c.FcId == character.FcId && c.FcMember != false).Select(c => c.FcAccess), character.FcId);
         rights = SubmarineOperatorRights.Resolve(SharedCharacterGrouping.Group(character) == "Floaters",
             FcTaskAccess(character, access, "Voyage deployment/recall", "Voyage finalization"),
-            FcTaskAccess(character, access, "Registration & dismantling"));
+            FcTaskAccess(character, access, "Registration & dismantling")) with {
+                RegistrationRight=character.FcMaster ? true : ObservedRight(MemberRank(character,access),"Registration & dismantling")
+            };
         operatorRights[character.Id] = rights;
         return rights;
     }

@@ -1,15 +1,28 @@
 namespace EquinoxCompanion;
 public readonly record struct SubmarineOperatorRights(bool Voyages, bool Registration, bool VerifiedVoyages)
 {
+    // The rank permission is independent of whether this character can travel and operate the panel.
+    public bool? RegistrationRight {get; init;}
+    public string RegistrationLabel=>RegistrationRight switch {true=>"Register yes",false=>"Register no",null=>"Register unverified"};
+
     public static SubmarineOperatorRights Resolve(bool floater, bool? voyageAccess, bool? registrationAccess)
     {
         bool voyages = voyageAccess == true || (!floater && voyageAccess == null);
-        return new(voyages, voyages && registrationAccess == true, voyageAccess == true);
+        return new(voyages, voyages && registrationAccess == true, voyageAccess == true) {RegistrationRight=registrationAccess};
     }
 }
 public sealed record FleetAttention(int Level,string Text,int OpenSlots=0,bool VoyageComplete=false)
 {
     public FleetChestStockView Chest { get; init; }
+
+    // Unlocks belong to the FC. Permission only determines who can act on them.
+    public FleetAttention ForOperator(SubmarineOperatorRights rights)
+    {
+        if(OpenSlots>0)
+            return this with {Text=Text+" · "+rights.RegistrationLabel+
+                (rights.RegistrationRight==true && !rights.Registration?" · check operator access":"")};
+        return rights.Voyages?this:new(0,"Submarine operator unavailable");
+    }
 }
 public static class SubmarineAttention
 {

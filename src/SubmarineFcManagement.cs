@@ -142,13 +142,15 @@ public sealed partial class Plugin
             coverageRows=BuildFcCoverage(view);
             floaterChecks=coverageRows.SelectMany(r=>r.Floaters.Select(m=>(Row:r,Member:m)))
                 .DistinctBy(x=>(x.Row.Id,x.Member.Character.Id))
-                .Select(x=>CheckFloater(x.Member,x.Row.Name,x.Row.World,LatestFcAccess(x.Row.Members,x.Row.Id)))
+                .Select(x=>CheckFloater(x.Member,x.Row.Name,x.Row.World,LatestFcAccess(x.Row.Members,x.Row.Id),
+                    view.Index.NextRegistrationCost(x.Row.Id)!=null))
                 .OrderBy(c=>c.Ready).ThenBy(c=>c.Company).ThenBy(c=>c.Member.Label).ToArray();
             fcReadiness.Clear();
             foreach(var row in coverageRows)
             {
                 var snapshot=LatestFcAccess(row.Members,row.Id);
-                var checks=row.Floaters.Select(m=>CheckFloater(m,row.Name,row.World,snapshot)).ToArray();
+                bool openSlot=view.Index.NextRegistrationCost(row.Id)!=null;
+                var checks=row.Floaters.Select(m=>CheckFloater(m,row.Name,row.World,snapshot,openSlot)).ToArray();
                 var ready=checks.Where(c=>c.Ready).Select(c=>c.Member.Character.Name).ToArray();
                 bool unknown=checks.Any(c=>c.Unverified);
                 string label=ready.Length>0?"Ready · "+string.Join(", ",ready):unknown?"Readiness unverified":"None ready";
@@ -296,10 +298,11 @@ public sealed partial class Plugin
         if(snapshots.Length==1) return newest;
         return newest with {Ranks=snapshots.SelectMany(a=>a.Ranks).DistinctBy(r=>RawRankTitle(r.Name)).ToArray()};
     }
-    private static FcAccessRank? MemberRank(FcMemberRow member,FcAccessSnapshot? access)
+    private static FcAccessRank? MemberRank(FcMemberRow member,FcAccessSnapshot? access)=>MemberRank(member.Character,access);
+    private static FcAccessRank? MemberRank(SharedCharacter character,FcAccessSnapshot? access)
     {
-        var rank=access?.Members.FirstOrDefault(m=>member.Character.ContentId.Length>0 && m.Id.Length>0?
-            m.Id==member.Character.ContentId:m.Name==member.Character.Name)?.Rank;
+        var rank=access?.Members.FirstOrDefault(m=>character.ContentId.Length>0 && m.Id.Length>0?
+            m.Id==character.ContentId:m.Name==character.Name)?.Rank;
         return FindObservedRank(access,rank);
     }
     private static string RawRankTitle(string name)
@@ -319,22 +322,23 @@ public sealed partial class Plugin
     {
         if(character.FcMember==false || CharacterTeleport(character)==false) return false;
         if(character.FcMaster) return CharacterTeleport(character);
-        var member=access?.FcId==character.FcId?access?.Members.FirstOrDefault(m=>character.ContentId.Length>0 && m.Id.Length>0?m.Id==character.ContentId:m.Name==character.Name):null;
-        var rank=FindObservedRank(access,member?.Rank);
+        var rank=access?.FcId==character.FcId?MemberRank(character,access):null;
         if(required.Any(right=>ObservedRight(rank,right)==false)) return false;
         return required.All(right=>ObservedRight(rank,right)==true) && CharacterTeleport(character)==true?true:null;
     }
     private FcAccessSnapshot? RecordedFcAccess(string id) =>
         config.SharedRoster?.People.SelectMany(p=>p.Characters).Where(c=>c.FcId==id && c.FcMember!=false && c.FcAccess?.FcId==id)
             .Select(c=>c.FcAccess).MaxBy(a=>a!.At);
-    private FloaterCheck CheckFloater(FcMemberRow m,string company,string world,FcAccessSnapshot? access)
+    private FloaterCheck CheckFloater(FcMemberRow m,string company,string world,FcAccessSnapshot? access,bool openSlot)
     {
         var rank=MemberRank(m,access);
         var checks=new List<(string Name,bool? Value)>{("Teleport",CharacterTeleport(m.Character))};
         foreach(var action in new[]{("Deploy","Voyage deployment/recall"),("Collect","Voyage finalization"),("Plant","Planting"),("Harvest","Harvesting")})
             checks.Add((action.Item1,ObservedRight(rank,action.Item2)));
+        var registration=ObservedRight(rank,"Registration & dismantling");
         string details=string.Join(" · ",checks.Select(c=>c.Name+" "+(c.Value switch {true=>"✓",false=>"unavailable",null=>"unverified"})));
-        details += " · Register/dismantle " + (ObservedRight(rank,"Registration & dismantling") switch { true=>"✓", false=>"unavailable", null=>"unverified" });
+        details += " · Register/dismantle " + (registration switch { true=>"✓", false=>"unavailable", null=>"unverified" });
+        if(openSlot)checks.Add(("Register",registration));
         return new(m,company,world,details,checks.All(c=>c.Value==true),checks.Any(c=>c.Value==null) && checks.All(c=>c.Value!=false));
     }
     private void DrawFcCharacterSwitch(FcMemberRow member,Actor? actor)
@@ -358,10 +362,10 @@ public sealed partial class Plugin
             if(rank==null)
             {
                 var title=access?.Members.FirstOrDefault(x=>x.Name==m.Character.Name)?.Rank;
-                return string.IsNullOrEmpty(title)?" · Rank unverified":" · "+title+" · Permissions unverified";
+                return (string.IsNullOrEmpty(title)?" · Rank unverified":" · "+title)+" · Register unverified";
             }
             string Can(string right)=>ObservedRight(rank,right) switch {true=>"yes",false=>"unavailable",null=>"unverified"};
-            return $" · {rank.Name} · Deploy {Can("Voyage deployment/recall")} · Collect {Can("Voyage finalization")} · Plant {Can("Planting")} · Harvest {Can("Harvesting")}";
+            return $" · {rank.Name} · {FleetOperator(m.Character).RegistrationLabel} · Deploy {Can("Voyage deployment/recall")} · Collect {Can("Voyage finalization")} · Plant {Can("Planting")} · Harvest {Can("Harvesting")}";
         }
         var members=row.Masters.Concat(row.Floaters).Concat(row.Members.Except(row.Masters).Except(row.Floaters));
         int shown=0;

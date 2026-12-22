@@ -15,6 +15,9 @@ public sealed partial class Plugin
     private int kitAccessRevision;
     private bool kitMode;
     private List<Kits.Slot> kitSlots=[];
+    private List<Kits.Slot> plannedKitSlots=[];
+    private readonly Dictionary<(string Fc,int Number),SubmarineDelivery.Recipient> kitRecipients=[];
+    private string kitRecipientPairing="";
 
     private bool BridgeFits(uint rank)
     {
@@ -39,11 +42,14 @@ public sealed partial class Plugin
             c.Id==roundLiveRecipient,counts.Count==Kits.Items.Length?counts:null);
     }
 
-    private List<Kits.Slot> KnownKits(SubmarineDisplayIndex index,bool force=false)
+    private List<Kits.Slot> KnownKits(SubmarineDisplayIndex index,bool force=false,bool planning=false)
     {
         var now=DateTimeOffset.UtcNow;
+        if(kitRecipientPairing!=config.PairingKey){
+            kitRecipients.Clear();kitRecipientPairing=config.PairingKey;force=true;
+        }
         if(!force && kitIndex==index && kitCharacter==Player.ContentId && kitMode==workshopUpgradeKit &&
-            kitAccessRevision==fcAccessRevision && now<kitRefresh)return kitSlots;
+            kitAccessRevision==fcAccessRevision && now<kitRefresh)return planning?plannedKitSlots:kitSlots;
         // Use the same owner-scoped, four-bag snapshots and live overrides as Item Delivery.
         RefreshRoundStock(force);
         var members=(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters)
@@ -69,9 +75,17 @@ public sealed partial class Plugin
                 members[fc].Select(ReadKitBag).ToArray()));
         }
         kitSlots=Kits.Plan(companies,workshopUpgradeKit);
+        // Keep fleet observations independent of delivery preferences. Crafting and
+        // delivery use the same per-slot assignments until registration or reset.
+        foreach(var key in kitRecipients.Keys.ToArray())
+            if((index.Direct.GetValueOrDefault(key.Fc)?.Submarines.Length ??
+                index.CompanyCaches.GetValueOrDefault(key.Fc)?.Data.Submarines.Length ?? 0)>=key.Number)
+                kitRecipients.Remove(key);
+        plannedKitSlots=kitRecipients.Count==0?kitSlots:Kits.Plan(companies,workshopUpgradeKit,
+            SubmarineDelivery.ResolveRecipients(kitRecipients,config.SharedRoster is {} paired?SubmarineDelivery.Contacts(paired):[]));
         kitIndex=index;kitRefresh=now.AddSeconds(4);kitCharacter=Player.ContentId;
         kitMode=workshopUpgradeKit;kitAccessRevision=fcAccessRevision;
-        return kitSlots;
+        return planning?plannedKitSlots:kitSlots;
     }
 
     private static string KitNote(Kits.Slot s)
@@ -127,7 +141,8 @@ public sealed partial class Plugin
                 ImGui.TextWrapped(workshopUpgradeKit?
                     "Use an Unkiu bridge on a compatible rank 15+ Shark sub. Reuse its Shark bridge on the new sub. Other slots use SSSS.":
                     "Queue Shark parts for new vessels. Supplied upgrade kits still count.");
-                var slots=KnownKits(view.Index);
+                var slots=KnownKits(view.Index,planning:true);
+                if(kitRecipients.Count>0)ImGui.TextWrapped("Using your Item Delivery recipient choices. Change them under Choose recipients.");
                 int supplied=slots.Count(s=>s.Supplied);
                 int verify=slots.Count(s=>!s.Known);
                 ImGui.TextUnformatted($"{slots.Count} known open · {supplied} supplied · {slots.Count(s=>s.Known && s.Missing.Length>0)} need parts · {verify} unverified");
@@ -138,18 +153,22 @@ public sealed partial class Plugin
                 ImGui.BeginChild("KitSlots",new Vector2(width,ImGui.GetTextLineHeightWithSpacing()*11),true);
                 foreach(var slot in slots){
                     var key=(slot.Fc,slot.Number);
-                    bool include=!slot.Supplied && !workshopExcludedSlots.Contains(key);
+                    bool unavailable=slot.Holder==null && kitRecipients.ContainsKey(key);
+                    bool include=!slot.Supplied && !unavailable && !workshopExcludedSlots.Contains(key);
                     ImGui.PushID(slot.Fc+"/"+slot.Number);
-                    ImGui.BeginDisabled(slot.Supplied);
+                    ImGui.BeginDisabled(slot.Supplied || unavailable);
                     if(ImGui.Checkbox($"{slot.Company} · slot {slot.Number}##include",ref include)){
                         if(include)workshopExcludedSlots.Remove(key);else workshopExcludedSlots.Add(key);
                     }
                     ImGui.EndDisabled();
-                    ImGui.TextWrapped(KitNote(slot));
+                    ImGui.TextWrapped(unavailable?
+                        "Recipient unavailable. Choose another member in Item Delivery.":KitNote(slot));
                     ImGui.Separator();ImGui.PopID();
                 }
                 ImGui.EndChild();
-                var selected=slots.Where(x=>!workshopExcludedSlots.Contains((x.Fc,x.Number))).ToArray();
+                bool Included(Kits.Slot s)=>!workshopExcludedSlots.Contains((s.Fc,s.Number)) &&
+                    (s.Holder!=null || !kitRecipients.ContainsKey((s.Fc,s.Number)));
+                var selected=slots.Where(Included).ToArray();
                 var items=KitDeficit(selected,queue);
                 var credits=selected.Sum(x=>x.CreditsMissing);
                 ImGui.TextWrapped(items.Count==0?"No additional projects needed.":
@@ -160,7 +179,7 @@ public sealed partial class Plugin
                 if(ImGui.Button($"Add {items.Values.Sum()} missing parts",new Vector2(width,0))){
                     bool added=false;
                     RetrievalTry(()=>{
-                        var refreshed=KnownKits(view.Index,true).Where(x=>!workshopExcludedSlots.Contains((x.Fc,x.Number)));
+                        var refreshed=KnownKits(view.Index,true,planning:true).Where(Included);
                         var latest=KitDeficit(refreshed,queue);
                         if(latest.Count!=items.Count || latest.Any(p=>items.GetValueOrDefault(p.Key)!=p.Value))
                             throw new InvalidOperationException("Inventory changed. Review the updated parts first.");

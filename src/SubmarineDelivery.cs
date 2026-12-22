@@ -15,14 +15,26 @@ internal static class SubmarineDelivery
         internal bool SameService(Contact other)=>Account==other.Account ||
             Character.GameAccountKey.Length>0 && Character.GameAccountKey==other.Character.GameAccountKey;
         internal bool Floater=>SharedCharacterGrouping.Group(Character)=="Floaters";
+        internal bool CanReceive(string fc)=>Synced && Character.FcMember!=false && Character.FcId==fc &&
+            !string.IsNullOrWhiteSpace(fc) && fc!="0";
+        internal Recipient Pick=>new(Id,Character.ContentId,Account,Character.GameAccountKey,Character.World);
+    }
+
+    internal sealed record Recipient(string Id,string ContentId,string Account,string Service,string World);
+    internal static Dictionary<(string Fc,int Number),string> ResolveRecipients(
+        IReadOnlyDictionary<(string Fc,int Number),Recipient> picks,Contact[] contacts)
+    {
+        var byId=contacts.ToDictionary(c=>c.Id);
+        // Keep an unavailable choice explicit. Only "Automatic" removes the override.
+        return picks.ToDictionary(p=>p.Key,p=>byId.TryGetValue(p.Value.Id,out var contact) &&
+            contact.CanReceive(p.Key.Fc) && contact.Pick==p.Value ? contact.Id : "");
     }
 
     internal sealed record Target(Contact? Receiver,string Company,string Fc,int[] Slots,bool Verified,bool Registration,
         DeliveryItem[] Goal,DeliveryItem[] Missing)
     {
         internal bool NeedsVisit=>Slots.Length>0 && Missing.Length>0;
-        internal bool Available=>Receiver is {Synced:true} person && person.Character.FcMember!=false &&
-            person.Character.FcId==Fc;
+        internal bool Available=>Receiver?.CanReceive(Fc)==true;
         internal DeliveryRoundStop Stop(bool checkEstate)=>new(Receiver!.Id,Goal,checkEstate && Receiver.Floater);
     }
 

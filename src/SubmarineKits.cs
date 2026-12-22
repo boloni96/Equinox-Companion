@@ -27,7 +27,8 @@ internal static class SubmarineKits
             Donor is {Away:true}?"Supplied · waiting for return":"Ready";
     }
 
-    internal static List<Slot> Plan(IEnumerable<Company> companies,bool preferUpgrade)
+    internal static List<Slot> Plan(IEnumerable<Company> companies,bool preferUpgrade,
+        IReadOnlyDictionary<(string Fc,int Number),string>? recipients=null)
     {
         List<Slot> result=[];
         var remaining=new Dictionary<string,Dictionary<uint,int>>();
@@ -50,7 +51,12 @@ internal static class SubmarineKits
                     return new(fc.Id,fc.Name,slot,bag,upgrade?donor:null,
                         required.Where(id=>Held(id)==0).ToArray(),Math.Max(0,cost-Held(Credit)));
                 }
-                var chosen=members.Select(Offer).OrderByDescending(x=>x.Supplied)
+                // Make the choice before allocating any stock or equipped bridge.
+                // A missing explicit recipient must never revert to another FC member.
+                var candidates=members;
+                if(recipients!=null && recipients.TryGetValue((fc.Id,slot),out var ownerId))
+                    candidates=members.Where(b=>ownerId.Length>0 && b.Owner==ownerId).ToArray();
+                var chosen=candidates.Select(Offer).OrderByDescending(x=>x.Supplied)
                     .ThenBy(x=>x.Missing.Length).ThenByDescending(x=>x.Known)
                     .ThenByDescending(x=>x.Holder!.Registration).ThenBy(x=>x.CreditsMissing)
                     .ThenByDescending(x=>x.Holder!.Live).FirstOrDefault()??Offer(null);

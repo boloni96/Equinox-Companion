@@ -141,6 +141,30 @@ internal static class WorkshopPolicy
         if(filter!=1&&hq.Length>0)result.Add((hq,RetrievalQuality.HqOnly));
         return result.ToArray();
     }
+    internal static int ClearCompleted(WorkshopQueueSave queue,int? row=null)
+    {
+        // Completed counts individual copies from the start of the queue. Always
+        // use the original count while walking rows, even for a single-row edit.
+        if(queue.Completed<=0)return 0;
+        var remainingDone=queue.Completed;
+        var removed=0;
+        var kept=new List<RetrievalEntry>(queue.Items.Length);
+        for(int i=0;i<queue.Items.Length;i++){
+            var entry=queue.Items[i];
+            var done=Math.Min(remainingDone,entry.Quantity);
+            remainingDone-=done;
+            if(done==0 || row.HasValue && row.Value!=i){kept.Add(entry);continue;}
+            removed+=done;
+            if(done<entry.Quantity)kept.Add(entry with{Quantity=entry.Quantity-done});
+        }
+        if(removed==0)return 0;
+        queue.Items=kept.ToArray();
+        queue.Completed-=removed;
+        // A collected part can still be waiting to go into this workshop's chest.
+        if(kept.Count==0 && queue.PendingDeposit==0 && queue.PendingCollection==0 && queue.ReadyToCollect==0)
+            Clear(queue,0,"");
+        return removed;
+    }
     internal static void Clear(WorkshopQueueSave queue,uint world,string house)
     {
         queue.Items=[];queue.Completed=0;queue.PendingCollection=0;queue.ReadyToCollect=0;queue.CollectionBefore=0;queue.PendingDeposit=0;
