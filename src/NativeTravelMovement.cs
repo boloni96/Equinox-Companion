@@ -7,6 +7,7 @@ public sealed partial class Plugin
     private string? WorkflowWait(DateTimeOffset now,bool leaveBell=false)
     {
         if(!WorkflowTransitionBusy(now,leaveBell))return null;
+        if(WorkflowPauses.Active && WorkflowPauses.Check(now) is { Ready:false } wait)return wait.Status;
         if(gatherHandoff.Holding)return gatherHandoff.Active?NodeWait:SettleWait;
         if(VisibleFollowAddon("SelectYesno"))return "Waiting for you to resolve the open confirmation";
         if(VisibleFollowAddon("Trade") || TraderRunning)return "Waiting for the current trade to finish";
@@ -33,6 +34,9 @@ public sealed partial class Plugin
     }
     private unsafe bool WorkflowTransitionBusy(DateTimeOffset now,bool leaveBell=false)
     {
+        // A newly suppressed AutoRetainer can still be finishing an action.
+        // Leave its dialogs alone until the handoff has settled.
+        if(WorkflowPauses.Active && !WorkflowPauses.Check(now).Ready)return true;
         if(Player.IsLoaded && GatheringDepartureWait(now)!=null)return true;
         if(!Player.IsLoaded || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas] ||
            Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51] ||

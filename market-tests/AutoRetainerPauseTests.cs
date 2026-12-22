@@ -4,6 +4,66 @@ static class AutoRetainerPauseTests
 {
     public static void Run(Action<string,bool> check,DateTimeOffset now)
     {
+        foreach(bool previouslyPaused in new[]{false,true})
+        {
+            var external=new FakeAutoRetainer{Suppressed=previouslyPaused,Busy=true};
+            var auto=new SellerAutoRetainerPause(external);
+            var original=new HashSet<string>{"OtherPlugin","EquinoxCompanion.Ventures"};
+            var requests=original;
+            var job=new WorkflowPluginPauses(auto,()=>requests);
+            job.Update(true,now);
+            check("both plugins paused before delivery handoff",job.DialogueHeld && external.Suppressed && !job.Check(now).Ready);
+            external.Busy=false;
+            requests.Remove("EquinoxCompanion.Ventures");
+            check("parent keeps both pauses as child ends",!job.Check(now.AddSeconds(1)).Ready &&
+                job.Check(now.AddSeconds(2)).Ready && job.DialogueHeld && external.Suppressed);
+            requests.Remove(WorkflowPluginPauses.Owner);
+            check("lost YesAlready request blocks handoff",!job.Check(now.AddSeconds(2)).Ready);
+            job.Update(true,now.AddSeconds(2));
+            check("missing request is reacquired",job.DialogueHeld);
+            requests=new(){"OtherOwner"};
+            external.Suppressed=false;
+            job.Update(true,now.AddSeconds(3));
+            check("reload replaces request and settles a new AutoRetainer pause",
+                original.SetEquals(["OtherPlugin"]) && requests.Contains(WorkflowPluginPauses.Owner) &&
+                external.Suppressed && !job.Check(now.AddSeconds(3)).Ready && job.Check(now.AddSeconds(4)).Ready);
+            requests.Clear();
+            job.Update(true,now.AddSeconds(4));
+            requests.Clear();
+            job.Update(true,now.AddSeconds(4.1));
+            check("cleared request restored even between polls",job.DialogueHeld);
+            requests.Add("AnotherPlugin");
+            job.Update(false,now.AddSeconds(5));
+            check("end of job preserves existing user and plugin pauses",!job.Active && !job.DialogueHeld &&
+                requests.SetEquals(["AnotherPlugin"]) && external.Suppressed==previouslyPaused);
+            job.Update(true,now.AddSeconds(6));
+            job.Shutdown(now.AddSeconds(7));
+            check("unload releases only Companion ownership",requests.SetEquals(["AnotherPlugin"]) &&
+                external.Suppressed==previouslyPaused && !auto.Held);
+        }
+        {
+            var external=new FakeAutoRetainer{Loaded=false};
+            HashSet<string>? requests=null;
+            var error=false;
+            var job=new WorkflowPluginPauses(new(external),()=>error?throw new InvalidOperationException():requests);
+            job.Update(true,now);
+            check("uninstalled optional plugins do not block work",job.Check(now).Ready && !job.DialogueHeld);
+            requests=new();
+            external.Loaded=true;
+            error=true;
+            job.Update(true,now.AddSeconds(1));
+            check("failed YesAlready handoff keeps AutoRetainer paused",external.Suppressed && !job.Check(now.AddSeconds(2)).Ready);
+            error=false;
+            job.Update(true,now.AddSeconds(2));
+            check("handoff retries without restarting work",job.Check(now.AddSeconds(2)).Ready && job.DialogueHeld);
+            external.Loaded=false;
+            job.Update(true,now.AddSeconds(3));
+            external.Loaded=true;
+            external.Suppressed=true;
+            job.Update(true,now.AddSeconds(4));
+            job.Update(false,now.AddSeconds(5));
+            check("a newly loaded pre-paused AutoRetainer is left paused",external.Suppressed && requests.Count==0);
+        }
         foreach (bool previouslyPaused in new[]{ false, true })
         {
             var external = new FakeAutoRetainer { Suppressed = previouslyPaused };

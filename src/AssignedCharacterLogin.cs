@@ -332,8 +332,8 @@ public sealed partial class Plugin
                     characterTravelStatus="Waiting for the retainer operation to finish before logout";
                     return;
                 }
-                sellerAutoRetainerPause.UpdateWorkflow(true, now);
-                var pause=sellerAutoRetainerPause.Check(now);
+                WorkflowPauses.Update(true,now);
+                var pause=WorkflowPauses.Check(now);
                 if (pause.Error.Length>0) throw new InvalidOperationException(pause.Error);
                 if (!pause.Ready)
                 {

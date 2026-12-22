@@ -192,7 +192,7 @@ public sealed partial class Plugin
             if(itemTradePending!=null){TickItemOffer(frame,now);return;}
             var carrier=itemTrade.DeliveryOwned && itemTrade.Sending;
             if(carrier && !f.TradeOpen && (itemTrade.Stage is ItemTradeStage.Waiting or ItemTradeStage.Between or ItemTradeStage.Opening) &&
-                GilTradePartner() is {} recipient && recipient.EntityId==itemTrade.Partner && !WorkflowTravelActive())
+                GilTradePartner() is {} recipient && recipient.EntityId==itemTrade.Partner && !WorkflowTravelActive() && WorkflowPauses.Check(now).Ready)
                 frame=frame with{Position=DeliveryPosition(recipient)};
             var trades=itemTrade.Trades;var action=itemTrade.Step(frame,now);
             if(carrier && action!=ItemTradeAction.Approach)StopDeliveryWalk("Delivery approach finished.");

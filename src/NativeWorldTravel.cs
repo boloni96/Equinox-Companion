@@ -93,6 +93,7 @@ public sealed partial class Plugin
         var trip=new NativeWorldTrip{PreferredGateway=TravelCityPolicy.Preferred(config.TravelCity,config.ShoppingCity,owner=="shopping"),Owner=owner,Character=Player.ContentId,Name=Player.CharacterName,Home=home,Source=source,Destination=destination,Leg=returning?home:destination,Service=slot,Started=DateTimeOffset.UtcNow,ReturnHome=returning};
         if(TripRestriction(trip) is {} blocked){nativeTravelStatus=blocked;return false;}
         nativeWorldTrip=trip;StopIndependentWalk("Starting native travel",resetFailure:true);
+        WorkflowPauses.Update(true,trip.Started);
         RecordTravelPrompt("Travel requested",new{trip.Character,trip.Name,trip.Home,trip.Source,trip.Destination,trip.Service,trip.Owner,trip.PreferredGateway});
         if(cross)BeginNativeTravelLogout(trip);else SetNativeTravelStage(trip,NativeTravelStage.Gateway,"Reaching a World Visit aetheryte");
         return true;

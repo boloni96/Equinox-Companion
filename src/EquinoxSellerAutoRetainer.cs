@@ -2,6 +2,11 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private SellerAutoRetainerPause sellerAutoRetainerPause=null!;
+    private WorkflowPluginPauses? workflowPauses;
+    private WorkflowPluginPauses WorkflowPauses=>workflowPauses??=new(sellerAutoRetainerPause,YesAlreadyRequests);
+    private static HashSet<string>? YesAlreadyRequests()=>
+        Pi.InstalledPlugins.Any(p=>p.IsLoaded && p.InternalName=="YesAlready")
+            ? Pi.GetOrCreateData<HashSet<string>>("YesAlready.StopRequests",()=>new()) : null;
     private string sellerLastAutoRetainerStatus="";
     private sealed class SellerAutoRetainerPort:ISellerAutoRetainer
     {
@@ -10,14 +15,15 @@ public sealed partial class Plugin
         public void SetSuppressed(bool value)=>Pi.GetIpcSubscriber<bool,object>("AutoRetainer.SetSuppressed").InvokeAction(value);
         public bool IsBusy()=>Pi.GetIpcSubscriber<bool>("AutoRetainer.PluginState.IsBusy").InvokeFunc();
     }
-    private void UpdateWorkflowAutoRetainer(DateTimeOffset now)
+    private void UpdateWorkflowPauses(DateTimeOffset now)
     {
         // Parent runs stay active while their child actions change or the player logs out.
         bool active = VentureBusy || ventureWatcher.Length!=0 || fleetWatch != null || fleetTour != null || fleetRun != null || retainerAdventure != null ||
             gardenTendRoute != null || eventAccountActive || questChainActive ||
-            deliveryRun.Length > 0 || menuDelivery != null || roundAction.Length > 0 ||
+            deliveryRun.Length > 0 || menuDelivery != null || roundAction.Length > 0 || deliveryReturning ||
+            HelperTravelBusy || HelperQuestBusy ||
             localStorageRunning || keyboundEnabled || CurrentIndicatorWork() != null;
-        sellerAutoRetainerPause.UpdateWorkflow(active, now);
+        WorkflowPauses.Update(active,now);
     }
     private void TraceAutoRetainerHandoff()
     {

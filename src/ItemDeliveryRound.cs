@@ -468,6 +468,7 @@ public sealed partial class Plugin
                     deliveryNotice="Wait for the title or character selection menu to be ready.";return;
                 }
                 menuDelivery=new(session.Id,leg.To,session.Index,config.PairingKey,DateTimeOffset.UtcNow.AddMinutes(6));
+                WorkflowPauses.Update(true,DateTimeOffset.UtcNow);
                 deliveryNotice="Logging in as "+recipient.Name+" for the delivery.";
                 var from=CurrentCharacterSwitchScope(mode,true);var to=CharacterSwitchScope(recipient.Id);
                 if(CharacterLoginPolicy.InitialAction(mode,LoginRelationship(recipient,from,to),from.PersonId.Length>0 && from.AccountId.Length>0)==CharacterLoginAction.Confirm)

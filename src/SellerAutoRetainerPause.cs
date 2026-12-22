@@ -9,6 +9,57 @@ public interface ISellerAutoRetainer
 }
 public sealed record SellerPreparation(bool Ready,string Status="",string Error="");
 
+// One request per Companion instance, independent of shorter workshop, fleet
+// and gardening requests. YesAlready owns the set and may replace or clear it.
+internal sealed class WorkflowPluginPauses(SellerAutoRetainerPause retainers,Func<HashSet<string>?> yesAlready)
+{
+    internal const string Owner="EquinoxCompanion.Automation";
+    private HashSet<string>? requests;
+    private DateTimeOffset nextCheck;
+    internal bool Active {get;private set;}
+    internal bool DialogueHeld=>requests?.Contains(Owner)==true;
+    internal string DialogueError {get;private set;}="";
+
+    internal void Update(bool active,DateTimeOffset now)
+    {
+        Active=active;
+        retainers.UpdateWorkflow(active,now);
+        if(!active){
+            requests?.Remove(Owner);
+            requests=null;
+            nextCheck=default;
+            DialogueError="";
+            return;
+        }
+        if(now<nextCheck && (requests==null || DialogueHeld || DialogueError.Length>0))return;
+        nextCheck=now.AddMilliseconds(500);
+        try{
+            var current=yesAlready();
+            if(!ReferenceEquals(current,requests))requests?.Remove(Owner);
+            requests=current;
+            requests?.Add(Owner);
+            DialogueError="";
+        }catch(Exception e){
+            DialogueError=$"Waiting to pause YesAlready ({e.GetType().Name}).";
+        }
+    }
+
+    internal SellerPreparation Check(DateTimeOffset now)
+    {
+        if(!Active)return new(false,"Waiting to pause other plugins.");
+        if(DialogueError.Length>0)return new(false,DialogueError);
+        if(requests!=null && !DialogueHeld)return new(false,"Waiting to pause YesAlready.");
+        if(retainers.RestorePending)return new(false,retainers.Status);
+        return retainers.Check(now);
+    }
+
+    internal void Shutdown(DateTimeOffset now)
+    {
+        Update(false,now);
+        retainers.Shutdown(now);
+    }
+}
+
 // Suppress scheduling before checking busy: already queued native actions must
 // finish before Seller touches menus. Never change AutoRetainer configuration.
 public sealed class SellerAutoRetainerPause(ISellerAutoRetainer api)
@@ -46,7 +97,7 @@ public sealed class SellerAutoRetainerPause(ISellerAutoRetainer api)
             return;
         }
         if (now < nextWorkflowCheck) return;
-        nextWorkflowCheck = now.AddSeconds(1);
+        nextWorkflowCheck = now.AddMilliseconds(500);
         if (RestorePending) Restore(now);
         if (!Held)
         {
@@ -58,11 +109,30 @@ public sealed class SellerAutoRetainerPause(ISellerAutoRetainer api)
         if (sellerActive || RestorePending) return;
         try
         {
-            if (api.Available && !api.GetSuppressed()) api.SetSuppressed(true);
+            if (!api.Available)
+            {
+                // An unloaded instance no longer owns the flag. Read the new
+                // instance's original state when it becomes available again.
+                Held=false;
+                quietSince=null;
+                nextCheck=default;
+                Status="AutoRetainer is not loaded.";
+                last=new(true,Status);
+                return;
+            }
+            if (!api.GetSuppressed())
+            {
+                quietSince=null;
+                nextCheck=default;
+                api.SetSuppressed(true);
+                Check(now);
+            }
         }
         catch (Exception ex)
         {
             Status = "Could not verify the AutoRetainer pause (" + ex.GetType().Name + "). Retrying.";
+            quietSince=null;
+            last=new(false,Status);
         }
     }
 

@@ -32,11 +32,10 @@ public sealed partial class Plugin
             held = null;
             return;
         }
-        if (!Pi.InstalledPlugins.Any(p => p.IsLoaded && p.InternalName == "YesAlready")) return;
-        var requests = Pi.GetOrCreateData<HashSet<string>>("YesAlready.StopRequests", () => new());
+        var requests = YesAlreadyRequests();
         if (!ReferenceEquals(requests, held)) held?.Remove(owner);
         held = requests;
-        requests.Add(owner);
+        requests?.Add(owner);
     }
     private unsafe string WorkshopHouse()
     {
