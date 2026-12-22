@@ -42,6 +42,67 @@ internal static class SubmarineDelivery
         .SelectMany(p=>p.Characters.Select(c=>new Contact(c,p.Id+"/"+c.AccountId,p.Name+" / "+c.Account)))
         .GroupBy(c=>c.Id).Where(g=>g.Count()==1).Select(g=>g.Single()).ToArray();
 
+    internal sealed record Choice(Contact Member,K.Slot Slot)
+    {
+        internal (string Fc,int Number) Key=>(Slot.Fc,Slot.Number);
+    }
+
+    // Include other members' accounts even when automatic planning chose the master.
+    internal static Choice[] Choices(IEnumerable<K.Slot> slots,Contact[] contacts,
+        HashSet<(string Fc,int Number)> excluded,string carrierContentId)
+    {
+        var members=contacts.Where(c=>c.Character.ContentId!=carrierContentId && c.CanReceive(c.Character.FcId))
+            .ToLookup(c=>c.Character.FcId);
+        return slots.DistinctBy(s=>(s.Fc,s.Number)).Where(s=>!s.Supplied && !excluded.Contains((s.Fc,s.Number)))
+            .SelectMany(s=>members[s.Fc].Select(c=>new Choice(c,s))).OrderBy(o=>o.Member.Character.Name)
+            .ThenBy(o=>o.Member.Character.World).ThenBy(o=>o.Slot.Number).ToArray();
+    }
+
+    // Workshop assignments last for the session. Checkmarks only apply to this round.
+    internal sealed class Selection(Dictionary<(string Fc,int Number),Recipient> assignments)
+    {
+        private readonly HashSet<(string Fc,int Number)> selected=[];
+        internal int Count=>selected.Count;
+        internal bool Contains(Choice option)=>selected.Contains(option.Key) &&
+            assignments.GetValueOrDefault(option.Key)==option.Member.Pick;
+        internal void Clear()=>selected.Clear();
+        internal void Clear(IEnumerable<Choice> options)
+        {
+            foreach(var option in options)if(Contains(option))selected.Remove(option.Key);
+        }
+        internal void Set((string Fc,int Number) key,Contact? member)
+        {
+            if(member==null){selected.Remove(key);return;}
+            if(!member.CanReceive(key.Fc))throw new InvalidOperationException("Choose a synced member of this FC.");
+            assignments[key]=member.Pick;
+            selected.Add(key);
+        }
+        internal int SelectShown(IEnumerable<Choice> shown)
+        {
+            int ambiguous=0;
+            foreach(var group in shown.GroupBy(o=>o.Key)){
+                // One kit per slot. Keep an existing choice among the matches,
+                // otherwise require a click if there is no single best recipient.
+                var match=group.FirstOrDefault(o=>assignments.GetValueOrDefault(o.Key)==o.Member.Pick)
+                    ??group.FirstOrDefault(o=>o.Member.Id==o.Slot.Holder?.Owner)
+                    ??(group.Count()==1?group.First():null);
+                if(match==null){ambiguous++;continue;}
+                Set(group.Key,match.Member);
+            }
+            return ambiguous;
+        }
+        internal Target[] ForRound(string account,List<K.Slot> slots,Choice[] choices,Contact[] contacts)
+        {
+            var active=choices.Where(o=>o.Member.Account==account && o.Slot.Holder?.Owner==o.Member.Id && Contains(o))
+                .Select(o=>o.Key).ToHashSet();
+            selected.IntersectWith(active);
+            if(active.Count==0)return [];
+            // Reserve stock already allocated to unchecked slots, without buying their shortages.
+            var excluded=slots.Select(s=>(s.Fc,s.Number)).Where(k=>!active.Contains(k)).ToHashSet();
+            return Targets(slots,contacts,excluded).Where(t=>t.NeedsVisit && t.Available && t.Receiver!.Account==account).ToArray();
+        }
+    }
+
     internal static DeliveryItem[] Sum(IEnumerable<DeliveryItem> items)=>items.GroupBy(i=>i.ItemId)
         .OrderBy(g=>g.Key).Select(g=>new DeliveryItem(g.Key,false,g.Sum(i=>i.Quantity))).ToArray();
 

@@ -2,6 +2,20 @@ namespace EquinoxCompanion;
 
 internal sealed record DeliveryItem(uint ItemId,bool Hq,int Quantity);
 
+internal readonly record struct DeliveryRecipientFilter(string Group,string Owner,string Search)
+{
+    internal bool Matches(SharedCharacter character,(string Company,string Master,string Person,string OwnerId) fc,
+        string? workshopCompany=null)
+    {
+        if(Group.Length!=0 && SharedCharacterGrouping.Group(character)!=Group ||
+            Owner.Length!=0 && Owner!=fc.OwnerId)return false;
+        var query=Search.Trim();
+        bool Hit(string value)=>value.Contains(query,StringComparison.OrdinalIgnoreCase);
+        return query.Length==0 || Hit(character.Name) || Hit(character.World) || Hit(character.FcId) ||
+            Hit(fc.Company) || Hit(fc.Master) || Hit(fc.Person) || workshopCompany!=null && Hit(workshopCompany);
+    }
+}
+
 // Filter once on the carrier, before Journal assigns the first login to the other client.
 // Keep the original targets on every remaining stop for the live recipient check.
 internal readonly record struct DeliveryRoundStop(string Recipient, DeliveryItem[] Items, bool CheckEstate)

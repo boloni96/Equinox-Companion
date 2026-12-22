@@ -184,6 +184,48 @@ public sealed partial class Plugin
         return deliveryCompanyLabels[key]=(company,paired.Character?.Name??(masters.Length==1?masters[0]:"Unverified"),paired.Person?.Name??"",paired.Person?.Id??"?");
     }
 
+    private static bool DrawReceivingAccount((string Key,string Label)[] options,ref string account)
+    {
+        var previous=account;
+        var label=options.FirstOrDefault(o=>o.Key==previous).Label??"Choose account";
+        if(ImGui.BeginCombo("Receiving account",label)){
+            foreach(var option in options)
+                if(ImGui.Selectable(option.Label+"##round"+option.Key,option.Key==account))account=option.Key;
+            ImGui.EndCombo();
+        }
+        return previous!=account;
+    }
+
+    // Both planners use the same Journal character grouping and FC owner lookup.
+    // The caller owns the controls' state so kit filters cannot edit saved supply plans.
+    private DeliveryRecipientFilter DrawRecipientFilters(IEnumerable<SharedCharacter> recipients,
+        ref string group,ref string owner,ref string search)
+    {
+        if(ImGui.BeginCombo("Character group",group.Length==0?"All characters":group)){
+            if(ImGui.Selectable("All characters",group==""))group="";
+            foreach(var g in recipients.Select(SharedCharacterGrouping.Group).Distinct())
+                if(ImGui.Selectable(g,group==g))group=g;
+            ImGui.EndCombo();
+        }
+        var people=config.SharedRoster?.People??[];
+        var selectedOwner=owner;
+        if(ImGui.BeginCombo("FC owner",owner==""?"All FC owners":people.FirstOrDefault(p=>p.Id==selectedOwner)?.Name??"Unverified owner")){
+            if(ImGui.Selectable("All FC owners",owner==""))owner="";
+            foreach(var person in people)if(ImGui.Selectable(person.Name+"##"+person.Id,owner==person.Id))owner=person.Id;
+            if(ImGui.Selectable("Unverified owner",owner=="?"))owner="?";
+            ImGui.EndCombo();
+        }
+        ImGui.InputTextWithHint("##roundSearch","Character, world, FC, master or FC ID",ref search,100);
+        return new(group,owner,search);
+    }
+
+    private static (bool Select,bool Clear) DeliverySelectionButtons(string? group=null)
+    {
+        bool select=ImGui.SmallButton(group==null?"Select all shown":"Select all "+group);
+        ImGui.SameLine();
+        return (select,ImGui.SmallButton(group==null?"Clear selection":"Clear"));
+    }
+
     private void DrawDeliveryRound()
     {
         var account = CurrentDeliveryAccount();
@@ -216,48 +258,22 @@ public sealed partial class Plugin
             .GroupBy(x => x.Person.Id + "/" + x.Character.AccountId).Where(x => x.Key != currentAccount).ToArray();
         string Label(IGrouping<string,(SharedPerson Person, SharedCharacter Character)> group) =>
             group.First().Person.Name + " / " + group.First().Character.Account;
+        if(DrawReceivingAccount(accounts.Select(g=>(g.Key,Label(g))).ToArray(),ref roundRecipientsAccount))
+            roundRecipients.Clear();
         var selected = accounts.FirstOrDefault(x => x.Key == roundRecipientsAccount);
-        if (ImGui.BeginCombo("Receiving account", selected == null ? "Choose account" : Label(selected)))
-        {
-            foreach (var group in accounts)
-                if (ImGui.Selectable(Label(group) + "##round" + group.Key, group == selected))
-                {
-                    roundRecipientsAccount = group.Key;
-                    roundRecipients.Clear();
-                }
-            ImGui.EndCombo();
-        }
         var recipients = selected?.Select(x => x.Character)
             .DistinctBy(c => c.Id).OrderBy(c => c.Name).ToArray() ?? [];
-        if(ImGui.BeginCombo("Character group",roundGroup.Length==0?"All characters":roundGroup)){
-            if(ImGui.Selectable("All characters",roundGroup==""))roundGroup="";
-            foreach(var g in recipients.Select(SharedCharacterGrouping.Group).Distinct())
-                if(ImGui.Selectable(g,roundGroup==g))roundGroup=g;
-            ImGui.EndCombo();
-        }
-        var people=config.SharedRoster?.People??[];
-        if(ImGui.BeginCombo("FC owner",roundOwner==""?"All FC owners":people.FirstOrDefault(p=>p.Id==roundOwner)?.Name??"Unverified owner")){
-            if(ImGui.Selectable("All FC owners"))roundOwner="";
-            foreach(var person in people)if(ImGui.Selectable(person.Name+"##"+person.Id))roundOwner=person.Id;
-            if(ImGui.Selectable("Unverified owner"))roundOwner="?";
-            ImGui.EndCombo();
-        }
-        ImGui.InputTextWithHint("##roundSearch","Character, world, FC, master or FC ID",ref roundSearch,100);
-        var shown=recipients.Where(c=>{
-            var fc=DeliveryCompany(c);
-            return (roundGroup=="" || SharedCharacterGrouping.Group(c)==roundGroup)
-                && (roundOwner=="" || roundOwner==fc.OwnerId)
-                && (roundSearch.Length==0 || new[]{c.Name,c.World,c.FcId,fc.Company,fc.Master,fc.Person}.Any(t=>t.Contains(roundSearch,StringComparison.OrdinalIgnoreCase)));
-        }).ToArray();
-        if (ImGui.SmallButton("Select all shown")) roundRecipients.UnionWith(shown.Select(c => c.Id));
-        ImGui.SameLine();
-        if (ImGui.SmallButton("Clear selection")) roundRecipients.Clear();
+        var filter=DrawRecipientFilters(recipients,ref roundGroup,ref roundOwner,ref roundSearch);
+        var shown=recipients.Where(c=>filter.Matches(c,DeliveryCompany(c))).ToArray();
+        var all=DeliverySelectionButtons();
+        if(all.Select)roundRecipients.UnionWith(shown.Select(c=>c.Id));
+        if(all.Clear)roundRecipients.Clear();
         foreach (var group in shown.GroupBy(SharedCharacterGrouping.Group))
         {
             ImGui.PushID(group.Key);
-            if (ImGui.SmallButton("Select all " + group.Key)) roundRecipients.UnionWith(group.Select(c => c.Id));
-            ImGui.SameLine();
-            if (ImGui.SmallButton("Clear")) roundRecipients.ExceptWith(group.Select(c => c.Id));
+            var actions=DeliverySelectionButtons(group.Key);
+            if(actions.Select)roundRecipients.UnionWith(group.Select(c=>c.Id));
+            if(actions.Clear)roundRecipients.ExceptWith(group.Select(c=>c.Id));
             if (ImGui.TreeNode("Choose characters"))
             {
                 if(ImGui.BeginTable("Recipient companies", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg)){

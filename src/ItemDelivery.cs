@@ -55,7 +55,9 @@ public sealed partial class Plugin
         if(deliveryRun.Length==0 && menuDelivery==null && Player.IsLoaded){
             if(kitDraft==null && !DeliveryWriting && ImGui.SmallButton("Deliver submarine kits…"))OpenKitDelivery(false);
             if(kitDraft is {} draft){
-                DrawKitDelivery(draft);
+                ImGui.PushID("kitDelivery");
+                try{DrawKitDelivery(draft);}
+                finally{ImGui.PopID();}
                 if(deliveryNotice.Length>0)ImGui.TextWrapped(deliveryNotice);
                 return;
             }
