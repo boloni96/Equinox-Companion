@@ -116,7 +116,7 @@ public sealed partial class Plugin
             profitScope=config.PairingKey;
             profitResult=null;profitBuilt=profitError=profitRequest="";profitRefresh=0;
             voyageSampleKey=null;profitFleet=null;profitDiscovery=-1;
-            stockOwner=stockWorld=stockPerson=stockFilter="";stockItem=0;profitSelected="";
+            ResetStock();stockItem=0;profitSelected="";
             StopWorldPrices();
         }
         var view=GetFleetView();

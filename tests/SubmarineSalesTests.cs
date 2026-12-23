@@ -53,6 +53,38 @@ internal static class SubmarineSalesTests
         Check(S.Value(held with{Quantity=1000000,Tradable=1000000},quote with{Median=2000000},cost).Best==1900000000000d,
             "large combined amounts do not overflow");
 
+        // A second FC member saw the same tab. The three positions explain one
+        // quantity, and a different tab with the same item also counts once.
+        var chest=Event("101","fc:42:20002",6,225) with {
+            Storage=new("fc:42:20002","Chest 3",[22507],[new(22507,225,false,"Necklace",
+                [new(1,99),new(2,99),new(3,27)])])
+        };
+        var packed=S.Read(roster,[..history,chest,chest with {Actor=history[2].Actor}],items);
+        var valued=packed.Rows.Select(h=>S.Value(h,h.Item.Id==12?quote:null,cost)).ToArray();
+        S.Selection Filter(int source=0,int kind=0,string person="",string world="",string owner="",string query="",
+            S.Order order=S.Order.Value,bool desc=true)=>S.Select(packed,valued,source,kind,person,world,owner,query,order,desc);
+        var summary=Filter();
+        var company=summary.Locations.Single(l=>l.Key=="fc:42");
+        var necklaces=summary.Items.Single(g=>g.Name=="Necklace");
+        Check(summary.Total.Pieces==236 && summary.Total.Jewelry==236*34500 &&
+            summary.Total.Npc==236*34500+170 && summary.Total.Best==236*34500+1360 &&
+            summary.Total.Bags==5*34500+30 && summary.Total.Chests==231*34500+140 &&
+            summary.Items.Sum(g=>g.Total.Npc)==summary.Locations.Sum(g=>g.Total.Npc),"jewelry is a subtotal of bag and chest NPC gil");
+        Check(company.Total.Pieces==231 && necklaces.Locations==3 &&
+            company.Rows.Single(s=>s.Stock.Page.Number==3).Stock.Positions!.Select(p=>p.Quantity).SequenceEqual([99,99,27]),
+            "duplicate observers, repeated jewelry and full slot counts");
+        Check(company.Location!.Count=="3/5" && company.Location.Missing.SequenceEqual([4,5]) &&
+            summary.Coverage.Single(c=>c.Owner.Id=="a").Missing.SequenceEqual([3,4]) &&
+            summary.Coverage.Single(c=>c.Owner.Id=="c").Pages.Single().ShortName=="Bag 1" && summary.Partial,
+            "missing and unquantified pages are explicit, empty pages are seen");
+        Check(Filter(2,1,"Sir","Alpha","fc:42"," 22507 ").Total.Units==231 &&
+            Filter(1,1,query:"second").Total.Pieces==3 && Filter(kind:3).Total.Units==14 &&
+            Filter(world:"Beta",kind:2).Items.Length==0 && Filter(query:"fleet").Locations.Single().Key=="fc:42",
+            "stock filters scope locations, units and jewelry together");
+        Check(Filter(order:S.Order.Name,desc:false).Items.First().Name=="Lamp" &&
+            Filter(order:S.Order.Jewelry).Locations.First().Key==company.Key && summary.Markets.Length==1 && summary.Unpriced==0,
+            "stock table sorting and distinct market pairs");
+
         var drops=F.Observations([12],10,[5],[10],[new(1,new(){{12,4}}),new(1,new(){{22507,2}})],items);
         Check(drops[0].Personal.Frequency==.5 && drops[0].Personal.PerHit==4 && drops[0].Personal.Yield==2 &&
             drops[0].Community.Yield==1 && drops[0].Community.PerHit==2,"per-return probability, conditional stack and expected quantities");

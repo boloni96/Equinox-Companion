@@ -13,8 +13,15 @@ internal static class SubmarineSales
         internal string Label=>Name+(World.Length==0?"":" · "+World)+(Person.Length>0?" · "+Person:"")+
             (Account.Length>0?" / "+Account:"");
     }
-    internal sealed record Page(Owner Owner,string Key,string Name,DateTimeOffset At,bool Known);
-    internal sealed record Holding(Page Page,Item Item,bool Hq,long Quantity,long Tradable);
+    internal sealed record Page(Owner Owner,string Key,string Name,DateTimeOffset At,bool Known)
+    {
+        // Only keys accepted by Relevant reach this point. Crystals are separate
+        // from the four bag pages or five company chest tabs.
+        internal int Number=>Key=="bag:2001" || Key.EndsWith(":22001",StringComparison.Ordinal) ? 0 :
+            Owner.Chest?int.Parse(Key.AsSpan(Key.LastIndexOf(':')+1))-19999:int.Parse(Key.AsSpan(4))+1;
+        internal string ShortName=>Number==0?"Crystals":(Owner.Chest?"Tab ":"Bag ")+Number;
+    }
+    internal sealed record Holding(Page Page,Item Item,bool Hq,long Quantity,long Tradable,StoragePosition[]? Positions=null);
     internal sealed record Stock(Owner[] Owners,Page[] Pages,Holding[] Rows,bool Partial)
     {
         internal Dictionary<(string World,uint Id),long> Supply()=>Rows.Where(x=>x.Tradable>0)
@@ -91,7 +98,11 @@ internal static class SubmarineSales
                         ?Math.Clamp(s.Positions.Where(p=>p.Bound!=true && p.Tradable!=false).Sum(p=>(long)p.Quantity),0,s.Quantity)
                         :s.Quantity;
                 }
-                rows.Add(new(page,item,s.Hq,s.Quantity,tradable));
+                // Quantity is already the sum of the slots. Positions only explain
+                // that total and must never be added again as separate holdings.
+                var positions=s.Positions is {Length:>0} slots && slots.All(p=>p.Quantity>0) &&
+                    slots.Sum(p=>(long)p.Quantity)==s.Quantity ? slots : null;
+                rows.Add(new(page,item,s.Hq,s.Quantity,tradable,positions));
             }
         }
         return new(owners.Values.OrderBy(o=>o.Chest).ThenBy(o=>o.Label).ToArray(),seen.ToArray(),rows.ToArray(),incomplete);
@@ -112,6 +123,79 @@ internal static class SubmarineSales
         var net=price is {Sales:>0,Median:>0}?costs.AfterFee(price.Median):0;
         long units=net>h.Item.Vendor?h.Tradable:0;
         return new(h,price,vendor,(double)units*(price?.Median??0),vendor+units*(net-h.Item.Vendor),units);
+    }
+
+    internal sealed record Coverage(Owner Owner,Page[] Pages,int[] Missing)
+    {
+        internal int Expected=>Owner.Chest?5:4;
+        internal int Seen=>Expected-Missing.Length;
+        internal bool Partial=>Missing.Length!=0 || Pages.Any(p=>!p.Known);
+        internal string Count=>$"{Seen}/{Expected}";
+    }
+
+    internal sealed record StockTotals(long Units,long Pieces,double Jewelry,double Bags,double Chests,double Best)
+    {
+        internal double Npc=>Bags+Chests;
+        internal static StockTotals Sum(Sale[] rows)
+        {
+            long units=0,pieces=0;
+            double jewelry=0,bags=0,chests=0,best=0;
+            foreach(var row in rows){
+                units+=row.Stock.Quantity;
+                best+=row.Best;
+                if(row.Stock.Page.Owner.Chest)chests+=row.Npc;else bags+=row.Npc;
+                if(row.Stock.Item.Salvage){pieces+=row.Stock.Quantity;jewelry+=row.Npc;}
+            }
+            return new(units,pieces,jewelry,bags,chests,best);
+        }
+    }
+
+    internal enum Order { Value, Npc, Units, Name, Jewelry, World, Person, Account, Bags, Chests, Locations, Pages }
+    internal sealed record Group(string Key,string Name,Sale[] Rows,StockTotals Total,Coverage? Location,int Locations)
+    {
+        internal object By(Order order)=>order switch {
+            Order.Name=>Name,Order.Npc=>Total.Npc,Order.Units=>Total.Units,Order.Jewelry=>Total.Jewelry,
+            Order.World=>Location?.Owner.World??"",Order.Person=>Location?.Owner.Person??"",
+            Order.Account=>Location?.Owner.Account??"",Order.Bags=>Total.Bags,Order.Chests=>Total.Chests,
+            Order.Locations=>Locations,Order.Pages=>Location==null?0d:(double)Location.Seen/Location.Expected,
+            _=>Total.Best
+        };
+    }
+
+    internal sealed record Selection(Group[] Locations,Group[] Items,Coverage[] Coverage,StockTotals Total,
+        (string World,uint Item)[] Markets,int Unpriced,bool Partial);
+
+    internal static Selection Select(Stock stock,Sale[] sales,int source,int kind,string person,string world,
+        string owner,string query,Order order,bool descending)
+    {
+        var pages=stock.Pages.ToLookup(p=>p.Owner.Id);
+        var coverage=stock.Owners.Where(o=>(source==0 || o.Chest==(source==2)) &&
+            (world=="" || o.World==world) && (person=="" || o.Person==person) && (owner=="" || o.Id==owner))
+            .Select(o=>{
+                var seen=pages[o.Id].OrderBy(p=>p.Number).ToArray();
+                var missing=Enumerable.Range(1,o.Chest?5:4).Except(seen.Where(p=>p.Known).Select(p=>p.Number)).ToArray();
+                return new Coverage(o,seen,missing);
+            }).OrderByDescending(c=>c.Partial).ThenBy(c=>c.Owner.Label).ToArray();
+        var byOwner=coverage.ToDictionary(c=>c.Owner.Id);
+        query=query.Trim();
+        var rows=sales.Where(s=>byOwner.ContainsKey(s.Stock.Page.Owner.Id) &&
+            (kind==0 || kind==1 && s.Stock.Item.Salvage || kind==2 && s.Stock.Tradable>0 || kind==3 && s.BoardUnits>0) &&
+            (query=="" || s.Stock.Item.Name.Contains(query,StringComparison.OrdinalIgnoreCase) ||
+                s.Stock.Item.Id.ToString()==query || s.Stock.Page.Owner.Label.Contains(query,StringComparison.OrdinalIgnoreCase)))
+            .ToArray();
+        Group Build(string key,string name,IEnumerable<Sale> group,Coverage? location){
+            var lines=group.OrderByDescending(s=>s.Best).ThenBy(s=>s.Stock.Item.Name).ThenBy(s=>s.Stock.Page.Number).ToArray();
+            return new(key,name,lines,StockTotals.Sum(lines),location,
+                location!=null?1:lines.Select(s=>s.Stock.Page.Owner.Id).Distinct().Count());
+        }
+        Group[] Sort(IEnumerable<Group> groups)=>(descending?groups.OrderByDescending(g=>g.By(order)):groups.OrderBy(g=>g.By(order)))
+            .ThenBy(g=>g.Name).ThenBy(g=>g.Key).ToArray();
+        var locations=Sort(rows.GroupBy(s=>s.Stock.Page.Owner).Select(g=>Build(g.Key.Id,g.Key.Name,g,byOwner[g.Key.Id])));
+        var items=Sort(rows.GroupBy(s=>s.Stock.Item).Select(g=>Build("item:"+g.Key.Id,g.Key.Name,g,null)));
+        var markets=rows.Where(s=>s.Stock.Tradable>0).Select(s=>(s.Stock.Page.Owner.World,s.Stock.Item.Id)).Distinct().ToArray();
+        var unpriced=rows.Where(s=>s.Missing).Select(s=>(s.Stock.Page.Owner.World,s.Stock.Item.Id)).Distinct().Count();
+        return new(locations,items,coverage,StockTotals.Sum(rows),markets,unpriced,
+            stock.Partial || stock.Owners.Length==0 || coverage.Any(c=>c.Partial));
     }
     internal sealed record Demand(long Held,double DailyFleet,MarketSearch.LootPrices? Price)
     {
