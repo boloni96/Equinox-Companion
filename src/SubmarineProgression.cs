@@ -123,6 +123,28 @@ internal static class SubmarineProgression
     internal static bool Fits(int surveillance,int retrieval,int favor,int[] limits)=>
         limits.Length==5 && surveillance>=limits[1] && retrieval>=limits[3] && favor>=limits[4];
 
+    // Keep missing observations separate from measured shortfalls. Only a
+    // confirmed shortfall can justify recommending a kit in the roster.
+    internal readonly record struct BuildCheck(string Reason,bool NeedsParts=false)
+    {
+        internal bool Ready=>Reason=="";
+    }
+
+    internal static BuildCheck CheckOjStats(int surveillance,int retrieval,int favor,int[] limits)
+    {
+        if(limits.Length!=5)return new("Check OJ thresholds");
+        if(Fits(surveillance,retrieval,favor,limits))return new("");
+        var gaps=new List<string>();
+        if(surveillance<limits[1])gaps.Add("Surv +"+(limits[1]-surveillance));
+        if(retrieval<limits[3])gaps.Add("Retr +"+(limits[3]-retrieval));
+        if(favor<limits[4])gaps.Add("Favor +"+(limits[4]-favor));
+        return new(string.Join(" · ",gaps),true);
+    }
+
+    internal static bool RecommendGilKit(Boat boat,BuildCheck fitted,BuildCheck kit)=>
+        boat.Rank>=Start && boat.Slot is >=0 and <=3 && boat.Registration!=0 &&
+        (Leveling(boat.Mode) || boat.Mode is Best or OJ) && fitted.NeedsParts && kit.Ready;
+
     // Normalize the supplied R145 gross/day estimates to a constant expected haul per trip.
     // These are rounded benchmarks, not guarantees or observed income from a particular FC.
     internal readonly record struct Benchmark(string Route,int Minutes,int GilPerDay)

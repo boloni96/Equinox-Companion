@@ -53,8 +53,35 @@ internal static class SubmarineProgressionTests
         }
         foreach(var basis in P.Routes)Check(basis.Estimate(basis.Minutes*60)==basis.GilPerDay,"Reference time reproduces daily rate");
         CheckShips();
+        CheckUpgradeAdvice();
         CheckAutoGil();
         CheckWeekly();
+    }
+
+    private static void CheckUpgradeAdvice()
+    {
+        int[] gates=[80,115,120,160,90];
+        var ready=P.CheckOjStats(124,170,155,gates);
+        var shortfall=P.CheckOjStats(138,149,144,gates);
+        var vessel=new P.Boat(3,14,94,"Level up + unlock",false);
+        Check(shortfall.Reason=="Retr +11" && P.CheckOjStats(138,155,144,gates).Reason=="Retr +5" &&
+            P.RecommendGilKit(vessel,shortfall,ready),"Show a build upgrade for measured retrieval gaps and retain the exact amount");
+        var multiple=P.CheckOjStats(100,100,80,gates);
+        Check(multiple.Reason=="Surv +15 · Retr +60 · Favor +10" &&
+            P.RecommendGilKit(vessel with{Rank=77,Mode="Level up"},multiple,ready) &&
+            P.RecommendGilKit(vessel with{Rank=145,Mode=P.Best},new("Needs range",true),ready) &&
+            P.RecommendGilKit(vessel with{Mode=P.OJ},shortfall,ready),"Include range, multiple gaps, explicit BEST and OJ");
+        Check(!P.RecommendGilKit(vessel,ready,ready) &&
+            !P.RecommendGilKit(vessel,P.CheckOjStats(0,0,0,[]),ready) &&
+            !P.RecommendGilKit(vessel,new("Verify build"),ready) &&
+            !P.RecommendGilKit(vessel,shortfall,shortfall),"Never recommend replacing a working build, unknown data or an unqualified target");
+        foreach(var skip in new[]{vessel with{Rank=76},vessel with{Registration=0},vessel with{Slot=-1},
+            vessel with{Mode="Off"},vessel with{Mode="Plan · Housing"},vessel with{Mode="Preset · Fight Club · JORZ"}})
+            Check(!P.RecommendGilKit(skip,shortfall,ready),"Respect rank, workshop identity and unrelated saved orders");
+        P.Boat[] crew=[new(0,10,90,"Level up",true),vessel];
+        Check(P.Role(crew,P.ThreePlusOne,vessel,145,1)==vessel.Mode &&
+            P.Role(crew,P.TwoPlusTwo(1),vessel,145,1)==vessel.Mode &&
+            P.Role(crew,P.ThreePlusOne,crew[0],145,1)==P.Best,"A suggested kit cannot move either handoff before it is fitted");
     }
 
     private static void CheckAutoGil()
@@ -195,6 +222,11 @@ internal static class SubmarineProgressionTests
             chosen.Favor==194 && chosen.Surveillance==143 && chosen.Retrieval==209,"Preserve selected parts even when a faster build exists");
         Check(B.Find(rank,Fitted(3,8,1,6),[],false,115,160,90,s=>Visits(s,2),true).Length==0,
             "Do not project optimal earnings using an under-equipped vessel");
+        var current=B.Find(rank,Fitted(3,8,1,6),[],false,0,0,0,s=>Visits(s,2),true).Single();
+        var check=P.CheckOjStats(current.Surveillance,current.Retrieval,current.Favor,[80,115,120,160,90]);
+        Check(P.Code(current.Parts)=="SUSU" && check.Reason=="Retr +11" && P.Upgrades(current.Parts,gil).Count()==4 &&
+            B.Find(rank,Fitted(gil),[],false,115,160,90,s=>Visits(s,2),true).Length==1,
+            "R94 SUSU shortfall and the proposed four-part replacement agree with the Ship calculator");
         var start=B.Find(new(85,80,33,49,48,58,39),slots,[],false,115,160,90,s=>Visits(s,2),true).Single();
         var cap=B.Find(new(145,80,100,130,110,140,105),slots,[],false,115,160,90,s=>Visits(s,2),true).Single();
         Check(start.Seconds/60==1307 && cap.Seconds/60==1161,"R85 and endgame OJ");

@@ -43,6 +43,14 @@ public sealed partial class Plugin
         OpenRetriever();
     }
 
+    private void OpenGilKitReview(RosterSub[] visible)
+    {
+        StartPartReview();
+        foreach(var sub in visible.Where(s=>s.NeedsUpgrade))partTargets.Add(sub.Key);
+        focusPartWorkshop=showPartWorkshop=true;
+        OpenRetriever();
+    }
+
     private PartReview MakePartReview(WorkshopQueueSave queue,RosterSub[] subs)
     {
         // Exact kits bypass the speed optimizer, including ties with an unmodified part.

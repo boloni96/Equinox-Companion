@@ -25,30 +25,24 @@ public sealed partial class Plugin
             Enumerable.Range(0,5).Select(i=>sectors.Max(s=>s.Breakpoints[i])).ToArray();
     }
 
-    private string OjBuildStatus(int rank,ushort[] parts)
+    private Policy.BuildCheck OjBuildStatus(int rank,ushort[] parts)
     {
-        if(rank<Policy.Start)return $"Level to R{Policy.Start}";
+        if(rank<Policy.Start)return new($"Level to R{Policy.Start}");
         if(parts.Length!=4 || parts.Any(id=>id==0) ||
-            !DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)rank,out var bonus))return "Verify build";
+            !DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)rank,out var bonus))return new("Verify build");
         var definitions=DataManager.GetExcelSheet<SubmarinePart>();
         int cost=0,surveillance=bonus.SurveillanceBonus,retrieval=bonus.RetrievalBonus,favor=bonus.FavorBonus;
         foreach(var id in parts){
-            if(!definitions.TryGetRow(id,out var part)||part.Rank>rank)return "Verify build";
+            if(!definitions.TryGetRow(id,out var part)||part.Rank>rank)return new("Verify build");
             cost+=part.Components;
             surveillance+=part.Surveillance;retrieval+=part.Retrieval;favor+=part.Favor;
         }
-        if(cost>bonus.Capacity)return "Check capacity";
-        var limits=OJRequirements();
-        if(limits.Length!=5)return "Check OJ thresholds";
-        if(!Policy.Fits(surveillance,retrieval,favor,limits)){
-            var gaps=new List<string>();
-            if(surveillance<limits[1])gaps.Add("Surv +"+(limits[1]-surveillance));
-            if(retrieval<limits[3])gaps.Add("Retr +"+(limits[3]-retrieval));
-            if(favor<limits[4])gaps.Add("Favor +"+(limits[4]-favor));
-            return string.Join(" · ",gaps);
-        }
+        if(cost>bonus.Capacity)return new("Check capacity");
+        var gates=Policy.CheckOjStats(surveillance,retrieval,favor,OJRequirements());
+        if(!gates.Ready)return gates;
         var stats=FleetStats((uint)rank,parts);
-        return OrderFleetRoute(PopularVoyagePlans["Fight Club · OJ"],stats.Speed,stats.Range).Length==2 ? "" : "Needs range";
+        return OrderFleetRoute(PopularVoyagePlans["Fight Club · OJ"],stats.Speed,stats.Range).Length==2 ?
+            new("") : new("Needs range",true);
     }
 
     // Resolve again after collecting XP. Never write the effective route over a vessel's saved mode.
@@ -68,7 +62,7 @@ public sealed partial class Plugin
             var order=Order(fc,v.NameString);
             bool fit=Policy.Leveling(order) && v.RankId>=Policy.Start &&
                 AvailableRoute(PopularVoyagePlans["Fight Club · OJ"],v.RankId) &&
-                OjBuildStatus(v.RankId,[v.HullId,v.SternId,v.BowId,v.BridgeId]).Length==0;
+                OjBuildStatus(v.RankId,[v.HullId,v.SternId,v.BowId,v.BridgeId]).Ready;
             var boat=new Policy.Boat(slot,(uint)v.RegisterTime,v.RankId,order,fit);
             fleet.Add(boat);
             if(v.NameString==name)current=boat;

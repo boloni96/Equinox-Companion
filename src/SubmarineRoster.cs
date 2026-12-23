@@ -1,4 +1,5 @@
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Colors;
 using Lumina.Excel.Sheets;
 using Policy=EquinoxCompanion.SubmarineProgression;
 
@@ -8,16 +9,17 @@ public sealed partial class Plugin
 {
     private sealed record RosterSub(FleetTimerRow Row,SubmarineDetails? Observed,CachedSubmarine? Saved,
         bool CachedFirst,ushort[] Parts,string Person,string Account,string Master,Policy.Boat Boat,
-        string Check,string Advice="",bool SelectedOJ=false,string Effective="")
+        string Check,IReadOnlySet<int> Sectors,string Advice="",bool SelectedOJ=false,string Effective="",string Upgrade="")
     {
         public string Key=>Row.Fc+"/"+Row.Name;
         public string Label=>Row.Name+" · R"+Row.Rank+" · "+Row.Company+" · "+Row.World;
+        public bool NeedsUpgrade=>Upgrade.Length>0;
     }
 
     private readonly UiProjectionCache<RosterSub[]> rosterSubs=new(2000);
     private int rosterRevision,rosterSort;
     private string rosterFilter="",rosterSelection="",rosterPerson="";
-    private bool rosterDescending=true,rosterHigh;
+    private bool rosterDescending=true,rosterHigh,rosterUpgrades;
     private int CurrentSubCap()=>plannerMaxRank>0 ? plannerMaxRank :
         (plannerMaxRank=(int)DataManager.GetExcelSheet<SubmarineRank>().Last(r=>r.Capacity>0).RowId);
 
@@ -36,6 +38,8 @@ public sealed partial class Plugin
 
     private RosterSub[] RosterSubs(FleetView view)=>rosterSubs.Get(view,rosterRevision.ToString(),Environment.TickCount64,()=>{
         var list=new List<RosterSub>();
+        var kit=Policy.GilKit();
+        var kitByRank=new Dictionary<int,Policy.BuildCheck>();
         foreach(var group in BuildFleetTimers(view,DateTimeOffset.UtcNow.ToUnixTimeSeconds()).GroupBy(r=>r.Fc)){
             var fc=group.Key;
             var first=group.First();
@@ -53,11 +57,24 @@ public sealed partial class Plugin
                 bool newer=saved!=null && (live==null || cache!.ImportedAt>direct!.At);
                 var parts=RecordedParts(live,saved,newer);
                 var row=newer && saved!.Rank>0 ? timer with{Rank=saved.Rank} : timer;
-                var check=OjBuildStatus(row.Rank,parts);
+                var gear=OjBuildStatus(row.Rank,parts);
+                var check=gear.Reason;
                 if(check=="" && !unlocked)check="Verify O + J unlocks";
                 if(live==null || live.RegisterTime==0 || live.Slot is <0 or >3)check="Verify workshop slot";
                 var boat=new Policy.Boat(live?.Slot??-1,live?.RegisterTime??0,row.Rank,Order(fc,row.Name),check=="");
-                crew.Add(new(row,live,saved,newer,parts,owner?.Person??"?",owner?.Account??"?",owner?.Name??"?",boat,check));
+                // The target is a suggestion only. All role and dispatch decisions
+                // above and below continue to use the parts actually fitted.
+                string upgrade="";
+                if(gear.NeedsParts){
+                    if(!kitByRank.TryGetValue(row.Rank,out var target))
+                        kitByRank[row.Rank]=target=OjBuildStatus(row.Rank,kit);
+                    if(Policy.RecommendGilKit(boat,gear,target)){
+                        var swaps=Policy.Upgrades(parts,kit).Count();
+                        upgrade=$"{Policy.Code(parts)} → {Policy.Code(kit)} · {swaps} part"+(swaps==1?"":"s");
+                        if(!unlocked)check+=" · Verify O + J unlocks";
+                    }
+                }
+                crew.Add(new(row,live,saved,newer,parts,owner?.Person??"?",owner?.Account??"?",owner?.Name??"?",boat,check,sectors,Upgrade:upgrade));
             }
             var enabled=Handoff(fc);
             var fleet=crew.Select(s=>s.Boat).ToArray();
@@ -70,7 +87,8 @@ public sealed partial class Plugin
                 if(effective==Policy.Best && b.Rank>0 && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)b.Rank,out var level))
                     effective=BestGilOrder(RankGilPlans(level,fc,s.Parts),p=>p.Points.All(id=>sectors.Contains((int)id)));
                 string farm=effective==Policy.Best?"BEST · verify access":effective.Replace("Preset · Fight Club · ","");
-                string advice=b.Mode==Policy.Best?BestOrderLabel(effective) :
+                string advice=s.NeedsUpgrade ? "Upgrade build" :
+                    b.Mode==Policy.Best?BestOrderLabel(effective) :
                     b.Mode==Policy.OJ ? "Manual OJ" :
                     !Policy.Leveling(b.Mode) ? (b.Mode=="Off"?"Off":"Manual route") :
                     chosen ? (enabled==null?"BEST":farm)+(enabled?.Weekly==true ?
@@ -104,7 +122,7 @@ public sealed partial class Plugin
     {
         var all=RosterSubs(view);
         ImGui.SetNextItemWidth(ImGui.GetFontSize()*11);
-        ImGui.InputTextWithHint("##sub-query","Sub, FC, world, owner…",ref rosterFilter,96);
+        ImGui.InputTextWithHint("##sub-query","Sub, FC, build, advice…",ref rosterFilter,96);
         ImGui.SameLine();
         ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);
         if(ImGui.BeginCombo("##sub-owner",rosterPerson==""?"Everyone":rosterPerson)){
@@ -115,6 +133,9 @@ public sealed partial class Plugin
         }
         SameLineIfFits(85);
         ImGui.Checkbox($"R{Policy.Start}+",ref rosterHigh);
+        SameLineIfFits(ButtonWidth("Upgrades")+ImGui.GetFrameHeight());
+        ImGui.Checkbox("Upgrades",ref rosterUpgrades);
+        if(ImGui.IsItemHovered())ImGui.SetTooltip($"R{Policy.Start}+ with a confirmed OJ stat or range shortfall that {Policy.Code(Policy.GilKit())} fixes. Working builds stay on their current strategy.");
         ImGui.SetNextItemWidth(ImGui.GetFontSize()*8);
         if(ImGui.Combo("Sort",ref rosterSort,"Rank\0Return\0Name\0FC\0World\0Person\0Account\0Slot\0Build\0Suggestion\0Voyage\0FC master\0"))
             rosterDescending=rosterSort==0;
@@ -130,13 +151,20 @@ public sealed partial class Plugin
         object SortValue(RosterSub s)=>rosterSort switch{
             1=>s.Row.Return,2=>s.Row.Name,3=>s.Row.Company,4=>s.Row.World,5=>s.Person,6=>s.Account,
             7=>s.Boat.Slot,8=>Policy.Code(s.Parts),9=>s.Advice,10=>s.Boat.Mode,11=>s.Master,_=>s.Row.Rank};
-        var filtered=all.Where(s=>(!rosterHigh || s.Row.Rank>=Policy.Start) && (rosterPerson==""||s.Person==rosterPerson)
-            && (rosterFilter=="" || (s.Label+" "+s.Master+" "+s.Person+" "+s.Account+" "+s.Advice+" "+Policy.Code(s.Parts))
+        var filtered=all.Where(s=>(!rosterHigh || s.Row.Rank>=Policy.Start) && (!rosterUpgrades || s.NeedsUpgrade)
+            && (rosterPerson==""||s.Person==rosterPerson)
+            && (rosterFilter=="" || (s.Label+" "+s.Master+" "+s.Person+" "+s.Account+" "+s.Advice+" "+s.Check+" "+s.Upgrade+" "+Policy.Code(s.Parts))
                 .Contains(rosterFilter,StringComparison.OrdinalIgnoreCase)));
         var rows=(rosterDescending ? filtered.OrderByDescending(SortValue) : filtered.OrderBy(SortValue))
             .ThenBy(s=>s.Row.Company).ThenBy(s=>s.Boat.Slot).ToArray();
         SameLineIfFits(100);
         ImGui.TextDisabled($"{rows.Length}/{all.Length} subs");
+        if(rosterUpgrades && rows.Length>0){
+            var batch=$"Review {rows.Length} in FC workshop";
+            SameLineIfFits(ButtonWidth(batch));
+            if(ImGui.SmallButton(batch))OpenGilKitReview(rows);
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Preselect just the filtered submarines. Review missing parts and stock before queuing anything.");
+        }
         var selected=rows.FirstOrDefault(s=>s.Key==rosterSelection);
         if(selected!=null)DrawRosterActions(selected);
         else ImGui.TextDisabled("Select a sub for FC strategy, Ship and FC workshop.");
@@ -150,12 +178,15 @@ public sealed partial class Plugin
             ImGui.TableNextRow();ImGui.TableNextColumn();
             if(ImGui.Selectable(r.Name+"##roster-"+s.Key,s.Key==rosterSelection,ImGuiSelectableFlags.SpanAllColumns))
                 rosterSelection=s.Key==rosterSelection?"":s.Key;
-            DrawVesselBuildHover(s.Observed,s.Saved,s.CachedFirst,s.Label+"\n"+s.Advice+" · "+(s.Check==""?"OJ ready":s.Check));
+            DrawVesselBuildHover(s.Observed,s.Saved,s.CachedFirst,s.Label+"\n"+s.Advice+" · "+(s.Check==""?"OJ ready":s.Check)+
+                (s.NeedsUpgrade?"\n"+s.Upgrade+"\nReview missing parts in FC workshop.":""));
             ImGui.TableNextColumn();ImGui.TextUnformatted(r.Rank>0?r.Rank.ToString():"?");
             ImGui.TableNextColumn();ImGui.TextUnformatted(s.Boat.Slot>=0?(s.Boat.Slot+1).ToString():"?");
             ImGui.TableNextColumn();
             var strategy=Handoff(r.Fc);
-            ImGui.TextUnformatted((strategy==null?"":strategy.Value.Weekly?"2+2 · ":"3+1 · ")+s.Advice);
+            var next=(strategy==null?"":strategy.Value.Weekly?"2+2 · ":"3+1 · ")+s.Advice;
+            if(s.NeedsUpgrade)ImGui.TextColored(ImGuiColors.ParsedGold,next);
+            else ImGui.TextUnformatted(next);
             ImGui.TableNextColumn();ImGui.TextUnformatted(s.Person);
             ImGui.TableNextColumn();ImGui.TextUnformatted(r.Company);
             DrawFleetTimerHover(view,r,false);
@@ -172,20 +203,29 @@ public sealed partial class Plugin
     private void DrawRosterActions(RosterSub s)
     {
         ImGui.PushID("action/"+s.Key);
-        ImGui.TextWrapped(s.Label+" · "+(s.Check==""?"OJ ready":s.Check));
+        var current=Handoff(s.Row.Fc);
+        ImGui.TextWrapped(s.Label+" · "+(s.NeedsUpgrade?"OJ · "+s.Check:s.Check==""?"OJ ready":s.Check));
         if(s.Row.Rank>0 && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)s.Row.Rank,out var level)){
-            var fitted=RankGilPlans(level,s.Row.Fc,s.Parts);
-            var best=fitted.FirstOrDefault(p=>p.Known && p.Daily>0)??fitted[0];
+            // A kit preview is deliberately local to the selected row. Keep
+            // Equipped, voyage orders and profit forecasts on the observed parts.
+            var plans=RankGilPlans(level,s.Row.Fc,s.NeedsUpgrade?Policy.GilKit():s.Parts);
+            bool fixedOj=s.Boat.Mode==Policy.OJ || (Policy.Leveling(s.Boat.Mode) && current is {BestGil:false});
+            bool Confirmed(GilPlan p)=>p.Points.All(id=>s.Sectors.Contains((int)id));
+            var best=s.NeedsUpgrade && fixedOj ? plans.First(p=>p.Mode==Policy.OJ) :
+                plans.FirstOrDefault(p=>p.Daily>0 && Confirmed(p))??plans[0];
+            if(s.NeedsUpgrade)ImGui.TextColored(ImGuiColors.ParsedGold,s.Upgrade);
             if(best.Daily>0){
-                ImGui.TextWrapped("Best equipped · "+best.Summary+(best.Known?"":" · verify unlocks"));
-                if(ImGui.SmallButton("Preview "+best.Route.Route)){
+                if(s.NeedsUpgrade){
+                    SameLineIfFits(ImGui.GetFontSize()*18);
+                    ImGui.TextWrapped($"Kit estimate · {best.Route.Route} · {best.Daily:N0} gil/day"+(Confirmed(best)?"":" · verify unlocks"));
+                }else ImGui.TextWrapped("Best equipped · "+best.Summary+(Confirmed(best)?"":" · verify unlocks"));
+                if(ImGui.SmallButton((s.NeedsUpgrade?"Preview kit · ":"Preview ")+best.Route.Route)){
                     OpenVoyagePlanner(s.Row.Fc,s.Row.Name,s.Row.Rank,s.Parts,s.Saved,s.Observed?.Route);
                     PreviewGilRoute(best);
                 }
                 SameLineIfFits(155);
-            }else ImGui.TextWrapped("Equipped · "+Policy.Code(s.Parts)+" · No full-rate estimate. "+fitted.First(p=>p.Route.Route=="OJ").Summary);
+            }else if(!s.NeedsUpgrade)ImGui.TextWrapped("Equipped · "+Policy.Code(s.Parts)+" · No full-rate estimate. "+plans.First(p=>p.Route.Route=="OJ").Summary);
         }
-        var current=Handoff(s.Row.Fc);
         int strategy=current==null?0:current.Value.Weekly?2:1;
         ImGui.SetNextItemWidth(ImGui.GetFontSize()*8);
         if(ImGui.Combo("FC strategy",ref strategy,"Off\0" + "3+1\0" + "2+2 weekly\0")){
