@@ -18,7 +18,8 @@ public sealed partial class Plugin
             if(!InFleetRound(run,name,returns,now))return;
             if(returns<0 || returns>now.ToUnixTimeSeconds() || string.IsNullOrWhiteSpace(name) ||
                run.Only!=null && name!=run.Only || run.Attempted.Contains(name) && name!=run.Vessel)return;
-            var mode=LiveHandoff(run.Fc,name,Order(run.Fc,name));
+            var savedOrder=Order(run.Fc,name);
+            var mode=loaded?LiveHandoff(run.Fc,name,savedOrder):RecordedOrder(run.Fc,name,savedOrder);
             if(mode=="Off")return;
             collect |= SubmarineVoyagePolicy.PendingReport(returns,now.ToUnixTimeSeconds(),run.Collected.Contains(name));
             var kits=parts.Select(id=>id!=0 && definitions.TryGetRow(id,out var part)?(int)part.RepairMaterials:0).ToArray();

@@ -54,10 +54,15 @@ public sealed partial class Plugin
         public string Mode=>"Preset · Fight Club · "+Route.Route;
     }
 
+    private static string BestGilOrder(GilPlan[] plans,Func<GilPlan,bool>? available=null)=>
+        Policy.ResolveBest(Policy.Best,plans.Select(p=>(p.Mode,p.Daily,p.Choice.Build?.Seconds??0,available?.Invoke(p)??p.Known)));
+
     private GilPlan[] RankGilPlans(SubmarineRank rank,string fc,ushort[]? fixedParts)
     {
+        var direct=config.SharedRoster?.Voyages?.FirstOrDefault(v=>v.FcId==fc);
         var recorded=(config.FleetUnlockedSectors.GetValueOrDefault(fc)??[]).Select(id=>(int)id)
-            .Concat(config.SharedRoster?.Voyages?.FirstOrDefault(v=>v.FcId==fc)?.UnlockedSectors??[]).ToHashSet();
+            .Concat(direct?.UnlockedSectors??[])
+            .Concat((direct?.Submarines??[]).SelectMany(s=>s.Route.Select(id=>(int)id))).ToHashSet();
         return Policy.Routes.Select(b=>{
             var choice=GilRouteBuild(rank,b.Route,fixedParts);
             var points=PopularVoyagePlans["Fight Club · "+b.Route];

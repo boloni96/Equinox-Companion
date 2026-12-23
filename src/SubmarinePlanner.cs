@@ -29,7 +29,7 @@ public sealed partial class Plugin
         plannerEquipped = observed is {Length:4} && observed.All(x => x > 0) ? observed.ToArray() :
             cached?.PartItems.Select(id => (ushort)(id > 0 ? DataManager.GetExcelSheet<Item>().GetRowOrDefault((uint)id)?.AdditionalData.RowId ?? 0 : 0)).ToArray() ?? [];
         plannerParts = plannerEquipped is {Length:4} && plannerEquipped.All(x => x > 0 && x <= 40) ? plannerEquipped.ToArray() : [3,4,1,2];
-        var mode = Order(fc,name);
+        var mode = RecordedOrder(fc,name,Order(fc,name));
         var chosen = ResolveVoyagePlan(mode);
         var recorded = route?.Select(x => (uint)x) ?? cached?.Route.Select(x => (uint)x) ?? [];
         planPoints = (chosen.Length > 0 ? chosen.AsEnumerable() : recorded)

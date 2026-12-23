@@ -4,11 +4,15 @@ namespace EquinoxCompanion;
 internal static class SubmarineProgression
 {
     internal const int Start=85;
+    internal const string Best="Preset · Fight Club · BEST";
+    internal const long Week=7*24*60*60;
     internal const string OJ="Preset · Fight Club · OJ";
     internal static bool Leveling(string mode)=>mode is "Level up" or "Level up + unlock";
     internal sealed record Boat(int Slot,uint Registration,int Rank,string Mode,bool Fit);
-    internal readonly record struct Choice(int Slot,uint Registration,bool BestGil=false,bool OneUnlocker=false)
+    internal readonly record struct Choice(int Slot,uint Registration,bool BestGil=false,bool OneUnlocker=false,long WeeklyFrom=0)
     {
+        internal bool Weekly=>WeeklyFrom>0;
+        internal long WeekIndex(long now)=>Math.Max(0,now-WeeklyFrom)/Week;
         internal bool Matches(Boat boat)=>Slot==boat.Slot && Registration==boat.Registration && Registration!=0;
     }
 
@@ -16,11 +20,21 @@ internal static class SubmarineProgression
     // An empty choice means "first eligible". Off is an explicit, synchronizable disable.
     internal static string Key(string fc)=>"@3+1/"+fc;
     private const string Prefix="Preset · 3+1 ";
-    internal static string Encode(Choice choice)=>Prefix+choice.Slot+"/"+choice.Registration+
+    private const string WeeklyPrefix="Preset · 2+2 ";
+    internal static string Encode(Choice choice)=>choice.Weekly
+        ? WeeklyPrefix+choice.WeeklyFrom+"/"+((choice.BestGil?1:0)+(choice.OneUnlocker?2:0))
+        : Prefix+choice.Slot+"/"+choice.Registration+
         (choice.BestGil || choice.OneUnlocker ? "/"+((choice.BestGil?1:0)+(choice.OneUnlocker?2:0)) : "");
     internal static Choice? Decode(string? mode)
     {
-        if(mode==null || !mode.StartsWith(Prefix,StringComparison.Ordinal))return null;
+        if(mode==null)return null;
+        if(mode.StartsWith(WeeklyPrefix,StringComparison.Ordinal)){
+            var pair=mode[WeeklyPrefix.Length..].Split('/');
+            if(pair.Length!=2 || !long.TryParse(pair[0],out var start) || start is <=0 or >253402300799 ||
+                !int.TryParse(pair[1],out var bits) || bits is <0 or >3)return null;
+            return new Choice(0,0,(bits&1)!=0,(bits&2)!=0,start);
+        }
+        if(!mode.StartsWith(Prefix,StringComparison.Ordinal))return null;
         var fields=mode[Prefix.Length..].Split('/');
         int flags=0;
         if(fields.Length is <2 or >3 || fields.Length==3 && (!int.TryParse(fields[2],out flags)||flags is <0 or >3) ||
@@ -32,7 +46,7 @@ internal static class SubmarineProgression
     internal static Choice Pick(IReadOnlyList<Boat> fleet,Choice preferred)
     {
         // A manual OJ assignment already occupies the gil job.
-        if(fleet.Any(b=>b.Mode is OJ or "Plan · Fight Club · OJ") ||
+        if(fleet.Any(b=>b.Mode is OJ or Best or "Plan · Fight Club · OJ") ||
             fleet.Select(b=>b.Slot).Distinct().Count()!=fleet.Count)return default;
         var ready=fleet.Where(b=>b.Slot is >=0 and <=3 && b.Registration!=0 && b.Rank>=Start &&
             b.Fit && Leveling(b.Mode)).OrderByDescending(b=>b.Slot==3)
@@ -47,6 +61,48 @@ internal static class SubmarineProgression
             .OrderByDescending(b=>b.Rank).ThenBy(b=>b.Slot).FirstOrDefault();
         if(leader==null || boat.Registration==0)return boat.Mode;
         return leader.Slot==boat.Slot?"Level up + unlock":"Level up";
+    }
+
+    // Resolve from the saved order on every departure. Only full-loot, reachable and
+    // unlocked plans participate. The selector never changes a fixed preset.
+    internal static string ResolveBest(string mode,IEnumerable<(string Mode,int Daily,int Seconds,bool Available)> plans)
+    {
+        if(mode!=Best)return mode;
+        return plans.Where(p=>p.Available && p.Daily>0 && p.Seconds>0)
+            .OrderByDescending(p=>p.Daily).ThenBy(p=>p.Seconds).Select(p=>p.Mode).FirstOrDefault()??Best;
+    }
+
+    internal static bool FixedFarm(string mode)=>mode==Best || Routes.Any(r=>
+        mode=="Preset · Fight Club · "+r.Route || mode=="Plan · Fight Club · "+r.Route);
+
+    internal static string Role(IReadOnlyList<Boat> fleet,Choice settings,Boat vessel,int cap,long now)
+    {
+        if(!Leveling(vessel.Mode))return vessel.Mode;
+        var farm=settings.BestGil?Best:OJ;
+        if(!settings.Weekly){
+            var chosen=Pick(fleet,settings);
+            return chosen.Matches(vessel)?farm:LevelMode(fleet,chosen,vessel,settings.OneUnlocker);
+        }
+        // Use real workshop slots, independent of table order, login order and local time.
+        if(fleet.Any(b=>b.Slot is <0 or >3 || b.Registration==0) ||
+            fleet.Select(b=>b.Slot).Distinct().Count()!=fleet.Count)return vessel.Mode;
+        var managed=fleet.Where(b=>Leveling(b.Mode)).OrderBy(b=>b.Slot).ToArray();
+        var eligible=managed.Where(b=>b.Rank>=Start && b.Fit).ToArray();
+        var earning=eligible.Where(b=>b.Rank>=cap).Select(b=>b.Slot).ToHashSet();
+        var remaining=eligible.Where(b=>b.Rank<cap).ToArray();
+        int vacancies=Math.Max(0,2-earning.Count-fleet.Count(b=>FixedFarm(b.Mode)));
+        long week=settings.WeekIndex(now);
+        if(remaining.Length==4 && vacancies==2){
+            foreach(var b in remaining.Where(b=>b.Slot%2!=(week%2)))earning.Add(b.Slot);
+        }else if(remaining.Length>0){
+            // With fewer eligible subs, rotate the remaining places fairly. Max-rank subs keep earning.
+            for(int i=0;i<Math.Min(vacancies,remaining.Length);i++)
+                earning.Add(remaining[(int)((week*vacancies+i)%remaining.Length)].Slot);
+        }
+        if(earning.Contains(vessel.Slot))return farm;
+        if(!settings.OneUnlocker)return vessel.Mode;
+        var leader=managed.Where(b=>!earning.Contains(b.Slot)).OrderByDescending(b=>b.Rank).ThenBy(b=>b.Slot).FirstOrDefault();
+        return leader?.Slot==vessel.Slot?"Level up + unlock":"Level up";
     }
 
     internal static bool Fits(int surveillance,int retrieval,int favor,int[] limits)=>

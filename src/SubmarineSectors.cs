@@ -221,7 +221,7 @@ public sealed partial class Plugin
 
     private string previewSummary = "";
     private uint[] previewRoute = [];
-    private string suggestionKey = "";
+    private string suggestionKey = "", suggestionMode = "";
     private long suggestionRefresh;
     private List<VoyageSuggestion> visibleSuggestions = [];
 
@@ -231,15 +231,16 @@ public sealed partial class Plugin
         var vessel = HousingManager.Instance()->WorkshopTerritory->Submersible.DataPointers[4].Value;
         if (vessel == null || vessel->RegisterTime == 0) return;
         var ownerFc=CurrentSharedCharacter()?.FcId ?? "";
-        string mode = LiveHandoff(ownerFc,vessel->NameString,Order(ownerFc,vessel->NameString));
-        string key = $"{Player.ContentId}/{vessel->NameString}/{vessel->RankId}/{mode}";
+        var saved = Order(ownerFc,vessel->NameString);
+        string key = $"{Player.ContentId}/{vessel->NameString}/{vessel->RankId}/{saved}/{rosterRevision}/{vessel->HullId}/{vessel->SternId}/{vessel->BowId}/{vessel->BridgeId}";
         if (key != suggestionKey || Environment.TickCount64 >= suggestionRefresh)
         {
+            var mode=suggestionMode=LiveHandoff(ownerFc,vessel->NameString,saved);
             var suggestions = BuildFleetSuggestions(vessel->RankId,mode == "Level up" ? mode : "Level up + unlock",
                 vessel->HullId,vessel->SternId,vessel->BowId,vessel->BridgeId);
             var stats = FleetStats(vessel->RankId,vessel->HullId,vessel->SternId,vessel->BowId,vessel->BridgeId);
             var plan = ResolveVoyagePlan(mode);
-            previewRoute = plan.Length > 0
+            previewRoute = mode==SubmarineProgression.Best ? [] : plan.Length > 0
                 ? (plan.Length <= 5 && AvailableRoute(plan,vessel->RankId) ? OrderFleetRoute(plan,stats.Speed,stats.Range) : [])
                 : SuggestFleetRoute(suggestions,stats.Speed,stats.Range,RetrievalHeld(10155),mode=="Level up + unlock");
             previewSummary = DescribeFleetRoute(previewRoute, stats.Speed, stats.Range);
@@ -248,13 +249,13 @@ public sealed partial class Plugin
             suggestionRefresh = Environment.TickCount64 + 5000;
         }
         var planning=fleetRun is { Step:FleetStep.Route } run && run.Vessel==vessel->NameString ? run : null;
-        if(planning==null && mode is "Redeploy" or "Off") return;
+        if(planning==null && suggestionMode is "Redeploy" or "Off") return;
         var points=planning?.Points ?? previewRoute;
         ImGui.TextUnformatted(vessel->NameString);
         if(points.Length>0)
             DrawSubmarineRoute(points.Select(id=>(int)id),planning==null ? "Suggested route" : "Sending route");
         ImGui.TextWrapped(planning?.RouteSummary ?? previewSummary);
-        if(mode=="Level up + unlock" && points.Length>0)
+        if(suggestionMode=="Level up + unlock" && points.Length>0)
         {
             var goals=visibleSuggestions.Where(s=>points.Contains(s.Id) && s.Goal.Length>0)
                 .Select(s=>s.Goal).Distinct().ToArray();

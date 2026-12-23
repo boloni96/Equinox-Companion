@@ -99,7 +99,7 @@ public sealed partial class Plugin
     };
 
     private IEnumerable<string> VoyageOptions() =>
-        new[] { "Off", "Redeploy", "Level up", "Level up + unlock" }
+        new[] { "Off", "Redeploy", "Level up", "Level up + unlock", SubmarineProgression.Best }
             .Concat(PopularVoyagePlans.Keys.Select(k => "Preset · " + k))
             .Concat(config.VoyagePlans.Keys.Order().Select(k => "Plan · " + k));
 
@@ -117,11 +117,22 @@ public sealed partial class Plugin
     private List<uint> planPoints = [];
     private uint planMap = 1;
     private string Order(string fc, string vessel) => config.VoyageOrders.GetValueOrDefault(fc + "/" + vessel, "Off");
+    private static string BestOrderLabel(string forecast)=>forecast==SubmarineProgression.Best?
+        "BEST · Auto gil/day":"BEST · "+forecast.Replace("Preset · Fight Club · ","")+" · Auto gil/day";
+
+    private static void HoverBestOrder()
+    {
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Automatically chooses the highest estimated gross gil/day after collecting each voyage. Uses actual rank, equipped parts, unlocked sectors, range, T3, optimal retrieval and favor. Skips when no route qualifies. Fixed routes below stay fixed.");
+    }
+
     private void DrawVoyageOrder(string fc, string vessel)
     {
         var mode = Order(fc, vessel);
         ImGui.PushID(fc + "/" + vessel);
-        if (ImGui.BeginCombo("Voyage", mode))
+        var tracked=mode==SubmarineProgression.Best;
+        var forecast=tracked?RecordedOrder(fc,vessel,mode):mode;
+        string preview=tracked ? BestOrderLabel(forecast) : mode;
+        if (ImGui.BeginCombo("Voyage", preview))
         {
             var selected=GetFleetView() is {} view ? RosterSubs(view).FirstOrDefault(s=>s.Row.Fc==fc && s.Row.Name==vessel) : null;
             GilPlan[] plans=[];
@@ -130,17 +141,21 @@ public sealed partial class Plugin
                 ImGui.TextDisabled($"R{selected.Row.Rank} · {SubmarineProgression.Code(selected.Parts)} equipped · estimated gil/day");
                 if(plans[0].Daily==0)ImGui.TextDisabled("No full-rate estimate · requirements below");
             }
-            var recommended=plans.FirstOrDefault(p=>p.Known && p.Daily>0)??plans.FirstOrDefault(p=>p.Daily>0);
+            var winner=BestGilOrder(plans);
+            var recommended=plans.FirstOrDefault(p=>p.Mode==winner);
             var ordered=VoyageOptions().ToArray();
-            var options=ordered.Take(4).Concat(plans.Select(p=>p.Mode))
-                .Concat(ordered.Skip(4).Where(o=>plans.All(p=>p.Mode!=o)));
+            var options=ordered.TakeWhile(o=>o!=SubmarineProgression.Best).Append(SubmarineProgression.Best)
+                .Concat(plans.Select(p=>p.Mode)).Concat(ordered.SkipWhile(o=>o!=SubmarineProgression.Best).Skip(1)
+                    .Where(o=>plans.All(p=>p.Mode!=o)));
             foreach (var option in options)
             {
                 var plan=plans.FirstOrDefault(p=>p.Mode==option);
-                var label=plan==null ? option : (plan==recommended ? "Best · " : "Fight Club · ")+
-                    plan.Summary+(plan.Known?"":" · verify unlocks");
-                var picked = ImGui.Selectable(label+"##"+option, mode == option);
-                HoverVoyageLoot(ResolveVoyagePlan(option));
+                bool dynamicOrder=option==SubmarineProgression.Best;
+                var label=dynamicOrder ? "BEST · "+(recommended?.Summary??"Auto gil/day · verify build and unlocks") :
+                    plan==null ? option : "Fight Club · "+plan.Summary+(plan.Known?"":" · verify unlocks");
+                var picked = ImGui.Selectable(label+"###voyage-"+option, mode == option);
+                if(dynamicOrder)HoverBestOrder();
+                else HoverVoyageLoot(ResolveVoyagePlan(option));
                 if (picked)
                 {
                     config.VoyageOrders[fc + "/" + vessel] = option;
@@ -150,7 +165,8 @@ public sealed partial class Plugin
             ImGui.EndCombo();
         }
 
-        HoverVoyageLoot(ResolveVoyagePlan(mode));
+        if(tracked)HoverBestOrder();
+        else HoverVoyageLoot(ResolveVoyagePlan(mode));
         ImGui.PopID();
     }
 
@@ -870,6 +886,10 @@ public sealed partial class Plugin
                     if (!FleetBagsLoaded()) return;
                     run.Order=LiveHandoff(run.Fc,run.Vessel,Order(run.Fc,run.Vessel),remember:true);
                     if(run.Order=="Off"){SkipFleetVessel(run,"Order turned off");return;}
+                    if(run.Order==SubmarineProgression.Best){
+                        SkipFleetVessel(run,"BEST · no qualifying unlocked route. Check fitted parts, rank, range and loot thresholds.");
+                        return;
+                    }
                     var tanks = RetrievalHeld(10155);
                     if (tanks == 0 && BeginFleetRestock(run, now, 10155, 1)) return;
                     if (tanks == 0) { SkipFleetVessel(run, "No ceruleum tanks in bags · " + FleetRestockNote(run,10155)); return; }

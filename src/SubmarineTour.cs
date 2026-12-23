@@ -176,8 +176,9 @@ public sealed partial class Plugin
         if (!ImGui.BeginPopup("bulk-voyage")) return;
         foreach (var mode in VoyageOptions())
         {
-            var selected = ImGui.Selectable(mode);
-            HoverVoyageLoot(ResolveVoyagePlan(mode));
+            bool autoGil=mode==SubmarineProgression.Best;
+            var selected = ImGui.Selectable(autoGil?"BEST · Auto gil/day for each submarine":mode);
+            if(autoGil)HoverBestOrder();else HoverVoyageLoot(ResolveVoyagePlan(mode));
             if (!selected) continue;
             foreach (var member in Members().DistinctBy(c => c.FcId))
             {

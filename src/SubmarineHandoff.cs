@@ -54,7 +54,9 @@ public sealed partial class Plugin
     // Resolve again after collecting XP. Never write the effective route over a vessel's saved mode.
     private unsafe string LiveHandoff(string fc,string name,string mode,bool remember=false)
     {
-        if(!Policy.Leveling(mode) || Handoff(fc) is not {} preferred)return mode;
+        var strategy=Handoff(fc);
+        if(mode!=Policy.Best && (!Policy.Leveling(mode) || strategy==null))return mode;
+        var preferred=strategy.GetValueOrDefault();
         var housing=HousingManager.Instance();
         if(housing==null || housing->WorkshopTerritory==null)return mode;
         var workshop=housing->WorkshopTerritory;
@@ -72,13 +74,18 @@ public sealed partial class Plugin
             if(v.NameString==name)current=boat;
         }
         if(current==null)return mode;
-        var selected=Policy.Pick(fleet,preferred);
-        if(remember && selected.Registration!=0 && selected!=preferred)SetHandoff(fc,selected);
-        if(!selected.Matches(current))return Policy.LevelMode(fleet,selected,current,preferred.OneUnlocker);
-        if(!preferred.BestGil)return Policy.OJ;
+        if(mode!=Policy.Best){
+            if(!preferred.Weekly && remember){
+                var selected=Policy.Pick(fleet,preferred);
+                if(selected.Registration!=0 && selected!=preferred)SetHandoff(fc,selected);
+            }
+            mode=Policy.Role(fleet,preferred,current,CurrentSubCap(),DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            if(mode!=Policy.Best)return mode;
+        }
         ref var sub=ref workshop->Submersible.Data[current.Slot];
         if(!DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)current.Rank,out var rank))return mode;
         var fitted=new ushort[]{sub.HullId,sub.SternId,sub.BowId,sub.BridgeId};
-        return RankGilPlans(rank,fc,fitted).FirstOrDefault(p=>p.Daily>0 && AvailableRoute(p.Points,current.Rank))?.Mode??mode;
+        // Re-check actual FC unlocks here even if the recorded preview is out of date.
+        return BestGilOrder(RankGilPlans(rank,fc,fitted),p=>AvailableRoute(p.Points,current.Rank));
     }
 }

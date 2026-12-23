@@ -300,9 +300,12 @@ public sealed partial class Plugin
                                 var equipped=RecordedParts(live,saved,useCache);
                                 if (ImGui.SmallButton("Open voyage planner"))
                                     OpenVoyagePlanner(c.FcId,name,rank,equipped,saved,useCache?null:live?.Route);
-                                var next=Handoff(c.FcId)!=null ? RosterSubs(view).FirstOrDefault(x=>x.Row.Fc==c.FcId && x.Row.Name==name)?.Effective : null;
-                                if(next!=null && next!=Order(c.FcId,name))ImGui.TextWrapped("3+1 next · "+next);
-                                DrawFleetBuildEstimate(next??Order(c.FcId,name),rank,equipped,saved?.PartItems);
+                                var savedMode=Order(c.FcId,name);
+                                var next=RecordedOrder(c.FcId,name,savedMode);
+                                if(next==SubmarineProgression.Best)ImGui.TextWrapped("BEST · verify sectors or build. Will recheck before dispatch.");
+                                else if(next!=savedMode && savedMode!=SubmarineProgression.Best)
+                                    ImGui.TextWrapped((Handoff(c.FcId)?.Weekly==true?"2+2":"3+1")+" next · "+next);
+                                DrawFleetBuildEstimate(next,rank,equipped,saved?.PartItems);
                                 ImGui.TextWrapped(live?.NeedsRepair is {} repair?(repair?"Observed repair needed":"No broken parts at last workshop observation"):"Part condition not recorded — open workshop to refresh");
                                 if(live is not null)
                                 {

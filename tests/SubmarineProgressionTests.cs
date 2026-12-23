@@ -47,6 +47,56 @@ internal static class SubmarineProgressionTests
         }
         foreach(var basis in P.Routes)Check(basis.Estimate(basis.Minutes*60)==basis.GilPerDay,"Reference time reproduces daily rate");
         CheckShips();
+        CheckAutoGil();
+        CheckWeekly();
+    }
+
+    private static void CheckAutoGil()
+    {
+        const string jorz="Preset · Fight Club · JORZ",mrojz="Preset · Fight Club · MROJZ",joz="Preset · Fight Club · JOZ";
+        var saved=P.Best;
+        Check(P.ResolveBest(saved,[(mrojz,136407,147211,true),(jorz,139223,130663,true)])==jorz,"Highest gil/day wins even if listed second");
+        Check(P.ResolveBest(saved,[(jorz,139223,130663,false),(mrojz,136407,147211,true)])==mrojz,"Ignore a locked winner");
+        Check(P.ResolveBest(saved,[(jorz,0,130663,true),(mrojz,0,0,true)])==P.Best,"No full-rate route must wait for recheck");
+        Check(P.ResolveBest(saved,[(P.OJ,130915,78440,true),(joz,0,0,true)])==P.OJ &&
+            P.ResolveBest(saved,[(P.OJ,134281,76474,true),(joz,139449,105243,true)])==joz &&
+            saved==P.Best,"Re-evaluate the same saved BEST order after collecting XP");
+        Check(P.ResolveBest(saved,[(jorz,136407,130663,true),(mrojz,136407,147211,true)])==jorz,"Faster trip breaks equal daily estimates");
+        Check(P.ResolveBest(mrojz,[(jorz,139223,130663,true)])==mrojz,"Manual presets stay fixed");
+    }
+
+    private static void CheckWeekly()
+    {
+        const long start=1800000000;
+        var weekly=new P.Choice(0,0,true,true,start);
+        Check(P.Decode(P.Encode(weekly))==weekly && P.Decode("Preset · 2+2 0/3")==null,"Rotate from one shared UTC instant");
+        Check(P.Decode("Preset · 3+1 2/200/3")==new P.Choice(2,200,true,true),"Keep existing 3+1 settings");
+        P.Boat[] fleet=[new(0,1,107,"Level up",true),new(1,2,94,"Level up",true),
+            new(2,3,98,"Level up + unlock",true),new(3,4,85,"Level up",true)];
+        string[] Roles(long now)=>fleet.Select(b=>P.Role(fleet,weekly,b,145,now)).ToArray();
+        var first=Roles(start);
+        Check(first.SequenceEqual(new[]{"Level up + unlock",P.Best,"Level up",P.Best}),"Farm slots 2 and 4 first");
+        Check(Roles(start+P.Week-1).SequenceEqual(first) && Roles(start+2*P.Week).SequenceEqual(first),"Exact weekly boundary and cycle");
+        Check(Roles(start+P.Week).SequenceEqual(new[]{P.Best,"Level up + unlock",P.Best,"Level up"}),"Swap both pairs and unlock lead");
+        Check(P.Role(fleet.Reverse().ToArray(),weekly,fleet[3],145,start)==P.Best,"Sorting cannot change a role");
+        fleet[3]=fleet[3] with{Rank=84};
+        Check(Roles(start)[3]!=P.Best && Roles(start).Count(x=>x==P.Best)==2,"Keep lower ranks leveling");
+        fleet[3]=fleet[3] with{Rank=100,Fit=false};
+        Check(Roles(start)[3]!=P.Best,"Do not assign a missing build");
+        fleet[3]=fleet[3] with{Fit=true,Mode="Off"};
+        fleet[2]=fleet[2] with{Mode="Preset · Fight Club · MROJZ"};
+        Check(Roles(start)[3]=="Off" && Roles(start)[2]==fleet[2].Mode && Roles(start).Count(x=>x==P.Best)==1,"Respect manual assignments in 2+2");
+        fleet[3]=fleet[3] with{Mode="Level up"};
+        fleet[2]=fleet[2] with{Mode="Level up"};
+        fleet[0]=fleet[0] with{Rank=145};
+        for(int w=0;w<3;w++){
+            var roles=Roles(start+w*P.Week);
+            Check(roles[0]==P.Best && roles.Count(x=>x==P.Best)==2 && roles[w+1]==P.Best,"Max-rank farmer and weekly rotation for other slots");
+        }
+        fleet=fleet.Select(b=>b with{Rank=145}).ToArray();
+        Check(Roles(start).All(x=>x==P.Best),"Keep all capped eligible subs farming");
+        fleet[2]=fleet[2] with{Registration=0};
+        Check(Roles(start).SequenceEqual(fleet.Select(b=>b.Mode)),"No guessed rotation from incomplete slots");
     }
 
     private static void CheckShips()
