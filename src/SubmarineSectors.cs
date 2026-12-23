@@ -230,7 +230,8 @@ public sealed partial class Plugin
         if (SellerAddon("AirShipExploration") == null) return;
         var vessel = HousingManager.Instance()->WorkshopTerritory->Submersible.DataPointers[4].Value;
         if (vessel == null || vessel->RegisterTime == 0) return;
-        string mode = Order(CurrentSharedCharacter()?.FcId ?? "",vessel->NameString);
+        var ownerFc=CurrentSharedCharacter()?.FcId ?? "";
+        string mode = LiveHandoff(ownerFc,vessel->NameString,Order(ownerFc,vessel->NameString));
         string key = $"{Player.ContentId}/{vessel->NameString}/{vessel->RankId}/{mode}";
         if (key != suggestionKey || Environment.TickCount64 >= suggestionRefresh)
         {

@@ -335,6 +335,11 @@ public sealed partial class Plugin
             DrawAllFleetTimers(view,now);
             ImGui.EndTabItem();
         }
+        if(ImGui.BeginTabItem("All Submarines###submarine-all-vessels")){
+            if(!showShortcut)DrawSubmarineHeaderControls();
+            DrawSubmarineRoster(view,now);
+            ImGui.EndTabItem();
+        }
         if(direct.Values.Any(v=>!represented.Contains(v.FcId))&&ImGui.BeginTabItem("Other fleets###submarine-unassigned")){
         ImGui.BeginChild("UnassignedFleetsBody",System.Numerics.Vector2.Zero,false);
         if(!showShortcut) DrawSubmarineHeaderControls();

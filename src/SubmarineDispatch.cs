@@ -88,6 +88,7 @@ public sealed partial class Plugin
         ["Fight Club · JORZ"] = [10,15,18,26],
         ["Fight Club · MROJZ"] = [13,18,15,10,26],
         ["Fight Club · JOZ"] = [10,15,26],
+        ["Fight Club · MOJ"] = [13,15,10],
         ["Fight Club · MROJ"] = [13,18,15,10],
         ["Fight Club · MOJZ"] = [13,15,10,26],
         ["CryPTO · AB"] = [32,33],
@@ -853,6 +854,8 @@ public sealed partial class Plugin
                 if (!run.RoutePrepared)
                 {
                     if (!FleetBagsLoaded()) return;
+                    run.Order=LiveHandoff(run.Fc,run.Vessel,Order(run.Fc,run.Vessel),remember:true);
+                    if(run.Order=="Off"){SkipFleetVessel(run,"Order turned off");return;}
                     var tanks = RetrievalHeld(10155);
                     if (tanks == 0 && BeginFleetRestock(run, now, 10155, 1)) return;
                     if (tanks == 0) { SkipFleetVessel(run, "No ceruleum tanks in bags · " + FleetRestockNote(run,10155)); return; }

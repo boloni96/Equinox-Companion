@@ -132,6 +132,7 @@ public sealed partial class Plugin
             ImGui.EndTable();
         }
         DrawWorkshopKits(q);
+        DrawPartWorkshop(q);
         if(workshopOptionsRequested){ImGui.OpenPopup("Workshop options");workshopOptionsRequested=false;}
         if(ImGui.BeginPopup("Workshop options")){
             var enabled=config.EnableWorkshop;if(ImGui.Checkbox("Enable workshop automation",ref enabled)){config.EnableWorkshop=enabled;SaveConfiguration();if(!enabled)StopWorkshop("Workshop tool disabled.");}

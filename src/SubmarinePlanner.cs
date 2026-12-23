@@ -1,5 +1,6 @@
 using Dalamud.Bindings.ImGui;
 using Lumina.Excel.Sheets;
+using SearchBuilds=EquinoxCompanion.SubmarineBuildSearch;
 
 namespace EquinoxCompanion;
 
@@ -17,6 +18,8 @@ public sealed partial class Plugin
 
     private void OpenVoyagePlanner(string fc, string name, int rank, ushort[]? observed, CachedSubmarine? cached, byte[]? route)
     {
+        focusShip=focusGilRoutes=keepGilBuild=false;
+        plannerCompareKey="";
         plannerFc = fc;
         plannerVessel = name;
         plannerRank = plannerObservedRank = Math.Max(1,rank);
@@ -65,10 +68,11 @@ public sealed partial class Plugin
                 {
                     var live = observed.FirstOrDefault(x=>x.Name==name);
                     var saved = cached.FirstOrDefault(x=>x.Name==name);
-                    var rank = live?.Rank ?? saved?.Rank ?? 1;
+                    var newer=saved!=null && (live==null || cache!.ImportedAt>direct!.At);
+                    var rank = newer && saved!.Rank>0 ? saved.Rank : live?.Rank ?? saved?.Rank ?? 1;
                     var company = direct?.FcName ?? cache?.FcName ?? fc;
                     if (ImGui.Selectable($"{name} · R{rank} · {company}##{fc}/{name}",plannerFc==fc && plannerVessel==name))
-                        OpenVoyagePlanner(fc,name,rank,live?.Parts,saved,live?.Route);
+                        OpenVoyagePlanner(fc,name,rank,RecordedParts(live,saved,newer),saved,newer?null:live?.Route);
                 }
             }
         }
@@ -241,9 +245,16 @@ public sealed partial class Plugin
             DrawPlannerSearch(valid,stats.Speed,stats.Range);
             EndFleetTab();
         }
-        if (BeginFleetTab("Ship",footerSpace))
+        if (BeginFleetTab("Ship",footerSpace,focusShip?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
         {
+            focusShip=false;
             DrawPlannerBuildComparison(rank);
+            EndFleetTab();
+        }
+        if (BeginFleetTab("Gil/day",footerSpace,focusGilRoutes?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
+        {
+            focusGilRoutes=false;
+            DrawGilRoutes(rank);
             EndFleetTab();
         }
         if (BeginFleetTab("Leveling",footerSpace))
@@ -280,6 +291,14 @@ public sealed partial class Plugin
         }
         ImGui.EndTabBar();
         }
+        // Ship and Gil/day can change the build or rank in the same frame.
+        if(rank.RowId!=plannerRank || !parts.Select(x=>(ushort)x.RowId).SequenceEqual(plannerParts)){
+            rank=ranks.GetRow((uint)plannerRank);
+            parts=plannerParts.Select(id=>DataManager.GetExcelSheet<SubmarinePart>().GetRow(id)).ToArray();
+            stats=FleetStats((uint)plannerRank,plannerParts);
+            capacity=parts.Sum(p=>(int)p.Components);
+            valid=capacity<=rank.Capacity && parts.All(p=>p.Rank<=plannerRank);
+        }
         ImGui.BeginChild("planner-summary",System.Numerics.Vector2.Zero,false);
         var footerStart=ImGui.GetCursorPosY();
         ImGui.Separator();
@@ -293,7 +312,7 @@ public sealed partial class Plugin
         DrawRuleNumber(VoyageStat.Favor, "Favor",rank.FavorBonus+parts.Sum(p=>(int)p.Favor),Threshold(4));
         DrawRuleNumber(VoyageStat.Range, "Range",stats.Range,route?.Distance??0);
         ImGui.SameLine();
-        ImGui.TextUnformatted($"Speed {stats.Speed} · R.K {parts.Sum(p=>(int)p.RepairMaterials)} · Capacity {capacity}/{rank.Capacity}");
+        ImGui.TextUnformatted($"{SubmarineProgression.Code(plannerParts)} · Speed {stats.Speed} · R.K {parts.Sum(p=>(int)p.RepairMaterials)} · Capacity {capacity}/{rank.Capacity}");
         if(route!=null)
         {
             ImGui.TextWrapped(OrderedDraftLabel(route));
@@ -324,8 +343,42 @@ public sealed partial class Plugin
         return plannerOrder;
     }
 
-    private sealed record ComparedBuild(ushort[] Parts,int Seconds,int Repair,int Surveillance,int Retrieval,int Favor);
-    private ComparedBuild[] plannerBuilds = [];
+    private bool focusShip,keepGilBuild;
+    private int shipSort,shipPage;
+    private SearchBuilds.Build[] plannerBuilds = [];
+
+    private void PreviewGilShip(bool endgame,bool recorded=false)
+    {
+        plannerRank=endgame ? CurrentSubCap() : Math.Clamp(Math.Max(85,recorded?plannerObservedRank:plannerRank),1,CurrentSubCap());
+        plannerTarget=Math.Min(plannerRank+1,CurrentSubCap());
+        planName=endgame?"Fight Club · JORZ":"Fight Club · OJ";
+        planPoints=PopularVoyagePlans[planName].ToList();
+        planMap=Sector(planPoints[0]).Map.RowId;
+        lootTargets.Clear();
+        plannerIgnoreBreakpoints=plannerIgnoreFavor=plannerBaseParts=false;
+        plannerLootTier=plannerRetrievalTier=2;
+        if(plannerEquipped.Length==4 && plannerEquipped.All(id=>id is >=1 and <=40))plannerParts=plannerEquipped.ToArray();
+        shipSort=0;shipPage=0;focusShip=true;keepGilBuild=false;plannerCompareKey="";
+    }
+
+    private SearchBuilds.Build[] SearchShipBuilds(SubmarineRank rank,uint[] points,ushort[] equipped,
+        bool baseOnly,int surveillance,int retrieval,int favor,bool bestOnly=false,ushort[]? fixedParts=null)
+    {
+        if(points.Length is <1 or >5 || !AvailableRoute(points,(int)rank.RowId,_=>true))return [];
+        var sheet=DataManager.GetExcelSheet<SubmarinePart>();
+        var slots=Enumerable.Range(0,4).Select(slot=>Enumerable.Range(0,10)
+            .Select(type=>sheet.GetRow((uint)(4*type+(slot+2)%4+1)))
+            .Where(p=>fixedParts==null || fixedParts.Length==4 && fixedParts[slot]==p.RowId)
+            .Select(p=>new SearchBuilds.Part((ushort)p.RowId,p.Rank,p.Components,p.Speed,p.Range,p.Surveillance,p.Retrieval,p.Favor,p.RepairMaterials)).ToArray()).ToArray();
+        var port=DataManager.GetExcelSheet<SubmarineExploration>().First(r=>r.StartingPoint && r.Map.RowId==Sector(points[0]).Map.RowId);
+        var all=points.Select(Sector).Prepend(port).ToArray();
+        return SearchBuilds.Find(new((int)rank.RowId,rank.Capacity,rank.SpeedBonus,rank.RangeBonus,
+            rank.SurveillanceBonus,rank.RetrievalBonus,rank.FavorBonus),slots,equipped,baseOnly,surveillance,retrieval,favor,
+            speed=>SearchBuilds.Routes(points.Length,(i,j)=>{
+                var leg=FleetLeg(all[i],all[j],speed);
+                return new(leg.Seconds+(int)(all[j].SurveyDurationmin*4200.0/speed),leg.Distance);
+            }),bestOnly);
+    }
     private int plannerMinSurveillance, plannerMinRetrieval, plannerMinFavor;
     private bool plannerBaseParts, plannerIgnoreBreakpoints, plannerIgnoreFavor;
     private int plannerLootTier=2, plannerRetrievalTier=2;
@@ -333,6 +386,13 @@ public sealed partial class Plugin
 
     private void DrawPlannerBuildComparison(SubmarineRank rank)
     {
+        if(ImGui.SmallButton("3+1 · OJ")){PreviewGilShip(false);return;}
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Preview OJ at the recorded rank or R85, whichever is higher. Resets Ship filters.");
+        ImGui.SameLine();
+        if(ImGui.SmallButton("JORZ · R"+CurrentSubCap())){PreviewGilShip(true);return;}
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Preview an endgame gil route with T3, optimal retrieval and favor.");
+        SameLineIfFits(100);
+        if(ImGui.SmallButton("Compare gil/day")){focusGilRoutes=true;gilPartsMode=1;}
         if (planPoints.Count == 0) { ImGui.TextWrapped("Choose sectors in Route to compare builds."); return; }
         var limits=RouteBreakpoints();
         ImGui.TextWrapped("Selected route · "+string.Join(" → ",planPoints.Select(id=>Sector(id).Location.ToString())));
@@ -369,79 +429,70 @@ public sealed partial class Plugin
             retrievalMinimum=plannerRetrievalTier==0 ? 0 : limits[plannerRetrievalTier+1];
             favorMinimum=plannerIgnoreFavor ? 0 : limits[4];
         }
-        var key = $"{rank.RowId}/{surveillanceMinimum}/{retrievalMinimum}/{favorMinimum}/{plannerBaseParts}/{string.Join(",",planPoints)}";
-        if (key!=plannerCompareKey)
-        {
-            plannerCompareKey = key;
-            var sheet = DataManager.GetExcelSheet<SubmarinePart>();
-            var slots = Enumerable.Range(0,4).Select(slot => Enumerable.Range(0,plannerBaseParts ? 5 : 10)
-                .Select(type => sheet.GetRow((uint)(4*type+(slot+2)%4+1))).Where(p => p.Rank <= rank.RowId).ToArray()).ToArray();
-            var sectors = planPoints.Select(Sector).ToArray();
-            var port = DataManager.GetExcelSheet<SubmarineExploration>().First(r => r.StartingPoint && r.Map.RowId == sectors[0].Map.RowId);
-            var results = new List<ComparedBuild>();
-            var alternatives = new Dictionary<int,(int Seconds,int Range)[]>();
-            if (sectors.All(r => r.RankReq <= rank.RowId))
-            foreach (var hull in slots[0])
-            foreach (var stern in slots[1])
-            foreach (var bow in slots[2])
-            foreach (var bridge in slots[3])
-            {
-                if (hull.Components+stern.Components+bow.Components+bridge.Components > rank.Capacity) continue;
-                var surveillance = rank.SurveillanceBonus+hull.Surveillance+stern.Surveillance+bow.Surveillance+bridge.Surveillance;
-                var retrieval = rank.RetrievalBonus+hull.Retrieval+stern.Retrieval+bow.Retrieval+bridge.Retrieval;
-                var favor = rank.FavorBonus+hull.Favor+stern.Favor+bow.Favor+bridge.Favor;
-                if (surveillance < surveillanceMinimum || retrieval < retrievalMinimum || favor < favorMinimum) continue;
-                var speed = Math.Max(1,rank.SpeedBonus+hull.Speed+stern.Speed+bow.Speed+bridge.Speed);
-                if (!alternatives.TryGetValue(speed,out var routes))
-                {
-                    var all=sectors.Prepend(port).ToArray();
-                    var legs=new (int Seconds,int Distance)[all.Length,all.Length];
-                    for (int a=0;a<all.Length;a++)
-                        for (int b=1;b<all.Length;b++)
-                            legs[a,b]=FleetLeg(all[a],all[b],speed);
-                    var candidates=new List<(int Seconds,int Range)>();
-                    void Visit(int from,int visited,int seconds,int distance)
-                    {
-                        if (visited==(1<<sectors.Length)-1) { candidates.Add((seconds,distance)); return; }
-                        for (int n=0;n<sectors.Length;n++)
-                        {
-                            if ((visited & (1<<n))!=0) continue;
-                            var leg=legs[from,n+1];
-                            Visit(n+1,visited | (1<<n),seconds+leg.Seconds,distance+leg.Distance);
-                        }
-                    }
-                    Visit(0,0,43200+sectors.Sum(s=>(int)(s.SurveyDurationmin*4200.0/speed)),0);
-                    routes=candidates.OrderBy(r=>r.Seconds).ToArray();
-                    alternatives[speed]=routes;
-                }
-                var range=rank.RangeBonus+hull.Range+stern.Range+bow.Range+bridge.Range;
-                var costs=routes.FirstOrDefault(r=>r.Range<=range);
-                if (costs.Seconds==0) continue;
-                results.Add(new([(ushort)hull.RowId,(ushort)stern.RowId,(ushort)bow.RowId,(ushort)bridge.RowId],costs.Seconds,
-                    hull.RepairMaterials+stern.RepairMaterials+bow.RepairMaterials+bridge.RepairMaterials,surveillance,retrieval,favor));
-            }
-            plannerBuilds = results.OrderBy(r=>r.Seconds).ThenBy(r=>r.Repair).Take(10).ToArray();
+        if(!AvailableRoute(planPoints.ToArray(),(int)rank.RowId,_=>true)){
+            ImGui.TextWrapped("Check rank and route. Choose up to five different sectors in the same sea.");
+            return;
         }
-        if (plannerBuilds.Length == 0) ImGui.TextWrapped("No compatible build meets these requirements.");
-        if (plannerBuilds.Length==0 || !ImGui.BeginTable("build-comparison", 6, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV)) return;
+        if(plannerFc.Length>0){
+            var known=config.FleetUnlockedSectors.GetValueOrDefault(plannerFc)??[];
+            var shared=config.SharedRoster?.Voyages?.FirstOrDefault(v=>v.FcId==plannerFc)?.UnlockedSectors??[];
+            if(planPoints.Any(id=>!known.Contains((byte)id)&&!shared.Contains((int)id)))
+                ImGui.TextWrapped("Preview only · some sector unlocks are unconfirmed for this FC.");
+        }
+        ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);
+        ImGui.Combo("Order##ship",ref shipSort,"Fastest\0Fewest swaps\0Fewest modified\0Fewest repair kits\0");
+        var key=$"{rank.RowId}/{surveillanceMinimum}/{retrievalMinimum}/{favorMinimum}/{plannerBaseParts}/{shipSort}/{string.Join(",",planPoints)}/{string.Join(",",plannerEquipped)}";
+        if(key!=plannerCompareKey){
+            var builds=SearchShipBuilds(rank,planPoints.ToArray(),plannerEquipped,plannerBaseParts,surveillanceMinimum,retrievalMinimum,favorMinimum);
+            plannerBuilds=builds.OrderBy(r=>shipSort switch{1=>r.Changes,2=>r.Modified,3=>r.Repair,_=>r.Seconds})
+                .ThenBy(r=>r.Seconds).ThenBy(r=>r.Repair).ThenBy(r=>r.Changes).ToArray();
+            if(!keepGilBuild && shipSort==0 && plannerBuilds.Length>0)plannerParts=plannerBuilds[0].Parts.ToArray();
+            plannerCompareKey=key;
+            shipPage=0;
+        }
+        keepGilBuild=false;
+        if(plannerBuilds.Length==0){ImGui.TextWrapped("No compatible build meets these requirements.");return;}
+        var picked=plannerBuilds.FirstOrDefault(b=>b.Parts.AsSpan().SequenceEqual(plannerParts));
+        if(picked!=null){
+            ImGui.TextUnformatted($"{SubmarineProgression.Code(picked.Parts)} · range {picked.Range}/{picked.Needed} · {picked.Modified} modified");
+            if(plannerVessel.Length>0){
+                if(ImGui.SmallButton("Prepare selected parts in FC workshop"))
+                    OpenPartWorkshop(plannerFc+"/"+plannerVessel,plannerParts.ToArray());
+            }
+        }else ImGui.TextWrapped("Select a matching build below to preview its stats and prepare parts.");
+        const int pageSize=20;
+        var lastPage=(plannerBuilds.Length-1)/pageSize;
+        ImGui.BeginDisabled(shipPage==0);
+        if(ImGui.SmallButton("<##ship-prev"))shipPage--;
+        ImGui.EndDisabled();
+        ImGui.SameLine();ImGui.TextUnformatted($"{shipPage+1}/{lastPage+1} · {plannerBuilds.Length:N0} builds");
+        ImGui.SameLine();ImGui.BeginDisabled(shipPage==lastPage);
+        if(ImGui.SmallButton(">##ship-next"))shipPage++;
+        ImGui.EndDisabled();
+        if(lastPage>1){
+            ImGui.SetNextItemWidth(-1);
+            int pageNumber=shipPage+1;
+            if(ImGui.SliderInt("##ship-page",ref pageNumber,1,lastPage+1,"Page %d"))shipPage=Math.Clamp(pageNumber-1,0,lastPage);
+        }
+        if(!ImGui.BeginTable("build-comparison",8,ImGuiTableFlags.SizingFixedFit|ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerV|ImGuiTableFlags.ScrollX,
+            new System.Numerics.Vector2(0,ImGui.GetTextLineHeightWithSpacing()*(Math.Min(pageSize,plannerBuilds.Length-shipPage*pageSize)+3))))return;
         ImGui.TableSetupColumn("Parts");
         ImGui.TableSetupColumn("Duration");
         ImGui.TableSetupColumn("R.K");
         ImGui.TableSetupColumn("Surv.");
         ImGui.TableSetupColumn("Retr.");
         ImGui.TableSetupColumn("Favor");
+        ImGui.TableSetupColumn("Swaps");
+        ImGui.TableSetupColumn("Range");
         ImGui.TableHeadersRow();
         int Limit(int i)=>limits.Length==5 ? limits[i] : 0;
-        foreach (var result in plannerBuilds)
+        foreach (var result in plannerBuilds.Skip(shipPage*pageSize).Take(pageSize))
         {
             var time = TimeSpan.FromSeconds(result.Seconds);
             var names = string.Join(" / ",result.Parts.Select(x => PlannerClasses[(x-1)/4]));
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
-            var codes=string.Join("",result.Parts.Select(id=>{
-                int type=(id-1)/4;
-                return "SUWCY"[type%5].ToString()+(type>=5?"+":"");
-            }));
+            var codes=SubmarineProgression.Code(result.Parts);
             var partsCellEnd=ImGui.GetCursorScreenPos().X+ImGui.GetContentRegionAvail().X;
             if (ImGui.Selectable(codes+"##"+string.Join(",",result.Parts),plannerParts.SequenceEqual(result.Parts),ImGuiSelectableFlags.SpanAllColumns)) plannerParts=result.Parts.ToArray();
             if (ImGui.IsItemHovered() && ImGui.GetMousePos().X<partsCellEnd) ImGui.SetTooltip(names);
@@ -450,6 +501,8 @@ public sealed partial class Plugin
             ImGui.TableNextColumn(); DrawRuleNumber(VoyageStat.Surveillance, "", result.Surveillance, Limit(0), Limit(1), compact:true);
             ImGui.TableNextColumn(); DrawRuleNumber(VoyageStat.Retrieval, "", result.Retrieval, Limit(2), Limit(3), compact:true);
             ImGui.TableNextColumn(); DrawRuleNumber(VoyageStat.Favor, "", result.Favor, Limit(4), compact:true);
+            ImGui.TableNextColumn(); ImGui.TextUnformatted(plannerEquipped.Length==4 && plannerEquipped.All(id=>id>0)?result.Changes.ToString():"?");
+            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{result.Range}/{result.Needed}");
         }
         ImGui.EndTable();
     }

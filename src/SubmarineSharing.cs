@@ -28,6 +28,7 @@ public sealed partial class Plugin
 
     private void VoyageEdited()
     {
+        rosterRevision++;
         voyageAgain = true;
         voyagePoll = default;
         if (VoyagesPaired) voyageSharingStatus = "Saving paired voyage settings…";
@@ -102,6 +103,7 @@ public sealed partial class Plugin
             }
             if (changed || remote.Count != config.VoyageSyncBase.Count || remote.Any(x => config.VoyageSyncBase.GetValueOrDefault(x.Key) != x.Value))
             {
+                rosterRevision++;
                 config.VoyageSyncBase = remote;
                 voyageBudgetText.Clear();
                 SaveConfiguration();
