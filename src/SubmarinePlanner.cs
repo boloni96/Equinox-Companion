@@ -18,7 +18,8 @@ public sealed partial class Plugin
 
     private void OpenVoyagePlanner(string fc, string name, int rank, ushort[]? observed, CachedSubmarine? cached, byte[]? route)
     {
-        focusShip=focusGilRoutes=false;
+        profitAll=profitEquipped=profitFocus=focusShip=focusGilRoutes=false;
+        profitSelected=profitFilter="";
         gilPartsMode=1;
         plannerCompareKey="";
         plannerFc = fc;
@@ -252,7 +253,7 @@ public sealed partial class Plugin
         }
         if (BeginFleetTab("Ship",footerSpace,focusShip?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
         {
-            focusShip=false;gilPartsMode=1;
+            focusShip=false;gilPartsMode=1;profitEquipped=false;
             DrawPlannerBuildComparison(rank);
             EndFleetTab();
         }
@@ -260,6 +261,12 @@ public sealed partial class Plugin
         {
             focusGilRoutes=false;
             DrawGilRoutes(rank);
+            EndFleetTab();
+        }
+        if (BeginFleetTab("Profit",footerSpace,profitFocus?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
+        {
+            profitFocus=false;
+            DrawVoyageProfit();
             EndFleetTab();
         }
         if (BeginFleetTab("Leveling",footerSpace))

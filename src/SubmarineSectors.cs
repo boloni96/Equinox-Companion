@@ -68,8 +68,7 @@ public sealed partial class Plugin
 
     private static (int Seconds, int Distance) FleetLeg(SubmarineExploration a, SubmarineExploration b, int speed)
     {
-        float length = Vector3.Distance(new(a.X,a.Y,a.Z), new(b.X,b.Y,b.Z));
-        return ((int)(length * 3990 / (speed * 100) * 60), (int)(length * .035f) + b.SurveyDistance);
+        return SubmarineForecast.Leg(new(a.X,a.Y,a.Z),new(b.X,b.Y,b.Z),b.SurveyDistance,speed);
     }
 
     private uint[] OrderFleetRoute(uint[] points, int speed, int range)

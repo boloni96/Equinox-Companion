@@ -84,6 +84,7 @@ public sealed partial class Plugin
 
     private void DrawSubmarineWindow()
     {
+        AdvanceWorldPrices();
         var spacing=ImGui.GetStyle().ItemSpacing;
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing,new System.Numerics.Vector2(spacing.X,Math.Min(2,spacing.Y)));
         var padding=ImGui.GetStyle().FramePadding;

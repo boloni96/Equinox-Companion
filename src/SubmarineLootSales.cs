@@ -133,6 +133,7 @@ public sealed partial class Plugin
             }else{
                 lootPriceRevision++;
                 foreach(var row in batch.Prices) lootSales[row.Item]=row;
+                if(world!=0 && WorldName(world) is {} market)RememberWorldPrices(market,batch.Prices);
                 foreach(var missing in batch.Missing) lootMissingScopes.Add(missing);
                 lootSaleNext=now+batch.Delay;
                 if(lootSaleBatches.Count==0 || batch.Prices.Length==0 && batch.Delay>TimeSpan.FromSeconds(2)){
@@ -149,7 +150,7 @@ public sealed partial class Plugin
         ImGui.TextUnformatted(world!=0 ? WorldName(world)??world.ToString() : label);
         ImGui.SameLine();
         if(lootSaleCancel==null){
-            ImGui.BeginDisabled(now<lootSaleNext);
+            ImGui.BeginDisabled(now<lootSaleNext || worldPriceCancel!=null);
             if(ImGui.SmallButton("Check selling prices")){
                 lootPriceRevision++;lootSales.Clear();lootMissingScopes.Clear();
                 foreach(var chunk in marketableLoot.Order().Chunk(40))lootSaleBatches.Enqueue(chunk);
@@ -172,8 +173,9 @@ public sealed partial class Plugin
         double Score(MarketSearch.LootPrices s)=>lootSort switch {1=>s.Sales,2=>BestItemYield(s.Item)*s.Median,_=>s.Median};
         foreach(var s in rows.OrderByDescending(Score).ThenByDescending(s=>s.Sales).ThenBy(s=>s.Item)){
             string median=s.Sales>0?s.Median.ToString("N0"):"—";
+            string pace=world!=0 && s.WeeklyUnits is long units?$" · {(s.Capped?"≥":"")}{units/7d:N2} units/day":"";
             string value=lootSort==2 ? $"{Score(s):N0} gil/reward · " : "";
-            LootItemChoice($"{SearchItemName(s.Item)} · {value}{median} gil · {s.Sales} sales · ask {s.Asking?.ToString("N0")??"—"} {s.World}##sale{s.Item}",s.Item);
+            LootItemChoice($"{SearchItemName(s.Item)} · {value}{median} gil · {s.Sales} sales{pace} · ask {s.Asking?.ToString("N0")??"—"} {s.World}##sale{s.Item}",s.Item);
             ItemRightClick(s.Item);
             if(ImGui.IsItemHovered())
                 ImGui.SetTooltip($"Median {median} gil/unit · {s.Sales} sampled sales · {lootSaleScope}\nBest sector yield × median: {BestItemYield(s.Item)*s.Median:N0} gil per recorded reward from this item.\nAsking is a listing price. Checked {s.Checked.LocalDateTime:g}.");

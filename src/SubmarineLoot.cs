@@ -127,6 +127,12 @@ public sealed partial class Plugin
                 EndFleetTab();
             }
             if (ImGui.BeginTabItem("By sea")) { DrawLootAtlas(); ImGui.EndTabItem(); }
+            if (BeginFleetTab("Stored loot",0,focusStock?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
+            {
+                focusStock=false;
+                DrawStoredLoot();
+                EndFleetTab();
+            }
             if (BeginFleetTab("Selling prices")) { DrawLootDraftControls(); DrawFleetLootSales(); DrawSelectedLoot(); EndFleetTab(); }
             ImGui.EndTabBar();
         }

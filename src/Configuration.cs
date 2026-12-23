@@ -110,6 +110,11 @@ public sealed class Configuration : IPluginConfiguration
     public string SelectedAdventure { get; set; } = "";
     public List<MarketShoppingRequest> MarketShoppingItems { get; set; } = [];
     public int MarketRefreshSeconds { get; set; } = 30;
+    public int VoyageTankGil { get; set; }
+    public int VoyageKitGil { get; set; } = -1;
+    public int VoyageRepairInterval { get; set; } = 3;
+    public int VoyageSaleFee { get; set; } = 5;
+    public int VoyageMarketShare { get; set; } = 100;
     public List<VoyageLootReport> VoyageLootReports { get; set; } = [];
     public List<string> VoyageHistory { get; set; } = [];
     public string VoyageSyncScope { get; set; } = "";

@@ -120,6 +120,13 @@ public sealed partial class Plugin
             rosterDescending=rosterSort==0;
         ImGui.SameLine();
         if(ImGui.SmallButton(rosterDescending?"Descending":"Ascending"))rosterDescending=!rosterDescending;
+        SameLineIfFits(105);
+        if(ImGui.SmallButton("Stored loot"))ShowStored();
+        SameLineIfFits(110);
+        if(ImGui.SmallButton("Fleet profit")){
+            focusShip=focusGilRoutes=false;
+            plannerFocus=profitFocus=profitAll=true;
+        }
         object SortValue(RosterSub s)=>rosterSort switch{
             1=>s.Row.Return,2=>s.Row.Name,3=>s.Row.Company,4=>s.Row.World,5=>s.Person,6=>s.Account,
             7=>s.Boat.Slot,8=>Policy.Code(s.Parts),9=>s.Advice,10=>s.Boat.Mode,11=>s.Master,_=>s.Row.Rank};
@@ -206,6 +213,11 @@ public sealed partial class Plugin
         }
         SameLineIfFits(105);
         if(ImGui.SmallButton("FC workshop"))OpenPartWorkshop(s.Key,null);
+        SameLineIfFits(70);
+        if(ImGui.SmallButton("Profit")){
+            OpenVoyagePlanner(s.Row.Fc,s.Row.Name,s.Row.Rank,s.Parts,s.Saved,s.Observed?.Route);
+            profitEquipped=true;profitFocus=true;
+        }
         SameLineIfFits(75);
         if(ImGui.SmallButton("Options"))ImGui.OpenPopup("sub-settings");
         if(ImGui.BeginPopup("sub-settings")){
