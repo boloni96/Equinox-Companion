@@ -64,7 +64,7 @@ public sealed partial class Plugin
             var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             foreach(var s in crew){
                 var b=s.Boat;
-                var role=Policy.Role(fleet,enabled??default,b,CurrentSubCap(),now);
+                var role=Policy.Role(fleet,enabled??Policy.ThreePlusOne,b,CurrentSubCap(),now);
                 bool chosen=Policy.Leveling(b.Mode) && (role==Policy.Best || role==Policy.OJ);
                 var effective=enabled==null?b.Mode:role;
                 if(effective==Policy.Best && b.Rank>0 && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)b.Rank,out var level))
@@ -73,12 +73,12 @@ public sealed partial class Plugin
                 string advice=b.Mode==Policy.Best?BestOrderLabel(effective) :
                     b.Mode==Policy.OJ ? "Manual OJ" :
                     !Policy.Leveling(b.Mode) ? (b.Mode=="Off"?"Off":"Manual route") :
-                    chosen ? (enabled==null?"OJ":farm)+(enabled?.Weekly==true ?
+                    chosen ? (enabled==null?"BEST":farm)+(enabled?.Weekly==true ?
                         (b.Rank>=CurrentSubCap()?" · cap":" · weekly") : b.Slot==3 ? " · #4" : " · temporary") :
                     enabled?.Weekly==true && (b.Registration==0 || b.Slot is <0 or >3) ? "Verify workshop slots" :
                     enabled?.OneUnlocker==true && effective=="Level up + unlock" ? "Level + unlock" :
                     b.Rank>=CurrentSubCap() ? "At cap · review route" :
-                    b.Slot==3 && b.Rank<Policy.Start ? "#4 → R85" :
+                    b.Slot==3 && b.Rank<Policy.Start ? $"#4 → R{Policy.Start}" :
                     b.Rank>=Policy.Start && s.Check!="" ? s.Check :
                     "Level → R"+CurrentSubCap();
                 list.Add(s with{Advice=advice,SelectedOJ=chosen || b.Mode==Policy.Best,Effective=effective});
@@ -114,7 +114,7 @@ public sealed partial class Plugin
             ImGui.EndCombo();
         }
         SameLineIfFits(85);
-        ImGui.Checkbox("R85+",ref rosterHigh);
+        ImGui.Checkbox($"R{Policy.Start}+",ref rosterHigh);
         ImGui.SetNextItemWidth(ImGui.GetFontSize()*8);
         if(ImGui.Combo("Sort",ref rosterSort,"Rank\0Return\0Name\0FC\0World\0Person\0Account\0Slot\0Build\0Suggestion\0Voyage\0FC master\0"))
             rosterDescending=rosterSort==0;
@@ -184,12 +184,12 @@ public sealed partial class Plugin
         if(ImGui.Combo("FC strategy",ref strategy,"Off\0" + "3+1\0" + "2+2 weekly\0")){
             var start=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             SetHandoff(s.Row.Fc,strategy switch{
-                1=>new Policy.Choice(),
-                2=>new Policy.Choice(0,0,true,true,start),
+                1=>Policy.ThreePlusOne,
+                2=>Policy.TwoPlusTwo(start),
                 _=>(Policy.Choice?)null});
             current=Handoff(s.Row.Fc);
         }
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("Applies to this FC's leveling orders. 3+1 hands the gil job to slot 4 at R85 when ready. 2+2 rotates every seven days starting now. Manual routes, BEST and Off stay as assigned.");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip($"From R{Policy.Start}, qualifying leveling orders use BEST for gil. 3+1 hands off to slot 4 when ready. 2+2 rotates every seven days. Manual routes, BEST and Off stay as assigned.");
         if(current is {Weekly:true} weekly){
             var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var week=weekly.WeekIndex(now);
@@ -215,9 +215,9 @@ public sealed partial class Plugin
             ImGui.TextUnformatted("FC strategies manage leveling orders only.");
             if(current?.Weekly==true){
                 ImGui.TextUnformatted("Gil pair alternates #2 + #4 and #1 + #3 every seven days.");
-                ImGui.TextUnformatted("R85+ with qualifying gear and unlocks. Capped subs keep farming.");
+                ImGui.TextUnformatted($"R{Policy.Start}+ with qualifying gear and unlocks. Capped subs keep farming.");
                 ImGui.TextUnformatted("Fixed gil orders count toward two. Open places rotate among ready subs.");
-            }else ImGui.TextUnformatted("3+1 hands off to slot 4 when ready. Fixed OJ or BEST occupies the gil job.");
+            }else ImGui.TextUnformatted($"3+1 hands off to slot 4 when ready at R{Policy.Start}+. Fixed OJ or BEST occupies the gil job.");
             if(Handoff(s.Row.Fc) is {} settings){
                 var bestGil=settings.BestGil;
                 if(ImGui.Checkbox("Best gil/day with equipped parts",ref bestGil)){

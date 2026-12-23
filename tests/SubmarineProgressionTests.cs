@@ -9,18 +9,24 @@ internal static class SubmarineProgressionTests
     [ModuleInitializer]
     internal static void CheckProgression()
     {
-        P.Boat[] boats=[new(0,10,84,"Level up",true),new(1,20,85,"Level up + unlock",true),
-            new(2,30,84,"Level up",true),new(3,40,64,"Level up",true)];
-        var pin=P.Pick(boats,default);
-        Check(pin.Matches(boats[1]),"First eligible temporary OJ");
+        P.Boat[] boats=[new(0,10,76,"Level up",true),new(1,20,77,"Level up + unlock",true),
+            new(2,30,76,"Level up",true),new(3,40,64,"Level up",true)];
+        var pin=P.Pick(boats,P.ThreePlusOne);
+        Check(P.Start==77 && pin.Matches(boats[1]) && P.Role(boats,pin,boats[1],145,0)==P.Best,"First eligible R77 uses BEST");
+        Check(P.Decode("Preset · 3+1 1/20")==pin && P.Decode("Preset · 3+1 1/20/2")==(pin with{OneUnlocker=true}),
+            "Existing 3+1 keeps its temporary boat and unlock policy while switching to BEST");
+        Check(P.Decode(P.Encode(pin with{BestGil=false}))==(pin with{BestGil=false}) &&
+            P.Role(boats,pin with{BestGil=false},boats[1],145,0)==P.OJ,"An explicit OJ override still works");
+        Check(P.Decode("Preset · 3+1 1/20/5")==null,"Reject conflicting flags");
         Check(P.Decode(P.Encode(pin))==pin && P.Decode("Off")==null && P.Key("12")!=P.Key("13"),"FC scope and sync");
         boats[0]=boats[0] with{Rank=94};
         Check(P.Pick(boats.Reverse().ToArray(),pin)==pin,"Keep the first sub when ranks change");
         Check(P.Pick(boats,default).Matches(boats[0]),"Prefer fastest progression when enabling an existing FC");
-        boats[3]=boats[3] with{Rank=85,Fit=false};
+        boats[3]=boats[3] with{Rank=77,Fit=false};
         Check(P.Pick(boats,pin)==pin,"Wait for slot four's equipped parts and sectors");
         boats[3]=boats[3] with{Fit=true};
-        Check(P.Pick(boats,pin).Matches(boats[3]),"Real slot four takes over");
+        Check(P.Pick(boats,pin).Matches(boats[3]) && P.Role(boats,pin,boats[3],145,0)==P.Best &&
+            P.Role(boats,pin,boats[1],145,0)==boats[1].Mode,"R77 slot four takes over BEST, temporary farmer resumes leveling");
         var automatic=pin with{BestGil=true,OneUnlocker=true};
         Check(P.Decode(P.Encode(automatic))==automatic && P.Pick(boats,automatic).BestGil,"Preserve optional FC modes through handoff");
         Check(P.LevelMode(boats,pin,boats[0],true)=="Level up + unlock" &&
@@ -35,7 +41,7 @@ internal static class SubmarineProgressionTests
         Check(P.Pick(boats,pin)==pin,"Off is protected");
         boats[0]=boats[0] with{Mode=P.OJ};
         Check(P.Pick(boats,pin)==default,"Do not duplicate manual OJ");
-        Check(P.Pick([new(0,10,84,"Level up",true),new(1,20,145,"Plan · Mine",true)],pin)==default,"No candidate");
+        Check(P.Pick([new(0,10,76,"Level up",true),new(1,20,145,"Plan · Mine",true)],pin)==default,"No candidate");
         int[] limits=[80,115,120,160,90];
         Check(P.Fits(115,160,90,limits) && !P.Fits(115,160,89,limits) && !P.Fits(114,160,90,limits)
             && !P.Fits(115,159,90,limits),"All three loot gates apply");
@@ -68,18 +74,22 @@ internal static class SubmarineProgressionTests
     private static void CheckWeekly()
     {
         const long start=1800000000;
-        var weekly=new P.Choice(0,0,true,true,start);
+        var weekly=P.TwoPlusTwo(start);
+        Check(P.Decode("Preset · 2+2 1800000000/2")==weekly && P.Decode("Preset · 2+2 1800000000/0")==(weekly with{OneUnlocker=false}),
+            "Existing rotation uses BEST without resetting its start time");
+        var fixedOJ=weekly with{BestGil=false};
+        Check(P.Decode(P.Encode(fixedOJ))==fixedOJ && P.Decode("Preset · 2+2 1800000000/7")==null,"Keep explicit weekly OJ override");
         Check(P.Decode(P.Encode(weekly))==weekly && P.Decode("Preset · 2+2 0/3")==null,"Rotate from one shared UTC instant");
         Check(P.Decode("Preset · 3+1 2/200/3")==new P.Choice(2,200,true,true),"Keep existing 3+1 settings");
         P.Boat[] fleet=[new(0,1,107,"Level up",true),new(1,2,94,"Level up",true),
-            new(2,3,98,"Level up + unlock",true),new(3,4,85,"Level up",true)];
+            new(2,3,98,"Level up + unlock",true),new(3,4,77,"Level up",true)];
         string[] Roles(long now)=>fleet.Select(b=>P.Role(fleet,weekly,b,145,now)).ToArray();
         var first=Roles(start);
         Check(first.SequenceEqual(new[]{"Level up + unlock",P.Best,"Level up",P.Best}),"Farm slots 2 and 4 first");
         Check(Roles(start+P.Week-1).SequenceEqual(first) && Roles(start+2*P.Week).SequenceEqual(first),"Exact weekly boundary and cycle");
         Check(Roles(start+P.Week).SequenceEqual(new[]{P.Best,"Level up + unlock",P.Best,"Level up"}),"Swap both pairs and unlock lead");
         Check(P.Role(fleet.Reverse().ToArray(),weekly,fleet[3],145,start)==P.Best,"Sorting cannot change a role");
-        fleet[3]=fleet[3] with{Rank=84};
+        fleet[3]=fleet[3] with{Rank=76};
         Check(Roles(start)[3]!=P.Best && Roles(start).Count(x=>x==P.Best)==2,"Keep lower ranks leveling");
         fleet[3]=fleet[3] with{Rank=100,Fit=false};
         Check(Roles(start)[3]!=P.Best,"Do not assign a missing build");
@@ -164,6 +174,22 @@ internal static class SubmarineProgressionTests
         Check(P.Code(joz.Parts)=="W+S+U+C+" && joz.Seconds/60==1754 &&
             P.Routes[2].Estimate(joz.Seconds)>P.Routes[0].Estimate(best.Seconds),"R94 JOZ earns more per day than OJ under reference assumptions");
         B.Part[][] Fitted(params ushort[] ids)=>slots.Select((slotParts,index)=>slotParts.Where(p=>p.Id==ids[index]).ToArray()).ToArray();
+        var gil=P.GilKit();
+        var market=P.MarketKit();
+        Check(P.Code(gil)=="W+S+U+C+" && P.Code(market)=="C+U+Y+C+","Workshop kits keep all four modified parts");
+        var entry=B.Find(new(77,80,21,26,34,45,25),Fitted(gil),[],false,115,160,90,s=>Visits(s,2),true).Single();
+        Check(entry.Range==61 && entry.Needed==59 && entry.Surveillance==124 && entry.Retrieval==170 &&
+            entry.Favor==155 && entry.Seconds/60==1344,"R77 gil kit clears OJ at full thresholds");
+        Check(B.Find(new(76,80,20,23,30,45,24),Fitted(gil),[],false,115,160,90,s=>Visits(s,2),true).Length==0,
+            "R76 has only 58 range");
+        var loot=B.Find(new(145,80,100,130,110,140,105),Fitted(market),[],false,275,0,265,s=>[new B.Leg(1,244)],true).Single();
+        Check(P.MarketRank==145 && loot.Range==245 && loot.Surveillance==275 && loot.Favor==265 && loot.Retrieval==190,
+            "Northern Empty C K L clears range, surveillance and favor");
+        Check(!P.Upgrades(gil,gil).Any() && P.Upgrades(gil,market).SequenceEqual(new ushort[]{35,28,37}),
+            "Skip fitted parts and keep the shared modified bridge");
+        var replacements=Enumerable.Range(0,3).SelectMany(i=>P.Upgrades([23,24,37,34],gil)).Select(id=>(uint)id);
+        var missing=P.Outstanding(replacements,new Dictionary<uint,int>{{31,1}},[(25,1)],0);
+        Check(missing.Count==2 && missing[31]==2 && missing[25]==2,"Three S+S+Y+C+ upgrades share stock and pending projects once");
         var chosen=B.Find(rank,Fitted(23,24,21,34),[],false,140,195,110,s=>Visits(s,3),true).Single();
         Check(P.Code(chosen.Parts)=="S+S+S+C+" && chosen.Seconds/60==1888 && chosen.Range==123 &&
             chosen.Favor==194 && chosen.Surveillance==143 && chosen.Retrieval==209,"Preserve selected parts even when a faster build exists");
@@ -171,6 +197,6 @@ internal static class SubmarineProgressionTests
             "Do not project optimal earnings using an under-equipped vessel");
         var start=B.Find(new(85,80,33,49,48,58,39),slots,[],false,115,160,90,s=>Visits(s,2),true).Single();
         var cap=B.Find(new(145,80,100,130,110,140,105),slots,[],false,115,160,90,s=>Visits(s,2),true).Single();
-        Check(start.Seconds/60==1307 && cap.Seconds/60==1161,"Starting and endgame OJ");
+        Check(start.Seconds/60==1307 && cap.Seconds/60==1161,"R85 and endgame OJ");
     }
 }

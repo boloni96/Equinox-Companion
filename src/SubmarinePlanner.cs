@@ -354,7 +354,7 @@ public sealed partial class Plugin
 
     private void PreviewGilShip(bool endgame,bool recorded=false)
     {
-        plannerRank=endgame ? CurrentSubCap() : Math.Clamp(Math.Max(85,recorded?plannerObservedRank:plannerRank),1,CurrentSubCap());
+        plannerRank=endgame ? CurrentSubCap() : Math.Clamp(Math.Max(SubmarineProgression.Start,recorded?plannerObservedRank:plannerRank),1,CurrentSubCap());
         plannerTarget=Math.Min(plannerRank+1,CurrentSubCap());
         planName=endgame?"Fight Club · JORZ":"Fight Club · OJ";
         planPoints=PopularVoyagePlans[planName].ToList();
@@ -390,8 +390,8 @@ public sealed partial class Plugin
 
     private void DrawPlannerBuildComparison(SubmarineRank rank)
     {
-        if(ImGui.SmallButton("3+1 · OJ")){PreviewGilShip(false);return;}
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("Preview OJ at the recorded rank or R85, whichever is higher. Resets Ship filters.");
+        if(ImGui.SmallButton($"OJ · R{SubmarineProgression.Start}+")){PreviewGilShip(false);return;}
+        if(ImGui.IsItemHovered())ImGui.SetTooltip($"Preview OJ at the recorded rank or R{SubmarineProgression.Start}, whichever is higher. Resets Ship filters.");
         ImGui.SameLine();
         if(ImGui.SmallButton("JORZ · R"+CurrentSubCap())){PreviewGilShip(true);return;}
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Preview an endgame gil route with T3, optimal retrieval and favor.");

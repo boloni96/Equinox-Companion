@@ -3,44 +3,59 @@ namespace EquinoxCompanion;
 // A crew belongs to a single FC. Slot is the zero-based workshop slot, never a row index.
 internal static class SubmarineProgression
 {
-    internal const int Start=85;
+    internal const int Start=77;
+    internal const int MarketRank=145;
+    // SubmarinePart row IDs in outfitting order (hull, stern, bow, bridge).
+    internal static ushort[] GilKit()=>[31,24,25,34];    // W+S+U+C+
+    internal static ushort[] MarketKit()=>[35,28,37,34]; // C+U+Y+C+
+    internal static IEnumerable<ushort> Upgrades(ushort[] fitted,ushort[] target)=>
+        target.Where((part,index)=>part!=fitted[index]);
     internal const string Best="Preset · Fight Club · BEST";
     internal const long Week=7*24*60*60;
     internal const string OJ="Preset · Fight Club · OJ";
     internal static bool Leveling(string mode)=>mode is "Level up" or "Level up + unlock";
     internal sealed record Boat(int Slot,uint Registration,int Rank,string Mode,bool Fit);
-    internal readonly record struct Choice(int Slot,uint Registration,bool BestGil=false,bool OneUnlocker=false,long WeeklyFrom=0)
+    internal readonly record struct Choice(int Slot,uint Registration,bool BestGil=true,bool OneUnlocker=false,long WeeklyFrom=0)
     {
         internal bool Weekly=>WeeklyFrom>0;
         internal long WeekIndex(long now)=>Math.Max(0,now-WeeklyFrom)/Week;
         internal bool Matches(Boat boat)=>Slot==boat.Slot && Registration==boat.Registration && Registration!=0;
     }
 
+    internal static Choice ThreePlusOne=>new(0,0);
+    internal static Choice TwoPlusTwo(long start)=>new(0,0,true,true,start);
+
     // Use the existing paired preset channel in a separate namespace from numeric FC IDs.
     // An empty choice means "first eligible". Off is an explicit, synchronizable disable.
     internal static string Key(string fc)=>"@3+1/"+fc;
     private const string Prefix="Preset · 3+1 ";
     private const string WeeklyPrefix="Preset · 2+2 ";
-    internal static string Encode(Choice choice)=>choice.Weekly
-        ? WeeklyPrefix+choice.WeeklyFrom+"/"+((choice.BestGil?1:0)+(choice.OneUnlocker?2:0))
-        : Prefix+choice.Slot+"/"+choice.Registration+
-        (choice.BestGil || choice.OneUnlocker ? "/"+((choice.BestGil?1:0)+(choice.OneUnlocker?2:0)) : "");
+    // Older strategies used 0 or no flags for the default OJ job. Upgrade those to BEST
+    // without resetting the temporary farmer, unlocker setting or weekly rotation.
+    // Bit 4 records an explicit OJ override made after the change of default.
+    private static bool ValidFlags(int value)=>value is 0 or 1 or 2 or 3 or 4 or 6;
+    internal static string Encode(Choice choice)
+    {
+        var flags=(choice.BestGil?1:4)|(choice.OneUnlocker?2:0);
+        var identity=choice.Weekly?WeeklyPrefix+choice.WeeklyFrom:Prefix+choice.Slot+"/"+choice.Registration;
+        return identity+"/"+flags;
+    }
     internal static Choice? Decode(string? mode)
     {
         if(mode==null)return null;
         if(mode.StartsWith(WeeklyPrefix,StringComparison.Ordinal)){
             var pair=mode[WeeklyPrefix.Length..].Split('/');
             if(pair.Length!=2 || !long.TryParse(pair[0],out var start) || start is <=0 or >253402300799 ||
-                !int.TryParse(pair[1],out var bits) || bits is <0 or >3)return null;
-            return new Choice(0,0,(bits&1)!=0,(bits&2)!=0,start);
+                !int.TryParse(pair[1],out var bits) || !ValidFlags(bits))return null;
+            return new Choice(0,0,(bits&4)==0,(bits&2)!=0,start);
         }
         if(!mode.StartsWith(Prefix,StringComparison.Ordinal))return null;
         var fields=mode[Prefix.Length..].Split('/');
         int flags=0;
-        if(fields.Length is <2 or >3 || fields.Length==3 && (!int.TryParse(fields[2],out flags)||flags is <0 or >3) ||
+        if(fields.Length is <2 or >3 || fields.Length==3 && (!int.TryParse(fields[2],out flags)||!ValidFlags(flags)) ||
             !int.TryParse(fields[0],out var slot) || slot is <0 or >3 ||
             !uint.TryParse(fields[1],out var registration))return null;
-        return new Choice(slot,registration,(flags&1)!=0,(flags&2)!=0);
+        return new Choice(slot,registration,(flags&4)==0,(flags&2)!=0);
     }
 
     internal static Choice Pick(IReadOnlyList<Boat> fleet,Choice preferred)

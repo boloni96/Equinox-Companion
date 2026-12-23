@@ -27,7 +27,7 @@ public sealed partial class Plugin
 
     private string OjBuildStatus(int rank,ushort[] parts)
     {
-        if(rank<Policy.Start)return "Level to R85";
+        if(rank<Policy.Start)return $"Level to R{Policy.Start}";
         if(parts.Length!=4 || parts.Any(id=>id==0) ||
             !DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)rank,out var bonus))return "Verify build";
         var definitions=DataManager.GetExcelSheet<SubmarinePart>();

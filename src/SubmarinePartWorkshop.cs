@@ -13,7 +13,9 @@ public sealed partial class Plugin
     private string partQuery="",partPairing="",partReviewError="";
     private ulong partCrafter;
     private ushort[]? customShipParts;
-    private int partPreset;
+    private enum PartGoal { GilKit, MarketKit, FastOJ, CapJORZ, BestGil, SelectedShip }
+    private PartGoal partPreset;
+    private int extraPartSets;
     private sealed record PartReview(string[] Lines,RetrievalEntry[] Missing,RetrievalEntry[] Bases,int Frames,bool Incomplete);
     private PartReview? partReview;
     private SearchBuilds.Build BestGilBuild(int rank,bool cap)
@@ -28,7 +30,7 @@ public sealed partial class Plugin
     {
         partReview=null;partReviewError="";partQuery="";partTargets.Clear();
         partPairing=config.PairingKey;partCrafter=Player.ContentId;
-        customShipParts=null;partPreset=2;
+        customShipParts=null;partPreset=PartGoal.GilKit;extraPartSets=0;
     }
 
     private void OpenPartWorkshop(string key,ushort[]? target)
@@ -36,15 +38,21 @@ public sealed partial class Plugin
         StartPartReview();
         partTargets.Add(key);
         customShipParts=target;
-        if(target!=null)partPreset=3;
+        if(target!=null)partPreset=PartGoal.SelectedShip;
         focusPartWorkshop=showPartWorkshop=true;
         OpenRetriever();
     }
 
     private PartReview MakePartReview(WorkshopQueueSave queue,RosterSub[] subs)
     {
+        // Exact kits bypass the speed optimizer, including ties with an unmodified part.
+        var kit=partPreset switch{
+            PartGoal.GilKit=>Policy.GilKit(),
+            PartGoal.MarketKit=>Policy.MarketKit(),
+            _=>null};
+        var extras=kit==null?0:extraPartSets;
         if(retrievalCatalog==null || partCrafter!=Player.ContentId || partPairing!=config.PairingKey ||
-            queue.Character!=Player.ContentId || subs.Length==0 || subs.Length!=partTargets.Count)
+            queue.Character!=Player.ContentId || (subs.Length==0 && extras==0) || subs.Length!=partTargets.Count)
             throw new InvalidOperationException("Check the selected submarines and crafting character again.");
         var lines=new List<string>();
         var desired=new List<uint>();
@@ -56,24 +64,35 @@ public sealed partial class Plugin
                 throw new InvalidOperationException("Workshop recipe unavailable for part "+id+".");
             return (uint)item;
         }
+        if(kit!=null && extras>0){
+            foreach(var part in kit)desired.AddRange(Enumerable.Repeat(ItemFor(part),extras));
+            lines.Add($"{extras} extra full sets · {Policy.Code(kit)}");
+        }
         foreach(var sub in subs){
             if(sub.Parts.Length!=4 || sub.Parts.Any(id=>id is 0 or >40) || sub.Row.Rank<=0)
                 throw new InvalidOperationException(sub.Label+" · refresh rank and equipped parts first.");
-            var rank=partPreset==1?CurrentSubCap():Math.Max(sub.Row.Rank,Policy.Start);
-            var best=partPreset==2 && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)rank,out var level)
-                ?RankGilPlans(level,sub.Row.Fc,null).FirstOrDefault(p=>p.Daily>0):null;
-            if(partPreset==2 && best==null)throw new InvalidOperationException($"No qualifying gil route for R{rank}.");
-            var build=partPreset==3?null:best?.Choice.Build??BestGilBuild(rank,partPreset==1);
-            var target=build?.Parts??customShipParts??throw new InvalidOperationException("Select a Ship build.");
-            var duration=build==null?"Ship selection":best!=null ? $"R{rank} · {best.Summary}"+(best.Known?"":" · verify unlocks") :
-                $"R{rank} · {(partPreset==1?"JORZ":"OJ")} · {build.Seconds/3600}h {build.Seconds/60%60:00}m";
-            var swaps=0;
-            for(int i=0;i<4;i++){
-                if(target[i]==sub.Parts[i])continue;
-                desired.Add(ItemFor(target[i]));
-                swaps++;
+            ushort[] target;
+            string purpose;
+            if(kit!=null){
+                target=kit;
+                purpose=partPreset==PartGoal.GilKit?$"BEST + leveling · R{Policy.Start}+":$"C → K → L · R{Policy.MarketRank}";
+            }else if(partPreset==PartGoal.SelectedShip){
+                target=customShipParts??throw new InvalidOperationException("Select a Ship build.");
+                purpose="Ship selection";
+            }else{
+                var cap=partPreset==PartGoal.CapJORZ;
+                var rank=cap?CurrentSubCap():Math.Max(sub.Row.Rank,Policy.Start);
+                var best=partPreset==PartGoal.BestGil && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)rank,out var level)
+                    ?RankGilPlans(level,sub.Row.Fc,null).FirstOrDefault(p=>p.Daily>0):null;
+                if(partPreset==PartGoal.BestGil && best==null)throw new InvalidOperationException($"No qualifying gil route for R{rank}.");
+                var build=best?.Choice.Build??BestGilBuild(rank,cap);
+                target=build.Parts;
+                purpose=best!=null ? $"R{rank} · {best.Summary}"+(best.Known?"":" · verify unlocks") :
+                    $"R{rank} · {(cap?"JORZ":"OJ")} · {build.Seconds/3600}h {build.Seconds/60%60:00}m";
             }
-            lines.Add($"{sub.Label} · {Policy.Code(sub.Parts)} → {Policy.Code(target)} · {duration} · {swaps} swaps");
+            var swaps=Policy.Upgrades(sub.Parts,target).ToArray();
+            desired.AddRange(swaps.Select(id=>ItemFor(id)));
+            lines.Add($"{sub.Label} · {Policy.Code(sub.Parts)} → {Policy.Code(target)} · {purpose} · {swaps.Length} swaps");
         }
         RefreshRetrievalStock();
         var stock=RetrievalBagTotals(new Dictionary<uint,int>()).ToDictionary(e=>e.Key,e=>e.Value);
@@ -128,7 +147,7 @@ public sealed partial class Plugin
 
     private void DrawPartWorkshop(WorkshopQueueSave queue)
     {
-        if(ImGui.Button($"Submarine upgrades · R85+ / R{CurrentSubCap()}…",new Vector2(-1,0))){
+        if(ImGui.Button($"Submarine upgrades · R{Policy.Start}+ / R{Policy.MarketRank}…",new Vector2(-1,0))){
             StartPartReview();showPartWorkshop=true;
         }
         if(showPartWorkshop){showPartWorkshop=false;ImGui.OpenPopup("Submarine upgrades");}
@@ -142,24 +161,47 @@ public sealed partial class Plugin
             var all=RosterSubs(view);
             float width=ImGui.GetFontSize()*35;
             ImGui.SetNextItemWidth(width);
-            if(ImGui.Combo("##upgrade-goal",ref partPreset,"Fastest OJ · R85 or current rank\0Fastest JORZ · rank cap\0Best gil/day · R85 or current rank\0"+
+            int selected=(int)partPreset;
+            if(ImGui.Combo("##upgrade-goal",ref selected,
+                $"W+S+U+C+ · BEST + leveling · R{Policy.Start}+\0C+U+Y+C+ · Market Board · R{Policy.MarketRank}\0"+
+                $"Fastest OJ · R{Policy.Start} or current rank\0Fastest JORZ · rank cap\0Best gil/day · R{Policy.Start} or current rank\0"+
                 (customShipParts==null?"":"Selected Ship build · "+Policy.Code(customShipParts)+"\0"))){
-                partReview=null;partReviewError="";
+                partPreset=(PartGoal)selected;
+                extraPartSets=0;partReview=null;partReviewError="";
             }
-            ImGui.TextUnformatted(partPreset==3 ? "Exact parts from Ship · check route and rank before fitting." :
-                partPreset==2 ? "Highest estimated gil/day · T3, optimal retrieval and favor" :
+            var fixedKit=partPreset is PartGoal.GilKit or PartGoal.MarketKit;
+            if(fixedKit){
+                ImGui.TextUnformatted(partPreset==PartGoal.GilKit
+                    ?"All modified · Whale hull, Shark stern, Unkiu bow, Coelacanth bridge"
+                    :"All modified · Coelacanth hull, Unkiu stern, Syldra bow, Coelacanth bridge");
+                ImGui.TextUnformatted(partPreset==PartGoal.GilKit
+                    ?"For 3+1 or 2+2 · check O + J unlocks. Select lower ranks to prepare ahead."
+                    :"Northern Empty · C → K → L. Assign separately in Loot.");
+                ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);
+                if(ImGui.InputInt("Extra full sets",ref extraPartSets)){
+                    extraPartSets=Math.Clamp(extraPartSets,0,999/4);
+                    partReview=null;partReviewError="";
+                }
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Adds full sets to the selected upgrades. Leave the selection empty to prepare stock only.");
+            }else ImGui.TextUnformatted(partPreset==PartGoal.SelectedShip ? "Exact parts from Ship · check route and rank before fitting." :
+                partPreset==PartGoal.BestGil ? "Highest estimated gil/day · T3, optimal retrieval and favor" :
                 "T3 · optimal retrieval · favor · shortest voyage, then fewer repair kits");
             ImGui.SetNextItemWidth(width);
             ImGui.InputTextWithHint("##upgrade-query","Submarine, FC, world or person…",ref partQuery,100);
             var visible=all.Where(s=>(s.Label+" "+s.Person+" "+s.Account).Contains(partQuery,StringComparison.OrdinalIgnoreCase)).ToArray();
-            if(ImGui.SmallButton("Clear selection")){partTargets.Clear();partReview=null;}
-            if(partPreset!=3){
+            if(ImGui.SmallButton("Clear selection")){partTargets.Clear();partReview=null;partReviewError="";}
+            if(partPreset!=PartGoal.SelectedShip){
+                var minimum=partPreset switch{
+                    PartGoal.GilKit=>Policy.Start,
+                    PartGoal.MarketKit=>Policy.MarketRank,
+                    PartGoal.CapJORZ=>CurrentSubCap(),
+                    _=>0};
                 ImGui.SameLine();
-                if(ImGui.SmallButton(partPreset==1?"Select visible at cap":"Select visible gil suggestions")){
+                if(ImGui.SmallButton(minimum>0?$"Select visible R{minimum}+":"Select visible gil suggestions")){
                     partTargets.Clear();
-                    foreach(var s in visible.Where(s=>partPreset==1?s.Row.Rank>=CurrentSubCap():s.SelectedOJ||s.Boat.Mode==Policy.OJ))
+                    foreach(var s in visible.Where(s=>minimum>0?s.Row.Rank>=minimum:s.SelectedOJ||s.Boat.Mode==Policy.OJ))
                         partTargets.Add(s.Key);
-                    partReview=null;
+                    partReview=null;partReviewError="";
                 }
             }
             ImGui.BeginChild("upgrade-subs",new Vector2(width,ImGui.GetTextLineHeightWithSpacing()*6),true);
@@ -172,8 +214,9 @@ public sealed partial class Plugin
             }
             ImGui.EndChild();
             var subs=all.Where(s=>partTargets.Contains(s.Key)).ToArray();
-            ImGui.BeginDisabled(WorkshopUiBusy||subs.Length==0);
-            if(ImGui.Button($"Review {partTargets.Count} submarines"))ReviewOrAdd(queue,subs,0);
+            ImGui.BeginDisabled(WorkshopUiBusy || (subs.Length==0 && extraPartSets==0));
+            var label=$"Review {partTargets.Count} submarines"+(extraPartSets>0?$" + {extraPartSets} sets":"");
+            if(ImGui.Button(label))ReviewOrAdd(queue,subs,0);
             ImGui.EndDisabled();
             ImGui.SameLine();ImGui.TextDisabled("Uses this crafter’s bags, retainers, FC chest and queue.");
             if(partReviewError!="")ImGui.TextWrapped(partReviewError);
