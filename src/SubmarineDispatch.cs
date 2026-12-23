@@ -123,9 +123,23 @@ public sealed partial class Plugin
         ImGui.PushID(fc + "/" + vessel);
         if (ImGui.BeginCombo("Voyage", mode))
         {
-            foreach (var option in VoyageOptions())
+            var selected=GetFleetView() is {} view ? RosterSubs(view).FirstOrDefault(s=>s.Row.Fc==fc && s.Row.Name==vessel) : null;
+            GilPlan[] plans=[];
+            if(selected!=null && selected.Row.Rank>0 && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)selected.Row.Rank,out var level)){
+                plans=RankGilPlans(level,fc,selected.Parts);
+                ImGui.TextDisabled($"R{selected.Row.Rank} · {SubmarineProgression.Code(selected.Parts)} equipped · estimated gil/day");
+                if(plans[0].Daily==0)ImGui.TextDisabled("No full-rate estimate · requirements below");
+            }
+            var recommended=plans.FirstOrDefault(p=>p.Known && p.Daily>0)??plans.FirstOrDefault(p=>p.Daily>0);
+            var ordered=VoyageOptions().ToArray();
+            var options=ordered.Take(4).Concat(plans.Select(p=>p.Mode))
+                .Concat(ordered.Skip(4).Where(o=>plans.All(p=>p.Mode!=o)));
+            foreach (var option in options)
             {
-                var picked = ImGui.Selectable(option, mode == option);
+                var plan=plans.FirstOrDefault(p=>p.Mode==option);
+                var label=plan==null ? option : (plan==recommended ? "Best · " : "Fight Club · ")+
+                    plan.Summary+(plan.Known?"":" · verify unlocks");
+                var picked = ImGui.Selectable(label+"##"+option, mode == option);
                 HoverVoyageLoot(ResolveVoyagePlan(option));
                 if (picked)
                 {

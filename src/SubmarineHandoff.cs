@@ -74,6 +74,11 @@ public sealed partial class Plugin
         if(current==null)return mode;
         var selected=Policy.Pick(fleet,preferred);
         if(remember && selected.Registration!=0 && selected!=preferred)SetHandoff(fc,selected);
-        return selected.Matches(current)?Policy.OJ:mode;
+        if(!selected.Matches(current))return Policy.LevelMode(fleet,selected,current,preferred.OneUnlocker);
+        if(!preferred.BestGil)return Policy.OJ;
+        ref var sub=ref workshop->Submersible.Data[current.Slot];
+        if(!DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)current.Rank,out var rank))return mode;
+        var fitted=new ushort[]{sub.HullId,sub.SternId,sub.BowId,sub.BridgeId};
+        return RankGilPlans(rank,fc,fitted).FirstOrDefault(p=>p.Daily>0 && AvailableRoute(p.Points,current.Rank))?.Mode??mode;
     }
 }

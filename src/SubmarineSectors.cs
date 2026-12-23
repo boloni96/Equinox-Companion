@@ -191,7 +191,7 @@ public sealed partial class Plugin
             from = to;
         }
         var time = TimeSpan.FromSeconds(seconds);
-        return $"{points.Length}/5 stops · {fuel} tanks · {distance}/{range} range · estimated {(int)time.TotalHours}h {time.Minutes}m · {experience * 60d / seconds:N0} base XP/min";
+        return $"{points.Length}/5 stops · {fuel} tanks · {distance}/{range} range · estimated {(int)time.TotalHours}h {time.Minutes}m · {experience * 86400d / seconds:N0} base XP/day";
     }
 
     private readonly Dictionary<string,string> fleetBuildEstimates = new();

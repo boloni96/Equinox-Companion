@@ -289,15 +289,20 @@ public sealed partial class Plugin
                             {
                                 var live=observed?.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
                                 var saved=cache?.Data.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
-                                var rank=live?.Rank??saved?.Rank??0;var returns=live?.ReturnTime??saved?.ReturnTime??0;
+                                bool useCache=saved!=null && (live==null || cache!.ImportedAt>observed!.At);
+                                var rank=useCache && saved!.Rank>0 ? saved.Rank : live?.Rank??saved?.Rank??0;
+                                var returns=live?.ReturnTime??saved?.ReturnTime??0;
                                 var subStatus=SubmarineAttention.Evaluate([returns],[live?.NeedsRepair],supply,null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve,status.Chest);
                                 var subOpen=VoyageModeBar($"{name} · R{rank} · {VoyageTimer(returns)}",$"sub-{name}",subStatus.Level,subStatus.VoyageComplete,c.FcId,[name],out var subIconHovered);
                                 if(!subIconHovered && ImGui.IsItemHovered())DrawVesselBuildHover(live,saved,cache?.ImportedAt>observed?.At,subStatus.Text+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+"\nVoyage settings and details are in the expanded row.");
                                 if(!subOpen)continue;
                                 DrawVoyageOrder(c.FcId,name);
+                                var equipped=RecordedParts(live,saved,useCache);
                                 if (ImGui.SmallButton("Open voyage planner"))
-                                    OpenVoyagePlanner(c.FcId,name,rank,live?.Parts,saved,live?.Route);
-                                DrawFleetBuildEstimate(Order(c.FcId,name),rank,live?.Parts,saved?.PartItems);
+                                    OpenVoyagePlanner(c.FcId,name,rank,equipped,saved,useCache?null:live?.Route);
+                                var next=Handoff(c.FcId)!=null ? RosterSubs(view).FirstOrDefault(x=>x.Row.Fc==c.FcId && x.Row.Name==name)?.Effective : null;
+                                if(next!=null && next!=Order(c.FcId,name))ImGui.TextWrapped("3+1 next · "+next);
+                                DrawFleetBuildEstimate(next??Order(c.FcId,name),rank,equipped,saved?.PartItems);
                                 ImGui.TextWrapped(live?.NeedsRepair is {} repair?(repair?"Observed repair needed":"No broken parts at last workshop observation"):"Part condition not recorded — open workshop to refresh");
                                 if(live is not null)
                                 {

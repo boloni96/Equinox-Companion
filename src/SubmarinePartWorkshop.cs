@@ -28,7 +28,7 @@ public sealed partial class Plugin
     {
         partReview=null;partReviewError="";partQuery="";partTargets.Clear();
         partPairing=config.PairingKey;partCrafter=Player.ContentId;
-        customShipParts=null;partPreset=0;
+        customShipParts=null;partPreset=2;
     }
 
     private void OpenPartWorkshop(string key,ushort[]? target)
@@ -36,7 +36,7 @@ public sealed partial class Plugin
         StartPartReview();
         partTargets.Add(key);
         customShipParts=target;
-        if(target!=null)partPreset=2;
+        if(target!=null)partPreset=3;
         focusPartWorkshop=showPartWorkshop=true;
         OpenRetriever();
     }
@@ -60,9 +60,13 @@ public sealed partial class Plugin
             if(sub.Parts.Length!=4 || sub.Parts.Any(id=>id is 0 or >40) || sub.Row.Rank<=0)
                 throw new InvalidOperationException(sub.Label+" · refresh rank and equipped parts first.");
             var rank=partPreset==1?CurrentSubCap():Math.Max(sub.Row.Rank,Policy.Start);
-            var build=partPreset==2?null:BestGilBuild(rank,partPreset==1);
+            var best=partPreset==2 && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)rank,out var level)
+                ?RankGilPlans(level,sub.Row.Fc,null).FirstOrDefault(p=>p.Daily>0):null;
+            if(partPreset==2 && best==null)throw new InvalidOperationException($"No qualifying gil route for R{rank}.");
+            var build=partPreset==3?null:best?.Choice.Build??BestGilBuild(rank,partPreset==1);
             var target=build?.Parts??customShipParts??throw new InvalidOperationException("Select a Ship build.");
-            var duration=build==null?"Ship selection":$"R{rank} · {build.Seconds/3600}h {build.Seconds/60%60:00}m";
+            var duration=build==null?"Ship selection":best!=null ? $"R{rank} · {best.Summary}"+(best.Known?"":" · verify unlocks") :
+                $"R{rank} · {(partPreset==1?"JORZ":"OJ")} · {build.Seconds/3600}h {build.Seconds/60%60:00}m";
             var swaps=0;
             for(int i=0;i<4;i++){
                 if(target[i]==sub.Parts[i])continue;
@@ -138,19 +142,20 @@ public sealed partial class Plugin
             var all=RosterSubs(view);
             float width=ImGui.GetFontSize()*35;
             ImGui.SetNextItemWidth(width);
-            if(ImGui.Combo("##upgrade-goal",ref partPreset,"Fastest OJ · R85 or current rank\0Fastest JORZ · rank cap\0"+
+            if(ImGui.Combo("##upgrade-goal",ref partPreset,"Fastest OJ · R85 or current rank\0Fastest JORZ · rank cap\0Best gil/day · R85 or current rank\0"+
                 (customShipParts==null?"":"Selected Ship build · "+Policy.Code(customShipParts)+"\0"))){
                 partReview=null;partReviewError="";
             }
-            ImGui.TextUnformatted(partPreset==2 ? "Exact parts from Ship · check route and rank before fitting." :
+            ImGui.TextUnformatted(partPreset==3 ? "Exact parts from Ship · check route and rank before fitting." :
+                partPreset==2 ? "Highest estimated gil/day · T3, optimal retrieval and favor" :
                 "T3 · optimal retrieval · favor · shortest voyage, then fewer repair kits");
             ImGui.SetNextItemWidth(width);
             ImGui.InputTextWithHint("##upgrade-query","Submarine, FC, world or person…",ref partQuery,100);
             var visible=all.Where(s=>(s.Label+" "+s.Person+" "+s.Account).Contains(partQuery,StringComparison.OrdinalIgnoreCase)).ToArray();
             if(ImGui.SmallButton("Clear selection")){partTargets.Clear();partReview=null;}
-            if(partPreset!=2){
+            if(partPreset!=3){
                 ImGui.SameLine();
-                if(ImGui.SmallButton(partPreset==1?"Select visible at cap":"Select visible OJ suggestions")){
+                if(ImGui.SmallButton(partPreset==1?"Select visible at cap":"Select visible gil suggestions")){
                     partTargets.Clear();
                     foreach(var s in visible.Where(s=>partPreset==1?s.Row.Rank>=CurrentSubCap():s.SelectedOJ||s.Boat.Mode==Policy.OJ))
                         partTargets.Add(s.Key);

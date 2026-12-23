@@ -98,9 +98,10 @@ public sealed partial class Plugin
         byte milestone = slots is >= 1 and <= 3 ? SubmarineVoyagePolicy.SlotSectors[slots.Value - 1] : (byte)0;
         bool partialMap=!recorded.Any(id=>id>0);
         if(partialMap) assumptions.Add("FC map unrecorded. Estimate uses the two starting sectors and any stops recorded on this FC’s voyages.");
+        var handoffRoster=Handoff(character.FcId)!=null && GetFleetView() is {} snapshot ? RosterSubs(snapshot) : null;
         foreach (var name in names)
         {
-            var mode = Order(character.FcId, name);
+            var mode = handoffRoster?.FirstOrDefault(s=>s.Row.Fc==character.FcId && s.Row.Name==name)?.Effective??Order(character.FcId,name);
             if (mode == "Off") continue;
             var live = observed?.Submarines.FirstOrDefault(s => s.Name == name);
             var imported = cache?.Data.Submarines.FirstOrDefault(s => s.Name == name);

@@ -8,7 +8,7 @@ public sealed partial class Plugin
 {
     private sealed record RosterSub(FleetTimerRow Row,SubmarineDetails? Observed,CachedSubmarine? Saved,
         bool CachedFirst,ushort[] Parts,string Person,string Account,string Master,Policy.Boat Boat,
-        string Check,string Advice="",bool SelectedOJ=false)
+        string Check,string Advice="",bool SelectedOJ=false,string Effective="")
     {
         public string Key=>Row.Fc+"/"+Row.Name;
         public string Label=>Row.Name+" · R"+Row.Rank+" · "+Row.Company+" · "+Row.World;
@@ -60,18 +60,25 @@ public sealed partial class Plugin
                 crew.Add(new(row,live,saved,newer,parts,owner?.Person??"?",owner?.Account??"?",owner?.Name??"?",boat,check));
             }
             var enabled=Handoff(fc);
-            var selected=Policy.Pick(crew.Select(s=>s.Boat).ToArray(),enabled??default);
+            var fleet=crew.Select(s=>s.Boat).ToArray();
+            var selected=Policy.Pick(fleet,enabled??default);
             foreach(var s in crew){
                 var b=s.Boat;
                 bool chosen=selected.Matches(b);
+                string farm="OJ";
+                if(chosen && enabled?.BestGil==true && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)b.Rank,out var level)){
+                    farm=RankGilPlans(level,fc,s.Parts).FirstOrDefault(p=>p.Daily>0 && p.Points.All(id=>sectors.Contains((int)id)))?.Route.Route??"OJ";
+                }
+                var effective=enabled==null?b.Mode:chosen?"Preset · Fight Club · "+farm:Policy.LevelMode(fleet,selected,b,enabled.Value.OneUnlocker);
                 string advice=b.Mode==Policy.OJ ? "Manual OJ" :
                     !Policy.Leveling(b.Mode) ? (b.Mode=="Off"?"Off":"Manual route") :
-                    chosen ? (b.Slot==3 ? "OJ · #4" : "OJ · temporary") :
+                    chosen ? farm+(b.Slot==3 ? " · #4" : " · temporary") :
+                    enabled?.OneUnlocker==true && effective=="Level up + unlock" ? "Level + unlock" :
                     b.Rank>=CurrentSubCap() ? "At cap · review route" :
                     b.Slot==3 && b.Rank<Policy.Start ? "#4 → R85" :
                     b.Rank>=Policy.Start && s.Check!="" ? s.Check :
                     "Level → R"+CurrentSubCap();
-                list.Add(s with{Advice=advice,SelectedOJ=chosen});
+                list.Add(s with{Advice=advice,SelectedOJ=chosen,Effective=effective});
             }
         }
         return list.OrderByDescending(s=>s.Row.Rank).ThenBy(s=>s.Row.Company).ThenBy(s=>s.Boat.Slot).ToArray();
@@ -148,16 +155,28 @@ public sealed partial class Plugin
     {
         ImGui.PushID("action/"+s.Key);
         ImGui.TextWrapped(s.Label+" · "+(s.Check==""?"OJ ready":s.Check));
+        if(s.Row.Rank>0 && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)s.Row.Rank,out var level)){
+            var fitted=RankGilPlans(level,s.Row.Fc,s.Parts);
+            var best=fitted.FirstOrDefault(p=>p.Known && p.Daily>0)??fitted[0];
+            if(best.Daily>0){
+                ImGui.TextWrapped("Best equipped · "+best.Summary+(best.Known?"":" · verify unlocks"));
+                if(ImGui.SmallButton("Preview "+best.Route.Route)){
+                    OpenVoyagePlanner(s.Row.Fc,s.Row.Name,s.Row.Rank,s.Parts,s.Saved,s.Observed?.Route);
+                    PreviewGilRoute(best);
+                }
+                SameLineIfFits(155);
+            }else ImGui.TextWrapped("Equipped · "+Policy.Code(s.Parts)+" · No full-rate estimate. "+fitted.First(p=>p.Route.Route=="OJ").Summary);
+        }
         var enabled=Handoff(s.Row.Fc)!=null;
         if(ImGui.Checkbox("3+1 for this FC",ref enabled))
             SetHandoff(s.Row.Fc,enabled ? new Policy.Choice() : null);
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("Automatic at next dispatch for leveling orders only. First ready R85+ runs OJ until slot 4 is ready. Off and manual routes stay as saved.");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("First ready R85+ runs OJ until slot 4 is ready. Choose best gil/day or a single unlocker under Options. Off and manual routes stay as saved.");
         SameLineIfFits(85);
         if(ImGui.SmallButton("Ship · OJ"))OpenRosterShip(s,false);
         SameLineIfFits(105);
         if(ImGui.SmallButton("Gil/day")){
             OpenVoyagePlanner(s.Row.Fc,s.Row.Name,s.Row.Rank,s.Parts,s.Saved,s.Observed?.Route);
-            focusGilRoutes=true;gilPartsMode=0;
+            focusGilRoutes=true;gilPartsMode=2;
         }
         SameLineIfFits(105);
         if(ImGui.SmallButton("FC workshop"))OpenPartWorkshop(s.Key,null);
@@ -167,11 +186,24 @@ public sealed partial class Plugin
             ImGui.TextUnformatted(s.Label);
             DrawVoyageOrder(s.Row.Fc,s.Row.Name);
             if(ImGui.Button("Compare JORZ at rank cap"))OpenRosterShip(s,true);
-            ImGui.TextUnformatted("3+1 uses leveling orders only. A manual OJ fills the job.");
-            ImGui.TextUnformatted("Slot 4 takes over when ready. Other subs resume their saved orders.");
+            ImGui.TextUnformatted("3+1 applies to leveling orders. A manual OJ fills the gil job.");
+            ImGui.TextUnformatted("Slot 4 takes over at R85 once its parts and sectors qualify.");
+            if(Handoff(s.Row.Fc) is {} settings){
+                var bestGil=settings.BestGil;
+                if(ImGui.Checkbox("3+1 · best gil/day with equipped parts",ref bestGil)){
+                    settings=settings with{BestGil=bestGil};
+                    SetHandoff(s.Row.Fc,settings);
+                }
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Off keeps fixed OJ. On chooses the best estimated daily gross from unlocked Fight Club routes that meet T3, optimal retrieval, favor and range at launch.");
+                var one=settings.OneUnlocker;
+                if(ImGui.Checkbox("3+1 · one unlocker per FC",ref one))
+                    SetHandoff(s.Row.Fc,settings with{OneUnlocker=one});
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("The highest-ranked leveling sub outside the gil job handles unlocks. Others focus on XP/day. Saved orders stay intact.");
+                ImGui.TextUnformatted("Next dispatch estimate · "+s.Effective);
+            }
             if(enabled && s.Boat.Slot is >=0 and <3 && s.Boat.Fit && Policy.Leveling(s.Boat.Mode) &&
                 ImGui.Button("Prefer this sub until #4 is ready"))
-                SetHandoff(s.Row.Fc,new Policy.Choice(s.Boat.Slot,s.Boat.Registration));
+                SetHandoff(s.Row.Fc,Handoff(s.Row.Fc).GetValueOrDefault() with{Slot=s.Boat.Slot,Registration=s.Boat.Registration});
             ImGui.EndPopup();
         }
         ImGui.PopID();

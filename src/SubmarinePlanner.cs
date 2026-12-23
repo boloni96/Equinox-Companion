@@ -18,7 +18,8 @@ public sealed partial class Plugin
 
     private void OpenVoyagePlanner(string fc, string name, int rank, ushort[]? observed, CachedSubmarine? cached, byte[]? route)
     {
-        focusShip=focusGilRoutes=keepGilBuild=false;
+        focusShip=focusGilRoutes=false;
+        gilPartsMode=1;
         plannerCompareKey="";
         plannerFc = fc;
         plannerVessel = name;
@@ -172,7 +173,11 @@ public sealed partial class Plugin
                 }
             }
             if (ImGui.BeginMenu("Paired plans")) { Choices(config.VoyagePlans,true); ImGui.EndMenu(); }
-            if (ImGui.BeginMenu("Presets")) { Choices(PopularVoyagePlans,false); ImGui.EndMenu(); }
+            if (ImGui.BeginMenu("Presets")) {
+                DrawRankedGilPresets();
+                Choices(PopularVoyagePlans.Where(p=>!SubmarineProgression.Routes.Any(r=>p.Key=="Fight Club · "+r.Route)),false);
+                ImGui.EndMenu();
+            }
             ImGui.EndPopup();
         }
         ImGui.SameLine();
@@ -247,7 +252,7 @@ public sealed partial class Plugin
         }
         if (BeginFleetTab("Ship",footerSpace,focusShip?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
         {
-            focusShip=false;
+            focusShip=false;gilPartsMode=1;
             DrawPlannerBuildComparison(rank);
             EndFleetTab();
         }
@@ -283,7 +288,7 @@ public sealed partial class Plugin
         if (BeginFleetTab("Info",footerSpace))
         {
             ImGui.TextWrapped("Stat colors use the highest breakpoint among selected sectors. White means unknown. Red is below minimum. Pink meets T2 or Normal. Green hits the final target exactly. Gold exceeds it. Parentheses show the target.");
-            ImGui.TextWrapped("Best EXP compares routes of up to five sectors on the selected map using base XP divided by travel and survey time. Bonus XP and bonus loot are variable.");
+            ImGui.TextWrapped("Best EXP compares base XP/day for routes of up to five sectors on this map, including the fixed 12 hours, travel and survey time. Bonus XP and bonus loot are variable.");
             ImGui.TextWrapped("Ship ranks part combinations by their fastest reachable order, then by repair cost.");
             ImGui.TextWrapped("Leveling projects repeats of the draft route. Repair estimates start with four fully repaired parts.");
             ImGui.TextWrapped("Save and assign shares the named route and this vessel’s voyage choice through Journal pairing. Planning parts and rank are local previews.");
@@ -343,7 +348,7 @@ public sealed partial class Plugin
         return plannerOrder;
     }
 
-    private bool focusShip,keepGilBuild;
+    private bool focusShip;
     private int shipSort,shipPage;
     private SearchBuilds.Build[] plannerBuilds = [];
 
@@ -357,8 +362,7 @@ public sealed partial class Plugin
         lootTargets.Clear();
         plannerIgnoreBreakpoints=plannerIgnoreFavor=plannerBaseParts=false;
         plannerLootTier=plannerRetrievalTier=2;
-        if(plannerEquipped.Length==4 && plannerEquipped.All(id=>id is >=1 and <=40))plannerParts=plannerEquipped.ToArray();
-        shipSort=0;shipPage=0;focusShip=true;keepGilBuild=false;plannerCompareKey="";
+        shipSort=0;shipPage=0;focusShip=true;plannerCompareKey="";
     }
 
     private SearchBuilds.Build[] SearchShipBuilds(SubmarineRank rank,uint[] points,ushort[] equipped,
@@ -396,6 +400,11 @@ public sealed partial class Plugin
         if (planPoints.Count == 0) { ImGui.TextWrapped("Choose sectors in Route to compare builds."); return; }
         var limits=RouteBreakpoints();
         ImGui.TextWrapped("Selected route · "+string.Join(" → ",planPoints.Select(id=>Sector(id).Location.ToString())));
+        var ranking=RankGilPlans(rank,plannerFc,plannerParts);
+        if(ranking[0].Daily>0){
+            var best=ranking[0];
+            ImGui.TextWrapped("Best for selection · "+best.Summary+(best.Known?"":" · verify unlocks"));
+        }
         ImGui.Checkbox("Ignore breakpoints",ref plannerIgnoreBreakpoints);
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("Use your own minimum loot stats. Rank, capacity and voyage range still apply.");
         SameLineIfFits(ButtonWidth("Unmodified parts only")+ImGui.GetFrameHeight());
@@ -446,12 +455,14 @@ public sealed partial class Plugin
             var builds=SearchShipBuilds(rank,planPoints.ToArray(),plannerEquipped,plannerBaseParts,surveillanceMinimum,retrievalMinimum,favorMinimum);
             plannerBuilds=builds.OrderBy(r=>shipSort switch{1=>r.Changes,2=>r.Modified,3=>r.Repair,_=>r.Seconds})
                 .ThenBy(r=>r.Seconds).ThenBy(r=>r.Repair).ThenBy(r=>r.Changes).ToArray();
-            if(!keepGilBuild && shipSort==0 && plannerBuilds.Length>0)plannerParts=plannerBuilds[0].Parts.ToArray();
             plannerCompareKey=key;
             shipPage=0;
         }
-        keepGilBuild=false;
         if(plannerBuilds.Length==0){ImGui.TextWrapped("No compatible build meets these requirements.");return;}
+        if(shipSort==0 && !plannerParts.SequenceEqual(plannerBuilds[0].Parts) &&
+            ImGui.SmallButton("Preview fastest · "+SubmarineProgression.Code(plannerBuilds[0].Parts))){
+            plannerParts=plannerBuilds[0].Parts.ToArray();shipPage=0;
+        }
         var picked=plannerBuilds.FirstOrDefault(b=>b.Parts.AsSpan().SequenceEqual(plannerParts));
         if(picked!=null){
             ImGui.TextUnformatted($"{SubmarineProgression.Code(picked.Parts)} · range {picked.Range}/{picked.Needed} · {picked.Modified} modified");
@@ -522,7 +533,7 @@ public sealed partial class Plugin
         var key = $"{plannerFc}/{planMap}/{plannerRank}/{speed}/{range}/{plannerHours}/{plannerFuel}/{plannerIgnoreUnlocks}/{string.Join(",",required)}/{string.Join(",",known)}";
         var running = plannerSearch is {IsCompleted:false};
         ImGui.BeginDisabled(!valid || running || known.Length == 0 && !plannerIgnoreUnlocks);
-        if (ImGui.Button(running ? "Calculating…" : "Find highest base XP/min"))
+        if (ImGui.Button(running ? "Calculating…" : "Find highest base XP/day"))
         {
             var sheet = DataManager.GetExcelSheet<SubmarineExploration>();
             var port = sheet.First(r => r.StartingPoint && r.Map.RowId == planMap);
@@ -545,7 +556,7 @@ public sealed partial class Plugin
         if (key != plannerQuery || plannerSearch is not {IsCompletedSuccessfully:true}) return;
         var best = plannerSearch.Result;
         if (best.Length == 0) { ImGui.TextWrapped("No route satisfies these limits."); return; }
-        DrawSubmarineRoute(best.Select(x=>(int)x),"Highest base XP/min");
+        DrawSubmarineRoute(best.Select(x=>(int)x),"Highest base XP/day");
         ImGui.TextWrapped(DescribeFleetRoute(best,speed,range));
         if (ImGui.Button("Use in route draft")) planPoints = best.ToList();
     }

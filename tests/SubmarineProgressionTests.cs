@@ -21,6 +21,16 @@ internal static class SubmarineProgressionTests
         Check(P.Pick(boats,pin)==pin,"Wait for slot four's equipped parts and sectors");
         boats[3]=boats[3] with{Fit=true};
         Check(P.Pick(boats,pin).Matches(boats[3]),"Real slot four takes over");
+        var automatic=pin with{BestGil=true,OneUnlocker=true};
+        Check(P.Decode(P.Encode(automatic))==automatic && P.Pick(boats,automatic).BestGil,"Preserve optional FC modes through handoff");
+        Check(P.LevelMode(boats,pin,boats[0],true)=="Level up + unlock" &&
+            P.LevelMode(boats,pin,boats[2],true)=="Level up" &&
+            P.LevelMode(boats,pin,boats[0],false)=="Level up","Move the unlock job without editing saved orders");
+        var resumed=new P.Boat(1,20,98,"Level up + unlock",true);
+        boats[1]=resumed;
+        var handoff=P.Pick(boats,automatic);
+        Check(P.LevelMode(boats,handoff,resumed,true)=="Level up + unlock" &&
+            P.LevelMode(boats,handoff,boats[0],true)=="Level up","Return unlock duty after slot four takes over");
         boats[3]=boats[3] with{Mode="Off"};
         Check(P.Pick(boats,pin)==pin,"Off is protected");
         boats[0]=boats[0] with{Mode=P.OJ};
@@ -103,6 +113,12 @@ internal static class SubmarineProgressionTests
         var joz=B.Find(rank,slots,[],false,140,195,110,s=>Visits(s,3),true).Single();
         Check(P.Code(joz.Parts)=="W+S+U+C+" && joz.Seconds/60==1754 &&
             P.Routes[2].Estimate(joz.Seconds)>P.Routes[0].Estimate(best.Seconds),"R94 JOZ earns more per day than OJ under reference assumptions");
+        B.Part[][] Fitted(params ushort[] ids)=>slots.Select((slotParts,index)=>slotParts.Where(p=>p.Id==ids[index]).ToArray()).ToArray();
+        var chosen=B.Find(rank,Fitted(23,24,21,34),[],false,140,195,110,s=>Visits(s,3),true).Single();
+        Check(P.Code(chosen.Parts)=="S+S+S+C+" && chosen.Seconds/60==1888 && chosen.Range==123 &&
+            chosen.Favor==194 && chosen.Surveillance==143 && chosen.Retrieval==209,"Preserve selected parts even when a faster build exists");
+        Check(B.Find(rank,Fitted(3,8,1,6),[],false,115,160,90,s=>Visits(s,2),true).Length==0,
+            "Do not project optimal earnings using an under-equipped vessel");
         var start=B.Find(new(85,80,33,49,48,58,39),slots,[],false,115,160,90,s=>Visits(s,2),true).Single();
         var cap=B.Find(new(145,80,100,130,110,140,105),slots,[],false,115,160,90,s=>Visits(s,2),true).Single();
         Check(start.Seconds/60==1307 && cap.Seconds/60==1161,"Starting and endgame OJ");

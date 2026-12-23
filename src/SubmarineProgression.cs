@@ -7,7 +7,7 @@ internal static class SubmarineProgression
     internal const string OJ="Preset · Fight Club · OJ";
     internal static bool Leveling(string mode)=>mode is "Level up" or "Level up + unlock";
     internal sealed record Boat(int Slot,uint Registration,int Rank,string Mode,bool Fit);
-    internal readonly record struct Choice(int Slot,uint Registration)
+    internal readonly record struct Choice(int Slot,uint Registration,bool BestGil=false,bool OneUnlocker=false)
     {
         internal bool Matches(Boat boat)=>Slot==boat.Slot && Registration==boat.Registration && Registration!=0;
     }
@@ -16,24 +16,37 @@ internal static class SubmarineProgression
     // An empty choice means "first eligible". Off is an explicit, synchronizable disable.
     internal static string Key(string fc)=>"@3+1/"+fc;
     private const string Prefix="Preset · 3+1 ";
-    internal static string Encode(Choice choice)=>Prefix+choice.Slot+"/"+choice.Registration;
+    internal static string Encode(Choice choice)=>Prefix+choice.Slot+"/"+choice.Registration+
+        (choice.BestGil || choice.OneUnlocker ? "/"+((choice.BestGil?1:0)+(choice.OneUnlocker?2:0)) : "");
     internal static Choice? Decode(string? mode)
     {
         if(mode==null || !mode.StartsWith(Prefix,StringComparison.Ordinal))return null;
         var fields=mode[Prefix.Length..].Split('/');
-        if(fields.Length!=2 || !int.TryParse(fields[0],out var slot) || slot is <0 or >3 ||
+        int flags=0;
+        if(fields.Length is <2 or >3 || fields.Length==3 && (!int.TryParse(fields[2],out flags)||flags is <0 or >3) ||
+            !int.TryParse(fields[0],out var slot) || slot is <0 or >3 ||
             !uint.TryParse(fields[1],out var registration))return null;
-        return new Choice(slot,registration);
+        return new Choice(slot,registration,(flags&1)!=0,(flags&2)!=0);
     }
 
     internal static Choice Pick(IReadOnlyList<Boat> fleet,Choice preferred)
     {
         // A manual OJ assignment already occupies the gil job.
-        if(fleet.Any(b=>b.Mode==OJ) || fleet.Select(b=>b.Slot).Distinct().Count()!=fleet.Count)return default;
+        if(fleet.Any(b=>b.Mode is OJ or "Plan · Fight Club · OJ") ||
+            fleet.Select(b=>b.Slot).Distinct().Count()!=fleet.Count)return default;
         var ready=fleet.Where(b=>b.Slot is >=0 and <=3 && b.Registration!=0 && b.Rank>=Start &&
             b.Fit && Leveling(b.Mode)).OrderByDescending(b=>b.Slot==3)
             .ThenByDescending(b=>preferred.Matches(b)).ThenByDescending(b=>b.Rank).ThenBy(b=>b.Slot).FirstOrDefault();
-        return ready==null ? default : new(ready.Slot,ready.Registration);
+        return ready==null ? default : preferred with{Slot=ready.Slot,Registration=ready.Registration};
+    }
+
+    internal static string LevelMode(IReadOnlyList<Boat> fleet,Choice gil,Boat boat,bool single)
+    {
+        if(!single || !Leveling(boat.Mode) || gil.Matches(boat))return boat.Mode;
+        var leader=fleet.Where(b=>b.Registration!=0 && b.Slot is >=0 and <4 && Leveling(b.Mode) && !gil.Matches(b))
+            .OrderByDescending(b=>b.Rank).ThenBy(b=>b.Slot).FirstOrDefault();
+        if(leader==null || boat.Registration==0)return boat.Mode;
+        return leader.Slot==boat.Slot?"Level up + unlock":"Level up";
     }
 
     internal static bool Fits(int surveillance,int retrieval,int favor,int[] limits)=>
