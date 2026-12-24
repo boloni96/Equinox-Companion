@@ -25,6 +25,23 @@ public sealed partial class Plugin
             Enumerable.Range(0,5).Select(i=>sectors.Max(s=>s.Breakpoints[i])).ToArray();
     }
 
+    private int? ojMinimumRange;
+    private int OjMinimumRange()
+    {
+        if(ojMinimumRange is {} known)return known;
+        var points=PopularVoyagePlans["Fight Club · OJ"];
+        var sheet=DataManager.GetExcelSheet<SubmarineExploration>();
+        var o=sheet.GetRow(points[0]);
+        var j=sheet.GetRow(points[1]);
+        var port=sheet.First(r=>r.StartingPoint && r.Map.RowId==o.Map.RowId);
+        // Range is independent of speed. Consider both orders, just like dispatch.
+        int Range(SubmarineExploration a,SubmarineExploration b)=>
+            FleetLeg(port,a,100).Distance+FleetLeg(a,b,100).Distance;
+        int required=Math.Min(Range(o,j),Range(j,o));
+        ojMinimumRange=required;
+        return required;
+    }
+
     private Policy.BuildCheck OjBuildStatus(int rank,ushort[] parts)
     {
         if(rank<Policy.Start)return new($"Level to R{Policy.Start}");
@@ -37,20 +54,18 @@ public sealed partial class Plugin
             cost+=part.Components;
             surveillance+=part.Surveillance;retrieval+=part.Retrieval;favor+=part.Favor;
         }
-        if(cost>bonus.Capacity)return new("Check capacity");
+        if(cost>bonus.Capacity)return new($"Capacity {cost}/{bonus.Capacity} · Fit lighter parts");
         var gates=Policy.CheckOjStats(surveillance,retrieval,favor,OJRequirements());
-        if(!gates.Ready)return gates;
-        var stats=FleetStats((uint)rank,parts);
-        return OrderFleetRoute(PopularVoyagePlans["Fight Club · OJ"],stats.Speed,stats.Range).Length==2 ?
-            new("") : new("Needs range",true);
+        if(!gates.Ready && !gates.NeedsParts)return gates;
+        int gap=OjMinimumRange()-FleetStats((uint)rank,parts).Range;
+        return gap<=0?gates:new((gates.Ready?"":gates.Reason+" · ")+$"Range +{gap}",true);
     }
 
     // Resolve again after collecting XP. Never write the effective route over a vessel's saved mode.
     private unsafe string LiveHandoff(string fc,string name,string mode,bool remember=false)
     {
         var strategy=Handoff(fc);
-        if(mode!=Policy.Best && (!Policy.Leveling(mode) || strategy==null))return mode;
-        var preferred=strategy.GetValueOrDefault();
+        if(mode=="Off" || (strategy==null && mode!=Policy.Best))return mode;
         var housing=HousingManager.Instance();
         if(housing==null || housing->WorkshopTerritory==null)return mode;
         var workshop=housing->WorkshopTerritory;
@@ -60,7 +75,7 @@ public sealed partial class Plugin
             ref var v=ref workshop->Submersible.Data[slot];
             if(v.RegisterTime==0 || string.IsNullOrWhiteSpace(v.NameString))continue;
             var order=Order(fc,v.NameString);
-            bool fit=Policy.Leveling(order) && v.RankId>=Policy.Start &&
+            bool fit=strategy!=null && order!="Off" && v.RankId>=Policy.Start &&
                 AvailableRoute(PopularVoyagePlans["Fight Club · OJ"],v.RankId) &&
                 OjBuildStatus(v.RankId,[v.HullId,v.SternId,v.BowId,v.BridgeId]).Ready;
             var boat=new Policy.Boat(slot,(uint)v.RegisterTime,v.RankId,order,fit);
@@ -68,12 +83,13 @@ public sealed partial class Plugin
             if(v.NameString==name)current=boat;
         }
         if(current==null)return mode;
-        if(mode!=Policy.Best){
-            if(!preferred.Weekly && remember){
+        if(strategy is {} preferred){
+            var rotation=Policy.PlanFleet(fleet,preferred,CurrentSubCap(),DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            if(rotation.Active && !preferred.Weekly && remember){
                 var selected=Policy.Pick(fleet,preferred);
                 if(selected.Registration!=0 && selected!=preferred)SetHandoff(fc,selected);
             }
-            mode=Policy.Role(fleet,preferred,current,CurrentSubCap(),DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            mode=rotation.Order(current);
             if(mode!=Policy.Best)return mode;
         }
         ref var sub=ref workshop->Submersible.Data[current.Slot];

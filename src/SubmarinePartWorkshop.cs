@@ -207,7 +207,7 @@ public sealed partial class Plugin
                 ImGui.SameLine();
                 if(ImGui.SmallButton(minimum>0?$"Select visible R{minimum}+":"Select visible gil suggestions")){
                     partTargets.Clear();
-                    foreach(var s in visible.Where(s=>minimum>0?s.Row.Rank>=minimum:s.SelectedOJ||s.Boat.Mode==Policy.OJ))
+                    foreach(var s in visible.Where(s=>minimum>0?s.Row.Rank>=minimum:s.SelectedOJ||s.Effective==Policy.OJ))
                         partTargets.Add(s.Key);
                     partReview=null;partReviewError="";
                 }

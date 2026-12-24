@@ -22,14 +22,16 @@ public sealed partial class Plugin
         var max = ImGui.GetItemRectMax();
         var hovered = ImGui.IsItemHovered();
         var left = max.X - ImGui.GetStyle().FramePadding.X - spacing * count;
+        var rotation=Handoff(fc)!=null;
         for (var i = 0; i < count; i++)
         {
-            var mode = Order(fc, vessels[i]);
+            var saved = Order(fc, vessels[i]);
+            var mode = rotation ? RecordedOrder(fc,vessels[i],saved) : saved;
             var x = left + spacing * i;
             DrawVoyageModeIcon(mode, new Vector2(x + (spacing - size) / 2, (min.Y + max.Y - size) / 2), size);
             if (!hovered || !ImGui.IsMouseHoveringRect(new Vector2(x, min.Y), new Vector2(x + spacing, max.Y))) continue;
             iconHovered = true;
-            ImGui.SetTooltip(vessels[i] + " · " + mode);
+            ImGui.SetTooltip(vessels[i] + " · " + mode + (mode==saved?"":"\nSaved voyage · "+saved));
         }
         return open;
     }

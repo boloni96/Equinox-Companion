@@ -7,20 +7,28 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private sealed record StrategyFleet(string Id,string Company,string World,string Master,string Person,
-        string Account,string Search,int Subs,int LevelOrders);
+        string Account,string Search,int Subs,int Enabled,Policy.StrategyReport? Report,bool Swaps);
     private readonly UiProjectionCache<StrategyFleet[]> strategyFleetCache=new(0);
     private string strategyQuery="";
 
+    private Policy.StrategyReport StrategyReadiness(Policy.Choice choice,RosterSub[] crew)=>
+        Policy.InspectStrategy(crew.FirstOrDefault()?.Rotation??Policy.PlanFleet([],choice,CurrentSubCap(),0),
+            crew.Select(s=>new Policy.DispatchCheck(s.Boat,s.Effective,s.Gear,s.Upgrade)).ToArray(),
+            crew.FirstOrDefault()?.Sectors??new HashSet<int>());
+
     private StrategyFleet[] StrategyFleets(FleetView view)
     {
-        return strategyFleetCache.Get(view,rosterRevision.ToString(),Environment.TickCount64,()=>{
+        // The roster also refreshes on a timer for week changes and new workshop observations.
+        var subs=RosterSubs(view);
+        object source=subs.Length==0?(object)view:subs;
+        return strategyFleetCache.Get(source,rosterRevision.ToString(),Environment.TickCount64,()=>{
             var members=(view.Roster?.People??[]).SelectMany(p=>p.Characters.Where(c=>c.FcMember!=false))
                 .ToLookup(c=>c.FcId);
-            var crews=RosterSubs(view).ToLookup(s=>s.Row.Fc);
+            var crews=subs.ToLookup(s=>s.Row.Fc);
             var index=view.Index;
             var rows=new List<StrategyFleet>();
             foreach(var id in Policy.Companies(index.Direct.Keys,index.CompanyCaches.Keys)){
-                var fleet=crews[id];
+                var fleet=crews[id].OrderBy(s=>s.Boat.Slot).ToArray();
                 var first=fleet.FirstOrDefault();
                 var cached=index.CompanyCaches.GetValueOrDefault(id);
                 string company=first?.Row.Company??index.Direct.GetValueOrDefault(id)?.FcName??cached?.FcName??id;
@@ -31,7 +39,9 @@ public sealed partial class Plugin
                 string person=first?.Person??owner?.Person??"?";
                 string account=first?.Account??owner?.Account??"?";
                 var search=$"{company} {world} {master} {person} {account} "+string.Join(" ",members[id].Select(c=>c.Name));
-                rows.Add(new(id,company,world,master,person,account,search,fleet.Count(),fleet.Count(s=>Policy.Leveling(s.Boat.Mode))));
+                var report=Handoff(id) is {} choice?StrategyReadiness(choice,fleet):null;
+                rows.Add(new(id,company,world,master,person,account,search,fleet.Length,
+                    fleet.Count(s=>Policy.Enabled(s.Boat)),report,first?.Rotation?.Swaps==true));
             }
             return rows.OrderBy(r=>r.Company).ThenBy(r=>r.World).ThenBy(r=>r.Id).ToArray();
         });
@@ -50,14 +60,14 @@ public sealed partial class Plugin
         ImGui.InputTextWithHint("##strategy-search","FC, character, world, person or account…",ref strategyQuery,96);
         var query=strategyQuery.Trim();
         var rows=query.Length==0?fleets:fleets.Where(r=>r.Search.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
-        ImGui.TextWrapped($"{rows.Length}/{fleets.Length} FCs · Only Level up and Level up + unlock join a rotation. BEST and manual orders stay fixed.");
+        ImGui.TextWrapped($"{rows.Length}/{fleets.Length} FCs · FC strategy first, saved voyages as fallback. Off stays disabled. Open Details for requirements and fixes.");
         if(rows.Length==0)return;
-        if(!ImGui.BeginTable("fc-strategies",9,ImGuiTableFlags.RowBg|ImGuiTableFlags.ScrollY|
+        if(!ImGui.BeginTable("fc-strategies-status",10,ImGuiTableFlags.RowBg|ImGuiTableFlags.ScrollY|
             ImGuiTableFlags.ScrollX|ImGuiTableFlags.SizingFixedFit|ImGuiTableFlags.Resizable))return;
         ImGui.TableSetupColumn("Free Company");
         ImGui.TableSetupColumn("Strategy",ImGuiTableColumnFlags.WidthFixed,
             ImGui.GetFontSize()*8.5f+ImGui.GetStyle().ItemSpacing.X+ButtonWidth("Details"));
-        foreach(var name in new[]{"FC master","World","Subs","Level orders","Person","Account","Next swap"})
+        foreach(var name in new[]{"Gil jobs","FC master","World","Subs","Enabled","Person","Account","Next swap"})
             ImGui.TableSetupColumn(name);
         ImGui.TableSetupScrollFreeze(1,1);
         ImGui.TableHeadersRow();
@@ -69,16 +79,21 @@ public sealed partial class Plugin
             ImGui.TableNextColumn();
             DrawFcStrategyControls(view,row.Id,row.Company,row.World,now);
             var current=Handoff(row.Id);
+            ImGui.TableNextColumn();
+            if(row.Report is {} report){
+                if(report.Attention)ImGui.TextColored(ImGuiColors.ParsedGold,report.Status);
+                else ImGui.TextUnformatted(report.Status);
+                if(ImGui.IsItemHovered() && report.Detail.Length>0)ImGui.SetTooltip(report.Detail);
+            }else ImGui.TextDisabled("—");
             ImGui.TableNextColumn();ImGui.TextUnformatted(row.Master=="?"?"Unverified":row.Master);
             ImGui.TableNextColumn();ImGui.TextUnformatted(row.World);
             ImGui.TableNextColumn();ImGui.TextUnformatted(row.Subs.ToString());
             ImGui.TableNextColumn();
-            if(current!=null && row.LevelOrders==0)ImGui.TextColored(ImGuiColors.ParsedGold,"None");
-            else ImGui.TextUnformatted(row.LevelOrders.ToString());
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("Only saved leveling orders participate. See Details for the next voyage of each sub.");
+            ImGui.TextUnformatted(row.Enabled.ToString());
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Every saved voyage except Off participates, including BEST. See Details for each sub's next dispatch.");
             ImGui.TableNextColumn();ImGui.TextUnformatted(row.Person);
             ImGui.TableNextColumn();ImGui.TextUnformatted(row.Account);
-            ImGui.TableNextColumn();ImGui.TextUnformatted(current is {Weekly:true} weekly?StrategySwap(weekly,now):"—");
+            ImGui.TableNextColumn();ImGui.TextUnformatted(row.Swaps && current is {Weekly:true} weekly?StrategySwap(weekly,now):"—");
         }
         ImGui.EndTable();
     }
@@ -96,10 +111,10 @@ public sealed partial class Plugin
             current=Policy.SelectStrategy(current,strategy,now);
             SetHandoff(fc,current);
         }
-        if(ImGui.IsItemHovered())ImGui.SetTooltip($"{company} · {world}\nShared by the entire FC. Eligible R{Policy.Start}+ leveling orders can farm gil.\n3+1 gives slot 4 priority. 2+2 rotates weekly. Off uses each saved voyage.");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip($"{company} · {world}\n3+1 needs one gil-ready sub and prefers slot 4.\n2+2 needs four enabled subs and two gil-ready at R{Policy.Start}+.\nSaved voyages resume if the strategy is off or cannot run.");
         ImGui.SameLine();
         if(ImGui.SmallButton("Details"))ImGui.OpenPopup("strategy-details");
-        ImGui.SetNextWindowSize(new System.Numerics.Vector2(ImGui.GetFontSize()*31,0),ImGuiCond.Always);
+        ImGui.SetNextWindowSize(new System.Numerics.Vector2(ImGui.GetFontSize()*47,0),ImGuiCond.Always);
         if(ImGui.BeginPopup("strategy-details")){
             ImGui.TextWrapped(company+" · "+world);
             DrawFcStrategyDetails(view,fc,current,now);
@@ -113,12 +128,11 @@ public sealed partial class Plugin
         RosterSub[] Crew()=>RosterSubs(view).Where(s=>s.Row.Fc==fc).OrderBy(s=>s.Boat.Slot).ToArray();
         if(current is {} settings){
             if(settings.Weekly){
-                ImGui.TextWrapped($"2+2 · Week {settings.WeekIndex(now)+1} · Next swap {StrategySwap(settings,now)}");
-                ImGui.TextWrapped("Pairs #2 + #4 and #1 + #3 alternate on return. Fixed gil orders count toward two. Eligible capped subs keep farming.");
+                var next=Crew().FirstOrDefault()?.Rotation?.Swaps==true?" · Next swap "+StrategySwap(settings,now):"";
+                ImGui.TextWrapped($"2+2 · Week {settings.WeekIndex(now)+1}{next}");
             }else{
-                ImGui.TextWrapped($"3+1 · Slot 4 takes over when ready at R{Policy.Start}+. A fixed OJ or BEST already fills the gil job.");
-                var eligible=Crew().Where(s=>s.Boat.Slot is >=0 and <3 && s.Boat.Registration!=0 &&
-                    s.Boat.Fit && Policy.Leveling(s.Boat.Mode)).ToArray();
+                ImGui.TextWrapped($"3+1 · Slot 4 takes over when ready at R{Policy.Start}+.");
+                var eligible=Crew().Where(s=>s.Boat.Slot<3 && Policy.Eligible(s.Boat)).ToArray();
                 var preferred=eligible.FirstOrDefault(s=>settings.Matches(s.Boat));
                 ImGui.SetNextItemWidth(ImGui.GetFontSize()*14);
                 if(ImGui.BeginCombo("Until #4 is ready",preferred?.Row.Name??"Automatic")){
@@ -136,26 +150,50 @@ public sealed partial class Plugin
             if(ImGui.IsItemHovered())ImGui.SetTooltip("The highest-ranked leveling sub outside the gil jobs handles unlocks. Others focus on XP.");
             settings=settings with{BestGil=best,OneUnlocker=one};
             if(settings!=current)SetHandoff(fc,settings);
+            current=settings;
         }else ImGui.TextWrapped("Strategy off · Each submarine follows its saved voyage.");
         ImGui.Separator();
         var crew=Crew();
-        if(crew.Length==0){ImGui.TextDisabled("No submarines recorded yet.");return;}
-        if(current!=null && crew.Any(s=>!Policy.Leveling(s.Boat.Mode)))
-            ImGui.TextWrapped("Fixed orders stay as saved. Choose Level up or Level up + unlock on a sub to include it.");
-        if(ImGui.BeginTable("company-preview",3,ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingStretchProp)){
-            ImGui.TableSetupColumn("Submarine");
-            ImGui.TableSetupColumn("Saved");
-            ImGui.TableSetupColumn("Next dispatch");
+        if(crew.Length==0){ImGui.TextWrapped("No subs recorded. Open the FC workshop voyage panel to refresh this fleet.");return;}
+        var report=current is {} choice?StrategyReadiness(choice,crew):null;
+        if(report!=null){
+            if(report.Attention)ImGui.TextColored(ImGuiColors.ParsedGold,report.Status);
+            else ImGui.TextUnformatted(report.Status);
+            if(report.Detail.Length>0)ImGui.TextWrapped(report.Detail);
+        }
+        if(ImGui.BeginTable("company-readiness",report==null?3:4,ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingStretchProp)){
+            ImGui.TableSetupColumn("Submarine",ImGuiTableColumnFlags.WidthStretch,11);
+            ImGui.TableSetupColumn("Saved voyage",ImGuiTableColumnFlags.WidthStretch,11);
+            ImGui.TableSetupColumn("Next dispatch",ImGuiTableColumnFlags.WidthStretch,9);
+            if(report!=null)ImGui.TableSetupColumn("Status / what to do",ImGuiTableColumnFlags.WidthStretch,16);
             ImGui.TableHeadersRow();
-            foreach(var sub in crew){
+            for(int i=0;i<crew.Length;i++){
+                var sub=crew[i];
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                ImGui.TextWrapped((sub.Boat.Slot<0?"":$"#{sub.Boat.Slot+1} · ")+sub.Row.Name);
-                if(ImGui.IsItemHovered())ImGui.SetTooltip($"R{sub.Row.Rank} · {Policy.Code(sub.Parts)}\n{sub.Advice}");
-                ImGui.TableNextColumn();ImGui.TextWrapped(sub.Boat.Mode.Replace("Preset · Fight Club · ",""));
+                ImGui.TextWrapped((sub.Boat.Slot is <0 or >3?"#? · ":$"#{sub.Boat.Slot+1} · ")+sub.Row.Name);
+                ImGui.TextDisabled((sub.Row.Rank>0?$"R{sub.Row.Rank}":"R?")+" · "+Policy.Code(sub.Parts));
+                ImGui.TableNextColumn();
+                ImGui.SetNextItemWidth(-1);
+                DrawVoyageOrder(fc,sub.Row.Name,compact:true);
                 ImGui.TableNextColumn();ImGui.TextWrapped(sub.Effective==Policy.Best?"BEST · verify":sub.Effective.Replace("Preset · Fight Club · ",""));
+                if(report!=null){
+                    var step=report.Steps[i];
+                    ImGui.TableNextColumn();
+                    if(step.Action)ImGui.PushStyleColor(ImGuiCol.Text,ImGuiColors.ParsedGold);
+                    ImGui.TextWrapped(step.Text);
+                    if(step.Action)ImGui.PopStyleColor();
+                }
             }
             ImGui.EndTable();
+        }
+        int upgrades=crew.Count(s=>s.NeedsUpgrade);
+        if(report!=null && upgrades>0){
+            if(ImGui.SmallButton($"Review upgrades in FC workshop ({upgrades})")){
+                ImGui.CloseCurrentPopup();
+                OpenGilKitReview(crew);
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Review suggested parts for this FC. Nothing is queued or equipped.");
         }
     }
 }

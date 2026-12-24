@@ -306,8 +306,11 @@ public sealed partial class Plugin
                                 var savedMode=Order(c.FcId,name);
                                 var next=RecordedOrder(c.FcId,name,savedMode);
                                 if(next==SubmarineProgression.Best)ImGui.TextWrapped("BEST · verify sectors or build. Will recheck before dispatch.");
-                                else if(next!=savedMode && savedMode!=SubmarineProgression.Best)
-                                    ImGui.TextWrapped((Handoff(c.FcId)?.Weekly==true?"2+2":"3+1")+" next · "+next);
+                                else if(Handoff(c.FcId) is {} strategy && savedMode!="Off"){
+                                    var rotation=RosterSubs(view).FirstOrDefault(s=>s.Row.Fc==c.FcId && s.Row.Name==name)?.Rotation;
+                                    string source=rotation?.Active==true?(strategy.Weekly?"2+2":"3+1"):"Saved fallback";
+                                    ImGui.TextWrapped(source+" · Next dispatch · "+next.Replace("Preset · Fight Club · ",""));
+                                }
                                 DrawFleetBuildEstimate(next,rank,equipped,saved?.PartItems);
                                 ImGui.TextWrapped(live?.NeedsRepair is {} repair?(repair?"Observed repair needed":"No broken parts at last workshop observation"):"Part condition not recorded — open workshop to refresh");
                                 if(live is not null)

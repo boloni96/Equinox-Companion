@@ -29,19 +29,19 @@ internal static class SubmarineProgressionTests
             P.Role(boats,pin,boats[1],145,0)==boats[1].Mode,"R77 slot four takes over BEST, temporary farmer resumes leveling");
         var automatic=pin with{BestGil=true,OneUnlocker=true};
         Check(P.Decode(P.Encode(automatic))==automatic && P.Pick(boats,automatic).BestGil,"Preserve optional FC modes through handoff");
-        Check(P.LevelMode(boats,pin,boats[0],true)=="Level up + unlock" &&
-            P.LevelMode(boats,pin,boats[2],true)=="Level up" &&
-            P.LevelMode(boats,pin,boats[0],false)=="Level up","Move the unlock job without editing saved orders");
+        Check(P.Role(boats,automatic,boats[0],145,0)=="Level up + unlock" &&
+            P.Role(boats,automatic,boats[2],145,0)=="Level up" &&
+            P.Role(boats,pin,boats[0],145,0)=="Level up","Move the unlock job without editing saved orders");
         var resumed=new P.Boat(1,20,98,"Level up + unlock",true);
         boats[1]=resumed;
         var handoff=P.Pick(boats,automatic);
-        Check(P.LevelMode(boats,handoff,resumed,true)=="Level up + unlock" &&
-            P.LevelMode(boats,handoff,boats[0],true)=="Level up","Return unlock duty after slot four takes over");
+        Check(P.Role(boats,handoff,resumed,145,0)=="Level up + unlock" &&
+            P.Role(boats,handoff,boats[0],145,0)=="Level up","Return unlock duty after slot four takes over");
         boats[3]=boats[3] with{Mode="Off"};
         Check(P.Pick(boats,pin)==pin,"Off is protected");
         boats[0]=boats[0] with{Mode=P.OJ};
-        Check(P.Pick(boats,pin)==default,"Do not duplicate manual OJ");
-        Check(P.Pick([new(0,10,76,"Level up",true),new(1,20,145,"Plan · Mine",true)],pin)==default,"No candidate");
+        Check(P.Pick(boats,pin)==pin && P.Role(boats,pin,boats[0],145,0)=="Level up","A saved OJ cannot reserve another gil job");
+        Check(P.Pick([new(0,10,76,"Level up",true),new(1,20,145,"Plan · Mine",true)],pin).Registration==20,"Custom plans join 3+1");
         int[] limits=[80,115,120,160,90];
         Check(P.Fits(115,160,90,limits) && !P.Fits(115,160,89,limits) && !P.Fits(114,160,90,limits)
             && !P.Fits(115,159,90,limits),"All three loot gates apply");
@@ -57,6 +57,7 @@ internal static class SubmarineProgressionTests
         CheckAutoGil();
         CheckWeekly();
         CheckCompanyStrategies();
+        CheckFcPriority();
     }
 
     private static void CheckCompanyStrategies()
@@ -89,7 +90,7 @@ internal static class SubmarineProgressionTests
         Check(P.Role(fleet,Read("42"),fleet[0],145,start)==P.Best &&
             P.Role(fleet,Read("42"),fleet[1],145,start)==fleet[1].Mode,"One FC choice applies to all slots in the crew");
         var fixedCrew=fleet.Select(b=>b with{Mode=P.Best}).ToArray();
-        Check(fixedCrew.All(b=>P.Role(fixedCrew,Read("52"),b,145,start+P.Week)==P.Best),"Explicit BEST voyages stay fixed in weekly mode");
+        Check(fixedCrew.All(b=>P.Role(fixedCrew,Read("52"),b,145,start+P.Week)==P.Best),"Incomplete crew falls back to saved BEST voyages");
     }
 
     private static void CheckUpgradeAdvice()
@@ -156,7 +157,7 @@ internal static class SubmarineProgressionTests
         Check(Roles(start)[3]!=P.Best,"Do not assign a missing build");
         fleet[3]=fleet[3] with{Fit=true,Mode="Off"};
         fleet[2]=fleet[2] with{Mode="Preset · Fight Club · MROJZ"};
-        Check(Roles(start)[3]=="Off" && Roles(start)[2]==fleet[2].Mode && Roles(start).Count(x=>x==P.Best)==1,"Respect manual assignments in 2+2");
+        Check(Roles(start).SequenceEqual(fleet.Select(b=>b.Mode)),"Off stays disabled and prevents partial 2+2");
         fleet[3]=fleet[3] with{Mode="Level up"};
         fleet[2]=fleet[2] with{Mode="Level up"};
         fleet[0]=fleet[0] with{Rank=145};
@@ -168,6 +169,75 @@ internal static class SubmarineProgressionTests
         Check(Roles(start).All(x=>x==P.Best),"Keep all capped eligible subs farming");
         fleet[2]=fleet[2] with{Registration=0};
         Check(Roles(start).SequenceEqual(fleet.Select(b=>b.Mode)),"No guessed rotation from incomplete slots");
+    }
+
+    private static void CheckFcPriority()
+    {
+        const long start=1800000000;
+        var weekly=P.TwoPlusTwo(start);
+        const string unlock="Level up + unlock",level="Level up";
+        P.Boat[] crew=[new(0,1,128,P.Best,true),new(1,2,127,P.Best,true),
+            new(2,3,128,P.Best,true),new(3,4,62,unlock,false)];
+        var saved=crew.Select(b=>b.Mode).ToArray();
+        P.Rotation Plan(P.Choice? choice,long week=0)=>P.PlanFleet(crew,choice,145,start+week*P.Week);
+        string[] Orders(P.Rotation p)=>crew.Select(p.Order).ToArray();
+        P.StrategyReport Report(P.Rotation p,params int[] sectors)=>P.InspectStrategy(p,
+            crew.Select(b=>new P.DispatchCheck(b,p.Order(b)==P.Best && b.Fit?P.OJ:p.Order(b),
+                b.Fit?new(""):new("Retr +11",true),b.Fit?"":"SUSU → W+S+U+C+ · 4 parts")).ToArray(),sectors.ToHashSet());
+        var first=Plan(weekly);
+        Check(first.Active && first.Swaps && Orders(first).SequenceEqual(new[]{P.Best,P.Best,unlock,level}) &&
+            Orders(Plan(weekly,1)).SequenceEqual(new[]{P.Best,unlock,P.Best,level}),
+            "Three saved BEST orders give exactly two jobs, rotating across the three qualifying subs");
+        Check(Report(first,10,15).Status=="2 gil · 3 rotate" && Report(first,10,15).Steps[3].Text.Contains("R77") &&
+            Orders(Plan(null)).SequenceEqual(saved),"Preview identifies under-rank sub and switching the strategy off restores all saved voyages");
+        var single=P.ThreePlusOne with{OneUnlocker=true};
+        Check(Orders(Plan(single)).SequenceEqual(new[]{P.Best,level,unlock,level}),"3+1 overrides all three saved BEST orders");
+        crew[3]=crew[3] with{Rank=77,Fit=true,Mode="Redeploy"};
+        Check(Orders(Plan(single)).SequenceEqual(new[]{unlock,level,level,P.Best}),"Slot four takes over despite a saved redeploy order");
+        crew[1]=crew[1] with{Mode="Plan · Housing"};
+        crew[2]=crew[2] with{Mode=P.OJ};
+        var manual=crew.Select(b=>b.Mode).ToArray();
+        Check(Orders(Plan(weekly with{BestGil=false})).SequenceEqual(new[]{unlock,P.OJ,level,P.OJ}),
+            "All enabled modes participate in OJ override");
+        // Exercise every combination of enabled and qualifying slots in both strategies.
+        for(int enabled=0;enabled<16;enabled++)for(int fit=0;fit<16;fit++){
+            crew=crew.Select((b,i)=>b with{Mode=(enabled & (1<<i))!=0?manual[i]:"Off",Fit=(fit & (1<<i))!=0}).ToArray();
+            int qualifying=crew.Count(b=>b.Mode!="Off" && b.Fit);
+            var original=crew.Select(b=>b.Mode).ToArray();
+            foreach(var policy in new[]{weekly,single}){
+                int jobs=policy.Weekly?2:1;
+                bool active=qualifying>=jobs && (!policy.Weekly || enabled==15);
+                for(int w=0;w<3;w++){
+                    var rotation=Plan(policy,w);
+                    var orders=Orders(rotation);
+                    Check(rotation.Active==active && (!active?orders.SequenceEqual(original):
+                        orders.Count(x=>x==P.Best)==jobs && crew.All(b=>b.Mode=="Off"?rotation.Order(b)=="Off":
+                            rotation.Order(b)==P.Best?b.Fit:P.Leveling(rotation.Order(b)))),
+                        "Whole-FC priority, eligibility and saved fallback must agree for every slot mask");
+                }
+            }
+            Check(crew.Select(b=>b.Mode).SequenceEqual(original),"Planning never overwrites a saved voyage");
+        }
+        crew=[new(0,1,90,unlock,true),new(1,2,89,level,true),new(2,3,95,unlock,false),new(3,4,94,unlock,false)];
+        var pair=Plan(weekly);
+        var report=Report(pair,10,15);
+        Check(!pair.Swaps && Orders(pair).SequenceEqual(new[]{P.Best,P.Best,unlock,level}) &&
+            Orders(Plan(weekly,1)).SequenceEqual(Orders(pair)) && report.Status.Contains("Same pair") &&
+            report.Steps[3].Text.Contains("Retrieval +11") && report.Steps[3].Text.Contains("W+S+U+C+"),
+            "Two qualifying subs keep farming, the other two get actionable build gaps");
+        crew[0]=crew[0] with{Mode=P.Best};
+        crew[1]=crew[1] with{Fit=false};
+        var fallback=Plan(weekly);
+        Check(!fallback.Active && Report(fallback,10,15).Status=="Saved · 1/2 ready" &&
+            Orders(fallback).SequenceEqual(crew.Select(b=>b.Mode)) && Plan(single).Active,
+            "One qualifying saved BEST is a fallback for 2+2 and enough to run 3+1");
+        crew[0]=crew[0] with{Fit=false};
+        Check(Report(Plan(weekly),10).Detail.Contains("Verify O at") && Report(Plan(weekly),15).Detail.Contains("Verify J at") &&
+            Report(Plan(single)).Detail.Contains("O + J") && Orders(Plan(single)).SequenceEqual(crew.Select(b=>b.Mode)),
+            "Distinguish missing sector observations from unavailable fitted builds");
+        crew[3]=crew[3] with{Slot=0,Fit=true};
+        Check(Plan(single).Reason==P.Hold.Slots && Report(Plan(weekly)).Steps[0].Text.Contains("Refresh"),
+            "Duplicate workshop slots explain the fallback and never assign two farmers to one slot");
     }
 
     private static void CheckShips()

@@ -76,24 +76,16 @@ internal static class SubmarineProgression
         return new Choice(slot,registration,(flags&4)==0,(flags&2)!=0);
     }
 
+    internal static bool Enabled(Boat b)=>b.Mode!="Off" && !string.IsNullOrWhiteSpace(b.Mode);
+    private static bool KnownSlot(Boat b)=>b.Registration!=0 && b.Slot is >=0 and <=3;
+    internal static bool Eligible(Boat b)=>Enabled(b) && KnownSlot(b) && b.Rank>=Start && b.Fit;
+
     internal static Choice Pick(IReadOnlyList<Boat> fleet,Choice preferred)
     {
-        // A manual OJ assignment already occupies the gil job.
-        if(fleet.Any(b=>b.Mode is OJ or Best or "Plan · Fight Club · OJ") ||
-            fleet.Select(b=>b.Slot).Distinct().Count()!=fleet.Count)return default;
-        var ready=fleet.Where(b=>b.Slot is >=0 and <=3 && b.Registration!=0 && b.Rank>=Start &&
-            b.Fit && Leveling(b.Mode)).OrderByDescending(b=>b.Slot==3)
+        if(fleet.Select(b=>b.Slot).Distinct().Count()!=fleet.Count)return default;
+        var ready=fleet.Where(Eligible).OrderByDescending(b=>b.Slot==3)
             .ThenByDescending(b=>preferred.Matches(b)).ThenByDescending(b=>b.Rank).ThenBy(b=>b.Slot).FirstOrDefault();
         return ready==null ? default : preferred with{Slot=ready.Slot,Registration=ready.Registration};
-    }
-
-    internal static string LevelMode(IReadOnlyList<Boat> fleet,Choice gil,Boat boat,bool single)
-    {
-        if(!single || !Leveling(boat.Mode) || gil.Matches(boat))return boat.Mode;
-        var leader=fleet.Where(b=>b.Registration!=0 && b.Slot is >=0 and <4 && Leveling(b.Mode) && !gil.Matches(b))
-            .OrderByDescending(b=>b.Rank).ThenBy(b=>b.Slot).FirstOrDefault();
-        if(leader==null || boat.Registration==0)return boat.Mode;
-        return leader.Slot==boat.Slot?"Level up + unlock":"Level up";
     }
 
     // Resolve from the saved order on every departure. Only full-loot, reachable and
@@ -105,38 +97,61 @@ internal static class SubmarineProgression
             .OrderByDescending(p=>p.Daily).ThenBy(p=>p.Seconds).Select(p=>p.Mode).FirstOrDefault()??Best;
     }
 
-    internal static bool FixedFarm(string mode)=>mode==Best || Routes.Any(r=>
-        mode=="Preset · Fight Club · "+r.Route || mode=="Plan · Fight Club · "+r.Route);
-
-    internal static string Role(IReadOnlyList<Boat> fleet,Choice? strategy,Boat vessel,int cap,long now)
+    internal enum Hold { None, Off, Slots, Crew, Farmers }
+    internal sealed record Rotation(Choice Settings,Hold Reason,int Participants,int Ready,int Capped,
+        IReadOnlySet<int> Farmers,int Unlocker)
     {
-        if(strategy is not {} settings || !Leveling(vessel.Mode))return vessel.Mode;
-        var farm=settings.BestGil?Best:OJ;
-        if(!settings.Weekly){
-            var chosen=Pick(fleet,settings);
-            return chosen.Matches(vessel)?farm:LevelMode(fleet,chosen,vessel,settings.OneUnlocker);
+        internal bool Active=>Reason==Hold.None;
+        internal bool Swaps=>Active && Settings.Weekly && Capped<2 && Ready>2;
+        internal bool Applies(Boat b)=>Active && Enabled(b) && KnownSlot(b);
+        internal string Order(Boat b)
+        {
+            if(!Applies(b))return b.Mode;
+            if(Farmers.Contains(b.Slot))return Settings.BestGil?Best:OJ;
+            if(Settings.OneUnlocker)return b.Slot==Unlocker?"Level up + unlock":"Level up";
+            return Leveling(b.Mode)?b.Mode:"Level up";
         }
-        // Use real workshop slots, independent of table order, login order and local time.
-        if(fleet.Any(b=>b.Slot is <0 or >3 || b.Registration==0) ||
-            fleet.Select(b=>b.Slot).Distinct().Count()!=fleet.Count)return vessel.Mode;
-        var managed=fleet.Where(b=>Leveling(b.Mode)).OrderBy(b=>b.Slot).ToArray();
-        var eligible=managed.Where(b=>b.Rank>=Start && b.Fit).ToArray();
-        var earning=eligible.Where(b=>b.Rank>=cap).Select(b=>b.Slot).ToHashSet();
-        var remaining=eligible.Where(b=>b.Rank<cap).ToArray();
-        int vacancies=Math.Max(0,2-earning.Count-fleet.Count(b=>FixedFarm(b.Mode)));
-        long week=settings.WeekIndex(now);
-        if(remaining.Length==4 && vacancies==2){
-            foreach(var b in remaining.Where(b=>b.Slot%2!=(week%2)))earning.Add(b.Slot);
-        }else if(remaining.Length>0){
-            // With fewer eligible subs, rotate the remaining places fairly. Max-rank subs keep earning.
-            for(int i=0;i<Math.Min(vacancies,remaining.Length);i++)
-                earning.Add(remaining[(int)((week*vacancies+i)%remaining.Length)].Slot);
-        }
-        if(earning.Contains(vessel.Slot))return farm;
-        if(!settings.OneUnlocker)return vessel.Mode;
-        var leader=managed.Where(b=>!earning.Contains(b.Slot)).OrderByDescending(b=>b.Rank).ThenBy(b=>b.Slot).FirstOrDefault();
-        return leader?.Slot==vessel.Slot?"Level up + unlock":"Level up";
     }
+
+    // Both preview and launch plan the entire FC from the same rules. Do not
+    // reserve jobs for saved presets or partially apply an incomplete split.
+    internal static Rotation PlanFleet(IReadOnlyList<Boat> fleet,Choice? strategy,int cap,long now)
+    {
+        var settings=strategy.GetValueOrDefault();
+        var enabled=fleet.Where(Enabled).OrderBy(b=>b.Slot).ToArray();
+        var eligible=enabled.Where(Eligible).ToArray();
+        var earning=new HashSet<int>();
+        Rotation Saved(Hold reason)=>new(settings,reason,enabled.Length,eligible.Length,0,earning,-1);
+        if(strategy==null)return Saved(Hold.Off);
+        if(fleet.Select(b=>b.Slot).Distinct().Count()!=fleet.Count ||
+            (settings.Weekly && enabled.Any(b=>!KnownSlot(b))))return Saved(Hold.Slots);
+        if(settings.Weekly && enabled.Length!=4)return Saved(Hold.Crew);
+        if(eligible.Length<(settings.Weekly?2:1))return Saved(Hold.Farmers);
+        int capped=0;
+        if(!settings.Weekly){
+            earning.Add(Pick(fleet,settings).Slot);
+        }else{
+            foreach(var b in eligible.Where(b=>b.Rank>=cap))earning.Add(b.Slot);
+            capped=earning.Count;
+            var remaining=eligible.Where(b=>b.Rank<cap).ToArray();
+            int vacancies=Math.Max(0,2-capped);
+            long week=settings.WeekIndex(now);
+            if(remaining.Length==4){
+                foreach(var b in remaining.Where(b=>b.Slot%2!=week%2))earning.Add(b.Slot);
+            }else{
+                // With only two eligible subs the pair stays put. A third joins
+                // the weekly rotation as soon as its fitted build qualifies.
+                for(int i=0;i<vacancies;i++)
+                    earning.Add(remaining[(int)((week*vacancies+i)%remaining.Length)].Slot);
+            }
+        }
+        var leader=enabled.Where(b=>KnownSlot(b) && !earning.Contains(b.Slot))
+            .OrderByDescending(b=>b.Rank).ThenBy(b=>b.Slot).FirstOrDefault();
+        return new(settings,Hold.None,enabled.Length,eligible.Length,capped,earning,leader?.Slot??-1);
+    }
+
+    internal static string Role(IReadOnlyList<Boat> fleet,Choice? strategy,Boat vessel,int cap,long now)=>
+        PlanFleet(fleet,strategy,cap,now).Order(vessel);
 
     internal static bool Fits(int surveillance,int retrieval,int favor,int[] limits)=>
         limits.Length==5 && surveillance>=limits[1] && retrieval>=limits[3] && favor>=limits[4];
@@ -159,9 +174,88 @@ internal static class SubmarineProgression
         return new(string.Join(" · ",gaps),true);
     }
 
-    internal static bool RecommendGilKit(Boat boat,BuildCheck fitted,BuildCheck kit)=>
+    internal static bool RecommendGilKit(Boat boat,BuildCheck fitted,BuildCheck kit,bool fcStrategy=false)=>
         boat.Rank>=Start && boat.Slot is >=0 and <=3 && boat.Registration!=0 &&
-        (Leveling(boat.Mode) || boat.Mode is Best or OJ) && fitted.NeedsParts && kit.Ready;
+        ((fcStrategy && Enabled(boat)) || Leveling(boat.Mode) || boat.Mode is Best or OJ) && fitted.NeedsParts && kit.Ready;
+
+    // Explain the same decision used for departure, including why a saved
+    // fallback ran. A resolved saved BEST route is not proof the split ran.
+    internal sealed record DispatchCheck(Boat Boat,string Effective,BuildCheck Gear,string Upgrade);
+    internal readonly record struct NextStep(string Text,bool Action=false);
+    internal sealed record StrategyReport(string Status,string Detail,bool Attention,NextStep[] Steps);
+
+    internal static StrategyReport InspectStrategy(Rotation plan,DispatchCheck[] crew,IReadOnlySet<int> sectors)
+    {
+        bool weekly=plan.Settings.Weekly;
+        int target=weekly?2:1;
+        string missing=sectors.Contains(15)?(sectors.Contains(10)?"":"J"):(sectors.Contains(10)?"O":"O + J");
+        bool unresolved=crew.Any(s=>s.Effective==Best);
+        var notes=new List<string>();
+        string status;
+        if(!plan.Active){
+            status=plan.Reason switch {
+                Hold.Slots=>"Check slots",
+                Hold.Crew=>$"{plan.Participants}/4 enabled",
+                _=>$"{plan.Ready}/{target} ready"
+            };
+            status="Saved · "+status;
+            if(crew.Length==0)notes.Add("Open the FC workshop voyage panel to record the fleet.");
+            else if(plan.Reason==Hold.Slots)
+                notes.Add("Open the FC workshop voyage panel to refresh missing or duplicate slots.");
+            else if(plan.Reason==Hold.Crew){
+                if(crew.Length<4)notes.Add("Register or refresh the missing workshop slots.");
+                if(crew.Any(s=>!Enabled(s.Boat)))notes.Add("2+2 needs four enabled subs. Choose a saved voyage for each Off slot to include it.");
+            }else if(plan.Participants==0)notes.Add("Choose a saved voyage to enable a sub.");
+            else if(plan.Reason==Hold.Farmers){
+                int need=target-plan.Ready;
+                notes.Add($"Need {need} more gil-ready "+(need==1?"sub.":"subs.")+
+                    $" Each needs R{Start}+, OJ range, T3 surveillance, optimal retrieval and favor.");
+            }
+            if(missing!="" && plan.Participants>0)
+                notes.Add($"Verify {missing} at the voyage panel. If locked, use Level up + unlock.");
+            if(crew.Length>0)notes.Add("Using saved voyages until the FC qualifies.");
+        }else if(weekly){
+            status=$"{plan.Farmers.Count} gil · "+(plan.Capped>=2?$"{plan.Capped} at cap":
+                plan.Ready==2?"Same pair":plan.Ready==3?"3 rotate":"Weekly");
+            if(plan.Capped>0)notes.Add("Eligible capped subs keep farming.");
+            if(plan.Swaps && plan.Ready==4 && plan.Capped==0)
+                notes.Add("Pairs #2 + #4 and #1 + #3 alternate weekly on return.");
+            else if(plan.Swaps)notes.Add($"{plan.Ready}/4 qualify. Only eligible subs below cap swap jobs.");
+            else if(plan.Capped<2)notes.Add("Only two qualify. The same pair farms until a third sub qualifies.");
+        }else{
+            bool permanent=plan.Farmers.Contains(3);
+            status=permanent?"1 gil · Slot 4":"1 gil · Temporary";
+            if(!permanent)notes.Add("Slot 4 takes over when ready. The temporary farmer then resumes leveling.");
+        }
+        if(unresolved)notes.Add("BEST found no confirmed route. Check Gil/day and workshop sector access.");
+        if(plan.Active)notes.Add("FC strategy takes priority. Saved voyages stay unchanged.");
+        NextStep Explain(DispatchCheck sub)
+        {
+            var b=sub.Boat;
+            if(!Enabled(b))return new("Off · Choose a saved voyage to enable",true);
+            if(!KnownSlot(b) || crew.Count(s=>s.Boat.Slot==b.Slot)>1)
+                return new("Refresh this slot at the workshop voyage panel.",true);
+            if(b.Rank<=0)return new("Refresh rank and parts at the workshop.",true);
+            if(b.Rank<Start)return new($"Level to R{Start} · {Start-b.Rank} to go",true);
+            if(sub.Gear.NeedsParts){
+                string gap=sub.Gear.Reason.Replace("Surv +","Surveillance +").Replace("Retr +","Retrieval +");
+                return new(gap+"\n"+(sub.Upgrade.Length>0?sub.Upgrade:"Improve fitted parts in Ship"),true);
+            }
+            if(!sub.Gear.Ready)return new(sub.Gear.Reason switch {
+                "Verify build"=>"Refresh fitted parts at the workshop.",
+                "Check OJ thresholds"=>"Check OJ loot data in Voyage planner.",
+                _=>sub.Gear.Reason
+            },true);
+            if(missing!="")return new("Confirm access to "+missing,true);
+            if(sub.Effective==Best)return new("No BEST route · Check Gil/day in Voyage planner.",true);
+            if(!b.Fit)return new("Refresh rank, build and sectors at the workshop.",true);
+            if(!plan.Active)return new("Ready · Using saved voyage");
+            if(plan.Farmers.Contains(b.Slot))return new(weekly?
+                (plan.Swaps?"Gil this week":"Gil · Staying on duty"):(b.Slot==3?"Gil · Slot 4":"Temporary gil job"));
+            return new(sub.Effective=="Level up + unlock"?"Ready · Handling unlocks":weekly?"Ready · Leveling this week":"Ready · Leveling");
+        }
+        return new(status,string.Join(" ",notes),!plan.Active || unresolved,crew.Select(Explain).ToArray());
+    }
 
     // Normalize the supplied R145 gross/day estimates to a constant expected haul per trip.
     // These are rounded benchmarks, not guarantees or observed income from a particular FC.

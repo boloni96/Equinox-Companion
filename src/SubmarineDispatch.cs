@@ -122,17 +122,18 @@ public sealed partial class Plugin
 
     private static void HoverBestOrder()
     {
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("Automatically chooses the highest estimated gross gil/day after collecting each voyage. Uses actual rank, equipped parts, unlocked sectors, range, T3, optimal retrieval and favor. Skips when no route qualifies. Fixed routes below stay fixed.");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Automatically chooses the highest estimated gross gil/day after collecting each voyage. Uses actual rank, equipped parts, unlocked sectors, range, T3, optimal retrieval and favor. Skips when no route qualifies. An active FC strategy takes priority over saved voyages.");
     }
 
-    private void DrawVoyageOrder(string fc, string vessel)
+    private void DrawVoyageOrder(string fc, string vessel, bool compact=false)
     {
         var mode = Order(fc, vessel);
         ImGui.PushID(fc + "/" + vessel);
         var tracked=mode==SubmarineProgression.Best;
-        var forecast=tracked?RecordedOrder(fc,vessel,mode):mode;
-        string preview=tracked ? BestOrderLabel(forecast) : mode;
-        if (ImGui.BeginCombo("Voyage", preview))
+        string preview=compact ? mode.Replace("Preset · Fight Club · ","") :
+            tracked && Handoff(fc)!=null ? "BEST · Saved" :
+            tracked ? BestOrderLabel(RecordedOrder(fc,vessel,mode)) : mode;
+        if (ImGui.BeginCombo(compact?"##saved-voyage":"Voyage", preview))
         {
             var selected=GetFleetView() is {} view ? RosterSubs(view).FirstOrDefault(s=>s.Row.Fc==fc && s.Row.Name==vessel) : null;
             GilPlan[] plans=[];

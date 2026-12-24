@@ -9,7 +9,8 @@ public sealed partial class Plugin
 {
     private sealed record RosterSub(FleetTimerRow Row,SubmarineDetails? Observed,CachedSubmarine? Saved,
         bool CachedFirst,ushort[] Parts,string Person,string Account,string Master,Policy.Boat Boat,
-        string Check,IReadOnlySet<int> Sectors,string Advice="",bool SelectedOJ=false,string Effective="",string Upgrade="")
+        string Check,IReadOnlySet<int> Sectors,Policy.BuildCheck Gear,string Advice="",bool SelectedOJ=false,string Effective="",string Upgrade="",
+        Policy.Rotation? Rotation=null)
     {
         public string Key=>Row.Fc+"/"+Row.Name;
         public string Label=>Row.Name+" · R"+Row.Rank+" · "+Row.Company+" · "+Row.World;
@@ -50,6 +51,7 @@ public sealed partial class Plugin
                 .Concat(direct?.UnlockedSectors??[]).Concat((direct?.Submarines??[]).SelectMany(s=>s.Route.Select(id=>(int)id)))
                 .Concat((cache?.Data.Submarines??[]).SelectMany(s=>s.Route)).ToHashSet();
             bool unlocked=sectors.Contains(15)&&sectors.Contains(10);
+            var enabled=Handoff(fc);
             var crew=new List<RosterSub>();
             foreach(var timer in group){
                 var live=direct?.Submarines.FirstOrDefault(s=>s.Name==timer.Name);
@@ -68,38 +70,38 @@ public sealed partial class Plugin
                 if(gear.NeedsParts){
                     if(!kitByRank.TryGetValue(row.Rank,out var target))
                         kitByRank[row.Rank]=target=OjBuildStatus(row.Rank,kit);
-                    if(Policy.RecommendGilKit(boat,gear,target)){
+                    if(Policy.RecommendGilKit(boat,gear,target,enabled!=null)){
                         var swaps=Policy.Upgrades(parts,kit).Count();
                         upgrade=$"{Policy.Code(parts)} → {Policy.Code(kit)} · {swaps} part"+(swaps==1?"":"s");
                         if(!unlocked)check+=" · Verify O + J unlocks";
                     }
                 }
-                crew.Add(new(row,live,saved,newer,parts,owner?.Person??"?",owner?.Account??"?",owner?.Name??"?",boat,check,sectors,Upgrade:upgrade));
+                crew.Add(new(row,live,saved,newer,parts,owner?.Person??"?",owner?.Account??"?",owner?.Name??"?",boat,check,sectors,gear,Upgrade:upgrade));
             }
-            var enabled=Handoff(fc);
             var fleet=crew.Select(s=>s.Boat).ToArray();
             var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var rotation=Policy.PlanFleet(fleet,enabled,CurrentSubCap(),now);
             foreach(var s in crew){
                 var b=s.Boat;
-                var role=Policy.Role(fleet,enabled,b,CurrentSubCap(),now);
-                bool chosen=Policy.Leveling(b.Mode) && (role==Policy.Best || role==Policy.OJ);
+                var role=rotation.Order(b);
+                bool chosen=rotation.Applies(b) && rotation.Farmers.Contains(b.Slot);
                 var effective=role;
                 if(effective==Policy.Best && b.Rank>0 && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)b.Rank,out var level))
                     effective=BestGilOrder(RankGilPlans(level,fc,s.Parts),p=>p.Points.All(id=>sectors.Contains((int)id)));
                 string farm=effective==Policy.Best?"BEST · verify access":effective.Replace("Preset · Fight Club · ","");
                 string advice=s.NeedsUpgrade ? "Upgrade build" :
-                    b.Mode==Policy.Best?BestOrderLabel(effective) :
-                    b.Mode==Policy.OJ ? "Manual OJ" :
-                    !Policy.Leveling(b.Mode) ? (b.Mode=="Off"?"Off":"Manual route") :
                     chosen ? farm+(enabled?.Weekly==true ?
                         (b.Rank>=CurrentSubCap()?" · cap":" · weekly") : b.Slot==3 ? " · #4" : " · temporary") :
+                    role==Policy.Best?BestOrderLabel(effective) :
+                    role==Policy.OJ ? "Saved OJ" :
+                    !Policy.Leveling(role) ? (role=="Off"?"Off":"Saved route") :
                     enabled?.Weekly==true && (b.Registration==0 || b.Slot is <0 or >3) ? "Verify workshop slots" :
                     b.Rank>=CurrentSubCap() ? "At cap · review route" :
                     enabled is {Weekly:false} && b.Slot==3 && b.Rank<Policy.Start ? $"#4 → R{Policy.Start}" :
                     b.Rank>=Policy.Start && s.Check!="" ? s.Check :
                     effective=="Level up + unlock" ? "Level + unlock" :
                     "Level → R"+CurrentSubCap();
-                list.Add(s with{Advice=advice,SelectedOJ=chosen || b.Mode==Policy.Best,Effective=effective});
+                list.Add(s with{Advice=advice,SelectedOJ=chosen || role==Policy.Best,Effective=effective,Rotation=rotation});
             }
         }
         return list.OrderByDescending(s=>s.Row.Rank).ThenBy(s=>s.Row.Company).ThenBy(s=>s.Boat.Slot).ToArray();
@@ -107,7 +109,7 @@ public sealed partial class Plugin
 
     private string RecordedOrder(string fc,string name,string saved)
     {
-        if(saved!=Policy.Best && (!Policy.Leveling(saved)||Handoff(fc)==null))return saved;
+        if(saved=="Off" || (saved!=Policy.Best && Handoff(fc)==null))return saved;
         if(GetFleetView() is not {} view)return saved;
         return RosterSubs(view).FirstOrDefault(s=>s.Row.Fc==fc && s.Row.Name==name && s.Boat.Mode==saved)?.Effective??saved;
     }
@@ -207,7 +209,7 @@ public sealed partial class Plugin
             // A kit preview is deliberately local to the selected row. Keep
             // Equipped, voyage orders and profit forecasts on the observed parts.
             var plans=RankGilPlans(level,s.Row.Fc,s.NeedsUpgrade?Policy.GilKit():s.Parts);
-            bool fixedOj=s.Boat.Mode==Policy.OJ || (Policy.Leveling(s.Boat.Mode) && current is {BestGil:false});
+            bool fixedOj=current is {} strategy ? !strategy.BestGil : s.Boat.Mode==Policy.OJ;
             bool Confirmed(GilPlan p)=>p.Points.All(id=>s.Sectors.Contains((int)id));
             var best=s.NeedsUpgrade && fixedOj ? plans.First(p=>p.Mode==Policy.OJ) :
                 plans.FirstOrDefault(p=>p.Daily>0 && Confirmed(p))??plans[0];
@@ -244,8 +246,9 @@ public sealed partial class Plugin
             DrawVoyageOrder(s.Row.Fc,s.Row.Name);
             if(ImGui.Button("Compare JORZ at rank cap"))OpenRosterShip(s,true);
             ImGui.TextUnformatted("Next dispatch estimate · "+s.Effective);
-            if(current!=null && !Policy.Leveling(s.Boat.Mode))
-                ImGui.TextDisabled("Choose a leveling order to join the FC rotation.");
+            if(current!=null)ImGui.TextWrapped(!Policy.Enabled(s.Boat)?"Off · Choose a saved voyage to enable.":
+                s.Rotation?.Applies(s.Boat)==true?"FC strategy takes priority. Your saved voyage stays unchanged.":
+                "Using saved voyage. See FC strategies → Details for requirements.");
             ImGui.EndPopup();
         }
         ImGui.PopID();
