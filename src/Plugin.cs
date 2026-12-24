@@ -199,6 +199,7 @@ public sealed partial class Plugin : IDalamudPlugin
         config = ConfigurationFile.Load(Pi.ConfigFile.FullName) ?? Pi.GetPluginConfig() as Configuration ?? new();
         configurationWriter = new(snapshot => ConfigurationFile.Save(Pi.ConfigFile.FullName,snapshot),retainFailedSnapshot:false);
         BeginConfigurationWarmup();
+        if(SubmarineLedger.Import(config,DateTimeOffset.UtcNow))SaveConfiguration();
         if (OptionalToolAvailability.InitializeCamera(config)) SaveConfiguration();
         config.FollowThem ??= new();
         config.PairingKey = config.PairingKey.Trim().ToLowerInvariant();

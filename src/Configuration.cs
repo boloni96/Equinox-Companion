@@ -88,12 +88,15 @@ public sealed class Configuration : IPluginConfiguration
         // Published observation/roster records are immutable. Copy their mutable list
         // containers, but do not serialize the large history on the game's thread.
         var small=(Configuration)MemberwiseClone();
+        small.VoyageHauls=[];small.VoyageStock=[];
         small.FleetWear=new();
         small.VentureBooks=[];small.SavedFcAccess=[];small.TestingByPairing=[];small.MarketJournal=new();small.OrganizerInventories=[];
         small.AdventureRounds=[];small.CachedAdventures=[];small.SharedRoster=null;small.Discoveries=[];small.Houses=[];
         small.Planting=[];small.Tending=[];small.SentEvents=[];small.RetrievalPresets=[];
         var copy=System.Text.Json.JsonSerializer.Deserialize<Configuration>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(small))!;
         copy.FleetWear=FleetWear.Snapshot();
+        copy.VoyageHauls=[..VoyageHauls];
+        copy.VoyageStock=VoyageStock.ToDictionary(e=>e.Key,e=>new Dictionary<uint,VoyageBagReward>(e.Value));
         copy.OrganizerInventories=OrganizerInventories.Select(r=>r with {Slots=r.Slots.ToArray()}).ToList();
         copy.RetrievalPresets=RetrievalPresets.Select(p=>p with {Items=p.Items.ToArray(),RecipeChoices=p.RecipeChoices is null?null:new(p.RecipeChoices),SendCategories=p.SendCategories?.ToArray(),Entrust=p.Entrust is {} e?new(new(e.Keep),new(e.CategoryKeep),e.Protected.ToArray()):null}).ToList();
         copy.VentureBooks=VentureBooks.ToDictionary(e=>e.Key,e=>e.Value.Snapshot());
@@ -116,6 +119,9 @@ public sealed class Configuration : IPluginConfiguration
     public int VoyageSaleFee { get; set; } = 5;
     public int VoyageMarketShare { get; set; } = 100;
     public List<VoyageLootReport> VoyageLootReports { get; set; } = [];
+    public DateTimeOffset VoyageTrackingStart { get; set; }
+    public List<VoyageHaul> VoyageHauls { get; set; } = [];
+    public Dictionary<string,Dictionary<uint,VoyageBagReward>> VoyageStock { get; set; } = [];
     public List<string> VoyageHistory { get; set; } = [];
     public string VoyageSyncScope { get; set; } = "";
     public Dictionary<string,string> VoyageSyncBase { get; set; } = [];
@@ -245,6 +251,7 @@ public sealed record VoyageBagReward(int Floor,int Quantity)
 }
 public sealed record VoyageLootStop(uint Sector,Dictionary<uint,int> Items);
 public sealed record VoyageLootReport(string Receipt,VoyageLootStop[] Stops);
+public sealed record VoyageHaul(string Receipt,DateTimeOffset At,string Owner,Dictionary<uint,int> Items,bool Historical=false);
 
 public sealed record HouseStep(float X,float Y,float Z,float Heading,bool Jump=false,int Push=0)
 {

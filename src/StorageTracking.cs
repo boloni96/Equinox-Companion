@@ -36,6 +36,7 @@ public sealed partial class Plugin
         if (!SyncValidation.ActorReady(actor) || collectionCharacter != Player.ContentId) return;
         var manager = InventoryManager.Instance();
         if (manager == null) return;
+        bool voyageBagsChanged=false;
         void Save(string key, string name, IEnumerable<uint> items, StorageStack[]? stacks = null)
         {
             var ids = items.Where(i=>i>0 && i<1000000).Distinct().Order().ToArray();
@@ -44,6 +45,14 @@ public sealed partial class Plugin
             var freshBagSnapshot=Player.ContentId==storageRefreshCharacter&&StorageCaptureGate.FreshSnapshotRequested(key,last?.At??default,storageRefreshRequestedAt);
             // Compare unchanged containers without allocating two JSON documents.
             if(!freshBagSnapshot && last?.Storage is {} previous && last.Actor == actor && now-last.At < StorageCaptureGate.RefreshInterval(key) && StorageObservationEquality.Same(previous, details)) return;
+            if(chestPending==null && fleetRun?.Step!=FleetStep.Collected && SubmarineSales.Relevant(key)){
+                if(key.StartsWith("bag:"))voyageBagsChanged=true;
+                else if(stacks!=null && config.VoyageStock.ContainsKey(key) &&
+                    SubmarineLedger.Reconcile(config,key,stacks.ToDictionary(s=>RewardKey(s.ItemId,s.Hq),s=>s.Quantity))){
+                    voyageStockRevision++;
+                    storageChanged=true;
+                }
+            }
             KeepDiscovery(new(Guid.NewGuid().ToString("N"), "storage.observed", now, actor, null, Storage:details),freshBagSnapshot||last is not null&&now-last.At>=StorageCaptureGate.RefreshInterval(key));
         }
         StorageStack[] ReadStacks(InventoryContainer* container)
@@ -80,6 +89,25 @@ public sealed partial class Plugin
             for(var i=0;i<container->Size;i++)if(container->Items[i].Quantity>0)items.Add(container->Items[i].ItemId % 1000000);
             Save("bag:"+id, id<=3?$"Inventory {id+1}":id==1000?"Equipped":id==2001?"Crystals":id>=4000?$"{(id>=4100?"Premium chocobo saddlebag":"Chocobo saddlebag")} {id%100+1}":"Armoury Chest · "+type.ToString().Replace("Armory", "").Replace("Feets","Feet").Replace("OffHand","Off hand").Replace("MainHand","Main hand").Replace("SoulCrystal","Soul crystal"),items,ReadStacks(container));
             storageCaptureGate.Remember(actor,bagKey,slots,now);
+        }
+        if(voyageBagsChanged && config.VoyageStock.ContainsKey(SubmarineLedger.Bags(actor.ContentId))){
+            // Read the five containers together, so a bag sort isn't a sale.
+            var totals=new Dictionary<uint,int>();
+            bool loaded=true;
+            foreach(int page in new[]{0,1,2,3,2001}){
+                var bag=manager->GetInventoryContainer((InventoryType)page);
+                if(bag==null || !bag->IsLoaded || bag->Items==null || bag->Size is <=0 or >200){loaded=false;break;}
+                for(int i=0;i<bag->Size;i++){
+                    var slot=bag->Items[i];
+                    if(slot.ItemId==0 || slot.Quantity<=0)continue;
+                    var key=RewardKey(slot.ItemId%RewardHqOffset,(slot.Flags&InventoryItem.ItemFlags.HighQuality)!=0);
+                    totals[key]=totals.GetValueOrDefault(key)+slot.Quantity;
+                }
+            }
+            if(loaded && SubmarineLedger.Reconcile(config,SubmarineLedger.Bags(actor.ContentId),totals)){
+                voyageStockRevision++;
+                storageChanged=true;
+            }
         }
         }
         if(saddlebagsOnly)return;

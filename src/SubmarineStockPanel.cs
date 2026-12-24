@@ -31,7 +31,7 @@ public sealed partial class Plugin
     {
         ResetStock();
         stockItem=item;
-        stockRequest=item==0?0:2;
+        stockRequest=item==0?4:2;
         lootFocus=focusStock=true;
         plannerFocus=false;
     }
@@ -114,13 +114,14 @@ public sealed partial class Plugin
 
     private void DrawStoredLoot()
     {
-        var report=EconomyReport();
+        var report=EconomyReport()==null?null:storedResult;
         if(report==null){ImGui.TextDisabled("Reading inventories and fleet records…");return;}
         if(sharedInventoryError.Length!=0)ImGui.TextWrapped(sharedInventoryError);
-        if(!ImGui.BeginTabBar("stored-views"))return;
+        if(!ImGui.BeginTabBar("stored-voyage-views"))return;
         var request=stockRequest;
         stockRequest=-1;
         bool Tab(string label,int index)=>ImGui.BeginTabItem(label,request==index?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None);
+        if(Tab("Returns",4)){DrawVoyageReturns(report);ImGui.EndTabItem();}
         if(Tab("Locations",0)){DrawStockView(report,false);ImGui.EndTabItem();}
         if(Tab("Items",1)){DrawStockView(report,true);ImGui.EndTabItem();}
         if(Tab("World demand",2)){DrawWorldDemand(report,SaleWorlds(report));ImGui.EndTabItem();}
@@ -131,6 +132,8 @@ public sealed partial class Plugin
     private void DrawStockView(F.Report report,bool items)
     {
         StockFilters(report.Stock,false);
+        ImGui.TextDisabled("Tracked voyage stock still held · Older untracked stacks excluded");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Matches confirmed collections and traced transfers against current bags and chest tabs. See Coverage for limitations.");
         var sort=items?itemSort:locationSort;
         if(stockKind==1 && sort.Column==S.Order.Jewelry)sort.Column=S.Order.Npc;
         var list=FilterStock(report,sort);
@@ -150,7 +153,7 @@ public sealed partial class Plugin
         }
         if(groups.Length==0){
             ImGui.TextWrapped(stockKind==3?"No quoted items beat the NPC price. Check prices under Marketable first.":
-                "No known quantities match. Reset the filters or check Coverage.");
+                "No tracked voyage stock matches. Check Coverage for missing pages and Returns for earlier hauls.");
             return;
         }
         var selected=stockDetail==""?null:groups.FirstOrDefault(g=>g.Key==stockDetail);
@@ -372,7 +375,8 @@ public sealed partial class Plugin
         ImGui.TextWrapped("Log into each character and open missing FC tabs to update them. Hover a location for page times.");
         if(ImGui.TreeNode("How totals work")){
             ImGui.TextWrapped("Coverage follows the location filters. Item search and item type only affect the stock tables. Crystals are separate from numbered pages.");
-            ImGui.TextWrapped("Includes matching voyage item IDs from any source. Counts each chest once under its FC master when known. Transfers between snapshots can appear twice or be missed.");
+            ImGui.TextWrapped("Only verified bag gains and tracked Companion chest transfers count. Old untracked stacks and unrelated purchases are excluded. A manual move or an unobserved sale and replacement can make counts incomplete. Mixed stacks show only the traceable portion.");
+            ImGui.TextWrapped("Returns are local to this installation. Previously recorded reports show voyage return time. Confirmed gains use collection time. Moving items never adds another return.");
             ImGui.TextWrapped($"Bags, chests and jewelry show base NPC gil. An estimate appears when local medians after {report.Input.Cost.Fee}% fees beat NPC prices. Unpriced units use NPC gil. Assumes all units sell.");
             ImGui.TreePop();
         }

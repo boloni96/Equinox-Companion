@@ -185,6 +185,14 @@ public sealed partial class Plugin
                 var all=chest.Concat(bags).Concat(destination).ToArray();var src=all.FirstOrDefault(s=>s.Container==pending.Source.Container&&s.Slot==pending.Source.Slot);var dst=all.FirstOrDefault(s=>s.Container==pending.Destination.Container&&s.Slot==pending.Destination.Slot);
                 if(src==null||dst==null||!ChestTransferPlanner.Confirmed(pending,src,dst)){if(now>chestDeadline)StopChest("Stopped: transfer was not confirmed. No automatic retry.");return;}
                 ReportStorageTransfer(pending.Source.Container<10000?"Entrusted":pending.Destination.Container<10000?"Withdrew":"Moved within chest",pending.Source.Item,pending.Source.Hq,pending.Quantity,"FC chest");
+                string Place(uint container)=>SubmarineLedger.Place(container,chestOwner.ToString(),chestCompany.ToString());
+                int Total(uint container)=>all.Where(s=>s.Item==pending.Source.Item && s.Hq==pending.Source.Hq &&
+                    (container<10000?s.Container<10000:s.Container==container)).Sum(s=>s.Quantity);
+                if(SubmarineLedger.Transfer(config,Place(src.Container),Place(dst.Container),RewardKey(pending.Source.Item,pending.Source.Hq),
+                    pending.Quantity,Total(src.Container),Total(dst.Container))){
+                    voyageStockRevision++;
+                    SaveConfiguration();
+                }
                 if(fleetChestTransfer && fleetRun is {Depositing:true} owner)
                     ConsumeBagReward(owner,pending.Source.Item,pending.Source.Hq,pending.Quantity);
                 if(chestMode==4)chestGoals[pending.Source.Item]-=pending.Quantity;chestPending=null;chestMoves++;chestStatus=$"{chestMoves} transfers confirmed · waiting for the chest to settle";

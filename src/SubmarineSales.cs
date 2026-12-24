@@ -17,9 +17,9 @@ internal static class SubmarineSales
     {
         // Only keys accepted by Relevant reach this point. Crystals are separate
         // from the four bag pages or five company chest tabs.
-        internal int Number=>Key=="bag:2001" || Key.EndsWith(":22001",StringComparison.Ordinal) ? 0 :
+        internal int Number=>Key=="bag:all"?-1:Key=="bag:2001" || Key.EndsWith(":22001",StringComparison.Ordinal) ? 0 :
             Owner.Chest?int.Parse(Key.AsSpan(Key.LastIndexOf(':')+1))-19999:int.Parse(Key.AsSpan(4))+1;
-        internal string ShortName=>Number==0?"Crystals":(Owner.Chest?"Tab ":"Bag ")+Number;
+        internal string ShortName=>Number==-1?"Bags":Number==0?"Crystals":(Owner.Chest?"Tab ":"Bag ")+Number;
     }
     internal sealed record Holding(Page Page,Item Item,bool Hq,long Quantity,long Tradable,StoragePosition[]? Positions=null);
     internal sealed record Stock(Owner[] Owners,Page[] Pages,Holding[] Rows,bool Partial)

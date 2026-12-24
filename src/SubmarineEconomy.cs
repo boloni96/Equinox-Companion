@@ -15,11 +15,12 @@ public sealed partial class Plugin
     private string profitScope="",profitRequest="",profitBuilt="",profitError="";
     private int profitPriceRevision,profitLastRevision;
     private long profitRefresh;
-    private Task<F.Report>? profitWork;
-    private F.Report? profitResult;
+    private Task<(F.Report Profit,F.Report Stored)>? profitWork;
+    private F.Report? profitResult,storedResult;
     private FleetView? profitFleet;
     private long profitDiscovery=-1;
     private int profitOrders;
+    private int voyageStockRevision;
     private S.Costs ProfitCosts()=>new(Math.Clamp(config.VoyageTankGil,0,999999999),
         Math.Clamp(config.VoyageKitGil,-1,999999999),Math.Clamp(config.VoyageRepairInterval,1,100),
         Math.Clamp(config.VoyageSaleFee,0,100),Math.Clamp(config.VoyageMarketShare,1,100));
@@ -29,10 +30,12 @@ public sealed partial class Plugin
         LoadFleetLoot();
         lootSaleWorlds??=DataManager.GetExcelSheet<World>().Where(w=>w.IsTravelWorld())
             .Select(w=>(Id:w.RowId,Name:w.Name.ToString())).OrderBy(w=>w.Name).ToArray();
-        string stamp=config.VoyageLootReports.Count+"/"+config.VoyageLootReports.LastOrDefault()?.Receipt;
+        string stamp=config.VoyageLootReports.Count+"/"+config.VoyageLootReports.LastOrDefault()?.Receipt+"/"+config.VoyageHauls.LastOrDefault()?.Receipt;
         if(voyageCatalog!=null && voyageStops!=null && voyageSampleKey==stamp)return;
         var returns=config.VoyageLootReports.DistinctBy(x=>x.Receipt).SelectMany(x=>x.Stops).ToLookup(s=>s.Sector);
-        var ids=lootItems.Select(i=>i.Id).Concat(returns.SelectMany(g=>g.SelectMany(x=>x.Items.Keys))).Distinct();
+        var ids=lootItems.Select(i=>i.Id).Concat(returns.SelectMany(g=>g.SelectMany(x=>x.Items.Keys)))
+            .Concat(config.VoyageHauls.SelectMany(h=>h.Items.Keys))
+            .Concat(config.VoyageStock.Values.SelectMany(s=>s.Keys).Select(k=>k%RewardHqOffset)).Distinct();
         var items=DataManager.GetExcelSheet<Item>();
         var catalog=new Dictionary<uint,S.Item>();
         foreach(var id in ids)
@@ -114,17 +117,18 @@ public sealed partial class Plugin
         var now=Environment.TickCount64;
         if(profitScope!=config.PairingKey){
             profitScope=config.PairingKey;
-            profitResult=null;profitBuilt=profitError=profitRequest="";profitRefresh=0;
+            profitResult=storedResult=null;profitBuilt=profitError=profitRequest="";profitRefresh=0;
             voyageSampleKey=null;profitFleet=null;profitDiscovery=-1;
             ResetStock();stockItem=0;profitSelected="";
+            haulPerson=haulWorld=haulQuery="";haulOffset=0;
             StopWorldPrices();
         }
         var view=GetFleetView();
         var stamp=$"{plannerFc}/{plannerVessel}/{plannerRank}/{string.Join(",",plannerParts)}/{string.Join(",",planPoints)}"+
-            $"/{profitEquipped}/{profitPersonal}/{profitAllowLowRetrieval}/{ProfitCosts()}/{config.VoyageLootReports.LastOrDefault()?.Receipt}";
+            $"/{profitEquipped}/{profitPersonal}/{profitAllowLowRetrieval}/{ProfitCosts()}/{config.VoyageLootReports.LastOrDefault()?.Receipt}/{voyageStockRevision}";
         if(profitWork is {IsCompleted:true} task){
             try{
-                if(profitRequest==stamp){profitResult=task.GetAwaiter().GetResult();profitBuilt=stamp;profitError="";}
+                if(profitRequest==stamp){(profitResult,storedResult)=task.GetAwaiter().GetResult();profitBuilt=stamp;profitError="";}
                 else _=task.Exception;
             }catch(Exception ex){profitError="Unable to update estimates · "+ex.Message;profitRefresh=now+5000;}
             profitWork=null;
@@ -139,7 +143,20 @@ public sealed partial class Plugin
             var storage=discovery.AllStorage().Where(e=>e.Storage!=null && S.Relevant(e.Storage.Key)).ToArray();
             var roster=config.SharedRoster;
             var data=ProfitInputs(view);
-            profitWork=Task.Run(()=>F.Calculate(data,S.Read(roster,storage,data.Items)));
+            var credits=config.VoyageStock.ToDictionary(x=>x.Key,x=>new Dictionary<uint,VoyageBagReward>(x.Value));
+            var hauls=config.VoyageHauls.ToArray();
+            var today=DateOnly.FromDateTime(DateTime.Now);
+            profitWork=Task.Run(()=>{
+                var raw=S.Read(roster,storage,data.Items);
+                // Market saturation still considers everything competing for a sale.
+                var report=F.Calculate(data,raw);
+                var stock=SubmarineLedger.Stored(raw,roster,credits);
+                var sales=stock.Rows.Select(h=>S.Value(h,data.Prices.GetValueOrDefault((h.Page.Owner.World,h.Item.Id)),data.Cost)).ToArray();
+                var held=stock.Supply();
+                var supply=report.Supply with{Rows=report.Supply.Rows.ToDictionary(x=>x.Key,x=>x.Value with{Held=held.GetValueOrDefault(x.Key)})};
+                return (report,report with{Stock=stock,Sales=sales,Supply=supply,
+                    Returns=SubmarineLedger.Read(hauls,roster,raw.Owners,data.Items,today)});
+            });
         }
         if(profitError.Length!=0)ImGui.TextWrapped(profitError);
         return profitBuilt==stamp?profitResult:null;

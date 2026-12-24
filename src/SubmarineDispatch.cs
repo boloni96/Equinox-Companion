@@ -53,6 +53,7 @@ public sealed partial class Plugin
         public string RouteSummary = "";
         public int VesselSlot, RepairSlot;
         public long ReportReturn;
+        public string LootReceipt="";
         public HashSet<string> BeforeRegistration = [];
         public bool RegistrationDenied;
         public bool RegistrationBlocked, PartPickerRequested, PartChoiceSent, RegistrationSubmitted, RegistrationConfirmed;
@@ -718,6 +719,7 @@ public sealed partial class Plugin
                         run.Attempted.Add(name);
                         run.VesselSlot = slot;
                         run.ReportReturn = v.ReturnTime;
+                        run.LootReceipt="";
                         run.Points = [];
                         run.RoutePrepared = false;
                         break;
@@ -969,6 +971,7 @@ public sealed partial class Plugin
                 {
                     CaptureFleetWear(run, now, collected: true);
                     var receipt = $"{run.Fc}/{active->RegisterTime}/{run.Vessel}/{run.ReportReturn}";
+                    run.LootReceipt=receipt;
                     if (!config.VoyageLootReports.Any(x => x.Receipt == receipt))
                     {
                         var stops = new List<VoyageLootStop>();

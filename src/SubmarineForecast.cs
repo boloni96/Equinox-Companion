@@ -39,7 +39,10 @@ internal static class SubmarineForecast
     internal sealed record Inputs(Dictionary<uint,Item> Items,Dictionary<uint,Stop> Stops,Boat[] Fleet,Boat? Preview,
         Plan[] Plans,Plan? Draft,SubmarineWear Wear,Dictionary<(string World,uint Id),MarketSearch.LootPrices> Prices,
         Costs Cost,bool Personal,bool Strict);
-    internal sealed record Report(Inputs Input,Stock Stock,Sale[] Sales,Supply Supply,Suggestion[] Fleet,Return[] Preview,string DraftIssue);
+    internal sealed record Report(Inputs Input,Stock Stock,Sale[] Sales,Supply Supply,Suggestion[] Fleet,Return[] Preview,string DraftIssue)
+    {
+        internal SubmarineLedger.Return[] Returns {get;init;}=[];
+    }
 
     internal static Drop[] Observations(uint[] ids,long records,long[] hits,long[] units,VoyageLootStop[] personal,
         IReadOnlyDictionary<uint,Item> catalog)

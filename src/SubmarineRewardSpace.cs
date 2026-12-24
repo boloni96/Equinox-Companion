@@ -37,12 +37,14 @@ public sealed partial class Plugin
     {
         if(run.BeforeCollection.Count==0)return;
         var rewards=RewardBalance(run);
+        var gains=new List<(uint Key,int Before,int Gain)>();
         foreach(var (id,quantity) in run.Incoming){
             int remaining=quantity;
             foreach(var key in new[]{id,RewardKey(id,true)}){
                 if(!run.BeforeCollection.TryGetValue(key,out int before))continue;
                 int held=HeldReward(key),gain=Math.Clamp(held-before,0,remaining);
                 if(gain==0)continue;
+                gains.Add((key,before,gain));
                 var old=rewards.GetValueOrDefault(key);
                 int retained=old?.Available(before)??0;
                 rewards[key]=new(before-retained,retained+gain);
@@ -50,6 +52,8 @@ public sealed partial class Plugin
             }
         }
         run.BeforeCollection.Clear();
+        if(SubmarineLedger.Collect(config,run.LootReceipt,run.Owner.ToString(),DateTimeOffset.UtcNow,gains))
+            voyageStockRevision++;
         SaveConfiguration();
     }
 
