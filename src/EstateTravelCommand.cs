@@ -478,6 +478,7 @@ public sealed partial class Plugin
             if (!TargetWithinInteractionRange(door)) return;
             }
             StopIndependentWalk("At estate door");
+            if(houseEntryRun is { Phase: HouseEntryPhase.Entering } entries && !HouseEntryDoorReady(entries,trip,now))return;
             if(!InteractionApproachPolicy.WithinDistance(self.Position,door.Position,InteractionLimit(door)))throw new InvalidOperationException("Door approach finished outside interaction distance; no entrance interaction sent.");
             var targetSystem=TargetSystem.Instance();if(targetSystem==null)return;
             Targets.Target=door;

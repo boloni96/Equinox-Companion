@@ -60,6 +60,7 @@ public sealed partial class Plugin
     private void StartSharedWorldTravel(string worldName)
     {
         if(worldName.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase)){StopIndicatorTravel();return;}
+        if(houseEntryRun!=null){FollowChatNotice("TRAVEL — Finish house entries or use /et stop first.");return;}
         if(EstateTravelCommand.Parse(worldName) is {} estate){StartEstateTravelCommand(estate);return;}
         worldName=TeleportNameSearch.Query(worldName);
         var parts=worldName.Split((char[]?)null,2,StringSplitOptions.RemoveEmptyEntries);

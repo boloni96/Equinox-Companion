@@ -29,6 +29,7 @@ public sealed partial class Plugin
     }
     private void StopIndicatorTravel()
     {
+        if(houseEntryRun!=null)StopHouseEntries(IndicatorStopReason);
         if(retainerAdventure!=null)StopRetainerAdventure(IndicatorStopReason);
         if(nativeHousingTrip!=null&&gardenTendRoute!=null)StopIndicatorGarden();
         if(nativeHousingTrip!=null&&deliveryRun.Length>0)StopIndicatorDelivery();
@@ -73,6 +74,7 @@ public sealed partial class Plugin
         ?$"{Math.Clamp(independentWaypoint,0,independentPath.Length-1)}/{independentPath.Length-1}":"";
     private IndicatorWork? CurrentIndicatorWork(bool includeWaitingFleet=true)
     {
+        if(houseEntryRun is {} houses)return new("House entries",houseEntryStatus,houses.Progress,()=>StopHouseEntries(IndicatorStopReason));
         if(ventureRun is {} vr && vr.Stage!=VStage.WaitFleet)return new(vr.Title,VentureLiveStatus,vr.Progress,()=>StopVentures(IndicatorStopReason,true));
         if(fleetRun != null || fleetTour != null)
         {

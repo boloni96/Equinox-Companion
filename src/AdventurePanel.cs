@@ -51,7 +51,7 @@ public sealed partial class Plugin
  private void UpdateAdventure()
  {
   var started=System.Diagnostics.Stopwatch.GetTimestamp();
-  try{UpdateAdventureCore();TickAdventureRestart();TickRetainerAdventure(DateTimeOffset.UtcNow);}finally{RecordPerformanceElapsed("Adventure sync",started);}
+  try{UpdateAdventureCore();TickAdventureRestart();TickRetainerAdventure(DateTimeOffset.UtcNow);TickHouseEntries(DateTimeOffset.UtcNow);}finally{RecordPerformanceElapsed("Adventure sync",started);}
  }
  private void UpdateAdventureCore()
  {
@@ -66,7 +66,7 @@ public sealed partial class Plugin
    var reply=adventureRequest.IsCompletedSuccessfully?adventureRequest.Result:new AdventureReply(null,"Adventure request failed.");
    if(adventureRequest.IsFaulted)_=adventureRequest.Exception;
    if(adventureRequestKey==config.PairingKey){ReceiveRestart(reply);adventureMessage=reply.Status;adventureFresh=reply.Boards is not null;if(reply.Boards is null){if(adventureFollowReply is {} retryFollow)adventurePendingTravel=retryFollow;adventureFollowReply=null;adventurePresenceSession.Reset();}if(reply.Boards is {} boards){adventureBoards=AdventurePolicy.Reconcile(adventureBoards,boards,adventureMutation).Select(adventureView.Apply).ToArray();adventureFetched=now;ApplyAdventureFollowReply();CacheAdventures();}
-    adventureNext=now.AddSeconds(AdventurePollPolicy.Seconds(adventureWindow.IsOpen,gardenTendRoute!=null||retainerAdventure!=null,reply.Boards is null));
+    adventureNext=now.AddSeconds(AdventurePollPolicy.Seconds(adventureWindow.IsOpen,gardenTendRoute!=null||retainerAdventure!=null||houseEntryRun!=null,reply.Boards is null));
    }adventureRequest=null;adventureMutation=false;
   }
   if(adventureRequest is null&&adventureQueuedAction is {} queued){
@@ -76,7 +76,7 @@ public sealed partial class Plugin
    if(adventureFresh&&latest is not null&&(queued.Index is {} index&&index>=0&&index<=latest.Stops.Length||task is not null&&AdventurePolicy.CanEdit(task)))AdventureAction(latest,queued.Index,task,queued.Value);
   }
   UpdateAdventurePresence(now);
-  if(adventureRequest is null&&config.SyncEnabled&&config.PairingKey.Length==64&&now>=adventureNext){adventureRequestKey=config.PairingKey;adventureRequest=adventureSync.Read(config.PairingKey);adventureNext=now.AddSeconds(AdventurePollPolicy.Seconds(adventureWindow.IsOpen,gardenTendRoute!=null||retainerAdventure!=null,false));}
+  if(adventureRequest is null&&config.SyncEnabled&&config.PairingKey.Length==64&&now>=adventureNext){adventureRequestKey=config.PairingKey;adventureRequest=adventureSync.Read(config.PairingKey);adventureNext=now.AddSeconds(AdventurePollPolicy.Seconds(adventureWindow.IsOpen,gardenTendRoute!=null||retainerAdventure!=null||houseEntryRun!=null,false));}
  }
 
  private void CacheAdventures()
@@ -262,7 +262,7 @@ public sealed partial class Plugin
   bool retainers=board.RoundMarket||tasks.Any(t=>t.Rule?.Kind=="market");
   bool gardens=board.RoundGarden||(!board.Id.StartsWith("growing:",StringComparison.Ordinal) && tasks.Any(AdventurePolicy.IsGardenTask));
   if(!retainers&&!gardens)return;
-  bool busy=pendingAdventureRestart!=null||retainerAdventure!=null||gardenTendRoute!=null||gardenCareRun?.Running==true;
+  bool busy=pendingAdventureRestart!=null||retainerAdventure!=null||houseEntryRun!=null||gardenTendRoute!=null||gardenCareRun?.Running==true;
   void Restart(bool garden)
   {
    pendingAdventureRestart=new(board.Id,board.Generation,config.PairingKey,garden,DateTimeOffset.UtcNow);
@@ -308,6 +308,7 @@ public sealed partial class Plugin
   }
   board=FilterAdventure(board);
   if(board.Stops.Length==0){ImGui.TextWrapped("No matching work for this selection.");DrawAdventureRestart(board);return;}
+  DrawHouseEntries(board);
   DrawRetainerAdventure(board);
   DrawTendAdventure(board);
   DrawAdventureTotal(board);

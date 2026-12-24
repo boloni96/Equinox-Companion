@@ -84,7 +84,7 @@ public sealed partial class Plugin
         retainerAdventureStatus="Preparing assigned retainers…";
     }
 
-    private bool OtherRetainerAdventureWork()=>RetainerWorkBlocker()!=null;
+    private bool OtherRetainerAdventureWork()=>houseEntryRun!=null||RetainerWorkBlocker()!=null;
     private string? RetainerWorkBlocker()
     {
         if(WorkshopInProgress)return "FC Workshop · "+workshopStatus;

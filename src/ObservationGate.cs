@@ -7,6 +7,7 @@ public sealed class ObservationGate
     private DateTimeOffset candidateSince;
     private string? committed;
     private bool initialized;
+    public bool OutsideSettled => committed == "outside" && candidate == "outside";
 
     public string? Observe(string location, DateTimeOffset now)
     {

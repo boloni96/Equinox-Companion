@@ -77,6 +77,7 @@ public sealed partial class Plugin
 
     private void StartTendAdventure(AdventureBoard board, bool restart=false)
     {
+        if(houseEntryRun!=null){gardenTendStatus="Finish or stop automatic house entries first.";return;}
         var current=CurrentSharedCharacter();if(current==null||gardenCareRun?.Running==true)return;
         var person=config.SharedRoster?.People.FirstOrDefault(p=>p.Characters.Any(c=>c.Id==current.Id));
         gardenRestartTasks=restart ? board.Stops.SelectMany(stop=>stop.Tasks).Where(AdventurePolicy.IsGardenTask).Select(t=>t.Id).ToHashSet() : null;
