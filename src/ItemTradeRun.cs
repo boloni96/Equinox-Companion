@@ -2,8 +2,17 @@ using System.Numerics;
 namespace EquinoxCompanion;
 internal enum ItemTradeAction { None,Request,AddItem,LockOffer,Confirm,Approach }
 internal enum ItemTradeStage { Stopped,Waiting,Opening,Filling,Locking,Confirming,Settling,Between,Complete }
+internal enum DeliveryMeetingRoute { Planned, VerifyPair, Nearby }
 internal readonly record struct DeliveryTradePosition(Vector3 Self,Vector3 Partner,bool Visible)
 {
+    // Use the trader's existing five-yalm proximity check to choose where
+    // to meet. A request still needs line of sight and the tighter reach.
+    internal static bool Nearby(Vector3 self,Vector3 partner)=>Vector3.DistanceSquared(self,partner)<=25f;
+    internal static DeliveryMeetingRoute Meeting(Vector3? self,Vector3? partner,bool senderPresent,bool receiverPresent)
+    {
+        if(self is not {} from || partner is not {} to || !Nearby(from,to))return DeliveryMeetingRoute.Planned;
+        return senderPresent && receiverPresent?DeliveryMeetingRoute.Nearby:DeliveryMeetingRoute.VerifyPair;
+    }
     internal const float Reach=2f;
     internal bool InRange(float limit)=>Visible && Vector3.DistanceSquared(Self,Partner)<=limit*limit;
     internal bool StableSince(DeliveryTradePosition first)=>

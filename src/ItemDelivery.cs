@@ -332,10 +332,23 @@ public sealed partial class Plugin
            !roundWalking && WorkflowWait(now) is {} handoffWait){
             deliveryNotice=handoffWait;return;
         }
+        EnsureBidWorlds();
+        var home=bidWorlds!.FirstOrDefault(w=>w.Name==partner.World);if(home.Id==0)throw new InvalidOperationException("Partner home world unavailable.");
+        gilPartnerName=partner.Name;gilPartnerWorld=home.Id;gilPartnerContent=ulong.TryParse(partner.ContentId,out var content)?content:0;gilPartnerRequiresParty=false;
+        // Both clients must make the local decision before the recipient's FC
+        // lookup. Only the current leg's unique name + home-world match counts.
+        var nearby=deliveryTrade!=trade?GilTradePartner():null;
+        bool Present(string account,string id)=>s.Members.Values.Any(m=>m.AccountKey==account && m.CharacterId==id);
+        var meeting=DeliveryTradePosition.Meeting(Objects.LocalPlayer?.Position,nearby?.Position,
+            Present(leg.FromAccount,leg.From),Present(leg.ToAccount,leg.To));
+        if(meeting==DeliveryMeetingRoute.VerifyPair){
+            StopDeliveryWalk("Waiting for the assigned characters.");
+            deliveryNotice="Nearby · verifying both assigned characters.";return;
+        }
         if(s.Plan.Supply && !leg.Checked){
-            deliveryNotice="Checking "+DeliveryCharacter(leg.To)?.Name+"’s bags and FC access.";
+            deliveryNotice="Checking "+DeliveryCharacter(leg.To)?.Name+(meeting==DeliveryMeetingRoute.Nearby?"’s bags.":"’s bags and FC access.");
             if(sending || member.CharacterId!=cid)return;
-            var fcTeleport=leg.CheckEstate && !AtReceiverEstate(RecipientFcAddress())?RoundFcTeleport(now):true;
+            var fcTeleport=leg.CheckEstate && meeting!=DeliveryMeetingRoute.Nearby && !AtReceiverEstate(RecipientFcAddress())?RoundFcTeleport(now):true;
             if(!fcTeleport.HasValue){deliveryNotice="Waiting to verify FC estate teleport on the recipient’s home World.";deliveryActionDeadline=now.AddMinutes(15);return;}
             DeliveryPost(new{type="checkBags",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,fcTeleport,counts=DeliveryCounts(leg)});
             return;
@@ -360,18 +373,17 @@ public sealed partial class Plugin
                 if(have-reserve<i.Quantity)throw new InvalidOperationException($"Put {i.Quantity+reserve} × {SearchItemName(i.ItemId)} in bags first ({reserve} reserved on this character).");
             }
         }
-        EnsureBidWorlds();
-        var home=bidWorlds!.FirstOrDefault(w=>w.Name==partner.World);if(home.Id==0)throw new InvalidOperationException("Partner home world unavailable.");
-        gilPartnerName=partner.Name;gilPartnerWorld=home.Id;gilPartnerContent=ulong.TryParse(partner.ContentId,out var content)?content:0;gilPartnerRequiresParty=false;
         // Once armed, the item trader alone owns movement before a request.
         // Never chase a player or restart travel during an offer or receipt.
-        if(deliveryTrade!=trade && s.Plan.Round){
-            if(!RoundPartnersReady(s,leg,sending,now))return;
+        if(meeting==DeliveryMeetingRoute.Nearby){
+            if(!DeliveryPartnerReady(nearby,sending,now))return;
+        }else if(deliveryTrade!=trade && s.Plan.Round){
+            if(!RoundPartnersReady(s,leg,nearby,sending,now))return;
         }else if(deliveryTrade!=trade){
             var world=bidWorlds!.FirstOrDefault(w=>w.Name==leg.Meeting.World);if(world.Id==0)throw new InvalidOperationException("Meeting world is unavailable.");
             var atMeeting=atOutdoorEstate&&currentAddress?.WorldId==world.Id&&currentAddress.Ward==leg.Meeting.Ward&&currentAddress.Plot==leg.Meeting.Plot&&currentAddress.DistrictName.Replace("The ","")==leg.Meeting.District.Replace("The ","");
             if(!atMeeting){StopDeliveryWalk("Left the meeting point.");if(deliveryTrip!=trip){if(LifestreamBusy()||followSession.Armed)throw new InvalidOperationException("Another travel operation is active.");GoSeeBid(world.Id,leg.Meeting.District,leg.Meeting.Ward,leg.Meeting.Plot);deliveryTrip=trip;}return;}
-            if(!DeliveryPartnerReady(GilTradePartner(),sending,now))return;
+            if(!DeliveryPartnerReady(nearby,sending,now))return;
         }
         if(!sending&&deliveryTrade!=trade&&!ItemTradePlan.CanReceiveManifest(leg.Items.Select(i=>new TradeItemAmount(i.ItemId,i.Hq,i.Quantity)).ToArray(),bags,id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id)))throw new InvalidOperationException("Free enough inventory space for the complete delivery.");
         if(sending&&deliveryTrade!=trade){PrepareTradeItemShortcutLabels();if(tradeItemLabelsTask?.IsFaulted==true)throw new InvalidOperationException("Item trade actions could not be loaded.");if(tradeItemLabelsTask?.IsCompletedSuccessfully!=true)return;}

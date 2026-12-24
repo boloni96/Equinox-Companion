@@ -136,7 +136,7 @@ public sealed partial class Plugin
         roundEstateRetry=roundFcNegativeAt=roundFcProbe=default;
     }
 
-    private bool RoundPartnersReady(DeliverySession session,DeliveryLeg leg,bool sending,DateTimeOffset now)
+    private bool RoundPartnersReady(DeliverySession session,DeliveryLeg leg,IPlayerCharacter? partner,bool sending,DateTimeOffset now)
     {
         var recipient=DeliveryCharacter(leg.To)??throw new InvalidOperationException("Recipient missing from the paired roster.");
         if(!session.Members.Values.Any(m=>m.AccountKey==leg.ToAccount && m.CharacterId==leg.To))
@@ -146,7 +146,7 @@ public sealed partial class Plugin
             return false;
         }
         if(!sending && !ReceiverAtMeeting(now))return false;
-        if(GilTradePartner() is {} nearby)return DeliveryPartnerReady(nearby,sending,now);
+        if(partner!=null)return DeliveryPartnerReady(partner,sending,now);
         if(!sending){deliveryActionDeadline=now.AddMinutes(15);deliveryNotice="Waiting for the carrier at "+recipient.Name+"’s FC estate.";return false;}
         StopDeliveryWalk("Trade partner moved out of sight.");
         if(nativeHousingTrip!=null || nativeWorldTrip!=null || goSeeFriendTrip!=null || LifestreamBusy())return false;

@@ -15,6 +15,24 @@ internal static class ItemTrade292Tests
     Position=new DeliveryTradePosition(Vector3.Zero,new Vector3(distance,height,0),visible),
     Context=context with{PartnerNearby=distance<=5}};
   var beside=At(1.8f);
+  // Receiver is visiting the carrier's world. The receiver's home FC
+  // address may be unavailable, but both clients can see the same pair.
+  var carrierPoint=new Vector3(42,18,-16);
+  foreach(float gapYalms in new[]{0f,1.8f,2f,3.2f,5f}){
+    var receiverPoint=carrierPoint+new Vector3(gapYalms,0,0);
+    Check("both clients meet locally at the carrier estate at "+gapYalms,
+      DeliveryTradePosition.Meeting(carrierPoint,receiverPoint,true,true)==DeliveryMeetingRoute.Nearby &&
+      DeliveryTradePosition.Meeting(receiverPoint,carrierPoint,true,true)==DeliveryMeetingRoute.Nearby);
+  }
+  Check("delivery still waits for the assigned login on either client",
+    DeliveryTradePosition.Meeting(carrierPoint,carrierPoint,false,true)==DeliveryMeetingRoute.VerifyPair &&
+    DeliveryTradePosition.Meeting(carrierPoint,carrierPoint,true,false)==DeliveryMeetingRoute.VerifyPair);
+  Check("retain planned estate routing without a nearby verified player",
+    DeliveryTradePosition.Meeting(carrierPoint,null,true,true)==DeliveryMeetingRoute.Planned &&
+    DeliveryTradePosition.Meeting(null,carrierPoint,true,true)==DeliveryMeetingRoute.Planned &&
+    DeliveryTradePosition.Meeting(carrierPoint,carrierPoint+new Vector3(5.01f,0,0),true,true)==DeliveryMeetingRoute.Planned &&
+    DeliveryTradePosition.Meeting(carrierPoint,carrierPoint+new Vector3(4,4,0),true,true)==DeliveryMeetingRoute.Planned &&
+    DeliveryTradePosition.Meeting(carrierPoint,new Vector3(float.NaN),true,true)==DeliveryMeetingRoute.Planned);
   var automated=new ItemTradeRun();
   Check("delivery sender works with both panels closed",automated.Start(true,wants,initial,t,owner:key)&&
     automated.DeliveryOwned&&automated.CanContinue(true,false,key)&&automated.Step(initial,t)==ItemTradeAction.None);

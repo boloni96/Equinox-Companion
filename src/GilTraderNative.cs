@@ -1,4 +1,3 @@
-using System.Numerics;
 using Dalamud.Game.Chat;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.SubKinds;
@@ -69,7 +68,7 @@ public sealed partial class Plugin
             !Conditions[ConditionFlag.OccupiedInEvent] && !Conditions[ConditionFlag.OccupiedInQuestEvent] &&
             sellerRun?.Running != true && !HelperTravelBusy && !followSession.Armed && !followStopPending && !followStopUnconfirmed;
         if (TraderRunning) ready &= Player.CurrentWorld.RowId == gilSessionWorld && Client.TerritoryType == gilSessionTerritory;
-        var nearby = self != null && partner != null && Vector3.DistanceSquared(self.Position, partner.Position) <= 25;
+        var nearby = self != null && partner != null && DeliveryTradePosition.Nearby(self.Position, partner.Position);
         var items = false; uint local = 0, remote = 0;
         var offersReady = false;
         if (trade != null && trade->IsReady && inv != null)
