@@ -190,7 +190,7 @@ internal static class SubmarineProgressionTests
         Check(first.Active && first.Swaps && Orders(first).SequenceEqual(new[]{P.Best,P.Best,unlock,level}) &&
             Orders(Plan(weekly,1)).SequenceEqual(new[]{P.Best,unlock,P.Best,level}),
             "Three saved BEST orders give exactly two jobs, rotating across the three qualifying subs");
-        Check(Report(first,10,15).Status=="2 gil · 3 rotate" && Report(first,10,15).Steps[3].Text.Contains("R77") &&
+        Check(Report(first,10,15).Status=="2 farming · 3 rotate" && Report(first,10,15).Steps[3].Text.Contains("R77") &&
             Orders(Plan(null)).SequenceEqual(saved),"Preview identifies under-rank sub and switching the strategy off restores all saved voyages");
         var single=P.ThreePlusOne with{OneUnlocker=true};
         Check(Orders(Plan(single)).SequenceEqual(new[]{P.Best,level,unlock,level}),"3+1 overrides all three saved BEST orders");
