@@ -7,7 +7,7 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private bool submarineCommandRegistered, shortSubmarineCommandRegistered;
+    private bool submarineCommandRegistered, pluralSubmarineCommandRegistered, shortSubmarineCommandRegistered;
     private readonly SubmarineWindow submarineWindow;
     private bool lootFocus;
     private void OpenFleetLoot()
@@ -93,7 +93,7 @@ public sealed partial class Plugin
         {
             if (ImGui.BeginTabItem("Fleets"))
             {
-                DrawSubmarines();
+                DrawSubmarines(standalone: true);
                 ImGui.EndTabItem();
             }
             if (ImGui.BeginTabItem("Voyage planner", plannerFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))

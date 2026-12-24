@@ -226,6 +226,7 @@ public sealed partial class Plugin : IDalamudPlugin
         windows.AddWindow(submarineWindow);
         var submarineCommand = new CommandInfo((_, _) => OpenSubmarines()) { HelpMessage = "Open fleets, automatic submarine runs and voyage history." };
         submarineCommandRegistered = Commands.AddHandler("/submarine", submarineCommand);
+        pluralSubmarineCommandRegistered = Commands.AddHandler("/submarines", submarineCommand);
         shortSubmarineCommandRegistered = Commands.AddHandler("/sub", submarineCommand);
         Commands.AddHandler("/emotebar",new CommandInfo((_,_)=>OpenEmoteBar()){HelpMessage="Open the customizable emote shortcut bar."});
         Commands.AddHandler("/equinox", new CommandInfo(OnCommand) { HelpMessage = "Open Equinox Companion, shared profiles, housing and settings." });
@@ -1459,6 +1460,7 @@ public sealed partial class Plugin : IDalamudPlugin
         if(itemSearchCommandRegistered)Commands.RemoveHandler("/doihaveit");
         DisposeCameraCommand();
         if (submarineCommandRegistered) Commands.RemoveHandler("/submarine");
+        if (pluralSubmarineCommandRegistered) Commands.RemoveHandler("/submarines");
         if (shortSubmarineCommandRegistered) Commands.RemoveHandler("/sub");
         Commands.RemoveHandler("/emotebar");
         Commands.RemoveHandler("/equinox");

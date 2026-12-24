@@ -63,7 +63,7 @@ public sealed partial class Plugin
   Row("Helper","/eqhelper · /eqfollow · FollowThem and quest assistance","adventure",()=>companionHelperWindow.IsOpen=true,companionHelperWindow.IsOpen);
   Row("Emote bar","/emotebar","characters",OpenEmoteBar,config.EmoteBarVisible);
   Row("Auto Ventures","/venture · /ventures","retriever-goddess",OpenVentures,ventureWindow.IsOpen);
-  Row("Submarines","/submarine · /sub","submarines",OpenSubmarines,submarineWindow.IsOpen);
+  Row("Submarines","/submarines · /submarine · /sub","submarines",OpenSubmarines,submarineWindow.IsOpen);
   Row("Adventure","/adventure","adventure",OpenAdventure,adventureWindow.IsOpen);
   Row("Where is it cheapest?","/whereischeap","market-search",()=>OpenMarketSearch(""),marketWindow.IsOpen);
   Row("Equinox Market","/eqmarket · paired listings, history and earnings","market",OpenEquinoxMarket,equinoxMarketWindow.IsOpen);
