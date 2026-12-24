@@ -1,0 +1,106 @@
+namespace EquinoxCompanion;
+
+// Normal project, one-for-one supplier token, modified project. All identifiers
+// here are Item rows, not submarine component rows or the shop's display index.
+internal sealed record FrameRecipe(uint Normal,uint Frame,uint Modified);
+internal sealed record FrameDemand(FrameRecipe Recipe,int Quantity);
+internal sealed record FrameStock(ulong Holder,uint Item,int Quantity,bool Bound=false);
+internal sealed record FramePull(ulong Holder,uint Item,int Quantity,bool Bound);
+internal sealed record FrameCost(FrameRecipe Recipe,int Quantity,bool Bound);
+internal sealed record FrameAllocation(FramePull[] Pulls,FrameCost[] Trades,FrameCost[] Missing,
+    Dictionary<uint,int> Park,bool AnotherPass);
+
+internal static class WorkshopFrames
+{
+    internal const ulong Bags=0,Chest=1;
+
+    internal static bool Valid(FrameRecipe r)=>r.Normal>0 && r.Modified>0 && r.Frame is >=26508 and <=26527 &&
+        r.Normal!=r.Modified && r.Normal!=r.Frame && r.Modified!=r.Frame;
+    internal static bool Price(FrameRecipe recipe,uint output,int quantity,uint cost,int price,int currencies)=>
+        Valid(recipe) && output==recipe.Frame && quantity==1 && cost==recipe.Normal && price==1 && currencies==1;
+
+    // Never rely on the order in which a shop consumes identical item IDs.
+    // Offer only one binding class per item per visit. Surplus saleable copies
+    // stay on the owner's retainer until the bound exchanges are confirmed.
+    internal static FrameAllocation Allocate(FrameDemand[] demand,FrameStock[] stock,bool convertOnly,bool boundOnly)
+    {
+        if(demand.Length==0 || demand.Any(d=>!Valid(d.Recipe)||d.Quantity is <=0 or >999) ||
+            demand.SelectMany(d=>new[]{d.Recipe.Frame,d.Recipe.Normal,d.Recipe.Modified}).Distinct().Count()!=3*demand.Length ||
+            stock.Any(s=>s.Quantity<0))throw new ArgumentException("Check frame recipes and quantities.");
+        var pulls=new List<FramePull>();var trades=new List<FrameCost>();var missing=new List<FrameCost>();
+        var park=new Dictionary<uint,int>();bool again=false;
+        int Take(uint item,int wanted,bool bound){
+            int left=wanted;
+            foreach(var s in stock.Where(s=>s.Item==item && s.Bound==bound).OrderBy(s=>s.Holder)){
+                if(left==0)break;
+                int take=Math.Min(left,s.Quantity);
+                if(take>0 && s.Holder!=Bags)pulls.Add(new(s.Holder,item,take,bound));
+                left-=take;
+            }
+            return wanted-left;
+        }
+        foreach(var d in demand){
+            var r=d.Recipe;
+            int needed=d.Quantity;
+            if(!convertOnly)needed-=Take(r.Frame,needed,false);
+            if(needed==0)continue;
+            int bound=Take(r.Normal,needed,true);
+            var plain=stock.Where(s=>s.Item==r.Normal && !s.Bound).Sum(s=>s.Quantity);
+            if(bound>0){
+                trades.Add(new(r,bound,true));
+                int loose=stock.Where(s=>s.Item==r.Normal && !s.Bound && s.Holder==Bags).Sum(s=>s.Quantity);
+                if(loose>0)park[r.Normal]=loose;
+                needed-=bound;
+                if(!boundOnly && needed>0 && plain>0){
+                    again=true;
+                    needed=Math.Max(0,needed-plain);
+                }
+            }else if(!boundOnly){
+                int count=Take(r.Normal,needed,false);
+                if(count>0)trades.Add(new(r,count,false));
+                needed-=count;
+            }
+            if(needed>0)missing.Add(new(r,needed,boundOnly));
+        }
+        return new(pulls.ToArray(),trades.ToArray(),missing.ToArray(),park,again);
+    }
+
+    internal static bool Isolated(FrameCost offer,int normal,int bound)=>
+        offer.Quantity>0 && normal>=offer.Quantity && (offer.Bound?bound==normal:bound==0);
+    internal static bool Confirmed(FrameCost offer,int before,int bound,int frames,int after,int afterBound,int afterFrames)=>
+        Isolated(offer,before,bound) && after==before-1 && afterBound==bound-(offer.Bound?1:0) && afterFrames==frames+1;
+
+    internal static FrameDemand[] Batch(WorkshopQueueSave q,IReadOnlyDictionary<uint,FrameRecipe> recipes,int limit)
+    {
+        var totals=new Dictionary<uint,int>();
+        foreach(var e in q.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity)).Skip(q.Completed).Take(limit)){
+            if(!recipes.ContainsKey(e.ItemId))break;
+            totals[e.ItemId]=totals.GetValueOrDefault(e.ItemId)+1;
+        }
+        return totals.Select(x=>new FrameDemand(recipes[x.Key],x.Value)).ToArray();
+    }
+
+    // Insert prerequisite projects ahead of their consumers. If a matching
+    // normal is already queued, advance it instead of appending a second one.
+    internal static void InsertBases(WorkshopQueueSave q,RetrievalEntry[] bases)
+    {
+        if(q.PendingCollection!=0 || q.ReadyToCollect!=0 || q.PendingDeposit!=0 || bases.Length==0 ||
+            bases.Any(e=>e.Quantity<=0 || e.ItemId==0))throw new InvalidOperationException("Finish the current project before inserting frame bases.");
+        var pending=q.Items.SelectMany(e=>Enumerable.Repeat(e with{Quantity=1},e.Quantity)).Skip(q.Completed).ToList();
+        foreach(var e in bases)for(int i=0;i<e.Quantity;i++){
+            int at=pending.FindIndex(p=>p.ItemId==e.ItemId);
+            if(at<0)break;
+            pending.RemoveAt(at);
+        }
+        var completed=new List<RetrievalEntry>();int left=q.Completed;
+        foreach(var e in q.Items){
+            if(left==0)break;
+            completed.Add(e with{Quantity=Math.Min(left,e.Quantity)});
+            left-=completed[^1].Quantity;
+        }
+        var items=completed.Concat(bases).Concat(pending).ToArray();
+        if(left!=0 || items.Sum(e=>e.Quantity)>999)throw new InvalidOperationException("There is no queue room for the required normal parts.");
+        q.Items=items;
+        q.FrameBases=bases.Sum(e=>e.Quantity);
+    }
+}

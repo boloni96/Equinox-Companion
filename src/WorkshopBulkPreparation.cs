@@ -12,16 +12,19 @@ public sealed partial class Plugin
     private Dictionary<uint,int> workshopBulkTargets=[];
     private bool BeginWorkshopBulkPreparation(DateTimeOffset now)
     {
-        if(!config.WorkshopWithdrawAndDeliver||!workshopQueueRun)return false;
+        if(!workshopQueueRun||!frameReceiptRun && !config.WorkshopWithdrawAndDeliver&&workshopActive?.AutoFrames!=true)return false;
         if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId){StopWorkshop("Withdraw + turn in requires your home world.");return true;}
-        PrepareWorkshopMaterials();
+        // Frame prerequisites must run before their consumers. Later modified
+        // projects must not block a normal part on a frame it is about to supply.
+        var automatic=workshopActive?.AutoFrames==true;
+        if(automatic && PrepareAutomaticFrames(now))return true;
+        var projects=(automatic||frameReceiptRun)?1:WorkshopSaved().Items.Sum(e=>e.Quantity)-WorkshopSaved().Completed;
+        PrepareWorkshopMaterials(projects);
         if(workshopPreparation==null){StopWorkshop(workshopPreparationNotice);return true;}
         if(workshopPreparation.Steps.Length>0||workshopPreparation.Missing.Length>0){
             workshopView=2;StopWorkshop("Prepare the missing turn-ins first · see Craft / Missing and quality notes. "+workshopPreparationNotice);return true;
         }
-        // Prefer the whole remaining queue. Capacity is the only reason to stage
-        // fewer projects; reserve one bag slot for the completed part.
-        var projects=WorkshopSaved().Items.Sum(e=>e.Quantity)-WorkshopSaved().Completed;
+        // Reserve one bag slot for the completed part.
         workshopPreparedPhaseOnly=false;
         while(!WorkshopBulkFits()&&projects>1){projects=Math.Max(1,projects/2);PrepareWorkshopMaterials(projects);}
         if(!WorkshopBulkFits()&&ReadWorkshopPhase() is {} current){

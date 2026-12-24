@@ -11,7 +11,7 @@ public sealed partial class Plugin
     private RetrievalQuality workshopCombinedQuality;
     private bool BeginWorkshopRestock(WorkshopSupply row,DateTimeOffset now,bool chestTried=false)
     {
-        if(!config.WorkshopWithdrawAndDeliver||!workshopQueueRun)return false;
+        if(!workshopQueueRun||!frameReceiptRun && !config.WorkshopWithdrawAndDeliver&&workshopActive?.AutoFrames!=true)return false;
         if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId){StopWorkshop("Withdraw + turn in requires your home world for retainer access.");return true;}
         workshopChestDeposit=false;
         RefreshRetrievalStock();
@@ -30,7 +30,7 @@ public sealed partial class Plugin
     {
         if(workshopCombinedStage==0)return;
         try{
-            var deliveryDisabled = !workshopWithdrawOnly && (!config.EnableWorkshop || (!config.WorkshopWithdrawAndDeliver && !workshopChestDeposit));
+            var deliveryDisabled = !workshopWithdrawOnly && (!config.EnableWorkshop || (!frameReceiptRun && !config.WorkshopWithdrawAndDeliver && workshopActive?.AutoFrames!=true && !workshopChestDeposit));
             if(deliveryDisabled||!config.EnableRetriever||!Player.IsLoaded||Player.ContentId!=workshopWithdrawalCharacter||Player.CurrentWorld.RowId!=workshopWithdrawalWorld||WorkshopHouse()!=workshopCombinedHouse||Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51])throw new InvalidOperationException("Character, workshop, world or settings changed.");
             if(sellerRun.Running||TraderRunning||organizeRunning||chestRunning&&workshopCombinedStage!=5||retainerGilRunning||gearRouting||armoireRunning||gardenCareRun?.Running==true||gardenAutoPlantPlan!=null||gardenTendRoute!=null||nativeWorldTrip!=null||nativeHousingTrip!=null)throw new InvalidOperationException("Another routine took control.");
             if(now>workshopCombinedDeadline)throw new InvalidOperationException("Combined workshop step timed out. Queue preserved.");

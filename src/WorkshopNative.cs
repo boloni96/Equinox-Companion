@@ -56,6 +56,7 @@ public sealed partial class Plugin
     }
     private void StopWorkshop(string reason)
     {
+        reason=CancelFrameRun(reason);
         if(workshopWalking){workshopWalking=false;StopIndependentWalk("Workshop stopped");}
         ResetWorkshopBulk();
         ResetWorkshopCutscene();
@@ -71,6 +72,7 @@ public sealed partial class Plugin
     private void StartWorkshop(bool queue,bool resumePrepared=false)
     {
         try{
+            if(!resumePrepared)framesPreparedThrough=0;
             if(!config.EnableWorkshop||!Player.IsLoaded||WorkshopHouse().Length==0)throw new InvalidOperationException("Enable the tool and enter the company workshop first.");
             if(retrievalRun.Running||craftingWithdrawalPending||organizeRunning||chestRunning||gearRouting||armoireRunning||gardenCareRun?.Running==true||gardenAutoPlantPlan!=null||gardenTendRoute!=null||nativeWorldTrip!=null||nativeHousingTrip!=null)throw new InvalidOperationException("Stop the other active routine first.");
             if(VisibleFollowAddon("Request")||VisibleFollowAddon("SelectYesno"))throw new InvalidOperationException("Close the existing request or confirmation before starting.");
@@ -80,7 +82,7 @@ public sealed partial class Plugin
             if(!queue&&(ReadWorkshopPhase() is not {}||workshopSelection.Count==0))throw new InvalidOperationException("Open Material Delivery and select materials first.");
             workshopActive=queue?saved:new(){Character=Player.ContentId,World=Player.CurrentWorld.RowId,House=WorkshopHouse()};
             workshopSingleDelivery=false;workshopQueueRun=queue;
-            if(queue&&(!resumePrepared||saved!.Completed>=workshopPreparedThrough))workshopNeedsPreparation=config.WorkshopWithdrawAndDeliver;
+            if(queue&&(!resumePrepared||saved!.Completed>=workshopPreparedThrough))workshopNeedsPreparation=frameReceiptRun||config.WorkshopWithdrawAndDeliver||saved!.AutoFrames;
             if(queue&&saved!.PendingDeposit!=0&&config.WorkshopDepositParts){BeginWorkshopChest(DateTimeOffset.UtcNow);return;}
             workshopBefore=ReadWorkshopPhase();workshopSupply=null;workshopRequestId=0;workshopInteraction=default;
             if(queue&&saved!.PendingCollection!=0&&RetrievalHeld(saved.PendingCollection)<=saved.CollectionBefore){
@@ -99,13 +101,14 @@ public sealed partial class Plugin
                 ArtisanDepartureWait(now) is {} craftWait){
                 workshopDeadline=now.AddSeconds(45);workshopStatus=craftWait;return;
             }
+            if(frameRun!=null){TickFrameRun(frameRun,now);return;}
             TickWorkshopWithdrawal();
             TickWorkshopCombined(now);if(workshopCombinedStage!=0)return;
             if(!VisibleFollowAddon("Request"))workshopManualRequestSeen=false;
             if(!workshopRunning){ObserveManualWorkshopDelivery(now);if(!workshopRunning)return;}
             if(workshopSingleDelivery&&!config.WorkshopManualDelivery){StopWorkshop("Manual turn-in assistance disabled.");return;}
             if(!config.EnableWorkshop||!config.EnableRetriever||!Player.IsLoaded||workshopActive==null||Player.ContentId!=workshopActive.Character||Player.CurrentWorld.RowId!=workshopActive.World||WorkshopHouse()!=workshopActive.House){StopWorkshop("Stopped: character, world, workshop or settings changed. Queue preserved.");return;}
-            if(workshopQueueRun&&config.WorkshopWithdrawAndDeliver&&workshopActive.Completed>=workshopPreparedThrough)workshopNeedsPreparation=true;
+            if(workshopQueueRun&&(frameReceiptRun||config.WorkshopWithdrawAndDeliver||workshopActive.AutoFrames)&&workshopActive.Completed>=workshopPreparedThrough)workshopNeedsPreparation=true;
             PauseWorkshop(true);
             if(TickWorkshopCutscene(now))return;
             if(HelperInCutscene()){workshopDeadline=now.AddSeconds(45);return;}
@@ -116,7 +119,14 @@ public sealed partial class Plugin
             if(workshopStage==WorkshopStage.CollectionReceipt){
                 var q=workshopActive;
                 if(q.PendingCollection==0){StopWorkshop("Collection record is unavailable; review the queue.");return;}
-                if(RetrievalHeld(q.PendingCollection)>=q.CollectionBefore+1){q.Completed++;if(config.WorkshopDepositParts)q.PendingDeposit=q.PendingCollection;q.PendingCollection=0;q.ReadyToCollect=0;SaveConfiguration();workshopBefore=null;WorkshopTransition(WorkshopStage.Browse,"Collected project; checking next queued part",now);if(q.PendingDeposit!=0)BeginWorkshopChest(now);}
+                if(RetrievalHeld(q.PendingCollection)>=q.CollectionBefore+1){
+                    q.Completed++;
+                    if(q.FrameBases>0)q.FrameBases--;
+                    else if(config.WorkshopDepositParts)q.PendingDeposit=q.PendingCollection;
+                    q.PendingCollection=0;q.ReadyToCollect=0;SaveConfiguration();workshopBefore=null;
+                    WorkshopTransition(WorkshopStage.Browse,"Collected project · checking next queued part",now);
+                    if(q.PendingDeposit!=0)BeginWorkshopChest(now);
+                }
                 return;
             }
             var yes=(AddonSelectYesno*)SellerAddon("SelectYesno");

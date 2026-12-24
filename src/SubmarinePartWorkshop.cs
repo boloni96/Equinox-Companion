@@ -161,8 +161,13 @@ public sealed partial class Plugin
                 return;
             }
             var entries=add==1?partReview.Bases:partReview.Missing;
-            if(entries.Length==0 || WorkshopUiBusy)return;
-            AddWorkshopProjects(entries);
+            if(WorkshopUiBusy || entries.Length==0 && (add!=4 || WorkshopPolicy.Next(queue)==null))return;
+            if(add==4)CheckFrameStart(queue,true);
+            if(entries.Length>0)AddWorkshopProjects(entries);
+            if(add==4){
+                queue.AutoFrames=true;SaveConfiguration();
+                partReview=null;ImGui.CloseCurrentPopup();StartWorkshop(true);return;
+            }
             workshopView=2;workshopMaterialView=0;
             PrepareWorkshopMaterials();
             partReview=null;
@@ -262,7 +267,7 @@ public sealed partial class Plugin
             foreach(var e in review.Missing)ImGui.TextUnformatted($"{e.Quantity} × {e.Name}");
             if(review.Missing.Length==0)ImGui.TextUnformatted("All target parts are fitted, in stock or queued.");
             ImGui.EndChild();
-            if(review.Frames>0)ImGui.TextUnformatted("Exchange spare base parts manually before crafting modified parts.");
+            if(review.Frames>0)ImGui.TextWrapped("Automatic frames use existing frames first, then consume matching loose parts, bound first. Missing originals are crafted in the workshop.");
             ImGui.BeginDisabled(WorkshopUiBusy);
             if(subs.Length>0){
                 if(review.Targets.Count!=subs.Length)ImGui.TextWrapped("Refresh missing workshop registrations to assign builds.");
@@ -275,6 +280,10 @@ public sealed partial class Plugin
             }
             if(review.Bases.Length>0 && ImGui.Button("Queue missing frame bases first"))ReviewOrAdd(queue,subs,1);
             if(review.Missing.Length>0 && ImGui.Button("Queue missing upgrades and review materials"))ReviewOrAdd(queue,subs,2);
+            if(review.Missing.Length>0 || WorkshopPolicy.Next(queue)!=null){
+                if(ImGui.Button("Add missing upgrades + run full queue with automatic frames"))ReviewOrAdd(queue,subs,4);
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Checks bags, retainers and accessible FC chest tabs. Exchanges consume loose originals. Also runs existing queued projects.");
+            }
             ImGui.EndDisabled();
         }finally{ImGui.EndPopup();}
     }

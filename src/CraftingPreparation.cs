@@ -89,6 +89,8 @@ internal static class CraftingPreparation
 
 public sealed class WorkshopQueueSave
 {
+    public bool AutoFrames {get;set;}
+    public int FrameBases {get;set;}
     public ulong Character {get;set;}
     public uint World {get;set;}
     public string House {get;set;}="";
@@ -127,6 +129,8 @@ internal static class WorkshopPolicy
         var done=Math.Clamp(queue.Completed-before,0,entry.Quantity);
         if(remaining<MinimumRemaining(queue,index)||remaining<0)throw new InvalidOperationException("Collect the pending part before removing its final copy.");
         if((long)queue.Items.Sum(e=>e.Quantity)-entry.Quantity+done+remaining>999)throw new InvalidOperationException("Queue is limited to 999 projects.");
+        if(remaining!=entry.Quantity-done && before<queue.Completed+queue.FrameBases && before+entry.Quantity>queue.Completed)
+            queue.FrameBases=0;
         // A fully completed row is in the immutable receipt prefix. New copies
         // belong after the unfinished work, or later completed rows would shift.
         if(done==entry.Quantity&&remaining>0){queue.Items=[..queue.Items,entry with{Quantity=remaining}];return;}
@@ -167,6 +171,7 @@ internal static class WorkshopPolicy
     }
     internal static void Clear(WorkshopQueueSave queue,uint world,string house)
     {
+        queue.FrameBases=0;queue.AutoFrames=false;
         queue.Items=[];queue.Completed=0;queue.PendingCollection=0;queue.ReadyToCollect=0;queue.CollectionBefore=0;queue.PendingDeposit=0;
         queue.World=world;queue.House=house;
     }
