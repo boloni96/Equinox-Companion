@@ -9,6 +9,7 @@ public sealed partial class Plugin
     private sealed record AssignedLogin(SharedCharacter Target,ulong From,int ServiceAccount,string Pairing,string World,DateTimeOffset Deadline)
     {
         internal TravelLoginListGate ListGate { get; } = new();
+        internal string DeliveryOwner { get; set; } = "";
         internal WorkflowLogoutGate? LogoutGate { get; init; }
         internal WorldAvailability? VerifiedWorldStatus { get; set; }
         internal int StaleRetries { get; set; }
@@ -67,10 +68,10 @@ public sealed partial class Plugin
             characterTravelStatus=$"Switching using this client's verified service account {index+1}: {target.Name} @ {target.World}.";return true;
         }catch(Exception){assignedLogin=null;characterTravelStatus="Native logout is unavailable; no automatic login was requested.";return false;}
     }
-    private bool StartAssignedLoginFromList(SharedCharacter target)
+    private bool StartAssignedLoginFromList(SharedCharacter target)=>StartAssignedMenuLogin(target,CurrentLoginServiceAccount());
+    private bool StartAssignedMenuLogin(SharedCharacter target,int slot)
     {
         if(LoginRestriction(target) is {} blocked){characterTravelStatus=blocked;return false;}
-        var slot=CurrentLoginServiceAccount();
         if(slot is <0 or >15||assignedLogin!=null)return false;
         var now=DateTimeOffset.UtcNow;
         assignedLogin=new(target,0,slot,config.PairingKey,LastLoginWorld(target),now.AddMinutes(5))
@@ -366,7 +367,7 @@ public sealed partial class Plugin
                 return;
             }
             if(Player.ContentId.ToString()!=run.Target.ContentId)throw new InvalidOperationException("An unexpected character logged in.");
-            if(assignedLoginConfirmed && deliverySwitchRequested && deliveryRun.Length>0 &&
+            if(assignedLoginConfirmed && deliverySwitchRequested && deliveryRun.Length>0 && run.DeliveryOwner==deliveryRun &&
                deliveryRun==roundBoard && deliveryPairing==run.Pairing && run.ServiceAccount==roundServiceSlot)
                 roundLoginProof=new(deliveryRun,activeRoundLeg,run.ServiceAccount,run.Target.Id,run.Target.ContentId);
             characterTravelStatus="Logged in as "+run.Target.Name+".";

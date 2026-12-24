@@ -20,8 +20,8 @@ public sealed partial class Plugin
         if(nativeWorldTrip?.Owner=="delivery" ||
            (deliveryTrip.Length>0 && goSeeHomeTrip is {} home && nativeWorldTrip is { Owner:"estate" } trip &&
             trip.Character==home.Actor && trip.Destination==home.World))StopNativeWorldTravel(reason);
-        CancelAssignedLogin(reason);
-        if(itemTrade.Running)StopItemTrade(reason);
+        CancelDeliveryLogin(reason);
+        if(itemTrade.Running && itemTrade.DeliveryOwned)StopItemTrade(reason);
         if(deliveryTrip.Length>0||deliveryReturning){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing(reason);}
         deliveryRun=deliveryTrip=deliveryTrade=deliveryResumeGarden="";deliveryReturning=false;
         deliveryNotice="Local delivery stopped. The partner will pause when this client stops reporting.";

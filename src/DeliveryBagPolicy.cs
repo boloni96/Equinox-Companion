@@ -134,6 +134,35 @@ internal readonly record struct DeliverySupplyTotal(long Needed, long Maximum, i
     }
 }
 
+// A reconnect belongs to one side of one attempt. Either account can be the
+// carrier after a relay. Never infer the character from the original source.
+internal sealed record DeliveryReconnectKey(string Session,int Index,string Leg,int Attempt,
+    string Account,int Slot,string Character,string ContentId,bool Sending)
+{
+    internal static string Target(string account,string fromAccount,string from,string toAccount,string to) =>
+        account.Length==0 || fromAccount==toAccount ? "" :
+        account==fromAccount ? from : account==toAccount ? to : "";
+
+    internal bool MatchesLogin(string account,int slot,string character,string contentId) =>
+        Slot is >=0 and <=15 && slot==Slot && account==Account && Character==character &&
+        ContentId.Length>0 && ContentId==contentId;
+
+    internal static bool NeedsReview(bool started,int attempt,int receipts) =>
+        started || attempt!=0 || receipts!=0;
+
+    // A queue, loading screen or manual login must never lead to a second
+    // login request. Do not log out a new character who arrived after the click.
+    internal DeliveryLoginStep Next(bool busy,bool requested,string source,string current) =>
+        busy ? DeliveryLoginStep.Wait :
+        current==ContentId ? DeliveryLoginStep.Verify :
+        requested || source!=current ? DeliveryLoginStep.Changed : DeliveryLoginStep.Login;
+
+    internal static bool CanCancelLogin(string delivery,string owner) =>
+        delivery.Length>0 && owner==delivery;
+}
+
+internal enum DeliveryLoginStep { Wait, Login, Changed, Verify }
+
 // A change of character may give the client a different observed account key.
 // Keep the original server reservation and require proof of this exact assigned login.
 internal sealed record DeliveryLoginProof(string Session, int Leg, int Slot, string Recipient, string ContentId)

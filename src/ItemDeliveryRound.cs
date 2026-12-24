@@ -596,6 +596,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped($"{DeliveryCharacter(s.Plan.Source)?.Name} → {DeliveryCharacter(s.Plan.SecondCarrier)?.Name} · {stage} · {RoundAccountName(s.Plan.AccountKeys[0])} → {RoundAccountName(s.Plan.AccountKeys[1])} → {RoundAccountName(s.Plan.AccountKeys[0])}");
         }else ImGui.TextWrapped($"{DeliveryCharacter(s.Plan.Source)?.Name} · {RoundAccountName(s.Plan.AccountKeys[0])} → {RoundAccountName(s.Plan.AccountKeys[1])}");
         ImGui.TextUnformatted($"{s.Index}/{s.Plan.Legs.Length} done · " + (s.Members.Count < 2 && !s.Stopped ? "Waiting for second client" : s.Status));
+        DrawDeliveryRecovery(s);
         RefreshRoundStock();
         var active=s.Plan.Legs.ElementAtOrDefault(s.Index);
         var labelKey=(s.Id,s.Index,active?.Checked??false,active?.Attempt??0,roundStockRefresh);
@@ -660,50 +661,43 @@ public sealed partial class Plugin
         if (s.Members.ContainsKey(deliveryClientId))
         {
             if(ImGui.Button("Stop delivery"))DeliveryPost(new{type="stop",id=s.Id,revision=s.Revision,clientId=deliveryClientId});
-            if(s.Paused && s.Index<s.Plan.Legs.Length && ImGui.Button("Reconcile bags & resume"))
-                ReconcileRound(s,true);
         }
         ImGui.EndDisabled();
     }
 
     private int roundLoginRecoveryLeg=-1;
-    private bool RecoverRoundLogin(DeliverySession s,DateTimeOffset now)
+    private void RecoverRoundLogin(DeliverySession s,DateTimeOffset now)
     {
         if(!s.Plan.Round || !s.Plan.Supply || s.Stopped || activeRoundLeg!=s.Index ||
-           deliveryTrade.Length>0 || deliveryTrip.Length>0 || itemTrade.Running ||
+           deliveryTrade.Length>0 || deliveryTrip.Length>0 || itemTrade.Running || assignedLogin!=null || titleLoginProbe.Active ||
            s.Plan.Legs.ElementAtOrDefault(s.Index) is not {} leg ||
            !DeliveryLoginProof.BetweenStops(s.Index,s.Reason,leg.Checked,leg.Started,leg.Attempt,
-               leg.Armed.Count,leg.Baseline.Count,leg.Receipts.Count))return false;
-        // Keep an already confirmed login alive. No trading or travel runs while paused.
-        if(assignedLogin is {} login)
-            return deliverySwitchRequested && login.Target.Id==leg.To && login.Pairing==deliveryPairing && login.ServiceAccount==roundServiceSlot;
+               leg.Armed.Count,leg.Baseline.Count,leg.Receipts.Count))return;
         if(!s.Paused || now<deliveryTick || roundLoginRecoveryLeg==s.Index ||
-           s.Resumed?.GetValueOrDefault(deliveryClientId)==true)return true;
+           s.Resumed?.GetValueOrDefault(deliveryClientId)==true)return;
         deliveryTick=now.AddSeconds(1);
         bool Present(string account,string id)=>DeliveryCharacter(id) is {} character &&
             s.Members.Values.Any(m=>m.AccountKey==account && m.CharacterId==id && m.ContentId==character.ContentId &&
                 m.ContentId.Length>0 && now-m.Seen<TimeSpan.FromSeconds(15));
         if(s.Members.Count!=2 || !Present(leg.FromAccount,leg.From) || !Present(leg.ToAccount,leg.To)){
-            deliveryNotice="Waiting for both assigned characters to reconnect after login.";return true;
+            deliveryNotice="Waiting for both assigned characters to reconnect after login.";return;
         }
         // Each client independently submits fresh bags once. Journal still requires both.
         if(ReconcileRound(s,true))roundLoginRecoveryLeg=s.Index;
-        return true;
     }
 
     private bool ReconcileRound(DeliverySession s,bool retry)
     {
         var leg=s.Plan.Legs[s.Index];
-        var expected=deliveryAccount==leg.FromAccount?leg.From:leg.To;
-        if(s.Id!=deliveryRun || config.PairingKey!=deliveryPairing || s.Stopped || !s.Paused || DeliveryWriting ||
-           !s.Members.TryGetValue(deliveryClientId,out var member) || member.AccountKey!=deliveryAccount ||
-           member.Fingerprint!=roundFingerprint || RoundAccount(expected)!=deliveryAccount ||
-           !Player.IsLoaded || CurrentSharedCharacter() is not {} loaded || loaded.Id!=expected ||
-           loaded.ContentId!=Player.ContentId.ToString() || CurrentDeliveryAccount()!=deliveryAccount ||
-           assignedLogin!=null || itemTrade.Running || NavigationArrivalPending(DateTimeOffset.UtcNow)){
+        var now=DateTimeOffset.UtcNow;
+        if(RecoveryTarget(s) is not {} key || !s.Paused || DeliveryWriting || DeliveryDisconnected(now) ||
+           !s.Members.TryGetValue(deliveryClientId,out var member) || !Player.IsLoaded ||
+           CurrentSharedCharacter() is not {} loaded || loaded.ContentId!=Player.ContentId.ToString() ||
+           !key.MatchesLogin(CurrentDeliveryAccount(),CurrentLoginServiceAccount(),loaded.Id,loaded.ContentId) ||
+           assignedLogin!=null || TraderRunning || NavigationArrivalPending(now)){
             deliveryNotice="Wait for the assigned character and service account to be verified before reconciling.";return false;
         }
-        if(DeliveryLoginProof.PendingIdentity(member.CharacterId,member.ContentId,expected,loaded.ContentId)){
+        if(DeliveryLoginProof.PendingIdentity(member.CharacterId,member.ContentId,key.Character,loaded.ContentId)){
             deliveryNotice="Updating the assigned character in Journal before reconciling.";return false;
         }
         if(!RoundServiceVerified(s,leg,loaded,RememberLoadedLoginAccount())){
@@ -711,6 +705,7 @@ public sealed partial class Plugin
         }
         try{
             var counts=DeliveryCounts(leg);
+            deliverySwitchRequested=false;
             deliveryActionDeadline=DateTimeOffset.UtcNow.AddMinutes(15);
             deliveryReconcile=(s.Id,leg.Id,leg.Attempt,s.Reason,retry && !leg.Started);
             DeliveryPost(new{type="reconcile",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,counts});
@@ -745,6 +740,7 @@ public sealed partial class Plugin
             kitDraft=null;
         }
         roundBoard=deliveryRun=deliverySelected=s.Id;
+        deliveryRecovery=null;
         roundObservedFingerprint=roundFingerprint;
         roundCarrierArrival=null;
         roundLoginProof=null;

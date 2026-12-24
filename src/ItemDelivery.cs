@@ -106,12 +106,20 @@ public sealed partial class Plugin
                 var c=CurrentSharedCharacter();if(c==null||CurrentDeliveryAccount()!=deliveryAccount)deliveryNotice="Log in on the selected account first; no account number is guessed.";
                 else if(!config.EnableGilTrader)deliveryNotice="Enable Gil & Item Trader before starting delivery.";
                 else if(TraderRunning||retrievalRun.Running||organizeRunning||chestRunning||followSession.Armed)deliveryNotice="Finish or stop other trading, storage and follow actions first.";
-                else {deliveryRun=session.Id;deliveryPairing=config.PairingKey;deliveryTrip=deliveryTrade="";deliverySwitchRequested=false;deliveryMustReconcile=deliveryReturning=false;deliveryActionDeadline=DateTimeOffset.UtcNow.AddMinutes(15);if(gardenTendRoute!=null){deliveryResumeGarden=gardenTendBoard;StopTendAdventure("Paused for item delivery.");}DeliveryPost(new{type="join",id=session.Id,revision=session.Revision,clientId=deliveryClientId,accountKey=deliveryAccount,fingerprint=RememberLoadedLoginAccount(),characterId=c.Id,contentId=c.ContentId});}
+                else try{
+                    CheckRoundClient();
+                    roundObservedFingerprint=roundFingerprint;
+                    deliveryRun=session.Id;deliveryTrip=deliveryTrade="";deliverySwitchRequested=false;
+                    deliveryMustReconcile=deliveryReturning=false;deliveryRecovery=null;
+                    deliveryActionDeadline=DateTimeOffset.UtcNow.AddMinutes(15);
+                    if(gardenTendRoute!=null){deliveryResumeGarden=gardenTendBoard;StopTendAdventure("Paused for item delivery.");}
+                    DeliveryPost(new{type="join",id=session.Id,revision=session.Revision,clientId=deliveryClientId,accountKey=deliveryAccount,fingerprint=roundFingerprint,characterId=c.Id,contentId=c.ContentId});
+                }catch(InvalidOperationException e){deliveryNotice=e.Message;}
             }
             ImGui.EndDisabled();
             ImGui.SameLine();if(ImGui.Button("Stop both clients"))DeliveryPost(new{type="stop",id=session.Id,revision=session.Revision,clientId=deliveryClientId});
-            if(session.Paused&&ImGui.Button("Reconcile bags & resume")){try{deliverySwitchRequested=false;deliveryActionDeadline=DateTimeOffset.UtcNow.AddMinutes(15);DeliveryPost(new{type="reconcile",id=session.Id,revision=session.Revision,clientId=deliveryClientId,legId=session.Plan.Legs[session.Index].Id,counts=DeliveryCounts(session.Plan.Legs[session.Index])});}catch(Exception e){deliveryNotice=e.Message;}}
             ImGui.EndDisabled();
+            DrawDeliveryRecovery(session);
             if(session.Index<session.Plan.Legs.Length){var leg=session.Plan.Legs[session.Index];ImGui.Separator();ImGui.TextWrapped($"Handoff {session.Index+1}/{session.Plan.Legs.Length}: {DeliveryCharacter(leg.From)?.Name} → {DeliveryCharacter(leg.To)?.Name}\nMeet: {leg.Meeting.Name} · {leg.Meeting.World} · {leg.Meeting.District} W{leg.Meeting.Ward} P{leg.Meeting.Plot}");
                 foreach(var item in leg.Items)ImGui.TextUnformatted($"{item.Quantity} × {SearchItemName(item.ItemId)}");}
         }
@@ -133,7 +141,12 @@ public sealed partial class Plugin
     }
     private void DeliveryPost(object body){if(DeliveryWriting)return;deliveryReading=false;deliveryRequest=DeliveryRequest(body,config.PairingKey);deliveryPoll=DateTimeOffset.UtcNow.AddSeconds(1);}
     private Dictionary<string,int> DeliveryCounts(DeliveryLeg leg){var counts=ItemTradePlan.BagCounts(ReadItemTradeBags());return (leg.TopUp ? leg.Requested??leg.Items : leg.Items).ToDictionary(i=>i.ItemId+":"+i.Hq.ToString().ToLowerInvariant(),i=>counts.GetValueOrDefault(new(i.ItemId,i.Hq)));}
-    private void PauseItemDelivery(DeliverySession s,string reason){ResetRoundApproach();CancelAssignedLogin(reason);if(itemTrade.Running)StopItemTrade(reason);try{if(deliveryTrip.Length>0)Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}deliveryMustReconcile=true;deliveryTrip=deliveryTrade="";deliveryNotice=reason;DeliveryPost(new{type="pause",id=s.Id,revision=s.Revision,clientId=deliveryClientId,reason});}
+    private void PauseItemDelivery(DeliverySession s,string reason)
+    {
+        HoldDeliveryWork(reason);
+        deliveryMustReconcile=true;deliveryNotice=reason;
+        DeliveryPost(new{type="pause",id=s.Id,revision=s.Revision,clientId=deliveryClientId,reason});
+    }
     private void UpdateItemDelivery(DateTimeOffset now)
     {
         if(deliveryRequest?.IsCompleted==true){var reply=deliveryRequest.IsCompletedSuccessfully?deliveryRequest.Result:new DeliveryReply(null,null,"Delivery request failed.");bool wasReading=deliveryReading;deliveryRequest=null;deliveryReading=false;
@@ -167,8 +180,17 @@ public sealed partial class Plugin
         }
         if(deliveryRun!=deliveryRevisionRefresh || config.PairingKey!=deliveryPairing)deliveryRevisionRefresh="";
         if(deliveryReconcile?.Session!=deliveryRun || config.PairingKey!=deliveryPairing)deliveryReconcile=null;
-        if(deliveryRun.Length>0&&config.PairingKey!=deliveryPairing){ResetRoundApproach();if(itemTrade.Running)StopItemTrade("Pairing changed.");deliveryRun="";deliveryNotice="Delivery stopped: pairing changed.";return;}
-        if(deliveryRun.Length>0&&!deliveryReturning&&deliveryLastContact!=default&&now-deliveryLastContact>TimeSpan.FromSeconds(15)){ResetRoundApproach();deliveryMustReconcile=true;CancelAssignedLogin("Delivery connection lost.");if(itemTrade.Running)StopItemTrade("Delivery connection lost.");if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");deliveryTrip="";}deliveryNotice="Connection lost · delivery paused until both clients reconcile.";}
+        if(deliveryRun.Length>0&&config.PairingKey!=deliveryPairing){HoldDeliveryWork("Pairing changed.");CancelDeliveryLogin("Pairing changed.");deliveryRun="";deliveryNotice="Delivery stopped: pairing changed.";return;}
+        if(DeliveryDisconnected(now)){
+            HoldDeliveryWork("Delivery connection lost.");
+            deliveryMustReconcile=true;
+            deliveryNotice="Connection lost · waiting for Journal. You can still log in.";
+            // Read the current stop before posting a pause or using either bag snapshot.
+            if(deliveryRequest==null && now>=deliveryPoll){
+                deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);deliveryPoll=now.AddSeconds(2);
+            }
+            return;
+        }
         UpdateMenuDelivery(now);
         if(deliveryRequest!=null||config.PairingKey.Length!=64)return;
         if(deliveryRevisionRefresh.Length>0){
@@ -178,13 +200,13 @@ public sealed partial class Plugin
 
         var session=deliverySessions.FirstOrDefault(s=>s.Id==deliveryRun);
         if(session!=null&&!session.Members.ContainsKey(deliveryClientId)){
-            ResetRoundApproach();CancelAssignedLogin("Delivery client reservation is no longer active.");if(itemTrade.Running)StopItemTrade("Delivery client reservation is no longer active.");
+            ResetRoundApproach();CancelDeliveryLogin("Delivery client reservation is no longer active.");if(itemTrade.Running && itemTrade.DeliveryOwned)StopItemTrade("Delivery client reservation is no longer active.");
             if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");}
             deliveryRun=deliveryTrip=deliveryTrade="";deliveryNotice="Join this delivery again to verify this client's account.";return;
         }
         if(session!=null&&session.Members.TryGetValue(deliveryClientId,out var member)){
-            if(session.Status is "stopped" or "complete"){ResetRoundApproach();CancelAssignedLogin("Delivery ended.");
-                if(itemTrade.Running)StopItemTrade("Delivery ended.");
+            if(session.Status is "stopped" or "complete"){ResetRoundApproach();CancelDeliveryLogin("Delivery ended.");
+                if(itemTrade.Running && itemTrade.DeliveryOwned)StopItemTrade("Delivery ended.");
                 if(session.Plan.Round && session.Stopped && deliveryTrip.Length>0)StopNativeHousing("Delivery stopped.");
                 if(session.Plan.Round)deliveryNotice=session.Status=="complete"?"All deliveries confirmed.":"Delivery stopped.";
 
@@ -203,6 +225,11 @@ public sealed partial class Plugin
                 if(session.Status=="complete"&&deliveryResumeGarden.Length>0){var board=adventureBoards.FirstOrDefault(b=>b.Id==deliveryResumeGarden);deliveryResumeGarden="";if(board!=null)StartTendAdventure(board);}return;
             }
 
+            if(deliveryRecovery is {} recovery && recovery.Key!=RecoveryTarget(session)){
+                if(recovery.Requested)CancelDeliveryLogin("The assigned delivery stop changed.");
+                deliveryRecovery=null;
+                deliveryNotice="The handoff changed. Check the current assignment.";
+            }
             if(deliveryMustReconcile){if(session.Paused || session.Status=="paused")deliveryMustReconcile=false;else{PauseItemDelivery(session,"Reconcile both inventories before resuming.");return;}}
             if(now>=deliveryHeartbeat || session.Plan.Round && now>=deliveryIdentityCheck){
                 var c=CurrentSharedCharacter();
@@ -217,11 +244,15 @@ public sealed partial class Plugin
                     return;
                 }
             }
-            if(session.Status=="paused"){
-                if(RecoverRoundLogin(session,now))return;
-                ResetRoundApproach();CancelAssignedLogin("Delivery paused.");if(itemTrade.Running)StopItemTrade("Delivery partner paused or disconnected.");if(deliveryTrip.Length>0){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");}deliveryTrip=deliveryTrade="";return;
-            }
-            if(session.Status is "ready" or "trading"){
+            if(session.Paused || session.Status=="paused"){
+                HoldDeliveryWork("Delivery partner paused or disconnected.");
+                // Time spent waiting for the other client is not travel time.
+                deliveryActionDeadline=now.AddMinutes(15);
+                if(deliveryRecovery!=null)UpdateDeliveryRecovery(session,now);
+                else RecoverRoundLogin(session,now);
+                if(deliveryRequest!=null)return;
+            }else if(session.Status is "ready" or "trading"){
+                deliveryRecovery=null;
                 try{if(now>=deliveryTick){deliveryTick=now.AddMilliseconds(500);TickItemDelivery(session,member,now);}}catch(Exception e){PauseItemDelivery(session,e.Message);}if(deliveryRequest!=null)return;
             }
         }
@@ -323,7 +354,12 @@ public sealed partial class Plugin
             if(deliverySwitchRequested){if(assignedLogin==null&&assignedLoginError.Length>0)throw new InvalidOperationException(assignedLoginError);return;}
             if(itemTrade.Running)throw new InvalidOperationException("Finish the active trade before switching characters.");
             if(s.Plan.Round && !HasRecentWorldStatus(now)){deliveryNotice=WorldStatusWait(now);return;}
-            var target=DeliveryCharacter(cid)??throw new InvalidOperationException("Assigned character is missing.");if(!StartAssignedCharacterSwitch(target))throw new InvalidOperationException(characterTravelStatus);if(characterSwitchTarget?.Id!=cid)throw new InvalidOperationException(characterTravelStatus);deliverySwitchRequested=true;return;
+            if(assignedLogin!=null || titleLoginProbe.Active){deliveryNotice=characterTravelStatus;return;}
+            var target=DeliveryCharacter(cid)??throw new InvalidOperationException("Assigned character is missing.");
+            if(!StartAssignedCharacterSwitch(target) || characterSwitchTarget?.Id!=cid || assignedLogin==null)
+                throw new InvalidOperationException(characterTravelStatus);
+            assignedLogin.DeliveryOwner=s.Id;
+            deliverySwitchRequested=true;return;
         }
         deliverySwitchRequested=false;
         var trip=s.Id+":"+s.Index;var trade=trip+":"+leg.Attempt;

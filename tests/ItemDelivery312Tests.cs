@@ -5,6 +5,37 @@ internal static class ItemDelivery312Tests
  [ModuleInitializer] internal static void Run(){
   void Check(bool ok,string why){if(!ok)throw new Exception("Delivery: "+why);}
   var now=DateTimeOffset.Parse("2026-10-30T00:00:00Z");
+  Check(DeliveryReconnectKey.Target("alt","alt","Sirhere","main","Esmeralda")=="Sirhere" &&
+        DeliveryReconnectKey.Target("main","alt","Sirhere","main","Esmeralda")=="Esmeralda" &&
+        DeliveryReconnectKey.Target("alt","main","first","alt","second")=="second" &&
+        DeliveryReconnectKey.Target("other","main","first","alt","second")=="" &&
+        DeliveryReconnectKey.Target("main","main","first","main","second")=="","reconnect follows the current carrier and recipient across a relay");
+  var reconnect=new DeliveryReconnectKey("round",2,"leg-2",0,"alt",1,"Sirhere","100",true);
+  Check(reconnect.MatchesLogin("alt",1,"Sirhere","100") &&
+        !reconnect.MatchesLogin("main",1,"Sirhere","100") &&
+        !reconnect.MatchesLogin("alt",0,"Sirhere","100") &&
+        !reconnect.MatchesLogin("alt",1,"Esmeralda","100") &&
+        !reconnect.MatchesLogin("alt",1,"Sirhere","101") &&
+        reconnect!=(reconnect with{Index=1}) && reconnect!=(reconnect with{Leg="other"}) &&
+        reconnect!=(reconnect with{Attempt=1}) && reconnect!=(reconnect with{Session="other"}) &&
+        reconnect!=(reconnect with{Sending=false}),"a reconnect cannot follow a different assignment");
+  Check(reconnect.Next(false,false,"","")==DeliveryLoginStep.Login &&
+        reconnect.Next(true,true,"","")==DeliveryLoginStep.Wait &&
+        reconnect.Next(true,true,"","100")==DeliveryLoginStep.Wait &&
+        reconnect.Next(false,true,"","100")==DeliveryLoginStep.Verify &&
+        reconnect.Next(false,false,"","100")==DeliveryLoginStep.Verify &&
+        reconnect.Next(false,true,"","")==DeliveryLoginStep.Changed &&
+        reconnect.Next(false,false,"","200")==DeliveryLoginStep.Changed &&
+        reconnect.Next(false,false,"200","200")==DeliveryLoginStep.Login,
+        "preserve queue and manual login without a second attempt or unintended logout");
+  Check(!DeliveryReconnectKey.CanCancelLogin("round","") &&
+        !DeliveryReconnectKey.CanCancelLogin("round","other") &&
+        !DeliveryReconnectKey.CanCancelLogin("","") &&
+        DeliveryReconnectKey.CanCancelLogin("round","round"),"stopping a delivery leaves other logins alone");
+  Check(!DeliveryReconnectKey.NeedsReview(false,0,0) && DeliveryReconnectKey.NeedsReview(true,0,0) &&
+        DeliveryReconnectKey.NeedsReview(false,1,0) && DeliveryReconnectKey.NeedsReview(false,0,1),
+        "require explicit bag review for started trades, retries and receipts");
+  Console.WriteLine("PASS delivery reconnect on the active leg, login isolation, queue, service slot and reconciliation");
   var route=new DeliveryCarrierRoute("round",3,0,42,410,404);
   var home=route.Arrive(42,410,410,NativeTravelStage.Login,true,true);
   var destination=home?.Arrive(42,410,404,NativeTravelStage.WorldQueue,true,false);
