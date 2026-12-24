@@ -25,6 +25,24 @@ internal static class SubmarineProgression
     internal static Choice ThreePlusOne=>new(0,0);
     internal static Choice TwoPlusTwo(long start)=>new(0,0,true,true,start);
 
+    internal static bool HasCompany(string? id)=>!string.IsNullOrWhiteSpace(id) && id!="0";
+    internal static IEnumerable<string> Companies(IEnumerable<string> observed,IEnumerable<string> cached)=>
+        observed.Union(cached,StringComparer.Ordinal).Where(HasCompany);
+
+    // Selecting the current strategy through another character must keep the
+    // weekly clock, the pinned slot, and both of the company's overrides.
+    internal static int StrategyIndex(Choice? choice)=>choice==null?0:choice.Value.Weekly?2:1;
+    internal static Choice? SelectStrategy(Choice? current,int index,long now)
+    {
+        if(StrategyIndex(current)==index)return current;
+        return index switch {
+            0=>null,
+            1=>ThreePlusOne,
+            2 when now>0=>TwoPlusTwo(now),
+            _=>current
+        };
+    }
+
     // Use the existing paired preset channel in a separate namespace from numeric FC IDs.
     // An empty choice means "first eligible". Off is an explicit, synchronizable disable.
     internal static string Key(string fc)=>"@3+1/"+fc;
@@ -90,9 +108,9 @@ internal static class SubmarineProgression
     internal static bool FixedFarm(string mode)=>mode==Best || Routes.Any(r=>
         mode=="Preset · Fight Club · "+r.Route || mode=="Plan · Fight Club · "+r.Route);
 
-    internal static string Role(IReadOnlyList<Boat> fleet,Choice settings,Boat vessel,int cap,long now)
+    internal static string Role(IReadOnlyList<Boat> fleet,Choice? strategy,Boat vessel,int cap,long now)
     {
-        if(!Leveling(vessel.Mode))return vessel.Mode;
+        if(strategy is not {} settings || !Leveling(vessel.Mode))return vessel.Mode;
         var farm=settings.BestGil?Best:OJ;
         if(!settings.Weekly){
             var chosen=Pick(fleet,settings);

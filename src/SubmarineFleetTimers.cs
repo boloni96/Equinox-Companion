@@ -13,8 +13,7 @@ public sealed partial class Plugin
         var members=(view.Roster?.People??[]).SelectMany(p=>p.Characters.Where(c=>c.FcMember!=false)
             .Select(c=>(c.FcId,c.World))).ToLookup(c=>c.FcId);
         var rows=new List<FleetTimerRow>();
-        foreach(var fc in index.Direct.Keys.Union(index.CompanyCaches.Keys)){
-            if(string.IsNullOrWhiteSpace(fc)||fc=="0")continue;
+        foreach(var fc in SubmarineProgression.Companies(index.Direct.Keys,index.CompanyCaches.Keys)){
             index.Direct.TryGetValue(fc,out var direct);
             index.CompanyCaches.TryGetValue(fc,out var cache);
             var recorded=index.RecordedTimers(fc,_=>true,now);

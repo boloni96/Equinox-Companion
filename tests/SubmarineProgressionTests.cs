@@ -56,6 +56,40 @@ internal static class SubmarineProgressionTests
         CheckUpgradeAdvice();
         CheckAutoGil();
         CheckWeekly();
+        CheckCompanyStrategies();
+    }
+
+    private static void CheckCompanyStrategies()
+    {
+        const long start=1800000000;
+        var ids=P.Companies(["42","42","","0","52"],["52","42","62"," "]).ToArray();
+        Check(ids.SequenceEqual(new[]{"42","52","62"}),"Count each observed or cached FC once, including shared fleets");
+        var pinned=P.ThreePlusOne with{Slot=2,Registration=300,BestGil=false,OneUnlocker=true};
+        var weekly=P.TwoPlusTwo(start) with{BestGil=false,OneUnlocker=false};
+        var orders=new Dictionary<string,string>{
+            [P.Key("42")]=P.Encode(weekly),[P.Key("52")]=P.Encode(pinned),
+            ["42/Example"]=P.Best,["52/Example"]="Level up"
+        };
+        P.Choice? Read(string id)=>P.Decode(orders.GetValueOrDefault(P.Key(id)));
+        void Choose(string id,int index){
+            var setting=P.SelectStrategy(Read(id),index,start+P.Week);
+            orders[P.Key(id)]=setting is {} value?P.Encode(value):"Off";
+        }
+        Choose("42",2);
+        Choose("52",1);
+        Check(Read("42")==weekly && Read("52")==pinned,"Reopening through another member preserves the rotation date, pin and options");
+        Choose("52",2);
+        Check(Read("52")==P.TwoPlusTwo(start+P.Week) && Read("42")==weekly,"Changing a different FC starts its own clock");
+        Choose("42",0);
+        Check(Read("42")==null && Read("52")==P.TwoPlusTwo(start+P.Week) &&
+            orders["42/Example"]==P.Best && orders["52/Example"]=="Level up","Turning off one FC leaves the other FC and all saved voyages alone");
+        P.Boat[] fleet=[new(0,1,90,"Level up + unlock",true),new(3,2,65,"Level up",false)];
+        Check(P.Role(fleet,Read("42"),fleet[0],145,start)==fleet[0].Mode,"Off cannot forecast a temporary farmer");
+        Choose("42",1);
+        Check(P.Role(fleet,Read("42"),fleet[0],145,start)==P.Best &&
+            P.Role(fleet,Read("42"),fleet[1],145,start)==fleet[1].Mode,"One FC choice applies to all slots in the crew");
+        var fixedCrew=fleet.Select(b=>b with{Mode=P.Best}).ToArray();
+        Check(fixedCrew.All(b=>P.Role(fixedCrew,Read("52"),b,145,start+P.Week)==P.Best),"Explicit BEST voyages stay fixed in weekly mode");
     }
 
     private static void CheckUpgradeAdvice()

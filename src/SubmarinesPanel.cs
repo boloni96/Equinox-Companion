@@ -272,6 +272,11 @@ public sealed partial class Plugin
                             ImGui.Dummy(new System.Numerics.Vector2(fcIconSize));ImGui.SameLine();
                             ImGui.TextWrapped(fcName+" · FC fleet");
                             if(ImGui.IsItemHovered())ImGui.SetTooltip(observed is not null?"Workshop observed "+DisplayTime.Local(observed.At):cache is not null?"Cache imported "+DisplayTime.Local(cache.ImportedAt)+"; game observation time unknown.":"No workshop observation.");
+                            if(c.FcMember!=false && SubmarineProgression.HasCompany(c.FcId) && (observed!=null || cache?.Data.FcId==c.FcId)){
+                                ImGui.TextUnformatted("FC strategy");
+                                SameLineIfFits(ImGui.GetFontSize()*9+ButtonWidth("Details"));
+                                DrawFcStrategyControls(view,c.FcId,fcName,c.World,now);
+                            }
                             var knownSlots=observed?.Slots??cache?.Data.Slots;
                             var registered=observed?.Submarines.Length??cache?.Data.Submarines.Length??0;
                             ImGui.TextDisabled($"{registered}/{knownSlots?.ToString()??"?"} registered");
@@ -346,6 +351,11 @@ public sealed partial class Plugin
         if(ImGui.BeginTabItem("All Submarines###submarine-all-vessels")){
             if(!showShortcut)DrawSubmarineHeaderControls();
             DrawSubmarineRoster(view,now);
+            ImGui.EndTabItem();
+        }
+        if(ImGui.BeginTabItem("FC strategies###submarine-fc-strategies")){
+            if(!showShortcut)DrawSubmarineHeaderControls();
+            DrawFcStrategies(view,now);
             ImGui.EndTabItem();
         }
         if(direct.Values.Any(v=>!represented.Contains(v.FcId))&&ImGui.BeginTabItem("Other fleets###submarine-unassigned")){
