@@ -28,9 +28,22 @@ internal static class WorkshopFrameTests
         Check(!extras.AnotherPass && extras.Missing is [{Quantity:3}] && extras.Trades is [{Bound:true}] &&
             extras.Pulls is [{Holder:52,Bound:true}],"bound-only recycling ignores existing tokens and skips tradeable copies");
         var plain=WorkshopFrames.Allocate([new(bow,3)],[new(1,bow.Normal,2)],false,false);
+        var shared=WorkshopFrames.Allocate([new(bow,1)],[new(1,bow.Normal,1,true),new(1,bow.Normal,1)],true,true);
+        Check(shared.Trades is [{Bound:true}] && shared.Pulls is [{Holder:1,Bound:true,Quantity:1}],
+            "a bound part from shared storage never authorizes an unbound copy");
+        var personal=WorkshopFrames.Allocate([new(bow,2)],[new(0,bow.Normal,1),new(1,bow.Normal,2,true),new(42,bow.Normal,2,true)],true,false);
+        Check(personal.Pulls is [{Holder:42,Bound:true,Quantity:2}] && personal.Park[bow.Normal]==1,
+            "prefer personal bound copies to shared ones and protect saleable duplicates");
         Check(plain.Trades is [{Quantity:2,Bound:false}] && plain.Pulls is [{Holder:1,Quantity:2}] &&
             plain.Missing is [{Quantity:1}],"only missing normals should be made");
         var isolated=new FrameCost(stern,1,true);
+        FrameDemand[] recycle=[new(stern,2),new(bow,1)];
+        var received=new Dictionary<uint,int>{{stern.Modified,1}};
+        Check(WorkshopFrames.BoundInBags(recycle,received,_=>(1,1)) &&
+            !WorkshopFrames.BoundInBags(recycle,received,_=>(2,1)) &&
+            !WorkshopFrames.BoundInBags(recycle,received,id=>id==bow.Normal?(1,0):(1,1)) &&
+            !WorkshopFrames.BoundInBags(recycle,new Dictionary<uint,int>(),_=>(1,1)),
+            "skip storage only when all remaining bound originals are already isolated in bags");
         Check(!WorkshopFrames.Isolated(isolated,2,1) && !WorkshopFrames.Isolated(isolated with{Bound=false},2,1) &&
             WorkshopFrames.Confirmed(isolated,2,2,0,1,1,1) &&
             !WorkshopFrames.Confirmed(isolated,2,2,0,1,1,0) &&

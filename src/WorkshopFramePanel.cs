@@ -24,7 +24,7 @@ public sealed partial class Plugin
     private SpareRow[] spareRows=[];
     private ulong spareOwner;
     private string spareError="";
-    private bool spareBoundOnly=true;
+    private bool spareBoundOnly=true,spareIncludeChest;
     private readonly Dictionary<uint,int> spareSelection=new();
 
     private void ReadSparePreview()
@@ -51,7 +51,7 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered())ImGui.SetTooltip("On Start / resume the queue withdraws existing frames, exchanges loose originals and makes missing originals. Uses loose bound copies before tradeable copies, including FC chest stock. Enables material withdrawals for this queue.");
         SameLineIfFits(ButtonWidth("Spare parts → frames…"));
         if(ImGui.Button("Spare parts → frames…")){
-            spareBoundOnly=true;ReadSparePreview();ImGui.OpenPopup("Spare parts → frames");
+            spareBoundOnly=true;spareIncludeChest=false;ReadSparePreview();ImGui.OpenPopup("Spare parts → frames");
         }
         ImGui.EndDisabled();
         ImGui.SetNextWindowSize(new Vector2(675,495),ImGuiCond.Appearing);
@@ -59,11 +59,14 @@ public sealed partial class Plugin
         try{
             if(!Player.IsLoaded || spareOwner!=Player.ContentId){ImGui.CloseCurrentPopup();return;}
             ImGui.TextWrapped("Each exchange consumes one loose normal part. Mounted parts are excluded. The trip uses your FC estate teleport. Only confirmed exchanges can add a modified project.");
-            ImGui.TextWrapped("Stored counts are estimates. The run checks every accessible retainer and FC chest tab. Mixed copies are separated on a personal retainer.");
+            ImGui.TextWrapped("Stored counts are estimates. Binding is checked live. Mixed copies are separated on a personal retainer and returned after the exchange.");
             if(ImGui.Checkbox("Bound only",ref spareBoundOnly))spareSelection.Clear();
             ImGui.SameLine();
+            if(ImGui.Checkbox("Include FC chest",ref spareIncludeChest))spareSelection.Clear();
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Allows recycling shared parts on FC tabs you can withdraw from. The bound filter still applies.");
+            ImGui.SameLine();
             if(ImGui.SmallButton("Select recorded spares")){
-                foreach(var r in spareRows)spareSelection[r.Recipe.Normal]=Math.Min(999,spareBoundOnly?r.Bound+r.Retainers:r.Bags+r.Retainers+r.Chest);
+                foreach(var r in spareRows)spareSelection[r.Recipe.Normal]=Math.Min(999,(spareBoundOnly?r.Bound:r.Bags)+r.Retainers+(spareIncludeChest?r.Chest:0));
             }
             ImGui.SameLine();if(ImGui.SmallButton("Clear"))spareSelection.Clear();
             ImGui.SameLine();if(ImGui.SmallButton("Refresh"))ReadSparePreview();
@@ -83,7 +86,7 @@ public sealed partial class Plugin
                 ImGui.EndTable();
             }
             ImGui.TextWrapped("¹ Bound in bags. Enter maximum quantities, even for unrecorded stock. This tool never crafts extra originals.");
-            if(!spareBoundOnly)ImGui.TextWrapped("Tradeable originals in bags, on retainers and in the FC chest may also be consumed.");
+            if(!spareBoundOnly)ImGui.TextWrapped("Tradeable originals may also be consumed after bound copies.");
             var selected=spareRows.Select(row=>new FrameDemand(row.Recipe,spareSelection.GetValueOrDefault(row.Recipe.Normal))).Where(x=>x.Quantity>0).ToArray();
             bool empty=WorkshopPolicy.Next(q)==null && q.PendingCollection==0 && q.PendingDeposit==0 && q.ReadyToCollect==0;
             ImGui.BeginDisabled(WorkshopUiBusy || selected.Length==0);
@@ -94,7 +97,7 @@ public sealed partial class Plugin
             if(!empty)ImGui.TextDisabled("Finish the current queue before starting a separate modified batch.");
             if(frames || craft){
                 try{
-                    StartSpareFrames(q,selected,spareBoundOnly,craft);
+                    StartSpareFrames(q,selected,spareBoundOnly,spareIncludeChest,craft);
                     spareSelection.Clear();ImGui.CloseCurrentPopup();
                 }catch(Exception e){spareError=e.Message;}
             }

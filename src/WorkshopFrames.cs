@@ -31,7 +31,9 @@ internal static class WorkshopFrames
         var park=new Dictionary<uint,int>();bool again=false;
         int Take(uint item,int wanted,bool bound){
             int left=wanted;
-            foreach(var s in stock.Where(s=>s.Item==item && s.Bound==bound).OrderBy(s=>s.Holder)){
+            // Prefer bags, then personal retainers, then shared stock within
+            // the same binding class. Bound shared parts still precede new ones.
+            foreach(var s in stock.Where(s=>s.Item==item && s.Bound==bound).OrderBy(s=>s.Holder==Chest?ulong.MaxValue:s.Holder)){
                 if(left==0)break;
                 int take=Math.Min(left,s.Quantity);
                 if(take>0 && s.Holder!=Bags)pulls.Add(new(s.Holder,item,take,bound));
@@ -67,6 +69,13 @@ internal static class WorkshopFrames
 
     internal static bool Isolated(FrameCost offer,int normal,int bound)=>
         offer.Quantity>0 && normal>=offer.Quantity && (offer.Bound?bound==normal:bound==0);
+    internal static bool BoundInBags(FrameDemand[] demand,IReadOnlyDictionary<uint,int> received,
+        Func<uint,(int Total,int Bound)> held)=>demand.Length>0 && demand.All(d=>{
+            int need=d.Quantity-received.GetValueOrDefault(d.Recipe.Modified);
+            if(need<=0)return true;
+            var counts=held(d.Recipe.Normal);
+            return Isolated(new(d.Recipe,need,true),counts.Total,counts.Bound);
+        });
     internal static bool Confirmed(FrameCost offer,int before,int bound,int frames,int after,int afterBound,int afterFrames)=>
         Isolated(offer,before,bound) && after==before-1 && afterBound==bound-(offer.Bound?1:0) && afterFrames==frames+1;
 

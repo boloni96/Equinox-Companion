@@ -15,7 +15,7 @@ public sealed partial class Plugin
         public readonly string House=house;
         public readonly uint World=Player.CurrentWorld.RowId;
         public readonly FrameDemand[] Demand=demand;
-        public bool Recycle,BoundOnly,Craft,ActiveProject;
+        public bool Recycle,BoundOnly,Craft,ActiveProject,IncludeChest=true;
         public FrameStep Step;
         public DateTimeOffset Deadline,ActionAt;
         public readonly List<FrameStock> Stock=[];
@@ -66,7 +66,7 @@ public sealed partial class Plugin
         retrievalRun.Running || organizeRunning || chestRunning || gearRouting || armoireRunning || craftingWithdrawalPending ||
         retainerGilRunning || gardenCareRun?.Running==true || gardenAutoPlantPlan!=null || gardenTendRoute!=null || nativeWorldTrip!=null;
 
-    private void StartSpareFrames(WorkshopQueueSave q,FrameDemand[] selected,bool boundOnly,bool craft)
+    private void StartSpareFrames(WorkshopQueueSave q,FrameDemand[] selected,bool boundOnly,bool includeChest,bool craft)
     {
         if(selected.Length==0 || craft && (WorkshopPolicy.Next(q)!=null || q.PendingDeposit!=0 || q.PendingCollection!=0 || q.ReadyToCollect!=0 ||
             q.Items.Sum(e=>e.Quantity)+selected.Sum(d=>d.Quantity)>999))
@@ -74,7 +74,7 @@ public sealed partial class Plugin
         if(ReadWorkshopPhase()!=null || VisibleFollowAddon("CompanyCraftRecipeNoteBook"))
             throw new InvalidOperationException("Close the fabrication station before recycling spare parts.");
         CheckFrameStart(q,craft);
-        var job=new FrameJob(q,FrameCompany(),WorkshopHouse(),selected){Recycle=true,BoundOnly=boundOnly,Craft=craft};
+        var job=new FrameJob(q,FrameCompany(),WorkshopHouse(),selected){Recycle=true,BoundOnly=boundOnly,IncludeChest=includeChest,Craft=craft};
         workshopRunning=true;workshopQueueRun=false;workshopActive=q;workshopSingleDelivery=false;
         framesPreparedThrough=0;frameRun=job;PauseWorkshop(true);
         FrameStage(job,FrameStep.CloseCraft,DateTimeOffset.UtcNow);
@@ -170,7 +170,11 @@ public sealed partial class Plugin
                     SelectTravelChoice(menu,quit);return;
                 }
                 j.Stock.Clear();j.Room.Clear();j.Pulls.Clear();j.Park.Clear();
-                FrameStage(j,j.BoundOnly?FrameStep.SurveyBell:FrameStep.SurveyChest,now);break;
+                // All requested bound originals are already isolated in bags.
+                // No chest, bell or other character's inventory is needed.
+                bool local=j.Recycle && WorkshopFrames.BoundInBags(j.Demand,j.Received,
+                    id=>(RetrievalHeld(id),RetrievalHeld(id,RetrievalQuality.Any,3)));
+                FrameStage(j,local?FrameStep.Plan:j.IncludeChest?FrameStep.SurveyChest:FrameStep.SurveyBell,now);break;
             case FrameStep.SurveyChest:case FrameStep.PullChest:TickFrameChest(j,now);break;
             case FrameStep.SurveyBell:case FrameStep.PullBell:case FrameStep.Restore:TickFrameBell(j,now);break;
             case FrameStep.Plan:PlanFrameStock(j,now);break;

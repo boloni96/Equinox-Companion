@@ -117,7 +117,9 @@ public sealed partial class Plugin
             foreach(var name in new[]{"SelectString","SelectIconString"}){
                 var menu=KeyboundAddon(name);if(menu==null)continue;
                 var choices=HelperChoices(menu,name).Select((s,index)=>(s,index)).Where(x=>
-                    KeyboundBuyingPolicy.MenuName(x.s) is "submersible frames" or "exchange for submersible frames" or "exchange submersible parts for frames").ToArray();
+                    KeyboundBuyingPolicy.MenuName(x.s) is "submersible frames" or "exchange for submersible frames" or "exchange submersible parts for frames"
+                        or "purchase submersible frames" or "exchange submersible parts" or "exchange submersible components"
+                        or "trade submersible parts" or "trade submersible components").ToArray();
                 if(choices.Length==1){SelectTravelChoice(menu,choices[0].index);j.ActionAt=now.AddSeconds(1);return;}
                 workshopStatus="Frames · choose Submersible Frames at the Material Supplier";
             }

@@ -86,7 +86,11 @@ public sealed partial class Plugin
         var addon=SellerAddon("FreeCompanyChest");
         if(j.Closing){
             if(addon!=null){CloseSellerAddon("FreeCompanyChest");return;}
-            j.ChestOwned=false;FrameStage(j,next,now);return;
+            j.ChestOwned=false;
+            // Fully covered by existing frames. No original will be needed.
+            if(scan && !j.Recycle && j.Demand.All(d=>RetrievalHeld(d.Recipe.Frame)+
+                j.Stock.Where(s=>s.Item==d.Recipe.Frame).Sum(s=>s.Quantity)>=d.Quantity))next=FrameStep.Plan;
+            FrameStage(j,next,now);return;
         }
         if(addon==null){
             if(j.Opened)throw new InvalidOperationException("The company chest closed unexpectedly.");
