@@ -15,6 +15,7 @@ public sealed partial class Plugin
         Restock,
         Register,
         UpgradeBridge,
+        RotateParts,
         Recover,
         Workshop,
         Panel,
@@ -43,6 +44,10 @@ public sealed partial class Plugin
         public FleetStep Step = FleetStep.Workshop;
         public readonly HashSet<string> Collected = new();
         public readonly HashSet<string> Attempted = new();
+        public readonly HashSet<string> WeeklyNames=new(),WeeklyReports=new();
+        public bool BackToRoster,ExchangePicker,ExchangeClosing;
+        public int ExchangeSent=-1;
+        public VoyageExchange? ProposedExchange;
         public string Vessel = "", Order = "";
         public uint[] Points = [];
         public int Point, Sent;
@@ -631,6 +636,10 @@ public sealed partial class Plugin
                 TickBridgeChange(run,now,Step);
                 return;
             }
+            if(run.Step==FleetStep.RotateParts){
+                TickWeeklyParts(run,now,Step);
+                return;
+            }
             if (run.Step == FleetStep.Register)
             {
                 TickRegistration(run, now, Step);
@@ -658,6 +667,14 @@ public sealed partial class Plugin
                 }
                 if (run.Vessel.Length == 0)
                 {
+                    if(run.BackToRoster){
+                        if(choices.Any(c=>c.StartsWith("Deploy submersible",StringComparison.OrdinalIgnoreCase))){
+                            Choose("Quit");return;
+                        }
+                        run.BackToRoster=false;
+                    }
+                    if(menu!=null && !choices.Any(c=>c.StartsWith("Deploy submersible",StringComparison.OrdinalIgnoreCase)) &&
+                        PrepareWeeklyParts(run,now,choices,Step))return;
                     var registrationEntry = choices.FirstOrDefault(c => c.StartsWith("Outfit and register a submersible", StringComparison.OrdinalIgnoreCase));
                     if (RegistrationVisit && config.AutoRegisterSubmarines && run.Only == null && !run.RegistrationBlocked && registrationEntry != null
                         && CurrentSharedCharacter() is {} operatorCharacter && FleetOperator(operatorCharacter).Registration)
@@ -703,6 +720,7 @@ public sealed partial class Plugin
                         ref var v = ref fleet->Submersible.Data[slot];
                         if (v.RegisterTime == 0 || string.IsNullOrWhiteSpace(v.NameString)) continue;
                         var name = v.NameString;
+                        if(run.WeeklyReports.Count>0 && !run.WeeklyReports.Contains(name))continue;
                         if (!choices.Any(choice => SubmarineVoyagePolicy.IsVesselEntry(choice, name))
                             && !(active != null && active->NameString == name && (vesselMenu || SellerAddon("AirShipExplorationResult") != null)))
                             continue;
@@ -840,6 +858,12 @@ public sealed partial class Plugin
                     CaptureFleetWear(run, now, collected: true);
                     ConfirmBagRewards(run);
                     run.Collected.Add(run.Vessel);
+                    if(run.WeeklyReports.Remove(run.Vessel)){
+                        run.Attempted.Remove(run.Vessel);
+                        run.Vessel="";run.BackToRoster=true;
+                        Step(FleetStep.Select,"Rechecking weekly parts after collection");
+                        return;
+                    }
                     if(!run.SupplyPlanned)
                     {
                         if(FleetRoundCost(run,now).Collect)

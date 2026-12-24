@@ -122,6 +122,7 @@ public sealed class Configuration : IPluginConfiguration
     public DateTimeOffset VoyageTrackingStart { get; set; }
     public List<VoyageHaul> VoyageHauls { get; set; } = [];
     public Dictionary<string,Dictionary<uint,VoyageBagReward>> VoyageStock { get; set; } = [];
+    public Dictionary<string,VoyageExchange> PendingVoyageExchanges { get; set; } = [];
     public List<string> VoyageHistory { get; set; } = [];
     public string VoyageSyncScope { get; set; } = "";
     public Dictionary<string,string> VoyageSyncBase { get; set; } = [];

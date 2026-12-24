@@ -67,7 +67,7 @@ public sealed partial class Plugin
         ImGui.TableSetupColumn("Free Company");
         ImGui.TableSetupColumn("Strategy",ImGuiTableColumnFlags.WidthFixed,
             ImGui.GetFontSize()*8.5f+ImGui.GetStyle().ItemSpacing.X+ButtonWidth("Details"));
-        foreach(var name in new[]{"Gil jobs","FC master","World","Subs","Enabled","Person","Account","Next swap"})
+        foreach(var name in new[]{"Gil jobs","FC master","World","Subs","Enabled","Person","Account","Next shift"})
             ImGui.TableSetupColumn(name);
         ImGui.TableSetupScrollFreeze(1,1);
         ImGui.TableHeadersRow();
@@ -128,8 +128,13 @@ public sealed partial class Plugin
         RosterSub[] Crew()=>RosterSubs(view).Where(s=>s.Row.Fc==fc).OrderBy(s=>s.Boat.Slot).ToArray();
         if(current is {} settings){
             if(settings.Weekly){
-                var next=Crew().FirstOrDefault()?.Rotation?.Swaps==true?" · Next swap "+StrategySwap(settings,now):"";
+                var next=Crew().FirstOrDefault()?.Rotation?.Swaps==true?" · Next shift "+StrategySwap(settings,now):"";
                 ImGui.TextWrapped($"2+2 · Week {settings.WeekIndex(now)+1}{next}");
+                bool share=settings.ShareParts;
+                ImGui.BeginDisabled(config.PendingVoyageExchanges.ContainsKey(fc));
+                if(ImGui.Checkbox("Share fitted parts when needed",ref share))settings=settings with{ShareParts=share};
+                ImGui.EndDisabled();
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Wait for the partner's return, collect both reports, then exchange only the parts needed to farm. A temporary spare in the operator's bags is returned after each exchange.");
             }else{
                 ImGui.TextWrapped($"3+1 · Slot 4 takes over when ready at R{Policy.Start}+.");
                 var eligible=Crew().Where(s=>s.Boat.Slot<3 && Policy.Eligible(s.Boat)).ToArray();
@@ -156,10 +161,14 @@ public sealed partial class Plugin
         var crew=Crew();
         if(crew.Length==0){ImGui.TextWrapped("No subs recorded. Open the FC workshop voyage panel to refresh this fleet.");return;}
         var report=current is {} choice?StrategyReadiness(choice,crew):null;
+        var sharing=WeeklyPreview(view,crew,now);
         if(report!=null){
             if(report.Attention)ImGui.TextColored(ImGuiColors.ParsedGold,report.Status);
             else ImGui.TextUnformatted(report.Status);
             if(report.Detail.Length>0)ImGui.TextWrapped(report.Detail);
+            if(sharing!=null)ImGui.TextWrapped(sharing.Schedule);
+            if(weeklyPartNotes.TryGetValue(fc,out var note) && current is {Weekly:true,ShareParts:true})
+                ImGui.TextWrapped(note);
         }
         if(ImGui.BeginTable("company-readiness",report==null?3:4,ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingStretchProp)){
             ImGui.TableSetupColumn("Submarine",ImGuiTableColumnFlags.WidthStretch,11);
@@ -181,17 +190,18 @@ public sealed partial class Plugin
                     var step=report.Steps[i];
                     ImGui.TableNextColumn();
                     if(step.Action)ImGui.PushStyleColor(ImGuiCol.Text,ImGuiColors.ParsedGold);
-                    ImGui.TextWrapped(step.Text);
+                    string? share=sharing?.Hints.GetValueOrDefault(sub.Boat.Slot);
+                    ImGui.TextWrapped(share==null?step.Text:sub.Gear.Reason+"\n"+share);
                     if(step.Action)ImGui.PopStyleColor();
                 }
             }
             ImGui.EndTable();
         }
-        int upgrades=crew.Count(s=>s.NeedsUpgrade);
-        if(report!=null && upgrades>0){
-            if(ImGui.SmallButton($"Review upgrades in FC workshop ({upgrades})")){
+        var upgrades=crew.Where(s=>s.NeedsUpgrade && sharing?.Hints.ContainsKey(s.Boat.Slot)!=true).ToArray();
+        if(report!=null && upgrades.Length>0){
+            if(ImGui.SmallButton($"Review upgrades in FC workshop ({upgrades.Length})")){
                 ImGui.CloseCurrentPopup();
-                OpenGilKitReview(crew);
+                OpenGilKitReview(upgrades);
             }
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Review suggested parts for this FC. Nothing is queued or equipped.");
         }

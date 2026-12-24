@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using P=EquinoxCompanion.SubmarineProgression;
 using B=EquinoxCompanion.SubmarineBuildSearch;
+using X=EquinoxCompanion.SubmarineExchange;
 
 internal static class SubmarineProgressionTests
 {
@@ -58,6 +59,7 @@ internal static class SubmarineProgressionTests
         CheckWeekly();
         CheckCompanyStrategies();
         CheckFcPriority();
+        CheckPartSharing();
     }
 
     private static void CheckCompanyStrategies()
@@ -240,6 +242,55 @@ internal static class SubmarineProgressionTests
             "Duplicate workshop slots explain the fallback and never assign two farmers to one slot");
     }
 
+    private static void CheckPartSharing()
+    {
+        long start=1800000000;
+        P.Boat[] fleet=[new(0,1,90,"Level up",true),new(1,2,89,"Level up",true),
+            new(2,3,95,"Level up + unlock",false),new(3,4,94,P.Best,false)];
+        var weekly=P.TwoPlusTwo(start);
+        var split=X.Anchor(weekly,fleet,145);
+        Check(split.FirstPair==3 && split.Target(start)==3 && split.Target(start+P.Week)==12 &&
+            P.Decode(P.Encode(split))==split && P.Decode(P.Encode(split with{ShareParts=false}))==(split with{ShareParts=false}),
+            "Pair anchor and sharing preference survive paired FC settings");
+        Check(X.Pairs(12).SequenceEqual(new[]{(2,0),(3,1)}) && X.Pairs(3).SequenceEqual(new[]{(0,2),(1,3)}),
+            "Pair incoming and outgoing submarines independently");
+        Check(X.WaitUntil(40,80,50,true)==80 && X.WaitUntil(40,80,80,true)==0 &&
+            X.WaitUntil(40,80,50,false)==0 && X.WaitUntil(-1,80,50,true)==0 && X.WaitUntil(0,80,50,true)==80,
+            "Wait only for a needed exchange and release both when the partner comes home");
+        var active=P.PlanFleet(fleet,split,145,start);
+        Check(active.Farmers.SetEquals(new[]{0,1}) && active.Swaps,"First eligible pair farms until the weekly boundary");
+        fleet[2]=fleet[2] with{Fit=true};
+        Check(P.PlanFleet(fleet,split,145,start+P.Week).Farmers.SetEquals(new[]{2,1}),
+            "An early exchange does not take the other partner's gil job");
+        fleet[3]=fleet[3] with{Fit=true};
+        Check(P.PlanFleet(fleet,split,145,start+P.Week).Farmers.SetEquals(new[]{2,3}) &&
+            P.PlanFleet(fleet,split,145,start+2*P.Week).Farmers.SetEquals(new[]{0,1}) &&
+            X.Anchor(weekly,fleet,145)==weekly,"Once all four qualify, alternate duties without more changes");
+        ushort[] low=[3,8,1,6],high=[39,32,21,26];
+        X.Grade Grade(int slot,ushort[] parts)=>new(true,slot==0 || parts[0]==39,100);
+        var choice=X.Options(2,0,low,high,Grade).First();
+        Check(choice.Mask==1 && choice.Both && P.Code(choice.Receiver)=="Y+USU" && P.Code(choice.Donor)=="SW+S+U+",
+            "One shared hull replaces a full refit");
+        Check(X.Options(2,0,high,high,Grade).Length==0 &&
+            X.Options(2,0,choice.Receiver,choice.Donor,Grade).Length==0,"Never exchange already-qualifying builds");
+        var moves=X.Moves(choice,2,0,low,high,id=>id==3?1:0,(_,_)=>true);
+        Check(moves.Length==2 && moves[0].Slot==0 && moves[1].Slot==2 &&
+            X.Moves(choice,2,0,low,high,_=>0,(_,_)=>true).Length==0 &&
+            X.Moves(choice,2,0,low,high,id=>id==7?1:0,(_,_)=>true).Length==3 &&
+            X.Moves(choice,2,0,low,high,id=>id==3?1:0,(_,_)=>false).Length==0,
+            "A temporary spare is required and every intermediate fit must be legal");
+        var exchange=new EquinoxCompanion.VoyageExchange(100,2,0,3,1,"A","B",low,high,moves,new(){{3,1},{39,0}});
+        int Before(ushort part)=>part==3?1:0;
+        int During(ushort part)=>part==39?1:0;
+        Check(X.Stage(exchange,low,high,Before)==0 && X.Stage(exchange,low,choice.Donor,During)==1 &&
+            X.Stage(exchange,choice.Receiver,choice.Donor,Before)==2 && X.Stage(exchange,low,choice.Donor,Before)==-1 &&
+            X.Stage(exchange,choice.Receiver,high,Before)==-1,"Resume only from a matching fitted and bag inventory state");
+        var two=new X.Option(3,[39,32,1,6],[3,8,21,26],true,1);
+        Check(X.Moves(two,2,0,low,high,id=>id==3?1:0,(_,_)=>true).Length==0 &&
+            X.Moves(two,2,0,low,high,id=>id is 3 or 8?1:0,(_,_)=>true).Length==4,
+            "Preflight every required spare before starting a multi-part exchange");
+    }
+
     private static void CheckShips()
     {
         // Numeric regression fixture for the four workshop slots (SubmarinePart and SubmarineRank).
@@ -306,6 +357,9 @@ internal static class SubmarineProgressionTests
             P.Routes[2].Estimate(joz.Seconds)>P.Routes[0].Estimate(best.Seconds),"R94 JOZ earns more per day than OJ under reference assumptions");
         B.Part[][] Fitted(params ushort[] ids)=>slots.Select((slotParts,index)=>slotParts.Where(p=>p.Id==ids[index]).ToArray()).ToArray();
         var gil=P.GilKit();
+        var shared=B.Find(rank,Fitted(39,8,1,6),[],false,115,160,90,s=>Visits(s,2),true).Single();
+        Check(shared.Retrieval==199 && shared.Surveillance==158 && shared.Favor==134 && shared.Range==103,
+            "R94 can qualify for full OJ with just the modified Syldra pressure hull");
         var market=P.MarketKit();
         Check(P.Code(gil)=="W+S+U+C+" && P.Code(market)=="C+U+Y+C+","Workshop kits keep all four modified parts");
         var entry=B.Find(new(77,80,21,26,34,45,25),Fitted(gil),[],false,115,160,90,s=>Visits(s,2),true).Single();

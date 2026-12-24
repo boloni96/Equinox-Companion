@@ -80,6 +80,7 @@ public sealed partial class Plugin
             }
             var fleet=crew.Select(s=>s.Boat).ToArray();
             var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if(enabled is {Weekly:true} weekly)enabled=SubmarineExchange.Anchor(weekly,fleet,CurrentSubCap());
             var rotation=Policy.PlanFleet(fleet,enabled,CurrentSubCap(),now);
             foreach(var s in crew){
                 var b=s.Boat;

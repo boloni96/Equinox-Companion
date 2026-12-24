@@ -15,10 +15,12 @@ internal static class SubmarineProgression
     internal const string OJ="Preset · Fight Club · OJ";
     internal static bool Leveling(string mode)=>mode is "Level up" or "Level up + unlock";
     internal sealed record Boat(int Slot,uint Registration,int Rank,string Mode,bool Fit);
-    internal readonly record struct Choice(int Slot,uint Registration,bool BestGil=true,bool OneUnlocker=false,long WeeklyFrom=0)
+    internal readonly record struct Choice(int Slot,uint Registration,bool BestGil=true,bool OneUnlocker=false,long WeeklyFrom=0,
+        int FirstPair=0,bool ShareParts=true)
     {
         internal bool Weekly=>WeeklyFrom>0;
         internal long WeekIndex(long now)=>Math.Max(0,now-WeeklyFrom)/Week;
+        internal int Target(long now)=>FirstPair==0?0:WeekIndex(now)%2==0?FirstPair:15^FirstPair;
         internal bool Matches(Boat boat)=>Slot==boat.Slot && Registration==boat.Registration && Registration!=0;
     }
 
@@ -55,6 +57,7 @@ internal static class SubmarineProgression
     internal static string Encode(Choice choice)
     {
         var flags=(choice.BestGil?1:4)|(choice.OneUnlocker?2:0);
+        if(choice.Weekly)flags|=(choice.FirstPair<<4)|(choice.ShareParts?0:8);
         var identity=choice.Weekly?WeeklyPrefix+choice.WeeklyFrom:Prefix+choice.Slot+"/"+choice.Registration;
         return identity+"/"+flags;
     }
@@ -64,8 +67,9 @@ internal static class SubmarineProgression
         if(mode.StartsWith(WeeklyPrefix,StringComparison.Ordinal)){
             var pair=mode[WeeklyPrefix.Length..].Split('/');
             if(pair.Length!=2 || !long.TryParse(pair[0],out var start) || start is <=0 or >253402300799 ||
-                !int.TryParse(pair[1],out var bits) || !ValidFlags(bits))return null;
-            return new Choice(0,0,(bits&4)==0,(bits&2)!=0,start);
+                !int.TryParse(pair[1],out var bits) || !ValidFlags(bits&7) ||
+                (bits>>4) is not (0 or 3 or 5 or 6 or 9 or 10 or 12))return null;
+            return new Choice(0,0,(bits&4)==0,(bits&2)!=0,start,bits>>4,(bits&8)==0);
         }
         if(!mode.StartsWith(Prefix,StringComparison.Ordinal))return null;
         var fields=mode[Prefix.Length..].Split('/');
@@ -102,7 +106,8 @@ internal static class SubmarineProgression
         IReadOnlySet<int> Farmers,int Unlocker)
     {
         internal bool Active=>Reason==Hold.None;
-        internal bool Swaps=>Active && Settings.Weekly && Capped<2 && Ready>2;
+        internal bool Swaps=>Active && Settings.Weekly && Capped<2 &&
+            (Ready>2 || (Capped==0 && Settings.ShareParts && Settings.FirstPair!=0));
         internal bool Applies(Boat b)=>Active && Enabled(b) && KnownSlot(b);
         internal string Order(Boat b)
         {
@@ -136,7 +141,15 @@ internal static class SubmarineProgression
             var remaining=eligible.Where(b=>b.Rank<cap).ToArray();
             int vacancies=Math.Max(0,2-capped);
             long week=settings.WeekIndex(now);
-            if(remaining.Length==4){
+            if(settings.ShareParts && settings.FirstPair!=0 && capped==0){
+                // During a staggered handoff pick one qualified boat per pair.
+                // The other pair can continue independently while its partner is away.
+                foreach(var (target,partner) in SubmarineExchange.Pairs(settings.Target(now))){
+                    var ready=remaining.FirstOrDefault(b=>b.Slot==target)??remaining.FirstOrDefault(b=>b.Slot==partner);
+                    if(ready!=null)earning.Add(ready.Slot);
+                }
+                foreach(var b in remaining)if(earning.Count<2)earning.Add(b.Slot);
+            }else if(remaining.Length==4){
                 foreach(var b in remaining.Where(b=>b.Slot%2!=week%2))earning.Add(b.Slot);
             }else{
                 // With only two eligible subs the pair stays put. A third joins
@@ -215,11 +228,14 @@ internal static class SubmarineProgression
                 notes.Add($"Verify {missing} at the voyage panel. If locked, use Level up + unlock.");
             if(crew.Length>0)notes.Add("Using saved voyages until the FC qualifies.");
         }else if(weekly){
-            status=$"{plan.Farmers.Count} gil · "+(plan.Capped>=2?$"{plan.Capped} at cap":
+            status=$"{plan.Farmers.Count} farming · "+(plan.Capped>=2?$"{plan.Capped} at cap":
+                plan.Ready<4 && plan.Capped==0 && plan.Settings.ShareParts && plan.Settings.FirstPair!=0?"Share parts":
                 plan.Ready==2?"Same pair":plan.Ready==3?"3 rotate":"Weekly");
             if(plan.Capped>0)notes.Add("Eligible capped subs keep farming.");
-            if(plan.Swaps && plan.Ready==4 && plan.Capped==0)
-                notes.Add("Pairs #2 + #4 and #1 + #3 alternate weekly on return.");
+            if(plan.Settings.ShareParts && plan.Settings.FirstPair!=0 && plan.Capped==0)
+                notes.Add("The scheduled pair takes gil duty after collection. Eligible fitted builds stay in place.");
+            else if(plan.Swaps && plan.Ready==4 && plan.Capped==0)
+                notes.Add("Pairs #2 + #4 and #1 + #3 alternate weekly on return. No part changes needed.");
             else if(plan.Swaps)notes.Add($"{plan.Ready}/4 qualify. Only eligible subs below cap swap jobs.");
             else if(plan.Capped<2)notes.Add("Only two qualify. The same pair farms until a third sub qualifies.");
         }else{

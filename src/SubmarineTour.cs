@@ -193,7 +193,7 @@ public sealed partial class Plugin
     }
 
     private bool InFleetRound(FleetRun run,string name,long returns,DateTimeOffset now) =>
-        fleetTour is not { CatchingUp:true } tour || run.Collected.Contains(name) || run.NewVessels.Contains(name) ||
+        fleetTour is not { CatchingUp:true } tour || run.Collected.Contains(name) || run.NewVessels.Contains(name) || run.WeeklyNames.Contains(name) ||
         SubmarineVoyagePolicy.ReturnedDuringRound(tour.StartedAt,now.ToUnixTimeSeconds(),returns);
 
     private Dictionary<string,long> TourTimers(FleetTour tour, SubmarineDisplayIndex? index, string fc, DateTimeOffset now) =>
@@ -210,6 +210,17 @@ public sealed partial class Plugin
             foreach (var (name,time) in live.Timers)
                 if (Enabled(name) && !(index?.CompanyCaches.GetValueOrDefault(fc) is {} cache && cache.ImportedAt > live.At &&
                     timers.GetValueOrDefault(name) > Math.Max(now.ToUnixTimeSeconds(),time))) timers[name] = time;
+        }
+        if(weeklyReturns.Count>0){
+            foreach(var name in timers.Keys.ToArray()){
+                if(!weeklyReturns.TryGetValue((fc,name),out var wait))continue;
+                if(timers[name]!=wait.Return || wait.Until<=now.ToUnixTimeSeconds() ||
+                    Handoff(fc) is not {Weekly:true,ShareParts:true} current || current.WeeklyFrom!=wait.Anchor ||
+                    Order(fc,name)=="Off" || Order(fc,wait.Partner)=="Off" ||
+                    (timers.TryGetValue(wait.Partner,out var other) && other!=wait.Until))
+                    weeklyReturns.Remove((fc,name));
+                else timers[name]=wait.Until;
+            }
         }
         return timers;
     }
