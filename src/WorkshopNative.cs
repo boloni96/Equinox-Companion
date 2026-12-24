@@ -10,6 +10,7 @@ public sealed partial class Plugin
 {
     private enum WorkshopStage { Browse, ProjectList, ProjectConfirm, Request, Slot, Inserted, DeliveryConfirm, Receipt, MenuTransition, CollectConfirm, CollectionReceipt }
     private bool workshopRunning,workshopQueueRun,workshopHq,workshopHqConfirmed;
+    private bool WorkshopInProgress=>WorkshopPolicy.InProgress(workshopRunning,workshopCombinedStage,workshopWithdrawalPending,frameRun!=null);
     private WorkshopStage workshopStage;
     private WorkshopQueueSave? workshopActive;
     private WorkshopPhase? workshopBefore;
@@ -56,13 +57,15 @@ public sealed partial class Plugin
     }
     private void StopWorkshop(string reason)
     {
+        var wasQueue=workshopQueueRun;
+        workshopQueueRun=false;
         reason=CancelFrameRun(reason);
         if(workshopWalking){workshopWalking=false;StopIndependentWalk("Workshop stopped");}
         ResetWorkshopBulk();
         ResetWorkshopCutscene();
-        if(workshopCombinedStage!=0){if(workshopCombinedStage==5&&chestRunning)StopChest("Workshop stopped.");workshopCombinedStage=0;CancelWorkshopWithdrawal();StopIndependentWalk("Workshop stopped");}
+        if(workshopCombinedStage!=0||workshopWithdrawalPending){if(workshopCombinedStage==5&&chestRunning)StopChest("Workshop stopped.");workshopCombinedStage=0;CancelWorkshopWithdrawal();StopIndependentWalk("Workshop stopped");}
         workshopRunning=false;workshopStatus=reason;PauseWorkshop(false);
-        RecordTravelPrompt("Workshop stopped",new{reason,queue=workshopQueueRun,completed=workshopActive?.Completed});
+        RecordTravelPrompt("Workshop stopped",new{reason,queue=wasQueue,completed=workshopActive?.Completed});
     }
     private void WorkshopTransition(WorkshopStage stage,string status,DateTimeOffset now)
     {

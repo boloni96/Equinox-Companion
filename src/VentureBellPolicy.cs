@@ -182,6 +182,7 @@ internal static class VentureBellPolicy
     }
 
     // A rebuilding display cache is not a confirmed submarine return.
+    internal static bool WaitForTimers(DateTimeOffset? until,DateTimeOffset now)=>!until.HasValue || now<until.Value;
     internal static VentureContinuation NextCharacter(int remaining,bool? fleetPriority)=>
         remaining<=0 || fleetPriority==false ? VentureContinuation.Continue :
         fleetPriority==true ? VentureContinuation.Submarines : VentureContinuation.Wait;

@@ -82,7 +82,7 @@ public sealed partial class Plugin
     private bool workshopExportMissing=true;
     private bool workshopArtisanSkipsStock=true;
     private bool workshopClearRequested,workshopOptionsRequested;
-    private bool WorkshopUiBusy=>workshopCombinedStage!=0||workshopRunning||retrievalRun.Running||craftingWithdrawalPending||organizeRunning||chestRunning||gearRouting||armoireRunning||workshopWithdrawalPending;
+    private bool WorkshopUiBusy=>WorkshopInProgress||retrievalRun.Running||craftingWithdrawalPending||organizeRunning||chestRunning||gearRouting||armoireRunning;
     private void ClearCompletedWorkshopProjects(WorkshopQueueSave q,int? row=null)
     {
         if(WorkshopUiBusy || !Player.IsLoaded || q.Character!=Player.ContentId)return;

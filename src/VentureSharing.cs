@@ -199,7 +199,13 @@ public sealed partial class Plugin
             }
             venturePoll=default;
         }
-        if(now<venturePoll)return;
+        if(now<venturePoll){
+            if(ventureRequest is {TimersUntil:not null} pending && ventureSynced && ventureSyncRevision>=pending.Revision && now>=ventureTimerRecheck){
+                ventureRequest=null;
+                BeginVentureRoute(pending,now);
+            }
+            return;
+        }
         ventureSyncRevision=ventureRevision;
         ventureExchange=ExchangeVentures(key,ventureSync.Prepare(ventureBook,now));
     }

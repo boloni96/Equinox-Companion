@@ -74,6 +74,8 @@ public sealed partial class Plugin
             else RequestVentures(person,[current],atBell:true);
         }
         ImGui.EndDisabled();
+        if((busy || person==null || !VoyagesPaired) && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(!VoyagesPaired?"Pair with Journal first":person==null?"Verify the logged-in character in Journal":RetainerWorkBlocker()??"Finish the current inventory transfer first");
         MarketHelp("This character only. Uses this bell and leaves the list open. Enable retainers in Auto Ventures first.");
     }
     private void DrawVentureIcon(Vector2 position,Vector2 size,uint tint=uint.MaxValue)
@@ -191,6 +193,8 @@ public sealed partial class Plugin
             ImGui.BeginDisabled(logged?.Id!=person.Id);
             if(ImGui.Button("Start Auto Ventures"))RequestVentures(person,person.Characters);
             ImGui.EndDisabled();
+            if(logged?.Id!=person.Id && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(logged==null?"Log in on a verified character first":"Select "+logged.Name+" to start a run on this login.");
             MarketHelp("One pass for enabled retainers in "+person.Name+".");
         }
         SameLineIfFits(ButtonWidth("Start Always ON Ventures"));

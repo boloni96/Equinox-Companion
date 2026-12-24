@@ -14,7 +14,7 @@ public sealed partial class Plugin
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
         bool RescueAttacks=false,bool RainOfDeath=false,Dictionary<string,VentureStarterReview>? StarterReviews=null,
-        Dictionary<string,int>? PriorStarters=null);
+        Dictionary<string,int>? PriorStarters=null,DateTimeOffset? TimersUntil=null);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -103,7 +103,7 @@ public sealed partial class Plugin
     private VRun? ventureRun;
     private VRequest? ventureRequest;
     private string ventureWatcher="",ventureWaiting="";
-    private DateTimeOffset ventureCheck;
+    private DateTimeOffset ventureCheck,ventureTimerRecheck;
     private readonly Dictionary<string,DateTimeOffset> ventureRetry=[];
     private readonly Dictionary<string,DateTimeOffset> ventureVerifyRetry=[];
     private bool VentureBusy=>ventureRequest!=null || ventureRun!=null;
@@ -181,6 +181,27 @@ public sealed partial class Plugin
         long stamp=now.ToUnixTimeSeconds();
         return group?VenturePolicy.Ready(times.ToArray(),stamp):times.Any(t=>t<=stamp);
     }
+    private string? VentureStartBlocker(bool atBell,bool joint,DateTimeOffset now,out bool timersBusy)
+    {
+        timersBusy=false;
+        if(assignedLogin!=null)return "Character switch · "+characterTravelStatus;
+        if(atBell && !VisibleFollowAddon("RetainerList"))return "Open the retainer list at the summoning bell";
+        if(RetainerWorkBlocker() is {} busy)return busy;
+        if(joint)return fleetTour==null?"The submarine tour ended":null;
+        if(CurrentIndicatorWork(false) is {} work)
+            return string.IsNullOrEmpty(work.Detail)?work.Label:work.Label+" · "+work.Detail;
+        var priority=FleetPriorityState(now,false);
+        timersBusy=priority==null;
+        if(priority==true)return "Submarines have priority · "+(fleetWatch?.Status??fleetMessage);
+        return null;
+    }
+    private void ReportVentureBlock(string reason,bool atBell,bool watch,bool joint)
+    {
+        if(watch){ventureWaiting=reason;ventureStatus="Always ON Ventures · "+reason;return;}
+        ventureStatus="Start blocked · "+reason;
+        RecordTravelPrompt("Venture start blocked",new{reason,atBell,joint,workshopRunning,workshopCombinedStage,workshopWithdrawalPending});
+        if(atBell)PrintEquinox("Auto Ventures · "+ventureStatus);
+    }
     private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false,SupplyAction action=SupplyAction.Normal,bool unlock=false,
         Dictionary<string,VentureClassChoice[]>? classPlans=null,bool rescueAttacks=false,bool rainOfDeath=false)
     {
@@ -189,9 +210,9 @@ public sealed partial class Plugin
         var current=CurrentSharedCharacter();
         if(!VoyagesPaired||current==null||current.ContentId!=Player.ContentId.ToString()||!person.Characters.Any(x=>x.Id==current.Id))
         {ventureStatus="Log in on this person's verified character to start.";return;}
-        if(VentureBusy||(!joint && (CurrentIndicatorWork(false)!=null || FleetPriority(DateTimeOffset.UtcNow,false))) || OtherRetainerAdventureWork() || assignedLogin!=null)
-        {ventureStatus="Waiting for the active work to finish.";return;}
-        if(atBell && !VisibleFollowAddon("RetainerList"))return;
+        if(VentureBusy)return;
+        if(VentureStartBlocker(atBell,joint,DateTimeOffset.UtcNow,out _) is {} reason)
+        {ReportVentureBlock(reason,atBell,watch,joint);return;}
         var targets=members.DistinctBy(x=>x.Id).ToArray();
         var reviews=new Dictionary<string,VentureStarterReview>();
         var priorStarters=new Dictionary<string,int>();
@@ -210,10 +231,24 @@ public sealed partial class Plugin
     {
         var current=CurrentSharedCharacter();
         var person=config.SharedRoster?.People.FirstOrDefault(x=>x.Id==request.Person);
+        void Block(string why)=>ReportVentureBlock(why,request.AtBell,request.Watch,request.Joint);
         if(person==null || current==null || current.Id!=request.Origin || current.ContentId!=Player.ContentId.ToString() ||
-            (request.Joint?fleetTour==null:CurrentIndicatorWork(false)!=null||FleetPriority(now,false)) ||
-            (request.AtBell&&!VisibleFollowAddon("RetainerList"))||OtherRetainerAdventureWork()||assignedLogin!=null||VentureDuty(preparing:true))
-        {ventureStatus="Start deferred. The character, bell or active work changed.";return;}
+            !person.Characters.Any(c=>c.Id==current.Id))
+        {Block("The logged-in character or pairing changed");return;}
+        if(VentureStartBlocker(request.AtBell,request.Joint,now,out var timersBusy) is {} reason)
+        {Block(reason);return;}
+        if(VentureDuty(preparing:true))
+        {Block("Finish the current combat, duty, trade, cutscene or craft first");return;}
+        // Do not discard a synced Start click just because the submarine
+        // display is being rebuilt. Recheck ownership and priority on retry.
+        if(timersBusy){
+            if(!VentureBellPolicy.WaitForTimers(request.TimersUntil,now))
+            {Block("Submarine timers unavailable · refresh Submarines and try Start again");return;}
+            ventureRequest=request.TimersUntil.HasValue?request:request with{TimersUntil=now.AddSeconds(15)};
+            ventureTimerRecheck=now.AddMilliseconds(250);
+            ventureStatus="Checking submarine timers · Auto Ventures will start when clear";
+            return;
+        }
         var directory=request.Action==SupplyAction.Normal?VentureProfiles():null;
         var planned=new List<SharedCharacter>();
         var checks=new Dictionary<string,VentureRetainer[]>();
@@ -373,9 +408,12 @@ public sealed partial class Plugin
             if(!Player.IsLoaded || CurrentSharedCharacter() is not {} logged ||
                 config.SharedRoster?.People.FirstOrDefault(x=>x.Id==ventureWatcher && x.Characters.Any(c=>c.Id==logged.Id)) is not {} person)
             {ventureWaiting="Waiting for the selected person";return;}
-            if(FleetPriority(now,true)){ventureWaiting="Submarines first";return;}
-            if(VentureDuty(preparing:true)||CurrentIndicatorWork(false)!=null||WorkflowTravelActive()||VisibleFollowAddon("SelectYesno"))
-            {ventureWaiting="Waiting for the game or another routine";return;}
+            var fleet=FleetPriorityState(now,true);
+            if(fleet!=false){ventureWaiting=fleet==true?"Submarines first":"Checking submarine timers";return;}
+            if(RetainerWorkBlocker() is {} blocker){ventureWaiting=blocker;return;}
+            if(CurrentIndicatorWork(false) is {} work){ventureWaiting="Waiting for "+work.Label;return;}
+            if(VentureDuty(preparing:true)||WorkflowTravelActive()||VisibleFollowAddon("SelectYesno"))
+            {ventureWaiting=VisibleFollowAddon("SelectYesno")?"Close the open confirmation":WorkflowTravelActive()?"Waiting for travel":"Waiting for the current game activity";return;}
             var directory=VentureProfiles();
             var ready=person.Characters.Where(x=>VentureDue(x.Id,now,x.Id!=logged.Id,true,VentureChecks(directory,x.Id,now,true).Length>0)
                 && (x.Id==logged.Id||GardenServiceAccount(x)>=0)).ToArray();

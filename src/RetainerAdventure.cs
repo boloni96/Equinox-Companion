@@ -84,9 +84,22 @@ public sealed partial class Plugin
         retainerAdventureStatus="Preparing assigned retainers…";
     }
 
-    private bool OtherRetainerAdventureWork() => gardenTendRoute!=null || gardenCareRun?.Running==true || workshopQueueRun ||
-        TraderRunning || organizeRunning || retrievalRun.Running || chestRunning || retainerGilRunning || followSession.Armed ||
-        shoppingTravel!=null || independentQuestId!=0 || nativeHousingTrip!=null;
+    private bool OtherRetainerAdventureWork()=>RetainerWorkBlocker()!=null;
+    private string? RetainerWorkBlocker()
+    {
+        if(WorkshopInProgress)return "FC Workshop · "+workshopStatus;
+        if(gardenTendRoute!=null || gardenCareRun?.Running==true)return "Gardening is running";
+        if(TraderRunning)return "A trade is in progress";
+        if(organizeRunning)return "Organizer · "+organizeStatus;
+        if(retrievalRun.Running)return "Transfer · "+retrievalRun.Status;
+        if(chestRunning)return "Company chest · "+chestStatus;
+        if(retainerGilRunning)return "Retainer gil · "+retainerGilStatus;
+        if(followSession.Armed)return "Stop FollowThem first";
+        if(shoppingTravel!=null)return "Shopping travel · "+marketTravelStatus;
+        if(independentQuestId!=0)return "Finish or stop the current quest";
+        if(nativeHousingTrip!=null)return "Housing travel · "+nativeHousingStatus;
+        return null;
+    }
 
     private void StopRetainerAdventure(string message)
     {

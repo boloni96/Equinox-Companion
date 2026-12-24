@@ -110,6 +110,11 @@ internal sealed record WorkshopProject(uint Sequence,uint ItemId,string Name,Wor
 internal sealed record WorkshopPhase(uint ItemId,int Phase,int TotalPhases,WorkshopSupply[] Rows);
 internal static class WorkshopPolicy
 {
+    // Queue mode chooses the delivery algorithm. Only live work owns the
+    // workshop, including the intervals spent walking or collecting materials.
+    internal static bool InProgress(bool running,int combinedStage,bool withdrawing,bool frames)=>
+        running || combinedStage!=0 || withdrawing || frames;
+
     internal static void BindForRun(WorkshopQueueSave queue,uint world,string house)
     {
         if(world==0||string.IsNullOrEmpty(house))throw new InvalidOperationException("Enter the company workshop to run this queue.");
