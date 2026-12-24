@@ -239,6 +239,9 @@ public sealed partial class Plugin
                 if(ImGui.SmallButton("Include all slots")){draft.Excluded.Clear();draft.Slots=null;}
             }
             var slots=KnownKits(view.Index,refresh || draft.Slots==null,planning:true);
+            if(!draft.Choosing && DrawFirstKitOptions(view.Index,draft.Excluded)){
+                slots=KnownKits(view.Index,planning:true);
+            }
             draft.Refresh(slots,view.Roster);
             var source=draft.Contacts.FirstOrDefault(c=>c.Id==roundLiveRecipient);
             if(source==null || !source.Synced || source.Character.ContentId!=Player.ContentId.ToString() ||
@@ -412,11 +415,11 @@ public sealed partial class Plugin
             deliveryNotice="Verifying the recipient’s open submarine slots.";
             return false;
         }
-        var record=index.Direct.GetValueOrDefault(planned.Fc);
-        var cache=index.CompanyCaches.GetValueOrDefault(planned.Fc);
-        int? registered=record?.Submarines.Length??cache?.Data.Submarines.Length;
-        int? open=record?.Slots??cache?.Data.Slots;
-        if(!registered.HasValue || !open.HasValue || planned.Slots.Any(n=>n<=registered.Value || n>open.Value))
+        // The second carrier receives the reviewed slot number in the shared round.
+        // Either side still rejects the stop if a vessel has since been registered.
+        bool first=planned.Slots is [1] && (kitRecipientPairing==config.PairingKey && firstKitPlans.Contains(planned.Fc) ||
+            leg.TopUp && leg.Kit is {Slots:[1]} checkedKit && checkedKit.Fc==planned.Fc);
+        if(!index.KitStillOpen(planned.Fc,planned.Slots,first))
             throw new InvalidOperationException("The submarine slot changed. Rebuild this delivery from the workshop.");
         return true;
     }

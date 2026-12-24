@@ -418,6 +418,7 @@ public sealed partial class Plugin : IDalamudPlugin
         perf = System.Diagnostics.Stopwatch.GetTimestamp();
         UpdateAutoRetainer(now);
         ApplyShoppingPurchases();
+        if(now>=nextFirstSlotCheck)ObserveSafely("FC workshop",()=>ObserveFirstWorkshop(now));
         TickFleetTour(now);
         TickFleet(now);
         UpdateFleetChat(now);

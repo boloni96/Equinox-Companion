@@ -135,6 +135,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool RestockSubmarinesFromChest { get; set; } = true;
     public bool AutoFitSubmarineUpgrades { get; set; } = true;
     public bool AutoRegisterSubmarines { get; set; }
+    public Dictionary<string,DateTimeOffset> FirstSubmarineOffers { get; set; } = [];
     public bool AutoUpgradeSharkBridge { get; set; } = true;
     public int SubmarineFuelReserve { get; set; } = 50;
     public int SubmarineRepairReserve { get; set; } = 10;

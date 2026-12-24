@@ -12,6 +12,66 @@ public sealed partial class Plugin
     private static readonly uint[] SharkRegistrationParts = SubmarineKits.Basic;
     private bool RegistrationVisit=>fleetTour?.CatchingUp!=true || fleetWatch?.Run is {} timed && timed==fleetTour;
 
+    // Workshop ownership is separate from FC membership. A live visit or the
+    // enabled entry at our own FC house also works before the first deployment.
+    private DateTimeOffset nextFirstSlotCheck;
+    private (ulong Actor,string Company,DateTimeOffset Since) emptyWorkshopSample;
+    private unsafe void ObserveFirstWorkshop(DateTimeOffset now)
+    {
+        var previous=nextFirstSlotCheck;
+        nextFirstSlotCheck=now.AddMilliseconds(500);
+        var sample=emptyWorkshopSample;
+        emptyWorkshopSample=default;
+        if(!Player.IsLoaded || Player.HomeWorld.RowId!=Player.CurrentWorld.RowId)return;
+        var h=HousingManager.Instance();
+        if(h==null || h->CurrentTerritory==null || !h->CurrentTerritory->IsLoaded())return;
+        var type=h->GetCurrentHousingTerritoryType();
+        bool workshop=type==HousingTerritoryType.Workshop && OwnFleetWorkshop();
+        if(!workshop && (type!=HousingTerritoryType.Indoor || Targets.Target is not {} door ||
+            !IsWorkshopDoor(door) || !WorkshopEntranceAvailable(h)))return;
+        var member=CurrentSharedCharacter();
+        if(member==null || member.FcMember==false || !SubmarineProgression.HasCompany(member.FcId))return;
+        var fc=member.FcId;
+        if(workshop){
+            foreach(ref var v in h->WorkshopTerritory->Submersible.Data)
+                if(v.RegisterTime!=0){ClearFirstSubmarineOffer(fc);return;}
+            var menu=SellerAddon("SelectString");
+            bool offer=menu!=null && menu->IsReady && IsVoyagePanel(Targets.Target) &&
+                TransportChoices(menu).Any(entry=>SubmarineVoyagePolicy.RegistrationOffer(entry,0));
+            // Don't treat the transient all-zero array on a zone change as a new fleet.
+            emptyWorkshopSample=sample.Actor==Player.ContentId && sample.Company==fc &&
+                now-previous<TimeSpan.FromSeconds(1)?sample:(Player.ContentId,fc,now);
+            if(!offer && now-emptyWorkshopSample.Since<TimeSpan.FromSeconds(2))return;
+        }
+        var scope=LoginPairingScope();
+        if(scope.Length==0 || config.FirstSubmarineOffers.ContainsKey(scope+":"+fc))return;
+        if(GetFleetView()?.Index is not {} index || submarineDisplayCache.Busy ||
+            !index.UnverifiedFirst.ContainsKey(fc))return;
+        config.FirstSubmarineOffers[scope+":"+fc]=now;
+        firstOfferRevision++;kitRefresh=default;SaveConfiguration();
+    }
+
+    private unsafe bool WorkshopEntranceAvailable(HousingManager* housing)
+    {
+        var menu=KeyboundAddon("SelectString");
+        if(menu==null || !menu->IsVisible || !menu->IsReady ||
+            AddressOf(EstateDestinationHouse(2)) is not {} own ||
+            ReadEstateInterior(housing) is not {} here || !HouseRouteBook.Reached(own,here,false))return false;
+        var expected=DataManager.GetExcelSheet<NativeEventQuestText>(name:"custom/001/CmnDefHousingPersonalRoomEntrance_00178")
+            .GetRowOrDefault(11)?.Text??"";
+        if(string.IsNullOrWhiteSpace(expected))return false;
+        var entries=HelperChoices(menu,"SelectString").Select((text,i)=>(text,i))
+            .Where(x=>NativeEventPolicy.Prompt(expected,x.text)).ToArray();
+        return entries.Length==1 && FleetChoiceEnabled(menu,entries[0].i)==true;
+    }
+
+    private void ClearFirstSubmarineOffer(string fc)
+    {
+        if(firstKitPlans.Remove(fc))kitRefresh=default;
+        if(!config.FirstSubmarineOffers.Remove(LoginPairingScope()+":"+fc))return;
+        firstOfferRevision++;kitRefresh=default;SaveConfiguration();
+    }
+
     private string? registrationDenialText;
     private bool IsRegistrationDenial(string text)
     {
@@ -57,6 +117,7 @@ public sealed partial class Plugin
             {
                 var name = sub.NameString;
                 if (sub.RegisterTime == 0 || string.IsNullOrWhiteSpace(name) || run.BeforeRegistration.Contains(name)) continue;
+                ClearFirstSubmarineOffer(run.Fc);
                 run.NewVessels.Add(name);
                 run.BridgeCost=0;
                 config.VoyageOrders[run.Fc + "/" + name] = "Level up + unlock";

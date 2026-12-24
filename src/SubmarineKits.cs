@@ -39,7 +39,8 @@ internal static class SubmarineKits
             foreach(var b in members)if(b.Counts!=null)remaining.TryAdd(b.Owner,new(b.Counts));
             for(int slot=fc.Registered+1;slot<=Math.Min(fc.Slots,4);slot++){
                 int cost=slot*2-1;
-                var donor=donors.TryPeek(out var boat)?boat:null;
+                // A first registration has no bridge to recycle, even in upgrade mode.
+                var donor=slot>1 && donors.TryPeek(out var boat)?boat:null;
                 Slot Offer(Bag? bag){
                     var stock=bag==null?null:remaining.GetValueOrDefault(bag.Owner);
                     int Held(uint id)=>stock?.GetValueOrDefault(id)??0;

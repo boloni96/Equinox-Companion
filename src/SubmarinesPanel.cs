@@ -48,10 +48,14 @@ public sealed partial class Plugin
     private readonly UiProjectionCache<IGrouping<string,SharedCharacter>[]> submarineAccountCache=new();
     private double submarineDrawLastMs,submarineDrawPeakMs,submarineIndexLastMs;
     private long submarineIndexBuilds;
+    private int firstOfferRevision;
     private Func<FleetView> SnapshotSubmarineDisplay()
     {
         var roster=config.SharedRoster;var history=config.Discoveries.ToArray();submarineIndexBuilds++;
-        return ()=>new FleetView(roster,SubmarineDisplayIndex.Build(roster,history));
+        var prefix=LoginPairingScope()+":";
+        var offers=config.FirstSubmarineOffers.Where(p=>p.Key.StartsWith(prefix,StringComparison.Ordinal))
+            .ToDictionary(p=>p.Key[prefix.Length..],p=>p.Value);
+        return ()=>new FleetView(roster,SubmarineDisplayIndex.Build(roster,history,offers));
     }
     private FleetView? GetFleetView()
     {
@@ -60,7 +64,7 @@ public sealed partial class Plugin
             submarineDisplayCache=new(keepVisibleDuringRefresh:true);
         }
         return submarineDisplayCache.Get(config.SharedRoster,
-            $"{config.Discoveries.Count}:{config.Discoveries.LastOrDefault()?.Id}",SnapshotSubmarineDisplay);
+            $"{config.Discoveries.Count}:{config.Discoveries.LastOrDefault()?.Id}:{firstOfferRevision}",SnapshotSubmarineDisplay);
     }
     private static string RegistrationCredits(int slotIndex) =>
         slotIndex == 0 ? "1 Dive Credit" : $"{2 * slotIndex + 1} Dive Credits";
