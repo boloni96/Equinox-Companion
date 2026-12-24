@@ -45,6 +45,8 @@ public sealed partial class Plugin
         public readonly HashSet<string> Collected = new();
         public readonly HashSet<string> Attempted = new();
         public readonly HashSet<string> WeeklyNames=new(),WeeklyReports=new();
+        public readonly HashSet<string> UpgradeChecked=new(),UpgradeScanned=new(),Upgraded=new();
+        public UpgradeVisit? Upgrades;
         public bool BackToRoster,ExchangePicker,ExchangeClosing;
         public int ExchangeSent=-1;
         public VoyageExchange? ProposedExchange;
@@ -858,10 +860,10 @@ public sealed partial class Plugin
                     CaptureFleetWear(run, now, collected: true);
                     ConfirmBagRewards(run);
                     run.Collected.Add(run.Vessel);
-                    if(run.WeeklyReports.Remove(run.Vessel)){
+                    if(run.WeeklyReports.Remove(run.Vessel) || RecheckUpgrade(run)){
                         run.Attempted.Remove(run.Vessel);
                         run.Vessel="";run.BackToRoster=true;
-                        Step(FleetStep.Select,"Rechecking weekly parts after collection");
+                        Step(FleetStep.Select,"Checking upgrades and fleet roles after collection");
                         return;
                     }
                     if(!run.SupplyPlanned)
@@ -899,6 +901,16 @@ public sealed partial class Plugin
                     return;
                 }
                 if (onRoute || deployIndex >= 0) ObserveFleetSectorUnlocks(run.Fc, now);
+                // A run can start on an open route, bypassing the roster. Return
+                // there before fitting so we never send a pre-upgrade selection.
+                if(!run.RoutePrepared && (onRoute || deployIndex>=0) &&
+                    (config.PendingVoyageExchanges.ContainsKey(run.Fc) || RecheckUpgrade(run))){
+                    run.Attempted.Remove(run.Vessel);
+                    run.Vessel="";run.FromOpenRoute=false;
+                    run.BackToRoster=true;
+                    Step(onRoute?FleetStep.Recover:FleetStep.Select,"Checking components before departure");
+                    return;
+                }
                 if(!onRoute && deployIndex>=0 && run.BridgeCost>0 && !run.RegistrationBlocked &&
                     BridgeCandidate(run,now) && Choose("Change submersible components"))
                 {

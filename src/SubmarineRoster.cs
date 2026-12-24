@@ -64,10 +64,9 @@ public sealed partial class Plugin
                 if(check=="" && !unlocked)check="Verify O + J unlocks";
                 if(live==null || live.RegisterTime==0 || live.Slot is <0 or >3)check="Verify workshop slot";
                 var boat=new Policy.Boat(live?.Slot??-1,live?.RegisterTime??0,row.Rank,Order(fc,row.Name),check=="");
-                // The target is a suggestion only. All role and dispatch decisions
-                // above and below continue to use the parts actually fitted.
+                // A planned fit is never credited to a role before it is installed.
                 string upgrade="";
-                if(gear.NeedsParts){
+                if(gear.NeedsParts && (WorkshopTarget(fc,boat) is not {} assigned || assigned.Parts.SequenceEqual(kit))){
                     if(!kitByRank.TryGetValue(row.Rank,out var target))
                         kitByRank[row.Rank]=target=OjBuildStatus(row.Rank,kit);
                     if(Policy.RecommendGilKit(boat,gear,target,enabled!=null)){
@@ -206,6 +205,7 @@ public sealed partial class Plugin
         ImGui.PushID("action/"+s.Key);
         var current=Handoff(s.Row.Fc);
         ImGui.TextWrapped(s.Label+" · "+(s.NeedsUpgrade?"OJ · "+s.Check:s.Check==""?"OJ ready":s.Check));
+        if(AutoFitStatus(s) is {Length:>0} fit)ImGui.TextWrapped(fit);
         if(s.Row.Rank>0 && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)s.Row.Rank,out var level)){
             // A kit preview is deliberately local to the selected row. Keep
             // Equipped, voyage orders and profit forecasts on the observed parts.

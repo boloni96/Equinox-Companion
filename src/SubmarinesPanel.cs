@@ -117,6 +117,11 @@ public sealed partial class Plugin
                 SaveConfiguration();
             }
             if (ImGui.IsItemHovered()) ImGui.SetTooltip("Top up for every ready, enabled submarine and all four parts each. Bag reserves are minimum totals.");
+            var refit=config.AutoFitSubmarineUpgrades;
+            if(ImGui.Checkbox("Fit completed upgrades before departure",ref refit)){
+                config.AutoFitSubmarineUpgrades=refit;SaveConfiguration();
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("R77+ · Follows Upgrade build or an assigned FC workshop build. Checks bags first.\nWith restocking on, also checks accessible FC chest tabs. Fits only complete sets.\nWorking builds stay equipped unless you assign a replacement. Off subs are skipped.");
             var deposit=config.DepositVoyageRewardsWhenFull;
             if(ImGui.Checkbox("Entrust voyage loot to paired FC chests",ref deposit)){
                 config.DepositVoyageRewardsWhenFull=deposit; SaveConfiguration();

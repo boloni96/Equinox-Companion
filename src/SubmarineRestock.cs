@@ -116,6 +116,10 @@ public sealed partial class Plugin
     {
         RefreshFleetBudget(now);
         if (workshopWalking) { StopIndependentWalk("FC chest restock ended"); workshopWalking = false; }
+        if(run.Upgrades!=null){
+            FinishUpgradeVisit(run,now,reason);
+            return;
+        }
         if(run.Depositing)
         {
             bool complete=run.ChestPhaseComplete && run.RestockStarted && !chestRunning;
@@ -174,6 +178,8 @@ public sealed partial class Plugin
         { EndFleet("FC identity changed."); return; }
         if (run.Depositing ? !RewardDepositPolicy(run).Allow : !config.RestockSubmarinesFromChest)
         { FinishFleetRestock(run, now, "FC chest restocking disabled"); return; }
+        if (run.Upgrades!=null && !config.AutoFitSubmarineUpgrades)
+        { FinishFleetRestock(run, now, "Automatic upgrades disabled"); return; }
         if (run.RestockStarted)
         {
             if (fleetChestTransfer && chestRunning) { fleetMessage = "FC chest · " + chestStatus; return; }

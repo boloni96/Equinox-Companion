@@ -1,0 +1,166 @@
+using P=EquinoxCompanion.SubmarineProgression;
+using X=EquinoxCompanion.SubmarineExchange;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private sealed record UpgradeNeed(ShiftSub Sub,ushort[] Target,VoyageFit[] Moves,bool Assigned)
+    {
+        public uint[] Items=>Moves.Select(m=>WeeklyItem(m.To)).ToArray();
+    }
+
+    private sealed class UpgradeVisit(UpgradeNeed[] needs)
+    {
+        public readonly UpgradeNeed[] Needs=needs;
+        public readonly List<ChestStack> Stock=[];
+        public bool Scanning=true;
+    }
+
+    private X.Target? WorkshopTarget(string fc,P.Boat boat)=>
+        X.Decode(config.VoyageOrders.GetValueOrDefault(X.TargetKey(fc,boat)));
+
+    private string AutoFitStatus(RosterSub sub)
+    {
+        var rule=WorkshopTarget(sub.Row.Fc,sub.Boat);
+        if(rule==null && !sub.NeedsUpgrade)return "";
+        var parts=rule?.Parts??P.GilKit();
+        if(parts.SequenceEqual(sub.Parts))return "";
+        var build=P.Code(parts);
+        if(!config.AutoFitSubmarineUpgrades || !P.Enabled(sub.Boat))return "Auto-fit off · "+build;
+        if(rule!=null && rule.Rank>sub.Row.Rank)return $"Fit {build} at R{rule.Rank}";
+        return $"Check {build} on return · "+(config.RestockSubmarinesFromChest?"bags + FC chest":"bags only");
+    }
+
+    private UpgradeNeed? NeededUpgrade(string fc,ShiftSub sub)
+    {
+        var b=sub.Boat;
+        var assigned=WorkshopTarget(fc,b);
+        var build=X.Upgrade(b,sub.Parts,assigned,Handoff(fc)!=null,parts=>OjBuildStatus(b.Rank,parts));
+        if(build==null)return null;
+        var moves=X.RefitMoves(b.Slot,sub.Parts,build,parts=>CanFitWeekly(b.Rank,parts));
+        if(moves.Length==0 || moves.Any(m=>WeeklyItem(m.From)==0 || WeeklyItem(m.To)==0))return null;
+        return new(sub,build,moves,assigned!=null);
+    }
+
+    private bool RecheckUpgrade(FleetRun run)
+    {
+        if(!config.AutoFitSubmarineUpgrades || run.UpgradeChecked.Contains(run.Vessel))return false;
+        var sub=WorkshopShift(run.Fc).FirstOrDefault(s=>s.Name==run.Vessel && s.Boat.Slot==run.VesselSlot);
+        return sub!=null && NeededUpgrade(run.Fc,sub)!=null;
+    }
+
+    // Called only from the live submersible list, after interrupted operations
+    // and before any new weekly borrowing. Collect XP before committing stock.
+    private bool PrepareUpgrades(FleetRun run,DateTimeOffset now,IReadOnlyList<string> choices,
+        Action<FleetStep,string> step)
+    {
+        if(!config.AutoFitSubmarineUpgrades || !OwnFleetWorkshop() || !IsVoyagePanel(Targets.Target) ||
+            CurrentSharedCharacter()?.FcId!=run.Fc)return false;
+        var utc=now.ToUnixTimeSeconds();
+        var needs=new List<UpgradeNeed>();
+        foreach(var sub in WorkshopShift(run.Fc)){
+            if(sub.Return<0 || sub.Return>utc || run.Only!=null && run.Only!=sub.Name ||
+                run.Attempted.Contains(sub.Name) || run.UpgradeChecked.Contains(sub.Name) ||
+                !InFleetRound(run,sub.Name,sub.Return,now) ||
+                !choices.Any(c=>SubmarineVoyagePolicy.IsVesselEntry(c,sub.Name)) ||
+                NeededUpgrade(run.Fc,sub) is not {} need)continue;
+            if(SubmarineVoyagePolicy.PendingReport(sub.Return,utc,run.Collected.Contains(sub.Name))){
+                run.WeeklyReports.Add(sub.Name);
+                continue;
+            }
+            needs.Add(need);
+        }
+        if(run.WeeklyReports.Count>0 || needs.Count==0)return false;
+        if(!FleetBagsLoaded() || StorageOperationsPending())return true;
+        // Prefer assigned builds, then the fewest changes. Re-read inventory
+        // after each installation so one physical part can only be used once.
+        int shift=Handoff(run.Fc)?.Target(utc)??0;
+        var ordered=needs.OrderByDescending(n=>n.Assigned)
+            .ThenByDescending(n=>(shift & (1<<n.Sub.Boat.Slot))!=0)
+            .ThenBy(n=>n.Moves.Length).ThenBy(n=>n.Sub.Boat.Slot).ToArray();
+        foreach(var need in ordered){
+            var sub=need.Sub;
+            var counts=need.Moves.SelectMany(m=>new[]{m.From,m.To}).Distinct().ToDictionary(id=>id,WeeklyHeld);
+            if(need.Moves.Any(m=>counts[m.To]<1))continue;
+            run.ProposedExchange=new(run.Owner,sub.Boat.Slot,-1,sub.Boat.Registration,0,sub.Name,"",
+                sub.Parts,[],need.Moves,counts,Refit:true);
+            string message=$"Auto-fit · {P.Code(sub.Parts)} → {P.Code(need.Target)} · {need.Moves.Length} parts";
+            LogVoyage(sub.Name,message);
+            step(FleetStep.RotateParts,sub.Name+" · "+message);
+            return true;
+        }
+        if(config.RestockSubmarinesFromChest){
+            var scan=ordered.Where(n=>!run.UpgradeScanned.Contains(n.Sub.Name)).ToArray();
+            if(scan.Length>0){
+                if(!EventExchangeHasSpace(scan.Sum(n=>n.Moves.Count(m=>WeeklyHeld(m.To)<1))) &&
+                    RewardDepositPolicy(run).Always && PrepareRewardSpace(run,run.Incoming,now,sweep:true))return true;
+                foreach(var need in scan)run.UpgradeScanned.Add(need.Sub.Name);
+                run.Upgrades=new(scan);
+                run.RestockGoals=[];
+                run.Step=FleetStep.Restock;
+                run.Deadline=now.AddMinutes(5);
+                fleetMessage="Checking FC chest for complete submarine upgrades";
+                LogVoyage("",fleetMessage+" · "+string.Join(", ",scan.Select(n=>n.Sub.Name)));
+                return true;
+            }
+        }
+        foreach(var n in ordered){
+            run.UpgradeChecked.Add(n.Sub.Name);
+            var missing=n.Moves.Where(m=>WeeklyHeld(m.To)<1).Select(m=>SearchItemName(WeeklyItem(m.To)));
+            var reason=config.RestockSubmarinesFromChest?"":" · FC chest restocking off";
+            LogVoyage(n.Sub.Name,$"Auto-fit deferred · {P.Code(n.Target)} needs {string.Join(", ",missing)}{reason}");
+        }
+        return false;
+    }
+
+    private bool UpgradeVisitCurrent(string fc,UpgradeVisit visit)
+    {
+        if(!config.AutoFitSubmarineUpgrades || !config.RestockSubmarinesFromChest)return false;
+        foreach(var need in visit.Needs){
+            if(Order(fc,need.Sub.Name)!=need.Sub.Boat.Mode)return false;
+            var target=WorkshopTarget(fc,need.Sub.Boat);
+            if(need.Assigned!=(target!=null) ||
+                target!=null && (target.Rank>need.Sub.Boat.Rank || !target.Parts.SequenceEqual(need.Target)))return false;
+        }
+        return true;
+    }
+
+    // The first pass is entirely read-only. Count settled, withdrawal-enabled
+    // pages from this chest session only, including pages that became empty.
+    private void StartUpgradeWithdrawal(FleetRun run,UpgradeVisit visit,DateTimeOffset now)
+    {
+        visit.Scanning=false;
+        if(!FleetBagsLoaded() || StorageOperationsPending() || !UpgradeVisitCurrent(run.Fc,visit) ||
+            CurrentSharedCharacter()?.FcId!=run.Fc || Player.ContentId!=run.Owner){
+            StopChest("Upgrade check cancelled · inventory or FC changed.");return;
+        }
+        var bags=new uint[]{0,1,2,3}.SelectMany(ReadChestContainer).ToArray();
+        var sets=visit.Needs.Select(n=>n.Items);
+        chestGoals=X.RefitGoals(sets,bags,visit.Stock);
+        run.RestockGoals=new(chestGoals);
+        if(chestGoals.Count==0){
+            StopChest("No complete upgrade available with current bag space and chest access.");return;
+        }
+        chestPages=chestPages.Where(p=>visit.Stock.Any(s=>s.Container==p && chestGoals.ContainsKey(s.Item))).ToArray();
+        if(chestPages.Length==0){StopChest("No accessible upgrade parts.");return;}
+        chestPageIndex=0;
+        BeginChestPage(now);
+        chestStatus="Withdrawing missing submarine parts";
+    }
+
+    private void FinishUpgradeVisit(FleetRun run,DateTimeOffset now,string reason)
+    {
+        ReleaseFleetChest(run);
+        LogVoyage("","FC chest · Submarine upgrades · "+reason);
+        run.Upgrades=null;
+        run.RestockGoals=[];
+        run.SupplyPlanned=run.RoutePrepared=false;
+        run.Point=0;
+        run.LastDistance="";
+        run.Step=FleetStep.Panel;
+        run.Deadline=now.AddSeconds(50);
+        fleetNext=now.AddSeconds(1);
+        fleetMessage="Rechecking fitted parts and bag inventory at the voyage panel";
+    }
+}

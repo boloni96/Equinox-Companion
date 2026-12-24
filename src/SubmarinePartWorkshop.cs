@@ -3,6 +3,7 @@ using Dalamud.Bindings.ImGui;
 using Lumina.Excel.Sheets;
 using Policy=EquinoxCompanion.SubmarineProgression;
 using SearchBuilds=EquinoxCompanion.SubmarineBuildSearch;
+using X=EquinoxCompanion.SubmarineExchange;
 
 namespace EquinoxCompanion;
 
@@ -16,7 +17,8 @@ public sealed partial class Plugin
     private enum PartGoal { GilKit, MarketKit, FastOJ, CapJORZ, BestGil, SelectedShip }
     private PartGoal partPreset;
     private int extraPartSets;
-    private sealed record PartReview(string[] Lines,RetrievalEntry[] Missing,RetrievalEntry[] Bases,int Frames,bool Incomplete);
+    private sealed record PartReview(string[] Lines,RetrievalEntry[] Missing,RetrievalEntry[] Bases,int Frames,bool Incomplete,
+        Dictionary<string,string> Targets);
     private PartReview? partReview;
     private SearchBuilds.Build BestGilBuild(int rank,bool cap)
     {
@@ -63,6 +65,7 @@ public sealed partial class Plugin
             queue.Character!=Player.ContentId || (subs.Length==0 && extras==0) || subs.Length!=partTargets.Count)
             throw new InvalidOperationException("Check the selected submarines and crafting character again.");
         var lines=new List<string>();
+        var targets=new Dictionary<string,string>();
         var desired=new List<uint>();
         var art=submarineArt.Value.Parts;
         uint ItemFor(int id)
@@ -99,6 +102,12 @@ public sealed partial class Plugin
                     $"R{rank} · {(cap?"JORZ":"OJ")} · {build.Seconds/3600}h {build.Seconds/60%60:00}m";
             }
             var swaps=Policy.Upgrades(sub.Parts,target).ToArray();
+            var minimum=partPreset switch{
+                PartGoal.MarketKit=>Policy.MarketRank,
+                PartGoal.CapJORZ=>CurrentSubCap(),
+                _=>Policy.Start};
+            if(sub.Boat.Registration!=0 && sub.Boat.Slot is >=0 and <=3 && X.Valid(target))
+                targets[X.TargetKey(sub.Row.Fc,sub.Boat)]=X.Encode(new(minimum,target));
             desired.AddRange(swaps.Select(id=>ItemFor(id)));
             lines.Add($"{sub.Label} · {Policy.Code(sub.Parts)} → {Policy.Code(target)} · {purpose} · {swaps.Length} swaps");
         }
@@ -128,7 +137,7 @@ public sealed partial class Plugin
         RetrievalEntry Entry(uint item,int count)=>new(item,retrievalCatalog.Projects[item].Name,count);
         return new(lines.ToArray(),deficit.Select(p=>Entry(p.Key,p.Value)).ToArray(),
             bases.Where(p=>p.Value>deficit.GetValueOrDefault(p.Key))
-                .Select(p=>Entry(p.Key,p.Value-deficit.GetValueOrDefault(p.Key))).ToArray(),frames,!retrievalStockComplete);
+                .Select(p=>Entry(p.Key,p.Value-deficit.GetValueOrDefault(p.Key))).ToArray(),frames,!retrievalStockComplete,targets);
     }
 
     private void ReviewOrAdd(WorkshopQueueSave queue,RosterSub[] subs,int add)
@@ -139,8 +148,16 @@ public sealed partial class Plugin
             partReview=MakePartReview(queue,subs);
             if(add==0 || before==null)return;
             if(!partReview.Lines.SequenceEqual(before.Lines) || !partReview.Missing.SequenceEqual(before.Missing) ||
-                !partReview.Bases.SequenceEqual(before.Bases) || before.Incomplete!=partReview.Incomplete){
+                !partReview.Bases.SequenceEqual(before.Bases) || before.Incomplete!=partReview.Incomplete ||
+                before.Targets.Count!=partReview.Targets.Count || before.Targets.Any(x=>partReview.Targets.GetValueOrDefault(x.Key)!=x.Value)){
                 partReviewError="The stock or selection changed. Check the updated quantities.";
+                return;
+            }
+            if(add==3){
+                if(WorkshopUiBusy || subs.Length==0 || partReview.Targets.Count!=subs.Length)return;
+                foreach(var (key,value) in partReview.Targets)config.VoyageOrders[key]=value;
+                VoyageEdited();
+                partReview=null;
                 return;
             }
             var entries=add==1?partReview.Bases:partReview.Missing;
@@ -215,13 +232,22 @@ public sealed partial class Plugin
             ImGui.BeginChild("upgrade-subs",new Vector2(width,ImGui.GetTextLineHeightWithSpacing()*6),true);
             foreach(var s in visible.OrderByDescending(s=>partTargets.Contains(s.Key))){
                 bool include=partTargets.Contains(s.Key);
-                if(ImGui.Checkbox($"{s.Label} · {s.Person} · {Policy.Code(s.Parts)}##{s.Key}",ref include)){
+                var assigned=WorkshopTarget(s.Row.Fc,s.Boat);
+                var suffix=assigned==null?"":$" · assigned {Policy.Code(assigned.Parts)} R{assigned.Rank}+";
+                if(ImGui.Checkbox($"{s.Label} · {s.Person} · {Policy.Code(s.Parts)}{suffix}##{s.Key}",ref include)){
                     if(include)partTargets.Add(s.Key);else partTargets.Remove(s.Key);
                     partReview=null;partReviewError="";
                 }
             }
             ImGui.EndChild();
             var subs=all.Where(s=>partTargets.Contains(s.Key)).ToArray();
+            var assignedKeys=subs.Where(s=>WorkshopTarget(s.Row.Fc,s.Boat)!=null)
+                .Select(s=>X.TargetKey(s.Row.Fc,s.Boat)).ToArray();
+            if(assignedKeys.Length>0 && ImGui.SmallButton($"Clear assigned builds ({assignedKeys.Length})")){
+                foreach(var key in assignedKeys)config.VoyageOrders[key]="Off";
+                VoyageEdited();
+                partReview=null;
+            }
             ImGui.BeginDisabled(WorkshopUiBusy || (subs.Length==0 && extraPartSets==0));
             var label=$"Review {partTargets.Count} submarines"+(extraPartSets>0?$" + {extraPartSets} sets":"");
             if(ImGui.Button(label))ReviewOrAdd(queue,subs,0);
@@ -238,6 +264,15 @@ public sealed partial class Plugin
             ImGui.EndChild();
             if(review.Frames>0)ImGui.TextUnformatted("Exchange spare base parts manually before crafting modified parts.");
             ImGui.BeginDisabled(WorkshopUiBusy);
+            if(subs.Length>0){
+                if(review.Targets.Count!=subs.Length)ImGui.TextWrapped("Refresh missing workshop registrations to assign builds.");
+                else{
+                    if(ImGui.Button($"Fit on return ({subs.Length})"))ReviewOrAdd(queue,subs,3);
+                    if(ImGui.IsItemHovered())ImGui.SetTooltip("Assign these exact builds even for working subs. Clear assignments to restore the default R77 gil upgrade rule.\nChecks operator bags and eligible FC chest tabs at dispatch. Off subs and extra sets are excluded.");
+                    ImGui.SameLine();
+                    ImGui.TextDisabled(config.AutoFitSubmarineUpgrades?"Only complete builds · bags + available FC chest":"Auto-fit disabled in Submarines options");
+                }
+            }
             if(review.Bases.Length>0 && ImGui.Button("Queue missing frame bases first"))ReviewOrAdd(queue,subs,1);
             if(review.Missing.Length>0 && ImGui.Button("Queue missing upgrades and review materials"))ReviewOrAdd(queue,subs,2);
             ImGui.EndDisabled();

@@ -133,6 +133,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool DepositVoyageRewardsWhenFull { get; set; } = true;
     public Dictionary<string,Dictionary<uint,VoyageBagReward>> VoyageBagRewards { get; set; } = new();
     public bool RestockSubmarinesFromChest { get; set; } = true;
+    public bool AutoFitSubmarineUpgrades { get; set; } = true;
     public bool AutoRegisterSubmarines { get; set; }
     public bool AutoUpgradeSharkBridge { get; set; } = true;
     public int SubmarineFuelReserve { get; set; } = 50;

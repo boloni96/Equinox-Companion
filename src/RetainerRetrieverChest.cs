@@ -126,6 +126,10 @@ public sealed partial class Plugin
     private void AdvanceChestPage(DateTimeOffset now)
     {
         if(++chestPageIndex<chestPages.Length){BeginChestPage(now);return;}
+        if(fleetChestTransfer && fleetRun is {} fleet && fleet.Upgrades is {Scanning:true} visit){
+            StartUpgradeWithdrawal(fleet,visit,now);
+            return;
+        }
         if(fleetChestTransfer && fleetRun is {Depositing:true} batch)batch.ChestPhaseComplete=true;
         var missing=chestMode==0&&chestAllAvailable?0:chestMode==0?chestGoals.Sum(x=>Math.Max(0,x.Value-RetrievalHeld(x.Key,chestQuality))):chestMode==4?chestGoals.Values.Sum():chestUnmoved;
         StopChest($"{chestMoves} transfers confirmed"+(missing>0?$" · {missing} items remain (stock or destination capacity unavailable).":" · Finished."));
@@ -144,6 +148,9 @@ public sealed partial class Plugin
                 ? fleetRun is { Step: FleetStep.Restock } fleet && (fleet.Depositing ? RewardDepositPolicy(fleet).Allow : config.RestockSubmarinesFromChest) && OwnFleetWorkshop() && SellerAddon("FreeCompanyChest") != null
                 : open;
             if(!canTransfer||!Player.IsLoaded||Player.ContentId!=chestOwner||Player.CurrentWorld.RowId!=chestWorld||fc==null||fc->Id!=chestCompany||organizeRunning||sellerRun.Running||TraderRunning||retrievalRun.Running){StopChest("Stopped: chest or character changed, or another task started.");return;}
+            if(fleetChestTransfer && fleetRun is {Upgrades:{} upgrade} active && !UpgradeVisitCurrent(active.Fc,upgrade)){
+                StopChest("Stopped · submarine upgrade settings changed.");return;
+            }
             if(now<chestNext)return;chestNext=now.AddMilliseconds(250);
             var page=chestPages[chestPageIndex];var access=ChestAccess(page);
             if(chestMode==3&&ChestAccess((uint)(19999+chestDestination))<2){StopChest("Stopped: destination access changed.");return;}
@@ -180,6 +187,11 @@ public sealed partial class Plugin
                     chestPageSample=sample;chestNext=now.AddMilliseconds(750);chestStatus="Waiting for chest contents to settle…";return;
                 }
                 chestPageReady=true;chestPageSample=null;
+            }
+            if(fleetChestTransfer && chestMode==0 && fleetRun?.Upgrades is {Scanning:true} scan){
+                scan.Stock.AddRange(chest.Where(s=>s.Item>0 && s.Quantity>0));
+                AdvanceChestPage(now);
+                return;
             }
             if(chestPending is {} pending){
                 var all=chest.Concat(bags).Concat(destination).ToArray();var src=all.FirstOrDefault(s=>s.Container==pending.Source.Container&&s.Slot==pending.Source.Slot);var dst=all.FirstOrDefault(s=>s.Container==pending.Destination.Container&&s.Slot==pending.Destination.Slot);

@@ -7,7 +7,7 @@ namespace EquinoxCompanion;
 public sealed record VoyageFit(int Slot,int Part,ushort From,ushort To);
 public sealed record VoyageExchange(ulong Operator,int Receiver,int Donor,uint ReceiverId,uint DonorId,
     string ReceiverName,string DonorName,ushort[] ReceiverParts,ushort[] DonorParts,VoyageFit[] Moves,
-    Dictionary<ushort,int> Stock);
+    Dictionary<ushort,int> Stock,bool Refit=false);
 
 internal static class SubmarineExchange
 {
@@ -34,6 +34,81 @@ internal static class SubmarineExchange
         =>possible && first>=0 && second>=0 && first<=now && second>now?second:0;
     internal static IEnumerable<int> Indices(int mask)=>Enumerable.Range(0,4).Where(i=>(mask & (1<<i))!=0);
     internal static bool Valid(ushort[] parts)=>parts.Length==4 && parts.Select((id,i)=>id is >0 and <=40 && (id+1)%4==i).All(v=>v);
+
+    // An explicit workshop choice belongs to a registration, even across renames.
+    // Keep these in the paired preset namespace, separate from saved voyages.
+    internal sealed record Target(int Rank,ushort[] Parts);
+    internal static string TargetKey(string fc,P.Boat b)=>$"@refit/{fc}/{b.Slot}/{b.Registration}";
+    private const string FitPrefix="Preset · Fit ";
+    internal static string Encode(Target choice)=>FitPrefix+choice.Rank+"/"+string.Join("/",choice.Parts);
+    internal static Target? Decode(string? value)
+    {
+        if(value==null || !value.StartsWith(FitPrefix,StringComparison.Ordinal))return null;
+        var fields=value[FitPrefix.Length..].Split('/');
+        if(fields.Length!=5 || !int.TryParse(fields[0],out var rank) || rank<P.Start)return null;
+        var parts=new ushort[4];
+        for(int i=0;i<4;i++)if(!ushort.TryParse(fields[i+1],out parts[i]))return null;
+        return Valid(parts)?new(rank,parts):null;
+    }
+
+    internal static ushort[]? Upgrade(P.Boat boat,ushort[] fitted,Target? selected,bool strategy,
+        Func<ushort[],P.BuildCheck> check)
+    {
+        if(!P.Enabled(boat) || boat.Slot is <0 or >3 || boat.Registration==0 || boat.Rank<P.Start || !Valid(fitted))return null;
+        if(selected!=null)return boat.Rank>=selected.Rank && Valid(selected.Parts) && !fitted.SequenceEqual(selected.Parts)
+            ?selected.Parts:null;
+        var current=check(fitted);
+        if(!current.NeedsParts)return null;
+        var kit=P.GilKit();
+        return P.RecommendGilKit(boat,current,check(kit),strategy)?kit:null;
+    }
+
+    // A full build can be legal while installing its hull first is over capacity.
+    // Try at most 4! orders. No component is touched until every step fits.
+    internal static VoyageFit[] RefitMoves(int slot,ushort[] fitted,ushort[] target,Func<ushort[],bool> legal)
+    {
+        if(slot is <0 or >3 || !Valid(fitted) || !Valid(target) || !legal(target))return [];
+        var parts=fitted.ToArray();
+        var moves=new List<VoyageFit>();
+        bool Find(){
+            if(parts.SequenceEqual(target))return true;
+            for(int i=0;i<4;i++){
+                if(parts[i]==target[i])continue;
+                var old=parts[i];
+                parts[i]=target[i];
+                moves.Add(new(slot,i,old,target[i]));
+                if(legal(parts) && Find())return true;
+                moves.RemoveAt(moves.Count-1);
+                parts[i]=old;
+            }
+            return false;
+        }
+        return Find()?moves.ToArray():[];
+    }
+
+    // Each set lists only the item's missing slots. Reserve whole sets once.
+    // ChestTransferPlanner takes absolute bag totals, not withdrawal quantities.
+    internal static Dictionary<uint,int> RefitGoals(IEnumerable<uint[]> sets,IReadOnlyList<ChestStack> bags,
+        IReadOnlyList<ChestStack> pages)
+    {
+        var free=bags.Count(s=>s.Item==0);
+        var goals=new Dictionary<uint,int>();
+        var reserved=new Dictionary<uint,int>();
+        var held=bags.Where(s=>s.Item>0).GroupBy(s=>s.Item).ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
+        var stock=pages.Where(s=>s.Item>0).GroupBy(s=>s.Item).ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
+        foreach(var set in sets){
+            if(set.Length is <1 or >4 || set.Contains(0u) || set.Distinct().Count()!=set.Length)continue;
+            var missing=set.Where(id=>reserved.GetValueOrDefault(id)>=held.GetValueOrDefault(id)).ToArray();
+            if(missing.Length>free || missing.Any(id=>stock.GetValueOrDefault(id)<1))continue;
+            foreach(var id in set)reserved[id]=reserved.GetValueOrDefault(id)+1;
+            foreach(var id in missing){
+                stock[id]--;
+                goals[id]=reserved[id];
+                free--;
+            }
+        }
+        return goals;
+    }
 
     // Prefer the fewest changed components, then a result which can earn on
     // either shift without another exchange. Never optimize an already fit sub.
@@ -100,7 +175,14 @@ internal static class SubmarineExchange
     {
         var a=plan.ReceiverParts.ToArray();var b=plan.DonorParts.ToArray();
         var counts=new Dictionary<ushort,int>(plan.Stock);
-        if(!Valid(a) || !Valid(b) || plan.Moves.Length is <2 or >12)return -1;
+        if(!Valid(a))return -1;
+        if(plan.Refit){
+            if(plan.Donor!=-1 || b.Length!=0 || outgoing.Length!=0 || plan.Moves.Length is <1 or >4 ||
+                plan.Moves.Select(m=>m.Part).Distinct().Count()!=plan.Moves.Length ||
+                plan.Moves.Any(m=>m.Slot!=plan.Receiver || m.Part is <0 or >3 || a[m.Part]!=m.From ||
+                    m.To is 0 or >40 || (m.To+1)%4!=m.Part || m.To==m.From ||
+                    !counts.ContainsKey(m.From) || counts.GetValueOrDefault(m.To)<1))return -1;
+        }else if(!Valid(b) || plan.Moves.Length is <2 or >12)return -1;
         for(int index=0;index<=plan.Moves.Length;index++){
             if(a.SequenceEqual(incoming) && b.SequenceEqual(outgoing) && counts.All(x=>held(x.Key)==x.Value))return index;
             if(index==plan.Moves.Length)break;

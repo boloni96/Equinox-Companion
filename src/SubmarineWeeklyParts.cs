@@ -95,6 +95,8 @@ public sealed partial class Plugin
             step(FleetStep.RotateParts,"Verifying the interrupted part exchange");
             return true;
         }
+        if(PrepareUpgrades(run,now,choices,step))return true;
+        if(run.WeeklyReports.Count>0)return false;
         if(run.Only!=null || run.FromOpenRoute || Handoff(run.Fc) is not {Weekly:true,ShareParts:true} settings ||
             !OwnFleetWorkshop() || !IsVoyagePanel(Targets.Target) || CurrentSharedCharacter()?.FcId!=run.Fc)return false;
         var crew=WorkshopShift(run.Fc);
@@ -109,6 +111,7 @@ public sealed partial class Plugin
         foreach(var (receiver,donor) in X.Pairs(anchored.Target(utc))){
             var a=crew[receiver];var b=crew[donor];
             if(a.Boat.Fit || !b.Boat.Fit || run.Attempted.Contains(a.Name) || run.Attempted.Contains(b.Name) ||
+                run.Upgraded.Contains(a.Name) || run.Upgraded.Contains(b.Name) ||
                 Math.Min(a.Return,b.Return)>utc || a.Return<0 || b.Return<0)continue;
             var options=WeeklyOptions(a,b);
             if(options.Length==0)continue;
@@ -160,23 +163,27 @@ public sealed partial class Plugin
         if(plan==null){
             step(FleetStep.Select,"Checking weekly roles");return;
         }
+        var label=plan.Refit?"Auto-fit":"2+2";
         void Stop(string reason){
-            weeklyPartNotes[run.Fc]="Part exchange paused · "+reason;
+            weeklyPartNotes[run.Fc]=label+" · Part change paused · "+reason;
             EndFleet(weeklyPartNotes[run.Fc]);
         }
         if(!OwnFleetWorkshop() || !IsVoyagePanel(Targets.Target) || CurrentSharedCharacter()?.FcId!=run.Fc ||
-            run.Owner!=plan.Operator || run.Only!=null || Handoff(run.Fc) is not {Weekly:true,ShareParts:true}){
-            Stop("Resume with the original operator and 2+2 settings.");return;
+            run.Owner!=plan.Operator || (plan.Refit?
+                !config.AutoFitSubmarineUpgrades || run.Only!=null && run.Only!=plan.ReceiverName:
+                run.Only!=null || Handoff(run.Fc) is not {Weekly:true,ShareParts:true})){
+            Stop("Resume with the original operator and settings.");return;
         }
         if(!FleetBagsLoaded() || StorageOperationsPending())return;
         var crew=WorkshopShift(run.Fc);
-        if(crew.Length!=4 || plan.Receiver is <0 or >3 || plan.Donor is <0 or >3 || plan.Receiver==plan.Donor ||
-            crew.Any(s=>!P.Enabled(s.Boat))){Stop("Check workshop slots and enabled orders.");return;}
-        var a=crew[plan.Receiver];var b=crew[plan.Donor];
-        bool Home(ShiftSub sub)=>sub.Return==0 || (sub.Return<=now.ToUnixTimeSeconds() && run.Collected.Contains(sub.Name));
-        if(a.Name!=plan.ReceiverName || b.Name!=plan.DonorName || a.Boat.Registration!=plan.ReceiverId ||
-            b.Boat.Registration!=plan.DonorId || !Home(a) || !Home(b)){
-            Stop("The registered pair changed or a sub is away.");return;
+        var a=crew.FirstOrDefault(s=>s.Boat.Slot==plan.Receiver);
+        var b=crew.FirstOrDefault(s=>s.Boat.Slot==plan.Donor);
+        bool Home(ShiftSub sub)=>sub.Return==0 || (sub.Return>0 && sub.Return<=now.ToUnixTimeSeconds() && run.Collected.Contains(sub.Name));
+        if(a==null || a.Name!=plan.ReceiverName || a.Boat.Registration!=plan.ReceiverId || !P.Enabled(a.Boat) || !Home(a) ||
+            (plan.Refit ? b!=null || a.Boat.Rank<P.Start :
+            crew.Length!=4 || crew.Any(s=>!P.Enabled(s.Boat)) || b==null || a==b ||
+            b.Name!=plan.DonorName || b.Boat.Registration!=plan.DonorId || !Home(b))){
+            Stop("Check the registered sub, return time and enabled orders.");return;
         }
         if(SellerAddon("SelectYesno")!=null || SellerAddon("SelectOk")!=null)return;
         var panel=SellerAddon("CompanyCraftSupply");
@@ -184,17 +191,17 @@ public sealed partial class Plugin
         var menu=SellerAddon("SelectString");
         var options=TransportChoices(menu);
         bool vesselMenu=options.Any(o=>o.StartsWith("Deploy submersible",StringComparison.OrdinalIgnoreCase));
-        int index=X.Stage(plan,a.Parts,b.Parts,WeeklyHeld);
+        int index=X.Stage(plan,a.Parts,b?.Parts??[],WeeklyHeld);
         if(run.ExchangeSent>=0){
             if(index!=run.ExchangeSent+1 || picker!=null)return;
-            var changed=crew[plan.Moves[run.ExchangeSent].Slot];
+            var changed=plan.Moves[run.ExchangeSent].Slot==a.Boat.Slot?a:b!;
             if(ReadSubmarineStains(changed.Boat.Slot,changed.Parts,out _)==null)return;
-            LogVoyage(changed.Name,"2+2 · Verified "+P.Code(changed.Parts)+" and returned component");
+            LogVoyage(changed.Name,label+" · Verified "+P.Code(changed.Parts)+" and returned component");
             run.ExchangeSent=-1;run.ExchangePicker=false;run.ExchangeClosing=true;
             if(panel!=null)FleetCallback(panel,5);
             fleetNext=now.AddSeconds(1);return;
         }
-        if(index<0){Stop("Fitted parts or bag counts changed. Check the pair before resuming.");return;}
+        if(index<0){Stop("Fitted parts or bag counts changed. Check components before resuming.");return;}
         if(run.ExchangeClosing){
             if(panel!=null || picker!=null || menu==null)return;
             if(vesselMenu){
@@ -206,23 +213,36 @@ public sealed partial class Plugin
             run.ExchangeClosing=false;
         }
         if(index==plan.Moves.Length){
+            if(ReadSubmarineStains(a.Boat.Slot,a.Parts,out _)==null ||
+                b!=null && ReadSubmarineStains(b.Boat.Slot,b.Parts,out _)==null)return;
             config.PendingVoyageExchanges.Remove(run.Fc);
             weeklyPartNotes.Remove(run.Fc);
             run.ProposedExchange=null;
-            run.WeeklyNames.Add(a.Name);run.WeeklyNames.Add(b.Name);
-            run.Attempted.Remove(a.Name);run.Attempted.Remove(b.Name);
+            run.WeeklyNames.Add(a.Name);run.Attempted.Remove(a.Name);
+            if(b!=null){
+                run.WeeklyNames.Add(b.Name);run.Attempted.Remove(b.Name);
+            }else{
+                run.UpgradeChecked.Add(a.Name);
+                run.Upgraded.Add(a.Name);
+                weeklyReturns.Remove((run.Fc,a.Name));
+                LogVoyage(a.Name,"Auto-fit complete · "+P.Code(a.Parts)+" · replaced parts in bags");
+            }
+            run.Points=[];run.Point=0;run.RouteSummary="";
             run.SupplyPlanned=run.RoutePrepared=false;
             rosterRevision++;kitRefresh=default;SaveConfiguration();
             RefreshFleetBudget(now);
-            step(FleetStep.Select,"2+2 · Parts verified. Rechecking repair, fuel and voyages.");
+            step(FleetStep.Select,label+" · Parts verified. Rechecking repair, fuel and voyages.");
             return;
         }
         var move=plan.Moves[index];
-        if((move.Slot!=plan.Donor && move.Slot!=plan.Receiver) || move.Part is <0 or >3 ||
-            move.To is 0 or >40 || move.From!=crew[move.Slot].Parts[move.Part] || WeeklyHeld(move.To)<=0){
+        var vessel=move.Slot==a.Boat.Slot?a:b;
+        if(vessel==null || move.Slot!=vessel.Boat.Slot || move.Part is <0 or >3 ||
+            move.To is 0 or >40 || move.From!=vessel.Parts[move.Part] || WeeklyHeld(move.To)<=0){
             Stop("The next required component is unavailable.");return;
         }
-        var vessel=crew[move.Slot];
+        if(plan.Refit && index==0 && (NeededUpgrade(run.Fc,a) is not {} need || !need.Moves.SequenceEqual(plan.Moves))){
+            Stop("The upgrade target changed. Check the workshop selection.");return;
+        }
         var fitted=vessel.Parts.ToArray();fitted[move.Part]=move.To;
         if(!CanFitWeekly(vessel.Boat.Rank,fitted)){Stop("Rank or component capacity changed.");return;}
         var active=HousingManager.Instance()->WorkshopTerritory->Submersible.DataPointers[4].Value;
@@ -232,7 +252,16 @@ public sealed partial class Plugin
             if(vesselMenu && !selected){Stop("A different submarine is selected.");return;}
             int choice=vesselMenu?options.FindIndex(o=>o.Trim().TrimEnd('.').Equals("Change submersible components",StringComparison.OrdinalIgnoreCase)):
                 options.FindIndex(o=>SubmarineVoyagePolicy.IsVesselEntry(o,vessel.Name));
-            if(choice<0 || FleetChoiceEnabled(menu,choice)==false){Stop("Check access to Change submersible components.");return;}
+            if(choice<0 || FleetChoiceEnabled(menu,choice)==false){
+                if(plan.Refit && index==0 && vesselMenu && !config.PendingVoyageExchanges.ContainsKey(run.Fc)){
+                    run.ProposedExchange=null;
+                    run.UpgradeChecked.Add(a.Name);
+                    run.BackToRoster=true;
+                    LogVoyage(a.Name,"Auto-fit deferred · check FC access to Change submersible components");
+                    step(FleetStep.Select,"Continuing with the equipped build");return;
+                }
+                Stop("Check access to Change submersible components.");return;
+            }
             if(FleetChoiceEnabled(menu,choice)!=true)return;
             SelectTravelChoice(menu,choice);fleetNext=now.AddSeconds(1);return;
         }
@@ -242,7 +271,7 @@ public sealed partial class Plugin
         }else if(run.ExchangePicker && picker!=null && PickVesselPart(picker,WeeklyItem(move.To))){
             if(config.PendingVoyageExchanges.TryAdd(run.Fc,plan))SaveConfiguration();
             run.ExchangeSent=index;
-            step(FleetStep.RotateParts,$"2+2 · Verifying {vessel.Name} · component {index+1}/{plan.Moves.Length}");
+            step(FleetStep.RotateParts,$"{label} · Verifying {vessel.Name} · component {index+1}/{plan.Moves.Length}");
         }
     }
 }

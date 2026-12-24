@@ -182,6 +182,7 @@ public sealed partial class Plugin
                 ImGui.TableNextColumn();
                 ImGui.TextWrapped((sub.Boat.Slot is <0 or >3?"#? · ":$"#{sub.Boat.Slot+1} · ")+sub.Row.Name);
                 ImGui.TextDisabled((sub.Row.Rank>0?$"R{sub.Row.Rank}":"R?")+" · "+Policy.Code(sub.Parts));
+                if(AutoFitStatus(sub) is {Length:>0} fit)ImGui.TextWrapped(fit);
                 ImGui.TableNextColumn();
                 ImGui.SetNextItemWidth(-1);
                 DrawVoyageOrder(fc,sub.Row.Name,compact:true);
@@ -197,7 +198,7 @@ public sealed partial class Plugin
             }
             ImGui.EndTable();
         }
-        var upgrades=crew.Where(s=>s.NeedsUpgrade && sharing?.Hints.ContainsKey(s.Boat.Slot)!=true).ToArray();
+        var upgrades=crew.Where(s=>s.NeedsUpgrade).ToArray();
         if(report!=null && upgrades.Length>0){
             if(ImGui.SmallButton($"Review upgrades in FC workshop ({upgrades.Length})")){
                 ImGui.CloseCurrentPopup();
