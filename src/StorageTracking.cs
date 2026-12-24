@@ -93,10 +93,10 @@ public sealed partial class Plugin
         if(voyageBagsChanged && config.VoyageStock.ContainsKey(SubmarineLedger.Bags(actor.ContentId))){
             // Read the five containers together, so a bag sort isn't a sale.
             var totals=new Dictionary<uint,int>();
-            bool loaded=true;
+            bool voyagePagesReady=true;
             foreach(int page in new[]{0,1,2,3,2001}){
                 var bag=manager->GetInventoryContainer((InventoryType)page);
-                if(bag==null || !bag->IsLoaded || bag->Items==null || bag->Size is <=0 or >200){loaded=false;break;}
+                if(bag==null || !bag->IsLoaded || bag->Items==null || bag->Size is <=0 or >200){voyagePagesReady=false;break;}
                 for(int i=0;i<bag->Size;i++){
                     var slot=bag->Items[i];
                     if(slot.ItemId==0 || slot.Quantity<=0)continue;
@@ -104,7 +104,7 @@ public sealed partial class Plugin
                     totals[key]=totals.GetValueOrDefault(key)+slot.Quantity;
                 }
             }
-            if(loaded && SubmarineLedger.Reconcile(config,SubmarineLedger.Bags(actor.ContentId),totals)){
+            if(voyagePagesReady && SubmarineLedger.Reconcile(config,SubmarineLedger.Bags(actor.ContentId),totals)){
                 voyageStockRevision++;
                 storageChanged=true;
             }
