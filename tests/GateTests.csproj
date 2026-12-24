@@ -24,6 +24,7 @@
 <ItemGroup><Compile Include="../src/SubmarineLedger.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/SubmarineExchange.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/WorkshopFrames.cs" /></ItemGroup>
+<ItemGroup><Compile Include="../src/WorkshopGatherList.cs" /></ItemGroup>
 </Project>
 
 

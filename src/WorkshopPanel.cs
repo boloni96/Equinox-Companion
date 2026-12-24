@@ -28,6 +28,7 @@ public sealed partial class Plugin
     }
     private void PrepareWorkshopMaterials(int maxProjects=int.MaxValue,bool currentPhaseOnly=false)
     {
+        ResetWorkshopGatherPreview();
         workshopArtisanPreview=null;workshopArtisanNotice="";workshopPreparationOutputs=[];workshopNqWithdraw=[];workshopHqWithdraw=[];
         try{
             if(retrievalCatalog==null)return;RefreshRetrievalStock();var q=WorkshopSaved();var live=ReadWorkshopPhase();
@@ -164,7 +165,7 @@ public sealed partial class Plugin
             ImGui.EndDisabled();ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
             ImGui.EndPopup();
         }
-        ImGui.SetNextItemWidth(-1);ImGui.Combo("##WorkshopView",ref workshopView,"Project queue\0Current delivery\0Materials / Artisan\0");
+        ImGui.SetNextItemWidth(-1);ImGui.Combo("##WorkshopView",ref workshopView,"Project queue\0Current delivery\0Materials / Artisan / GatherBuddy\0");
         ImGui.BeginChild("WorkshopContent",new Vector2(0,Math.Max(60,ImGui.GetContentRegionAvail().Y)),false);
         ImGui.BeginDisabled(WorkshopUiBusy);
         if(workshopView==0)DrawWorkshopQueue(q);
@@ -315,8 +316,8 @@ public sealed partial class Plugin
             ImGui.EndDisabled();ImGui.TableNextColumn();
             if(ImGui.Button("More…",new Vector2(-1,0)))ImGui.OpenPopup("Material options");
             if(ImGui.BeginPopup("Material options")){
-                if(ImGui.Checkbox("Export missing only",ref workshopExportMissing)){workshopArtisanPreview=null;workshopArtisanNotice="";}
-                if(ImGui.IsItemHovered())ImGui.SetTooltip("Checked: only recipes still needed after recorded stock. Unchecked: every recipe in the remaining queue, including subcrafts and items already owned. Raw/non-craftable materials stay in the material list.");
+                if(ImGui.Checkbox("Export missing only",ref workshopExportMissing)){workshopArtisanPreview=null;workshopArtisanNotice="";ResetWorkshopGatherPreview();}
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Apply recorded bags, retainers and FC chest stock to Artisan recipes and GatherBuddy materials. Uncheck for the full remaining queue.");
                 if(workshopExportMissing){
                     if(ImGui.Checkbox("Artisan skips owned stock",ref workshopArtisanSkipsStock)){workshopArtisanPreview=null;workshopArtisanNotice="";}
                     if(ImGui.IsItemHovered())ImGui.SetTooltip("Match your Artisan list settings here. With both Skip Crafting Unnecessary Materials and Skip Up To List Amount enabled, export inventory targets for the remaining recipes. Fully stocked recipes are excluded.");
@@ -328,6 +329,7 @@ public sealed partial class Plugin
                 ImGui.BeginDisabled(p==null||workshopExportMissing&&p.Steps.Length==0);if(ImGui.Button("Copy Artisan list",new Vector2(-1,0)))RetrievalTry(CopyWorkshopArtisanList);ImGui.EndDisabled();
                 if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("Copies every recipe in the chosen export mode, ingredients before outputs. Artisan can replace import settings with its defaults; verify stock skipping after import.");
                 ImGui.BeginDisabled(!Pi.InstalledPlugins.Any(x=>x.InternalName=="Artisan"&&x.IsLoaded));if(ImGui.Button("Open Artisan",new Vector2(-1,0)))Commands.ProcessCommand("/artisan lists");ImGui.EndDisabled();
+                DrawWorkshopGatherButton(p);
                 if(ImGui.Button("Copy missing raw",new Vector2(-1,0)))ImGui.SetClipboardText(string.Join('\n',p!.Missing.Select(e=>$"{e.Quantity} x {e.Name}")));
                 ImGui.BeginDisabled(p==null||p.Missing.Length==0);
                 if(ImGui.Button("Where Is Cheap",new Vector2(-1,0)))RetrievalTry(()=>{PrepareWorkshopMaterials();if(workshopPreparation is {} current)OpenMissingMaterialShopping(current);});
@@ -338,6 +340,7 @@ public sealed partial class Plugin
             ImGui.EndTable();
         }
         if(p==null){ImGui.TextWrapped(workshopPreparationNotice.Length>0?workshopPreparationNotice:"Updating workshop materials…");return;}
+        DrawWorkshopGatherPreview();
         if(workshopArtisanNotice.Length>0)ImGui.TextWrapped(workshopArtisanNotice);
         if(workshopArtisanPreview is {} exported&&ImGui.CollapsingHeader($"Copied Artisan recipes ({exported.Steps.Length})")){
             ImGui.TextWrapped("Counts are crafts, not output items. Artisan applies its default settings on import. Avoid auto-adjusting subcraft quantities in an exact missing-only list; it can replace this calculation.");

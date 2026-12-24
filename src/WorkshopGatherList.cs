@@ -1,0 +1,67 @@
+using System.IO.Compression;
+using System.Text.Json;
+
+namespace EquinoxCompanion;
+
+// A normal, user-owned Auto-Gather list. Importing it must not start a run.
+internal sealed record WorkshopGatherList(bool MissingOnly, WorkshopGatherList.Material[] Materials,
+    RetrievalEntry[] Skipped)
+{
+    internal sealed record Material(RetrievalEntry Source, int Target, bool MultipleLoads);
+    internal readonly record struct Have(int Bags, uint Retainers);
+
+    internal static WorkshopGatherList Build(IEnumerable<RetrievalEntry> raw, bool missingOnly,
+        Func<uint, bool> canGather, Func<uint, Have> have)
+    {
+        var materials = new List<Material>();
+        var skipped = new List<RetrievalEntry>();
+        foreach (var entry in RetainerRetrieval.Combine(raw))
+        {
+            if (!canGather(entry.ItemId))
+            {
+                skipped.Add(entry);
+                continue;
+            }
+
+            // The workshop already deducted bags, retainers and workshop chest stock.
+            // GBR stops at an absolute target, so restore only what GBR itself counts.
+            var stock = have(entry.ItemId);
+            var target = missingOnly ? (long)entry.Quantity + stock.Bags + stock.Retainers : entry.Quantity;
+            if (stock.Bags < 0 || target is < 1 or > 999_999)
+                throw new InvalidOperationException($"Split the queue before copying. {entry.Name} exceeds GatherBuddy's target limit of 999,999.");
+            var loads = CrystalStorage.IsItem(entry.ItemId) && target - stock.Retainers > 9999;
+            materials.Add(new(entry, (int)target, loads));
+        }
+        return new(missingOnly, materials.ToArray(), skipped.ToArray());
+    }
+
+    internal string ClipboardText()
+    {
+        if (Materials.Length == 0)
+            throw new InvalidOperationException("No gatherable materials to copy.");
+
+        // GBR AutoGatherList.Config v6. The double f in PrefferedLocations is
+        // intentional. The importer requires that exact key, even for an empty map.
+        var config = new
+        {
+            ItemIds = Materials.Select(m => m.Source.ItemId).ToArray(),
+            Quantities = Materials.ToDictionary(m => m.Source.ItemId, m => m.Target),
+            PrefferedLocations = new Dictionary<uint, uint>(),
+            EnabledItems = Materials.ToDictionary(m => m.Source.ItemId, _ => true),
+            Name = MissingOnly ? "Workshop missing materials" : "Workshop full requirements",
+            Description = "Imported from Equinox Companion FC workshop",
+            FolderPath = "",
+            Order = 0,
+            Enabled = false,
+            Fallback = false,
+            RemoveCompletedItems = false
+        };
+        using var output = new MemoryStream();
+        using (var gzip = new GZipStream(output, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            gzip.WriteByte(6);
+            JsonSerializer.Serialize(gzip, config);
+        }
+        return Convert.ToBase64String(output.ToArray());
+    }
+}
