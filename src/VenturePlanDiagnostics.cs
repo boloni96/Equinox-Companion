@@ -45,7 +45,11 @@ public sealed partial class Plugin
         var lines=new List<string>();
         var checks=new List<string>();
         if(review!="")checks.Add(review);
-        if(unlock)checks.Add("Venture access quest required");
+        if(unlock){
+            if(profiles.Any(p=>VOrder(VK(cid,p.Row)).Enabled) || run!=null)
+                checks.Add("Venture access quest required");
+            else lines.Add("Venture access quest required before enabling this character");
+        }
         if(ventureRetry.GetValueOrDefault(cid)>now)lines.Add("Retry after "+AutomationReport.At(ventureRetry[cid].ToUnixTimeSeconds()));
         if(roster==null)lines.Add(bell==VentureBellResult.Unknown?"No confirmed bell roster":bell.ToString());
         else{

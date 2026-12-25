@@ -23,8 +23,8 @@ internal static class WeeklyPlanReport
         }
     }
 
-    internal sealed record Pair(Job Gil,Job Level,bool Linked,string[] SpareTypes,string Reason);
-    internal static Pair Explain(A.Request q,A.Result result,string[] names,IReadOnlyDictionary<uint,string> sectors)
+    internal sealed record Pair(Job Gil,Job Level,bool Linked,string[] SpareTypes,string Reason,bool? SparesAvailable);
+    internal static Pair Explain(A.Request q,A.Result result,string[] names,IReadOnlyDictionary<uint,string> sectors,int[]? bags=null)
     {
         var change=result.Pick;
         Job Describe(A.Vessel boat,A.Score before,A.Score after,bool farm){
@@ -40,14 +40,22 @@ internal static class WeeklyPlanReport
         bool linked=change?.Linked==true;
         var reason=change==null?result.Note:result.Gil.Daily<=0?"Qualify the scheduled farmer":
             result.Level.Daily<=0?"Restore a reachable leveling route":"Higher combined gil/day and EXP/day";
-        return new(gil,level,linked,linked?gil.Changes.Intersect(level.Changes).ToArray():[],reason);
+        // Test the exact proposed changes against the operator's current bags.
+        // Do not use chest stock as a temporary spare or silently change the preview.
+        bool? ready=null;
+        if(change is {Linked:true} && bags is {Length:41}){
+            var actual=q with{Items=new(bags,new int[41],0,false)};
+            ready=A.Arrange(actual,result.Gil,result.Level,change.Gil,change.Level)!=null;
+        }
+        return new(gil,level,linked,linked?gil.Changes.Intersect(level.Changes).ToArray():[],reason,ready);
     }
 
     // Run only on the export worker. Like Compare both shifts, each week starts
     // from the same recorded parts. The spare parts are hypothetical.
-    internal static AutomationReport.Row Compare(A.Request[] requests,string[] names,IReadOnlyDictionary<uint,string> sectors)
+    internal static AutomationReport.Row Compare(A.Request[] requests,string[] names,IReadOnlyDictionary<uint,string> sectors,
+        int[]? bags=null,string? operatorName=null)
     {
-        var pairs=requests.Select(q=>Explain(q,A.Find(q),names,sectors)).ToArray();
+        var pairs=requests.Select(q=>Explain(q,A.Find(q),names,sectors,bags)).ToArray();
         var lines=new List<string>{"Separate forecasts from today's fitted parts and recorded sectors. Temporary spares assumed. Live stock is checked on return."};
         var checks=new List<string>();
         for(int i=0;i<pairs.Length;i++){
@@ -57,10 +65,17 @@ internal static class WeeklyPlanReport
             lines.Add("  "+p.Gil.Line());
             lines.Add("  "+p.Level.Line());
             lines.Add("  "+p.Reason);
-            if(p.Linked)lines.Add("  Wait for both returns · spare in bags for "+string.Join(", ",p.SpareTypes));
+            if(p.Linked){
+                var required=string.Join(", ",p.SpareTypes);
+                var state=p.SparesAvailable switch{true=>"available on "+operatorName,false=>"missing or incompatible on "+operatorName,
+                    _=>"operator bags unverified"};
+                lines.Add("  Wait for both returns · temporary spares for "+required+" · "+state);
+                if(p.SparesAvailable==false)
+                    checks.Add($"{when} · Check temporary spares in {operatorName}'s bags for {required}. FC chest restock only covers permanent changes.");
+            }
             if(p.Gil.Daily<=0 || p.Level.Daily<=0)checks.Add($"{when} · {p.Gil.Name} + {p.Level.Name} · {p.Reason}");
         }
-        return new(new{basis="fitted parts, recorded sectors, assumed temporary spares",thisWeek=pairs.Take(2).ToArray(),
-            nextWeek=pairs.Skip(2).ToArray()},lines.ToArray(),checks.ToArray());
+        return new(new{basis="fitted parts, recorded sectors, assumed temporary spares",operatorName,thisWeek=pairs.Take(2).ToArray(),
+            nextWeek=pairs.Skip(2).ToArray()},lines.ToArray(),checks.Distinct().ToArray());
     }
 }

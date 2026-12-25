@@ -57,9 +57,16 @@ internal static class SubmarineAuto915Tests
             comparison.Level is {Slot:3,Name:"Honesty"} && comparison.Level.RouteLabel.Contains("Sector ") &&
             comparison.Gil.Daily==r.Pick!.Gil.Daily && comparison.Level.BeforeDaily==r.Level.Daily &&
             comparison.SpareTypes.Length>0,"forecast reflects job scores and actual changed slots");
+        Check(comparison.SparesAvailable==null && WeeklyPlanReport.Explain(req,r,crew,names,bags).SparesAvailable==true &&
+            WeeklyPlanReport.Explain(req,r,crew,names,new int[41]).SparesAvailable==false,
+            "separate unknown, verified and missing temporary spares");
         var pair2=trust with{Gil=trust.Gil with{Slot=1},Level=trust.Level with{Slot=3}};
         var next2=shift with{Gil=shift.Gil with{Slot=3},Level=shift.Level with{Slot=1}};
         var audit=WeeklyPlanReport.Compare([req,pair2,shift,next2],crew,names);
+        var emptyBags=WeeklyPlanReport.Compare([req,pair2,shift,next2],crew,names,new int[41],"Operator");
+        Check(emptyBags.Checks.Any(c=>c.Contains("Operator") && c.Contains("Next week")) &&
+            !audit.Checks.Any(c=>c.Contains("temporary spares")),"flag missing spares only for verified bags");
+        Console.WriteLine("PASS weekly bag check: forecast unchanged while missing spares are identified");
         Check(audit.Lines.Contains("Next week") && audit.Lines.Any(l=>l.Contains("#4 Truth")&&l.Contains("Gil")) &&
             audit.Lines.Any(l=>l.Contains("#2 Trust")&&l.Contains("EXP/day")),"both role reversals appear in report");
         Check(A.Find(req with{Items=req.Items with{Bags=new int[41]}}).Pick==null,"no spare, no linked swap");

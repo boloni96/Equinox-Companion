@@ -46,6 +46,23 @@ internal static class SubmarineFirstKit910Tests
             !SubmarineVoyagePolicy.RegistrationOffer("Outfit and register a submersible. (Dive credits required: 3)",0),
             "Only a first registration price proves slot one.");
         var boat=new CachedSubmarine("One",10,1000,[],[],[],0,0);
+        // Import order is not observation order. Two FC members can report different trips.
+        var directTrip=new SubmarineDetails(3,"One",41,3000,4,[3,4,1,6],[]);
+        var sameTrip=boat with{Rank=41,ReturnTime=3000,PartItems=[21794,21795,21792,21797]};
+        var earlierTrip=boat with{Rank=25,PartItems=[21794,21795,21792,21793]};
+        var records=SubmarineDisplayIndex.Build(roster with{
+            Voyages=[new("42","First FC",now,[directTrip],4)],
+            CachedVoyages=[Cache(master,4,1,sameTrip),Cache(other,4,2,earlierTrip),
+                Cache(carrier,4,3,sameTrip with{Rank=99})]},[]);
+        var recordedReturn=records.RecordedTimers("42",_=>true,2000)["One"];
+        var selectedTrip=records.VesselForReturn("42","One",recordedReturn,directTrip);
+        Check(recordedReturn==3000 && selectedTrip.Rank==41 && !selectedTrip.CachedFirst &&
+            selectedTrip.Saved?.PartItems.Last()==21797,"keep rank, bridge and timer on one trip across FC members");
+        var freshTrip=records.VesselForReturn("42","One",3000,directTrip with{ReturnTime=1000,Rank=25});
+        Check(freshTrip.CachedFirst && freshTrip.Rank==41,"newer cached departure takes precedence over an older workshop");
+        Check(records.VesselForReturn("42","One",4000,directTrip).Saved==null &&
+            records.VesselForReturn("42","One",3000,null).Rank==41,"ignore unrelated timers and same-named subs in other FCs");
+        Console.WriteLine("PASS fleet report: same-voyage rank and parts with competing FC imports");
         var active=SubmarineDisplayIndex.Build(roster with{
             CachedVoyages=[Cache(master,2,0,boat),Cache(other,1,2),Cache(master,0,3)]},[],observed);
         Check(active.NextRegistrationCost("42")==3 && active.RegistrationSlots("42",true)==(1,2) &&

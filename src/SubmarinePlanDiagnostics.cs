@@ -72,7 +72,14 @@ public sealed partial class Plugin
                 var sectors=requests.SelectMany(r=>r.Data.Sites).Where(s=>s.XP>0).Select(s=>s.Id).Distinct()
                     .ToDictionary(id=>id,id=>Sector(id).Location.ToString());
                 var names=ships.Select(s=>s.Name).ToArray();
-                report.Forecast(group,label+" · Best by job",()=>WeeklyPlanReport.Compare(requests,names,sectors));
+                int[]? bags=null;
+                string? operatorName=null;
+                if(Player.IsLoaded && CurrentSharedCharacter() is {FcMember:not false} actor && actor.FcId==fleet.Id &&
+                    actor.ContentId==Player.ContentId.ToString() && FleetBagsLoaded() && !StorageOperationsPending()){
+                    bags=JobBagParts();
+                    operatorName=actor.Name;
+                }
+                report.Forecast(group,label+" · Best by job",()=>WeeklyPlanReport.Compare(requests,names,sectors,bags,operatorName));
             }catch(Exception ex){
                 report.Add(group,label+" · Best by job",new(new{unavailable=ex.GetType().Name},[],
                     ["Could not prepare the two shifts. Check the workshop observations."]));
@@ -142,7 +149,11 @@ public sealed partial class Plugin
             if(order==P.Best)checks.Add(name+" · BEST unresolved · "+(sub.Check!=""?sub.Check:"verify unlocked routes"));
             else if(order.StartsWith("Plan · ") && points.Length==0)checks.Add(name+" · saved plan unavailable");
             else if(!plan.Active && saved!=null && P.Enabled(b) && sub.Check!="")lines.Add("  "+sub.Check);
+            var ignored=view.Index.CompanyCaches.GetValueOrDefault(fc)?.Data.Submarines.FirstOrDefault(v=>v.Name==name);
+            bool different=ignored!=null && ignored.ReturnTime!=sub.Row.Return;
+            if(different && ignored!.Rank!=b.Rank)lines.Add($"  Ignored R{ignored.Rank} from a different voyage.");
             rows.Add(new{slot=b.Slot<0?(int?)null:b.Slot+1,name,b.Rank,source=sub.CachedFirst?"Cache":"Workshop",
+                ignoredImport=different?new{rank=ignored!.Rank,returnsAt=ignored.ReturnTime}:null,
                 fitted=P.Code(sub.Parts),components=sub.Parts.ToArray(),returnsAt=sub.Row.Return,timer,
                 saved=b.Mode,savedSectors=ResolveVoyagePlan(b.Mode).ToArray(),strategyApplies=plan.Applies(b),
                 role,dispatchWithFittedParts=order,points,nextWeekWithFittedParts=weekly?next.Order(b):null,

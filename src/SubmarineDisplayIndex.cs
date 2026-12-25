@@ -94,6 +94,23 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
         if(c.FcMember==false)return null;
         return CompanyCaches.GetValueOrDefault(c.FcId)??Caches.GetValueOrDefault(c.Id);
     }
+
+    // A second FC member can import a two-week-old trip seconds after a fresh one.
+    // Never combine its rank or build with another departure. RecordedTimers already
+    // chose the trip. The workshop wins ties, including idle and re-registered boats.
+    internal (CachedSubmarine? Saved,bool CachedFirst,int Rank) VesselForReturn(
+        string fc,string name,long returns,SubmarineDetails? workshop)
+    {
+        bool observed=workshop!=null && workshop.ReturnTime==returns;
+        CachedSubmarine? Match(SharedCachedVoyage? record)=>record?.Data.Submarines
+            .FirstOrDefault(s=>s.Name==name && s.ReturnTime==returns);
+        var saved=Match(CompanyCaches.GetValueOrDefault(fc));
+        if(saved==null && returns>0)
+            saved=Caches.Values.Where(c=>c.Data.FcId==fc).OrderByDescending(c=>c.ImportedAt)
+                .Select(Match).FirstOrDefault(s=>s!=null);
+        bool useCache=saved!=null && (!observed || workshop!.Rank<=0 && saved.Rank>0);
+        return (saved,useCache,useCache?saved!.Rank:observed?workshop!.Rank:0);
+    }
     // Single history pass and indexed character matching; no history scan per event.
     public static SubmarineDisplayIndex Build(SharedRoster? roster,IEnumerable<SyncEvent> history,
         IReadOnlyDictionary<string,DateTimeOffset>? firstOffers=null)

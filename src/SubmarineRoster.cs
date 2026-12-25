@@ -55,10 +55,9 @@ public sealed partial class Plugin
             var crew=new List<RosterSub>();
             foreach(var timer in group){
                 var live=direct?.Submarines.FirstOrDefault(s=>s.Name==timer.Name);
-                var saved=cache?.Data.Submarines.FirstOrDefault(s=>s.Name==timer.Name);
-                bool newer=saved!=null && (live==null || cache!.ImportedAt>direct!.At);
-                var parts=RecordedParts(live,saved,newer);
-                var row=newer && saved!.Rank>0 ? timer with{Rank=saved.Rank} : timer;
+                var (saved,newer,rank)=view.Index.VesselForReturn(fc,timer.Name,timer.Return,live);
+                var parts=RecordedParts(live?.ReturnTime==timer.Return?live:null,saved,newer);
+                var row=timer with{Rank=rank};
                 var gear=OjBuildStatus(row.Rank,parts);
                 var check=gear.Reason;
                 if(check=="" && !unlocked)check="Verify O + J unlocks";

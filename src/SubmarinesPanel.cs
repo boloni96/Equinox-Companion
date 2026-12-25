@@ -297,19 +297,18 @@ public sealed partial class Plugin
                                 foreach(var slot in KnownKits(index).Where(x=>x.Fc==c.FcId))
                                     ImGui.TextWrapped($"Slot {slot.Number} · "+KitNote(slot));
 
+                            var vesselTimers=index.RecordedTimers(c.FcId,_=>true,now);
                             foreach(var name in names)
                             {
                                 var live=observed?.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
-                                var saved=cache?.Data.Submarines.FirstOrDefault(s=>s.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
-                                bool useCache=saved!=null && (live==null || cache!.ImportedAt>observed!.At);
-                                var rank=useCache && saved!.Rank>0 ? saved.Rank : live?.Rank??saved?.Rank??0;
-                                var returns=live?.ReturnTime??saved?.ReturnTime??0;
+                                var returns=vesselTimers.GetValueOrDefault(name,live?.ReturnTime??-1L);
+                                var (saved,useCache,rank)=index.VesselForReturn(c.FcId,name,returns,live);
                                 var subStatus=SubmarineAttention.Evaluate([returns],[live?.NeedsRepair],supply,null,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve,status.Chest);
                                 var subOpen=VoyageModeBar($"{name} · R{rank} · {VoyageTimer(returns)}",$"sub-{name}",subStatus.Level,subStatus.VoyageComplete,c.FcId,[name],out var subIconHovered);
-                                if(!subIconHovered && ImGui.IsItemHovered())DrawVesselBuildHover(live,saved,cache?.ImportedAt>observed?.At,subStatus.Text+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+"\nVoyage settings and details are in the expanded row.");
+                                if(!subIconHovered && ImGui.IsItemHovered())DrawVesselBuildHover(live,saved,useCache,subStatus.Text+"\n"+SubmarineSupplyStatus.Summary(supply)+"\n"+status.Chest.Hover+"\nVoyage settings and details are in the expanded row.");
                                 if(!subOpen)continue;
                                 DrawVoyageOrder(c.FcId,name);
-                                var equipped=RecordedParts(live,saved,useCache);
+                                var equipped=RecordedParts(live?.ReturnTime==returns?live:null,saved,useCache);
                                 if (ImGui.SmallButton("Open voyage planner"))
                                     OpenVoyagePlanner(c.FcId,name,rank,equipped,saved,useCache?null:live?.Route);
                                 var savedMode=Order(c.FcId,name);
