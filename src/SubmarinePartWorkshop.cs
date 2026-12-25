@@ -212,6 +212,15 @@ public sealed partial class Plugin
             var fixedKit=partPreset is PartGoal.GilKit or PartGoal.MarketKit or PartGoal.Leveling;
             if(fixedKit){
                 if(partPreset==PartGoal.Leveling){
+                    if(ImGui.SmallButton("CSUU · reuse SSSU")){
+                        workshopLevelParts=SubmarineLevelKits.ReuseBridge();partReview=null;partReviewError="";
+                    }
+                    ImGui.SameLine();
+                    if(ImGui.SmallButton("CSUW · extra range")){
+                        workshopLevelParts=SubmarineLevelKits.Balanced();partReview=null;partReviewError="";
+                    }
+                    if(workshopLevelParts.SequenceEqual(SubmarineLevelKits.ReuseBridge()))
+                        ImGui.TextWrapped("SSSU → CSUU keeps the Shark stern and Unkiu bridge. Add a Coelacanth hull and Unkiu bow per sub.");
                     ImGui.TextWrapped("Normal parts · "+string.Join(", ",workshopLevelParts.Select(id=>submarineArt.Value.Parts.First(p=>p.Id==id).Name)));
                     ImGui.TextWrapped("Choose the two levelers for crafting. Assign once per FC to follow both leveling jobs. Compare EXP/day in FC strategies → Details.");
                 }else{
@@ -256,6 +265,8 @@ public sealed partial class Plugin
                 bool include=partTargets.Contains(s.Key);
                 var assigned=WorkshopTarget(s.Row.Fc,s.Boat);
                 var suffix=assigned==null?"":$" · assigned {Policy.Code(assigned.Parts)} R{assigned.Rank}+";
+                if(partPreset==PartGoal.Leveling && SubmarineLevelKits.Kept(s.Parts,workshopLevelParts) is {Length:>0} kept)
+                    suffix=" · "+kept;
                 if(ImGui.Checkbox($"{s.Label} · {s.Person} · {Policy.Code(s.Parts)}{suffix}##{s.Key}",ref include)){
                     if(include)partTargets.Add(s.Key);else partTargets.Remove(s.Key);
                     partReview=null;partReviewError="";

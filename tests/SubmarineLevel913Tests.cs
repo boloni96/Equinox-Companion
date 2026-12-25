@@ -12,6 +12,11 @@ internal static class SubmarineLevel913Tests
     internal static void Run()
     {
         ushort[] kit=L.Balanced(),gil=P.GilKit(),old=[3,8,1,6];
+        ushort[] starter=[3,4,1,6],reuse=L.ReuseBridge();
+        Check(L.IsStarter(starter) && P.Code(reuse)=="CSUU" && L.Kept(starter,reuse)=="Keep stern, bridge" &&
+            P.Upgrades(starter,reuse).SequenceEqual(new ushort[]{15,5}) &&
+            X.RefitMoves(2,starter,reuse,_=>true).Select(x=>x.Part).SequenceEqual(new[]{0,2}) &&
+            L.Kept(old,reuse)=="Keep bridge","SSSU needs hull and bow only, SUSU keeps only the bridge");
         Check(P.Code(kit)=="CSUW" && L.Normal(kit) && !L.Normal(gil) &&
             L.Decode(L.Encode(kit))!.SequenceEqual(kit) && L.Decode(L.Encode([])) is {Length:0} &&
             L.Decode("Preset · Level 15/4/25/10")==null && L.Decode("Preset · Level 15/5/4/10")==null &&
@@ -56,6 +61,9 @@ internal static class SubmarineLevel913Tests
         var legs=new (int Seconds,int Range)[3,3];
         legs[0,1]=(3600,20);legs[0,2]=(7200,49);legs[1,2]=legs[2,1]=(1200,40);
         var best=L.Best(candidates.Select(c=>new L.Trial(c,stops,legs)));
+        var ranked=L.Compare(candidates.Select(c=>new L.Trial(c,stops,legs)));
+        Check(ranked.Length==2 && ranked[0].Build.Parts.SequenceEqual(kit) && ranked[0].Daily>ranked[1].Daily,
+            "compare reachable builds by XP per day");
         Check(best!=null && best.Build.Parts.SequenceEqual(kit) && best.Route.SequenceEqual(new uint[]{12}) &&
             best.Seconds==50400 && best.XP==10000 && L.Best([])==null,"more range beats raw speed, 12 hours counted once");
     }

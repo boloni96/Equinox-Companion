@@ -8,7 +8,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private string normalSource="",normalQuery="",normalError="";
-    private Task<L.Pick?>? normalSearch;
+    private Task<L.Pick[]>? normalSearch;
     private IEnumerator<L.Trial>? normalCapture;
     private readonly List<L.Trial> normalTrials=[];
     private ushort[] workshopLevelParts=L.Balanced();
@@ -84,6 +84,7 @@ public sealed partial class Plugin
             if(ImGui.BeginCombo("2+2 leveling parts",label)){
                 if(ImGui.Selectable("Off · original swaps",set==null))SetLevelKit(fc,null);
                 if(ImGui.Selectable("Keep normal sets",set?.Length==0))SetLevelKit(fc,[]);
+                if(ImGui.Selectable("CSUU · reuse SSSU stern and bridge",set?.SequenceEqual(L.ReuseBridge())==true))SetLevelKit(fc,L.ReuseBridge());
                 if(ImGui.Selectable("CSUW · balanced",set?.SequenceEqual(L.Balanced())==true))SetLevelKit(fc,L.Balanced());
                 ImGui.EndCombo();
             }
@@ -98,8 +99,8 @@ public sealed partial class Plugin
             try{
                 var options=crew.Where(s=>s.Row.Rank>=P.Start && s.Row.Rank<CurrentSubCap() && P.Enabled(s.Boat))
                     .OrderByDescending(s=>L.Training(s.Rotation,s.Boat,CurrentSubCap())).ThenBy(s=>s.Row.Rank).ToArray();
-                if(ImGui.SmallButton("Review "+P.Code(set is {Length:4}?set:L.Balanced())+" in FC workshop"))
-                    ReviewLevelParts(crew,set is {Length:4}?set:L.Balanced());
+                var review=set is {Length:4}?set:crew.Any(s=>L.IsStarter(s.Parts))?L.ReuseBridge():L.Balanced();
+                if(ImGui.SmallButton("Review "+P.Code(review)+" in FC workshop"))ReviewLevelParts(crew,review);
                 if(options.Length==0){ImGui.TextWrapped("Choose an enabled R77+ sub below the rank cap to compare EXP.");return;}
                 var source=options.FirstOrDefault(s=>s.Key==normalSource)??options[0];
                 ImGui.SetNextItemWidth(ImGui.GetFontSize()*15);
@@ -126,7 +127,7 @@ public sealed partial class Plugin
                         else{
                             normalCapture.Dispose();normalCapture=null;
                             var trials=normalTrials.ToArray();normalTrials.Clear();
-                            normalSearch=Task.Run(()=>L.Best(trials));
+                            normalSearch=Task.Run(()=>L.Compare(trials));
                         }
                     }catch(Exception e){
                         normalCapture?.Dispose();normalCapture=null;normalTrials.Clear();
@@ -136,10 +137,14 @@ public sealed partial class Plugin
                 if(normalError.Length!=0)ImGui.TextWrapped(normalError);
                 if(normalSearch is {IsFaulted:true}){_=normalSearch.Exception;ImGui.TextWrapped("EXP comparison failed. Refresh the voyage panel.");}
                 if(normalSearch is not {IsCompletedSuccessfully:true})return;
-                if(normalSearch.Result is not {} best){ImGui.TextWrapped("No reachable voyage with the recorded sectors.");return;}
+                if(normalSearch.Result.FirstOrDefault() is not {} best){ImGui.TextWrapped("No reachable voyage with the recorded sectors.");return;}
                 var kit=best.Build.Parts;
                 ImGui.TextWrapped($"{P.Code(kit)} · {best.Daily:N0} base XP/day · {best.Seconds/3600}h {best.Seconds/60%60:00}m · Speed {best.Build.Speed} · Range {best.Build.Range}");
                 ImGui.TextWrapped(string.Join(" → ",best.Route.Select(id=>Sector(id).Location.ToString())));
+                foreach(var other in normalSearch.Result.Where(p=>p!=best && (p.Build.Changes==0 || p.Build.Parts is [15,4,5,6] or [15,4,5,10]))){
+                    var label=other.Build.Changes==0?"equipped":other.Build.Changes+" changes";
+                    ImGui.TextWrapped($"{P.Code(other.Build.Parts)} · {other.Daily:N0} XP/day · {other.Daily/best.Daily:P1} of best · {label}");
+                }
                 ImGui.TextWrapped("Up to five recorded stops. Unlocks and fuel can change the actual route. Selecting this set keeps it until you change it.");
                 if(ImGui.SmallButton("Use "+P.Code(kit)+" for both levelers"))SetLevelKit(fc,kit);
                 ImGui.SameLine();

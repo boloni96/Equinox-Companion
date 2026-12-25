@@ -8,6 +8,15 @@ namespace EquinoxCompanion;
 internal static class SubmarineLevelKits
 {
     internal static ushort[] Balanced()=>[15,4,5,10]; // CSUW
+    internal static ushort[] ReuseBridge()=>[15,4,5,6]; // CSUU
+    internal static bool IsStarter(ushort[] set)=>set is [3,4,1,6]; // SSSU
+    internal static string Kept(ushort[] fitted,ushort[] target)
+    {
+        if(!X.Valid(fitted) || !Normal(target))return "";
+        string[] names=["hull","stern","bow","bridge"];
+        var kept=names.Where((_,i)=>fitted[i]==target[i]).ToArray();
+        return kept.Length==0?"":kept.Length==4?"Already fitted":"Keep "+string.Join(", ",kept);
+    }
     internal static string Key(string fc)=>"@level/"+fc;
     internal static bool Normal(ushort[] set)=>X.Valid(set) && set.All(id=>id<=20);
     internal static string Encode(ushort[]? set)=>set==null?"Off":set.Length==0?"Preset · Level Keep":
@@ -95,6 +104,10 @@ internal static class SubmarineLevelKits
             if(c.Range<=reach)continue;
             reach=c.Range;best.Add(c);
         }
+        // Always include the user's existing normal parts for comparison,
+        // even if a faster kit matches or exceeds their range.
+        foreach(var c in result.Where(c=>c.Changes==0 || c.Parts is [15,4,5,6] or [15,4,5,10]))
+            if(!best.Contains(c))best.Add(c);
         return best.ToArray();
     }
     internal sealed record Trial(Candidate Build,(uint Id,long XP,int Fuel)[] Stops,(int Seconds,int Range)[,] Legs);
@@ -123,4 +136,7 @@ internal static class SubmarineLevelKits
         }
         return best;
     }
+    internal static Pick[] Compare(IEnumerable<Trial> trials)=>trials.GroupBy(t=>P.Code(t.Build.Parts))
+        .Select(group=>Best(group)).OfType<Pick>().OrderByDescending(p=>p.Daily).ThenBy(p=>p.Seconds)
+        .ThenBy(p=>p.Build.Changes).ThenBy(p=>p.Build.Repairs).ToArray();
 }
