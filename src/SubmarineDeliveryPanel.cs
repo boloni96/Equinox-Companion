@@ -228,6 +228,12 @@ public sealed partial class Plugin
             if(view?.Roster==null || submarineDisplayCache.Busy || submarineDisplayCache.Error.Length!=0){
                 ImGui.TextWrapped(submarineDisplayCache.Error.Length!=0?submarineDisplayCache.Error:"Checking paired fleets…");return;
             }
+            var prepared=config.WorkshopQueues.FirstOrDefault(q=>q.Character==draft.Owner)?.UpgradeBatches;
+            if(prepared is {Length:>0}){
+                if(ImGui.Button("Prepared upgrades + spares…",new System.Numerics.Vector2(-1,0))){
+                    OpenPreparedDelivery(prepared);return;
+                }
+            }else ImGui.TextDisabled("Save a Submarine upgrades review to deliver finished builds here.");
             if(ImGui.RadioButton("SSSS · Shark",!workshopUpgradeKit))workshopUpgradeKit=false;
             ImGui.SameLine();
             if(ImGui.RadioButton("SSSU · upgrade bridge",workshopUpgradeKit))workshopUpgradeKit=true;

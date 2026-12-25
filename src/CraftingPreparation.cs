@@ -87,8 +87,19 @@ internal static class CraftingPreparation
     }
 }
 
+// Upgrade selections are separate from the editable project list. They never
+// dispatch a vessel, pin a build, authorize a delivery or create stock.
+public sealed record WorkshopFitSelection(string Fc,string Name,int Slot,uint Registration,ushort[] Fitted,ushort[] Target);
+public sealed record WorkshopSpareSelection(string Fc,string Company,string Operator,uint[] Need,bool Included,bool Estimate)
+{
+    public string Recipient {get;init;}="";
+    public uint[] Held {get;init;}=[];
+}
+public sealed record WorkshopUpgradeBatch(DateTimeOffset At,WorkshopFitSelection[] Fits,WorkshopSpareSelection[] Companies,
+    RetrievalEntry[] Originals,RetrievalEntry[] Upgrades,RetrievalEntry[] Spares);
 public sealed class WorkshopQueueSave
 {
+    public WorkshopUpgradeBatch[] UpgradeBatches {get;set;}=[];
     public bool AutoFrames {get;set;}
     public int FrameBases {get;set;}
     public ulong Character {get;set;}
@@ -176,7 +187,7 @@ internal static class WorkshopPolicy
     }
     internal static void Clear(WorkshopQueueSave queue,uint world,string house)
     {
-        queue.FrameBases=0;queue.AutoFrames=false;
+        queue.FrameBases=0;queue.AutoFrames=false;queue.UpgradeBatches=[];
         queue.Items=[];queue.Completed=0;queue.PendingCollection=0;queue.ReadyToCollect=0;queue.CollectionBefore=0;queue.PendingDeposit=0;
         queue.World=world;queue.House=house;
     }

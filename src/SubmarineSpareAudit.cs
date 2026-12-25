@@ -12,12 +12,15 @@ public sealed partial class Plugin
 {
     private sealed record SpareInput(StrategyFleet Fleet,D.Contact? Member,D.Contact[] Operators,
         ShiftSub[] Ships,P.Choice Settings,int Mask,HashSet<int> Sectors,A.Stock Stock,
-        string Hold,string Coverage,bool Verified,string Stamp,long Boundary,string Waiting,int OldTabs,int NextMask,ushort[] Returned,int SharedFits);
+        string Hold,string Coverage,bool Verified,string Stamp,long Boundary,string Waiting,int OldTabs,int NextMask,ushort[] Returned,int SharedFits,
+        WorkshopFitSelection[] Fits,Dictionary<uint,int[]> ChestTabs,bool Mixed);
     private sealed record SpareResult(SpareInput Input,W.Summary Current,W.Summary Next)
     {
         internal uint[] Need=>Current.Missing.Union(Next.Missing).Order().ToArray();
         internal bool Preview=>Input.Waiting.Length>0;
         internal bool Verified=>!Preview && Input.Verified && !Current.Blocked && !Next.Blocked;
+        internal bool Complete=>Input.Hold.Length==0 && !Current.Blocked && !Next.Blocked;
+        internal ushort[] Reused=>Current.Bags.Union(Next.Bags).Intersect(Input.Returned).ToArray();
         internal bool UsesParts=>Need.Length>0 || Current.Bags.Length+Current.Chest.Length+Next.Bags.Length+Next.Chest.Length>0;
         internal bool CheckStock=>Input.Hold.Length==0 && UsesParts && !Input.Verified;
         internal W.Candidate Candidate=>new(Input.Fleet.Id,Input.Stamp,Verified);
@@ -30,6 +33,11 @@ public sealed partial class Plugin
         internal Dictionary<string,D.Recipient> Picks=[];
         internal Dictionary<string,string> Checked=[];
         internal Task<SpareResult[]>? Work;
+        internal Task<MixedResult[]>? Kits;
+        internal readonly Dictionary<string,P.Choice> Pairs=[];
+        internal readonly Dictionary<string,string> Rates=[];
+        internal string Source="";
+        internal bool Busy=>Work is {IsCompleted:false} || Kits is {IsCompleted:false};
         internal SpareResult[]? Rows;
         internal string Notice="",Filter="";
         internal bool OnlyNeed,RecentChest,AtRank,Refresh=true;
@@ -51,15 +59,19 @@ public sealed partial class Plugin
 
     // This capture runs on request or just before committing an action, never
     // in the draw loop. No stock from another operator is added to these bags.
-    private SpareInput[] ReadSpareInputs(FleetView view,SpareReview review)
+    private sealed record SpareSnapshot(DeliveryBagIndex History,string Actor,Dictionary<TradeItemKey,int>? Bags,W.Pages Chest);
+    private SpareInput[] ReadSpareInputs(FleetView view,SpareReview review,SpareSnapshot? snapshot=null)
     {
         if(view.Roster==null || review.Owner!=Player.ContentId || review.Pairing!=config.PairingKey)
             throw new InvalidOperationException("Character or pairing changed. Open a new spare check.");
-        RefreshRoundStock(true);
+        if(snapshot==null){
+            RefreshRoundStock(true);
+            snapshot=new(roundBags,roundLiveRecipient,roundLiveBags,RecordedSparePages());
+        }
         var ids=Enumerable.Range(1,40).Select(i=>(Id:(ushort)i,Item:WeeklyItem((ushort)i)))
             .Where(p=>p.Item>0).ToDictionary(p=>p.Item,p=>p.Id);
         if(!K.Basic.All(ids.ContainsKey))throw new InvalidOperationException("Missing submarine component records.");
-        var pages=RecordedSparePages();
+        var pages=snapshot.Chest;
         var contacts=D.Contacts(view.Roster).Where(c=>c.Character.FcMember!=false && FleetOperator(c.Character).Voyages)
             .OrderByDescending(c=>FleetOperator(c.Character).VerifiedVoyages)
             .ThenByDescending(c=>c.Character.FcMaster || PairedMasterId(c.Character.FcId,c.Character.World)==c.Id)
@@ -80,7 +92,11 @@ public sealed partial class Plugin
             var open=crew.FirstOrDefault()?.Sectors.ToHashSet()??[];
             bool pending=Loans(fc).Count>0 || config.PendingVoyageExchanges.ContainsKey(fc);
             var returned=new HashSet<ushort>();
+            var fits=new List<WorkshopFitSelection>();
+            Dictionary<uint,int[]> tabs=[];
             int sharedFits=0;
+            bool mixed=review.Pairs.TryGetValue(fc,out var assignment);
+            var preference=mixed?Array.Empty<ushort>():LevelPreference(fc);
             bool openOj=open.Contains(15) && open.Contains(10);
             string original=string.Join(",",ships.Select(s=>P.Code(s.Parts)));
             if(refits!=null && Handoff(fc) is {Weekly:true,ShareParts:true} weekly){
@@ -88,17 +104,20 @@ public sealed partial class Plugin
                     var sub=ships[i];
                     if(!refits.TryGetValue(crew[i].Key,out var target) || !P.Enabled(sub.Boat) ||
                         !X.Valid(sub.Parts) || !CanFitWeekly(Math.Max(P.Start,sub.Boat.Rank),target))continue;
+                    if(sub.Boat.Slot is <0 or >3 || sub.Boat.Registration==0)continue;
+                    fits.Add(new(fc,sub.Name,sub.Boat.Slot,sub.Boat.Registration,sub.Parts.ToArray(),target.ToArray()));
                     sharedFits|=1<<sub.Boat.Slot;
-                    returned.UnionWith(W.Released(sub.Parts,target));
+
                     ships[i]=sub with{Parts=target,Boat=sub.Boat with{
                         Fit=openOj && OjBuildStatus(sub.Boat.Rank,target).Ready}};
                 }
                 var rebuilt=ships.Select(s=>s.Boat).ToArray();
-                var projected=L.Anchor(weekly,rebuilt,CurrentSubCap(),LevelPreference(fc),slot=>ships[slot].Parts,utc);
+                returned.UnionWith(W.LooseAfterFit(fits.ToArray()));
+                var projected=mixed?assignment:L.Anchor(weekly,rebuilt,CurrentSubCap(),preference,slot=>ships[slot].Parts,utc);
                 plan=P.PlanFleet(rebuilt,projected,CurrentSubCap(),utc);
             }
             var preview=review.AtRank || plan?.Work==null?W.AtStart(ships.Select(s=>s.Boat).ToArray(),plan,CurrentSubCap(),pending,
-                LevelPreference(fc),ships.Select(s=>s.Parts).ToArray(),
+                preference,ships.Select(s=>s.Parts).ToArray(),
                 slot=>openOj && OjBuildStatus(P.Start,ships[slot].Parts).Ready,utc):null;
             if(preview!=null){
                 plan=preview.Plan;
@@ -120,10 +139,10 @@ public sealed partial class Plugin
             int oldTabs=0;
             string coverage="";
             if(hold=="" && op!=null){
-                bool live=op.Id==roundLiveRecipient && roundLiveBags!=null;
-                var (oldest,known)=roundBags.PartBags(op.Id);
+                bool live=op.Id==snapshot.Actor && snapshot.Bags!=null;
+                var (oldest,known)=snapshot.History.PartBags(op.Id);
                 if(live){
-                    foreach(var (item,id) in ids)bags[id]=roundLiveBags!.GetValueOrDefault(new(item,false));
+                    foreach(var (item,id) in ids)bags[id]=snapshot.Bags!.GetValueOrDefault(new(item,false));
                 }else foreach(var s in known)
                     if(ids.TryGetValue(s.ItemId,out var id))bags[id]=1;
                 returned.RemoveWhere(id=>bags[id]>0);
@@ -131,6 +150,7 @@ public sealed partial class Plugin
                 bool restock=config.RestockSubmarinesFromChest;
                 var access=DisplayFleetAccess(op.Character);
                 var chest=pages.Read(fc,restock,access.ChestMask,ids,now,review.RecentChest);
+                tabs=pages.Locations(fc,access.ChestMask,restock,now,review.RecentChest);
                 oldTabs=chest.OldTabs;
                 offers=chest.Offers;
                 bool bagOk=live || Fresh(oldest);
@@ -145,10 +165,10 @@ public sealed partial class Plugin
                 if(restock && (!access.ChestMask.HasValue || !Fresh(access.ChestAt)))coverage+=" · Check withdrawal rights";
             }
             string stamp=string.Join("|",JobStamp(fc,ships,settings,mask),boundary,op?.Pick,hold,verified,
-                original,nextMask,sharedFits,string.Join(",",returned.Order()),preview?.Waiting,oldTabs,oldTabs!=0 && review.RecentChest,
+                original,nextMask,sharedFits,mixed,Handoff(fc),string.Join(",",returned.Order()),preview?.Waiting,oldTabs,oldTabs!=0 && review.RecentChest,
                 string.Join(",",open.Order()),string.Join(",",bags.Select(n=>n>0?1:0)),string.Join(",",offers));
             inputs.Add(new(fleet,op,members,ships,settings,mask,open,new(bags,new int[41],4,false){Spares=offers},
-                hold,coverage,verified,stamp,boundary,preview?.Waiting??"",oldTabs,nextMask,returned.Order().ToArray(),sharedFits));
+                hold,coverage,verified,stamp,boundary,preview?.Waiting??"",oldTabs,nextMask,returned.Order().ToArray(),sharedFits,fits.ToArray(),tabs,mixed));
         }
         return inputs.ToArray();
     }
@@ -160,7 +180,7 @@ public sealed partial class Plugin
         SpareResult Summarize(W.Pair[] pairs)=>new(input,W.Summarize(pairs.Take(pairs.Length/2),stock),
             W.Summarize(pairs.Skip(pairs.Length/2),stock));
         if(input.Hold.Length!=0)return ()=>Summarize([]);
-        var preference=LevelPreference(input.Fleet.Id);
+        var preference=input.Mixed?Array.Empty<ushort>():LevelPreference(input.Fleet.Id);
         var boats=ships.Select(s=>s.Boat).ToArray();
         var masks=new[]{input.Boundary-1,input.Boundary}.Select(t=>P.PartShift(boats,input.Settings,CurrentSubCap(),t))
             .OfType<P.Shift>().ToArray();
@@ -193,6 +213,9 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Waiting for paired fleet records. Try again after sync.");
         if(HasSpareTransfer(review.Owner))
             throw new InvalidOperationException("Finish your open part exchange or return borrowed parts before using this stock.");
+        if(review.Pairs.Count!=0 && review.Source!="" &&
+            review.Source!=MixedStamp(RosterSubs(view).Where(s=>review.Refits.GetValueOrDefault(s.Row.Fc)?.ContainsKey(s.Key)==true).ToArray(),
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds()))throw new InvalidOperationException("Fleet or sector records changed. Review the FCs again.");
         var fresh=ReadSpareInputs(view,review).ToDictionary(i=>i.Fleet.Id);
         if(review.Rows==null || review.Rows.Length!=fresh.Count || review.Rows.Any(r=>
             fresh.GetValueOrDefault(r.Input.Fleet.Id)?.Stamp!=r.Input.Stamp))

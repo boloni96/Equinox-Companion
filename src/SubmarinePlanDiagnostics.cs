@@ -149,7 +149,7 @@ public sealed partial class Plugin
             lines.Add($"#{(b.Slot<0?"?":(b.Slot+1).ToString())} {name} R{b.Rank} · {P.Code(sub.Parts)} · {timer}");
             lines.Add($"  Saved {b.Mode} → Dispatch {order}{pay}"+(plan.Applies(b)?" · FC strategy":""));
             if(hint!=null)lines.Add("  "+hint);
-            if(weekly && plan.Swaps && sharing==null)lines.Add("  Next shift with these parts · "+next.Order(b));
+            if(weekly)lines.Add("  Next week · "+(sub.AfterExchange!=""?sub.AfterExchange+" after swap · until then ":"")+sub.NextWeek);
             if(fit.Length>0)lines.Add("  "+fit);
             if(order==P.Best)checks.Add(name+" · BEST unresolved · "+(sub.Check!=""?sub.Check:"verify unlocked routes"));
             else if(order.StartsWith("Plan · ") && points.Length==0)checks.Add(name+" · saved plan unavailable");
@@ -162,6 +162,7 @@ public sealed partial class Plugin
                 fitted=P.Code(sub.Parts),components=sub.Parts.ToArray(),returnsAt=sub.Row.Return,timer,
                 saved=b.Mode,savedSectors=ResolveVoyagePlan(b.Mode).ToArray(),strategyApplies=plan.Applies(b),
                 role,dispatchWithFittedParts=order,points,nextWeekWithFittedParts=weekly?next.Order(b):null,
+                nextDispatchWithFittedParts=weekly?sub.NextWeek:null,nextWeekAfterSwap=weekly && sub.AfterExchange!=""?sub.AfterExchange:null,
                 gilReady=P.Eligible(b),eligibility=sub.Check,sub.Advice,step,sub.Upgrade,fit,
                 pinned=pinned==null?null:new{pinned.Rank,parts=P.Code(pinned.Parts)},sharingHint=hint,
                 gilPerDay=estimate?.Daily,seconds=estimate?.seconds,comparisons});

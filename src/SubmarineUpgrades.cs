@@ -27,7 +27,7 @@ public sealed partial class Plugin
     {
         if(L.Automatic(LevelPreference(sub.Row.Fc)) && sub.Rotation?.Work?.InPair(sub.Boat.Slot)==true &&
             WorkshopTarget(sub.Row.Fc,sub.Boat)==null)return "Auto · Compare on return";
-        if(LevelPreference(sub.Row.Fc) is {} pref && L.Training(sub.Rotation,sub.Boat,CurrentSubCap()))
+        if(WorkshopTarget(sub.Row.Fc,sub.Boat) is not {Once:true} && LevelPreference(sub.Row.Fc) is {} pref && L.Training(sub.Rotation,sub.Boat,CurrentSubCap()))
             return LevelKitStatus(pref,sub.Parts);
         var rule=WorkshopTarget(sub.Row.Fc,sub.Boat);
         if(rule==null && !sub.NeedsUpgrade)return "";

@@ -115,7 +115,7 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered())ImGui.SetTooltip($"{company} · {world}\n3+1 needs one gil-ready sub and prefers slot 4.\n2+2 needs four enabled subs. One gil build can rotate with an R{Policy.Start}+ partner when sharing is on.\nSaved voyages resume if the strategy is off or cannot run.");
         ImGui.SameLine();
         if(ImGui.SmallButton("Details"))ImGui.OpenPopup("strategy-details");
-        ImGui.SetNextWindowSize(new System.Numerics.Vector2(ImGui.GetFontSize()*47,0),ImGuiCond.Always);
+        ImGui.SetNextWindowSize(new System.Numerics.Vector2(Math.Min(ImGui.GetFontSize()*57,ImGui.GetIO().DisplaySize.X*.96f),0),ImGuiCond.Always);
         if(ImGui.BeginPopup("strategy-details")){
             ImGui.TextWrapped(company+" · "+world);
             DrawFcStrategyDetails(view,fc,current,now);
@@ -173,10 +173,13 @@ public sealed partial class Plugin
             if(weeklyPartNotes.TryGetValue(fc,out var note) && current is {Weekly:true,ShareParts:true})
                 ImGui.TextWrapped(note);
         }
-        if(ImGui.BeginTable("company-readiness",report==null?3:4,ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingStretchProp)){
+        bool weeklyView=current is {Weekly:true};
+        if(weeklyView)ImGui.TextDisabled("Next week uses current ranks and unlocks. Jobs change on return.");
+        if(ImGui.BeginTable("company-readiness",weeklyView?5:report==null?3:4,ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingStretchProp)){
             ImGui.TableSetupColumn("Submarine",ImGuiTableColumnFlags.WidthStretch,11);
             ImGui.TableSetupColumn("Saved voyage",ImGuiTableColumnFlags.WidthStretch,11);
             ImGui.TableSetupColumn("Next dispatch",ImGuiTableColumnFlags.WidthStretch,9);
+            if(weeklyView)ImGui.TableSetupColumn("Next week",ImGuiTableColumnFlags.WidthStretch,10);
             if(report!=null)ImGui.TableSetupColumn("Status / what to do",ImGuiTableColumnFlags.WidthStretch,16);
             ImGui.TableHeadersRow();
             for(int i=0;i<crew.Length;i++){
@@ -190,6 +193,19 @@ public sealed partial class Plugin
                 ImGui.SetNextItemWidth(-1);
                 DrawVoyageOrder(fc,sub.Row.Name,compact:true);
                 ImGui.TableNextColumn();ImGui.TextWrapped(sub.Effective==Policy.Best?"BEST · verify":sub.Effective.Replace("Preset · Fight Club · ",""));
+                if(weeklyView){
+                    ImGui.TableNextColumn();
+                    string Label(string mode)=>mode==Policy.Best?"BEST":mode.Replace("Preset · Fight Club · ","");
+                    if(sub.AfterExchange!=""){
+                        ImGui.TextWrapped(Label(sub.AfterExchange)+" · after swap");
+                        ImGui.TextWrapped("Until then · "+Label(sub.NextWeek));
+                    }else{
+                        bool changed=sub.Effective!=sub.NextWeek;
+                        if(changed)ImGui.PushStyleColor(ImGuiCol.Text,ImGuiColors.ParsedGold);
+                        ImGui.TextWrapped(sub.NextWeek==Policy.Best?"BEST · verify":Label(sub.NextWeek));
+                        if(changed)ImGui.PopStyleColor();
+                    }
+                }
                 if(report!=null){
                     var step=report.Steps[i];
                     ImGui.TableNextColumn();

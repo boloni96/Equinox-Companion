@@ -14,11 +14,14 @@ public sealed partial class Plugin
     private string partQuery="",partPairing="",partReviewError="";
     private ulong partCrafter;
     private ushort[]? customShipParts;
-    private enum PartGoal { GilKit, MarketKit, FastOJ, CapJORZ, BestGil, Leveling, SelectedShip }
+    private enum PartGoal { GilKit, MarketKit, FastOJ, CapJORZ, BestGil, Leveling, Mixed, SelectedShip }
     private PartGoal partPreset;
     private int extraPartSets;
-    private sealed record PartReview(string[] Lines,RetrievalEntry[] Missing,RetrievalEntry[] Bases,int Frames,bool Incomplete,
-        Dictionary<string,string> Targets);
+    private sealed record PartReview(string[] Lines,RetrievalEntry[] Missing,RetrievalEntry[] Bases,
+        RetrievalEntry[] Spares,int Frames,bool Incomplete,Dictionary<string,string> Targets,WorkshopFitSelection[] Fits)
+    {
+        internal RetrievalEntry[] All=>WeeklySparePlan.Batch(Bases,Spares,Missing);
+    }
     private PartReview? partReview;
     private SearchBuilds.Build BestGilBuild(int rank,bool cap)
     {
@@ -68,6 +71,7 @@ public sealed partial class Plugin
         var lines=new List<string>();
         var targets=new Dictionary<string,string>();
         var desired=new List<uint>();
+        var fits=new List<WorkshopFitSelection>();
         var art=submarineArt.Value.Parts;
         uint ItemFor(int id)
         {
@@ -85,7 +89,11 @@ public sealed partial class Plugin
                 throw new InvalidOperationException(sub.Label+" · refresh rank and equipped parts first.");
             ushort[] target;
             string purpose;
-            if(kit!=null){
+            if(partPreset==PartGoal.Mixed){
+                var plan=upgradeSpares??throw new InvalidOperationException("Review the selected FCs again.");
+                target=plan.Refits[sub.Row.Fc][sub.Key];
+                purpose=(sub.Row.Rank<Policy.Start?$"R{Policy.Start} preview · ":"")+plan.Rates[sub.Key];
+            }else if(kit!=null){
                 target=kit;
                 purpose=partPreset==PartGoal.Leveling?"2+2 · normal leveling set":
                     partPreset==PartGoal.GilKit?$"BEST + leveling · R{Policy.Start}+":$"C → K → L · R{Policy.MarketRank}";
@@ -103,6 +111,7 @@ public sealed partial class Plugin
                 purpose=best!=null ? $"R{rank} · {best.Summary}"+(best.Known?"":" · verify unlocks") :
                     $"R{rank} · {(cap?"JORZ":"OJ")} · {build.Seconds/3600}h {build.Seconds/60%60:00}m";
             }
+            fits.Add(new(sub.Row.Fc,sub.Row.Name,sub.Boat.Slot,sub.Boat.Registration,sub.Parts.ToArray(),target.ToArray()));
             var swaps=Policy.Upgrades(sub.Parts,target).ToArray();
             var minimum=partPreset switch{
                 PartGoal.MarketKit=>Policy.MarketRank,
@@ -115,39 +124,40 @@ public sealed partial class Plugin
             }else if(sub.Boat.Registration!=0 && sub.Boat.Slot is >=0 and <=3 && X.Valid(target))
                 targets[X.TargetKey(sub.Row.Fc,sub.Boat)]=X.Encode(new(minimum,target,SharedGilFit(sub.Row.Fc)));
             desired.AddRange(swaps.Select(id=>ItemFor(id)));
-            lines.Add($"{sub.Label} · {Policy.Code(sub.Parts)} → {Policy.Code(target)} · {purpose} · {swaps.Length} swaps");
+            lines.Add($"{sub.Label} · {Policy.Code(sub.Parts)} → {Policy.Code(target)} · {purpose} · {swaps.Length} changes");
+            if(swaps.Length>0){
+                string Names(IEnumerable<ushort> ids)=>string.Join(", ",ids.Select(id=>SearchItemName(ItemFor(id))));
+                if(swaps.Length<4)lines.Add("Keep fitted · "+Names(target.Where((id,i)=>sub.Parts[i]==id)));
+                lines.Add("Fit · "+Names(swaps));
+                lines.Add("Comes off · "+Names(sub.Parts.Where((id,i)=>target[i]!=id)));
+            }
+            if(target.SequenceEqual(Policy.GilKit()) && swaps.Length!=0 &&
+                DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)Math.Max(Policy.Start,sub.Row.Rank),out var rankRow)){
+                GilPlan? Confirmed(ushort[] parts)=>RankGilPlans(rankRow,sub.Row.Fc,parts)
+                    .FirstOrDefault(r=>r.Daily>0 && r.Points.All(p=>sub.Sectors.Contains((int)p)));
+                var before=Confirmed(sub.Parts);
+                var after=Confirmed(target);
+                string Format(GilPlan? plan)=>plan==null?"check route unlocks / parts":$"{plan.Route.Route} · {plan.Daily:N0}";
+                lines.Add($"R{rankRow.RowId} gil/day · {Format(before)} → {Format(after)}"+
+                    (after!=null && before!=null?$" ({after.Daily-before.Daily:+#,0;-#,0;0})":""));
+            }
         }
+        if(partPreset==PartGoal.Mixed && upgradeSpares?.Rows is {} rows)
+            foreach(var row in rows)
+                foreach(var id in WeeklySparePlan.ReuseForTraining(row.Input.Fits))desired.Remove(ItemFor(id));
         RefreshRetrievalStock();
         var stock=RetrievalBagTotals(new Dictionary<uint,int>()).ToDictionary(e=>e.Key,e=>e.Value);
         foreach(var s in retrievalStock)stock[s.Item]=stock.GetValueOrDefault(s.Item)+s.Quantity;
         foreach(var s in WorkshopRecordedChest(0,requireReady:true))stock[s.Item]=stock.GetValueOrDefault(s.Item)+s.Quantity;
-        var projects=queue.Items.Select(i=>(i.ItemId,i.Quantity)).ToArray();
-        var deficit=Policy.Outstanding(desired,stock,projects,queue.Completed);
-        // Check the frame against the actual recipe. A mounted component is never counted as a spare.
-        var withBases=desired.ToList();
-        var baseStock=new Dictionary<uint,int>(stock);
-        int frames=0;
-        foreach(var (item,quantity) in deficit){
-            var part=art.First(p=>p.Item==item);
-            if(part.Id<=20)continue;
-            uint frame=(uint)(26508+part.Id-21);
-            int perPart=retrievalCatalog.Projects[item].Phases.SelectMany(p=>p).Where(s=>s.ItemId==frame).Sum(s=>s.RemainingQuantity);
-            if(perPart==0)throw new InvalidOperationException("Check the frame recipe for "+part.Name+" before adding it.");
-            var needed=Math.Max(0,perPart*quantity-stock.GetValueOrDefault(frame));
-            if(needed==0)continue;
-            frames+=needed;
-            var original=ItemFor(part.Id-20);
-            if(RetrievalHeld(original,RetrievalQuality.Any,3)>0)
-                baseStock[original]=Math.Max(0,baseStock.GetValueOrDefault(original)-1);
-            lines.Add($"Exchange {needed} × {retrievalCatalog.Projects[original].Name} for frames at the Material Supplier.");
-            withBases.AddRange(Enumerable.Repeat(original,needed));
-        }
-        var bases=Policy.Outstanding(withBases,baseStock,projects,queue.Completed);
-        if(upgradeSpares is {} reviewed)AppendUpgradeSpares(reviewed,lines,deficit,baseStock,queue);
+        var available=WeeklySparePlan.AvailableForReview(queue,fits.ToArray(),stock,WeeklyItem);
+        var deficit=Policy.Outstanding(desired,available,[],0);
+        var spares=new Dictionary<uint,int>();
+        if(upgradeSpares is {} reviewed)AppendUpgradeSpares(reviewed,lines);
+        var bases=UpgradeOriginals(queue,desired,stock,deficit,spares,lines,out int frames);
         RetrievalEntry Entry(uint item,int count)=>new(item,retrievalCatalog.Projects[item].Name,count);
         return new(lines.ToArray(),deficit.Select(p=>Entry(p.Key,p.Value)).ToArray(),
-            bases.Where(p=>p.Value>deficit.GetValueOrDefault(p.Key))
-                .Select(p=>Entry(p.Key,p.Value-deficit.GetValueOrDefault(p.Key))).ToArray(),frames,!retrievalStockComplete,targets);
+            bases.Select(p=>Entry(p.Key,p.Value)).ToArray(),spares.Select(p=>Entry(p.Key,p.Value)).ToArray(),
+            frames,!retrievalStockComplete,targets,fits.ToArray());
     }
 
     private void ReviewOrAdd(WorkshopQueueSave queue,RosterSub[] subs,int add)
@@ -158,25 +168,40 @@ public sealed partial class Plugin
             if(upgradeSpares!=null)ValidateSpareReview(upgradeSpares);
             partReview=MakePartReview(queue,subs);
             if(add==0 || before==null)return;
-            if(!partReview.Lines.SequenceEqual(before.Lines) || !partReview.Missing.SequenceEqual(before.Missing) ||
-                !partReview.Bases.SequenceEqual(before.Bases) || before.Incomplete!=partReview.Incomplete ||
+            if(!partReview.Fits.Select(f=>(f.Fc,f.Slot,f.Registration,f.Name)).SequenceEqual(before.Fits.Select(f=>(f.Fc,f.Slot,f.Registration,f.Name))) ||
+                !partReview.Lines.SequenceEqual(before.Lines) || !partReview.Missing.SequenceEqual(before.Missing) ||
+                !partReview.Bases.SequenceEqual(before.Bases) || !partReview.Spares.SequenceEqual(before.Spares) ||
+                before.Incomplete!=partReview.Incomplete ||
                 before.Targets.Count!=partReview.Targets.Count || before.Targets.Any(x=>partReview.Targets.GetValueOrDefault(x.Key)!=x.Value)){
                 partReviewError="The stock or selection changed. Check the updated quantities.";
                 return;
             }
             if(add==3){
                 if(WorkshopUiBusy || subs.Length==0 || partReview.Targets.Count!=FitTargetCount(subs))return;
+                if(partPreset==PartGoal.Mixed){
+                    if(fleetRun!=null || upgradeSpares==null || upgradeSpares.Pairs.Keys.Any(fc=>
+                        config.PendingVoyageExchanges.ContainsKey(fc) || Loans(fc).Count>0))
+                        throw new InvalidOperationException("Finish active fleet work, exchanges and loans before assigning mixed builds.");
+                    AssignMixedKits(upgradeSpares);
+                }
                 if(upgradeSpares!=null)ProtectWeeklySpares(upgradeSpares);
                 foreach(var (key,value) in partReview.Targets)config.VoyageOrders[key]=value;
                 VoyageEdited();
                 partReview=null;
                 return;
             }
-            var entries=add==1?partReview.Bases:partReview.Missing;
-            if(WorkshopUiBusy || entries.Length==0 && (add!=4 || WorkshopPolicy.Next(queue)==null))return;
+            var entries=partReview.All;
+            if(WorkshopUiBusy || fleetRun!=null || StorageOperationsPending() || deliveryRun.Length!=0 ||
+                (entries.Length==0 && (add==4 || subs.Length==0) && WorkshopPolicy.Next(queue)==null))return;
             if(add==4)CheckFrameStart(queue,true);
+            var receipt=subs.Length>0?UpgradeReceipt(partReview):null;
             if(entries.Length>0)AddWorkshopProjects(entries);
+            if(receipt!=null){
+                queue.UpgradeBatches=queue.UpgradeBatches.Append(receipt).TakeLast(100).ToArray();
+                workshopStatus=UpgradeCount(partReview,"Queued");
+            }
             if(upgradeSpares!=null)ProtectWeeklySpares(upgradeSpares);
+            else SaveConfiguration();
             if(add==4){
                 queue.AutoFrames=true;SaveConfiguration();
                 partReview=null;ImGui.CloseCurrentPopup();StartWorkshop(true);return;
@@ -212,10 +237,17 @@ public sealed partial class Plugin
                 $"W+S+U+C+ · BEST + leveling · R{Policy.Start}+\0C+U+Y+C+ · Market Board · R{Policy.MarketRank}\0"+
                 $"Fastest OJ · R{Policy.Start} or current rank\0Fastest JORZ · rank cap\0Best gil/day · R{Policy.Start} or current rank\0"+
                 $"Leveling · {Policy.Code(workshopLevelParts)} · normal parts · 2+2\0"+
+                "2+2 · Gil/day + EXP/day · 2 W+S+U+C+ + 2 normal\0"+
                 (customShipParts==null?"":"Selected Ship build · "+Policy.Code(customShipParts)+"\0"))){
-                partPreset=(PartGoal)selected;
+                if(partPreset==PartGoal.Mixed || (PartGoal)selected==PartGoal.Mixed)partTargets.Clear();
+                upgradeSpares=null;partPreset=(PartGoal)selected;
                 extraPartSets=0;partReview=null;partReviewError="";
             }
+            bool mixed=partPreset==PartGoal.Mixed;
+            if(mixed){
+                ImGui.TextWrapped("Per FC · two W+S+U+C+ and two normal EXP/day builds. Lower ranks preview R77. Includes weekly swap spares.");
+                DrawMixedFleets(all,width);
+            }else{
             var fixedKit=partPreset is PartGoal.GilKit or PartGoal.MarketKit or PartGoal.Leveling;
             if(fixedKit){
                 if(partPreset==PartGoal.Leveling){
@@ -287,6 +319,7 @@ public sealed partial class Plugin
                 }
             }
             ImGui.EndChild();
+            }
             var subs=all.Where(s=>partTargets.Contains(s.Key)).ToArray();
             var assignedKeys=subs.Where(s=>WorkshopTarget(s.Row.Fc,s.Boat)!=null)
                 .Select(s=>X.TargetKey(s.Row.Fc,s.Boat)).ToArray();
@@ -295,8 +328,8 @@ public sealed partial class Plugin
                 VoyageEdited();
                 partReview=null;
             }
-            ImGui.BeginDisabled(WorkshopUiBusy || upgradeSpares?.Work is {IsCompleted:false} || (subs.Length==0 && extraPartSets==0));
-            var label=$"Review {partTargets.Count} submarines"+(extraPartSets>0?$" + {extraPartSets} sets":"");
+            ImGui.BeginDisabled(WorkshopUiBusy || upgradeSpares?.Busy==true || (subs.Length==0 && extraPartSets==0));
+            var label=mixed?$"Review {partTargets.Count/4} mixed FCs":$"Review {partTargets.Count} submarines"+(extraPartSets>0?$" + {extraPartSets} sets":"");
             if(ImGui.Button(label))StartUpgradeReview(queue,view,subs);
             ImGui.EndDisabled();
             ImGui.SameLine();ImGui.TextDisabled("Uses this crafter’s bags, retainers, FC chest and queue.");
@@ -308,18 +341,21 @@ public sealed partial class Plugin
             foreach(var line in review.Lines)ImGui.TextWrapped(line);
             if(review.Incomplete)ImGui.TextWrapped("Incomplete retainer records. Refresh them to avoid making extras.");
             foreach(var e in review.Bases)ImGui.TextUnformatted($"Frame base · {e.Quantity} × {e.Name}");
-            foreach(var e in review.Missing)ImGui.TextUnformatted($"{e.Quantity} × {e.Name}");
-            if(review.Missing.Length==0)ImGui.TextUnformatted("All target parts are fitted, in stock or queued.");
+            foreach(var e in review.Spares)ImGui.TextUnformatted($"Swap spare · {e.Quantity} × {e.Name}");
+            foreach(var e in review.Missing)ImGui.TextUnformatted($"Upgrade · {e.Quantity} × {e.Name}");
+            if(review.All.Length==0)ImGui.TextWrapped("No additional projects in this review. Check any excluded estimates above.");
             ImGui.EndChild();
+            ImGui.TextWrapped(UpgradeCount(review,"To queue"));
             if(review.Frames>0)ImGui.TextWrapped("Frames use existing tokens first. Both exchange tools protect swap reservations and one bound copy per normal part. Binding is checked live.");
-            if(upgradeSpares!=null)ImGui.TextWrapped("Weekly FCs fit the selected kit once, then share it. Other FCs keep assigned builds.");
+            if(mixed)ImGui.TextWrapped("Fit on return sets BEST and Keep normal sets. The kits follow the weekly jobs after the first fit. Queueing alone leaves duty unchanged.");
+            else if(upgradeSpares!=null)ImGui.TextWrapped("Weekly FCs fit the selected kit once, then share it. Other FCs keep assigned builds.");
             ImGui.BeginDisabled(WorkshopUiBusy);
             if(subs.Length>0){
                 if(review.Targets.Count!=FitTargetCount(subs))ImGui.TextWrapped(partPreset==PartGoal.Leveling?
                     "Choose 2+2 weekly with part sharing in each FC and finish any pending exchanges.":"Refresh missing workshop registrations to assign builds.");
                 else{
                     if(ImGui.Button(partPreset==PartGoal.Leveling?$"Use for 2+2 leveling · FCs {review.Targets.Count}":
-                        upgradeSpares!=null?$"Fit on return · share weekly ({subs.Length})":$"Fit on return ({subs.Length})"))ReviewOrAdd(queue,subs,3);
+                        mixed?"Fit 2+2 on return":upgradeSpares!=null?$"Fit on return · share weekly ({subs.Length})":$"Fit on return ({subs.Length})"))ReviewOrAdd(queue,subs,3);
                     if(ImGui.IsItemHovered())ImGui.SetTooltip(partPreset==PartGoal.Leveling?
                         "Apply to both leveling roles in each selected FC. Gil orders and saved refits stay saved. Clear in FC strategies.":
                         upgradeSpares!=null?"The first confirmed installation releases the build for weekly sharing. Only active 2+2 FCs with part sharing use this rule.":
@@ -328,12 +364,25 @@ public sealed partial class Plugin
                     ImGui.TextDisabled(config.AutoFitSubmarineUpgrades?"Only complete builds · bags + available FC chest":"Auto-fit disabled in Submarines options");
                 }
             }
-            if(review.Bases.Length>0 && ImGui.Button("Queue missing frame bases first"))ReviewOrAdd(queue,subs,1);
-            if(review.Missing.Length>0 && ImGui.Button(upgradeSpares==null?"Queue missing upgrades and review materials":"Queue missing upgrades + spares"))ReviewOrAdd(queue,subs,2);
-            if(review.Missing.Length>0 || WorkshopPolicy.Next(queue)!=null){
-                if(ImGui.Button(upgradeSpares==null?"Add missing upgrades + run full queue with automatic frames":"Add missing upgrades + spares and run queue with frames"))ReviewOrAdd(queue,subs,4);
-                if(ImGui.IsItemHovered())ImGui.SetTooltip("Checks bags, retainers and accessible FC chest tabs. Exchanges consume loose originals. Also runs existing queued projects.");
+            if(subs.Length>0 && CanOpenKitDelivery && spareDraft==null && kitDraft==null &&
+                ImGui.Button("Review Item Delivery · upgrades + spares…",new Vector2(width,0))){
+                try{
+                    if(upgradeSpares!=null)ValidateSpareReview(upgradeSpares);
+                    OpenPreparedDelivery([UpgradeReceipt(review)]);
+                    ImGui.CloseCurrentPopup();
+                }catch(InvalidOperationException ex){partReviewError=ex.Message;}
             }
+            bool hasNew=review.All.Length!=0;
+            ImGui.BeginDisabled(fleetRun!=null || StorageOperationsPending() || deliveryRun.Length!=0);
+            if(hasNew || subs.Length>0 || WorkshopPolicy.Next(queue)!=null){
+                if((hasNew || subs.Length>0) && ImGui.Button(hasNew?
+                    $"Queue all missing ({review.All.Sum(e=>e.Quantity)})":"Save plan for existing queue",new Vector2(width,0)))
+                    ReviewOrAdd(queue,subs,2);
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Add missing originals, swap spares and finished upgrades together. Keeps your existing queue. Fitting is assigned separately.");
+                if((hasNew || WorkshopPolicy.Next(queue)!=null) && ImGui.Button(hasNew?"Queue all + run full queue with automatic frames":"Run full queue with automatic frames"))ReviewOrAdd(queue,subs,4);
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Runs the entire queue. Checks bags, retainers and accessible FC chest tabs before exchanging loose originals.");
+            }
+            ImGui.EndDisabled();
             ImGui.EndDisabled();
         }finally{ImGui.EndPopup();}
     }

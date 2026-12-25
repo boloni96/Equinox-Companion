@@ -10,7 +10,7 @@ public sealed partial class Plugin
     private sealed record RosterSub(FleetTimerRow Row,SubmarineDetails? Observed,CachedSubmarine? Saved,
         bool CachedFirst,ushort[] Parts,string Person,string Account,string Master,Policy.Boat Boat,
         string Check,IReadOnlySet<int> Sectors,Policy.BuildCheck Gear,string Advice="",bool SelectedOJ=false,string Effective="",string Upgrade="",
-        Policy.Rotation? Rotation=null)
+        Policy.Rotation? Rotation=null,string NextWeek="",string AfterExchange="")
     {
         public string Key=>Row.Fc+"/"+Row.Name;
         public string Label=>Row.Name+" · R"+Row.Rank+" · "+Row.Company+" · "+Row.World;
@@ -82,13 +82,19 @@ public sealed partial class Plugin
             if(enabled is {Weekly:true} weekly)enabled=SubmarineLevelKits.Anchor(weekly,fleet,CurrentSubCap(),training,
                 slot=>crew.First(s=>s.Boat.Slot==slot).Parts,now);
             var rotation=Policy.PlanFleet(fleet,enabled,CurrentSubCap(),now);
+            var next=Policy.NextShift(fleet,rotation,CurrentSubCap(),now);
+            var after=Policy.AfterSharing(fleet,next);
             foreach(var s in crew){
                 var b=s.Boat;
                 var role=rotation.Order(b);
                 bool chosen=rotation.Applies(b) && rotation.Farmers.Contains(b.Slot);
-                var effective=role;
-                if(effective==Policy.Best && b.Rank>0 && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)b.Rank,out var level))
-                    effective=BestGilOrder(RankGilPlans(level,fc,s.Parts),p=>p.Points.All(id=>sectors.Contains((int)id)));
+                var nextRole=next.Order(b);
+                var afterRole=after.Order(b);
+                var best=Policy.Best;
+                if((role==Policy.Best || nextRole==Policy.Best) && b.Rank>0 &&
+                    DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)b.Rank,out var level))
+                    best=BestGilOrder(RankGilPlans(level,fc,s.Parts),p=>p.Points.All(id=>sectors.Contains((int)id)));
+                var effective=role==Policy.Best?best:role;
                 string farm=effective==Policy.Best?"BEST · verify access":effective.Replace("Preset · Fight Club · ","");
                 var leveling=training!=null && SubmarineLevelKits.Training(rotation,b,CurrentSubCap());
                 string advice=leveling?LevelKitStatus(training!,s.Parts):s.NeedsUpgrade ? "Upgrade build" :
@@ -103,7 +109,7 @@ public sealed partial class Plugin
                     b.Rank>=Policy.Start && s.Check!="" ? s.Check :
                     effective=="Level up + unlock" ? "Level + unlock" :
                     "Level → R"+CurrentSubCap();
-                list.Add(s with{Advice=advice,SelectedOJ=chosen || role==Policy.Best,Effective=effective,Rotation=rotation,
+                list.Add(s with{Advice=advice,SelectedOJ=chosen || role==Policy.Best,Effective=effective,Rotation=rotation,NextWeek=nextRole==Policy.Best?best:nextRole,AfterExchange=afterRole!=nextRole?afterRole:"",
                     Upgrade=leveling?"":s.Upgrade});
             }
         }

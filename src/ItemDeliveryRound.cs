@@ -431,15 +431,21 @@ public sealed partial class Plugin
             }catch(InvalidOperationException){ }
         }
         roundSupplyReadings=SubmarineSupplyRecords();
-        roundBags=new();
-        foreach(var location in roster?.ItemLocations??[])
-            roundBags.Observe(location.OwnerId,location.Key,location.At,location.Items,location.Stacks);
+        roundBags=RecordedOperatorBags();
+    }
+
+    private DeliveryBagIndex RecordedOperatorBags()
+    {
+        var index=new DeliveryBagIndex();
+        foreach(var location in config.SharedRoster?.ItemLocations??[])
+            index.Observe(location.OwnerId,location.Key,location.At,location.Items,location.Stacks);
         var reads=DiscoveryReads();
         foreach(var (_,character) in DeliveryCharacters()){
             if(!ulong.TryParse(character.ContentId,out var contentId) || contentId==0)continue;
             foreach(var entry in reads.StorageFor(character.ContentId))
-                if(entry.Storage is {} page)roundBags.Observe(character.Id,page.Key,entry.At,page.Items,page.Stacks);
+                if(entry.Storage is {} page)index.Observe(character.Id,page.Key,entry.At,page.Items,page.Stacks);
         }
+        return index;
     }
 
     private int? RoundOnHand(string recipient,TradeItemKey key)

@@ -9,7 +9,7 @@ public sealed partial class Plugin
     private bool includeUpgradeSpares=true;
     private SpareReview? upgradeSpares;
     private string upgradeSpareKey="";
-    private bool SharedGilFit(string fc)=>partPreset==PartGoal.GilKit && includeUpgradeSpares &&
+    private bool SharedGilFit(string fc)=>(partPreset==PartGoal.Mixed || partPreset==PartGoal.GilKit && includeUpgradeSpares) &&
         Handoff(fc) is {Weekly:true,ShareParts:true};
     private string UpgradeSelection()=>string.Join("|",partPreset,includeUpgradeSpares,extraPartSets,string.Join(",",partTargets.Order()));
 
@@ -18,6 +18,10 @@ public sealed partial class Plugin
         partReview=null;partReviewError="";upgradeSpares=null;
         try{
             var review=new SpareReview(Player.ContentId,config.PairingKey){AtRank=true,Refresh=false};
+            if(partPreset==PartGoal.Mixed){
+                BeginMixedKits(review,subs);
+                upgradeSpareKey=UpgradeSelection();upgradeSpares=review;return;
+            }
             foreach(var group in subs.Where(s=>SharedGilFit(s.Row.Fc) && P.Enabled(s.Boat)).GroupBy(s=>s.Row.Fc))
                 review.Refits[group.Key]=group.ToDictionary(s=>s.Key,_=>P.GilKit());
             if(review.Refits.Count==0){ReviewOrAdd(queue,subs,0);return;}
@@ -34,6 +38,17 @@ public sealed partial class Plugin
     {
         if(upgradeSpares is not {} review)return;
         if(upgradeSpareKey!=UpgradeSelection()){upgradeSpares=null;partReview=null;return;}
+        if(review.Kits is {} kits){
+            if(!kits.IsCompleted){ImGui.TextDisabled("Finding normal builds by EXP/day…");return;}
+            review.Kits=null;
+            try{
+                FinishMixedKits(review,subs,kits.GetAwaiter().GetResult());
+                var view=GetFleetView()??throw new InvalidOperationException("Waiting for fleet data.");
+                var checks=ReadSpareInputs(view,review).Select(PrepareSpareCheck).ToArray();
+                if(checks.Length!=review.Refits.Count)throw new InvalidOperationException("Check paired workshop records.");
+                review.Work=Task.Run(()=>checks.Select(check=>check()).ToArray());
+            }catch(Exception e){partReviewError=e.Message;upgradeSpares=null;return;}
+        }
         if(review.Work is not {} work)return;
         if(!work.IsCompleted){ImGui.TextDisabled("Comparing weekly swaps after the selected refits…");return;}
         review.Work=null;
@@ -41,7 +56,7 @@ public sealed partial class Plugin
             _=work.Exception;upgradeSpares=null;partReviewError="Could not compare the shifts. Refresh the fleet and try again.";return;
         }
         review.Rows=work.Result;
-        foreach(var row in review.Rows.Where(r=>r.Verified && r.Need.Length!=0))
+        foreach(var row in review.Rows.Where(r=>r.Complete && r.Input.Verified && r.Need.Length!=0))
             review.Checked[row.Input.Fleet.Id]=row.Input.Stamp;
         ReviewOrAdd(queue,subs,0);
     }
@@ -51,47 +66,109 @@ public sealed partial class Plugin
 
     // Mounted originals are available only to this FC, after its refit. Never
     // add their item IDs to the crafter's inventory or the frame calculations.
-    private void AppendUpgradeSpares(SpareReview review,List<string> lines,Dictionary<uint,int> deficit,
-        Dictionary<uint,int> spendable,WorkshopQueueSave queue)
+    private void AppendUpgradeSpares(SpareReview review,List<string> lines)
     {
         foreach(var r in review.Rows!){
             var input=r.Input;
             lines.Add($"{input.Fleet.Company} · {input.Fleet.World} · "+(r.Preview?$"R{P.Start} preview":"2+2 after refit"));
-            if(input.Returned.Length>0)lines.Add("Available after fitting · "+SpareNames(input.Returned));
+            var consumed=W.ReuseForTraining(input.Fits);
+            if(consumed.Length>0)lines.Add("Reuse for leveling · "+SpareNames(consumed));
+            var released=W.LooseAfterFit(input.Fits);
+            if(released.Length>0)lines.Add("Released after fitting · "+string.Join(", ",released.GroupBy(id=>id)
+                .Select(g=>$"{g.Count()} × {SearchItemName(WeeklyItem(g.Key))}")));
             if(input.Hold!=""){lines.Add(input.Hold);continue;}
             if(input.Member!=null)lines.Add(input.Member.Label+" · "+input.Coverage);
-            var reuse=r.Current.Bags.Union(r.Next.Bags).Intersect(input.Returned).ToArray();
+            var reuse=r.Reused;
             if(reuse.Length>0)lines.Add("Reuse for swaps · "+SpareNames(reuse));
             if(BagSpares(r) is {Length:>0} bag)lines.Add("In bags · "+SpareNames(bag));
             if(ChestSpares(r) is {Length:>0} chest)lines.Add("In FC chest · "+SpareNames(chest));
             if(r.Current.Blocked || r.Next.Blocked)lines.Add("Check routes and builds before sharing.");
-            else if(!r.UsesParts)lines.Add("No temporary parts needed for these shifts.");
+            else if(!r.UsesParts)lines.Add(W.SameBuild(input.Ships.Select(s=>s.Parts))?
+                "Same build · rotate jobs only · EXP/day stays active · 0 spares":"No temporary parts needed for these shifts.");
             if(r.Need.Length!=0)lines.Add((review.Checked.ContainsKey(input.Fleet.Id)?"Include":"Excluded estimate")+" · "+
                 string.Join(", ",r.Need.Select(KitPart)));
         }
-        var pending=queue.Items.SelectMany(i=>Enumerable.Repeat(i.ItemId,i.Quantity)).Skip(queue.Completed)
-            .GroupBy(id=>id).ToDictionary(g=>g.Key,g=>g.Count());
+    }
+
+    private static string UpgradeCount(PartReview review,string label)=>
+        $"{label} · {review.Bases.Sum(e=>e.Quantity)} frame originals + {review.Missing.Sum(e=>e.Quantity)} upgrades + {review.Spares.Sum(e=>e.Quantity)} spares";
+
+    private WorkshopUpgradeBatch UpgradeReceipt(PartReview review)
+    {
+        var fits=review.Fits;
+        var checks=upgradeSpares;
+        var companies=(checks?.Rows??[]).Select(r=>new WorkshopSpareSelection(r.Input.Fleet.Id,r.Input.Fleet.Company,
+            r.Input.Member?.Label??"",r.Need,checks!.Checked.GetValueOrDefault(r.Input.Fleet.Id)==r.Input.Stamp,!r.Verified){
+                Recipient=r.Input.Member?.Id??"",
+                Held=BagSpares(r).Union(ChestSpares(r)).Select(WeeklyItem).ToArray()
+            }).ToArray();
+        return new(DateTimeOffset.UtcNow,fits,companies,review.Bases,review.Missing,review.Spares);
+    }
+
+    private Dictionary<uint,int> UpgradeOriginals(WorkshopQueueSave queue,List<uint> desired,Dictionary<uint,int> stock,
+        Dictionary<uint,int> deficit,Dictionary<uint,int> spares,List<string> lines,out int frames)
+    {
+        frames=0;
+        var bases=new Dictionary<uint,int>();
+        var pending=W.Pending(queue);
         var recipes=WorkshopFrameRecipes();
-        var local=SpareReserve(review,roundLiveRecipient);
-        foreach(var g in SelectedSpares(review).SelectMany(r=>r.Need).GroupBy(id=>id)){
-            uint item=g.Key;
-            var recipe=recipes.Values.FirstOrDefault(r=>r.Normal==item)??
-                throw new InvalidOperationException("Verify the frame recipe for "+KitPart(item)+".");
-            int frames=Math.Max(0,deficit.GetValueOrDefault(recipe.Modified)+pending.GetValueOrDefault(recipe.Modified)-
-                spendable.GetValueOrDefault(recipe.Frame));
-            int keep=local.Any(d=>d.ItemId==item)?1:0;
-            int bags=Math.Max(0,(roundStock?.GetValueOrDefault(new(item,false))??0)-keep);
-            int free=Math.Max(0,spendable.GetValueOrDefault(item)-keep);
-            var (spares,bases)=W.ForUpgrade(g.Count(),bags,pending.GetValueOrDefault(item),free,frames);
-            if(spares>0)deficit[item]=spares+bases;
-            lines.Add($"{KitPart(item)} · {g.Count()} swap spares · {spares} to craft"+
-                (spares>0 && bases>0?$" + {bases} for frames":""));
+        var requests=upgradeSpares==null?Array.Empty<SpareResult>():SelectedSpares(upgradeSpares);
+        var required=requests.SelectMany(r=>r.Need).GroupBy(id=>id).ToDictionary(g=>g.Key,g=>g.Count());
+        var local=FrameCompany().ToString();
+        var held=FrameSpareReserve(local,queue.Character);
+        var prior=config.OutboundVoyageSpares.GetValueOrDefault(queue.Character);
+        var selected=requests.Select(r=>r.Input.Fleet.Id).ToHashSet();
+        var here=upgradeSpares?.Rows?.FirstOrDefault(r=>r.Input.Fleet.Id==local);
+        if(here!=null){
+            held.Local.UnionWith(BagSpares(here).Union(ChestSpares(here)).Select(WeeklyItem));
+            // A selected shortage is already in the demand below.
+            if(selected.Contains(local))held.Local.ExceptWith(here.Need);
         }
+        var modified=desired.Where(id=>submarineArt.Value.Parts.Any(p=>p.Item==id && p.Id>20)).Distinct().ToArray();
+        if(modified.Any(id=>!recipes.ContainsKey(id)) || required.Keys.Any(id=>!recipes.Values.Any(r=>r.Normal==id)))
+            throw new InvalidOperationException("Check the workshop frame recipes before preparing these parts.");
+        foreach(var recipe in recipes.Values){
+            uint item=recipe.Normal;
+            int need=required.GetValueOrDefault(item);
+            bool upgrade=modified.Contains(recipe.Modified);
+            if(!upgrade && need==0)continue;
+            int pendingUpgrades=pending.GetValueOrDefault(recipe.Modified);
+            int available=stock.GetValueOrDefault(item);
+            int bound=RetrievalHeld(item,RetrievalQuality.Any,3)>0?1:0;
+            int other=prior?.Count(p=>!selected.Contains(p.Key) && p.Value.Contains(item))??0;
+            int protect=other+(held.Local.Contains(item) && bound==0?1:0)+desired.Count(id=>id==item);
+            int loose=Math.Max(0,available-bound);
+            int tradable=roundStock?.GetValueOrDefault(new(item,false))??0;
+            var budget=W.Allocate(deficit.GetValueOrDefault(recipe.Modified),pendingUpgrades,
+                stock.GetValueOrDefault(recipe.Frame),loose,tradable,pending.GetValueOrDefault(item),protect,need);
+            // A spare-only review must not pull unrelated frame projects into the selection.
+            if(upgrade && budget.Frames>0){
+                frames+=budget.Frames;
+                lines.Add($"Frames · {budget.Frames} × {SearchItemName(item)} needed for pending and new upgrades · {budget.Bases} to craft");
+                if(budget.Bases>0)bases[item]=budget.Bases;
+            }
+            if(need==0)continue;
+            if(budget.Spares>0)spares[item]=budget.Spares;
+            lines.Add($"{KitPart(item)} · {need} swap spares · {budget.Spares} to craft");
+        }
+        return bases;
     }
 
     private void DrawUpgradeSpares(WorkshopQueueSave queue,RosterSub[] subs,SpareReview review)
     {
-        foreach(var row in review.Rows!.Where(r=>!r.Verified && r.Need.Length>0)){
+        var estimates=review.Rows!.Where(r=>!r.Verified && r.Need.Length>0).ToArray();
+        if(estimates.Length>0){
+            int omitted=estimates.Count(r=>!review.Checked.ContainsKey(r.Input.Fleet.Id));
+            ImGui.TextWrapped($"{estimates.Length} estimated FCs · {omitted} excluded. Verify incomplete stock before crafting.");
+            if(ImGui.SmallButton(omitted>0?"Include all estimates":"Exclude all estimates")){
+                foreach(var r in estimates){
+                    if(omitted>0)review.Checked[r.Input.Fleet.Id]=r.Input.Stamp;
+                    else review.Checked.Remove(r.Input.Fleet.Id);
+                }
+                ReviewOrAdd(queue,subs,0);
+            }
+        }
+        foreach(var row in estimates){
             bool selected=review.Checked.ContainsKey(row.Input.Fleet.Id);
             if(ImGui.Checkbox($"Include estimated spares · {row.Input.Fleet.Company} · {row.Input.Fleet.World}##{row.Input.Fleet.Id}",ref selected)){
                 if(selected)review.Checked[row.Input.Fleet.Id]=row.Input.Stamp;

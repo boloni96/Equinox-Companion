@@ -41,6 +41,15 @@ public sealed partial class Plugin
             // needs one reservation in the carrier's bags.
             if(shipments?.GetValueOrDefault(fc) is {} same)local.ExceptWith(same);
         }
+        var queue=config.WorkshopQueues.FirstOrDefault(q=>q.Character==owner);
+        if(queue!=null && queue.UpgradeBatches.Length>0 && WorkshopPolicy.Next(queue)!=null){
+            // Finished normal kits and their frame originals may share a recipe.
+            // Protect every planned leveling copy while processing this queue.
+            foreach(var id in WeeklySparePlan.Changes(WeeklySparePlan.Latest(queue.UpgradeBatches)).Where(id=>id<=20)){
+                var item=WeeklyItem(id);
+                outbound[item]=outbound.GetValueOrDefault(item)+1;
+            }
+        }
         return new(local,outbound);
     }
 

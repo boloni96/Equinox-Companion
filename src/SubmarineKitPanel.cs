@@ -149,6 +149,7 @@ public sealed partial class Plugin
             ImGui.EndDisabled();
             ImGui.EndTable();
         }
+        DrawPreparedDeliveryButton(queue);
         if(plan){
             kitRefresh=default;workshopExcludedSlots.Clear();workshopKitOwner=Player.ContentId;workshopKitPairing=config.PairingKey;
             ImGui.OpenPopup("Missing submarines");

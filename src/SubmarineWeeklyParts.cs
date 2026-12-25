@@ -162,6 +162,8 @@ public sealed partial class Plugin
         if(L.Automatic(preference))return PrepareJobParts(run,now,anchored,shift,crew,step);
         foreach(var (receiver,donor) in shift.Pairs){
             var a=crew[receiver];var b=crew[donor];
+            if(preference is {Length:0} && (WorkshopTarget(run.Fc,a.Boat) is {Once:true} ||
+                WorkshopTarget(run.Fc,b.Boat) is {Once:true}))continue;
             int pairMask=(1<<receiver)|(1<<donor);
             if((run.SpareFailed&pairMask)!=0 || !b.Boat.Fit || run.Attempted.Contains(a.Name) || run.Attempted.Contains(b.Name) ||
                 run.Upgraded.Contains(a.Name) || run.Upgraded.Contains(b.Name) ||

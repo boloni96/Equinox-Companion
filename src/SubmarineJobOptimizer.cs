@@ -164,6 +164,29 @@ internal static class SubmarineJobOptimizer
     }
 
 
+    // The workshop prepares two complete interchangeable sets. Require the
+    // normal set to fit either boat and keep unlock priority when requested.
+    internal sealed record WorkshopPair(Score? Farmer,Score? Leveler);
+    internal static WorkshopPair Workshop(Request request)
+    {
+        var q=request with{Best=true};
+        var gil=P.GilKit();
+        var fixedKit=Stats(q.Data,q.Gil.Rank,gil);
+        var farmer=fixedKit==null?null:Farm(q,[fixedKit]).FirstOrDefault();
+        var rank=q.Level.Rank;
+        var slots=Enumerable.Range(0,4).Select(slot=>Enumerable.Range(0,5)
+            .Select(type=>q.Data.Parts[4*type+X.Shark(slot)])
+            .Where(p=>p.Id!=0 && p.Rank<=q.Gil.Rank.Rank)
+            .Select(p=>new SubmarineLevelKits.Part(p.Id,p.Rank,p.Cost,p.Speed,p.Range,p.Repair)).ToArray()).ToArray();
+        var candidates=SubmarineLevelKits.Candidates(rank.Rank,Math.Min(rank.Capacity,q.Gil.Rank.Capacity),rank.Speed,
+            rank.Range,slots,q.Level.Parts);
+        var kits=candidates.Select(c=>Stats(q.Data,rank,c.Parts)).OfType<Kit>().ToList();
+        var goals=q.Data.Sites.Where(s=>s.Goal>0).ToDictionary(s=>s.Id,s=>s.Goal);
+        var best=Train(q,kits).OrderByDescending(s=>goals.GetValueOrDefault(s.Goal)).ThenByDescending(s=>s.Daily)
+            .ThenBy(s=>s.Seconds).ThenBy(s=>P.Upgrades(q.Level.Parts,s.Parts).Count()).FirstOrDefault();
+        return new(farmer,best);
+    }
+
     // Each component kind is independent. Prefer direct fittings, and only use a
     // temporary spare for a real two-way exchange. Return that spare to bags.
     internal static Change? Arrange(Request q,Score beforeGil,Score beforeLevel,Score gil,Score level)

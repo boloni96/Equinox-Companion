@@ -204,6 +204,24 @@ internal static class SubmarineProgression
         return new(settings,Hold.None,enabled.Length,eligible.Length,capped,earning,leader?.Slot??-1){Work=work};
     }
 
+    // Forecast the next boundary with today's recorded ranks and unlocks.
+    // A scheduled receiver may still depend on a partner returning its kit.
+    internal static Rotation NextShift(IReadOnlyList<Boat> fleet,Rotation current,int cap,long now)
+    {
+        var choice=current.Settings;
+        return !choice.Weekly?current:PlanFleet(fleet,choice,cap,
+            choice.WeeklyFrom+(choice.WeekIndex(now)+1)*Week);
+    }
+    internal static Rotation AfterSharing(IReadOnlyList<Boat> fleet,Rotation next)
+    {
+        if(!next.Active || next.Work is not {} shift)return next;
+        var target=SubmarineExchange.Indices(shift.Mask).ToHashSet();
+        if(target.SetEquals(next.Farmers))return next;
+        int leader=fleet.Where(b=>next.Applies(b) && !target.Contains(b.Slot))
+            .OrderByDescending(b=>b.Rank).ThenBy(b=>b.Slot).FirstOrDefault()?.Slot??-1;
+        return next with{Farmers=target,Unlocker=leader};
+    }
+
     internal static string Role(IReadOnlyList<Boat> fleet,Choice? strategy,Boat vessel,int cap,long now)=>
         PlanFleet(fleet,strategy,cap,now).Order(vessel);
 
@@ -263,6 +281,8 @@ internal static class SubmarineProgression
             else if(plan.Reason==Hold.Farmers && weekly && plan.Settings.ShareParts && plan.Ready==1 &&
                 crew.Count(s=>s.Boat.Rank>=Start)==1)
                 notes.Add($"Level a second sub to R{Start} to start sharing the gil build.");
+            else if(plan.Reason==Hold.Farmers && weekly && plan.Settings.ShareParts && plan.Ready==0)
+                notes.Add($"Start with two R{Start}+ subs and one shared gil build. Two gil builds enable full 2+2. Check OJ range, T3 surveillance, optimal retrieval and favor.");
             else if(plan.Reason==Hold.Farmers){
                 int need=target-plan.Ready;
                 notes.Add($"Need {need} more gil-ready "+(need==1?"sub.":"subs.")+

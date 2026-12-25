@@ -27,6 +27,7 @@ public sealed partial class Plugin
             }
         }
         Include("Submarines",()=>CaptureFleetPlans(report,now.ToUnixTimeSeconds()));
+        Include("Submarines",()=>CaptureSwapStock(report));
         Include("Auto Ventures",()=>CaptureVenturePlans(report,now));
         Include("FC workshop",()=>CaptureWorkshopPlans(report));
         report.Capture("Other activity","Organizer",OrganizerPlanDetails);
@@ -55,8 +56,17 @@ public sealed partial class Plugin
                     q.PendingCollection!=0?"Verify collection · "+SearchItemName(q.PendingCollection):
                     q.ReadyToCollect!=0?"Collect · "+SearchItemName(q.ReadyToCollect):
                     next==null?"Queue complete":"Next project · "+next.Name;
+                var lines=new List<string>{$"{q.Completed}/{total} · {action} · automatic frames {(q.AutoFrames?"on":"off")}"};
+                if(q.UpgradeBatches.Length==0)lines.Add("No recorded fleet allocation. Review selected upgrades to verify swap coverage and delivery.");
+                foreach(var batch in q.UpgradeBatches){
+                    lines.Add($"Review · {AutomationReport.At(batch.At.ToUnixTimeSeconds())} · {batch.Fits.Length} subs · added {batch.Originals.Sum(e=>e.Quantity)} originals + {batch.Upgrades.Sum(e=>e.Quantity)} upgrades + {batch.Spares.Sum(e=>e.Quantity)} spares");
+                    foreach(var item in batch.Spares)lines.Add($"Spare project · {item.Quantity} × {item.Name}");
+                    foreach(var company in batch.Companies.Where(c=>c.Need.Length>0))
+                        lines.Add($"{company.Company} · {company.Operator} · "+(company.Included?"included":"excluded")+
+                            (company.Estimate?" estimate":"")+" · "+string.Join(", ",company.Need.Select(i=>SearchItemName(i))));
+                }
                 return new(new{q.World,q.Completed,total,q.AutoFrames,q.FrameBases,action,q.ReadyToCollect,q.PendingCollection,
-                    q.PendingDeposit,items=q.Items.ToArray()},[$"{q.Completed}/{total} · {action} · automatic frames {(q.AutoFrames?"on":"off")}"],[]);
+                    q.PendingDeposit,items=q.Items.ToArray(),upgradeBatches=q.UpgradeBatches.ToArray()},lines.ToArray(),[]);
             });
         }
     }

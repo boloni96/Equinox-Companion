@@ -22,6 +22,34 @@ internal static class WeeklySparePlan
             latest[key]=(at,stacks);
         }
 
+        internal Dictionary<uint,int> Accessible(string fc,int? mask,DateTimeOffset now)
+        {
+            var counts=new Dictionary<uint,int>();
+            for(int i=0;i<5;i++){
+                if(mask is not int rights || (rights&(1<<i))==0 ||
+                    !latest.TryGetValue($"fc:{fc}:{20000+i}",out var page) ||
+                    page.Stacks==null || !Fresh(page.At,now))continue;
+                foreach(var s in page.Stacks.Where(s=>!s.Hq))
+                    counts[s.ItemId]=counts.GetValueOrDefault(s.ItemId)+s.Quantity;
+            }
+            return counts;
+        }
+
+        internal Dictionary<uint,int[]> Locations(string fc,int? mask,bool enabled,DateTimeOffset now,bool recentOnly)
+        {
+            var tabs=new Dictionary<uint,List<int>>();
+            if(enabled)for(int tab=0;tab<5;tab++){
+                if(mask is int rights && (rights&(1<<tab))==0)continue;
+                if(!latest.TryGetValue($"fc:{fc}:{20000+tab}",out var page) || page.Stacks==null ||
+                    recentOnly && !Fresh(page.At,now))continue;
+                foreach(var id in page.Stacks.Where(s=>!s.Hq).Select(s=>s.ItemId).Distinct()){
+                    if(!tabs.TryGetValue(id,out var list))tabs[id]=list=[];
+                    list.Add(tab+1);
+                }
+            }
+            return tabs.ToDictionary(k=>k.Key,k=>k.Value.ToArray());
+        }
+
         internal (int Count,int Expected,DateTimeOffset? Oldest,int[] Offers,int OldTabs) Read(
             string fc,bool enabled,int? mask,IReadOnlyDictionary<uint,ushort> parts,
             DateTimeOffset? now=null,bool recentOnly=false)
@@ -90,6 +118,27 @@ internal static class WeeklySparePlan
 
     // Only the projected post-fit spare pool can use outgoing components.
     // They never enter live inventory, another FC's pool or the frame budget.
+    internal static P.Choice MixedChoice(P.Choice weekly,P.Boat[] ships,ushort[][] parts,int cap,long now)
+    {
+        if(!weekly.Weekly || !weekly.ShareParts || ships.Length!=4 || parts.Length!=4 ||
+            ships.Where((b,i)=>!P.Enabled(b) || b.Slot!=i || b.Registration==0 || b.Rank<=0 ||
+                b.Rank>=cap || !X.Valid(parts[i])).Any())
+            throw new InvalidOperationException("Choose a 2+2 FC with sharing on and four enabled, recorded subs below cap.");
+        int mask=weekly.Target(now);
+        if(mask==0){
+            var farmers=P.PlanFleet(ships,weekly,cap,now).Farmers;
+            mask=ships.OrderByDescending(b=>parts[b.Slot].SequenceEqual(P.GilKit()))
+                .ThenByDescending(b=>farmers.Contains(b.Slot)).ThenByDescending(b=>P.Eligible(b))
+                .ThenByDescending(b=>b.Rank).ThenBy(b=>b.Slot).Take(2).Sum(b=>1<<b.Slot);
+        }
+        return weekly with{BestGil=true,FirstPair=weekly.WeekIndex(now)%2==0?mask:15^mask};
+    }
+
+    internal static bool SameBuild(IEnumerable<ushort[]> fitted)
+    {
+        var sets=fitted.ToArray();
+        return sets.Length==4 && sets.All(parts=>X.Valid(parts) && parts.SequenceEqual(sets[0]));
+    }
     internal static ushort[] Released(ushort[] before,ushort[] after)=>
         X.Valid(before) && X.Valid(after)?before.Where((id,i)=>id<=20 && id!=after[i]).ToArray():[];
 
@@ -100,6 +149,87 @@ internal static class WeeklySparePlan
         int bases=Math.Max(0,frames-spendable-pending);
         int free=Math.Min(tradeable+pending,Math.Max(0,spendable+pending-frames));
         return (Math.Max(0,need-free),bases);
+    }
+
+    internal static Dictionary<uint,int> Pending(WorkshopQueueSave queue)=>queue.Items
+        .SelectMany(i=>Enumerable.Repeat(i.ItemId,i.Quantity)).Skip(queue.Completed)
+        .GroupBy(id=>id).ToDictionary(g=>g.Key,g=>g.Count());
+
+    // Original demand includes pending modified projects even when a second
+    // review only adds spares. Deduct existing frames exactly once.
+    internal readonly record struct Budget(int Frames,int Bases,int Spares);
+    internal static Budget Allocate(int upgrades,int pendingUpgrades,int tokens,int normalStock,
+        int tradable,int pendingNormal,int reserved,int needed)
+    {
+        int frames=Math.Max(0,upgrades+pendingUpgrades-tokens);
+        int spendable=Math.Max(0,normalStock+pendingNormal-reserved);
+        int available=Math.Max(0,tradable+pendingNormal-reserved);
+        var (spares,bases)=ForUpgrade(needed,available,0,spendable,frames);
+        return new(frames,bases,spares);
+    }
+
+    internal static RetrievalEntry[] Batch(RetrievalEntry[] originals,RetrievalEntry[] spares,RetrievalEntry[] upgrades)=>
+        originals.Concat(spares).Concat(upgrades).GroupBy(e=>e.ItemId)
+            .Select(g=>g.First() with{Quantity=g.Sum(e=>e.Quantity)}).ToArray();
+
+    internal static ushort[] ReuseForTraining(WorkshopFitSelection[] fits)
+    {
+        var used=new List<ushort>();
+        foreach(var group in fits.GroupBy(f=>f.Fc)){
+            var loose=group.Where(f=>f.Target.SequenceEqual(P.GilKit()))
+                .SelectMany(f=>Released(f.Fitted,f.Target)).ToList();
+            foreach(var f in group.Where(f=>SubmarineLevelKits.Normal(f.Target)))
+                foreach(var id in P.Upgrades(f.Fitted,f.Target))
+                    if(loose.Remove(id))used.Add(id);
+        }
+        return used.ToArray();
+    }
+
+    internal static ushort[] LooseAfterFit(WorkshopFitSelection[] fits)
+    {
+        var remaining=fits.SelectMany(f=>Released(f.Fitted,f.Target)).ToList();
+        foreach(var id in ReuseForTraining(fits))remaining.Remove(id);
+        return remaining.ToArray();
+    }
+
+    internal static WorkshopFitSelection[] Latest(IEnumerable<WorkshopUpgradeBatch> batches)=>
+        batches.Reverse().SelectMany(b=>b.Fits).DistinctBy(f=>(f.Fc,f.Slot)).ToArray();
+
+    internal static ushort[] Changes(WorkshopFitSelection[] fits)
+    {
+        if(fits.Any(f=>!X.Valid(f.Fitted) || !X.Valid(f.Target)))
+            throw new InvalidOperationException("Refresh the recorded submarine builds.");
+        var changes=fits.SelectMany(f=>P.Upgrades(f.Fitted,f.Target)).ToList();
+        foreach(var id in ReuseForTraining(fits))changes.Remove(id);
+        return changes.ToArray();
+    }
+
+    // Earlier reviews can already own part of the same queue. Only a new
+    // selection of the same slot replaces that allocation.
+    internal static Dictionary<uint,int> AvailableForReview(WorkshopQueueSave queue,
+        WorkshopFitSelection[] selected,Dictionary<uint,int> stock,Func<ushort,uint> item)
+    {
+        var available=Pending(queue);
+        foreach(var (id,n) in stock)available[id]=available.GetValueOrDefault(id)+n;
+        if(queue.UpgradeBatches.Length==0 || WorkshopPolicy.Next(queue)==null)return available;
+        var prior=Latest(queue.UpgradeBatches).Where(f=>!selected.Any(s=>s.Fc==f.Fc && s.Slot==f.Slot)).ToArray();
+        foreach(var id in Changes(prior).Select(item))available[id]=Math.Max(0,available.GetValueOrDefault(id)-1);
+        return available;
+    }
+
+    // These are absolute bag targets. Only released parts in this fleet and
+    // available chest copies reduce the targets. The receiver checks bags live.
+    internal static DeliveryItem[] Cargo(WorkshopFitSelection[] fits,Func<ushort,uint> item,
+        IEnumerable<uint> spares,Dictionary<uint,int> chest)
+    {
+        if(fits.Select(f=>f.Fc).Distinct().Count()>1 ||
+            fits.Select(f=>f.Slot).Distinct().Count()!=fits.Length)
+            throw new InvalidOperationException("Review a single fleet and one build per registered slot.");
+        var required=Changes(fits).Select(item).Concat(spares.Distinct()).ToArray();
+        if(required.Contains(0u))throw new InvalidOperationException("Missing part data. Review the builds.");
+        return required.GroupBy(id=>id).OrderBy(g=>g.Key)
+            .Select(g=>new DeliveryItem(g.Key,false,g.Count()-chest.GetValueOrDefault(g.Key)))
+            .Where(i=>i.Quantity>0).ToArray();
     }
 
     internal sealed record Pair(ushort[] Used,bool Blocked=false);

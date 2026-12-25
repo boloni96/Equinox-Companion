@@ -39,6 +39,9 @@ internal static class SubmarineAuto915Tests
         B.Level r91=new(91,80,41,62,57,70,51),r95=new(95,80,45,70,60,80,55);
         var bags=new int[41];for(int i=1;i<=4;i++)bags[i]=1;
         var req=new A.Request(chart,new(0,r91,[3,32,21,26]),new(2,r95,[39,8,1,6]),new(bags,new int[41],20,false),true,false);
+        var workshop=A.Workshop(req);
+        Check(workshop.Farmer is {Daily:>0} farm && farm.Parts.SequenceEqual(P.GilKit()) &&
+            workshop.Leveler is {Daily:>0} xp && L.Normal(xp.Parts),"workshop uses WSUC+ and a normal EXP/day kit");
         var r=A.Find(req);
         Check(r.Gil.Seconds/60==1794 && r.Pick is {Linked:true} p && p.Gil.Daily>r.Gil.Daily &&
             p.Level.Daily>=r.Level.Daily,"Hope and Honesty still optimize when both qualify");
