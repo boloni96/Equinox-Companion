@@ -123,7 +123,7 @@ public sealed partial class Plugin
                 var route=exp.Daily>0?string.Join(" → ",exp.Route.Split(',').Select(id=>Sector(uint.Parse(id)).Location.ToString())):"";
                 ImGui.TextWrapped(ships[l].Name+" · "+JobSummary(result.Level,exp,false)+" · "+route+(exp.Goal!=0?" · unlock":""));
                 if(change==null)ImGui.TextDisabled(result.Note);
-                else ImGui.TextWrapped("Temporary spares in bags · "+string.Join(", ",change.Moves.Select(m=>m.Part)
+                else ImGui.TextWrapped("Temporary parts · "+string.Join(", ",change.Moves.Select(m=>m.Part)
                     .Distinct().Order().Select(i=>new[]{"hull","stern","bow","bridge"}[i])));
             }
         }

@@ -125,6 +125,7 @@ public sealed partial class Plugin
         var deficit=Policy.Outstanding(desired,stock,projects,queue.Completed);
         // Check the frame against the actual recipe. A mounted component is never counted as a spare.
         var withBases=desired.ToList();
+        var baseStock=new Dictionary<uint,int>(stock);
         int frames=0;
         foreach(var (item,quantity) in deficit){
             var part=art.First(p=>p.Item==item);
@@ -136,10 +137,12 @@ public sealed partial class Plugin
             if(needed==0)continue;
             frames+=needed;
             var original=ItemFor(part.Id-20);
+            if(RetrievalHeld(original,RetrievalQuality.Any,3)>0)
+                baseStock[original]=Math.Max(0,baseStock.GetValueOrDefault(original)-1);
             lines.Add($"Exchange {needed} × {retrievalCatalog.Projects[original].Name} for frames at the Material Supplier.");
             withBases.AddRange(Enumerable.Repeat(original,needed));
         }
-        var bases=Policy.Outstanding(withBases,stock,projects,queue.Completed);
+        var bases=Policy.Outstanding(withBases,baseStock,projects,queue.Completed);
         RetrievalEntry Entry(uint item,int count)=>new(item,retrievalCatalog.Projects[item].Name,count);
         return new(lines.ToArray(),deficit.Select(p=>Entry(p.Key,p.Value)).ToArray(),
             bases.Where(p=>p.Value>deficit.GetValueOrDefault(p.Key))
@@ -295,7 +298,7 @@ public sealed partial class Plugin
             foreach(var e in review.Missing)ImGui.TextUnformatted($"{e.Quantity} × {e.Name}");
             if(review.Missing.Length==0)ImGui.TextUnformatted("All target parts are fitted, in stock or queued.");
             ImGui.EndChild();
-            if(review.Frames>0)ImGui.TextWrapped("Automatic frames use existing frames first, then consume matching loose parts, bound first. Missing originals are crafted in the workshop.");
+            if(review.Frames>0)ImGui.TextWrapped("Automatic frames use existing frames first, then keep one bound copy of each normal part. Surplus bound parts go first. Stored binding and missing originals are rechecked live.");
             ImGui.BeginDisabled(WorkshopUiBusy);
             if(subs.Length>0){
                 if(review.Targets.Count!=FitTargetCount(subs))ImGui.TextWrapped(partPreset==PartGoal.Leveling?

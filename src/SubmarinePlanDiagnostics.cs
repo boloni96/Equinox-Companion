@@ -79,7 +79,8 @@ public sealed partial class Plugin
                     bags=JobBagParts();
                     operatorName=actor.Name;
                 }
-                report.Forecast(group,label+" · Best by job",()=>WeeklyPlanReport.Compare(requests,names,sectors,bags,operatorName));
+                bool borrow=config.RestockSubmarinesFromChest;
+                report.Forecast(group,label+" · Best by job",()=>WeeklyPlanReport.Compare(requests,names,sectors,bags,operatorName,borrow));
             }catch(Exception ex){
                 report.Add(group,label+" · Best by job",new(new{unavailable=ex.GetType().Name},[],
                     ["Could not prepare the two shifts. Check the workshop observations."]));
@@ -115,6 +116,10 @@ public sealed partial class Plugin
             if(weekly)lines.Add(partsMode+" · Week "+(settings.WeekIndex(now)+1)+(plan.Swaps?" · Next shift "+AutomationReport.At(boundary):""));
             if(readiness is {Attention:true})checks.Add(readiness.Detail.Length>0?readiness.Detail:readiness.Status);
         }
+        var loans=Loans(fc).Select(l=>new{part=SearchItemName(l.Item),tab=l.Page-19999,state=l.State}).ToArray();
+        var craftSpares=config.MissingVoyageSpares.GetValueOrDefault(fc)??[];
+        foreach(var l in loans)checks.Add($"2+2 · FC chest tab {l.tab} · {l.part} · {l.state} · return pending");
+        if(craftSpares.Length>0)checks.Add(SpareRequest(craftSpares));
         if(sharing!=null)lines.Add(sharing.Schedule);
         if(pending!=null)checks.Add("Pending part change for "+pending.ReceiverName+". Verify the workshop before resuming.");
         foreach(var w in wait)lines.Add(w.Name+" waiting for "+w.Partner+" until "+AutomationReport.At(w.Until));
@@ -169,6 +174,7 @@ public sealed partial class Plugin
             plan.Participants,plan.Ready,plan.Capped,settings.BestGil,settings.OneUnlocker,settings.ShareParts,
             week=weekly?settings.WeekIndex(now)+1:0,nextBoundary=boundary,schedule=sharing?.Schedule,
             nextShift=plan.Swaps,readiness=readiness?.Status,reason=readiness?.Detail,wait,note,
+            spareLoans=loans,craftSpares=craftSpares.Select(id=>SearchItemName(WeeklyItem(id))).ToArray(),
             pending=ExchangeFacts(pending),recordedSectors=crew.FirstOrDefault()?.Sectors.Order().ToArray(),rows},
             lines.ToArray(),checks.ToArray());
     }

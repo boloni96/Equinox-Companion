@@ -70,6 +70,46 @@ internal static class SubmarineAuto915Tests
         Check(audit.Lines.Contains("Next week") && audit.Lines.Any(l=>l.Contains("#4 Truth")&&l.Contains("Gil")) &&
             audit.Lines.Any(l=>l.Contains("#2 Trust")&&l.Contains("EXP/day")),"both role reversals appear in report");
         Check(A.Find(req with{Items=req.Items with{Bags=new int[41]}}).Pick==null,"no spare, no linked swap");
+        var offer=new int[41];
+        for(int i=1;i<=4;i++)offer[i]=2;
+        var borrow=req with{Items=new(new int[41],new int[41],4,false){Spares=offer}};
+        var fromChest=A.Live(borrow);
+        Check(fromChest.Pick is {Linked:true,Withdraw.Length:0} swap && swap.Gil.Parts.SequenceEqual(r.Pick!.Gil.Parts)
+            && swap.Level.Parts.SequenceEqual(r.Pick.Level.Parts),"temporary access works independently of permanent fitting");
+        var spares=X.Temporary(fromChest.Pick!.Moves);
+        Check(spares.Length>0 && spares.All(i=>i<=4) && spares.Distinct().Count()==spares.Length,"one Shark spare per changed slot");
+        var empty=borrow with{Items=borrow.Items with{Spares=new int[41]}};
+        var absent=A.Live(empty);
+        Check(absent.Pick==null && absent.Missing.Order().SequenceEqual(spares.Order()),"only ask to craft missing temporary parts");
+        var noRoom=A.Live(borrow with{Items=borrow.Items with{Room=0}});
+        Check(noRoom.Pick==null && noRoom.Missing.Length==0,"bag capacity is not a crafting shortage");
+        var preview=WeeklyPlanReport.Compare([req,pair2,shift,next2],crew,names,new int[41],"Operator",true);
+        Check(preview.Lines.Any(l=>l.Contains("Borrow missing")) && !preview.Checks.Any(c=>c.Contains("restocking is off")),
+            "do not infer missing chest stock from empty bags");
+        var direct=new X.Option(3,[39,32,1,6],[3,8,21,26],true,100);
+        var manual=X.Moves(direct,2,0,shift.Gil.Parts,shift.Level.Parts,_=>0,(_,_)=>true,offer);
+        Check(X.Temporary(manual).Order().SequenceEqual(new ushort[]{3,4}) &&
+            X.Moves(direct,2,0,shift.Gil.Parts,shift.Level.Parts,_=>0,(_,_)=>true).Length==0,
+            "legacy two-part swap only borrows a hull and stern");
+        var full=X.Moves(direct,2,0,shift.Gil.Parts,shift.Level.Parts,id=>id is 3 or 8?1:0,(_,_)=>true,offer);
+        Check(X.Temporary(full).Order().SequenceEqual(new ushort[]{3,8}),"always prefer compatible bag spares");
+        var after=new Dictionary<ushort,int>{{3,1},{4,1},{39,0},{8,0},{32,0}};
+        foreach(var m in manual){Check(after[m.To]>0,"physical part required");after[m.To]--;after[m.From]++;}
+        Check(after[3]==1 && after[4]==1 && after.Values.Sum()==2,"both borrowed parts reusable");
+        var ticket=new VoyageLoan(100,42,3,21794,20001,7,true,"planned");
+        ChestStack slot=new(20001,7,21794,1,false,1,false),free=new(1,6,0,0,false,0);
+        ChestStack here=slot with{Container=1,Slot=6},vacant=free with{Container=20001,Slot=7};
+        Check(X.LoanMove(ticket,false,20001,[slot],[free])==new ChestMove(slot,free,1)
+            && X.LoanMove(ticket,false,20001,[slot with{CanDeposit=true}],[free])==null
+            && X.LoanMove(ticket,false,20001,[slot],[here,free])==null,"only withdraw a verified missing part");
+        var held=ticket with{State="held"};
+        Check(X.LoanMove(held,true,20001,[vacant],[here])==new ChestMove(here,vacant,1)
+            && X.LoanMove(held,true,20000,[vacant],[here])==null
+            && X.LoanMove(held,true,20001,[slot],[here])==null
+            && X.LoanMove(held,true,20001,[vacant],[here,here with{Slot=8}])==null
+            && X.LoanMove(held with{State="returning"},true,20001,[vacant],[here])==null,
+            "only a single checked-out item can return to its original FC tab");
+        Console.WriteLine("PASS 2+2 spare loans: bags first, both planners, return receipts and craft checks");
         Check(A.Find(req with{Gil=req.Gil with{Fixed=true}}).Pick==null,"assigned refits stay pinned");
         var missing=chart with{Sites=sites.Where(a=>a.Id!=15).ToArray()};
         Check(A.Find(req with{Data=missing}).Pick==null,"locked OJ");

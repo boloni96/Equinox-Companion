@@ -48,6 +48,10 @@ public sealed partial class Plugin
         public readonly HashSet<string> UpgradeChecked=new(),UpgradeScanned=new(),Upgraded=new();
         public UpgradeVisit? Upgrades;
         public readonly JobRun Jobs=new();
+        public SpareTransfer? SpareTrip;
+        public bool BorrowedForProposal;
+        public int SpareFailed;
+        public readonly Dictionary<int,ushort[]> MissingSparePairs=[];
         public bool BackToRoster,ExchangePicker,ExchangeClosing;
         public int ExchangeSent=-1;
         public VoyageExchange? ProposedExchange;
@@ -447,6 +451,8 @@ public sealed partial class Plugin
             workshopWalking = false;
         }
 
+        if(fleetRun is {} stopped && Loans(stopped.Fc).Any(x=>x.Operator==stopped.Owner))
+            message+=" · FC spare return pending. Resume with the same operator. See FC strategies.";
         if (fleetRun != null) LogVoyage(fleetRun.Vessel, message);
         if (fleetSceneArmed) ResetWorkshopCutscene();
         fleetRun = null;

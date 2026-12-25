@@ -17,6 +17,7 @@ public sealed partial class Plugin
         public readonly List<ChestStack> Stock=[];
         public bool Scanning=true;
         public JobChest? Jobs;
+        public string? SpareStamp;
     }
 
     private X.Target? WorkshopTarget(string fc,P.Boat boat)=>
@@ -152,7 +153,9 @@ public sealed partial class Plugin
 
     private bool UpgradeVisitCurrent(string fc,UpgradeVisit visit)
     {
-        if(!config.AutoFitSubmarineUpgrades || !config.RestockSubmarinesFromChest)return false;
+        if(!config.RestockSubmarinesFromChest)return false;
+        if(visit.SpareStamp is {} stamp)return SameSpareShift(fc,stamp);
+        if(!config.AutoFitSubmarineUpgrades)return false;
         if(visit.Jobs is {} jobs)return SameJobs(fc,jobs.Stamp);
         foreach(var need in visit.Needs){
             if(Order(fc,need.Sub.Name)!=need.Sub.Boat.Mode || FitSettings(fc,need.Sub.Boat)!=need.Settings)return false;
@@ -176,6 +179,8 @@ public sealed partial class Plugin
             CurrentSharedCharacter()?.FcId!=run.Fc || Player.ContentId!=run.Owner){
             StopChest("Upgrade check cancelled · inventory or FC changed.");return;
         }
+        if(visit.SpareStamp!=null || visit.Jobs!=null)run.Jobs.Available=visit.Stock.ToArray();
+        if(visit.SpareStamp!=null){StopChest("2+2 · Checked accessible FC chest tabs for spares.");return;}
         if(visit.Jobs is {} jobs){StartJobShopping(visit,jobs,now);return;}
         var bags=new uint[]{0,1,2,3}.SelectMany(ReadChestContainer).ToArray();
         var sets=visit.Needs.Select(n=>n.Items);

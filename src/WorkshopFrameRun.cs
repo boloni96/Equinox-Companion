@@ -154,6 +154,9 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Frames stopped · character, world or active routine changed.");
         if(FrameCompany()==0 || HelperInCutscene() || !FleetBagsLoaded() || StorageOperationsPending())return;
         bool inWorkshop=(int)j.Step<=(int)FrameStep.Ready || (int)j.Step>=(int)FrameStep.Restore;
+        if(config.VoyageSpareLoans.Values.SelectMany(items=>items).Any(l=>l.Operator==j.Queue.Character &&
+            j.Demand.Any(d=>d.Recipe.Normal==l.Item)) || config.PendingVoyageExchanges.ContainsKey(j.Company.ToString()))
+            throw new InvalidOperationException("Finish the pending submarine exchange and return borrowed parts before making frames.");
         if(FrameCompany()!=j.Company || inWorkshop && (!OwnFleetWorkshop() || WorkshopHouse()!=j.House))
             throw new InvalidOperationException("Frames stopped · FC or workshop changed.");
         if(j.Step is not (FrameStep.Exchange or FrameStep.Return or FrameStep.Yard or FrameStep.Supplier) &&
@@ -203,7 +206,7 @@ public sealed partial class Plugin
             }
             if(!j.Craft || done==0){
                 frameRun=null;
-                StopWorkshop($"Spare parts · {done} frames received from up to {j.Demand.Sum(d=>d.Quantity)} originals. Ineligible or missing copies skipped.");return;
+                StopWorkshop($"Spare parts · {done} frames received from up to {j.Demand.Sum(d=>d.Quantity)} originals. Kept one bound copy per normal part. Ineligible or missing copies skipped.");return;
             }
             if(WorkshopPolicy.Next(q)!=null)throw new InvalidOperationException("The queue changed. Frames retained in bags.");
             AddWorkshopProjects(j.Received.Select(x=>new RetrievalEntry(x.Key,retrievalCatalog!.Projects[x.Key].Name,x.Value)).ToArray());

@@ -53,7 +53,7 @@ internal static class WeeklyPlanReport
     // Run only on the export worker. Like Compare both shifts, each week starts
     // from the same recorded parts. The spare parts are hypothetical.
     internal static AutomationReport.Row Compare(A.Request[] requests,string[] names,IReadOnlyDictionary<uint,string> sectors,
-        int[]? bags=null,string? operatorName=null)
+        int[]? bags=null,string? operatorName=null,bool borrow=false)
     {
         var pairs=requests.Select(q=>Explain(q,A.Find(q),names,sectors,bags)).ToArray();
         var lines=new List<string>{"Separate forecasts from today's fitted parts and recorded sectors. Temporary spares assumed. Live stock is checked on return."};
@@ -65,17 +65,19 @@ internal static class WeeklyPlanReport
             lines.Add("  "+p.Gil.Line());
             lines.Add("  "+p.Level.Line());
             lines.Add("  "+p.Reason);
-            if(p.Linked){
+            if(p.Linked && p.SpareTypes.Length>0){
                 var required=string.Join(", ",p.SpareTypes);
                 var state=p.SparesAvailable switch{true=>"available on "+operatorName,false=>"missing or incompatible on "+operatorName,
                     _=>"operator bags unverified"};
                 lines.Add("  Wait for both returns · temporary spares for "+required+" · "+state);
-                if(p.SparesAvailable==false)
-                    checks.Add($"{when} · Check temporary spares in {operatorName}'s bags for {required}. FC chest restock only covers permanent changes.");
+                if(borrow && p.SparesAvailable!=true)
+                    lines.Add("  Check FC chest on return. Borrow missing normal spares and return them after the exchange.");
+                else if(p.SparesAvailable==false)
+                    checks.Add($"{when} · Check temporary spares in {operatorName}'s bags for {required}. FC chest restocking is off.");
             }
             if(p.Gil.Daily<=0 || p.Level.Daily<=0)checks.Add($"{when} · {p.Gil.Name} + {p.Level.Name} · {p.Reason}");
         }
-        return new(new{basis="fitted parts, recorded sectors, assumed temporary spares",operatorName,thisWeek=pairs.Take(2).ToArray(),
+        return new(new{basis="fitted parts, recorded sectors, assumed temporary spares",operatorName,borrowFromChest=borrow,thisWeek=pairs.Take(2).ToArray(),
             nextWeek=pairs.Skip(2).ToArray()},lines.ToArray(),checks.Distinct().ToArray());
     }
 }

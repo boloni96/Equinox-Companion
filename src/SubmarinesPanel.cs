@@ -115,12 +115,12 @@ public sealed partial class Plugin
                 SaveConfiguration();
             }
             var restock = config.RestockSubmarinesFromChest;
-            if (ImGui.Checkbox("Restock tanks and repair kits from FC chest", ref restock))
+            if (ImGui.Checkbox("FC chest restock · tanks, repair kits and spares", ref restock))
             {
                 config.RestockSubmarinesFromChest = restock;
                 SaveConfiguration();
             }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Top up for every ready, enabled submarine and all four parts each. Bag reserves are minimum totals.");
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Top up all ready, enabled submarines. Bag reserves are minimum totals. With 2+2 part sharing on, borrow missing normal spares and return them to the same tab.");
             var refit=config.AutoFitSubmarineUpgrades;
             if(ImGui.Checkbox("Fit completed upgrades before departure",ref refit)){
                 config.AutoFitSubmarineUpgrades=refit;SaveConfiguration();

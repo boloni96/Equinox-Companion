@@ -116,6 +116,9 @@ public sealed partial class Plugin
     {
         RefreshFleetBudget(now);
         if (workshopWalking) { StopIndependentWalk("FC chest restock ended"); workshopWalking = false; }
+        if(run.SpareTrip is {} trip){
+            FinishSpareTrip(run,now,trip,reason);return;
+        }
         if(run.Upgrades!=null){
             FinishUpgradeVisit(run,now,reason);
             return;
@@ -178,7 +181,7 @@ public sealed partial class Plugin
         { EndFleet("FC identity changed."); return; }
         if (run.Depositing ? !RewardDepositPolicy(run).Allow : !config.RestockSubmarinesFromChest)
         { FinishFleetRestock(run, now, "FC chest restocking disabled"); return; }
-        if (run.Upgrades!=null && !config.AutoFitSubmarineUpgrades)
+        if (run.Upgrades is {SpareStamp:null} && !config.AutoFitSubmarineUpgrades)
         { FinishFleetRestock(run, now, "Automatic upgrades disabled"); return; }
         if (run.RestockStarted)
         {
@@ -195,7 +198,11 @@ public sealed partial class Plugin
         if (SellerAddon("FreeCompanyChest") != null)
         {
             retrievalError = "";
-            StartChest(run.Depositing?4:0, explicitGoals:run.RestockGoals, explicitPages:[20000,20001,20002,20003,20004], explicitQuality:run.Depositing?run.DepositQuality:RetrievalQuality.Any);
+            var pages=run.SpareTrip?.Remaining.Select(l=>l.Page).Distinct().ToArray()??[20000u,20001u,20002u,20003u,20004u];
+            if(run.SpareTrip!=null && pages.Any(page=>ChestAccess(page)!=3)){
+                FinishFleetRestock(run,now,"Original FC tab requires full access.");return;
+            }
+            StartChest(run.Depositing || run.SpareTrip is {Returning:true}?4:0, explicitGoals:run.RestockGoals, explicitPages:pages, explicitQuality:run.Depositing?run.DepositQuality:RetrievalQuality.Any);
             if (!chestRunning) { FinishFleetRestock(run, now, retrievalError); return; }
             fleetChestTransfer = run.RestockOpened = run.RestockStarted = true;
             return;

@@ -134,7 +134,7 @@ public sealed partial class Plugin
                 ImGui.BeginDisabled(config.PendingVoyageExchanges.ContainsKey(fc));
                 if(ImGui.Checkbox("Share fitted parts when needed",ref share))settings=settings with{ShareParts=share};
                 ImGui.EndDisabled();
-                if(ImGui.IsItemHovered())ImGui.SetTooltip("Wait for the partner's return, collect both reports, then exchange only the parts needed to farm. A temporary spare in the operator's bags is returned after each exchange.");
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Wait for the partner's return, collect both reports, then exchange only the parts needed to farm. Use bags first. With FC chest restocking enabled, borrow missing normal parts and return them to the same tab after verification.");
             }else{
                 ImGui.TextWrapped($"3+1 · Slot 4 takes over when ready at R{Policy.Start}+.");
                 var eligible=Crew().Where(s=>s.Boat.Slot<3 && Policy.Eligible(s.Boat)).ToArray();
@@ -159,6 +159,7 @@ public sealed partial class Plugin
         }else ImGui.TextWrapped("Strategy off · Each submarine follows its saved voyage.");
         ImGui.Separator();
         var crew=Crew();
+        DrawSpareStatus(fc);
         if(crew.Length==0){ImGui.TextWrapped("No subs recorded. Open the FC workshop voyage panel to refresh this fleet.");return;}
         if(current is {Weekly:true,ShareParts:true})DrawLevelKits(fc,crew);
         var report=current is {} choice?StrategyReadiness(choice,crew):null;

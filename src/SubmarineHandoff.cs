@@ -10,6 +10,7 @@ public sealed partial class Plugin
     private void SetHandoff(string fc,Policy.Choice? choice)
     {
         if(!Policy.HasCompany(fc) || Handoff(fc)==choice)return;
+        config.MissingVoyageSpares.Remove(fc);
         config.VoyageOrders[Policy.Key(fc)]=choice is {} pin ? Policy.Encode(pin) : "Off";
         VoyageEdited();
     }

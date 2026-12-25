@@ -14,6 +14,9 @@ internal static class SubmarineJobOptimizer
     internal sealed record Vessel(int Slot,B.Level Rank,ushort[] Parts,bool Fixed=false);
     internal sealed record Stock(int[] Bags,int[] Chest,int Room,bool Loose)
     {
+        // A loan can break a swap cycle, but it never expands the set of
+        // permanent builds. Loose governs permanent fitting independently.
+        internal int[]? Spares {get;init;}
         internal int Free(ushort id)=>Loose?Bags[id]+Chest[id]:0;
     }
     internal sealed record Request(Chart Data,Vessel Gil,Vessel Level,Stock Items,bool Best,bool Unlock);
@@ -23,7 +26,11 @@ internal static class SubmarineJobOptimizer
     {
         internal double Value=>Gil.Daily*Level.Daily;
     }
-    internal sealed record Result(Score Gil,Score Level,Change? Pick,string Note);
+    internal sealed record Result(Score Gil,Score Level,Change? Pick,string Note)
+    {
+        internal ushort[] Missing {get;init;}=[];
+        internal bool Blocked {get;init;}
+    }
     private sealed record Kit(ushort[] Parts,int Speed,int Range,int Surv,int Retrieval,int Favor);
     private static Kit? Stats(Chart chart,B.Level rank,ushort[] parts)
     {
@@ -165,6 +172,7 @@ internal static class SubmarineJobOptimizer
         if(a.Slot==b.Slot || a.Fixed && !gil.Parts.SequenceEqual(a.Parts) ||
             b.Fixed && !level.Parts.SequenceEqual(b.Parts))return null;
         var stock=q.Items;
+        int loans=0;
         var moves=new List<VoyageFit>();var withdraw=new List<ushort>();bool linked=false;
         for(int i=0;i<4;i++){
             ushort x=a.Parts[i],y=b.Parts[i],u=gil.Parts[i],v=level.Parts[i];
@@ -182,7 +190,21 @@ internal static class SubmarineJobOptimizer
                         var temp=b.Parts.ToArray();temp[i]=spare;
                         if(Stats(q.Data,b.Rank,temp)!=null)break;
                     }
-                    if(spare>20)return null;
+                    if(spare>20){
+                        spare=X.Spares(i,stock.Spares).FirstOrDefault(id=>{
+                            if(id==x || id==y)return true;
+                            var temp=b.Parts.ToArray();temp[i]=id;
+                            return Stats(q.Data,b.Rank,temp)!=null;
+                        });
+                        if(spare==0)return null;
+                        loans++;
+                        if(spare==x){
+                            moves.Add(new(b.Slot,i,y,x));moves.Add(new(a.Slot,i,x,y));continue;
+                        }
+                        if(spare==y){
+                            moves.Add(new(a.Slot,i,x,y));moves.Add(new(b.Slot,i,y,x));continue;
+                        }
+                    }
                     moves.Add(new(b.Slot,i,y,spare));moves.Add(new(a.Slot,i,x,y));moves.Add(new(b.Slot,i,spare,x));
                 }
                 continue;
@@ -198,7 +220,7 @@ internal static class SubmarineJobOptimizer
             if(x!=u)moves.Add(new(a.Slot,i,x,u));
             if(y!=v && !transferB)moves.Add(new(b.Slot,i,y,v));
         }
-        if(moves.Count==0 || withdraw.Count>stock.Room)return null;
+        if(moves.Count==0 || withdraw.Count+loans>stock.Room)return null;
         var first=a.Parts.ToArray();var second=b.Parts.ToArray();
         foreach(var m in moves){
             bool left=m.Slot==a.Slot;
@@ -241,14 +263,31 @@ internal static class SubmarineJobOptimizer
         }
         return new(a,b,best,best!=null?"":blocked?"Check bag space and temporary spares for the changed slots.":
             a.Daily==0?"No complete handoff with these parts. Keep the eligible farmer.":
-            "Keep equipped · no safe gain of at least 1% across the pair.");
+            "Keep equipped · no safe gain of at least 1% across the pair."){Blocked=blocked && best==null};
+    }
+
+    internal static Result Live(Request q)
+    {
+        var result=Find(q);
+        if(!result.Blocked || q.Items.Spares==null)
+            return result;
+        // Retry on the worker with placeholders only, never as permanent stock.
+        // A failed fit or a full bag is not a request to craft four parts.
+        var possible=q.Items.Spares.Select(priority=>priority>0?2:0).ToArray();
+        for(int i=1;i<=4;i++)if(possible[i]==0)possible[i]=1;
+        var probe=Find(q with{Items=q.Items with{Spares=possible,Room=Math.Max(4,q.Items.Room)}});
+        if(probe.Pick==null)return result;
+        var needed=X.Temporary(probe.Pick.Moves).Where(id=>q.Items.Bags[id]==0).ToArray();
+        var missing=needed.Where(id=>q.Items.Spares[id]==0).ToArray();
+        return result with{Missing=missing,Note=missing.Length>0?"Missing temporary parts.":
+            $"Free {needed.Length} bag slots for temporary parts."};
     }
 
     internal static ushort[] Shopping(Request[] pairs,int home,Stock supply)
     {
         if(!supply.Loose || supply.Room<=0)return [];
         var take=new List<ushort>();
-        var stock=new Stock(supply.Bags.ToArray(),supply.Chest.ToArray(),supply.Room,true);
+        var stock=supply with{Bags=supply.Bags.ToArray(),Chest=supply.Chest.ToArray()};
         foreach(var current in pairs){
             bool first=(home&(1<<current.Gil.Slot))!=0,second=(home&(1<<current.Level.Slot))!=0;
             if(!first && !second)continue;
@@ -267,7 +306,8 @@ internal static class SubmarineJobOptimizer
                     stock.Chest[id]--;take.Add(id);
                 }
             }
-            stock=stock with{Room=supply.Room-take.Count};
+            stock=stock with{Room=supply.Room-take.Count,
+                Spares=supply.Spares?.Select((priority,id)=>stock.Chest[id]>0 || supply.Chest[id]==0 || priority==2 || id<=4?priority:0).ToArray()};
         }
         return take.ToArray();
     }

@@ -12,6 +12,10 @@ public sealed record VoyageExchange(ulong Operator,int Receiver,int Donor,uint R
     public string? JobStamp {get;init;}
 }
 
+// Keep the source page with every receipt. The only automatic return is a
+// verified, single loose part of this type on this operator in the original FC.
+public sealed record VoyageLoan(ulong Operator,uint World,ushort Part,uint Item,uint Page,int Slot,bool Bound,string State);
+
 internal static class SubmarineExchange
 {
     internal readonly record struct Grade(bool Legal,bool Gil,int Speed);
@@ -133,10 +137,45 @@ internal static class SubmarineExchange
         return options.OrderBy(o=>Indices(o.Mask).Count()).ThenByDescending(o=>o.Both).ThenByDescending(o=>o.Speed).ToArray();
     }
 
+    internal static ChestMove? LoanMove(VoyageLoan loan,bool returning,uint page,ChestStack[] chest,ChestStack[] bags)
+    {
+        if(page!=loan.Page || page is <20000 or >20004 || loan.Part is 0 or >20 || loan.Item==0 ||
+            loan.State!=(returning?"held":"planned"))return null;
+        var held=bags.Where(s=>s.Item==loan.Item && s.Quantity>0).ToArray();
+        ChestStack? src,dst;
+        if(returning){
+            // This part was absent before the loan. Never take an ambiguous
+            // duplicate from the operator or touch a different FC's chest.
+            if(held.Length!=1 || loan.Bound && held[0].CanDeposit)return null;
+            src=held[0];
+            dst=chest.Where(x=>x.Container==page && x.Item==0).OrderByDescending(x=>x.Slot==loan.Slot).FirstOrDefault();
+        }else{
+            if(held.Length!=0)return null;
+            src=chest.FirstOrDefault(x=>x.Container==page && x.Slot==loan.Slot && x.Item==loan.Item && x.CanDeposit!=loan.Bound);
+            dst=bags.FirstOrDefault(x=>x.Container<4 && x.Item==0);
+        }
+        return src is {Quantity:1,Hq:false} && dst!=null && (returning?src.Container<4:dst.Container<4)
+            ?new(src,dst,1):null;
+    }
+
+    // Component ids run bow, bridge, hull, stern. A temporary part must
+    // survive the whole exchange with zero net change to bag quantities.
+    internal static ushort Shark(int slot)=>(ushort)((slot+2)%4+1);
+    internal static IEnumerable<ushort> Spares(int slot,int[]? offers)
+    {
+        if(offers is not {Length:41})yield break;
+        for(int priority=2;priority>=1;priority--)
+            for(ushort id=Shark(slot);id<=20;id+=4)
+                if(offers[id]==priority)yield return id;
+    }
+    internal static ushort[] Temporary(VoyageFit[] moves)=>moves.GroupBy(m=>m.Part)
+        .Where(g=>g.Count()>1 && g.Select(m=>m.From).Order().SequenceEqual(g.Select(m=>m.To).Order()))
+        .Select(g=>g.First().To).ToArray();
+
     // Use a spare of the same component type as a temporary replacement.
     // Each exchange restores the starting item counts before the next begins.
     internal static VoyageFit[] Moves(Option option,int receiver,int donor,ushort[] incoming,ushort[] outgoing,
-        Func<ushort,int> held,Func<int,ushort[],bool> legal)
+        Func<ushort,int> held,Func<int,ushort[],bool> legal,int[]? offers=null)
     {
         var a=incoming.ToArray();var b=outgoing.ToArray();
         var moves=new List<VoyageFit>();
@@ -161,6 +200,20 @@ internal static class SubmarineExchange
                             b[i]=x;
                             if(!fits)continue;
                             moves.Add(new(donor,i,y,spare));moves.Add(new(receiver,i,x,y));moves.Add(new(donor,i,spare,x));
+                            break;
+                        }
+                    }
+                    if(moves.Count==start){
+                        foreach(ushort loan in Spares(i,offers)){
+                            if(loan==x){
+                                moves.Add(new(donor,i,y,x));moves.Add(new(receiver,i,x,y));
+                            }else if(loan==y){
+                                moves.Add(new(receiver,i,x,y));moves.Add(new(donor,i,y,x));
+                            }else{
+                                b[i]=loan;bool fits=legal(donor,b);b[i]=x;
+                                if(!fits)continue;
+                                moves.Add(new(donor,i,y,loan));moves.Add(new(receiver,i,x,y));moves.Add(new(donor,i,loan,x));
+                            }
                             break;
                         }
                     }

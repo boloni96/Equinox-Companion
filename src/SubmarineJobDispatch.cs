@@ -14,6 +14,7 @@ public sealed partial class Plugin
     {
         public int Checked;
         public bool Scanned;
+        public ChestStack[]? Available;
         public string Key="";
         public A.Request? Request;
         public Task<A.Result>? Search;
@@ -24,6 +25,7 @@ public sealed partial class Plugin
         public readonly A.Request[] Requests=requests;
         public readonly int Home=home;
         public Task<ushort[]>? Shopping;
+        public readonly HashSet<(uint Page,int Slot)> Reserved=[];
     }
     private string JobStamp(string fc,ShiftSub[] crew,P.Choice settings,int mask)=>
         string.Join("|",fc,P.Encode(settings),mask,LevelSetting(fc),config.AutoFitSubmarineUpgrades,
@@ -31,9 +33,10 @@ public sealed partial class Plugin
                 $"{s.Boat.Slot}/{s.Boat.Registration}/{s.Boat.Rank}/{s.Boat.Mode}/{P.Code(s.Parts)}/"+
                 config.VoyageOrders.GetValueOrDefault(X.TargetKey(fc,s.Boat)))));
 
-    private bool SameJobs(string fc,string stamp)
+    private bool SameJobs(string fc,string stamp)=>L.Automatic(LevelPreference(fc)) && SameSpareShift(fc,stamp);
+    private bool SameSpareShift(string fc,string stamp)
     {
-        if(!OwnFleetWorkshop() || CurrentSharedCharacter()?.FcId!=fc || !L.Automatic(LevelPreference(fc)) ||
+        if(!OwnFleetWorkshop() || CurrentSharedCharacter()?.FcId!=fc ||
             Handoff(fc) is not {Weekly:true,ShareParts:true} choice)return false;
         var crew=WorkshopShift(fc);
         return crew.Length==4 && stamp==JobStamp(fc,crew,choice,choice.Target(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
@@ -76,11 +79,12 @@ public sealed partial class Plugin
             fleetMessage="2+2 · Comparing gil/day and EXP/day";return true;
         }
         var bags=JobBagParts();
-        string key=stamp+"|"+home+"|"+string.Join(",",bags);
-        if(!jobs.Scanned && config.AutoFitSubmarineUpgrades && config.RestockSubmarinesFromChest){
+        int room=FrameBags().Count(r=>r.Item==0);
+        string key=stamp+"|"+home+"|"+room+"|"+string.Join(",",bags);
+        if(!jobs.Scanned && config.RestockSubmarinesFromChest){
             jobs.Scanned=true;
             var pairs=DispatchJobs(run,crew,settings,target,bags).Where(q=>(JobPairMask(q)&home)!=0).ToArray();
-            run.Upgrades=new([]){Jobs=new(stamp,pairs,home)};
+            run.Upgrades=config.AutoFitSubmarineUpgrades?new([]){Jobs=new(stamp,pairs,home)}:new([]){SpareStamp=stamp};
             run.RestockGoals=[];
             run.Step=FleetStep.Restock;run.Deadline=now.AddMinutes(5);
             fleetMessage="2+2 · Checking FC chest for available parts";
@@ -88,7 +92,9 @@ public sealed partial class Plugin
         }
         if(jobs.Search==null || jobs.Key!=key){
             var request=DispatchJobs(run,crew,settings,target,bags).First(q=>(JobPairMask(q)&home)!=0);
-            jobs.Key=key;jobs.Request=request;jobs.Search=Task.Run(()=>A.Find(request));
+            var offers=config.RestockSubmarinesFromChest && jobs.Available!=null?SpareOffers(jobs.Available):null;
+            request=request with{Items=request.Items with{Spares=offers,Room=room}};
+            jobs.Key=key;jobs.Request=request;jobs.Search=Task.Run(()=>A.Live(request));
             fleetMessage="2+2 · Comparing available builds";return true;
         }
         var query=jobs.Request!;
@@ -105,8 +111,9 @@ public sealed partial class Plugin
         string pairName=a.Name+" + "+b.Name;
         bool homeA=(home&(1<<a.Boat.Slot))!=0,homeB=(home&(1<<b.Boat.Slot))!=0;
         ObserveJobDecision(run.Fc,now,a,b,homeA,homeB,result);
+        if(query.Items.Spares!=null)SpareNeeds(run,mask,result.Missing);
         if(result.Pick is not {} change){
-            var note=pairName+" · "+result.Note;
+            var note=pairName+" · "+(result.Missing.Length>0?SpareRequest(result.Missing):result.Note);
             weeklyPartNotes[run.Fc]=note;
             LogVoyage("",note);return true;
         }
@@ -128,25 +135,35 @@ public sealed partial class Plugin
         run.ProposedExchange=new(run.Owner,firstSub.Boat.Slot,two?b.Boat.Slot:-1,firstSub.Boat.Registration,
             two?b.Boat.Registration:0,firstSub.Name,two?b.Name:"",firstSub.Parts,two?b.Parts:[],moves,inventory,!two)
             {JobStamp=stamp};
+        if(BorrowForExchange(run,now,stamp,mask))return true;
         step(FleetStep.RotateParts,"2+2 · Fitting the selected builds for "+(two?pairName:firstSub.Name));
         return true;
     }
 
     // Read every permitted page before choosing a single withdrawal. A second pair
-    // cannot reserve items the first pair needs. Only permanent changes use chest stock.
+    // cannot reserve items the first pair needs. Loans are collected separately
+    // after both partners are home and the exact exchange has been chosen.
     private void StartJobShopping(UpgradeVisit visit,JobChest work,DateTimeOffset now)
     {
         var bags=JobBagParts();
         var chest=new int[41];
         for(ushort id=1;id<=40;id++){
             uint item=WeeklyItem(id);
-            if(item>0)chest[id]=visit.Stock.Where(s=>s.Item==item).Sum(s=>s.Quantity);
+            if(item==0)continue;
+            chest[id]=visit.Stock.Where(s=>s.Item==item).Sum(s=>s.Quantity);
+            // An ordinary Shark spare or the last bound normal must not be
+            // permanently installed by the search for a faster loose build.
+            if(id<=20 && visit.Stock.Where(s=>LoanSource(s,item) && (id<=4 || !s.CanDeposit))
+                .OrderBy(s=>s.CanDeposit).FirstOrDefault() is {} reserve){
+                work.Reserved.Add((reserve.Container,reserve.Slot));
+                chest[id]--;
+            }
         }
-        if(!chest.Any(n=>n>0)){StopChest("No available submarine parts in the FC chest.");return;}
+        if(!chest.Any(n=>n>0)){StopChest("FC chest checked · no additional permanent upgrades.");return;}
         int room=new uint[]{0,1,2,3}.SelectMany(ReadChestContainer).Count(s=>s.Item==0);
         if(room==0){StopChest("No bag space for submarine upgrades.");return;}
         chestPageIndex=0;
-        var stock=new A.Stock(bags,chest,room,true);
+        var stock=new A.Stock(bags,chest,room,true){Spares=SpareOffers(visit.Stock)};
         work.Shopping=Task.Run(()=>A.Shopping(work.Requests,work.Home,stock));
         chestDeadline=now.AddSeconds(40);
         chestStatus="2+2 · Comparing accessible FC chest parts";

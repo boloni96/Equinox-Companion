@@ -24,9 +24,10 @@ public sealed partial class Plugin
         int space=bags.Count(s=>s.Item==0);
         var demand=j.Demand;
         if(j.Recycle){
+            var available=WorkshopFrames.Spendable(j.Stock.ToArray());
             demand=j.Demand.Select(d=>d with{Quantity=Math.Min(
                 d.Quantity-j.Received.GetValueOrDefault(d.Recipe.Modified),
-                j.Stock.Where(s=>s.Item==d.Recipe.Normal && (!j.BoundOnly || s.Bound)).Sum(s=>s.Quantity))})
+                available.Where(s=>s.Item==d.Recipe.Normal && (!j.BoundOnly || s.Bound)).Sum(s=>s.Quantity))})
                 .Where(d=>d.Quantity>0).ToArray();
             if(demand.Length==0){j.Batch=[];FrameStage(j,FrameStep.Finish,now);return;}
             // Limit each trip by bag capacity. The original selection remains a
@@ -54,21 +55,22 @@ public sealed partial class Plugin
         foreach(var cost in plan.Trades)
             for(int i=0;i<cost.Quantity;i++)j.Costs.Enqueue(cost with{Quantity=1});
         foreach(var (item,count) in plan.Park){
+            bool protectBound=!plan.Trades.Single(t=>t.Recipe.Normal==item).Bound;
             int toPark=count;
             foreach(var id in j.Room.Keys.OrderByDescending(k=>j.Room[k]).ToArray()){
                 int slots=Math.Min(j.Room[id],toPark);
                 if(slots==0)continue;
-                j.Park.Add(new(id,item,slots,false));j.Room[id]-=slots;toPark-=slots;
+                j.Park.Add(new(id,item,slots,protectBound));j.Room[id]-=slots;toPark-=slots;
                 if(toPark==0)break;
             }
-            if(toPark>0)throw new InvalidOperationException("Make room on a personal retainer to protect tradeable copies of "+ExchangeItemName(item)+".");
+            if(toPark>0)throw new InvalidOperationException("Make room on a personal retainer to protect spare copies of "+ExchangeItemName(item)+".");
         }
         j.Pulls.AddRange(plan.Pulls);
         // Each withdrawn part can need a whole slot. Leave room for the
         // supplier's first receipt before the original slot becomes free.
         if(space<plan.Pulls.Sum(p=>p.Quantity)+(j.Costs.Count>0?1:0))
             throw new InvalidOperationException("Free bag space for the selected originals and one frame, then resume.");
-        RecordTravelPrompt("Workshop frame allocation",new{plan.Trades,plan.Pulls,plan.Park,j.BoundOnly});
+        RecordTravelPrompt("Workshop frame allocation",new{plan.Trades,plan.Pulls,plan.Park,j.BoundOnly,keepBoundPerNormal=1});
         FrameStage(j,FrameStep.PullBell,now);
     }
     private static bool FrameStable(FrameJob j,ChestStack[] slots)

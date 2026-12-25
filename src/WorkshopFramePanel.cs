@@ -48,7 +48,7 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(WorkshopUiBusy);
         var auto=q.AutoFrames;
         if(ImGui.Checkbox("Automatic frames · bound first",ref auto)){q.AutoFrames=auto;SaveConfiguration();}
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("On Start / resume the queue withdraws existing frames, exchanges loose originals and makes missing originals. Uses loose bound copies before tradeable copies, including FC chest stock. Enables material withdrawals for this queue.");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("On Start / resume the queue withdraws existing frames, exchanges loose originals and makes missing originals. Keeps one bound copy of each normal part, preferably in the FC chest. Uses surplus bound copies before tradeable copies. Enables material withdrawals for this queue.");
         SameLineIfFits(ButtonWidth("Spare parts → frames…"));
         if(ImGui.Button("Spare parts → frames…")){
             spareBoundOnly=true;spareIncludeChest=false;ReadSparePreview();ImGui.OpenPopup("Spare parts → frames");
@@ -59,7 +59,7 @@ public sealed partial class Plugin
         try{
             if(!Player.IsLoaded || spareOwner!=Player.ContentId){ImGui.CloseCurrentPopup();return;}
             ImGui.TextWrapped("Each exchange consumes one loose normal part. Mounted parts are excluded. The trip uses your FC estate teleport. Only confirmed exchanges can add a modified project.");
-            ImGui.TextWrapped("Stored counts are estimates. Binding is checked live. Mixed copies are separated on a personal retainer and returned after the exchange.");
+            ImGui.TextWrapped("Keeps one bound copy per normal part across checked storage, preferably in the FC chest. Binding is checked live. Mixed copies are separated on a retainer and returned.");
             if(ImGui.Checkbox("Bound only",ref spareBoundOnly))spareSelection.Clear();
             ImGui.SameLine();
             if(ImGui.Checkbox("Include FC chest",ref spareIncludeChest))spareSelection.Clear();
@@ -85,7 +85,7 @@ public sealed partial class Plugin
                 }
                 ImGui.EndTable();
             }
-            ImGui.TextWrapped("¹ Bound in bags. Enter maximum quantities, even for unrecorded stock. This tool never crafts extra originals.");
+            ImGui.TextWrapped("¹ Bound in bags before the reserve. Enter maximum quantities. This tool skips protected copies and never crafts extra originals.");
             if(!spareBoundOnly)ImGui.TextWrapped("Tradeable originals may also be consumed after bound copies.");
             var selected=spareRows.Select(row=>new FrameDemand(row.Recipe,spareSelection.GetValueOrDefault(row.Recipe.Normal))).Where(x=>x.Quantity>0).ToArray();
             bool empty=WorkshopPolicy.Next(q)==null && q.PendingCollection==0 && q.PendingDeposit==0 && q.ReadyToCollect==0;

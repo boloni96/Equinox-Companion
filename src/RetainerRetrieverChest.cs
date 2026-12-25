@@ -208,10 +208,24 @@ public sealed partial class Plugin
                     voyageStockRevision++;
                     SaveConfiguration();
                 }
+                if(fleetChestTransfer && fleetRun is {SpareTrip:{} receipt} holder)
+                    ConfirmSpare(holder,receipt,pending,dst);
+                if(fleetChestTransfer && fleetRun is {Upgrades:{Jobs:not null}} buying && buying.Jobs.Available is {} stock)
+                    buying.Jobs.Available=stock.Where(s=>s.Container!=src.Container || s.Slot!=src.Slot).ToArray();
                 if(fleetChestTransfer && fleetRun is {Depositing:true} owner)
                     ConsumeBagReward(owner,pending.Source.Item,pending.Source.Hq,pending.Quantity);
-                if(chestMode==4)chestGoals[pending.Source.Item]-=pending.Quantity;chestPending=null;chestMoves++;chestStatus=$"{chestMoves} transfers confirmed · waiting for the chest to settle";
+                if(chestMode==4 && !(fleetChestTransfer && fleetRun?.SpareTrip!=null))chestGoals[pending.Source.Item]-=pending.Quantity;chestPending=null;chestMoves++;chestStatus=$"{chestMoves} transfers confirmed · waiting for the chest to settle";
                 chestNext=now.AddMilliseconds(1000);return;
+            }
+            if(fleetChestTransfer && fleetRun is {SpareTrip:{} spare} borrower){
+                if(spare.Remaining.Count==0){StopChest("2+2 · All spare transfers verified.");return;}
+                var loanMove=NextSpareMove(borrower,spare,page,chest,bags);
+                if(loanMove==null){AdvanceChestPage(now);return;}
+                chestPending=loanMove;chestDeadline=now.AddSeconds(12);
+                chestStatus="2+2 · Verifying "+SearchItemName(loanMove.Source.Item);
+                chestMove!(manager,(InventoryType)loanMove.Source.Container,(ushort)loanMove.Source.Slot,
+                    (InventoryType)loanMove.Destination.Container,(ushort)loanMove.Destination.Slot,1);
+                return;
             }
             if(fleetChestTransfer && fleetRun is {Depositing:true} depositing && chestGoals.Values.All(n=>n<=0)){
                 depositing.ChestPhaseComplete=true;
@@ -233,7 +247,10 @@ public sealed partial class Plugin
             }
             RefreshGearSetProtection();
             var depositBags=bags.Where(s=>!OrganizerGearProtected(s.Item)).ToArray();
-            var next=chestMode switch{0=>ChestTransferPlanner.Withdraw(chest,bags,chestGoals,chestQuality),1=>ChestTransferPlanner.Duplicates(chest,depositBags,chestKeep,config.ChestDuplicatesIncludeCrystals,config.DuplicateDepositExclusions),3=>ChestTransferPlanner.Transfer(chest,destination,chestGoals.Keys.ToHashSet(),chestQuality),4=>ChestTransferPlanner.Send(depositBags,chest,chestGoals,chestQuality),_=>ChestTransferPlanner.Merge(chest)};
+            var withdrawSource=fleetChestTransfer && fleetRun?.Upgrades?.Jobs is {} shopping
+                ?chest.Where(s=>!shopping.Reserved.Contains((s.Container,s.Slot)) &&
+                    (s.Item==0 || fleetRun.Jobs.Available?.Contains(s)==true)).ToArray():chest;
+            var next=chestMode switch{0=>ChestTransferPlanner.Withdraw(withdrawSource,bags,chestGoals,chestQuality),1=>ChestTransferPlanner.Duplicates(chest,depositBags,chestKeep,config.ChestDuplicatesIncludeCrystals,config.DuplicateDepositExclusions),3=>ChestTransferPlanner.Transfer(chest,destination,chestGoals.Keys.ToHashSet(),chestQuality),4=>ChestTransferPlanner.Send(depositBags,chest,chestGoals,chestQuality),_=>ChestTransferPlanner.Merge(chest)};
             if(next==null){
                 if(chestMode==3)chestUnmoved+=chest.Where(x=>chestGoals.ContainsKey(x.Item)&&RetainerRetrieval.AllowsQuality(x.Hq,chestQuality)).Sum(x=>x.Quantity);
                 AdvanceChestPage(now);return;
