@@ -44,9 +44,6 @@ public sealed partial class Plugin
                 else supplies.AddRange(project.Phases.SelectMany(p=>p));
             }
             if(parts.Length==0&&live!=null)supplies.AddRange(live.Rows.Where(r=>workshopSelection.Contains(r.ItemId)));
-            var bags=new Dictionary<uint,int>();var ret=new Dictionary<uint,int>();var outputs=new List<RetrievalEntry>();var nqWithdraw=new List<RetrievalEntry>();var hqWithdraw=new List<RetrievalEntry>();
-            workshopPreparedQualities=[];
-            var notes=new List<string>();
             var recordedChest=WorkshopRecordedChest(0,requireReady:true);
             workshopMaterialSources=retrievalStock.Select(s=>(s.Item,Text:$"Retainer {s.Holder}: {s.Quantity} {(s.Hq?"HQ":"NQ")} "))
                 .Concat(recordedChest.Select(s=>(s.Item,Text:$"FC chest {(s.Page==22001?"crystals":"tab "+(s.Page-19999))}: {s.Quantity} {(s.Hq?"HQ":"NQ")} ")))
@@ -54,29 +51,15 @@ public sealed partial class Plugin
 
             var hqBags=new Dictionary<uint,int>();
             var allBags=RetrievalBagTotals(hqBags);
-            foreach(var group in supplies.GroupBy(r=>r.ItemId)){
-                var id=group.Key;var name=group.First().Name;
-                var hq=hqBags.GetValueOrDefault(id);var nq=allBags.GetValueOrDefault(id)-hq;
-                var fcStock=recordedChest.Where(s=>s.Item==id);
-                var rn=retrievalStock.Where(s=>s.Item==id&&!s.Hq).Sum(s=>s.Quantity)+fcStock.Where(s=>!s.Hq).Sum(s=>s.Quantity);var rh=retrievalStock.Where(s=>s.Item==id&&s.Hq).Sum(s=>s.Quantity)+fcStock.Where(s=>s.Hq).Sum(s=>s.Quantity);
-                var allocation=WorkshopSetAllocator.Allocate(group,nq,hq,rn,rh,workshopWithdrawQuality);
-                foreach(var choices in allocation.Choices.GroupBy(c=>c.SetSize))workshopPreparedQualities[(id,choices.Key)]=new(choices.Select(c=>c.Hq));
-                var required=allocation.Required;var usedN=allocation.WithdrawNq;var usedH=allocation.WithdrawHq;var missing=allocation.Missing;
-                bags[id]=allocation.Bags;ret[id]=usedN+usedH;
-                if(required>0)outputs.Add(new(id,name,required));
-                if(usedN>0)nqWithdraw.Add(new(id,name,usedN));if(usedH>0)hqWithdraw.Add(new(id,name,usedH));
-                if(missing>0)notes.Add($"{name}: prepare {missing} {(workshopWithdrawQuality==2?"HQ":"NQ")} to complete the planned sets (HQ remnants are kept separate).");
-            }
-            // Reserve quality-safe turn-in allocations, but keep surplus stock
-            // available when a turn-in is also an ingredient of another craft.
-            var allRet=retrievalStock.GroupBy(s=>s.Item).ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
-            foreach(var group in recordedChest.GroupBy(s=>s.Item))allRet[group.Key]=checked(allRet.GetValueOrDefault(group.Key)+group.Sum(s=>s.Quantity));
-            var reserved=bags.ToDictionary(e=>e.Key,e=>new PreparationStockAllocation(e.Value,ret.GetValueOrDefault(e.Key)));
-            workshopPreparation=CraftingPreparation.Build(outputs,RetrievalRecipes(),allBags,allRet,retrievalStockComplete,reserved);
+            var stock=retrievalStock.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,false))
+                .Concat(recordedChest.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,true))).ToArray();
+            var a=WorkshopBatchPolicy.Prepare(supplies,workshopWithdrawQuality,allBags,hqBags,stock,RetrievalRecipes(),retrievalStockComplete);
+            workshopPreparation=a.Plan;
+            workshopPreparedQualities=a.Qualities;
             if(maxProjects==int.MaxValue&&!currentPhaseOnly)workshopSeenStock=retrievalStock;
-            workshopPreparationOutputs=outputs.ToArray();
-            workshopNqWithdraw=nqWithdraw.ToArray();workshopHqWithdraw=hqWithdraw.ToArray();
-            workshopPreparationNotice=notes.Count>0?string.Join('\n',notes):"Complete NQ/HQ sets are available in recorded stock.";
+            workshopPreparationOutputs=a.Outputs;
+            workshopNqWithdraw=a.Nq;workshopHqWithdraw=a.Hq;
+            workshopPreparationNotice=a.Notes.Length>0?string.Join('\n',a.Notes):"Complete NQ/HQ sets are available in recorded stock.";
             if(!retrievalStockComplete)workshopPreparationNotice+="\nRetainer records are incomplete; refresh before crafting to avoid extras.";
         }catch(Exception e){workshopPreparation=null;workshopPreparationNotice=e.Message;}
     }
@@ -108,7 +91,6 @@ public sealed partial class Plugin
         if(!Player.IsLoaded){ImGui.TextWrapped("Log in to view this character's queue.");return;}
         var q=WorkshopSaved();var total=q.Items.Sum(e=>e.Quantity);
         ImGui.TextUnformatted($"{q.Completed}/{total} collected · {Math.Max(0,total-q.Completed)} remaining");
-        DrawWorkshopEstimate(q);
         if(q.Completed>0){
             SameLineIfFits(ButtonWidth("Clear completed"));
             ImGui.BeginDisabled(WorkshopUiBusy);
@@ -358,6 +340,7 @@ public sealed partial class Plugin
             ImGui.EndTable();
         }
         if(p==null){ImGui.TextWrapped(workshopPreparationNotice.Length>0?workshopPreparationNotice:"Updating workshop materials…");return;}
+        DrawWorkshopBatchButton();
         DrawWorkshopGatherPreview();
         if(workshopArtisanNotice.Length>0)ImGui.TextWrapped(workshopArtisanNotice);
         if(workshopArtisanPreview is {} exported&&ImGui.CollapsingHeader($"Copied Artisan recipes ({exported.Steps.Length})")){

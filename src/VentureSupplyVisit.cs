@@ -20,7 +20,14 @@ public sealed partial class Plugin
         public int Before,Seals,Amount,Delivered,Scroll;
         public uint ShopItem;
         public ulong Npc;
-        public SupplyPiece? Piece;
+        public SupplyPiece? Piece,RoomFor;
+        public void SwitchOfficer(bool delivery,DateTimeOffset now)
+        {
+            Delivery=delivery;
+            Tab=Rank=Category=Asked=FilterRequested=FilterVerified=false;
+            Scroll=0;Npc=0;Piece=null;
+            To(SupplyPhase.Reach,now);
+        }
         public SupplyPiece[]? Approved;
         public string DeliveryWait="";
         public SupplyPhase Phase;
@@ -31,7 +38,11 @@ public sealed partial class Plugin
     {
         var cid=run.Target.Id;
         var mode=run.Request.Action;
-        bool auto=mode==SupplyAction.Normal;
+        bool auto=mode==SupplyAction.Normal,cleanup=mode==SupplyAction.Cleanup;
+        SupplyPiece[]? selection=auto || cleanup?null:supplyApproved;
+        IEnumerable<SupplyPiece> Preview()=>SupplyPreview(cid).Where(p=>
+            (!cleanup || VentureRewardPolicy.InRun(p,run.Request.Batch)) &&
+            (p.Receipt==null || !run.SaleHolds.Contains(p.Receipt)));
         if(run.Request.Joint || run.Request.AtBell || mode is SupplyAction.Scan or SupplyAction.Prepare or SupplyAction.Post ||
             (auto && !run.PendingDelivery && supplyRetry.GetValueOrDefault(cid)>now))return false;
         var cfg=SupplyFor(cid);
@@ -39,6 +50,7 @@ public sealed partial class Plugin
         bool Skip(string reason,bool empty=false)
         {
             run.PendingDelivery=false;
+            if(cleanup){run.Supplied=true;VentureNote(run.Target.Name,reason);return false;}
             if(empty)supplyEmpty.Add(cid);else supplyEmpty.Remove(cid);
             supplyRetry[cid]=now.AddMinutes(20);
             if(auto){VentureNote(run.Target.Name,reason);return false;}
@@ -56,12 +68,12 @@ public sealed partial class Plugin
         if(auto && !low && !tight)return false;
         int today=SupplyToday(cid);
         bool canBuy=f.Buy(cfg,balance,today)>0;
-        bool mayDeliver=cfg.Deliver && rank>=6 && max>balance && (mode==SupplyAction.Delivery ||
+        bool mayDeliver=cfg.Deliver && rank>=6 && max>0 && balance>=0 && balance<=max && (mode==SupplyAction.Delivery || cleanup ||
             tight || auto && f.NeedsDeliveryForRestock(cfg,balance,today,VS.Recovering.Contains(cid)));
         // Run this before filtering by Automatic. An unpriced reward is
         // deliberately blocked until its exact home-world quote comes back.
         if(mayDeliver && cfg.SaleLimit>0 && run.PriceCheck==null){
-            var market=VentureMarket.Candidates(SupplyPreview(cid),cfg.SaleLimit,auto?null:supplyApproved);
+            var market=VentureMarket.Candidates(Preview(),cfg.SaleLimit,selection);
             run.PriceCheck=ventureMarket.Begin(Player.ContentId,Player.HomeWorld.RowId,market,now);
             if(run.PriceCheck!=null)previewRefresh=0;
         }
@@ -73,7 +85,7 @@ public sealed partial class Plugin
         run.PendingDelivery=false;
         var check=run.PriceCheck;
         run.PriceCheck=null;
-        SupplyPiece[] approved=mayDeliver?VentureMarket.Approve(SupplyPreview(cid),auto?null:supplyApproved,
+        SupplyPiece[] approved=mayDeliver?VentureMarket.Approve(Preview(),selection,
             check,Player.ContentId,Player.HomeWorld.RowId):[];
         if(check!=null){
             int eligible=approved.Count(p=>p.Market);
@@ -91,7 +103,7 @@ public sealed partial class Plugin
             if(auto && !deliver && !canBuy && !after && (f.Tokens>f.For(cfg.Reserve) ||
                 roster?.Rows.Any(r=>r.Task>0 && r.Return<=SupplyNow && VOrder(VK(cid,r)).Enabled)==true))return false;
             if(gc==0 || rank==0 || max<=0)return Skip("Grand Company balance unavailable");
-            if(!deliver && (mode==SupplyAction.Delivery || !canBuy || auto && !low))
+            if(!deliver && (mode==SupplyAction.Delivery || cleanup || !canBuy || auto && !low))
                 return Skip(auto && low && mayDeliver?DeliveryWaitReason(cid,balance,cfg):
                     "No eligible delivery or purchase within limits",auto && low && mayDeliver);
         }
@@ -124,6 +136,7 @@ public sealed partial class Plugin
         if(v.Forecast.Known && VentureTokens()>=v.Forecast.For(SupplyFor(cid).Resume) && VS.Recovering.Remove(cid))
             VentureNote(run.Target.Name,"Recovery complete · saved assignments restored");
         VentureNote(run.Target.Name,reason);
+        if(run.Request.Action==SupplyAction.Cleanup){run.Go(VStage.Prepare,now,120);return;}
         if(v.After || run.Request.Action!=SupplyAction.Normal || FleetPriority(now,false))run.Go(VStage.Leave,now,40);
         else run.Go(VStage.Prepare,now,120);
     }
@@ -224,10 +237,27 @@ public sealed partial class Plugin
             {CloseSellerAddon("SelectIconString");return;}
             if(menu!=null && Targets.Target?.GameObjectId==v.Npc){CloseSellerAddon("SelectString");return;}
             if(WorkflowWait(now)!=null)return;
+            if(v.RoomFor is {} blocked)
+            {
+                if(v.Delivery)
+                {
+                    v.SwitchOfficer(false,now);
+                    ventureStatus="Making seal space · buying Ventures";
+                    return;
+                }
+                if(funds.Max-funds.Balance<VentureRewardPolicy.SealRoom(blocked.Seals))
+                {
+                    EndSupply(run,now,"No seal space within purchase limits · remaining gear kept");return;
+                }
+                v.RoomFor=null;
+                v.SwitchOfficer(true,now);
+                VentureNote(run.Target.Name,"Seal space verified · resuming Expert Delivery");
+                return;
+            }
             if(v.Delivery && run.Request.Action==SupplyAction.Normal && v.Forecast.Below(cfg.Restock) &&
                 v.Forecast.Buy(cfg,funds.Balance,SupplyToday(cid))>0)
             {
-                v.Delivery=false;v.Asked=false;v.To(SupplyPhase.Reach,now);return;
+                v.SwitchOfficer(false,now);return;
             }
             if(starter && StarterNeeds(cid).Any(x=>x.Missing>0))
             {v.Asked=false;v.To(SupplyPhase.Reach,now);return;}
@@ -288,7 +318,8 @@ public sealed partial class Plugin
             SupplyLog(cid,new(SupplyNow,Seals:delta,FromQuick:sent.Quick?delta:0,Gear:1));
             SupplyVerified(cid);
             VentureNote(run.Target.Name,$"Delivered {SearchItemName(sent.Id)} · +{delta:N0} seals");
-            v.Delivered++;v.Scroll=0;v.Piece=null;
+            v.Delivered++;run.TurnedIn++;v.Scroll=0;v.Piece=null;
+            run.Deadline=now.AddSeconds(300);
             v.To(SupplyPhase.List,now);run.Next=now.AddSeconds(1);return;
         }
         if(!cfg.Deliver || run.Request.Action==SupplyAction.Normal && !cfg.Enabled || SupplyFunds().Rank<6)
@@ -324,10 +355,27 @@ public sealed partial class Plugin
             v.FilterVerified=true;
             var candidates=SupplyList(cid);
             if(candidates==null)return;
-            var selected=candidates.FirstOrDefault(x=>v.Approved?.Any(p=>p.Approves(x))==true &&
-                (run.Request.Action==SupplyAction.Delivery || x.Automatic) && seals+Math.Ceiling(x.Seals*1.5)<=max);
+            var offers=candidates.Where(x=>v.Approved?.Any(p=>p.Approves(x))==true &&
+                (run.Request.Action==SupplyAction.Delivery || x.Automatic)).ToArray();
+            var selected=offers.FirstOrDefault(x=>VentureRewardPolicy.SealRoom(x.Seals)<=max-seals);
             if(selected==null)
             {
+                // Only switch counters for a verified item that the officer
+                // is actually offering to take. Never buy for a guessed award.
+                if(offers.Length>0)
+                {
+                    int today=SupplyToday(cid),tokens=VentureTokens();
+                    if(tokens<0)return;
+                    var blocked=offers.MinBy(p=>p.Seals)!;
+                    int amount=VentureRewardPolicy.RoomBatch(cfg,tokens,seals,max,today,blocked.Seals);
+                    if(amount>0 && !VS.Review.Contains(cid))
+                    {
+                        v.RoomFor=blocked;
+                        VentureNote(run.Target.Name,$"Making room for {SearchItemName(blocked.Id)} · {seals:N0}/{max:N0} seals · buying {amount} Ventures");
+                        v.To(SupplyPhase.Exit,now);return;
+                    }
+                    VentureNote(run.Target.Name,"Seal limit · check Adaptive, purchase permission, seal reserve and daily limit. Gear kept.");
+                }
                 var control=list->ExpertDeliveryList;
                 if(control!=null && control->ListLength is >0 and <=500 && control->FirstVisibleItemIndex<control->ScrollMaxIndex &&
                     v.Scroll<control->ListLength-1)
@@ -387,6 +435,8 @@ public sealed partial class Plugin
         {
             if(!VentureSupplyPolicy.MatchReceipt(v.Before,tokens,v.Seals,seals,v.Amount))return;
             SupplyLog(cid,new(SupplyNow,Bought:v.Amount));
+            run.TokensBought+=v.Amount;
+            run.Deadline=now.AddSeconds(300);
             SupplyVerified(cid);
             VentureNote(run.Target.Name,$"Bought {v.Amount} Ventures · spent {v.Amount*200:N0} seals");
             v.Forecast=v.Forecast with{Tokens=tokens};
@@ -397,7 +447,15 @@ public sealed partial class Plugin
         var dialog=SellerAddon("ShopExchangeCurrencyDialog");
         if(shop==null || !shop->IsReady)return;
         var forecast=v.Forecast with{Tokens=tokens};
-        int allowed=forecast.Buy(cfg,seals,SupplyToday(cid));
+        int allowed;
+        if(v.RoomFor is {} offer)
+        {
+            bool authorized=v.Approved?.Any(p=>p.Approves(offer))==true &&
+                (run.Request.Action==SupplyAction.Delivery || offer.Verified) &&
+                SupplyPreview(cid).Any(offer.Approves);
+            allowed=authorized?VentureRewardPolicy.RoomBatch(cfg,tokens,seals,SupplyFunds().Max,SupplyToday(cid),offer.Seals):0;
+        }
+        else allowed=forecast.Buy(cfg,seals,SupplyToday(cid));
         var row=VentureExchangeIndex(shop);
         if(v.Phase==SupplyPhase.Shop)
         {

@@ -74,6 +74,7 @@ public sealed partial class Plugin
             Buy=Toggle("Purchase Ventures with Company Seals",s.Buy),
             Deliver=Toggle("Allow native Expert Delivery",s.Deliver),
             Assist=Toggle("Borrow unlocked retainers for Quick Exploration",s.Assist)};
+        ImGui.TextWrapped("During delivery, Adaptive + purchase permission allow buying enough Ventures to fit the next seal reward, even above the hourly target. The reserve, batch and daily limits still apply.");
         ImGui.TextWrapped("Automatic recovery needs all four options and Sergeant Second Class. The bell shortcut never leaves the bell. Settings apply on this client.");
         next=next with{
             Target=Input("Purchase target (hours)",s.Target,168),
@@ -89,10 +90,12 @@ public sealed partial class Plugin
         {
             ImGui.TextWrapped("Only verified venture rewards in their original slot qualify by default. Gear sets stay protected in both locations.");
             next=next with{KeepAppearances=Toggle("Keep first copy for Armoire or Glamour Dresser",s.KeepAppearances),
+                StoreRewards=Toggle("Visit barracks for first copies during automatic cleanup",s.StoreRewards),
                 ListRewards=Toggle("Auto-post above ceiling with Seller",s.ListRewards)};
             MarketHelp("Adaptive management only · fewer than 5 free bag slots or below the Venture restock threshold. Uses a free sale slot on any of this character’s retainers. Needs Market & Seller and a positive ceiling.");
             next=next with{ArmouryRewards=Toggle("Include verified venture gear in Armoury Chest",s.ArmouryRewards),
-                BagGear=Toggle("Allow manual delivery of other bag gear",s.BagGear),
+                BagGear=Toggle("Allow manual delivery of other inventory gear",s.BagGear),
+                ManualArmoury=Toggle("Allow manual delivery of other Armoury Chest gear",s.ManualArmoury),
                 SaleLimit=Input("Marketable gear ceiling (gil)",s.SaleLimit,99999999)};
             MarketHelp("Zero protects all marketable gear. A positive limit checks the home market automatically before delivery. Both the recent median and lowest listing must be within the limit. Missing or stale prices and fewer than three sales protect the item.");
             if(next.ListRewards && (!next.Enabled || PostingBlock(next)!=""))
@@ -805,16 +808,21 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(VentureBusy);
         DrawSupplyReview(c);
         RefreshSupplyPreview(c.Id);
-        if(VentureCombo("Source",ref supplySource,["Verified venture gear","Other bag gear"],190))
+        var rewards=supplyView.Where(p=>p.Verified && (p.Automatic || p.StoreReward ||
+            VentureRewardPolicy.Candidate(p,cfg))).ToArray();
+        ImGui.BeginDisabled(rewards.Length==0 || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
+        if(ImGui.Button($"Store + post + deliver · {rewards.Length} verified###ventureCleanup"))
+            RequestVentures(person,[c],action:SupplyAction.Cleanup,batch:rewards);
+        ImGui.EndDisabled();
+        MarketHelp("This character’s verified venture rewards only, regardless of the displayed source. Checks first copies at a dresser or your GC barracks, then visits the officer and a bell as needed. Uses travel, glamour prisms, enabled delivery and purchase permissions, and your Seller rules. Manual cleanup can post even with auto-post off. Deliveries are permanent.");
+        if(VentureCombo("Source",ref supplySource,["Verified venture gear","Other gear · all bags"],205))
         {
             supplySelection.Clear();
             supplyApproved=[];
         }
         bool other=supplySource==1;
-        var view=supplyView.Where(p=>other?!p.Verified && p.Bag<=3:p.Verified).ToArray();
-        if(other)ImGui.TextWrapped(cfg.BagGear?
-            "Manual only. Select individual items to turn in. This gear has no current venture receipt.":
-            "Preview only. Manual delivery of other bag gear is off in Delivery permissions.");
+        var view=supplyView.Where(p=>other?!p.Verified:p.Verified).ToArray();
+        if(other)ImGui.TextWrapped($"Manual only · inventory {(cfg.BagGear?"on":"preview")} · Armoury Chest {(cfg.ManualArmoury?"on":"preview")}. Select individual pieces to deliver. No automatic sales.");
         else if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
         ImGui.BeginDisabled(VS.Review.Contains(c.Id) || !cfg.Enabled || !cfg.Buy || funds.Company==0);
         if(ImGui.SmallButton("Restock to target"))RequestVentures(person,[c],action:SupplyAction.Restock);
@@ -903,6 +911,7 @@ public sealed partial class Plugin
                 string ask=price.Asking is long gil?$"{gil:N0}":"—";
                 ImGui.TextDisabled($"Home market · median {price.Median:N0} · lowest {ask} gil · {price.Sales} sales");
             }
+            if(other)ImGui.TextDisabled((p.Bag>3?((FFXIVClientStructs.FFXIV.Client.Game.InventoryType)p.Bag).ToString().Replace("Armory","Armoury · "):$"Bag {p.Bag+1}")+$" · slot {p.Slot+1}");
             if(p.Receipt is {} r)
             {
                 string retainer=VentureReceiptPolicy.RewardRetainer(r,c.Name,ventureBook.History);

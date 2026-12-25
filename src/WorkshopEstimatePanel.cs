@@ -79,7 +79,7 @@ public sealed partial class Plugin
             (string Key,long Left)? sample;
             if(WorkshopInProgress && workshopQueueRun && workshopActive is {} q && q.Character==owner){
                 kind="Turn-ins";
-                int total=q.Items.Sum(e=>e.Quantity);
+                int total=workshopBatchThrough??q.Items.Sum(e=>e.Quantity);
                 sample=(total.ToString(),Math.Max(0,total-q.Completed));
             }else if(ArtisanInstalled() && ArtisanRead("IsListRunning")){
                 kind="Artisan";
@@ -110,10 +110,11 @@ public sealed partial class Plugin
         var t=TimeSpan.FromSeconds(seconds);
         return t.Days>0?$"{t.Days}d {t.Hours}h":$"{t.Hours}h {t.Minutes:00}m";
     }
-    private void DrawWorkshopEstimate(WorkshopQueueSave q)
+    private void DrawOrganizerFooter()
     {
+        DrawOrganizerInfo();
         var clock=workshopClock;
-        if(clock!=null && clock.Owner!=q.Character)return;
+        if(!Player.IsLoaded || clock!=null && clock.Owner!=Player.ContentId)return;
         string title=workshopClockHint,tip="";
         if(clock!=null){
             bool interruptions=fleetWatch!=null || ventureWatcher.Length>0 || clock.Breaks>0;
@@ -129,8 +130,21 @@ public sealed partial class Plugin
                 "\nIncludes observed interruptions at the current pace. Timed nodes and future breaks can change the estimate.";
         }
         if(title=="")return;
-        SameLineIfFits(ImGui.CalcTextSize(title).X+10);
-        ImGui.TextUnformatted(title);
-        if(tip!="" && ImGui.IsItemHovered())ImGui.SetTooltip(tip);
+        ImGui.SameLine();
+        float gap=ImGui.GetStyle().ItemSpacing.X;
+        float room=ImGui.GetContentRegionAvail().X-Math.Max(32,ImGui.GetFrameHeight())-gap;
+        if(room<=40)return;
+        float Width(string s)=>ImGui.CalcTextSize(s).X;
+        float statusWidth=room-Width(title)-gap;
+        if(windowStatus.Length>0 && statusWidth>38)
+        {
+            ImGui.TextUnformatted(BoundedUiText.Fit(windowStatus,statusWidth,Width));
+            if(ImGui.IsItemHovered())ImGui.SetTooltip(BoundedUiText.Prefix(windowStatus,4096));
+            ImGui.SameLine();
+        }
+        else if(windowStatus.Length>0)tip=windowStatus+"\n"+tip;
+        windowStatus="";
+        ImGui.TextUnformatted(BoundedUiText.Fit(title,room,Width));
+        if(ImGui.IsItemHovered())ImGui.SetTooltip(title+"\n"+tip);
     }
 }

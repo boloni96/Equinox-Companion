@@ -58,6 +58,7 @@ public sealed partial class Plugin
     private void StopWorkshop(string reason)
     {
         var wasQueue=workshopQueueRun;
+        workshopBatchThrough=null;
         workshopQueueRun=false;
         reason=CancelFrameRun(reason);
         if(workshopWalking){workshopWalking=false;StopIndependentWalk("Workshop stopped");}
@@ -72,10 +73,10 @@ public sealed partial class Plugin
         workshopStage=stage;workshopStatus=status;workshopDeadline=now.AddSeconds(45);
         RecordTravelPrompt("Workshop progress",new{stage=stage.ToString(),status,item=workshopSupply?.ItemId,project=workshopBefore?.ItemId});
     }
-    private void StartWorkshop(bool queue,bool resumePrepared=false)
+    private void StartWorkshop(bool queue,bool resumePrepared=false,int batchCount=0)
     {
         try{
-            if(!resumePrepared)framesPreparedThrough=0;
+            if(!resumePrepared){framesPreparedThrough=0;workshopBatchThrough=null;}
             if(!config.EnableWorkshop||!Player.IsLoaded||WorkshopHouse().Length==0)throw new InvalidOperationException("Enable the tool and enter the company workshop first.");
             if(retrievalRun.Running||craftingWithdrawalPending||organizeRunning||chestRunning||gearRouting||armoireRunning||gardenCareRun?.Running==true||gardenAutoPlantPlan!=null||gardenTendRoute!=null||nativeWorldTrip!=null||nativeHousingTrip!=null)throw new InvalidOperationException("Stop the other active routine first.");
             if(VisibleFollowAddon("Request")||VisibleFollowAddon("SelectYesno"))throw new InvalidOperationException("Close the existing request or confirmation before starting.");
@@ -83,6 +84,7 @@ public sealed partial class Plugin
             if(queue&&(saved==null||WorkshopPolicy.Next(saved)==null&&saved.PendingCollection==0&&saved.PendingDeposit==0))throw new InvalidOperationException("Add projects to the queue first.");
             if(queue){
                 WorkshopPolicy.BindForRun(saved!,Player.CurrentWorld.RowId,WorkshopHouse());
+                if(batchCount>0)workshopBatchThrough=checked(saved!.Completed+batchCount);
                 if(!resumePrepared && ReadWorkshopPhase()==null && WorkshopPartPlan.Schedule(saved!,WeeklyItem)){
                     ResetWorkshopGatherPreview();workshopArtisanPreview=null;workshopPreparation=null;
                     RecordTravelPrompt("Workshop · prioritized registration kits",new{saved!.Completed});
@@ -118,6 +120,14 @@ public sealed partial class Plugin
             if(!workshopRunning){ObserveManualWorkshopDelivery(now);if(!workshopRunning)return;}
             if(workshopSingleDelivery&&!config.WorkshopManualDelivery){StopWorkshop("Manual turn-in assistance disabled.");return;}
             if(!config.EnableWorkshop||!config.EnableRetriever||!Player.IsLoaded||workshopActive==null||Player.ContentId!=workshopActive.Character||Player.CurrentWorld.RowId!=workshopActive.World||WorkshopHouse()!=workshopActive.House){StopWorkshop("Stopped: character, world, workshop or settings changed. Queue preserved.");return;}
+            if(workshopQueueRun && workshopBatchThrough is {} end && workshopActive.Completed>=end &&
+                workshopActive.PendingCollection==0 && workshopActive.PendingDeposit==0 && workshopActive.DepositInFlight==0)
+            {
+                workshopPreparation=null;
+                workshopArtisanBatch=null;
+                StopWorkshop(WorkshopPolicy.Next(workshopActive)==null?"Queue complete.":"Batch complete · plan the next Artisan batch in Materials.");
+                return;
+            }
             if(workshopQueueRun&&(frameReceiptRun||config.WorkshopWithdrawAndDeliver||workshopActive.AutoFrames)&&workshopActive.Completed>=workshopPreparedThrough)workshopNeedsPreparation=true;
             PauseWorkshop(true);
             if(TickWorkshopCutscene(now))return;
@@ -193,6 +203,7 @@ public sealed partial class Plugin
             }
             if(phase!=null){
                 if(workshopQueueRun){var expected=WorkshopPolicy.Next(workshopActive);if(expected==null){StopWorkshop("Queue complete.");return;}if(phase.ItemId!=expected.ItemId){
+                        if(workshopBatchThrough!=null){StopWorkshop("The active project changed. Recheck the batch before continuing.");return;}
                         if(!WorkshopPolicy.PrioritizeActive(workshopActive,phase.ItemId)){StopWorkshop("The active project is not among the remaining queued projects. Add it to the queue or use Deliver selected.");return;}
                         SaveConfiguration();RecordTravelPrompt("Workshop queue resumed active project",new{project=phase.ItemId,completed=workshopActive.Completed});
                     }}

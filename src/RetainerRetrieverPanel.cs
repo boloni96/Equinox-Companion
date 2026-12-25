@@ -87,7 +87,7 @@ public sealed partial class Plugin
     });}
     private void DrawRetriever()
     {
-        windowFooter=DrawOrganizerInfo;
+        windowFooter=DrawOrganizerFooter;
         PollInventoryReviewExport();
         if(!armoireRunning&&(gearRouting||organizerLastStorageRoute=="gear"&&organizerLastStorageCharacter==Player.ContentId)){ImGui.TextWrapped(gearStatus);if(gearRouting&&ImGui.SmallButton("Stop gear storage"))StopGearStorage("Stopped by you");}
         MaintainGearSetProtectionSelection();

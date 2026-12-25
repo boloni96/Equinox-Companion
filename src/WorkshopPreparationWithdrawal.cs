@@ -6,21 +6,23 @@ public sealed partial class Plugin
     private long workshopDeferredCrystals;
     private Dictionary<(uint Item,bool Hq),int> workshopRetainerTargets=[];
 
-    private void BeginWorkshopPreparationWithdrawal(bool turnIns,bool ingredients)
+    private void BeginWorkshopPreparationWithdrawal(bool turnIns,bool ingredients,WorkshopAmounts? batchAmounts=null)
     {
         if(WorkshopUiBusy)throw new InvalidOperationException("Stop the active operation first.");
         if(!Player.IsLoaded || Player.CurrentWorld.RowId != Player.HomeWorld.RowId)
             throw new InvalidOperationException("Return to your home world to withdraw workshop materials.");
         if(!config.EnableRetriever)
             throw new InvalidOperationException("Enable the Organizer to withdraw workshop materials.");
-        PrepareWorkshopMaterials();
-        if(workshopPreparation==null)throw new InvalidOperationException(workshopPreparationNotice);
+        if(batchAmounts==null)PrepareWorkshopMaterials();
+        var plan=batchAmounts?.Plan??workshopPreparation??throw new InvalidOperationException(workshopPreparationNotice);
+        var nq=batchAmounts?.Nq??workshopNqWithdraw;
+        var hq=batchAmounts?.Hq??workshopHqWithdraw;
         var stock=retrievalStock.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,false))
             .Concat(WorkshopRecordedChest(0,true).Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,true))).ToArray();
-        var extras=ingredients?CraftingPreparation.IngredientWithdrawals(workshopPreparation,workshopNqWithdraw.Concat(workshopHqWithdraw)):[];
+        var extras=ingredients?CraftingPreparation.IngredientWithdrawals(plan,nq.Concat(hq)):[];
         var position=Objects.LocalPlayer?.Position??Vector3.Zero;
         float Distance(string name)=>Objects.Where(o=>o.IsTargetable&&o.Name.TextValue==name).Select(o=>Vector3.DistanceSquared(position,o.Position)).DefaultIfEmpty(float.PositiveInfinity).Min();
-        var batches=WorkshopBulkPolicy.Preparation(workshopNqWithdraw,workshopHqWithdraw,turnIns,extras,stock,Distance("Company Chest")<Distance("Summoning Bell"),id=>RetrievalHeld(id),out workshopDeferredCrystals);
+        var batches=WorkshopBulkPolicy.Preparation(nq,hq,turnIns,extras,stock,Distance("Company Chest")<Distance("Summoning Bell"),id=>RetrievalHeld(id),out workshopDeferredCrystals);
         if(batches.Length==0){
             workshopStatus=workshopDeferredCrystals>0?WorkshopWithdrawalSummary()
                 :ingredients&&!turnIns?"No crafting ingredients to withdraw from recorded storage after reserving turn-ins."

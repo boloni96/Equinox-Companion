@@ -85,6 +85,11 @@ internal static class VentureReceiptTests
         Check(!VentureReceiptPolicy.EligibleSource(bags,3201,true) && !VentureReceiptPolicy.EligibleSource(chest,3201,false) &&
             VentureReceiptPolicy.EligibleSource(chest,3201,true) && VentureReceiptPolicy.EligibleSource(bags,0,false) &&
             !VentureReceiptPolicy.EligibleSource(chest,1000,true),"separate armoury permission and verified receipts only");
+        var manualArmoury=new SupplySettings{ManualArmoury=true};
+        Check(VentureReceiptPolicy.EligibleSource(manualArmoury,3201,false) &&
+            !VentureReceiptPolicy.EligibleSource(manualArmoury,3201,true) &&
+            !VentureReceiptPolicy.EligibleSource(manualArmoury,0,false) &&
+            !VentureReceiptPolicy.EligibleSource(manualArmoury,1000,false),"manual Armoury permission isolated from venture rewards and bags");
         Check(VentureReceiptPolicy.FilterIndex(["Chest","Sets","All"],"Sets")==1 &&
             VentureReceiptPolicy.FilterIndex(["All","Chest","Sets"],"Sets")==2 &&
             VentureReceiptPolicy.FilterIndex(["All","Chest","Unknown"],"Sets")==-1 &&

@@ -19,6 +19,7 @@ public sealed partial class Plugin
         var automatic=workshopActive?.AutoFrames==true;
         if(automatic && PrepareAutomaticFrames(now))return true;
         var projects=(automatic||frameReceiptRun)?1:WorkshopSaved().Items.Sum(e=>e.Quantity)-WorkshopSaved().Completed;
+        if(workshopBatchThrough is {} end)projects=Math.Min(projects,Math.Max(1,end-WorkshopSaved().Completed));
         PrepareWorkshopMaterials(projects);
         if(workshopPreparation==null){StopWorkshop(workshopPreparationNotice);return true;}
         if(workshopPreparation.Steps.Length>0||workshopPreparation.Missing.Length>0){

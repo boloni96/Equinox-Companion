@@ -50,6 +50,11 @@ public sealed partial class Plugin
             WorkshopFrames.InsertBases(j.Queue,bases);
             framesPreparedThrough=0;workshopPreparation=null;SaveConfiguration();
             RecordTravelPrompt("Queued missing frame originals",new{bases});
+            if(workshopBatchThrough!=null)
+            {
+                StopWorkshop("Extra frame originals needed · review the updated Artisan batch. Modified parts remain queued.");
+                return;
+            }
             FrameStage(j,FrameStep.Finish,now);return;
         }
         if(!j.Recycle)j.Batch=plan.AnotherPass?demand:[];

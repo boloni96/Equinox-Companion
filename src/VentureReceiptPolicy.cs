@@ -483,7 +483,7 @@ internal static class VentureReceiptPolicy
     }
 
     internal static bool EligibleSource(SupplySettings cfg,int bag,bool stamped)=>
-        bag is >=0 and <=3 ? stamped || cfg.BagGear : bag>=3200 && bag<=3500 && stamped && cfg.ArmouryRewards;
+        bag is >=0 and <=3 ? stamped || cfg.BagGear : bag>=3200 && bag<=3500 && (stamped?cfg.ArmouryRewards:cfg.ManualArmoury);
 
     // The officer can hide the entire list behind the confirmation. The row and
     // filter were verified at selection. Recheck the approved drop against live
@@ -494,7 +494,7 @@ internal static class VentureReceiptPolicy
         if(!filterVerified || selected.Index<0 || selected.Seals is <=0 or >10000 ||
             approved?.Any(p=>p.Approves(selected))!=true || automatic && !selected.Automatic)
             return "No approved Expert Delivery selection";
-        if(balance!=before || balance<0 || balance+Math.Ceiling(selected.Seals*1.5)>cap)
+        if(balance!=before || balance<0 || balance+VentureRewardPolicy.SealRoom(selected.Seals)>cap)
             return "Company Seal balance or available space changed";
         var matches=current.Where(p=>p.Id==selected.Id).ToArray();
         if(matches.Length!=1 || !selected.Approves(matches[0]))

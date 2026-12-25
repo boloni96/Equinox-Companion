@@ -9,12 +9,12 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Posting, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock, WaitFleet }
-    private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery, Post }
+    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Posting, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock, WaitFleet, Wardrobe }
+    private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery, Post, Cleanup }
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
         bool RescueAttacks=false,bool RainOfDeath=false,Dictionary<string,VentureStarterReview>? StarterReviews=null,
-        Dictionary<string,int>? PriorStarters=null,DateTimeOffset? TimersUntil=null,SupplyPiece? PostOnly=null);
+        Dictionary<string,int>? PriorStarters=null,DateTimeOffset? TimersUntil=null,SupplyPiece? PostOnly=null,SupplyPiece[]? Batch=null);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -26,12 +26,15 @@ public sealed partial class Plugin
         public string Title=>Request.Unlock?"Unlock & prepare":Request.Action switch
         {
             SupplyAction.Scan=>"Retainer scan",SupplyAction.Prepare=>"Preparation",SupplyAction.Shop=>"Starter gear",
-            SupplyAction.Restock=>"Venture restock",SupplyAction.Delivery=>"Expert Delivery",SupplyAction.Post=>"Post venture reward",_=>"Auto Ventures"
+            SupplyAction.Restock=>"Venture restock",SupplyAction.Delivery=>"Expert Delivery",SupplyAction.Post=>"Post venture reward",SupplyAction.Cleanup=>"Venture gear cleanup",_=>"Auto Ventures"
         };
         public VStage Stage;
         public DateTimeOffset Next,Deadline,Started;
         public int Location,Sent,Collected,Skipped;
-        public int Equipped,Starters,Posted;
+        public int Equipped,Starters,Posted,TurnedIn,TokensBought,Stored;
+        public WardrobeVisit? Wardrobe;
+        public bool WardrobeChecked;
+        public readonly HashSet<SupplyStamp> SaleHolds=[];
         public bool CleanupDue,PendingDelivery;
         public VenturePosting? Posting;
         public readonly HashSet<SupplyStamp> CheckedForSale=[];
@@ -215,7 +218,7 @@ public sealed partial class Plugin
         if(atBell)PrintEquinox("Auto Ventures · "+ventureStatus);
     }
     private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false,SupplyAction action=SupplyAction.Normal,bool unlock=false,
-        Dictionary<string,VentureClassChoice[]>? classPlans=null,bool rescueAttacks=false,bool rainOfDeath=false,SupplyPiece? postOnly=null)
+        Dictionary<string,VentureClassChoice[]>? classPlans=null,bool rescueAttacks=false,bool rainOfDeath=false,SupplyPiece? postOnly=null,SupplyPiece[]? batch=null)
     {
         if(unlock && (action!=SupplyAction.Prepare || atBell || watch || joint || QuestActionBusy))
         {ventureStatus="Finish the current quest or helper before starting unlocks.";return;}
@@ -227,6 +230,8 @@ public sealed partial class Plugin
         {ReportVentureBlock(reason,atBell,watch,joint);return;}
         var targets=members.DistinctBy(x=>x.Id).ToArray();
         if(action==SupplyAction.Post && (postOnly==null || !postOnly.Verified || targets.Length!=1 || targets[0].Id!=current.Id))return;
+        if(action==SupplyAction.Cleanup && (targets.Length!=1 || targets[0].Id!=current.Id || atBell || joint ||
+            batch is not {Length:>0} || batch.Any(p=>!p.Verified) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId))return;
         var reviews=new Dictionary<string,VentureStarterReview>();
         var priorStarters=new Dictionary<string,int>();
         if(action==SupplyAction.Prepare)
@@ -236,7 +241,7 @@ public sealed partial class Plugin
                 if(StarterReviewFor(c) is {} review)reviews[c.Id]=review;
             }
         ventureRequest=new(++ventureRevision,current.Id,person.Id,targets.Select(x=>x.Id).ToArray(),atBell,watch,joint,
-            action,unlock,classPlans,unlock && rescueAttacks,unlock && rescueAttacks && rainOfDeath,reviews,priorStarters,PostOnly:postOnly);
+            action,unlock,classPlans,unlock && rescueAttacks,unlock && rescueAttacks && rainOfDeath,reviews,priorStarters,PostOnly:postOnly,Batch:batch);
         venturePoll=default;
         ventureStatus="Checking paired venture plans…";
     }
@@ -347,6 +352,7 @@ public sealed partial class Plugin
     }
     private void ReleaseVentureWork(VRun run)
     {
+        if(run.Wardrobe!=null)ReleaseVentureWardrobe(run);
         if(run.Posting!=null)ReleaseVenturePosting(run);
         run.Port?.Release();run.Port=null;
         if((run.Visit?.Shard==true || run.PublicBell || run.Gear.Shard) && nativeAethernetTrip!=null)StopNativeAethernet("Supply visit stopped");
@@ -478,6 +484,7 @@ public sealed partial class Plugin
                 return;
             }
             if(run.Stage==VStage.Gear || run.Gear.Moving!=null){StopVentures("Gear action timed out · check the last action before retrying",true);return;}
+            if(run.Stage==VStage.Wardrobe){StopVentures("Storage time limit · "+ventureStatus+" · remaining gear kept",true);return;}
             if(run.Stage==VStage.Posting){StopVentures("Listing unconfirmed · "+ventureStatus+" · inspect Seller and your items before retrying.",true);return;}
             if(run.Stage==VStage.Supplies){StopVentures("Supply timeout · "+ventureStatus+" · inspect the game window before restarting.",true);return;}
             if(run.Stage is VStage.Walk or VStage.Open && run.Location<2 && !run.Request.AtBell){NextBell("Bell could not be reached");return;}
@@ -501,7 +508,7 @@ public sealed partial class Plugin
             SkipVentureStop(run,now,"Timeout during "+run.Stage);return;
         }
         if(!Player.IsLoaded || Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||Conditions[ConditionFlag.LoggingOut])return;
-        if(VentureDuty()||VisibleFollowAddon("SelectYesno") && run.Stage is not (VStage.Supplies or VStage.Gear) &&
+        if(VentureDuty()||VisibleFollowAddon("SelectYesno") && run.Stage is not (VStage.Supplies or VStage.Gear or VStage.Wardrobe) &&
             !(run.Stage==VStage.Menu && run.Request.Action==SupplyAction.Prepare && run.PrepStage==2)){ventureStatus="Waiting for the current game activity";return;}
         var current=CurrentSharedCharacter();
         if(current==null||current.ContentId!=Player.ContentId.ToString())return;
@@ -516,6 +523,12 @@ public sealed partial class Plugin
             return;
         }
         if(run.Owner!=Player.ContentId){StopVentures("Character changed outside the run.",true);return;}
+        if(run.Stage==VStage.Wardrobe)
+        {
+            if(current.Id!=target.Id || Player.HomeWorld.RowId!=Player.CurrentWorld.RowId || VS.Review.Contains(current.Id))
+            {StopVentures("Storage context changed · gear kept",true);return;}
+            TickVentureWardrobe(run,now);return;
+        }
         if(run.Equipment is {} equipment)
         {
             if(current.Id!=target.Id)throw new InvalidOperationException("Character changed during equipment verification.");
@@ -566,7 +579,7 @@ public sealed partial class Plugin
             run.RefreshStarter=run.StarterOnly=run.StarterVerified=run.RecheckingStarter=run.EndStarterVisit=false;
             run.StarterSample=null;
             run.Gear=new();
-            run.CleanupDue=run.PendingDelivery=false;run.CheckedForSale.Clear();
+            run.CleanupDue=run.PendingDelivery=run.WardrobeChecked=false;run.CheckedForSale.Clear();run.SaleHolds.Clear();
             run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
             run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
             if(next==VentureContinuation.Submarines)
@@ -593,6 +606,7 @@ public sealed partial class Plugin
                 int total=run.Count+run.InitialSkipped;
                 var summary=run.Request.Action switch
                 {
+                    SupplyAction.Cleanup=>$"Venture gear · {run.Stored} stored · {run.TurnedIn} delivered · {run.Posted} listed · {run.TokensBought} Ventures bought",
                     SupplyAction.Post=>run.PostResult.Length>0?run.PostResult:"No reward posted · see Activity",
                     SupplyAction.Scan=>VentureBellPolicy.ScanSummary(total,run.CheckedCharacters,run.ScannedRetainers,run.NoneHired,run.HiringLocked,run.Skipped),
                     SupplyAction.Prepare when run.Request.Unlock=>VentureUnlockPolicy.Summary(total,run.Unlocked,run.AlreadyUnlocked,
@@ -601,7 +615,7 @@ public sealed partial class Plugin
                         run.Skipped-run.SkippedOrders.Count,run.SkippedOrders.Count,run.ReviewHolds),
                     _=>$"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped"
                 };
-                if(run.Posted>0 && run.Request.Action!=SupplyAction.Post)summary+=$" · {run.Posted} listed";
+                if(run.Posted>0 && run.Request.Action is not (SupplyAction.Post or SupplyAction.Cleanup))summary+=$" · {run.Posted} listed";
                 if(run.Request.Unlock)summary+=$" · {run.GuildsUnlocked} classes unlocked";
 
                 if(run.Request.Action==SupplyAction.Prepare)
@@ -648,12 +662,34 @@ public sealed partial class Plugin
                 if(open || Conditions[ConditionFlag.OccupiedSummoningBell]){ventureStatus="Leaving the bell before starting the quest";return;}
                 BeginVentureUnlock(run,now);return;
             }
+            if(!run.Returning && !run.Request.Joint && !run.Request.AtBell &&
+                (run.Request.Action==SupplyAction.Cleanup || run.Request.Action==SupplyAction.Normal && run.CleanupDue))
+            {
+                if(run.Request.Action==SupplyAction.Cleanup && (VS.Review.Contains(target.Id) ||
+                    Player.HomeWorld.RowId!=Player.CurrentWorld.RowId))
+                {StopVentures("Review pending actions and return home before cleanup");return;}
+                if(open && run.Request.Action==SupplyAction.Cleanup && !run.Supplied)
+                {CloseSellerAddon("RetainerList");return;}
+                if(!open && !run.WardrobeChecked && BeginVentureWardrobe(run,now))return;
+            }
             if(open && run.Request.Action is SupplyAction.Restock or SupplyAction.Delivery or SupplyAction.Shop)
             {StopVentures("Close the bell before starting a supply trip.");return;}
             if(!open && !run.Supplied && !run.Returning && run.Request.Action!=SupplyAction.Scan &&
                 (run.Request.Action!=SupplyAction.Prepare || VSnapshot(target.Id)?.Rows.Length>0) &&
                 WaitForVentureAccess(run,now,false))return;
             if(!open && !run.Supplied && !run.Returning && BeginSupply(run,now,false))return;
+            if(!run.Returning && run.Request.Action==SupplyAction.Cleanup)
+            {
+                var settings=SupplyFor(target.Id);
+                var reason=PostingBlock(settings);
+                if(reason!="" || !SupplyPreview(target.Id).Any(p=>VentureRewardPolicy.InRun(p,run.Request.Batch) &&
+                    VentureRewardPolicy.Candidate(p,settings) && !p.Automatic))
+                {
+                    if(reason!="")VentureNote(target.Name,"No listings · "+reason);
+                    if(open)CloseSellerAddon("RetainerList");
+                    run.Go(VStage.Leave,now,40);return;
+                }
+            }
             if(open)
             {
                 run.Territory=Client.TerritoryType;
@@ -704,9 +740,9 @@ public sealed partial class Plugin
             if(run.Location==2)
             {
                 bool returningWithGear=run.Gear.Started && run.Gear.Phase==VentureGearPhase.Return;
-                if(!home || run.Request.Joint || !(returningWithGear || run.Supplied || run.Verify.ContainsKey(target.Id) || run.Request.Action is SupplyAction.Scan or SupplyAction.Prepare or SupplyAction.Post))
+                if(!home || run.Request.Joint || !(returningWithGear || run.Supplied || run.Verify.ContainsKey(target.Id) || run.Request.Action is SupplyAction.Scan or SupplyAction.Prepare or SupplyAction.Post or SupplyAction.Cleanup))
                 {SkipVentureStop(run,now,"No workshop, private or nearby bell available");return;}
-                if(returningWithGear && VentureBell(player.Position,0) is {} marketBell && Vector3.Distance(player.Position,marketBell.Position)<=90)
+                if((returningWithGear || run.Request.Action==SupplyAction.Cleanup) && VentureBell(player.Position,0) is {} marketBell && Vector3.Distance(player.Position,marketBell.Position)<=90)
                 {
                     run.Bell=marketBell.GameObjectId;run.Territory=Client.TerritoryType;
                     run.Go(VStage.Walk,now,90);return;

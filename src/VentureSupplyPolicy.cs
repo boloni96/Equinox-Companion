@@ -6,7 +6,9 @@ public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Del
     int KeepSeals=10000, int Batch=99, int Daily=500, int Helpers=10, bool BagGear=false,
     int SaleLimit=0, bool ArmouryRewards=false)
 {
+    public bool ManualArmoury {get;init;}
     public bool ListRewards {get;init;}
+    public bool StoreRewards {get;init;}
     public bool KeepAppearances {get;init;}=true;
     public bool Valid() => Reserve>=0 && Reserve<Recover && Recover<=Restock && Recover<Resume
         && Math.Max(Restock,Resume)<=Target && Target<=168 && KeepSeals is >=0 and <=100000

@@ -46,24 +46,28 @@ public sealed partial class Plugin
             !loot.Any(x=>!x.Retired) || !VentureRewardPolicy.Due(cfg,forecast with{Tokens=VentureTokens()},VentureSpace()))return false;
         bool sell=cfg.ListRewards && PostingBlock(cfg)=="";
         var funds=SupplyFunds();
-        bool deliver=cfg.Deliver && funds.Rank>=6 && funds.Max>funds.Balance && supplyRetry.GetValueOrDefault(cid)<=now &&
+        bool deliver=cfg.Deliver && funds.Rank>=6 && funds.Max>0 && (funds.Max>funds.Balance ||
+            VentureRewardPolicy.RoomBatch(cfg,VentureTokens(),funds.Balance,funds.Max,SupplyToday(cid),1)>0) &&
+            supplyRetry.GetValueOrDefault(cid)<=now &&
             (VentureRewardPolicy.LowSpace(VentureSpace()) ||
              forecast.NeedsDeliveryForRestock(cfg,funds.Balance,SupplyToday(cid),VS.Recovering.Contains(cid)));
-        return (sell||deliver) && SupplyPreview(cid).Any(p=>p.Verified && (deliver && p.Automatic ||
+        bool storage=cfg.StoreRewards && cfg.KeepAppearances && config.EnableRetriever;
+        return (sell||deliver||storage) && SupplyPreview(cid).Any(p=>p.Verified && (storage && p.StoreReward || deliver && p.Automatic ||
             VentureRewardPolicy.Candidate(p,cfg) && (sell && VentureRewardPolicy.CanPost(p,cfg,ventureMarket,Player.HomeWorld.RowId,now)
                 || ventureMarket.Due(Player.HomeWorld.RowId,p,now))));
     }
 
     private bool BeginVenturePosting(VRun run,DateTimeOffset now)
     {
-        bool manual=run.Request.Action==SupplyAction.Post;
+        bool manual=run.Request.Action is SupplyAction.Post or SupplyAction.Cleanup;
         if(!manual && run.Request.Action!=SupplyAction.Normal)return false;
         var cid=run.Target.Id;
         var cfg=SupplyFor(cid);
         var selected=run.Request.PostOnly;
-        if(manual && (selected==null || run.CheckedForSale.Count!=0 || run.PostResult!=""))return false;
+        if(manual && (run.Request.Action==SupplyAction.Post && selected==null || run.CheckedForSale.Count!=0 || run.PostResult!=""))return false;
         if(!manual && (!run.CleanupDue || !cfg.Enabled || !cfg.ListRewards || run.Request.Joint))return false;
         var pieces=SupplyPreview(cid).Where(p=>VentureRewardPolicy.Candidate(p,cfg,selected) &&
+            (run.Request.Action!=SupplyAction.Cleanup || !p.Automatic && VentureRewardPolicy.InRun(p,run.Request.Batch)) &&
             !run.CheckedForSale.Contains(p.Receipt!)).OrderBy(p=>p.Bag>3).ThenBy(p=>p.Receipt!.At).ToArray();
         if(pieces.Length==0)
         {
@@ -150,7 +154,7 @@ public sealed partial class Plugin
         var cid=run.Target.Id;
         var cfg=SupplyFor(cid);
         var home=Player.HomeWorld.RowId;
-        bool manual=run.Request.Action==SupplyAction.Post;
+        bool manual=run.Request.Action is SupplyAction.Post or SupplyAction.Cleanup;
         void LogResult(string message)
         {
             run.PostResult=message;
@@ -195,7 +199,10 @@ public sealed partial class Plugin
                 var original=v.Queue.Dequeue();
                 var p=fresh.FirstOrDefault(original.SameDrop);
                 if(p!=null && v.Quote.Includes(run.Owner,home,p) && VentureRewardPolicy.CanPost(p,cfg,ventureMarket,home,now))
+                {
+                    run.SaleHolds.Add(p.Receipt!);
                     v.Queue.Enqueue(p);
+                }
                 else if(manual || !v.Quote.Received.Contains(original.Id))
                     LogResult($"Kept {SearchItemName(original.Id)} · "+(!v.Quote.Received.Contains(original.Id)?
                         "home market check unavailable":p==null?"reward changed":p.Block==""?"now within delivery ceiling":p.Block));
@@ -303,17 +310,17 @@ public sealed partial class Plugin
         if(v.Phase==PostPhase.Move)
         {
             if(!VentureInventorySettled() || SupplySlots() is not {} moved)return;
-            var from=v.Piece!;
-            if(!VentureRewardPolicy.TransferConfirmed(from,v.To,v.Before!,moved))return;
+            var originalPiece=v.Piece!;
+            if(!VentureRewardPolicy.TransferConfirmed(originalPiece,v.To,v.Before!,moved))return;
             var loot=VS.Loot.GetValueOrDefault(cid);
-            int index=loot?.IndexOf(from.Receipt!)??-1;
+            int index=loot?.IndexOf(originalPiece.Receipt!)??-1;
             if(index<0){StopVentures("Armoury receipt changed. Check bags before retrying.",true);return;}
-            var relocated=from.Receipt! with{Bag=v.To.Bag,Slot=v.To.Slot};
+            var relocated=originalPiece.Receipt! with{Bag=v.To.Bag,Slot=v.To.Slot};
             loot![index]=relocated;
-            v.Piece=from with{Bag=v.To.Bag,Slot=v.To.Slot,Receipt=relocated};
-            run.CheckedForSale.Add(relocated);
+            v.Piece=originalPiece with{Bag=v.To.Bag,Slot=v.To.Slot,Receipt=relocated};
+            run.CheckedForSale.Add(relocated);run.SaleHolds.Add(relocated);
             v.Before=null;ventureDirty=true;previewRefresh=0;
-            VentureNote(run.Target.Name,$"Verified {SearchItemName(from.Id)} · Armoury → bag {v.To.Bag+1}, slot {v.To.Slot+1}");
+            VentureNote(run.Target.Name,$"Verified {SearchItemName(originalPiece.Id)} · Armoury → bag {v.To.Bag+1}, slot {v.To.Slot+1}");
             SaveConfiguration();
             Step(PostPhase.Staged);return;
         }

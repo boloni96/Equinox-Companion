@@ -6,16 +6,47 @@ internal static class VentureRewardPolicy
     internal static bool Due(SupplySettings cfg,SupplyForecast forecast,int free)=>
         cfg.Enabled && (LowSpace(free) || cfg.Buy && forecast.Below(cfg.Restock));
 
+    // ComArmGcArmyEnterLobby_00325 maps the unlocked squadron quest and
+    // entrance to each company. Exit prompts are separate localized Warp rows.
+    internal sealed record BarracksRoute(string Name,uint Quest,uint City,uint Crystal,uint Interior,
+        uint Entrance,uint Exit,uint ExitWarp,System.Numerics.Vector3 Officer);
+    internal static BarracksRoute? Barracks(int company)=>company switch
+    {
+        1=>new("Maelstrom Barracks",67926,128,41,536,2007527,2007528,131243,new(93,40,75)),
+        2=>new("Twin Adder Barracks",67925,132,2,534,2006962,2006963,131219,new(-67,0,-8)),
+        3=>new("Flame Barracks",67927,130,9,535,2007529,2007530,131244,new(-141,4,-106)),
+        _=>null
+    };
+
+    internal static bool InRun(SupplyPiece piece,SupplyPiece[]? captured)=>
+        piece.Verified && (captured==null || captured.Any(p=>p.Verified && p.SameDrop(piece)));
+
+    // Keep the same 50% margin as the final reward-dialog check. Buying
+    // space is permitted above the hourly target only for an actual GC offer.
+    internal static int SealRoom(int reward)=>checked((reward*3+1)/2);
+    internal static int RoomBatch(SupplySettings cfg,int tokens,int seals,int max,int today,int reward)
+    {
+        if(!cfg.Enabled || !cfg.Buy || !cfg.Deliver || !cfg.Valid() || tokens is <0 or >=65000 ||
+            today<0 || today>=cfg.Daily || seals<0 || seals>max || max<=0 || reward is <=0 or >10000)return 0;
+        int deficit=SealRoom(reward)-(max-seals);
+        if(deficit<=0)return 0;
+        int need=(deficit+199)/200;
+        if(need>cfg.Daily-today || need>65000-tokens || (seals-cfg.KeepSeals)/200<need)return 0;
+        return Math.Min(cfg.Batch,need);
+    }
+
     // Require positive evidence for this character and exact item. Shared
     // models, locked pieces of an outfit and old cabinet-only scans do not count.
-    internal static string CollectionBlock(OrganizerDresserSnapshot? saved,uint id,bool cabinet,DateTimeOffset now)
+    internal static string CollectionBlock(OrganizerDresserSnapshot? saved,uint id,bool cabinet,DateTimeOffset now,bool? liveCabinet=null)
     {
         bool Fresh(DateTimeOffset at)=>at<=now && now-at<=TimeSpan.FromHours(24);
+        if(cabinet && (liveCabinet==true || liveCabinet==null && saved?.CabinetKnown==true &&
+            saved.CabinetAt is {} stamp && Fresh(stamp) && Array.BinarySearch(saved.Stored,id)>=0))return "";
         if(saved==null || saved.DresserItems==null || !Fresh(saved.At))return "Keep · refresh Glamour Dresser";
         if(Array.BinarySearch(saved.DresserItems,id)>=0)return "";
         if(!cabinet)return "Keep first copy · Glamour Dresser";
-        if(!saved.CabinetKnown || saved.CabinetAt is not {} at || !Fresh(at))return "Keep · check Armoire";
-        return Array.BinarySearch(saved.Stored,id)>=0?"":"Keep first copy · Armoire";
+        if(liveCabinet==null && (!saved.CabinetKnown || saved.CabinetAt is not {} at || !Fresh(at)))return "Keep · check Armoire";
+        return "Keep first copy · Armoire";
     }
 
     internal static bool Candidate(SupplyPiece piece,SupplySettings cfg,SupplyPiece? chosen=null)=>

@@ -20,7 +20,8 @@ public sealed partial class Plugin
         {
             "RetainerCharacter"=>run.Equipment!=null,
             "ContextMenu"=>run.Equipment==null || run.Equipment.Phase is EquipmentPhase.Context or EquipmentPhase.Settle,
-            "SelectYesno"=>gear && run.Gear.Phase==VentureGearPhase.Receipt ||
+            "SelectYesno"=>stage==VStage.Wardrobe && run.Wardrobe is {Door:>0} or {OwnsStorage:true} ||
+                gear && run.Gear.Phase==VentureGearPhase.Receipt ||
                 supplies && run.Visit?.Phase is SupplyPhase.Confirm or SupplyPhase.StarterReceipt ||
                 stage==VStage.Menu && run.Request.Action==SupplyAction.Prepare && run.PrepStage is 2 or 3,
             "JournalAccept" or "JournalResult" or "Request" or "DifficultySelectYesNo" or "CutSceneSelectString" or "ShopExchangeItemDialog"=>false,

@@ -199,7 +199,7 @@ public sealed partial class Plugin
         if(run.Stage==VStage.List)
         {
             if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
-            if(run.Request.Action==SupplyAction.Post)
+            if(run.Request.Action is SupplyAction.Post or SupplyAction.Cleanup)
             {
                 if(!BeginVenturePosting(run,now))
                 {

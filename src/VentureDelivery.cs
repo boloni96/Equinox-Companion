@@ -182,7 +182,6 @@ public sealed partial class Plugin
             if(id==0 || sets?.Contains(id)==true)continue;
             var (bag,index)=location;
             var stamp=rewards?.FirstOrDefault(x=>!x.Retired && x.Item==id && x.Bag==bag && x.Slot==index && x.At>=now-86400 && x.At<=now);
-            if(bag>3 && stamp==null)continue;
             if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item ||
                 item.EquipSlotCategory.RowId==0)continue;
             var slot=InventoryManager.Instance()->GetInventoryContainer((InventoryType)bag)->GetInventorySlot(index);
@@ -194,12 +193,15 @@ public sealed partial class Plugin
                 item.IsCollectable?"Collectible":
                 !PlainPiece(slot)?"HQ, worn, dyed, melded or special":
                 !VentureReceiptPolicy.EligibleSource(cfg,bag,stamp!=null)?
-                    (bag>3?"Armoury rewards off":"No verified venture receipt"):"";
+                    (stamp!=null?"Armoury rewards off":bag>3?"Manual Armoury delivery off":"Manual inventory delivery off"):"";
             bool store=false;
-            if(reason=="" && stamp!=null && cfg.KeepAppearances && GearStorageItemAllowed(id))
+            if(reason=="" && cfg.KeepAppearances && GearStorageItemAllowed(id))
             {
-                reason=VentureRewardPolicy.CollectionBlock(saved,id,armoireRows!.ContainsKey(id),time);
-                store=reason!="";
+                bool cabinet=armoireRows!.TryGetValue(id,out var row);
+                var ui=UIState.Instance();
+                bool? live=cabinet && ui!=null && ui->Cabinet.IsCabinetLoaded()?ui->Cabinet.IsItemInCabinet(row):null;
+                reason=VentureRewardPolicy.CollectionBlock(saved,id,cabinet,time,live);
+                store=stamp!=null && reason!="";
             }
             bool deliveryRarity=item.Rarity is 2 or 3;
             bool market=reason=="" && !item.IsUntradable && (deliveryRarity || sellable);

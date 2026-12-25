@@ -40,6 +40,26 @@ internal static class VentureRewards926Tests
         var bound=gear with{Block="",Market=false,PriceCandidate=false};
         Check(bound.Automatic && !VentureRewardPolicy.Candidate(bound,cfg) &&
             VentureMarket.Approve([bound],null,null,1,53).Single()==bound,"stored untradeable skips quotes");
+        Check(VentureRewardPolicy.CollectionBlock(stored with{DresserItems=null},10,true,now)=="" &&
+            VentureRewardPolicy.CollectionBlock(null,10,true,now,true)=="" &&
+            VentureRewardPolicy.CollectionBlock(stored,10,true,now,false)!="","independent cabinet evidence");
+        Check(VentureRewardPolicy.InRun(bound,[gear]) && !VentureRewardPolicy.InRun(bound,[]) &&
+            !VentureRewardPolicy.InRun(bound with{Receipt=null},[gear]) &&
+            !VentureRewardPolicy.InRun(bound,[gear with{Receipt=stamp with{At=stamp.At-1}}]),"cleanup only accepts original receipts");
+        Check(VentureRewardPolicy.Barracks(3) is {City:130,Interior:535,Entrance:2007529,Exit:2007530,ExitWarp:131244} &&
+            VentureRewardPolicy.Barracks(1)?.Interior==536 && VentureRewardPolicy.Barracks(2)?.Interior==534 &&
+            VentureRewardPolicy.Barracks(0)==null,"company door and room");
+        int Room(SupplySettings settings,int seals=90000,int bought=0,int tokens=5000,int reward=2049)=>
+            VentureRewardPolicy.RoomBatch(settings,tokens,seals,90000,bought,reward);
+        Check(Room(cfg)==16 && Room(cfg,86926)==0 && Room(cfg,86927)==1 && Room(cfg,90000,0,5000,0)==0,
+            "next award with margin, exact fit and no officer offer");
+        var small=cfg with{Batch=5};
+        Check(Room(small)==5 && Room(small,89000,5)==5 && Room(small,88000,10)==5 &&
+            Room(small,87000,15)==1 && Room(small,86800,16)==0,"resume immediately after enough confirmed purchases");
+        Check(Room(cfg with{KeepSeals=87000})==0 && Room(cfg,90000,cfg.Daily-15)==0 &&
+            Room(cfg with{Enabled=false})==0 && Room(cfg with{Deliver=false})==0 &&
+            Room(cfg with{Buy=false})==0 && Room(cfg,tokens:64990)==0 && Room(cfg,tokens:-1)==0,
+            "do not spend if protected, insufficient or disabled");
         var rules=new SellerSettings{Enabled=true,PercentUndercut=true,UndercutPercent=1,RoundTo=1,LowOutlierPercent=0,
             HistoryDays=90,HistoryRule=SellerHistoryRule.Median,MinimumHistorySales=3,HistoryOutlierPercent=50,UseHistory=true};
         var comparison=new SellerComparison(11,53,now,true,[new(4,340748,false,1)],true,[]);
