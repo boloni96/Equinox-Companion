@@ -80,6 +80,11 @@ internal static class SubmarineAuto915Tests
         Check(spares.Length>0 && spares.All(i=>i<=4) && spares.Distinct().Count()==spares.Length,"one Shark spare per changed slot");
         var empty=borrow with{Items=borrow.Items with{Spares=new int[41]}};
         var absent=A.Live(empty);
+        var forecast=WeeklySparePlan.Automatic(empty);
+        Check(forecast.Used.Order().SequenceEqual(spares.Order()) &&
+            WeeklySparePlan.Summarize([forecast,forecast],empty.Items).Missing.Length==spares.Length &&
+            WeeklySparePlan.Summarize([WeeklySparePlan.Automatic(borrow)],borrow.Items).Missing.Length==0,
+            "automatic spare checks use the same exchange as the live dispatcher");
         Check(absent.Pick==null && absent.Missing.Order().SequenceEqual(spares.Order()),"only ask to craft missing temporary parts");
         var noRoom=A.Live(borrow with{Items=borrow.Items with{Room=0}});
         Check(noRoom.Pick==null && noRoom.Missing.Length==0,"bag capacity is not a crafting shortage");

@@ -58,6 +58,7 @@ public sealed partial class Plugin
         var fleets=StrategyFleets(view);
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##strategy-search","FC, character, world, person or account…",ref strategyQuery,96);
+        DrawSpareCheckButton(false);
         var query=strategyQuery.Trim();
         var rows=query.Length==0?fleets:fleets.Where(r=>r.Search.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
         ImGui.TextWrapped($"{rows.Length}/{fleets.Length} FCs · FC strategy first, saved voyages as fallback. Off stays disabled. Open Details for requirements and fixes.");

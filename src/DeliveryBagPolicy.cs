@@ -102,6 +102,15 @@ internal sealed class DeliveryBagIndex
         pages[id] = new(at, stacks);
     }
 
+    // Partial pages can prove an item is present. Only four complete pages
+    // can prove it is missing. Crystal storage never holds vessel components.
+    internal (DateTimeOffset? Oldest,StorageStack[] Known) PartBags(string owner)
+    {
+        var bags=Enumerable.Range(0,4).Select(i=>pages.GetValueOrDefault((owner,i))).ToArray();
+        return (bags.All(p=>p?.Stacks!=null)?bags.Min(p=>p!.At):null,
+            bags.SelectMany(p=>p?.Stacks??[]).Where(s=>!s.Hq && s.Quantity>0).ToArray());
+    }
+
     internal int? Count(string owner, TradeItemKey key, int? supplyCount = null, DateTimeOffset supplyAt = default)
     {
         long quantity = 0;

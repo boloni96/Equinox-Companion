@@ -728,6 +728,7 @@ public sealed partial class Plugin
             (reply.Error.Contains("session ID is required") || reply.Error.Contains("Unknown delivery action")))
             deliveryNotice="Update Journal Pages to 7.11.327 or newer for two-way deliveries.";
         bool kits=roundAction=="createKits";
+        bool spareRelay=roundAction=="createRelay" && spareDraft!=null;
         roundAction="";
         if(reply.Session is not {Plan.Round:true} s || !s.Members.TryGetValue(deliveryClientId,out var member))
         {
@@ -735,10 +736,11 @@ public sealed partial class Plugin
                 deliveryNotice="Deploy Journal 7.11.311 or later to enable shared account rounds.";
             return;
         }
-        if(kits && kitDraft?.Pending is {} pending){
+        if(kits && (spareDraft?.Pending??kitDraft?.Pending) is {} pending){
             kitShipment=pending with{Session=s.Id};
-            kitDraft=null;
+            kitDraft=null;spareDraft=null;
         }
+        if(spareRelay)spareDraft=null;
         roundBoard=deliveryRun=deliverySelected=s.Id;
         deliveryRecovery=null;
         roundObservedFingerprint=roundFingerprint;

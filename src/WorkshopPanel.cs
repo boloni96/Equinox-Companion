@@ -133,6 +133,7 @@ public sealed partial class Plugin
             ImGui.EndTable();
         }
         DrawWorkshopKits(q);
+        DrawSpareCheckButton(true);
         DrawPartWorkshop(q);
         DrawSpareFrames(q);
         DrawSpareRequests(q);

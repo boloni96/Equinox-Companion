@@ -9,7 +9,7 @@ public sealed partial class Plugin
 {
     private ulong workshopKitOwner;
     private string workshopKitPairing="";
-    private sealed record KitShipment(string Session,Supply.Target[] Recipients,DeliveryRoundStop[] Stops,DeliveryItem[] Reserve);
+    private sealed record KitShipment(string Session,Supply.Target[] Recipients,DeliveryRoundStop[] Stops,DeliveryItem[] Reserve,bool Spares=false);
     private KitShipment? kitShipment;
     private class KitPickList(Dictionary<(string Fc,int Number),Supply.Recipient> assignments)
     {
@@ -68,7 +68,7 @@ public sealed partial class Plugin
 
     private void OpenKitDelivery(bool fromWorkshop)
     {
-        if(!CanOpenKitDelivery)return;
+        if(!CanOpenKitDelivery || spareDraft!=null)return;
         kitDraft=new(Player.ContentId,config.PairingKey,roundCheckEstate,kitRecipients);
         if(fromWorkshop && workshopKitOwner==Player.ContentId && workshopKitPairing==config.PairingKey)
             kitDraft.Excluded.UnionWith(workshopExcludedSlots);
@@ -403,7 +403,8 @@ public sealed partial class Plugin
             character.ContentId!=planned.Receiver!.Character.ContentId || character.World!=planned.Receiver.Character.World ||
             leg.ToAccount!=planned.Receiver.Account || RoundAccount(leg.To)!=leg.ToAccount)
             throw new InvalidOperationException("Submarine recipient changed. Review this delivery.");
-        return RelayKitReady(leg,new(planned.Fc,planned.Slots));
+        // Spare deliveries go to an existing fleet. No new registration slot is required.
+        return shipment.Spares || RelayKitReady(leg,new(planned.Fc,planned.Slots));
     }
 
     private bool RelayKitReady(DeliveryLeg leg,DeliveryKitCheck planned)

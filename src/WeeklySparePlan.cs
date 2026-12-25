@@ -1,0 +1,132 @@
+using A=EquinoxCompanion.SubmarineJobOptimizer;
+using K=EquinoxCompanion.SubmarineKits;
+using P=EquinoxCompanion.SubmarineProgression;
+using X=EquinoxCompanion.SubmarineExchange;
+
+namespace EquinoxCompanion;
+
+// Plan one reusable pool per company. Both pairs and both weeks draw from
+// that pool, since a completed exchange leaves its temporary component loose.
+internal static class WeeklySparePlan
+{
+    internal sealed class Pages
+    {
+        private readonly Dictionary<string,(DateTimeOffset At,StorageStack[]? Stacks)> latest=[];
+        internal void Observe(string key,DateTimeOffset at,uint[] items,StorageStack[]? stacks)
+        {
+            if(!key.StartsWith("fc:",StringComparison.Ordinal) || at==default ||
+                latest.TryGetValue(key,out var prior) && prior.At>at)return;
+            if(stacks==null && items.Length==0)stacks=[];
+            if(stacks!=null && (stacks.Any(s=>s.Quantity<=0) ||
+                items.Any(i=>!stacks.Any(s=>s.ItemId==i))))stacks=null;
+            latest[key]=(at,stacks);
+        }
+
+        internal (int Count,int Expected,DateTimeOffset? Oldest,int[] Offers) Read(
+            string fc,bool enabled,int? mask,IReadOnlyDictionary<uint,ushort> parts)
+        {
+            int count=0,expected=0;
+            var offers=new int[41];
+            DateTimeOffset? oldest=null;
+            if(enabled)for(int tab=0;tab<5;tab++){
+                if(mask is int rights && (rights&(1<<tab))==0)continue;
+                expected++;
+                if(!latest.TryGetValue($"fc:{fc}:{20000+tab}",out var page) || page.Stacks==null)continue;
+                count++;
+                if(oldest==null || page.At<oldest)oldest=page.At;
+                foreach(var s in page.Stacks)
+                    if(!s.Hq && parts.TryGetValue(s.ItemId,out var id) && id is >0 and <=20)
+                        offers[id]=Math.Max(offers[id],s.Bound==true?2:1);
+            }
+            return (count,expected,oldest,offers);
+        }
+    }
+
+    internal static string Hold(P.Boat[] fleet,P.Rotation? plan,int cap,bool pending)
+    {
+        if(plan is not {Settings.Weekly:true})return "No weekly rotation";
+        if(!plan.Settings.ShareParts)return "Part sharing is off";
+        if(pending)return "Finish the open exchange or return the loan first";
+        if(fleet.Length!=4 || fleet.Any(b=>!P.Enabled(b)))return "Enable four submarines";
+        if(fleet.Any(b=>b.Registration==0) || !fleet.Select(b=>b.Slot).Order().SequenceEqual(new[]{0,1,2,3}))
+            return "Scan all four workshop slots";
+        if(fleet.Any(b=>b.Rank<P.Start))return $"Waiting for R{P.Start} · "+string.Join(", ",fleet.Where(b=>b.Rank<P.Start).Select(b=>$"#{b.Slot+1} R{b.Rank}"));
+        if(fleet.Any(b=>b.Rank>=cap))return $"R{cap} reached · no weekly part exchange";
+        if(!plan.Active || plan.Ready<2)return "Need two gil-ready builds and O + J unlocked";
+        if(!X.Pairs(plan.Settings.FirstPair).Any())return "Job rotation only · no fitted parts to share";
+        return "";
+    }
+
+    internal sealed record Pair(ushort[] Used,bool Blocked=false);
+    internal sealed record Summary(ushort[] Bags,ushort[] Chest,uint[] Missing,bool Blocked);
+    // Shark placeholders only break temporary cycles. They can never be
+    // mistaken for permanent upgrades in the optimizer's stock.
+    internal static int[] Probe(int[] offers)
+    {
+        var possible=offers.Select(p=>p>0?2:0).ToArray();
+        for(int i=1;i<=4;i++)if(possible[i]==0)possible[i]=1;
+        return possible;
+    }
+
+    internal static Pair Automatic(A.Request request)
+    {
+        var result=A.Find(request);
+        if(result.Blocked && request.Items.Spares is {} offers)
+            result=A.Find(request with{Items=request.Items with{Spares=Probe(offers)}});
+        return result.Pick is {} change?new(X.Temporary(change.Moves)):
+            new([],result.Blocked || result.Gil.Daily<=0 || result.Level.Daily<=0);
+    }
+
+    internal static Pair Classic(X.Option[] options,int receiver,int donor,ushort[] a,ushort[] b,
+        A.Stock stock,Func<int,ushort[],bool> legal,bool fit)
+    {
+        if(options.Length==0)return new([],!fit);
+        int changes=X.Indices(options[0].Mask).Count();
+        var offers=stock.Spares??new int[41];
+        int[]?[] pools=[null,offers,Probe(offers)];
+        foreach(var available in pools)
+            foreach(var option in options.TakeWhile(o=>X.Indices(o.Mask).Count()==changes)){
+                var moves=X.Moves(option,receiver,donor,a,b,id=>stock.Bags[id],legal,available);
+                if(moves.Length>0)return new(X.Temporary(moves));
+            }
+        return new([],true);
+    }
+
+    internal static Summary Summarize(IEnumerable<Pair> pairs,A.Stock stock)
+    {
+        var checks=pairs.ToArray();
+        var used=checks.SelectMany(p=>p.Used).Distinct().Order().ToArray();
+        var bags=used.Where(id=>stock.Bags[id]>0).ToArray();
+        var chest=used.Except(bags).Where(id=>stock.Spares?[id]>0).ToArray();
+        var missing=used.Except(bags).Except(chest).Select(id=>K.Basic[(id+1)%4]).Distinct().ToArray();
+        return new(bags,chest,missing,checks.Any(p=>p.Blocked));
+    }
+
+    internal sealed record Order(string Fc,string Owner,uint[] Items,bool Verified)
+    {
+        internal DeliveryItem[] Goal=>Items.Distinct().Order().Select(i=>new DeliveryItem(i,false,1)).ToArray();
+    }
+
+    internal static Dictionary<uint,int> Craft(IEnumerable<Order> selection,IReadOnlyDictionary<uint,int> available,
+        IEnumerable<(uint Id,int Quantity)> queue,int completed)
+    {
+        var need=selection.SelectMany(o=>o.Items.Select(id=>(o.Fc,Id:id))).Distinct().Select(i=>i.Id);
+        return P.Outstanding(need,available,queue,completed);
+    }
+
+    internal static DeliveryRoundStop[] Stops(IEnumerable<Order> selection,SubmarineDelivery.Contact[] contacts,
+        string carrier,bool estate)
+    {
+        var stops=new List<DeliveryRoundStop>();
+        var seen=new HashSet<string>();
+        foreach(var row in selection){
+            if(row.Owner==carrier)continue;
+            var member=contacts.FirstOrDefault(c=>c.Id==row.Owner);
+            if(member==null || !member.CanReceive(row.Fc) || !seen.Add(row.Fc) ||
+                row.Items.Length==0 || row.Items.Any(id=>!K.Basic.Contains(id)))
+                throw new InvalidOperationException("Review the spare parts and the FC operators.");
+            stops.Add(new(member.Id,row.Goal,estate && member.Floater));
+        }
+        return stops.ToArray();
+    }
+}

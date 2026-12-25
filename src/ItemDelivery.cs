@@ -62,6 +62,12 @@ public sealed partial class Plugin
         if(!config.SyncEnabled||config.PairingKey.Length!=64){ImGui.TextWrapped("Pair both clients with the same Journal first.");return;}
         if(itemTrade.DeliveryOwned)DrawDeliveryTradeStatus();
         if(deliveryRun.Length==0 && menuDelivery==null && Player.IsLoaded){
+            if(spareDraft is {} spares){
+                try{DrawSpareDelivery(spares);}
+                catch(InvalidOperationException e){deliveryNotice=e.Message;}
+                if(deliveryNotice.Length>0)ImGui.TextWrapped(deliveryNotice);
+                return;
+            }
             if(kitDraft==null && !DeliveryWriting && ImGui.SmallButton("Deliver submarine kits…"))OpenKitDelivery(false);
             if(kitDraft is {} draft){
                 ImGui.PushID("kitDelivery");

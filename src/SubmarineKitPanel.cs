@@ -144,7 +144,7 @@ public sealed partial class Plugin
             ImGui.TableNextColumn();
             plan=ImGui.Button("Add missing submarines…",new Vector2(-1,0));
             ImGui.TableNextColumn();
-            ImGui.BeginDisabled(!CanOpenKitDelivery);
+            ImGui.BeginDisabled(!CanOpenKitDelivery || spareDraft!=null);
             if(ImGui.Button("Add to Item Delivery…",new Vector2(-1,0)))OpenKitDelivery(true);
             ImGui.EndDisabled();
             ImGui.EndTable();
@@ -220,7 +220,7 @@ public sealed partial class Plugin
                     if(added)ImGui.CloseCurrentPopup();
                 }
                 ImGui.EndDisabled();
-                ImGui.BeginDisabled(!CanOpenKitDelivery || !selected.Any(s=>!s.Supplied));
+                ImGui.BeginDisabled(!CanOpenKitDelivery || spareDraft!=null || !selected.Any(s=>!s.Supplied));
                 if(ImGui.Button("Add selection to Item Delivery…",new Vector2(width,0))){
                     OpenKitDelivery(true);ImGui.CloseCurrentPopup();
                 }
