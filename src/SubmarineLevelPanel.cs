@@ -142,8 +142,8 @@ public sealed partial class Plugin
                 ImGui.TextWrapped($"{P.Code(kit)} · {best.Daily:N0} base XP/day · {best.Seconds/3600}h {best.Seconds/60%60:00}m · Speed {best.Build.Speed} · Range {best.Build.Range}");
                 ImGui.TextWrapped(string.Join(" → ",best.Route.Select(id=>Sector(id).Location.ToString())));
                 foreach(var other in normalSearch.Result.Where(p=>p!=best && (p.Build.Changes==0 || p.Build.Parts is [15,4,5,6] or [15,4,5,10]))){
-                    var label=other.Build.Changes==0?"equipped":other.Build.Changes+" changes";
-                    ImGui.TextWrapped($"{P.Code(other.Build.Parts)} · {other.Daily:N0} XP/day · {other.Daily/best.Daily:P1} of best · {label}");
+                    var fitSummary=other.Build.Changes==0?"equipped":other.Build.Changes+(other.Build.Changes==1?" change":" changes");
+                    ImGui.TextWrapped($"{P.Code(other.Build.Parts)} · {other.Daily:N0} XP/day · {other.Daily/best.Daily:P1} of best · {fitSummary}");
                 }
                 ImGui.TextWrapped("Up to five recorded stops. Unlocks and fuel can change the actual route. Selecting this set keeps it until you change it.");
                 if(ImGui.SmallButton("Use "+P.Code(kit)+" for both levelers"))SetLevelKit(fc,kit);
