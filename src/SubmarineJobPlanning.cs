@@ -38,15 +38,19 @@ public sealed partial class Plugin
             var level=new B.Level(s.Boat.Rank,rank.Capacity,rank.SpeedBonus,rank.RangeBonus,
                 rank.SurveillanceBonus,rank.RetrievalBonus,rank.FavorBonus);
             return new A.Vessel(s.Boat.Slot,level,s.Parts.ToArray(),
-                (sharedFits&(1<<s.Boat.Slot))==0 && WorkshopTarget(fc,s.Boat)!=null);
+                (sharedFits&(1<<s.Boat.Slot))==0 && WorkshopTarget(fc,s.Boat) is {} t && t.Rank<=s.Boat.Rank);
         }).ToArray();
         int leader=subs.Where(s=>(target.Mask&(1<<s.Slot))==0)
-            .OrderByDescending(s=>s.Rank.Rank).ThenBy(s=>s.Slot).First().Slot;
+            .OrderByDescending(s=>s.Rank.Rank).ThenBy(s=>s.Slot).FirstOrDefault()?.Slot??-1;
         var requests=new List<A.Request>();
         bool Unlocked(byte id)=>open.Contains(id);
         foreach(var (g,l) in target.Pairs){
-            bool seek=choice.OneUnlocker?l==leader:ships[l].Boat.Mode=="Level up + unlock";
-            uint rank=(uint)ships[l].Boat.Rank;
+            var solo=target.SoloOrders?.GetValueOrDefault(g);
+            var farmer=subs.First(s=>s.Slot==g);
+            var leveler=subs.First(s=>s.Slot==l);
+            bool seek=solo!=null?solo=="Level up + unlock":choice.OneUnlocker?l==leader:
+                ships.First(s=>s.Boat.Slot==l).Boat.Mode=="Level up + unlock";
+            uint rank=(uint)leveler.Rank.Rank;
             int slotStop=seek?V.SlotProgressStop(milestone,rank,Unlocked,id=>Sector(id).RankReq):0;
             var sites=new List<A.Site>();
             foreach(var s in DataManager.GetExcelSheet<SubmarineExploration>()){
@@ -59,7 +63,7 @@ public sealed partial class Plugin
                 sites.Add(new(s.RowId,s.Map.RowId,new(s.X,s.Y,s.Z),s.SurveyDistance,s.SurveyDurationmin,
                     s.RankReq,s.StartingPoint?0:s.ExpReward,priority));
             }
-            requests.Add(new(new(defs,sites.ToArray(),voyages.ToArray()),subs[g],subs[l],stock,choice.BestGil,seek));
+            requests.Add(new(new(defs,sites.ToArray(),voyages.ToArray()),farmer,leveler,stock,solo==null?choice.BestGil:solo==P.Best,seek){SoloOrder=solo});
         }
         return requests.ToArray();
     }
@@ -88,13 +92,13 @@ public sealed partial class Plugin
     }
     private void DrawJobComparison(string fc,RosterSub[] crew)
     {
-        ImGui.TextWrapped("Automatic · Compare both jobs on return. Keep the unlock path. After qualification, require a 1% combined gain with no loss to either job.");
+        ImGui.TextWrapped("Automatic · Compare EXP/day from R1 and gil/day for farmers from R77 on return. Keep the unlock path. Require a 1% gain without slowing either job.");
         ImGui.TextWrapped(config.AutoFitSubmarineUpgrades?
             "Uses equipped parts and bags"+(config.RestockSubmarinesFromChest?" plus accessible FC chest tabs.":"."):
             "Equipped parts only. Enable Fit completed upgrades before departure to include loose parts.");
         if(crew.Length!=4 || crew.FirstOrDefault()?.Rotation is not {Active:true,Work:not null} plan ||
             crew.Any(s=>!X.Valid(s.Parts))){
-            ImGui.TextWrapped("Enable four registered subs. Sharing starts with a gil-ready sub and a leveling partner, both R77+ and below cap.");
+            ImGui.TextWrapped("Individual comparisons work before a full rotation. Sharing needs four enabled subs and two R77+ partners below cap, including one gil-ready sub.");
             return;
         }
         var ships=crew.Select(s=>new ShiftSub(s.Row.Name,s.Boat,s.Parts,s.Row.Return)).ToArray();

@@ -14,6 +14,7 @@ public sealed class Configuration : IPluginConfiguration
 {
     public Dictionary<string,VentureBook> VentureBooks { get; set; } = [];
     public ulong FleetGatherResumeCharacter { get; set; }
+    public Dictionary<ulong,GatherStorageSettings> GatherStorage {get;set;}=[];
     public Dictionary<string,HouseRouteBook> HouseRouteBooks { get; set; } = new();
     public NamedDeliveryPlan[] DeliveryPlans { get; set; } = [];
     public void SaveDeliveryPlan(NamedDeliveryPlan plan) => DeliveryPlans=[..DeliveryPlans.Where(p=>
@@ -58,6 +59,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool EnableRetriever { get; set; }
     public bool EnableWorkshop { get; set; }
     public bool WorkshopDepositParts { get; set; }
+    public bool WorkshopRetainerOverflow { get; set; } = true;
     public int WorkshopChestTab { get; set; } = 1;
     public bool WorkshopWithdrawAndDeliver { get; set; }
     public bool WorkshopManualDelivery { get; set; }

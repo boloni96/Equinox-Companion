@@ -149,12 +149,16 @@ public sealed partial class Plugin
         if(run.Only!=null || run.FromOpenRoute || Handoff(run.Fc) is not {Weekly:true,ShareParts:true} settings ||
             !OwnFleetWorkshop() || !IsVoyagePanel(Targets.Target) || CurrentSharedCharacter()?.FcId!=run.Fc)return false;
         var crew=WorkshopShift(run.Fc);
-        if(crew.Length!=4 || crew.Any(s=>!P.Enabled(s.Boat) || !X.Valid(s.Parts) || !choices.Any(c=>SubmarineVoyagePolicy.IsVesselEntry(c,s.Name))))return false;
         var preference=LevelPreference(run.Fc);
+        bool auto=L.Automatic(preference);
+        if(!auto && (crew.Length!=4 || crew.Any(s=>!P.Enabled(s.Boat))))return false;
+        if(crew.Any(s=>!X.Valid(s.Parts) || P.Enabled(s.Boat) && !choices.Any(c=>SubmarineVoyagePolicy.IsVesselEntry(c,s.Name))))return false;
         var anchored=L.Anchor(settings,crew.Select(s=>s.Boat).ToArray(),CurrentSubCap(),preference,
             i=>crew[i].Parts,now.ToUnixTimeSeconds());
         if(anchored!=settings)SetHandoff(run.Fc,anchored);
-        var shift=P.PartShift(crew.Select(s=>s.Boat).ToArray(),anchored,CurrentSubCap(),now.ToUnixTimeSeconds());
+        var boats=crew.Select(s=>s.Boat).ToArray();
+        var shift=auto && config.AutoFitSubmarineUpgrades?P.JobShift(boats,anchored,CurrentSubCap(),now.ToUnixTimeSeconds()):
+            P.PartShift(boats,anchored,CurrentSubCap(),now.ToUnixTimeSeconds());
         if(shift==null)return false;
         if(!FleetBagsLoaded() || StorageOperationsPending())return true;
         long utc=now.ToUnixTimeSeconds();
@@ -258,7 +262,7 @@ public sealed partial class Plugin
         var b=crew.FirstOrDefault(s=>s.Boat.Slot==plan.Donor);
         bool Home(ShiftSub sub)=>sub.Return==0 || (sub.Return>0 && sub.Return<=now.ToUnixTimeSeconds() && run.Collected.Contains(sub.Name));
         if(a==null || a.Name!=plan.ReceiverName || a.Boat.Registration!=plan.ReceiverId || !P.Enabled(a.Boat) || !Home(a) ||
-            (plan.Refit ? b!=null || a.Boat.Rank<P.Start :
+            (plan.Refit ? b!=null || a.Boat.Rank<(plan.JobStamp!=null?1:P.Start) :
             crew.Length!=4 || crew.Any(s=>!P.Enabled(s.Boat)) || b==null || a==b ||
             b.Name!=plan.DonorName || b.Boat.Registration!=plan.DonorId || !Home(b))){
             Stop("Check the registered sub, return time and enabled orders.");return;

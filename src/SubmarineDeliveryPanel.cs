@@ -229,6 +229,9 @@ public sealed partial class Plugin
                 ImGui.TextWrapped(submarineDisplayCache.Error.Length!=0?submarineDisplayCache.Error:"Checking paired fleets…");return;
             }
             var prepared=config.WorkshopQueues.FirstOrDefault(q=>q.Character==draft.Owner)?.UpgradeBatches;
+            if(ImGui.Button("All submarine supplies · combined round…",new System.Numerics.Vector2(-1,0))){
+                OpenPreparedDelivery(prepared??[],true);return;
+            }
             if(prepared is {Length:>0}){
                 if(ImGui.Button("Prepared upgrades + spares…",new System.Numerics.Vector2(-1,0))){
                     OpenPreparedDelivery(prepared);return;
@@ -410,7 +413,7 @@ public sealed partial class Plugin
             leg.ToAccount!=planned.Receiver.Account || RoundAccount(leg.To)!=leg.ToAccount)
             throw new InvalidOperationException("Submarine recipient changed. Review this delivery.");
         // Spare deliveries go to an existing fleet. No new registration slot is required.
-        return shipment.Spares || RelayKitReady(leg,new(planned.Fc,planned.Slots));
+        return shipment.Spares && planned.Slots.Length==0 || RelayKitReady(leg,new(planned.Fc,planned.Slots));
     }
 
     private bool RelayKitReady(DeliveryLeg leg,DeliveryKitCheck planned)

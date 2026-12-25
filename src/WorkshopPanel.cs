@@ -108,6 +108,7 @@ public sealed partial class Plugin
         if(!Player.IsLoaded){ImGui.TextWrapped("Log in to view this character's queue.");return;}
         var q=WorkshopSaved();var total=q.Items.Sum(e=>e.Quantity);
         ImGui.TextUnformatted($"{q.Completed}/{total} collected · {Math.Max(0,total-q.Completed)} remaining");
+        DrawWorkshopEstimate(q);
         if(q.Completed>0){
             SameLineIfFits(ButtonWidth("Clear completed"));
             ImGui.BeginDisabled(WorkshopUiBusy);
@@ -147,9 +148,17 @@ public sealed partial class Plugin
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Review the whole remaining queue and withdraw its turn-ins from recorded retainer / FC chest sources before delivering. Smaller batches only when bag capacity requires it. Uses the Materials quality filter. Home world required.");
             var deposit=config.WorkshopDepositParts;if(ImGui.Checkbox("Entrust finished parts to FC chest",ref deposit)){config.WorkshopDepositParts=deposit;SaveConfiguration();}
             var tab=Math.Clamp(config.WorkshopChestTab,1,5)-1;
-            if(ImGui.Combo("Finished parts tab",ref tab,"Tab 1\0Tab 2\0Tab 3\0Tab 4\0Tab 5\0")){config.WorkshopChestTab=tab+1;SaveConfiguration();}
-            ImGui.TextWrapped("Materials use their recorded locations in this FC chest or your retainers; the route chooses an available source. Finished parts go only to the selected FC chest tab; full or restricted tabs stop the queue. Leftover materials stay in bags.");
+            if(ImGui.Combo("First FC tab",ref tab,"Tab 1\0Tab 2\0Tab 3\0Tab 4\0Tab 5\0")){config.WorkshopChestTab=tab+1;SaveConfiguration();}
+            var overflow=config.WorkshopRetainerOverflow;
+            if(ImGui.Checkbox("Use retainers when FC tabs are full",ref overflow)){config.WorkshopRetainerOverflow=overflow;SaveConfiguration();}
+            ImGui.TextWrapped("Finished submarine parts try your first tab, then every other tab with deposit and withdrawal rights. Overflow uses your own retainers. Materials stay in bags until needed.");
+            ImGui.TextWrapped("Start / resume puts new submarine kits first. Automatic frames checks originals and exchanges them at the supplier before modified projects. Keep completed rows until delivery.");
             ImGui.EndDisabled();
+            if(q.DepositInFlight>0 && q.PendingDeposit!=0 && !WorkshopUiBusy){
+                ImGui.TextWrapped("Unconfirmed transfer · "+SearchItemName(q.PendingDeposit)+". Check bags and storage before choosing.");
+                if(ImGui.SmallButton("I verified it was stored")){q.PendingDeposit=0;q.DepositInFlight=0;SaveConfiguration();}
+                if(ImGui.SmallButton("I verified it is still in bags")){q.DepositInFlight=0;SaveConfiguration();}
+            }
             var manual=config.WorkshopManualDelivery;
             if(ImGui.Checkbox("Complete turn-ins I click in game",ref manual)){config.WorkshopManualDelivery=manual;if(manual)config.EnableWorkshop=true;SaveConfiguration();if(!manual){if(workshopRunning&&workshopSingleDelivery)StopWorkshop("Manual assistance disabled.");else if(!workshopRunning)PauseWorkshop(false);}}
             ImGui.TextWrapped("Click a material in the game to deliver one full NQ or HQ set, including its confirmations. No queue required.");

@@ -31,6 +31,8 @@
 <ItemGroup><Compile Include="../src/WorkshopGatherList.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/HouseEntryPolicy.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/SubmarineJobOptimizer.cs" /></ItemGroup>
+<ItemGroup><Compile Include="../src/GatherStoragePolicy.cs" /></ItemGroup>
+<ItemGroup><Compile Include="../src/WorkshopEstimate.cs" /></ItemGroup>
 </Project>
 
 

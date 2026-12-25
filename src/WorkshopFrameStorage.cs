@@ -91,7 +91,9 @@ public sealed partial class Plugin
             if(addon!=null){CloseSellerAddon("FreeCompanyChest");return;}
             j.ChestOwned=false;
             // Fully covered by existing frames. No original will be needed.
-            if(scan && !j.Recycle && j.Demand.All(d=>RetrievalHeld(d.Recipe.Frame)+
+            if(j.Storage is {} stock){
+                if(stock.Done || stock.Deposit && !config.WorkshopRetainerOverflow)next=FrameStep.Finish;
+            }else if(scan && !j.Recycle && j.Demand.All(d=>RetrievalHeld(d.Recipe.Frame)+
                 j.Stock.Where(s=>s.Item==d.Recipe.Frame).Sum(s=>s.Quantity)>=d.Quantity))next=FrameStep.Plan;
             FrameStage(j,next,now);return;
         }
@@ -108,7 +110,7 @@ public sealed partial class Plugin
         if(!addon->IsReady || *((byte*)addon+0x4EC)!=0 || *((byte*)addon+0x4F4)!=0)return;
         if(!j.StageStarted){
             j.StageStarted=j.Opened=true;
-            for(uint tab=20000;tab<=20004;tab++)if(ChestAccess(tab)==3)j.Holders.Enqueue(tab);
+            foreach(var tab in WorkshopPartPlan.StorageTabs(j.Storage==null?1:config.WorkshopChestTab,ChestAccess))j.Holders.Enqueue(tab);
             BeginChestPage(now);
         }
         if(j.Holders.Count==0 || !scan && j.Pending==null && !j.Pulls.Any(p=>p.Holder==WorkshopFrames.Chest)){
@@ -119,14 +121,18 @@ public sealed partial class Plugin
         if(ChestAccess(page)!=3)throw new InvalidOperationException("FC chest tab permissions changed.");
         if(!ChestPageSelected(page,now) || !TryReadReadyCompanyChest(out var company,out var current,out var slots) ||
             current!=page || company!=j.Company || !FrameStable(j,slots))return;
-        if(scan)SurveyFrames(j,WorkshopFrames.Chest,slots);
+        if(j.Storage is {} work){
+            workshopStatus=(work.Deposit?"Storing finished part":"Collecting delivery stock")+" · FC tab "+(page-19999);
+            if(!MoveWorkshopStock(j,work,WorkshopFrames.Chest,slots,now))return;
+            if(work.Done)j.Closing=true;
+        }else if(scan)SurveyFrames(j,WorkshopFrames.Chest,slots);
         else if(!FrameTransfers(j,WorkshopFrames.Chest,slots,now))return;
         j.Holders.Dequeue();j.Sample=null;BeginChestPage(now);j.Deadline=now.AddMinutes(1);
     }
     private unsafe void TickFrameBell(FrameJob j,DateTimeOffset now)
     {
         bool scan=j.Step==FrameStep.SurveyBell,restore=j.Step==FrameStep.Restore;
-        var next=scan?FrameStep.Plan:restore?FrameStep.Finish:FrameStep.PullChest;
+        var next=j.Storage!=null?FrameStep.Finish:scan?FrameStep.Plan:restore?FrameStep.Finish:FrameStep.PullChest;
         if(!j.StageStarted && !scan && (restore?j.Parked.Count==0:j.Park.Count==0 && !j.Pulls.Any(p=>p.Holder>1))){
             FrameStage(j,next,now);return;
         }
@@ -171,7 +177,8 @@ public sealed partial class Plugin
             retrievalPort.Release();j.UsingPort=false;j.Closing=true;return;
         }
         var holder=j.Holders.Peek();
-        workshopStatus="Frames · "+(scan?"checking ":restore?"restoring protected copies from ":"withdrawing from ")+StorageRetainerName(holder);
+        workshopStatus=j.Storage is {} work?(work.Deposit?"Storing finished part on ":"Collecting from ")+StorageRetainerName(holder):
+            "Frames · "+(scan?"checking ":restore?"restoring protected copies from ":"withdrawing from ")+StorageRetainerName(holder);
         switch(j.RetainerStep){
             case 0:if(retrievalPort.Select(holder))j.RetainerStep=1;return;
             case 1:if(retrievalPort.OpenInventory(holder))j.RetainerStep=2;return;
@@ -179,7 +186,9 @@ public sealed partial class Plugin
                 if(!RetrieverActive(holder) || retrievalPort.Read(holder)==null)return;
                 var slots=Enumerable.Range(10000,7).SelectMany(i=>ReadChestContainer((uint)i)).ToArray();
                 if(!FrameStable(j,slots) || j.Pending==null && !CaptureRetainerBeforeClose())return;
-                if(scan){
+                if(j.Storage is {} job){
+                    if(!MoveWorkshopStock(j,job,holder,slots,now))return;
+                }else if(scan){
                     SurveyFrames(j,holder,slots);j.Room[holder]=slots.Count(s=>s.Item==0);
                 }else if(!FrameTransfers(j,holder,slots,now))return;
                 j.RetainerStep=3;return;
@@ -188,7 +197,9 @@ public sealed partial class Plugin
                 j.RetainerStep=4;return;
             case 4:
                 if(!retrievalPort.Close(holder))return;
-                j.Holders.Dequeue();j.RetainerStep=0;j.Sample=null;j.Deadline=now.AddMinutes(1);return;
+                j.Holders.Dequeue();
+                if(j.Storage?.Done==true)j.Holders.Clear();
+                j.RetainerStep=0;j.Sample=null;j.Deadline=now.AddMinutes(1);return;
         }
     }
 

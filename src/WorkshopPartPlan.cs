@@ -64,6 +64,35 @@ internal sealed class WorkshopPartPlan
         return parts;
     }
 
+    // Only the unfinished suffix is movable. Keep recipe metadata and
+    // materialize old batch receipts before separating any merged copies.
+    internal static bool Schedule(WorkshopQueueSave queue,Func<ushort,uint> item)
+    {
+        if(queue.PendingDeposit!=0 || queue.PendingCollection!=0 || queue.ReadyToCollect!=0 ||
+            queue.FrameBases!=0 || queue.Completed<0 || queue.Items.Length==0)return false;
+        var parts=Assignments(queue);
+        if(!parts.Skip(queue.Completed).Any(p=>p.Purpose==Use.Registration))return false;
+        var modified=Enumerable.Range(21,20).Select(i=>item((ushort)i)).Where(i=>i!=0).ToHashSet();
+        var copies=queue.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity))
+            .Select((e,i)=>e with{Quantity=1,Purpose=parts[i].Purpose}).ToArray();
+        int Stage(RetrievalEntry e)=>e.Purpose==Use.Registration?0:
+            queue.AutoFrames && modified.Contains(e.ItemId)?2:1;
+        var ordered=copies.Take(queue.Completed).Concat(copies.Skip(queue.Completed).OrderBy(Stage)).ToArray();
+        if(ordered.SequenceEqual(copies))return false;
+        var rows=new List<RetrievalEntry>();
+        foreach(var entry in ordered){
+            if(rows.Count>0 && (rows[^1] with{Quantity=1})==entry)
+                rows[^1]=rows[^1] with{Quantity=rows[^1].Quantity+1};
+            else rows.Add(entry);
+        }
+        queue.Items=rows.ToArray();
+        return true;
+    }
+
+    internal static uint[] StorageTabs(int preference,Func<uint,int> access)=>
+        Enumerable.Range(20000,5).Select(i=>(uint)i).Where(p=>access(p)==3)
+            .OrderByDescending(p=>p==19999+Math.Clamp(preference,1,5)).ToArray();
+
     internal static WorkshopPartPlan Read(WorkshopQueueSave queue,Func<ushort,uint> item)
     {
         var result=new WorkshopPartPlan();

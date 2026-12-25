@@ -94,6 +94,7 @@ public sealed partial class Plugin
         if(ImGui.SmallButton("Options…##OrganizerSettings"))ImGui.OpenPopup("OrganizerSettings");
         MarketHelp($"Gear-set protection: {(config.ProtectOrganizerGearSets?"on":"off")} · Sort after transfers: {(config.SortItemsAfterOrganizing?"on":"off")}");
         ImGui.SameLine();DrawGearStorageOptions();DrawGearStorageOptionsPopup();
+        DrawGatherStorage();
         if(ImGui.BeginPopup("OrganizerSettings")){
             DrawGearSetProtectionOption();
             var colors=config.CraftingColors;if(ImGui.Checkbox("Material availability colors",ref colors)){config.CraftingColors=colors;SaveConfiguration();}

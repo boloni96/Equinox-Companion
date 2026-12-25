@@ -17,9 +17,15 @@ internal static class SubmarineJobOptimizer
         // A loan can break a swap cycle, but it never expands the set of
         // permanent builds. Loose governs permanent fitting independently.
         internal int[]? Spares {get;init;}
+        internal int[]? ReservedBags {get;init;}
+        internal int Temporary(ushort id)=>Bags[id]+(ReservedBags?[id]??0);
         internal int Free(ushort id)=>Loose?Bags[id]+Chest[id]:0;
     }
-    internal sealed record Request(Chart Data,Vessel Gil,Vessel Level,Stock Items,bool Best,bool Unlock);
+    internal sealed record Request(Chart Data,Vessel Gil,Vessel Level,Stock Items,bool Best,bool Unlock)
+    {
+        internal string? SoloOrder {get;init;}
+        internal bool SoloGil=>SoloOrder is P.Best or P.OJ;
+    }
     internal sealed record Score(ushort[] Parts,string Route,double Daily,int Seconds,uint Goal=0);
     internal sealed record Change(Score BeforeGil,Score BeforeLevel,Score Gil,Score Level,
         VoyageFit[] Moves,ushort[] Withdraw,bool Linked)
@@ -202,14 +208,14 @@ internal static class SubmarineJobOptimizer
             if(x==u && y==v)continue;
             if(x==v && y==u){
                 linked=true;
-                if(stock.Bags[x]>0){
+                if(stock.Temporary(x)>0){
                     moves.Add(new(b.Slot,i,y,x));moves.Add(new(a.Slot,i,x,y));
-                }else if(stock.Bags[y]>0){
+                }else if(stock.Temporary(y)>0){
                     moves.Add(new(a.Slot,i,x,y));moves.Add(new(b.Slot,i,y,x));
                 }else{
                     ushort spare=(ushort)((i+2)%4+1);
                     for(;spare<=20;spare+=4){
-                        if(stock.Bags[spare]==0)continue;
+                        if(stock.Temporary(spare)==0)continue;
                         var temp=b.Parts.ToArray();temp[i]=spare;
                         if(Stats(q.Data,b.Rank,temp)!=null)break;
                     }
@@ -254,8 +260,41 @@ internal static class SubmarineJobOptimizer
         return new(beforeGil,beforeLevel,gil,level,moves.ToArray(),withdraw.ToArray(),linked);
     }
 
+    private static bool KeepsGoal(Request q,Score before,Score next)
+    {
+        if(before.Goal==0 || next.Goal==before.Goal)return true;
+        if(next.Goal==0)return false;
+        var a=q.Data.Sites.First(s=>s.Id==before.Goal);
+        var b=q.Data.Sites.First(s=>s.Id==next.Goal);
+        return b.Goal>a.Goal || b.Goal==a.Goal && b.XP>=a.XP;
+    }
+
+    private static Result Solo(Request q)
+    {
+        var v=q.Level;
+        var sets=Kits(q,v,v);
+        var scores=q.SoloGil?Farm(q,sets):Train(q,sets);
+        var before=scores.Find(s=>s.Parts.SequenceEqual(v.Parts))??new Score(v.Parts,"",0,0);
+        Change? best=null;
+        bool space=false;
+        foreach(var s in scores.OrderByDescending(s=>s.Daily)){
+            if(s.Daily<(best?.Gil.Daily??before.Daily*1.01))break;
+            if(!KeepsGoal(q,before,s))continue;
+            var moves=X.RefitMoves(v.Slot,v.Parts,s.Parts,p=>Stats(q.Data,v.Rank,p)!=null);
+            if(moves.Length==0)continue;
+            var take=moves.Where(m=>q.Items.Bags[m.To]==0).Select(m=>m.To).ToArray();
+            if(take.Length>q.Items.Room){space=true;continue;}
+            if(best==null || moves.Length<best.Moves.Length ||
+                moves.Length==best.Moves.Length && take.Length<best.Withdraw.Length)
+                best=new(before,before,s,s,moves,take,false);
+        }
+        return new(before,before,best,best!=null?"":space?"Free bag space for the upgrade.":
+            scores.Count==0?"No reachable route recorded.":"Keep equipped · no safe gain of at least 1%.");
+    }
+
     internal static Result Find(Request q)
     {
+        if(q.SoloOrder!=null)return Solo(q);
         var farm=Farm(q,Kits(q,q.Gil,q.Level)).OrderByDescending(k=>k.Daily).ToArray();
         var train=Train(q,Kits(q,q.Level,q.Gil)).OrderByDescending(k=>k.Daily).ToArray();
         Score Current(Score[] scores,Vessel v)=>Array.Find(scores,k=>k.Parts.SequenceEqual(v.Parts))??new(v.Parts,"",0,0);
@@ -270,12 +309,7 @@ internal static class SubmarineJobOptimizer
             foreach(var l in train){
                 if(a.Daily>0 && l.Daily<b.Daily || l.Daily*g.Daily<(best?.Value??minimum))break;
                 // Preserve the current unlock objective or open a higher-priority one.
-                if(b.Goal!=0 && l.Goal!=b.Goal){
-                    if(l.Goal==0)continue;
-                    var old=q.Data.Sites.First(s=>s.Id==b.Goal);
-                    var next=q.Data.Sites.First(s=>s.Id==l.Goal);
-                    if(next.Goal<old.Goal || next.Goal==old.Goal && next.XP<old.XP)continue;
-                }
+                if(!KeepsGoal(q,b,l))continue;
                 if(!Supply(q,g.Parts,l.Parts))continue;
                 var candidate=Arrange(q,a,b,g,l);
                 if(candidate==null){blocked=true;continue;}
@@ -300,7 +334,7 @@ internal static class SubmarineJobOptimizer
         for(int i=1;i<=4;i++)if(possible[i]==0)possible[i]=1;
         var probe=Find(q with{Items=q.Items with{Spares=possible,Room=Math.Max(4,q.Items.Room)}});
         if(probe.Pick==null)return result;
-        var needed=X.Temporary(probe.Pick.Moves).Where(id=>q.Items.Bags[id]==0).ToArray();
+        var needed=X.Temporary(probe.Pick.Moves).Where(id=>q.Items.Temporary(id)==0).ToArray();
         var missing=needed.Where(id=>q.Items.Spares[id]==0).ToArray();
         return result with{Missing=missing,Note=missing.Length>0?"Missing temporary parts.":
             $"Free {needed.Length} bag slots for temporary parts."};

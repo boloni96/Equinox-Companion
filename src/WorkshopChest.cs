@@ -12,6 +12,10 @@ public sealed partial class Plugin
     private void BeginWorkshopChest(DateTimeOffset now)
     {
         if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId){StopWorkshop("FC chest workflow requires your home world.");return;}
+        if(workshopActive is {PendingDeposit:>0} q && Enumerable.Range(1,40).Any(i=>WeeklyItem((ushort)i)==q.PendingDeposit)){
+            StartPartStorage(q,new(true,new(){{q.PendingDeposit,1}}),now);
+            return;
+        }
         workshopChestDeposit=true;
         workshopWithdrawalCharacter=Player.ContentId;workshopWithdrawalWorld=Player.CurrentWorld.RowId;workshopCombinedHouse=WorkshopHouse();
         workshopCombinedStage=4;workshopCombinedDeadline=now.AddMinutes(3);workshopChestInteraction=default;

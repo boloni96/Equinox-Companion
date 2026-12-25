@@ -58,6 +58,13 @@ internal sealed class GatheringHandoff
         if(now-quietSince.Value>=Settle){settling=false;Point=0;}
     }
 
+    // GBR can abandon a node that is still visible if its inventory fills.
+    // Only release that object once all gathering windows and actions are idle.
+    internal void FullInventoryStop(DateTimeOffset now)
+    {
+        if(Signals!=GatheringSignals.None || !pointPresent)return;
+        Point=0;pointPresent=false;quietSince=now;settling=true;
+    }
     internal void Paused(DateTimeOffset now)
     {
         // A node interaction may have already been sent to the server.

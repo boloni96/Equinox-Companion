@@ -249,7 +249,7 @@ public sealed partial class Plugin
             var depositBags=bags.Where(s=>!OrganizerGearProtected(s.Item)).ToArray();
             var withdrawSource=fleetChestTransfer && fleetRun?.Upgrades?.Jobs is {} shopping
                 ?chest.Where(s=>!shopping.Reserved.Contains((s.Container,s.Slot)) &&
-                    (s.Item==0 || fleetRun.Jobs.Available?.Contains(s)==true)).ToArray():chest;
+                    (s.Item==0 || fleetRun.Jobs.Available?.Contains(s)==true)).OrderBy(s=>s.CanDeposit).ToArray():chest;
             var next=chestMode switch{0=>ChestTransferPlanner.Withdraw(withdrawSource,bags,chestGoals,chestQuality),1=>ChestTransferPlanner.Duplicates(chest,depositBags,chestKeep,config.ChestDuplicatesIncludeCrystals,config.DuplicateDepositExclusions),3=>ChestTransferPlanner.Transfer(chest,destination,chestGoals.Keys.ToHashSet(),chestQuality),4=>ChestTransferPlanner.Send(depositBags,chest,chestGoals,chestQuality),_=>ChestTransferPlanner.Merge(chest)};
             if(next==null){
                 if(chestMode==3)chestUnmoved+=chest.Where(x=>chestGoals.ContainsKey(x.Item)&&RetainerRetrieval.AllowsQuality(x.Hq,chestQuality)).Sum(x=>x.Quantity);

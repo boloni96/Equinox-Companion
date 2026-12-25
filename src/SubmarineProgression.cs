@@ -109,6 +109,7 @@ internal static class SubmarineProgression
     // possible, with the third mature boat taking its turn at leveling.
     internal sealed record Shift(int Mask,(int Receiver,int Donor)[] Pairs)
     {
+        internal IReadOnlyDictionary<int,string>? SoloOrders {get;init;}
         internal bool Single=>Pairs.Length==1;
         internal bool InPair(int slot)=>Pairs.Any(p=>p.Receiver==slot || p.Donor==slot);
         internal string Label=>SubmarineExchange.Labels(Mask);
@@ -136,6 +137,29 @@ internal static class SubmarineProgression
         var donor=ready.FirstOrDefault(b=>!targets.Contains(b))??
             mature[(start+mature.Length-1)%mature.Length];
         return new(targets.Sum(b=>1<<b.Slot),[(receiver.Slot,donor.Slot)]);
+    }
+
+    // Live refits also cover boats outside this week's exchanges. Self pairs
+    // never borrow fitted components or change who has a gil assignment.
+    internal static Shift? JobShift(IReadOnlyList<Boat> fleet,Choice settings,int cap,long now)
+    {
+        if(!settings.Weekly || !settings.ShareParts || fleet.Any(b=>!KnownSlot(b)) ||
+            fleet.Select(b=>b.Slot).Distinct().Count()!=fleet.Count)return null;
+        var plan=PlanFleet(fleet,settings,cap,now);
+        var pairs=plan.Work?.Pairs.ToList()??[];
+        var orders=new Dictionary<int,string>();
+        int mask=plan.Work?.Mask??0;
+        foreach(var b in fleet.OrderBy(b=>b.Slot)){
+            if(!Enabled(b) || b.Rank<1 || plan.Work?.InPair(b.Slot)==true)continue;
+            string mode=plan.Order(b);
+            if(mode is Best or OJ){
+                if(b.Rank<Start)continue;
+                mask|=1<<b.Slot;
+            }else if(!Leveling(mode) || b.Rank>=cap)continue;
+            orders[b.Slot]=mode;
+            pairs.Add((b.Slot,b.Slot));
+        }
+        return pairs.Count==0?null:new(mask,pairs.ToArray()){SoloOrders=orders};
     }
 
     internal sealed record Rotation(Choice Settings,Hold Reason,int Participants,int Ready,int Capped,

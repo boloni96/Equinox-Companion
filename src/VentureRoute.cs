@@ -412,7 +412,7 @@ public sealed partial class Plugin
                 if(CurrentSharedCharacter() is {} idle && receiptRetry.GetValueOrDefault(idle.Id)<=now)
                     CheckPendingPurchase(idle,now);
             }
-            if(ventureWatcher.Length==0 || ventureRequest!=null || now<ventureCheck)return;
+            if(gatherStorageTrip!=null || ventureWatcher.Length==0 || ventureRequest!=null || now<ventureCheck)return;
             ventureCheck=now.AddSeconds(10);
             if(!ventureSynced){ventureWaiting="Waiting for Journal sync";return;}
             if(!Player.IsLoaded || CurrentSharedCharacter() is not {} logged ||

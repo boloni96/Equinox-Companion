@@ -109,6 +109,7 @@ public sealed class WorkshopQueueSave
     public int Completed {get;set;}
     public uint ReadyToCollect {get;set;}
     public uint PendingDeposit {get;set;}
+    public int DepositInFlight {get;set;}
     public uint PendingCollection {get;set;}
     public int CollectionBefore {get;set;}
 }
@@ -188,7 +189,7 @@ internal static class WorkshopPolicy
     internal static void Clear(WorkshopQueueSave queue,uint world,string house)
     {
         queue.FrameBases=0;queue.AutoFrames=false;queue.UpgradeBatches=[];
-        queue.Items=[];queue.Completed=0;queue.PendingCollection=0;queue.ReadyToCollect=0;queue.CollectionBefore=0;queue.PendingDeposit=0;
+        queue.Items=[];queue.Completed=0;queue.PendingCollection=0;queue.ReadyToCollect=0;queue.CollectionBefore=0;queue.PendingDeposit=0;queue.DepositInFlight=0;
         queue.World=world;queue.House=house;
     }
     internal static string NormalizePrompt(string text)=>string.Join(" ",text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));

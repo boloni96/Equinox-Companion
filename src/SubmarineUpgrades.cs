@@ -25,8 +25,13 @@ public sealed partial class Plugin
 
     private string AutoFitStatus(RosterSub sub)
     {
-        if(L.Automatic(LevelPreference(sub.Row.Fc)) && sub.Rotation?.Work?.InPair(sub.Boat.Slot)==true &&
-            WorkshopTarget(sub.Row.Fc,sub.Boat)==null)return "Auto · Compare on return";
+        if(L.Automatic(LevelPreference(sub.Row.Fc)) && sub.Rotation?.Settings is {Weekly:true,ShareParts:true} &&
+            config.AutoFitSubmarineUpgrades && P.Enabled(sub.Boat) &&
+            (WorkshopTarget(sub.Row.Fc,sub.Boat) is not {} target || target.Rank>sub.Boat.Rank)){
+            var order=sub.Rotation.Order(sub.Boat);
+            if(P.Leveling(order) && sub.Boat.Rank<CurrentSubCap())return "Auto · EXP/day on return";
+            if(order is P.Best or P.OJ && sub.Boat.Rank>=P.Start)return "Auto · gil/day on return";
+        }
         if(WorkshopTarget(sub.Row.Fc,sub.Boat) is not {Once:true} && LevelPreference(sub.Row.Fc) is {} pref && L.Training(sub.Rotation,sub.Boat,CurrentSubCap()))
             return LevelKitStatus(pref,sub.Parts);
         var rule=WorkshopTarget(sub.Row.Fc,sub.Boat);

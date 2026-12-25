@@ -41,6 +41,7 @@ public sealed partial class Plugin
         public string Shop="";
         public bool Travelling,UsingShard;
         public FrameDemand[] Batch=[];
+        public PartStorage? Storage;
     }
 
     private FrameJob? frameRun;
@@ -111,6 +112,12 @@ public sealed partial class Plugin
     {
         j.Step=step;j.Deadline=now.AddMinutes(step is FrameStep.Yard or FrameStep.Supplier or FrameStep.Return?6:2);
         j.StageStarted=j.Closing=j.Opened=false;j.RetainerStep=0;j.Sample=null;j.Holders.Clear();j.ActionAt=default;
+        if(j.Storage is {} storage){
+            workshopStatus=(storage.Deposit?"Storing workshop part":"Collecting delivery stock")+" · "+(step switch{
+                FrameStep.SurveyChest=>"checking FC tabs",FrameStep.SurveyBell=>"checking retainers",
+                FrameStep.Finish=>"checking receipts",_=>"preparing"});
+            return;
+        }
         workshopStatus=step switch{
             FrameStep.CloseCraft=>"Frames · checking loose stock",
             FrameStep.SurveyChest=>"Frames · checking FC chest permissions and stock",
@@ -143,7 +150,7 @@ public sealed partial class Plugin
     }
     private unsafe void TickFrameRun(FrameJob j,DateTimeOffset now)
     {
-        if(!config.EnableWorkshop || !config.EnableRetriever || !workshopRunning || (!j.Recycle && !j.Queue.AutoFrames) ||
+        if(!config.EnableWorkshop || !config.EnableRetriever || !workshopRunning || (j.Storage==null && !j.Recycle && !j.Queue.AutoFrames) ||
             now>j.Deadline || j.Pending!=null && now>j.PendingUntil)
             throw new InvalidOperationException("Stopped while "+workshopStatus+". Check the last action before resuming.");
         PauseWorkshop(true);
@@ -190,7 +197,10 @@ public sealed partial class Plugin
                         throw new InvalidOperationException("Mixed or missing originals · check "+ExchangeItemName(offer.Recipe.Normal));
                 }
                 FrameStage(j,FrameStep.Yard,now);break;
-            case FrameStep.Finish:FinishFrames(j,now);break;
+            case FrameStep.Finish:
+                if(j.Storage is {} stock)FinishPartStorage(j,stock,now);
+                else FinishFrames(j,now);
+                break;
             default:TickFrameSupplier(j,now);break;
         }
     }

@@ -1,0 +1,144 @@
+using Dalamud.Bindings.ImGui;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using D=EquinoxCompanion.SubmarineDelivery;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    // Uses the same ready-page and retainer identity checks as frame collection.
+    // Deposit quantities are deltas. Pickups are absolute targets of tradable NQ stock.
+    private sealed class PartStorage(bool deposit,Dictionary<uint,int> quantities)
+    {
+        internal readonly bool Deposit=deposit;
+        internal readonly Dictionary<uint,int> Goals=quantities;
+        internal int Confirmed;
+        internal bool Done;
+        internal string Last="";
+    }
+
+    private void StartPartStorage(WorkshopQueueSave q,PartStorage work,DateTimeOffset now)
+    {
+        if(!OwnFleetWorkshop() || FrameCompany()==0 || !Player.IsLoaded || q.Character!=Player.ContentId ||
+            Player.CurrentWorld.RowId!=Player.HomeWorld.RowId || frameRun!=null || FrameConflict())
+            throw new InvalidOperationException("Return to your FC workshop and finish other storage work first.");
+        if(work.Deposit && q.DepositInFlight!=0)
+            throw new InvalidOperationException("Check the previous part deposit under Workshop options before resuming.");
+        var j=new FrameJob(q,FrameCompany(),WorkshopHouse(),[]){Storage=work};
+        frameRun=j;workshopRunning=true;workshopActive=q;workshopSingleDelivery=false;
+        PauseWorkshop(true);
+        FrameStage(j,FrameStep.CloseCraft,now);
+    }
+
+    private unsafe bool MoveWorkshopStock(FrameJob j,PartStorage work,ulong holder,ChestStack[] slots,DateTimeOffset now)
+    {
+        if(holder>1 && !RetrieverActive(holder))throw new InvalidOperationException("The active retainer changed.");
+        var bags=FrameBags();
+        bool deposit=work.Deposit;
+        if(j.Pending is {} pending){
+            ChestStack At(ChestStack[] all,ChestStack slot)=>all.Single(s=>s.Container==slot.Container && s.Slot==slot.Slot);
+            var source=At(deposit?bags:slots,pending.Source);
+            var destination=At(deposit?slots:bags,pending.Destination);
+            if(!ChestTransferPlanner.Confirmed(pending,source,destination))return false;
+            if(!destination.CanDeposit)throw new InvalidOperationException("Unexpected binding on the transferred part. Check your inventory.");
+            j.Pending=null;j.Sample=null;j.Deadline=now.AddMinutes(2);
+            work.Confirmed+=pending.Quantity;
+            uint item=pending.Source.Item;
+            work.Last=holder==WorkshopFrames.Chest?"FC tab "+((deposit?destination:pending.Source).Container-19999):StorageRetainerName(holder);
+            if(deposit){
+                if(j.Queue.PendingDeposit!=item || j.Queue.DepositInFlight<=0)
+                    throw new InvalidOperationException("The workshop receipt changed. Check stored parts.");
+                j.Queue.PendingDeposit=0;j.Queue.DepositInFlight=0;work.Done=true;SaveConfiguration();
+            }
+            RecordTravelPrompt(deposit?"Stored workshop part":"Collected delivery stock",new{holder,work.Last,pending});
+            return false;
+        }
+        if(holder==WorkshopFrames.Chest){
+            liveChestRecords[(Player.ContentId,j.Company,j.World,slots[0].Container)]=(now,slots.Where(s=>s.Item!=0 && s.Quantity>0)
+                .Select(s=>new StorageStack(s.Item,s.Quantity,s.Hq,SearchItemName(s.Item))).ToArray());
+        }
+        if(work.Done)return true;
+        var tradable=bags.Where(s=>s.Item==0 || s.CanDeposit && !s.Hq).ToArray();
+        if(deposit && (!config.WorkshopDepositParts || j.Queue.PendingDeposit==0 ||
+            !work.Goals.ContainsKey(j.Queue.PendingDeposit) || !tradable.Any(s=>s.Item==j.Queue.PendingDeposit)))
+            throw new InvalidOperationException("The finished tradable part is missing. Review bags and the last transfer before resuming.");
+        if(!deposit && work.Goals.All(p=>tradable.Where(s=>s.Item==p.Key).Sum(s=>s.Quantity)>=p.Value)){
+            work.Done=true;return true;
+        }
+        var move=deposit?ChestTransferPlanner.Send(tradable,slots,work.Goals,RetrievalQuality.NqOnly):
+            ChestTransferPlanner.Withdraw(slots.Where(s=>s.CanDeposit).ToArray(),tradable,work.Goals,RetrievalQuality.NqOnly);
+        if(move==null)return true;
+        if(StorageOperationsPending())return false;
+        EnsureChestMove();
+        if(deposit){
+            j.Queue.DepositInFlight=tradable.Where(s=>s.Item==move.Source.Item).Sum(s=>s.Quantity);
+            SaveConfiguration();
+        }
+        j.Pending=move;j.PendingUntil=now.AddSeconds(15);
+        chestMove!(InventoryManager.Instance(),(InventoryType)move.Source.Container,(ushort)move.Source.Slot,
+            (InventoryType)move.Destination.Container,(ushort)move.Destination.Slot,move.Quantity);
+        return false;
+    }
+
+    private void FinishPartStorage(FrameJob j,PartStorage work,DateTimeOffset now)
+    {
+        if(j.Pending!=null)throw new InvalidOperationException("A storage transfer is still pending.");
+        frameRun=null;RequestStorageRefresh();
+        if(!work.Deposit){
+            var bags=FrameBags().Where(s=>s.CanDeposit && !s.Hq).ToArray();
+            var missing=work.Goals.Select(p=>(p.Key,Left:p.Value-bags.Where(s=>s.Item==p.Key).Sum(s=>s.Quantity)))
+                .Where(p=>p.Left>0).Select(p=>$"{p.Left} × {SearchItemName(p.Key)}").ToArray();
+            deliveryNotice=missing.Length==0?"Delivery stock collected. Review the live totals before starting.":
+                "Still missing from accessible storage · "+string.Join(", ",missing);
+            StopWorkshop(deliveryNotice);return;
+        }
+        if(!work.Done || j.Queue.PendingDeposit!=0)
+            throw new InvalidOperationException("No free space in accessible FC tabs or enabled retainers. The part is still in bags. Free space and resume.");
+        if(WorkshopPolicy.Next(j.Queue)==null){StopWorkshop("Queue complete · last part stored on "+work.Last);return;}
+        StartWorkshop(true,resumePrepared:true);
+    }
+
+    private bool WorkshopCargoBlocked()
+    {
+        var q=config.WorkshopQueues.FirstOrDefault(x=>x.Character==Player.ContentId);
+        if(q==null)return false;
+        if(q.PendingCollection!=0 || q.ReadyToCollect!=0 || q.PendingDeposit!=0 || q.FrameBases>0)return true;
+        if(WorkshopPolicy.Next(q)==null)return false;
+        var parts=Enumerable.Range(1,40).Select(i=>WeeklyItem((ushort)i)).ToHashSet();
+        return q.Items.SelectMany(e=>Enumerable.Repeat(e.ItemId,e.Quantity)).Skip(q.Completed).Any(parts.Contains);
+    }
+
+    private void DrawPartPickup(DeliveryItem[] missing)
+    {
+        if(missing.Length==0)return;
+        if(frameRun?.Storage!=null){ImGui.TextWrapped(workshopStatus);return;}
+        ImGui.BeginDisabled(WorkshopUiBusy || !CanOpenKitDelivery || !Player.IsLoaded);
+        if(ImGui.Button("Collect missing cargo · FC tabs + retainers")){
+            var queue=WorkshopSaved();
+            CheckFrameStart(queue,false);
+            if(queue.PendingDeposit!=0 || queue.PendingCollection!=0)
+                throw new InvalidOperationException("Finish the pending workshop receipt before picking up deliveries.");
+            var bags=FrameBags();
+            var goals=D.Sum(missing).ToDictionary(i=>i.ItemId,i=>i.Quantity+
+                bags.Where(s=>s.Item==i.ItemId && s.CanDeposit && !s.Hq).Sum(s=>s.Quantity));
+            int space=missing.Sum(i=>{
+                var rows=bags.Where(s=>s.Item==i.ItemId && s.CanDeposit && !s.Hq).ToArray();
+                int limit=Math.Max(1,(int)(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>()
+                    .GetRowOrDefault(i.ItemId)?.StackSize??1));
+                return (Math.Max(0,i.Quantity-rows.Sum(s=>s.Limit-s.Quantity))+limit-1)/limit;
+            });
+            if(bags.Count(s=>s.Item==0)<space)
+                throw new InvalidOperationException($"Need {space} free bag slots. Free space or select fewer FCs for this round.");
+            workshopQueueRun=false;
+            StartPartStorage(queue,new(false,goals),DateTimeOffset.UtcNow);
+        }
+        ImGui.EndDisabled();
+        if(ImGui.TreeNode("Recorded locations · verified again on pickup")){
+            foreach(var item in missing){
+                ImGui.TextWrapped($"{item.Quantity} × {SearchItemName(item.ItemId)}");
+                if(ImGui.IsItemHovered())ImGui.SetTooltip(WorkshopMaterialLocations(item.ItemId));
+            }
+            ImGui.TreePop();
+        }
+    }
+}

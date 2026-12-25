@@ -94,7 +94,7 @@ public sealed partial class Plugin
     private void UpdateGatheringHandoff(DateTimeOffset now)
     {
         if(fleetWatch==null && fleetTour==null && fleetRun==null && !VentureBusy && assignedLogin==null &&
-            config.FleetGatherResumeCharacter==0)
+            config.FleetGatherResumeCharacter==0 && gatherStorageTrip==null)
         {
             if(gatherHandoff.Owner!=0)gatherHandoff.Observe(0,0,now,GatheringSignals.None,0,false);
             return;
@@ -174,7 +174,7 @@ public sealed partial class Plugin
 
     private void RestoreFleetGathering(DateTimeOffset now)
     {
-        if (VentureBusy || config.FleetGatherResumeCharacter == 0 || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.OccupiedSummoningBell] || (gatheringPausedFor != null && gatheringPausedFor == fleetWatch) ||
+        if (gatherStorageTrip!=null || VentureBusy || config.FleetGatherResumeCharacter == 0 || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.OccupiedSummoningBell] || (gatheringPausedFor != null && gatheringPausedFor == fleetWatch) ||
             now < gatherRestoreCheck) return;
         gatherRestoreCheck = now.AddSeconds(3);
         if (!Player.IsLoaded || Player.ContentId != config.FleetGatherResumeCharacter || FollowTransitionBusy() ||

@@ -111,6 +111,7 @@ public sealed partial class Plugin
 
     private void TickFleetWatch(DateTimeOffset now)
     {
+        if(gatherStorageTrip!=null)return;
         RestoreFleetGathering(now);
         if (fleetWatch is not {} watch) return;
         if (watch.Pairing != config.PairingKey) { StopFleetWatch(); return; }
