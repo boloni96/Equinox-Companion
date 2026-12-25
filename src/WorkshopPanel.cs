@@ -24,7 +24,8 @@ public sealed partial class Plugin
         if(entries.Any(e=>retrievalCatalog==null||!retrievalCatalog.Projects.ContainsKey(e.ItemId)))throw new InvalidOperationException("Queue requires finished workshop projects, not their ingredient list. Add projects below.");
         // Preserve completed prefix and ordering when appending more copies.
         if(q.Items.Sum(e=>e.Quantity)+entries.Sum(e=>e.Quantity)>999)throw new InvalidOperationException("Queue is limited to 999 projects.");
-        q.Items=q.Items.Concat(entries).ToArray();SaveConfiguration();workshopPreparation=null;workshopPreparationNotice="";workshopNqWithdraw=[];workshopHqWithdraw=[];workshopStatus=$"Added {entries.Sum(e=>e.Quantity)} projects to the queue.";
+        q.Items=q.Items.Concat(entries).ToArray();SaveConfiguration();
+        ResetWorkshopGatherPreview();workshopArtisanPreview=null;workshopArtisanNotice="";workshopPreparation=null;workshopPreparationNotice="";workshopNqWithdraw=[];workshopHqWithdraw=[];workshopStatus=$"Added {entries.Sum(e=>e.Quantity)} projects to the queue.";
     }
     private void PrepareWorkshopMaterials(int maxProjects=int.MaxValue,bool currentPhaseOnly=false)
     {
@@ -202,6 +203,12 @@ public sealed partial class Plugin
                 var entry=q.Items[i];var done=Math.Clamp(q.Completed-previous,0,entry.Quantity);previous+=entry.Quantity;
                 var left=entry.Quantity-done;var minimum=WorkshopPolicy.MinimumRemaining(q,i);
                 ImGui.PushID(i);ImGui.TableNextRow();ImGui.TableNextColumn();DrawOrganizerItemName(entry.ItemId, entry.Name);if(ImGui.IsItemHovered())ImGui.SetTooltip("Left-click to copy · Right-click for item options");
+                if(entry.Purpose!=WorkshopPurpose.General){
+                    ImGui.SameLine();
+                    ImGui.TextDisabled(entry.Purpose switch{
+                        WorkshopPurpose.FrameOriginal=>"· Frame",WorkshopPurpose.Registration=>"· New sub",
+                        WorkshopPurpose.WeeklySpare=>"· Spare",_=>"· Upgrade"});
+                }
                 ImGui.TableNextColumn();ImGui.TextUnformatted(done.ToString());ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);
                 if(ImGui.InputInt("##Remaining",ref left,0,0,"%d",ImGuiInputTextFlags.EnterReturnsTrue)){edited=i;requested=Math.Max(minimum,left);}
                 if(ImGui.IsItemHovered())ImGui.SetTooltip("Remaining copies · type a quantity and press Enter. Completed copies are kept.");

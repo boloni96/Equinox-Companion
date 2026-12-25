@@ -237,9 +237,10 @@ public sealed partial class Plugin
     private Dictionary<uint,int> SpareCrafts(SpareReview review,WorkshopQueueSave queue)
     {
         var reserve=SpareReserve(review,roundLiveRecipient);
-        var available=K.Basic.ToDictionary(id=>id,id=>Math.Max(0,(roundStock?.GetValueOrDefault(new(id,false))??0)
-            -(reserve.FirstOrDefault(r=>r.ItemId==id)?.Quantity??0)));
+        var plan=WorkshopPartPlan.Read(queue,WeeklyItem);
+        var available=K.Basic.ToDictionary(id=>id,id=>plan.Loose(id,(roundStock?.GetValueOrDefault(new(id,false))??0)
+            -(reserve.FirstOrDefault(r=>r.ItemId==id)?.Quantity??0),WorkshopPurpose.WeeklySpare));
         return W.Craft(SelectedSpares(review).Select(r=>r.Order),available,
-            queue.Items.Select(i=>(i.ItemId,i.Quantity)),queue.Completed);
+            plan.Projects(WorkshopPurpose.WeeklySpare),0);
     }
 }

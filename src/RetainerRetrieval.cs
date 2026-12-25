@@ -3,7 +3,13 @@ namespace EquinoxCompanion;
 
 public enum RetrievalQuality { Any, NqOnly, HqOnly }
 public enum RetrievalMode { FinalItems, AllMaterials, CompletedItems, DirectIngredients }
-public sealed record RetrievalEntry(uint ItemId, string Name, int Quantity, uint RecipeId = 0, bool ReadyMaterial = false);
+public enum WorkshopPurpose { General, FrameOriginal, Registration, Upgrade, WeeklySpare }
+public sealed record RetrievalEntry(uint ItemId, string Name, int Quantity, uint RecipeId = 0, bool ReadyMaterial = false)
+{
+    // Old queues and ordinary retrieval lists have no workshop assignment.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public WorkshopPurpose Purpose {get;init;}
+}
 public sealed record RetrievalPreset(string Name, RetrievalEntry[] Items, int Multiplier = 1, bool IncludesSubcrafts = false, bool ArtisanPreset = false, RetrievalMode Mode = RetrievalMode.CompletedItems, Dictionary<uint,uint>? RecipeChoices = null, RetrievalQuality Quality = RetrievalQuality.Any, ulong DestinationRetainer = 0, uint[]? SendCategories = null, EntrustSelection? Entrust = null, string PlanId = "", int CategoryWithdrawQuantity = 1, int CategoryKeepQuantity = 0, bool? FilterPlanCategories = null);
 internal sealed record RetrievalRecipe(uint Id,uint ItemId,int Yield,RetrievalEntry[] Ingredients,string Job);
 internal sealed record RetrievalPreview(uint ItemId,string Name,int Required,int Held,int? Available,int RecordedAvailable=0)

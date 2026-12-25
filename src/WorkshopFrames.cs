@@ -138,9 +138,12 @@ internal static class WorkshopFrames
     {
         if(q.PendingCollection!=0 || q.ReadyToCollect!=0 || q.PendingDeposit!=0 || bases.Length==0 ||
             bases.Any(e=>e.Quantity<=0 || e.ItemId==0))throw new InvalidOperationException("Finish the current project before inserting frame bases.");
-        var pending=q.Items.SelectMany(e=>Enumerable.Repeat(e with{Quantity=1},e.Quantity)).Skip(q.Completed).ToList();
+        var assignments=WorkshopPartPlan.Assignments(q);
+        var pending=q.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity))
+            .Select((e,i)=>e with{Quantity=1,Purpose=assignments[i].Purpose}).Skip(q.Completed).ToList();
         foreach(var e in bases)for(int i=0;i<e.Quantity;i++){
-            int at=pending.FindIndex(p=>p.ItemId==e.ItemId);
+            int at=pending.FindIndex(p=>p.ItemId==e.ItemId &&
+                p.Purpose is WorkshopPurpose.General or WorkshopPurpose.FrameOriginal);
             if(at<0)break;
             pending.RemoveAt(at);
         }
@@ -150,7 +153,7 @@ internal static class WorkshopFrames
             completed.Add(e with{Quantity=Math.Min(left,e.Quantity)});
             left-=completed[^1].Quantity;
         }
-        var items=completed.Concat(bases).Concat(pending).ToArray();
+        var items=completed.Concat(bases.Select(e=>e with{Purpose=WorkshopPurpose.FrameOriginal})).Concat(pending).ToArray();
         if(left!=0 || items.Sum(e=>e.Quantity)>999)throw new InvalidOperationException("There is no queue room for the required normal parts.");
         q.Items=items;
         q.FrameBases=bases.Sum(e=>e.Quantity);

@@ -168,8 +168,24 @@ internal static class WeeklySparePlan
         return new(frames,bases,spares);
     }
 
+    // Typed frame projects cover only frames. Pending spares cover prior
+    // shipments first. Only the general pool may fill either gap.
+    internal static Budget AllocateParts(WorkshopPartPlan plan,FrameRecipe recipe,int upgrades,int tokens,
+        int stock,int tradable,int keep,int otherSpares,int needed)
+    {
+        uint item=recipe.Normal;
+        int pending=plan.Count(recipe.Modified,WorkshopPurpose.General)+plan.Count(recipe.Modified,WorkshopPurpose.Upgrade);
+        int originals=plan.Count(item,WorkshopPurpose.FrameOriginal);
+        int spares=plan.Count(item,WorkshopPurpose.WeeklySpare);
+        int reserved=keep+Math.Max(0,otherSpares-spares);
+        int outstanding=Math.Max(0,needed-Math.Max(0,spares-otherSpares));
+        var budget=Allocate(upgrades,pending,tokens+originals,plan.OutsideKits(item,stock),
+            plan.OutsideKits(item,tradable),plan.Count(item,WorkshopPurpose.General),reserved,outstanding);
+        return budget with{Frames=Math.Max(0,upgrades+pending-tokens)};
+    }
+
     internal static RetrievalEntry[] Batch(RetrievalEntry[] originals,RetrievalEntry[] spares,RetrievalEntry[] upgrades)=>
-        originals.Concat(spares).Concat(upgrades).GroupBy(e=>e.ItemId)
+        originals.Concat(spares).Concat(upgrades).GroupBy(e=>(e.ItemId,e.Purpose))
             .Select(g=>g.First() with{Quantity=g.Sum(e=>e.Quantity)}).ToArray();
 
     internal static ushort[] ReuseForTraining(WorkshopFitSelection[] fits)
@@ -209,8 +225,10 @@ internal static class WeeklySparePlan
     internal static Dictionary<uint,int> AvailableForReview(WorkshopQueueSave queue,
         WorkshopFitSelection[] selected,Dictionary<uint,int> stock,Func<ushort,uint> item)
     {
-        var available=Pending(queue);
-        foreach(var (id,n) in stock)available[id]=available.GetValueOrDefault(id)+n;
+        var plan=WorkshopPartPlan.Read(queue,item);
+        var available=plan.Projects(WorkshopPurpose.Upgrade).ToDictionary(p=>p.Item,p=>p.Count);
+        foreach(var (id,n) in stock)
+            available[id]=available.GetValueOrDefault(id)+plan.Loose(id,n,WorkshopPurpose.Upgrade);
         if(queue.UpgradeBatches.Length==0 || WorkshopPolicy.Next(queue)==null)return available;
         var prior=Latest(queue.UpgradeBatches).Where(f=>!selected.Any(s=>s.Fc==f.Fc && s.Slot==f.Slot)).ToArray();
         foreach(var id in Changes(prior).Select(item))available[id]=Math.Max(0,available.GetValueOrDefault(id)-1);

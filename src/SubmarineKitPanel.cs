@@ -114,8 +114,24 @@ public sealed partial class Plugin
         return slot==null?"":"\nSlot "+slot.Number+" · "+KitNote(slot);
     }
 
-    private static Dictionary<uint,int> KitDeficit(IEnumerable<Kits.Slot> slots,WorkshopQueueSave queue)=>
-        Kits.ToQueue(slots,queue.Items.Select(i=>(i.ItemId,i.Quantity)),queue.Completed);
+    private static Dictionary<uint,int> KitDeficit(IEnumerable<Kits.Slot> slots,WorkshopQueueSave queue,out string reserved)
+    {
+        var plan=WorkshopPartPlan.Read(queue,WeeklyItem);
+        var selection=slots.ToArray();
+        var missing=selection.SelectMany(s=>s.Missing).Distinct().ToArray();
+        var notes=new List<string>();
+        void Note(WorkshopPurpose purpose,string label)
+        {
+            var held=missing.Where(id=>plan.Count(id,purpose)>0)
+                .Select(id=>$"{plan.Count(id,purpose)} × {KitPart(id)}").ToArray();
+            if(held.Length>0)notes.Add(label+" · "+string.Join(", ",held));
+        }
+        Note(WorkshopPurpose.FrameOriginal,"Reserved for frames");
+        Note(WorkshopPurpose.WeeklySpare,"Weekly spares");
+        Note(WorkshopPurpose.Upgrade,"Upgrades");
+        reserved=string.Join("\n",notes);
+        return plan.MissingKits(selection);
+    }
 
     private bool DrawFirstKitOptions(SubmarineDisplayIndex index,HashSet<(string Fc,int Number)>? excluded=null)
     {
@@ -199,21 +215,22 @@ public sealed partial class Plugin
                 bool Included(Kits.Slot s)=>!workshopExcludedSlots.Contains((s.Fc,s.Number)) &&
                     (s.Holder!=null || !kitRecipients.ContainsKey((s.Fc,s.Number)));
                 var selected=slots.Where(Included).ToArray();
-                var items=KitDeficit(selected,queue);
+                var items=KitDeficit(selected,queue,out var reserved);
                 var credits=selected.Sum(x=>x.CreditsMissing);
                 ImGui.TextWrapped(items.Count==0?"No additional projects needed.":
                     string.Join(" · ",items.Select(i=>$"{i.Value} × {KitPart(i.Key)}")));
-                ImGui.TextWrapped($"{credits} Dive Credits still needed separately · unfinished queue entries already deducted.");
+                if(reserved.Length>0)ImGui.TextWrapped(reserved);
+                ImGui.TextWrapped($"{credits} Dive Credits still needed separately · available queued parts already deducted.");
                 if(retrievalCatalog==null)LoadRetrievalCatalog();
                 ImGui.BeginDisabled(WorkshopUiBusy || retrievalCatalog==null || items.Count==0);
                 if(ImGui.Button($"Add {items.Values.Sum()} missing parts",new Vector2(width,0))){
                     bool added=false;
                     RetrievalTry(()=>{
                         var refreshed=KnownKits(view.Index,true,planning:true).Where(Included);
-                        var latest=KitDeficit(refreshed,queue);
+                        var latest=KitDeficit(refreshed,queue,out _);
                         if(latest.Count!=items.Count || latest.Any(p=>items.GetValueOrDefault(p.Key)!=p.Value))
                             throw new InvalidOperationException("Inventory changed. Review the updated parts first.");
-                        var entries=latest.Select(i=>new RetrievalEntry(i.Key,retrievalCatalog!.Projects[i.Key].Name,i.Value)).ToArray();
+                        var entries=latest.Select(i=>new RetrievalEntry(i.Key,retrievalCatalog!.Projects[i.Key].Name,i.Value){Purpose=WorkshopPurpose.Registration}).ToArray();
                         AddWorkshopProjects(entries);
                         workshopView=2;workshopMaterialsOwner=Player.ContentId;workshopRetryAt=default;
                         workshopArtisanPreview=null;workshopArtisanNotice="";added=true;

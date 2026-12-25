@@ -148,7 +148,7 @@ public sealed partial class Plugin
         }
         var queue=WorkshopSaved();
         var crafts=SpareCrafts(review,queue);
-        ImGui.TextWrapped("After tradable bags and unfinished projects · "+(crafts.Count==0?"covered":
+        ImGui.TextWrapped("After tradable bags and available projects · "+(crafts.Count==0?"covered":
             string.Join(" · ",crafts.Select(p=>$"{p.Value} × {KitPart(p.Key)}"))));
         if(retrievalCatalog==null)LoadRetrievalCatalog();
         bool blocked=WorkshopUiBusy || fleetRun!=null || StorageOperationsPending() || deliveryRun.Length!=0;
@@ -161,7 +161,7 @@ public sealed partial class Plugin
             var fresh=SpareCrafts(review,queue);
             if(fresh.Count!=crafts.Count || fresh.Any(p=>crafts.GetValueOrDefault(p.Key)!=p.Value))
                 throw new InvalidOperationException("Available parts changed. Check the new quantities first.");
-            AddWorkshopProjects(fresh.Select(p=>new RetrievalEntry(p.Key,SearchItemName(p.Key),p.Value)).ToArray());
+            AddWorkshopProjects(fresh.Select(p=>new RetrievalEntry(p.Key,SearchItemName(p.Key),p.Value){Purpose=WorkshopPurpose.WeeklySpare}).ToArray());
             ProtectWeeklySpares(review);
             workshopView=2;workshopMaterialsOwner=Player.ContentId;workshopRetryAt=default;
             workshopArtisanPreview=null;workshopArtisanNotice="";

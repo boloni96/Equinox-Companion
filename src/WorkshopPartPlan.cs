@@ -1,0 +1,101 @@
+using Use=EquinoxCompanion.WorkshopPurpose;
+
+namespace EquinoxCompanion;
+
+// A project is a physical copy. An identical part can have several destinations
+// in one queue, so first classify copies, then subtract the completed prefix.
+internal sealed class WorkshopPartPlan
+{
+    private readonly Dictionary<(uint Item,Use Purpose),int> pending=[];
+    private readonly Dictionary<(uint Item,Use Purpose),int> completed=[];
+
+    internal int Count(uint item,Use purpose)=>pending.GetValueOrDefault((item,purpose));
+    internal int Finished(uint item,Use purpose)=>completed.GetValueOrDefault((item,purpose));
+
+    // Completed registration parts remain reserved while their receipts are
+    // in the queue. Unfinished kits must never lock up today's frame stock.
+    internal int OutsideKits(uint item,int stock)=>Math.Max(0,stock-Finished(item,Use.Registration));
+
+    internal int Loose(uint item,int stock,Use purpose)
+    {
+        int free=OutsideKits(item,stock)-Finished(item,Use.FrameOriginal);
+        if(purpose!=Use.WeeklySpare)free-=Finished(item,Use.WeeklySpare);
+        if(purpose!=Use.Upgrade)free-=Finished(item,Use.Upgrade);
+        return Math.Max(0,free);
+    }
+
+    internal IEnumerable<(uint Item,int Count)> Projects(Use purpose)=>pending
+        .Where(p=>p.Key.Purpose==Use.General || p.Key.Purpose==purpose)
+        .GroupBy(p=>p.Key.Item).Select(g=>(g.Key,g.Sum(p=>p.Value)));
+
+    internal Dictionary<uint,int> MissingKits(IEnumerable<SubmarineKits.Slot> slots)=>
+        SubmarineKits.ToQueue(slots,Projects(Use.Registration),0);
+
+    // .922 merged same-item originals, spares and upgrades into one row.
+    // Only recover a receipt when its actual batch is still in the queue.
+    // A cleared, edited or previously processed batch must not create copies.
+    private static void RecoverBatches(WorkshopQueueSave queue,(uint Item,Use Purpose)[] parts)
+    {
+        int end=parts.Length;
+        foreach(var batch in queue.UpgradeBatches.Reverse()){
+            var entries=batch.Originals.Select(e=>(Entry:e,Purpose:Use.FrameOriginal))
+                .Concat(batch.Spares.Select(e=>(Entry:e,Purpose:Use.WeeklySpare)))
+                .Concat(batch.Upgrades.Select(e=>(Entry:e,Purpose:Use.Upgrade))).ToArray();
+            if(entries.Length==0 || entries.Any(p=>p.Entry.Purpose!=Use.General) ||
+                entries.Sum(p=>p.Entry.Quantity)>end)continue;
+            var expected=entries.GroupBy(p=>p.Entry.ItemId).SelectMany(g=>g)
+                .SelectMany(p=>Enumerable.Repeat((Item:p.Entry.ItemId,p.Purpose),p.Entry.Quantity)).ToArray();
+            if(expected.Length==0)continue;
+            for(int start=end-expected.Length;start>=0;start--){
+                int i=0;
+                while(i<expected.Length && parts[start+i]==(expected[i].Item,Use.General))i++;
+                if(i!=expected.Length)continue;
+                expected.CopyTo(parts,start);
+                end=start;
+                break;
+            }
+        }
+    }
+
+    internal static (uint Item,Use Purpose)[] Assignments(WorkshopQueueSave queue)
+    {
+        var parts=queue.Items.SelectMany(e=>Enumerable.Repeat((Item:e.ItemId,e.Purpose),e.Quantity)).ToArray();
+        if(queue.UpgradeBatches.Length>0)RecoverBatches(queue,parts);
+        return parts;
+    }
+
+    internal static WorkshopPartPlan Read(WorkshopQueueSave queue,Func<ushort,uint> item)
+    {
+        var result=new WorkshopPartPlan();
+        if(queue.Items.Length==0)return result;
+        var parts=Assignments(queue);
+        int done=Math.Clamp(queue.Completed,0,parts.Length);
+        // Before saved receipts, the upgrade planner put the normal originals
+        // BEFORE their modified projects. Walk backwards so later kit additions
+        // remain available. Never assume more originals than modified demand.
+        var normalFor=new Dictionary<uint,uint>();
+        for(ushort id=1;id<=20;id++){
+            uint normal=item(id),modified=item((ushort)(id+20));
+            if(normal!=0 && modified!=0)normalFor[modified]=normal;
+        }
+        var needed=new Dictionary<uint,int>();
+        for(int i=parts.Length-1;i>=0;i--){
+            var (id,purpose)=parts[i];
+            if(i>=done && purpose==Use.General && normalFor.TryGetValue(id,out uint normal))
+                needed[normal]=needed.GetValueOrDefault(normal)+1;
+            if(purpose==Use.General && (needed.GetValueOrDefault(id)>0 ||
+                i>=done && i-done<queue.FrameBases))purpose=Use.FrameOriginal;
+            if(purpose==Use.FrameOriginal && needed.GetValueOrDefault(id)>0)needed[id]--;
+            var counts=i>=done?result.pending:result.completed;
+            counts[(id,purpose)]=counts.GetValueOrDefault((id,purpose))+1;
+        }
+        // Consumed originals do not reserve unrelated stock after the
+        // corresponding modified work has left the queue.
+        foreach(var (modified,normal) in normalFor){
+            int open=result.Count(modified,Use.General)+result.Count(modified,Use.Upgrade);
+            var key=(normal,Use.FrameOriginal);
+            if(result.completed.TryGetValue(key,out int n))result.completed[key]=Math.Min(n,open);
+        }
+        return result;
+    }
+}

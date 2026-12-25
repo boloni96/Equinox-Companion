@@ -42,6 +42,13 @@ public sealed partial class Plugin
             if(shipments?.GetValueOrDefault(fc) is {} same)local.ExceptWith(same);
         }
         var queue=config.WorkshopQueues.FirstOrDefault(q=>q.Character==owner);
+        if(queue!=null && queue.Completed>0){
+            var plan=WorkshopPartPlan.Read(queue,WeeklyItem);
+            foreach(var id in SubmarineKits.Items){
+                int kits=plan.Finished(id,WorkshopPurpose.Registration);
+                if(kits>0)outbound[id]=outbound.GetValueOrDefault(id)+kits;
+            }
+        }
         if(queue!=null && queue.UpgradeBatches.Length>0 && WorkshopPolicy.Next(queue)!=null){
             // Finished normal kits and their frame originals may share a recipe.
             // Protect every planned leveling copy while processing this queue.

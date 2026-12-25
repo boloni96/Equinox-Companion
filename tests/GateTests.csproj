@@ -26,6 +26,7 @@
 <ItemGroup><Compile Include="../src/SubmarineExchange.cs" /><Compile Include="../src/WeeklySparePlan.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/SubmarineLevelKits.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/WorkshopFrames.cs" /></ItemGroup>
+<ItemGroup><Compile Include="../src/WorkshopPartPlan.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/WorkshopGatherList.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/HouseEntryPolicy.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/SubmarineJobOptimizer.cs" /></ItemGroup>

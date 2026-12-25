@@ -231,7 +231,7 @@ internal static class WorkshopPolicy
         if(index<0)return false;
         var active=expanded[index];expanded.RemoveAt(index);expanded.Insert(queue.Completed,active);
         var packed=new List<RetrievalEntry>();
-        foreach(var e in expanded){if(packed.Count>0&&packed[^1].ItemId==e.ItemId&&packed[^1].RecipeId==e.RecipeId)packed[^1]=packed[^1] with{Quantity=packed[^1].Quantity+1};else packed.Add(e);}
+        foreach(var e in expanded){if(packed.Count>0&&packed[^1].ItemId==e.ItemId&&packed[^1].RecipeId==e.RecipeId&&packed[^1].Purpose==e.Purpose)packed[^1]=packed[^1] with{Quantity=packed[^1].Quantity+1};else packed.Add(e);}
         queue.Items=packed.ToArray();return true;
     }
     internal static int CompleteSets(int nq,int hq,int size)=>size>0?Math.Max(0,nq)/size+Math.Max(0,hq)/size:0;

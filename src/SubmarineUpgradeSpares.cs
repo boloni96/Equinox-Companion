@@ -110,7 +110,7 @@ public sealed partial class Plugin
     {
         frames=0;
         var bases=new Dictionary<uint,int>();
-        var pending=W.Pending(queue);
+        var plan=WorkshopPartPlan.Read(queue,WeeklyItem);
         var recipes=WorkshopFrameRecipes();
         var requests=upgradeSpares==null?Array.Empty<SpareResult>():SelectedSpares(upgradeSpares);
         var required=requests.SelectMany(r=>r.Need).GroupBy(id=>id).ToDictionary(g=>g.Key,g=>g.Count());
@@ -132,15 +132,16 @@ public sealed partial class Plugin
             int need=required.GetValueOrDefault(item);
             bool upgrade=modified.Contains(recipe.Modified);
             if(!upgrade && need==0)continue;
-            int pendingUpgrades=pending.GetValueOrDefault(recipe.Modified);
             int available=stock.GetValueOrDefault(item);
             int bound=RetrievalHeld(item,RetrievalQuality.Any,3)>0?1:0;
             int other=prior?.Count(p=>!selected.Contains(p.Key) && p.Value.Contains(item))??0;
-            int protect=other+(held.Local.Contains(item) && bound==0?1:0)+desired.Count(id=>id==item);
+            int normalFits=Math.Max(0,desired.Count(id=>id==item)-deficit.GetValueOrDefault(item)-
+                plan.Count(item,WorkshopPurpose.Upgrade));
+            int protect=(held.Local.Contains(item) && bound==0?1:0)+normalFits;
             int loose=Math.Max(0,available-bound);
             int tradable=roundStock?.GetValueOrDefault(new(item,false))??0;
-            var budget=W.Allocate(deficit.GetValueOrDefault(recipe.Modified),pendingUpgrades,
-                stock.GetValueOrDefault(recipe.Frame),loose,tradable,pending.GetValueOrDefault(item),protect,need);
+            var budget=W.AllocateParts(plan,recipe,deficit.GetValueOrDefault(recipe.Modified),
+                stock.GetValueOrDefault(recipe.Frame),loose,tradable,protect,other,need);
             // A spare-only review must not pull unrelated frame projects into the selection.
             if(upgrade && budget.Frames>0){
                 frames+=budget.Frames;

@@ -154,9 +154,10 @@ public sealed partial class Plugin
         var spares=new Dictionary<uint,int>();
         if(upgradeSpares is {} reviewed)AppendUpgradeSpares(reviewed,lines);
         var bases=UpgradeOriginals(queue,desired,stock,deficit,spares,lines,out int frames);
-        RetrievalEntry Entry(uint item,int count)=>new(item,retrievalCatalog.Projects[item].Name,count);
-        return new(lines.ToArray(),deficit.Select(p=>Entry(p.Key,p.Value)).ToArray(),
-            bases.Select(p=>Entry(p.Key,p.Value)).ToArray(),spares.Select(p=>Entry(p.Key,p.Value)).ToArray(),
+        RetrievalEntry[] Entries(Dictionary<uint,int> counts,WorkshopPurpose purpose)=>counts.Select(p=>
+            new RetrievalEntry(p.Key,retrievalCatalog.Projects[p.Key].Name,p.Value){Purpose=purpose}).ToArray();
+        return new(lines.ToArray(),Entries(deficit,WorkshopPurpose.Upgrade),
+            Entries(bases,WorkshopPurpose.FrameOriginal),Entries(spares,WorkshopPurpose.WeeklySpare),
             frames,!retrievalStockComplete,targets,fits.ToArray());
     }
 
