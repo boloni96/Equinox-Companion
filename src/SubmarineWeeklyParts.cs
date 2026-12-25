@@ -16,30 +16,37 @@ public sealed partial class Plugin
 
     private ExchangePreview? WeeklyPreview(FleetView view,RosterSub[] crew,long now)
     {
-        if(crew.FirstOrDefault()?.Rotation is not {Active:true,Capped:0} plan ||
-            !plan.Settings.Weekly || !plan.Settings.ShareParts || plan.Settings.FirstPair==0 ||
-            crew.Length!=4 || crew.Any(s=>s.Row.Rank<P.Start || s.Row.Rank>=CurrentSubCap()))return null;
+        if(crew.FirstOrDefault()?.Rotation is not {Active:true,Work:not null} plan ||
+            crew.Length!=4 || crew.Any(s=>!X.Valid(s.Parts)))return null;
         var fc=crew[0].Row.Fc;
-        int target=plan.Settings.Target(now);
-        if(L.Automatic(LevelPreference(fc)))return new($"Automatic · Gil {X.Labels(target)} this week · {X.Labels(15^target)} next week. {SpareSourceText()}",[]);
-        return exchangePreview.Get(RosterSubs(view),fc+"/"+target+"/"+config.RestockSubmarinesFromChest,Environment.TickCount64,()=>{
-            var schedule=$"Gil pair · {X.Labels(target)} this week · {X.Labels(15^target)} next week";
+        var fleet=crew.Select(s=>s.Boat).ToArray();
+        var current=P.PartShift(fleet,plan.Settings,CurrentSubCap(),now);
+        var next=P.PartShift(fleet,plan.Settings,CurrentSubCap(),now+P.Week);
+        if(current==null || next==null)return null;
+        string heading=$"Gil target · {current.Label} this week · {next.Label} next week";
+        if(current.Single){
+            var pair=current.Pairs[0];
+            heading+=$"\nSharing pair · #{pair.Receiver+1} and #{pair.Donor+1}. Only swap if needed.";
+        }
+        if(L.Automatic(LevelPreference(fc)))return new($"Automatic · {heading}\n{SpareSourceText()}",[]);
+        return exchangePreview.Get(RosterSubs(view),fc+"/"+current.Mask+"/"+config.RestockSubmarinesFromChest,Environment.TickCount64,()=>{
+            var schedule=heading;
             var hints=new Dictionary<int,string>();
             var spare=new HashSet<string>();
-            foreach(int mask in new[]{target,15^target}){
-                foreach(var (receiver,donor) in X.Pairs(mask)){
+            foreach(var shift in new[]{current,next}){
+                foreach(var (receiver,donor) in shift.Pairs){
                     var a=crew[receiver];var b=crew[donor];
                     if(!b.Boat.Fit)continue;
                     var swap=WeeklyOptions(new(a.Row.Name,a.Boat,a.Parts,a.Row.Return),new(b.Row.Name,b.Boat,b.Parts,b.Row.Return),LevelPreference(fc)).FirstOrDefault();
                     if(swap==null)continue;
-                    string when=mask==target?"On return":"Next week";
+                    string when=shift==current?"On return":"Next week";
                     hints[receiver]=$"{when} · {P.Code(swap.Receiver)} via {b.Row.Name}";
                     foreach(int index in X.Indices(swap.Mask))spare.Add(SearchItemName(WeeklyItem(a.Parts[index])));
                 }
             }
             if(spare.Count!=0)schedule+="\n"+SpareSourceText()+" One per component type, e.g. "+string.Join(", ",spare)+
                 ". The first sub waits for its partner. Without a spare, eligible subs keep farming.";
-            else if(plan.Ready==4)schedule+=" · No part changes needed";
+            else if(new[]{current,next}.All(s=>s.Pairs.All(p=>crew[p.Receiver].Boat.Fit)))schedule+=" · No part changes needed";
             else schedule+=" · No suitable exchange for the missing build";
             return new(schedule,hints);
         });
@@ -116,6 +123,18 @@ public sealed partial class Plugin
             return true;
         }
         if(SettleSpareLoans(run,now,step))return true;
+        // A shared R77 kit is assigned until the live panel confirms its first fit.
+        // Leave permanent targets and all saved voyage orders intact.
+        if(OwnFleetWorkshop() && IsVoyagePanel(Targets.Target) && CurrentSharedCharacter()?.FcId==run.Fc){
+            bool changed=false;
+            foreach(var sub in WorkshopShift(run.Fc)){
+                if(WorkshopTarget(run.Fc,sub.Boat) is not {Once:true} target || sub.Boat.Rank<target.Rank ||
+                    !sub.Parts.SequenceEqual(target.Parts))continue;
+                config.VoyageOrders[X.TargetKey(run.Fc,sub.Boat)]="Off";
+                changed=true;
+            }
+            if(changed)VoyageEdited();
+        }
         // Freeze the original gil pair before a refit changes who qualifies.
         if(run.Only==null && !run.FromOpenRoute && LevelPreference(run.Fc) is {} level &&
             Handoff(run.Fc) is {FirstPair:0} choice && OwnFleetWorkshop() && IsVoyagePanel(Targets.Target) &&
@@ -130,18 +149,18 @@ public sealed partial class Plugin
         if(run.Only!=null || run.FromOpenRoute || Handoff(run.Fc) is not {Weekly:true,ShareParts:true} settings ||
             !OwnFleetWorkshop() || !IsVoyagePanel(Targets.Target) || CurrentSharedCharacter()?.FcId!=run.Fc)return false;
         var crew=WorkshopShift(run.Fc);
-        if(crew.Length!=4 || crew.Any(s=>!P.Enabled(s.Boat) || s.Boat.Rank<P.Start || s.Boat.Rank>=CurrentSubCap() ||
-            !X.Valid(s.Parts) || !choices.Any(c=>SubmarineVoyagePolicy.IsVesselEntry(c,s.Name))))return false;
+        if(crew.Length!=4 || crew.Any(s=>!P.Enabled(s.Boat) || !X.Valid(s.Parts) || !choices.Any(c=>SubmarineVoyagePolicy.IsVesselEntry(c,s.Name))))return false;
         var preference=LevelPreference(run.Fc);
         var anchored=L.Anchor(settings,crew.Select(s=>s.Boat).ToArray(),CurrentSubCap(),preference,
             i=>crew[i].Parts,now.ToUnixTimeSeconds());
         if(anchored!=settings)SetHandoff(run.Fc,anchored);
-        if(anchored.FirstPair==0 || crew.Count(s=>s.Boat.Fit)<2)return false;
+        var shift=P.PartShift(crew.Select(s=>s.Boat).ToArray(),anchored,CurrentSubCap(),now.ToUnixTimeSeconds());
+        if(shift==null)return false;
         if(!FleetBagsLoaded() || StorageOperationsPending())return true;
         long utc=now.ToUnixTimeSeconds();
         if(crew.All(s=>s.Boat.Fit))weeklyPartNotes.Remove(run.Fc);
-        if(L.Automatic(preference))return PrepareJobParts(run,now,anchored,crew,step);
-        foreach(var (receiver,donor) in X.Pairs(anchored.Target(utc))){
+        if(L.Automatic(preference))return PrepareJobParts(run,now,anchored,shift,crew,step);
+        foreach(var (receiver,donor) in shift.Pairs){
             var a=crew[receiver];var b=crew[donor];
             int pairMask=(1<<receiver)|(1<<donor);
             if((run.SpareFailed&pairMask)!=0 || !b.Boat.Fit || run.Attempted.Contains(a.Name) || run.Attempted.Contains(b.Name) ||
@@ -160,7 +179,7 @@ public sealed partial class Plugin
             VoyageFit[]? TryMoves(int[]? offers)=>options.TakeWhile(o=>X.Indices(o.Mask).Count()==changes)
                 .Select(o=>X.Moves(o,receiver,donor,a.Parts,b.Parts,Held,Legal,offers)).FirstOrDefault(m=>m.Length>0);
             var moves=TryMoves(null);
-            var stamp=JobStamp(run.Fc,crew,anchored,anchored.Target(utc));
+            var stamp=JobStamp(run.Fc,crew,anchored,shift.Mask);
             if(moves==null && !run.Jobs.Scanned && config.RestockSubmarinesFromChest){
                 run.Jobs.Scanned=true;
                 run.Upgrades=new([]){SpareStamp=stamp};
@@ -192,7 +211,7 @@ public sealed partial class Plugin
             if(latest>0){
                 run.Attempted.Add(early.Name);
                 weeklyReturns[(run.Fc,early.Name)]=(early.Return,latest,other.Name,anchored.WeeklyFrom,
-                    LevelSetting(run.Fc),anchored.Target(utc));
+                    LevelSetting(run.Fc),anchored.WaitKey(utc));
                 LogVoyage(early.Name,$"2+2 · Waiting for {other.Name} until {DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(latest))} to share parts");
                 continue;
             }
@@ -307,7 +326,8 @@ public sealed partial class Plugin
         }
         if(plan.JobStamp==null && !plan.Refit && index==0 && b!=null){
             var current=Handoff(run.Fc);
-            if(current==null || !X.Pairs(current.Value.Target(now.ToUnixTimeSeconds())).Contains((plan.Receiver,plan.Donor)) ||
+            if(current==null || P.PartShift(crew.Select(s=>s.Boat).ToArray(),current.Value,CurrentSubCap(),
+                now.ToUnixTimeSeconds()) is not {} work || !work.Pairs.Contains((plan.Receiver,plan.Donor)) ||
                 !WeeklyOptions(a,b,LevelPreference(run.Fc),true).Any(o=>X.Moves(o,plan.Receiver,plan.Donor,
                     a.Parts,b.Parts,WeeklyHeld,(slot,set)=>CanFitWeekly(slot==plan.Receiver?a.Boat.Rank:b.Boat.Rank,set))
                     .SequenceEqual(plan.Moves))){

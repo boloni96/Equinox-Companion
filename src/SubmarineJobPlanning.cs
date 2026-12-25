@@ -14,8 +14,8 @@ public sealed partial class Plugin
 {
     // Capture the same gates, sector graph and rank bonuses as the dispatch planner.
     // Only immutable numbers are sent to the background comparison.
-    private A.Request[] JobRequests(string fc,ShiftSub[] ships,P.Choice choice,int target,
-        HashSet<int> open,byte milestone,A.Stock stock)
+    private A.Request[] JobRequests(string fc,ShiftSub[] ships,P.Choice choice,P.Shift target,
+        HashSet<int> open,byte milestone,A.Stock stock,int sharedFits=0)
     {
         LoadFleetLoot();
         var parts=DataManager.GetExcelSheet<SubmarinePart>();
@@ -37,13 +37,14 @@ public sealed partial class Plugin
             var rank=ranks.GetRow((uint)s.Boat.Rank);
             var level=new B.Level(s.Boat.Rank,rank.Capacity,rank.SpeedBonus,rank.RangeBonus,
                 rank.SurveillanceBonus,rank.RetrievalBonus,rank.FavorBonus);
-            return new A.Vessel(s.Boat.Slot,level,s.Parts.ToArray(),WorkshopTarget(fc,s.Boat)!=null);
+            return new A.Vessel(s.Boat.Slot,level,s.Parts.ToArray(),
+                (sharedFits&(1<<s.Boat.Slot))==0 && WorkshopTarget(fc,s.Boat)!=null);
         }).ToArray();
-        int leader=subs.Where(s=>(target&(1<<s.Slot))==0)
+        int leader=subs.Where(s=>(target.Mask&(1<<s.Slot))==0)
             .OrderByDescending(s=>s.Rank.Rank).ThenBy(s=>s.Slot).First().Slot;
         var requests=new List<A.Request>();
         bool Unlocked(byte id)=>open.Contains(id);
-        foreach(var (g,l) in X.Pairs(target)){
+        foreach(var (g,l) in target.Pairs){
             bool seek=choice.OneUnlocker?l==leader:ships[l].Boat.Mode=="Level up + unlock";
             uint rank=(uint)ships[l].Boat.Rank;
             int slotStop=seek?V.SlotProgressStop(milestone,rank,Unlocked,id=>Sector(id).RankReq):0;
@@ -76,13 +77,14 @@ public sealed partial class Plugin
 
     private string jobPreviewKey="";
     private Task<A.Result[]>? jobPreview;
-    private A.Request[] JobPreviewRequests(string fc,ShiftSub[] ships,P.Choice settings,int target,HashSet<int> sectors)
+    private A.Request[] JobPreviewRequests(string fc,ShiftSub[] ships,P.Choice settings,long now,HashSet<int> sectors)
     {
         var spares=new int[41];
         for(int i=1;i<=4;i++)spares[i]=1;
         var stock=new A.Stock(spares,new int[41],0,false);
-        return JobRequests(fc,ships,settings,target,sectors,0,stock)
-            .Concat(JobRequests(fc,ships,settings,15^target,sectors,0,stock)).ToArray();
+        var fleet=ships.Select(s=>s.Boat).ToArray();
+        return new[]{now,now+P.Week}.Select(time=>P.PartShift(fleet,settings,CurrentSubCap(),time))
+            .OfType<P.Shift>().SelectMany(shift=>JobRequests(fc,ships,settings,shift,sectors,0,stock)).ToArray();
     }
     private void DrawJobComparison(string fc,RosterSub[] crew)
     {
@@ -90,19 +92,23 @@ public sealed partial class Plugin
         ImGui.TextWrapped(config.AutoFitSubmarineUpgrades?
             "Uses equipped parts and bags"+(config.RestockSubmarinesFromChest?" plus accessible FC chest tabs.":"."):
             "Equipped parts only. Enable Fit completed upgrades before departure to include loose parts.");
-        if(crew.Length!=4 || crew.FirstOrDefault()?.Rotation is not {Active:true,Capped:0,Settings.FirstPair:>0} plan ||
-            crew.Any(s=>s.Boat.Rank<P.Start || s.Boat.Rank>=CurrentSubCap() || !X.Valid(s.Parts))){
-            ImGui.TextWrapped("Needs four enabled R77+ subs below cap, two gil-ready builds and a workshop scan.");
+        if(crew.Length!=4 || crew.FirstOrDefault()?.Rotation is not {Active:true,Work:not null} plan ||
+            crew.Any(s=>!X.Valid(s.Parts))){
+            ImGui.TextWrapped("Enable four registered subs. Sharing starts with a gil-ready sub and a leveling partner, both R77+ and below cap.");
             return;
         }
         var ships=crew.Select(s=>new ShiftSub(s.Row.Name,s.Boat,s.Parts,s.Row.Return)).ToArray();
         var sectors=crew[0].Sectors.ToHashSet();
-        int target=plan.Settings.Target(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        string key=JobStamp(fc,ships,plan.Settings,target)+"|"+string.Join(",",sectors.Order());
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var fleet=ships.Select(s=>s.Boat).ToArray();
+        var current=P.PartShift(fleet,plan.Settings,CurrentSubCap(),now);
+        var next=P.PartShift(fleet,plan.Settings,CurrentSubCap(),now+P.Week);
+        if(current==null || next==null)return;
+        string key=JobStamp(fc,ships,plan.Settings,current.Mask)+"|"+string.Join(",",sectors.Order());
         bool busy=jobPreview is {IsCompleted:false};
         ImGui.BeginDisabled(busy);
         if(ImGui.SmallButton(busy?"Comparing shifts…":"Compare both shifts")){
-            var requests=JobPreviewRequests(fc,ships,plan.Settings,target,sectors);
+            var requests=JobPreviewRequests(fc,ships,plan.Settings,now,sectors);
             jobPreviewKey=key;
             jobPreview=Task.Run(()=>requests.Select(A.Find).ToArray());
         }
@@ -112,10 +118,10 @@ public sealed partial class Plugin
         if(!jobPreview.IsCompletedSuccessfully)return;
         ImGui.TextWrapped("Each shift starts from today's fitted parts and recorded sectors. Assumes temporary spares. Live dispatch checks stock and actual unlocks.");
         int index=0;
-        foreach(int mask in new[]{target,15^target}){
+        foreach(var shift in new[]{current,next}){
             ImGui.Separator();
-            ImGui.TextUnformatted((mask==target?"This week":"Next week")+" · Gil "+X.Labels(mask));
-            foreach(var (g,l) in X.Pairs(mask)){
+            ImGui.TextUnformatted((shift==current?"This week":"Next week")+" · Gil target "+shift.Label);
+            foreach(var (g,l) in shift.Pairs){
                 var result=jobPreview.Result[index++];
                 var change=result.Pick;
                 var exp=change?.Level??result.Level;

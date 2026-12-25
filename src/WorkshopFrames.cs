@@ -6,7 +6,8 @@ internal sealed record FrameRecipe(uint Normal,uint Frame,uint Modified);
 internal sealed record FrameDemand(FrameRecipe Recipe,int Quantity);
 internal sealed record FrameStock(ulong Holder,uint Item,int Quantity,bool Bound=false);
 internal sealed record FramePull(ulong Holder,uint Item,int Quantity,bool Bound);
-internal sealed record FrameCost(FrameRecipe Recipe,int Quantity,bool Bound,int KeepBound=0);
+internal sealed record FrameCost(FrameRecipe Recipe,int Quantity,bool Bound,int KeepBound=0,int KeepPlain=0);
+internal sealed record FrameReserve(HashSet<uint> Local,Dictionary<uint,int> Outbound);
 internal sealed record FrameAllocation(FramePull[] Pulls,FrameCost[] Trades,FrameCost[] Missing,
     Dictionary<uint,int> Park,bool AnotherPass);
 
@@ -21,13 +22,31 @@ internal static class WorkshopFrames
 
     // One loose bound copy per exact normal part, across all surveyed holders.
     // Leave it in the company chest first so another operator can borrow it.
-    internal static FrameStock[] Spendable(FrameStock[] surveyed)
+    internal static FrameStock[] Spendable(FrameStock[] surveyed,FrameReserve? reserve=null)
     {
         var stock=surveyed.ToArray();
         foreach(var g in Enumerable.Range(0,stock.Length).Where(i=>stock[i].Bound && stock[i].Quantity>0)
             .GroupBy(i=>stock[i].Item)){
-            int i=g.OrderBy(n=>stock[n].Holder==Chest?0:stock[n].Holder==Bags?2:1).First();
+            int i=g.OrderBy(n=>stock[n].Holder==Chest?0:
+                (stock[n].Holder==Bags)==(reserve?.Local.Contains(g.Key)==true)?1:2).First();
             stock[i]=stock[i] with{Quantity=stock[i].Quantity-1};
+        }
+        if(reserve==null)return stock;
+        // A loose local bound copy can do both jobs. A bound retainer copy
+        // cannot be borrowed at dispatch. Remote deliveries require tradables.
+        foreach(uint item in reserve.Local.Union(reserve.Outbound.Keys)){
+            var copies=Enumerable.Range(0,stock.Length).Where(i=>stock[i].Item==item && !stock[i].Bound && stock[i].Quantity>0).ToArray();
+            if(reserve.Local.Contains(item) && !surveyed.Any(s=>s.Item==item && s.Bound && s.Quantity>0 && s.Holder<=Chest)){
+                int slot=copies.Where(i=>stock[i].Holder<=Chest).OrderByDescending(i=>stock[i].Holder).FirstOrDefault(-1);
+                if(slot>=0)stock[slot]=stock[slot] with{Quantity=stock[slot].Quantity-1};
+            }
+            int left=reserve.Outbound.GetValueOrDefault(item);
+            foreach(var i in copies.OrderBy(i=>stock[i].Holder==Bags?0:stock[i].Holder==Chest?2:1)){
+                if(left<=0)break;
+                int count=Math.Min(left,stock[i].Quantity);
+                stock[i]=stock[i] with{Quantity=stock[i].Quantity-count};
+                left-=count;
+            }
         }
         return stock;
     }
@@ -35,13 +54,13 @@ internal static class WorkshopFrames
     // Never rely on the order in which a shop consumes identical item IDs.
     // Offer only one binding class per item per visit. Surplus saleable copies
     // stay on the owner's retainer until the bound exchanges are confirmed.
-    internal static FrameAllocation Allocate(FrameDemand[] demand,FrameStock[] stock,bool convertOnly,bool boundOnly)
+    internal static FrameAllocation Allocate(FrameDemand[] demand,FrameStock[] stock,bool convertOnly,bool boundOnly,FrameReserve? reserve=null)
     {
         if(demand.Length==0 || demand.Any(d=>!Valid(d.Recipe)||d.Quantity is <=0 or >999) ||
             demand.SelectMany(d=>new[]{d.Recipe.Frame,d.Recipe.Normal,d.Recipe.Modified}).Distinct().Count()!=3*demand.Length ||
             stock.Any(s=>s.Quantity<0))throw new ArgumentException("Check frame recipes and quantities.");
         var surveyed=stock;
-        stock=Spendable(surveyed);
+        stock=Spendable(surveyed,reserve);
         var pulls=new List<FramePull>();var trades=new List<FrameCost>();var missing=new List<FrameCost>();
         var park=new Dictionary<uint,int>();bool again=false;
         int Take(uint item,int wanted,bool bound){
@@ -63,11 +82,13 @@ internal static class WorkshopFrames
             if(needed==0)continue;
             int LooseBound(FrameStock[] source)=>source.Where(s=>s.Holder==Bags && s.Bound && s.Item==r.Normal).Sum(s=>s.Quantity);
             int keep=LooseBound(surveyed)-LooseBound(stock);
+            int LoosePlain(FrameStock[] source)=>source.Where(s=>s.Holder==Bags && !s.Bound && s.Item==r.Normal).Sum(s=>s.Quantity);
+            int keepPlain=LoosePlain(surveyed)-LoosePlain(stock);
             int bound=Take(r.Normal,needed,true);
             var plain=stock.Where(s=>s.Item==r.Normal && !s.Bound).Sum(s=>s.Quantity);
             if(bound>0){
                 trades.Add(new(r,bound,true,keep));
-                int loose=stock.Where(s=>s.Item==r.Normal && !s.Bound && s.Holder==Bags).Sum(s=>s.Quantity);
+                int loose=LoosePlain(surveyed);
                 if(loose>0)park[r.Normal]=loose;
                 needed-=bound;
                 if(!boundOnly && needed>0 && plain>0){
@@ -77,7 +98,7 @@ internal static class WorkshopFrames
             }else if(!boundOnly){
                 int count=Take(r.Normal,needed,false);
                 if(count>0){
-                    trades.Add(new(r,count,false));
+                    trades.Add(new(r,count,false,KeepPlain:keepPlain));
                     // A protected bound part must never share a shop selection
                     // with a saleable copy. Park it and retrieve it after the trip.
                     if(keep>0)park[r.Normal]=keep;
@@ -90,7 +111,7 @@ internal static class WorkshopFrames
     }
 
     internal static bool Isolated(FrameCost offer,int normal,int bound)=>
-        offer.Quantity>0 && normal>=offer.Quantity+offer.KeepBound && (offer.Bound?bound==normal:bound==0);
+        offer.Quantity>0 && normal>=offer.Quantity+offer.KeepBound+offer.KeepPlain && (offer.Bound?bound==normal:bound==0);
     internal static bool BoundInBags(FrameDemand[] demand,IReadOnlyDictionary<uint,int> received,
         Func<uint,(int Total,int Bound)> held)=>demand.Length>0 && demand.All(d=>{
             int need=d.Quantity-received.GetValueOrDefault(d.Recipe.Modified);

@@ -64,11 +64,11 @@ public sealed partial class Plugin
             var label=$"{fleet.Company} · {fleet.World} · {fleet.Master} · {fleet.Person} / {fleet.Account}";
             report.Capture(group,label,()=>FleetPlanDetails(view,fleet,crew,now,recent.LastOrDefault(r=>r.Company==fleet.Id)));
             if(!L.Automatic(LevelPreference(fleet.Id)) || crew.Length!=4 ||
-                crew.FirstOrDefault()?.Rotation is not {Active:true,Capped:0,Settings.FirstPair:>0} plan ||
-                crew.Any(s=>s.Boat.Rank<P.Start || s.Boat.Rank>=CurrentSubCap() || !X.Valid(s.Parts)))continue;
+                crew.FirstOrDefault()?.Rotation is not {Active:true,Work:not null} plan ||
+                crew.Any(s=>!X.Valid(s.Parts)))continue;
             try{
                 var ships=crew.Select(s=>new ShiftSub(s.Row.Name,s.Boat,s.Parts,s.Row.Return)).ToArray();
-                var requests=JobPreviewRequests(fleet.Id,ships,plan.Settings,plan.Settings.Target(now),crew[0].Sectors.ToHashSet());
+                var requests=JobPreviewRequests(fleet.Id,ships,plan.Settings,now,crew[0].Sectors.ToHashSet());
                 var sectors=requests.SelectMany(r=>r.Data.Sites).Where(s=>s.XP>0).Select(s=>s.Id).Distinct()
                     .ToDictionary(id=>id,id=>Sector(id).Location.ToString());
                 var names=ships.Select(s=>s.Name).ToArray();
@@ -107,7 +107,7 @@ public sealed partial class Plugin
         var sharing=WeeklyPreview(view,crew,now);
         var pending=config.PendingVoyageExchanges.GetValueOrDefault(fc);
         var wait=weeklyReturns.Where(p=>p.Key.Fc==fc && p.Value.Until>now && p.Value.Anchor==settings.WeeklyFrom &&
-            p.Value.Level==LevelSetting(fc) && p.Value.Mask==settings.Target(now) && settings.ShareParts)
+            p.Value.Level==LevelSetting(fc) && p.Value.Mask==settings.WaitKey(now) && settings.ShareParts)
             .Select(p=>new{p.Key.Name,p.Value.Partner,p.Value.Until}).ToArray();
         var lines=new List<string>{mode+" · "+(readiness?.Status??"Saved voyages")};
         var checks=new List<string>();

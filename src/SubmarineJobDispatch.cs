@@ -39,7 +39,8 @@ public sealed partial class Plugin
         if(!OwnFleetWorkshop() || CurrentSharedCharacter()?.FcId!=fc ||
             Handoff(fc) is not {Weekly:true,ShareParts:true} choice)return false;
         var crew=WorkshopShift(fc);
-        return crew.Length==4 && stamp==JobStamp(fc,crew,choice,choice.Target(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        var shift=P.PartShift(crew.Select(s=>s.Boat).ToArray(),choice,CurrentSubCap(),DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        return shift!=null && stamp==JobStamp(fc,crew,choice,shift.Mask);
     }
 
     private static int JobPairMask(A.Request q)=>(1<<q.Gil.Slot)|(1<<q.Level.Slot);
@@ -49,20 +50,19 @@ public sealed partial class Plugin
         for(ushort id=1;id<=40;id++)if(WeeklyItem(id)!=0)quantities[id]=WeeklyHeld(id);
         return quantities;
     }
-    private unsafe A.Request[] DispatchJobs(FleetRun run,ShiftSub[] crew,P.Choice settings,int target,int[] bags)
+    private unsafe A.Request[] DispatchJobs(FleetRun run,ShiftSub[] crew,P.Choice settings,P.Shift target,int[] bags)
     {
         var open=DataManager.GetExcelSheet<SubmarineExploration>().Where(s=>!s.StartingPoint && s.RowId is >0 and <=255 &&
             HousingManager.IsSubmarineExplorationUnlocked((byte)s.RowId)).Select(s=>(int)s.RowId).ToHashSet();
         byte milestone=V.SlotSectors.FirstOrDefault(id=>!HousingManager.IsSubmarineExplorationExplored(id));
         return JobRequests(run.Fc,crew,settings,target,open,milestone,new(bags,new int[41],0,config.AutoFitSubmarineUpgrades));
     }
-    private bool PrepareJobParts(FleetRun run,DateTimeOffset now,P.Choice settings,ShiftSub[] crew,Action<FleetStep,string> step)
+    private bool PrepareJobParts(FleetRun run,DateTimeOffset now,P.Choice settings,P.Shift target,ShiftSub[] crew,Action<FleetStep,string> step)
     {
         var jobs=run.Jobs;
         long utc=now.ToUnixTimeSeconds();
-        int target=settings.Target(utc);
         int home=0;
-        foreach(var (g,l) in X.Pairs(target)){
+        foreach(var (g,l) in target.Pairs){
             int pair=(1<<g)|(1<<l);
             if((jobs.Checked&pair)!=0 || run.Attempted.Contains(crew[g].Name) || run.Attempted.Contains(crew[l].Name))continue;
             var members=new[]{crew[g],crew[l]};
@@ -74,7 +74,7 @@ public sealed partial class Plugin
             }
         }
         if(home==0 || run.WeeklyReports.Count!=0)return false;
-        var stamp=JobStamp(run.Fc,crew,settings,target);
+        var stamp=JobStamp(run.Fc,crew,settings,target.Mask);
         if(jobs.Search is {IsCompleted:false}){
             fleetMessage="2+2 · Comparing gil/day and EXP/day";return true;
         }
@@ -120,7 +120,7 @@ public sealed partial class Plugin
         if(change.Linked && (!homeA || !homeB)){
             var first=homeA?a:b;var later=homeA?b:a;
             run.Attempted.Add(first.Name);
-            weeklyReturns[(run.Fc,first.Name)]=(first.Return,later.Return,later.Name,settings.WeeklyFrom,LevelSetting(run.Fc),target);
+            weeklyReturns[(run.Fc,first.Name)]=(first.Return,later.Return,later.Name,settings.WeeklyFrom,LevelSetting(run.Fc),settings.WaitKey(utc));
             var note=$"2+2 · {first.Name} waiting for {later.Name} until {DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(later.Return))} · shared parts";
             weeklyPartNotes[run.Fc]=note;LogVoyage(first.Name,note);return true;
         }

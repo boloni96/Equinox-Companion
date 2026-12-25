@@ -123,6 +123,8 @@ public sealed class Configuration : IPluginConfiguration
     public List<VoyageHaul> VoyageHauls { get; set; } = [];
     public Dictionary<string,Dictionary<uint,VoyageBagReward>> VoyageStock { get; set; } = [];
     public Dictionary<string,List<VoyageLoan>> VoyageSpareLoans { get; set; } = [];
+    public Dictionary<string,uint[]> LocalVoyageSpares { get; set; } = [];
+    public Dictionary<ulong,Dictionary<string,uint[]>> OutboundVoyageSpares { get; set; } = [];
     public Dictionary<string,ushort[]> MissingVoyageSpares { get; set; } = [];
     public Dictionary<string,VoyageExchange> PendingVoyageExchanges { get; set; } = [];
     public List<string> VoyageHistory { get; set; } = [];

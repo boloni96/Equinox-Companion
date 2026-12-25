@@ -112,7 +112,7 @@ public sealed partial class Plugin
             current=Policy.SelectStrategy(current,strategy,now);
             SetHandoff(fc,current);
         }
-        if(ImGui.IsItemHovered())ImGui.SetTooltip($"{company} · {world}\n3+1 needs one gil-ready sub and prefers slot 4.\n2+2 needs four enabled subs and two gil-ready at R{Policy.Start}+.\nSaved voyages resume if the strategy is off or cannot run.");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip($"{company} · {world}\n3+1 needs one gil-ready sub and prefers slot 4.\n2+2 needs four enabled subs. One gil build can rotate with an R{Policy.Start}+ partner when sharing is on.\nSaved voyages resume if the strategy is off or cannot run.");
         ImGui.SameLine();
         if(ImGui.SmallButton("Details"))ImGui.OpenPopup("strategy-details");
         ImGui.SetNextWindowSize(new System.Numerics.Vector2(ImGui.GetFontSize()*47,0),ImGuiCond.Always);
@@ -153,7 +153,7 @@ public sealed partial class Plugin
             ImGui.Checkbox("Best gil/day with equipped parts",ref best);
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Checked uses BEST on unlocked, qualifying routes. Unchecked uses OJ.");
             ImGui.Checkbox("One unlocker per FC",ref one);
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("The highest-ranked leveling sub outside the gil jobs handles unlocks. Others focus on XP.");
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("The highest-ranked leveler prioritizes a reachable unlock, then base EXP/day. Other levelers maximize base EXP/day.");
             settings=settings with{BestGil=best,OneUnlocker=one};
             if(settings!=current)SetHandoff(fc,settings);
             current=settings;
@@ -196,8 +196,12 @@ public sealed partial class Plugin
                     if(step.Action)ImGui.PushStyleColor(ImGuiCol.Text,ImGuiColors.ParsedGold);
                     string? share=sharing?.Hints.GetValueOrDefault(sub.Boat.Slot);
                     var level=LevelPreference(fc)!=null && SubmarineLevelKits.Training(sub.Rotation,sub.Boat,CurrentSubCap());
-                    bool byJob=sharing!=null && SubmarineLevelKits.Automatic(LevelPreference(fc));
-                    ImGui.TextWrapped(byJob?(level?"Auto · EXP/day":"Auto · gil/day"):share!=null?share:level?"Leveling duty · normal parts":step.Text);
+                    bool byJob=sharing!=null && sub.Rotation?.Work?.InPair(sub.Boat.Slot)==true && SubmarineLevelKits.Automatic(LevelPreference(fc));
+                    bool unlock=sub.Effective=="Level up + unlock";
+                    string duty=unlock?"Leveling + unlock":"Leveling";
+                    ImGui.TextWrapped(share!=null?share:byJob?(level?duty+" · EXP/day":"Auto · gil/day"):
+                        level?duty+(SubmarineLevelKits.Automatic(LevelPreference(fc))?" · EXP/day":" · normal parts"):
+                        unlock && sub.Rotation?.Active==true?duty+" · "+step.Text:step.Text);
                     if(step.Action)ImGui.PopStyleColor();
                 }
             }

@@ -78,7 +78,9 @@ public sealed partial class Plugin
         ImGui.TextWrapped($"{rows.Length} FCs · {rows.Count(r=>r.Input.Settings.Weekly)} weekly · "+
             $"{rows.Count(r=>r.Verified && r.Need.Length>0)} confirmed short · "+
             $"{rows.Count(r=>!r.Verified && r.Need.Length>0)} estimated short · {rows.Count(r=>r.CheckStock)} stock checks");
-        ImGui.TextWrapped($"One spare per changed component per FC. R{P.Start} previews raise lower ranks only, using current parts and unlocks. They stay unchecked until selected.");
+        ImGui.TextWrapped("One spare per changed component per FC. A ready pair can share while the rest level.");
+        if(ImGui.Checkbox($"Preview all four at R{P.Start}+",ref review.AtRank)){review.Refresh=true;return;}
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Project lower ranks with today's parts and unlocks. FCs without an active pair already show this estimate.");
         if(rows.Any(r=>r.Input.OldTabs!=0) || review.RecentChest){
             if(ImGui.Checkbox("Ignore old FC chest tabs",ref review.RecentChest)){
                 review.Refresh=true;return;
@@ -128,6 +130,12 @@ public sealed partial class Plugin
         var selection=SelectedSpares(review);
         int hidden=selection.Count(r=>!visible.Contains(r));
         int estimated=selection.Count(r=>!r.Verified);
+        if(rows.Any(r=>r.UsesParts) && !WorkshopUiBusy && fleetRun==null && deliveryRun.Length==0 &&
+            !StorageOperationsPending() && ImGui.SmallButton("Protect swap parts / refresh reservations")){
+            ValidateSpareReview(review);
+            ProtectWeeklySpares(review);
+            review.Notice="Updated frame protection for covered FCs and selected shortages.";
+        }
         if(selection.Length==0){
             if(choices.Length>0)ImGui.TextDisabled("Tick an FC or use Select shown to plan crafting and delivery.");
             return;
@@ -154,6 +162,7 @@ public sealed partial class Plugin
             if(fresh.Count!=crafts.Count || fresh.Any(p=>crafts.GetValueOrDefault(p.Key)!=p.Value))
                 throw new InvalidOperationException("Available parts changed. Check the new quantities first.");
             AddWorkshopProjects(fresh.Select(p=>new RetrievalEntry(p.Key,SearchItemName(p.Key),p.Value)).ToArray());
+            ProtectWeeklySpares(review);
             workshopView=2;workshopMaterialsOwner=Player.ContentId;workshopRetryAt=default;
             workshopArtisanPreview=null;workshopArtisanNotice="";
             review.Notice="Spare projects added. The delivery selection is still available.";
@@ -165,6 +174,7 @@ public sealed partial class Plugin
         ImGui.EndDisabled();
         if(deliver){
             ValidateSpareReview(review);
+            ProtectWeeklySpares(review);
             spareDraft=new(review,outbound,roundCheckEstate);
             deliveryNotice="";OpenItemDelivery();ImGui.CloseCurrentPopup();
         }
@@ -203,9 +213,9 @@ public sealed partial class Plugin
         if(input.Hold.Length!=0)return;
         ImGui.TextWrapped(input.Coverage);
         if(row.Preview)
-            ImGui.TextWrapped($"Part sharing waits for all four at R{P.Start}. Both pairings are estimates.");
+            ImGui.TextWrapped($"R{P.Start} projection · Both shifts are estimates. Check again after leveling.");
         else
-            ImGui.TextWrapped("Next shift · "+StrategySwap(input.Settings,input.Boundary-1)+" · Gil "+X.Labels(15^input.Mask));
+            ImGui.TextWrapped("Next shift · "+StrategySwap(input.Settings,input.Boundary-1)+" · Gil "+X.Labels(input.NextMask));
         if(row.CheckStock){
             var bag=row.Current.Bags.Union(row.Next.Bags).ToArray();
             var chest=row.Current.Chest.Union(row.Next.Chest).ToArray();
@@ -222,7 +232,7 @@ public sealed partial class Plugin
                 ImGui.TextWrapped(label+" · "+(sources.Count==0?"No spare needed":string.Join(" / ",sources)));
             }
             Line(row.Preview?"Gil "+X.Labels(input.Mask):"On return",row.Current);
-            Line(row.Preview?"Gil "+X.Labels(15^input.Mask):"Next week",row.Next);
+            Line(row.Preview?"Gil "+X.Labels(input.NextMask):"Next week",row.Next);
             ImGui.TreePop();
         }
     }

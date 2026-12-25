@@ -23,8 +23,9 @@ public sealed partial class Plugin
         SurveyFrames(j,WorkshopFrames.Bags,bags);
         int space=bags.Count(s=>s.Item==0);
         var demand=j.Demand;
+        var reserve=FrameSpareReserve(j.Company.ToString(),j.Queue.Character);
         if(j.Recycle){
-            var available=WorkshopFrames.Spendable(j.Stock.ToArray());
+            var available=WorkshopFrames.Spendable(j.Stock.ToArray(),reserve);
             demand=j.Demand.Select(d=>d with{Quantity=Math.Min(
                 d.Quantity-j.Received.GetValueOrDefault(d.Recipe.Modified),
                 available.Where(s=>s.Item==d.Recipe.Normal && (!j.BoundOnly || s.Bound)).Sum(s=>s.Quantity))})
@@ -42,7 +43,7 @@ public sealed partial class Plugin
             j.Batch=demand.Select(d=>d with{Quantity=d.Quantity+j.Received.GetValueOrDefault(d.Recipe.Modified)}).ToArray();
             demand=window.ToArray();
         }
-        var plan=WorkshopFrames.Allocate(demand,j.Stock.ToArray(),j.Recycle,j.BoundOnly);
+        var plan=WorkshopFrames.Allocate(demand,j.Stock.ToArray(),j.Recycle,j.BoundOnly,reserve);
         if(plan.Missing.Length>0){
             if(j.Recycle || j.ActiveProject)throw new InvalidOperationException("Provide the missing original for the active project · "+ExchangeItemName(plan.Missing[0].Recipe.Normal));
             var bases=plan.Missing.Select(m=>new RetrievalEntry(m.Recipe.Normal,retrievalCatalog!.Projects[m.Recipe.Normal].Name,m.Quantity)).ToArray();
@@ -70,7 +71,7 @@ public sealed partial class Plugin
         // supplier's first receipt before the original slot becomes free.
         if(space<plan.Pulls.Sum(p=>p.Quantity)+(j.Costs.Count>0?1:0))
             throw new InvalidOperationException("Free bag space for the selected originals and one frame, then resume.");
-        RecordTravelPrompt("Workshop frame allocation",new{plan.Trades,plan.Pulls,plan.Park,j.BoundOnly,keepBoundPerNormal=1});
+        RecordTravelPrompt("Workshop frame allocation",new{plan.Trades,plan.Pulls,plan.Park,j.BoundOnly,keepBoundPerNormal=1,reserve.Local,reserve.Outbound});
         FrameStage(j,FrameStep.PullBell,now);
     }
     private static bool FrameStable(FrameJob j,ChestStack[] slots)

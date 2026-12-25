@@ -58,10 +58,11 @@ internal static class WeeklyPlanReport
         var pairs=requests.Select(q=>Explain(q,A.Find(q),names,sectors,bags)).ToArray();
         var lines=new List<string>{"Separate forecasts from today's fitted parts and recorded sectors. Temporary spares assumed. Live stock is checked on return."};
         var checks=new List<string>();
+        int perShift=Math.Max(1,pairs.Length/2);
         for(int i=0;i<pairs.Length;i++){
             var p=pairs[i];
-            string when=i<2?"This week":"Next week";
-            if(i%2==0)lines.Add(when);
+            string when=i<perShift?"This week":"Next week";
+            if(i%perShift==0)lines.Add(when);
             lines.Add("  "+p.Gil.Line());
             lines.Add("  "+p.Level.Line());
             lines.Add("  "+p.Reason);
@@ -77,7 +78,7 @@ internal static class WeeklyPlanReport
             }
             if(p.Gil.Daily<=0 || p.Level.Daily<=0)checks.Add($"{when} · {p.Gil.Name} + {p.Level.Name} · {p.Reason}");
         }
-        return new(new{basis="fitted parts, recorded sectors, assumed temporary spares",operatorName,borrowFromChest=borrow,thisWeek=pairs.Take(2).ToArray(),
-            nextWeek=pairs.Skip(2).ToArray()},lines.ToArray(),checks.Distinct().ToArray());
+        return new(new{basis="fitted parts, recorded sectors, assumed temporary spares",operatorName,borrowFromChest=borrow,thisWeek=pairs.Take(perShift).ToArray(),
+            nextWeek=pairs.Skip(perShift).ToArray()},lines.ToArray(),checks.Distinct().ToArray());
     }
 }

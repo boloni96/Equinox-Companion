@@ -25,7 +25,7 @@ public sealed partial class Plugin
 
     private string AutoFitStatus(RosterSub sub)
     {
-        if(L.Automatic(LevelPreference(sub.Row.Fc)) && sub.Rotation is {Active:true,Capped:0,Settings.FirstPair:>0} &&
+        if(L.Automatic(LevelPreference(sub.Row.Fc)) && sub.Rotation?.Work?.InPair(sub.Boat.Slot)==true &&
             WorkshopTarget(sub.Row.Fc,sub.Boat)==null)return "Auto · Compare on return";
         if(LevelPreference(sub.Row.Fc) is {} pref && L.Training(sub.Rotation,sub.Boat,CurrentSubCap()))
             return LevelKitStatus(pref,sub.Parts);
@@ -48,7 +48,7 @@ public sealed partial class Plugin
         var b=sub.Boat;
         var assigned=WorkshopTarget(fc,b);
         bool leveling=false;
-        if(LevelPreference(fc) is {} pref && Handoff(fc) is {} weekly){
+        if(assigned is not {Once:true} && LevelPreference(fc) is {} pref && Handoff(fc) is {} weekly){
             var crew=WorkshopShift(fc);
             var boats=crew.Select(c=>c.Boat).ToArray();
             long utc=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -56,13 +56,12 @@ public sealed partial class Plugin
             var settings=L.Anchor(weekly,boats,cap,pref,i=>crew[i].Parts,utc);
             var plan=P.PlanFleet(boats,settings,cap,utc);
             if(L.Automatic(pref)){
-                if(assigned==null && plan.Active && settings.FirstPair!=0 && plan.Capped==0 &&
-                    crew.All(c=>c.Boat.Rank>=P.Start && c.Boat.Rank<cap))return null;
+                if(assigned==null && plan.Work?.InPair(b.Slot)==true && (plan.Ready>=2 || b.Fit))return null;
             }else{
                 // Never dismantle the outgoing farmer's kit while its partner
                 // needs it. Re-read both ships after the exchange and XP report.
-                if(plan.Active && plan.Capped==0 && crew.All(c=>c.Boat.Rank>=P.Start && c.Boat.Rank<cap)){
-                    foreach(var (a,d) in X.Pairs(settings.Target(utc)))
+                if(plan.Work is {} shift){
+                    foreach(var (a,d) in shift.Pairs)
                         if((b.Slot==a || b.Slot==d) && WeeklyOptions(crew[a],crew[d],pref,true).Length>0)return null;
                 }
                 if(L.Training(plan,b,cap)){

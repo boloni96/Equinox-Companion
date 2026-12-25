@@ -20,6 +20,7 @@ internal static class SubmarineProgression
     {
         internal bool Weekly=>WeeklyFrom>0;
         internal long WeekIndex(long now)=>Math.Max(0,now-WeeklyFrom)/Week;
+        internal int WaitKey(long now)=>FirstPair==0?-(int)WeekIndex(now)-1:Target(now);
         internal int Target(long now)=>FirstPair==0?0:WeekIndex(now)%2==0?FirstPair:15^FirstPair;
         internal bool Matches(Boat boat)=>Slot==boat.Slot && Registration==boat.Registration && Registration!=0;
     }
@@ -102,12 +103,48 @@ internal static class SubmarineProgression
     }
 
     internal enum Hold { None, Off, Slots, Crew, Farmers }
+
+    // One exchange can be ready before all four ships can trade jobs. For
+    // mixed ranks only choose from the mature slots. Keep both farmers when
+    // possible, with the third mature boat taking its turn at leveling.
+    internal sealed record Shift(int Mask,(int Receiver,int Donor)[] Pairs)
+    {
+        internal bool Single=>Pairs.Length==1;
+        internal bool InPair(int slot)=>Pairs.Any(p=>p.Receiver==slot || p.Donor==slot);
+        internal string Label=>SubmarineExchange.Labels(Mask);
+    }
+
+    internal static Shift? PartShift(IReadOnlyList<Boat> fleet,Choice settings,int cap,long now)
+    {
+        if(!settings.Weekly || !settings.ShareParts || fleet.Count!=4 ||
+            fleet.Any(b=>!Enabled(b) || !KnownSlot(b) || b.Rank<=0 || b.Rank>=cap) ||
+            fleet.Select(b=>b.Slot).Distinct().Count()!=4)return null;
+        var mature=fleet.Where(b=>b.Rank>=Start).OrderBy(b=>b.Slot).ToArray();
+        var ready=mature.Where(Eligible).ToArray();
+        if(ready.Length==0 || mature.Length<2)return null;
+        if(ready.Length>=2 && mature.Length==4){
+            int mask=settings.Target(now);
+            return mask==0?null:new(mask,SubmarineExchange.Pairs(mask).ToArray());
+        }
+        int jobs=Math.Min(2,ready.Length);
+        if(mature.Length<=jobs)return null;
+        int start=(int)(settings.WeekIndex(now)*jobs%mature.Length);
+        var targets=Enumerable.Range(0,jobs).Select(i=>mature[(start+i)%mature.Length]).ToArray();
+        var receiver=targets.FirstOrDefault(b=>!b.Fit)??targets[0];
+        // A scheduled farmer without suitable parts borrows from a ready
+        // partner. Dispatch keeps the old farmer until an exchange succeeds.
+        var donor=ready.FirstOrDefault(b=>!targets.Contains(b))??
+            mature[(start+mature.Length-1)%mature.Length];
+        return new(targets.Sum(b=>1<<b.Slot),[(receiver.Slot,donor.Slot)]);
+    }
+
     internal sealed record Rotation(Choice Settings,Hold Reason,int Participants,int Ready,int Capped,
         IReadOnlySet<int> Farmers,int Unlocker)
     {
+        internal Shift? Work {get;init;}
         internal bool Active=>Reason==Hold.None;
         internal bool Swaps=>Active && Settings.Weekly && Capped<2 &&
-            (Ready>2 || (Capped==0 && Settings.ShareParts && Settings.FirstPair!=0));
+            (Ready>2 || Work!=null);
         internal bool Applies(Boat b)=>Active && Enabled(b) && KnownSlot(b);
         internal string Order(Boat b)
         {
@@ -131,7 +168,8 @@ internal static class SubmarineProgression
         if(fleet.Select(b=>b.Slot).Distinct().Count()!=fleet.Count ||
             (settings.Weekly && enabled.Any(b=>!KnownSlot(b))))return Saved(Hold.Slots);
         if(settings.Weekly && enabled.Length!=4)return Saved(Hold.Crew);
-        if(eligible.Length<(settings.Weekly?2:1))return Saved(Hold.Farmers);
+        var work=PartShift(fleet,settings,cap,now);
+        if(eligible.Length<(settings.Weekly?2:1) && work==null)return Saved(Hold.Farmers);
         int capped=0;
         if(!settings.Weekly){
             earning.Add(Pick(fleet,settings).Slot);
@@ -141,7 +179,10 @@ internal static class SubmarineProgression
             var remaining=eligible.Where(b=>b.Rank<cap).ToArray();
             int vacancies=Math.Max(0,2-capped);
             long week=settings.WeekIndex(now);
-            if(settings.ShareParts && settings.FirstPair!=0 && capped==0){
+            if(work is {Single:true}){
+                foreach(var b in remaining.Where(b=>(work.Mask&(1<<b.Slot))!=0))earning.Add(b.Slot);
+                foreach(var b in remaining)if(earning.Count<2)earning.Add(b.Slot);
+            }else if(settings.ShareParts && settings.FirstPair!=0 && capped==0){
                 // During a staggered handoff pick one qualified boat per pair.
                 // The other pair can continue independently while its partner is away.
                 foreach(var (target,partner) in SubmarineExchange.Pairs(settings.Target(now))){
@@ -160,7 +201,7 @@ internal static class SubmarineProgression
         }
         var leader=enabled.Where(b=>KnownSlot(b) && !earning.Contains(b.Slot))
             .OrderByDescending(b=>b.Rank).ThenBy(b=>b.Slot).FirstOrDefault();
-        return new(settings,Hold.None,enabled.Length,eligible.Length,capped,earning,leader?.Slot??-1);
+        return new(settings,Hold.None,enabled.Length,eligible.Length,capped,earning,leader?.Slot??-1){Work=work};
     }
 
     internal static string Role(IReadOnlyList<Boat> fleet,Choice? strategy,Boat vessel,int cap,long now)=>
@@ -219,6 +260,9 @@ internal static class SubmarineProgression
                 if(crew.Length<4)notes.Add("Register or refresh the missing workshop slots.");
                 if(crew.Any(s=>!Enabled(s.Boat)))notes.Add("2+2 needs four enabled subs. Choose a saved voyage for each Off slot to include it.");
             }else if(plan.Participants==0)notes.Add("Choose a saved voyage to enable a sub.");
+            else if(plan.Reason==Hold.Farmers && weekly && plan.Settings.ShareParts && plan.Ready==1 &&
+                crew.Count(s=>s.Boat.Rank>=Start)==1)
+                notes.Add($"Level a second sub to R{Start} to start sharing the gil build.");
             else if(plan.Reason==Hold.Farmers){
                 int need=target-plan.Ready;
                 notes.Add($"Need {need} more gil-ready "+(need==1?"sub.":"subs.")+
@@ -232,7 +276,13 @@ internal static class SubmarineProgression
                 plan.Ready<4 && plan.Capped==0 && plan.Settings.ShareParts && plan.Settings.FirstPair!=0?"Share parts":
                 plan.Ready==2?"Same pair":plan.Ready==3?"3 rotate":"Weekly");
             if(plan.Capped>0)notes.Add("Eligible capped subs keep farming.");
-            if(plan.Settings.ShareParts && plan.Settings.FirstPair!=0 && plan.Capped==0)
+            if(plan.Work is {Single:true} shift){
+                if(plan.Ready==1)status="1 farming · 1+1 sharing";
+                else if(plan.Ready==2)status="2 farming · 1 pair sharing";
+                var pair=shift.Pairs[0];
+                notes.Add($"Weekly pair #{pair.Receiver+1} and #{pair.Donor+1}. A working farmer stays on duty until its partner qualifies. Lower ranks level without lending parts.");
+            }
+            else if(plan.Settings.ShareParts && plan.Settings.FirstPair!=0 && plan.Capped==0)
                 notes.Add("The scheduled pair takes gil duty after collection. Eligible fitted builds stay in place.");
             else if(plan.Swaps && plan.Ready==4 && plan.Capped==0)
                 notes.Add("Pairs #2 + #4 and #1 + #3 alternate weekly on return. No part changes needed.");
@@ -253,6 +303,8 @@ internal static class SubmarineProgression
                 return new("Refresh this slot at the workshop voyage panel.",true);
             if(b.Rank<=0)return new("Refresh rank and parts at the workshop.",true);
             if(b.Rank<Start)return new($"Level to R{Start} · {Start-b.Rank} to go",true);
+            if(plan.Work is {Single:true} work && work.InPair(b.Slot) && !b.Fit)
+                return new("Share weekly · Keep leveling until the gil build fits");
             if(sub.Gear.NeedsParts){
                 string gap=sub.Gear.Reason.Replace("Surv +","Surveillance +").Replace("Retr +","Retrieval +");
                 return new(gap+"\n"+(sub.Upgrade.Length>0?sub.Upgrade:"Improve fitted parts in Ship"),true);

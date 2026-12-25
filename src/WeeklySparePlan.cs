@@ -80,11 +80,26 @@ internal static class WeeklySparePlan
         if(fleet.Any(b=>b.Registration==0) || !fleet.Select(b=>b.Slot).Order().SequenceEqual(new[]{0,1,2,3}))
             return "Scan all four workshop slots";
         if(fleet.Any(b=>b.Rank<=0))return "Scan the submarine ranks in the workshop";
+        if(plan.Active && plan.Work is {Single:true} && fleet.All(b=>b.Rank<cap))return "";
         if(fleet.Any(b=>b.Rank<P.Start))return $"Waiting for R{P.Start} · "+string.Join(", ",fleet.Where(b=>b.Rank<P.Start).Select(b=>$"#{b.Slot+1} R{b.Rank}"));
         if(fleet.Any(b=>b.Rank>=cap))return $"R{cap} reached · no weekly part exchange";
-        if(!plan.Active || plan.Ready<2)return "Need two gil-ready builds and O + J unlocked";
+        if(!plan.Active || plan.Ready<2)return "Need one gil-ready build, a leveling partner and O + J unlocked";
         if(!X.Pairs(plan.Settings.FirstPair).Any())return "Job rotation only · no fitted parts to share";
         return "";
+    }
+
+    // Only the projected post-fit spare pool can use outgoing components.
+    // They never enter live inventory, another FC's pool or the frame budget.
+    internal static ushort[] Released(ushort[] before,ushort[] after)=>
+        X.Valid(before) && X.Valid(after)?before.Where((id,i)=>id<=20 && id!=after[i]).ToArray():[];
+
+    // A queued original can supply a frame or a delivery, never both.
+    // Other stored originals can cover frames even if they cannot be traded.
+    internal static (int Spares,int Bases) ForUpgrade(int need,int tradeable,int pending,int spendable,int frames)
+    {
+        int bases=Math.Max(0,frames-spendable-pending);
+        int free=Math.Min(tradeable+pending,Math.Max(0,spendable+pending-frames));
+        return (Math.Max(0,need-free),bases);
     }
 
     internal sealed record Pair(ushort[] Used,bool Blocked=false);

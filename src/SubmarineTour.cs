@@ -216,7 +216,7 @@ public sealed partial class Plugin
                 if(!weeklyReturns.TryGetValue((fc,name),out var wait))continue;
                 if(timers[name]!=wait.Return || wait.Until<=now.ToUnixTimeSeconds() ||
                     Handoff(fc) is not {Weekly:true,ShareParts:true} current || current.WeeklyFrom!=wait.Anchor ||
-                    current.Target(now.ToUnixTimeSeconds())!=wait.Mask || LevelSetting(fc)!=wait.Level ||
+                    current.WaitKey(now.ToUnixTimeSeconds())!=wait.Mask || LevelSetting(fc)!=wait.Level ||
                     Order(fc,name)=="Off" || Order(fc,wait.Partner)=="Off" ||
                     (timers.TryGetValue(wait.Partner,out var other) && other!=wait.Until))
                     weeklyReturns.Remove((fc,name));

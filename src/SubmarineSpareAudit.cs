@@ -12,7 +12,7 @@ public sealed partial class Plugin
 {
     private sealed record SpareInput(StrategyFleet Fleet,D.Contact? Member,D.Contact[] Operators,
         ShiftSub[] Ships,P.Choice Settings,int Mask,HashSet<int> Sectors,A.Stock Stock,
-        string Hold,string Coverage,bool Verified,string Stamp,long Boundary,string Waiting,int OldTabs);
+        string Hold,string Coverage,bool Verified,string Stamp,long Boundary,string Waiting,int OldTabs,int NextMask,ushort[] Returned,int SharedFits);
     private sealed record SpareResult(SpareInput Input,W.Summary Current,W.Summary Next)
     {
         internal uint[] Need=>Current.Missing.Union(Next.Missing).Order().ToArray();
@@ -32,7 +32,8 @@ public sealed partial class Plugin
         internal Task<SpareResult[]>? Work;
         internal SpareResult[]? Rows;
         internal string Notice="",Filter="";
-        internal bool OnlyNeed,RecentChest,Refresh=true;
+        internal bool OnlyNeed,RecentChest,AtRank,Refresh=true;
+        internal readonly Dictionary<string,Dictionary<string,ushort[]>> Refits=[];
         internal DateTimeOffset At;
     }
 
@@ -71,20 +72,42 @@ public sealed partial class Plugin
         var inputs=new List<SpareInput>();
         foreach(var fleet in StrategyFleets(view)){
             string fc=fleet.Id;
+            var refits=review.Refits.GetValueOrDefault(fc);
+            if(review.Refits.Count!=0 && refits==null)continue;
             var crew=subs[fc].OrderBy(s=>s.Boat.Slot).ToArray();
             var ships=crew.Select(s=>new ShiftSub(s.Row.Name,s.Boat,s.Parts,s.Row.Return)).ToArray();
             var plan=crew.FirstOrDefault()?.Rotation;
             var open=crew.FirstOrDefault()?.Sectors.ToHashSet()??[];
             bool pending=Loans(fc).Count>0 || config.PendingVoyageExchanges.ContainsKey(fc);
-            var preview=W.AtStart(crew.Select(s=>s.Boat).ToArray(),plan,CurrentSubCap(),pending,
-                LevelPreference(fc),crew.Select(s=>s.Parts).ToArray(),
-                slot=>open.Contains(15) && open.Contains(10) && OjBuildStatus(P.Start,crew[slot].Parts).Ready,utc);
+            var returned=new HashSet<ushort>();
+            int sharedFits=0;
+            bool openOj=open.Contains(15) && open.Contains(10);
+            string original=string.Join(",",ships.Select(s=>P.Code(s.Parts)));
+            if(refits!=null && Handoff(fc) is {Weekly:true,ShareParts:true} weekly){
+                for(int i=0;i<ships.Length;i++){
+                    var sub=ships[i];
+                    if(!refits.TryGetValue(crew[i].Key,out var target) || !P.Enabled(sub.Boat) ||
+                        !X.Valid(sub.Parts) || !CanFitWeekly(Math.Max(P.Start,sub.Boat.Rank),target))continue;
+                    sharedFits|=1<<sub.Boat.Slot;
+                    returned.UnionWith(W.Released(sub.Parts,target));
+                    ships[i]=sub with{Parts=target,Boat=sub.Boat with{
+                        Fit=openOj && OjBuildStatus(sub.Boat.Rank,target).Ready}};
+                }
+                var rebuilt=ships.Select(s=>s.Boat).ToArray();
+                var projected=L.Anchor(weekly,rebuilt,CurrentSubCap(),LevelPreference(fc),slot=>ships[slot].Parts,utc);
+                plan=P.PlanFleet(rebuilt,projected,CurrentSubCap(),utc);
+            }
+            var preview=review.AtRank || plan?.Work==null?W.AtStart(ships.Select(s=>s.Boat).ToArray(),plan,CurrentSubCap(),pending,
+                LevelPreference(fc),ships.Select(s=>s.Parts).ToArray(),
+                slot=>openOj && OjBuildStatus(P.Start,ships[slot].Parts).Ready,utc):null;
             if(preview!=null){
                 plan=preview.Plan;
                 ships=ships.Select((s,i)=>s with{Boat=preview.Ships[i]}).ToArray();
             }
             var settings=plan?.Settings??Handoff(fc)??default;
-            int mask=settings.Target(utc);
+            var boats=ships.Select(s=>s.Boat).ToArray();
+            int mask=P.PartShift(boats,settings,CurrentSubCap(),utc)?.Mask??0;
+            int nextMask=P.PartShift(boats,settings,CurrentSubCap(),utc+P.Week)?.Mask??0;
             long boundary=settings.Weekly?settings.WeeklyFrom+(settings.WeekIndex(utc)+1)*P.Week:0;
             var hold=crew.Length==0 && settings.Weekly?"Scan the four workshop slots":
                 W.Hold(ships.Select(s=>s.Boat).ToArray(),plan,CurrentSubCap(),pending);
@@ -103,6 +126,8 @@ public sealed partial class Plugin
                     foreach(var (item,id) in ids)bags[id]=roundLiveBags!.GetValueOrDefault(new(item,false));
                 }else foreach(var s in known)
                     if(ids.TryGetValue(s.ItemId,out var id))bags[id]=1;
+                returned.RemoveWhere(id=>bags[id]>0);
+                foreach(var id in returned)bags[id]=1;
                 bool restock=config.RestockSubmarinesFromChest;
                 var access=DisplayFleetAccess(op.Character);
                 var chest=pages.Read(fc,restock,access.ChestMask,ids,now,review.RecentChest);
@@ -120,10 +145,10 @@ public sealed partial class Plugin
                 if(restock && (!access.ChestMask.HasValue || !Fresh(access.ChestAt)))coverage+=" · Check withdrawal rights";
             }
             string stamp=string.Join("|",JobStamp(fc,ships,settings,mask),boundary,op?.Pick,hold,verified,
-                preview?.Waiting,oldTabs,oldTabs!=0 && review.RecentChest,
+                original,nextMask,sharedFits,string.Join(",",returned.Order()),preview?.Waiting,oldTabs,oldTabs!=0 && review.RecentChest,
                 string.Join(",",open.Order()),string.Join(",",bags.Select(n=>n>0?1:0)),string.Join(",",offers));
             inputs.Add(new(fleet,op,members,ships,settings,mask,open,new(bags,new int[41],4,false){Spares=offers},
-                hold,coverage,verified,stamp,boundary,preview?.Waiting??"",oldTabs));
+                hold,coverage,verified,stamp,boundary,preview?.Waiting??"",oldTabs,nextMask,returned.Order().ToArray(),sharedFits));
         }
         return inputs.ToArray();
     }
@@ -132,18 +157,22 @@ public sealed partial class Plugin
     {
         var ships=input.Ships;
         var stock=input.Stock;
-        SpareResult Summarize(W.Pair[] pairs)=>new(input,W.Summarize(pairs.Take(2),stock),W.Summarize(pairs.Skip(2),stock));
+        SpareResult Summarize(W.Pair[] pairs)=>new(input,W.Summarize(pairs.Take(pairs.Length/2),stock),
+            W.Summarize(pairs.Skip(pairs.Length/2),stock));
         if(input.Hold.Length!=0)return ()=>Summarize([]);
         var preference=LevelPreference(input.Fleet.Id);
-        int[] masks=[input.Mask,15^input.Mask];
+        var boats=ships.Select(s=>s.Boat).ToArray();
+        var masks=new[]{input.Boundary-1,input.Boundary}.Select(t=>P.PartShift(boats,input.Settings,CurrentSubCap(),t))
+            .OfType<P.Shift>().ToArray();
+        if(masks.Length!=2)return ()=>Summarize([new([],true),new([],true)]);
         if(L.Automatic(preference)){
             var requests=masks.SelectMany(mask=>JobRequests(input.Fleet.Id,ships,input.Settings,mask,
-                input.Sectors,0,stock)).ToArray();
+                input.Sectors,0,stock,input.SharedFits)).ToArray();
             return ()=>Summarize(requests.Select(W.Automatic).ToArray());
         }
         List<W.Pair> results=[];
-        foreach(int mask in masks)
-            foreach(var (g,l) in X.Pairs(mask)){
+        foreach(var mask in masks)
+            foreach(var (g,l) in mask.Pairs){
                 var a=ships[g];var b=ships[l];
                 results.Add(W.Classic(WeeklyOptions(a,b,preference),g,l,a.Parts,b.Parts,stock,
                     (slot,parts)=>CanFitWeekly(ships[slot].Boat.Rank,parts),a.Boat.Fit));
@@ -176,7 +205,7 @@ public sealed partial class Plugin
     {
         var row=review.Rows?.FirstOrDefault(r=>r.Input.Member?.Id==owner);
         if(row==null)return [];
-        var bagParts=row.Current.Bags.Union(row.Next.Bags).Where(id=>id<=4).Select(WeeklyItem);
+        var bagParts=row.Current.Bags.Union(row.Next.Bags).Except(row.Input.Returned).Where(id=>id<=4).Select(WeeklyItem);
         return bagParts.Where(id=>owner!=roundLiveRecipient || roundStock==null ||
                 (RoundOnHand(owner,new(id,false))??0)<=roundStock.GetValueOrDefault(new(id,false)))
             .Distinct().Order().Select(i=>new DeliveryItem(i,false,1)).ToArray();

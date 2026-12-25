@@ -36,7 +36,7 @@ internal static class SubmarineExchange
         if(a.Length==2)for(int i=0;i<2;i++)yield return (a[i],b[i]);
     }
 
-    internal static string Labels(int mask)=>string.Join(" + ",Pairs(mask).Select(p=>"#"+(p.Receiver+1)));
+    internal static string Labels(int mask)=>string.Join(" + ",Indices(mask).Select(i=>"#"+(i+1)));
     internal static long WaitUntil(long first,long second,long now,bool possible)
         =>possible && first>=0 && second>=0 && first<=now && second>now?second:0;
     internal static IEnumerable<int> Indices(int mask)=>Enumerable.Range(0,4).Where(i=>(mask & (1<<i))!=0);
@@ -44,18 +44,19 @@ internal static class SubmarineExchange
 
     // An explicit workshop choice belongs to a registration, even across renames.
     // Keep these in the paired preset namespace, separate from saved voyages.
-    internal sealed record Target(int Rank,ushort[] Parts);
+    internal sealed record Target(int Rank,ushort[] Parts,bool Once=false);
     internal static string TargetKey(string fc,P.Boat b)=>$"@refit/{fc}/{b.Slot}/{b.Registration}";
     private const string FitPrefix="Preset · Fit ";
-    internal static string Encode(Target choice)=>FitPrefix+choice.Rank+"/"+string.Join("/",choice.Parts);
+    internal static string Encode(Target choice)=>FitPrefix+choice.Rank+"/"+string.Join("/",choice.Parts)+(choice.Once?"/once":"");
     internal static Target? Decode(string? value)
     {
         if(value==null || !value.StartsWith(FitPrefix,StringComparison.Ordinal))return null;
         var fields=value[FitPrefix.Length..].Split('/');
-        if(fields.Length!=5 || !int.TryParse(fields[0],out var rank) || rank<P.Start)return null;
+        bool once=fields.Length==6 && fields[5]=="once";
+        if((fields.Length!=5 && !once) || !int.TryParse(fields[0],out var rank) || rank<P.Start)return null;
         var parts=new ushort[4];
         for(int i=0;i<4;i++)if(!ushort.TryParse(fields[i+1],out parts[i]))return null;
-        return Valid(parts)?new(rank,parts):null;
+        return Valid(parts)?new(rank,parts,once):null;
     }
 
     internal static ushort[]? Upgrade(P.Boat boat,ushort[] fitted,Target? selected,bool strategy,

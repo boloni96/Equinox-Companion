@@ -15,7 +15,7 @@ internal static class WeeklySpare920Tests
     [ModuleInitializer] internal static void Run()
     {
         // Three equipped farmers can rotate jobs even with a low fourth boat.
-        // Actual part sharing still requires four R77+ boats.
+        // A single eligible pair can now share while the fourth levels.
         int[] ranks=[128,127,128,41];
         var fleet=ranks.Select((rank,i)=>new P.Boat(i,(uint)(i+1),rank,"Level up",i!=3)).ToArray();
         ushort[][] parts=[[23,24,37,34],[23,24,37,34],[23,24,37,34],[3,4,1,2]];
@@ -25,7 +25,8 @@ internal static class WeeklySpare920Tests
             W.AtStart(ships,plan,145,pending,L.ByJob(),parts,_=>false,100);
         var later=Preview(fleet,current)!;
         Check(current.Active && current.Ready==3 && current.Settings.FirstPair==0 &&
-            W.Hold(fleet,current,145,false).Contains("#4 R41"),"live rule stays in effect");
+            W.Hold(fleet,current,145,false)=="" && current.Work is {Single:true} shift &&
+            !shift.InPair(3),"the active pair omits the R41 boat");
         Check(later.Waiting=="#4 R41" && later.Ships.Select(b=>b.Rank).SequenceEqual(new[]{128,127,128,77}) &&
             later.Plan.Settings.FirstPair==3 && later.Plan.Ready==3 && W.Hold(later.Ships,later.Plan,145,false)=="",
             "project both shifts with the same builds and higher ranks intact");

@@ -207,7 +207,7 @@ internal static class SubmarineProgressionTests
             int qualifying=crew.Count(b=>b.Mode!="Off" && b.Fit);
             var original=crew.Select(b=>b.Mode).ToArray();
             foreach(var policy in new[]{weekly,single}){
-                int jobs=policy.Weekly?2:1;
+                int jobs=policy.Weekly && qualifying>=2?2:1;
                 bool active=qualifying>=jobs && (!policy.Weekly || enabled==15);
                 for(int w=0;w<3;w++){
                     var rotation=Plan(policy,w);
@@ -229,10 +229,13 @@ internal static class SubmarineProgressionTests
             "Two qualifying subs keep farming, the other two get actionable build gaps");
         crew[0]=crew[0] with{Mode=P.Best};
         crew[1]=crew[1] with{Fit=false};
-        var fallback=Plan(weekly);
+        var early=Plan(weekly);
+        Check(early.Active && early.Work is {Single:true} && early.Farmers.SetEquals([0]) &&
+            Orders(early).Count(P.Leveling)==3,"One build shares while the remaining subs train");
+        var fallback=Plan(weekly with{ShareParts=false});
         Check(!fallback.Active && Report(fallback,10,15).Status=="Saved · 1/2 ready" &&
             Orders(fallback).SequenceEqual(crew.Select(b=>b.Mode)) && Plan(single).Active,
-            "One qualifying saved BEST is a fallback for 2+2 and enough to run 3+1");
+            "Without part sharing a single BEST falls back to saved voyages in 2+2 but runs 3+1");
         crew[0]=crew[0] with{Fit=false};
         Check(Report(Plan(weekly),10).Detail.Contains("Verify O at") && Report(Plan(weekly),15).Detail.Contains("Verify J at") &&
             Report(Plan(single)).Detail.Contains("O + J") && Orders(Plan(single)).SequenceEqual(crew.Select(b=>b.Mode)),

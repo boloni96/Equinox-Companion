@@ -46,9 +46,10 @@ public sealed partial class Plugin
     private void DrawSpareFrames(WorkshopQueueSave q)
     {
         ImGui.BeginDisabled(WorkshopUiBusy);
+        DrawFrameProtection(q);
         var auto=q.AutoFrames;
         if(ImGui.Checkbox("Automatic frames · bound first",ref auto)){q.AutoFrames=auto;SaveConfiguration();}
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("On Start / resume the queue withdraws existing frames, exchanges loose originals and makes missing originals. Keeps one bound copy of each normal part, preferably in the FC chest. Uses surplus bound copies before tradeable copies. Enables material withdrawals for this queue.");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("On Start / resume the queue withdraws existing frames, exchanges loose originals and makes missing originals. Protects weekly reservations and one bound copy of each normal part, preferably in the FC chest. Uses surplus bound copies before tradeable copies. Enables material withdrawals for this queue.");
         SameLineIfFits(ButtonWidth("Spare parts → frames…"));
         if(ImGui.Button("Spare parts → frames…")){
             spareBoundOnly=true;spareIncludeChest=false;ReadSparePreview();ImGui.OpenPopup("Spare parts → frames");
@@ -59,7 +60,7 @@ public sealed partial class Plugin
         try{
             if(!Player.IsLoaded || spareOwner!=Player.ContentId){ImGui.CloseCurrentPopup();return;}
             ImGui.TextWrapped("Each exchange consumes one loose normal part. Mounted parts are excluded. The trip uses your FC estate teleport. Only confirmed exchanges can add a modified project.");
-            ImGui.TextWrapped("Keeps one bound copy per normal part across checked storage, preferably in the FC chest. Binding is checked live. Mixed copies are separated on a retainer and returned.");
+            ImGui.TextWrapped("Keeps reserved swap and delivery parts plus one bound copy per normal part across checked storage. Binding is checked live. Mixed copies are separated on a retainer and returned.");
             if(ImGui.Checkbox("Bound only",ref spareBoundOnly))spareSelection.Clear();
             ImGui.SameLine();
             if(ImGui.Checkbox("Include FC chest",ref spareIncludeChest))spareSelection.Clear();
