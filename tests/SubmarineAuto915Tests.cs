@@ -45,8 +45,9 @@ internal static class SubmarineAuto915Tests
         var trust=req with{Gil=req.Gil with{Rank=new(89,80,40,60,50,64,49)},
             Level=req.Level with{Rank=new(94,80,45,68,58,74,54)}};
         var t=A.Find(trust);
-        Check(t.Gil.Seconds/60==1803 && t.Pick!=null && t.Pick.Gil.Daily>t.Gil.Daily &&
-            t.Pick.Level.Daily>=t.Level.Daily,"Trust and Truth swap without sacrificing leveling");
+        Check(t.Gil.Seconds/60==1803 && t.Pick!=null && t.Pick.Gil.Daily>=t.Gil.Daily &&
+            t.Pick.Level.Daily>t.Level.Daily && t.Pick.Value>=t.Gil.Daily*t.Level.Daily*1.01,
+            "Trust can hold its gil rate while Truth improves leveling");
         var shift=req with{Gil=new(2,r95,[3,8,1,6]),Level=new(0,r91,[39,32,21,26])};
         Check(A.Find(shift).Pick is {Linked:true},"new gil pair can borrow modified parts from a leveler");
         Check(A.Find(req with{Items=req.Items with{Bags=new int[41]}}).Pick==null,"no spare, no linked swap");
