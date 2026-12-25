@@ -1,6 +1,7 @@
 using Dalamud.Bindings.ImGui;
 using D=EquinoxCompanion.SubmarineDelivery;
 using W=EquinoxCompanion.WeeklySparePlan;
+using P=EquinoxCompanion.SubmarineProgression;
 
 namespace EquinoxCompanion;
 
@@ -58,7 +59,7 @@ public sealed partial class Plugin
         if(shown.Length<draft.Rows.Length)ImGui.TextWrapped($"{draft.Rows.Length-shown.Length} operators on other accounts are outside this route.");
         foreach(var row in shown){
             var op=row.Input.Member!;
-            ImGui.TextWrapped($"{op.Label} · {row.Input.Fleet.Company}"+(row.Verified?"":" · verify")+
+            ImGui.TextWrapped($"{op.Label} · {row.Input.Fleet.Company}"+(row.Preview?$" · R{P.Start} estimate":row.Verified?"":" · verify")+
                 (returning.Contains(row)?" · return":"")+" · "+RoundAmounts(row.Order.Goal));
         }
         if(same && relay==null || draft.Relay!="" && relay==null)return;

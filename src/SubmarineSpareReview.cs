@@ -2,6 +2,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Colors;
 using W=EquinoxCompanion.WeeklySparePlan;
+using P=EquinoxCompanion.SubmarineProgression;
 using X=EquinoxCompanion.SubmarineExchange;
 
 namespace EquinoxCompanion;
@@ -62,7 +63,10 @@ public sealed partial class Plugin
             }
             var previous=review.Rows;
             review.Rows=work.Result.OrderByDescending(r=>r.Need.Length!=0).ThenBy(r=>r.Input.Hold.Length!=0)
-                .ThenBy(r=>r.Input.Boundary==0?long.MaxValue:r.Input.Boundary).ThenBy(r=>r.Input.Fleet.Company).ToArray();
+                .ThenBy(r=>r.Preview).ThenBy(r=>r.Input.Boundary==0?long.MaxValue:r.Input.Boundary)
+                .ThenBy(r=>r.Input.Fleet.Company).ToArray();
+            foreach(var id in review.Checked.Keys.Where(id=>review.Rows.All(r=>r.Input.Fleet.Id!=id)).ToArray())
+                review.Checked.Remove(id);
             foreach(var r in review.Rows){
                 string fc=r.Input.Fleet.Id;
                 if(previous?.Any(p=>p.Input.Fleet.Id==fc && p.Input.Stamp==r.Input.Stamp)==true)continue;
@@ -72,20 +76,43 @@ public sealed partial class Plugin
         }
         if(review.Rows is not {} rows)return;
         ImGui.TextWrapped($"{rows.Length} FCs · {rows.Count(r=>r.Input.Settings.Weekly)} weekly · "+
-            $"{rows.Count(r=>r.Verified && r.Need.Length>0)} short · "+
-            $"{rows.Count(r=>r.Input.Hold=="" && !r.Verified)} to verify · {DisplayTime.Local(review.At)}");
-        ImGui.TextWrapped("Both shifts use today's fitted parts. Each FC reuses one spare per changed component. Live dispatch checks again after upgrades.");
+            $"{rows.Count(r=>r.Verified && r.Need.Length>0)} confirmed short · "+
+            $"{rows.Count(r=>!r.Verified && r.Need.Length>0)} estimated short · {rows.Count(r=>r.CheckStock)} stock checks");
+        ImGui.TextWrapped($"One spare per changed component per FC. R{P.Start} previews raise lower ranks only, using current parts and unlocks. They stay unchecked until selected.");
+        if(rows.Any(r=>r.Input.OldTabs!=0) || review.RecentChest){
+            if(ImGui.Checkbox("Ignore old FC chest tabs",ref review.RecentChest)){
+                review.Refresh=true;return;
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Estimate what you would need without chest records older than 7 days. Reopen the listed tabs in game and refresh for current stock.");
+            ImGui.SameLine();
+            ImGui.TextDisabled("Checked · "+DisplayTime.Local(review.At));
+        }
         ImGui.SetNextItemWidth(width*.57f);
         ImGui.InputTextWithHint("##spareFilter","FC, world, character, account…",ref review.Filter,96);
         ImGui.SameLine();ImGui.Checkbox("Shortages only",ref review.OnlyNeed);
         var visible=rows.Where(r=>(!review.OnlyNeed || r.Need.Length!=0) &&
             r.Input.Fleet.Search.Contains(review.Filter.Trim(),StringComparison.OrdinalIgnoreCase)).ToArray();
-        if(ImGui.SmallButton("Select verified shown"))
-            foreach(var r in visible.Where(r=>r.Verified && r.Need.Length!=0))review.Checked[r.Input.Fleet.Id]=r.Input.Stamp;
+        var choices=visible.Where(r=>r.Need.Length>0).Select(r=>r.Candidate).ToArray();
+        var addable=W.Unchecked(choices,review.Checked);
+        int estimates=addable.Count(c=>!c.Verified);
+        ImGui.BeginDisabled(addable.Length==0);
+        bool select=ImGui.SmallButton(choices.Length==0?"No shortages shown":addable.Length==0?
+            $"All {choices.Length} selected":$"Select shown ({addable.Length})");
+        ImGui.EndDisabled();
+        if(select){
+            foreach(var c in addable)review.Checked[c.Fc]=c.Stamp;
+            review.Notice="";
+        }
         ImGui.SameLine();
-        if(ImGui.SmallButton("Clear all"))review.Checked.Clear();
+        ImGui.BeginDisabled(review.Checked.Count==0);
+        if(ImGui.SmallButton("Clear all")){review.Checked.Clear();review.Notice="";}
+        ImGui.EndDisabled();
         ImGui.SameLine();
-        ImGui.TextDisabled($"{visible.Length} shown");
+        ImGui.TextDisabled($"{visible.Length} shown · {choices.Length} selectable"+
+            (estimates>0 && !select?$" · includes {estimates} est.":""));
+        if(choices.Length==0)ImGui.TextWrapped(visible.Length==0?"No matching FCs. Clear the filters to see all FCs.":
+            visible.Any(r=>r.CheckStock)?"Recorded stock covers the swaps. Verify the listed scans before crafting.":
+            "Only missing parts can be selected. See the reason beside each FC.");
         ImGui.BeginChild("SpareCompanies",new Vector2(width,ImGui.GetTextLineHeightWithSpacing()*14),true);
         try{
             foreach(var row in visible){
@@ -96,11 +123,15 @@ public sealed partial class Plugin
             }
         }finally{ImGui.EndChild();}
         if(review.Refresh)return;
-        ImGui.TextWrapped("Incomplete scans, uncertain access and records over 7 days old need review. Tick a row to include its estimated shortage.");
+        if(rows.Any(r=>r.CheckStock))
+            ImGui.TextWrapped("Check incomplete or older-than-7-day scans in game. Refresh reads the latest saved records.");
         var selection=SelectedSpares(review);
         int hidden=selection.Count(r=>!visible.Contains(r));
         int estimated=selection.Count(r=>!r.Verified);
-        if(selection.Length==0){ImGui.TextDisabled("No spare shortages selected.");return;}
+        if(selection.Length==0){
+            if(choices.Length>0)ImGui.TextDisabled("Tick an FC or use Select shown to plan crafting and delivery.");
+            return;
+        }
         var demand=SubmarineDelivery.Sum(selection.SelectMany(r=>r.Order.Goal));
         ImGui.TextWrapped($"{selection.Length} FCs selected"+(hidden>0?$" · {hidden} hidden":"")+
             (estimated>0?$" · {estimated} unverified":"")+" · "+RoundAmounts(demand));
@@ -147,17 +178,17 @@ public sealed partial class Plugin
         var input=row.Input;
         string fc=input.Fleet.Id;
         string title=input.Fleet.Company+" · "+input.Fleet.World;
+        if(row.Preview)title+=$" · R{P.Start} preview · {input.Waiting}";
         var op=input.Member;
         if(row.Need.Length!=0){
             bool tick=review.Checked.GetValueOrDefault(fc)==input.Stamp;
             if(ImGui.Checkbox(title+"##spares",ref tick)){
                 if(tick)review.Checked[fc]=input.Stamp;else review.Checked.Remove(fc);
             }
-            ImGui.TextColored(ImGuiColors.ParsedGold,(row.Verified?"Missing":"Verify")+" · "+string.Join(" · ",row.Need.Select(KitPart)));
+            ImGui.TextColored(ImGuiColors.ParsedGold,(row.Verified?"Missing":row.Preview?$"At R{P.Start} · estimate":"Estimate")+" · "+string.Join(" · ",row.Need.Select(KitPart)));
         }else ImGui.TextWrapped(title+" · "+(input.Hold.Length>0?input.Hold:
             row.Current.Blocked || row.Next.Blocked?"Check routes and builds":
-            row.Current.Bags.Length+row.Current.Chest.Length+row.Next.Bags.Length+row.Next.Chest.Length==0?
-                "No swap needed":!row.Verified?"Check stock":"Supplied"));
+            !row.UsesParts?"No swap needed":row.CheckStock?"Verify recorded spares":"Supplied"));
         if(input.Hold.Length!=0 && (op!=null || !review.Picks.ContainsKey(fc)))return;
         if(input.Operators.Length>1 || op==null){
             ImGui.SetNextItemWidth(-1);
@@ -171,7 +202,16 @@ public sealed partial class Plugin
         }else ImGui.TextWrapped(op.Label+" · "+op.AccountLabel);
         if(input.Hold.Length!=0)return;
         ImGui.TextWrapped(input.Coverage);
-        ImGui.TextWrapped("Next shift · "+StrategySwap(input.Settings,input.Boundary-1)+" · Gil "+X.Labels(15^input.Mask));
+        if(row.Preview)
+            ImGui.TextWrapped($"Part sharing waits for all four at R{P.Start}. Both pairings are estimates.");
+        else
+            ImGui.TextWrapped("Next shift · "+StrategySwap(input.Settings,input.Boundary-1)+" · Gil "+X.Labels(15^input.Mask));
+        if(row.CheckStock){
+            var bag=row.Current.Bags.Union(row.Next.Bags).ToArray();
+            var chest=row.Current.Chest.Union(row.Next.Chest).ToArray();
+            if(bag.Length>0)ImGui.TextWrapped("Bags cover · "+SpareNames(bag));
+            if(chest.Length>0)ImGui.TextWrapped("FC chest records cover · "+SpareNames(chest));
+        }
         if(ImGui.TreeNode("Parts by shift")){
             void Line(string label,W.Summary s){
                 var sources=new List<string>();
@@ -181,7 +221,8 @@ public sealed partial class Plugin
                 if(s.Blocked)sources.Add("verify routes and builds");
                 ImGui.TextWrapped(label+" · "+(sources.Count==0?"No spare needed":string.Join(" / ",sources)));
             }
-            Line("On return",row.Current);Line("Next week",row.Next);
+            Line(row.Preview?"Gil "+X.Labels(input.Mask):"On return",row.Current);
+            Line(row.Preview?"Gil "+X.Labels(15^input.Mask):"Next week",row.Next);
             ImGui.TreePop();
         }
     }

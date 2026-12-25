@@ -12,11 +12,15 @@ public sealed partial class Plugin
 {
     private sealed record SpareInput(StrategyFleet Fleet,D.Contact? Member,D.Contact[] Operators,
         ShiftSub[] Ships,P.Choice Settings,int Mask,HashSet<int> Sectors,A.Stock Stock,
-        string Hold,string Coverage,bool Verified,string Stamp,long Boundary);
+        string Hold,string Coverage,bool Verified,string Stamp,long Boundary,string Waiting,int OldTabs);
     private sealed record SpareResult(SpareInput Input,W.Summary Current,W.Summary Next)
     {
         internal uint[] Need=>Current.Missing.Union(Next.Missing).Order().ToArray();
-        internal bool Verified=>Input.Verified && !Current.Blocked && !Next.Blocked;
+        internal bool Preview=>Input.Waiting.Length>0;
+        internal bool Verified=>!Preview && Input.Verified && !Current.Blocked && !Next.Blocked;
+        internal bool UsesParts=>Need.Length>0 || Current.Bags.Length+Current.Chest.Length+Next.Bags.Length+Next.Chest.Length>0;
+        internal bool CheckStock=>Input.Hold.Length==0 && UsesParts && !Input.Verified;
+        internal W.Candidate Candidate=>new(Input.Fleet.Id,Input.Stamp,Verified);
         internal W.Order Order=>new(Input.Fleet.Id,Input.Member?.Id??"",Need,Verified);
     }
     private sealed class SpareReview(ulong owner,string pairing)
@@ -28,7 +32,7 @@ public sealed partial class Plugin
         internal Task<SpareResult[]>? Work;
         internal SpareResult[]? Rows;
         internal string Notice="",Filter="";
-        internal bool OnlyNeed,Refresh=true;
+        internal bool OnlyNeed,RecentChest,Refresh=true;
         internal DateTimeOffset At;
     }
 
@@ -62,7 +66,7 @@ public sealed partial class Plugin
             .ToLookup(c=>c.Character.FcId);
         var now=DateTimeOffset.UtcNow;
         long utc=now.ToUnixTimeSeconds();
-        bool Fresh(DateTimeOffset? at)=>at is {} date && date>=now.AddDays(-7) && date<=now.AddMinutes(5);
+        bool Fresh(DateTimeOffset? at)=>W.Fresh(at,now);
         var subs=RosterSubs(view).ToLookup(s=>s.Row.Fc);
         var inputs=new List<SpareInput>();
         foreach(var fleet in StrategyFleets(view)){
@@ -70,19 +74,27 @@ public sealed partial class Plugin
             var crew=subs[fc].OrderBy(s=>s.Boat.Slot).ToArray();
             var ships=crew.Select(s=>new ShiftSub(s.Row.Name,s.Boat,s.Parts,s.Row.Return)).ToArray();
             var plan=crew.FirstOrDefault()?.Rotation;
-            var settings=plan?.Settings??Handoff(fc)??default;
             var open=crew.FirstOrDefault()?.Sectors.ToHashSet()??[];
+            bool pending=Loans(fc).Count>0 || config.PendingVoyageExchanges.ContainsKey(fc);
+            var preview=W.AtStart(crew.Select(s=>s.Boat).ToArray(),plan,CurrentSubCap(),pending,
+                LevelPreference(fc),crew.Select(s=>s.Parts).ToArray(),
+                slot=>open.Contains(15) && open.Contains(10) && OjBuildStatus(P.Start,crew[slot].Parts).Ready,utc);
+            if(preview!=null){
+                plan=preview.Plan;
+                ships=ships.Select((s,i)=>s with{Boat=preview.Ships[i]}).ToArray();
+            }
+            var settings=plan?.Settings??Handoff(fc)??default;
             int mask=settings.Target(utc);
             long boundary=settings.Weekly?settings.WeeklyFrom+(settings.WeekIndex(utc)+1)*P.Week:0;
             var hold=crew.Length==0 && settings.Weekly?"Scan the four workshop slots":
-                W.Hold(crew.Select(s=>s.Boat).ToArray(),plan,CurrentSubCap(),
-                    Loans(fc).Count>0 || config.PendingVoyageExchanges.ContainsKey(fc));
+                W.Hold(ships.Select(s=>s.Boat).ToArray(),plan,CurrentSubCap(),pending);
             if(hold=="" && ships.Any(s=>!X.Valid(s.Parts)))hold="Scan the fitted parts in the workshop";
             var members=contacts[fc].ToArray();
             var op=review.Picks.TryGetValue(fc,out var selected)?members.FirstOrDefault(m=>m.Pick==selected):members.FirstOrDefault();
             if(hold=="" && op==null)hold="Check the FC operator and voyage permissions";
             int[] bags=new int[41],offers=new int[41];
             bool verified=false;
+            int oldTabs=0;
             string coverage="";
             if(hold=="" && op!=null){
                 bool live=op.Id==roundLiveRecipient && roundLiveBags!=null;
@@ -93,21 +105,25 @@ public sealed partial class Plugin
                     if(ids.TryGetValue(s.ItemId,out var id))bags[id]=1;
                 bool restock=config.RestockSubmarinesFromChest;
                 var access=DisplayFleetAccess(op.Character);
-                var chest=pages.Read(fc,restock,access.ChestMask,ids);
+                var chest=pages.Read(fc,restock,access.ChestMask,ids,now,review.RecentChest);
+                oldTabs=chest.OldTabs;
                 offers=chest.Offers;
                 bool bagOk=live || Fresh(oldest);
                 bool chestOk=!restock || access.ChestMask.HasValue && chest.Count==chest.Expected &&
-                    (chest.Expected==0 || Fresh(chest.Oldest)) && Fresh(access.ChestAt);
+                    oldTabs==0 && Fresh(access.ChestAt);
                 verified=bagOk && chestOk;
-                coverage=live?"Live bags":oldest is {} at?"Bags · "+DisplayTime.Local(at):"Bags incomplete";
+                coverage=live?"Live bags":oldest is {} at?(bagOk?"Bags · ":"Refresh bags · ")+DisplayTime.Local(at):"Bags incomplete";
                 coverage+=!restock?" · Chest borrowing off":chest.Expected==0?" · No withdrawal access":
-                    $" · FC tabs {chest.Count}/{chest.Expected}"+(chest.Oldest is {} time?" · "+DisplayTime.Local(time):"");
-                if(restock && !Fresh(access.ChestAt))coverage+=" · Check withdrawal rights";
+                    $" · FC tabs {chest.Count}/{chest.Expected}"+(chest.Oldest is {} time?" · oldest "+DisplayTime.Local(time):"");
+                if(oldTabs!=0)coverage+=(review.RecentChest?" · Ignored old tabs ":" · Reopen old tabs ")+
+                    string.Join(", ",Enumerable.Range(1,5).Where(i=>(oldTabs&(1<<(i-1)))!=0));
+                if(restock && (!access.ChestMask.HasValue || !Fresh(access.ChestAt)))coverage+=" · Check withdrawal rights";
             }
             string stamp=string.Join("|",JobStamp(fc,ships,settings,mask),boundary,op?.Pick,hold,verified,
+                preview?.Waiting,oldTabs,oldTabs!=0 && review.RecentChest,
                 string.Join(",",open.Order()),string.Join(",",bags.Select(n=>n>0?1:0)),string.Join(",",offers));
             inputs.Add(new(fleet,op,members,ships,settings,mask,open,new(bags,new int[41],4,false){Spares=offers},
-                hold,coverage,verified,stamp,boundary));
+                hold,coverage,verified,stamp,boundary,preview?.Waiting??"",oldTabs));
         }
         return inputs.ToArray();
     }

@@ -22,10 +22,11 @@ internal static class WeeklySparePlan
             latest[key]=(at,stacks);
         }
 
-        internal (int Count,int Expected,DateTimeOffset? Oldest,int[] Offers) Read(
-            string fc,bool enabled,int? mask,IReadOnlyDictionary<uint,ushort> parts)
+        internal (int Count,int Expected,DateTimeOffset? Oldest,int[] Offers,int OldTabs) Read(
+            string fc,bool enabled,int? mask,IReadOnlyDictionary<uint,ushort> parts,
+            DateTimeOffset? now=null,bool recentOnly=false)
         {
-            int count=0,expected=0;
+            int count=0,expected=0,oldTabs=0;
             var offers=new int[41];
             DateTimeOffset? oldest=null;
             if(enabled)for(int tab=0;tab<5;tab++){
@@ -34,13 +35,41 @@ internal static class WeeklySparePlan
                 if(!latest.TryGetValue($"fc:{fc}:{20000+tab}",out var page) || page.Stacks==null)continue;
                 count++;
                 if(oldest==null || page.At<oldest)oldest=page.At;
+                if(now.HasValue && !Fresh(page.At,now.Value)){
+                    oldTabs|=1<<tab;
+                    if(recentOnly)continue;
+                }
                 foreach(var s in page.Stacks)
                     if(!s.Hq && parts.TryGetValue(s.ItemId,out var id) && id is >0 and <=20)
                         offers[id]=Math.Max(offers[id],s.Bound==true?2:1);
             }
-            return (count,expected,oldest,offers);
+            return (count,expected,oldest,offers,oldTabs);
         }
     }
+
+    internal static bool Fresh(DateTimeOffset? at,DateTimeOffset now)=>
+        at is {} date && date>=now.AddDays(-7) && date<=now.AddMinutes(5);
+
+    // A forecast can lift ranks in an isolated copy only. Never invent an unlock,
+    // refit, registration or saved pair on the actual fleet.
+    internal sealed record Preview(P.Boat[] Ships,P.Rotation Plan,string Waiting);
+    internal static Preview? AtStart(P.Boat[] fleet,P.Rotation? plan,int cap,bool pending,
+        ushort[]? training,ushort[][] parts,Func<int,bool> fitsAtStart,long now)
+    {
+        if(pending || plan is not {Settings.Weekly:true,Settings.ShareParts:true} ||
+            fleet.Length!=4 || parts.Length!=4 || parts.Any(p=>!X.Valid(p)) ||
+            fleet.Where((b,i)=>b.Slot!=i || b.Registration==0 || !P.Enabled(b) || b.Rank<=0 || b.Rank>=cap).Any() ||
+            fleet.All(b=>b.Rank>=P.Start))return null;
+        var lifted=fleet.Select(b=>b.Rank<P.Start?b with{Rank=P.Start,Fit=fitsAtStart(b.Slot)}:b).ToArray();
+        var settings=SubmarineLevelKits.Anchor(plan.Settings,lifted,cap,training,i=>parts[i],now);
+        var preview=P.PlanFleet(lifted,settings,cap,now);
+        string ranks=string.Join(", ",fleet.Where(b=>b.Rank<P.Start).Select(b=>$"#{b.Slot+1} R{b.Rank}"));
+        return new(lifted,preview,ranks);
+    }
+
+    internal sealed record Candidate(string Fc,string Stamp,bool Verified);
+    internal static Candidate[] Unchecked(IEnumerable<Candidate> shown,IReadOnlyDictionary<string,string> selected)=>
+        shown.Where(c=>selected.GetValueOrDefault(c.Fc)!=c.Stamp).DistinctBy(c=>c.Fc).ToArray();
 
     internal static string Hold(P.Boat[] fleet,P.Rotation? plan,int cap,bool pending)
     {
@@ -50,6 +79,7 @@ internal static class WeeklySparePlan
         if(fleet.Length!=4 || fleet.Any(b=>!P.Enabled(b)))return "Enable four submarines";
         if(fleet.Any(b=>b.Registration==0) || !fleet.Select(b=>b.Slot).Order().SequenceEqual(new[]{0,1,2,3}))
             return "Scan all four workshop slots";
+        if(fleet.Any(b=>b.Rank<=0))return "Scan the submarine ranks in the workshop";
         if(fleet.Any(b=>b.Rank<P.Start))return $"Waiting for R{P.Start} · "+string.Join(", ",fleet.Where(b=>b.Rank<P.Start).Select(b=>$"#{b.Slot+1} R{b.Rank}"));
         if(fleet.Any(b=>b.Rank>=cap))return $"R{cap} reached · no weekly part exchange";
         if(!plan.Active || plan.Ready<2)return "Need two gil-ready builds and O + J unlocked";
