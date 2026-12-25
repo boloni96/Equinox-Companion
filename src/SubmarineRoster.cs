@@ -79,7 +79,9 @@ public sealed partial class Plugin
             }
             var fleet=crew.Select(s=>s.Boat).ToArray();
             var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            if(enabled is {Weekly:true} weekly)enabled=SubmarineExchange.Anchor(weekly,fleet,CurrentSubCap());
+            var training=LevelPreference(fc);
+            if(enabled is {Weekly:true} weekly)enabled=SubmarineLevelKits.Anchor(weekly,fleet,CurrentSubCap(),training,
+                slot=>crew.First(s=>s.Boat.Slot==slot).Parts,now);
             var rotation=Policy.PlanFleet(fleet,enabled,CurrentSubCap(),now);
             foreach(var s in crew){
                 var b=s.Boat;
@@ -89,7 +91,8 @@ public sealed partial class Plugin
                 if(effective==Policy.Best && b.Rank>0 && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)b.Rank,out var level))
                     effective=BestGilOrder(RankGilPlans(level,fc,s.Parts),p=>p.Points.All(id=>sectors.Contains((int)id)));
                 string farm=effective==Policy.Best?"BEST · verify access":effective.Replace("Preset · Fight Club · ","");
-                string advice=s.NeedsUpgrade ? "Upgrade build" :
+                var leveling=training!=null && SubmarineLevelKits.Training(rotation,b,CurrentSubCap());
+                string advice=leveling?LevelKitStatus(training!,s.Parts):s.NeedsUpgrade ? "Upgrade build" :
                     chosen ? farm+(enabled?.Weekly==true ?
                         (b.Rank>=CurrentSubCap()?" · cap":" · weekly") : b.Slot==3 ? " · #4" : " · temporary") :
                     role==Policy.Best?BestOrderLabel(effective) :
@@ -101,7 +104,8 @@ public sealed partial class Plugin
                     b.Rank>=Policy.Start && s.Check!="" ? s.Check :
                     effective=="Level up + unlock" ? "Level + unlock" :
                     "Level → R"+CurrentSubCap();
-                list.Add(s with{Advice=advice,SelectedOJ=chosen || role==Policy.Best,Effective=effective,Rotation=rotation});
+                list.Add(s with{Advice=advice,SelectedOJ=chosen || role==Policy.Best,Effective=effective,Rotation=rotation,
+                    Upgrade=leveling?"":s.Upgrade});
             }
         }
         return list.OrderByDescending(s=>s.Row.Rank).ThenBy(s=>s.Row.Company).ThenBy(s=>s.Boat.Slot).ToArray();

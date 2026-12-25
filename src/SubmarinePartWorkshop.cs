@@ -14,7 +14,7 @@ public sealed partial class Plugin
     private string partQuery="",partPairing="",partReviewError="";
     private ulong partCrafter;
     private ushort[]? customShipParts;
-    private enum PartGoal { GilKit, MarketKit, FastOJ, CapJORZ, BestGil, SelectedShip }
+    private enum PartGoal { GilKit, MarketKit, FastOJ, CapJORZ, BestGil, Leveling, SelectedShip }
     private PartGoal partPreset;
     private int extraPartSets;
     private sealed record PartReview(string[] Lines,RetrievalEntry[] Missing,RetrievalEntry[] Bases,int Frames,bool Incomplete,
@@ -32,7 +32,7 @@ public sealed partial class Plugin
     {
         partReview=null;partReviewError="";partQuery="";partTargets.Clear();
         partPairing=config.PairingKey;partCrafter=Player.ContentId;
-        customShipParts=null;partPreset=PartGoal.GilKit;extraPartSets=0;
+        customShipParts=null;partPreset=PartGoal.GilKit;extraPartSets=0;workshopLevelParts=SubmarineLevelKits.Balanced();
     }
 
     private void OpenPartWorkshop(string key,ushort[]? target)
@@ -59,6 +59,7 @@ public sealed partial class Plugin
         var kit=partPreset switch{
             PartGoal.GilKit=>Policy.GilKit(),
             PartGoal.MarketKit=>Policy.MarketKit(),
+            PartGoal.Leveling=>workshopLevelParts,
             _=>null};
         var extras=kit==null?0:extraPartSets;
         if(retrievalCatalog==null || partCrafter!=Player.ContentId || partPairing!=config.PairingKey ||
@@ -86,7 +87,8 @@ public sealed partial class Plugin
             string purpose;
             if(kit!=null){
                 target=kit;
-                purpose=partPreset==PartGoal.GilKit?$"BEST + leveling · R{Policy.Start}+":$"C → K → L · R{Policy.MarketRank}";
+                purpose=partPreset==PartGoal.Leveling?"2+2 · normal leveling set":
+                    partPreset==PartGoal.GilKit?$"BEST + leveling · R{Policy.Start}+":$"C → K → L · R{Policy.MarketRank}";
             }else if(partPreset==PartGoal.SelectedShip){
                 target=customShipParts??throw new InvalidOperationException("Select a Ship build.");
                 purpose="Ship selection";
@@ -106,7 +108,11 @@ public sealed partial class Plugin
                 PartGoal.MarketKit=>Policy.MarketRank,
                 PartGoal.CapJORZ=>CurrentSubCap(),
                 _=>Policy.Start};
-            if(sub.Boat.Registration!=0 && sub.Boat.Slot is >=0 and <=3 && X.Valid(target))
+            if(partPreset==PartGoal.Leveling){
+                if(Handoff(sub.Row.Fc) is {Weekly:true,ShareParts:true} &&
+                    !config.PendingVoyageExchanges.ContainsKey(sub.Row.Fc) && SubmarineLevelKits.Normal(target))
+                    targets[SubmarineLevelKits.Key(sub.Row.Fc)]=SubmarineLevelKits.Encode(target);
+            }else if(sub.Boat.Registration!=0 && sub.Boat.Slot is >=0 and <=3 && X.Valid(target))
                 targets[X.TargetKey(sub.Row.Fc,sub.Boat)]=X.Encode(new(minimum,target));
             desired.AddRange(swaps.Select(id=>ItemFor(id)));
             lines.Add($"{sub.Label} · {Policy.Code(sub.Parts)} → {Policy.Code(target)} · {purpose} · {swaps.Length} swaps");
@@ -154,7 +160,7 @@ public sealed partial class Plugin
                 return;
             }
             if(add==3){
-                if(WorkshopUiBusy || subs.Length==0 || partReview.Targets.Count!=subs.Length)return;
+                if(WorkshopUiBusy || subs.Length==0 || partReview.Targets.Count!=FitTargetCount(subs))return;
                 foreach(var (key,value) in partReview.Targets)config.VoyageOrders[key]=value;
                 VoyageEdited();
                 partReview=null;
@@ -174,6 +180,9 @@ public sealed partial class Plugin
             ImGui.CloseCurrentPopup();
         }catch(Exception ex){partReview=null;partReviewError=ex.Message;}
     }
+
+    private int FitTargetCount(RosterSub[] subs)=>partPreset==PartGoal.Leveling?
+        subs.Select(s=>s.Row.Fc).Distinct().Count():subs.Length;
 
     private void DrawPartWorkshop(WorkshopQueueSave queue)
     {
@@ -195,18 +204,24 @@ public sealed partial class Plugin
             if(ImGui.Combo("##upgrade-goal",ref selected,
                 $"W+S+U+C+ · BEST + leveling · R{Policy.Start}+\0C+U+Y+C+ · Market Board · R{Policy.MarketRank}\0"+
                 $"Fastest OJ · R{Policy.Start} or current rank\0Fastest JORZ · rank cap\0Best gil/day · R{Policy.Start} or current rank\0"+
+                $"Leveling · {Policy.Code(workshopLevelParts)} · normal parts · 2+2\0"+
                 (customShipParts==null?"":"Selected Ship build · "+Policy.Code(customShipParts)+"\0"))){
                 partPreset=(PartGoal)selected;
                 extraPartSets=0;partReview=null;partReviewError="";
             }
-            var fixedKit=partPreset is PartGoal.GilKit or PartGoal.MarketKit;
+            var fixedKit=partPreset is PartGoal.GilKit or PartGoal.MarketKit or PartGoal.Leveling;
             if(fixedKit){
-                ImGui.TextUnformatted(partPreset==PartGoal.GilKit
-                    ?"All modified · Whale hull, Shark stern, Unkiu bow, Coelacanth bridge"
-                    :"All modified · Coelacanth hull, Unkiu stern, Syldra bow, Coelacanth bridge");
-                ImGui.TextUnformatted(partPreset==PartGoal.GilKit
-                    ?"For 3+1 or 2+2 · check O + J unlocks. Select lower ranks to prepare ahead."
-                    :"Northern Empty · C → K → L. Assign separately in Loot.");
+                if(partPreset==PartGoal.Leveling){
+                    ImGui.TextWrapped("Normal parts · "+string.Join(", ",workshopLevelParts.Select(id=>submarineArt.Value.Parts.First(p=>p.Id==id).Name)));
+                    ImGui.TextWrapped("Choose the two levelers for crafting. Assign once per FC to follow both leveling jobs. Compare EXP/day in FC strategies → Details.");
+                }else{
+                    ImGui.TextUnformatted(partPreset==PartGoal.GilKit
+                        ?"All modified · Whale hull, Shark stern, Unkiu bow, Coelacanth bridge"
+                        :"All modified · Coelacanth hull, Unkiu stern, Syldra bow, Coelacanth bridge");
+                    ImGui.TextUnformatted(partPreset==PartGoal.GilKit
+                        ?"For 3+1 or 2+2 · check O + J unlocks. Select lower ranks to prepare ahead."
+                        :"Northern Empty · C → K → L. Assign separately in Loot.");
+                }
                 ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);
                 if(ImGui.InputInt("Extra full sets",ref extraPartSets)){
                     extraPartSets=Math.Clamp(extraPartSets,0,999/4);
@@ -227,9 +242,11 @@ public sealed partial class Plugin
                     PartGoal.CapJORZ=>CurrentSubCap(),
                     _=>0};
                 ImGui.SameLine();
-                if(ImGui.SmallButton(minimum>0?$"Select visible R{minimum}+":"Select visible gil suggestions")){
+                if(ImGui.SmallButton(partPreset==PartGoal.Leveling?"Select visible 2+2 levelers":
+                    minimum>0?$"Select visible R{minimum}+":"Select visible gil suggestions")){
                     partTargets.Clear();
-                    foreach(var s in visible.Where(s=>minimum>0?s.Row.Rank>=minimum:s.SelectedOJ||s.Effective==Policy.OJ))
+                    foreach(var s in visible.Where(s=>partPreset==PartGoal.Leveling?
+                        SubmarineLevelKits.Training(s.Rotation,s.Boat,CurrentSubCap()):minimum>0?s.Row.Rank>=minimum:s.SelectedOJ||s.Effective==Policy.OJ))
                         partTargets.Add(s.Key);
                     partReview=null;partReviewError="";
                 }
@@ -248,7 +265,7 @@ public sealed partial class Plugin
             var subs=all.Where(s=>partTargets.Contains(s.Key)).ToArray();
             var assignedKeys=subs.Where(s=>WorkshopTarget(s.Row.Fc,s.Boat)!=null)
                 .Select(s=>X.TargetKey(s.Row.Fc,s.Boat)).ToArray();
-            if(assignedKeys.Length>0 && ImGui.SmallButton($"Clear assigned builds ({assignedKeys.Length})")){
+            if(partPreset!=PartGoal.Leveling && assignedKeys.Length>0 && ImGui.SmallButton($"Clear assigned builds ({assignedKeys.Length})")){
                 foreach(var key in assignedKeys)config.VoyageOrders[key]="Off";
                 VoyageEdited();
                 partReview=null;
@@ -270,10 +287,13 @@ public sealed partial class Plugin
             if(review.Frames>0)ImGui.TextWrapped("Automatic frames use existing frames first, then consume matching loose parts, bound first. Missing originals are crafted in the workshop.");
             ImGui.BeginDisabled(WorkshopUiBusy);
             if(subs.Length>0){
-                if(review.Targets.Count!=subs.Length)ImGui.TextWrapped("Refresh missing workshop registrations to assign builds.");
+                if(review.Targets.Count!=FitTargetCount(subs))ImGui.TextWrapped(partPreset==PartGoal.Leveling?
+                    "Choose 2+2 weekly with part sharing in each FC and finish any pending exchanges.":"Refresh missing workshop registrations to assign builds.");
                 else{
-                    if(ImGui.Button($"Fit on return ({subs.Length})"))ReviewOrAdd(queue,subs,3);
-                    if(ImGui.IsItemHovered())ImGui.SetTooltip("Assign these exact builds even for working subs. Clear assignments to restore the default R77 gil upgrade rule.\nChecks operator bags and eligible FC chest tabs at dispatch. Off subs and extra sets are excluded.");
+                    if(ImGui.Button(partPreset==PartGoal.Leveling?$"Use for 2+2 leveling · FCs {review.Targets.Count}":$"Fit on return ({subs.Length})"))ReviewOrAdd(queue,subs,3);
+                    if(ImGui.IsItemHovered())ImGui.SetTooltip(partPreset==PartGoal.Leveling?
+                        "Apply to both leveling roles in each selected FC. Gil orders and saved refits stay saved. Clear in FC strategies.":
+                        "Assign these exact builds even for working subs. Clear assignments to restore the default R77 gil upgrade rule.\nChecks operator bags and eligible FC chest tabs at dispatch. Off subs and extra sets are excluded.");
                     ImGui.SameLine();
                     ImGui.TextDisabled(config.AutoFitSubmarineUpgrades?"Only complete builds · bags + available FC chest":"Auto-fit disabled in Submarines options");
                 }

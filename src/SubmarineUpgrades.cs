@@ -1,11 +1,12 @@
 using P=EquinoxCompanion.SubmarineProgression;
 using X=EquinoxCompanion.SubmarineExchange;
+using L=EquinoxCompanion.SubmarineLevelKits;
 
 namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private sealed record UpgradeNeed(ShiftSub Sub,ushort[] Target,VoyageFit[] Moves,bool Assigned)
+    private sealed record UpgradeNeed(ShiftSub Sub,ushort[] Target,VoyageFit[] Moves,bool Assigned,bool Leveling,string Settings)
     {
         public uint[] Items=>Moves.Select(m=>WeeklyItem(m.To)).ToArray();
     }
@@ -22,6 +23,8 @@ public sealed partial class Plugin
 
     private string AutoFitStatus(RosterSub sub)
     {
+        if(LevelPreference(sub.Row.Fc) is {} pref && L.Training(sub.Rotation,sub.Boat,CurrentSubCap()))
+            return LevelKitStatus(pref,sub.Parts);
         var rule=WorkshopTarget(sub.Row.Fc,sub.Boat);
         if(rule==null && !sub.NeedsUpgrade)return "";
         var parts=rule?.Parts??P.GilKit();
@@ -32,15 +35,40 @@ public sealed partial class Plugin
         return $"Check {build} on return · "+(config.RestockSubmarinesFromChest?"bags + FC chest":"bags only");
     }
 
+    private string FitSettings(string fc,P.Boat b)=>string.Join("|",LevelSetting(fc),
+        config.VoyageOrders.GetValueOrDefault(P.Key(fc)),config.VoyageOrders.GetValueOrDefault(X.TargetKey(fc,b)),
+        Handoff(fc)?.WeekIndex(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+
     private UpgradeNeed? NeededUpgrade(string fc,ShiftSub sub)
     {
         var b=sub.Boat;
         var assigned=WorkshopTarget(fc,b);
+        bool leveling=false;
+        if(LevelPreference(fc) is {} pref && Handoff(fc) is {} weekly){
+            var crew=WorkshopShift(fc);
+            var boats=crew.Select(c=>c.Boat).ToArray();
+            long utc=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            int cap=CurrentSubCap();
+            var settings=L.Anchor(weekly,boats,cap,pref,i=>crew[i].Parts,utc);
+            var plan=P.PlanFleet(boats,settings,cap,utc);
+            // Never dismantle the outgoing farmer's kit while its partner
+            // needs it. Re-read both ships after the exchange and XP report.
+            if(plan.Active && plan.Capped==0 && crew.All(c=>c.Boat.Rank>=P.Start && c.Boat.Rank<cap)){
+                foreach(var (a,d) in X.Pairs(settings.Target(utc)))
+                    if((b.Slot==a || b.Slot==d) && WeeklyOptions(crew[a],crew[d],pref,true).Length>0)return null;
+            }
+            if(L.Training(plan,b,cap)){
+                if(pref.Length==0 || pref.SequenceEqual(sub.Parts))return null;
+                if(!LevelReach(b.Rank,pref))return null;
+                assigned=new(P.Start,pref);
+                leveling=true;
+            }
+        }
         var build=X.Upgrade(b,sub.Parts,assigned,Handoff(fc)!=null,parts=>OjBuildStatus(b.Rank,parts));
         if(build==null)return null;
         var moves=X.RefitMoves(b.Slot,sub.Parts,build,parts=>CanFitWeekly(b.Rank,parts));
         if(moves.Length==0 || moves.Any(m=>WeeklyItem(m.From)==0 || WeeklyItem(m.To)==0))return null;
-        return new(sub,build,moves,assigned!=null);
+        return new(sub,build,moves,assigned!=null,leveling,FitSettings(fc,b));
     }
 
     private bool RecheckUpgrade(FleetRun run)
@@ -85,7 +113,7 @@ public sealed partial class Plugin
             if(need.Moves.Any(m=>counts[m.To]<1))continue;
             run.ProposedExchange=new(run.Owner,sub.Boat.Slot,-1,sub.Boat.Registration,0,sub.Name,"",
                 sub.Parts,[],need.Moves,counts,Refit:true);
-            string message=$"Auto-fit · {P.Code(sub.Parts)} → {P.Code(need.Target)} · {need.Moves.Length} parts";
+            string message=(need.Leveling?"2+2 leveling · ":"Auto-fit · ")+$"{P.Code(sub.Parts)} → {P.Code(need.Target)} · {need.Moves.Length} parts";
             LogVoyage(sub.Name,message);
             step(FleetStep.RotateParts,sub.Name+" · "+message);
             return true;
@@ -118,7 +146,11 @@ public sealed partial class Plugin
     {
         if(!config.AutoFitSubmarineUpgrades || !config.RestockSubmarinesFromChest)return false;
         foreach(var need in visit.Needs){
-            if(Order(fc,need.Sub.Name)!=need.Sub.Boat.Mode)return false;
+            if(Order(fc,need.Sub.Name)!=need.Sub.Boat.Mode || FitSettings(fc,need.Sub.Boat)!=need.Settings)return false;
+            if(need.Leveling){
+                if(LevelPreference(fc) is not {} set || !set.SequenceEqual(need.Target))return false;
+                continue;
+            }
             var target=WorkshopTarget(fc,need.Sub.Boat);
             if(need.Assigned!=(target!=null) ||
                 target!=null && (target.Rank>need.Sub.Boat.Rank || !target.Parts.SequenceEqual(need.Target)))return false;

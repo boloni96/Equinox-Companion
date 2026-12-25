@@ -2,12 +2,13 @@ using FFXIVClientStructs.FFXIV.Client.Game;
 using Lumina.Excel.Sheets;
 using P=EquinoxCompanion.SubmarineProgression;
 using X=EquinoxCompanion.SubmarineExchange;
+using L=EquinoxCompanion.SubmarineLevelKits;
 
 namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private readonly Dictionary<(string Fc,string Name),(long Return,long Until,string Partner,long Anchor)> weeklyReturns=[];
+    private readonly Dictionary<(string Fc,string Name),(long Return,long Until,string Partner,long Anchor,string Level,int Mask)> weeklyReturns=[];
     private readonly Dictionary<string,string> weeklyPartNotes=[];
     private sealed record ShiftSub(string Name,P.Boat Boat,ushort[] Parts,long Return);
     private sealed record ExchangePreview(string Schedule,Dictionary<int,string> Hints);
@@ -27,8 +28,8 @@ public sealed partial class Plugin
             foreach(int mask in new[]{target,15^target}){
                 foreach(var (receiver,donor) in X.Pairs(mask)){
                     var a=crew[receiver];var b=crew[donor];
-                    if(a.Boat.Fit || !b.Boat.Fit)continue;
-                    var swap=WeeklyOptions(new(a.Row.Name,a.Boat,a.Parts,a.Row.Return),new(b.Row.Name,b.Boat,b.Parts,b.Row.Return)).FirstOrDefault();
+                    if(!b.Boat.Fit)continue;
+                    var swap=WeeklyOptions(new(a.Row.Name,a.Boat,a.Parts,a.Row.Return),new(b.Row.Name,b.Boat,b.Parts,b.Row.Return),LevelPreference(fc)).FirstOrDefault();
                     if(swap==null)continue;
                     string when=mask==target?"On return":"Next week";
                     hints[receiver]=$"{when} · {P.Code(swap.Receiver)} via {b.Row.Name}";
@@ -62,16 +63,34 @@ public sealed partial class Plugin
         return cost<=level.Capacity;
     }
 
-    private X.Option[] WeeklyOptions(ShiftSub receiver,ShiftSub donor)
+    private string LevelSetting(string fc)=>config.VoyageOrders.GetValueOrDefault(L.Key(fc),"Off");
+    private ushort[]? LevelPreference(string fc)=>Handoff(fc) is {Weekly:true,ShareParts:true}?L.Decode(LevelSetting(fc)):null;
+    private bool LevelReach(int rank,ushort[] parts)
     {
-        if(receiver.Boat.Fit || !donor.Boat.Fit || receiver.Boat.Rank<P.Start || donor.Boat.Rank>=CurrentSubCap())return [];
+        if(!CanFitWeekly(rank,parts))return false;
+        var stats=FleetStats((uint)rank,parts);
+        if(stats.Speed<=0 || stats.Range<=0)return false;
+        var rows=DataManager.GetExcelSheet<SubmarineExploration>();
+        foreach(var port in rows.Where(r=>r.StartingPoint))
+            foreach(var stop in rows.Where(s=>!s.StartingPoint && s.Map.RowId==port.Map.RowId && s.RankReq<=rank &&
+                s.RowId is >0 and <=255 && s.ExpReward>0))
+                if(FleetLeg(port,stop,stats.Speed).Distance<=stats.Range && AvailableRoute([stop.RowId],rank))return true;
+        return false;
+    }
+
+    private X.Option[] WeeklyOptions(ShiftSub receiver,ShiftSub donor,ushort[]? preference,bool live=false)
+    {
+        if(receiver.Boat.Fit && preference==null || !donor.Boat.Fit || receiver.Boat.Rank<P.Start || donor.Boat.Rank>=CurrentSubCap())return [];
         X.Grade Check(int slot,ushort[] parts){
             int rank=slot==receiver.Boat.Slot?receiver.Boat.Rank:donor.Boat.Rank;
             if(!CanFitWeekly(rank,parts))return default;
             var stats=FleetStats((uint)rank,parts);
-            return new(stats.Range>=OjMinimumRange(),OjBuildStatus(rank,parts).Ready,stats.Speed);
+            bool training=preference!=null && slot==donor.Boat.Slot && L.Normal(parts);
+            bool legal=training?(live?LevelReach(rank,parts):stats.Range>0 && stats.Speed>0):stats.Range>=OjMinimumRange();
+            return new(legal,OjBuildStatus(rank,parts).Ready,stats.Speed);
         }
-        return X.Options(receiver.Boat.Slot,donor.Boat.Slot,receiver.Parts,donor.Parts,Check);
+        return preference==null?X.Options(receiver.Boat.Slot,donor.Boat.Slot,receiver.Parts,donor.Parts,Check):
+            L.Exchange(receiver.Boat.Slot,donor.Boat.Slot,receiver.Parts,donor.Parts,Check,preference);
     }
 
     private unsafe ShiftSub[] WorkshopShift(string fc)
@@ -95,6 +114,15 @@ public sealed partial class Plugin
             step(FleetStep.RotateParts,"Verifying the interrupted part exchange");
             return true;
         }
+        // Freeze the original gil pair before a refit changes who qualifies.
+        if(run.Only==null && !run.FromOpenRoute && LevelPreference(run.Fc) is {} level &&
+            Handoff(run.Fc) is {FirstPair:0} choice && OwnFleetWorkshop() && IsVoyagePanel(Targets.Target) &&
+            CurrentSharedCharacter()?.FcId==run.Fc){
+            var initial=WorkshopShift(run.Fc);
+            var pin=L.Anchor(choice,initial.Select(s=>s.Boat).ToArray(),CurrentSubCap(),level,
+                i=>initial[i].Parts,now.ToUnixTimeSeconds());
+            if(pin!=choice)SetHandoff(run.Fc,pin);
+        }
         if(PrepareUpgrades(run,now,choices,step))return true;
         if(run.WeeklyReports.Count>0)return false;
         if(run.Only!=null || run.FromOpenRoute || Handoff(run.Fc) is not {Weekly:true,ShareParts:true} settings ||
@@ -102,7 +130,9 @@ public sealed partial class Plugin
         var crew=WorkshopShift(run.Fc);
         if(crew.Length!=4 || crew.Any(s=>!P.Enabled(s.Boat) || s.Boat.Rank<P.Start || s.Boat.Rank>=CurrentSubCap() ||
             !X.Valid(s.Parts) || !choices.Any(c=>SubmarineVoyagePolicy.IsVesselEntry(c,s.Name))))return false;
-        var anchored=X.Anchor(settings,crew.Select(s=>s.Boat).ToArray(),CurrentSubCap());
+        var preference=LevelPreference(run.Fc);
+        var anchored=L.Anchor(settings,crew.Select(s=>s.Boat).ToArray(),CurrentSubCap(),preference,
+            i=>crew[i].Parts,now.ToUnixTimeSeconds());
         if(anchored!=settings)SetHandoff(run.Fc,anchored);
         if(anchored.FirstPair==0 || crew.Count(s=>s.Boat.Fit)<2)return false;
         if(!FleetBagsLoaded() || StorageOperationsPending())return true;
@@ -110,10 +140,10 @@ public sealed partial class Plugin
         if(crew.All(s=>s.Boat.Fit))weeklyPartNotes.Remove(run.Fc);
         foreach(var (receiver,donor) in X.Pairs(anchored.Target(utc))){
             var a=crew[receiver];var b=crew[donor];
-            if(a.Boat.Fit || !b.Boat.Fit || run.Attempted.Contains(a.Name) || run.Attempted.Contains(b.Name) ||
+            if(!b.Boat.Fit || run.Attempted.Contains(a.Name) || run.Attempted.Contains(b.Name) ||
                 run.Upgraded.Contains(a.Name) || run.Upgraded.Contains(b.Name) ||
                 Math.Min(a.Return,b.Return)>utc || a.Return<0 || b.Return<0)continue;
-            var options=WeeklyOptions(a,b);
+            var options=WeeklyOptions(a,b,preference,true);
             if(options.Length==0)continue;
             var stock=new Dictionary<ushort,int>();
             int Held(ushort id){
@@ -136,7 +166,8 @@ public sealed partial class Plugin
             long latest=X.WaitUntil(early.Return,other.Return,utc,moves.Length>0);
             if(latest>0){
                 run.Attempted.Add(early.Name);
-                weeklyReturns[(run.Fc,early.Name)]=(early.Return,latest,other.Name,anchored.WeeklyFrom);
+                weeklyReturns[(run.Fc,early.Name)]=(early.Return,latest,other.Name,anchored.WeeklyFrom,
+                    LevelSetting(run.Fc),anchored.Target(utc));
                 LogVoyage(early.Name,$"2+2 · Waiting for {other.Name} until {DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(latest))} to share parts");
                 continue;
             }
@@ -242,6 +273,17 @@ public sealed partial class Plugin
         }
         if(plan.Refit && index==0 && (NeededUpgrade(run.Fc,a) is not {} need || !need.Moves.SequenceEqual(plan.Moves))){
             Stop("The upgrade target changed. Check the workshop selection.");return;
+        }
+        if(!plan.Refit && index==0 && b!=null){
+            var current=Handoff(run.Fc);
+            if(current==null || !X.Pairs(current.Value.Target(now.ToUnixTimeSeconds())).Contains((plan.Receiver,plan.Donor)) ||
+                !WeeklyOptions(a,b,LevelPreference(run.Fc),true).Any(o=>X.Moves(o,plan.Receiver,plan.Donor,
+                    a.Parts,b.Parts,WeeklyHeld,(slot,set)=>CanFitWeekly(slot==plan.Receiver?a.Boat.Rank:b.Boat.Rank,set))
+                    .SequenceEqual(plan.Moves))){
+                if(config.PendingVoyageExchanges.Remove(run.Fc))SaveConfiguration();
+                run.ProposedExchange=null;
+                Stop("Weekly roles or parts changed before the first move. Check the new plan.");return;
+            }
         }
         var fitted=vessel.Parts.ToArray();fitted[move.Part]=move.To;
         if(!CanFitWeekly(vessel.Boat.Rank,fitted)){Stop("Rank or component capacity changed.");return;}

@@ -160,6 +160,7 @@ public sealed partial class Plugin
         ImGui.Separator();
         var crew=Crew();
         if(crew.Length==0){ImGui.TextWrapped("No subs recorded. Open the FC workshop voyage panel to refresh this fleet.");return;}
+        if(current is {Weekly:true,ShareParts:true})DrawLevelKits(fc,crew);
         var report=current is {} choice?StrategyReadiness(choice,crew):null;
         var sharing=WeeklyPreview(view,crew,now);
         if(report!=null){
@@ -192,7 +193,8 @@ public sealed partial class Plugin
                     ImGui.TableNextColumn();
                     if(step.Action)ImGui.PushStyleColor(ImGuiCol.Text,ImGuiColors.ParsedGold);
                     string? share=sharing?.Hints.GetValueOrDefault(sub.Boat.Slot);
-                    ImGui.TextWrapped(share==null?step.Text:sub.Gear.Reason+"\n"+share);
+                    var level=LevelPreference(fc)!=null && SubmarineLevelKits.Training(sub.Rotation,sub.Boat,CurrentSubCap());
+                    ImGui.TextWrapped(share!=null?share:level?"Leveling duty · normal parts":step.Text);
                     if(step.Action)ImGui.PopStyleColor();
                 }
             }
