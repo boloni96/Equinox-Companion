@@ -58,9 +58,14 @@ internal sealed class MarketSearch : IDisposable
     internal sealed record LootBatch(LootPrices[] Prices,string[] Missing,TimeSpan Delay);
     private sealed record LootSample(uint Item,List<long> Sales,long? Asking,string World,long? Units,bool Capped);
 
-    internal async Task<LootBatch> ReadLootPrices(string[] scopes,uint[] ids,CancellationToken token,int entries=20)
+    internal async Task<LootBatch> ReadLootPrices(string[] scopes,uint[] ids,CancellationToken token,int entries=20,
+        bool verifyHomeWorld=false)
     {
-        bool singleWorld=scopes.Length==1 && uint.TryParse(scopes[0],out var requestedWorld) && requestedWorld>0;
+        uint requestedWorld=0;
+        bool singleWorld=scopes.Length==1 && uint.TryParse(scopes[0],out requestedWorld) && requestedWorld>0;
+        if(verifyHomeWorld && !singleWorld)throw new ArgumentException("Expected a single home world.");
+        bool MatchesWorld(JsonElement obj)=>!obj.TryGetProperty("worldID",out var w) ||
+            w.TryGetUInt32(out uint value) && value==requestedWorld;
         if (entries is <1 or >100 || ids.Length is 0 or > 40 || scopes.Length is 0 or > 4) throw new ArgumentException("Invalid loot market request.");
         var now = DateTimeOffset.UtcNow;
         var samples = new List<LootSample>();
@@ -91,6 +96,12 @@ internal sealed class MarketSearch : IDisposable
                         !entry.TryGetProperty("listings",out var listings) || listings.ValueKind!=JsonValueKind.Array) { incomplete = true; continue; }
                     if(singleWorld && entry.TryGetProperty("worldID",out var returned) &&
                         (!returned.TryGetUInt32(out var returnedId) || returnedId.ToString()!=scope)){incomplete=true;continue;}
+                    // A delivery quote must identify the requested world. Batched
+                    // results may identify it once at the response root.
+                    if(verifyHomeWorld && (!MatchesWorld(root) || !MatchesWorld(entry) ||
+                        !root.TryGetProperty("worldID",out _) && !entry.TryGetProperty("worldID",out _) ||
+                        history.EnumerateArray().Any(s=>!MatchesWorld(s)) ||
+                        listings.EnumerateArray().Any(l=>!MatchesWorld(l)))){incomplete=true;continue;}
                     var sales = new List<long>();
                     long? units=0;
                     int within=0;
@@ -128,6 +139,8 @@ internal sealed class MarketSearch : IDisposable
             int n=sales.Length;
             var cheapest = group.Where(x=>x.Asking.HasValue).MinBy(x=>x.Asking);
             var median = n==0 ? 0 : sales[(n-1)/2]+(sales[n/2]-sales[(n-1)/2])/2;
+            // Half a gil above the ceiling must not round down into an eligible delivery.
+            if(verifyHomeWorld && n>0)median+=(sales[n/2]-sales[(n-1)/2])%2;
             var first=group.First();
             return new LootPrices(group.Key,median,n,cheapest?.Asking,cheapest?.World??"",now){
                 WeeklyUnits=singleWorld?first.Units:null,Capped=singleWorld && first.Capped};

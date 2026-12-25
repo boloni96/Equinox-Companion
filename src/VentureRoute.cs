@@ -76,6 +76,7 @@ public sealed partial class Plugin
         public VentureInfo? Original;
         public Dictionary<(int Bag,int Slot),uint>? BeforeLoot;
         public SupplyVisit? Visit;
+        public VentureMarket.Check? PriceCheck;
         public bool Supplied,PublicBell;
         public DateTimeOffset BellArrival;
         public int PrepStage,PrepJob;
@@ -90,6 +91,7 @@ public sealed partial class Plugin
 
         public void Go(VStage stage,DateTimeOffset now,int seconds=30)
         {
+            PriceCheck=null;
             Stage=stage;Started=now;Deadline=now.AddSeconds(seconds);Next=now.AddMilliseconds(350);
             TutorialPages.Clear();
             if(stage is VStage.Walk or VStage.Gear or VStage.Supplies)
@@ -161,7 +163,8 @@ public sealed partial class Plugin
                 var funds=SupplyFunds();
                 if(funds.Company>0 && funds.Rank>0 && funds.Max>0 &&
                     (live.Buy(cfg,funds.Balance,SupplyToday(cid))>0 ||
-                     cfg.Deliver && funds.Rank>=6 && funds.Balance<funds.Max && SupplyPreview(cid).Any(p=>p.Automatic)))return true;
+                     cfg.Deliver && funds.Rank>=6 && funds.Balance<funds.Max && SupplyPreview(cid).Any(p=>p.Automatic ||
+                        cfg.SaleLimit>0 && p.Verified && ventureMarket.Due(Player.HomeWorld.RowId,p,now))))return true;
             }
         }
         foreach(var row in data.Rows)
@@ -352,6 +355,7 @@ public sealed partial class Plugin
         ventureRequest=null;
         if(ventureRun is {} run)
         {
+            if(run.PriceCheck!=null)ventureMarket.Cancel();
             StopVentureUnlock(run,message);
             if(run.Stage==VStage.Switch && assignedLogin!=null)CancelAssignedLogin(message);
             if(run.Stage==VStage.Travel && run.Location<2 && (estateTrip!=null||estateHomeReturn!=null))StopEstateTravel(message);
@@ -378,6 +382,12 @@ public sealed partial class Plugin
         try
         {
             TickVentureSharing(now);
+            if(ventureMarket.Pending is {} query){
+                if(!VoyagesPaired || !Player.IsLoaded || ventureRun!=null && ventureRun.PriceCheck!=query){
+                    ventureMarket.Cancel();previewRefresh=0;
+                }
+                else if(ventureMarket.Tick(marketSearch,Player.ContentId,Player.HomeWorld.RowId,now))previewRefresh=0;
+            }
             if(!VoyagesPaired)return;
             bool bell=Player.IsLoaded && Conditions[ConditionFlag.OccupiedSummoningBell];
             bool list=bell && VisibleFollowAddon("RetainerList");

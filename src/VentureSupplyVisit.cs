@@ -57,8 +57,31 @@ public sealed partial class Plugin
         bool canBuy=f.Buy(cfg,balance,today)>0;
         bool mayDeliver=cfg.Deliver && rank>=6 && max>balance && (mode==SupplyAction.Delivery ||
             tight || auto && f.NeedsDeliveryForRestock(cfg,balance,today,VS.Recovering.Contains(cid)));
-        SupplyPiece[] approved=mayDeliver?SupplyPreview(cid).Where(live=>
-            auto?live.Automatic:supplyApproved.Any(p=>p.Approves(live))).ToArray():[];
+        // Run this before filtering by Automatic. An unpriced reward is
+        // deliberately blocked until its exact home-world quote comes back.
+        if(mayDeliver && cfg.SaleLimit>0 && run.PriceCheck==null){
+            var market=VentureMarket.Candidates(SupplyPreview(cid),cfg.SaleLimit,auto?null:supplyApproved);
+            run.PriceCheck=ventureMarket.Begin(Player.ContentId,Player.HomeWorld.RowId,market,now);
+            if(run.PriceCheck!=null)previewRefresh=0;
+        }
+        if(mayDeliver && run.PriceCheck is {Done:false} pending){
+            ventureStatus=run.Target.Name+" · Checking home market · "+pending.Offset+"/"+pending.Items.Length+
+                " · "+SearchItemName(pending.Items[pending.Offset]);
+            return true;
+        }
+        var check=run.PriceCheck;
+        run.PriceCheck=null;
+        SupplyPiece[] approved=mayDeliver?VentureMarket.Approve(SupplyPreview(cid),auto?null:supplyApproved,
+            check,Player.ContentId,Player.HomeWorld.RowId):[];
+        if(check!=null){
+            int eligible=approved.Count(p=>p.Market);
+            VentureNote(run.Target.Name,$"Home market · {check.World} · {check.Received.Count}/{check.Items.Length} priced · "+
+                $"{cfg.SaleLimit:N0} gil limit · {eligible} eligible · {check.Items.Length-eligible} kept");
+            foreach(var id in check.Items.Where(id=>!approved.Any(p=>p.Id==id)).Take(5)){
+                string why=check.Received.Contains(id)?ventureMarket.Block(check.World,id,cfg.SaleLimit,now):"Price unavailable";
+                VentureNote(run.Target.Name,$"Kept {SearchItemName(id)} · "+(why==""?"Gear or eligibility changed":why));
+            }
+        }
         bool deliver=approved.Length>0;
         if(!shop)
         {

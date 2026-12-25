@@ -6,10 +6,7 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private readonly Dictionary<(uint World,uint Item),MarketSearch.LootPrices> supplyPrices=[];
-    private Task<MarketSearch.LootBatch>? supplyPriceRequest;
-    private uint supplyPriceWorld;
-    private DateTimeOffset supplyPriceNext;
+    private readonly VentureMarket ventureMarket=new();
     private static unsafe Dictionary<(int Bag,int Slot),uint>? SupplySlots()
     {
         var inv=InventoryManager.Instance();
@@ -169,18 +166,16 @@ public sealed partial class Plugin
             if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item ||
                 item.EquipSlotCategory.RowId==0)continue;
             var slot=InventoryManager.Instance()->GetInventoryContainer((InventoryType)bag)->GetInventorySlot(index);
-            var price=supplyPrices.GetValueOrDefault((Player.HomeWorld.RowId,id));
             string reason=sets==null?"Gear sets unavailable":
                 protection.DeliveryExclusion(id,OrganizeCategory(id)) is {} exclusion?exclusion:
                 counts[id]!=1?"Duplicate copies":
                 item.Rarity is <2 or >3 || item.IsCollectable?"Rarity / collectible":
                 !PlainPiece(slot)?"HQ, worn, dyed, melded or special":
                 !VentureReceiptPolicy.EligibleSource(cfg,bag,stamp!=null)?
-                    (bag>3?"Armoury rewards off":"No verified venture receipt"):
-                !item.IsUntradable && cfg.SaleLimit==0?"Marketable":
-                !item.IsUntradable && (price==null || !VentureSupplyPolicy.PriceAllowed(cfg.SaleLimit,price.Median,price.Asking,price.Sales,
-                    DateTimeOffset.UtcNow-price.Checked))?"High or unverified market value":"";
-            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable));
+                    (bag>3?"Armoury rewards off":"No verified venture receipt"):"";
+            bool market=reason=="" && !item.IsUntradable;
+            if(market)reason=ventureMarket.Block(Player.HomeWorld.RowId,id,cfg.SaleLimit,DateTimeOffset.UtcNow);
+            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){PriceCandidate=market});
         }
         return pieces;
     }

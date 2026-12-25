@@ -1,0 +1,112 @@
+using System.Net;
+using System.Net.Http;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using EquinoxCompanion;
+
+internal static class VentureMarket924Tests
+{
+    private sealed class FakeMarket : HttpMessageHandler
+    {
+        internal readonly List<string> Paths=[];
+        internal Func<uint[],HttpResponseMessage> Reply=null!;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            string path=request.RequestUri!.AbsolutePath;
+            Paths.Add(path);
+            var ids=path.Split('/')[^1].Split(',').Select(uint.Parse).ToArray();
+            return Task.FromResult(Reply(ids));
+        }
+    }
+
+    private static void Test(bool pass,string label)
+    {
+        if(!pass)throw new InvalidOperationException("Venture market · "+label);
+    }
+
+    [ModuleInitializer] internal static void Run()
+    {
+        const uint home=53;
+        const ulong owner=1001;
+        const int limit=5000;
+        var started=DateTimeOffset.UtcNow;
+        var time=started.ToUnixTimeSeconds()-30;
+        var server=new FakeMarket();
+        using var client=new MarketSearch(server);
+        var market=new VentureMarket();
+        HttpResponseMessage Json(object body)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(body))};
+        object Quote(uint id,int ask=4900,uint world=home,int[]? sales=null)=>new{
+            itemID=id,worldID=world,worldName="Test",listings=new[]{new{pricePerUnit=ask}},
+            recentHistory=(sales??[4000,5000,6000]).Select(n=>new{timestamp=time,pricePerUnit=n})};
+        SupplyPiece Gear(uint id,int slot=1)=>new(id,0,slot,"Home market price unverified",
+            new(id,0,slot,time,true,"Test"),true){PriceCandidate=true};
+        var first=Gear(101);
+        var second=Gear(102,2);
+        var bound=Gear(103,3) with{Market=false,PriceCandidate=false,Block=""};
+        var protectedGear=Gear(104,4) with{PriceCandidate=false,Block="Protected in Organizer"};
+        var plain=Gear(105,5) with{Receipt=null,Block=""};
+        SupplyPiece[] all=[first,second,bound,protectedGear,plain];
+        Test(VentureMarket.Candidates(all,0,null).Length==0 &&
+            VentureMarket.Candidates(all,limit,null).SequenceEqual([first,second]) &&
+            VentureMarket.Candidates(all,limit,[plain]).SequenceEqual([plain]),"only eligible drops or exact manual selection");
+        Test(market.Due(home,first,started) && !market.Due(home,protectedGear,started),"unpriced reward can wake recovery");
+        void Poll(DateTimeOffset now)
+        {
+            for(int i=0;i<200 && market.Pending!=null && market.Next<=now;i++)
+                if(!market.Tick(client,owner,home,now))Thread.Sleep(1);
+        }
+        server.Reply=_=>Json(new{worldID=home,items=new Dictionary<uint,object>{
+            [101]=Quote(101),[102]=Quote(102,5001),[105]=Quote(105)}});
+        var check=market.Begin(owner,home,[first,second,first],started)!;
+        Test(!check.Done && !check.Includes(owner,home,first),"pending is not approval");
+        Poll(started);
+        var now=started.AddSeconds(3);
+        Test(check.Done && server.Paths.Single()=="/api/v2/53/101,102" && market.Get(home,105)==null,
+            "only the requested home and exact distinct item IDs");
+        SupplyPiece Live(SupplyPiece p)=>p with{Block=market.Block(home,p.Id,limit,now)};
+        var ready=Live(first);
+        Test(ready.Automatic && !Live(second).Automatic && market.Block(home,101,0,now)!="" &&
+            market.Block(home,101,4999,now)!="" && market.Block(54,101,limit,now)!="" &&
+            market.Block(home,101,limit,now.AddMinutes(16))!="" && !market.Due(home,first,now),
+            "median, asking price, lower ceiling, wrong world and freshness");
+        Test(VentureMarket.Approve([ready,Live(second),bound],null,check,owner,home).SequenceEqual([ready,bound]) &&
+            VentureMarket.Approve([ready,bound],[ready],check,owner,home).SequenceEqual([ready]) &&
+            !check.Includes(owner+1,home,ready) && !check.Includes(owner,54,ready) &&
+            !check.Includes(owner,home,ready with{Slot=6}) &&
+            !check.Includes(owner,home,ready with{Receipt=ready.Receipt! with{At=time+1}}),
+            "unmarketable gear is independent, no expanded approval or changed receipt");
+        server.Reply=_=>Json(new{items=new Dictionary<uint,object>{
+            [101]=Quote(102),[102]=Quote(102,world:54),[103]=Quote(103,sales:[20,30]),
+            [104]=Quote(104,sales:[4900,5000,5001,6000]),[105]=Quote(105)}});
+        var partial=market.Begin(owner,home,[first,second,Gear(103),Gear(104),Gear(105),Gear(106)],now)!;
+        Test(market.Get(home,101)==null,"prior cheap quote invalidated before refresh");
+        Poll(now);
+        now=now.AddSeconds(3);
+        Test(partial.Done && !partial.Includes(owner,home,first) && !partial.Includes(owner,home,second) &&
+            !Live(Gear(103)).Automatic && !Live(Gear(104)).Automatic && Live(Gear(105)).Automatic &&
+            !Live(Gear(106)).Automatic,"wrong item, world, insufficient sales, half-gil excess and missing quote");
+        server.Reply=ids=>Json(new{worldID=home,items=ids.ToDictionary(id=>id,id=>Quote(id))});
+        var pieces=Enumerable.Range(201,41).Select(i=>Gear((uint)i)).ToArray();
+        var many=market.Begin(owner,home,pieces,now)!;
+        Poll(now);
+        Test(many.Offset==40 && !many.Done,"multiple batches wait for the market cooldown");
+        now=now.AddSeconds(3);Poll(now);
+        Test(many.Done && many.Received.Count==41 && server.Paths.Last()=="/api/v2/53/241","last item beyond the first 40");
+        now=now.AddSeconds(3);
+        var changed=market.Begin(owner,home,[first],now)!;
+        market.Tick(client,owner,home,now);
+        market.Tick(client,owner+1,home,now);
+        Test(changed.Done && !changed.Includes(owner,home,first) && market.Get(home,101)==null,"owner changed in flight");
+        var timeout=market.Begin(owner,home,[first],now)!;
+        market.Tick(client,owner,home,now.AddSeconds(16));
+        Test(timeout.Done && !timeout.Includes(owner,home,first),"timeout keeps gear");
+        server.Reply=_=>new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {Headers={RetryAfter=new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(1))}};
+        var failed=market.Begin(owner,home,[first],now)!;
+        Poll(now);
+        Test(failed.Done && market.Next>=now.AddMinutes(1) &&
+            VentureMarket.Approve([ready,bound],null,failed,owner,home).SequenceEqual([bound]),
+            "rate-limited delivery keeps market gear and allows verified unmarketable rewards");
+        Console.WriteLine("PASS venture home market · exact item, world, receipt, limit, partial replies, batching and timeout");
+    }
+}

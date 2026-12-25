@@ -135,9 +135,10 @@ internal sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,SupplyS
     public bool Quick=>Receipt?.Quick==true;
     public bool Verified=>Receipt is {Retired:false} r && r.Item==Id && r.Bag==Bag && r.Slot==Slot;
     public bool Automatic=>Verified && Block=="";
-    // Approval is for the same drop. A replacement in the same slot needs its own decision.
-    public bool Approves(SupplyPiece live)=>Block=="" && live.Block=="" && Id==live.Id &&
-        Bag==live.Bag && Slot==live.Slot && Receipt==live.Receipt;
+    // Only set after every non-price check has passed. A price lookup is never approval.
+    internal bool PriceCandidate {get;init;}
+    internal bool SameDrop(SupplyPiece live)=>Id==live.Id && Bag==live.Bag && Slot==live.Slot && Receipt==live.Receipt;
+    public bool Approves(SupplyPiece live)=>Block=="" && live.Block=="" && SameDrop(live);
 }
 public sealed record SupplyDuration(uint Task,int Level,int Minutes);
 public sealed class VentureSupplies

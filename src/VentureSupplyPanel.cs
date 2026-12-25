@@ -24,7 +24,7 @@ public sealed partial class Plugin
         supplyDisplay.Clear();prepMembers.Clear();unlockMembers.Clear();prepDraft=new();supplySelection.Clear();supplyView.Clear();
         supplyPageOwner=supplyFilter=supplyAccount="";
         supplyMissingRetainers=false;
-        starterOwner="";starterQuote.Clear();supplyApproved=[];supplyPrices.Clear();supplyPriceRequest=null;previewRefresh=0;
+        starterOwner="";starterQuote.Clear();supplyApproved=[];ventureMarket.Cancel(clear:true);previewRefresh=0;
     }
     private SupplyForecast DisplayForecast(string cid,VentureRoster data)
     {
@@ -91,7 +91,7 @@ public sealed partial class Plugin
             next=next with{ArmouryRewards=Toggle("Include verified venture gear in Armoury Chest",s.ArmouryRewards),
                 BagGear=Toggle("Allow manual delivery of other bag gear",s.BagGear),
                 SaleLimit=Input("Marketable gear ceiling (gil)",s.SaleLimit,99999999)};
-            MarketHelp("Both recent median and asking price must be within the limit. Missing, stale or insufficient price data always protects the item.");
+            MarketHelp("Zero protects all marketable gear. A positive limit checks the home market automatically before delivery. Both the recent median and lowest listing must be within the limit. Missing or stale prices and fewer than three sales protect the item.");
             ImGui.TreePop();
         }
         if(next!=s)
@@ -845,27 +845,24 @@ public sealed partial class Plugin
             ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();ImGui.EndPopup();
         }
         ImGui.EndDisabled();
-        if(supplyPriceRequest is {IsCompleted:true} query)
-        {
-            if(query.IsCompletedSuccessfully)
-            {
-                foreach(var price in query.Result.Prices)supplyPrices[(supplyPriceWorld,price.Item)]=price;
-                supplyPriceNext=DateTimeOffset.UtcNow+query.Result.Delay;
-            }
-            else supplyPriceNext=DateTimeOffset.UtcNow.AddMinutes(1);
-            supplyPriceRequest=null;previewRefresh=0;
-        }
-        var market=view.Where(x=>x.Market).Select(x=>x.Id).Distinct().Take(40).ToArray();
+        var market=view.Where(p=>p.Market).ToArray();
         if(market.Length>0)
         {
-            ImGui.BeginDisabled(supplyPriceRequest!=null || DateTimeOffset.UtcNow<supplyPriceNext);
-            if(ImGui.SmallButton("Check home market"))
-            {
-                supplyPriceWorld=Player.HomeWorld.RowId;
-                supplyPriceRequest=marketSearch.ReadLootPrices([supplyPriceWorld.ToString()],market,CancellationToken.None);
+            uint home=Player.HomeWorld.RowId;
+            var now=DateTimeOffset.UtcNow;
+            if(cfg.SaleLimit==0)ImGui.TextWrapped("Marketable gear protected · set a positive ceiling in Delivery permissions for automatic checks.");
+            else ImGui.TextWrapped($"Automatic home market check · median and lowest listing up to {cfg.SaleLimit:N0} gil");
+            if(!VentureBusy && cfg.Deliver && cfg.SaleLimit>0 && ventureMarket.Pending==null && now>=ventureMarket.Next){
+                var missing=market.Where(p=>ventureMarket.Due(home,p,now)).ToArray();
+                if(missing.Length>0)ventureMarket.Begin(Player.ContentId,home,missing,now);
             }
+            ImGui.BeginDisabled(ventureMarket.Pending!=null || now<ventureMarket.Next);
+            if(ImGui.SmallButton("Check home market"))
+                ventureMarket.Begin(Player.ContentId,home,market,now);
             ImGui.EndDisabled();
-            MarketHelp("Checks up to 40 items. Without an explicit marketable gear ceiling all marketable pieces stay protected.");
+            MarketHelp("Refresh prices for the displayed items. This does not change delivery permissions.");
+            if(ventureMarket.Pending is {} query && query.Owner==Player.ContentId)
+                ImGui.TextDisabled($"Checking {query.Offset}/{query.Items.Length} · {SearchItemName(query.Items[query.Offset])}");
         }
         if(ImGui.TreeNode($"Exclusions ({VS.Protect.Count})###protected"))
         {
@@ -883,8 +880,13 @@ public sealed partial class Plugin
             if(ImGui.SmallButton("Protect")){VS.Protect.Add(p.Id);ventureDirty=true;previewRefresh=0;}
             ImGui.SameLine();
             ImGui.TextColored(p.Block==""?SupplyGreen:SupplyYellow,SearchItemName(p.Id)+" · "+(p.Block==""?"Check at GC":p.Block));
-            var price=supplyPrices.GetValueOrDefault((Player.HomeWorld.RowId,p.Id));
-            MarketHelp((p.Bag>3?"Armoury Chest":$"Bag {p.Bag+1}")+$" · slot {p.Slot+1}\n"+(price==null?"No price checked":$"Median {price.Median:N0} gil · asking {price.Asking:N0} gil"));
+            var price=ventureMarket.Get(Player.HomeWorld.RowId,p.Id);
+            MarketHelp((p.Bag>3?"Armoury Chest":$"Bag {p.Bag+1}")+$" · slot {p.Slot+1} · item {p.Id}"+
+                (price==null?"":$" · checked {price.Checked.ToLocalTime():HH:mm}"));
+            if(p.Market && price!=null){
+                string ask=price.Asking is long gil?$"{gil:N0}":"—";
+                ImGui.TextDisabled($"Home market · median {price.Median:N0} · lowest {ask} gil · {price.Sales} sales");
+            }
             if(p.Receipt is {} r)
             {
                 string retainer=VentureReceiptPolicy.RewardRetainer(r,c.Name,ventureBook.History);
