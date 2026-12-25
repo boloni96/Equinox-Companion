@@ -203,11 +203,7 @@ public sealed partial class Plugin
     }
     private string SupplyBlock(VRun run,int tokens,int cost)
     {
-        var reason=VenturePolicy.Funds(tokens,cost);
-        if(reason!="" || run.Forecast is not {} f)return reason;
-        var cfg=SupplyFor(run.Target.Id);
-        if(cfg.Enabled && f.Unknown>0)return "Check unavailable plans before spending";
-        return (f with{Tokens=tokens}).CanSpend(cfg,cost)?"":"Holding emergency Venture reserve";
+        return VenturePlanReport.SpendingBlock(tokens,cost,run.Forecast,SupplyFor(run.Target.Id));
     }
     private void SupplyDispatch(VRun run,VentureInfo task,long timer,long now)
     {

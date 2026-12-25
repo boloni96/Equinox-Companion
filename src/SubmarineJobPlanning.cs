@@ -76,6 +76,14 @@ public sealed partial class Plugin
 
     private string jobPreviewKey="";
     private Task<A.Result[]>? jobPreview;
+    private A.Request[] JobPreviewRequests(string fc,ShiftSub[] ships,P.Choice settings,int target,HashSet<int> sectors)
+    {
+        var spares=new int[41];
+        for(int i=1;i<=4;i++)spares[i]=1;
+        var stock=new A.Stock(spares,new int[41],0,false);
+        return JobRequests(fc,ships,settings,target,sectors,0,stock)
+            .Concat(JobRequests(fc,ships,settings,15^target,sectors,0,stock)).ToArray();
+    }
     private void DrawJobComparison(string fc,RosterSub[] crew)
     {
         ImGui.TextWrapped("Automatic · Compare both jobs on return. Keep the unlock path. After qualification, require a 1% combined gain with no loss to either job.");
@@ -94,11 +102,7 @@ public sealed partial class Plugin
         bool busy=jobPreview is {IsCompleted:false};
         ImGui.BeginDisabled(busy);
         if(ImGui.SmallButton(busy?"Comparing shifts…":"Compare both shifts")){
-            var spares=new int[41];
-            for(int i=1;i<=4;i++)spares[i]=1;
-            var stock=new A.Stock(spares,new int[41],0,false);
-            var requests=JobRequests(fc,ships,plan.Settings,target,sectors,0,stock)
-                .Concat(JobRequests(fc,ships,plan.Settings,15^target,sectors,0,stock)).ToArray();
+            var requests=JobPreviewRequests(fc,ships,plan.Settings,target,sectors);
             jobPreviewKey=key;
             jobPreview=Task.Run(()=>requests.Select(A.Find).ToArray());
         }

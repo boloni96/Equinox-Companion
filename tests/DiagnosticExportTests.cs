@@ -25,6 +25,34 @@ internal static class DiagnosticExportTests
                 if(entry.FullName!="new-report.json" || captured.RootElement.GetProperty("reportId").GetString()!="current")
                     throw new Exception("Archive used the wrong report");
             }
+            var audit=new AutomationReport(DateTimeOffset.UnixEpoch);
+            audit.Add("Submarines","The Sneaky Haven",new(new{strategy="2+2",slot=3},["Honesty · SUSU"],[]));
+            audit.Capture("Auto Ventures","Unreadable",()=>throw new InvalidOperationException("private exception text"));
+            audit.Forecast("Submarines","Forecast",()=>new(new{route="OJ"},["Hope → OJ"],["Verify spare hull"]));
+            audit.Forecast("Submarines","Unavailable",()=>throw new InvalidDataException("private exception text"));
+            audit.Add("Auto Ventures","Broken reading",new(new{bad=double.NaN},[],[]));
+            var zip2=Path.Combine(folder,"plan.zip");
+            var verified=await DiagnosticExportWriter.Start(zip2,new{schemaVersion=10,voyageHistory=new[]{"departed"}},
+                new(){PropertyNamingPolicy=JsonNamingPolicy.CamelCase},()=>[],()=>[],audit);
+            if(verified.Path!=zip2 || verified.Error!=null)throw new Exception("Failed to publish plan audit");
+            using(var archive=System.IO.Compression.ZipFile.OpenRead(zip2)){
+                if(archive.Entries.Count!=2)throw new Exception("Expected one report and one summary");
+                using var input=archive.GetEntry("plan.json")!.Open();
+                using var captured=JsonDocument.Parse(input);
+                var root=captured.RootElement;
+                var entries=root.GetProperty("automationPlan").GetProperty("entries");
+                using var summary=new StreamReader(archive.GetEntry("PLAN-CHECK.txt")!.Open());
+                var text=await summary.ReadToEndAsync();
+                if(entries.GetArrayLength()!=5 || entries[0].GetProperty("data").GetProperty("strategy").GetString()!="2+2" ||
+                    entries[2].GetProperty("data").GetProperty("route").GetString()!="OJ" ||
+                    !entries[4].GetProperty("data").TryGetProperty("unavailable",out _) ||
+                    root.GetProperty("voyageHistory")[0].GetString()!="departed" ||
+                    !text.Contains("Hope → OJ") || !text.Contains("Verify spare hull") || !text.Contains("Honesty · SUSU") ||
+                    text.IndexOf("Verify spare hull",StringComparison.Ordinal)>text.IndexOf("Honesty · SUSU",StringComparison.Ordinal) ||
+                    text.Contains("private exception text") || root.ToString().Contains("private exception text"))
+                    throw new Exception("Forecast, evidence, warning order or section isolation lost");
+            }
+            Console.WriteLine("PASS plan check: readable ZIP summary, structured data, optional forecast and bad record isolation");
             var partial=Path.Combine(folder,"incomplete.zip");
             var broken=await DiagnosticExportWriter.Start(partial,snapshot,new(),()=>throw new IOException(),()=>[]);
             if(broken.Error==null || File.Exists(partial) || File.Exists(partial+".tmp"))throw new Exception("Partial archive was published");

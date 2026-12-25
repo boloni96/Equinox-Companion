@@ -104,6 +104,7 @@ public sealed partial class Plugin
         var a=crew[query.Gil.Slot];var b=crew[query.Level.Slot];
         string pairName=a.Name+" + "+b.Name;
         bool homeA=(home&(1<<a.Boat.Slot))!=0,homeB=(home&(1<<b.Boat.Slot))!=0;
+        ObserveJobDecision(run.Fc,now,a,b,homeA,homeB,result);
         if(result.Pick is not {} change){
             var note=pairName+" · "+result.Note;
             weeklyPartNotes[run.Fc]=note;

@@ -99,7 +99,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private string? exportPath;
     private Task<DiagnosticExportResult>? diagnosticExportTask;
     private string diagnosticExportError="";
-    private bool DiagnosticExportBusy=>diagnosticExportTask is {IsCompleted:false};
+    private bool DiagnosticExportBusy=>exportReadyBy!=0 || diagnosticExportTask is {IsCompleted:false};
     private bool faulted;
     private readonly CompanionSync sync = new();
     private Task<SyncResult>? syncTask;
@@ -349,6 +349,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private int discoveryStage;
     private unsafe void UpdateCore(IFramework framework)
     {
+        if(exportReadyBy!=0)PrepareDiagnosticExport();
         var now = DateTimeOffset.UtcNow;
         UpdateGatheringHandoff(now);
         UpdateWorkflowPauses(now);
@@ -1124,10 +1125,17 @@ public sealed partial class Plugin : IDalamudPlugin
     {
         if(DiagnosticExportBusy)return;
         diagnosticExportError="";exportPath=null;
+        exportReadyBy=Environment.TickCount64+2000;
+        PrepareDiagnosticExport();
+    }
+
+    private void WriteDiagnosticExport()
+    {
         try
         {
             var dir = Path.Combine(Pi.GetPluginConfigDirectory(), "exports");
             var capturedAt=DateTimeOffset.UtcNow;
+            var plans=CaptureAutomationPlan(capturedAt);
             var reportId=Guid.NewGuid().ToString("N");
             var version=typeof(Plugin).Assembly.GetName().Version?.ToString();
             var path=Path.Combine(dir,$"equinox-test-{capturedAt:yyyyMMdd-HHmmss}Z-v{version}-{reportId}.zip");
@@ -1140,7 +1148,7 @@ public sealed partial class Plugin : IDalamudPlugin
                     unlocksNeeded=ventureRun?.UnlockNeeded.ToArray(), awaitingReview=ventureRun?.ReviewHolds.ToArray(),
                     alwaysOn=ventureWatcher!="", waiting=VentureWaitStatus, task=ventureRun?.Task?.Name,
                     supply=CaptureDiagnosticState("venture supply",()=>SupplyDiagnostic()??new{}), history=ventureBook.History.Take(100).ToArray() },
-                schemaVersion = 9, reportId, voyageHistory = config.VoyageHistory.TakeLast(200).ToArray(), routineStatus = RoutineStatusExport(), travelPrompts = TravelPromptExport(), shoppingJourney = new {active=shoppingTravel!=null,status=marketTravelStatus,trip=shoppingTravel}, fcAuthorization = CaptureDiagnosticState("FC authorization",CaptureFcAuthorizationDiagnostic), characterSync = CaptureDiagnosticState("character sync",ReadCharacterSyncStatus), characterLogin = CaptureDiagnosticState("login state",CaptureNativeLoginDiagnostic), followTravel = followTravelDiagnostics.ToArray(), pluginVersion = version, exportedAt = capturedAt,
+                schemaVersion = 10, reportId, voyageHistory = config.VoyageHistory.TakeLast(200).ToArray(), routineStatus = RoutineStatusExport(), travelPrompts = TravelPromptExport(), shoppingJourney = new {active=shoppingTravel!=null,status=marketTravelStatus,trip=shoppingTravel}, fcAuthorization = CaptureDiagnosticState("FC authorization",CaptureFcAuthorizationDiagnostic), characterSync = CaptureDiagnosticState("character sync",ReadCharacterSyncStatus), characterLogin = CaptureDiagnosticState("login state",CaptureNativeLoginDiagnostic), followTravel = followTravelDiagnostics.ToArray(), pluginVersion = version, exportedAt = capturedAt,
                 syncDiagnostics = new { enabled = config.SyncEnabled, paired = config.PairingKey.Length == 64, endpoint = "https://equinoxjournal.pages.dev", status = syncStatus, pending = pendingSyncRecords, eligible = readySyncRecords, held = heldSyncRecords, historicalHeld = historicalHeldSyncRecords, unsupported = unsupportedSyncRecords, acknowledgedLocal = config.SentEvents.Count, sharedProfiles = new { status=rosterStatus, failed=rosterReadFailed, receivedAt=rosterReceivedAt, inventoryStatus=sharedInventoryStatus, inventoryError=sharedInventoryError }, lastSyncReceiptAt, lastSyncBatchSize, lastSyncBatchOldest, lastSyncBatchNewest, nextAttemptAt = nextSync, inFlight = syncTask is not null },
                 gardenPickerDetails=gardenPickerCaptures.ToArray(),
                 workshopMaterials=new {status=workshopStatus,quality=workshopWithdrawQuality,notice=workshopPreparationNotice,preparation=workshopPreparation,queue=config.WorkshopQueues.Where(q=>q.Character==Player.ContentId).Select(q=>new {q.Character,q.World,q.House,items=q.Items.ToArray(),q.Completed,q.ReadyToCollect,q.PendingDeposit,q.PendingCollection}).ToArray()},
@@ -1172,7 +1180,7 @@ public sealed partial class Plugin : IDalamudPlugin
                 sharedStorage=new { paging=config.SharedRoster?.ItemStoragePaging, partialInventory=config.SharedRoster?.ItemLocationsTruncated,
                     locations=config.SharedRoster?.ItemLocations?.Length, stock=config.SharedRoster?.FleetStock, lastInventoryApplied, config.SyncCollections }, diagnostics=diagnostics.ToArray()
             };
-            diagnosticExportTask=DiagnosticExportWriter.Start(path,snapshot,json,errorJournal.Snapshot,gardenMessageJournal.Snapshot);
+            diagnosticExportTask=DiagnosticExportWriter.Start(path,snapshot,json,errorJournal.Snapshot,gardenMessageJournal.Snapshot,plans);
         }
         catch (Exception ex) { exportPath = null; diagnosticExportError="Export failed ("+ex.GetType().Name+"). Try again or open the logs folder."; errorJournal.Record("plugin", "Equinox export failed", exceptionType: ex.GetType().Name); Log.Error(ex, "Equinox export failed"); }
     }

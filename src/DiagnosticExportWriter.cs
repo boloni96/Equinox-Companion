@@ -9,12 +9,16 @@ public sealed record DiagnosticExportResult(string? Path,string? Error);
 public static class DiagnosticExportWriter
 {
     public static Task<DiagnosticExportResult> Start(string path,object snapshot,JsonSerializerOptions options,Func<string[]> errors,Func<string[]> gardenMessages)
-        =>Task.Run(()=>Write(path,snapshot,options,errors,gardenMessages));
-    private static DiagnosticExportResult Write(string path,object snapshot,JsonSerializerOptions options,Func<string[]> errors,Func<string[]> gardenMessages)
+        =>Start(path,snapshot,options,errors,gardenMessages,null);
+    internal static Task<DiagnosticExportResult> Start(string path,object snapshot,JsonSerializerOptions options,Func<string[]> errors,Func<string[]> gardenMessages,AutomationReport? plans)
+        =>Task.Run(()=>Write(path,snapshot,options,errors,gardenMessages,plans));
+    private static DiagnosticExportResult Write(string path,object snapshot,JsonSerializerOptions options,Func<string[]> errors,Func<string[]> gardenMessages,AutomationReport? plans)
     {
         var temporary=path+".tmp";
+        AutomationReport.Output? audit=null;
         try
         {
+            audit=plans?.Render(options);
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
             using(var stream=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {
@@ -22,8 +26,11 @@ public static class DiagnosticExportWriter
                 {
                     using var archive=new ZipArchive(stream,ZipArchiveMode.Create);
                     var entry=archive.CreateEntry(System.IO.Path.GetFileNameWithoutExtension(path)+".json",CompressionLevel.Fastest);
-                    using var report=entry.Open();
-                    WriteSnapshot(report);
+                    using(var report=entry.Open())WriteSnapshot(report);
+                    if(audit!=null){
+                        using var summary=new StreamWriter(archive.CreateEntry("PLAN-CHECK.txt",CompressionLevel.Fastest).Open());
+                        summary.Write(audit.Text);
+                    }
                 }
                 else WriteSnapshot(stream);
             }
@@ -40,6 +47,7 @@ public static class DiagnosticExportWriter
         {
             using var writer=new Utf8JsonWriter(destination,new JsonWriterOptions{Indented=options.WriteIndented});
             writer.WriteStartObject();
+            if(audit!=null){writer.WritePropertyName("automationPlan");audit.Data.WriteTo(writer);}
             // Stream properties without creating a second large JSON DOM/string.
             foreach(var property in snapshot.GetType().GetProperties())
             {

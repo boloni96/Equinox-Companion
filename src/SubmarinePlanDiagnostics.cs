@@ -1,0 +1,164 @@
+using Lumina.Excel.Sheets;
+using A=EquinoxCompanion.SubmarineJobOptimizer;
+using L=EquinoxCompanion.SubmarineLevelKits;
+using P=EquinoxCompanion.SubmarineProgression;
+using X=EquinoxCompanion.SubmarineExchange;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    // Capture decisions when actual bags and the live workshop have been checked.
+    // Only the current pairing's session is included. No keys or mutable run objects leave the plugin.
+    private sealed record JobObservation(DateTimeOffset At,string Company,string Farmer,string Leveler,
+        int GilRank,int LevelRank,bool FarmerHome,bool LevelerHome,A.Result Result);
+    private readonly Queue<JobObservation> jobObservations=[];
+    private string jobObservationScope="";
+    private void ObserveJobDecision(string fc,DateTimeOffset now,ShiftSub a,ShiftSub b,bool first,bool second,A.Result result)
+    {
+        if(jobObservationScope!=config.PairingKey){jobObservations.Clear();jobObservationScope=config.PairingKey;}
+        if(jobObservations.Count>=64)jobObservations.Dequeue();
+        jobObservations.Enqueue(new(now,fc,a.Name,b.Name,a.Boat.Rank,b.Boat.Rank,first,second,result));
+    }
+
+    private static object? ExchangeFacts(VoyageExchange? plan)=>plan==null?null:new{
+        plan.ReceiverName,plan.DonorName,plan.Refit,automatic=plan.JobStamp!=null,
+        startingBuild=P.Code(plan.ReceiverParts),partnerBuild=P.Code(plan.DonorParts),moves=WeeklyPlanReport.Moves(plan.Moves)};
+
+    private void CaptureFleetPlans(AutomationReport report,long now)
+    {
+        const string group="Submarines";
+        var view=GetFleetView();
+        var run=fleetRun;
+        var tour=fleetTour;
+        var stops=tour?.Stops.Select(c=>c.Name+" @ "+c.World).ToArray()??[];
+        string[] missing=view==null?["Fleet records unavailable. Refresh the workshop or paired roster."]:
+            submarineDisplayCache.Busy || submarineDisplayCache.Error!=""?["Fleet records are refreshing. Verify the timestamps."]:[];
+        var recent=jobObservationScope==config.PairingKey?jobObservations.ToArray():Array.Empty<JobObservation>();
+        var fleets=view==null?Array.Empty<StrategyFleet>():StrategyFleets(view);
+        report.Add(group,"Fleet run",new(new{
+            companies=fleets.Length,submarines=fleets.Sum(f=>f.Subs),enabled=fleets.Sum(f=>f.Enabled),
+            alwaysOn=fleetWatch!=null,watch=fleetWatch?.Status,fleetMessage,voyageSharingStatus,
+            config.AutoFitSubmarineUpgrades,config.RestockSubmarinesFromChest,config.AutoRegisterSubmarines,
+            stops,returning=tour?.Returning,stage=run?.Step.ToString(),company=run?.Fc,sub=run?.Vessel,
+            order=run?.Order,points=run?.Points.ToArray(),summary=run?.RouteSummary,
+            collected=run?.Collected.ToArray(),attempted=run?.Attempted.ToArray(),awaitingReports=run?.WeeklyReports.ToArray(),
+            checkingStock=run?.Upgrades?.Scanning,optimizerBusy=run?.Jobs.Search is {IsCompleted:false},
+            proposal=ExchangeFacts(run?.ProposedExchange),lastRequestedMoveIndex=run?.ExchangeSent,
+            restock=run?.RestockGoals.ToArray(),unavailable=run?.RestockUnavailable.ToArray(),
+            completedFits=run?.Upgraded.ToArray(),recentComparisons=recent.Select(d=>new{
+                d.At,d.Company,d.Farmer,d.Leveler,d.GilRank,d.LevelRank,d.FarmerHome,d.LevelerHome,
+                beforeGil=d.Result.Gil,beforeLevel=d.Result.Level,proposedGil=d.Result.Pick?.Gil,
+                proposedLevel=d.Result.Pick?.Level,linked=d.Result.Pick?.Linked,
+                moves=d.Result.Pick is {} pick?WeeklyPlanReport.Moves(pick.Moves):[],
+                d.Result.Note}).ToArray()},
+            [$"{fleets.Length} FCs · {fleets.Sum(f=>f.Subs)} subs · {fleets.Sum(f=>f.Enabled)} enabled",
+             "Always ON · "+(fleetWatch?.Status??"off")+" · "+(run?.Step.ToString()??"No active workshop visit"),
+             "Auto-fit · "+(config.AutoFitSubmarineUpgrades?"on":"off")+" · FC chest restock · "+(config.RestockSubmarinesFromChest?"on":"off"),
+             stops.Length>0?"Remaining stops · "+string.Join(" → ",stops):fleetMessage,
+             "Dispatch shows current equipment. A scheduled handoff depends on both returns, stock and launch checks."],missing));
+        if(view==null)return;
+        var subs=RosterSubs(view).ToLookup(s=>s.Row.Fc);
+        foreach(var fleet in fleets.OrderByDescending(f=>f.Report!=null)){
+            var crew=subs[fleet.Id].OrderBy(s=>s.Boat.Slot).ToArray();
+            var label=$"{fleet.Company} · {fleet.World} · {fleet.Master} · {fleet.Person} / {fleet.Account}";
+            report.Capture(group,label,()=>FleetPlanDetails(view,fleet,crew,now,recent.LastOrDefault(r=>r.Company==fleet.Id)));
+            if(!L.Automatic(LevelPreference(fleet.Id)) || crew.Length!=4 ||
+                crew.FirstOrDefault()?.Rotation is not {Active:true,Capped:0,Settings.FirstPair:>0} plan ||
+                crew.Any(s=>s.Boat.Rank<P.Start || s.Boat.Rank>=CurrentSubCap() || !X.Valid(s.Parts)))continue;
+            try{
+                var ships=crew.Select(s=>new ShiftSub(s.Row.Name,s.Boat,s.Parts,s.Row.Return)).ToArray();
+                var requests=JobPreviewRequests(fleet.Id,ships,plan.Settings,plan.Settings.Target(now),crew[0].Sectors.ToHashSet());
+                var sectors=requests.SelectMany(r=>r.Data.Sites).Where(s=>s.XP>0).Select(s=>s.Id).Distinct()
+                    .ToDictionary(id=>id,id=>Sector(id).Location.ToString());
+                var names=ships.Select(s=>s.Name).ToArray();
+                report.Forecast(group,label+" · Best by job",()=>WeeklyPlanReport.Compare(requests,names,sectors));
+            }catch(Exception ex){
+                report.Add(group,label+" · Best by job",new(new{unavailable=ex.GetType().Name},[],
+                    ["Could not prepare the two shifts. Check the workshop observations."]));
+            }
+        }
+    }
+
+    private AutomationReport.Row FleetPlanDetails(FleetView view,StrategyFleet fleet,RosterSub[] crew,long now,JobObservation? last)
+    {
+        string fc=fleet.Id;
+        int cap=CurrentSubCap();
+        var saved=Handoff(fc);
+        var boats=crew.Select(s=>s.Boat).ToArray();
+        var plan=crew.FirstOrDefault()?.Rotation??P.PlanFleet(boats,saved,cap,now);
+        var settings=plan.Settings;
+        var readiness=fleet.Report;
+        bool weekly=settings.Weekly;
+        long boundary=weekly?settings.WeeklyFrom+(settings.WeekIndex(now)+1)*P.Week:0;
+        var next=weekly?P.PlanFleet(boats,settings,cap,boundary):plan;
+        string mode=saved==null?"Off":weekly?"2+2 weekly":"3+1";
+        var preference=LevelPreference(fc);
+        string partsMode=!weekly || !settings.ShareParts?"No sharing":preference==null?"Off · original swaps":
+            L.Automatic(preference)?"Automatic · Best by job":preference.Length==0?"Keep normal sets":P.Code(preference);
+        var sharing=WeeklyPreview(view,crew,now);
+        var pending=config.PendingVoyageExchanges.GetValueOrDefault(fc);
+        var wait=weeklyReturns.Where(p=>p.Key.Fc==fc && p.Value.Until>now && p.Value.Anchor==settings.WeeklyFrom &&
+            p.Value.Level==LevelSetting(fc) && p.Value.Mask==settings.Target(now) && settings.ShareParts)
+            .Select(p=>new{p.Key.Name,p.Value.Partner,p.Value.Until}).ToArray();
+        var lines=new List<string>{mode+" · "+(readiness?.Status??"Saved voyages")};
+        var checks=new List<string>();
+        if(saved!=null){
+            lines.Add((settings.BestGil?"BEST gil/day":"Fixed OJ")+" · "+(settings.OneUnlocker?"One unlocker":"Saved unlock preference"));
+            if(weekly)lines.Add(partsMode+" · Week "+(settings.WeekIndex(now)+1)+(plan.Swaps?" · Next shift "+AutomationReport.At(boundary):""));
+            if(readiness is {Attention:true})checks.Add(readiness.Detail.Length>0?readiness.Detail:readiness.Status);
+        }
+        if(sharing!=null)lines.Add(sharing.Schedule);
+        if(pending!=null)checks.Add("Pending part change for "+pending.ReceiverName+". Verify the workshop before resuming.");
+        foreach(var w in wait)lines.Add(w.Name+" waiting for "+w.Partner+" until "+AutomationReport.At(w.Until));
+        if(last!=null)lines.Add("Last live comparison · "+last.Farmer+" + "+last.Leveler+" · "+
+            (last.Result.Pick is {} change?P.Code(change.Gil.Parts)+" + "+P.Code(change.Level.Parts)+" proposed":last.Result.Note));
+        if(weeklyPartNotes.TryGetValue(fc,out var note))lines.Add("Last workshop note · "+note);
+        var rows=new List<object>();
+        for(int i=0;i<crew.Length;i++){
+            var sub=crew[i];
+            var b=sub.Boat;
+            var fit=AutoFitStatus(sub);
+            var pinned=WorkshopTarget(fc,b);
+            var role=plan.Order(b);
+            var order=sub.Effective;
+            var points=ResolveVoyagePlan(order).ToArray();
+            var routes=b.Rank>=P.Start && X.Valid(sub.Parts) && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)b.Rank,out var rank)
+                ?RankGilPlans(rank,fc,sub.Parts):Array.Empty<GilPlan>();
+            var comparisons=routes.Select(r=>new{route=r.Route.Route,r.Mode,r.Daily,seconds=r.Choice.Build?.Seconds,
+                recorded=r.Points.All(id=>sub.Sectors.Contains((int)id)),r.Choice.Reason}).ToArray();
+            var estimate=comparisons.FirstOrDefault(r=>r.Mode==order && r.recorded && r.Daily>0);
+            var step=readiness?.Steps[i].Text;
+            string name=sub.Row.Name;
+            var hint=sharing?.Hints.GetValueOrDefault(b.Slot);
+            string timer=sub.Row.Return<0?"Unknown timer":sub.Row.Return==0?"Idle":
+                sub.Row.Return<=now?"Due":"Back "+AutomationReport.At(sub.Row.Return);
+            string pay=estimate==null?"":$" · {estimate.Daily:N0} gil/day";
+            lines.Add($"#{(b.Slot<0?"?":(b.Slot+1).ToString())} {name} R{b.Rank} · {P.Code(sub.Parts)} · {timer}");
+            lines.Add($"  Saved {b.Mode} → Dispatch {order}{pay}"+(plan.Applies(b)?" · FC strategy":""));
+            if(hint!=null)lines.Add("  "+hint);
+            if(weekly && plan.Swaps && sharing==null)lines.Add("  Next shift with these parts · "+next.Order(b));
+            if(fit.Length>0)lines.Add("  "+fit);
+            if(order==P.Best)checks.Add(name+" · BEST unresolved · "+(sub.Check!=""?sub.Check:"verify unlocked routes"));
+            else if(order.StartsWith("Plan · ") && points.Length==0)checks.Add(name+" · saved plan unavailable");
+            else if(!plan.Active && saved!=null && P.Enabled(b) && sub.Check!="")lines.Add("  "+sub.Check);
+            rows.Add(new{slot=b.Slot<0?(int?)null:b.Slot+1,name,b.Rank,source=sub.CachedFirst?"Cache":"Workshop",
+                fitted=P.Code(sub.Parts),components=sub.Parts.ToArray(),returnsAt=sub.Row.Return,timer,
+                saved=b.Mode,savedSectors=ResolveVoyagePlan(b.Mode).ToArray(),strategyApplies=plan.Applies(b),
+                role,dispatchWithFittedParts=order,points,nextWeekWithFittedParts=weekly?next.Order(b):null,
+                gilReady=P.Eligible(b),eligibility=sub.Check,sub.Advice,step,sub.Upgrade,fit,
+                pinned=pinned==null?null:new{pinned.Rank,parts=P.Code(pinned.Parts)},sharingHint=hint,
+                gilPerDay=estimate?.Daily,seconds=estimate?.seconds,comparisons});
+        }
+        var registration=view.Index.RegistrationSlots(fc);
+        if(crew.Length==0)lines.Add(registration.Slots>0?"First registration available · check Dive Credits and SSSS parts":"No confirmed workshop slots");
+        return new(new{fc,fleet.Company,fleet.World,fleet.Master,fleet.Person,fleet.Account,
+            workshopAt=view.Index.Direct.GetValueOrDefault(fc)?.At,cacheAt=view.Index.CompanyCaches.GetValueOrDefault(fc)?.ImportedAt,
+            slots=registration.Slots,registration.Registered,mode,partsMode,plan.Active,hold=plan.Reason.ToString(),
+            plan.Participants,plan.Ready,plan.Capped,settings.BestGil,settings.OneUnlocker,settings.ShareParts,
+            week=weekly?settings.WeekIndex(now)+1:0,nextBoundary=boundary,schedule=sharing?.Schedule,
+            nextShift=plan.Swaps,readiness=readiness?.Status,reason=readiness?.Detail,wait,note,
+            pending=ExchangeFacts(pending),recordedSectors=crew.FirstOrDefault()?.Sectors.Order().ToArray(),rows},
+            lines.ToArray(),checks.ToArray());
+    }
+}
