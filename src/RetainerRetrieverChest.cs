@@ -152,6 +152,9 @@ public sealed partial class Plugin
                 StopChest("Stopped · submarine upgrade settings changed.");return;
             }
             if(now<chestNext)return;chestNext=now.AddMilliseconds(250);
+            if(fleetChestTransfer && fleetRun is {} jobsRun && jobsRun.Upgrades is {Jobs:{Shopping:not null} purchase} jobVisit){
+                FinishJobShopping(jobsRun,jobVisit,purchase,now);return;
+            }
             var page=chestPages[chestPageIndex];var access=ChestAccess(page);
             if(chestMode==3&&ChestAccess((uint)(19999+chestDestination))<2){StopChest("Stopped: destination access changed.");return;}
             if(access!=3&&!((chestMode==1||chestMode==4)&&access==2)){StopChest("Stopped: chest permissions changed.");return;}

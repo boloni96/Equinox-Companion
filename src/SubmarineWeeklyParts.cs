@@ -21,6 +21,7 @@ public sealed partial class Plugin
             crew.Length!=4 || crew.Any(s=>s.Row.Rank<P.Start || s.Row.Rank>=CurrentSubCap()))return null;
         var fc=crew[0].Row.Fc;
         int target=plan.Settings.Target(now);
+        if(L.Automatic(LevelPreference(fc)))return new($"Automatic · Gil {X.Labels(target)} this week · {X.Labels(15^target)} next week. Keep a spare per exchanged slot in bags.",[]);
         return exchangePreview.Get(RosterSubs(view),fc+"/"+target,Environment.TickCount64,()=>{
             var schedule=$"Gil pair · {X.Labels(target)} this week · {X.Labels(15^target)} next week";
             var hints=new Dictionary<int,string>();
@@ -138,6 +139,7 @@ public sealed partial class Plugin
         if(!FleetBagsLoaded() || StorageOperationsPending())return true;
         long utc=now.ToUnixTimeSeconds();
         if(crew.All(s=>s.Boat.Fit))weeklyPartNotes.Remove(run.Fc);
+        if(L.Automatic(preference))return PrepareJobParts(run,now,anchored,crew,step);
         foreach(var (receiver,donor) in X.Pairs(anchored.Target(utc))){
             var a=crew[receiver];var b=crew[donor];
             if(!b.Boat.Fit || run.Attempted.Contains(a.Name) || run.Attempted.Contains(b.Name) ||
@@ -271,10 +273,15 @@ public sealed partial class Plugin
             move.To is 0 or >40 || move.From!=vessel.Parts[move.Part] || WeeklyHeld(move.To)<=0){
             Stop("The next required component is unavailable.");return;
         }
-        if(plan.Refit && index==0 && (NeededUpgrade(run.Fc,a) is not {} need || !need.Moves.SequenceEqual(plan.Moves))){
+        if(plan.JobStamp is {} stamp && index==0 && !SameJobs(run.Fc,stamp)){
+            if(config.PendingVoyageExchanges.Remove(run.Fc))SaveConfiguration();
+            run.ProposedExchange=null;
+            Stop("Automatic plan changed. Recheck ranks, builds and weekly settings.");return;
+        }
+        if(plan.JobStamp==null && plan.Refit && index==0 && (NeededUpgrade(run.Fc,a) is not {} need || !need.Moves.SequenceEqual(plan.Moves))){
             Stop("The upgrade target changed. Check the workshop selection.");return;
         }
-        if(!plan.Refit && index==0 && b!=null){
+        if(plan.JobStamp==null && !plan.Refit && index==0 && b!=null){
             var current=Handoff(run.Fc);
             if(current==null || !X.Pairs(current.Value.Target(now.ToUnixTimeSeconds())).Contains((plan.Receiver,plan.Donor)) ||
                 !WeeklyOptions(a,b,LevelPreference(run.Fc),true).Any(o=>X.Moves(o,plan.Receiver,plan.Donor,

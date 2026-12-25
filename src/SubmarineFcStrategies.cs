@@ -166,7 +166,7 @@ public sealed partial class Plugin
         if(report!=null){
             if(report.Attention)ImGui.TextColored(ImGuiColors.ParsedGold,report.Status);
             else ImGui.TextUnformatted(report.Status);
-            if(report.Detail.Length>0)ImGui.TextWrapped(report.Detail);
+            if(report.Detail.Length>0 && !(sharing!=null && SubmarineLevelKits.Automatic(LevelPreference(fc))))ImGui.TextWrapped(report.Detail);
             if(sharing!=null)ImGui.TextWrapped(sharing.Schedule);
             if(weeklyPartNotes.TryGetValue(fc,out var note) && current is {Weekly:true,ShareParts:true})
                 ImGui.TextWrapped(note);
@@ -194,7 +194,8 @@ public sealed partial class Plugin
                     if(step.Action)ImGui.PushStyleColor(ImGuiCol.Text,ImGuiColors.ParsedGold);
                     string? share=sharing?.Hints.GetValueOrDefault(sub.Boat.Slot);
                     var level=LevelPreference(fc)!=null && SubmarineLevelKits.Training(sub.Rotation,sub.Boat,CurrentSubCap());
-                    ImGui.TextWrapped(share!=null?share:level?"Leveling duty · normal parts":step.Text);
+                    bool byJob=sharing!=null && SubmarineLevelKits.Automatic(LevelPreference(fc));
+                    ImGui.TextWrapped(byJob?(level?"Auto · EXP/day":"Auto · gil/day"):share!=null?share:level?"Leveling duty · normal parts":step.Text);
                     if(step.Action)ImGui.PopStyleColor();
                 }
             }

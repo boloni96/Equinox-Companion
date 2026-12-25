@@ -18,13 +18,17 @@ internal static class SubmarineLevelKits
         return kept.Length==0?"":kept.Length==4?"Already fitted":"Keep "+string.Join(", ",kept);
     }
     internal static string Key(string fc)=>"@level/"+fc;
+    // One zero is a mode tag. A physical fit always has four nonzero IDs.
+    internal static ushort[] ByJob()=>[0];
+    internal static bool Automatic(ushort[]? choice)=>choice is [0];
     internal static bool Normal(ushort[] set)=>X.Valid(set) && set.All(id=>id<=20);
-    internal static string Encode(ushort[]? set)=>set==null?"Off":set.Length==0?"Preset · Level Keep":
+    internal static string Encode(ushort[]? set)=>set==null?"Off":Automatic(set)?"Preset · Level Auto":set.Length==0?"Preset · Level Keep":
         Normal(set)?"Preset · Level "+string.Join("/",set):throw new ArgumentException("Expected four normal components.");
     internal static ushort[]? Decode(string? raw)
     {
         const string prefix="Preset · Level ";
         if(raw==prefix+"Keep")return [];
+        if(raw==prefix+"Auto")return ByJob();
         if(raw==null || !raw.StartsWith(prefix,StringComparison.Ordinal))return null;
         var values=raw[prefix.Length..].Split('/');
         if(values.Length!=4)return null;

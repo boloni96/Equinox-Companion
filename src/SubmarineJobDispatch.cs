@@ -1,0 +1,171 @@
+using FFXIVClientStructs.FFXIV.Client.Game;
+using Lumina.Excel.Sheets;
+using A=EquinoxCompanion.SubmarineJobOptimizer;
+using L=EquinoxCompanion.SubmarineLevelKits;
+using P=EquinoxCompanion.SubmarineProgression;
+using V=EquinoxCompanion.SubmarineVoyagePolicy;
+using X=EquinoxCompanion.SubmarineExchange;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private sealed class JobRun
+    {
+        public int Checked;
+        public bool Scanned;
+        public string Key="";
+        public A.Request? Request;
+        public Task<A.Result>? Search;
+    }
+    private sealed class JobChest(string stamp,A.Request[] requests,int home)
+    {
+        public readonly string Stamp=stamp;
+        public readonly A.Request[] Requests=requests;
+        public readonly int Home=home;
+        public Task<ushort[]>? Shopping;
+    }
+    private string JobStamp(string fc,ShiftSub[] crew,P.Choice settings,int mask)=>
+        string.Join("|",fc,P.Encode(settings),mask,LevelSetting(fc),config.AutoFitSubmarineUpgrades,
+            config.RestockSubmarinesFromChest,string.Join(";",crew.Select(s=>
+                $"{s.Boat.Slot}/{s.Boat.Registration}/{s.Boat.Rank}/{s.Boat.Mode}/{P.Code(s.Parts)}/"+
+                config.VoyageOrders.GetValueOrDefault(X.TargetKey(fc,s.Boat)))));
+
+    private bool SameJobs(string fc,string stamp)
+    {
+        if(!OwnFleetWorkshop() || CurrentSharedCharacter()?.FcId!=fc || !L.Automatic(LevelPreference(fc)) ||
+            Handoff(fc) is not {Weekly:true,ShareParts:true} choice)return false;
+        var crew=WorkshopShift(fc);
+        return crew.Length==4 && stamp==JobStamp(fc,crew,choice,choice.Target(DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+    }
+
+    private static int JobPairMask(A.Request q)=>(1<<q.Gil.Slot)|(1<<q.Level.Slot);
+    private int[] JobBagParts()
+    {
+        var quantities=new int[41];
+        for(ushort id=1;id<=40;id++)if(WeeklyItem(id)!=0)quantities[id]=WeeklyHeld(id);
+        return quantities;
+    }
+    private unsafe A.Request[] DispatchJobs(FleetRun run,ShiftSub[] crew,P.Choice settings,int target,int[] bags)
+    {
+        var open=DataManager.GetExcelSheet<SubmarineExploration>().Where(s=>!s.StartingPoint && s.RowId is >0 and <=255 &&
+            HousingManager.IsSubmarineExplorationUnlocked((byte)s.RowId)).Select(s=>(int)s.RowId).ToHashSet();
+        byte milestone=V.SlotSectors.FirstOrDefault(id=>!HousingManager.IsSubmarineExplorationExplored(id));
+        return JobRequests(run.Fc,crew,settings,target,open,milestone,new(bags,new int[41],0,config.AutoFitSubmarineUpgrades));
+    }
+    private bool PrepareJobParts(FleetRun run,DateTimeOffset now,P.Choice settings,ShiftSub[] crew,Action<FleetStep,string> step)
+    {
+        var jobs=run.Jobs;
+        long utc=now.ToUnixTimeSeconds();
+        int target=settings.Target(utc);
+        int home=0;
+        foreach(var (g,l) in X.Pairs(target)){
+            int pair=(1<<g)|(1<<l);
+            if((jobs.Checked&pair)!=0 || run.Attempted.Contains(crew[g].Name) || run.Attempted.Contains(crew[l].Name))continue;
+            var members=new[]{crew[g],crew[l]};
+            if(members.Any(s=>s.Return<0) || !members.Any(s=>s.Return<=utc && InFleetRound(run,s.Name,s.Return,now)))continue;
+            foreach(var s in members.Where(s=>s.Return<=utc)){
+                home|=1<<s.Boat.Slot;
+                run.WeeklyNames.Add(s.Name);
+                if(V.PendingReport(s.Return,utc,run.Collected.Contains(s.Name)))run.WeeklyReports.Add(s.Name);
+            }
+        }
+        if(home==0 || run.WeeklyReports.Count!=0)return false;
+        var stamp=JobStamp(run.Fc,crew,settings,target);
+        if(jobs.Search is {IsCompleted:false}){
+            fleetMessage="2+2 · Comparing gil/day and EXP/day";return true;
+        }
+        var bags=JobBagParts();
+        string key=stamp+"|"+home+"|"+string.Join(",",bags);
+        if(!jobs.Scanned && config.AutoFitSubmarineUpgrades && config.RestockSubmarinesFromChest){
+            jobs.Scanned=true;
+            var pairs=DispatchJobs(run,crew,settings,target,bags).Where(q=>(JobPairMask(q)&home)!=0).ToArray();
+            run.Upgrades=new([]){Jobs=new(stamp,pairs,home)};
+            run.RestockGoals=[];
+            run.Step=FleetStep.Restock;run.Deadline=now.AddMinutes(5);
+            fleetMessage="2+2 · Checking FC chest for available parts";
+            return true;
+        }
+        if(jobs.Search==null || jobs.Key!=key){
+            var request=DispatchJobs(run,crew,settings,target,bags).First(q=>(JobPairMask(q)&home)!=0);
+            jobs.Key=key;jobs.Request=request;jobs.Search=Task.Run(()=>A.Find(request));
+            fleetMessage="2+2 · Comparing available builds";return true;
+        }
+        var query=jobs.Request!;
+        var completed=jobs.Search;
+        jobs.Search=null;jobs.Request=null;
+        int mask=JobPairMask(query);
+        jobs.Checked|=mask;
+        if(!completed.IsCompletedSuccessfully){
+            _=completed.Exception;
+            LogVoyage("","2+2 · Could not compare builds. Keeping fitted parts.");return true;
+        }
+        var result=completed.Result;
+        var a=crew[query.Gil.Slot];var b=crew[query.Level.Slot];
+        string pairName=a.Name+" + "+b.Name;
+        bool homeA=(home&(1<<a.Boat.Slot))!=0,homeB=(home&(1<<b.Boat.Slot))!=0;
+        if(result.Pick is not {} change){
+            var note=pairName+" · "+result.Note;
+            weeklyPartNotes[run.Fc]=note;
+            LogVoyage("",note);return true;
+        }
+        if(change.Linked && (!homeA || !homeB)){
+            var first=homeA?a:b;var later=homeA?b:a;
+            run.Attempted.Add(first.Name);
+            weeklyReturns[(run.Fc,first.Name)]=(first.Return,later.Return,later.Name,settings.WeeklyFrom,LevelSetting(run.Fc),target);
+            var note=$"2+2 · {first.Name} waiting for {later.Name} until {DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(later.Return))} · shared parts";
+            weeklyPartNotes[run.Fc]=note;LogVoyage(first.Name,note);return true;
+        }
+        var moves=change.Moves.Where(m=>(home&(1<<m.Slot))!=0).ToArray();
+        if(moves.Length==0)return true;
+        bool two=moves.Any(m=>m.Slot!=moves[0].Slot);
+        var firstSub=two || moves[0].Slot==a.Boat.Slot?a:b;
+        var inventory=moves.SelectMany(m=>new[]{m.From,m.To}).Distinct().ToDictionary(id=>id,WeeklyHeld);
+        if(inventory.Keys.Any(id=>WeeklyItem(id)==0))return true;
+        if(homeA)LogVoyage(a.Name,"2+2 · "+JobSummary(change.BeforeGil,change.Gil,true));
+        if(homeB)LogVoyage(b.Name,"2+2 · "+JobSummary(change.BeforeLevel,change.Level,false));
+        run.ProposedExchange=new(run.Owner,firstSub.Boat.Slot,two?b.Boat.Slot:-1,firstSub.Boat.Registration,
+            two?b.Boat.Registration:0,firstSub.Name,two?b.Name:"",firstSub.Parts,two?b.Parts:[],moves,inventory,!two)
+            {JobStamp=stamp};
+        step(FleetStep.RotateParts,"2+2 · Fitting the selected builds for "+(two?pairName:firstSub.Name));
+        return true;
+    }
+
+    // Read every permitted page before choosing a single withdrawal. A second pair
+    // cannot reserve items the first pair needs. Only permanent changes use chest stock.
+    private void StartJobShopping(UpgradeVisit visit,JobChest work,DateTimeOffset now)
+    {
+        var bags=JobBagParts();
+        var chest=new int[41];
+        for(ushort id=1;id<=40;id++){
+            uint item=WeeklyItem(id);
+            if(item>0)chest[id]=visit.Stock.Where(s=>s.Item==item).Sum(s=>s.Quantity);
+        }
+        if(!chest.Any(n=>n>0)){StopChest("No available submarine parts in the FC chest.");return;}
+        int room=new uint[]{0,1,2,3}.SelectMany(ReadChestContainer).Count(s=>s.Item==0);
+        if(room==0){StopChest("No bag space for submarine upgrades.");return;}
+        chestPageIndex=0;
+        var stock=new A.Stock(bags,chest,room,true);
+        work.Shopping=Task.Run(()=>A.Shopping(work.Requests,work.Home,stock));
+        chestDeadline=now.AddSeconds(40);
+        chestStatus="2+2 · Comparing accessible FC chest parts";
+    }
+    private void FinishJobShopping(FleetRun run,UpgradeVisit visit,JobChest work,DateTimeOffset now)
+    {
+        var task=work.Shopping!;
+        if(now>chestDeadline){StopChest("2+2 · Part comparison timed out.");return;}
+        if(!task.IsCompleted || !FleetBagsLoaded() || StorageOperationsPending())return;
+        work.Shopping=null;
+        if(!task.IsCompletedSuccessfully || !JobBagParts().SequenceEqual(work.Requests[0].Items.Bags)){
+            _=task.Exception;StopChest("2+2 · Check bag stock and retry the comparison.");return;
+        }
+        if(task.Result.Length==0){StopChest("2+2 · No chest parts needed.");return;}
+        chestGoals=task.Result.GroupBy(id=>id).ToDictionary(g=>WeeklyItem(g.Key),g=>WeeklyHeld(g.Key)+g.Count());
+        run.RestockGoals=new(chestGoals);
+        chestPages=chestPages.Where(p=>visit.Stock.Any(s=>s.Container==p && chestGoals.ContainsKey(s.Item))).ToArray();
+        if(chestPages.Length==0){StopChest("No accessible upgrade parts.");return;}
+        chestPageIndex=0;
+        BeginChestPage(now);
+        chestStatus="2+2 · Collecting parts for the selected builds";
+    }
+}

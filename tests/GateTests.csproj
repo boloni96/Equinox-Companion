@@ -27,6 +27,7 @@
 <ItemGroup><Compile Include="../src/WorkshopFrames.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/WorkshopGatherList.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/HouseEntryPolicy.cs" /></ItemGroup>
+<ItemGroup><Compile Include="../src/SubmarineJobOptimizer.cs" /></ItemGroup>
 </Project>
 
 

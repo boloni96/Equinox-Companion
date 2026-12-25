@@ -16,6 +16,7 @@ public sealed partial class Plugin
         public readonly UpgradeNeed[] Needs=needs;
         public readonly List<ChestStack> Stock=[];
         public bool Scanning=true;
+        public JobChest? Jobs;
     }
 
     private X.Target? WorkshopTarget(string fc,P.Boat boat)=>
@@ -23,6 +24,8 @@ public sealed partial class Plugin
 
     private string AutoFitStatus(RosterSub sub)
     {
+        if(L.Automatic(LevelPreference(sub.Row.Fc)) && sub.Rotation is {Active:true,Capped:0,Settings.FirstPair:>0} &&
+            WorkshopTarget(sub.Row.Fc,sub.Boat)==null)return "Auto · Compare on return";
         if(LevelPreference(sub.Row.Fc) is {} pref && L.Training(sub.Rotation,sub.Boat,CurrentSubCap()))
             return LevelKitStatus(pref,sub.Parts);
         var rule=WorkshopTarget(sub.Row.Fc,sub.Boat);
@@ -51,17 +54,22 @@ public sealed partial class Plugin
             int cap=CurrentSubCap();
             var settings=L.Anchor(weekly,boats,cap,pref,i=>crew[i].Parts,utc);
             var plan=P.PlanFleet(boats,settings,cap,utc);
-            // Never dismantle the outgoing farmer's kit while its partner
-            // needs it. Re-read both ships after the exchange and XP report.
-            if(plan.Active && plan.Capped==0 && crew.All(c=>c.Boat.Rank>=P.Start && c.Boat.Rank<cap)){
-                foreach(var (a,d) in X.Pairs(settings.Target(utc)))
-                    if((b.Slot==a || b.Slot==d) && WeeklyOptions(crew[a],crew[d],pref,true).Length>0)return null;
-            }
-            if(L.Training(plan,b,cap)){
-                if(pref.Length==0 || pref.SequenceEqual(sub.Parts))return null;
-                if(!LevelReach(b.Rank,pref))return null;
-                assigned=new(P.Start,pref);
-                leveling=true;
+            if(L.Automatic(pref)){
+                if(assigned==null && plan.Active && settings.FirstPair!=0 && plan.Capped==0 &&
+                    crew.All(c=>c.Boat.Rank>=P.Start && c.Boat.Rank<cap))return null;
+            }else{
+                // Never dismantle the outgoing farmer's kit while its partner
+                // needs it. Re-read both ships after the exchange and XP report.
+                if(plan.Active && plan.Capped==0 && crew.All(c=>c.Boat.Rank>=P.Start && c.Boat.Rank<cap)){
+                    foreach(var (a,d) in X.Pairs(settings.Target(utc)))
+                        if((b.Slot==a || b.Slot==d) && WeeklyOptions(crew[a],crew[d],pref,true).Length>0)return null;
+                }
+                if(L.Training(plan,b,cap)){
+                    if(pref.Length==0 || pref.SequenceEqual(sub.Parts))return null;
+                    if(!LevelReach(b.Rank,pref))return null;
+                    assigned=new(P.Start,pref);
+                    leveling=true;
+                }
             }
         }
         var build=X.Upgrade(b,sub.Parts,assigned,Handoff(fc)!=null,parts=>OjBuildStatus(b.Rank,parts));
@@ -145,6 +153,7 @@ public sealed partial class Plugin
     private bool UpgradeVisitCurrent(string fc,UpgradeVisit visit)
     {
         if(!config.AutoFitSubmarineUpgrades || !config.RestockSubmarinesFromChest)return false;
+        if(visit.Jobs is {} jobs)return SameJobs(fc,jobs.Stamp);
         foreach(var need in visit.Needs){
             if(Order(fc,need.Sub.Name)!=need.Sub.Boat.Mode || FitSettings(fc,need.Sub.Boat)!=need.Settings)return false;
             if(need.Leveling){
@@ -167,6 +176,7 @@ public sealed partial class Plugin
             CurrentSharedCharacter()?.FcId!=run.Fc || Player.ContentId!=run.Owner){
             StopChest("Upgrade check cancelled · inventory or FC changed.");return;
         }
+        if(visit.Jobs is {} jobs){StartJobShopping(visit,jobs,now);return;}
         var bags=new uint[]{0,1,2,3}.SelectMany(ReadChestContainer).ToArray();
         var sets=visit.Needs.Select(n=>n.Items);
         chestGoals=X.RefitGoals(sets,bags,visit.Stock);

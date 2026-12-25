@@ -47,6 +47,7 @@ public sealed partial class Plugin
         public readonly HashSet<string> WeeklyNames=new(),WeeklyReports=new();
         public readonly HashSet<string> UpgradeChecked=new(),UpgradeScanned=new(),Upgraded=new();
         public UpgradeVisit? Upgrades;
+        public readonly JobRun Jobs=new();
         public bool BackToRoster,ExchangePicker,ExchangeClosing;
         public int ExchangeSent=-1;
         public VoyageExchange? ProposedExchange;

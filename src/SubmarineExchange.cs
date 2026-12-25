@@ -7,7 +7,10 @@ namespace EquinoxCompanion;
 public sealed record VoyageFit(int Slot,int Part,ushort From,ushort To);
 public sealed record VoyageExchange(ulong Operator,int Receiver,int Donor,uint ReceiverId,uint DonorId,
     string ReceiverName,string DonorName,ushort[] ReceiverParts,ushort[] DonorParts,VoyageFit[] Moves,
-    Dictionary<ushort,int> Stock,bool Refit=false);
+    Dictionary<ushort,int> Stock,bool Refit=false)
+{
+    public string? JobStamp {get;init;}
+}
 
 internal static class SubmarineExchange
 {
@@ -183,6 +186,9 @@ internal static class SubmarineExchange
                     m.To is 0 or >40 || (m.To+1)%4!=m.Part || m.To==m.From ||
                     !counts.ContainsKey(m.From) || counts.GetValueOrDefault(m.To)<1))return -1;
         }else if(!Valid(b) || plan.Moves.Length is <2 or >12)return -1;
+        if(plan.JobStamp!=null && plan.Moves.Any(m=>
+            (m.Slot!=plan.Receiver && (plan.Refit || m.Slot!=plan.Donor)) ||
+            m.Part is <0 or >3 || m.To is 0 or >40 || (m.To+1)%4!=m.Part || m.From==m.To))return -1;
         for(int index=0;index<=plan.Moves.Length;index++){
             if(a.SequenceEqual(incoming) && b.SequenceEqual(outgoing) && counts.All(x=>held(x.Key)==x.Value))return index;
             if(index==plan.Moves.Length)break;
