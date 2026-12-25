@@ -80,6 +80,7 @@ public sealed partial class Plugin
         if(!gearRouting)return;
         StorageTrace("gear","stopped",gearCopy?.Item??0,reason+" · phase "+gearPhase);
         gearRouting=false;
+        if(ventureStorageSelection!=null){ventureStorageSelection=null;previewRefresh=0;}
         if(retrievalRun.Running)retrievalRun.Stop("Gear storage route stopped.");
         retrievalPort.GearFilter=false;gearPause?.Release(DateTimeOffset.UtcNow);
         if(gearMoveOwned){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch(Exception e){Log.Warning(e,"Could not stop gear storage movement");}gearMoveOwned=false;}
@@ -138,16 +139,17 @@ public sealed partial class Plugin
         }
         return result.ToArray();
     }
-    private unsafe void RefreshGearDresser()
+    private unsafe void ReadDresserItems(HashSet<uint> items)
     {
         var m=MirageManager.Instance();if(m==null||!m->PrismBoxLoaded)throw new InvalidOperationException("Dresser data unavailable.");
-        gearKnownDresser.Clear();
+        items.Clear();
         for(var i=0;i<m->PrismBoxItemIds.Length;i++){
             var id=m->PrismBoxItemIds[i]%1000000;if(id==0)continue;
-            if(armoireSets!.TryGetValue(id,out var set)){for(var j=0;j<set.Length;j++)if(set[j]>0&&m->IsSetSlotUnlocked((uint)i,j))gearKnownDresser.Add(set[j]);}
-            else gearKnownDresser.Add(id);
+            if(armoireSets!.TryGetValue(id,out var set)){for(var j=0;j<set.Length;j++)if(set[j]>0&&m->IsSetSlotUnlocked((uint)i,j))items.Add(set[j]);}
+            else items.Add(id);
         }
     }
+    private void RefreshGearDresser()=>ReadDresserItems(gearKnownDresser);
     private unsafe bool GearInDresser(uint item)
     {
         var m=MirageManager.Instance();if(m==null||!m->PrismBoxLoaded)throw new InvalidOperationException("Dresser contents are unavailable.");
@@ -168,6 +170,9 @@ public sealed partial class Plugin
     {
         if(OrganizerGearProtected(item.ItemId))return "Protected by a gear set";
         if(!gearSelection.Contains(item.ItemId%1000000))return "Not selected";
+        if(ventureStorageSelection!=null && (!ventureStorageSelection.TryGetValue(item.ItemId,out var selected) ||
+            selected.Bag!=(int)container || selected.Slot!=item.Slot || !VentureStorageMatch(selected)))
+            return "Venture reward changed or is protected";
         if(item.IsSymbolic)return "Symbolic inventory entry";
         if(gearFromRetainers&&!GearCategoryMatches(item.ItemId%1000000,gearCategories))return "Excluded by category filter";
         if(((uint)container>=10000||!gearFromRetainers)&&gearKeep.GetValueOrDefault(item.ItemId%1000000) is >0 and var keep){

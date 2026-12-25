@@ -88,10 +88,15 @@ public sealed partial class Plugin
         if(ImGui.TreeNode("Delivery permissions"))
         {
             ImGui.TextWrapped("Only verified venture rewards in their original slot qualify by default. Gear sets stay protected in both locations.");
+            next=next with{KeepAppearances=Toggle("Keep first copy for Armoire or Glamour Dresser",s.KeepAppearances),
+                ListRewards=Toggle("Auto-post above ceiling with Seller",s.ListRewards)};
+            MarketHelp("Adaptive management only · fewer than 5 free bag slots or below the Venture restock threshold. Uses a free sale slot on any of this character’s retainers. Needs Market & Seller and a positive ceiling.");
             next=next with{ArmouryRewards=Toggle("Include verified venture gear in Armoury Chest",s.ArmouryRewards),
                 BagGear=Toggle("Allow manual delivery of other bag gear",s.BagGear),
                 SaleLimit=Input("Marketable gear ceiling (gil)",s.SaleLimit,99999999)};
             MarketHelp("Zero protects all marketable gear. A positive limit checks the home market automatically before delivery. Both the recent median and lowest listing must be within the limit. Missing or stale prices and fewer than three sales protect the item.");
+            if(next.ListRewards && (!next.Enabled || PostingBlock(next)!=""))
+                ImGui.TextColored(SupplyOrange,!next.Enabled?"Enable Adaptive Venture management":PostingBlock(next));
             ImGui.TreePop();
         }
         if(next!=s)
@@ -774,7 +779,7 @@ public sealed partial class Plugin
     private void RefreshSupplyPreview(string cid)
     {
         if(supplyPageOwner!=cid){previewRefresh=0;supplySelection.Clear();supplyPageOwner=cid;supplyView.Clear();supplySource=0;}
-        if(Environment.TickCount64<previewRefresh)return;
+        if(VenturePostingActive || Environment.TickCount64<previewRefresh)return;
         supplyView=SupplyPreview(cid);
         previewRefresh=Environment.TickCount64+1500;
         supplySelection.RemoveWhere(p=>p.Block!="" || !supplyView.Contains(p));
@@ -786,7 +791,7 @@ public sealed partial class Plugin
         ImGui.TextWrapped($"{c.Name} · {funds.Balance:N0}/{funds.Max:N0} seals · keep {cfg.KeepSeals:N0} · bought today {SupplyToday(c.Id)}/{cfg.Daily}");
         if(funds.Rank<6)ImGui.TextColored(SupplyOrange,"Expert Delivery needs Sergeant Second Class.");
         ImGui.TextWrapped("Auto Ventures only turns in verified rewards from the last 24 hours. Companion selects Hide Gear Set Items and rechecks saved sets before each delivery.");
-        ImGui.TextWrapped("Organizer assignments only choose storage destinations. Use Protect to exclude an item from Expert Delivery.");
+        ImGui.TextWrapped("Protect keeps an item out of delivery, sales and reward storage. Organizer destinations alone do not reserve it.");
         if(ImGui.TreeNode("Permissions for this character"))
         {
             if(!VS.Custom.ContainsKey(c.Id))
@@ -852,7 +857,7 @@ public sealed partial class Plugin
             var now=DateTimeOffset.UtcNow;
             if(cfg.SaleLimit==0)ImGui.TextWrapped("Marketable gear protected · set a positive ceiling in Delivery permissions for automatic checks.");
             else ImGui.TextWrapped($"Automatic home market check · median and lowest listing up to {cfg.SaleLimit:N0} gil");
-            if(!VentureBusy && cfg.Deliver && cfg.SaleLimit>0 && ventureMarket.Pending==null && now>=ventureMarket.Next){
+            if(!VentureBusy && (cfg.Deliver || config.Seller.Enabled) && cfg.SaleLimit>0 && ventureMarket.Pending==null && now>=ventureMarket.Next){
                 var missing=market.Where(p=>ventureMarket.Due(home,p,now)).ToArray();
                 if(missing.Length>0)ventureMarket.Begin(Player.ContentId,home,missing,now);
             }
@@ -864,6 +869,7 @@ public sealed partial class Plugin
             if(ventureMarket.Pending is {} query && query.Owner==Player.ContentId)
                 ImGui.TextDisabled($"Checking {query.Offset}/{query.Items.Length} · {SearchItemName(query.Items[query.Offset])}");
         }
+        if(!other)DrawRewardActions(c,cfg,view);
         if(ImGui.TreeNode($"Exclusions ({VS.Protect.Count})###protected"))
         {
             foreach(uint id in VS.Protect.ToArray())
@@ -878,6 +884,16 @@ public sealed partial class Plugin
             if(ImGui.Checkbox("##include",ref select)){if(select)supplySelection.Add(p);else supplySelection.Remove(p);}
             ImGui.EndDisabled();ImGui.SameLine();
             if(ImGui.SmallButton("Protect")){VS.Protect.Add(p.Id);ventureDirty=true;previewRefresh=0;}
+            if(!other && VentureRewardPolicy.CanPost(p,cfg,ventureMarket,Player.HomeWorld.RowId,DateTimeOffset.UtcNow))
+            {
+                ImGui.SameLine();
+                var reason=PostingBlock(cfg);
+                ImGui.BeginDisabled(reason!="" || VS.Review.Contains(c.Id));
+                if(ImGui.SmallButton("Post"))
+                    RequestVentures(person,[c],atBell:VisibleFollowAddon("RetainerList"),action:SupplyAction.Post,postOnly:p);
+                ImGui.EndDisabled();
+                MarketHelp(reason!=""?reason:"Post this reward only. Travel to a bell if needed. Recheck the live Seller price and choose any available retainer. Keep if the final price falls to the ceiling or lower.");
+            }
             ImGui.SameLine();
             ImGui.TextColored(p.Block==""?SupplyGreen:SupplyYellow,SearchItemName(p.Id)+" · "+(p.Block==""?"Check at GC":p.Block));
             var price=ventureMarket.Get(Player.HomeWorld.RowId,p.Id);
@@ -899,4 +915,34 @@ public sealed partial class Plugin
         ImGui.EndDisabled();
     }
     private SupplyPiece[] supplyApproved=[];
+    private Dictionary<uint,SupplyPiece>? ventureStorageSelection;
+    private bool VentureStorageMatch(SupplyPiece p)=>CurrentSharedCharacter() is {} c && !VS.Review.Contains(c.Id) &&
+        SupplyPreview(c.Id).Any(x=>x.Verified && x.StoreReward && p.SameDrop(x));
+
+    private void DrawRewardActions(SharedCharacter c,SupplySettings cfg,SupplyPiece[] view)
+    {
+        int count=view.Count(p=>VentureRewardPolicy.CanPost(p,cfg,ventureMarket,Player.HomeWorld.RowId,DateTimeOffset.UtcNow));
+        if(count>0 || cfg.ListRewards)
+        {
+            string state=cfg.ListRewards && cfg.Enabled?"auto when low on space or Ventures":"manual";
+            var block=PostingBlock(cfg);
+            ImGui.TextWrapped($"Seller · {count} above ceiling · "+(block==""?state:block));
+        }
+        var keep=view.Where(p=>p.Verified && p.StoreReward).ToArray();
+        if(keep.Length==0)return;
+        ImGui.BeginDisabled(gearRouting || armoireRunning || VS.Review.Contains(c.Id) || sellerRun.Running);
+        if(ImGui.SmallButton($"Store missing appearances ({keep.Length})"))
+        {
+            try
+            {
+                var ready=SupplyPreview(c.Id).Where(x=>x.StoreReward && x.Verified && keep.Any(p=>p.SameDrop(x))).ToArray();
+                StartGearStorage(ready.Select(p=>p.Id),false,RetrievalQuality.NqOnly,respectPlan:true);
+                ventureStorageSelection=ready.ToDictionary(p=>p.Id);
+            }
+            catch(Exception ex){ventureStatus="Reward storage · "+ex.Message;}
+        }
+        ImGui.EndDisabled();
+        MarketHelp("Use near a glamour dresser. Organizer checks live storage first, uses the Armoire where possible and spends prisms for missing dresser items. Existing storage filters apply.");
+        ImGui.TextWrapped(gearRouting?gearStatus:"First copies protected · open the dresser to refresh this character’s 24-hour check.");
+    }
 }

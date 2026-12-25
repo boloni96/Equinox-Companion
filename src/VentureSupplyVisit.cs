@@ -32,12 +32,13 @@ public sealed partial class Plugin
         var cid=run.Target.Id;
         var mode=run.Request.Action;
         bool auto=mode==SupplyAction.Normal;
-        if(run.Request.Joint || run.Request.AtBell || mode is SupplyAction.Scan or SupplyAction.Prepare ||
-            (auto && supplyRetry.GetValueOrDefault(cid)>now))return false;
+        if(run.Request.Joint || run.Request.AtBell || mode is SupplyAction.Scan or SupplyAction.Prepare or SupplyAction.Post ||
+            (auto && !run.PendingDelivery && supplyRetry.GetValueOrDefault(cid)>now))return false;
         var cfg=SupplyFor(cid);
         if(auto && !cfg.Enabled)return false;
         bool Skip(string reason,bool empty=false)
         {
+            run.PendingDelivery=false;
             if(empty)supplyEmpty.Add(cid);else supplyEmpty.Remove(cid);
             supplyRetry[cid]=now.AddMinutes(20);
             if(auto){VentureNote(run.Target.Name,reason);return false;}
@@ -51,7 +52,7 @@ public sealed partial class Plugin
         var f=roster==null?default:Forecast(cid,roster with{Tokens=VentureTokens()});
         bool shop=mode==SupplyAction.Shop;
         bool low=f.Below(cfg.Restock);
-        bool tight=auto && VentureSpace()<5;
+        bool tight=auto && VentureRewardPolicy.LowSpace(VentureSpace());
         if(auto && !low && !tight)return false;
         int today=SupplyToday(cid);
         bool canBuy=f.Buy(cfg,balance,today)>0;
@@ -69,6 +70,7 @@ public sealed partial class Plugin
                 " · "+SearchItemName(pending.Items[pending.Offset]);
             return true;
         }
+        run.PendingDelivery=false;
         var check=run.PriceCheck;
         run.PriceCheck=null;
         SupplyPiece[] approved=mayDeliver?VentureMarket.Approve(SupplyPreview(cid),auto?null:supplyApproved,

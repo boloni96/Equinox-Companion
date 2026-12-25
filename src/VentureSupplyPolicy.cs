@@ -6,6 +6,8 @@ public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Del
     int KeepSeals=10000, int Batch=99, int Daily=500, int Helpers=10, bool BagGear=false,
     int SaleLimit=0, bool ArmouryRewards=false)
 {
+    public bool ListRewards {get;init;}
+    public bool KeepAppearances {get;init;}=true;
     public bool Valid() => Reserve>=0 && Reserve<Recover && Recover<=Restock && Recover<Resume
         && Math.Max(Restock,Resume)<=Target && Target<=168 && KeepSeals is >=0 and <=100000
         && Batch is >=1 and <=999 && Daily is >=1 and <=65000 && Helpers is >=1 and <=10 && SaleLimit>=0;
@@ -137,6 +139,7 @@ internal sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,SupplyS
     public bool Automatic=>Verified && Block=="";
     // Only set after every non-price check has passed. A price lookup is never approval.
     internal bool PriceCandidate {get;init;}
+    internal bool StoreReward {get;init;}
     internal bool SameDrop(SupplyPiece live)=>Id==live.Id && Bag==live.Bag && Slot==live.Slot && Receipt==live.Receipt;
     public bool Approves(SupplyPiece live)=>Block=="" && live.Block=="" && SameDrop(live);
 }
@@ -297,12 +300,12 @@ internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active
 internal readonly record struct VentureGearProtection(Configuration Config,VentureSupplies Supplies,
     ulong Owner,RetrievalEntry[] Plan,EntrustSelection? Entrust)
 {
-    internal string? DeliveryExclusion(uint id,uint category)
+    internal string? DeliveryExclusion(uint id,uint category,bool listing=false)
     {
         if(Supplies.Protect.Contains(id))return "Expert Delivery exclusion";
         if(Config.DuplicateDepositExclusions.Contains(id))return "Duplicate deposit exclusion";
         if(Config.Seller.ExcludedItems.Contains(id))return "Seller exclusion";
-        if(Config.Seller.MinimumPrices.ContainsKey(id))return "Seller minimum price";
+        if(!listing && Config.Seller.MinimumPrices.ContainsKey(id))return "Seller minimum price";
         if(Config.ArmoireExcludedItems.GetValueOrDefault(Owner)?.Contains(id)==true)return "Armoire exclusion";
         if(Plan.Any(p=>p.ItemId==id))return "Current retrieval plan";
         if(Entrust?.Protected.Contains(id)==true)return "Protected in Organizer";

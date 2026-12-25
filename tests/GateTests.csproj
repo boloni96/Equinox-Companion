@@ -33,6 +33,7 @@
 <ItemGroup><Compile Include="../src/SubmarineJobOptimizer.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/GatherStoragePolicy.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/WorkshopEstimate.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../src/VentureRewardPolicy.cs" /></ItemGroup>
 </Project>
 
 

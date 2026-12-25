@@ -30,13 +30,17 @@ internal sealed class VentureMarket
         piece.Market && piece.PriceCandidate && world!=0 && now>=retry.GetValueOrDefault((world,piece.Id)) &&
         (Get(world,piece.Id) is not {} price || price.Checked>now || now-price.Checked>TimeSpan.FromMinutes(15));
 
+    internal bool Above(uint world,uint item,int limit,DateTimeOffset now)=>
+        limit>0 && Get(world,item) is {} q && q.Checked<=now && now-q.Checked<=TimeSpan.FromMinutes(15)
+        && (q.Median>limit || q.Asking>limit);
+
     internal string Block(uint world,uint item,int limit,DateTimeOffset now)
     {
         if(limit<=0)return "Marketable · protected";
         if(Get(world,item) is not {} quote || quote.Checked>now || now-quote.Checked>TimeSpan.FromMinutes(15))
             return "Home market price unverified";
         if(VentureSupplyPolicy.PriceAllowed(limit,quote.Median,quote.Asking,quote.Sales,now-quote.Checked))return "";
-        return quote.Median>limit || quote.Asking>limit?"Above market ceiling":"Insufficient home market data";
+        return Above(world,item,limit,now)?"Above market ceiling":"Insufficient home market data";
     }
 
     internal static SupplyPiece[] Candidates(IEnumerable<SupplyPiece> pieces,int limit,SupplyPiece[]? selected)=>

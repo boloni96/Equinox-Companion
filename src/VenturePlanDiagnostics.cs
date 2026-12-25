@@ -14,6 +14,8 @@ public sealed partial class Plugin
             action=run?.Title,stage=run?.Stage.ToString(),alwaysOn=ventureWatcher!="",VentureLiveStatus,VentureWaitStatus,
             linked,ventureSynced,ventureSyncStatus,joint=request?.Joint,atBell=request?.AtBell,requested=request?.Characters.Length,
             remaining=stops,returning=run?.Returning,collected=run?.Collected,sent=run?.Sent,skipped=run?.Skipped,lastSkip=run?.LastSkip,
+            listed=run?.Posted,listingPhase=run?.Posting?.Phase.ToString(),listingItem=run?.Posting?.Piece?.Id,
+            listingRetainer=run?.Posting?.Retainer.Name,price=run?.Posting?.Price,lastListing=run?.PostResult,
             activeRetainer=run?.Row?.Name,task=run?.Task?.Name,regularTask=run?.Original?.Name},
             [run==null?(request==null?"No active round":"Preparing a round"):run.Title+" · "+run.Stage+" · "+run.Target.Name,
              VentureLiveStatus,stops.Length>0?"Remaining stops · "+string.Join(" → ",stops):"Always ON · "+(ventureWatcher!=""?"on":"off"),
@@ -59,6 +61,8 @@ public sealed partial class Plugin
         if(forecast is {} f && settings.Enabled){
             lines.Add($"Supply · {f.Time} · reserve {f.For(settings.Reserve)} · recovery {(f.Recovery(settings,recovering)?"needed":"off")} · resume at {f.For(settings.Resume)}");
             if(owner!=null)lines.Add($"GC seals {owner.Seals:N0} · keep {settings.KeepSeals:N0} · purchases today {today}/{settings.Daily} · next affordable batch {f.Buy(settings,owner.Seals,today)}");
+            if(settings.ListRewards)lines.Add($"Venture sales · above {settings.SaleLimit:N0} gil · fewer than 5 bag slots or below {settings.Restock}h · Seller rules");
+            if(settings.KeepAppearances)lines.Add("First copies reserved for Armoire or Glamour Dresser");
             if(f.Unknown>0)checks.Add("Verify unavailable assignments before spending Ventures");
         }
         var rows=new List<object>();

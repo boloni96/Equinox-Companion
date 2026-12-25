@@ -195,9 +195,20 @@ public sealed partial class Plugin
         {StopVentures("Bell or inventory context changed.",true);return;}
         long stamp=now.ToUnixTimeSeconds();
         var cid=run.Target.Id;
+        if(run.Stage==VStage.Posting){TickVenturePosting(run,now);return;}
         if(run.Stage==VStage.List)
         {
             if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
+            if(run.Request.Action==SupplyAction.Post)
+            {
+                if(!BeginVenturePosting(run,now))
+                {
+                    ReleaseVentureWork(run);
+                    if(!run.Request.AtBell)CloseSellerAddon("RetainerList");
+                    run.Go(VStage.Leave,now,40);
+                }
+                return;
+            }
             if(!run.Gear.Started && WaitForVentureAccess(run,now,true))return;
             if(run.Request.Action==SupplyAction.Prepare && (run.StarterOnly || run.RecheckingStarter))
             {
@@ -290,6 +301,13 @@ public sealed partial class Plugin
             }
             if(continuation==VentureContinuation.Wait)
                 VentureNote(run.Target.Name,"Submarine timers unavailable · remaining retainers deferred");
+            if(!run.Request.Joint && (work.Count==0 || VentureRewardPolicy.LowSpace(data.Free)) &&
+                (work.Count==0 || continuation==VentureContinuation.Continue) && FleetPriorityState(now,false)==false)
+            {
+                var cfg=SupplyFor(cid);
+                run.CleanupDue|=VentureRewardPolicy.Due(cfg,Forecast(cid,data),data.Free);
+                if(run.CleanupDue && cfg.Enabled && cfg.ListRewards && BeginVenturePosting(run,now))return;
+            }
             if(work.Count==0 || continuation!=VentureContinuation.Continue)
             {
                 ReleaseVentureWork(run);
@@ -304,7 +322,18 @@ public sealed partial class Plugin
                 BeginVenturePacking(run,now);return;
             }
             if(data.Free<5 && !run.EntrustTried && TryVentureEntrust(run,now))return;
-            if(data.Free<2 && work[0].Row.Task!=0){SkipVentureStop(run,now,"Not enough reward space. Gear and protected items kept.");return;}
+            if(data.Free<2 && work[0].Row.Task!=0)
+            {
+                if(!run.Request.AtBell && !run.Request.Joint && run.PendingDelivery && SupplyFor(cid) is {Enabled:true,Deliver:true}
+                    && !VS.Review.Contains(cid) && SupplyPreview(cid).Any(x=>x.Automatic || x.Verified && x.PriceCandidate))
+                {
+                    ReleaseVentureWork(run);CloseSellerAddon("RetainerList");
+                    run.Supplied=false;run.Bell=0;run.Location=0;
+                    run.Go(VStage.Prepare,now,120);
+                    return;
+                }
+                SkipVentureStop(run,now,"Not enough reward space. Gear and protected items kept.");return;
+            }
             run.Port??=new(this){Character=Player.ContentId,World=Player.CurrentWorld.RowId};
             if(!run.Port.Prepare())return;
             (run.Row,run.Order)=work[0];

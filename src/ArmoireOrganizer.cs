@@ -108,10 +108,18 @@ public sealed partial class Plugin
         var inventory=InventoryManager.Instance();if(inventory==null)return;
         foreach(var op in inventory->PendingOperations)if(!op.IsEmpty)return;
         var pieces=ReadArmoirePieces();var old=config.OrganizerDresserSnapshots.GetValueOrDefault(Player.ContentId);
+        var all=new HashSet<uint>();
+        ReadDresserItems(all);
+        var dresser=all.Order().ToArray();
         var stored=old?.Stored??[];
         if(cabinetLoaded){var found=new List<uint>();foreach(var row in armoireRows!)if(state->Cabinet.IsItemInCabinet(row.Value))found.Add(row.Key);stored=found.Order().ToArray();}
-        if(old!=null&&now-old.At<TimeSpan.FromMinutes(1)&&old.Pieces.SequenceEqual(pieces)&&old.Stored.SequenceEqual(stored)&&old.CabinetKnown==(cabinetLoaded||old.CabinetKnown))return;
-        config.OrganizerDresserSnapshots[Player.ContentId]=new(now,pieces,stored,cabinetLoaded||old?.CabinetKnown==true);SaveConfiguration();
+        if(old!=null && now-old.At<TimeSpan.FromMinutes(1) && old.Pieces.SequenceEqual(pieces) &&
+            old.DresserItems?.SequenceEqual(dresser)==true && old.Stored.SequenceEqual(stored) &&
+            (!cabinetLoaded || old.CabinetAt is {} checkedAt && now-checkedAt<TimeSpan.FromMinutes(1)))return;
+        config.OrganizerDresserSnapshots[Player.ContentId]=new(now,pieces,stored,cabinetLoaded||old?.CabinetKnown==true)
+        {DresserItems=dresser,CabinetAt=cabinetLoaded?now:old?.CabinetAt};
+        previewRefresh=0;
+        SaveConfiguration();
     }
     private unsafe void ScanArmoire(bool queue)
     {

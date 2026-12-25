@@ -43,7 +43,8 @@ public sealed partial class Plugin
             if(VisibleFollowAddon(VentureWindows[i]))mask|=1<<i;
         if(mask==0){run.PromptKey=run.PromptWindow="";return false;}
         var stage=run.Stage;
-        string phase=stage==VStage.Gear?"Gear/"+run.Gear.Phase:
+        string phase=stage==VStage.Posting?"Listing/"+run.Posting?.Phase:
+            stage==VStage.Gear?"Gear/"+run.Gear.Phase:
             stage==VStage.Supplies?"Supplies/"+run.Visit?.Phase:stage.ToString();
         bool delegated=stage==VStage.Unlock || WorkflowTravelActive() ||
             stage is VStage.Travel or VStage.Pack or VStage.Entrust;

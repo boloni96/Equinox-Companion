@@ -7,7 +7,16 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private readonly VentureMarket ventureMarket=new();
-    private static unsafe Dictionary<(int Bag,int Slot),uint>? SupplySlots()
+    // Only the item in our own price editor may be temporarily symbolic.
+    private unsafe InventoryItem* RewardSlot(InventoryItem* slot,int bag,int index)
+    {
+        if(slot!=null && slot->IsSymbolic && ventureRun?.Posting?.Piece is {} p &&
+            p.Bag==bag && p.Slot==index && SellerAddon("RetainerSell")!=null &&
+            SellerEditorItem(out var inventory,out var position)==SellerNativeInterop.Resolve(slot) &&
+            (int)inventory==bag && position==index)return SellerNativeInterop.Resolve(slot);
+        return slot;
+    }
+    private unsafe Dictionary<(int Bag,int Slot),uint>? SupplySlots()
     {
         var inv=InventoryManager.Instance();
         if(inv==null)return null;
@@ -17,7 +26,12 @@ public sealed partial class Plugin
             var bag=inv->GetInventoryContainer(type);
             if(bag==null || !bag->IsLoaded || bag->Size is <1 or >100 || bag->Items==null ||
                (int)type<4 && bag->Size!=35)return null;
-            for(int j=0;j<bag->Size;j++)ids[((int)type,j)]=bag->Items[j].ItemId;
+            for(int j=0;j<bag->Size;j++)
+            {
+                var slot=RewardSlot(&bag->Items[j],(int)type,j);
+                if(slot==null)return null;
+                ids[((int)type,j)]=slot->ItemId;
+            }
         }
         return ids;
     }
@@ -31,7 +45,7 @@ public sealed partial class Plugin
 
     private void CheckRecordedRewards(DateTimeOffset now)
     {
-        if(VS.Loot.Count==0 || Player.ContentId==0)return;
+        if(VS.Loot.Count==0 || Player.ContentId==0 || ventureRun?.Posting?.Phase is PostPhase.Open or PostPhase.Cancel)return;
         int revision=System.Threading.Volatile.Read(ref workshopInventoryRevision);
         if(rewardInventoryOwner==Player.ContentId && revision==rewardInventoryRevision && now<rewardInventoryNext)return;
         rewardInventoryOwner=Player.ContentId;
@@ -44,6 +58,9 @@ public sealed partial class Plugin
     }
     private void RefreshReceipts(List<SupplyStamp> loot,Dictionary<(int Bag,int Slot),uint> live,long now)
     {
+        // Hold the original receipt while the single authorized Armoury move settles.
+        // TransferConfirmed will either relocate it or leave it to expire normally.
+        if(ventureRun?.Posting?.Phase==PostPhase.Move)return;
         if(!VentureReceiptPolicy.Reconcile(loot,live,now))return;
         ventureDirty=true;
         previewRefresh=0;
@@ -126,6 +143,7 @@ public sealed partial class Plugin
                DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item || item.EquipSlotCategory.RowId==0)continue;
             loot.RemoveAll(s=>s.Item==id);
             loot.Add(new(id,location.Bag,location.Slot,collected,quick,run.Row.Name));
+            run.PendingDelivery=true;
             RewardAvailable(cid);
         }
     }
@@ -155,7 +173,9 @@ public sealed partial class Plugin
         var counts=ids.Values.CountBy(x=>x).ToDictionary(x=>x.Key,x=>x.Value);
         var rewards=VS.Loot.GetValueOrDefault(cid);
         var protection=GearProtections();
-        long now=SupplyNow;
+        var saved=config.OrganizerDresserSnapshots.GetValueOrDefault(Player.ContentId);
+        var time=DateTimeOffset.UtcNow;
+        long now=time.ToUnixTimeSeconds();
         if(rewards is {Count:>0})RefreshReceipts(rewards,ids,now);
         foreach(var (location,id) in ids)
         {
@@ -166,16 +186,27 @@ public sealed partial class Plugin
             if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item ||
                 item.EquipSlotCategory.RowId==0)continue;
             var slot=InventoryManager.Instance()->GetInventoryContainer((InventoryType)bag)->GetInventorySlot(index);
+            slot=RewardSlot(slot,bag,index);
+            bool sellable=stamp!=null && !item.IsUntradable;
             string reason=sets==null?"Gear sets unavailable":
-                protection.DeliveryExclusion(id,OrganizeCategory(id)) is {} exclusion?exclusion:
+                protection.DeliveryExclusion(id,OrganizeCategory(id),listing:sellable) is {} exclusion?exclusion:
                 counts[id]!=1?"Duplicate copies":
-                item.Rarity is <2 or >3 || item.IsCollectable?"Rarity / collectible":
+                item.IsCollectable?"Collectible":
                 !PlainPiece(slot)?"HQ, worn, dyed, melded or special":
                 !VentureReceiptPolicy.EligibleSource(cfg,bag,stamp!=null)?
                     (bag>3?"Armoury rewards off":"No verified venture receipt"):"";
-            bool market=reason=="" && !item.IsUntradable;
-            if(market)reason=ventureMarket.Block(Player.HomeWorld.RowId,id,cfg.SaleLimit,DateTimeOffset.UtcNow);
-            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){PriceCandidate=market});
+            bool store=false;
+            if(reason=="" && stamp!=null && cfg.KeepAppearances && GearStorageItemAllowed(id))
+            {
+                reason=VentureRewardPolicy.CollectionBlock(saved,id,armoireRows!.ContainsKey(id),time);
+                store=reason!="";
+            }
+            bool deliveryRarity=item.Rarity is 2 or 3;
+            bool market=reason=="" && !item.IsUntradable && (deliveryRarity || sellable);
+            if(market)reason=ventureMarket.Block(Player.HomeWorld.RowId,id,cfg.SaleLimit,time);
+            if(reason=="" && !deliveryRarity)reason="Rarity · no Expert Delivery";
+            if(reason=="" && config.Seller.MinimumPrices.ContainsKey(id))reason="Seller minimum price";
+            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){PriceCandidate=market,StoreReward=store});
         }
         return pieces;
     }

@@ -112,7 +112,7 @@ public sealed partial class Plugin
             ventureExchange=null;
             venturePoll=default;ventureObservation.Reset();
             ventureImport=null;
-            ventureRetry.Clear();ventureVerifyRetry.Clear();gearCooldown.Clear();supplyRetry.Clear();ClearSupplyView();
+            ventureRetry.Clear();ventureVerifyRetry.Clear();gearCooldown.Clear();supplyRetry.Clear();ventureCleanupRetry.Clear();ClearSupplyView();
             receiptRetry.Clear();priorReceipts.Clear();receiptPoll=default;
             rewardRead=null;rewardPoll=default;supplyEmpty.Clear();receiptReasons.Clear();
             rewardInventoryOwner=0;rewardInventoryNext=default;

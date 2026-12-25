@@ -1,5 +1,10 @@
 namespace EquinoxCompanion;
-public sealed record OrganizerDresserSnapshot(DateTimeOffset At,ArmoirePiece[] Pieces,uint[] Stored,bool CabinetKnown=true);
+public sealed record OrganizerDresserSnapshot(DateTimeOffset At,ArmoirePiece[] Pieces,uint[] Stored,bool CabinetKnown=true)
+{
+    // Older snapshots only contain pieces accepted by the cabinet.
+    public uint[]? DresserItems {get;init;}
+    public DateTimeOffset? CabinetAt {get;init;}
+}
 public static class OrganizerStoragePolicy
 {
     public static bool Cosmetic(int equipLevel,uint itemLevel,bool bonuses)=>equipLevel<=1&&itemLevel<=1&&!bonuses;

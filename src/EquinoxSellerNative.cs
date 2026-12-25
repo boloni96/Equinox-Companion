@@ -143,7 +143,7 @@ public sealed partial class Plugin
     private void ArmSellerComparison(uint item,bool hq,string? materia)
     {
         sellerComparison.Begin(item,Player.CurrentWorld.RowId,hq,DateTimeOffset.UtcNow,materia);
-        if(!sellerRun.Running){manualCompareAt=sellerComparison.RequestedAt;manualDecision=null;}
+        if(!sellerRun.Running && !VenturePostingActive){manualCompareAt=sellerComparison.RequestedAt;manualDecision=null;}
         TraceSeller("Comparison request",$"Item {item} · new listings and history request");
     }
 
@@ -162,7 +162,7 @@ public sealed partial class Plugin
     private void SellerEditorOpened(AddonEvent e,AddonArgs args)=>BeginManualSeller();
     private void BeginManualSeller()
     {
-        if(!config.Seller.Enabled || sellerRun.Running || retainerAdventure?.BellPause == true)return;
+        if(!config.Seller.Enabled || sellerRun.Running || VenturePostingActive || retainerAdventure?.BellPause == true)return;
         manualEditor=null;manualDecision=null;manualRetainer=0;manualEditorAt=DateTimeOffset.UtcNow;manualCompareAt=default;manualSuspendUntilClose=false;
         sellerComparison.Clear();manualInventory=default;marketPollAt=DateTimeOffset.UtcNow;
         manualAutoCompare=config.Seller.OpenCompare&&!Keys[Dalamud.Game.ClientState.Keys.VirtualKey.SHIFT];
@@ -179,7 +179,7 @@ public sealed partial class Plugin
     private unsafe void SellerPriceClicked(AddonEvent e,AddonArgs args)
     {
         if(!config.Seller.Enabled || args is not AddonReceiveEventArgs ev || (int)ev.AtkEventType!=35 || ev.AtkEventData==0)return;
-        if(sellerRun.Running){TraceSeller("Price click ignored","Automatic run is active; stop it before manual editing.");return;}
+        if(sellerRun.Running || VenturePostingActive){TraceSeller("Price click ignored","Automatic run is active; stop it before manual editing.");return;}
         if(manualEditor is null){TraceSeller("Price click ignored","Manual item was not captured.",sellerLastNativeState);return;}
         if(manualSuspendUntilClose){TraceSeller("Price click ignored","Editor is held after stopping a run; close and reopen it.");return;}
         if(!AcquireMarketBuddyLock()){TraceSeller("Price click ignored",sellerNotice);return;}
@@ -296,7 +296,7 @@ public sealed partial class Plugin
     private unsafe bool BeginSellerComparison(uint item)
     {
         var edit=(AddonRetainerSell*)SellerAddon("RetainerSell");if(edit==null){TraceSeller("Compare blocked","Price editor is not visible and ready.");return false;}
-        if(sellerRun.Running&&sellerResultHook?.IsEnabled!=true){TraceSeller("Compare blocked","Live result hook is unavailable.");return false;}
+        if((sellerRun.Running||VenturePostingActive)&&sellerResultHook?.IsEnabled!=true){TraceSeller("Compare blocked","Live result hook is unavailable.");return false;}
         if(SellerAddon("ItemSearchResult")!=null){
             // A native Compare click during the run was observed before the
             // request. Adopt that request instead of blocking on our own UI.
@@ -319,7 +319,7 @@ public sealed partial class Plugin
     {
         var capture=sellerComparison;
         if(!Player.IsLoaded||manualSuspendUntilClose||capture.Item==0||capture.HistoryRequested||
-            !(sellerRun.Running?config.Seller.OpenHistory:manualShowHistory)||now<sellerHistoryOpenAt)return;
+            !((sellerRun.Running||VenturePostingActive)?config.Seller.OpenHistory:manualShowHistory)||now<sellerHistoryOpenAt)return;
         var proxy=InfoProxyItemSearch.Instance();
         var result=(AddonItemSearchResult*)SellerAddon("ItemSearchResult");
         if(capture.World!=Player.CurrentWorld.RowId||capture.RespondedAt<capture.RequestedAt||capture.Error!=0||
@@ -343,7 +343,7 @@ public sealed partial class Plugin
             if(x.ItemId%1_000_000!=capture.Item||!capture.Contains(x.ListingId,offer))return null;
             rows.Add(offer);
         }
-        var wantHistory=(sellerRun.Running?config.Seller.OpenHistory:manualShowHistory) || SellerPricing.NeedsHistory(rows,capture.Hq,capture.Materia,KnownSellerRetainers(),config.Seller,IsSellerLevelOneOutfit(capture.Item));
+        var wantHistory=((sellerRun.Running||VenturePostingActive)?config.Seller.OpenHistory:manualShowHistory) || SellerPricing.NeedsHistory(rows,capture.Hq,capture.Materia,KnownSellerRetainers(),config.Seller,IsSellerLevelOneOutfit(capture.Item));
         if(wantHistory&&!capture.HistoryRequested)capture.HistoryRequested=SellerButton((AtkUnitBase*)result,result->History,23);
         if(wantHistory&&!capture.HistoryReceived)return null;
         return new(capture.Item,capture.World,capture.RequestedAt,true,rows.ToArray(),capture.HistoryReceived,capture.History);
@@ -383,6 +383,7 @@ public sealed partial class Plugin
     }
     private unsafe void StartSeller(bool apply, HashSet<ulong>? adventureRetainers = null)
     {
+        if(VentureBusy){sellerNotice="Finish Auto Ventures before starting a separate price run.";return;}
         if(assignedLogin != null){sellerNotice="Waiting for the character switch to finish.";return;}
         if(adventureRetainers == null && retainerAdventure?.BellPause == true){sellerNotice="Automatic retainers is opening the bell.";return;}
         if(retainerGilRunning||organizeRunning||retrievalRun.Running||chestRunning){sellerNotice="Finish the retainer/chest transfer first.";return;}
@@ -443,7 +444,7 @@ public sealed partial class Plugin
             if(ReadSellerStock(active) is {} stock)RememberMarketStock(active,stock,now);
             RememberMarketVisit(active,now);
             // The adventure owns the AutoRetainer pause while it approaches and opens the bell.
-            if(!sellerRun.Running && retainerAdventure?.BellPause != true)UpdateManualSeller(active,now);
+            if(!sellerRun.Running && !VenturePostingActive && retainerAdventure?.BellPause != true)UpdateManualSeller(active,now);
             UpdateMarketHighlights();
         }catch(Exception ex){sellerRun.Stop("Seller stopped after an unexpected response; check the last listing.");sellerNotice="Market tools paused: "+ex.GetType().Name;TraceSeller("Error",sellerNotice,new {message=ex.Message,stack=ex.StackTrace});throw;}
     }
@@ -492,7 +493,7 @@ public sealed partial class Plugin
     }
     private unsafe void OpenMarketItem(MarketRetainer retainer,MarketStock item)
     {
-        if(sellerRun.Running){sellerNotice="Stop the current price run before editing an item manually.";OpenEquinoxSeller();return;}
+        if(sellerRun.Running||VenturePostingActive){sellerNotice="Stop the current price run before editing an item manually.";OpenEquinoxSeller();return;}
         if(!Player.IsLoaded||Player.ContentId!=retainer.CharacterId||!SellerActive(retainer.Id)||SellerAddon("RetainerSellList")==null){
             sellerNotice=$"Open {retainer.Name}'s selling list on {retainer.Character} to edit this listing.";OpenEquinoxSeller();return;
         }

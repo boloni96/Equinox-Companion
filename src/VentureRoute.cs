@@ -9,12 +9,12 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock, WaitFleet }
-    private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery }
+    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Posting, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock, WaitFleet }
+    private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery, Post }
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
         bool RescueAttacks=false,bool RainOfDeath=false,Dictionary<string,VentureStarterReview>? StarterReviews=null,
-        Dictionary<string,int>? PriorStarters=null,DateTimeOffset? TimersUntil=null);
+        Dictionary<string,int>? PriorStarters=null,DateTimeOffset? TimersUntil=null,SupplyPiece? PostOnly=null);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -26,12 +26,16 @@ public sealed partial class Plugin
         public string Title=>Request.Unlock?"Unlock & prepare":Request.Action switch
         {
             SupplyAction.Scan=>"Retainer scan",SupplyAction.Prepare=>"Preparation",SupplyAction.Shop=>"Starter gear",
-            SupplyAction.Restock=>"Venture restock",SupplyAction.Delivery=>"Expert Delivery",_=>"Auto Ventures"
+            SupplyAction.Restock=>"Venture restock",SupplyAction.Delivery=>"Expert Delivery",SupplyAction.Post=>"Post venture reward",_=>"Auto Ventures"
         };
         public VStage Stage;
         public DateTimeOffset Next,Deadline,Started;
         public int Location,Sent,Collected,Skipped;
-        public int Equipped,Starters;
+        public int Equipped,Starters,Posted;
+        public bool CleanupDue,PendingDelivery;
+        public VenturePosting? Posting;
+        public readonly HashSet<SupplyStamp> CheckedForSale=[];
+        public string PostResult="";
         public long GearSpent;
         public int InitialSkipped,CheckedCharacters,ScannedRetainers,NoneHired,HiringLocked;
         public VentureQuestVisit? UnlockVisit;
@@ -154,6 +158,10 @@ public sealed partial class Plugin
         bool canSupply=cfg.Enabled && cfg.Buy && forecast.Below(cfg.Restock) && !VS.Review.Contains(cid)
             && supplyRetry.GetValueOrDefault(cid)<=now;
         if(canSupply && data.Tokens<=forecast.For(cfg.Reserve) && forecast.Active>0)return true;
+        if(!joint && !group && cfg.Enabled && !VS.Review.Contains(cid) && Player.IsLoaded &&
+            CurrentSharedCharacter()?.Id==cid && Player.HomeWorld.RowId==Player.CurrentWorld.RowId &&
+            !Conditions[ConditionFlag.OccupiedSummoningBell] && data.Rows.Any(r=>VOrder(VK(cid,r)).Enabled) &&
+            RewardCleanupDue(cid,cfg,forecast,now))return true;
         if(canSupply && !joint && !group && Player.IsLoaded && Player.CurrentWorld.RowId==Player.HomeWorld.RowId &&
            CurrentSharedCharacter()?.Id==cid && !Conditions[ConditionFlag.OccupiedSummoningBell])
         {
@@ -189,6 +197,7 @@ public sealed partial class Plugin
         timersBusy=false;
         if(assignedLogin!=null)return "Character switch · "+characterTravelStatus;
         if(atBell && !VisibleFollowAddon("RetainerList"))return "Open the retainer list at the summoning bell";
+        if(gearRouting || armoireRunning)return "Finish gear storage first";
         if(RetainerWorkBlocker() is {} busy)return busy;
         if(joint)return fleetTour==null?"The submarine tour ended":null;
         if(CurrentIndicatorWork(false) is {} work)
@@ -206,7 +215,7 @@ public sealed partial class Plugin
         if(atBell)PrintEquinox("Auto Ventures · "+ventureStatus);
     }
     private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false,SupplyAction action=SupplyAction.Normal,bool unlock=false,
-        Dictionary<string,VentureClassChoice[]>? classPlans=null,bool rescueAttacks=false,bool rainOfDeath=false)
+        Dictionary<string,VentureClassChoice[]>? classPlans=null,bool rescueAttacks=false,bool rainOfDeath=false,SupplyPiece? postOnly=null)
     {
         if(unlock && (action!=SupplyAction.Prepare || atBell || watch || joint || QuestActionBusy))
         {ventureStatus="Finish the current quest or helper before starting unlocks.";return;}
@@ -217,6 +226,7 @@ public sealed partial class Plugin
         if(VentureStartBlocker(atBell,joint,DateTimeOffset.UtcNow,out _) is {} reason)
         {ReportVentureBlock(reason,atBell,watch,joint);return;}
         var targets=members.DistinctBy(x=>x.Id).ToArray();
+        if(action==SupplyAction.Post && (postOnly==null || !postOnly.Verified || targets.Length!=1 || targets[0].Id!=current.Id))return;
         var reviews=new Dictionary<string,VentureStarterReview>();
         var priorStarters=new Dictionary<string,int>();
         if(action==SupplyAction.Prepare)
@@ -226,7 +236,7 @@ public sealed partial class Plugin
                 if(StarterReviewFor(c) is {} review)reviews[c.Id]=review;
             }
         ventureRequest=new(++ventureRevision,current.Id,person.Id,targets.Select(x=>x.Id).ToArray(),atBell,watch,joint,
-            action,unlock,classPlans,unlock && rescueAttacks,unlock && rescueAttacks && rainOfDeath,reviews,priorStarters);
+            action,unlock,classPlans,unlock && rescueAttacks,unlock && rescueAttacks && rainOfDeath,reviews,priorStarters,PostOnly:postOnly);
         venturePoll=default;
         ventureStatus="Checking paired venture plans…";
     }
@@ -337,6 +347,7 @@ public sealed partial class Plugin
     }
     private void ReleaseVentureWork(VRun run)
     {
+        if(run.Posting!=null)ReleaseVenturePosting(run);
         run.Port?.Release();run.Port=null;
         if((run.Visit?.Shard==true || run.PublicBell || run.Gear.Shard) && nativeAethernetTrip!=null)StopNativeAethernet("Supply visit stopped");
         run.Visit=null;
@@ -467,6 +478,7 @@ public sealed partial class Plugin
                 return;
             }
             if(run.Stage==VStage.Gear || run.Gear.Moving!=null){StopVentures("Gear action timed out · check the last action before retrying",true);return;}
+            if(run.Stage==VStage.Posting){StopVentures("Listing unconfirmed · "+ventureStatus+" · inspect Seller and your items before retrying.",true);return;}
             if(run.Stage==VStage.Supplies){StopVentures("Supply timeout · "+ventureStatus+" · inspect the game window before restarting.",true);return;}
             if(run.Stage is VStage.Walk or VStage.Open && run.Location<2 && !run.Request.AtBell){NextBell("Bell could not be reached");return;}
             if(run.Stage==VStage.Saddle){EndVenturePacking(run,now);return;}
@@ -527,7 +539,7 @@ public sealed partial class Plugin
             if(run.Request.AtBell && SellerAddon("RetainerList")==null && Conditions[ConditionFlag.OccupiedSummoningBell])return;
             if(!run.Request.AtBell && WorkflowWait(now,true)!=null)return;
             var priority=run.Request.Joint || run.Request.AtBell ? false : FleetPriorityState(now,false);
-            bool checkSupply=current.Id==target.Id && run.Done.Count>0 && !run.Supplied &&
+            bool checkSupply=current.Id==target.Id && run.Done.Count>0 && (!run.Supplied || run.PendingDelivery) &&
                 !run.Request.Joint && !run.Request.AtBell && run.Request.Action==SupplyAction.Normal;
             var remaining=VentureBellPolicy.AfterBell(run.Stops.Count,run.RecheckGear);
             var next=VentureBellPolicy.NextCharacter(remaining,priority);
@@ -554,6 +566,7 @@ public sealed partial class Plugin
             run.RefreshStarter=run.StarterOnly=run.StarterVerified=run.RecheckingStarter=run.EndStarterVisit=false;
             run.StarterSample=null;
             run.Gear=new();
+            run.CleanupDue=run.PendingDelivery=false;run.CheckedForSale.Clear();
             run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
             run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
             if(next==VentureContinuation.Submarines)
@@ -580,6 +593,7 @@ public sealed partial class Plugin
                 int total=run.Count+run.InitialSkipped;
                 var summary=run.Request.Action switch
                 {
+                    SupplyAction.Post=>run.PostResult.Length>0?run.PostResult:"No reward posted · see Activity",
                     SupplyAction.Scan=>VentureBellPolicy.ScanSummary(total,run.CheckedCharacters,run.ScannedRetainers,run.NoneHired,run.HiringLocked,run.Skipped),
                     SupplyAction.Prepare when run.Request.Unlock=>VentureUnlockPolicy.Summary(total,run.Unlocked,run.AlreadyUnlocked,
                         run.CheckedCharacters,run.Skipped-run.SkippedOrders.Count,run.SkippedOrders.Count,run.ReviewHolds.Count),
@@ -587,6 +601,7 @@ public sealed partial class Plugin
                         run.Skipped-run.SkippedOrders.Count,run.SkippedOrders.Count,run.ReviewHolds),
                     _=>$"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped"
                 };
+                if(run.Posted>0 && run.Request.Action!=SupplyAction.Post)summary+=$" · {run.Posted} listed";
                 if(run.Request.Unlock)summary+=$" · {run.GuildsUnlocked} classes unlocked";
 
                 if(run.Request.Action==SupplyAction.Prepare)
@@ -607,6 +622,12 @@ public sealed partial class Plugin
                 run.Go(VStage.Switch,now,360);return;
             }
             if(VentureSpace()<0)return;
+            if(run.Request.Action==SupplyAction.Normal && !run.Returning && !run.Request.Joint &&
+                VSnapshot(target.Id) is {} snapshot)
+            {
+                var cfg=SupplyFor(target.Id);
+                run.CleanupDue|=VentureRewardPolicy.Due(cfg,Forecast(target.Id,snapshot with{Tokens=VentureTokens()}),VentureSpace());
+            }
             if(!run.Returning && !run.Supplied && !run.Gear.Started && CanCheckPurchase(target) &&
                 CheckPendingPurchase(target,now))
             {
@@ -683,7 +704,7 @@ public sealed partial class Plugin
             if(run.Location==2)
             {
                 bool returningWithGear=run.Gear.Started && run.Gear.Phase==VentureGearPhase.Return;
-                if(!home || run.Request.Joint || !(returningWithGear || run.Supplied || run.Verify.ContainsKey(target.Id) || run.Request.Action is SupplyAction.Scan or SupplyAction.Prepare))
+                if(!home || run.Request.Joint || !(returningWithGear || run.Supplied || run.Verify.ContainsKey(target.Id) || run.Request.Action is SupplyAction.Scan or SupplyAction.Prepare or SupplyAction.Post))
                 {SkipVentureStop(run,now,"No workshop, private or nearby bell available");return;}
                 if(returningWithGear && VentureBell(player.Position,0) is {} marketBell && Vector3.Distance(player.Position,marketBell.Position)<=90)
                 {
