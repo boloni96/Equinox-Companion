@@ -35,7 +35,7 @@ public sealed partial class Plugin
         public WardrobeVisit? Wardrobe;
         public bool WardrobeChecked;
         public readonly HashSet<SupplyStamp> SaleHolds=[];
-        public bool CleanupDue,PendingDelivery;
+        public bool CleanupDue,CleanupSpace,PendingDelivery;
         public VenturePosting? Posting;
         public readonly HashSet<SupplyStamp> CheckedForSale=[];
         public string PostResult="";
@@ -579,7 +579,7 @@ public sealed partial class Plugin
             run.RefreshStarter=run.StarterOnly=run.StarterVerified=run.RecheckingStarter=run.EndStarterVisit=false;
             run.StarterSample=null;
             run.Gear=new();
-            run.CleanupDue=run.PendingDelivery=run.WardrobeChecked=false;run.CheckedForSale.Clear();run.SaleHolds.Clear();
+            run.CleanupDue=run.CleanupSpace=run.PendingDelivery=run.WardrobeChecked=false;run.CheckedForSale.Clear();run.SaleHolds.Clear();
             run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
             run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
             if(next==VentureContinuation.Submarines)
@@ -606,7 +606,8 @@ public sealed partial class Plugin
                 int total=run.Count+run.InitialSkipped;
                 var summary=run.Request.Action switch
                 {
-                    SupplyAction.Cleanup=>$"Venture gear · {run.Stored} stored · {run.TurnedIn} delivered · {run.Posted} listed · {run.TokensBought} Ventures bought",
+                    SupplyAction.Cleanup=>$"Gear · {run.Stored} stored · {run.TurnedIn} delivered · {run.Posted} listed · "+
+                        $"{Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored-run.TurnedIn-run.Posted)} skipped · {run.TokensBought} Ventures bought",
                     SupplyAction.Post=>run.PostResult.Length>0?run.PostResult:"No reward posted · see Activity",
                     SupplyAction.Scan=>VentureBellPolicy.ScanSummary(total,run.CheckedCharacters,run.ScannedRetainers,run.NoneHired,run.HiringLocked,run.Skipped),
                     SupplyAction.Prepare when run.Request.Unlock=>VentureUnlockPolicy.Summary(total,run.Unlocked,run.AlreadyUnlocked,
@@ -640,6 +641,7 @@ public sealed partial class Plugin
                 VSnapshot(target.Id) is {} snapshot)
             {
                 var cfg=SupplyFor(target.Id);
+                run.CleanupSpace|=cfg.Enabled && VentureRewardPolicy.LowSpace(VentureSpace());
                 run.CleanupDue|=VentureRewardPolicy.Due(cfg,Forecast(target.Id,snapshot with{Tokens=VentureTokens()}),VentureSpace());
             }
             if(!run.Returning && !run.Supplied && !run.Gear.Started && CanCheckPurchase(target) &&

@@ -64,7 +64,7 @@ public sealed partial class Plugin
         var f=roster==null?default:Forecast(cid,roster with{Tokens=VentureTokens()});
         bool shop=mode==SupplyAction.Shop;
         bool low=f.Below(cfg.Restock);
-        bool tight=auto && VentureRewardPolicy.LowSpace(VentureSpace());
+        bool tight=auto && (VentureRewardPolicy.LowSpace(VentureSpace()) || run.CleanupSpace);
         if(auto && !low && !tight)return false;
         int today=SupplyToday(cid);
         bool canBuy=f.Buy(cfg,balance,today)>0;

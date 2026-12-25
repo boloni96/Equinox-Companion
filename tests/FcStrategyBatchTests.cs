@@ -1,0 +1,56 @@
+using System.Runtime.CompilerServices;
+using EquinoxCompanion;
+using P=EquinoxCompanion.SubmarineProgression;
+using L=EquinoxCompanion.SubmarineLevelKits;
+using B=EquinoxCompanion.FcStrategyBatch;
+
+internal static class FcStrategyBatchTests
+{
+    [ModuleInitializer] internal static void Run()
+    {
+        int checks=0;
+        void Expect(bool ok,string label)
+        {
+            if(!ok)throw new InvalidOperationException("FC bulk actions · "+label);
+            checks++;
+        }
+        const long now=1800000000;
+        var current=P.TwoPlusTwo(now-2*P.Week) with{FirstPair=3,BestGil=false,OneUnlocker=false};
+        var crew=Enumerable.Range(0,4).Select(i=>new P.Boat(i,(uint)(55+i),90,P.Best,i<2)).ToArray();
+        var manual=L.Encode(L.ReuseBridge());
+        var auto=B.Edit.Automatic;
+        var levelOnly=new B.Edit(0,0,0,0,B.Set.Automatic,0);
+        B.Result Resolve(P.Choice? saved,B.Edit action,bool locked=false)=>
+            B.Resolve(saved,manual,action,now,crew,locked);
+        var edit=Resolve(current,levelOnly);
+        Expect(edit.Choice==current && L.Automatic(L.Decode(edit.Parts)),"change only the parts");
+        var before=Resolve(current,auto);
+        Expect(before.Choice==(current with{BestGil=true,OneUnlocker=true}) &&
+            before.Choice.Value.WeeklyFrom==current.WeeklyFrom,"keep weekly clock and original pair");
+        var ready=Resolve(null,auto);
+        Expect(ready.Choice==P.TwoPlusTwo(now) && !P.PlanFleet(crew[..2],ready.Choice,145,now).Active &&
+            P.PlanFleet(crew,ready.Choice,145,now).Active,"new strategy activates when ready");
+        Expect(Resolve(null,levelOnly).Reason!="" && Resolve(P.ThreePlusOne,levelOnly).Reason!="" &&
+            Resolve(current with{ShareParts=false},levelOnly).Reason!="" && Resolve(current,auto,true).Reason!="",
+            "unrelated modes, loans and exchanges skipped");
+        var fallBack=Resolve(current,new(B.Mode.Three,0,0,0,0,3));
+        Expect(fallBack.Choice is {Weekly:false,Slot:1,Registration:56,BestGil:false} &&
+            fallBack.Parts==manual,"3+1 binds the selected registration");
+        Expect(Resolve(current,new(B.Mode.Three,0,0,0,0,4)).Reason!="","ineligible preferred farmer");
+        var off=Resolve(current,new(B.Mode.Off,0,0,0,0,0));
+        Expect(off.Choice==null && off.Parts==manual,"disable only the strategy");
+        foreach(var set in new[]{B.Set.Csuu,B.Set.Csuw,B.Set.Sssu,B.Set.Original,B.Set.Normal}){
+            var choice=B.Resolve(current,"unused",levelOnly with{Parts=set},now,crew,false);
+            Expect(choice.Reason=="" && (set==B.Set.Original?choice.Parts=="Off":L.Decode(choice.Parts)!=null),"normal preset "+set);
+        }
+        var orders=new Dictionary<string,string>{
+            ["1/Hope"]=P.Best,["2/Trust"]="Off",[P.Key("1")]=P.Encode(current),[L.Key("1")]=manual,
+            [P.Key("3")]=P.Encode(P.ThreePlusOne)};
+        Expect(B.Apply(orders,[("1",before),("1",before),("2",ready),("0",ready),("3",Resolve(current,auto,true))])==2 &&
+            orders.Count==7 && orders["1/Hope"]==P.Best && orders["2/Trust"]=="Off" &&
+            P.Decode(orders[P.Key("1")])==before.Choice && P.Decode(orders[P.Key("3")])==P.ThreePlusOne,
+            "one edit per selected FC, saved voyages and untouched rows unchanged");
+        Expect(B.Apply(orders,[("1",before),("2",ready)])==0,"second apply is a no-op");
+        Console.WriteLine($"PASS Companion · {checks} FC bulk action groups");
+    }
+}

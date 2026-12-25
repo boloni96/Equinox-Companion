@@ -144,3 +144,81 @@ internal static class SubmarineLevelKits
         .Select(group=>Best(group)).OfType<Pick>().OrderByDescending(p=>p.Daily).ThenBy(p=>p.Seconds)
         .ThenBy(p=>p.Build.Changes).ThenBy(p=>p.Build.Repairs).ToArray();
 }
+
+// Only the two FC keys are editable here. In particular the per-sub
+// voyage, one-time refit and registration entries must survive bulk edits.
+internal static class FcStrategyBatch
+{
+    internal enum Mode { Keep, Three, Weekly, Off }
+    internal enum Set { Keep, Automatic, Original, Normal, Sssu, Csuu, Csuw }
+    internal enum Toggle { Keep, On, Off }
+    internal readonly record struct Edit(Mode Strategy,Toggle Best,Toggle Unlock,Toggle Share,Set Parts,int Farmer)
+    {
+        internal static Edit Automatic=>new(Mode.Weekly,Toggle.On,Toggle.On,Toggle.On,Set.Automatic,0);
+    }
+    internal sealed record Result(P.Choice? Choice,string Parts,string Reason);
+    internal static Result Resolve(P.Choice? current,string level,Edit edit,long now,IReadOnlyList<P.Boat> fleet,bool busy)
+    {
+        Result Skip(string reason)=>new(current,level,reason);
+        if(busy)return Skip("Active fleet, exchange or spare loan");
+        if(edit==default)return Skip("Choose an action");
+        if(edit.Strategy==Mode.Off)return current==null?Skip("Already off"):new(null,level,"");
+        var effective=edit.Strategy==Mode.Keep?current:P.SelectStrategy(current,(int)edit.Strategy,now);
+        if(effective is not {} next)return Skip("Off · select a strategy first");
+        bool Change(Toggle rule,bool? previous,bool fallback)=>rule==Toggle.Keep?previous??fallback:rule==Toggle.On;
+        next=next with{
+            BestGil=Change(edit.Best,current?.BestGil,next.BestGil),
+            OneUnlocker=Change(edit.Unlock,current?.OneUnlocker,next.OneUnlocker)
+        };
+        string target=level;
+        if(next.Weekly)
+        {
+            bool share=Change(edit.Share,null,next.ShareParts);
+            if(edit.Parts!=Set.Keep)
+            {
+                if(!share && edit.Parts!=Set.Original)return Skip("Enable part sharing first");
+                target=SubmarineLevelKits.Encode(edit.Parts switch{
+                    Set.Automatic=>SubmarineLevelKits.ByJob(),
+                    Set.Normal=>Array.Empty<ushort>(),
+                    Set.Sssu=>new ushort[]{3,4,1,6},
+                    Set.Csuu=>SubmarineLevelKits.ReuseBridge(),
+                    Set.Csuw=>SubmarineLevelKits.Balanced(),
+                    _=>null
+                });
+            }
+            next=next with{ShareParts=share};
+        }
+        else if(edit.Farmer!=0)
+        {
+            if(edit.Farmer==1)next=next with{Slot=0,Registration=0};
+            else
+            {
+                var matches=fleet.Where(b=>b.Slot==edit.Farmer-2 && b.Slot<3 && P.Eligible(b)).ToArray();
+                if(matches.Length!=1)return Skip("Chosen 3+1 farmer unavailable");
+                next=next with{Slot=matches[0].Slot,Registration=matches[0].Registration};
+            }
+        }
+        if(next==current && target==level)return Skip("No change");
+        return new(next,target,"");
+    }
+
+    internal static int Apply(IDictionary<string,string> orders,IEnumerable<(string Id,Result Update)> changes)
+    {
+        int count=0;
+        foreach(var (id,update) in changes.DistinctBy(x=>x.Id))
+        {
+            if(!P.HasCompany(id) || update.Reason!="")continue;
+            var key=P.Key(id);
+            var partsKey=SubmarineLevelKits.Key(id);
+            orders.TryGetValue(key,out var before);
+            orders.TryGetValue(partsKey,out var beforeParts);
+            bool strategy=P.Decode(before)!=update.Choice;
+            bool parts=(beforeParts??"Off")!=update.Parts;
+            if(!strategy && !parts)continue;
+            if(strategy)orders[key]=update.Choice is {} c?P.Encode(c):"Off";
+            if(parts)orders[partsKey]=update.Parts;
+            count++;
+        }
+        return count;
+    }
+}

@@ -14,6 +14,9 @@ public sealed partial class Plugin
             action=run?.Title,stage=run?.Stage.ToString(),alwaysOn=ventureWatcher!="",VentureLiveStatus,VentureWaitStatus,
             linked,ventureSynced,ventureSyncStatus,joint=request?.Joint,atBell=request?.AtBell,requested=request?.Characters.Length,
             remaining=stops,returning=run?.Returning,collected=run?.Collected,sent=run?.Sent,skipped=run?.Skipped,lastSkip=run?.LastSkip,
+            verifiedBatch=request?.Batch?.Length,stored=run?.Stored,delivered=run?.TurnedIn,venturesBought=run?.TokensBought,
+            checkingStorage=run?.Wardrobe!=null,storageCount=run?.Wardrobe?.Rewards.Length,
+            supplyPhase=run?.Visit?.Phase.ToString(),makingRoomFor=run?.Visit?.RoomFor?.Id,offeredSeals=run?.Visit?.RoomFor?.Seals,
             listed=run?.Posted,listingPhase=run?.Posting?.Phase.ToString(),listingItem=run?.Posting?.Piece?.Id,
             listingRetainer=run?.Posting?.Retainer.Name,price=run?.Posting?.Price,lastListing=run?.PostResult,
             activeRetainer=run?.Row?.Name,task=run?.Task?.Name,regularTask=run?.Original?.Name},
@@ -62,7 +65,9 @@ public sealed partial class Plugin
             lines.Add($"Supply · {f.Time} · reserve {f.For(settings.Reserve)} · recovery {(f.Recovery(settings,recovering)?"needed":"off")} · resume at {f.For(settings.Resume)}");
             if(owner!=null)lines.Add($"GC seals {owner.Seals:N0} · keep {settings.KeepSeals:N0} · purchases today {today}/{settings.Daily} · next affordable batch {f.Buy(settings,owner.Seals,today)}");
             if(settings.ListRewards)lines.Add($"Venture sales · above {settings.SaleLimit:N0} gil · fewer than 5 bag slots or below {settings.Restock}h · Seller rules");
-            if(settings.KeepAppearances)lines.Add("First copies reserved for Armoire or Glamour Dresser");
+            if(settings.KeepAppearances)lines.Add("First copies reserved · "+(settings.StoreRewards?
+                "visit barracks when low on space or Ventures":"manual storage"));
+            if(settings.Buy && settings.Deliver)lines.Add($"Make room for verified seal offers · buy up to {settings.Batch} Ventures per exchange within reserve and daily limit");
             if(f.Unknown>0)checks.Add("Verify unavailable assignments before spending Ventures");
         }
         var rows=new List<object>();

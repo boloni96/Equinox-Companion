@@ -1,5 +1,7 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Colors;
+using Batch=EquinoxCompanion.FcStrategyBatch;
+using Kits=EquinoxCompanion.SubmarineLevelKits;
 using Policy=EquinoxCompanion.SubmarineProgression;
 
 namespace EquinoxCompanion;
@@ -61,6 +63,7 @@ public sealed partial class Plugin
         DrawSpareCheckButton(false);
         var query=strategyQuery.Trim();
         var rows=query.Length==0?fleets:fleets.Where(r=>r.Search.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
+        DrawBulkStrategies(view,fleets,rows,now);
         ImGui.TextWrapped($"{rows.Length}/{fleets.Length} FCs · FC strategy first, saved voyages as fallback. Off stays disabled. Open Details for requirements and fixes.");
         if(rows.Length==0)return;
         if(!ImGui.BeginTable("fc-strategies-status",10,ImGuiTableFlags.RowBg|ImGuiTableFlags.ScrollY|
@@ -75,6 +78,8 @@ public sealed partial class Plugin
         foreach(var row in rows){
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
+            DrawStrategyPick(row.Id);
+            ImGui.SameLine();
             ImGui.TextUnformatted(row.Company);
             if(ImGui.IsItemHovered())ImGui.SetTooltip($"{row.Company} · {row.World}\nFC master · {row.Master} · {row.Person} / {row.Account}\nAll characters in this FC share one strategy.");
             ImGui.TableNextColumn();
@@ -231,5 +236,207 @@ public sealed partial class Plugin
             }
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Review suggested parts for this FC. Nothing is queued or equipped.");
         }
+    }
+}
+
+public sealed partial class Plugin
+{
+    private readonly HashSet<string> pickedStrategies=new(StringComparer.Ordinal);
+    private string bulkPairing="",bulkNotice="",bulkCharacterFilter="";
+    private int bulkStrategy,bulkLevel,bulkBest,bulkUnlock,bulkSharing,bulkFarmer;
+
+    private void DrawStrategyPick(string fc)
+    {
+        bool selected=pickedStrategies.Contains(fc);
+        if(ImGui.Checkbox("##pick-fc-"+fc,ref selected))
+        {
+            if(selected)pickedStrategies.Add(fc);else pickedStrategies.Remove(fc);
+            bulkNotice="";
+        }
+    }
+
+    private void DrawBulkStrategies(FleetView view,StrategyFleet[] fleets,StrategyFleet[] rows,long now)
+    {
+        if(bulkPairing!=config.PairingKey)
+        {
+            bulkPairing=config.PairingKey;
+            pickedStrategies.Clear();bulkNotice=bulkCharacterFilter="";
+        }
+        if(pickedStrategies.Count>0)pickedStrategies.IntersectWith(fleets.Select(f=>f.Id));
+        void Select(IEnumerable<StrategyFleet> targets)
+        {
+            pickedStrategies.UnionWith(targets.Select(f=>f.Id));
+            bulkNotice="";
+        }
+        SameLineIfFits(ButtonWidth("Select all"));
+        if(ImGui.SmallButton("Select all"))Select(fleets);
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Select every FC, including filtered rows.");
+        SameLineIfFits(ButtonWidth("Select shown"));
+        if(ImGui.SmallButton("Select shown"))Select(rows);
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Add all visible FCs to your selection. Search again to add more.");
+        SameLineIfFits(ButtonWidth("Choose characters…"));
+        if(ImGui.SmallButton("Choose characters…"))
+        {
+            bulkCharacterFilter="";
+            ImGui.OpenPopup("Pick strategy characters");
+        }
+        if(ImGui.BeginPopup("Pick strategy characters"))
+        {
+            try{DrawStrategyCharacters(view,fleets);}
+            finally{ImGui.EndPopup();}
+        }
+        SameLineIfFits(ButtonWidth("Clear"));
+        if(ImGui.SmallButton("Clear##fc-selection")){pickedStrategies.Clear();bulkNotice="";}
+        int hidden=pickedStrategies.Count-rows.Count(r=>pickedStrategies.Contains(r.Id));
+        string label=$"Bulk actions ({pickedStrategies.Count})";
+        SameLineIfFits(ButtonWidth(label));
+        ImGui.BeginDisabled(pickedStrategies.Count==0);
+        if(ImGui.SmallButton(label+"###edit-fleet-settings"))
+        {
+            bulkStrategy=bulkLevel=bulkBest=bulkUnlock=bulkSharing=bulkFarmer=0;
+            bulkNotice="";
+            ImGui.OpenPopup("Bulk FC actions");
+        }
+        ImGui.EndDisabled();
+        if(hidden>0){SameLineIfFits(150);ImGui.TextColored(ImGuiColors.ParsedGold,$"{hidden} selected outside filter");}
+        if(bulkNotice.Length>0)ImGui.TextWrapped(bulkNotice);
+        ImGui.SetNextWindowSizeConstraints(new(340,0),ImGui.GetIO().DisplaySize*.94f);
+        if(ImGui.BeginPopup("Bulk FC actions"))
+        {
+            try{DrawStrategyEditor(view,fleets,rows,hidden,now);}
+            finally{ImGui.EndPopup();}
+        }
+    }
+
+    private void DrawStrategyCharacters(FleetView view,StrategyFleet[] fleets)
+    {
+        float width=Math.Min(ImGui.GetFontSize()*41,ImGui.GetIO().DisplaySize.X*.9f);
+        ImGui.SetNextItemWidth(width);
+        ImGui.InputTextWithHint("##strategy-character","Character, person, account, world or FC…",ref bulkCharacterFilter,96);
+        string query=bulkCharacterFilter.Trim();
+        var index=fleets.ToDictionary(f=>f.Id);
+        var characters=(view.Roster?.People??[]).SelectMany(p=>p.Characters
+            .Where(c=>c.FcMember!=false && Policy.HasCompany(c.FcId) && index.ContainsKey(c.FcId!))
+            .Select(c=>(Owner:p.Name,Member:c,Fleet:index[c.FcId!])))
+            .Where(r=>query=="" || $"{r.Owner} {r.Member.Account} {r.Member.Name} {r.Member.World} {r.Fleet.Company}"
+                .Contains(query,StringComparison.OrdinalIgnoreCase))
+            .OrderBy(r=>r.Owner).ThenBy(r=>r.Member.Account).ThenBy(r=>r.Member.Name).ToArray();
+        if(ImGui.SmallButton($"Select shown ({characters.Length})##members")){
+            pickedStrategies.UnionWith(characters.Select(r=>r.Fleet.Id));bulkNotice="";
+        }
+        ImGui.SameLine();
+        if(ImGui.SmallButton("Clear shown")){pickedStrategies.ExceptWith(characters.Select(r=>r.Fleet.Id));bulkNotice="";}
+        ImGui.SameLine();
+        if(ImGui.SmallButton("Done"))ImGui.CloseCurrentPopup();
+        ImGui.TextWrapped($"{pickedStrategies.Count} FCs selected · characters in the same FC share one setting.");
+        ImGui.BeginChild("fleet-members",new System.Numerics.Vector2(width,
+            Math.Min(ImGui.GetTextLineHeightWithSpacing()*14,ImGui.GetIO().DisplaySize.Y*.58f)),true);
+        foreach(var group in characters.GroupBy(r=>(r.Owner,r.Member.Account)))
+        {
+            ImGui.PushID(group.First().Member.Id);
+            if(ImGui.SmallButton("All##account")){pickedStrategies.UnionWith(group.Select(r=>r.Fleet.Id));bulkNotice="";}
+            ImGui.SameLine();ImGui.TextUnformatted(group.Key.Owner+" / "+group.Key.Account);
+            ImGui.PopID();
+            foreach(var row in group)
+            {
+                ImGui.PushID(row.Member.Id);
+                DrawStrategyPick(row.Fleet.Id);
+                ImGui.SameLine();
+                ImGui.TextUnformatted(row.Member.Name+" · "+row.Member.World+" · "+row.Fleet.Company);
+                ImGui.PopID();
+            }
+        }
+        ImGui.EndChild();
+    }
+
+    private static string BulkStrategyName(Policy.Choice? choice,string parts)
+    {
+        if(choice is not {} setting)return "Off";
+        string job=setting.Weekly?"2+2":"3+1";
+        if(setting.Weekly){
+            var set=Kits.Decode(parts);
+            job+=!setting.ShareParts?" · sharing off":Kits.Automatic(set)?" · Auto":set==null?" · original":
+                set.Length==0?" · keep normal":" · "+Policy.Code(set);
+        }else job+=setting.Registration==0?" · Auto":$" · #{setting.Slot+1}";
+        return job+(setting.BestGil?" · BEST":" · OJ")+(setting.OneUnlocker?" · 1 unlocker":"");
+    }
+
+    private void DrawStrategyEditor(FleetView view,StrategyFleet[] fleets,StrategyFleet[] shown,int hidden,long now)
+    {
+        var width=Math.Min(ImGui.GetFontSize()*49,ImGui.GetIO().DisplaySize.X*.89f);
+        float column=width*.54f;
+        ImGui.TextUnformatted($"Bulk actions · {pickedStrategies.Count} FCs");
+        if(ImGui.SmallButton("2+2 + Automatic · Best by job"))
+        {
+            bulkStrategy=2;bulkBest=bulkUnlock=bulkSharing=bulkLevel=1;bulkFarmer=0;
+        }
+        ImGui.SameLine();
+        if(ImGui.SmallButton("Reset fields"))bulkStrategy=bulkLevel=bulkBest=bulkUnlock=bulkSharing=bulkFarmer=0;
+        void Field(string label,ref int value,string options)
+        {
+            ImGui.SetNextItemWidth(column);
+            ImGui.Combo(label,ref value,"Keep current\0"+options);
+        }
+        Field("Strategy",ref bulkStrategy,"3+1\0"+"2+2 weekly\0Off\0");
+        bool weekly=bulkStrategy is 0 or 2;
+        bool three=bulkStrategy is 0 or 1;
+        if(weekly){
+            Field("2+2 leveling parts",ref bulkLevel,"Automatic · Best by job\0Off · original swaps\0Keep normal sets\0SSSU · reuse starter\0CSUU · reuse SSSU stern and bridge\0CSUW · balanced\0");
+            Field("Share fitted parts",ref bulkSharing,"On · only when needed\0Off\0");
+        }
+        if(three)Field("3+1 until #4 is ready",ref bulkFarmer,"Automatic\0Slot 1\0Slot 2\0Slot 3\0");
+        if(bulkStrategy!=3){
+            Field("Gil route",ref bulkBest,"BEST · gil/day\0OJ\0");
+            Field("One unlocker per FC",ref bulkUnlock,"On\0Off\0");
+        }
+        var edit=new Batch.Edit((Batch.Mode)bulkStrategy,(Batch.Toggle)bulkBest,(Batch.Toggle)bulkUnlock,
+            weekly?(Batch.Toggle)bulkSharing:Batch.Toggle.Keep,weekly?(Batch.Set)bulkLevel:Batch.Set.Keep,three?bulkFarmer:0);
+        var crews=RosterSubs(view).ToLookup(x=>x.Row.Fc,x=>x.Boat);
+        var preview=fleets.Where(r=>pickedStrategies.Contains(r.Id)).Select(r=>{
+            var before=Handoff(r.Id);
+            var parts=LevelSetting(r.Id);
+            bool busy=fleetRun?.Fc==r.Id || config.PendingVoyageExchanges.ContainsKey(r.Id) || Loans(r.Id).Count!=0;
+            var result=Batch.Resolve(before,parts,edit,now,crews[r.Id].ToArray(),busy);
+            return (Row:r,Before:BulkStrategyName(before,parts),After:result);
+        }).ToArray();
+        var changes=preview.Where(x=>x.After.Reason=="").ToArray();
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+width);
+        ImGui.TextWrapped("Only matching strategies use their own options. Existing weekly dates and saved sub orders stay in place. Unready FCs use saved voyages until they qualify.");
+        if(weekly && bulkLevel>0 && bulkLevel!=2 && !config.AutoFitSubmarineUpgrades)
+            ImGui.TextWrapped("Auto-fit is off. Enable Fit completed upgrades before departure in Options to use loose parts.");
+        if(hidden>0){
+            ImGui.TextColored(ImGuiColors.ParsedGold,$"{hidden} outside the current filter");
+            ImGui.SameLine();
+            if(ImGui.SmallButton("Keep shown only")){pickedStrategies.IntersectWith(shown.Select(r=>r.Id));ImGui.PopTextWrapPos();return;}
+        }
+        ImGui.PopTextWrapPos();
+        ImGui.BeginChild("fc-review",new System.Numerics.Vector2(width,
+            Math.Min(ImGui.GetTextLineHeightWithSpacing()*12,ImGui.GetIO().DisplaySize.Y*.32f)),true);
+        foreach(var x in preview)
+        {
+            var f=x.Row;
+            ImGui.TextUnformatted($"{f.Company} · {f.World} · {f.Master} · {f.Person} / {f.Account}");
+            if(x.After.Reason!="")ImGui.TextDisabled(x.Before+" · "+x.After.Reason);
+            else ImGui.TextWrapped(x.Before+" → "+BulkStrategyName(x.After.Choice,x.After.Parts));
+        }
+        ImGui.EndChild();
+        ImGui.BeginDisabled(changes.Length==0);
+        if(ImGui.Button($"Apply to {changes.Length} FCs###apply-fc"))
+        {
+            int count=Batch.Apply(config.VoyageOrders,changes.Select(x=>(x.Row.Id,x.After)));
+            foreach(var x in changes){
+                config.MissingVoyageSpares.Remove(x.Row.Id);
+                weeklyPartNotes.Remove(x.Row.Id);
+                pickedStrategies.Remove(x.Row.Id);
+            }
+            if(count>0)VoyageEdited();
+            bulkNotice=$"{count} FCs updated · {preview.Length-count} unchanged or skipped. Saved sub voyages kept.";
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
+        ImGui.SameLine();
+        ImGui.TextDisabled($"{preview.Length-changes.Length} unchanged or skipped");
     }
 }

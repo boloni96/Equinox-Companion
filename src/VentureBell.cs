@@ -305,7 +305,19 @@ public sealed partial class Plugin
                 (work.Count==0 || continuation==VentureContinuation.Continue) && FleetPriorityState(now,false)==false)
             {
                 var cfg=SupplyFor(cid);
+                run.CleanupSpace|=cfg.Enabled && VentureRewardPolicy.LowSpace(data.Free);
                 run.CleanupDue|=VentureRewardPolicy.Due(cfg,Forecast(cid,data),data.Free);
+                // The last collection can be the one that causes bag pressure.
+                // Check newly arrived appearances before trying to sell or pack.
+                if(run.CleanupDue && !run.Request.AtBell && run.PendingDelivery && config.EnableRetriever &&
+                    cfg.Enabled && cfg.KeepAppearances && cfg.StoreRewards && !VS.Review.Contains(cid) &&
+                    ventureCleanupRetry.GetValueOrDefault(cid)<=now &&
+                    SupplyPreview(cid).Any(x=>x.Verified && x.StoreReward))
+                {
+                    ReleaseVentureWork(run);CloseSellerAddon("RetainerList");
+                    run.Supplied=run.WardrobeChecked=false;run.Location=0;run.Bell=0;
+                    run.Go(VStage.Prepare,now,120);return;
+                }
                 if(run.CleanupDue && cfg.Enabled && cfg.ListRewards && BeginVenturePosting(run,now))return;
             }
             if(work.Count==0 || continuation!=VentureContinuation.Continue)
