@@ -45,10 +45,12 @@ public sealed partial class Plugin
                 foreach(var id in entry.Categories.Where(id=>!StorageGroups().Any(g=>g.Categories.Any(c=>c.Id==id))))summary.Add("Unknown category "+id);
                 var selectedPlans=config.RetrievalPresets.Where(p=>(entry.Plans??[]).Contains(p.PlanId)).Select(p=>p.Name).ToArray();
                 if(selectedPlans.Length>0)summary.Add("Plans: "+string.Join(", ",selectedPlans));
-                var explicitItems=entry.Items.Where(id=>!entry.Categories.Contains(OrganizeCategory(id))).Select(id=>retrievalCatalog?.Names.GetValueOrDefault(id)??id.ToString()).ToArray();
-                if(explicitItems.Length>0)summary.Add("Items: "+string.Join(", ",explicitItems));
+                var explicitItems=entry.Items.Where(id=>!entry.Categories.Contains(OrganizeCategory(id))).ToArray();
+                if(explicitItems.Length>0)summary.Add("Specific items");
                 if(summary.Count==0)summary.Add("No assigned categories, plans or items.");
-                ImGui.BeginTooltip();ImGui.PushTextWrapPos(ImGui.GetFontSize()*32);ImGui.TextUnformatted(names[entry.Retainer]+"\n"+(config.UseRetainerAssignments.Contains(character)?"Assignments enabled":"Assignments currently disabled")+"\n"+string.Join("\n",summary));ImGui.PopTextWrapPos();ImGui.EndTooltip();
+                ImGui.BeginTooltip();ImGui.PushTextWrapPos(ImGui.GetFontSize()*32);ImGui.TextUnformatted(names[entry.Retainer]+"\n"+(config.UseRetainerAssignments.Contains(character)?"Assignments enabled":"Assignments currently disabled")+"\n"+string.Join("\n",summary));
+                foreach(var id in explicitItems)DrawItemLine(id,MyInventoryName(id),preview:false);
+                ImGui.PopTextWrapPos();ImGui.EndTooltip();
             }
             if(expanded){
                 var categories=entry.Categories.ToHashSet();var items=entry.Items.ToHashSet();var plans=(entry.Plans??[]).ToHashSet();var changed=false;
@@ -56,7 +58,7 @@ public sealed partial class Plugin
                 changed|=DrawStorageCategoryPicker("Categories",categories,"Optional · plan/items only");
                 MarketHelp("Saved plans and specific items work without categories. Categories add other eligible item groups; leaving them empty does not disable your plan.");
                 if(ImGui.BeginCombo("Saved plans",$"{plans.Count} selected")){
-                    foreach(var plan in config.RetrievalPresets){var selected=plans.Contains(plan.PlanId);if(ImGui.Checkbox(plan.Name+"##"+plan.PlanId,ref selected)){if(selected)plans.Add(plan.PlanId);else plans.Remove(plan.PlanId);changed=true;}}
+                    foreach(var plan in config.RetrievalPresets){var selected=plans.Contains(plan.PlanId);DrawPlanIcons(plan);if(ImGui.Checkbox(plan.Name+"##"+plan.PlanId,ref selected)){if(selected)plans.Add(plan.PlanId);else plans.Remove(plan.PlanId);changed=true;}DrawRetrievalPresetContents(plan);}
                     foreach(var missing in plans.Where(id=>!config.RetrievalPresets.Any(p=>p.PlanId==id)).ToArray())if(ImGui.SmallButton("Remove deleted plan##"+missing)){plans.Remove(missing);changed=true;}
                     ImGui.EndCombo();
                 }
@@ -64,7 +66,10 @@ public sealed partial class Plugin
                 if(ImGui.TreeNode("Specific items")){
                     foreach(var id in items.ToArray()){if(ImGui.SmallButton("×##"+id)){items.Remove(id);changed=true;}ImGui.SameLine();DrawRetrievalIcon(id);ImGui.TextUnformatted(retrievalCatalog?.Names.GetValueOrDefault(id)??id.ToString());}
                     ImGui.InputText("Find item",ref assignmentItemSearch,80);
-                    if(assignmentItemSearch.Length>=2&&retrievalCatalog!=null)foreach(var item in retrievalCatalog.Names.Where(x=>x.Value.Contains(assignmentItemSearch,StringComparison.OrdinalIgnoreCase)).Take(20))if(ImGui.Selectable(item.Value+"##add"+item.Key,items.Contains(item.Key))){items.Add(item.Key);changed=true;}
+                    if(assignmentItemSearch.Length>=2&&retrievalCatalog!=null)foreach(var item in retrievalCatalog.Names.Where(x=>x.Value.Contains(assignmentItemSearch,StringComparison.OrdinalIgnoreCase)).Take(20)){
+                        DrawItemRowIcon(item.Key,compact:true);
+                        if(ImGui.Selectable(item.Value+"##add"+item.Key,items.Contains(item.Key))){items.Add(item.Key);changed=true;}
+                    }
                     MarketHelp("Specific-item assignments take precedence over category assignments.");ImGui.TreePop();
                 }
                 if(changed){rows[rows.IndexOf(entry)]=entry with{Categories=categories.Order().ToArray(),Items=items.Order().ToArray(),Plans=plans.Order().ToArray()};dirty=true;}

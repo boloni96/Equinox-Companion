@@ -161,8 +161,10 @@ public sealed partial class Plugin
         }
         if(BeginFleetTab("Activity"))
         {
-            foreach(var entry in ventureBook.History)
+            foreach(var entry in ventureBook.History){
+                if(entry.Item>0)DrawItemRowIcon(entry.Item,compact:true);
                 ImGui.TextWrapped($"{DateTimeOffset.FromUnixTimeSeconds(entry.At).ToLocalTime():dd MMM HH:mm} · {entry.Character} · {entry.Message}");
+            }
             EndFleetTab();
         }
         ImGui.EndTabBar();

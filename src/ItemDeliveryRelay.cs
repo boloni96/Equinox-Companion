@@ -42,13 +42,13 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Choose synced carriers on separate service accounts.");
         ImGui.TextWrapped($"{first.Name} · {plan.Stops.Length-1} stops → handoff to {second.Name} @ {second.World} → {plan.Returns.Length} return stops");
         var load=plan.Stops[^1];
-        ImGui.TextWrapped("Handoff · "+(plan.TopUp?RoundShortage(load.Recipient,load.Items):RoundAmounts(load.Items)));
+        DrawDeliveryLine(DeliverySummary("Handoff",load.Items,plan.TopUp?load.Recipient:null));
         if(plan.SecondReserve.Length>0)
-            ImGui.TextWrapped($"Keep on {second.Name} · "+RoundAmounts(plan.SecondReserve));
+            DrawDeliveryLine(DeliverySummary($"Keep on {second.Name}",plan.SecondReserve));
         if(ImGui.TreeNode("What each recipient needs")){
             foreach(var stop in plan.Stops.SkipLast(1).Concat(plan.Returns)){
                 var c=DeliveryCharacter(stop.Recipient);
-                ImGui.TextWrapped($"{c?.Name} @ {c?.World} · "+(plan.TopUp?RoundShortage(stop.Recipient,stop.Items):RoundAmounts(stop.Items)));
+                DrawDeliveryLine(DeliverySummary($"{c?.Name} @ {c?.World}",stop.Items,plan.TopUp?stop.Recipient:null));
             }
             ImGui.TreePop();
         }

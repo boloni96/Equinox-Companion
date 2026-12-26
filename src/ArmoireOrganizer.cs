@@ -59,6 +59,7 @@ public sealed partial class Plugin
         }
         ImGui.EndDisabled();
         if(armoireRunning&&ImGui.Button("Stop armoire transfer"))StopArmoireOrganizer("Stopped by you");
+        if(armoireRunning&&armoirePending is {} moving)DrawItemRowIcon(moving.ItemId,compact:true);
         ImGui.TextWrapped(armoireStatus);
         if(armoirePreview.Length>0&&ImGui.CollapsingHeader($"Armoire check · {armoirePreview.Length} {(armoirePreview.Length==1?"piece":"pieces")} in {armoirePreviewSlots} dresser {(armoirePreviewSlots==1?"slot":"slots")}###ArmoirePreview")){
             if(armoirePreviewSlots<armoirePreview.Length)

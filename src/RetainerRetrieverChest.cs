@@ -264,6 +264,11 @@ public sealed partial class Plugin
             chestMove!(manager,(InventoryType)next.Source.Container,(ushort)next.Source.Slot,(InventoryType)next.Destination.Container,(ushort)next.Destination.Slot,next.Quantity);
         }catch(Exception e){StopChest("Stopped: "+e.Message);}
     }
+    private void DrawChestTransferStatus()
+    {
+        if(chestRunning&&chestPending is {} move)DrawItemRowIcon(move.Source.Item,move.Source.Hq,compact:true);
+        ImGui.TextWrapped(chestStatus);
+    }
     private void DrawChestDuplicateOptions()
     {
         var include=config.ChestDuplicatesIncludeCrystals;
@@ -291,7 +296,7 @@ public sealed partial class Plugin
         ImGui.EndDisabled();
         if(chestRunning){ImGui.SameLine();if(ImGui.Button("Stop"))StopChest("Stopped by you. An already-sent transfer may still complete.");}
         ImGui.BeginChild("ChestStatus",new(0,Math.Max(60,ImGui.GetContentRegionAvail().Y-8)),false);
-        ImGui.TextWrapped(chestStatus);if(retrievalError.Length>0)ImGui.TextWrapped(retrievalError);
+        DrawChestTransferStatus();if(retrievalError.Length>0)ImGui.TextWrapped(retrievalError);
         if(chestCrystals)ImGui.TextWrapped("No saved plan needed. Select shards, crystals or clusters and an element above. FC permissions and storage caps still apply.");
         ImGui.EndChild();
     }

@@ -137,7 +137,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Start / resume puts new submarine kits first. Automatic frames checks originals and exchanges them at the supplier before modified projects. Keep completed rows until delivery.");
             ImGui.EndDisabled();
             if(q.DepositInFlight>0 && q.PendingDeposit!=0 && !WorkshopUiBusy){
-                ImGui.TextWrapped("Unconfirmed transfer · "+SearchItemName(q.PendingDeposit)+". Check bags and storage before choosing.");
+                DrawItemLine(q.PendingDeposit,"Unconfirmed transfer · "+SearchItemName(q.PendingDeposit)+". Check bags and storage before choosing.");
                 if(ImGui.SmallButton("I verified it was stored")){q.PendingDeposit=0;q.DepositInFlight=0;SaveConfiguration();}
                 if(ImGui.SmallButton("I verified it is still in bags")){q.DepositInFlight=0;SaveConfiguration();}
             }
@@ -180,7 +180,10 @@ public sealed partial class Plugin
         ImGui.SetNextItemWidth(-1);ImGui.InputTextWithHint("##WorkshopSearch","Search FC projects…",ref workshopSearch,100);
         if(workshopSearch.Length>0&&retrievalCatalog!=null){
             ImGui.BeginChild("WorkshopSearchResults",new Vector2(0,100),true);
-            foreach(var project in retrievalCatalog.Projects.Values.Where(p=>p.Name.Contains(workshopSearch,StringComparison.OrdinalIgnoreCase)).OrderBy(p=>p.Name).Take(100))if(ImGui.Selectable(project.Name+"##"+project.Sequence))RetrievalTry(()=>AddWorkshopProjects([new(project.ItemId,project.Name,workshopAddQuantity)]));
+            foreach(var project in retrievalCatalog.Projects.Values.Where(p=>p.Name.Contains(workshopSearch,StringComparison.OrdinalIgnoreCase)).OrderBy(p=>p.Name).Take(100)){
+                DrawItemRowIcon(project.ItemId,compact:true);
+                if(ImGui.Selectable(project.Name+"##"+project.Sequence))RetrievalTry(()=>AddWorkshopProjects([new(project.ItemId,project.Name,workshopAddQuantity)]));
+            }
             ImGui.EndChild();
         }
         if(q.Items.Length==0){
@@ -232,6 +235,7 @@ public sealed partial class Plugin
         if(ImGui.SmallButton("Select all"))workshopSelection=live.Rows.Where(r=>r.RemainingSets>0).Select(r=>r.ItemId).ToHashSet();ImGui.SameLine();if(ImGui.SmallButton("Clear selection"))workshopSelection.Clear();
         foreach(var row in live.Rows){
             var selected=workshopSelection.Contains(row.ItemId);ImGui.BeginDisabled(row.RemainingSets==0);
+            DrawItemRowIcon(row.ItemId);
             if(ImGui.Checkbox($"{row.Name} · {row.SetsDelivered}/{row.SetsRequired}##Workshop{row.ItemId}",ref selected)){if(selected)workshopSelection.Add(row.ItemId);else workshopSelection.Remove(row.ItemId);}ImGui.EndDisabled();
             if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)){
                 var nq=RetrievalHeld(row.ItemId,RetrievalQuality.NqOnly);var hq=RetrievalHeld(row.ItemId,RetrievalQuality.HqOnly);var supplement=WorkshopPolicy.Supplements(nq,hq,row.SetSize,row.RemainingSets);

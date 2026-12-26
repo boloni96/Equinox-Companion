@@ -190,7 +190,7 @@ public sealed partial class Plugin
     }
     private void DrawItemLocation(SharedItemLocation location,StorageStack stack)
     {
-        ImGui.Separator();ImGui.TextWrapped(stack.Name+(location.Stacks is null?" · quality unknown":stack.Hq?" · HQ":" · NQ"));
+        ImGui.Separator();DrawItemLine(stack.ItemId,stack.Name+(location.Stacks is null?" · quality unknown":stack.Hq?" · HQ":" · NQ"),location.Stacks!=null&&stack.Hq);
         ItemRightClick(stack.ItemId);
         ImGui.TextWrapped(location.Name);
         ImGui.TextWrapped(stack.Positions is {Length:>0}?string.Join(" · ",stack.Positions.Select(p=>$"Slot {p.Slot} × {p.Quantity}")):"Slot not recorded");

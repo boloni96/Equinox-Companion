@@ -54,6 +54,7 @@ public sealed partial class Plugin
     private void DrawDuplicateExclusionItem(uint id,string name)
     {
         var excluded=config.DuplicateDepositExclusions.Contains(id);
+        DrawItemRowIcon(id);
         if(ImGui.Checkbox(name+"##exclude-"+id,ref excluded)){
             if(excluded)config.DuplicateDepositExclusions.Add(id);else config.DuplicateDepositExclusions.Remove(id);
             SaveConfiguration();

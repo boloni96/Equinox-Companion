@@ -140,7 +140,7 @@ public sealed partial class Plugin
             ImGui.TextUnformatted(window.Label);
             ImGui.TextWrapped($"Projects {workshopBatchStart+1}–{workshopBatchStart+b.Count} · {b.Count} of {window.Length} in this stage");
             foreach(var row in window.Remaining.Take(b.Count).GroupBy(p=>p.ItemId))
-                ImGui.TextWrapped($"{row.Count()} × {row.First().Name}");
+                DrawItemLine(row.Key,$"{row.Count()} × {row.First().Name}");
             ImGui.TextWrapped($"Est. {space.Slots} slots incl. reserve · {space.Free} free · {plan.Steps.Sum(s=>(long)s.Crafts):N0} missing crafts");
             if(!space.Fits)ImGui.TextWrapped(space.Crystal!=""?space.Crystal:
                 $"Free {space.Slots-space.Free} more bag slots for one project, or reduce the reserve.");
@@ -149,12 +149,12 @@ public sealed partial class Plugin
                 "Automatic frames checks originals before modified parts.":"Enable Automatic frames or provide the frames first."));
             if(plan.Missing.Length>0 && ImGui.TreeNode($"Missing materials ({plan.Missing.Length})"))
             {
-                foreach(var item in plan.Missing)ImGui.TextWrapped($"{item.Quantity:N0} × {item.Name}");
+                foreach(var item in plan.Missing)DrawItemLine(item.ItemId,$"{item.Quantity:N0} × {item.Name}");
                 ImGui.TreePop();
             }
             if(plan.Steps.Length>0 && ImGui.TreeNode($"Artisan recipes ({plan.Steps.Length})"))
             {
-                foreach(var s in plan.Steps)ImGui.TextWrapped($"{s.Crafts:N0} × {s.Name} → {s.Crafts*s.Yield:N0}");
+                foreach(var s in plan.Steps)DrawItemLine(s.ItemId,$"{s.Crafts:N0} × {s.Name} → {s.Crafts*s.Yield:N0}");
                 ImGui.TreePop();
             }
             ImGui.BeginDisabled(busy || !space.Fits || q.Completed!=workshopBatchStart);

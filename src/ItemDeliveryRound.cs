@@ -92,6 +92,7 @@ public sealed partial class Plugin
                 var name=SearchItemName(item.ItemId);
                 if(!Matches(name,item.ItemId))continue;
                 var label=name+(item.Hq?" [HQ]":"");
+                DrawItemRowIcon(item.ItemId,item.Hq,compact:true);
                 if(ImGui.Selectable($"{label} · {item.Quantity:N0} in bags##{item.ItemId}-{item.Hq}"))pick=item with { Quantity=deliveryPickQuantity };
             }
             if(deliveryItemQuery.Trim().Length>0){
@@ -100,6 +101,7 @@ public sealed partial class Plugin
                 if(!marketIndexReady)ImGui.TextDisabled("Loading items…");
                 var sheet=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>(Dalamud.Game.ClientLanguage.English);
                 foreach(var entry in marketItemNames.Where(e=>e.Value>1 && Matches(e.Key,e.Value) && sheet.GetRowOrDefault(e.Value) is { IsUntradable:false }).Take(25)){
+                    DrawItemRowIcon(entry.Value,compact:true);
                     if(ImGui.Selectable(entry.Key+"##catalog"+entry.Value))pick=new(entry.Value,false,deliveryPickQuantity);
                 }
             }
@@ -132,12 +134,7 @@ public sealed partial class Plugin
                 ImGui.PushID(i);
                 ImGui.TableNextRow();ImGui.TableNextColumn();
                 if(row.Item is {} item){
-                    var icon=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(item.ItemId)?.Icon??0;
-                    if(icon>0 && Textures.GetFromGameIcon((uint)icon).GetWrapOrDefault() is {} image){
-                        ImGui.Image(image.Handle,new System.Numerics.Vector2(ImGui.GetTextLineHeight()));
-                        ImGui.SameLine();
-                    }
-                    DrawOrganizerItemName(item.ItemId,row.Label);
+                    DrawOrganizerItemName(item.ItemId,row.Label,item.Hq);
                     ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*5);
                     int quantity=item.Quantity;
                     if(ImGui.InputInt("##quantity",ref quantity,0,0)){
@@ -362,8 +359,9 @@ public sealed partial class Plugin
                     try{
                         var visits=stops.Select(s=>s.Recipient).ToHashSet();
                         foreach(var target in targets){
-                            var detail=visits.Contains(target.Id)?RoundShortage(target.Id,RoundItems(target)):"Skip · stocked in saved bags";
-                            ImGui.TextWrapped($"{target.Name} @ {target.World} · {detail}");
+                            var heading=$"{target.Name} @ {target.World}";
+                            if(visits.Contains(target.Id))DrawDeliveryLine(DeliverySummary(heading,RoundItems(target),target.Id));
+                            else ImGui.TextWrapped(heading+" · Skip · stocked in saved bags");
                         }
                     }finally{ImGui.TreePop();}
                 }
@@ -460,18 +458,22 @@ public sealed partial class Plugin
 
     private string DeliveryItemLabel(DeliveryItem item)=>SearchItemName(item.ItemId)+(item.Hq?" HQ":"");
     private string RoundAmounts(DeliveryItem[] items)=>string.Join(", ",items.Select(i=>$"{i.Quantity:N0} × {DeliveryItemLabel(i)}"));
-    private string RoundShortage(string recipient,DeliveryItem[] items)
+    private DeliveryDisplayLine DeliverySummary(string heading,DeliveryItem[] items,string? recipient=null)
+        =>DeliveryDisplayLine.Create(heading,items,DeliveryItemLabel,
+            recipient==null?null:item=>RoundOnHand(recipient,new(item.ItemId,item.Hq)),recipient==roundLiveRecipient);
+
+    private void DrawDeliveryLine(DeliveryDisplayLine line,bool inline=false,bool preview=true)
     {
-        var missing=new List<string>();
-        foreach(var item in items){
-            var seen=RoundOnHand(recipient,new(item.ItemId,item.Hq));
-            var need=DeliverySupplyTotal.Missing(item.Quantity,seen);
-            if(need==0)continue;
-            string amount=need.HasValue?$"{need.Value:N0}":$"? (up to {item.Quantity:N0})";
-            missing.Add($"{amount} × {DeliveryItemLabel(item)}");
+        if(line.Heading.Length>0){
+            if(inline)SameLineIfFits(ImGui.CalcTextSize(line.Heading).X);
+            ImGui.TextWrapped(line.Heading);
+            inline=true;
         }
-        var source=recipient==roundLiveRecipient?"Live":"Saved";
-        return missing.Count==0?source+" · stocked":source+" · need "+string.Join(", ",missing);
+        foreach(var (item,text) in line.Entries){
+            if(inline)SameLineIfFits(ImGui.CalcTextSize(text).X+ImGui.GetTextLineHeight()+ImGui.GetStyle().ItemInnerSpacing.X);
+            DrawItemLine(item.ItemId,text,item.Hq,preview);
+            inline=true;
+        }
     }
 
     private void DrawDeliveryTotals(IEnumerable<(string Recipient,DeliveryItem[] Items,bool UncheckedTarget)> rows,bool carrier,
@@ -501,7 +503,7 @@ public sealed partial class Plugin
                     available<t.Needed?$"Short {t.Needed-available:N0}":$"May need {t.Maximum-available:N0} more";
                 stock=$" · bags {have:N0}"+(reserve>0?$" ({reserve:N0} reserved)":"")+" · "+result;
             }else if(carrier)stock=" · carrier bags unavailable";
-            ImGui.TextWrapped($"{SearchItemName(key.Item)}{(key.Hq?" HQ":"")} · {need}{stock}");
+            DrawItemLine(key.Item,$"{SearchItemName(key.Item)}{(key.Hq?" HQ":"")} · {need}{stock}",key.Hq);
         }
         if(totals.Values.Any(t=>t.Estimated))ImGui.TextWrapped("Each remaining recipient checks live bags before trading.");
     }
@@ -520,7 +522,7 @@ public sealed partial class Plugin
         .Select(x => x.Person.Name + " / " + x.Character.Account).FirstOrDefault() ?? key;
 
     private (string Session,int Index,bool Checked,int Attempt,DateTimeOffset Refreshed) roundLabelKey;
-    private (string Name,string Items,string Target)[] roundLabels=[];
+    private (string Name,DeliveryDisplayLine Items,DeliveryItem[] Target)[] roundLabels=[];
 
     private sealed record MenuDelivery(string Session,string Target,int Leg,string Pairing,DateTimeOffset Deadline);
     private MenuDelivery? menuDelivery;
@@ -618,9 +620,9 @@ public sealed partial class Plugin
                 var name=names.GetValueOrDefault(leg.To,leg.To)+" @ "+leg.Meeting.World;
                 if(s.Plan.Collection!=null)name=(leg.Overflow?"Unload · ":"")+names.GetValueOrDefault(leg.From,leg.From)+" @ "+leg.Meeting.World+" → "+names.GetValueOrDefault(leg.To,leg.To);
                 var target=leg.Requested??leg.Items;
-                var amounts=leg.TopUp && !leg.Checked && n>=s.Index ? RoundShortage(leg.To,target)
-                    :leg.Items.Length==0?"":(n<s.Index?"Delivered · ":"To trade · ")+RoundAmounts(leg.Items);
-                return (name,amounts,leg.TopUp?RoundAmounts(target):"");
+                var amounts=leg.TopUp && !leg.Checked && n>=s.Index ? DeliverySummary("",target,leg.To)
+                    :DeliverySummary(leg.Items.Length==0?"":n<s.Index?"Delivered":"To trade",leg.Items);
+                return (name,amounts,leg.TopUp?target:Array.Empty<DeliveryItem>());
             }).ToArray();
             roundLabelKey=labelKey;
         }
@@ -635,14 +637,21 @@ public sealed partial class Plugin
             var leg=s.Plan.Legs[n];
             var state = n < s.Index ? (leg.Outcome==""?"Done":leg.Outcome) : n == s.Index && s.Members.Count == 2 && s.Status is "ready" or "trading" ? "Current" : "Waiting";
             var color = state is "Done" or "Already stocked" ? new System.Numerics.Vector4(.4f,.9f,.5f,1) : state == "Current" ? new System.Numerics.Vector4(.45f,.8f,1,1) : new System.Numerics.Vector4(.65f,.67f,.7f,1);
+            ImGui.BeginGroup();
             ImGui.TextColored(color,$"{state} · {label.Name}");
-            if(label.Items.Length>0){ImGui.SameLine();ImGui.TextWrapped(label.Items);}
+            DrawDeliveryLine(label.Items,inline:true,preview:label.Target.Length==0);
+            ImGui.EndGroup();
             if(label.Target.Length>0 && ImGui.IsItemHovered()){
                 ImGui.BeginTooltip();
-                ImGui.TextUnformatted("Target · "+label.Target);
-                if(!leg.Checked && n>=s.Index)foreach(var item in leg.Requested??leg.Items){
-                    var seen=RoundOnHand(leg.To,new(item.ItemId,item.Hq));
-                    ImGui.TextUnformatted(DeliveryItemLabel(item)+" in bags · "+(seen?.ToString("N0")??"Unknown"));
+                ImGui.TextUnformatted("Target");
+                foreach(var item in label.Target){
+                    string extra="";
+                    if(!leg.Checked && n>=s.Index){
+                        var seen=RoundOnHand(leg.To,new(item.ItemId,item.Hq));
+                        extra=" · in bags "+(seen?.ToString("N0")??"Unknown");
+                    }
+                    DrawItemRowIcon(item.ItemId,item.Hq,compact:true,preview:false);
+                    ImGui.TextUnformatted($"{item.Quantity:N0} × {DeliveryItemLabel(item)}"+extra);
                 }
                 ImGui.EndTooltip();
             }

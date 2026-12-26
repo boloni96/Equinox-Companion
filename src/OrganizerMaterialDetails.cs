@@ -2,8 +2,9 @@ using Dalamud.Bindings.ImGui;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private void DrawOrganizerItemName(uint itemId, string name)
+    private void DrawOrganizerItemName(uint itemId, string name,bool hq=false)
     {
+        DrawItemRowIcon(itemId,hq);
         ImGui.TextUnformatted(name);
         ItemRightClick(itemId);
         if(ImGui.IsItemClicked(ImGuiMouseButton.Left))ImGui.SetClipboardText(name);

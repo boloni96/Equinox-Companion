@@ -264,6 +264,7 @@ public sealed partial class Plugin
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
             bool selected=stockDetail==g.Key;
+            if(items)DrawItemRowIcon(g.Rows[0].Stock.Item.Id,compact:true);
             if(ImGui.Selectable(g.Name+"##group"+g.Key,selected,ImGuiSelectableFlags.SpanAllColumns))
                 stockDetail=selected?"":g.Key;
             if(ImGui.IsItemHovered()){
@@ -323,7 +324,10 @@ public sealed partial class Plugin
             var page=h.Page;
             ImGui.PushID($"{page.Owner.Id}/{page.Key}/{h.Item.Id}/{h.Hq}");
             ImGui.TableNextRow();
-            StockCell((byLocation?h.Item.Name:page.Owner.Name)+(h.Hq?" HQ":""));
+            if(byLocation){
+                ImGui.TableNextColumn();DrawItemRowIcon(h.Item.Id,h.Hq,compact:true);
+                ImGui.TextUnformatted(h.Item.Name+(h.Hq?" HQ":""));
+            }else StockCell(page.Owner.Name+(h.Hq?" HQ":""));
             if(ImGui.IsItemHovered())ImGui.SetTooltip($"{h.Item.Name} · {h.Item.Id}\n{page.Owner.Label} · {page.ShortName}\n"+
                 $"{page.At.LocalDateTime:g} · NPC {h.Item.Vendor:N0} each"+
                 (sale.Missing?"\nWorld price missing":sale.Price!=null?$"\nMedian {sale.Price.Median:N0} · {sale.Price.Sales:N0} transactions":""));
@@ -410,8 +414,10 @@ public sealed partial class Plugin
     {
         ImGui.SetNextItemWidth(-1);
         if(ImGui.BeginCombo("##demand-item",r.Input.Items.GetValueOrDefault(stockItem)?.Name??"Choose a marketable voyage item")){
-            foreach(var item in r.Input.Items.Values.Where(i=>i.Market).OrderBy(i=>i.Name))
+            foreach(var item in r.Input.Items.Values.Where(i=>i.Market).OrderBy(i=>i.Name)){
+                DrawItemRowIcon(item.Id,compact:true);
                 if(ImGui.Selectable(item.Name+"##demand"+item.Id,stockItem==item.Id))stockItem=item.Id;
+            }
             ImGui.EndCombo();
         }
         if(stockItem==0 || r.Input.Items.GetValueOrDefault(stockItem)?.Market!=true)return;

@@ -288,7 +288,7 @@ public sealed partial class Plugin
                 ImGui.TextDisabled("Workshop assignments kept for this session");
             }
             var own=draft.Rows.FirstOrDefault(t=>t.Receiver?.Id==source.Id);
-            if(own?.NeedsVisit==true)ImGui.TextWrapped("Carrier’s own slot still needs · "+RoundAmounts(own.Missing));
+            if(own?.NeedsVisit==true)DrawDeliveryLine(DeliverySummary("Carrier’s own slot still needs",own.Missing));
             foreach(var t in draft.Rows.Where(t=>t.NeedsVisit && !t.Available))
                 ImGui.TextWrapped($"{t.Company} · slot {string.Join(", ",t.Slots)} · {t.Receiver?.Label??"Recipient unavailable"} · sync this member or choose another recipient.");
             if(group==null){
@@ -361,7 +361,7 @@ public sealed partial class Plugin
                     ImGui.TextWrapped($"{receiver.Label} · {target.Company} · slot {string.Join(", ",target.Slots)}");
                     SameLineIfFits(ButtonWidth("Change…"));
                     if(ImGui.SmallButton("Change…")){draft.Choosing=true;draft.FocusFc=target.Fc;}
-                    ImGui.TextWrapped((target.Verified?"Need · ":"Unverified · up to ")+RoundAmounts(target.Missing));
+                    DrawDeliveryLine(DeliverySummary(target.Verified?"Need":"Unverified · up to",target.Missing));
                     ImGui.PopID();
                 }
                 ImGui.TreePop();
@@ -371,7 +371,7 @@ public sealed partial class Plugin
             var reserve=own?.Goal??[];
             DrawDeliveryTotals(stops.Select(s=>(s.Recipient,s.Items,true)),true,reserve);
             var shortfall=Supply.Shortages(stops,RoundOnHand,roundStock,reserve);
-            if(shortfall.Length>0)ImGui.TextWrapped("Still needed in the carrier's tradable bags · "+RoundAmounts(shortfall));
+            if(shortfall.Length>0)DrawDeliveryLine(DeliverySummary("Still needed in the carrier's tradable bags",shortfall));
             ImGui.BeginDisabled(WorkshopUiBusy || shortfall.Length!=0 || !CanOpenKitDelivery);
             bool start=ImGui.Button($"Start carrier · {stops.Length} {(stops.Length==1?"recipient":"recipients")}",new Vector2(-1,0));
             ImGui.EndDisabled();

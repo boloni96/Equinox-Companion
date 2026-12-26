@@ -26,7 +26,7 @@ public sealed partial class Plugin
         if(ImGui.BeginCombo("##ChestPlan",chestCrystals?"Crystals · no plan":retrievalName)){
             if(ImGui.Selectable("Crystals · no plan",chestCrystals))chestCrystals=true;
             if(ImGui.Selectable("Current list · "+retrievalName,!chestCrystals))chestCrystals=false;
-            foreach(var plan in config.RetrievalPresets.ToArray())if(ImGui.Selectable(plan.Name,!chestCrystals&&retrievalEditingPreset==plan.Name)){SelectRetrievalPreset(plan);chestCrystals=false;}
+            foreach(var plan in config.RetrievalPresets.ToArray()){DrawPlanIcons(plan);if(ImGui.Selectable(plan.Name,!chestCrystals&&retrievalEditingPreset==plan.Name)){SelectRetrievalPreset(plan);chestCrystals=false;}DrawRetrievalPresetContents(plan);}
             ImGui.EndCombo();
         }ImGui.PopItemWidth();
         MarketHelp(chestCrystals?$"No plan needed. Withdraw {chestCrystalAmount:N0} more of each selected crystal type; Entrust all above Keep {chestKeep}. Choose types in Options.":"Current list: "+retrievalName);
@@ -38,7 +38,10 @@ public sealed partial class Plugin
         if(chestRunning){if(ImGui.Button("Stop"))StopChest("Stopped by you. An already-sent transfer may still complete.");ImGui.SameLine();}
         if(ImGui.Button("...##ChestOptions"))ImGui.OpenPopup("Chest options");MarketHelp("Chest tabs, stack merging, move between tabs, and Organizer.");
         var status=retrievalError.Length>0?retrievalError:chestStatus;
-        if(status.Length>0){ImGui.SameLine();ImGui.TextDisabled(chestRunning?"…":"i");MarketHelp(status);}
+        if(status.Length>0){
+            ImGui.SameLine();
+            if(chestRunning&&chestPending is {} move)DrawItemRowIcon(move.Source.Item,move.Source.Hq,compact:true);
+            ImGui.TextDisabled(chestRunning?"…":"i");MarketHelp(status);}
         ImGui.SetNextWindowSize(new(420,0),ImGuiCond.Always);
         if(ImGui.BeginPopup("Chest options")){
             ImGui.TextUnformatted("FC chest");ImGui.Separator();ImGui.BeginDisabled(busy);

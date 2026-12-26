@@ -55,9 +55,11 @@ public sealed partial class Plugin
             collectionPlans.IntersectWith(plans.Select(p=>p.Name));
             foreach(var p in plans){
                 bool use=collectionPlans.Contains(p.Name);
+                DrawPlanIcons(p);
                 if(ImGui.Checkbox($"{p.Name} · {p.Quality}##plan{p.PlanId}{p.Name}",ref use)){
                     if(use)collectionPlans.Add(p.Name);else collectionPlans.Remove(p.Name);
                 }
+                DrawRetrievalPresetContents(p);
             }
             if(plans.Length==0)ImGui.TextWrapped("Save a plan in Organizer first.");
             ImGui.TextWrapped("Collect all matching tradable stock above Keep. Overlaps count once. Protected items and saved gear sets stay put.");

@@ -38,7 +38,7 @@ public sealed partial class Plugin
         ImGui.SetNextItemWidth(compact?200:220);
         if(ImGui.BeginCombo(compact?"##ToolbarPlan":"Plan",NoOrganizerPlan?"No plan · all retainer items":retrievalEditingPreset??retrievalName)){
             if(ImGui.Selectable("No plan · all retainer items",NoOrganizerPlan)&&!NoOrganizerPlan)RetrievalTry(()=>{if(retrievalEditingPreset!=null)SaveRetrievalPreset();ClearRetrievalList();InvalidateOrganizePreview();});
-            foreach(var plan in config.RetrievalPresets.ToArray())if(ImGui.Selectable(plan.Name,retrievalEditingPreset==plan.Name)){if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);SelectRetrievalPreset(config.RetrievalPresets.First(x=>x.Name==plan.Name));}
+            foreach(var plan in config.RetrievalPresets.ToArray()){DrawPlanIcons(plan);if(ImGui.Selectable(plan.Name,retrievalEditingPreset==plan.Name)){if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);SelectRetrievalPreset(config.RetrievalPresets.First(x=>x.Name==plan.Name));}DrawRetrievalPresetContents(plan);}
             ImGui.EndCombo();
         }
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Choose No plan to organize all retainer items using movement filters, or select a saved plan to restrict eligible items. No plan does not entrust existing bag items. Shift/Alt changes are saved to that selected plan. HQ/NQ and crafting modes remain part of the plan.");
@@ -102,7 +102,11 @@ public sealed partial class Plugin
         }
         ImGui.EndDisabled();
         var status=retainerGilRunning?retainerGilStatus:organizeRunning?organizeStatus:retrievalRun.Running?retrievalRun.Status:retrievalError.Length>0?retrievalError:retainerGilStatus;
-        if(status.Length>0){ImGui.SameLine();ImGui.TextDisabled(busy?"…":"i");MarketHelp(status);}
+        if(status.Length>0){
+            ImGui.SameLine();
+            if(organizeRunning&&organizePending is {} move)DrawItemRowIcon(move.Source.Item,move.Source.Hq,compact:true);
+            else if(retrievalRun.ActiveSlot is {} slot)DrawItemRowIcon(slot.ItemId,slot.Hq,compact:true);
+            ImGui.TextDisabled(busy?"…":"i");MarketHelp(status);}
         if(!retainerToolsMaterials)return;
         if(retrievalEntrust!=null){ImGui.TextDisabled($"Entrust selection · {retrievalItems.Length} items · bags only");MarketHelp("All matching quantities, minus keep amounts and imported protected items. Edit in Organizer to review the list.");return;}
         if(retrieverWindow.IsOpen){ImGui.TextDisabled("Preview and edit in Organizer");return;}
@@ -119,7 +123,7 @@ public sealed partial class Plugin
             foreach(var title in new[]{"Total","Bags","Withdraw"})ImGui.TableSetupColumn(title);
             ImGui.TableSetupScrollFreeze(0,1);ImGui.TableHeadersRow();
             foreach(var row in retrievalPreview){
-                ImGui.TableNextRow();ImGui.TableNextColumn();DrawRetrievalIcon(row.ItemId);ImGui.TextUnformatted(row.Name);
+                ImGui.TableNextRow();ImGui.TableNextColumn();DrawItemRowIcon(row.ItemId,retrievalQuality==RetrievalQuality.HqOnly);ImGui.TextUnformatted(row.Name);
                 MarketHelp(row.Name+"\nRecorded retainer stock: "+(row.Available?.ToString()??"Unknown")+"\nMissing after withdrawal: "+(row.Missing?.ToString()??"Unknown")+"\n"+string.Join("\n",retrievalStock.Where(x=>x.Item==row.ItemId&&RetainerRetrieval.AllowsQuality(x.Hq,retrievalQuality)).Select(x=>x.Holder+": "+x.Quantity)));
                 foreach(var n in new[]{row.Required,row.Held,row.Need}){ImGui.TableNextColumn();ImGui.TextUnformatted(n.ToString());}
             }

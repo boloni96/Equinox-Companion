@@ -88,8 +88,8 @@ public sealed partial class Plugin
         if(shown.Length<rows.Length)ImGui.TextWrapped($"{rows.Length-shown.Length} operators on other accounts are outside this route.");
         foreach(var row in shown){
             var slots=row.Slots.Length==0?"":" · slots "+string.Join(", ",row.Slots);
-            ImGui.TextWrapped($"{row.Member.Label} · {row.Company}"+slots+(row.Preview?$" · R{P.Start} estimate":row.Verified?"":" · verify")+
-                (returning.Contains(row)?" · return":"")+" · "+RoundAmounts(row.Goal));
+            DrawDeliveryLine(DeliverySummary($"{row.Member.Label} · {row.Company}"+slots+(row.Preview?$" · R{P.Start} estimate":row.Verified?"":" · verify")+
+                (returning.Contains(row)?" · return":""),row.Goal));
         }
         if(same && relay==null || draft.Relay!="" && relay==null)return;
         if(WorkshopCargoBlocked()){

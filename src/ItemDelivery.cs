@@ -131,7 +131,7 @@ public sealed partial class Plugin
             ImGui.EndDisabled();
             DrawDeliveryRecovery(session);
             if(session.Index<session.Plan.Legs.Length){var leg=session.Plan.Legs[session.Index];ImGui.Separator();ImGui.TextWrapped($"Handoff {session.Index+1}/{session.Plan.Legs.Length}: {DeliveryCharacter(leg.From)?.Name} → {DeliveryCharacter(leg.To)?.Name}\nMeet: {leg.Meeting.Name} · {leg.Meeting.World} · {leg.Meeting.District} W{leg.Meeting.Ward} P{leg.Meeting.Plot}");
-                foreach(var item in leg.Items)ImGui.TextUnformatted($"{item.Quantity} × {SearchItemName(item.ItemId)}");}
+                foreach(var item in leg.Items)DrawItemLine(item.ItemId,$"{item.Quantity} × {DeliveryItemLabel(item)}",item.Hq);}
         }
         if(deliveryRun.Length>0&&ImGui.Button("Stop local delivery / return journey")){
             StopLocalItemDelivery("Stopped by you.");
@@ -303,6 +303,7 @@ public sealed partial class Plugin
     {
         var direction=itemTrade.Sending?"Sending to":"Receiving from";
         ImGui.TextWrapped($"{direction} {gilPartnerName} @ {WorldName(gilPartnerWorld)} · {itemTrade.Done:N0} items confirmed · {itemTrade.Status}");
+        DrawCurrentTradeItems();
     }
     private void StartDeliveryTrade(DeliveryLeg leg,bool sending,string attempt)
     {

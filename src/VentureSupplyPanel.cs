@@ -767,9 +767,11 @@ public sealed partial class Plugin
         }
         if(starterList.Length==0)return;
         ImGui.Separator();
-        foreach(var n in starterList)
+        foreach(var n in starterList){
+            DrawItemRowIcon(n.Item,compact:true);
             ImGui.TextColored(n.Missing>0?SupplyOrange:SupplyGreen,
                 $"{SearchItemName(n.Item)} · need {n.Total} · have {n.Owned} · missing {n.Missing} · {n.Price*n.Missing} gil");
+        }
         int cost=starterList.Sum(n=>n.Price*n.Missing);
         if(cost==0)return;
         if(GearRules(c.Id).Auto){ImGui.TextWrapped("Prepare selected handles missing starter gear in the same vendor round.");return;}
@@ -819,7 +821,7 @@ public sealed partial class Plugin
         {
             ImGui.TextWrapped("Always excluded from Companion sales and GC turn-ins, including manual selections. Covers known upgrade stages, shields, armor, tools and all purple gear. Storage uses your normal settings.");
             foreach(var (id,bag,slot) in supplyRelics)
-                ImGui.TextWrapped($"{SearchItemName(id)} · {RelicGearPolicy.Series(id)??"Purple gear"} · {SupplyLocation(bag,slot)}");
+                DrawItemLine(id,$"{SearchItemName(id)} · {RelicGearPolicy.Series(id)??"Purple gear"} · {SupplyLocation(bag,slot)}");
             if(supplyRelics.Count==0)ImGui.TextDisabled("No matches in the current bag and Armoury Chest preview.");
             ImGui.TreePop();
         }
@@ -911,8 +913,10 @@ public sealed partial class Plugin
         if(!other)DrawRewardActions(c,cfg,view);
         if(ImGui.TreeNode($"Exclusions ({VS.Protect.Count})###protected"))
         {
-            foreach(uint id in VS.Protect.ToArray())
+            foreach(uint id in VS.Protect.ToArray()){
+                DrawItemRowIcon(id);
                 if(ImGui.SmallButton("Remove · "+SearchItemName(id)+"##"+id)){VS.Protect.Remove(id);ventureDirty=true;previewRefresh=0;}
+            }
             ImGui.TreePop();
         }
         foreach(var p in view)
@@ -937,8 +941,11 @@ public sealed partial class Plugin
                 ImGui.EndDisabled();
                 MarketHelp(reason!=""?reason:"Check this reward at a retainer, then use Where Is Cheap if the home price is missing. List only if the final Seller price exceeds the ceiling. No Expert Delivery from this button.");
             }
-            ImGui.SameLine();
+            SameLineIfFits(190);
+            DrawItemRowIcon(p.Id);
+            ImGui.PushTextWrapPos(0);
             ImGui.TextColored(p.Block==""?SupplyGreen:SupplyYellow,SearchItemName(p.Id)+" · "+(p.Block==""?"Check at GC":p.Block));
+            ImGui.PopTextWrapPos();
             var price=ventureMarket.Get(Player.HomeWorld.RowId,p.Id);
             MarketHelp((p.Bag>3?"Armoury Chest":$"Bag {p.Bag+1}")+$" · slot {p.Slot+1} · item {p.Id}"+
                 (price==null?"":$" · checked {price.Checked.ToLocalTime():HH:mm}"));

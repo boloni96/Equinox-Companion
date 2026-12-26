@@ -103,7 +103,7 @@ public sealed partial class Plugin
         while(clip.Step())for(var i=clip.DisplayStart;i<clip.DisplayEnd;i++){
             var row=rows[i];ImGui.PushID((int)row.Item);ImGui.TableNextRow(ImGuiTableRowFlags.None,rowHeight);ImGui.TableNextColumn();
             var protectedItem=OrganizerGearProtected(row.Item);ImGui.BeginDisabled(protectedItem||OrganizerSelectionBusy);
-            ImGui.BeginGroup();var selected=browseSelected.Contains(row.Item);if(ImGui.Checkbox("##Selected",ref selected)){if(selected)browseSelected.Add(row.Item);else browseSelected.Remove(row.Item);}ImGui.SameLine();DrawRetrievalIcon(row.Item);
+            ImGui.BeginGroup();var selected=browseSelected.Contains(row.Item);if(ImGui.Checkbox("##Selected",ref selected)){if(selected)browseSelected.Add(row.Item);else browseSelected.Remove(row.Item);}ImGui.SameLine();DrawItemRowIcon(row.Item,row.Quantity>0&&row.Hq==row.Quantity);
             if(ImGui.Selectable(row.Name,selected)){if(selected)browseSelected.Remove(row.Item);else browseSelected.Add(row.Item);}
             ImGui.EndGroup();ImGui.EndDisabled();
             if(protectedItem){ImGui.SameLine();ImGui.TextDisabled("[Gear set]");if(ImGui.IsItemHovered())ImGui.SetTooltip(OrganizerGearProtectionLabel(row.Item));}

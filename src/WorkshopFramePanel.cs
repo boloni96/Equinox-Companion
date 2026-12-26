@@ -78,7 +78,7 @@ public sealed partial class Plugin
                 ImGui.TableSetupScrollFreeze(0,1);ImGui.TableHeadersRow();
                 foreach(var row in spareRows){
                     var key=row.Recipe.Normal;
-                    ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.TextUnformatted(row.Name);
+                    ImGui.TableNextRow();ImGui.TableNextColumn();DrawItemRowIcon(key);ImGui.TextUnformatted(row.Name);
                     if(ImGui.IsItemHovered())ImGui.SetTooltip(ExchangeItemName(row.Recipe.Frame)+" → "+ExchangeItemName(row.Recipe.Modified));
                     foreach(var value in new[]{row.Bags,row.Bound,row.Retainers,row.Chest,row.Frames}){ImGui.TableNextColumn();ImGui.TextUnformatted(value.ToString());}
                     ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);int count=spareSelection.GetValueOrDefault(key);

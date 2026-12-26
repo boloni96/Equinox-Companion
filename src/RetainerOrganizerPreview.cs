@@ -61,7 +61,7 @@ public sealed partial class Plugin
         if(pages>1){ImGui.BeginDisabled(organizePreviewPage==0);if(ImGui.SmallButton("Previous page"))organizePreviewPage--;ImGui.EndDisabled();ImGui.SameLine();ImGui.TextUnformatted($"{organizePreviewPage+1}/{pages}");ImGui.SameLine();ImGui.BeginDisabled(organizePreviewPage+1>=pages);if(ImGui.SmallButton("Next page"))organizePreviewPage++;ImGui.EndDisabled();}
         if(ImGui.BeginChild("OrganizerPreview",new(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-10)),true)){
             foreach(var row in organizePreview.Skip(organizePreviewPage*40).Take(40)){
-                DrawRetrievalIcon(row.Item);ImGui.TextUnformatted($"{retrievalCatalog?.Names.GetValueOrDefault(row.Item)??row.Item.ToString()}{(row.Hq?" HQ":"")} × {row.Quantity:N0}");
+                DrawItemRowIcon(row.Item,row.Hq);ImGui.TextUnformatted($"{retrievalCatalog?.Names.GetValueOrDefault(row.Item)??row.Item.ToString()}{(row.Hq?" HQ":"")} × {row.Quantity:N0}");
                 ImGui.TextDisabled(row.Merge?$"Merge stacks · {organizePreviewNames.GetValueOrDefault(row.From,"Retainer")}":$"{organizePreviewNames.GetValueOrDefault(row.From,"Retainer")} → {organizePreviewNames.GetValueOrDefault(row.To,"Retainer")}");
             }
         }ImGui.EndChild();

@@ -12,7 +12,7 @@ public sealed partial class Plugin
     private DateTimeOffset myInventoryRefresh;
     private ChestStack[] myInventoryStock=[];
     private readonly UiProjectionCache<(uint Id,string Name,int Quantity)[]> myInventoryRowsCache=new(250);
-    private string MyInventoryName(uint id)=>retrievalCatalog?.Names.GetValueOrDefault(id)??id.ToString();
+    private string MyInventoryName(uint id)=>retrievalCatalog?.Names.GetValueOrDefault(id)??SearchItemName(id);
     private bool MyInventoryMatches(uint id)=>MyInventoryName(id).Contains(myInventorySearch,StringComparison.OrdinalIgnoreCase)&&(myInventoryAllCategories||(myInventoryDestination==GlamourStorageDestination?GearCategoryMatches(id,myInventoryCategories,false):myInventoryCategories.Contains(OrganizeCategory(id))))&&(myInventoryDestination!=GlamourStorageDestination||(GearStorageItemAllowed(id)&&GearSourceAllowed(id)));
     private unsafe bool InventoryTradeFilterAllows(ChestStack stack,int filter)
     {
@@ -102,7 +102,7 @@ public sealed partial class Plugin
         DrawBagStorageActions(amounts);
         ImGui.EndDisabled();
         if(localStorageRunning&&ImGui.Button("Stop storage transfer"))StopChest("Stopped by you; an already-sent move may still complete.");
-        if(localStorageStatusShown)ImGui.TextWrapped(chestStatus);
+        if(localStorageStatusShown)DrawChestTransferStatus();
         if(organizeRunning&&ImGui.Button("Stop entrust"))StopOrganize("Stopped by you; an already-sent move may still complete.");
         if(organizeMoves.Length>0||organizeRunning)ImGui.TextWrapped(organizeStatus);
         ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);
@@ -114,7 +114,7 @@ public sealed partial class Plugin
                 while(clip.Step())for(var i=clip.DisplayStart;i<clip.DisplayEnd;i++){
                     var row=rows[i];ImGui.PushID((int)row.Id);ImGui.TableNextRow(ImGuiTableRowFlags.None,height);ImGui.TableNextColumn();
                     var protectedItem=OrganizerGearProtected(row.Id);ImGui.BeginDisabled(protectedItem);
-                    ImGui.BeginGroup();var selected=myInventorySelected.ContainsKey(row.Id);if(ImGui.Checkbox("##Selected",ref selected)){if(selected)myInventorySelected[row.Id]=row.Quantity;else myInventorySelected.Remove(row.Id);}ImGui.SameLine();DrawRetrievalIcon(row.Id);ImGui.TextUnformatted(row.Name);ImGui.EndGroup();ImGui.EndDisabled();
+                    ImGui.BeginGroup();var selected=myInventorySelected.ContainsKey(row.Id);if(ImGui.Checkbox("##Selected",ref selected)){if(selected)myInventorySelected[row.Id]=row.Quantity;else myInventorySelected.Remove(row.Id);}ImGui.SameLine();DrawItemRowIcon(row.Id,myInventoryQuality==RetrievalQuality.HqOnly);ImGui.TextUnformatted(row.Name);ImGui.EndGroup();ImGui.EndDisabled();
                     if(protectedItem){ImGui.SameLine();ImGui.TextDisabled("[Gear set]");if(ImGui.IsItemHovered())ImGui.SetTooltip(OrganizerGearProtectionLabel(row.Id));}
                     var pick=OrganizerHoverSelectionAction(protectedItem);if(pick>0)myInventorySelected.TryAdd(row.Id,row.Quantity);else if(pick<0)myInventorySelected.Remove(row.Id);
                     ImGui.TableNextColumn();ImGui.TextUnformatted(row.Quantity.ToString());ImGui.TableNextColumn();

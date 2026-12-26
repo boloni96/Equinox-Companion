@@ -16,7 +16,7 @@ public sealed partial class Plugin
     private void DrawRetrievalRecipeChoice()
     {
         if(retrievalRecipeChoice==0||retrievalCatalog==null||!retrievalCatalog.Recipes.TryGetValue(retrievalRecipeChoice,out var choices))return;
-        ImGui.TextWrapped("Recipe needed: "+retrievalCatalog.Names.GetValueOrDefault(retrievalRecipeChoice));
+        DrawItemLine(retrievalRecipeChoice,"Recipe needed: "+retrievalCatalog.Names.GetValueOrDefault(retrievalRecipeChoice));
         if(!ImGui.BeginCombo("##ResolveRecipe","Choose recipe…"))return;
         foreach(var r in choices)
         {
@@ -26,7 +26,14 @@ public sealed partial class Plugin
                 retrievalItems=retrievalItems.Select(e=>e.ItemId==retrievalRecipeChoice?e with{RecipeId=r.Id}:e).ToArray();
                 retrievalRecipeChoice=0;retrievalPreviewDirty=true;retrievalError="";
             }
-            if(ImGui.IsItemHovered())ImGui.SetTooltip(string.Join("\n",r.Ingredients.Select(i=>i.Quantity+" × "+i.Name)));
+            if(ImGui.IsItemHovered()){
+                ImGui.BeginTooltip();
+                foreach(var i in r.Ingredients){
+                    DrawItemRowIcon(i.ItemId,compact:true,preview:false);
+                    ImGui.TextUnformatted(i.Quantity+" × "+i.Name);
+                }
+                ImGui.EndTooltip();
+            }
         }
         ImGui.EndCombo();
     }

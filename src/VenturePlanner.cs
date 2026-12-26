@@ -120,6 +120,7 @@ public sealed partial class Plugin
             if(info!=null)
             {
                 string block=info.Block(row);
+                if(info.Item>0)DrawItemRowIcon(info.Item,compact:true);
                 ImGui.TextWrapped($"Lv{info.Level} {info.Name}"+(info.Item>0?$" ×{info.Yield(row)}":"")+(block==""?"":" · "+block));
                 cost+=(long)info.Cost*step.Runs;minutes+=(long)info.Duration(row.Level)*step.Runs;
             }
@@ -149,6 +150,7 @@ public sealed partial class Plugin
                     string block=task.Block(row);
                     string yield=task.Item==0?"":$" ×{task.Yield(row)}";
                     if(block!="")ImGui.PushStyleColor(ImGuiCol.Text,ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled]);
+                    if(task.Item>0)DrawItemRowIcon(task.Item,compact:true);
                     if(ImGui.Selectable($"Lv{task.Level} {task.Name}{yield} · {task.Cost} Venture(s) · {task.Duration(row.Level)}m {block}##{task.Id}") && ventureDraft.Count<100)
                         ventureDraft.Add(new(task.Id,1));
                     if(block!="")ImGui.PopStyleColor();
@@ -166,7 +168,7 @@ public sealed partial class Plugin
             {
                 if(!venturePrices.TryGetValue(info!.Item,out var price))continue;
                 long value=price.Median*info.Yield(row);
-                ImGui.TextWrapped($"{info.Name} · {value*n:N0} gil for {n} runs · {value/Math.Max(1,info.Cost):N0} per Venture · {value*60/Math.Max(1,info.Duration(row.Level)):N0} per hour");
+                DrawItemLine(info.Item,$"{info.Name} · {value*n:N0} gil for {n} runs · {value/Math.Max(1,info.Cost):N0} per Venture · {value*60/Math.Max(1,info.Duration(row.Level)):N0} per hour");
             }
             ImGui.TextDisabled("Gross estimates exclude fees, travel and random rewards.");
             ImGui.TreePop();
@@ -185,7 +187,7 @@ public sealed partial class Plugin
             if(task==null)continue;
             int runs=Math.Clamp((int)Math.Ceiling(x.Need/(double)Math.Max(1,task.Yield(row))),1,9999);
             if(ImGui.SmallButton($"+ {runs} runs##{x.Source}{x.ItemId}") && ventureDraft.Count<100)ventureDraft.Add(new(task.Id,runs));
-            ImGui.SameLine();ImGui.TextWrapped($"{x.Source} · {x.Need} × {task.Name}");
+            ImGui.SameLine();DrawItemLine(x.ItemId,$"{x.Source} · {x.Need} × {task.Name}");
             count++;
         }
         if(count==0)ImGui.TextWrapped("No matching shortages. Load Garden supplies or preview a crafting list in Organizer.");
@@ -213,7 +215,7 @@ public sealed partial class Plugin
             if(ImGui.SmallButton("Market##"+r.Id))OpenMarketSearch(SearchItemName(r.Id));
             ImGui.SameLine();
             var price=venturePrices.GetValueOrDefault(r.Id);
-            ImGui.TextWrapped($"{r.Qty} × {SearchItemName(r.Id)}"+(price==null?"":$" · {price.Median*r.Qty:N0} gil · {price.Sales} sales"));
+            DrawItemLine(r.Id,$"{r.Qty} × {SearchItemName(r.Id)}"+(price==null?"":$" · {price.Median*r.Qty:N0} gil · {price.Sales} sales"));
         }
     }
     private void VenturePriceButton(IEnumerable<uint> requested)

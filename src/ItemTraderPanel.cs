@@ -11,11 +11,10 @@ public sealed partial class Plugin
     private readonly HashSet<uint> itemTradeCategories=[];
     private readonly Dictionary<uint,string> itemTradeNames=[];
     private bool itemTradeSelectedOnly;
-    private readonly Dictionary<uint,uint> itemTradeIcons=[];
     private void RefreshItemTradePicker()
     {
-        itemTradeBags=ReadItemTradeBags();ItemTradePlan.RefreshSelection(itemTradeSelection,itemTradeBags);itemTradeNames.Clear();itemTradeIcons.Clear();
-        foreach(var id in itemTradeBags.Where(x=>x.Item>0).Select(x=>x.Item).Distinct()){itemTradeNames[id]=SearchItemName(id);itemTradeIcons[id]=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id)?.Icon??0;}
+        itemTradeBags=ReadItemTradeBags();ItemTradePlan.RefreshSelection(itemTradeSelection,itemTradeBags);itemTradeNames.Clear();
+        foreach(var id in itemTradeBags.Where(x=>x.Item>0).Select(x=>x.Item).Distinct()){itemTradeNames[id]=SearchItemName(id);}
         itemTradeBagRefresh=DateTimeOffset.UtcNow.AddSeconds(2);
     }
     private void LoadOrganizerTradeItems()
@@ -29,6 +28,16 @@ public sealed partial class Plugin
             missing+=wanted;
         }
         gilTradeNotice=$"Loaded {itemTradeSelection.Count} item/quality selections"+(missing>0?$" · {missing:N0} requested items unavailable or untradable":"")+". Review quantities before sending.";
+    }
+    private void DrawCurrentTradeItems()
+    {
+        if(!itemTrade.Running||itemTrade.Offer.Length==0)return;
+        ImGui.TextDisabled(itemTrade.Sending?"Sending":"Receiving");
+        foreach(var item in itemTrade.Offer){
+            var text=$"{item.Quantity:N0} × {SearchItemName(item.Item)}"+(item.Hq?" HQ":"");
+            SameLineIfFits(ImGui.CalcTextSize(text).X+ImGui.GetTextLineHeight()+ImGui.GetStyle().ItemInnerSpacing.X);
+            DrawItemLine(item.Item,text,item.Hq);
+        }
     }
     private void DrawItemTradePicker()
     {
@@ -57,9 +66,7 @@ public sealed partial class Plugin
             ImGui.TableSetupColumn("Item");ImGui.TableSetupColumn("Have");ImGui.TableSetupColumn("Send");ImGui.TableSetupScrollFreeze(0,1);ImGui.TableHeadersRow();
             foreach(var row in rows){ImGui.PushID(row.Key.Item+":"+row.Key.Hq);ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.BeginGroup();var selected=itemTradeSelection.ContainsKey(row.Key);
                 if(ImGui.Checkbox("##Selected",ref selected)){if(selected)itemTradeSelection[row.Key]=row.Count;else itemTradeSelection.Remove(row.Key);}ImGui.SameLine();
-                var iconSize=ImGui.GetTextLineHeight()+4;var iconId=itemTradeIcons.GetValueOrDefault(row.Key.Item);
-                var icon=iconId>0?Textures.GetFromGameIcon(iconId).GetWrapOrDefault():null;
-                if(icon!=null)ImGui.Image(icon.Handle,new System.Numerics.Vector2(iconSize));else ImGui.Dummy(new System.Numerics.Vector2(iconSize));ImGui.SameLine();
+                DrawItemRowIcon(row.Key.Item,row.Key.Hq);
                 ImGui.TextUnformatted(itemTradeNames.GetValueOrDefault(row.Key.Item,row.Key.Item.ToString())+(row.Key.Hq?" HQ":""));ImGui.EndGroup();
                 if(!TraderRunning&&ImGui.IsItemHovered()&&!ImGui.GetIO().WantTextInput){if(ImGui.GetIO().KeyShift&&!ImGui.GetIO().KeyAlt)itemTradeSelection.TryAdd(row.Key,row.Count);else if(ImGui.GetIO().KeyAlt&&!ImGui.GetIO().KeyShift)itemTradeSelection.Remove(row.Key);}
                 selected=itemTradeSelection.ContainsKey(row.Key);

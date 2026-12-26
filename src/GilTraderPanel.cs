@@ -122,6 +122,7 @@ public sealed partial class Plugin
             else ImGui.TextUnformatted($"Received {gilTrade.Done:N0} gil · {gilTrade.Trades} trades");
         }
         ImGui.TextWrapped(gilTradeNotice.Length > 0 ? gilTradeNotice : gilItemsMode ? itemTrade.Status : gilTrade.Status);
+        if(gilItemsMode)DrawCurrentTradeItems();
         if (ImGui.CollapsingHeader("Details")) DrawGilTradeDiagnostics();
     }
     private void DrawGilTradeDiagnostics()

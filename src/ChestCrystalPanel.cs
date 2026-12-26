@@ -4,13 +4,15 @@ public sealed partial class Plugin
 {
     private bool chestCrystals;
     private int chestCrystalFamily,chestCrystalElement,chestCrystalAmount=9999;
+    private (int Family,int Element) crystalIconFilter=(-1,-1);
+    private uint[] crystalIconIds=[];
     private void DrawChestSelection()
     {
         ImGui.SetNextItemWidth(-1);
         if(ImGui.BeginCombo("##ChestSelection",chestCrystals?"Crystals · no plan":retrievalName)){
             if(ImGui.Selectable("Crystals · no plan",chestCrystals))chestCrystals=true;
             if(ImGui.Selectable("Current list · "+retrievalName,!chestCrystals))chestCrystals=false;
-            foreach(var plan in config.RetrievalPresets.ToArray())if(ImGui.Selectable(plan.Name,!chestCrystals&&retrievalEditingPreset==plan.Name)){SelectRetrievalPreset(plan);chestCrystals=false;}
+            foreach(var plan in config.RetrievalPresets.ToArray()){DrawPlanIcons(plan);if(ImGui.Selectable(plan.Name,!chestCrystals&&retrievalEditingPreset==plan.Name)){SelectRetrievalPreset(plan);chestCrystals=false;}DrawRetrievalPresetContents(plan);}
             ImGui.EndCombo();
         }
         MarketHelp("Crystals works directly without a saved plan. Other lists use the current Organizer quantities and settings.");
@@ -22,6 +24,14 @@ public sealed partial class Plugin
             ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.Combo("##CrystalElement",ref chestCrystalElement,"All elements\0Fire\0Ice\0Wind\0Earth\0Lightning\0Water\0");
             ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);ImGui.InputInt("##CrystalQuantity",ref chestCrystalAmount,0,0);chestCrystalAmount=Math.Clamp(chestCrystalAmount,1,9999);MarketHelp("Withdraw this many more of each selected type, limited by stock and the 9,999 carrying cap.");
             ImGui.TableNextColumn();DrawChestKeepControl();ImGui.EndTable();
+        }
+        if(crystalIconFilter!=(chestCrystalFamily,chestCrystalElement)){
+            crystalIconFilter=(chestCrystalFamily,chestCrystalElement);
+            crystalIconIds=CrystalTransferSelection.Items(chestCrystalFamily,chestCrystalElement);
+        }
+        if(ImGui.TreeNode($"Selected crystals · {crystalIconIds.Length}###CrystalItemPreview")){
+            foreach(var item in crystalIconIds)DrawItemLine(item,SearchItemName(item));
+            ImGui.TreePop();
         }
         ImGui.TextDisabled("Withdraw: quantity each · Entrust: all above Keep");
     }

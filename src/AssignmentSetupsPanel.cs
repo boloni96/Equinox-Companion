@@ -70,7 +70,14 @@ public sealed partial class Plugin
             }
             if(proposal.Remaining.Length>0){
                 ImGui.TextWrapped("Incomplete proposal · some items still need homes.");
-                if(ImGui.IsItemHovered())ImGui.SetTooltip(string.Join("\n",proposal.Remaining.Select(x=>(retrievalCatalog?.Names.GetValueOrDefault(x.Item)??x.Item.ToString())+$" ×{x.Quantity:N0}")));
+                if(ImGui.IsItemHovered()){
+                    ImGui.BeginTooltip();
+                    foreach(var x in proposal.Remaining){
+                        DrawItemRowIcon(x.Item,compact:true,preview:false);
+                        ImGui.TextUnformatted(MyInventoryName(x.Item)+$" ×{x.Quantity:N0}");
+                    }
+                    ImGui.EndTooltip();
+                }
             }
             ImGui.BeginDisabled(busy||proposal.Suggestions.Length==0);
             if(ImGui.SmallButton(proposal.Remaining.Length>0?"Apply partial additions":"Apply suggested additions")){
