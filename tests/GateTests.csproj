@@ -35,6 +35,7 @@
 <ItemGroup><Compile Include="../src/WorkshopEstimate.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureRewardPolicy.cs" /><Compile Include="../src/QuestMovementPause.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/WorkshopArtisanBatch.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../src/BagStoragePicker.cs" /></ItemGroup>
 </Project>
 
 

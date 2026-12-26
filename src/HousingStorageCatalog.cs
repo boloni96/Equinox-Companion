@@ -2,7 +2,12 @@ namespace EquinoxCompanion;
 internal sealed record HousingStorageHome(string Id,string Label,bool Outside,SharedItemLocation[] Locations);
 internal static class HousingStorageCatalog
 {
-    internal static string HouseId(string key)=>key.StartsWith("house:")&&key.Split(':') is {Length:3} parts?parts[1]:"";
+    internal static string HouseId(string key)
+    {
+        if(!key.StartsWith("house:",StringComparison.Ordinal))return "";
+        var split=key.IndexOf(':',6);
+        return split>6 && key.IndexOf(':',split+1)<0?key[6..split]:"";
+    }
     internal static bool Inside(string key)=>uint.TryParse(key.Split(':').LastOrDefault(),out var type)&&type is >=25002 and <=25014 or >=27001 and <=27011;
     internal static string Section(string key)=>Inside(key)?"Inside":"Outside";
     internal static HousingStorageHome[] ForCharacter(SharedRoster? roster,IEnumerable<SyncEvent> observations,string contentId)

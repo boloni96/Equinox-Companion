@@ -38,11 +38,25 @@ public sealed partial class Plugin
         if(myInventoryCharacter==Player.ContentId)return;
         myInventoryCharacter=Player.ContentId;myInventorySelected.Clear();myInventoryStock=[];myInventoryRefresh=default;myInventoryDestination=StorageAutoRouting.AllRetainers;
     }
+    private void RefreshMyInventoryDisplay()
+    {
+        if(DateTimeOffset.UtcNow<myInventoryRefresh)return;
+        var started=System.Diagnostics.Stopwatch.GetTimestamp();
+        try{
+            var stock=ReadMyInventory();
+            if(!myInventoryStock.AsSpan().SequenceEqual(stock))myInventoryStock=stock;
+            if(myInventorySelected.Count>0){
+                var present=stock.Select(s=>s.Item).ToHashSet();
+                foreach(var id in myInventorySelected.Keys.Where(id=>!present.Contains(id)).ToArray())myInventorySelected.Remove(id);
+            }
+            myInventoryRefresh=DateTimeOffset.UtcNow.AddSeconds(1);
+        }
+        finally{RecordPerformanceElapsed("Organizer: bag contents",started);}
+    }
     private void DrawMyInventory()
     {
         if(!Player.IsLoaded){ImGui.TextDisabled("Log in to see your inventory.");return;}
         EnsureMyInventoryCharacter();
-        if(DateTimeOffset.UtcNow>=myInventoryRefresh){myInventoryStock=ReadMyInventory();myInventoryRefresh=DateTimeOffset.UtcNow.AddSeconds(1);myInventorySelected.Keys.Where(id=>!myInventoryStock.Any(s=>s.Item==id)).ToList().ForEach(id=>myInventorySelected.Remove(id));}
         ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);
         if(ImGui.BeginTable("MyInventoryFilters", 2, ImGuiTableFlags.SizingFixedFit)){
             ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.InputTextWithHint("##MyInventorySearch","Search my bags…",ref myInventorySearch,100);
@@ -53,8 +67,8 @@ public sealed partial class Plugin
             MarketHelp("Filters actual copies, including bound gear and collectibles. Entrust selected uses this filter too.");ImGui.EndTable();
         }
         if(myInventoryDestination==GlamourStorageDestination){DrawGearAppearancePicker(ref gearAppearance);if(ImGui.CollapsingHeader("Storage eligibility / source filters"+((gearStorageKind!=0||gearSourceGroup!=0||gearSourceSubgroup!=0||gearOrigin.Length>0)?" · active":"")))DrawGearSourcePicker(false);}
-        if(myInventoryRefresh==default){myInventoryStock=ReadMyInventory();myInventoryRefresh=DateTimeOffset.UtcNow.AddSeconds(1);}
-        var rowStamp=$"{myInventorySearch}|{myInventoryQuality}|{myInventoryAllCategories}|{string.Join(',',myInventoryCategories.Order())}|{myInventoryDestination}|{gearStorageKind}|{gearSourceGroup}|{gearSourceSubgroup}|{gearOrigin}";
+        RefreshMyInventoryDisplay();
+        var rowStamp=$"{myInventorySearch}|{myInventoryQuality}|{myInventoryAllCategories}|{string.Join(',',myInventoryCategories.Order())}|{myInventoryDestination}|{gearStorageKind}|{gearAppearance}|{gearSourceGroup}|{gearSourceSubgroup}|{gearOrigin}";
         var rows=myInventoryRowsCache.Get(myInventoryStock,rowStamp,Environment.TickCount64,()=>{
             var started=System.Diagnostics.Stopwatch.GetTimestamp();
             try{return myInventoryStock.Where(s=>RetainerRetrieval.AllowsQuality(s.Hq,myInventoryQuality)&&MyInventoryMatches(s.Item)).GroupBy(s=>s.Item).Select(g=>(Id:g.Key,Name:MyInventoryName(g.Key),Quantity:g.Sum(s=>s.Quantity))).OrderBy(x=>x.Name).ToArray();}

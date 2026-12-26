@@ -8,6 +8,10 @@ public sealed class DiscoveryReadIndex
     private int count;
     private readonly List<SyncEvent> garden=[];
     private readonly Dictionary<string,Dictionary<string,SyncEvent>> storage=[];
+    // Only one latest record per actor and housing page, including empty pages.
+    private readonly Dictionary<(string Actor,string Key),SyncEvent> housing=[];
+    public long HousingRevision {get;private set;}
+    public IEnumerable<SyncEvent> HousingStorage()=>housing.Values;
     public long GardenRevision {get;private set;}
     public IReadOnlyList<SyncEvent> GardenEvents=>garden;
     public IEnumerable<SyncEvent> AllStorage()=>storage.Values.SelectMany(rows=>rows.Values);
@@ -21,14 +25,20 @@ public sealed class DiscoveryReadIndex
     public void Refresh(IReadOnlyList<SyncEvent> rows)
     {
         if(!ReferenceEquals(source,rows)||rows.Count<count||(count>0&&!ReferenceEquals(rows[count-1],tail)))
-        {source=rows;count=0;tail=null;kinds.Clear();latest.Clear();empty.Clear();garden.Clear();storage.Clear();GardenRevision++;Revision++;}
+        {source=rows;count=0;tail=null;kinds.Clear();latest.Clear();empty.Clear();garden.Clear();storage.Clear();housing.Clear();HousingRevision++;GardenRevision++;Revision++;}
         for(;count<rows.Count;count++)
         {
             var e=rows[count];IndexedRecords++;Revision++;
             if(e.Kind.StartsWith("garden.",StringComparison.Ordinal)){garden.Add(e);GardenRevision++;}
             if(e.Storage is {} box){
                 if(!storage.TryGetValue(e.Actor.ContentId,out var boxes))storage[e.Actor.ContentId]=boxes=[];
-                if(!boxes.TryGetValue(box.Key,out var previous)||e.At>previous.At)boxes[box.Key]=e;
+                if(!boxes.TryGetValue(box.Key,out var previous)||e.At>previous.At){
+                    boxes[box.Key]=e;
+                    if(box.Key.StartsWith("house:",StringComparison.Ordinal)){
+                        housing[(e.Actor.ContentId,box.Key)]=e;
+                        HousingRevision++;
+                    }
+                }
             }
             if(!kinds.TryGetValue(e.Kind,out var group))kinds[e.Kind]=group=[];
             group.Add(e);

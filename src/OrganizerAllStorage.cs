@@ -18,7 +18,7 @@ public sealed partial class Plugin
         MarketHelp("Show matching items in one list with their storage location. Turn off to group by location. Search and filters still apply.");
     }
     private DateTimeOffset nextHousingStorageRead;
-    private readonly UiProjectionCache<HousingStorageHome[]> housingStorageHomesCache=new(1000);
+    private readonly UiProjectionCache<HousingStorageHome[]> housingStorageHomesCache=new(0);
     private void DrawAllStorage()
     {
         if(!Player.IsLoaded){ImGui.TextDisabled("Log in to browse this character's recorded storage.");return;}
@@ -29,7 +29,7 @@ public sealed partial class Plugin
             try{ObserveStorage(DateTimeOffset.UtcNow,housingOnly:true);}catch(Exception ex){housingStorageReadStatus="Housing read failed: "+ex.Message;}
         }
         var index=DiscoveryReads();
-        var homes=housingView?housingStorageHomesCache.Get(config.SharedRoster,$"{Player.ContentId}:{index.Revision}",Environment.TickCount64,()=>HousingStorageCatalog.ForCharacter(config.SharedRoster,index.AllStorage(),Player.ContentId.ToString(System.Globalization.CultureInfo.InvariantCulture))):[];
+        var homes=housingView?housingStorageHomesCache.Get(config.SharedRoster,$"{Player.ContentId}:{index.HousingRevision}",Environment.TickCount64,()=>HousingStorageCatalog.ForCharacter(config.SharedRoster,index.HousingStorage(),Player.ContentId.ToString(System.Globalization.CultureInfo.InvariantCulture))):[];
         var locations=allStorageCache.Get(config.SharedRoster,$"{Player.ContentId}:{index.Revision}:{retrievalInventoryView}",Environment.TickCount64,()=>{
             var own=index.StorageFor(Player.ContentId.ToString()).Where(e=>e.Storage!=null&&!e.Storage.Key.StartsWith("house:")&&LocalStoragePolicy.View(e.Storage.Key,retrievalInventoryView))
                 .Select(e=>new SharedItemLocation(e.Actor.ContentId,e.Actor.Name,e.Storage!.Key,e.Storage.Name,e.At,e.Storage.Items,e.Storage.Stacks));

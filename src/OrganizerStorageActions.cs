@@ -3,8 +3,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private bool organizerOpenArmoire,organizerOpenChest;
-    private string bagStorageDestination="";
-    private readonly UiProjectionCache<SharedItemLocation[]> bagStorageDestinations=new(1000);
+    private readonly BagStoragePicker bagStoragePicker=new();
     private StorageWithdrawalPage[] SelectedStoragePages(SharedItemLocation[] locations)
     {
         var groups=allStorageRowsCache.Get(locations,$"{allStorageSearch}:{allStorageFilter}:{allStorageAllCategories}:{string.Join(',',allStorageCategories.Order())}",Environment.TickCount64,()=>locations.Select(e=>(e,VisibleStorageStacks(e).ToArray())).ToArray());
@@ -53,28 +52,41 @@ public sealed partial class Plugin
         else if(retrievalInventoryView==7)ImGui.TextWrapped("Use Armoire tools for supported transfers. Restore individual dresser items through the game's dresser menu.");
         else if(retrievalInventoryView==4)ImGui.TextWrapped("Transfers use the current estate's storeroom. Placed furnishings and fixtures must be removed through the game's housing menu first.");
     }
+    private BagStorageChoice[] ReadBagStorageChoices()
+    {
+        var started=System.Diagnostics.Stopwatch.GetTimestamp();
+        try{
+            return BagStoragePicker.Build(DiscoveryReads(),config.SharedRoster,
+                Player.ContentId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        finally{RecordPerformanceElapsed("Organizer: saddlebag and housing destinations",started);}
+    }
     private void DrawBagStorageActions(IReadOnlyDictionary<uint,int> amounts)
     {
-        var index=DiscoveryReads();var actor=Player.ContentId.ToString();
-        var destinations=bagStorageDestinations.Get(config.SharedRoster,$"{actor}:{index.Revision}",Environment.TickCount64,()=>{
-            var bags=index.StorageFor(actor).Where(e=>e.Storage!=null&&TryLocalStorageKey(e.Storage.Key,out var t)&&LocalStoragePolicy.Saddle(t))
-                .Select(e=>new SharedItemLocation(e.Actor.ContentId,e.Actor.Name,e.Storage!.Key,e.Storage.Name,e.At,e.Storage.Items,e.Storage.Stacks));
-            var houses=HousingStorageCatalog.ForCharacter(config.SharedRoster,index.AllStorage(),actor).SelectMany(h=>h.Locations)
-                .Where(e=>TryLocalStorageKey(e.Key,out var t)&&LocalStoragePolicy.Storeroom(t));
-            return bags.Concat(houses).DistinctBy(e=>e.Key).OrderBy(e=>e.Name).ToArray();
-        });
+        bagStoragePicker.SetOwner(Player.ContentId);
         ImGui.Separator();ImGui.SetNextItemWidth(-1);
-        if(ImGui.BeginCombo("##BagStorageDestination",destinations.FirstOrDefault(e=>e.Key==bagStorageDestination)?.Name??"Choose saddlebag / housing storeroom…")){
-            foreach(var e in destinations)if(ImGui.Selectable(e.Name+"##"+e.Key,e.Key==bagStorageDestination))bagStorageDestination=e.Key;
-            ImGui.EndCombo();
+        var open=ImGui.BeginCombo("##BagStorageDestination",bagStoragePicker.Selected?.Name??"Choose saddlebag / housing storeroom…");
+        try{
+            var destinations=bagStoragePicker.Options(open,ReadBagStorageChoices);
+            if(open){
+                if(destinations.Length==0)ImGui.TextWrapped("Open a saddlebag or housing storeroom to record it, then reopen this list.");
+                foreach(var e in destinations)
+                    if(ImGui.Selectable(e.Name+"##"+e.Key,e.Key==bagStoragePicker.Selected?.Key))bagStoragePicker.Select(e);
+            }
+        }finally{if(open)ImGui.EndCombo();}
+        ImGui.BeginDisabled(amounts.Count==0||bagStoragePicker.Selected==null||OrganizerSelectionBusy);
+        if(ImGui.SmallButton("Entrust to selected storage")){
+            RetrievalTry(()=>{
+                var key=bagStoragePicker.Recheck(Player.ContentId,ReadBagStorageChoices);
+                if(key==null)throw new InvalidOperationException("Storage destination changed. Choose a destination again.");
+                StartLocalStorage(key,true);
+            });
         }
-        ImGui.BeginDisabled(amounts.Count==0||!destinations.Any(e=>e.Key==bagStorageDestination)||OrganizerSelectionBusy);
-        if(ImGui.SmallButton("Entrust to selected storage"))RetrievalTry(()=>StartLocalStorage(bagStorageDestination,true));ImGui.EndDisabled();
+        ImGui.EndDisabled();
         MarketHelp("Open the selected saddlebag or estate storeroom in game first. Deposits whole selected stacks from inventory. Indoor/outdoor furnishing eligibility and estate permissions are checked before moving.");
         ImGui.SameLine();ImGui.BeginDisabled(amounts.Count==0||OrganizerSelectionBusy);
         if(ImGui.SmallButton("Prepare trade"))RetrievalTry(()=>PrepareInventoryTrade(amounts));ImGui.EndDisabled();
         MarketHelp("Load matching tradable bag copies into Gil & Item Trader for review. Does not start a trade or send anything.");
-        if(destinations.Length==0)ImGui.TextWrapped("Open a saddlebag or housing storeroom to record it as a destination.");
     }
     private void PrepareInventoryTrade(IReadOnlyDictionary<uint,int> amounts)
     {

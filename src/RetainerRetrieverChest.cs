@@ -48,10 +48,13 @@ public sealed partial class Plugin
     {
         var manager=InventoryManager.Instance();if(manager==null)throw new InvalidOperationException("Inventory unavailable.");
         var c=manager->GetInventoryContainer((InventoryType)type);if(c==null||!c->IsLoaded||c->Items==null||c->Size is <=0 or >200)throw new InvalidOperationException("Waiting for chest inventory. Open the selected tab and try again.");
-        var rows=new List<ChestStack>();for(var i=0;i<c->Size;i++){
-            var s=c->Items[i];var item=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(s.ItemId);
-            rows.Add(CrystalStorage.Normalize(new(type,i,s.ItemId,s.Quantity,(s.Flags&InventoryItem.ItemFlags.HighQuality)!=0,item.HasValue?(int)item.Value.StackSize:0,item.HasValue&&!item.Value.IsUntradable&&s.SpiritbondOrCollectability==0)));
-        }return rows.ToArray();
+        var items=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>();
+        var rows=new ChestStack[c->Size];
+        for(var i=0;i<rows.Length;i++){
+            var s=c->Items[i];var item=items.GetRowOrDefault(s.ItemId);
+            rows[i]=CrystalStorage.Normalize(new(type,i,s.ItemId,s.Quantity,(s.Flags&InventoryItem.ItemFlags.HighQuality)!=0,item.HasValue?(int)item.Value.StackSize:0,item.HasValue&&!item.Value.IsUntradable&&s.SpiritbondOrCollectability==0));
+        }
+        return rows;
     }
     private DateTimeOffset chestTabRetryAt, chestTabMissingSince;
     private unsafe AtkComponentRadioButton* ChestPageButton(uint page)
