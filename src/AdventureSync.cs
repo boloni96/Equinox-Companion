@@ -2,7 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 namespace EquinoxCompanion;
-public sealed record AdventureTask(string Id,string Label,string Group,bool Done,bool CanCheck,string Status="",bool ServerConfirmed=false,AdventureTaskRule? Rule=null);
+public sealed record AdventureTask(string Id,string Label,string Group,bool Done,bool CanCheck,string Status="",bool ServerConfirmed=false,AdventureTaskRule? Rule=null,string RewardState="");
 public sealed record AdventureTaskRule(string Kind="",string HouseId="",int Batch=0,int Bed=0,string Cid="",uint[]? Quests=null,string RetainerId="",string[]? Jobs=null,int Stage=0,string Phase="",string PlanAt="",GardenPlanDefinition? PlanTemplate=null,string ReadyAfter="",int PhysicalPatch=0,string[]? DependsOn=null,uint ItemId=0,string Eid="",string Start="",string End="");
 public sealed record AdventurePortrait(string Id,string Hash);
 public sealed record AdventureStop(string Title,string Subtitle,string HouseId,int Batch,AdventureTask[] Tasks,string World="",string[]? CharacterIds=null,AdventurePortrait[]? Portraits=null);
@@ -79,8 +79,8 @@ public static class AdventurePolicy
    {
     var x=s.Tasks[j];var y=t.Tasks[j];
     if(x.Id!=y.Id || x.Done!=y.Done || x.CanCheck!=y.CanCheck || x.ServerConfirmed!=y.ServerConfirmed ||
-       x.Status!=y.Status || x.Label!=y.Label || x.Group!=y.Group ||
-       x.Rule?.Kind!=y.Rule?.Kind || x.Rule?.Cid!=y.Rule?.Cid)return false;
+       x.Status!=y.Status || x.RewardState!=y.RewardState || x.Label!=y.Label || x.Group!=y.Group ||
+       x.Rule?.Kind!=y.Rule?.Kind || x.Rule?.Cid!=y.Rule?.Cid || x.Rule?.ItemId!=y.Rule?.ItemId)return false;
    }
   }
   return true;

@@ -197,7 +197,7 @@ public sealed partial class Plugin
  }
  private static string AdventureTaskHint(AdventureTask task)=>task.Rule?.Kind switch {
   "event"=>"Complete event activity.",
-  "reward"=>"Collect reward.",
+  "reward"=>AdventureTaskPresentation.RewardHint(task),
   _=>""
  };
  private void DrawAdventureTaskList(AdventureBoard board,AdventureStop stop,AdventureTask[] tasks)=>MeasureWork("Adventure: task list",()=>DrawAdventureTaskListMeasured(board,stop,tasks));
@@ -210,7 +210,12 @@ public sealed partial class Plugin
      ImGui.BeginDisabled(!AdventurePolicy.CanEdit(task)||(board.Protocol<2&&pending is not null)||AdventureSaving||!adventureFresh);
      if(ImGui.Checkbox("##done",ref check))AdventureAction(board,task:task,value:check);ImGui.EndDisabled();
      var hover=ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled);ImGui.SameLine();
-     ImGui.TextWrapped(label);
+     if(task.Rule is {Kind:"reward",ItemId:>0} reward){
+      DrawItemRowIcon(reward.ItemId,compact:true,preview:false);
+      hover|=ImGui.IsItemHovered();
+     }
+     var rewardLabel=AdventureTaskPresentation.RewardLabel(task);
+     ImGui.TextWrapped(rewardLabel.Length>0?label+" · "+rewardLabel:label);
      var gardenLink=AdventureGardenNavigation.TaskTarget(task,stop);
      if(ImGui.IsItemClicked()){if(gardenLink is {} clicked)adventureOpenBed=clicked;else ImGui.SetClipboardText(label);}
      if(hover||ImGui.IsItemHovered()){ImGui.BeginTooltip();ImGui.PushTextWrapPos(ImGui.GetFontSize()*32);ImGui.TextUnformatted((gardenLink is {} link?link.Bed>0?"Click to open this bed’s batch.\n":"Click to open this batch.\n":"Click to copy this label.\n")+(AdventureTaskHint(task) is {Length:>0} hint?hint+"\n":"")+(AdventureTaskPresentation.Split(task.Label,task.Rule?.Kind).Details is {Length:>0} details?details+"\n":"")+(task.Status.Length>0?DisplayTime.InText(task.Status):task.Done?"Completion recorded in the Journal":"Waiting for completion")+(task.ServerConfirmed?"\nConfirmed automatically from game records. This check cannot be removed manually.":!task.CanCheck?"\nThis task updates automatically.":"\nManual completion can be changed here."));ImGui.PopTextWrapPos();ImGui.EndTooltip();}

@@ -45,6 +45,11 @@ public sealed partial class Plugin
             var freshBagSnapshot=Player.ContentId==storageRefreshCharacter&&StorageCaptureGate.FreshSnapshotRequested(key,last?.At??default,storageRefreshRequestedAt);
             // Compare unchanged containers without allocating two JSON documents.
             if(!freshBagSnapshot && last?.Storage is {} previous && last.Actor == actor && now-last.At < StorageCaptureGate.RefreshInterval(key) && StorageObservationEquality.Same(previous, details)) return;
+            // A newly held item can precede its learned collection flag by a full scan cycle.
+            // Reuse the existing priority reader on gain or removal. Never use the item here.
+            if((key is "bag:0" or "bag:1" or "bag:2" or "bag:3")&&adventureFresh&&adventureBoards.Length>0&&
+                CurrentSharedCharacter() is {} owner&&owner.ContentId==actor.ContentId)
+                AdventureTaskPresentation.QueueRewardChanges(adventureBoards,owner.Id,last?.Storage?.Items??[],ids,keyboundCollectionRefreshItems);
             if(chestPending==null && fleetRun?.Step!=FleetStep.Collected && SubmarineSales.Relevant(key)){
                 if(key.StartsWith("bag:"))voyageBagsChanged=true;
                 else if(stacks!=null && config.VoyageStock.ContainsKey(key) &&
