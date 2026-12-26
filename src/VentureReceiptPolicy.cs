@@ -300,7 +300,7 @@ internal static class VentureReceiptPolicy
         if(before.Storage==null || !tab.Any(x=>x.At>failed+60))return null;
         var added=stock.Items.Except(before.Storage.Items).ToArray();
         if(added.Length!=1 || Slots(stock) is not {} slots)return null;
-        var matches=slots.Where(x=>x.Value==added[0]).ToArray();
+        var matches=slots.Where(x=>x.Value.Item==added[0]).ToArray();
         if(matches.Length!=1 || !StableAddition(tab,added[0],matches[0].Key,failed-36,failed-15) ||
             views.Any(x=>x.Storage.Key!=stock.Key && x.Storage.Items.Contains(added[0])))return null;
         return new(added[0],"",failed,bag,matches[0].Key,true);
@@ -419,18 +419,25 @@ internal static class VentureReceiptPolicy
     }
 
     // Storage reports count slots from one. The live inventory counts from zero.
-    private static Dictionary<int,uint>? Slots(StorageDetails storage)
+    private readonly record struct ObservedSlot(uint Item,int Quantity,bool Hq,bool? Bound,bool? Tradable);
+    private static Dictionary<int,ObservedSlot>? Slots(StorageDetails storage)
     {
         if(storage.Stacks==null)return null;
-        var slots=new Dictionary<int,uint>();
+        bool bag=storage.Key is "bag:0" or "bag:1" or "bag:2" or "bag:3";
+        var slots=new Dictionary<int,ObservedSlot>();
         foreach(var stack in storage.Stacks)
         {
-            if(stack.ItemId==0 || stack.Positions is not {Length:>0} positions ||
-               positions.Length!=stack.Quantity)return null;
+            if(stack.ItemId==0 || stack.Positions is not {Length:>0} positions)return null;
+            long total=0;
             foreach(var p in positions)
-                if(p.Quantity!=1 || p.Slot is <1 or >100 || !slots.TryAdd(p.Slot-1,stack.ItemId))return null;
+            {
+                if(p.Quantity<=0 || !bag && p.Quantity!=1 || p.Slot<1 || p.Slot>(bag?35:100) ||
+                    !slots.TryAdd(p.Slot-1,new(stack.ItemId,p.Quantity,stack.Hq,p.Bound,p.Tradable)))return null;
+                total+=p.Quantity;
+            }
+            if(total!=stack.Quantity)return null;
         }
-        return storage.Items.ToHashSet().SetEquals(slots.Values)?slots:null;
+        return storage.Items.ToHashSet().SetEquals(slots.Values.Select(x=>x.Item))?slots:null;
     }
 
     // A return log alone cannot authorize delivery. Prove a unique addition to an empty
@@ -444,28 +451,29 @@ internal static class VentureReceiptPolicy
         if(index<=0 || ordered[index].At>latest)return false;
         var prior=ordered[index-1];
         if(prior.At>=ordered[index].At || earliest-prior.At>2100 || Slots(prior.Storage) is not {} before ||
-            before.ContainsKey(slot) || before.ContainsValue(item))return false;
+            before.ContainsKey(slot) || before.Values.Any(p=>p.Item==item))return false;
         for(int i=index;i<ordered.Length;i++)
         {
             var storage=ordered[i].Storage;
-            if(storage.Stacks==null)return false;
+            if(storage.Key!=prior.Storage.Key || storage.Stacks==null)return false;
             var matches=storage.Stacks.Where(s=>s.ItemId==item).ToArray();
             if(matches.Length!=1 || matches[0] is not {Quantity:1,Hq:false,Bound:false,Positions:[var position]} ||
                 position.Slot!=slot+1 || position.Quantity!=1 || position.Bound!=false)return false;
-            if(i!=index)continue;
-            if(Slots(storage) is not {} after || after.Count!=before.Count+1 ||
-                before.Any(kv=>after.GetValueOrDefault(kv.Key)!=kv.Value))return false;
+            if(Slots(storage) is not {} after)return false;
+            if(i==index && (after.Count!=before.Count+1 ||
+                before.Any(kv=>after.GetValueOrDefault(kv.Key)!=kv.Value)))return false;
         }
         return true;
     }
 
     internal static SupplyStamp[] RecoverRewards(string owner,string name,VentureRetainer[] rows,
         VentureLog[] history,SyncEvent[] observations,Dictionary<(int Bag,int Slot),uint> live,
-        long through,long now,string quickName)
+        long through,long now,string quickName,long? bagThrough=null)
     {
         if(string.IsNullOrEmpty(owner) || string.IsNullOrEmpty(name))return [];
+        long earliest=Math.Min(through,bagThrough??through);
         var returns=history.Where(x=>x.Character==name && x.Quantity==1 && x.Item>0 &&
-            x.At>through && x.At>=now-RecoverySeconds && x.At<=now-15).GroupBy(x=>x.Item).ToArray();
+            x.At>earliest && x.At>=now-RecoverySeconds && x.At<=now-15).GroupBy(x=>x.Item).ToArray();
         var result=new List<SupplyStamp>();
         if(returns.Length==0)return [];
         var snapshots=observations.Where(e=>e.Kind=="storage.observed" && e.Actor.ContentId==owner &&
@@ -481,10 +489,13 @@ internal static class VentureReceiptPolicy
             var matches=live.Where(kv=>kv.Value==reward.Item).ToArray();
             if(matches.Length!=1)continue;
             var (bag,slot)=matches[0].Key;
-            if(bag is not (>=3200 and <=3203 or >=3205 and <=3209 or 3300 or 3500))continue;
+            bool inventory=bag is >=0 and <=3;
+            if(!inventory && bag is not (>=3200 and <=3203 or >=3205 and <=3209 or 3300 or 3500))continue;
+            if(reward.At<=(inventory?(bagThrough??through):through))continue;
             var key="bag:"+bag;
             var views=snapshots[key].Select(x=>(At:x.At.ToUnixTimeSeconds(),Storage:x.Storage!));
-            if(!StableAddition(views,reward.Item,slot,reward.At-2,reward.At+12))continue;
+            // A bag update may precede the recorded acknowledgement by a few seconds.
+            if(!StableAddition(views,reward.Item,slot,reward.At-(inventory?5:2),reward.At+12))continue;
             // Any evidence of a competing or moved copy in bags, equipment or another
             // Armoury tab during this interval disqualifies the inferred receipt.
             if(snapshots.Any(g=>g.Key!=key && g.Key.StartsWith("bag:",StringComparison.Ordinal) &&

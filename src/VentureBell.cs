@@ -160,7 +160,7 @@ public sealed partial class Plugin
     }
     private bool RecordVentureLoot(VRun run,DateTimeOffset now)
     {
-        var after=SupplySlots();
+        var after=VentureInventorySettled()?SupplySlots():null;
         // The task state can update before the item reaches inventory. Stay on this
         // retainer for a bounded read-only retry. Never repeat the collection click.
         if(now-run.Started<TimeSpan.FromSeconds(3) && run.BeforeLoot is {} before &&
@@ -425,7 +425,18 @@ public sealed partial class Plugin
             if(row.Task!=0)
             {
                 if(row.Return>stamp || row.Return<=0){run.Go(VStage.Close,now);return;}
-                if(VentureChoice(2385))run.Go(VStage.Report,now);
+                // Opening the result can put the reward in a bag before the
+                // report is visible. Bind the pre-click view to this return.
+                var before=VentureInventorySettled()?SupplySlots():null;
+                if(before==null && now-run.Started<TimeSpan.FromSeconds(3)){
+                    ventureStatus=run.Row.Name+" · waiting for inventory before collection";
+                    run.Next=now.AddMilliseconds(200);
+                    return;
+                }
+                if(VentureChoice(2385)){
+                    run.BeforeLoot=before;
+                    run.Go(VStage.Report,now);
+                }
             }
             else if(run.Task==null)run.Go(VStage.Close,now);
             else if(active->VentureId==0 && (VentureChoice(2386)||VentureChoice(2387)))run.Go(VStage.Category,now);
@@ -444,7 +455,6 @@ public sealed partial class Plugin
                 if(item!=0&&count>0)rewards.Add((item,count));
             }
             run.Rewards=rewards.ToArray();
-            run.BeforeLoot=SupplySlots();
             bool same=run.Task!=null && run.Task.Id==run.Row.Task && VentureTokens()>=run.Task.Cost && !run.Gear.Jobs.ContainsKey(run.Row.Id);
             if(!VentureClick(&result->AtkUnitBase,same?result->ReassignButton:result->ConfirmButton))return;
             run.Go(same?VStage.Ask:VStage.Category,now);return;

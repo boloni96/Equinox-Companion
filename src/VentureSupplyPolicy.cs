@@ -163,6 +163,9 @@ public sealed class VentureSupplies
     public Dictionary<string,List<QuickReturn>> QuickReturns {get;set;}=[];
     public Dictionary<string,List<SupplyStamp>> Loot {get;set;}=[];
     public Dictionary<string,long> RewardHistoryThrough {get;set;}=[];
+    // Previous versions only checked the Armoury Chest. Keep its progress
+    // separate so old bag returns can still be verified against live stock.
+    public Dictionary<string,long> RewardBagHistoryThrough {get;set;}=[];
     public HashSet<string> Review {get;set;}=[];
     public Dictionary<string,string> ReviewDetails {get;set;}=[];
     public HashSet<string> VendorReviews {get;set;}=[];
@@ -182,7 +185,8 @@ public sealed class VentureSupplies
         ReviewedSingleClassDefaults=ReviewedSingleClassDefaults, HeldStarters=new(HeldStarters),
         Timings=new(Timings), Ledger=Ledger.ToDictionary(x=>x.Key,x=>new List<SupplyRecord>(x.Value)),
         QuickReturns=QuickReturns.ToDictionary(x=>x.Key,x=>new List<QuickReturn>(x.Value)),
-        RewardHistoryThrough=new(RewardHistoryThrough), Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
+        RewardHistoryThrough=new(RewardHistoryThrough), RewardBagHistoryThrough=new(RewardBagHistoryThrough),
+        Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
         ReviewDetails=new(ReviewDetails), VendorReviews=new(VendorReviews), PendingFits=new(PendingFits),
         PendingPurchases=new(PendingPurchases), PendingStarters=new(PendingStarters),
         VentureQuestNeeded=new(VentureQuestNeeded),

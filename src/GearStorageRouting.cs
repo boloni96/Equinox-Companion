@@ -13,11 +13,13 @@ public sealed partial class Plugin
 {
     private const ulong GlamourStorageDestination=ulong.MaxValue-2;
     private string gearReceiptStatus="";
-    private bool gearRouting,gearFromRetainers,gearMoveOwned,gearLookupOwned,gearSkipDyed=true;
+    private bool gearRouting,gearFromRetainers,gearLookupOwned,gearSkipDyed=true;
+    private string gearWalkRun="";
+    private bool GearWalking=>gearWalkRun.Length>0 && gearWalkRun==independentNavigationRun;
     private bool gearContextSent,gearConfirmationSent,gearPausePrepared,gearDresserTransitionObserved;
     private bool gearDresserCheckSent;
     private uint gearDresserDialogId;
-    private int gearPhase,gearStored,gearSkipped,gearRechecks,gearOpenRetries,gearReserve=2;
+    private int gearPhase,gearStored,gearSkipped,gearFull,gearRechecks,gearOpenRetries,gearReserve=2;
     private ulong gearCharacter;
     private uint gearWorld,gearTerritory;
     private DateTimeOffset gearNext,gearDeadline,gearInteractAt,gearDresserSelectionAt;
@@ -51,10 +53,11 @@ public sealed partial class Plugin
         if(!ImGui.BeginPopup("GearStorageOptions"))return;
         ImGui.BeginDisabled(gearRouting||armoireRunning);
         ImGui.TextWrapped("Item filters are shown beside the item list. Storage options apply to each selected copy.");
+        DrawDresserUsage(Player.ContentId);
         if(ImGui.Checkbox("Skip dyed gear",ref gearSkipDyed)){config.StorageGearSkipDyed=gearSkipDyed;SaveConfiguration();}
         ImGui.TextWrapped("Armoire first when eligible; otherwise glamour dresser. Dyed gear never goes into the armoire. Turning this filter off permits individual dresser storage only; outfit conversion remains protected.");
         ImGui.SetNextItemWidth(110);if(ImGui.SliderInt("Leave bag slots free",ref gearReserve,1,10)){config.StorageGearReserve=gearReserve;SaveConfiguration();}
-        ImGui.TextWrapped("Uses your selected items and quality/tradability filters. Stores one missing copy of each selected item. Existing storage copies, equipped gear, materia and damaged gear are protected. Saved Keep exclusions in Armoire options apply here too. Retainer deliveries require a bell and dresser in this room; movement between them uses Lifestream.");
+        ImGui.TextWrapped("Stores one missing copy per selected item using your quality and trade filters. Existing storage copies, equipped gear, materia, damaged gear and Keep exclusions stay protected. Navigator walks to the dresser. Retainer deliveries also need a summoning bell in the same room.");
         ImGui.TextWrapped("Dresser storage confirms Store as Glamour for the selected copy. Removing it later binds it to you.");
         ImGui.EndDisabled();ImGui.EndPopup();
     }
@@ -70,15 +73,21 @@ public sealed partial class Plugin
         var ids=selected.Distinct().Where(id=>id>0&&!OrganizerGearProtected(id)&&GearStorageItemAllowed(id)&&!ArmoireExclusions().Contains(id)&&!protectedItems.Contains(id)&&(!fromRetainers||GearCategoryMatches(id,gearCategories))&&GearSourceAllowed(id)).ToArray();
         if(respectPlan&&retrievalEntrust is {} plan)foreach(var id in ids)gearKeep[id]=Math.Max(plan.Keep.GetValueOrDefault(id),plan.CategoryKeep.GetValueOrDefault(OrganizeCategory(id)));
         if(ids.Length==0)throw new InvalidOperationException("Select gear using the existing inventory, retainer or plan selection first.");
-        if(GearObject(false)==null||fromRetainers&&GearObject(true)==null)throw new InvalidOperationException("Use an inn room with a glamour dresser and summoning bell loaded nearby.");
+        if(GearObject(false)==null)throw new InvalidOperationException("Enter a room with a glamour dresser nearby.");
+        if(fromRetainers&&GearObject(true)==null)throw new InvalidOperationException("Retainer storage needs a summoning bell and dresser in the same room.");
         gearCharacter=Player.ContentId;gearWorld=Player.CurrentWorld.RowId;gearTerritory=Client.TerritoryType;
-        gearFromRetainers=fromRetainers;gearQuality=quality;gearTradeFilter=tradeFilter;gearStored=gearSkipped=0;gearCopy=null;
+        gearFromRetainers=fromRetainers;gearQuality=quality;gearTradeFilter=tradeFilter;gearStored=gearSkipped=gearFull=0;gearCopy=null;gearItem=0;gearDestination=GearStorageDestination.Skip;
         gearContextSent=gearConfirmationSent=gearDresserCheckSent=false;gearDresserDialogId=0;
         gearSelection.Clear();gearSelection.UnionWith(ids);gearRemaining.Clear();foreach(var id in ids)gearRemaining.Enqueue(id);gearDeliveries.Clear();gearBatch=[];
-        gearPause=new(new SellerAutoRetainerPort());gearPausePrepared=false;gearRouting=true;gearNext=default;gearMoveOwned=gearLookupOwned=false;GearPhase(0,"Opening dresser / checking destinations");
+        gearPause=new(new SellerAutoRetainerPort());gearPausePrepared=false;gearRouting=true;gearNext=default;gearWalkRun="";gearLookupOwned=false;GearPhase(0,"Opening dresser / checking destinations");
     }
     private void GearPhase(int phase,string status){gearReceiptStatus="";gearDresserTransitionObserved=false;gearDresserCategoriesChecked.Clear();gearDresserPreviousCategory=-1;gearDresserCategoryChangedAt=default;gearPhase=phase;gearRechecks=gearOpenRetries=0;gearDeadline=DateTimeOffset.UtcNow.AddSeconds(30);gearInteractAt=default;gearStatus=status+(gearCopy is {} copy?" · "+SearchItemName(copy.Item):"");StorageTrace("gear","step",gearCopy?.Item??0,gearStatus);}
     private void GearSkip(uint item,string reason){gearSkipped++;gearStatus="Skipped "+SearchItemName(item)+" · "+reason;StorageTrace("gear","skipped",item,reason);}
+    private void GearKeepFull(uint item)
+    {
+        gearFull++;
+        GearSkip(item,"Glamour Dresser full · kept in place");
+    }
     private unsafe void StopGearStorage(string reason)
     {
         if(!gearRouting)return;
@@ -87,10 +96,11 @@ public sealed partial class Plugin
         if(ventureStorageSelection!=null){ventureStorageSelection=null;previewRefresh=0;}
         if(retrievalRun.Running)retrievalRun.Stop("Gear storage route stopped.");
         retrievalPort.GearFilter=false;gearPause?.Release(DateTimeOffset.UtcNow);
-        if(gearMoveOwned){try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch(Exception e){Log.Warning(e,"Could not stop gear storage movement");}gearMoveOwned=false;}
+        ReleaseGearWalk("Gear storage ended");
         if(gearLookupOwned){var a=AgentCabinetWithdraw.Instance();if(a!=null&&a->IsAgentActive())a->Hide();gearLookupOwned=false;}
         if(gearCopy is {} copy){var a=AgentInventoryContext.Instance();if(a!=null&&(uint)a->TargetInventoryId==copy.Container&&a->TargetInventorySlotId==copy.Slot)CloseSellerAddon("ContextMenu");}
-        gearStatus=$"{reason} · {gearStored} stored · {gearSkipped} skipped. Any undelivered gear stays in bags / Armoury Chest.";
+        var full=gearFull>0?$" · {gearFull} kept because the Glamour Dresser is full":"";
+        gearStatus=$"{reason} · {gearStored} stored · {gearSkipped} skipped{full}. Undelivered gear stays in place.";
         gearRemaining.Clear();gearDeliveries.Clear();gearCopy=null;retrievalRefreshPending=true;myInventoryRefresh=default;
     }
     private Dalamud.Game.ClientState.Objects.Types.IGameObject? GearObject(bool bell)
@@ -99,9 +109,18 @@ public sealed partial class Plugin
         var name=bell?"summoning bell":"glamour dresser";
         return Objects.Where(o=>o.IsTargetable&&o.ObjectKind==Dalamud.Game.ClientState.Objects.Enums.ObjectKind.EventObj&&Vector3.Distance(o.Position,player.Position)<60&&string.Equals(DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>(Dalamud.Game.ClientLanguage.English).GetRowOrDefault(o.BaseId)?.Singular.ToString(),name,StringComparison.OrdinalIgnoreCase)).OrderBy(o=>Vector3.DistanceSquared(o.Position,player.Position)).FirstOrDefault();
     }
+    private void ReleaseGearWalk(string reason)
+    {
+        if(GearWalking)StopIndependentWalk(reason);
+        gearWalkRun="";
+    }
     private unsafe bool GearOpen(bool bell,DateTimeOffset now)
     {
-        if(bell?RetainerToolsContext()&&SellerAddon("RetainerList")!=null:ArmoireDresserReady())return true;
+        if(gearWalkRun.Length>0 && !GearWalking)throw new InvalidOperationException("Another Navigator route started.");
+        if(bell?RetainerToolsContext()&&SellerAddon("RetainerList")!=null:ArmoireDresserReady()){
+            ReleaseGearWalk("Storage opened");
+            return true;
+        }
         if(gearInteractAt!=default){
             gearStatus="Waiting for "+(bell?"retainer bell":"glamour dresser")+" to open · attempt "+(gearOpenRetries+1)+"/3";
             if(now-gearInteractAt<TimeSpan.FromSeconds(8))return false;
@@ -114,14 +133,17 @@ public sealed partial class Plugin
         if(bell&&ArmoireDresserReady()){CloseSellerAddon("MiragePrismPrismBoxCrystallize");CloseSellerAddon("MiragePrismPrismBox");return false;}
         var obj=GearObject(bell)??throw new InvalidOperationException("Storage object is no longer nearby.");
         var self=Objects.LocalPlayer??throw new InvalidOperationException("Character unavailable.");
-        if(Vector3.Distance(self.Position,obj.Position)>4){
-            if(gearMoveOwned){if(!LifestreamBusy())throw new InvalidOperationException("Movement ended before reaching storage.");return false;}
-            if(!Pi.InstalledPlugins.Any(p=>p.IsLoaded&&p.InternalName=="Lifestream"))throw new InvalidOperationException("Move within reach of storage, or enable Lifestream for the route.");
-            if(LifestreamBusy())throw new InvalidOperationException("Lifestream is busy with another trip.");
-            var delta=self.Position-obj.Position;delta.Y=0;var target=obj.Position+(delta.LengthSquared()>0.01f?Vector3.Normalize(delta)*2.5f:Vector3.Zero);target.Y=self.Position.Y;
-            Pi.GetIpcSubscriber<List<Vector3>,bool?,float?,float?,object>("Lifestream.MoveEx").InvokeAction([target],true,.5f,.25f);gearMoveOwned=true;return false;
+        if(!GearWalking && (independentMoving || independentSearch!=null || independentPath!=null ||
+            independentEntranceForward!=null || independentRetryAt!=default || FlightActive))
+            throw new InvalidOperationException("Finish the current Navigator route first.");
+        if(Vector3.Distance(self.Position,obj.Position)>3.7f){
+            var previous=independentNavigationRun;
+            try{IndependentWalk(obj.Position,3,now,allowFlight:false,geometryOnly:true);}
+            finally{if(previous!=independentNavigationRun)gearWalkRun=independentNavigationRun;}
+            gearStatus="Navigator · walking to the "+(bell?"summoning bell":"glamour dresser");
+            return false;
         }
-        if(gearMoveOwned){Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();gearMoveOwned=false;return false;}
+        if(GearWalking){ReleaseGearWalk("Within reach of storage");return false;}
         TargetSystem.Instance()->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)obj.Address,false);gearInteractAt=now;return false;
     }
     private unsafe bool GearLoadCabinet()
@@ -226,7 +248,7 @@ public sealed partial class Plugin
                 gearRechecks++;gearDeadline=now.AddSeconds(30);
                 StorageTrace("gear","recheck",gearCopy?.Item??0,gearStatus);
             }
-            if(gearPhase==0 && gearInteractAt==default && !gearLookupOwned && !gearMoveOwned &&
+            if(gearPhase==0 && gearInteractAt==default && !gearLookupOwned && !GearWalking &&
                 ventureStorageSelection!=null && ventureRun?.Wardrobe is {OwnsStorage:true} visit &&
                 questMovementPause.Observe(now,!FollowStopTextEntryActive() && FollowMovementKeysHeld()))
             {
@@ -237,25 +259,43 @@ public sealed partial class Plugin
                 visit.Missing=default;
                 return;
             }
+            if(gearPhase is 0 or 2 or 4 && gearInteractAt==default && !gearLookupOwned &&
+                questMovementPause.Observe(now,!FollowStopTextEntryActive() && FollowMovementKeysHeld()))
+            {
+                gearDeadline=now.AddSeconds(30);
+                gearStatus="Gear storage paused · release movement to continue";
+                return;
+            }
             if(FollowMovementKeysHeld())throw new InvalidOperationException("Stopped by your movement input.");
             var inventory=InventoryManager.Instance();if(inventory==null)return;
             if(gearPhase!=3)foreach(var operation in inventory->PendingOperations)if(!operation.IsEmpty){gearStatus="Waiting for inventory operation · "+(gearCopy is {} waiting?SearchItemName(waiting.Item):"storage")+" · recheck "+gearRechecks+"/2";return;}
             var pause=gearPausePrepared?gearPause!.Check(now):gearPause!.Acquire(now);gearPausePrepared=true;if(pause.Error.Length>0)throw new InvalidOperationException(pause.Error);if(!pause.Ready){gearStatus="Waiting for AutoRetainer to pause";return;}
             if(gearPhase==0){if(!GearOpen(false,now)||!GearLoadCabinet())return;RefreshGearDresser();GearPhase(1,"Planning selected gear destinations");return;}
             if(gearPhase==1){
-                if(gearRemaining.Count==0){StopGearStorage("Finished");return;}
+                if(gearRemaining.Count==0){
+                    armoireCaptureNext=default;CaptureOrganizerDresser(now);
+                    StopGearStorage("Finished");return;
+                }
                 var capacity=gearFromRetainers?GearStoragePolicy.BatchCapacity(ArmoireInventory(0).Free,gearReserve):20;
                 if(capacity==0)throw new InvalidOperationException("No staging space beyond your reserved bag slots.");
                 var batch=new List<uint>();
-                var dresserSlots=MirageManager.Instance()->PrismBoxItemIds.ToArray().Count(id=>id==0);
+                var (used,total)=OrganizerStoragePolicy.DresserUsage(MirageManager.Instance()->PrismBoxItemIds);
+                int dresserSlots=total-used;
                 var prisms=InventoryManager.Instance()->GetInventoryItemCount(21800);
                 while(gearRemaining.Count>0&&batch.Count<capacity){
                     var id=gearRemaining.Dequeue();var destination=GearDestination(id,false);
                     if(destination==GearStorageDestination.Skip||gearFromRetainers&&ArmoireInventory(id).Held>0){GearSkip(id,"Already stored or another copy is held");continue;}
-                    // Reserve destination resources before withdrawing a batch.
-                    if(destination==GearStorageDestination.Dresser||!gearSkipDyed){
-                        var newSlot=GearNeedsDresserSlot(id);
-                        if(prisms<1||newSlot&&dresserSlots<1){GearSkip(id,prisms<1?"No glamour prism":"Dresser has no free slot");continue;}
+                    // Reserve before withdrawing from retainers. For copies already
+                    // held, check the actual dye and outfit after each receipt.
+                    if(gearFromRetainers && (destination==GearStorageDestination.Dresser||!gearSkipDyed)){
+                        var newSlot=!gearSkipDyed || GearNeedsDresserSlot(id);
+                        if(prisms<1){GearSkip(id,"No glamour prism");continue;}
+                        if(newSlot && dresserSlots<1){
+                            // A pending piece may create a matching outfit. Check
+                            // again once this batch actually reaches the dresser.
+                            if(dresserSlots<total-used){gearRemaining.Enqueue(id);break;}
+                            GearKeepFull(id);continue;
+                        }
                         prisms--;if(newSlot) dresserSlots--;
                     }
                     batch.Add(id);
@@ -293,7 +333,14 @@ public sealed partial class Plugin
                     GearPhase(6,"Waiting for armoire receipt");return;
                 }
                 if(gearDestination==GearStorageDestination.Skip){GearSkip(gearItem,"Destination already contains the item or protection applies");gearCopy=null;return;}
-                if(InventoryManager.Instance()->GetInventoryItemCount(21800)<1)throw new InvalidOperationException("A glamour prism is needed for dresser storage.");
+                var (used,total)=OrganizerStoragePolicy.DresserUsage(MirageManager.Instance()->PrismBoxItemIds);
+                if(!GearStoragePolicy.DresserFits(total-used,live->Stains[0]!=0||live->Stains[1]!=0,
+                    used==total && !GearNeedsDresserSlot(gearItem))){
+                    GearKeepFull(gearItem);gearCopy=null;return;
+                }
+                if(InventoryManager.Instance()->GetInventoryItemCount(21800)<1){
+                    GearSkip(gearItem,"No glamour prism · kept in place");gearCopy=null;return;
+                }
                 if(TryStoreGearOutfit(*live,gearCopy)){GearPhase(6,"Waiting for dresser receipt");return;}
                 // Individual gear is selected from the dresser's crystallize list,
                 // not the generic inventory context menu.

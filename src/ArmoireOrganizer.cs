@@ -27,9 +27,22 @@ public sealed partial class Plugin
         InventoryType.ArmoryHands,InventoryType.ArmoryLegs,InventoryType.ArmoryFeets,InventoryType.ArmoryEar,InventoryType.ArmoryNeck,
         InventoryType.ArmoryWrist,InventoryType.ArmoryRings];
 
+    private void DrawDresserUsage(ulong characterId)
+    {
+        var saved=config.OrganizerDresserSnapshots.GetValueOrDefault(characterId);
+        if(saved?.DresserCapacity is not int capacity || saved.DresserUsed is not int used ||
+           capacity<=0 || used<0 || used>capacity){
+            ImGui.TextDisabled("Open the Glamour Dresser to check free slots.");
+            return;
+        }
+        var cabinet=saved.CabinetKnown?$" · Armoire {saved.Stored.Length} stored":"";
+        ImGui.TextWrapped($"Glamour Dresser {used}/{capacity} · {capacity-used} free{cabinet} · checked {saved.At.ToLocalTime():g}");
+        if(used==capacity)
+            ImGui.TextWrapped("Dresser full. Eligible gear can still go to the Armoire or an existing outfit. First copies that need a new slot stay protected.");
+    }
     private void DrawArmoireOrganizer()
     {
-        if(config.OrganizerDresserSnapshots.TryGetValue(Player.ContentId,out var snapshot))ImGui.TextDisabled("Saved dresser check: "+snapshot.At.ToLocalTime().ToString("g")+" · transfers recheck live storage");
+        DrawDresserUsage(Player.ContentId);
         ImGui.TextWrapped("Move armoire-compatible gear out of the glamour dresser, including individual pieces in outfit sets.");
         ImGui.BeginDisabled(gearRouting||armoireRunning);
         if(ImGui.Button("Check eligible gear"))StartArmoireOrganizer(true);
@@ -110,14 +123,18 @@ public sealed partial class Plugin
         var pieces=ReadArmoirePieces();var old=config.OrganizerDresserSnapshots.GetValueOrDefault(Player.ContentId);
         var all=new HashSet<uint>();
         ReadDresserItems(all);
+        var box=MirageManager.Instance();
+        if(box==null || !box->PrismBoxLoaded)return;
+        var (used,capacity)=OrganizerStoragePolicy.DresserUsage(box->PrismBoxItemIds);
         var dresser=all.Order().ToArray();
         var stored=old?.Stored??[];
         if(cabinetLoaded){var found=new List<uint>();foreach(var row in armoireRows!)if(state->Cabinet.IsItemInCabinet(row.Value))found.Add(row.Key);stored=found.Order().ToArray();}
         if(old!=null && now-old.At<TimeSpan.FromMinutes(1) && old.Pieces.SequenceEqual(pieces) &&
+            old.DresserUsed==used && old.DresserCapacity==capacity &&
             old.DresserItems?.SequenceEqual(dresser)==true && old.Stored.SequenceEqual(stored) &&
             (!cabinetLoaded || old.CabinetAt is {} checkedAt && now-checkedAt<TimeSpan.FromMinutes(1)))return;
         config.OrganizerDresserSnapshots[Player.ContentId]=new(now,pieces,stored,cabinetLoaded||old?.CabinetKnown==true)
-        {DresserItems=dresser,CabinetAt=cabinetLoaded?now:old?.CabinetAt};
+        {DresserItems=dresser,DresserUsed=used,DresserCapacity=capacity,CabinetAt=cabinetLoaded?now:old?.CabinetAt};
         previewRefresh=0;
         SaveConfiguration();
     }

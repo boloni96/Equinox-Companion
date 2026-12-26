@@ -792,6 +792,7 @@ public sealed partial class Plugin
         var cfg=SupplyFor(c.Id);
         var funds=SupplyFunds();
         ImGui.TextWrapped($"{c.Name} · {funds.Balance:N0}/{funds.Max:N0} seals · keep {cfg.KeepSeals:N0} · bought today {SupplyToday(c.Id)}/{cfg.Daily}");
+        if(ulong.TryParse(c.ContentId,out var dresserOwner))DrawDresserUsage(dresserOwner);
         if(funds.Rank<6)ImGui.TextColored(SupplyOrange,"Expert Delivery needs Sergeant Second Class.");
         ImGui.TextWrapped("Verified rewards stay tracked until processed. Moving gear yourself or adding a duplicate can end verification. Saved gear sets stay protected.");
         ImGui.TextWrapped("Protect keeps an item out of delivery, sales and reward storage. Organizer destinations alone do not reserve it.");

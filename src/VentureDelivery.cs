@@ -37,7 +37,7 @@ public sealed partial class Plugin
         }
         return ids;
     }
-    private sealed record RewardRead(string Cid,string Owner,long Through,Task<SupplyStamp[]> Task);
+    private sealed record RewardRead(string Cid,string Owner,long Through,bool Armoury,Task<SupplyStamp[]> Task);
     private RewardRead? rewardRead;
     private DateTimeOffset rewardPoll;
     private readonly HashSet<string> supplyEmpty=[];
@@ -91,31 +91,38 @@ public sealed partial class Plugin
         string cid=c.Id,owner=Player.ContentId.ToString();
         long stamp=now.ToUnixTimeSeconds();
         var cfg=SupplyFor(cid);
+        bool checkGear=cfg.Deliver || cfg.StoreRewards && cfg.KeepAppearances;
         if(rewardRead is {} pending)
         {
             if(!pending.Task.IsCompleted)return;
             rewardRead=null;
             if(!pending.Task.IsCompletedSuccessfully || pending.Cid!=cid || pending.Owner!=owner ||
-                !cfg.ArmouryRewards || !cfg.Deliver || SupplySlots() is not {} live)return;
-            VS.RewardHistoryThrough[cid]=pending.Through;
+                !checkGear || SupplySlots() is not {} live)return;
+            VS.RewardBagHistoryThrough[cid]=pending.Through;
+            if(pending.Armoury && cfg.ArmouryRewards)VS.RewardHistoryThrough[cid]=pending.Through;
             ventureDirty=true;
             foreach(var reward in pending.Task.Result)
             {
-                if(reward.At<stamp-VentureReceiptPolicy.RecoverySeconds || live.GetValueOrDefault((reward.Bag,reward.Slot))!=reward.Item ||
-                    live.Values.Count(x=>x==reward.Item)!=1)continue;
+                if(!VentureReceiptPolicy.EligibleSource(cfg,reward.Bag,true) ||
+                    reward.At<stamp-VentureReceiptPolicy.RecoverySeconds || live.GetValueOrDefault((reward.Bag,reward.Slot))!=reward.Item ||
+                    live.Values.Count(x=>x==reward.Item)!=1 ||
+                    DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(reward.Item) is not {} gear ||
+                    gear.EquipSlotCategory.RowId==0)continue;
                 if(!VS.Loot.TryGetValue(cid,out var loot))VS.Loot[cid]=loot=[];
                 if(loot.Any(s=>s.Item==reward.Item && (!s.Retired || s.At>=reward.At-1)))continue;
                 loot.RemoveAll(s=>s.Item==reward.Item);
                 loot.Add(reward);
                 RewardAvailable(cid);
-                VentureNote(c.Name,"Verified recent Armoury reward · "+SearchItemName(reward.Item)+" · subject to delivery protections");
+                var source=reward.Bag<4?$"Bag {reward.Bag+1}, slot {reward.Slot+1}":"Armoury Chest";
+                VentureNote(c.Name,"Verified recent venture gear · "+SearchItemName(reward.Item)+" · "+source);
             }
             return;
         }
-        if(!cfg.Deliver || !cfg.ArmouryRewards || VSnapshot(cid)?.Rows is not {Length:>0} rows)return;
+        if(!checkGear || VSnapshot(cid)?.Rows is not {Length:>0} rows)return;
         rewardPoll=now.AddSeconds(15);
-        long through=VS.RewardHistoryThrough.GetValueOrDefault(cid);
-        if(!ventureBook.History.Any(h=>h.Character==c.Name && h.Item!=0 && h.Quantity==1 && h.At>through &&
+        long through=cfg.ArmouryRewards?VS.RewardHistoryThrough.GetValueOrDefault(cid):long.MaxValue;
+        long bagThrough=VS.RewardBagHistoryThrough.GetValueOrDefault(cid);
+        if(!ventureBook.History.Any(h=>h.Character==c.Name && h.Item!=0 && h.Quantity==1 && h.At>Math.Min(through,bagThrough) &&
             h.At>=stamp-VentureReceiptPolicy.RecoverySeconds && h.At<=stamp-15 && VS.Loot.GetValueOrDefault(cid)?.Any(s=>s.Item==h.Item && (!s.Retired || s.At>=h.At-1))!=true &&
             DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(h.Item) is {} item &&
             item.EquipSlotCategory.RowId!=0))return;
@@ -123,8 +130,8 @@ public sealed partial class Plugin
         var snapshots=config.Discoveries.ToArray();
         var history=ventureBook.History.ToArray();
         string name=c.Name,quick=VInfo(VenturePolicy.Quick)?.Name??"";
-        rewardRead=new(cid,owner,stamp-15,Task.Run(()=>VentureReceiptPolicy.RecoverRewards(
-            owner,name,rows,history,snapshots,slots,through,stamp,quick)));
+        rewardRead=new(cid,owner,stamp-15,cfg.ArmouryRewards,Task.Run(()=>VentureReceiptPolicy.RecoverRewards(
+            owner,name,rows,history,snapshots,slots,through,stamp,quick,bagThrough)));
         rewardPoll=now.AddSeconds(1);
     }
 

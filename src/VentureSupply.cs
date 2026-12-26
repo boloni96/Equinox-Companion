@@ -59,7 +59,7 @@ public sealed partial class Plugin
         var funds=SupplyFunds();
         if(funds.Rank<6)return "Check Grand Company rank for Expert Delivery";
         if(SupplyToday(cid)>=cfg.Daily)return "Daily Venture purchase limit reached";
-        if(rewardRead?.Cid==cid)return "Checking recent Armoury rewards";
+        if(rewardRead?.Cid==cid)return "Checking recent venture gear in bags and Armoury Chest";
         if(supplyRetry.GetValueOrDefault(cid)>now && !supplyEmpty.Contains(cid))
             return "Supply checks resume after "+supplyRetry[cid].ToLocalTime().ToString("HH:mm");
         if(funds.Balance>=cfg.KeepSeals+200)return waiting;
@@ -85,6 +85,8 @@ public sealed partial class Plugin
             candidates=preview.Count(p=>p.Automatic),
             blocks=preview.Where(p=>p.Block!="").GroupBy(p=>p.Block).ToDictionary(g=>g.Key,g=>g.Count()),
             pendingRewards=VS.Loot.GetValueOrDefault(cid)?.Count(s=>!s.Retired)??0,
+            bagHistoryThrough=VS.RewardBagHistoryThrough.GetValueOrDefault(cid),
+            armouryHistoryThrough=VS.RewardHistoryThrough.GetValueOrDefault(cid),
             rewards=(VS.Loot.GetValueOrDefault(cid)??[]).Where(s=>!s.Retired || s.At>=SupplyNow-VentureReceiptPolicy.RecoverySeconds)
                 .Select(s=>new{s.Item,s.At,s.Bag,s.Slot,s.Quick,s.Retainer,s.Retired,
                     reason=s.Retired?"No longer tracked":preview.FirstOrDefault(p=>p.Receipt==s)?.Block??"Gear set or unavailable"}).ToArray(),

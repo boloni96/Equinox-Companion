@@ -194,7 +194,7 @@ public sealed partial class Plugin
     private readonly QuestMovementPause questMovementPause=new();
     private bool independentUserPaused,independentSupportPaused;
     private bool QuestOwnsMovement=>independentQuestId!=0||nativeEventActive||eventAccountActive;
-    private bool AllowManualSteering=>QuestOwnsMovement || WatchingFleetMovement ||
+    private bool AllowManualSteering=>QuestOwnsMovement || WatchingFleetMovement || GearWalking ||
         ventureRun is {Walking:true,CleanupWalk:true};
     private bool QuestManualMovementHeld(DateTimeOffset now)=>questMovementPause.Observe(now,FollowMovementKeysHeld());
     private unsafe void IndependentGroundInput(nint controller,float* left,float* forward,float* turn,byte* strafe,byte* flags,byte additive)

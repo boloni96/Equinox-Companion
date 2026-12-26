@@ -11,6 +11,8 @@ public static class GearStoragePolicy
         return eligibleForArmoire&&!dyed?GearStorageDestination.Armoire:GearStorageDestination.Dresser;
     }
     public static int BatchCapacity(int free,int reserve)=>Math.Clamp(free-Math.Max(1,reserve),0,20);
+    public static bool DresserFits(int freeSlots,bool dyed,bool existingOutfit)=>
+        freeSlots>0 || freeSlots==0 && !dyed && existingOutfit;
     public static bool SafeCopy(int quantity,bool equipped,byte dye1,byte dye2,bool skipDyed,bool materia,int condition)=>
         CopyRejection(quantity,equipped,dye1,dye2,skipDyed,materia,condition).Length==0;
     public static string CopyRejection(int quantity,bool equipped,byte dye1,byte dye2,bool skipDyed,bool materia,int condition)
