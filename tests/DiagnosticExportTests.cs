@@ -25,6 +25,28 @@ internal static class DiagnosticExportTests
                 if(entry.FullName!="new-report.json" || captured.RootElement.GetProperty("reportId").GetString()!="current")
                     throw new Exception("Archive used the wrong report");
             }
+            var timings=new RollingPerformance();
+            timings.Record("Organizer: inventory",125.1,2);
+            var capture=DiagnosticExportWriter.StartPerformance(folder,new {framesObserved=82460,recent=timings.Snapshot(2)},
+                "0.5.1.941",DateTimeOffset.UnixEpoch,new JsonSerializerOptions{PropertyNamingPolicy=JsonNamingPolicy.CamelCase});
+            timings.Clear();
+            var timingResult=await capture;
+            if(timingResult.Path==null||timingResult.Error!=null||
+                !Path.GetFileName(timingResult.Path).StartsWith("equinox-performance-19700101-000000Z-v0.5.1.941-"))
+                throw new Exception("Performance export was not published separately");
+            using(var bundle=System.IO.Compression.ZipFile.OpenRead(timingResult.Path)){
+                using var input=bundle.Entries.Single().Open();
+                using var file=JsonDocument.Parse(input);
+                var root=file.RootElement;
+                var perf=root.GetProperty("performance");
+                var sample=perf.GetProperty("recent")[0];
+                if(root.GetProperty("mode").GetString()!="local-performance"||root.TryGetProperty("automationPlan",out _)||
+                    root.GetProperty("errorLog").GetArrayLength()!=0||root.GetProperty("recentGardenMessages").GetArrayLength()!=0||
+                    perf.GetProperty("framesObserved").GetInt32()!=82460||sample.GetProperty("recentOver16Ms").GetInt64()!=1||
+                    sample.GetProperty("stage").GetString()!="Organizer: inventory"||sample.GetProperty("recentPeakMs").GetDouble()!=125.1)
+                    throw new Exception("Performance-only ZIP must preserve timing data without including full reports");
+            }
+            Console.WriteLine("PASS 941 · isolated performance archive and immutable frame timings");
             var audit=new AutomationReport(DateTimeOffset.UnixEpoch);
             audit.Add("Submarines","The Sneaky Haven",new(new{strategy="2+2",slot=3},["Honesty · SUSU"],[]));
             audit.Capture("Auto Ventures","Unreadable",()=>throw new InvalidOperationException("private exception text"));

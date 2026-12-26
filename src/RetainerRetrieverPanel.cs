@@ -57,7 +57,7 @@ public sealed partial class Plugin
     }
     private void InitializeRetriever(){gearSkipDyed=config.StorageGearSkipDyed;gearReserve=Math.Clamp(config.StorageGearReserve,1,10);chestKeep=Math.Clamp(config.StorageKeepInBags,0,RetainerRetrieval.MaxQuantity);Addons.RegisterListener(Dalamud.Game.Addon.Lifecycle.AddonEvent.PreReceiveEvent,"Bank",ObserveRetainerBankInput);retrievalPort=new(this);retrievalRun=new(retrievalPort);retrieverWindow=new(this);windows.AddWindow(retrieverWindow);chestToolsWindow=new(this);windows.AddWindow(chestToolsWindow);retainerToolsWindow=new(this);windows.AddWindow(retainerToolsWindow);organizerCommand=Commands.AddHandler("/eqorganizer",new CommandInfo((_,args)=>{if(args.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase)){StopGearStorage("Stopped by command.");StopArmoireOrganizer("Stopped by command.");CancelCraftingWithdrawal("Stopped by command.");StopOrganize("Stopped by command.");StopRetainerGil("Stopped by command.");retrievalRun.Stop("Stopped by command.");StopChest("Stopped by command.");}else OpenRetriever();}){HelpMessage="Equinox Organizer · withdraw, entrust and organize retainer/FC chest storage."});retrieverCommand=Commands.AddHandler("/eqretrieve",new CommandInfo((_,args)=>{if(args.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase)){CancelCraftingWithdrawal("Stopped by command.");retrievalRun.Stop("Stopped by command.");}else OpenRetriever();}){HelpMessage="Withdraw finished items or crafting materials from your retainers. /eqretrieve stop cancels."});}
     private void DisposeRetriever(){StopWorkshop("Companion unloaded.");StopGearStorage("Companion unloaded.");StopArmoireOrganizer("Companion unloaded.");CancelCraftingWithdrawal("");Addons.UnregisterListener(ObserveRetainerBankInput);StopRetainerGil("Companion unloaded.");StopChest("Companion unloaded.");StopOrganize("Companion unloaded.");retrievalRun.Stop("Companion unloaded.");if(organizerCommand)Commands.RemoveHandler("/eqorganizer");if(retrieverCommand)Commands.RemoveHandler("/eqretrieve");}
-    private void OpenRetriever(){if(!RequireOptionalTool("Equinox Organizer"))return;retrieverWindow.IsOpen=true;minimizedLaunchers.Remove("Equinox Organizer");retrievalRefreshPending=true;LoadRetrievalCatalog();if(retrievalCatalog!=null)LoadRetrievalArtisan();}
+    private void OpenRetriever(){if(!RequireOptionalTool("Equinox Organizer"))return;retrieverWindow.IsOpen=true;minimizedLaunchers.Remove("Equinox Organizer");retrievalRefreshPending=true;LoadRetrievalCatalog();retrievalArtisanRequested=retrievalArtisanTask!=null;}
     private void RetrievalTry(Action work){try{retrievalError="";work();}catch(RetrievalRecipeChoiceException e){retrievalRecipeChoice=e.ItemId;retrievalError=e.Message;}catch(Exception e){retrievalError=e.Message;}}
     private void AddRetrieval(RetrievalEntry[] items){CancelCraftingWithdrawal("");retrievalItems=RetainerRetrieval.Combine(retrievalItems.Concat(items));foreach(var e in items)retrievalSelected.Add(e.ItemId);retrievalPreview=[];retrievalPreviewDirty=true;InvalidateOrganizePreview();if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}
     private void PreviewRetrieval(bool selected=false,bool refreshStock=true,bool includeCategories=true)
@@ -90,27 +90,28 @@ public sealed partial class Plugin
     private void DrawRetriever()
     {
         windowFooter=DrawOrganizerFooter;
-        PollInventoryReviewExport();
-        if(!armoireRunning&&(gearRouting||organizerLastStorageRoute=="gear"&&organizerLastStorageCharacter==Player.ContentId)){
-            if(gearRouting&&gearItem>0)DrawItemRowIcon(gearItem,gearCopy?.Hq==true,compact:true);
-            ImGui.TextWrapped(gearStatus);if(gearRouting&&ImGui.SmallButton("Stop gear storage"))StopGearStorage("Stopped by you");}
-        MaintainGearSetProtectionSelection();
-        if(ImGui.SmallButton("Options…##OrganizerSettings"))ImGui.OpenPopup("OrganizerSettings");
-        MarketHelp($"Gear-set protection: {(config.ProtectOrganizerGearSets?"on":"off")} · Sort after transfers: {(config.SortItemsAfterOrganizing?"on":"off")}");
-        ImGui.SameLine();DrawGearStorageOptions();DrawGearStorageOptionsPopup();
-        DrawGatherStorage();
-        if(ImGui.BeginPopup("OrganizerSettings")){
-            DrawGearSetProtectionOption();
-            var colors=config.CraftingColors;if(ImGui.Checkbox("Material availability colors",ref colors)){config.CraftingColors=colors;SaveConfiguration();}
-            var sortTransfers=config.SortItemsAfterOrganizing;
-            if(ImGui.Checkbox("Sort items after transfers",ref sortTransfers)){config.SortItemsAfterOrganizing=sortTransfers;SaveConfiguration();}
-            MarketHelp("Sort each retainer after its final confirmed Entrust, Withdraw or Organize transfer, before closing it.");
-            ImGui.EndPopup();
+        using(TimeStage("Organizer: options and protection")){
+            PollInventoryReviewExport();
+            if(!armoireRunning&&(gearRouting||organizerLastStorageRoute=="gear"&&organizerLastStorageCharacter==Player.ContentId)){
+                if(gearRouting&&gearItem>0)DrawItemRowIcon(gearItem,gearCopy?.Hq==true,compact:true);
+                ImGui.TextWrapped(gearStatus);if(gearRouting&&ImGui.SmallButton("Stop gear storage"))StopGearStorage("Stopped by you");}
+            MaintainGearSetProtectionSelection();
+            if(ImGui.SmallButton("Options…##OrganizerSettings"))ImGui.OpenPopup("OrganizerSettings");
+            MarketHelp($"Gear-set protection: {(config.ProtectOrganizerGearSets?"on":"off")} · Sort after transfers: {(config.SortItemsAfterOrganizing?"on":"off")}");
+            ImGui.SameLine();DrawGearStorageOptions();DrawGearStorageOptionsPopup();
+            DrawGatherStorage();
+            if(ImGui.BeginPopup("OrganizerSettings")){
+                DrawGearSetProtectionOption();
+                var colors=config.CraftingColors;if(ImGui.Checkbox("Material availability colors",ref colors)){config.CraftingColors=colors;SaveConfiguration();}
+                var sortTransfers=config.SortItemsAfterOrganizing;
+                if(ImGui.Checkbox("Sort items after transfers",ref sortTransfers)){config.SortItemsAfterOrganizing=sortTransfers;SaveConfiguration();}
+                MarketHelp("Sort each retainer after its final confirmed Entrust, Withdraw or Organize transfer, before closing it.");
+                ImGui.EndPopup();
+            }
         }
         if(!retrievalRun.Running&&retrievalPreviewOwner!=Player.ContentId){retrievalPreviewOwner=Player.ContentId;retrievalRefreshPending=true;retrievalStock=[];retrievalStockComplete=false;retrievalPreview=[];retrievalPlan=[];retrievalPreviewDirty=true;}
 
         if(retrievalCatalogTask?.IsCompleted==true){try{retrievalCatalog=retrievalCatalogTask.GetAwaiter().GetResult();}catch(Exception e){retrievalError="Item catalogue: "+e.Message;}retrievalCatalogTask=null;}
-        if(retrievalCatalog!=null&&!retrievalArtisanRequested)LoadRetrievalArtisan();
         if(retrievalArtisanTask?.IsCompleted==true){try{var read=retrievalArtisanTask.GetAwaiter().GetResult();retrievalArtisan=read.Lists;retrievalArtisanNotice=read.Lists.Length+" saved lists"+(read.Warnings.Length>0?" · "+string.Join("; ",read.Warnings):read.Lists.Length==0?" · Save a list in Artisan, then Refresh.":"");}catch(Exception e){retrievalArtisanNotice=e.Message;}retrievalArtisanTask=null;}
         windowStatus=gearRouting||armoireRunning?OrganizerStorageStatus():organizeRunning?organizeStatus:chestRunning?chestStatus:retrievalRun.Running?retrievalRun.Status:retrievalError.Length>0?retrievalError:OrganizerStorageStatus().Length>0?OrganizerStorageStatus():retrievalRun.Status;
         if(organizeRunning){
@@ -122,24 +123,26 @@ public sealed partial class Plugin
             if(ImGui.Button("Stop retrieval"))retrievalRun.Stop("Stopped by you.");ImGui.Separator();}
         if(retrievalCatalog==null){ImGui.TextWrapped(retrievalCatalogTask!=null?"Loading item and crafting catalogues…":"Item catalogue unavailable.");if(retrievalCatalogTask==null&&ImGui.Button("Retry"))LoadRetrievalCatalog();return;}
         if(retrievalRefreshPending&&!retrievalRun.Running){retrievalRefreshPending=false;RetrievalTry(RefreshRetrievalStock);}
-        DrawCraftingWithdrawalRestore();
-        ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);
-        DrawRetrievalPlanSelector(true);ImGui.SameLine();
-        if(ImGui.SmallButton($"Plan items · {retrievalItems.Length}"))retrievalShowList=true;
-        EnsureMyInventoryCharacter();
-        ImGui.SameLine();if(ImGui.SmallButton($"Temporary · {myInventorySelected.Count}")){organizerSelectInventory=true;retrievalInventoryView=0;}
-        ImGui.SameLine();if(ImGui.SmallButton("...##OrganizerOptions"))ImGui.OpenPopup("Organizer options");
-        MarketHelp("Rename, save or clear the current list; inventory picking and chat messages.");
-        if(ImGui.BeginPopup("Organizer options")){
-            if(ImGui.Button("Paste garden supply list")){PasteGardenSupplies();ImGui.CloseCurrentPopup();}
-            ImGui.SetNextItemWidth(220);ImGui.InputText("Name",ref retrievalName,100);
-            if(ImGui.Button("Save preset"))RetrievalTry(SaveRetrievalPreset);
-        if(ImGui.SmallButton("Clear list"))ClearRetrievalList();
-        if(retrievalCleared!=null){ImGui.SameLine();if(ImGui.SmallButton("Undo clear")){RetrievalTry(()=>UndoRetrievalClear());}}
-            DrawRetrievalPicker();DrawStorageChatOption();ImGui.Separator();DrawInventoryReviewExport();ImGui.EndPopup();
+        using(TimeStage("Organizer: plan controls")){
+            DrawCraftingWithdrawalRestore();
+            ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);
+            DrawRetrievalPlanSelector(true);ImGui.SameLine();
+            if(ImGui.SmallButton($"Plan items · {retrievalItems.Length}"))retrievalShowList=true;
+            EnsureMyInventoryCharacter();
+            ImGui.SameLine();if(ImGui.SmallButton($"Temporary · {myInventorySelected.Count}")){organizerSelectInventory=true;retrievalInventoryView=0;}
+            ImGui.SameLine();if(ImGui.SmallButton("...##OrganizerOptions"))ImGui.OpenPopup("Organizer options");
+            MarketHelp("Rename, save or clear the current list; inventory picking and chat messages.");
+            if(ImGui.BeginPopup("Organizer options")){
+                if(ImGui.Button("Paste garden supply list")){PasteGardenSupplies();ImGui.CloseCurrentPopup();}
+                ImGui.SetNextItemWidth(220);ImGui.InputText("Name",ref retrievalName,100);
+                if(ImGui.Button("Save preset"))RetrievalTry(SaveRetrievalPreset);
+            if(ImGui.SmallButton("Clear list"))ClearRetrievalList();
+            if(retrievalCleared!=null){ImGui.SameLine();if(ImGui.SmallButton("Undo clear")){RetrievalTry(()=>UndoRetrievalClear());}}
+                DrawRetrievalPicker();DrawStorageChatOption();ImGui.Separator();DrawInventoryReviewExport();ImGui.EndPopup();
+            }
+            ImGui.EndDisabled();
         }
-        ImGui.EndDisabled();
-        TickRetrievalPicker();
+        using(TimeStage("Organizer: item picking"))TickRetrievalPicker();
         if(retrievalError.Length>0)ImGui.TextWrapped(retrievalError);
         else if(organizerHasRun&&!organizeRunning)ImGui.TextWrapped(organizeStatus);
         if(ImGui.BeginTabBar("RetrieverTabs",ImGuiTabBarFlags.FittingPolicyScroll)){
@@ -363,6 +366,7 @@ public sealed partial class Plugin
             if(config.RetrievalPresets.Count==0)ImGui.TextDisabled("No saved plans yet.");ImGui.EndChild();ImGui.EndTabItem();
         }
         if(ImGui.BeginTabItem("Artisan")){
+            if(!retrievalArtisanRequested)LoadRetrievalArtisan();
             if(ImGui.SmallButton("Refresh"))LoadRetrievalArtisan();ImGui.SameLine();ImGui.TextDisabled($"{retrievalArtisan.Length} lists");MarketHelp(retrievalArtisanConnection+"\n"+retrievalArtisanNotice+"\nSave edits in Artisan before refreshing.");
             ImGui.BeginChild("ArtisanPlanRows",new(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-8)),false);
             foreach(var p in retrievalArtisan.Where(p=>p.Name.Contains(retrievalListSearch,StringComparison.OrdinalIgnoreCase))){

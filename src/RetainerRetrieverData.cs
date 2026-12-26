@@ -23,13 +23,18 @@ public sealed partial class Plugin
         return new RetrievalCatalog(names,DataManager.GetExcelSheet<Item>().Where(x=>x.RowId>0).ToDictionary(x=>x.RowId,x=>(uint)x.Icon),recipes,workshop.OrderBy(x=>x.Name).ToArray(),workshopByItem,outfits,DataManager.GetExcelSheet<Item>().Where(x=>names.ContainsKey(x.RowId)).GroupBy(x=>GearCategorySelection.Category(x.ItemUICategory.RowId,x.LevelEquip,x.EquipSlotCategory.RowId>0)).ToDictionary(g=>g.Key,g=>g.Select(x=>new RetrievalEntry(x.RowId,names[x.RowId],1)).ToArray()),projects,workshopOutputs);});}
     private RetrievalEntry? ResolveRetrievalItem(string name){if(retrievalCatalog==null)return null;if(uint.TryParse(name,out var id)&&retrievalCatalog.Names.TryGetValue(id,out var text))return new(id,text,1);var matches=retrievalCatalog.Names.Where(x=>x.Value.Equals(name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();return matches.Length==1?new(matches[0].Key,matches[0].Value,1):null;}
     private void LoadRetrievalArtisan(){if(retrievalCatalog==null||retrievalArtisanTask!=null)return;
-        var path=Path.Combine(Pi.ConfigFile.DirectoryName!,"Artisan.json");var recipes=retrievalCatalog.Recipes.Values.SelectMany(x=>x).ToDictionary(x=>x.Id);var names=retrievalCatalog.Names;
+        using var timing=TimeStage("Organizer: Artisan lists");
+        var path=Path.Combine(Pi.ConfigFile.DirectoryName!,"Artisan.json");
+        var catalog=retrievalCatalog;
         retrievalArtisanLive=[];
         try{retrievalArtisanLive=Pi.GetIpcSubscriber<Dictionary<int,string>>("Artisan.GetLists").InvokeFunc().Values.Distinct().Order().ToArray();retrievalArtisanConnection="Artisan reports "+retrievalArtisanLive.Length+" live lists";}
         catch{retrievalArtisanConnection="Live Artisan list connection unavailable; reading saved files";}
         var premadePath=Path.Combine(Pi.ConfigFile.DirectoryName!,"Artisan","PremadeCraftsV2.dat");
         retrievalArtisanRequested=true;retrievalArtisanNotice="Reading saved Artisan lists…";
         retrievalArtisanTask=Task.Run(()=>{
+            // Index only the immutable recipe catalog. IPC and game data remain on the framework thread.
+            var recipes=catalog.Recipes.Values.SelectMany(x=>x).ToDictionary(x=>x.Id);
+            var names=catalog.Names;
             var presets=new List<RetrievalPreset>();var warnings=new List<string>();
             foreach(var file in new[]{path,premadePath})
             {

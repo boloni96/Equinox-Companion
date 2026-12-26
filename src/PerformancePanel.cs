@@ -9,6 +9,19 @@ public sealed partial class Plugin
     private double nextPerformancePanelRead;
     private static double PerformanceClock=>(double)Stopwatch.GetTimestamp()/Stopwatch.Frequency;
     private void RecordPerformanceElapsed(string stage,long started)=>RecordPerformanceSample(stage,Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+    private void ExportPerformanceReport()
+    {
+        if(DiagnosticExportBusy)return;
+        diagnosticExportError="";exportPath=null;
+        try{
+            var directory=System.IO.Path.Combine(Pi.GetPluginConfigDirectory(),"exports");
+            var at=DateTimeOffset.UtcNow;
+            var version=typeof(Plugin).Assembly.GetName().Version?.ToString();
+            diagnosticExportTask=DiagnosticExportWriter.StartPerformance(directory,CapturePerformanceReport(),version,at,json);
+        }catch(Exception ex){
+            diagnosticExportError="Performance export failed ("+ex.GetType().Name+"). Try again or open the logs folder.";
+        }
+    }
     private void DrawRecentPerformanceDiagnostics()
     {
         var clock=PerformanceClock;
@@ -33,7 +46,10 @@ public sealed partial class Plugin
             ImGui.EndTable();
         }
         ImGui.TextWrapped("Exports include these timings and up to 256 slow-stage samples from the last 10 minutes, with activity context. No recording needs to be started.");
-        if(ImGui.SmallButton("Export performance report")&&!DiagnosticExportBusy)Export();
+        ImGui.BeginDisabled(DiagnosticExportBusy);
+        if(ImGui.SmallButton("Export performance report"))ExportPerformanceReport();
+        ImGui.EndDisabled();
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Timings and activity only. Use Export diagnostics above for full plans and logs.");
         DrawDiagnosticReportResult("performance");
         ImGui.TextDisabled(configurationDirty||configurationWriter.Busy?"Local save pending…":"Local save complete.");
         if(configurationError.Length>0)ImGui.TextWrapped(configurationError);

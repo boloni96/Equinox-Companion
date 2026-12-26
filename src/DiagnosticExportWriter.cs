@@ -8,6 +8,15 @@ public sealed record DiagnosticExportResult(string? Path,string? Error);
 // plugin unload without accessing disposed Dalamud services or blocking unload.
 public static class DiagnosticExportWriter
 {
+    // Timing-only captures never read the fleet, venture plans, player inventories or log files.
+    internal static Task<DiagnosticExportResult> StartPerformance(string directory,object performance,
+        string? version,DateTimeOffset capturedAt,JsonSerializerOptions options)
+    {
+        var reportId=Guid.NewGuid().ToString("N");
+        var path=System.IO.Path.Combine(directory,$"equinox-performance-{capturedAt:yyyyMMdd-HHmmss}Z-v{version}-{reportId}.zip");
+        var snapshot=new {schemaVersion=1,mode="local-performance",reportId,pluginVersion=version,exportedAt=capturedAt,performance};
+        return Start(path,snapshot,options,static ()=>[],static ()=>[]);
+    }
     public static Task<DiagnosticExportResult> Start(string path,object snapshot,JsonSerializerOptions options,Func<string[]> errors,Func<string[]> gardenMessages)
         =>Start(path,snapshot,options,errors,gardenMessages,null);
     internal static Task<DiagnosticExportResult> Start(string path,object snapshot,JsonSerializerOptions options,Func<string[]> errors,Func<string[]> gardenMessages,AutomationReport? plans)

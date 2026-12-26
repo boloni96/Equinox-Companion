@@ -89,7 +89,7 @@ public sealed partial class Plugin
     private void ResetPerformanceReport()
     {
         rollingPerformance.Clear();frameworkIntervals.Clear();frameworkHitches.Clear();performanceHitches.Clear();performanceStages.Clear();
-        performancePanelRows=[];nextPerformancePanelRead=0;maxDrawMs=maxUpdateMs=maxSnapshotMs=0;
+        performancePanelRows=[];performanceGameRow=null;performanceContextStage="";nextPerformancePanelRead=0;maxDrawMs=maxUpdateMs=maxSnapshotMs=0;
         previousFrameworkClock=0;performanceContextFrame=-1;performanceHitchContext=null;performanceResetAt=DateTimeOffset.UtcNow;
     }
 }

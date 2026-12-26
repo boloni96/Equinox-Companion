@@ -27,7 +27,7 @@ internal static class FrameWork941Tests
         var window=new MarketRecordWindow<DateTimeOffset>(x=>x);
         var source=new object();var scope=new object();int builds=0;
         DateTimeOffset[] Data(){builds++;return [now.AddDays(1),now,now.AddHours(8)];}
-        var first=window.Get(source,scope,"all",now.AddHours(-1),Data);
+        var first=window.Get(source,scope,"all",now.AddHours(-2),Data);
         for(int i=0;i<5000;i++)window.Get(source,scope,"all",now.AddSeconds(i-5000),Data);
         Check(ReferenceEquals(first,window.Get(source,scope,"all",now,Data))&&builds==1,"steady 5,000 market draws and inclusive boundary");
         DateTimeOffset[] Shorter(){builds++;return [now.AddDays(1),now.AddHours(8)];}
