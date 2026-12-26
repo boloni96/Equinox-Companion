@@ -10,6 +10,7 @@ public sealed record VoyageExchange(ulong Operator,int Receiver,int Donor,uint R
     Dictionary<ushort,int> Stock,bool Refit=false)
 {
     public string? JobStamp {get;init;}
+    public Dictionary<ushort,ushort>? SpareChanges {get;init;}
 }
 
 // Keep the source page with every receipt. The only automatic return is a

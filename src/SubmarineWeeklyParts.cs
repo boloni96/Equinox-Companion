@@ -297,6 +297,23 @@ public sealed partial class Plugin
         if(index==plan.Moves.Length){
             if(ReadSubmarineStains(a.Boat.Slot,a.Parts,out _)==null ||
                 b!=null && ReadSubmarineStains(b.Boat.Slot,b.Parts,out _)==null)return;
+            // Stage has verified both builds and every involved bag count.
+            // Commit the new spare and clear the resumable plan in the same save.
+            if(plan.SpareChanges is {Count:>0} changes){
+                var local=config.LocalVoyageSpares.GetValueOrDefault(run.Fc)??[];
+                var confirmed=SubmarineJobSpares.Confirm(plan,index,JobBagStock(),local,WeeklyItem);
+                if(confirmed==null){Stop("Verify the replacement swap spare in bags.");return;}
+                config.LocalVoyageSpares[run.Fc]=confirmed;
+                if(config.MissingVoyageSpares.TryGetValue(run.Fc,out var missing)){
+                    var remaining=missing.Where(id=>!changes.ContainsKey(id)).ToArray();
+                    if(remaining.Length==0)config.MissingVoyageSpares.Remove(run.Fc);
+                    else config.MissingVoyageSpares[run.Fc]=remaining;
+                }
+                foreach(var (old,spare) in changes){
+                    run.Jobs.ChestSpares&=~SubmarineJobSpares.Flag(old);
+                    LogVoyage(a.Name,$"2+2 · Swap spare changed · {SearchItemName(WeeklyItem(old))} → {SearchItemName(WeeklyItem(spare))} verified in bags");
+                }
+            }
             config.PendingVoyageExchanges.Remove(run.Fc);
             weeklyPartNotes.Remove(run.Fc);
             run.ProposedExchange=null;
@@ -367,7 +384,13 @@ public sealed partial class Plugin
         if(!selected || !panel->IsReady || ReadSubmarineStains(move.Slot,vessel.Parts,out _)==null)return;
         if(!run.ExchangePicker && picker==null){
             RequestVesselPart(panel,move.Part);run.ExchangePicker=true;fleetNext=now.AddSeconds(1);
-        }else if(run.ExchangePicker && picker!=null && PickVesselPart(picker,WeeklyItem(move.To))){
+        }else if(run.ExchangePicker && picker!=null){
+            if(index==0 && plan.JobStamp!=null && !SubmarineJobSpares.CanStart(JobBagStock(run.Jobs.ChestSpares),plan)){
+                if(config.PendingVoyageExchanges.Remove(run.Fc))SaveConfiguration();
+                run.ProposedExchange=null;
+                Stop("Spare or committed stock changed. Recheck the automatic build.");return;
+            }
+            if(!PickVesselPart(picker,WeeklyItem(move.To)))return;
             if(config.PendingVoyageExchanges.TryAdd(run.Fc,plan))SaveConfiguration();
             run.ExchangeSent=index;
             step(FleetStep.RotateParts,$"{label} · Verifying {vessel.Name} · component {index+1}/{plan.Moves.Length}");

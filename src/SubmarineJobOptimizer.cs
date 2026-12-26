@@ -17,12 +17,17 @@ internal static class SubmarineJobOptimizer
         // A loan can break a swap cycle, but it never expands the set of
         // permanent builds. Loose governs permanent fitting independently.
         internal int[]? Spares {get;init;}
-        internal int[]? ReservedBags {get;init;}
-        internal int Temporary(ushort id)=>Bags[id]+(ReservedBags?[id]??0);
+        internal uint LocalSpares {get;init;}
+        internal int[]? Owed {get;init;}
+        internal int Temporary(ushort id)=>Bags[id];
+        internal bool SameBags(Stock other)=>LocalSpares==other.LocalSpares &&
+            Bags.SequenceEqual(other.Bags) && (Owed??[]).SequenceEqual(other.Owed??[]);
         internal int Free(ushort id)=>Loose?Bags[id]+Chest[id]:0;
     }
     internal sealed record Request(Chart Data,Vessel Gil,Vessel Level,Stock Items,bool Best,bool Unlock)
     {
+        internal int Home {get;init;}=15;
+        internal Vessel[] Fleet {get;init;}=[];
         internal string? SoloOrder {get;init;}
         internal bool SoloGil=>SoloOrder is P.Best or P.OJ;
     }
@@ -30,6 +35,7 @@ internal static class SubmarineJobOptimizer
     internal sealed record Change(Score BeforeGil,Score BeforeLevel,Score Gil,Score Level,
         VoyageFit[] Moves,ushort[] Withdraw,bool Linked)
     {
+        internal Dictionary<ushort,ushort>? Replacements {get;init;}
         internal double Value=>Gil.Daily*Level.Daily;
     }
     internal sealed record Result(Score Gil,Score Level,Change? Pick,string Note)
@@ -257,7 +263,7 @@ internal static class SubmarineJobOptimizer
             parts[m.Part]=m.To;
             if(Stats(q.Data,left?a.Rank:b.Rank,parts)==null)return null;
         }
-        return new(beforeGil,beforeLevel,gil,level,moves.ToArray(),withdraw.ToArray(),linked);
+        return SubmarineJobSpares.Protect(q,new(beforeGil,beforeLevel,gil,level,moves.ToArray(),withdraw.ToArray(),linked));
     }
 
     private static bool KeepsGoal(Request q,Score before,Score next)
@@ -284,9 +290,10 @@ internal static class SubmarineJobOptimizer
             if(moves.Length==0)continue;
             var take=moves.Where(m=>q.Items.Bags[m.To]==0).Select(m=>m.To).ToArray();
             if(take.Length>q.Items.Room){space=true;continue;}
+            if(SubmarineJobSpares.Protect(q,new(before,before,s,s,moves,take,false)) is not {} candidate)continue;
             if(best==null || moves.Length<best.Moves.Length ||
                 moves.Length==best.Moves.Length && take.Length<best.Withdraw.Length)
-                best=new(before,before,s,s,moves,take,false);
+                best=candidate;
         }
         return new(before,before,best,best!=null?"":space?"Free bag space for the upgrade.":
             scores.Count==0?"No reachable route recorded.":"Keep equipped · no safe gain of at least 1%.");
@@ -348,7 +355,7 @@ internal static class SubmarineJobOptimizer
         foreach(var current in pairs){
             bool first=(home&(1<<current.Gil.Slot))!=0,second=(home&(1<<current.Level.Slot))!=0;
             if(!first && !second)continue;
-            var q=current with{Items=stock};
+            var q=current with{Items=stock,Home=home};
             if(Find(q).Pick is not {} pick || pick.Linked && (!first || !second))continue;
             var demand=new int[41];
             foreach(var move in pick.Moves){

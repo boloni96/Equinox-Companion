@@ -1,0 +1,128 @@
+using A = EquinoxCompanion.SubmarineJobOptimizer;
+using X = EquinoxCompanion.SubmarineExchange;
+
+namespace EquinoxCompanion;
+
+// Component row IDs (not Item IDs). Only ordinary local swap spares can change
+// identity. Dedicated stock is excluded from both the search and its receipts.
+internal static class SubmarineJobSpares
+{
+    internal static uint Flag(ushort id) => id is >= 1 and <= 20 ? 1u << id : 0;
+
+    internal static A.Stock Inventory(int[] held, int[] committed, uint local, bool loose)
+    {
+        var free = new int[41];
+        var owed = new int[41];
+        for (int id = 1; id <= 40; id++)
+        {
+            free[id] = Math.Max(0, held[id] - committed[id]);
+            owed[id] = Math.Max(0, committed[id] - held[id]);
+        }
+        return new(free, new int[41], 0, loose) { LocalSpares = local, Owed = owed };
+    }
+
+    // A candidate must still fit as a temporary component with the OTHER
+    // components of the finished builds, including partners outside this pair.
+    private static bool Compatible(A.Request q, A.Change change, ushort spare, int home)
+    {
+        int slot = (spare + 1) % 4;
+        bool Fits(A.Vessel boat)
+        {
+            var parts = (home & (1 << boat.Slot)) == 0 ? boat.Parts :
+                boat.Slot == q.Gil.Slot ? change.Gil.Parts :
+                boat.Slot == q.Level.Slot ? change.Level.Parts : boat.Parts;
+            int room = boat.Rank.Capacity;
+            for (int i = 0; i < 4; i++)
+            {
+                var id = i == slot ? spare : parts[i];
+                var part = q.Data.Parts[id];
+                if (part.Id != id || part.Rank > boat.Rank.Rank || (room -= part.Cost) < 0) return false;
+            }
+            return true;
+        }
+        if (!Fits(q.Gil) || (q.Level.Slot != q.Gil.Slot && !Fits(q.Level))) return false;
+        foreach (var boat in q.Fleet)
+            if (boat.Slot != q.Gil.Slot && boat.Slot != q.Level.Slot && !Fits(boat)) return false;
+        return true;
+    }
+
+    // Net moves matter. A borrowed placeholder returns to its source, and a
+    // component passed straight to the partner never becomes a spare.
+    internal static A.Change? Protect(A.Request q, A.Change change)
+    {
+        var stock = q.Items;
+        if (stock.LocalSpares == 0) return change;
+        int home = change.Linked ? 15 : q.Home;
+        Span<int> delta = stackalloc int[41];
+        delta.Clear();
+        foreach (var move in change.Moves)
+        {
+            if ((home & (1 << move.Slot)) == 0) continue;
+            delta[move.From]++;
+            delta[move.To]--;
+        }
+        Dictionary<ushort, ushort>? replacements = null;
+        for (ushort id = 1; id <= 20; id++)
+        {
+            if ((stock.LocalSpares & Flag(id)) == 0 || delta[id] >= 0 || stock.Bags[id] + delta[id] > 0) continue;
+            ushort chosen = 0;
+            // Prefer the removed part. A spare already protected in bags for
+            // this component type can also cover both local reservations.
+            for (int pass = 0; pass < 2 && chosen == 0; pass++)
+            for (ushort candidate = X.Shark((id + 1) % 4); candidate <= 20; candidate += 4)
+            {
+                if (pass == 0 ? delta[candidate] <= 0 : (stock.LocalSpares & Flag(candidate)) == 0) continue;
+                if (stock.Bags[candidate] + delta[candidate] <= (stock.Owed?[candidate] ?? 0)) continue;
+                if (!Compatible(q, change, candidate, home)) continue;
+                chosen = candidate;
+                break;
+            }
+            if (chosen == 0) return null;
+            (replacements ??= [])[id] = chosen;
+        }
+        return replacements == null ? change : change with { Replacements = replacements };
+    }
+
+    // Recheck current commitments just before the first actual fitting. The
+    // exchange stage separately verifies exact bag counts and installed parts.
+    internal static bool CanStart(A.Stock stock, VoyageExchange plan)
+    {
+        Span<int> delta = stackalloc int[41];
+        delta.Clear();
+        foreach (var move in plan.Moves)
+        {
+            delta[move.From]++;
+            delta[move.To]--;
+        }
+        for (ushort id = 1; id <= 40; id++)
+        {
+            if (delta[id] >= 0) continue;
+            int left = stock.Bags[id] + delta[id];
+            if (left < 0) return false;
+            if (plan.SpareChanges == null || !plan.SpareChanges.TryGetValue(id, out var spare))
+            {
+                if (left == 0 && (stock.LocalSpares & Flag(id)) != 0) return false;
+                continue;
+            }
+            if (Flag(spare) == 0 || spare % 4 != id % 4 || spare == id ||
+                stock.Bags[spare] + delta[spare] <= (stock.Owed?[spare] ?? 0)) return false;
+        }
+        return true;
+    }
+
+    internal static uint[]? Confirm(VoyageExchange plan, int stage, A.Stock current,
+        uint[] previous, Func<ushort, uint> item)
+    {
+        if (stage != plan.Moves.Length || plan.SpareChanges is not { Count: > 0 } changes) return null;
+        var next = previous.ToHashSet();
+        foreach (var (old, replacement) in changes)
+        {
+            if (Flag(old) == 0 || Flag(replacement) == 0 || old == replacement || old % 4 != replacement % 4 ||
+                item(old) == 0 || item(replacement) == 0 || current.Bags[replacement] <= 0 ||
+                !plan.Stock.ContainsKey(replacement) || !plan.Moves.Any(m => m.To == old)) return null;
+            next.Remove(item(old));
+            next.Add(item(replacement));
+        }
+        return next.Order().ToArray();
+    }
+}

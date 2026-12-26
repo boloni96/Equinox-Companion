@@ -183,9 +183,9 @@ public sealed partial class Plugin
             CurrentSharedCharacter()?.FcId!=run.Fc || Player.ContentId!=run.Owner){
             StopChest("Upgrade check cancelled · inventory or FC changed.");return;
         }
-        if(visit.SpareStamp!=null || visit.Jobs!=null)run.Jobs.Available=visit.Stock.ToArray();
+        if(visit.SpareStamp!=null)run.Jobs.Available=visit.Stock.ToArray();
         if(visit.SpareStamp!=null){StopChest("2+2 · Checked accessible FC chest tabs for spares.");return;}
-        if(visit.Jobs is {} jobs){StartJobShopping(visit,jobs,now);return;}
+        if(visit.Jobs is {} jobs){StartJobShopping(run,visit,jobs,now);return;}
         var bags=new uint[]{0,1,2,3}.SelectMany(ReadChestContainer).ToArray();
         var sets=visit.Needs.Select(n=>n.Items);
         chestGoals=X.RefitGoals(sets,bags,visit.Stock);

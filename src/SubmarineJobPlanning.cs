@@ -40,6 +40,7 @@ public sealed partial class Plugin
             return new A.Vessel(s.Boat.Slot,level,s.Parts.ToArray(),
                 (sharedFits&(1<<s.Boat.Slot))==0 && WorkshopTarget(fc,s.Boat) is {} t && t.Rank<=s.Boat.Rank);
         }).ToArray();
+        var enabled=subs.Where((_,i)=>P.Enabled(ships[i].Boat)).ToArray();
         int leader=subs.Where(s=>(target.Mask&(1<<s.Slot))==0)
             .OrderByDescending(s=>s.Rank.Rank).ThenBy(s=>s.Slot).FirstOrDefault()?.Slot??-1;
         var requests=new List<A.Request>();
@@ -63,7 +64,7 @@ public sealed partial class Plugin
                 sites.Add(new(s.RowId,s.Map.RowId,new(s.X,s.Y,s.Z),s.SurveyDistance,s.SurveyDurationmin,
                     s.RankReq,s.StartingPoint?0:s.ExpReward,priority));
             }
-            requests.Add(new(new(defs,sites.ToArray(),voyages.ToArray()),farmer,leveler,stock,solo==null?choice.BestGil:solo==P.Best,seek){SoloOrder=solo});
+            requests.Add(new(new(defs,sites.ToArray(),voyages.ToArray()),farmer,leveler,stock,solo==null?choice.BestGil:solo==P.Best,seek){SoloOrder=solo,Fleet=enabled});
         }
         return requests.ToArray();
     }
@@ -96,6 +97,8 @@ public sealed partial class Plugin
         ImGui.TextWrapped(config.AutoFitSubmarineUpgrades?
             "Uses equipped parts and bags"+(config.RestockSubmarinesFromChest?" plus accessible FC chest tabs.":"."):
             "Equipped parts only. Enable Fit completed upgrades before departure to include loose parts.");
+        if(config.AutoFitSubmarineUpgrades)
+            ImGui.TextWrapped("A local spare can be fitted if another compatible spare remains. Borrowed parts go back to their original FC tab.");
         if(crew.Length!=4 || crew.FirstOrDefault()?.Rotation is not {Active:true,Work:not null} plan ||
             crew.Any(s=>!X.Valid(s.Parts))){
             ImGui.TextWrapped("Individual comparisons work before a full rotation. Sharing needs four enabled subs and two R77+ partners below cap, including one gil-ready sub.");

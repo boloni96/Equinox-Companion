@@ -76,7 +76,7 @@ public sealed partial class Plugin
                 string? operatorName=null;
                 if(Player.IsLoaded && CurrentSharedCharacter() is {FcMember:not false} actor && actor.FcId==fleet.Id &&
                     actor.ContentId==Player.ContentId.ToString() && FleetBagsLoaded() && !StorageOperationsPending()){
-                    bags=JobBagParts();
+                    bags=JobBagStock().Bags;
                     operatorName=actor.Name;
                 }
                 bool borrow=config.RestockSubmarinesFromChest;
