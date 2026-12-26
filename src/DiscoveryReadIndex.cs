@@ -7,6 +7,9 @@ public sealed class DiscoveryReadIndex
     private IReadOnlyList<SyncEvent>? source;
     private int count;
     private readonly List<SyncEvent> garden=[];
+    private readonly List<SyncEvent> supplies=[];
+    internal IReadOnlyList<SyncEvent> SupplySamples=>supplies;
+    internal long DeliveryRevision {get;private set;}
     private readonly Dictionary<string,Dictionary<string,SyncEvent>> storage=[];
     // Only one latest record per actor and housing page, including empty pages.
     private readonly Dictionary<(string Actor,string Key),SyncEvent> housing=[];
@@ -29,16 +32,18 @@ public sealed class DiscoveryReadIndex
     public void Refresh(IReadOnlyList<SyncEvent> rows)
     {
         if(!ReferenceEquals(source,rows)||rows.Count<count||(count>0&&!ReferenceEquals(rows[count-1],tail)))
-        {source=rows;count=0;tail=null;kinds.Clear();latest.Clear();empty.Clear();garden.Clear();storage.Clear();storageRevisions.Clear();storageEpoch=Revision+1;housing.Clear();HousingRevision++;GatherStorageRevision++;GardenRevision++;Revision++;}
+        {source=rows;count=0;tail=null;kinds.Clear();latest.Clear();empty.Clear();garden.Clear();supplies.Clear();DeliveryRevision++;storage.Clear();storageRevisions.Clear();storageEpoch=Revision+1;housing.Clear();HousingRevision++;GatherStorageRevision++;GardenRevision++;Revision++;}
         for(;count<rows.Count;count++)
         {
             var e=rows[count];IndexedRecords++;Revision++;
             if(e.Kind.StartsWith("garden.",StringComparison.Ordinal)){garden.Add(e);GardenRevision++;}
+            if(e.Supplies!=null){supplies.Add(e);DeliveryRevision++;}
             if(e.Storage is {} box){
                 if(!storage.TryGetValue(e.Actor.ContentId,out var boxes))storage[e.Actor.ContentId]=boxes=[];
                 if(!boxes.TryGetValue(box.Key,out var previous)||e.At>previous.At){
                     boxes[box.Key]=e;
                     storageRevisions[e.Actor.ContentId]=Revision;
+                    if(box.Key is "bag:0" or "bag:1" or "bag:2" or "bag:3" or "bag:2001")DeliveryRevision++;
                     if(box.Key.StartsWith("fc:",StringComparison.Ordinal) || box.Key.StartsWith("retainer:",StringComparison.Ordinal) ||
                         box.Key is "bag:4000" or "bag:4001" or "bag:4100" or "bag:4101")GatherStorageRevision++;
                     if(box.Key.StartsWith("house:",StringComparison.Ordinal)){

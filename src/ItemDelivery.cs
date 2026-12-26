@@ -44,7 +44,13 @@ public sealed partial class Plugin
     private string deliveryRevisionRefresh="";
     private (string Session,string Leg,int Attempt,string Reason,bool Retry)? deliveryReconcile;
     private void OpenItemDelivery(){if(deliveryWindow==null){deliveryWindow=new(this);windows.AddWindow(deliveryWindow);}deliveryWindow.IsOpen=true;minimizedLaunchers.Remove("Item Delivery");deliveryPoll=default;}
-    private (SharedPerson Person,SharedCharacter Character)[] DeliveryCharacters()=>(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters.Select(c=>(p,c))).ToArray();
+    private readonly UiProjectionCache<(SharedPerson Person,SharedCharacter Character)[]> deliveryRosterView=new(0);
+    private (SharedPerson Person,SharedCharacter Character)[] DeliveryCharacters()
+    {
+        var people=config.SharedRoster?.People;
+        return deliveryRosterView.Get(people,"",Environment.TickCount64,()=>
+            (people??[]).SelectMany(p=>p.Characters.Select(c=>(p,c))).ToArray());
+    }
     private SharedCharacter? DeliveryCharacter(string id)=>DeliveryCharacters().FirstOrDefault(x=>x.Character.Id==id).Character;
     private string CurrentDeliveryAccount(){var c=CurrentSharedCharacter();return c==null?"":DeliveryCharacters().Where(x=>x.Character.Id==c.Id).Select(x=>x.Person.Id+"/"+c.AccountId).FirstOrDefault()??"";}
     private void DeliveryCharacterPicker(string label,ref string id)
@@ -66,7 +72,7 @@ public sealed partial class Plugin
         if(itemTrade.DeliveryOwned)DrawDeliveryTradeStatus();
         if(deliveryRun.Length==0 && menuDelivery==null && Player.IsLoaded){
             if(spareDraft is {} spares){
-                try{DrawSpareDelivery(spares);}
+                try{using(TimeStage("Delivery: spares"))DrawSpareDelivery(spares);}
                 catch(InvalidOperationException e){deliveryNotice=e.Message;}
                 if(deliveryNotice.Length>0)ImGui.TextWrapped(deliveryNotice);
                 return;
@@ -74,14 +80,14 @@ public sealed partial class Plugin
             if(kitDraft==null && !DeliveryWriting && ImGui.SmallButton("Deliver submarine kits…"))OpenKitDelivery(false);
             if(kitDraft is {} draft){
                 ImGui.PushID("kitDelivery");
-                try{DrawKitDelivery(draft);}
+                try{using(TimeStage("Delivery: kits"))DrawKitDelivery(draft);}
                 finally{ImGui.PopID();}
                 if(deliveryNotice.Length>0)ImGui.TextWrapped(deliveryNotice);
                 return;
             }
         }
-        if(deliveryRun.Length==0 && menuDelivery==null && Player.IsLoaded)DrawCollectionPlanner();
-        DrawDeliveryRound();
+        if(deliveryRun.Length==0 && menuDelivery==null && Player.IsLoaded)using(TimeStage("Delivery: collection"))DrawCollectionPlanner();
+        using(TimeStage("Delivery: round"))DrawDeliveryRound();
         if(!itemTrade.DeliveryOwned&&deliveryNotice.Length>0)ImGui.TextWrapped(deliveryNotice);
         if(deliveryRun.Length>0 && roundBoard==deliveryRun)return;
         if(!deliveryOpenCreate && !ImGui.CollapsingHeader("Individual deliveries"))return;

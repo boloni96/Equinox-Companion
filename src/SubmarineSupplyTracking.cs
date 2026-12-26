@@ -6,7 +6,7 @@ public sealed partial class Plugin
     private DateTimeOffset suppliesReadyAt;
     private string? CurrentSubmarineFc(Actor actor)
     {
-        var local=config.Discoveries.LastOrDefault(e=>e.Kind=="character.updated"&&e.Actor.ContentId==actor.ContentId)?.Character;
+        var local=DiscoveryReads().Kind("character.updated").LastOrDefault(e=>e.Actor.ContentId==actor.ContentId)?.Character;
         if(local?.FcMember==false)return null;
         if(local?.FreeCompany is {} fc)return fc.Id;
         var matches=(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters).Where(c=>string.Equals(c.Name,actor.Name,StringComparison.OrdinalIgnoreCase)&&string.Equals(c.World,actor.HomeWorldName,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
@@ -35,19 +35,10 @@ public sealed partial class Plugin
             }
         }
         var data=new SubmarineSupplies(fcId,tanks,repairs,space,capacity);
-        var last=config.Discoveries.LastOrDefault(e=>e.Kind=="submarines.supplies"&&e.Actor.ContentId==actor.ContentId);
+        var last=DiscoveryReads().Kind("submarines.supplies").LastOrDefault(e=>e.Actor.ContentId==actor.ContentId);
         // Confirm unchanged counts periodically only after actually reading loaded inventory.
         KeepDiscovery(new(Guid.NewGuid().ToString("N"),"submarines.supplies",now,actor,null,Supplies:data),last is null||now-last.At>=TimeSpan.FromMinutes(5));
     }
-    private Dictionary<string,SharedSubmarineSupplies> SubmarineSupplyRecords()
-    {
-        var chars=config.SharedRoster?.People.SelectMany(p=>p.Characters).ToArray()??[];
-        var records=new List<SharedSubmarineSupplies>(config.SharedRoster?.SubmarineSupplies??[]);
-        foreach(var e in config.Discoveries.Where(e=>e.Supplies is not null))
-        {
-            var matches=chars.Where(c=>string.Equals(c.Name,e.Actor.Name,StringComparison.OrdinalIgnoreCase)&&string.Equals(c.World,e.Actor.HomeWorldName,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-            if(matches.Length==1&&matches[0].FcMember!=false&&matches[0].FcId==e.Supplies!.FcId)records.Add(new(matches[0].Id,e.At,e.Supplies));
-        }
-        return records.Where(r=>chars.Any(c=>c.Id==r.CharacterId&&c.FcMember!=false&&c.FcId==r.Data.FcId)).GroupBy(r=>r.CharacterId).ToDictionary(g=>g.Key,g=>g.MaxBy(r=>r.ObservedAt)!);
-    }
+    private Dictionary<string,SharedSubmarineSupplies> SubmarineSupplyRecords()=>
+        DeliveryStockCache.SupplyRecords(config.SharedRoster,DiscoveryReads());
 }

@@ -401,6 +401,7 @@ public sealed partial class Plugin
     private DeliveryItem[] RoundItems(SharedCharacter c)=>ParseDeliveryItems(SharedCharacterGrouping.Group(c) switch{
         "Floaters"=>floaterSupplies,"Regulars"=>regularSupplies,_=>otherSupplies});
 
+    private readonly DeliveryStockCache deliveryStockCache=new();
     private DateTimeOffset roundStockRefresh;
     private ulong roundStockActor;
     private long? roundInventoryRevision;
@@ -416,6 +417,8 @@ public sealed partial class Plugin
         var roster=config.SharedRoster;
         if(!force && roundStockActor==Player.ContentId && roundInventoryPairing==config.PairingKey &&
            roundInventoryRevision==roster?.Revision && now<roundStockRefresh)return;
+        using var refresh=TimeStage("Delivery: stock refresh");
+        bool switched=roundStockActor!=Player.ContentId||roundInventoryPairing!=config.PairingKey;
         roundInventoryPairing=config.PairingKey;roundInventoryRevision=roster?.Revision;
         roundStockActor=Player.ContentId;roundStockRefresh=now.AddSeconds(3);
         roundStock=roundLiveBags=null;roundLiveRecipient="";
@@ -428,23 +431,14 @@ public sealed partial class Plugin
                 roundLiveRecipient=current.Id;
             }catch(InvalidOperationException){ }
         }
-        roundSupplyReadings=SubmarineSupplyRecords();
-        roundBags=RecordedOperatorBags();
+        using(TimeStage("Delivery: recorded bags and supplies")){
+            var stock=deliveryStockCache.Read(roster,DiscoveryReads(),force||switched);
+            roundSupplyReadings=stock.Supplies;
+            roundBags=stock.Bags;
+        }
     }
 
-    private DeliveryBagIndex RecordedOperatorBags()
-    {
-        var index=new DeliveryBagIndex();
-        foreach(var location in config.SharedRoster?.ItemLocations??[])
-            index.Observe(location.OwnerId,location.Key,location.At,location.Items,location.Stacks);
-        var reads=DiscoveryReads();
-        foreach(var (_,character) in DeliveryCharacters()){
-            if(!ulong.TryParse(character.ContentId,out var contentId) || contentId==0)continue;
-            foreach(var entry in reads.StorageFor(character.ContentId))
-                if(entry.Storage is {} page)index.Observe(character.Id,page.Key,entry.At,page.Items,page.Stacks);
-        }
-        return index;
-    }
+    private DeliveryBagIndex RecordedOperatorBags()=>DeliveryStockCache.BagRecords(config.SharedRoster,DiscoveryReads());
 
     private int? RoundOnHand(string recipient,TradeItemKey key)
     {
