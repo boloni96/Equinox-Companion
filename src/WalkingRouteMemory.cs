@@ -226,8 +226,8 @@ internal sealed class EntranceForwardProgress
 {
     private readonly Vector3 start,direction;
     private readonly float length;
-    private readonly DateTimeOffset began;
-    private DateTimeOffset progressed;
+    private DateTimeOffset began,progressed;
+    private DateTimeOffset? pausedAt;
     private float best;
     internal static Vector3? ShortDoorStep(Vector3 start,Vector3 door){
         var direction=door-start;direction.Y=0;
@@ -249,7 +249,15 @@ internal sealed class EntranceForwardProgress
         this.start=start;direction=delta/length;began=progressed=now;
     }
     private static bool Finite(Vector3 p)=>float.IsFinite(p.X)&&float.IsFinite(p.Y)&&float.IsFinite(p.Z);
+    // Exclude a single continuous input pause from both movement clocks.
+    // Keep the original corridor, best distance and time already spent moving.
+    public void Pause(DateTimeOffset now)=>pausedAt??=now;
     public EntranceProgress Observe(Vector3 current,DateTimeOffset now){
+        if(pausedAt is {} startPause){
+            var held=now-startPause;
+            if(held>TimeSpan.Zero){began+=held;progressed+=held;}
+            pausedAt=null;
+        }
         if(!Finite(current))return EntranceProgress.OutsideCorridor;
         var delta=current-start;var along=delta.X*direction.X+delta.Z*direction.Z;
         var sideways=new Vector2(delta.X-direction.X*along,delta.Z-direction.Z*along).Length();

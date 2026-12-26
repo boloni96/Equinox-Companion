@@ -71,6 +71,6 @@ public sealed partial class Plugin
         // RoomExit is an interior landing anchor, not a verified street gate.
         // Geometry finds a supported route through the opening; plot identity
         // confirms entry and ends this leg before any garden target is chosen.
-        return geometry.Result.InteriorLandings[plot-1]??throw new InvalidOperationException("This plot's entry destination is not recorded in the game layout. Export diagnostics; no Lifestream movement was started.");
+        return geometry.Result.InteriorLandings[plot-1]??throw new InvalidOperationException("The game layout has no entry point for this plot. Movement stopped.");
     }
 }

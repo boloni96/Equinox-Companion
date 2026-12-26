@@ -176,6 +176,19 @@ public sealed partial class Plugin
         }catch(Exception ex){Refuse(ex.Message);}
     }
 
+    // The straight entry may use either a checked path or a monitored input
+    // step. Only give the current estate's own forward segment to recovery.
+    private bool RecoverBlockedEstateEntry(string reason)
+    {
+        if(!independentDirectOnly || estateTrip is not { Stage:1, Trail:null, ForwardEntryBlocked:false, Entry:{} entry } trip ||
+            !entry.MatchesForwardStep(independentGoal))return false;
+        trip.ForwardEntryBlocked=true;
+        StopIndependentWalk("Forward entry blocked · finding the estate entrance");
+        estateTravelStatus="Checking the plot and estate entrance";
+        RecordTravelPrompt("Estate forward entry blocked",new{trip.Destination.Plot,reason,goal=FollowTravelPosition.From(independentGoal)});
+        return true;
+    }
+
     private unsafe void UpdateEstateTravel(DateTimeOffset now)
     {
         if(estateHomeReturn!=null){
@@ -267,16 +280,18 @@ public sealed partial class Plugin
             }
             Vector3? yardLanding = null;
             HousingGeometry? plotLayout = null;
-            if (trip.Mode == 3 && trip.Stage == 2)
+            if (trip.Stage == 2 && (trip.Mode == 3 || trip.ForwardEntryBlocked))
             {
+                if(trip.ForwardEntryBlocked && outside!=null && !SameEstate(outside,trip.Destination))
+                    throw new InvalidOperationException("The entrance approach reached a different plot.");
                 var district = NativeHousingPolicy.District(DistrictName(trip.Destination.TerritoryTypeId) ?? "");
                 if (district == null || trip.Destination.Plot is < 1 or > 60)
-                    throw new InvalidOperationException("Could not identify the FC plot in the housing layout.");
+                    throw new InvalidOperationException("Could not identify the requested plot in the housing layout.");
                 var layout = LoadHousingGeometry(district);
                 if (!layout.IsCompleted) return;
                 plotLayout = layout.GetAwaiter().GetResult();
                 yardLanding = plotLayout.InteriorLandings[trip.Destination.Plot - 1]
-                    ?? throw new InvalidOperationException("The FC plot's yard landing is missing from the housing layout.");
+                    ?? throw new InvalidOperationException("The requested plot's yard landing is missing from the housing layout.");
             }
             if(trip.Stage==0){
                 if(now-trip.ActionAt<TimeSpan.FromSeconds(3)||!trip.Arrival.Ready(false,self.Position,now))return;
@@ -324,14 +339,8 @@ public sealed partial class Plugin
                     estateTravelStatus="Approaching the estate door";
                     return;
                 }
-                bool stalled = trip.Entry!.ForwardStalled(self.Position, now, independentMoving);
-                if (!trip.ForwardEntryBlocked && (stalled || independentWalkFailure.StartsWith(
-                    "Entrance forward step stopped: Blocked;", StringComparison.Ordinal)))
-                {
-                    trip.ForwardEntryBlocked = true;
-                    StopIndependentWalk("Forward entry blocked · finding the estate entrance");
-                    RecordTravelPrompt("Estate forward entry blocked", new { trip.Destination.Plot, onPlot, position=FollowTravelPosition.From(self.Position) });
-                }
+                if (trip.Entry!.ForwardStalled(self.Position, now, independentMoving))
+                    RecoverBlockedEstateEntry("Forward movement stalled");
                 if (trip.ForwardEntryBlocked && !onPlot && !trip.Entry.GeometryRoute)
                 {
                     var landing = NativeGardenInteriorLanding(Client.TerritoryType, trip.Destination.Plot);

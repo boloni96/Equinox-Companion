@@ -136,6 +136,10 @@ public sealed partial class Plugin
         }
     }
     private string VentureWaitStatus=>ventureWatcher!="" && !VentureBusy?ventureWaiting:"";
+    // Build the notice when polling or finishing a run, never while drawing.
+    private string VentureWatchNotice(SharedPerson person,string status,DateTimeOffset now)=>
+        ventureRetry.Count==0 ? status : VentureBellPolicy.WithNextRetry(status,
+            person.Characters.Select(c=>(c.Name,ventureRetry.GetValueOrDefault(c.Id))),now);
     private bool VentureWithFleet=>ventureRequest?.Joint==true||ventureRun?.Request.Joint==true;
     private bool VentureDuty(bool preparing=false)=>Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.InDutyQueue]||
         Conditions[ConditionFlag.BoundByDuty]||(Conditions[ConditionFlag.Crafting] && !(preparing && ArtisanInstalled()))||Conditions[ConditionFlag.Unconscious]||
@@ -389,13 +393,16 @@ public sealed partial class Plugin
         ventureRun=null;
         venturePoll=default;
         ventureStatus=message;
-        ventureCheck=DateTimeOffset.UtcNow.AddSeconds(10);
+        var now=DateTimeOffset.UtcNow;
+        ventureCheck=now.AddSeconds(10);
+        if(ventureWatcher!="" && config.SharedRoster?.People.FirstOrDefault(p=>p.Id==ventureWatcher) is {} person)
+            ventureWaiting=VentureWatchNotice(person,"Checking timers",now);
     }
     private void SkipVentureStop(VRun run,DateTimeOffset now,string reason)
     {
         if(run.Returning){StopVentures("Return failed · "+reason,true);return;}
         ventureRetry[run.Target.Id]=now.AddMinutes(15);
-        VentureNote(run.Target.Name,"Skipped · "+reason+" · retry in 15 min");
+        VentureNote(run.Target.Name,$"Skipped · {reason} · retry after {ventureRetry[run.Target.Id].ToLocalTime():HH:mm:ss}");
         run.Skipped++;run.LastSkip=reason;
         ReleaseVentureWork(run);
         run.Go(VStage.Leave,now,40);
@@ -441,16 +448,17 @@ public sealed partial class Plugin
             if(!Player.IsLoaded || CurrentSharedCharacter() is not {} logged ||
                 config.SharedRoster?.People.FirstOrDefault(x=>x.Id==ventureWatcher && x.Characters.Any(c=>c.Id==logged.Id)) is not {} person)
             {ventureWaiting="Waiting for the selected person";return;}
+            void Waiting(string status)=>ventureWaiting=VentureWatchNotice(person,status,now);
             var fleet=FleetPriorityState(now,true);
-            if(fleet!=false){ventureWaiting=fleet==true?"Submarines first":"Checking submarine timers";return;}
-            if(RetainerWorkBlocker() is {} blocker){ventureWaiting=blocker;return;}
-            if(CurrentIndicatorWork(false) is {} work){ventureWaiting="Waiting for "+work.Label;return;}
+            if(fleet!=false){Waiting(fleet==true?"Submarines first":"Checking submarine timers");return;}
+            if(RetainerWorkBlocker() is {} blocker){Waiting(blocker);return;}
+            if(CurrentIndicatorWork(false) is {} work){Waiting("Waiting for "+work.Label);return;}
             if(VentureDuty(preparing:true)||WorkflowTravelActive()||VisibleFollowAddon("SelectYesno"))
-            {ventureWaiting=VisibleFollowAddon("SelectYesno")?"Close the open confirmation":WorkflowTravelActive()?"Waiting for travel":"Waiting for the current game activity";return;}
+            {Waiting(VisibleFollowAddon("SelectYesno")?"Close the open confirmation":WorkflowTravelActive()?"Waiting for travel":"Waiting for the current game activity");return;}
             var directory=VentureProfiles();
             var ready=person.Characters.Where(x=>VentureDue(x.Id,now,x.Id!=logged.Id,true,VentureChecks(directory,x.Id,now,true).Length>0)
                 && (x.Id==logged.Id||GardenServiceAccount(x)>=0)).ToArray();
-            ventureWaiting=ready.Length==0?SupplyWaitReason(logged,now):$"{ready.Length} characters ready";
+            Waiting(ready.Length==0?SupplyWaitReason(logged,now):$"{ready.Length} characters ready");
             if(ready.Length>0)RequestVentures(person,ready,watch:true);
         }
         catch(Exception ex){StopVentures("Auto Ventures paused · "+ex.Message,true);PrintEquinox(ventureStatus);}
@@ -835,14 +843,20 @@ public sealed partial class Plugin
             {if(now-run.Started<TimeSpan.FromSeconds(5))return;NextBell("No verified "+dest.Label);return;}
             // Use the same Equinox estate runner as /et ws and /et epriv.
             StartEstateTravelCommand(dest,refreshYard:true);
-            if(estateTrip==null&&estateHomeReturn==null){NextBell("Could not start estate travel");return;}
+            if(estateTrip==null&&estateHomeReturn==null){
+                VentureNote(target.Name,dest.Label+" · "+estateTravelStatus);
+                NextBell("Could not start estate travel");return;
+            }
             ventureStatus=target.Name+" · travelling to "+dest.Label;
             run.Go(VStage.Travel,now,600);return;
         }
         if(run.Stage==VStage.Travel)
         {
             if(WorkflowTravelActive() || now-run.Started<TimeSpan.FromSeconds(4))return;
-            if(!Arrived()){NextBell("Destination unavailable");return;}
+            if(!Arrived()){
+                VentureNote(target.Name,dest.Label+" · "+estateTravelStatus);
+                NextBell("Destination unavailable");return;
+            }
             run.Territory=Client.TerritoryType;
             run.Go(VStage.Walk,now,60);return;
         }

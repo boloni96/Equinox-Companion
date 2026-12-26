@@ -541,10 +541,12 @@ public sealed partial class Plugin
             if(!independentRide && WaitForGroundDismount(now)){independentProgressAt=now;return;}
             // Chat consumes movement-bound letters: do not treat typing as a walk cancellation.
             if(FollowStopTextEntryActive()){
+                independentEntranceForward?.Pause(now);
                 independentWalkStatus="Paused · close chat or text input to resume";
                 independentInputBlock=independentWalkStatus;independentProgressAt=now;return;
             }
             if((AllowManualSteering || independentSearch!=null || independentUserPaused) && QuestManualMovementHeld(now)){
+                independentEntranceForward?.Pause(now);
                 independentUserPaused=true;independentNativeManualReads=0;independentHeading=null;
                 independentProgressAt=independentSince=now;independentPhaseTimer.Begin(now);
                 independentWalkStatus="Paused for your movement · resumes when released";return;
@@ -552,6 +554,7 @@ public sealed partial class Plugin
             if(!AllowManualSteering&&FollowMovementKeysHeld())throw new InvalidOperationException("Navigation stopped by your movement.");
             if(independentInputYield.Expired(now))throw new InvalidOperationException("Navigation paused for 30 seconds because another movement input kept taking priority.");
             if(independentInputYield.Waiting(now)){
+                independentEntranceForward?.Pause(now);
                 if(!independentInputPaused)RecordTravelPrompt("Navigation yielding to movement input",new{run=independentNavigationRun,left=independentConflictingAxes.X,forward=independentConflictingAxes.Y,turn=independentConflictingAxes.Z});
                 independentInputPaused=true;independentHeading=null;independentProgressAt=now;
                 independentWalkStatus="Paused for another movement input · checking again shortly";return;
@@ -613,9 +616,13 @@ public sealed partial class Plugin
                 Vector3.DistanceSquared(Objects.LocalPlayer!.Position,independentGoal)>40*40)
                 throw new WalkingRouteException("Rescue path still pending · checking available flight");
             if(!GameWalkingCollision.Available()){independentWalkStatus="Waiting for collision geometry to load";return;}
-            if(IndependentMovementWindow()||FollowStopTextEntryActive()||Conditions[ConditionFlag.OccupiedInEvent]||Conditions[ConditionFlag.OccupiedInQuestEvent]||HelperInCutscene()||Conditions[ConditionFlag.Casting]){independentWalkStatus="Paused · close the conversation or wait for the cast";independentInputBlock=independentWalkStatus;independentProgressAt=now;return;}
+            if(IndependentMovementWindow()||FollowStopTextEntryActive()||Conditions[ConditionFlag.OccupiedInEvent]||Conditions[ConditionFlag.OccupiedInQuestEvent]||HelperInCutscene()||Conditions[ConditionFlag.Casting]){
+                independentEntranceForward?.Pause(now);
+                independentWalkStatus="Paused · close the conversation or wait for the cast";independentInputBlock=independentWalkStatus;independentProgressAt=now;return;
+            }
             var self=Objects.LocalPlayer;if(self==null)return;
             if(independentGameGateBlocked){
+                independentEntranceForward?.Pause(now);
                 if(independentGatePauseSince==default)independentGatePauseSince=now;
                 if(now-independentGatePauseSince>TimeSpan.FromSeconds(60))throw new InvalidOperationException("The game kept movement locked for 60 seconds. Finish the current scene or prompt and restart.");
                 independentSpeed=0;independentProgressAt=now;
@@ -631,6 +638,7 @@ public sealed partial class Plugin
                 if(progress==EntranceProgress.Arrived){
                     StopIndependentWalk("Forward entrance segment complete");independentArrived=true;return;
                 }
+                if(progress==EntranceProgress.Blocked && RecoverBlockedEstateEntry("No forward progress"))return;
                 if(progress!=EntranceProgress.Walking)
                     throw new InvalidOperationException($"Entrance forward step stopped: {progress}; position {self.Position}. No circling or repeated push was started.");
                 independentHeading=entrance.Heading;independentSpeed=1;
@@ -805,7 +813,10 @@ public sealed partial class Plugin
                     throw new CrossingBlocked("The checked route to the ledge is obstructed");
                 if(independentInputOverrides==0&&now-independentProgressAt>TimeSpan.FromSeconds(4))throw new InvalidOperationException($"Movement not delivered · ground reads {independentForwardReads}, game blocked {independentNativeGateRejects}, other input {independentNativeManualReads}, expired {independentExpiredReads}. {independentInputBlock}");
                 if(independentBacktracking)throw new WalkingRouteException("The checked backtrack became blocked; movement stopped.");
-                if(independentDirectOnly)throw new InvalidOperationException("The short plot-entry step became blocked; stopped without circling the plot.");
+                if(independentDirectOnly){
+                    if(RecoverBlockedEstateEntry("Short path obstructed"))return;
+                    throw new InvalidOperationException("The short plot-entry step became blocked; stopped without circling the plot.");
+                }
                 independentReplans++;
                 if(!independentRecovery.Try(self.Position))throw new WalkingRouteException("Route remained blocked after four replans without sufficient progress; stopped.");
                 var blockedAt=noConnector?WalkingSteering.BoundedTarget(self.Position,independentPath[independentWaypoint]):stalled?Vector3.Lerp(self.Position,target,MathF.Min(1,.6f/MathF.Max(.01f,Vector3.Distance(self.Position,target)))):independentCollision.LastBlockedAt??target;

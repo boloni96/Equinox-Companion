@@ -30,5 +30,13 @@ internal static class VentureWorkshopTests
         Check(VentureBellPolicy.NextCharacter(1,false)==VentureContinuation.Continue &&
             VentureBellPolicy.NextCharacter(1,true)==VentureContinuation.Submarines,
             "idle Always ON permits Ventures and an actual return takes priority");
+        const string checking="Checking submarine timers";
+        var after=now.AddMinutes(15);
+        Check(VentureBellPolicy.WithNextRetry(checking,[("Expired",now),("Later",after.AddMinutes(1)),("First",after)],now)
+            ==$"First · retry after {after.ToLocalTime():HH:mm:ss} · {checking}",
+            "the next retry stays visible beside the submarine check");
+        Check(VentureBellPolicy.WithNextRetry(checking,[("First",after)],after)==checking &&
+            VentureBellPolicy.WithNextRetry(checking,[],now)==checking,"elapsed and missing retries leave the watch alone");
+        Console.WriteLine("PASS Auto Ventures retry visibility while checking submarine timers");
     }
 }

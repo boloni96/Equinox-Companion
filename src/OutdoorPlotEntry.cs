@@ -13,6 +13,10 @@ internal sealed class OutdoorPlotEntry(Vector3 direction,Vector3? interior=null,
     private DateTimeOffset? lastForwardProgress;
     private float bestForwardDistance;
 
+    internal bool MatchesForwardStep(Vector3 target) =>
+        gardenLanding.HasValue && !GeometryRoute && !ForwardFinishedAt.HasValue &&
+        Goal is {} goal && Vector3.DistanceSquared(goal,target)<.01f;
+
     internal bool ForwardStalled(Vector3 position, DateTimeOffset now, bool moving)
     {
         if (gardenLanding is not {} start || !moving)
