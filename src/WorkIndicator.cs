@@ -152,7 +152,7 @@ public sealed partial class Plugin
         var timer=WorkshopIndicator();
         if(!workIndicatorPreview&&work==null&&timer==null){workIndicatorDragging=false;return;}
         var preview=work==null&&workIndicatorPreview;
-        if(preview && timer==null)timer=("GBR · 124 left","~0h 12m","Example gathering estimate","After stock · 56 left");
+        if(preview && timer==null)timer=("GBR · 124 left","~0h 12m active","Example gathering estimate","After stock · 56 left");
         var viewport=ImGui.GetMainViewport();var size=Math.Clamp(config.WorkIndicatorSize,80,220);
         float line=ImGui.GetTextLineHeight()+2;
         float activityHeight=size+line+5;

@@ -809,13 +809,22 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(VentureBusy);
         DrawSupplyReview(c);
         RefreshSupplyPreview(c.Id);
-        var rewards=supplyView.Where(p=>p.Verified && (p.Automatic || p.StoreReward ||
+        var rewards=supplyView.Where(p=>p.Verified && (cfg.Deliver && p.Automatic || cfg.KeepAppearances && p.StoreReward ||
             VentureRewardPolicy.Candidate(p,cfg))).ToArray();
-        ImGui.BeginDisabled(rewards.Length==0 || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
-        if(ImGui.Button($"Store + post + deliver · {rewards.Length} verified###ventureCleanup"))
+        bool buyOnly=rewards.Length==0 && !VentureBusy && cfg.Enabled && cfg.Buy && funds.Company!=0 &&
+            VSnapshot(c.Id) is {} roster && (DisplayForecast(c.Id,roster) with{Tokens=VentureTokens()})
+                .RestockBatch(cfg,funds.Balance,SupplyToday(c.Id))>0;
+        var action=buyOnly?"Restock Ventures":VentureRewardPolicy.CleanupLabel(cfg,config.Seller.Enabled);
+        ImGui.BeginDisabled(rewards.Length==0 && !buyOnly || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
+        if(ImGui.Button($"{action} · {rewards.Length} verified###ventureCleanup"))
             RequestVentures(person,[c],action:SupplyAction.Cleanup,batch:rewards);
         ImGui.EndDisabled();
-        MarketHelp("This character’s verified venture rewards only, regardless of the displayed source. Checks first copies at a dresser or your GC barracks. Uses a retainer to check uncertain prices and post above the ceiling. Only verified low prices qualify for Expert Delivery. Uses travel, glamour prisms, enabled delivery and purchase permissions, and your Seller rules. Manual cleanup can post even with auto-post off. Deliveries are permanent.");
+        MarketHelp("Only this character’s verified venture gear, regardless of the displayed source.\n"+
+            (cfg.KeepAppearances?"Store first copies in the Armoire or Glamour Dresser. May use travel and glamour prisms. Missing appearances stay protected.\n":
+                "Keep first copy is off. Eligible first copies can be sold or delivered.\n")+
+            "Check home prices, compare uncertain or valuable gear at a retainer and post above the ceiling using Seller rules. Manual cleanup can post with auto-post off.\n"+
+            "Turn in eligible gear with delivery permission. Marketable gear needs a verified low home price. Deliveries are permanent.\n"+
+            (cfg.Enabled && cfg.Buy?$"Afterward, buy below {cfg.Restock}h toward {cfg.Target}h. Keep {cfg.KeepSeals:N0} seals and respect batch and daily limits.":"Venture purchases are disabled."));
         if(VentureCombo("Source",ref supplySource,["Verified venture gear","Other gear · all bags"],205))
         {
             supplySelection.Clear();

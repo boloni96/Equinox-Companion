@@ -6,6 +6,32 @@ internal static class VentureRewardPolicy
     internal static bool Due(SupplySettings cfg,SupplyForecast forecast,int free)=>
         cfg.Enabled && (LowSpace(free) || cfg.Buy && forecast.Below(cfg.Restock));
 
+    // The first-copy setting governs the manual button. Unattended trips
+    // additionally need permission to visit storage during automatic cleanup.
+    internal static bool StoreFirst(SupplySettings cfg,bool manual)=>
+        cfg.KeepAppearances && (manual || cfg.Enabled && cfg.StoreRewards);
+
+    internal static string CleanupLabel(SupplySettings cfg,bool seller)
+    {
+        var actions=new List<string>();
+        if(StoreFirst(cfg,true))actions.Add("Store");
+        if(cfg.SaleLimit>0){
+            actions.Add("check prices");
+            if(seller)actions.Add("post");
+        }
+        if(cfg.Deliver)actions.Add("deliver");
+        if(cfg.Enabled && cfg.Buy)actions.Add("restock");
+        if(actions.Count==0)return "Cleanup disabled";
+        var label=string.Join(" + ",actions);
+        return char.ToUpperInvariant(label[0])+label[1..];
+    }
+
+    // After the bell a new lookup may shrink the pre-approved group, never
+    // promote a failed sale. A verified low live quote can add its exact drop.
+    internal static bool AfterListing(SupplyPiece piece,SupplyPiece[] approved,
+        IReadOnlyDictionary<SupplyStamp,VentureMarket.BellPrice> prices)=>
+        piece.Verified && (approved.Any(p=>p.Automatic && p.SameDrop(piece)) || prices.ContainsKey(piece.Receipt!));
+
     // ComArmGcArmyEnterLobby_00325 maps the unlocked squadron quest and
     // entrance to each company. Exit prompts are separate localized Warp rows.
     internal sealed record BarracksRoute(string Name,uint Quest,uint City,uint Crystal,uint Interior,

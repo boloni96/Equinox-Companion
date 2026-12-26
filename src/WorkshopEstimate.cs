@@ -7,7 +7,9 @@ internal sealed class WorkshopEstimate
     internal readonly string Key,Kind;
     internal readonly ulong Owner;
     private DateTimeOffset last;
-    private long baseline;
+    private long progress;
+    private long? previousBags;
+    private int completedPauses;
     internal long Left {get;private set;}
     internal double Active {get;private set;}
     internal double Breaks {get;private set;}
@@ -15,30 +17,56 @@ internal sealed class WorkshopEstimate
     internal int Samples {get;private set;}
     internal WorkshopEstimate(ulong owner,string kind,string key,long units,DateTimeOffset now)
     {
-        Owner=owner;Kind=kind;Key=key;last=now;baseline=Left=units;
+        Owner=owner;Kind=kind;Key=key;last=now;Left=units;
     }
-    internal void Sample(DateTimeOffset now,long units,string pause="")
+    internal void Sample(DateTimeOffset now,long units,string pause="",long? bags=null)
     {
         if(now<last)return;
         double dt=(now-last).TotalSeconds;
         last=now;
-        if(pause.Length>0 || Pause.Length>0)Breaks+=dt;
+        bool resuming=Pause.Length>0 && pause.Length==0;
+        if(pause.Length>0 || resuming)Breaks+=dt;
         else Active+=dt;
         Pause=pause;
         if(Pause.Length>0)return;
+        if(resuming)completedPauses++;
+        long gained=Left-units;
+        if(Kind=="GBR"){
+            // Storage can change the remaining total without gathering a
+            // single item. Reconcile it, but credit only active bag gains.
+            if(resuming)gained=0;
+            else if(bags is {} current && previousBags is {} prior)gained=Math.Min(gained,current-prior);
+            previousBags=bags;
+        }
         if(units>Left){
             // Material consumption or a changed queue invalidates the old rate.
-            Active=Breaks=0;baseline=units;Samples=0;
-        }else if(units<Left)Samples++;
+            Active=Breaks=0;progress=0;Samples=completedPauses=0;
+        }else if(gained>0){progress+=gained;Samples++;}
         Left=units;
     }
     internal string Warmup=>Samples<2?$"Pace {Samples}/2":$"Pace {Math.Min(20,(int)Active)}/20s";
     internal double? RemainingSeconds(bool includeBreaks)
     {
-        long progress=baseline-Left;
         if(Left==0)return 0;
         if(progress<=0 || Samples<2 || Active<20)return null;
         return (Active+(includeBreaks?Breaks:0))*Left/progress;
+    }
+
+    internal double? PerHour=>Active>=20 && Samples>=2?progress*3600d/Active:null;
+    // Large gather lists can turn one early node into a days-long prediction.
+    // Give the primary pace two active minutes, independent of interruptions.
+    internal double? ActiveEta=>Kind=="GBR" && Left>0 && (Active<120 || Samples<3)?null:RemainingSeconds(false);
+    internal string Learning=>Kind!="GBR"?Warmup:Samples<3?$"Pace {Samples}/3":$"Pace {Math.Min(120,(int)Active)}/120s";
+    internal double? WithPausesEta=>Pause=="" && completedPauses>=2 && Active>=3600?RemainingSeconds(true):null;
+    internal static string Duration(double seconds,bool compact=false)
+    {
+        if(seconds<=0)return "0m";
+        if(seconds<60)return "<1m";
+        if(seconds>86400*365)return ">1 year";
+        var t=TimeSpan.FromSeconds(seconds);
+        if(t.Days==0)return $"{t.Hours}h {t.Minutes:00}m";
+        if(compact)return $"{(int)t.TotalHours}h";
+        return $"{t.Days} {(t.Days==1?"day":"days")} {t.Hours}h";
     }
 }
 

@@ -197,19 +197,12 @@ public sealed partial class Plugin
             }
             if(current==null || current.Owner!=owner || current.Kind!=kind || current.Key!=progress.Key || wasLocal!=workshopBagsOnly || wasSaved!=workshopSavedTotals)
                 workshopClock=current=new(owner,kind,progress.Key,progress.Left,now);
-            current.Sample(now,progress.Left,pause);
+            current.Sample(now,progress.Left,pause,kind=="GBR"?workshopCoverage?.Bags:null);
         }catch(Exception){
             workshopClock=null;workshopClockHint="Counts unavailable";
             if(kind=="")workshopClockKind="";
             workshopClockNext=now.AddSeconds(10);
         }
-    }
-    private static string WorkshopDuration(double seconds)
-    {
-        if(seconds<60)return "<1m";
-        if(seconds>86400*365)return ">1 year";
-        var t=TimeSpan.FromSeconds(seconds);
-        return t.Days>0?$"{t.Days}d {t.Hours}h":$"{t.Hours}h {t.Minutes:00}m";
     }
     private void DrawOrganizerFooter()=>DrawOrganizerInfo();
 
@@ -223,18 +216,25 @@ public sealed partial class Plugin
             return (workshopClockKind+" · "+duration,workshopClockHint,
                 workshopClockKind+" · elapsed "+duration+" · "+workshopClockHint+". No estimate until targets are available.","");
         }
-        bool interruptions=fleetWatch!=null || ventureWatcher.Length>0 || clock.Breaks>0;
-        var remaining=clock.RemainingSeconds(interruptions);
+        var remaining=clock.ActiveEta;
         string eta=clock.Pause!=""?clock.Pause:remaining is {} seconds?
-            seconds==0?"Finishing…":"~"+WorkshopDuration(seconds):clock.Warmup;
+            seconds==0?"Finishing…":"~"+WorkshopEstimate.Duration(seconds,true)+" active":clock.Learning;
         string units=clock.Kind=="GBR"?"units":clock.Kind=="Artisan"?"crafts":"projects";
         string source=workshopSavedTotals?" · live bags + saved retainer pages":workshopBagsOnly?" · bags only":"";
-        string tip=$"{clock.Kind} · {clock.Left:N0} {units} left{source} · {WorkshopDuration(clock.Active)} working · {WorkshopDuration(clock.Breaks)} paused";
+        string tip=$"{clock.Kind} · {clock.Left:N0} {units} left{source} · {WorkshopEstimate.Duration(clock.Active)} working · {WorkshopEstimate.Duration(clock.Breaks)} paused";
         if(workshopOtherList)tip+="\nGatherBuddy fallback list";
-        if(remaining is >0 and <31536000 && clock.Pause=="")
-            tip+="\nEstimated finish · "+DisplayTime.Local(DateTimeOffset.UtcNow.AddSeconds(remaining.Value));
-        else if(remaining==null)tip+="\nTiming needs two decreases in the remaining count and 20 seconds of work.";
-        tip+="\nIncludes observed interruptions. Timed nodes and future breaks can change the estimate.";
+        if(clock.PerHour is {} rate)tip+=$"\nPace · {rate:N0} {units} per active hour";
+        if(remaining is >0){
+            tip+="\nWhole list · ~"+WorkshopEstimate.Duration(remaining.Value)+" of active work";
+            if(remaining<31536000 && clock.Pause=="")
+                tip+="\nWithout further pauses · "+DisplayTime.Local(DateTimeOffset.UtcNow.AddSeconds(remaining.Value));
+            if(clock.WithPausesEta is {} projected && projected is >0 and <31536000)
+                tip+="\nAt the observed break rate · ~"+WorkshopEstimate.Duration(projected)+" · "+DisplayTime.Local(DateTimeOffset.UtcNow.AddSeconds(projected));
+            else if(clock.Breaks>0 && clock.Pause=="")tip+="\nA separate estimate with pauses needs one active hour and two completed breaks.";
+        }else if(remaining==null)tip+=clock.Kind=="GBR"?
+            "\nLearning pace from three bag gains and two minutes of active gathering.":
+            "\nTiming needs two decreases in the remaining count and 20 seconds of work.";
+        tip+="\nThe icon excludes pauses. Timed nodes and different materials can change the pace.";
         string name=workshopSavedTotals?"GBR saved":workshopBagsOnly?"GBR bags":clock.Kind;
         string extra="";
         if(clock.Kind=="GBR" && workshopCoverage is {} coverage){
@@ -243,7 +243,7 @@ public sealed partial class Plugin
                 $"\nCompanion · {coverage.Need:N0} still needed after recorded storage";
             if(coverage.Need<clock.Left){
                 extra=coverage.Need==0?"Stock covers list":$"After stock · {coverage.Need:N0} left";
-                if(remaining>0 && coverage.Need>0)tip+=" · ~"+WorkshopDuration(remaining.Value*coverage.Need/clock.Left);
+                if(remaining>0 && coverage.Need>0)tip+=" · ~"+WorkshopEstimate.Duration(remaining.Value*coverage.Need/clock.Left)+" active";
             }
             tip+="\nSaved pages can be incomplete or outdated. No withdrawal or change to the GatherBuddy list.";
         }

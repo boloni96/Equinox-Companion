@@ -24,8 +24,8 @@ public sealed partial class Plugin
         string cid=run.Target.Id;
         var cfg=SupplyFor(cid);
         bool manual=run.Request.Action==SupplyAction.Cleanup;
-        if(!cfg.KeepAppearances || !manual && (!cfg.StoreRewards || !cfg.Enabled ||
-            ventureCleanupRetry.GetValueOrDefault(cid)>now) || VS.Review.Contains(cid) ||
+        if(!VentureRewardPolicy.StoreFirst(cfg,manual) || !manual && ventureCleanupRetry.GetValueOrDefault(cid)>now ||
+            VS.Review.Contains(cid) ||
             Player.HomeWorld.RowId!=Player.CurrentWorld.RowId)return false;
         var ready=SupplyPreview(cid).Where(p=>p.StoreReward && VentureRewardPolicy.InRun(p,run.Request.Batch)).ToArray();
         if(ready.Length==0)return false;
@@ -74,7 +74,7 @@ public sealed partial class Plugin
         var company=SupplyFunds().Company;
         if(company==0 && v.Company!=0 && !v.OwnsStorage)
         {ventureStatus="Waiting for Grand Company data after travel";return;}
-        if(!cfg.KeepAppearances || run.Request.Action!=SupplyAction.Cleanup && (!cfg.Enabled || !cfg.StoreRewards) ||
+        if(!VentureRewardPolicy.StoreFirst(cfg,run.Request.Action==SupplyAction.Cleanup) ||
             !config.EnableRetriever || company!=v.Company)
         {StopVentures("Storage stopped · company or permissions changed",true);return;}
         // The player can finish the approach and use the door themselves.

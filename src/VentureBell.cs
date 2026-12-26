@@ -209,8 +209,7 @@ public sealed partial class Plugin
                 if(!BeginVenturePosting(run,now))
                 {
                     // A single-item Post never grants permission for a turn-in.
-                    run.SupplyAfterPost=run.Request.Action==SupplyAction.Cleanup &&
-                        (run.CleanupQuote!=null || run.BellPrices.Count>0);
+                    run.SupplyAfterPost=run.Request.Action==SupplyAction.Cleanup;
                     ReleaseVentureWork(run);
                     if(!run.Request.AtBell)CloseSellerAddon("RetainerList");
                     run.Go(VStage.Leave,now,40);

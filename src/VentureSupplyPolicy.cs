@@ -282,6 +282,17 @@ internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active
     public string Time=>Known ? $"{(int)Hours:N0}h {(int)Math.Floor(Hours*60+1e-7)%60:00}m" :
         Unknown>0 ? "Verify assignments" : "No active spend";
     public bool Below(int hours)=>Known && Tokens<For(hours);
+    // Start only below the trigger. Once started, subsequent verified batches
+    // can continue to the configured target using Buy's live spending limits.
+    public int RestockBatch(SupplySettings s,int seals,int today)=>Below(s.Restock)?Buy(s,seals,today):0;
+    public string RestockHold(SupplySettings s,int seals,int today)=>
+        !s.Enabled || !s.Buy?"Venture purchases disabled":
+        !s.Valid()?"Check Venture purchase settings":
+        !Known?"Restock on hold · Venture balance or assignment rate unavailable":
+        !Below(s.Restock)?$"No restock needed · {Time} remaining · buy below {s.Restock}h":
+        today<0?"Restock on hold · daily total unavailable":
+        today>=s.Daily?"Daily Venture limit reached":
+        seals<s.KeepSeals+200?$"Need 200 spendable seals · {s.KeepSeals:N0} protected":"Venture target reached";
     public bool Recovery(SupplySettings s,bool prior)=>s.Enabled && s.Assist && Below(prior?s.Resume:s.Recover);
     public bool CanSpend(SupplySettings s,int cost)=>Tokens>=cost && (!s.Enabled || !Known || Tokens-cost>=For(s.Reserve));
     public bool NeedsDeliveryForRestock(SupplySettings s,int seals,int today,bool recovering)

@@ -37,6 +37,8 @@ public sealed partial class Plugin
             resume=config.FleetGatherResumeCharacter,fleet=fleetWatch?.Status,
             timer=new{kind=workshopClockKind,hint=workshopClockHint,owner=workshopClockOwner,
                 left=workshopClock?.Left,samples=workshopClock?.Samples,workingSeconds=workshopClock?.Active,
+                unitsPerHour=workshopClock?.PerHour,activeSecondsLeft=workshopClock?.ActiveEta,
+                secondsLeftWithPauses=workshopClock?.WithPausesEta,
                 pausedSeconds=workshopClock?.Breaks,pause=workshopClock?.Pause,
                 savedRetainers=workshopSavedTotals,bagsOnly=workshopBagsOnly,fallbackList=workshopOtherList,
                 coverage=workshopCoverage}};

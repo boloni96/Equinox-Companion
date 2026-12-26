@@ -42,6 +42,7 @@ public sealed partial class Plugin
         public readonly HashSet<SupplyStamp> SaleHolds=[];
         public readonly Dictionary<SupplyStamp,VentureMarket.BellPrice> BellPrices=[];
         public VentureMarket.Check? CleanupQuote;
+        public SupplyPiece[] CleanupApproved=[];
         public bool SupplyAfterPost;
         public bool CleanupDue,CleanupSpace,PendingDelivery;
         public VenturePosting? Posting;
@@ -244,7 +245,7 @@ public sealed partial class Plugin
         var targets=members.DistinctBy(x=>x.Id).ToArray();
         if(action==SupplyAction.Post && (postOnly==null || !postOnly.Verified || targets.Length!=1 || targets[0].Id!=current.Id))return;
         if(action==SupplyAction.Cleanup && (targets.Length!=1 || targets[0].Id!=current.Id || atBell || joint ||
-            batch is not {Length:>0} || batch.Any(p=>!p.Verified) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId))return;
+            batch==null || batch.Any(p=>!p.Verified) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId))return;
         var reviews=new Dictionary<string,VentureStarterReview>();
         var priorStarters=new Dictionary<string,int>();
         if(action==SupplyAction.Prepare)
@@ -615,7 +616,10 @@ public sealed partial class Plugin
         {
             if(run.Request.AtBell && SellerAddon("RetainerList")==null && Conditions[ConditionFlag.OccupiedSummoningBell])return;
             if(!run.Request.AtBell && WorkflowWait(now,true)!=null)return;
-            var priority=run.Request.Joint || run.Request.AtBell ? false : FleetPriorityState(now,false);
+            // A manual cleanup is one character's single trip. Closing the
+            // bell is a transition to the officer, not a character boundary.
+            var priority=run.Request.Joint || run.Request.AtBell || run.Request.Action==SupplyAction.Cleanup ?
+                false : FleetPriorityState(now,false);
             bool checkSupply=current.Id==target.Id && !run.Request.Joint && !run.Request.AtBell &&
                 (run.Request.Action==SupplyAction.Cleanup && run.SupplyAfterPost ||
                  run.Request.Action==SupplyAction.Normal && (run.Done.Count>0 || run.BellPrices.Count>0) &&
@@ -646,7 +650,7 @@ public sealed partial class Plugin
             run.StarterSample=null;
             run.Gear=new();
             run.CleanupDue=run.CleanupSpace=run.PendingDelivery=run.WardrobeChecked=false;run.CheckedForSale.Clear();run.SaleHolds.Clear();
-            run.CleanupQuote=null;run.SupplyAfterPost=false;run.BellPrices.Clear();
+            run.CleanupQuote=null;run.CleanupApproved=[];run.SupplyAfterPost=false;run.BellPrices.Clear();
             run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
             run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
             if(next==VentureContinuation.Submarines)
@@ -673,8 +677,8 @@ public sealed partial class Plugin
                 int total=run.Count+run.InitialSkipped;
                 var summary=run.Request.Action switch
                 {
-                    SupplyAction.Cleanup=>$"Gear · {run.Stored} stored · {run.TurnedIn} delivered · {run.Posted} listed · "+
-                        $"{Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored-run.TurnedIn-run.Posted)} skipped · {run.TokensBought} Ventures bought",
+                    SupplyAction.Cleanup=>$"Gear · {run.Stored} stored · {run.Posted} listed · {run.TurnedIn} delivered · "+
+                        $"{Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored-run.TurnedIn-run.Posted)} kept · {run.TokensBought} Ventures bought",
                     SupplyAction.Post=>run.PostResult.Length>0?run.PostResult:"No reward posted · see Activity",
                     SupplyAction.Scan=>VentureBellPolicy.ScanSummary(total,run.CheckedCharacters,run.ScannedRetainers,run.NoneHired,run.HiringLocked,run.Skipped),
                     SupplyAction.Prepare when run.Request.Unlock=>VentureUnlockPolicy.Summary(total,run.Unlocked,run.AlreadyUnlocked,
@@ -753,8 +757,9 @@ public sealed partial class Plugin
             {
                 var settings=SupplyFor(target.Id);
                 var reason=PostingBlock(settings);
+                bool room=VentureSpace()>0;
                 if(reason!="" || !SupplyPreview(target.Id).Any(p=>VentureRewardPolicy.InRun(p,run.Request.Batch) &&
-                    !run.CheckedForSale.Contains(p.Receipt!) &&
+                    (p.Bag<=3 || room) && !run.CheckedForSale.Contains(p.Receipt!) &&
                     VentureRewardPolicy.CanCompare(p,settings,ventureMarket,Player.HomeWorld.RowId,now)))
                 {
                     if(reason!="")VentureNote(target.Name,"No listings · "+reason);
