@@ -56,50 +56,51 @@ public sealed partial class Plugin
         { pendingLauncher=null; minimizedLaunchers.Remove(name); if(name=="Gil Trader")CloseGilTraderPanel(); }
         else { pendingLauncher=name; launcherClickAt=now; }
     }
-    private FloatingLauncherOptions LauncherOptions(FloatingLauncherSlot slot)
-    {
-        if (!config.FloatingLaunchers.TryGetValue(slot.Name, out var options))
-            config.FloatingLaunchers[slot.Name] = options = new() { X = slot.Home.X, Y = slot.Home.Y };
-        return options;
-    }
+    private readonly FloatingLauncherLayout floatingLayout = new();
     private void DrawFloatingLaunchers()
     {
         if(companionHelperWindow.IsOpen)minimizedLaunchers.Remove("Helper");
         if(submarineWindow.IsOpen)minimizedLaunchers.Remove("Submarines");
         if(ventureWindow.IsOpen)minimizedLaunchers.Remove("Auto Ventures");
-        DrawLauncher("Auto Ventures", null);
-        DrawLauncher("Submarines", "garden-art/assets/category-icons/submarines.png");
-        DrawLauncher("Helper", "icon.png");
         if(equinoxMarketWindow.IsOpen)minimizedLaunchers.Remove("Equinox Market");
         if(sellerWindow.IsOpen)minimizedLaunchers.Remove("Equinox Seller");
         if(gilTraderWindow.IsOpen)minimizedLaunchers.Remove("Gil Trader");
         if(retrieverWindow.IsOpen)minimizedLaunchers.Remove("Equinox Organizer");
-        DrawLauncher("Equinox Organizer", GoddessAppearance?"garden-art/assets/category-icons/retriever-goddess.png":"garden-art/assets/category-icons/retriever.png");
         if(deliveryWindow?.IsOpen==true)minimizedLaunchers.Remove("Item Delivery");
-        DrawLauncher("Item Delivery", "garden-art/assets/category-icons/sharing.png");
-        DrawLauncher("Gil Trader", "garden-art/assets/category-icons/gil-trader.png");
-        DrawLauncher("Equinox Market", "garden-art/assets/category-icons/market.png");
-        DrawLauncher("Equinox Seller", "garden-art/assets/category-icons/seller.png");
         if(mainWindow.IsOpen) minimizedLaunchers.Remove("Companion");
         if(fashionWindow.IsOpen) minimizedLaunchers.Remove("Fashion Report");
         if(plantingWindow.IsOpen) minimizedLaunchers.Remove("Planting");
         if(itemSearchWindow.IsOpen)minimizedLaunchers.Remove("Do I already have it?");
         if(marketWindow.IsOpen)minimizedLaunchers.Remove("Where is it cheapest?");
         if(testingWindow.IsOpen)minimizedLaunchers.Remove("Testing");
-        DrawLauncher("Testing", "garden-art/assets/category-icons/adventure.png");
         if(adventureWindow.IsOpen)minimizedLaunchers.Remove("Adventure");
         if(bidWindow.IsOpen)minimizedLaunchers.Remove("Housing bids");
-        DrawLauncher("Adventure", "garden-art/assets/category-icons/adventure.png");
-        DrawLauncher("Housing bids", "garden-art/assets/category-icons/housing-bids.png");
-        DrawLauncher("Where is it cheapest?", "garden-art/assets/category-icons/market-search.png");
-        DrawLauncher("Do I already have it?", "garden-art/assets/category-icons/item-search.png");
-        DrawLauncher("Companion", "icon.png");
-        DrawLauncher("Fashion Report", "garden-art/assets/category-icons/fashion-report.png");
-        DrawLauncher("Planting", "garden-art/assets/category-icons/gardening.png");
         if(welcomeWindow.IsOpen)minimizedLaunchers.Remove("Welcome");
         if(registrationWindow.IsOpen || !Player.IsLoaded || registrationSnapshot==null)minimizedLaunchers.Remove("New Character");
-        DrawLauncher("Welcome", "icon.png");
-        DrawLauncher("New Character", "icon.png");
+        if (minimizedLaunchers.Count > 0)
+        {
+            var viewport = ImGui.GetMainViewport();
+            var scale = HelperInCutscene() ? .5f : 1f;
+            floatingLayout.Arrange(minimizedLaunchers, config.FloatingLaunchers, viewport.Size, scale, draggedLauncher);
+            DrawLauncher("Auto Ventures", null, scale);
+            DrawLauncher("Submarines", "garden-art/assets/category-icons/submarines.png", scale);
+            DrawLauncher("Helper", "icon.png", scale);
+            DrawLauncher("Equinox Organizer", GoddessAppearance?"garden-art/assets/category-icons/retriever-goddess.png":"garden-art/assets/category-icons/retriever.png", scale);
+            DrawLauncher("Item Delivery", "garden-art/assets/category-icons/sharing.png", scale);
+            DrawLauncher("Gil Trader", "garden-art/assets/category-icons/gil-trader.png", scale);
+            DrawLauncher("Equinox Market", "garden-art/assets/category-icons/market.png", scale);
+            DrawLauncher("Equinox Seller", "garden-art/assets/category-icons/seller.png", scale);
+            DrawLauncher("Testing", "garden-art/assets/category-icons/adventure.png", scale);
+            DrawLauncher("Adventure", "garden-art/assets/category-icons/adventure.png", scale);
+            DrawLauncher("Housing bids", "garden-art/assets/category-icons/housing-bids.png", scale);
+            DrawLauncher("Where is it cheapest?", "garden-art/assets/category-icons/market-search.png", scale);
+            DrawLauncher("Do I already have it?", "garden-art/assets/category-icons/item-search.png", scale);
+            DrawLauncher("Companion", "icon.png", scale);
+            DrawLauncher("Fashion Report", "garden-art/assets/category-icons/fashion-report.png", scale);
+            DrawLauncher("Planting", "garden-art/assets/category-icons/gardening.png", scale);
+            DrawLauncher("Welcome", "icon.png", scale);
+            DrawLauncher("New Character", "icon.png", scale);
+        }
         if(pendingLauncher is {} pending && ImGui.GetTime()-launcherClickAt>ImGui.GetIO().MouseDoubleClickTime && !ImGui.IsMouseDown(ImGuiMouseButton.Left))
         {
             pendingLauncher=null;
@@ -127,16 +128,15 @@ public sealed partial class Plugin
             }
         }
     }
-    private void DrawLauncher(string name, string? artwork)
+    private void DrawLauncher(string name, string? artwork, float scale)
     {
         if (!OptionalToolAvailable(name)) { ForgetOptionalLauncher(name); return; }
         if (!minimizedLaunchers.Contains(name)) return;
         var slot = FloatingLauncherSlot.All[name];
-        var o = LauncherOptions(slot);
-        float scale = HelperInCutscene() ? .5f : 1f;
+        var o = slot.Options(config.FloatingLaunchers);
         Vector2 Size(float x, float y) => new(x*scale, y*scale);
         var viewport = ImGui.GetMainViewport();
-        var position = slot.ScreenPosition(o, viewport.Pos, viewport.Size, scale);
+        var position = viewport.Pos + floatingLayout[name];
         ImGui.SetNextWindowPos(position, ImGuiCond.Always);
         ImGui.SetNextWindowSize(Size(68, 68), ImGuiCond.Always);
         ImGui.SetNextWindowBgAlpha(0);
@@ -241,7 +241,7 @@ public sealed partial class Plugin
         {
             if (!OptionalToolAvailable(slot.Name)) continue;
             ImGui.PushID(slot.Name);
-            if (ImGui.CollapsingHeader(EquinoxWindowLabel(slot.Name))) DrawLauncherOptions(slot, LauncherOptions(slot));
+            if (ImGui.CollapsingHeader(EquinoxWindowLabel(slot.Name))) DrawLauncherOptions(slot, slot.Options(config.FloatingLaunchers));
             ImGui.PopID();
         }
     }

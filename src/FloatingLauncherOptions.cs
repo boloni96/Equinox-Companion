@@ -31,6 +31,13 @@ internal sealed record FloatingLauncherSlot(string Name, Vector2 Home)
             name == "Item Delivery" ? new Vector2(100, 180) : new Vector2(24, 180 + index * 76)))
         .ToDictionary(slot => slot.Name, StringComparer.Ordinal);
 
+    internal FloatingLauncherOptions Options(Dictionary<string, FloatingLauncherOptions> settings)
+    {
+        if (!settings.TryGetValue(Name, out var options))
+            settings[Name] = options = new() { X = Home.X, Y = Home.Y };
+        return options;
+    }
+
     // Saved positions are relative to the game. Clamp for this frame only, so
     // moving the game or resizing it temporarily leaves the user's layout intact.
     internal Vector2 ScreenPosition(FloatingLauncherOptions options, Vector2 origin, Vector2 size, float scale)
