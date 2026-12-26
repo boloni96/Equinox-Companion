@@ -126,7 +126,7 @@ public sealed partial class Plugin
         else if(ventureStatus!="")ImGui.TextWrapped(ventureStatus);
         if(!ImGui.BeginTabBar("VentureViews"))return;
         if(ImGui.BeginTabItem("Retainers"))
-        {
+        {using var timing=TimeStage("Ventures: Retainers view");
             if(ImGui.BeginTabBar("venture-people"))
             {
                 var tab=ImGui.GetID("venture-selection");
@@ -144,23 +144,23 @@ public sealed partial class Plugin
             }
             ImGui.EndTabItem();
         }
-        if(ImGui.BeginTabItem("All Retainers")){DrawVentureTimers(people);ImGui.EndTabItem();}
+        if(ImGui.BeginTabItem("All Retainers")){using var timing=TimeStage("Ventures: All Retainers view");DrawVentureTimers(people);ImGui.EndTabItem();}
         if(standalone)
         {
             if(BeginFleetTab("Planner",flags:ventureFocus?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
-            {ventureFocus=false;DrawVenturePlanner(people);EndFleetTab();}
-            if(BeginFleetTab("Inventory")){DrawVentureInventory(person);EndFleetTab();}
-            if(BeginFleetTab("Preparation")){DrawPreparation(person,person.Id==logged?.Id);EndFleetTab();}
-            if(BeginFleetTab("Sustainability")){DrawSustainability(person);EndFleetTab();}
+            {using var timing=TimeStage("Ventures: Planner view");ventureFocus=false;DrawVenturePlanner(people);EndFleetTab();}
+            if(BeginFleetTab("Inventory")){using var timing=TimeStage("Ventures: Inventory view");DrawVentureInventory(person);EndFleetTab();}
+            if(BeginFleetTab("Preparation")){using var timing=TimeStage("Ventures: Preparation view");DrawPreparation(person,person.Id==logged?.Id);EndFleetTab();}
+            if(BeginFleetTab("Sustainability")){using var timing=TimeStage("Ventures: Sustainability view");DrawSustainability(person);EndFleetTab();}
             if(BeginFleetTab("Expert Delivery"))
-            {
+            {using var timing=TimeStage("Ventures: Expert Delivery view");
                 if(current!=null && logged?.Id==person.Id)DrawExpertDelivery(person,current);
                 else ImGui.TextWrapped("Select your logged-in person to preview inventory.");
                 EndFleetTab();
             }
         }
         if(BeginFleetTab("Activity"))
-        {
+        {using var timing=TimeStage("Ventures: Activity view");
             foreach(var entry in ventureBook.History){
                 if(entry.Item>0)DrawItemRowIcon(entry.Item,compact:true);
                 ImGui.TextWrapped($"{DateTimeOffset.FromUnixTimeSeconds(entry.At).ToLocalTime():dd MMM HH:mm} · {entry.Character} · {entry.Message}");

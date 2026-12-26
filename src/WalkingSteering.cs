@@ -17,17 +17,27 @@ internal static class WalkingSteering
         while(next<path.Length-1&&ReachedWaypoint(position,previous,path[next]))next++;
         // Recover forward progress after a rounded corner or a slow frame.
         // Only join a nearby onward segment through a checked connector.
+        if(next>=path.Length-1)return next;
         var bestDistance=float.MaxValue;var best=next;
+        float? currentDistance=null;
         for(var i=next;i<path.Length&&i<=next+12;i++){
             var start=path[Math.Max(0,i-1)];var edge=path[i]-start;
             var t=edge.LengthSquared()<.0001f?1:Math.Clamp(Vector3.Dot(position-start,edge)/edge.LengthSquared(),0,1);
             var projection=Vector3.Lerp(start,path[i],t);var distance=Vector3.Distance(position,projection);
             if(distance>.9f||distance>bestDistance+.02f)continue;
             var candidate=t>=.95f&&i<path.Length-1?i+1:i;
+            // Staying on the current leg discards no corners. Only sweep its
+            // full length if the result would break a tie with a later join.
+            // PursuitTarget still checks the actual movement on every frame.
+            if(candidate==next){currentDistance=distance;continue;}
+            if(currentDistance is {} initial&&distance>initial+.02f){
+                currentDistance=null;
+                if(clear(position,path[next])){bestDistance=initial;continue;}
+            }
             // Advancing discards intervening corners, so validate the entire
             // join. A clear first step does not prove a distant waypoint reachable.
             if(!clear(position,path[candidate]))continue;
-            bestDistance=distance;best=candidate;
+            currentDistance=null;bestDistance=distance;best=candidate;
         }
         next=Math.Min(best,path.Length-1);
         // A rounded, checked corner need not be visited again just because the

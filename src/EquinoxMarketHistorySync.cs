@@ -15,6 +15,9 @@ public sealed partial class Plugin
     private MarketExpense[]? marketViewExpenses;
     private MarketPriceLog[]? marketViewPrices;
     private MarketHistoryRecord[]? marketViewRemote;
+    private SharedRoster? marketCharactersSource;
+    private string[] marketCharacterIds=[];
+    private string marketCharacterScope="";
     private string marketViewKey="",marketViewCharacters="";
     private MarketLedger MarketHistoryLedger=>marketView??marketLedger;
     private void InitializeMarketHistorySync()
@@ -49,13 +52,22 @@ public sealed partial class Plugin
             else _=marketViewTask.Exception;
             marketViewTask=null;
         }
-        var characters=(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters).Select(c=>c.ContentId).Where(c=>c.Length>0).Distinct().ToArray();
-        var characterScope=string.Join(",",characters.Order());
+        var rosterSnapshot=config.SharedRoster;
+        if(!ReferenceEquals(marketCharactersSource,rosterSnapshot)){
+            marketCharacterIds=(rosterSnapshot?.People??[]).SelectMany(p=>p.Characters).Select(c=>c.ContentId).Where(c=>c.Length>0).Distinct().ToArray();
+            marketCharacterScope=string.Join(",",marketCharacterIds.Order());
+            marketCharactersSource=rosterSnapshot;
+        }
+        var characters=marketCharacterIds;
+        var characterScope=marketCharacterScope;
         var remote=enabled?marketSharedHistory.Records:Array.Empty<MarketHistoryRecord>();
         if(marketViewTask==null&&(marketViewCharacters!=characterScope||!ReferenceEquals(marketViewIncome,marketLedger.Income)||!ReferenceEquals(marketViewExpenses,marketLedger.Expenses)||!ReferenceEquals(marketViewPrices,marketLedger.Prices)||!ReferenceEquals(marketViewRemote,remote))){
             marketViewIncome=marketLedger.Income;marketViewExpenses=marketLedger.Expenses;marketViewPrices=marketLedger.Prices;marketViewRemote=remote;marketViewKey=key;
             var local=marketLedger;marketViewCharacters=characterScope;
-            marketViewTask=Task.Run(()=>MarketHistorySharing.View(local,remote.Where(r=>characters.Contains(r.CharacterId)).ToArray()));
+            marketViewTask=Task.Run(()=>{
+                var allowed=characters.ToHashSet(StringComparer.Ordinal);
+                return MarketHistorySharing.View(local,remote.Where(r=>allowed.Contains(r.CharacterId)).ToArray());
+            });
         }
         if(!enabled||config.SharedRoster is not {MarketProjectionVersion:>=1} roster||marketSharedTask!=null||now<marketSharedNext||syncTask!=null||readySyncRecords>0)return;
         marketSharedNext=now.AddSeconds(30);marketSharedRequestKey=key;

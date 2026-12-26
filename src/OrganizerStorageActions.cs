@@ -6,6 +6,7 @@ public sealed partial class Plugin
     private readonly BagStoragePicker bagStoragePicker=new();
     private StorageWithdrawalPage[] SelectedStoragePages(SharedItemLocation[] locations)
     {
+        if(allStorageSelected.IsEmpty)return [];
         var groups=allStorageRowsCache.Get(locations,$"{allStorageSearch}:{allStorageFilter}:{allStorageAllCategories}:{string.Join(',',allStorageCategories.Order())}",Environment.TickCount64,()=>locations.Select(e=>(e,VisibleStorageStacks(e).ToArray())).ToArray());
         return StorageWithdrawalPlan.Build(groups.Where(g=>allStorageKey.Length==0||g.Event.Key==allStorageKey)
             .SelectMany(g=>g.Rows.Where(s=>allStorageSelected.Contains(g.Event.Key,s.ItemId)&&!OrganizerGearProtected(s.ItemId)).Select(s=>(g.Event.Key,s.ItemId))));

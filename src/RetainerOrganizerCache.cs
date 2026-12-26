@@ -13,7 +13,8 @@ public sealed partial class Plugin
         if(refreshStock)RefreshRetrievalStock();var result=new Dictionary<ulong,ChestStack[]>();
         var manager=RetainerManager.Instance();if(manager==null||!manager->IsReady)return result;
         var counts=new Dictionary<ulong,int>();for(uint i=0;i<manager->GetRetainerCount();i++){var retainer=manager->GetRetainerBySortedIndex(i);if(retainer!=null)counts[retainer->RetainerId]=retainer->ItemCount;}
-        var observations=config.Discoveries.Where(e=>e.Actor.ContentId==Player.ContentId.ToString()&&e.Storage?.Key.StartsWith("retainer:")==true).GroupBy(e=>e.Storage!.Key).ToDictionary(g=>g.Key,g=>g.MaxBy(x=>x.At)!);
+        var observations=DiscoveryReads().StorageFor(Player.ContentId.ToString())
+            .Where(e=>e.Storage!.Key.StartsWith("retainer:",StringComparison.Ordinal)).ToDictionary(e=>e.Storage!.Key);
         foreach(var owner in owners){
             var record=config.OrganizerInventories.Where(x=>x.Character==Player.ContentId&&x.Retainer==owner).MaxBy(x=>x.At);
             var types=Enumerable.Range(10000,7).Append(12001).ToArray();

@@ -4,6 +4,18 @@ public sealed partial class Plugin
     private readonly Dictionary<(string Name,string Phase),(string Label,long Frame)> measuredWindows=[];
     private string measuredWindow="",measuredOperation="",measuredWindowPhase="";
     private bool measuredWindowOpening;
+    // Stack-only timing for frame callbacks. Does not create a delegate per stage.
+    private readonly struct StageTimer : IDisposable
+    {
+        private readonly Plugin owner;
+        private readonly string stage;
+        private readonly long start;
+        internal StageTimer(Plugin plugin,string label){
+            owner=plugin;stage=label;start=System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+        public void Dispose()=>owner.RecordPerformanceElapsed(stage,start);
+    }
+    private StageTimer TimeStage(string label)=>new(this,label);
     private void MeasureWindow(string name,Action draw,string phase="Draw",bool resizable=true)
     {
         if(phase=="Draw" && resizable && PauseWindowDraw(name))return;
@@ -14,7 +26,7 @@ public sealed partial class Plugin
         measuredWindows[(name,phase)]=(label,performanceFrame);
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
         try{draw();}finally{
-            performanceContextFrame=-1;RecordPerformanceElapsed(label,started);
+            RecordPerformanceElapsed(label,started);
             measuredWindow=previous;measuredWindowOpening=previousOpening;measuredWindowPhase=previousPhase;
         }
     }
@@ -23,7 +35,7 @@ public sealed partial class Plugin
         var previous=measuredOperation;measuredOperation=stage;
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
         try{work();}finally{
-            performanceContextFrame=-1;RecordPerformanceElapsed(stage,started);measuredOperation=previous;
+            RecordPerformanceElapsed(stage,started);measuredOperation=previous;
         }
     }
     private T MeasureWork<T>(string stage,Func<T> work)
@@ -31,7 +43,7 @@ public sealed partial class Plugin
         var previous=measuredOperation;measuredOperation=stage;
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
         try{return work();}finally{
-            performanceContextFrame=-1;RecordPerformanceElapsed(stage,started);measuredOperation=previous;
+            RecordPerformanceElapsed(stage,started);measuredOperation=previous;
         }
     }
 

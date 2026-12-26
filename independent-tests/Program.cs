@@ -142,6 +142,17 @@ Check(MathF.Abs(WalkingSteering.SmoothHeading(0,1,.02f)-.048f)<.001f,"turn rate 
 Check(WalkingSteering.SmoothHeading(3.13f,-3.13f,.02f)>3.13f,"heading wraps along shortest turn");
 Check(WalkingSteering.AdvanceWaypoint(new(1.1f,0,0),[Vector3.Zero,new(1,0,0),new(2,0,0)],1,(_,_)=>true)==2,"passed waypoint never turns back");
 Check(WalkingSteering.AdvanceWaypoint(new(1.8f,0,0),[Vector3.Zero,new(2,0,0)],1,(_,_)=>true)==1,"final endpoint retained outside arrival range");
+int longSweeps941=0;
+bool CheckStep941(Vector3 a,Vector3 b){if(Vector3.Distance(a,b)>2.21f)longSweeps941++;return true;}
+Vector3[] route941=[Vector3.Zero,new(75,0,0),new(75,0,3)];
+for(int frame941=0;frame941<500;frame941++){
+    var pos941=new Vector3(frame941*.1f,0,0);
+    int at941=WalkingSteering.AdvanceWaypoint(pos941,route941,1,CheckStep941);
+    Check(at941==1&&WalkingSteering.PursuitTarget(pos941,route941,at941,CheckStep941).X>pos941.X,"normal checked pursuit");
+}
+Check(longSweeps941==0,"no full-length collision checks when staying on a long leg");
+Check(WalkingSteering.PursuitTarget(Vector3.Zero,route941,1,(_,_)=>false)==Vector3.Zero,"blocked pursuit still stops");
+Console.WriteLine("PASS 941 · 500 navigation frames without redundant full-leg sweeps");
 var blockedPosition=new Vector3(1.1f,0,0);
 Vector3[] blockedRoute=[Vector3.Zero,new(1,0,0),new(2,0,0)];
 var consumed=WalkingSteering.AdvanceWaypoint(blockedPosition,blockedRoute,1,(_,_)=>false);

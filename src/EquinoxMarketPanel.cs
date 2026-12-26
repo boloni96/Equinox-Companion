@@ -18,20 +18,27 @@ public sealed partial class Plugin
     private string marketActiveTab="",marketFilter="",marketPerson="",marketAccount="",marketCharacter="",marketRetainerFilter="",marketWorldFilter="";
     private uint marketRuleItem;
     private int marketRuleMinimum=1;
-    private readonly UiProjectionCache<MarketIncome[]> marketIncomeView=new(5000);
-    private readonly UiProjectionCache<MarketExpense[]> marketExpenseView=new(5000);
-    private readonly UiProjectionCache<MarketPriceLog[]> marketChangesView=new(5000);
-    private readonly UiProjectionCache<MarketSummaryRow[]> marketSummaryView=new(5000);
-    private readonly UiProjectionCache<(long Net,bool Unverified)> marketIncomeTotals=new(0);
+    private readonly MarketRecordWindow<MarketIncome> marketIncomeView=new(static x=>x.At);
+    private readonly MarketRecordWindow<MarketExpense> marketExpenseView=new(static x=>x.At);
+    private readonly MarketRecordWindow<MarketPriceLog> marketChangesView=new(static x=>x.At);
+    private readonly UiProjectionCache<MarketSummaryRow[]> marketSummaryView=new(0);
+    private readonly UiProjectionCache<MarketRetainer[]> marketSortedView=new(0);
+    private readonly UiProjectionCache<(long Net,bool Unverified,bool Inferred)> marketIncomeTotals=new(0);
     private readonly UiProjectionCache<long> marketExpenseTotal=new(0);
     private sealed record MarketSummaryRow(string Name,long Net,long Gross,long Units,int Count);
     private MarketRetainer[]? marketRetainerIndexSource;
-    private Dictionary<ulong,MarketRetainer> marketRetainerIndex=[];
-    private MarketRetainer? MarketRetainerById(ulong id){
-        if(!ReferenceEquals(marketRetainerIndexSource,MarketRetainers)){marketRetainerIndexSource=MarketRetainers;marketRetainerIndex=MarketRetainers.DistinctBy(x=>x.Id).ToDictionary(x=>x.Id);}
-        return marketRetainerIndex.GetValueOrDefault(id);
+    private Dictionary<ulong,MarketRetainer> marketRetainerIndex=[],marketOwnerIndex=[];
+    private void IndexMarketOwners(){
+        var source=MarketRetainers;
+        if(!ReferenceEquals(marketRetainerIndexSource,source)){
+            marketRetainerIndex=source.DistinctBy(x=>x.Id).ToDictionary(x=>x.Id);
+            marketOwnerIndex=source.DistinctBy(x=>x.CharacterId).ToDictionary(x=>x.CharacterId);
+            marketRetainerIndexSource=source;
+        }
     }
-    private string MarketViewStamp=>string.Join("\u001f",marketDate.ToString(),marketSource.ToString(),marketFocusRetainer.ToString(),marketFilter,marketPerson,marketAccount,marketCharacter,marketRetainerFilter,marketWorldFilter,(config.SharedRoster?.Revision??0).ToString());
+    private MarketRetainer? MarketRetainerById(ulong id){IndexMarketOwners();return marketRetainerIndex.GetValueOrDefault(id);}
+    private MarketRetainer? MarketOwnerById(ulong id){IndexMarketOwners();return marketOwnerIndex.GetValueOrDefault(id);}
+    private string MarketViewStamp=>string.Join("\u001f",marketDate.ToString(),marketSource.ToString(),marketFocusRetainer.ToString(),marketFilter,marketPerson,marketAccount,marketCharacter,marketRetainerFilter,marketWorldFilter,marketPerson.Length==0&&marketAccount.Length==0?"":(config.SharedRoster?.Revision??0).ToString());
     private sealed class EquinoxMarketWindow(Plugin p):Window("Equinox Market###EquinoxMarket")
     {
         public override void OnOpen()=>p.MeasureWindow(WindowName,OnOpenMeasured,"OnOpen");
@@ -64,7 +71,10 @@ public sealed partial class Plugin
     private static Vector4 SellerColor(SellerStatus status)=>status switch {SellerStatus.Update=>new(1,.35f,.35f,1),SellerStatus.Competitive=>new(.35f,.85f,.50f,1),SellerStatus.Checking=>new(.4f,.75f,1,1),SellerStatus.History or SellerStatus.Skipped=>new(1,.75f,.35f,1),_=>new(.85f,.7f,.4f,1)};
     private SellerDecision ReviewFor(ulong retainer,int slot)
     {
-        var current=MarketRetainerById(retainer)?.Stock.FirstOrDefault(x=>x.Slot==slot);
+        return ReviewListing(retainer,slot,MarketRetainerById(retainer)?.Stock.FirstOrDefault(x=>x.Slot==slot));
+    }
+    private SellerDecision ReviewListing(ulong retainer,int slot,MarketStock? current)
+    {
         if(current!=null&&config.Seller.ExcludedItems.Contains(current.ItemId))return new(SellerStatus.Skipped,null,"Excluded from automatic price updates by your item rule.","Item rule");
         var hasLive=sellerReviews.TryGetValue((retainer,slot),out var live);
         if(current!=null&&hasLive&&live.Item.SamePricingItem(current)&&live.Item.Price==current.Price&&DateTimeOffset.UtcNow-live.At<=TimeSpan.FromMinutes(5))return live.Decision;
@@ -255,6 +265,7 @@ public sealed partial class Plugin
     }
     private void MarketItemName(uint id,string name,bool hq,string help)
     {
+        DrawItemRowIcon(id,hq,compact:true);
         if(ImGui.Selectable(name+(hq?" HQ":"")+"##item"))ImGui.SetClipboardText(name);
         MarketHelp(name+(hq?" · HQ":"")+"\n"+help+"\nClick to copy the item name. Right-click for item actions.");
         ItemRightClick(id);
@@ -314,6 +325,10 @@ public sealed partial class Plugin
                 if(!ImGui.BeginTabItem(label,select?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))return;
                 if(select){openMarketSettings=false;openMarketSelling=false;}
                 if(marketActiveTab!=label){marketActiveTab=label;marketPage=0;}
+                using var timing=TimeStage(label switch{
+                    "Selling"=>"Market: selling","Retainers"=>"Market: retainers","Sales"=>"Market: sales",
+                    "Summary"=>"Market: summary","Spending"=>"Market: spending","Price changes"=>"Market: price changes",
+                    _=>"Market: setup"});
                 var before=MarketViewStamp;
                 // Controls stay above the scrolling records in every tab.
                 if(label is not ("Settings" or "Files"))DrawLedgerFilters(label=="Spending");
@@ -331,8 +346,14 @@ public sealed partial class Plugin
         ImGui.Checkbox("Needs attention only",ref marketAttentionOnly);
         MarketSameLine(160);ImGui.Checkbox("Price updates only",ref marketUpdatesOnly);
         if(config.Seller.BackgroundChecks){if(ImGui.SmallButton("Refresh market data")){marketWatchNext.Clear();marketWatchStock=null;}MarketHelp("Queue a fresh Universalis check for known listings on their own worlds. Requests stay paced; use Seller for live in-game comparisons.");ImGui.SameLine();ImGui.TextDisabled(marketWatchTask!=null?"Checking prices…":"Background prices");if(ImGui.IsItemHovered())ImGui.SetTooltip(marketWatchNotice+"\nUniversalis is cached; live checks take priority.");}
+        bool MatchesListing(MarketRetainer r,MarketStock x){
+            if(!MatchesMarketItem(x.ItemId,x.Name))return false;
+            if(!marketAttentionOnly&&!marketUpdatesOnly)return true;
+            var decision=ReviewListing(r.Id,x.Slot,x);
+            return decision.NeedsAttention||(!marketUpdatesOnly&&decision.Status!=SellerStatus.Competitive);
+        }
         var visible=OrderedMarketRetainers().Select(r=>(Retainer:r,Rows:r.Stock.OrderBy(x=>x.DisplayOrder).ThenBy(x=>x.Slot)
-            .Where(x=>MatchesMarketItem(x.ItemId,x.Name)&&(!marketAttentionOnly||ReviewFor(r.Id,x.Slot).NeedsAttention||ReviewFor(r.Id,x.Slot).Status!=SellerStatus.Competitive)&&(!marketUpdatesOnly||ReviewFor(r.Id,x.Slot).NeedsAttention)).ToArray())).Where(x=>x.Rows.Length>0).ToArray();
+            .Where(x=>MatchesListing(r,x)).ToArray())).Where(x=>x.Rows.Length>0).ToArray();
         var shown=visible.SelectMany(x=>x.Rows).ToArray();
         ImGui.TextDisabled($"{shown.Length} listings shown · asking value {shown.Sum(x=>x.Total):N0} gil");MarketHelp("These totals follow the current item and status filters. Listed value is not earned gil.");
         foreach(var group in visible.GroupBy(x=>x.Retainer.CharacterId)){
@@ -341,7 +362,7 @@ public sealed partial class Plugin
             DrawMarketCharacterAction(character,group.Select(x=>x.Retainer).ToArray());
             foreach(var entry in group){
             var r=entry.Retainer;var rows=entry.Rows;
-            var states=r.Stock.Select(x=>ReviewFor(r.Id,x.Slot)).ToArray();var needed=states.Count(x=>x.NeedsAttention);
+            var states=r.Stock.Select(x=>ReviewListing(r.Id,x.Slot,x)).ToArray();var needed=states.Count(x=>x.NeedsAttention);
             var color=SellerColor(needed>0?SellerStatus.Update:AggregateMarketStatus(states.Select(x=>x.VisualStatus).ToArray()));
             ImGui.PushStyleColor(ImGuiCol.Text,color);
             var open=ImGui.CollapsingHeader(MarketRetainerLabel(r)+" · "+SellerLabels.Selling(r.Stock.Length,needed,states.Any(x=>x.Status==SellerStatus.Unknown),states.Count(x=>x.Status==SellerStatus.Skipped),states.Any(x=>x.Status==SellerStatus.Checking))+"###retainer"+r.Id);
@@ -356,9 +377,10 @@ public sealed partial class Plugin
                 ImGui.TableSetupColumn("Suggested");
                 if(wide)ImGui.TableSetupColumn("Status");
                 ImGui.TableHeadersRow();
-                foreach(var x in rows){var decision=ReviewFor(r.Id,x.Slot);ImGui.PushID($"{r.Id}/{x.Slot}");
+                foreach(var x in rows){var decision=ReviewListing(r.Id,x.Slot,x);ImGui.PushID($"{r.Id}/{x.Slot}");
                     ImGui.TableNextRow();ImGui.TableNextColumn();
                     ImGui.PushStyleColor(ImGuiCol.Text,SellerColor(decision.VisualStatus));
+                    DrawItemRowIcon(x.ItemId,x.Hq,compact:true);
                     if(ImGui.Selectable(x.Name+(x.Hq?" HQ":"")+"##item",false))OpenMarketItem(r,x);
                     ImGui.PopStyleColor();MarketHelp($"{SellerMateria.Describe(x.Materia)}\n{decision.Reason}\nClick: open this listing's price editor while its retainer is summoned. Right-click: item actions.\nListed {DisplayTime.Local(x.ListedAt)}");ItemRightClick(x.ItemId);
                     ImGui.TableNextColumn();ImGui.TextUnformatted(x.Quantity.ToString());
@@ -389,7 +411,7 @@ public sealed partial class Plugin
             if(!ImGui.BeginTable("retainers-"+group.Key, 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH))continue;
             ImGui.TableSetupColumn("Retainer");ImGui.TableSetupColumn("Selling");ImGui.TableSetupColumn("Asking value");ImGui.TableSetupColumn("Visit");ImGui.TableHeadersRow();
             foreach(var r in group){
-                var states=r.Stock.Select(x=>ReviewFor(r.Id,x.Slot)).ToArray();
+                var states=r.Stock.Select(x=>ReviewListing(r.Id,x.Slot,x)).ToArray();
                 var updates=states.Count(x=>x.NeedsAttention);var unknown=states.Count(x=>x.Status==SellerStatus.Unknown);
                 var color=SellerColor(updates>0?SellerStatus.Update:AggregateMarketStatus(states.Select(x=>x.VisualStatus).ToArray()));
                 ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.PushStyleColor(ImGuiCol.Text,color);if(ImGui.Selectable(MarketRetainerLabel(r)+"##"+r.Id,false))OpenMarketSelling(r.Id,false);ImGui.PopStyleColor();MarketRetainerHover(r);
@@ -402,7 +424,7 @@ public sealed partial class Plugin
         if(MarketRetainers.Length==0)ImGui.TextWrapped("Open each retainer's selling list to record its listings.");
     }
     private bool MarketVisitDue(MarketRetainer r)=>config.Seller.VisitReminders&&MarketAccounting.VisitDue(r,DateTimeOffset.UtcNow,config.Seller.VisitReminderDays);
-    private MarketRetainer[] OrderedMarketRetainers()=>MarketRetainers.Where(MatchesMarket).OrderBy(r=>r.Person).ThenBy(r=>r.Account).ThenBy(r=>r.World).ThenBy(r=>r.Character).ThenBy(r=>r.DisplayOrder).ThenBy(r=>r.Name).ToArray();
+    private MarketRetainer[] OrderedMarketRetainers()=>marketSortedView.Get(MarketRetainers,MarketViewStamp,Environment.TickCount64,()=>MarketRetainers.Where(MatchesMarket).OrderBy(r=>r.Person).ThenBy(r=>r.Account).ThenBy(r=>r.World).ThenBy(r=>r.Character).ThenBy(r=>r.DisplayOrder).ThenBy(r=>r.Name).ToArray());
     private void DrawMarketCharacterAction(MarketRetainer r,MarketRetainer[] group)
     {
         ImGui.PushID("market-travel-"+r.Id);
@@ -416,11 +438,16 @@ public sealed partial class Plugin
         }
         ImGui.PopID();
     }
-    private MarketIncome[] FilteredMarketIncome()=>marketIncomeView.Get(MarketHistoryLedger.Income,MarketViewStamp,Environment.TickCount64,()=>{
-        var cutoff=marketDate switch {0=>DateTimeOffset.Now.Date,1=>DateTimeOffset.UtcNow.AddDays(-7),2=>DateTimeOffset.UtcNow.AddDays(-30),_=>DateTimeOffset.MinValue};
-        return MarketHistoryLedger.Income.Where(x=>(marketSource switch {1=>x.Net.HasValue,2=>x.Id.StartsWith("allagan:"),3=>x.Id.StartsWith("inferred:"),_=>true})&&x.At>=cutoff&&MatchesMarketItem(x.ItemId,x.Item.Length>0?x.Item:SearchItemName(x.ItemId))&&
+    private MarketIncome[] FilteredMarketIncome()
+    {
+        var cutoff=MarketCutoff;
+        var income=MarketHistoryLedger.Income;
+        return marketIncomeView.Get(income,MarketRetainers,MarketViewStamp,cutoff,()=>{
+            using var timing=TimeStage("Market: filter sales");
+            return income.Where(x=>(marketSource switch {1=>x.Net.HasValue,2=>x.Id.StartsWith("allagan:"),3=>x.Id.StartsWith("inferred:"),_=>true})&&x.At>=cutoff&&(marketFilter.Length==0||MatchesMarketItem(x.ItemId,x.Item.Length>0?x.Item:SearchItemName(x.ItemId)))&&
             (MarketRetainerById(x.RetainerId) is {} r?MatchesMarket(r):MatchesMarketOwner(x.CharacterId)&&marketFocusRetainer==0&&marketRetainerFilter.Length==0&&(marketCharacter.Length==0||x.CharacterId.ToString()==marketCharacter)&&(marketWorldFilter.Length==0||x.World==marketWorldFilter))).OrderByDescending(x=>x.At).ToArray();
-    });
+        });
+    }
     private DateTimeOffset MarketCutoff=>marketDate switch {0=>DateTimeOffset.Now.Date,1=>DateTimeOffset.UtcNow.AddDays(-7),2=>DateTimeOffset.UtcNow.AddDays(-30),_=>DateTimeOffset.MinValue};
     private void MarketDateFilter(bool income=true)
     {
@@ -437,7 +464,7 @@ public sealed partial class Plugin
     private void DrawMarketSummary()
     {
         var rows=FilteredMarketIncome();
-        var totals=marketIncomeTotals.Get(rows,"",Environment.TickCount64,()=>(rows.Sum(x=>x.Net??0),rows.Any(x=>x.Net==null)));
+        var totals=marketIncomeTotals.Get(rows,"",Environment.TickCount64,()=>(rows.Sum(x=>x.Net??0),rows.Any(x=>x.Net==null),rows.Any(x=>x.Gross.HasValue&&x.Id.StartsWith("inferred:",StringComparison.Ordinal))));
         ImGui.TextUnformatted($"Confirmed net: {totals.Net:N0} gil");
         MarketHelp("Game sale receipts confirm net gil after fees. Recorded gross includes imported and inferred sales; hover a sale for evidence. This is revenue, not profit.\n"+marketHistoryStatus);
         ImGui.SetNextItemWidth(160);if(ImGui.Combo("Group",ref marketOrder,"Item\0Retainer\0Character\0World\0"))marketPage=0;

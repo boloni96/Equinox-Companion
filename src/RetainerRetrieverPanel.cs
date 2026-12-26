@@ -143,7 +143,10 @@ public sealed partial class Plugin
         if(retrievalError.Length>0)ImGui.TextWrapped(retrievalError);
         else if(organizerHasRun&&!organizeRunning)ImGui.TextWrapped(organizeStatus);
         if(ImGui.BeginTabBar("RetrieverTabs",ImGuiTabBarFlags.FittingPolicyScroll)){
-            if(ImGui.BeginTabItem("Inventory",organizerSelectInventory?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){
+            if(ImGui.BeginTabItem("Inventory",organizerSelectInventory?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage(retrievalInventoryView switch{
+                    0=>"Organizer: inventory",1=>"Organizer: retainers",2=>"Organizer: all storage",
+                    3=>"Organizer: saddlebags",4=>"Organizer: housing",5=>"Organizer: Armoury",
+                    6=>"Organizer: equipped",7=>"Organizer: dresser",_=>"Organizer: FC storage"});
                 organizerSelectInventory=false;
                 ImGui.SetNextItemWidth(220);ImGui.Combo("##InventoryView",ref retrievalInventoryView,"My inventory\0Retainers\0All recorded storage\0Saddlebags\0Housing storage\0Armoury Chest\0Equipped\0Armoire / dresser\0FC storage\0");
                 if(retrievalInventoryView==0)DrawMyInventory();
@@ -151,18 +154,18 @@ public sealed partial class Plugin
                 else {ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);DrawRetrievalBrowse();ImGui.EndDisabled();}
                 ImGui.EndTabItem();
             }
-            if(ImGui.BeginTabItem("Plans")){
+            if(ImGui.BeginTabItem("Plans")){using var timing=TimeStage("Organizer: plans");
                 ImGui.SetNextItemWidth(220);ImGui.Combo("##PlansView",ref retrievalPlansView,"Add items to plan\0Saved lists / import / export\0");
                 ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);
                 if(retrievalPlansView==0)DrawRetrievalSources();else DrawRetrievalPresets();
                 ImGui.EndDisabled();ImGui.EndTabItem();
             }
-            if(ImGui.BeginTabItem("Transfer",retrievalShowList?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){retrievalShowList=false;ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);if(ImGui.CollapsingHeader("Gear storage filters")){DrawGearCategoryPicker("Equipment slots",gearCategories,false);DrawGearSourcePicker();}DrawRetrievalList();ImGui.EndDisabled();ImGui.EndTabItem();}
-            if(ImGui.BeginTabItem("Crafting")){DrawCraftingPreparation();ImGui.EndTabItem();}
-            if(ImGui.BeginTabItem("FC workshop",focusPartWorkshop?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){focusPartWorkshop=false;DrawWorkshop();ImGui.EndTabItem();}
-            if(ImGui.BeginTabItem("Organize###Organize retainers")){if(!organizerTabWasVisible)InvalidateOrganizePreview();organizerTabWasVisible=true;DrawRetainerOrganizer();ImGui.EndTabItem();}else organizerTabWasVisible=false;
-            if(ImGui.BeginTabItem("Armoire",organizerOpenArmoire?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){organizerOpenArmoire=false;DrawArmoireOrganizer();ImGui.EndTabItem();}
-            if(ImGui.BeginTabItem("FC chest",organizerOpenChest?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){organizerOpenChest=false;DrawRetrievalChest();ImGui.EndTabItem();}
+            if(ImGui.BeginTabItem("Transfer",retrievalShowList?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: transfer");retrievalShowList=false;ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);if(ImGui.CollapsingHeader("Gear storage filters")){DrawGearCategoryPicker("Equipment slots",gearCategories,false);DrawGearSourcePicker();}DrawRetrievalList();ImGui.EndDisabled();ImGui.EndTabItem();}
+            if(ImGui.BeginTabItem("Crafting")){using var timing=TimeStage("Organizer: crafting");DrawCraftingPreparation();ImGui.EndTabItem();}
+            if(ImGui.BeginTabItem("FC workshop",focusPartWorkshop?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: fc workshop");focusPartWorkshop=false;DrawWorkshop();ImGui.EndTabItem();}
+            if(ImGui.BeginTabItem("Organize###Organize retainers")){using var timing=TimeStage("Organizer: organize");if(!organizerTabWasVisible)InvalidateOrganizePreview();organizerTabWasVisible=true;DrawRetainerOrganizer();ImGui.EndTabItem();}else organizerTabWasVisible=false;
+            if(ImGui.BeginTabItem("Armoire",organizerOpenArmoire?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: armoire");organizerOpenArmoire=false;DrawArmoireOrganizer();ImGui.EndTabItem();}
+            if(ImGui.BeginTabItem("FC chest",organizerOpenChest?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: fc chest");organizerOpenChest=false;DrawRetrievalChest();ImGui.EndTabItem();}
             ImGui.EndTabBar();}
         
         if(retrievalError.Length>0)ImGui.TextWrapped(retrievalError);

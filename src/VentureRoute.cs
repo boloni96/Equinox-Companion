@@ -418,7 +418,7 @@ public sealed partial class Plugin
     {
         try
         {
-            TickVentureSharing(now);
+            using(TimeStage("Ventures: sharing"))TickVentureSharing(now);
             if(ventureMarket.Pending is {} query){
                 if(!VoyagesPaired || !Player.IsLoaded || ventureRun!=null && ventureRun.PriceCheck!=query){
                     ventureMarket.Cancel();previewRefresh=0;
@@ -430,19 +430,20 @@ public sealed partial class Plugin
             bool list=bell && VisibleFollowAddon("RetainerList");
             bool available=Player.IsLoaded && character==Player.ContentId && (now>=characterReadyAt || list);
             if(available && !Conditions[ConditionFlag.BetweenAreas] && !Conditions[ConditionFlag.LoggingOut])
-                CheckRecordedRewards(now);
+                using(TimeStage("Ventures: gear verification"))CheckRecordedRewards(now);
             if(ventureObservation.Due(available?Player.ContentId:0,bell,list,now))
             {
+                using var observationTiming=TimeStage("Ventures: retainer observation");
                 var current=CurrentSharedCharacter();
                 if(current==null || (CaptureVentures(current,now)==null &&
                    (list || !VS.BellResults.ContainsKey(current.Id))))ventureObservation.Retry(now,bell);
             }
             if(ventureRun is {} run)
             {
-                if(now>=run.Next)TickVentureRoute(run,now);
+                if(now>=run.Next)using(TimeStage("Ventures: route"))TickVentureRoute(run,now);
                 return;
             }
-            if(available && !bell && ventureRequest==null && now>=rewardPoll)CheckRewardHistory(now);
+            if(available && !bell && ventureRequest==null && now>=rewardPoll)using(TimeStage("Ventures: reward history"))CheckRewardHistory(now);
             if(available && now>=receiptPoll && VS.Review.Count>0)
             {
                 receiptPoll=now.AddSeconds(2);
@@ -450,6 +451,7 @@ public sealed partial class Plugin
                     CheckPendingPurchase(idle,now);
             }
             if(gatherStorageTrip!=null || ventureWatcher.Length==0 || ventureRequest!=null || now<ventureCheck)return;
+            using var scheduleTiming=TimeStage("Ventures: Always ON");
             ventureCheck=now.AddSeconds(10);
             if(!ventureSynced){ventureWaiting="Waiting for Journal sync";return;}
             if(!Player.IsLoaded || CurrentSharedCharacter() is not {} logged ||

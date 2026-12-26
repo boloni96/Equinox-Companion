@@ -8,6 +8,7 @@ public sealed partial class Plugin
     private long performanceFrame,performanceContextFrame=-1;
     private double previousFrameworkClock;
     private object? performanceHitchContext;
+    private string performanceContextStage="";
     private readonly DateTimeOffset performanceStartedAt=DateTimeOffset.UtcNow;
     private DateTimeOffset performanceResetAt=DateTimeOffset.UtcNow;
     private void BeginPerformanceFrame()
@@ -25,9 +26,10 @@ public sealed partial class Plugin
     {
         var clock=PerformanceClock;rollingPerformance.Record(stage,milliseconds,clock);
         if(!double.IsFinite(milliseconds)||milliseconds<PerformanceHitchHistory.ThresholdMs)return;
-        // Context is captured only on slow frames, at most once plus the root update/draw.
-        if(performanceContextFrame!=performanceFrame||stage is "Update" or "Draw"){
-            performanceContextFrame=performanceFrame;
+        // The first slow stage holds the most specific window / operation.
+        // Reuse that snapshot for enclosing stages instead of scanning every window again.
+        if(performanceContextFrame!=performanceFrame){
+            performanceContextFrame=performanceFrame;performanceContextStage=stage;
             try{performanceHitchContext=CapturePerformanceContext();}
             catch{performanceHitchContext=null;} // Diagnostics must never stop the plugin.
         }
@@ -41,6 +43,7 @@ public sealed partial class Plugin
         static string Brief(string? s)=>s is null?"":s.Length<=240?s:s[..240];
         return new {
             loggedIn=Player.IsLoaded,territory=Client.TerritoryType,section=config.CompanionSection,openWindows=open,window=measuredWindow,windowPhase=measuredWindowPhase,windowOpening=measuredWindowOpening,operation=measuredOperation,
+            firstSlowStage=performanceContextFrame==performanceFrame?performanceContextStage:"",marketActiveTab,retrievalInventoryView,retrievalPlansView,
             activity=work?.Label??"Idle",progress=work?.Count??"",detail=Brief(work?.Detail),
             celebrationChecking=celebrationEventWork!=null,celebrationStatus=Brief(eventCelebrationStatus),celebrationLastTrigger,celebrationLastTriggerAt,
             cofferAutoStatus=Brief(cofferAutoStatus),cofferStatus=Brief(cofferStatus),

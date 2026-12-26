@@ -691,7 +691,7 @@ public sealed partial class Plugin
                 }
             }
             if(independentSearch!=null){
-                independentSearch.Advance(milliseconds:independentNearbyApproach?1.5:3,edgeBudget:independentNearbyApproach?48:192);
+                using(TimeStage("Navigation: route search"))independentSearch.Advance(milliseconds:independentNearbyApproach?1.5:3,edgeBudget:independentNearbyApproach?48:192);
                 independentLastExpanded=independentSearch.Expanded;independentPlanningSeconds=(DateTimeOffset.UtcNow-independentPlanningSince).TotalSeconds;
                 independentWalkStatus=independentSearch.PlanningActivity;
                 if(independentSearch.Error.Length>0){
@@ -784,9 +784,10 @@ public sealed partial class Plugin
                 }
                 else if(independentSearch!=null){if(TryManualJoinWhileWaiting(self.Position))return;independentProgressAt=now;independentWalkStatus=independentEscortWaypoint?$"Following Torgal · checking terrain · {CollisionRouteSearch.Horizontal(self.Position,independentGoal):F0} yalms to waypoint":independentSearch.PlanningActivity;independentPhaseTimer.SetPlanning(true,now);return;}
             }
-            if(independentPath!=null)independentWaypoint=WalkingSteering.AdvanceWaypoint(self.Position,independentPath,independentWaypoint,IndependentTraversableConnector,independentPrevious);
+            if(independentPath!=null)using(TimeStage("Navigation: waypoints"))independentWaypoint=WalkingSteering.AdvanceWaypoint(self.Position,independentPath,independentWaypoint,IndependentTraversableConnector,independentPrevious);
             if(independentPath==null||independentWaypoint>=independentPath.Length)throw new WalkingRouteException("Route ended without confirmed arrival.");
-            var target=WalkingSteering.PursuitTarget(self.Position,independentPath,independentWaypoint,IndependentClearConnector,IndependentTraversableConnector);
+            Vector3 target;
+            using(TimeStage("Navigation: steering"))target=WalkingSteering.PursuitTarget(self.Position,independentPath,independentWaypoint,IndependentClearConnector,IndependentTraversableConnector);
             if(Vector3.Distance(self.Position,independentLastProgress)>.3f){independentPhaseTimer.Progress(now);independentProgressAt=now;independentLastProgress=self.Position;independentPositionChanged=true;
                 if(!independentBacktracking&&(independentWalkedPoints.Count==0||Vector3.Distance(independentWalkedPoints[^1],self.Position)>=.75f)){
                     independentWalkedPoints.Add(self.Position);

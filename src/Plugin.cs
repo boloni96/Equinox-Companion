@@ -349,27 +349,27 @@ public sealed partial class Plugin : IDalamudPlugin
     private int discoveryStage;
     private unsafe void UpdateCore(IFramework framework)
     {
-        if(exportReadyBy!=0)PrepareDiagnosticExport();
+        if(exportReadyBy!=0)using(TimeStage("Export: prepare"))PrepareDiagnosticExport();
         var now = DateTimeOffset.UtcNow;
-        UpdateGatheringHandoff(now);
-        UpdateWorkflowPauses(now);
+        using(TimeStage("Gathering: handoff"))UpdateGatheringHandoff(now);
+        using(TimeStage("Automation: pauses"))UpdateWorkflowPauses(now);
         RestoreArtisan(now);
-        UpdateTravelAvailability(now);
+        using(TimeStage("Travel: availability"))UpdateTravelAvailability(now);
         UpdateMaintenanceNotices(now);
         UpdateTeleportTicketPrompt(now);
         if(UpdateLoginBackupReminder(now))return;
         MeasureWork("Quest tools: update",()=>UpdateQuestTools(now));
         UpdateTravelPromptRecorder(now);
-        CaptureRoutineStatus(now);
-        UpdateNativeWorldTravel(now);
-        UpdateNativeAethernet(now);
-        UpdateNativeHousing(now);
+        using(TimeStage("Routine: status"))CaptureRoutineStatus(now);
+        using(TimeStage("Travel: world"))UpdateNativeWorldTravel(now);
+        using(TimeStage("Travel: aethernet"))UpdateNativeAethernet(now);
+        using(TimeStage("Travel: housing"))UpdateNativeHousing(now);
         UpdateNearbyTransportGreeting(now);
         var gardenMovementStarted=System.Diagnostics.Stopwatch.GetTimestamp();UpdateNativeGardenMove(now);RecordPerformanceElapsed("Garden: native movement",gardenMovementStarted);
         UpdateAssignedLogin(now);
         SyncHouseRoutes(now);
         SampleHouseRoute(now);
-        UpdateEstateTravel(now);
+        using(TimeStage("Travel: estates"))UpdateEstateTravel(now);
         var gardenStarted=System.Diagnostics.Stopwatch.GetTimestamp();UpdateGardenCare(now);RecordPerformanceElapsed("garden automation",gardenStarted);
         MeasureWork("Delivery: update",()=>UpdateItemDelivery(now));
         // The login cancellation/deadline runs before account observations and
@@ -378,7 +378,7 @@ public sealed partial class Plugin : IDalamudPlugin
         MeasureWork("Login: title check",()=>UpdateTitleLoginCheck(now));
         MeasureWork("Login: account observation",()=>UpdateLoginAccount(now));
         RunOptionalTool("Camera",now);
-        UpdateSaddleTracking(now);
+        using(TimeStage("Storage: saddlebags"))UpdateSaddleTracking(now);
         ObserveSafely("retainer inventory capture",()=>UpdateRetainerInventoryCapture(now));
         ObserveSafely("lottery tracking and reminders",()=>UpdateLottery(now));
         RunOptionalTool("QuickLoot",now);
@@ -404,8 +404,8 @@ public sealed partial class Plugin : IDalamudPlugin
         MeasureWork("Adventure: update",()=>UpdateAdventure());
         MeasureWork("Celebration: update",()=>UpdateCelebrationChecks(now));
         MeasureWork("Testing: update",()=>UpdateTesting(now));
-        UpdateShoppingTravel(now);
-        UpdateBringCharacter(now);
+        using(TimeStage("Travel: shopping"))UpdateShoppingTravel(now);
+        using(TimeStage("Travel: character"))UpdateBringCharacter(now);
         UpdateBidWorld(now);
         UpdateHousingUpgrades(now);
         UpdateGoSeeHome(now);
@@ -417,16 +417,16 @@ public sealed partial class Plugin : IDalamudPlugin
         TrackPerformance("roster and maintenance", perf);
         if (faulted) return;
         perf = System.Diagnostics.Stopwatch.GetTimestamp();
-        UpdateAutoRetainer(now);
-        ApplyShoppingPurchases();
+        using(TimeStage("Submarines: AutoRetainer"))UpdateAutoRetainer(now);
+        using(TimeStage("Shopping: purchases"))ApplyShoppingPurchases();
         if(now>=nextFirstSlotCheck)ObserveSafely("FC workshop",()=>ObserveFirstWorkshop(now));
-        TickFleetTour(now);
-        TickFleet(now);
-        UpdateFleetChat(now);
-        TickFleetWatch(now);
-        TickVentures(now);
-        TickGatherStorage(now);
-        TickWorkshopEstimate(now);
+        using(TimeStage("Submarines: tour"))TickFleetTour(now);
+        using(TimeStage("Submarines: vessel"))TickFleet(now);
+        using(TimeStage("Submarines: chat"))UpdateFleetChat(now);
+        using(TimeStage("Submarines: Always ON"))TickFleetWatch(now);
+        using(TimeStage("Ventures: update"))TickVentures(now);
+        using(TimeStage("Gathering: storage"))TickGatherStorage(now);
+        using(TimeStage("Workshop: estimate"))TickWorkshopEstimate(now);
         TrackPerformance("submarine cache", perf);
 
         if (!Player.IsLoaded || Player.ContentId == 0)

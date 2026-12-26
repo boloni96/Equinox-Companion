@@ -10,6 +10,9 @@ public sealed class DiscoveryReadIndex
     private readonly Dictionary<string,Dictionary<string,SyncEvent>> storage=[];
     // Only one latest record per actor and housing page, including empty pages.
     private readonly Dictionary<(string Actor,string Key),SyncEvent> housing=[];
+    private readonly Dictionary<string,long> storageRevisions=[];
+    private long storageEpoch;
+    public long StorageRevision(string actor)=>storageRevisions.GetValueOrDefault(actor,storageEpoch);
     public long HousingRevision {get;private set;}
     public long GatherStorageRevision {get;private set;}
     public IEnumerable<SyncEvent> HousingStorage()=>housing.Values;
@@ -26,7 +29,7 @@ public sealed class DiscoveryReadIndex
     public void Refresh(IReadOnlyList<SyncEvent> rows)
     {
         if(!ReferenceEquals(source,rows)||rows.Count<count||(count>0&&!ReferenceEquals(rows[count-1],tail)))
-        {source=rows;count=0;tail=null;kinds.Clear();latest.Clear();empty.Clear();garden.Clear();storage.Clear();housing.Clear();HousingRevision++;GatherStorageRevision++;GardenRevision++;Revision++;}
+        {source=rows;count=0;tail=null;kinds.Clear();latest.Clear();empty.Clear();garden.Clear();storage.Clear();storageRevisions.Clear();storageEpoch=Revision+1;housing.Clear();HousingRevision++;GatherStorageRevision++;GardenRevision++;Revision++;}
         for(;count<rows.Count;count++)
         {
             var e=rows[count];IndexedRecords++;Revision++;
@@ -35,6 +38,7 @@ public sealed class DiscoveryReadIndex
                 if(!storage.TryGetValue(e.Actor.ContentId,out var boxes))storage[e.Actor.ContentId]=boxes=[];
                 if(!boxes.TryGetValue(box.Key,out var previous)||e.At>previous.At){
                     boxes[box.Key]=e;
+                    storageRevisions[e.Actor.ContentId]=Revision;
                     if(box.Key.StartsWith("fc:",StringComparison.Ordinal) || box.Key.StartsWith("retainer:",StringComparison.Ordinal) ||
                         box.Key is "bag:4000" or "bag:4001" or "bag:4100" or "bag:4101")GatherStorageRevision++;
                     if(box.Key.StartsWith("house:",StringComparison.Ordinal)){

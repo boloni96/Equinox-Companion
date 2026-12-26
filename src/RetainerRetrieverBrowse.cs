@@ -29,17 +29,36 @@ public sealed partial class Plugin
         if(!retrievalKnownRetainers.TryGetValue(owner,out var names))retrievalKnownRetainers[owner]=names=[];
         foreach(var r in marketLedger.Retainers.Where(r=>r.CharacterId==owner))RememberRetainerName(names,r.Id,r.Name);
         foreach(var r in live)names[r.Id]=r.Name;
-        var latest=DiscoveryReads().StorageFor(ownerText).Where(e=>e.Storage!.Key.StartsWith("retainer:")).ToDictionary(e=>e.Storage!.Key);
-        foreach(var row in latest.Values.OrderByDescending(e=>e.At)){var parts=row.Storage!.Key.Split(':');if(parts.Length==3&&ulong.TryParse(parts[1],out var id)&&int.TryParse(parts[2],out var type)&&type is >=10000 and <=10006 or 12001){var label=row.Storage.Name.Split(" · ")[0];RememberRetainerName(names,id,label.StartsWith("Retainer ")?label[9..]:label);}}
+        var pages=new Dictionary<ulong,List<SyncEvent>>();
+        foreach(var row in DiscoveryReads().StorageFor(ownerText).OrderByDescending(e=>e.At)){
+            var page=row.Storage!;
+            if(!page.Key.StartsWith("retainer:",StringComparison.Ordinal))continue;
+            var parts=page.Key.Split(':');
+            if(parts.Length!=3||!ulong.TryParse(parts[1],out var id)||!uint.TryParse(parts[2],out var type)||!RetainerRetrieval.IsRetainerStorage(type))continue;
+            if(page.Key!=$"retainer:{id}:{type}")continue;
+            if(!pages.TryGetValue(id,out var list))pages[id]=list=[];
+            list.Add(row);
+            var label=page.Name.Split(" · ")[0];
+            RememberRetainerName(names,id,label.StartsWith("Retainer ")?label[9..]:label);
+        }
+        // An already complete dated snapshot wins over undated IPC. Avoid pulling
+        // every slot a second time for retainers whose snapshot we will use.
+        var records=config.OrganizerInventories.Where(x=>x.Character==owner).GroupBy(x=>x.Retainer)
+            .Select(g=>g.MaxBy(r=>r.At)!)
+            .Where(r=>(!pages.TryGetValue(r.Retainer,out var rows)||rows[0].At<=r.At)
+                &&StorageVisit.RecordedMatches(r.Slots,r.Slots.Count(x=>x.Container is >=10000 and <=10006&&x.Item>0)))
+            .ToDictionary(r=>r.Retainer);
         var allagan=false;var notice="";var rawById=new Dictionary<ulong,HashSet<ulong[]>>();
         try
         {
             allagan=Pi.InstalledPlugins.Any(x=>x.IsLoaded&&x.InternalName=="InventoryTools")&&Pi.GetIpcSubscriber<bool>("AllaganTools.IsInitialized").InvokeFunc()&&Pi.GetIpcSubscriber<ulong>("AllaganTools.CurrentCharacter").InvokeFunc()==owner;
             if(allagan)
             {
+                using var timing=TimeStage("Organizer: Allagan inventory");
                 var ids=Pi.GetIpcSubscriber<bool,HashSet<ulong>>("AllaganTools.GetCharactersOwnedByActive").InvokeFunc(false);
                 foreach(var id in ids.Union(names.Keys).ToArray())
                 {
+                    if(records.ContainsKey(id)&&names.ContainsKey(id))continue;
                     try{var raw=Pi.GetIpcSubscriber<ulong,HashSet<ulong[]>>("AllaganTools.GetCharacterItems").InvokeFunc(id);
                         if(raw.Any(x=>x.Length>3&&RetainerRetrieval.IsRetainerStorage(x[0]))){rawById[id]=raw;names.TryAdd(id,"Retainer "+id);}}
                     catch{notice=" · some Allagan records unavailable; using saved data";}
@@ -51,16 +70,14 @@ public sealed partial class Plugin
         var stocks=new List<RetrieverStock>();var complete=live.Length>0;
         foreach(var (id,name) in names)
         {
-            var rows=latest.Values.Where(e=>e.Storage!.Key.StartsWith("retainer:"+id+":")).Where(e=>int.TryParse(e.Storage!.Key.Split(':').Last(),out var t)&&RetainerRetrieval.IsRetainerStorage((ulong)t)).ToArray();
-            var record=config.OrganizerInventories.Where(x=>x.Character==owner&&x.Retainer==id).MaxBy(x=>x.At);
-            if(record!=null&&rows.All(x=>x.At<=record.At)&&
-                StorageVisit.RecordedMatches(record.Slots,record.Slots.Count(x=>x.Container is >=10000 and <=10006&&x.Item>0))){
+            var rows=pages.TryGetValue(id,out var list)?list.ToArray():Array.Empty<SyncEvent>();
+            if(records.TryGetValue(id,out var record)){
                 foreach(var g in record.Slots.Where(x=>x.Item>0&&x.Quantity>0).GroupBy(x=>(x.Item,x.Hq)))
                     stocks.Add(new(id,name,g.Key.Item,retrievalCatalog?.Names.GetValueOrDefault(g.Key.Item)??g.Key.Item.ToString(),g.Sum(x=>x.Quantity),record.At,g.Key.Hq));
                 continue;
             }
             // Dated, complete Companion observations take precedence over undated IPC stock.
-            if(Enumerable.Range(10000,7).Append(12001).All(t=>rows.Any(e=>e.Storage!.Key=="retainer:"+id+":"+t&&e.Storage.Stacks!=null))){
+            if(rows.Length==8&&rows.All(e=>e.Storage!.Stacks!=null)){
                 foreach(var g in rows.SelectMany(e=>e.Storage!.Stacks!.Select(s=>(s,e.At))).GroupBy(x=>(x.s.ItemId,x.s.Hq)))
                     stocks.Add(new(id,name,g.Key.ItemId,g.First().s.Name,g.Sum(x=>x.s.Quantity),g.Min(x=>x.At),g.Key.Hq));
                 continue;
@@ -72,7 +89,7 @@ public sealed partial class Plugin
             }
             else
             {
-                if(!Enumerable.Range(10000,7).Append(12001).All(t=>rows.Any(e=>e.Storage!.Key=="retainer:"+id+":"+t)))complete=false;
+                if(rows.Length!=8)complete=false;
                 var saved=rows.SelectMany(e=>(e.Storage!.Stacks??[]).Select(s=>(s,e.At))).ToArray();
                 foreach(var g in saved.GroupBy(x=>(x.s.ItemId,x.s.Hq)))stocks.Add(new(id,name,g.Key.ItemId,g.First().s.Name,g.Sum(x=>x.s.Quantity),g.Min(x=>x.At),g.Key.Hq));
                 if(rows.Length==0)stocks.AddRange(retrievalStock.Where(s=>s.Retainer==id&&retrievalPreviewOwner==owner));

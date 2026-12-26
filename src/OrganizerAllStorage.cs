@@ -8,9 +8,9 @@ public sealed partial class Plugin
     private bool allStorageAllCategories=true;
     private ulong allStorageOwner;
     private readonly StorageInventorySelection allStorageSelected=new();
-    private readonly UiProjectionCache<SharedItemLocation[]> allStorageCache=new(1000);
-    private readonly UiProjectionCache<(SharedItemLocation Event,StorageStack[] Rows)[]> allStorageRowsCache=new(1000);
-    private readonly UiProjectionCache<(SharedItemLocation Location,StorageStack Stack)[]> allStorageFlatCache=new(1000);
+    private readonly UiProjectionCache<SharedItemLocation[]> allStorageCache=new(0);
+    private readonly UiProjectionCache<(SharedItemLocation Event,StorageStack[] Rows)[]> allStorageRowsCache=new(0);
+    private readonly UiProjectionCache<(SharedItemLocation Location,StorageStack Stack)[]> allStorageFlatCache=new(0);
     private void DrawShowAllStorageOption()
     {
         var show=config.OrganizerShowAllStorage;
@@ -30,8 +30,11 @@ public sealed partial class Plugin
         }
         var index=DiscoveryReads();
         var homes=housingView?housingStorageHomesCache.Get(config.SharedRoster,$"{Player.ContentId}:{index.HousingRevision}",Environment.TickCount64,()=>HousingStorageCatalog.ForCharacter(config.SharedRoster,index.HousingStorage(),Player.ContentId.ToString(System.Globalization.CultureInfo.InvariantCulture))):[];
-        var locations=allStorageCache.Get(config.SharedRoster,$"{Player.ContentId}:{index.Revision}:{retrievalInventoryView}",Environment.TickCount64,()=>{
-            var own=index.StorageFor(Player.ContentId.ToString()).Where(e=>e.Storage!=null&&!e.Storage.Key.StartsWith("house:")&&LocalStoragePolicy.View(e.Storage.Key,retrievalInventoryView))
+        // Only fresh storage observations or a different housing snapshot change the displayed items.
+        var actor=Player.ContentId.ToString();
+        var locations=allStorageCache.Get(housingView?homes:null,$"{actor}:{index.StorageRevision(actor)}:{retrievalInventoryView}",Environment.TickCount64,()=>{
+            using var timing=TimeStage("Organizer: storage locations");
+            var own=index.StorageFor(actor).Where(e=>e.Storage!=null&&!e.Storage.Key.StartsWith("house:")&&LocalStoragePolicy.View(e.Storage.Key,retrievalInventoryView))
                 .Select(e=>new SharedItemLocation(e.Actor.ContentId,e.Actor.Name,e.Storage!.Key,e.Storage.Name,e.At,e.Storage.Items,e.Storage.Stacks));
             return own.Concat(homes.SelectMany(h=>h.Locations)).OrderBy(e=>e.Name).ToArray();
         });
@@ -64,7 +67,7 @@ public sealed partial class Plugin
         if(localStorageStatusShown)DrawChestTransferStatus();
         ImGui.BeginChild("AllStorageRows",new(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-4)),false);
         var groups=allStorageRowsCache.Get(locations,$"{allStorageSearch}:{allStorageFilter}:{allStorageAllCategories}:{string.Join(',',allStorageCategories.Order())}",Environment.TickCount64,()=>locations.Select(e=>(e,VisibleStorageStacks(e).ToArray())).ToArray());
-        var shown=groups.Where(g=>allStorageKey.Length==0||g.Event.Key==allStorageKey).ToArray();
+        var shown=allStorageKey.Length==0?groups:groups.Where(g=>g.Event.Key==allStorageKey).ToArray();
         if(config.OrganizerShowAllStorage){
             var flat=allStorageFlatCache.Get(groups,allStorageKey,Environment.TickCount64,()=>shown.SelectMany(g=>g.Rows.Select(row=>(Location:g.Event,Stack:row))).OrderBy(x=>SearchItemName(x.Stack.ItemId)).ThenBy(x=>x.Location.Name).ToArray());
             DrawFlatStorageRows(flat);

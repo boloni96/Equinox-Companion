@@ -7,11 +7,11 @@ public sealed partial class Plugin
     private void DrawMarketIncome()
     {
         var rows=FilteredMarketIncome();
-        var totals=marketIncomeTotals.Get(rows,"",Environment.TickCount64,()=>(rows.Sum(x=>x.Net??0),rows.Any(x=>x.Net==null)));
+        var totals=marketIncomeTotals.Get(rows,"",Environment.TickCount64,()=>(rows.Sum(x=>x.Net??0),rows.Any(x=>x.Net==null),rows.Any(x=>x.Gross.HasValue&&x.Id.StartsWith("inferred:",StringComparison.Ordinal))));
         ImGui.TextDisabled($"{rows.Length} sales · {totals.Net:N0} gil confirmed net");
         MarketHelp(marketSharedStatus+"\n"+marketHistoryStatus+"\nThe game supplies up to 20 recent entries per retainer; previously recorded sales stay saved. Net is revenue after fees, not profit. Imported/inferred records without confirmed net are excluded from this total.");
         if(rows.Length==0){ImGui.TextDisabled("No sales match these filters.");return;}
-        if(rows.Any(x=>x.Gross.HasValue&&x.Id.StartsWith("inferred:",StringComparison.Ordinal)))ImGui.TextDisabled("Gold gross values: last observed listing price · hover for evidence");
+        if(totals.Inferred)ImGui.TextDisabled("Gold gross values: last observed listing price · hover for evidence");
         MarketPaging(rows.Length);
         if(!BeginMarketRecords("marketSales",5))return;
         ImGui.TableSetupColumn("Item");
@@ -43,7 +43,7 @@ public sealed partial class Plugin
     private void DrawMarketSpending()
     {
         var cutoff=MarketCutoff;
-        var rows=marketExpenseView.Get(MarketHistoryLedger.Expenses,MarketViewStamp,Environment.TickCount64,()=>(MarketHistoryLedger.Expenses??[]).Where(x=>x.At>=cutoff&&MatchesMarketItem(x.ItemId,SearchItemName(x.ItemId))&&(marketCharacter.Length==0||x.CharacterId.ToString()==marketCharacter)&&(marketWorldFilter.Length==0||x.World==marketWorldFilter)&&MatchesMarketOwner(x.CharacterId)).OrderByDescending(x=>x.At).ToArray());
+        var rows=marketExpenseView.Get(MarketHistoryLedger.Expenses,MarketRetainers,MarketViewStamp,cutoff,()=>(MarketHistoryLedger.Expenses??[]).Where(x=>x.At>=cutoff&&(marketFilter.Length==0||MatchesMarketItem(x.ItemId,SearchItemName(x.ItemId)))&&(marketCharacter.Length==0||x.CharacterId.ToString()==marketCharacter)&&(marketWorldFilter.Length==0||x.World==marketWorldFilter)&&MatchesMarketOwner(x.CharacterId)).OrderByDescending(x=>x.At).ToArray());
         var spent=marketExpenseTotal.Get(rows,"",Environment.TickCount64,()=>rows.Sum(x=>x.Price*x.Quantity+x.Tax));
         ImGui.TextDisabled($"{rows.Length} purchases · {spent:N0} gil spent");
         MarketHelp("Confirmed market purchases, including recorded tax. Character purchases are not attributed to a retainer. Historical, vendor and gathered costs may be missing; these costs are not assigned automatically to crafts or resale stock.");
@@ -60,7 +60,7 @@ public sealed partial class Plugin
             var details=$"{DisplayTime.Local(x.At)}\n{x.Quantity:N0} × {x.Price:N0} gil + {x.Tax:N0} gil tax";
             MarketItemName(x.ItemId,SearchItemName(x.ItemId),x.Hq,details);
             ImGui.TableNextColumn();if(ImGui.Selectable(x.Character+"##character"))ImGui.SetClipboardText(x.Character);
-            var owner=MarketRetainers.FirstOrDefault(r=>r.CharacterId==x.CharacterId);
+            var owner=MarketOwnerById(x.CharacterId);
             MarketHelp(MarketIdentity(owner,x.Character,x.World)+"\nPurchased on "+x.World+"\nClick to copy the character name.");
             ImGui.TableNextColumn();ImGui.TextUnformatted(x.Quantity.ToString("N0"));
             ImGui.TableNextColumn();MarketNumber("total",x.Price*x.Quantity+x.Tax,details);
@@ -72,7 +72,7 @@ public sealed partial class Plugin
     private void DrawMarketChanges()
     {
         var cutoff=MarketCutoff;
-        var rows=marketChangesView.Get(MarketHistoryLedger.Prices,MarketViewStamp,Environment.TickCount64,()=>MarketHistoryLedger.Prices.Reverse().Where(x=>x.At>=cutoff&&MatchesMarketItem(x.ItemId,x.Item)&&(MarketRetainerById(x.RetainerId) is {} r&&MatchesMarket(r))).ToArray());
+        var rows=marketChangesView.Get(MarketHistoryLedger.Prices,MarketRetainers,MarketViewStamp,cutoff,()=>MarketHistoryLedger.Prices.Reverse().Where(x=>x.At>=cutoff&&MatchesMarketItem(x.ItemId,x.Item)&&(MarketRetainerById(x.RetainerId) is {} r&&MatchesMarket(r))).ToArray());
         ImGui.TextDisabled($"{rows.Length} price checks · newest first");
         MarketHelp("Updated means the game confirmed a price change. Suggestions, skipped checks and kept prices are separate outcomes. Hover a result for its reason. Up to 2,000 retained checks are included in the full market backup.");
         if(rows.Length==0){ImGui.TextDisabled("No price checks match these filters.");return;}

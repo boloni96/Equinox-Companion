@@ -111,6 +111,38 @@ internal static class GatherEstimateReader
         return rows.ToArray();
     }
 
+    // This is for the read-only timer. All game and IPC reads stay on the
+    // framework thread, with a work limit even when the timer is coarse.
+    internal sealed class CountBatch(Target[] targets)
+    {
+        internal readonly Target[] Rows=targets;
+        private readonly long[] values=new long[targets.Length];
+        private int next;
+        internal bool Matches(Target[]? rows)
+        {
+            if(rows==null||rows.Length!=Rows.Length)return false;
+            for(int i=0;i<rows.Length;i++)
+                if(rows[i].Id!=Rows[i].Id||rows[i].Goal!=Rows[i].Goal||rows[i].Count!=Rows[i].Count)return false;
+            return true;
+        }
+        internal bool Advance(Func<Target,long> read,double milliseconds=1.25)
+        {
+            long start=System.Diagnostics.Stopwatch.GetTimestamp();
+            int end=Math.Min(next+12,Rows.Length);
+            while(next<end){
+                values[next]=read(Rows[next]);next++;
+                if(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds>=milliseconds)break;
+            }
+            return next==Rows.Length;
+        }
+        internal (string Key,long Left) Finish()
+        {
+            if(next!=Rows.Length)throw new InvalidOperationException("Gathering counts are incomplete.");
+            int i=0;
+            return Measure(Rows,_=>values[i++]);
+        }
+    }
+
     internal static (string Key,long Left) Measure(Target[] rows,Func<Target,long> count)
     {
         long left=0;
