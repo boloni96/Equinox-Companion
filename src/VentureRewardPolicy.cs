@@ -30,7 +30,7 @@ internal static class VentureRewardPolicy
     // promote a failed sale. A verified low live quote can add its exact drop.
     internal static bool AfterListing(SupplyPiece piece,SupplyPiece[] approved,
         IReadOnlyDictionary<SupplyStamp,VentureMarket.BellPrice> prices)=>
-        piece.Verified && (approved.Any(p=>p.Automatic && p.SameDrop(piece)) || prices.ContainsKey(piece.Receipt!));
+        piece.Verified && !piece.RelicProtected && (approved.Any(p=>p.Automatic && p.SameDrop(piece)) || prices.ContainsKey(piece.Receipt!));
 
     // ComArmGcArmyEnterLobby_00325 maps the unlocked squadron quest and
     // entrance to each company. Exit prompts are separate localized Warp rows.
@@ -85,7 +85,7 @@ internal static class VentureRewardPolicy
     }
 
     internal static bool Candidate(SupplyPiece piece,SupplySettings cfg,SupplyPiece? chosen=null)=>
-        cfg.SaleLimit>0 && piece.Verified && piece.PriceCandidate && piece.Market && !piece.StoreReward &&
+        cfg.SaleLimit>0 && !piece.RelicProtected && piece.Verified && piece.PriceCandidate && piece.Market && !piece.StoreReward &&
         VentureReceiptPolicy.EligibleSource(cfg,piece.Bag,true) && (chosen==null || chosen.SameDrop(piece));
 
     // Known-high and unresolved prices can both enter Compare Prices.

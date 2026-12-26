@@ -286,8 +286,25 @@ public sealed partial class Plugin
             ((native->Flags&InventoryItem.ItemFlags.HighQuality)!=0)==item.Hq&&native->Quantity==item.Quantity&&SellerMateria.Matches(item.Materia,SellerMateria.FromInventory(native->Materia,native->MateriaGrades))&&
             (!checkPrice||edit->AskingPrice->Value==item.Price);
     }
+    private static bool SellerGearProtected(uint raw)
+    {
+        var id=raw%1_000_000;
+        return id==0 || DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item ||
+            RelicGearPolicy.Protected(id,item.Rarity,item.EquipSlotCategory.RowId!=0);
+    }
     private unsafe bool SellerButton(AtkUnitBase* addon,AtkComponentButton* button,uint nodeId)
     {
+        // Final gate for new listings, automatic repricing and click-to-confirm.
+        if(nodeId==21)
+        {
+            var live=SellerEditorItem(out _,out _);
+            if(live==null || addon!=SellerAddon("RetainerSell") || SellerGearProtected(live->ItemId))
+            {
+                sellerNotice="Sale blocked · protected gear or unverified item";
+                TraceSeller("Sale blocked",sellerNotice);
+                return false;
+            }
+        }
         var detail=new {addon=addon==null?"missing":addon->NameString,expectedNode=nodeId,actualNode=button==null||button->OwnerNode==null?0:button->OwnerNode->NodeId,enabled=button!=null&&button->IsEnabled,events=SellerButtonEvents(button)};
         if(!SellerNativeInterop.ButtonEvent(addon,button,nodeId,out var click)){TraceSeller("Button blocked","Native button identity/readiness check failed.",detail);return false;}
         TraceSeller("Button requested",$"{detail.addon} · node {nodeId} · event {(int)click.State.EventType}:{click.Param}",detail);
@@ -488,7 +505,8 @@ public sealed partial class Plugin
     }
     private unsafe bool SetManualSellerPrice(int price,bool confirm)
     {
-        if(price is <=0 or >SellerPricing.MaxPrice||manualEditor is not {} item || !SellerActive(manualRetainer))return false;
+        if(price is <=0 or >SellerPricing.MaxPrice||manualEditor is not {} item || !SellerActive(manualRetainer) ||
+           SellerGearProtected(item.ItemId))return false;
         var edit=(AddonRetainerSell*)SellerAddon("RetainerSell");var agent=AgentRetainer.Instance();
         if(edit==null||edit->AskingPrice==null||agent==null||agent->SellItemInventorySlot!=item.Slot)return false;
         var native=SellerEditorItem(out var type,out var slot);
@@ -566,6 +584,7 @@ public sealed partial class Plugin
     {
         public SellerPreparation Prepare()=>p.PrepareSellerAutomation();
         public bool IsLevelOneOutfit(uint item)=>p.IsSellerLevelOneOutfit(item);
+        public bool ProtectedGear(uint item)=>SellerGearProtected(item);
         private (ulong Retainer,int Slot)? requestedEditor;
         private ulong requestedMarket;
         private readonly SellerHistoryVisit historyVisit=new();

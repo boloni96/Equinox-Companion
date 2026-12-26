@@ -5,6 +5,7 @@ public interface ISellerPort
 {
     SellerPreparation Prepare()=>new(true);
     bool IsLevelOneOutfit(uint item)=>false;
+    bool ProtectedGear(uint item)=>false;
     bool ContextMatches(ulong character,uint world);
     bool SelectRetainer(SellerRetainerRef retainer);
     SellerPreparation ReadSaleHistory(ulong retainer)=>new(true);
@@ -119,6 +120,7 @@ public sealed class SellerRun(ISellerPort port)
                 var live=current.FirstOrDefault(x=>x.SamePricingItem(item));
                 if(live is null || live.Price!=item.Price)
                 {port.Review(retainer,item,new(SellerStatus.Skipped,null,"Listing changed or sold since this run began.","None"),false);Skipped++;Advance(now);break;}
+                if(port.ProtectedGear(item.ItemId)){Skipped++;port.Review(retainer,item,new(SellerStatus.Skipped,null,"Protected gear or missing item data.","None"),false);Advance(now);break;}
                 if(settings.ExcludedItems.Contains(item.ItemId)){Skipped++;port.Review(retainer,item,new(SellerStatus.Skipped,null,"Excluded by item rule.","None"),false);Advance(now);break;}
                 Move(Phase.OpenEditor,now);break;
             case Phase.OpenEditor:

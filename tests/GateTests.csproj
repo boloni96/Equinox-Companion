@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+ <ItemGroup><Compile Include="../src/RelicGearPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/ChatFocusPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/AutomationReport.cs" /><Compile Include="../src/WeeklyPlanReport.cs" /><Compile Include="../src/VenturePlanReport.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/MissingCharacterPolicy.cs" /></ItemGroup>

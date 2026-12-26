@@ -24,7 +24,7 @@ internal sealed class VentureMarket
     internal sealed record BellPrice(ulong Owner,uint World,SupplyStamp Drop,MarketSearch.LootPrices Quote)
     {
         internal bool Matches(ulong owner,uint home,SupplyPiece piece,DateTimeOffset now)=>
-            Owner!=0 && World!=0 && Owner==owner && World==home && piece.Verified &&
+            Owner!=0 && World!=0 && Owner==owner && World==home && piece.Verified && !piece.RelicProtected &&
             piece.Receipt==Drop && piece.Id==Quote.Item && piece.Market && piece.PriceCandidate && !piece.StoreReward &&
             Quote.Checked<=now && now-Quote.Checked<=TimeSpan.FromMinutes(15);
     }
@@ -34,7 +34,7 @@ internal sealed class VentureMarket
     internal static BellPrice? FromBell(ulong owner,uint home,SupplyPiece piece,int limit,
         SellerComparison result,DateTimeOffset opened,DateTimeOffset now)
     {
-        if(owner==0 || home==0 || limit<=0 || !piece.Verified || !piece.Market || !piece.PriceCandidate || piece.StoreReward ||
+        if(owner==0 || home==0 || limit<=0 || !piece.Verified || piece.RelicProtected || !piece.Market || !piece.PriceCandidate || piece.StoreReward ||
            !result.Complete || !result.HistoryComplete || result.Error.Length!=0 || result.WorldId!=home ||
            result.ItemId!=piece.Id || result.At<opened || result.At>now || now-result.At>TimeSpan.FromMinutes(5) ||
            result.Offers.Any(o=>o.Quantity==0 || o.Price is <=0 or >SellerPricing.MaxPrice))return null;
@@ -90,8 +90,8 @@ internal sealed class VentureMarket
     }
 
     internal static SupplyPiece[] Candidates(IEnumerable<SupplyPiece> pieces,int limit,SupplyPiece[]? selected)=>
-        limit<=0?[]:pieces.Where(p=>p.Id>0 && p.Market && p.PriceCandidate &&
-            (selected==null?p.Verified:selected.Any(s=>s.Block=="" && s.SameDrop(p)))).ToArray();
+        limit<=0?[]:pieces.Where(p=>p.Id>0 && !p.RelicProtected && p.Market && p.PriceCandidate &&
+            (selected==null?p.Verified:selected.Any(s=>s.CanDeliver && s.SameDrop(p)))).ToArray();
 
     // Rebuild the approved list from live inventory. A manual selection can
     // shrink after pricing, but can never expand to other rewards.

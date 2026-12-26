@@ -178,7 +178,7 @@ public sealed partial class Plugin
     private static unsafe bool PlainPiece(InventoryItem* slot)=>slot!=null && !slot->IsSymbolic && slot->Quantity==1 &&
         slot->Flags==InventoryItem.ItemFlags.None && slot->GlamourId==0 && slot->SpiritbondOrCollectability==0 &&
         slot->GetMateriaCount()==0 && slot->GetStain(0)==0 && slot->GetStain(1)==0;
-    private unsafe List<SupplyPiece> SupplyPreview(string cid)
+    private unsafe List<SupplyPiece> SupplyPreview(string cid,List<(uint Id,int Bag,int Slot)>? protectedGear=null)
     {
         var pieces=new List<SupplyPiece>();
         var time=DateTimeOffset.UtcNow;
@@ -196,11 +196,16 @@ public sealed partial class Plugin
         if(rewards is {Count:>0} && VentureInventorySettled())RefreshReceipts(rewards,ids,now);
         foreach(var (location,id) in ids)
         {
-            if(id==0 || sets?.Contains(id)==true)continue;
+            if(id==0)continue;
+            bool inSet=sets?.Contains(id)==true;
+            if(inSet && protectedGear==null)continue;
             var (bag,index)=location;
             var stamp=rewards?.FirstOrDefault(x=>VentureReceiptPolicy.Matches(x,id,bag,index,now));
             if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item ||
                 item.EquipSlotCategory.RowId==0)continue;
+            bool relic=RelicGearPolicy.Protected(id,item.Rarity,true);
+            if(relic)protectedGear?.Add((id,bag,index));
+            if(inSet)continue;
             var slot=InventoryManager.Instance()->GetInventoryContainer((InventoryType)bag)->GetInventorySlot(index);
             slot=RewardSlot(slot,bag,index);
             bool sellable=stamp!=null && !item.IsUntradable;
@@ -224,12 +229,15 @@ public sealed partial class Plugin
                 reason=VentureRewardPolicy.CollectionBlock(saved,id,cabinet,time,live);
                 store=stamp!=null && reason!="";
             }
+            // Keep storage independent. GC and Seller never get a relic candidate,
+            // even if first-copy storage is off or this appearance is already saved.
+            if(relic)reason="Protected · "+(RelicGearPolicy.Series(id)??"purple gear");
             bool deliveryRarity=item.Rarity is 2 or 3;
             bool market=reason=="" && !item.IsUntradable && (deliveryRarity || sellable);
             if(market)reason=ventureMarket.Block(Player.HomeWorld.RowId,id,cfg.SaleLimit,time);
             if(reason=="" && !deliveryRarity)reason="Rarity · no Expert Delivery";
             if(reason=="" && config.Seller.MinimumPrices.ContainsKey(id))reason="Seller minimum price";
-            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){PriceCandidate=market,StoreReward=store,OtherStorage=other});
+            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){Rarity=item.Rarity,PriceCandidate=market,StoreReward=store,OtherStorage=other});
         }
         return pieces;
     }
@@ -260,7 +268,7 @@ public sealed partial class Plugin
            agent->NumItems is <0 or >600 || !ShopUInt(&list->AtkUnitBase,6,out uint count) || count>500)return null;
         var result=new List<SupplyPiece>();
         if(count==0)return result;
-        var eligible=SupplyPreview(cid).Where(p=>p.Block=="").ToDictionary(p=>p.Id);
+        var eligible=SupplyPreview(cid).Where(p=>p.CanDeliver).ToDictionary(p=>p.Id);
         for(int i=11;i<agent->NumItems;i++)
         {
             ref var entry=ref agent->ItemArray[i];

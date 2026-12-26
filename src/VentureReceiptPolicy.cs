@@ -518,6 +518,7 @@ internal static class VentureReceiptPolicy
     internal static string? DeliveryBlock(SupplyPiece selected,bool filterVerified,SupplyPiece[]? approved,
         bool automatic,IReadOnlyList<SupplyPiece> current,int before,int balance,int cap)
     {
+        if(selected.RelicProtected)return "Relics and purple gear are protected";
         if(!filterVerified || selected.Index<0 || selected.Seals is <=0 or >10000 ||
             approved?.Any(p=>p.Approves(selected))!=true || automatic && !selected.Automatic)
             return "No approved Expert Delivery selection";

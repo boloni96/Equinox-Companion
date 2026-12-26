@@ -138,7 +138,10 @@ internal sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,SupplyS
 {
     public bool Quick=>Receipt?.Quick==true;
     public bool Verified=>Receipt is {Retired:false} r && r.Item==Id && r.Bag==Bag && r.Slot==Slot;
-    public bool Automatic=>Verified && Block=="";
+    internal uint Rarity {get;init;}
+    internal bool RelicProtected=>RelicGearPolicy.Protected(Id,Rarity,true);
+    internal bool CanDeliver=>!RelicProtected && Block=="";
+    public bool Automatic=>Verified && CanDeliver;
     // Only set after every non-price check has passed. A price lookup is never approval.
     internal bool PriceCandidate {get;init;}
     internal bool StoreReward {get;init;}
@@ -146,7 +149,7 @@ internal sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,SupplyS
     internal bool CanStoreOther=>Receipt==null && Id!=0 && Slot>=0 && Bag is (>=0 and <=3 or >=3200 and <=3500) &&
         OtherStorage is GearStorageDestination.Armoire or GearStorageDestination.Dresser;
     internal bool SameDrop(SupplyPiece live)=>Id==live.Id && Bag==live.Bag && Slot==live.Slot && Receipt==live.Receipt;
-    public bool Approves(SupplyPiece live)=>Block=="" && live.Block=="" && SameDrop(live);
+    public bool Approves(SupplyPiece live)=>CanDeliver && live.CanDeliver && SameDrop(live);
 }
 public sealed record SupplyDuration(uint Task,int Level,int Minutes);
 public sealed class VentureSupplies

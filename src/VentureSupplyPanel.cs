@@ -17,13 +17,14 @@ public sealed partial class Plugin
     private static (uint,int,int,GearStorageDestination) StorageKey(SupplyPiece p)=>(p.Id,p.Bag,p.Slot,p.OtherStorage);
     private int supplySource;
     private List<SupplyPiece> supplyView=[];
+    private readonly List<(uint Id,int Bag,int Slot)> supplyRelics=[];
     private string supplyPageOwner="",supplyAccount="",supplyFilter="";
     private bool supplyRegulars=true,supplyOnlyMissing,supplyMissingRetainers;
     private int supplyWindow=1;
     private long previewRefresh;
     private void ClearSupplyView()
     {
-        supplyDisplay.Clear();prepMembers.Clear();unlockMembers.Clear();prepDraft=new();supplySelection.Clear();otherStorage.Clear();supplyView.Clear();
+        supplyDisplay.Clear();prepMembers.Clear();unlockMembers.Clear();prepDraft=new();supplySelection.Clear();otherStorage.Clear();supplyView.Clear();supplyRelics.Clear();
         supplyPageOwner=supplyFilter=supplyAccount="";
         supplyMissingRetainers=false;
         starterOwner="";starterQuote.Clear();supplyApproved=[];ventureMarket.Cancel(clear:true);previewRefresh=0;
@@ -783,11 +784,12 @@ public sealed partial class Plugin
     }
     private void RefreshSupplyPreview(string cid)
     {
-        if(supplyPageOwner!=cid){previewRefresh=0;supplySelection.Clear();otherStorage.Clear();supplyPageOwner=cid;supplyView.Clear();supplySource=0;}
+        if(supplyPageOwner!=cid){previewRefresh=0;supplySelection.Clear();otherStorage.Clear();supplyPageOwner=cid;supplyView.Clear();supplyRelics.Clear();supplySource=0;}
         if(VenturePostingActive || Environment.TickCount64<previewRefresh)return;
-        supplyView=SupplyPreview(cid);
+        supplyRelics.Clear();
+        supplyView=SupplyPreview(cid,supplyRelics);
         previewRefresh=Environment.TickCount64+1500;
-        supplySelection.RemoveWhere(p=>p.Block!="" || !supplyView.Contains(p));
+        supplySelection.RemoveWhere(p=>!p.CanDeliver || !supplyView.Contains(p));
         if(otherStorage.Count>0)otherStorage.IntersectWith(supplyView.Where(p=>p.CanStoreOther).Select(StorageKey));
     }
     private void DrawExpertDelivery(SharedPerson person,SharedCharacter c)
@@ -799,11 +801,7 @@ public sealed partial class Plugin
         if(funds.Rank<6)ImGui.TextColored(SupplyOrange,"Expert Delivery needs Sergeant Second Class.");
         ImGui.TextWrapped("Verified rewards stay tracked until processed. Moving gear yourself or adding a duplicate can end verification. Saved gear sets stay protected.");
         ImGui.TextWrapped("Protect keeps an item out of delivery, sales and reward storage. Organizer destinations alone do not reserve it.");
-        if(!cfg.KeepAppearances)
-        {
-            ImGui.TextWrapped("First copies can be sold or delivered. Use Protect for relics and keepsakes.");
-            MarketHelp("There is no separate relic filter. Auto cleanup only handles verified venture rewards. Gear sets, duplicates, HQ, dye, materia, glamour, spiritbond and item exclusions still apply.");
-        }
+        if(!cfg.KeepAppearances)ImGui.TextWrapped("Keep first copy is off. Use Protect for any other keepsakes.");
         if(ImGui.TreeNode("Permissions for this character"))
         {
             if(!VS.Custom.ContainsKey(c.Id))
@@ -817,6 +815,14 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(VentureBusy);
         DrawSupplyReview(c);
         RefreshSupplyPreview(c.Id);
+        if(ImGui.TreeNode($"Protected relics and purple gear ({supplyRelics.Count})###relicProtection"))
+        {
+            ImGui.TextWrapped("Always excluded from Companion sales and GC turn-ins, including manual selections. Covers known upgrade stages, shields, armor, tools and all purple gear. Storage uses your normal settings.");
+            foreach(var (id,bag,slot) in supplyRelics)
+                ImGui.TextWrapped($"{SearchItemName(id)} · {RelicGearPolicy.Series(id)??"Purple gear"} · {SupplyLocation(bag,slot)}");
+            if(supplyRelics.Count==0)ImGui.TextDisabled("No matches in the current bag and Armoury Chest preview.");
+            ImGui.TreePop();
+        }
         if(VentureCombo("Source",ref supplySource,["Verified venture gear","Other gear · all bags"],205))
         {
             supplySelection.Clear();otherStorage.Clear();
@@ -853,7 +859,7 @@ public sealed partial class Plugin
         if(ImGui.SmallButton("Restock to target"))RequestVentures(person,[c],action:SupplyAction.Restock);
         ImGui.EndDisabled();
         MarketHelp("Requires Adaptive and purchase permissions. Uses the configured daily limit and seal reserve.");
-        int count=view.Count(x=>x.Block=="");
+        int count=view.Count(x=>x.CanDeliver);
         ImGui.BeginDisabled(VS.Review.Contains(c.Id) || !cfg.Deliver || funds.Rank<6 || count==0);
         if(!other)
         {
@@ -867,7 +873,7 @@ public sealed partial class Plugin
         SameLineIfFits(160);ImGui.BeginDisabled(supplySelection.Count==0);
         if(ImGui.SmallButton("Deliver selected"))
         {
-            supplyApproved=view.Where(x=>x.Block=="" && supplySelection.Contains(x)).ToArray();
+            supplyApproved=view.Where(x=>x.CanDeliver && supplySelection.Contains(x)).ToArray();
             if(other)ImGui.OpenPopup("Confirm hand-in");
             else RequestVentures(person,[c],action:SupplyAction.Delivery);
         }
@@ -913,7 +919,7 @@ public sealed partial class Plugin
         {
             ImGui.PushID(p.Bag*100+p.Slot);
             bool select=supplySelection.Contains(p);
-            ImGui.BeginDisabled(p.Block!="");
+            ImGui.BeginDisabled(!p.CanDeliver);
             if(ImGui.Checkbox(other?"Deliver":"##include",ref select)){
                 if(select){otherStorage.Remove(StorageKey(p));supplySelection.Add(p);}
                 else supplySelection.Remove(p);
@@ -963,7 +969,7 @@ public sealed partial class Plugin
                     if(ImGui.SmallButton("Where Is Cheap"))OpenMarketItem(p.Id);
                     ImGui.SameLine();
                 }
-                ImGui.TextDisabled((p.Bag>3?((FFXIVClientStructs.FFXIV.Client.Game.InventoryType)p.Bag).ToString().Replace("Armory","Armoury · "):$"Bag {p.Bag+1}")+$" · slot {p.Slot+1}");
+                ImGui.TextDisabled(SupplyLocation(p.Bag,p.Slot));
             }
             if(p.Receipt is {} r)
             {
@@ -976,6 +982,8 @@ public sealed partial class Plugin
         }
         ImGui.EndDisabled();
     }
+    private static string SupplyLocation(int bag,int slot)=>
+        (bag>3?((FFXIVClientStructs.FFXIV.Client.Game.InventoryType)bag).ToString().Replace("Armory","Armoury · "):$"Bag {bag+1}")+$" · slot {slot+1}";
     private SupplyPiece[] supplyApproved=[];
     private Dictionary<uint,SupplyPiece>? ventureStorageSelection;
     private bool VentureStorageMatch(SupplyPiece p)=>CurrentSharedCharacter() is {} c && !VS.Review.Contains(c.Id) &&
