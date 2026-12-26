@@ -15,6 +15,8 @@ public sealed partial class Plugin
     private string gearReceiptStatus="";
     private bool gearRouting,gearFromRetainers,gearMoveOwned,gearLookupOwned,gearSkipDyed=true;
     private bool gearContextSent,gearConfirmationSent,gearPausePrepared,gearDresserTransitionObserved;
+    private bool gearDresserCheckSent;
+    private uint gearDresserDialogId;
     private int gearPhase,gearStored,gearSkipped,gearRechecks,gearOpenRetries,gearReserve=2;
     private ulong gearCharacter;
     private uint gearWorld,gearTerritory;
@@ -53,6 +55,7 @@ public sealed partial class Plugin
         ImGui.TextWrapped("Armoire first when eligible; otherwise glamour dresser. Dyed gear never goes into the armoire. Turning this filter off permits individual dresser storage only; outfit conversion remains protected.");
         ImGui.SetNextItemWidth(110);if(ImGui.SliderInt("Leave bag slots free",ref gearReserve,1,10)){config.StorageGearReserve=gearReserve;SaveConfiguration();}
         ImGui.TextWrapped("Uses your selected items and quality/tradability filters. Stores one missing copy of each selected item. Existing storage copies, equipped gear, materia and damaged gear are protected. Saved Keep exclusions in Armoire options apply here too. Retainer deliveries require a bell and dresser in this room; movement between them uses Lifestream.");
+        ImGui.TextWrapped("Dresser storage confirms Store as Glamour for the selected copy. Removing it later binds it to you.");
         ImGui.EndDisabled();ImGui.EndPopup();
     }
     private unsafe void StartGearStorage(IEnumerable<uint> selected,bool fromRetainers,RetrievalQuality quality,int tradeFilter=0,bool respectPlan=false)
@@ -70,6 +73,7 @@ public sealed partial class Plugin
         if(GearObject(false)==null||fromRetainers&&GearObject(true)==null)throw new InvalidOperationException("Use an inn room with a glamour dresser and summoning bell loaded nearby.");
         gearCharacter=Player.ContentId;gearWorld=Player.CurrentWorld.RowId;gearTerritory=Client.TerritoryType;
         gearFromRetainers=fromRetainers;gearQuality=quality;gearTradeFilter=tradeFilter;gearStored=gearSkipped=0;gearCopy=null;
+        gearContextSent=gearConfirmationSent=gearDresserCheckSent=false;gearDresserDialogId=0;
         gearSelection.Clear();gearSelection.UnionWith(ids);gearRemaining.Clear();foreach(var id in ids)gearRemaining.Enqueue(id);gearDeliveries.Clear();gearBatch=[];
         gearPause=new(new SellerAutoRetainerPort());gearPausePrepared=false;gearRouting=true;gearNext=default;gearMoveOwned=gearLookupOwned=false;GearPhase(0,"Opening dresser / checking destinations");
     }
@@ -278,6 +282,8 @@ public sealed partial class Plugin
             if(gearPhase==4){
                 if(!GearOpen(false,now)||!GearLoadCabinet())return;
                 if(gearDeliveries.Count==0){GearPhase(1,"Reusing free inventory space for the next batch");return;}
+                gearContextSent=gearConfirmationSent=gearDresserCheckSent=false;
+                gearDresserDialogId=0;
                 RefreshGearDresser();gearItem=gearDeliveries.Dequeue();gearCopy=GearFindCopy(gearItem);
                 if(gearCopy==null){GearSkip(gearItem,gearCopyRejection);return;}
                 var live=GearLiveCopy(gearCopy);if(live==null){GearSkip(gearItem,"Selected copy changed or became protected");gearCopy=null;return;}
@@ -292,7 +298,7 @@ public sealed partial class Plugin
                 // Individual gear is selected from the dresser's crystallize list,
                 // not the generic inventory context menu.
                 if(SellerAddon("ContextMenu")!=null||SellerAddon("SelectYesno")!=null)throw new InvalidOperationException("Close the existing item menu or confirmation.");
-                gearContextSent=gearConfirmationSent=false;GearPhase(5,"Storing individual glamour");return;
+                GearPhase(5,"Storing individual glamour");return;
             }
             if(gearPhase==5){
                 // Selecting a crystallize row can change the main dresser state.
@@ -409,30 +415,71 @@ public sealed partial class Plugin
             gearStatus="Waiting for dresser item confirmation · "+SearchItemName(copy.Item);
             StorageTrace("gear","dresser selection",copy.Item,$"candidate={found}; container={copy.Container}; slot={copy.Slot}; agent event=14");return;
         }
-        if(GearInDresser(gearItem)&&ArmoireInventory(gearItem).Held==0){GearPhase(6,"Checking dresser receipt");return;}
+        var present=GearInDresser(gearItem);
+        var held=ArmoireInventory(gearItem).Held;
+        if(present&&held==0){GearPhase(6,"Checking dresser receipt");return;}
         var confirm=GearDresserConfirmation();
-        if(confirm==null){
-            if(DateTimeOffset.UtcNow-gearDresserSelectionAt>TimeSpan.FromSeconds(8))
-                throw new InvalidOperationException("The dresser did not open its item confirmation; no storage confirmation was sent.");
+        if(gearConfirmationSent)return;
+        if(gearDresserDialogId!=0 && (confirm==null || confirm->Id!=gearDresserDialogId))
+            throw new InvalidOperationException("Dresser confirmation closed or changed before Companion sent Yes.");
+        if(DateTimeOffset.UtcNow-gearDresserSelectionAt>TimeSpan.FromSeconds(8))
+            throw new InvalidOperationException(confirm==null?"The dresser did not open its item confirmation.":
+                "Dresser confirmation did not become ready for "+SearchItemName(copy.Item)+". No Yes was sent.");
+        if(confirm==null)return;
+        if(confirm->NameString!="SelectYesno")throw new InvalidOperationException("Unsupported dresser confirmation: "+confirm->NameString+".");
+        var dresser=AgentMiragePrismPrismBox.Instance();
+        if(dresser==null||dresser->Data==null||dresser->ContextAddonId!=confirm->Id)
+            throw new InvalidOperationException("The confirmation is not owned by the selected dresser operation.");
+        var selected=dresser->Data->CrystallizeSelectedItem;
+        var name=SearchItemName(copy.Item);
+        // The item displayed by this SelectYesno is described by its source
+        // container, name and slot. Re-read both the agent and the live copy
+        // on every tick, including the tick after acknowledging the warning.
+        if(!GearDresserSelection.Matches(copy.Container,copy.Slot,copy.Item,(uint)selected.Inventory,selected.Slot,selected.ItemId) ||
+            !GearDresserSelection.PromptCopy(copy.Container,copy.Slot,name,DresserNumber(confirm,14),DresserNumber(confirm,18),TravelValueText(confirm,15)) ||
+            present || held!=1 || GearLiveCopy(copy)==null)
+            throw new InvalidOperationException("Dresser confirmation does not match one eligible selected copy.");
+        gearDresserDialogId=confirm->Id;
+        var dialog=(AddonSelectYesno*)confirm;
+        var check=(AtkComponentButton*)dialog->ConfirmCheckBox;
+        var label=TravelValueText(confirm,8).Trim();
+        var state=!DresserControlVisible(check)?DresserCheck.Hidden:check->IsChecked?DresserCheck.Checked:
+            check->IsEnabled?DresserCheck.Unchecked:DresserCheck.Disabled;
+        var prompt=dialog->PromptText==null?"":TravelMenuText(dialog->PromptText->NodeText.StringPtr)??"";
+        bool enabled=DresserControlVisible(dialog->YesButton) && dialog->YesButton->IsEnabled;
+        var action=GearDresserSelection.Next(label,prompt,state,gearDresserCheckSent,enabled);
+        if(action==DresserPromptAction.Reject)
+            throw new InvalidOperationException("Unrecognized dresser warning. No confirmation sent.");
+        if(action==DresserPromptAction.Check){
+            var click=KeyboundButtonEvent(check);
+            if(click==null){gearStatus="Waiting for Store as Glamour control · "+name;return;}
+            gearDresserCheckSent=true;
+            check->SetChecked(true);
+            SendKeyboundButtonEvent(confirm,click);
+            gearStatus="Waiting for Store as Glamour acknowledgement · "+name;
+            StorageTrace("gear","dresser checkbox",copy.Item,$"Store as Glamour · container={copy.Container}, slot={copy.Slot}");
             return;
         }
-        if(gearConfirmationSent)return;
-        var dresser=AgentMiragePrismPrismBox.Instance();
-        if(dresser==null||dresser->Data==null||dresser->ContextAddonId!=confirm->Id||dresser->Data->CrystallizeSelectedItem.Inventory!=(InventoryType)copy.Container||dresser->Data->CrystallizeSelectedItem.Slot!=copy.Slot||dresser->Data->CrystallizeSelectedItem.ItemId%1000000!=copy.Item)
-            throw new InvalidOperationException("The confirmation is not owned by the selected dresser operation.");
-        var name=SearchItemName(gearItem);var matches=false;
-        for(var i=0;i<Math.Min(128,(int)confirm->AtkValuesCount);i++)if(confirm->AtkValues[i].Type==AtkValueType.String&&(TravelMenuText(confirm->AtkValues[i].String)??"").Contains(name,StringComparison.Ordinal))matches=true;
-        if(!matches||GearLiveCopy(copy)==null)throw new InvalidOperationException("Dresser confirmation does not match the selected item.");
-        // The observed SelectYesno has its own registered Yes event. A bare callback
-        // index is not evidence that the affirmative action was submitted.
-        if(confirm->NameString!="SelectYesno")throw new InvalidOperationException("Unsupported dresser confirmation: "+confirm->NameString+"; confirm the selected item manually.");
-        var yes=(AddonSelectYesno*)confirm;
-        if(!NativeEventButton(confirm,yes->YesButton)){
-            gearStatus="Waiting for dresser Yes button to become available · "+SearchItemName(copy.Item);return;
+        if(action!=DresserPromptAction.Confirm || !NativeEventButton(confirm,dialog->YesButton)){
+            gearStatus="Waiting for dresser confirmation · "+name;return;
         }
         gearConfirmationSent=true;
         StorageTrace("gear","dresser confirmation",copy.Item,"SelectYesno: dispatched registered Yes button event; selected copy verified");
         GearPhase(6,"Waiting for individual dresser receipt");
+    }
+    private static unsafe long DresserNumber(AtkUnitBase* dialog,int index)
+    {
+        if(dialog->AtkValues==null || index<0 || index>=dialog->AtkValuesCount)return -1;
+        var value=dialog->AtkValues[index];
+        return value.Type switch {AtkValueType.Int=>value.Int,AtkValueType.UInt=>value.UInt,_=>-1};
+    }
+    private static unsafe bool DresserControlVisible(AtkComponentButton* button)
+    {
+        if(button==null || button->OwnerNode==null)return false;
+        int depth=0;
+        for(var node=(AtkResNode*)button->OwnerNode;node!=null;node=node->ParentNode)
+            if(++depth>64 || !node->IsVisible() || node->Alpha_2==0)return false;
+        return true;
     }
     private static unsafe bool GearDresserCategoryClick(AtkComponentButton* button)
     {

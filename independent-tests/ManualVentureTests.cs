@@ -78,6 +78,18 @@ internal static class ManualVentureTests
             "intermediate obstruction on the descent must prevent departure");
         Console.WriteLine("PASS New Gridania plaza jump, Hawthorne walk-down, passage checks and lower trail resume");
         Console.WriteLine("PASS recorded walk replay, partial resume, obstacle checks and Hawthorne rescue crossing");
+        // A player may have walked most of the way to the barracks after an older
+        // cleanup stopped. A recording without a destination still needs progress.
+        var door=new Vector3(40,8,0);
+        var climb=Enumerable.Range(0,31).Select(i=>new Vector3(i,i*.2f,0)).ToArray();
+        var correction=new RememberedWalkingRoute(130,climb[^1],.25f,climb,true,false,door);
+        Vector3[]? Barracks(RememberedWalkingRoute walk,Vector3 start)=>
+            RecordedQuestWalk.Section([walk],130,start,door,Clear,[]);
+        Check(Barracks(correction,climb[0])?.SequenceEqual(climb)==true &&
+            Barracks(correction with{IntendedGoal=null},climb[13])?.SequenceEqual(climb[13..])==true &&
+            Barracks(correction,climb[^1])==null && Barracks(correction with{IntendedGoal=Vector3.Zero},climb[0])==null &&
+            Barracks(correction with{Territory=535},climb[0])==null,
+            "follow a manual climb beyond twelve samples, then replan without backtracking or crossing zones");
         var guild=RecordedQuestWalk.BotanistGoal;
         Vector3 shard=new(-308.385f,7.0605545f,-175.0074f),stalled=new(-288.4483f,7.651491f,-171.60503f);
         Vector3 desk=new(-237.11385f,8,-145.86534f);

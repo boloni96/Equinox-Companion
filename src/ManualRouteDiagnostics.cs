@@ -44,6 +44,7 @@ public sealed partial class Plugin
     // A paused batch can stay at the same stop while the player walks over
     // or finishes the dialogue. Keep the correction tied to that exact run.
     private bool PendingVentureWalk(RouteContext route)=>
+        ventureRun is {CleanupWalk:true,SteeringRoute:{} guided} && ReferenceEquals(guided,route) ||
         ventureRun is {Stage:VStage.Unlock,UnlockVisit:{} visit} && visit.BlockedWalk==route.Run &&
         visit.Quest==route.Quest && visit.BlockedSequence==route.Sequence && visit.RouteFailure!="" &&
         (OwnedVentureQuest==visit && visit.Recovery!=null || visit.Stopped=="Stopped: "+visit.RouteFailure);

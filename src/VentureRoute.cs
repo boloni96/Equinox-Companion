@@ -35,6 +35,7 @@ public sealed partial class Plugin
         public WardrobeVisit? Wardrobe;
         public bool WardrobeChecked;
         public DateTimeOffset SteeringSince;
+        public RouteContext? SteeringRoute;
         public bool CleanupWalk=>Stage==VStage.Wardrobe && Wardrobe is {OwnsStorage:false,Door:0,Shard:false} ||
             (Request.Action==SupplyAction.Cleanup || CleanupDue) &&
             (Stage==VStage.Walk || Stage==VStage.Supplies && Visit is {Phase:SupplyPhase.Reach,Shard:false});
@@ -103,7 +104,7 @@ public sealed partial class Plugin
         public void Go(VStage stage,DateTimeOffset now,int seconds=30)
         {
             PriceCheck=null;
-            SteeringSince=default;
+            SteeringSince=default;SteeringRoute=null;
             Stage=stage;Started=now;Deadline=now.AddSeconds(seconds);Next=now.AddMilliseconds(350);
             TutorialPages.Clear();
             if(stage is VStage.Walk or VStage.Gear or VStage.Supplies)
@@ -473,7 +474,19 @@ public sealed partial class Plugin
             if(run.SteeringSince==default)
             {
                 run.SteeringSince=now;
-                if(run.Walking){StopIndependentWalk("Manual guidance during gear cleanup");run.Walking=false;}
+                if(run.Walking)
+                {
+                    const string reason="Manual guidance during gear cleanup";
+                    // Release the route and its movement immediately, but let the
+                    // existing recorder keep this exact destination during the pause.
+                    if(RouteBeingNavigated && independentCharacter==run.Owner && independentTerritory==Client.TerritoryType)
+                    {
+                        stoppedRoute=run.SteeringRoute=CurrentRouteContext(reason);
+                        stoppedRouteUntil=default; // Only PendingVentureWalk can keep it alive.
+                    }
+                    StopIndependentWalk(reason);
+                    run.Walking=false;
+                }
                 VentureNote(run.Target.Name,$"Gear cleanup · {run.Stage} paused for manual movement");
             }
             ventureStatus="Gear cleanup paused for your movement · release to continue";
@@ -481,6 +494,12 @@ public sealed partial class Plugin
         }
         if(run.SteeringSince==default)return false;
         var pause=now-run.SteeringSince;
+        if(run.SteeringRoute!=null && ReferenceEquals(stoppedRoute,run.SteeringRoute))
+        {
+            FinishLearnedWalk();
+            stoppedRoute=null;
+        }
+        run.SteeringRoute=null;
         run.SteeringSince=default;
         run.Deadline+=pause;
         run.Started+=pause;

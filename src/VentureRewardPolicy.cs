@@ -9,7 +9,11 @@ internal static class VentureRewardPolicy
     // ComArmGcArmyEnterLobby_00325 maps the unlocked squadron quest and
     // entrance to each company. Exit prompts are separate localized Warp rows.
     internal sealed record BarracksRoute(string Name,uint Quest,uint City,uint Crystal,uint Interior,
-        uint Entrance,uint Exit,uint ExitWarp,System.Numerics.Vector3 Officer);
+        uint Entrance,uint Exit,uint ExitWarp,System.Numerics.Vector3 Officer)
+    {
+        internal bool ProbeClimb(uint zone,uint target,float rise,float distance)=>
+            zone==City && target==Entrance && rise>=2 && distance is >=12 and <=90;
+    }
     internal static BarracksRoute? Barracks(int company)=>company switch
     {
         1=>new("Maelstrom Barracks",67926,128,41,536,2007527,2007528,131243,new(93,40,75)),

@@ -54,6 +54,10 @@ internal static class VentureRewards926Tests
         Check(VentureRewardPolicy.Barracks(3) is {City:130,Interior:535,Entrance:2007529,Exit:2007530,ExitWarp:131244} &&
             VentureRewardPolicy.Barracks(1)?.Interior==536 && VentureRewardPolicy.Barracks(2)?.Interior==534 &&
             VentureRewardPolicy.Barracks(0)==null,"company door and room");
+        var flames=VentureRewardPolicy.Barracks(3)!;
+        Check(flames.ProbeClimb(130,2007529,8.52f,78.6f) && !flames.ProbeClimb(130,2007529,1.13f,10.9f) &&
+            !flames.ProbeClimb(535,2007530,8.52f,78.6f) && !flames.ProbeClimb(130,2007530,8.52f,78.6f) &&
+            !flames.ProbeClimb(130,2007529,1,78.6f),"probe only a distant climb to the correct barracks entrance");
         int Room(SupplySettings settings,int seals=90000,int bought=0,int tokens=5000,int reward=2049)=>
             VentureRewardPolicy.RoomBatch(settings,tokens,seals,90000,bought,reward);
         Check(Room(cfg)==16 && Room(cfg,86926)==0 && Room(cfg,86927)==1 && Room(cfg,90000,0,5000,0)==0,

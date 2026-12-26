@@ -141,6 +141,16 @@ public sealed partial class Plugin
         // A continuous line on the map can go over the street instead of
         // joining it. Probe actual floors first, then change the search on retry.
         float probe=differentLevels?unlockRetry switch{0=>recovery==null?1.25f:1.5f,2=>.85f,3=>1f,_=>0}:0;
+        // The city map can lead into the side of the Flame Barracks stairs.
+        // Try a complete ground-checked climb before the usual road search.
+        // A nearby door still uses the short, visible interaction approach.
+        if(target!=null && ventureRun is {Stage:VStage.Wardrobe,Wardrobe:{Leaving:false} visit} &&
+            VentureRewardPolicy.Barracks(visit.Company)?.ProbeClimb(Client.TerritoryType,target.BaseId,
+                goal.Y-start.Y,CollisionRouteSearch.Horizontal(start,goal))==true)
+        {
+            probe=1.25f;
+            RecordTravelPrompt("Barracks entrance climb",new{run=independentNavigationRun,target.BaseId,probe});
+        }
         bool ignoreRoads=independentGeometryOnly || unlockRetry is 1 or 3 || differentLevels && unlockRetry==0;
         // Change the search after a stationary housing failure. Probe the
         // actual floors, try an unbiased surface route, then a finer probe.
@@ -412,6 +422,7 @@ public sealed partial class Plugin
         independentWalkStatus=opening.Length>1?"Opening route ready · calculating ahead":"Checking collision geometry and finding a route";return false;
     }
     private bool independentManualOpening;
+    private bool WalkingToBarracks=>ventureRun is {Stage:VStage.Wardrobe,Walking:true,CleanupWalk:true,Wardrobe:{Leaving:false}};
     private readonly List<Vector3> manualJoinAttempts=[];
     private bool TryManualJoinWhileWaiting(Vector3 start){
         if(independentEscortWaypoint || independentBacktracking || independentFullRoute ||
@@ -461,7 +472,7 @@ public sealed partial class Plugin
                 FollowRecordedLeg(path,crossingLabel??(guild?"Botanists’ Guild route":ramp?"Limsa rescue ramp":"saved walk"));
                 return true;
             }
-            if(independentQuestId!=0 && !independentObjectRangeArrival && crossing==null)
+            if((independentQuestId!=0 || WalkingToBarracks) && !independentObjectRangeArrival && crossing==null)
             {
                 var section=RecordedQuestWalk.Section(independentSavedRoutes!,independentTerritory,start,
                     independentGoal,IndependentTraversableConnector,independentBlockedTargets);
@@ -469,8 +480,10 @@ public sealed partial class Plugin
                     FollowRecordedLeg(section,"saved walking section");
                     return true;
                 }
-                if(!nearby)ReportRecordedWalkMiss(start,limit);
-                return false;
+                if(independentQuestId!=0){
+                    if(!nearby)ReportRecordedWalkMiss(start,limit);
+                    return false;
+                }
             }
         }
         if(independentQuestId!=0)return false;
@@ -727,7 +740,7 @@ public sealed partial class Plugin
                 independentWalkedPoints.Add(self.Position);RememberIndependentRoute(independentWalkedPoints.ToArray());
                 StopIndependentWalk("Arrived · movement released");independentArrived=true;return;
             }
-            if(OnRecordedLeg && independentQuestId!=0 && independentPath!=crossingApproach &&
+            if(OnRecordedLeg && (independentQuestId!=0 || WalkingToBarracks) && independentPath!=crossingApproach &&
                 independentWaypoint>=independentPath!.Length-2 && Vector3.DistanceSquared(self.Position,independentPath[^1])<=.16f)
             {
                 // The end of a recording is not an arrival. Rejoin another
