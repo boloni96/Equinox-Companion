@@ -1,0 +1,183 @@
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private bool CollectingDelivery=>deliveryRun.Length!=0 &&
+        deliverySessions.Any(s=>s.Id==deliveryRun && s.Plan.Collection!=null && !s.Stopped && s.Status!="complete");
+
+    // A donor can be interrupted by an Alt unload. Keep their outstanding
+    // manifest in Journal, and retain scan progress on this client.
+    private sealed class CollectionWork(string session,CollectionPlan plan)
+    {
+        internal readonly string Session=session;
+        internal readonly CollectionPolicy Policy=new(plan);
+        internal readonly HashSet<string> RetainersDone=[],StorageDone=[];
+        internal readonly Dictionary<TradeItemKey,int> Withdrawn=[],Stored=[];
+        internal readonly Dictionary<uint,int> Garden=[];
+        internal string Leg="";
+        internal int StoreSerial;
+        internal bool Preparing,Blocked,Depositing;
+    }
+    private CollectionWork? collectionWork;
+
+    private void StopCollectionWork()
+    {
+        StopCollectionRetainers();
+        StopCollectionStorage();
+        if(collectionWork is {} work){
+            work.Preparing=work.Depositing=false;
+            work.Blocked=false;
+        }
+    }
+
+    private CollectionWork CollectionState(DeliverySession s,DeliveryLeg leg)
+    {
+        if(collectionWork==null || collectionWork.Session!=s.Id)
+            collectionWork=new(s.Id,s.Plan.Collection!);
+        var work=collectionWork;
+        if(work.Leg!=leg.Id){
+            work.Leg=leg.Id;
+            work.Preparing=work.Depositing=work.Blocked=false;
+            work.Withdrawn.Clear();work.Stored.Clear();work.Garden.Clear();
+            work.StoreSerial=s.StoredSerial;
+        }
+        return work;
+    }
+
+    private int CollectionKeep(CollectionWork work,TradeItemKey key)
+    {
+        int keep=work.Policy.Keep(key,OrganizeCategory);
+        if(keep<0 || OrganizerGearProtected(key.Item))return -1;
+        if(!work.Garden.TryGetValue(key.Item,out var garden))
+            work.Garden[key.Item]=garden=GardenDeliveryReserve(key.Item);
+        return Math.Max(keep,garden);
+    }
+
+    private void CheckCollectionOffer(DeliverySession s,DeliveryLeg leg,TradeBagSlot[] bags)
+    {
+        var work=CollectionState(s,leg);
+        RefreshGearSetProtection();
+        var counts=ItemTradePlan.BagCounts(bags.Where(b=>b.Tradable));
+        var reserve=CollectionPolicy.Counts(leg.Keep??[]);
+        foreach(var i in leg.Items){
+            var key=new TradeItemKey(i.ItemId,i.Hq);
+            int keep=CollectionKeep(work,key);
+            if(keep<0 || counts.GetValueOrDefault(key)-i.Quantity<Math.Max(keep,reserve.GetValueOrDefault(key)))
+                throw new InvalidOperationException("The selected item or its protected reserve changed. Review "+SearchItemName(i.ItemId)+".");
+        }
+    }
+
+    private void TickCollection(DeliverySession s,DeliveryLeg leg,bool sending,DateTimeOffset now)
+    {
+        if(TraderRunning)throw new InvalidOperationException("Finish trading before collection.");
+        var work=CollectionState(s,leg);
+        deliveryActionDeadline=now.AddMinutes(15);
+        if(sending==(leg.Offered!=null)){
+            deliveryNotice=sending?"Waiting for carrier capacity.":"Waiting for the donor to check bags and storage.";
+            return;
+        }
+        if(collectionBell==null && collectionScan==null &&
+           (WorkflowTravelActive() || WorkflowTransitionBusy(now))){
+            deliveryNotice="Waiting for travel or inventory updates.";return;
+        }
+        if(collectionBell is {} visit && now<visit.Next){deliveryNotice=visit.Status;return;}
+        RefreshGearSetProtection();
+        if(!protectedGearSetsReady)throw new InvalidOperationException("Cannot verify saved gear sets. Collection paused.");
+        var bags=ReadItemTradeBags();
+        if(sending)CollectFromDonor(s,leg,work,bags,now);
+        else CollectToCarrier(s,leg,work,bags,now);
+    }
+
+    private void CollectFromDonor(DeliverySession s,DeliveryLeg leg,CollectionWork work,TradeBagSlot[] bags,DateTimeOffset now)
+    {
+        var plan=s.Plan.Collection!;
+        var alt=leg.From==plan.Alt;
+        var cargo=CollectionPolicy.Counts(alt?s.AltCargo??[]:[]);
+        var stock=ItemTradePlan.BagCounts(bags.Where(b=>b.Tradable && b.Quantity>0));
+        int Keep(TradeItemKey k)=>CollectionKeep(work,k);
+        var credit=new Dictionary<TradeItemKey,int>(cargo);
+        foreach(var (key,count) in work.Withdrawn)credit[key]=checked(credit.GetValueOrDefault(key)+count);
+        var items=CollectionPolicy.Select(stock,Keep,plan.IncludesBags,credit);
+        if(cargo.Any(p=>stock.GetValueOrDefault(p.Key)<p.Value || Keep(p.Key)<0))
+            throw new InvalidOperationException("Alt's confirmed cargo is missing or protected. Review bags before continuing.");
+        // Trade existing eligible bags first. Never leave a chest, storeroom or
+        // retainer open while the other account travels or trade is armed.
+        if(!leg.Overflow && (work.Preparing || items.Length==0 && !work.Blocked)){
+            work.Preparing=true;
+            void Credit(TradeItemKey key,int count)=>work.Withdrawn[key]=checked(work.Withdrawn.GetValueOrDefault(key)+count);
+            if(plan.IncludesRetainers && !work.RetainersDone.Contains(leg.From)){
+                DeliveryItem[] Select(ChestStack[] slots)=>slots.Where(x=>x.CanDeposit && x.Quantity>0 && Keep(new(x.Item,x.Hq))>=0)
+                    .GroupBy(x=>new TradeItemKey(x.Item,x.Hq)).Select(g=>new DeliveryItem(g.Key.Item,g.Key.Hq,g.Sum(x=>x.Quantity))).ToArray();
+                var done=TickCollectionRetainers(now,false,Select,i=>Credit(new(i.ItemId,i.Hq),i.Quantity),out var full,out deliveryNotice);
+                if(!done)return;
+                if(!full)work.RetainersDone.Add(leg.From);
+                work.Blocked=full;work.Preparing=false;return;
+            }
+            if(plan.Storage!=CollectionStorageSource.None && !work.StorageDone.Contains(leg.From)){
+                if((plan.Sources&56)!=0 && Player.CurrentWorld.RowId!=Player.HomeWorld.RowId){
+                    CollectionWorld(Player.HomeWorld.RowId,now);return;
+                }
+                var done=TickCollectionStorage(now,plan.Storage,k=>Keep(k)>=0?int.MaxValue:0,Credit,out var full,out deliveryNotice);
+                if(!done)return;
+                if(!full)work.StorageDone.Add(leg.From);
+                work.Blocked=full;work.Preparing=false;return;
+            }
+            work.Preparing=false;
+        }
+        if(items.Length==0 && (work.Blocked || cargo.Count!=0))
+            throw new InvalidOperationException("Free donor bag or crystal space. Only selected tradable items above Keep may be handed over.");
+        var keep=items.Select(i=>i with{Quantity=stock[new(i.ItemId,i.Hq)]-i.Quantity}).Where(i=>i.Quantity>0).ToArray();
+        bool estate=RecipientFcAddress()!=null;
+        if(estate && items.Length!=0 && Player.CurrentWorld.RowId==Player.HomeWorld.RowId && !AtReceiverEstate(RecipientFcAddress())){
+            var teleport=RoundFcTeleport(now);
+            if(!teleport.HasValue){deliveryNotice="Checking collection estate access.";return;}
+            estate=teleport.Value;
+        }
+        DeliveryPost(new{type="collectOffer",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,items,keep,estate});
+    }
+
+    private void CollectToCarrier(DeliverySession s,DeliveryLeg leg,CollectionWork work,TradeBagSlot[] bags,DateTimeOffset now)
+    {
+        var plan=s.Plan.Collection!;
+        var main=leg.To==s.Plan.Source;
+        var offer=leg.Offered!;
+        var items=CollectionPolicy.Fit(offer,bags,id=>OrganizerStackLimit(id)).Take(100).ToArray();
+        bool blocked=offer.Length>0 && items.Length==0;
+        bool full=!bags.Any(b=>b.Container<=3 && b.Item==0);
+        if(main && work.Stored.Count!=0 && !work.Depositing){
+            if(s.StoredSerial==work.StoreSerial){
+                var moved=work.Stored.Select(x=>new DeliveryItem(x.Key.Item,x.Key.Hq,x.Value)).ToArray();
+                DeliveryPost(new{type="collectStored",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,
+                    serial=work.StoreSerial+1,items=moved});
+                return;
+            }
+            work.Stored.Clear();work.StoreSerial=s.StoredSerial;
+        }
+        if(!main && (blocked || full && s.AltCargo is {Length:>0})){
+            if(leg.Flushed || (s.AltCargo?.Length??0)==0 && !plan.IncludesBags)
+                throw new InvalidOperationException("Alt needs more inventory or crystal space. The pending donor is saved.");
+            DeliveryPost(new{type="collectFlush",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id});
+            return;
+        }
+        if(main && (work.Depositing || blocked || full && (s.MainCargo is {Length:>0} || plan.MainStock))){
+            var cargo=CollectionPolicy.Counts(s.MainCargo??[]);
+            DeliveryItem[] Select(ChestStack[] slots){
+                var available=slots.Where(x=>x.CanDeposit && x.Quantity>0).GroupBy(x=>new TradeItemKey(x.Item,x.Hq))
+                    .ToDictionary(g=>g.Key,g=>g.Sum(x=>x.Quantity));
+                var remaining=cargo.ToDictionary(x=>x.Key,x=>Math.Max(0,x.Value-work.Stored.GetValueOrDefault(x.Key)));
+                return CollectionPolicy.Select(available,k=>CollectionKeep(work,k),plan.MainStock,remaining);
+            }
+            void Moved(DeliveryItem item){
+                var key=new TradeItemKey(item.ItemId,item.Hq);
+                int confirmed=Math.Min(cargo.GetValueOrDefault(key),work.Stored.GetValueOrDefault(key)+item.Quantity);
+                if(confirmed>0)work.Stored[key]=confirmed;
+            }
+            if(!work.Depositing && cargo.Count==0 && !plan.MainStock)
+                throw new InvalidOperationException("Main has no collected cargo to entrust. Free space or allow matching items on Main.");
+            work.Depositing=true;
+            if(TickCollectionRetainers(now,true,Select,Moved,out _,out deliveryNotice))work.Depositing=false;
+            return;
+        }
+        DeliveryPost(new{type="collectTake",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,items,venue=items.Length==0?"":CollectionVenue(leg,s)});
+    }
+}

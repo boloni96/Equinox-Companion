@@ -1,0 +1,101 @@
+using System.Numerics;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private bool collectionMarketTrip;
+    private DateTimeOffset collectionTeleportAt;
+
+    private unsafe CollectionLocation? CollectionPosition()
+    {
+        if(!Player.IsLoaded || Objects.LocalPlayer is not {} actor || WorkflowTravelActive() ||
+           Client.TerritoryType==0 || WorldName(Player.CurrentWorld.RowId) is not {Length:>0} world)return null;
+        var housing=FFXIVClientStructs.FFXIV.Client.Game.HousingManager.Instance();
+        if(atOutdoorEstate || housing!=null && housing->IsInside())return null;
+        var p=actor.Position;
+        return float.IsFinite(p.X)&&float.IsFinite(p.Y)&&float.IsFinite(p.Z)?
+            new(world,Client.TerritoryType,p.X,p.Y,p.Z):null;
+    }
+
+    private void CollectionWorld(uint world,DateTimeOffset now)
+    {
+        StopDeliveryWalk("Changing world for collection.");
+        if(world==0)throw new InvalidOperationException("The collection world is unknown.");
+        if(!HasRecentWorldStatus(now)){deliveryNotice=WorldStatusWait(now);return;}
+        roundCarrierArrival=null;
+        if(!StartNativeWorldTravel(world,"delivery-round"))throw new InvalidOperationException(nativeTravelStatus);
+        if(nativeWorldTrip is {Owner:"delivery-round"} trip && trip.Service==roundServiceSlot)
+            trip.CarrierRoute=new(deliveryRun,activeRoundLeg,trip.Service,trip.Character,trip.Home,trip.Destination);
+        deliveryNotice="Travelling to "+WorldName(world);
+    }
+
+    private unsafe bool CollectionTeleport(uint zone,bool begin)
+    {
+        var telepo=Telepo.Instance();
+        if(telepo==null || telepo->ActiveTeleportRequest)return false;
+        telepo->UpdateAetheryteList();
+        foreach(var entry in telepo->TeleportList){
+            if(entry.AetheryteId==0 || entry.SubIndex!=0 || entry.HouseId.Id!=0 ||
+               entry.TerritoryId!=zone)continue;
+            return !begin || telepo->Teleport(entry.AetheryteId,entry.SubIndex);
+        }
+        return false;
+    }
+
+    // Only the two participants agree the destination, after withdrawals and
+    // retainer deposits have finished. The remote position never authorizes trade.
+    private string CollectionVenue(DeliveryLeg leg,DeliverySession s)
+    {
+        var m=s.Members.Values.FirstOrDefault(x=>x.CharacterId==leg.From && x.ContentId==leg.FromContentId);
+        if(m?.Location is {} loc && loc.World==leg.Meeting.World &&
+           (loc.Zone==133 || Client.TerritoryType==loc.Zone && Player.CurrentWorld.RowId!=0 &&
+             WorldName(Player.CurrentWorld.RowId)==loc.World && !atOutdoorEstate || CollectionTeleport(loc.Zone,false)))return "current";
+        return leg.Estate?"estate":"market";
+    }
+
+    // 'route' is the walking direction (carrier -> donor), not the direction
+    // of the items. Normal delivery's estate navigation handles estate stops.
+    private bool CollectionRendezvous(DeliverySession s,DeliveryLeg route,SharedCharacter donor,bool visitor,DateTimeOffset now)
+    {
+        if(WorkflowTravelActive())return true;
+        var world=bidWorlds!.FirstOrDefault(w=>w.Name==donor.World).Id;
+        if(Player.CurrentWorld.RowId!=world){
+            CollectionWorld(world,now);return true;
+        }
+        if(route.Venue=="estate")return false;
+        var location=s.Members.Values.FirstOrDefault(m=>m.CharacterId==donor.Id && m.ContentId==donor.ContentId &&
+            now-m.Seen<TimeSpan.FromSeconds(12))?.Location;
+        if(route.Venue=="market" && Client.TerritoryType!=133 ||
+           route.Venue=="current" && visitor && location?.Zone==133 && Client.TerritoryType!=133){
+            if(collectionMarketTrip)throw new InvalidOperationException("Old Gridania arrival was not confirmed. "+nativeAethernetStatus);
+            if(!RequestUnlockedAethernet(26,out var reason))throw new InvalidOperationException(reason);
+            collectionMarketTrip=true;
+            deliveryNotice="Travelling to the Shaded Bower in Old Gridania.";
+            return true;
+        }
+        if(!visitor){
+            deliveryNotice="Waiting for the carrier at the collection point.";
+            return true;
+        }
+        if(location==null || location.World!=donor.World || route.Venue=="market" && location.Zone!=133){
+            StopDeliveryWalk("Waiting for the donor to arrive.");
+            deliveryNotice="Waiting for "+donor.Name+" to arrive.";return true;
+        }
+        if(Client.TerritoryType!=location.Zone){
+            if(collectionTeleportAt!=default){
+                if(now-collectionTeleportAt>TimeSpan.FromMinutes(2))throw new InvalidOperationException("Collection teleport was not confirmed.");
+                return true;
+            }
+            if(!CollectionTeleport(location.Zone,true))throw new InvalidOperationException("Cannot reach the donor's current zone. Meet in person to continue.");
+            collectionTeleportAt=now;deliveryNotice="Travelling to "+donor.Name+"’s location.";return true;
+        }
+        var target=new Vector3(location.X,location.Y,location.Z);
+        if(Objects.LocalPlayer is {} self && Vector3.Distance(self.Position,target)>4)
+            WalkToDeliveryPartner(target,3f,now);
+        else StopDeliveryWalk("Verifying the collection partner.");
+        deliveryNotice="Looking for "+donor.Name+" at their last confirmed position.";
+        return true;
+    }
+}

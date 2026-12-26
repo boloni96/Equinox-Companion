@@ -36,6 +36,12 @@
  <ItemGroup><Compile Include="../src/VentureRewardPolicy.cs" /><Compile Include="../src/QuestMovementPause.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/WorkshopArtisanBatch.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/BagStoragePicker.cs" /></ItemGroup>
+ <ItemGroup>
+  <Compile Include="../src/CollectionPolicy.cs" />
+  <Compile Include="../src/CollectionRetainersPolicy.cs" />
+  <Compile Include="../src/CollectionStoragePolicy.cs" />
+  <Compile Include="../src/DeliveryFriendPolicy.cs" />
+ </ItemGroup>
 </Project>
 
 

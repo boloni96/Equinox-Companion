@@ -32,42 +32,47 @@ public sealed partial class Plugin
 
     private void ObserveBellMessage(string message)
     {
+        ObserveCollectionBellMessage(message);
         if(ventureRun is not {Stage:VStage.Open} run || !IsVentureBellVisit(run))return;
         var notice=ReadBellNotice(message);
         if(notice!=VentureBellResult.Unknown)run.BellNotice=notice;
     }
-    private unsafe void CheckVentureBellNotice(VRun run,DateTimeOffset now)
+    private unsafe bool BellNoticeComplete(DateTimeOffset now,ref VentureBellResult notice,ref DateTimeOffset next)
     {
-        if(!IsVentureBellVisit(run) || VisibleFollowAddon("SelectYesno") ||
-           VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString"))return;
+        if(VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString"))return false;
         var ok=(AddonSelectOk*)SellerAddon("SelectOk");
         var talk=SellerAddon("Talk");
-        if(ok!=null && talk!=null)return;
+        if(ok!=null && talk!=null)return false;
         if(ok!=null)
         {
-            if(ok->PromptText==null)return;
+            if(ok->PromptText==null)return false;
             var result=ReadBellNotice(TravelMenuText(ok->PromptText->NodeText.StringPtr)??"");
             if(result!=VentureBellResult.Unknown && VentureClick(&ok->AtkUnitBase,ok->OkButton))
-            {run.BellNotice=result;run.Next=now.AddMilliseconds(750);}
-            return;
+            {notice=result;next=now.AddMilliseconds(750);}
+            return false;
         }
         if(talk!=null)
         {
-            if(talk->AtkValues==null || talk->AtkValuesCount==0 || ((int)talk->AtkValues[0].Type&15) is not (8 or 10))return;
+            if(talk->AtkValues==null || talk->AtkValuesCount==0 || ((int)talk->AtkValues[0].Type&15) is not (8 or 10))return false;
             string text=TravelMenuText(talk->AtkValues[0].String.Value)??"";
             var result=ReadBellNotice(text);
             if(result!=VentureBellResult.Unknown && ClickVisibleTalk())
-            {run.BellNotice=result;run.Next=now.AddMilliseconds(750);}
+            {notice=result;next=now.AddMilliseconds(750);}
             else if(result==VentureBellResult.Unknown && talk->AtkValuesCount>=2 && RetainerMenuPolicy.Introduction(text,RetainerPageText()))
             {
                 var speaker=talk->AtkValues[1];
                 int type=(int)speaker.Type&15;
                 if((type is 0 or 1 || type is 8 or 10 && string.IsNullOrWhiteSpace(TravelMenuText(speaker.String.Value))) &&
-                    ClickVisibleTalk())run.Next=now.AddMilliseconds(900);
+                    ClickVisibleTalk())next=now.AddMilliseconds(900);
             }
-            return;
+            return false;
         }
-        if(run.BellNotice==VentureBellResult.Unknown || VisibleFollowAddon("Talk") || VisibleFollowAddon("SelectOk"))return;
+        return notice!=VentureBellResult.Unknown && !VisibleFollowAddon("Talk") && !VisibleFollowAddon("SelectOk");
+    }
+
+    private void CheckVentureBellNotice(VRun run,DateTimeOffset now)
+    {
+        if(!IsVentureBellVisit(run) || !BellNoticeComplete(now,ref run.BellNotice,ref run.Next))return;
         var cid=run.Target.Id;
         VS.BellResults[cid]=run.BellNotice;
         VS.GearReports.Remove(cid);

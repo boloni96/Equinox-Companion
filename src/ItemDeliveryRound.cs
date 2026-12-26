@@ -525,13 +525,17 @@ public sealed partial class Plugin
     private sealed record MenuDelivery(string Session,string Target,int Leg,string Pairing,DateTimeOffset Deadline);
     private MenuDelivery? menuDelivery;
 
+    private static string MenuTarget(DeliverySession session,DeliveryLeg leg)=>
+        session.Plan.Collection!=null && leg.FromAccount==session.Plan.AccountKeys[1]?leg.From:leg.To;
+
     private void DrawMenuDelivery(DeliverySession session)
     {
         var leg=session.Plan.Legs[session.Index];
-        var recipient=DeliveryCharacter(leg.To);
+        var target=MenuTarget(session,leg);
+        var recipient=DeliveryCharacter(target);
         if(recipient==null){ImGui.TextWrapped("Waiting for the paired recipient roster.");return;}
         if(menuDelivery==null){
-            ImGui.TextWrapped("Receiving client · "+RoundAccountName(leg.ToAccount));
+            ImGui.TextWrapped("Joining client · "+RoundAccountName(RoundAccount(target)));
             if(ImGui.Button($"Log in as {recipient.Name} @ {recipient.World} and join")){
                 if(!config.EnableGilTrader){deliveryNotice="Enable Gil & Item Trader before joining.";return;}
                 var mode=ReadCharacterLoginMode(true);
@@ -539,7 +543,7 @@ public sealed partial class Plugin
                     assignedLogin!=null || titleLoginProbe.Active || DateTimeOffset.UtcNow<characterSwitchUntil){
                     deliveryNotice="Wait for the title or character selection menu to be ready.";return;
                 }
-                menuDelivery=new(session.Id,leg.To,session.Index,config.PairingKey,DateTimeOffset.UtcNow.AddMinutes(6));
+                menuDelivery=new(session.Id,target,session.Index,config.PairingKey,DateTimeOffset.UtcNow.AddMinutes(6));
                 WorkflowPauses.Update(true,DateTimeOffset.UtcNow);
                 deliveryNotice="Logging in as "+recipient.Name+" for the delivery.";
                 var from=CurrentCharacterSwitchScope(mode,true);var to=CharacterSwitchScope(recipient.Id);
@@ -569,7 +573,7 @@ public sealed partial class Plugin
         if(menuDelivery is not {} pending)return;
         var session=deliverySessions.FirstOrDefault(s=>s.Id==pending.Session);
         if(config.PairingKey!=pending.Pairing || session==null || session.Stopped || session.Status=="complete" ||
-            session.Index!=pending.Leg || session.Index>=session.Plan.Legs.Length || session.Plan.Legs[session.Index].To!=pending.Target || now>=pending.Deadline){
+            session.Index!=pending.Leg || session.Index>=session.Plan.Legs.Length || MenuTarget(session,session.Plan.Legs[session.Index])!=pending.Target || now>=pending.Deadline){
             ClearMenuDelivery("Delivery join ended. Reopen the current handoff.");return;
         }
         if(!Player.IsLoaded || !Client.IsLoggedIn || Player.ContentId==0 || NavigationArrivalPending(now))return;
@@ -577,7 +581,7 @@ public sealed partial class Plugin
         if(CurrentSharedCharacter() is not {} c || CurrentDeliveryAccount().Length==0){
             deliveryNotice="Waiting for the receiving character to appear in the paired roster.";return;
         }
-        if(c.Id!=pending.Target || CurrentDeliveryAccount()!=session.Plan.Legs[session.Index].ToAccount){
+        if(c.Id!=pending.Target || CurrentDeliveryAccount()!=RoundAccount(pending.Target)){
             ClearMenuDelivery("A different character logged in. Reopen the delivery on the receiving client.");return;
         }
         if(RememberLoadedLoginAccount().Length==0){
@@ -597,7 +601,8 @@ public sealed partial class Plugin
 
     private void DrawRoundBoard(DeliverySession s)
     {
-        if(s.Plan.Relay){
+        if(s.Plan.Collection is {} collection)DrawCollectionSummary(s,collection);
+        else if(s.Plan.Relay){
             string stage=s.Index<s.Plan.HandoffIndex?"Outbound":s.Index==s.Plan.HandoffIndex?"Carrier handoff":"Return";
             ImGui.TextWrapped($"{DeliveryCharacter(s.Plan.Source)?.Name} → {DeliveryCharacter(s.Plan.SecondCarrier)?.Name} · {stage} · {RoundAccountName(s.Plan.AccountKeys[0])} → {RoundAccountName(s.Plan.AccountKeys[1])} → {RoundAccountName(s.Plan.AccountKeys[0])}");
         }else ImGui.TextWrapped($"{DeliveryCharacter(s.Plan.Source)?.Name} · {RoundAccountName(s.Plan.AccountKeys[0])} → {RoundAccountName(s.Plan.AccountKeys[1])}");
@@ -611,6 +616,7 @@ public sealed partial class Plugin
             var names=DeliveryCharacters().Select(x=>x.Character).DistinctBy(c=>c.Id).ToDictionary(c=>c.Id,c=>c.Name);
             roundLabels=s.Plan.Legs.Select((leg,n)=>{
                 var name=names.GetValueOrDefault(leg.To,leg.To)+" @ "+leg.Meeting.World;
+                if(s.Plan.Collection!=null)name=(leg.Overflow?"Unload · ":"")+names.GetValueOrDefault(leg.From,leg.From)+" @ "+leg.Meeting.World+" → "+names.GetValueOrDefault(leg.To,leg.To);
                 var target=leg.Requested??leg.Items;
                 var amounts=leg.TopUp && !leg.Checked && n>=s.Index ? RoundShortage(leg.To,target)
                     :leg.Items.Length==0?"":(n<s.Index?"Delivered · ":"To trade · ")+RoundAmounts(leg.Items);
@@ -641,7 +647,7 @@ public sealed partial class Plugin
                 ImGui.EndTooltip();
             }
         }
-        if(active!=null)
+        if(active!=null && s.Plan.Collection==null)
             DrawDeliveryTotals(s.Plan.Legs.Skip(s.Index).TakeWhile(l=>l.From==active.From)
                 .Select(l=>(l.To,l.TopUp&&!l.Checked?l.Requested??l.Items:l.Items,l.TopUp&&!l.Checked)),CurrentSharedCharacter()?.Id==active.From,
                 s.Plan.Reserve(s.Index)??(kitShipment?.Session==s.Id?kitShipment.Reserve:null));
@@ -656,7 +662,7 @@ public sealed partial class Plugin
                 CheckRoundClient();
                 var c = CurrentSharedCharacter();
                 var account = CurrentDeliveryAccount();
-                if(c==null || active==null || !s.Plan.AccountKeys.Contains(account) || (account==active.FromAccount && c.Id!=active.From))
+                if(c==null || active==null || !s.Plan.AccountKeys.Contains(account) || (s.Plan.Collection==null && account==active.FromAccount && c.Id!=active.From))
                     throw new InvalidOperationException("Log in on the assigned carrier or receiving account.");
                 roundAction="join";
                 DeliveryPost(new {type="join",supplyProtocol=s.Plan.Protocol,id=s.Id, revision=s.Revision,clientId=deliveryClientId,accountKey=account,
@@ -674,7 +680,7 @@ public sealed partial class Plugin
     private int roundLoginRecoveryLeg=-1;
     private void RecoverRoundLogin(DeliverySession s,DateTimeOffset now)
     {
-        if(!s.Plan.Round || !s.Plan.Supply || s.Stopped || activeRoundLeg!=s.Index ||
+        if(!s.Plan.Round || (!s.Plan.Supply && s.Plan.Collection==null) || s.Stopped || activeRoundLeg!=s.Index ||
            deliveryTrade.Length>0 || deliveryTrip.Length>0 || itemTrade.Running || assignedLogin!=null || titleLoginProbe.Active ||
            s.Plan.Legs.ElementAtOrDefault(s.Index) is not {} leg ||
            !DeliveryLoginProof.BetweenStops(s.Index,s.Reason,leg.Checked,leg.Started,leg.Attempt,

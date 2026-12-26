@@ -890,7 +890,8 @@ public sealed partial class Plugin : IDalamudPlugin
 
     private void OnGardenChat(IHandleableChatMessage message)
     {
-        if(ventureRun is {Stage:VStage.Open} && message.LogKind is (XivChatType.SystemMessage or XivChatType.Notice))
+        if((ventureRun is {Stage:VStage.Open} || collectionBell is {Step:CollectionBellStep.Open}) &&
+           message.LogKind is (XivChatType.SystemMessage or XivChatType.Notice))
             ObserveBellMessage(message.OriginalMessage.ExtractText());
         if(message.LogKind is XivChatType.ErrorMessage or XivChatType.SystemError)
             ObserveWorkflowError(message.OriginalMessage.ExtractText(),"chat");
@@ -1390,6 +1391,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        StopCollectionWork();
         StopVentures("Companion closing.",true);
         if(ventureDirty)SaveConfiguration();
         if(ventureCommandLong)Commands.RemoveHandler("/ventures");

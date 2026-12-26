@@ -11,7 +11,7 @@ public sealed partial class Plugin
     private unsafe void RefreshGearSetProtection()
     {
         protectedGearSetsReady=false;protectedGearSets.Clear();
-        if(!config.ProtectOrganizerGearSets)return;
+        if(!config.ProtectOrganizerGearSets && !CollectingDelivery)return;
         var module=RaptureGearsetModule.Instance();
         if(!Player.IsLoaded||module==null)return;
         var sets=new List<SavedGearSet>();
@@ -25,7 +25,7 @@ public sealed partial class Plugin
     }
     private StorageRoute[] ProtectGearSetRoutes(StorageRoute[] rules,IReadOnlyDictionary<ulong,ChestStack[]> inventories)
     {
-        if(!config.ProtectOrganizerGearSets)return rules;
+        if(!config.ProtectOrganizerGearSets && !CollectingDelivery)return rules;
         var allowed=inventories.Values.SelectMany(x=>x).Where(s=>s.Item>0&&!OrganizerGearProtected(s.Item)).Select(s=>s.Item).Distinct().ToArray();
         return rules.SelectMany(r=>r.Duplicates
             ?new[]{RetrievalQuality.NqOnly,RetrievalQuality.HqOnly}.Where(q=>RetainerRetrieval.AllowsQuality(q==RetrievalQuality.HqOnly,r.Quality)).Select(q=>r with{
@@ -35,7 +35,7 @@ public sealed partial class Plugin
             :new[]{r with{Items=allowed.Where(id=>r.AllItems||r.Items.Contains(id)||r.Categories.Contains(OrganizeCategory(id))).ToArray(),Categories=[],AllItems=false}})
             .Where(r=>r.Items.Length>0).ToArray();
     }
-    private bool OrganizerGearProtected(uint item)=>GearSetProtectionPolicy.Protected(config.ProtectOrganizerGearSets,protectedGearSetsReady,item,protectedGearSets);
+    private bool OrganizerGearProtected(uint item)=>GearSetProtectionPolicy.Protected(config.ProtectOrganizerGearSets || CollectingDelivery,protectedGearSetsReady,item,protectedGearSets);
     private string OrganizerGearProtectionLabel(uint item)=>protectedGearSetsReady
         ?"Used by gear set: "+protectedGearSets.GetValueOrDefault(item%1000000,"")
         :"Gear-set data unavailable";

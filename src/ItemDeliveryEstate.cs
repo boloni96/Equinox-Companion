@@ -128,6 +128,8 @@ public sealed partial class Plugin
     private void ResetRoundApproach()
     {
         if(roundMeetingTrip!=null && nativeHousingTrip==roundMeetingTrip)StopNativeHousing("Delivery meeting ended.");
+        if(collectionMarketTrip && nativeAethernetTrip!=null)StopNativeAethernet("Collection route ended.");
+        collectionMarketTrip=false;collectionTeleportAt=default;
         roundMeetingTrip=null;
         roundLowerStreetRequested=false;
         StopDeliveryWalk("Delivery approach ended.");
@@ -145,6 +147,8 @@ public sealed partial class Plugin
             deliveryNotice="Waiting for "+recipient.Name+" to log in.";
             return false;
         }
+        if(session.Plan.Collection!=null && partner!=null)return DeliveryPartnerReady(partner,sending,now);
+        if(session.Plan.Collection!=null && CollectionRendezvous(session,leg,recipient,sending,now))return false;
         if(!sending && !ReceiverAtMeeting(now))return false;
         if(partner!=null)return DeliveryPartnerReady(partner,sending,now);
         if(!sending){deliveryActionDeadline=now.AddMinutes(15);deliveryNotice="Waiting for the carrier at "+recipient.Name+"’s FC estate.";return false;}
@@ -159,7 +163,7 @@ public sealed partial class Plugin
             roundCarrierArrival=null;
             if(!StartNativeWorldTravel(world.Id,"delivery-round"))throw new InvalidOperationException(nativeTravelStatus);
             if(nativeWorldTrip is {Owner:"delivery-round"} trip && trip.Service==roundServiceSlot &&
-               leg.From==session.Plan.Carrier(session.Index) && deliveryAccount==leg.FromAccount)
+               (session.Plan.Collection!=null || leg.From==session.Plan.Carrier(session.Index)) && deliveryAccount==leg.FromAccount)
                 trip.CarrierRoute=new(session.Id,session.Index,trip.Service,trip.Character,trip.Home,trip.Destination);
             deliveryNotice="Travelling to "+recipient.World;return false;
         }

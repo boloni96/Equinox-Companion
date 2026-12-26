@@ -1,0 +1,92 @@
+namespace EquinoxCompanion;
+
+// Send a snapshot, since the two clients do not necessarily share Organizer presets.
+internal sealed record CollectionRule(string Name, RetrievalQuality Quality, uint[][] Items, uint[][] Categories, uint[] Exclude)
+{
+    internal static CollectionRule Snapshot(RetrievalPreset plan, Func<uint,uint> category)
+    {
+        var cats=plan.SendCategories??[];
+        var listed=PlanItemScope.Filter(plan.Items,plan.FilterPlanCategories??(cats.Length>0),cats,category);
+        uint[] Row(uint id,int keep)=>[id,checked((uint)Math.Max(0,keep))];
+        var items=listed.Select(i=>i.ItemId).Distinct().Select(id=>
+            Row(id,plan.Entrust?.Keep.GetValueOrDefault(id)??0)).ToArray();
+        // A category filter on an explicit list must never expand that list.
+        var categories=plan.Items.Length==0?cats.Distinct().Select(c=>
+            Row(c,plan.Entrust?.CategoryKeep.GetValueOrDefault(c)??plan.CategoryKeepQuantity)).ToArray():[];
+        return new(plan.Name,plan.Quality,items,categories,plan.Entrust?.Protected??[]);
+    }
+}
+
+internal sealed record CollectionPlan(string Alt,int Sources,CollectionRule[] Rules,bool MainStock=false)
+{
+    internal const int Bags=64, Retainers=128;
+    internal bool IncludesBags=>(Sources&Bags)!=0;
+    internal bool IncludesRetainers=>(Sources&Retainers)!=0;
+    internal CollectionStorageSource Storage=>(CollectionStorageSource)(Sources&63);
+}
+
+internal sealed class CollectionPolicy
+{
+    private readonly Dictionary<TradeItemKey,int> items=[],categories=[];
+    private readonly HashSet<uint> excluded=[];
+    internal CollectionPolicy(CollectionPlan plan)
+    {
+        foreach(var rule in plan.Rules)
+        {
+            excluded.UnionWith(rule.Exclude);
+            void Add(uint[][] rows,Dictionary<TradeItemKey,int> map)
+            {
+                foreach(var row in rows)
+                foreach(bool hq in new[]{false,true}){
+                    if(!RetainerRetrieval.AllowsQuality(hq,rule.Quality))continue;
+                    var key=new TradeItemKey(row[0],hq);
+                    map[key]=Math.Max(map.GetValueOrDefault(key),checked((int)row[1]));
+                }
+            }
+            Add(rule.Items,items);
+            Add(rule.Categories,categories);
+        }
+    }
+
+    // -1 means out of scope. The strictest reserve wins for an overlapping key.
+    internal int Keep(TradeItemKey key,Func<uint,uint> category)
+    {
+        if(key.Item<=1||excluded.Contains(key.Item))return -1;
+        var keep=items.GetValueOrDefault(key,-1);
+        return categories.Count==0?keep:Math.Max(keep,categories.GetValueOrDefault(new(category(key.Item),key.Hq),-1));
+    }
+
+    internal static Dictionary<TradeItemKey,int> Counts(IEnumerable<DeliveryItem> items)=>
+        items.GroupBy(i=>new TradeItemKey(i.ItemId,i.Hq)).ToDictionary(g=>g.Key,g=>g.Sum(i=>i.Quantity));
+
+    internal static DeliveryItem[] Select(Dictionary<TradeItemKey,int> stock,Func<TradeItemKey,int> keep,
+        bool bags,IReadOnlyDictionary<TradeItemKey,int> credited)
+    {
+        var offer=new List<DeliveryItem>();
+        foreach(var (key,count) in stock){
+            var floor=keep(key);
+            if(floor<0 || count<=floor)continue;
+            var take=Math.Min(count-floor,bags?int.MaxValue:credited.GetValueOrDefault(key));
+            if(take>0)offer.Add(new(key.Item,key.Hq,take));
+        }
+        return offer.ToArray();
+    }
+
+    internal static DeliveryItem[] Fit(DeliveryItem[] offered, TradeBagSlot[] bags,Func<uint,int> limit)
+    {
+        var free=bags.Count(x=>x.Container<=3 && x.Item==0);
+        var result=new List<DeliveryItem>();
+        foreach(var (key,count) in Counts(offered)){
+            var crystal=CrystalStorage.IsItem(key.Item);
+            var size=crystal?9999:limit(key.Item);
+            if(size<=0||count<=0)continue;
+            var room=bags.Where(x=>x.Key==key&&(crystal?x.Container==2001:x.Container<=3))
+                .Sum(x=>Math.Max(0,x.Limit-x.Quantity));
+            int quantity=(int)Math.Min(count,room+(crystal?0L:(long)size*free));
+            if(quantity==0)continue;
+            if(quantity>room)free-=(quantity-room+size-1)/size;
+            result.Add(new(key.Item,key.Hq,quantity));
+        }
+        return result.ToArray();
+    }
+}

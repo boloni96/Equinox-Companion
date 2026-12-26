@@ -15,11 +15,12 @@ public sealed partial class Plugin
     // login process alone, including manual switches and an accepted login queue.
     private void HoldDeliveryWork(string reason)
     {
+        StopCollectionWork();
         ResetRoundApproach();
         if (itemTrade.Running && itemTrade.DeliveryOwned) StopItemTrade(reason);
         if (deliveryTrip.Length > 0)
         {
-            try { Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction(); } catch { }
+            if(!CollectingDelivery)try { Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction(); } catch { }
             goSeeHomeTrip = null;
             StopNativeHousing(reason);
         }

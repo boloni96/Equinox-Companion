@@ -258,6 +258,7 @@ public sealed partial class Plugin
                 if(chestMode==3)chestUnmoved+=chest.Where(x=>chestGoals.ContainsKey(x.Item)&&RetainerRetrieval.AllowsQuality(x.Hq,chestQuality)).Sum(x=>x.Quantity);
                 AdvanceChestPage(now);return;
             }
+            ValidateCollectionMove(next);
             chestPending=next;chestDeadline=now.AddSeconds(12);
             chestNext=now.AddMilliseconds(500);
             chestMove!(manager,(InventoryType)next.Source.Container,(ushort)next.Source.Slot,(InventoryType)next.Destination.Container,(ushort)next.Destination.Slot,next.Quantity);

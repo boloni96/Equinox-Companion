@@ -82,6 +82,7 @@ public sealed partial class Plugin
                 var destination=destinations.FirstOrDefault(s=>s.Item==0&&s.Quantity==0);
                 if(destination==null)throw new InvalidOperationException("No empty destination slot is available. Confirmed transfers are kept; free space and retry remaining items.");
                 if(!LocalStoragePolicy.CanMove(source.Container,destination.Container))throw new InvalidOperationException("Transfer is outside the selected storage and bags.");
+                ValidateCollectionMove(new(source,destination,source.Quantity));
                 if(LocalStoragePolicy.Saddle(localStorageType)){TickSaddlebagDuplicateDeposit(store,bags,now,manager,new(source,destination,source.Quantity));return;}
                 localStoragePending=new(source,destination,source.Quantity);chestDeadline=now.AddSeconds(12);
                 chestStatus=$"{chestMoves} confirmed · {(localStorageEntrust?"Storing":"Withdrawing")} {SearchItemName(source.Item)}";

@@ -16,6 +16,7 @@ public sealed class Configuration : IPluginConfiguration
     public ulong FleetGatherResumeCharacter { get; set; }
     public Dictionary<ulong,GatherStorageSettings> GatherStorage {get;set;}=[];
     public Dictionary<string,HouseRouteBook> HouseRouteBooks { get; set; } = new();
+    public bool DeliveryFriendRequests { get; set; }
     public NamedDeliveryPlan[] DeliveryPlans { get; set; } = [];
     public void SaveDeliveryPlan(NamedDeliveryPlan plan) => DeliveryPlans=[..DeliveryPlans.Where(p=>
         (p.Round!=null)!=(plan.Round!=null) || !string.Equals(p.Name,plan.Name,StringComparison.OrdinalIgnoreCase)),plan];
