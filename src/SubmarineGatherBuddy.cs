@@ -34,7 +34,12 @@ public sealed partial class Plugin
         return new {autoGather=enabled,owner=gatherHandoff.Owner,node=gatherHandoff.Point,
             signals=gatherHandoff.Signals.ToString(),holding=gatherHandoff.Holding,
             finishing=gatherHandoff.NeedsPause,confirming=gatherHandoff.ConfirmPause,
-            resume=config.FleetGatherResumeCharacter,fleet=fleetWatch?.Status};
+            resume=config.FleetGatherResumeCharacter,fleet=fleetWatch?.Status,
+            timer=new{kind=workshopClockKind,hint=workshopClockHint,owner=workshopClockOwner,
+                left=workshopClock?.Left,samples=workshopClock?.Samples,workingSeconds=workshopClock?.Active,
+                pausedSeconds=workshopClock?.Breaks,pause=workshopClock?.Pause,
+                savedRetainers=workshopSavedTotals,bagsOnly=workshopBagsOnly,fallbackList=workshopOtherList,
+                coverage=workshopCoverage}};
     }
 
     private static bool NearbyPoint(IGameObject? obj)=>obj is {ObjectKind:ObjectKind.GatheringPoint,IsTargetable:true}

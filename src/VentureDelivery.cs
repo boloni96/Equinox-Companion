@@ -270,7 +270,7 @@ public sealed partial class Plugin
             for(int j=Math.Max(0,control->FirstVisibleItemIndex);j<Math.Min((int)count,control->FirstVisibleItemIndex+Math.Max(1,(int)control->VisibleRowCount)+1);j++)
             {
                 var renderer=control->GetItemRenderer(j);
-                if(renderer==null || !TravelNodeText(&renderer->UldManager).Any(x=>x.Trim()==name))continue;
+                if(renderer==null || !VentureReceiptPolicy.DeliveryName(name,TravelNodeText(&renderer->UldManager)))continue;
                 var offer=p with{Index=j,Seals=entry.SealReward};
                 if(VS.ObserveQuickOffer(cid,offer))ventureDirty=true;
                 result.Add(offer);break;

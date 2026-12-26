@@ -137,6 +137,22 @@ internal static class VentureReceiptTests
         Check(!VentureReceiptPolicy.DeliveryName(name,["Filibuster's Trousers of Aiming","1240"]) &&
             !VentureReceiptPolicy.DeliveryName("",[""]) && !VentureReceiptPolicy.DeliveryName(name,[]),
             "reject a different or unreadable reward");
+        const string coat="Augmented Lost Allagan Coat of Striking";
+        const string label="Augmented Lost Allagan Coat of \r\nStriking";
+        Check(VentureReceiptPolicy.DeliveryName(coat,["Reward",label,"Expert Delivery"],coat) &&
+            VentureReceiptPolicy.DeliveryName(coat,[coat.Replace(" Coat ","\nCoat\n")]) &&
+            VentureReceiptPolicy.DeliveryName(coat,[coat.Replace(" of ","\r of ")],coat),
+            "wrapped officer reward label matches the full item name");
+        Check(!VentureReceiptPolicy.DeliveryName(coat,[label],coat.Replace("Striking","Aiming")) &&
+            !VentureReceiptPolicy.DeliveryName(coat,["Augmented Lost Allagan Coat of","Striking"],coat) &&
+            !VentureReceiptPolicy.DeliveryName(coat,[label.Replace("Striking","Strik\ning")],coat) &&
+            !VentureReceiptPolicy.DeliveryName(coat,[label+" Replica"],coat) &&
+            !VentureReceiptPolicy.DeliveryName(coat,[label.Replace("Coat","Coats")],coat) &&
+            !VentureReceiptPolicy.DeliveryName(coat,[label.Replace("Striking","Aiming")],coat) &&
+            !VentureReceiptPolicy.DeliveryName(coat,[],coat) &&
+            !VentureReceiptPolicy.DeliveryName(coat,[label],""),
+            "reject conflicting, unreadable, split and different rewards even with a matching raw name");
+        Console.WriteLine("PASS 936 Expert Delivery · wrapped reward label, exact full name and conflicting item guards");
         Check(Block(trousers,filtered:false)!=null && Block(trousers,balance:37)!=null &&
             Block(trousers,cap:1800)!=null && Block(trousers with{Slot=5})!=null &&
             Block(trousers with{Block="Protected"})!=null && Block(trousers with{Receipt=null})!=null &&

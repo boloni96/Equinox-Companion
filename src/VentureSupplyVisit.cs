@@ -408,7 +408,13 @@ public sealed partial class Plugin
         var button=reward->DeliverButton;
         if(button==null || button->OwnerNode==null || !button->OwnerNode->AtkResNode.IsVisible() || !button->IsEnabled)
         {Waiting("Waiting for the Deliver button to become available");return;}
-        if(!VentureReceiptPolicy.DeliveryName(ExchangeItemName(p.Id),TravelNodeText(&reward->UldManager)))
+        // On this dialog value 4 is the full localized item name. If provided,
+        // require agreement with the visible label and the exact selected item.
+        var values=reward->AtkUnitBase.AtkValues;
+        string? fullName=null;
+        if(values!=null && reward->AtkUnitBase.AtkValuesCount>4 && ((int)values[4].Type&15) is 8 or 10)
+            fullName=TravelMenuText(values[4].String.Value)??"";
+        if(!VentureReceiptPolicy.DeliveryName(ExchangeItemName(p.Id),TravelNodeText(&reward->UldManager),fullName))
         {
             if(now-v.Changed<TimeSpan.FromSeconds(2)){Waiting("Checking the reward item name");return;}
             RecordTravelPrompt("Expert Delivery name mismatch",new{expected=p.Id,menu=ReadTravelMenuDiagnostic(&reward->AtkUnitBase)});

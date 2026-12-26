@@ -529,8 +529,22 @@ internal static class VentureReceiptPolicy
         return null;
     }
 
-    internal static bool DeliveryName(string expected,IEnumerable<string> visible)=>
-        !string.IsNullOrWhiteSpace(expected) && visible.Any(t=>t.Trim()==expected);
+    // The game lays a long name out on multiple lines in a single text node.
+    // Accept only line wrapping at word boundaries. Never join separate nodes,
+    // match substrings, or ignore punctuation, casing or ordinary interior spaces.
+    internal static bool DeliveryName(string expected,IEnumerable<string> visible,string? dialogName=null)
+    {
+        if(string.IsNullOrWhiteSpace(expected) || dialogName!=null && dialogName.Trim()!=expected)return false;
+        foreach(var node in visible){
+            if(string.IsNullOrWhiteSpace(node))continue;
+            var text=node.Trim();
+            if(text==expected)return true;
+            if(!text.Contains('\r') && !text.Contains('\n'))continue;
+            var lines=text.ReplaceLineEndings("\n").Split('\n',StringSplitOptions.TrimEntries);
+            if(lines.All(line=>line.Length>0) && string.Join(" ",lines)==expected)return true;
+        }
+        return false;
+    }
 
     internal static bool DeliveryReceived(SupplyPiece sent,int before,int balance,bool dialogOpen,
         Dictionary<(int Bag,int Slot),uint>? live)=>
