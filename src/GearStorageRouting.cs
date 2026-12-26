@@ -35,6 +35,8 @@ public sealed partial class Plugin
     private int gearTradeFilter;
     private ChestStack? gearCopy;
     private GearStorageDestination gearDestination;
+    private DresserOutfitResult gearOutfitResult;
+    private int gearIndividualFallbacks;
     private string gearStatus="";
     private readonly HashSet<uint> gearSelection=[];
     private readonly HashSet<uint> gearCategories=[];
@@ -59,6 +61,7 @@ public sealed partial class Plugin
         ImGui.SetNextItemWidth(110);if(ImGui.SliderInt("Leave bag slots free",ref gearReserve,1,10)){config.StorageGearReserve=gearReserve;SaveConfiguration();}
         ImGui.TextWrapped("Stores one missing copy per selected item using your quality and trade filters. Existing storage copies, equipped gear, materia, damaged gear and Keep exclusions stay protected. Navigator walks to the dresser. Retainer deliveries also need a summoning bell in the same room.");
         ImGui.TextWrapped("Dresser storage confirms Store as Glamour for the selected copy. Removing it later binds it to you.");
+        ImGui.TextWrapped("If the game refuses an outfit, Companion tries the selected piece individually when a slot and a prism are available.");
         ImGui.EndDisabled();ImGui.EndPopup();
     }
     private unsafe void StartGearStorage(IEnumerable<uint> selected,bool fromRetainers,RetrievalQuality quality,int tradeFilter=0,bool respectPlan=false)
@@ -78,6 +81,7 @@ public sealed partial class Plugin
         gearCharacter=Player.ContentId;gearWorld=Player.CurrentWorld.RowId;gearTerritory=Client.TerritoryType;
         gearFromRetainers=fromRetainers;gearQuality=quality;gearTradeFilter=tradeFilter;gearStored=gearSkipped=gearFull=0;gearCopy=null;gearItem=0;gearDestination=GearStorageDestination.Skip;
         gearContextSent=gearConfirmationSent=gearDresserCheckSent=false;gearDresserDialogId=0;
+        gearOutfitResult=DresserOutfitResult.Individual;gearIndividualFallbacks=0;
         gearSelection.Clear();gearSelection.UnionWith(ids);gearRemaining.Clear();foreach(var id in ids)gearRemaining.Enqueue(id);gearDeliveries.Clear();gearBatch=[];
         gearPause=new(new SellerAutoRetainerPort());gearPausePrepared=false;gearRouting=true;gearNext=default;gearWalkRun="";gearLookupOwned=false;GearPhase(0,"Opening dresser / checking destinations");
     }
@@ -100,7 +104,8 @@ public sealed partial class Plugin
         if(gearLookupOwned){var a=AgentCabinetWithdraw.Instance();if(a!=null&&a->IsAgentActive())a->Hide();gearLookupOwned=false;}
         if(gearCopy is {} copy){var a=AgentInventoryContext.Instance();if(a!=null&&(uint)a->TargetInventoryId==copy.Container&&a->TargetInventorySlotId==copy.Slot)CloseSellerAddon("ContextMenu");}
         var full=gearFull>0?$" · {gearFull} kept because the Glamour Dresser is full":"";
-        gearStatus=$"{reason} · {gearStored} stored · {gearSkipped} skipped{full}. Undelivered gear stays in place.";
+        var singles=gearIndividualFallbacks>0?$" ({gearIndividualFallbacks} individually after outfit refusal)":"";
+        gearStatus=$"{reason} · {gearStored} stored{singles} · {gearSkipped} skipped{full}. Undelivered gear stays in place.";
         gearRemaining.Clear();gearDeliveries.Clear();gearCopy=null;retrievalRefreshPending=true;myInventoryRefresh=default;
     }
     private Dalamud.Game.ClientState.Objects.Types.IGameObject? GearObject(bool bell)
@@ -233,7 +238,9 @@ public sealed partial class Plugin
     {
         var m=InventoryManager.Instance();if(m==null)return null;var c=m->GetInventoryContainer((InventoryType)copy.Container);
         if(c==null||!c->IsLoaded||c->Items==null||copy.Slot<0||copy.Slot>=c->Size)return null;
-        var p=&c->Items[copy.Slot];return p->ItemId%1000000==copy.Item&&GearSlotAllowed(*p,(InventoryType)copy.Container)?p:null;
+        var p=&c->Items[copy.Slot];
+        return p->ItemId%1000000==copy.Item && ((p->Flags&InventoryItem.ItemFlags.HighQuality)!=0)==copy.Hq &&
+            GearSlotAllowed(*p,(InventoryType)copy.Container)?p:null;
     }
     private unsafe void TickGearStorage(DateTimeOffset now)
     {
@@ -323,6 +330,7 @@ public sealed partial class Plugin
                 if(!GearOpen(false,now)||!GearLoadCabinet())return;
                 if(gearDeliveries.Count==0){GearPhase(1,"Reusing free inventory space for the next batch");return;}
                 gearContextSent=gearConfirmationSent=gearDresserCheckSent=false;
+                gearOutfitResult=DresserOutfitResult.Individual;
                 gearDresserDialogId=0;
                 RefreshGearDresser();gearItem=gearDeliveries.Dequeue();gearCopy=GearFindCopy(gearItem);
                 if(gearCopy==null){GearSkip(gearItem,gearCopyRejection);return;}
@@ -341,10 +349,18 @@ public sealed partial class Plugin
                 if(InventoryManager.Instance()->GetInventoryItemCount(21800)<1){
                     GearSkip(gearItem,"No glamour prism · kept in place");gearCopy=null;return;
                 }
-                if(TryStoreGearOutfit(*live,gearCopy)){GearPhase(6,"Waiting for dresser receipt");return;}
+                if(SellerAddon("ContextMenu")!=null||SellerAddon("SelectYesno")!=null)throw new InvalidOperationException("Close the existing item menu or confirmation.");
+                gearOutfitResult=TryStoreGearOutfit(*live,gearCopy);
+                if(gearOutfitResult==DresserOutfitResult.Submitted){GearPhase(6,"Waiting for dresser receipt");return;}
+                if(gearOutfitResult==DresserOutfitResult.Declined){
+                    // Let the inventory and dresser settle, then re-read both.
+                    // Phase 5 cannot submit another outfit action.
+                    GearPhase(5,"Outfit declined · checking individual storage");
+                    gearNext=now.AddSeconds(1);
+                    return;
+                }
                 // Individual gear is selected from the dresser's crystallize list,
                 // not the generic inventory context menu.
-                if(SellerAddon("ContextMenu")!=null||SellerAddon("SelectYesno")!=null)throw new InvalidOperationException("Close the existing item menu or confirmation.");
                 GearPhase(5,"Storing individual glamour");return;
             }
             if(gearPhase==5){
@@ -373,6 +389,7 @@ public sealed partial class Plugin
                     CurrentSharedCharacter() is {} owner && owner.ContentId==gearCharacter.ToString() &&
                     VS.Loot.TryGetValue(owner.Id,out var receipts) && VentureReceiptPolicy.Retire(receipts,stored))
                 {ventureDirty=true;previewRefresh=0;}
+                if(gearOutfitResult==DresserOutfitResult.Declined && gearConfirmationSent)gearIndividualFallbacks++;
                 StorageTrace("gear","confirmed",gearItem,gearDestination.ToString());gearKnownDresser.Add(gearItem);gearStored++;gearCopy=null;GearPhase(4,$"{gearStored} stored · delivering batch");
             }
         }catch(Exception e){StopGearStorage("Stopped: "+e.Message);Log.Warning(e,"Gear storage route stopped");}
@@ -392,23 +409,50 @@ public sealed partial class Plugin
         foreach(var id in m->PrismBoxItemIds)if(sets.Contains(id%1000000))return false;
         return true;
     }
-    private unsafe bool TryStoreGearOutfit(InventoryItem item,ChestStack copy)
+    private unsafe DresserOutfitResult TryStoreGearOutfit(InventoryItem item,ChestStack copy)
     {
-        if(item.Stains[0]!=0||item.Stains[1]!=0)return false;
-        var sets=armoireSets!.Where(kv=>kv.Value.Contains(copy.Item)).OrderBy(kv=>kv.Key).ToArray();if(sets.Length==0)return false;
+        if(item.Stains[0]!=0||item.Stains[1]!=0)return DresserOutfitResult.Individual;
+        var sets=armoireSets!.Where(kv=>kv.Value.Contains(copy.Item)).OrderBy(kv=>kv.Key).ToArray();
+        if(sets.Length==0)return DresserOutfitResult.Individual;
         var m=MirageManager.Instance();var set=sets[0].Key;int existing=-1;
         for(var i=0;i<m->PrismBoxItemIds.Length;i++)if(sets.Any(s=>s.Key==m->PrismBoxItemIds[i]%1000000)){existing=i;set=m->PrismBoxItemIds[i]%1000000;break;}
-        if(existing<0&&!m->PrismBoxItemIds.Contains(0u))throw new InvalidOperationException("Glamour dresser has no free slot.");
+        if(existing<0&&!m->PrismBoxItemIds.Contains(0u))return DresserOutfitResult.Individual;
         InventoryType* containers=stackalloc InventoryType[11];ushort* slots=stackalloc ushort[11];for(var i=0;i<11;i++){containers[i]=InventoryType.Invalid;slots[i]=0;}
         containers[0]=(InventoryType)copy.Container;slots[0]=(ushort)copy.Slot;
         var sent=existing>=0?m->StoreExistingOutfit((uint)existing,containers,slots):m->StoreNewOutfit(set,containers,slots);
-        if(!sent)throw new InvalidOperationException("Game declined outfit storage; current item kept.");return true;
+        if(sent)return DresserOutfitResult.Submitted;
+        StorageTrace("gear","outfit declined",copy.Item,
+            $"set={set} · existing slot={existing} · HQ={copy.Hq} · container={copy.Container} · slot={copy.Slot}");
+        return DresserOutfitResult.Declined;
+    }
+    private unsafe bool GearIndividualReady(ChestStack copy)
+    {
+        if(SellerAddon("ContextMenu")!=null || SellerAddon("SelectYesno")!=null)
+            throw new InvalidOperationException("Close the existing item menu or confirmation.");
+        RefreshGearDresser();
+        var held=ArmoireInventory(copy.Item).Held;
+        var live=GearLiveCopy(copy);
+        var same=live!=null && GearDestination(copy.Item,live->Stains[0]!=0||live->Stains[1]!=0)==GearStorageDestination.Dresser &&
+            (gearOutfitResult!=DresserOutfitResult.Declined || live->Stains[0]==0 && live->Stains[1]==0);
+        var (used,total)=OrganizerStoragePolicy.DresserUsage(MirageManager.Instance()->PrismBoxItemIds);
+        var prisms=InventoryManager.Instance()->GetInventoryItemCount(21800);
+        var step=GearDresserSelection.Individual(gearOutfitResult,gearKnownDresser.Contains(copy.Item),held,same,total-used,prisms);
+        switch(step){
+            case DresserNextStep.Select:return true;
+            case DresserNextStep.Receipt:GearPhase(6,"Checking dresser receipt");return false;
+            case DresserNextStep.Full:GearKeepFull(copy.Item);break;
+            case DresserNextStep.NoPrism:GearSkip(copy.Item,"No glamour prism for individual storage");break;
+            default:GearSkip(copy.Item,"Copy changed, protected, duplicated or already stored");break;
+        }
+        gearCopy=null;
+        GearPhase(4,"Continuing with the next selected piece");
+        return false;
     }
     private unsafe void GearStoreIndividual()
     {
         if(gearCopy is not {} copy)throw new InvalidOperationException("Missing selected gear copy.");
         if(!gearContextSent){
-            if(GearLiveCopy(copy)==null)throw new InvalidOperationException("Selected gear copy changed.");
+            if(!GearIndividualReady(copy))return;
             var owner=AgentMiragePrismPrismBox.Instance();
             var list=SellerAddon("MiragePrismPrismBoxCrystallize");
             if(owner==null||owner->Data==null||list==null||owner->CrystalizeAddonId!=list->Id)
@@ -483,9 +527,11 @@ public sealed partial class Plugin
         // container, name and slot. Re-read both the agent and the live copy
         // on every tick, including the tick after acknowledging the warning.
         if(!GearDresserSelection.Matches(copy.Container,copy.Slot,copy.Item,(uint)selected.Inventory,selected.Slot,selected.ItemId) ||
-            !GearDresserSelection.PromptCopy(copy.Container,copy.Slot,name,DresserNumber(confirm,14),DresserNumber(confirm,18),TravelValueText(confirm,15)) ||
+            !GearDresserSelection.PromptCopy(copy.Container,copy.Slot,name,DresserNumber(confirm,14),DresserNumber(confirm,18),TravelValueText(confirm,15),copy.Hq) ||
             present || held!=1 || GearLiveCopy(copy)==null)
             throw new InvalidOperationException("Dresser confirmation does not match one eligible selected copy.");
+        if(!MirageManager.Instance()->PrismBoxItemIds.Contains(0u) || InventoryManager.Instance()->GetInventoryItemCount(21800)<1)
+            throw new InvalidOperationException("Dresser space or prism count changed. No confirmation sent.");
         gearDresserDialogId=confirm->Id;
         var dialog=(AddonSelectYesno*)confirm;
         var check=(AtkComponentButton*)dialog->ConfirmCheckBox;

@@ -22,6 +22,7 @@ public sealed partial class Plugin
     private Dictionary<uint,uint[]>? armoireSets;
     private string armoireStatus="Open your glamour dresser, then organize eligible gear into the armoire.";
     private (uint Item,string Name,string Status)[] armoirePreview=[];
+    private int armoirePreviewSlots;
     private static readonly InventoryType[] ArmoireContainers=[InventoryType.Inventory1,InventoryType.Inventory2,InventoryType.Inventory3,InventoryType.Inventory4,
         InventoryType.EquippedItems,InventoryType.ArmoryMainHand,InventoryType.ArmoryOffHand,InventoryType.ArmoryHead,InventoryType.ArmoryBody,
         InventoryType.ArmoryHands,InventoryType.ArmoryLegs,InventoryType.ArmoryFeets,InventoryType.ArmoryEar,InventoryType.ArmoryNeck,
@@ -59,7 +60,9 @@ public sealed partial class Plugin
         ImGui.EndDisabled();
         if(armoireRunning&&ImGui.Button("Stop armoire transfer"))StopArmoireOrganizer("Stopped by you");
         ImGui.TextWrapped(armoireStatus);
-        if(armoirePreview.Length>0&&ImGui.CollapsingHeader($"Eligible gear · {armoirePreview.Length}###ArmoirePreview")){
+        if(armoirePreview.Length>0&&ImGui.CollapsingHeader($"Armoire check · {armoirePreview.Length} {(armoirePreview.Length==1?"piece":"pieces")} in {armoirePreviewSlots} dresser {(armoirePreviewSlots==1?"slot":"slots")}###ArmoirePreview")){
+            if(armoirePreviewSlots<armoirePreview.Length)
+                ImGui.TextWrapped("Outfit pieces share a slot. The slot becomes free when the last piece is removed.");
             ImGui.BeginDisabled(gearRouting||armoireRunning);
             if(ImGui.SmallButton("Select all · Keep")){ArmoireExclusions().UnionWith(armoirePreview.Select(r=>r.Item));SaveConfiguration();}
             ImGui.SameLine();if(ImGui.SmallButton("Clear all · Keep")){ArmoireExclusions().ExceptWith(armoirePreview.Select(r=>r.Item));SaveConfiguration();}
@@ -147,6 +150,7 @@ public sealed partial class Plugin
         if(!live&&saved==null)throw new InvalidOperationException("Open the dresser once to record its pieces and armoire contents.");
         var pieces=live?ReadArmoirePieces():saved!.Pieces;
         var previews=new List<(uint,string,string)>();
+        var sourceSlots=new HashSet<int>();
         var planned=new HashSet<uint>();if(queue)armoireQueue.Clear();
         foreach(var p in pieces.OrderBy(p=>p.Dye1!=0||p.Dye2!=0)){
             if(!ArmoireSourceAllowed(p.ItemId)||!GearCategoryMatches(p.ItemId,armoireCategories)||(p.SetColumn<0?!armoireSinglePieces:!armoireOutfitPieces))continue;
@@ -155,10 +159,12 @@ public sealed partial class Plugin
             if(reason.Length==0&&!live&&saved?.CabinetKnown!=true)reason="Armoire contents not recorded; checked before moving";
             if(reason.Length==0&&!planned.Add(p.ItemId))reason="Duplicate dresser copy";
             if(queue&&reason.Length>0)StorageTrace("armoire","skipped",p.ItemId,reason);
+            sourceSlots.Add(p.DresserSlot);
             previews.Add((p.ItemId,DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(p.ItemId)?.Name.ExtractText()??p.ItemId.ToString(),reason.Length==0?"Ready":reason));
             if(queue&&reason.Length==0)armoireQueue.Enqueue(p);
         }
         if(queue)armoireSkipped=previews.Count-armoireQueue.Count;
+        armoirePreviewSlots=sourceSlots.Count;
         armoirePreview=previews.ToArray();armoireStatus=$"{planned.Count} ready · {previews.Count-planned.Count} skipped"+(live?"":" · saved preview; rechecked before moving");
     }
     private string ArmoireFilter(ArmoirePiece p)

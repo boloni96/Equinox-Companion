@@ -38,6 +38,23 @@ internal static class DresserPromptTests
             "reject changed prompts even after a check");
         Check(!GearStoragePolicy.DeliveryConfirmed(true,false) && !GearStoragePolicy.DeliveryConfirmed(false,true) &&
             GearStoragePolicy.DeliveryConfirmed(true,true),"storage requires both inventory and dresser evidence");
+        Check(GearDresserSelection.PromptCopy(3203,28,"Wristwraps of Legend",3203,28,"Wristwraps of Legend \uE03C",true) &&
+            GearDresserSelection.PromptCopy(3206,20,"Thavnairian Babouches",3206,20,"Thavnairian Babouches",true) &&
+            !GearDresserSelection.PromptCopy(3206,20,"Thavnairian Babouches",3206,21,"Thavnairian Babouches",true) &&
+            !GearDresserSelection.PromptCopy(3203,28,"Wristwraps of Legend",3203,28,"Wristwraps of Legend \uE03C") &&
+            !GearDresserSelection.PromptCopy(3203,28,"Wristwraps of Legend",3203,28,"Wristwraps of Legend Replica \uE03C",true),
+            "only the selected HQ copy can match an optional HQ suffix");
+        static DresserNextStep AfterRefusal(bool present=false,int held=1,bool unchanged=true,int free=1,int prisms=1)=>
+            GearDresserSelection.Individual(DresserOutfitResult.Declined,present,held,unchanged,free,prisms);
+        Check(AfterRefusal()==DresserNextStep.Select &&
+            AfterRefusal(free:0)==DresserNextStep.Full && AfterRefusal(prisms:0)==DresserNextStep.NoPrism &&
+            AfterRefusal(unchanged:false)==DresserNextStep.Keep && AfterRefusal(held:2)==DresserNextStep.Keep &&
+            AfterRefusal(held:0)==DresserNextStep.Keep && AfterRefusal(present:true)==DresserNextStep.Keep,
+            "rejected outfits can use one slot only with a prism and an unchanged unique piece");
+        Check(AfterRefusal(true,0,false,0,0)==DresserNextStep.Receipt &&
+            GearDresserSelection.Individual(DresserOutfitResult.Submitted,false,1,true,1,1)==DresserNextStep.Receipt,
+            "accepted or late-confirmed outfits cannot trigger a second deposit");
+        Console.WriteLine("PASS outfit refusal, individual fallback, HQ selection and delayed storage receipt");
         Console.WriteLine("PASS Dresser prompt · exact copy, optional acknowledgement, delayed Yes and receipts");
     }
 }
