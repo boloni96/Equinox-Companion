@@ -13,7 +13,12 @@ public sealed partial class Plugin
     private DateTimeOffset kitRefresh;
     private ulong kitCharacter;
     private int kitAccessRevision;
-    private bool kitMode;
+    private bool kitMode,kitRestocking;
+    private WeeklySparePlan.Pages? kitChestPages;
+    private SharedRoster? kitChestRoster;
+    private DiscoveryReadIndex? kitChestIndex;
+    private long kitChestRevision;
+    private ulong kitChestCharacter;
     private List<Kits.Slot> kitSlots=[];
     private List<Kits.Slot> plannedKitSlots=[];
     private readonly Dictionary<(string Fc,int Number),SubmarineDelivery.Recipient> kitRecipients=[];
@@ -40,8 +45,11 @@ public sealed partial class Plugin
             if(RoundOnHand(c.Id,new(item,false)) is not int n)break;
             counts[item]=n;
         }
+        var access=DisplayFleetAccess(c);
+        int mask=config.RestockSubmarinesFromChest && WeeklySparePlan.Fresh(access.ChestAt,DateTimeOffset.UtcNow)
+            ?access.ChestMask??0:0;
         return new(c.Id,c.Name+" @ "+c.World,FleetOperator(c).Registration,
-            c.Id==roundLiveRecipient,counts.Count==Kits.Items.Length?counts:null);
+            c.Id==roundLiveRecipient,counts.Count==Kits.Items.Length?counts:null){ChestMask=mask};
     }
 
     private List<Kits.Slot> KnownKits(SubmarineDisplayIndex index,bool force=false,bool planning=false)
@@ -51,9 +59,17 @@ public sealed partial class Plugin
             kitRecipients.Clear();firstKitPlans.Clear();kitRecipientPairing=config.PairingKey;force=true;
         }
         if(!force && kitIndex==index && kitCharacter==Player.ContentId && kitMode==workshopUpgradeKit &&
-            kitAccessRevision==fcAccessRevision && now<kitRefresh)return planning?plannedKitSlots:kitSlots;
+            kitAccessRevision==fcAccessRevision && kitRestocking==config.RestockSubmarinesFromChest && now<kitRefresh)return planning?plannedKitSlots:kitSlots;
         // Use the same owner-scoped, four-bag snapshots and live overrides as Item Delivery.
         RefreshRoundStock(force);
+        kitRestocking=config.RestockSubmarinesFromChest;
+        var reads=DiscoveryReads();
+        if(kitRestocking && (force || kitChestPages==null || !ReferenceEquals(kitChestRoster,config.SharedRoster) ||
+            !ReferenceEquals(kitChestIndex,reads) || kitChestCharacter!=Player.ContentId || kitChestRevision!=reads.GatherStorageRevision)){
+            kitChestPages=RecordedSparePages();
+            kitChestRoster=config.SharedRoster;kitChestIndex=reads;
+            kitChestCharacter=Player.ContentId;kitChestRevision=reads.GatherStorageRevision;
+        }
         var members=(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters)
             .Where(c=>c.FcMember!=false).ToLookup(c=>c.FcId);
         var companies=new List<Kits.Company>();
@@ -73,13 +89,13 @@ public sealed partial class Plugin
                         donors.Add(new(v.Name,BridgeFits((uint)v.Rank),v.ReturnTime>now.ToUnixTimeSeconds()));
             }
             companies.Add(new(fc,direct?.FcName??cache?.FcName??fc,count,unlocked,donors.ToArray(),
-                members[fc].Select(ReadKitBag).ToArray()));
+                members[fc].Select(ReadKitBag).ToArray()){Tabs=kitRestocking?kitChestPages?.RegistrationTabs(fc,now):null});
         }
         kitSlots=Kits.Plan(companies,workshopUpgradeKit);
         firstKitPlans.IntersectWith(index.UnverifiedFirst.Keys);
         foreach(var fc in firstKitPlans){
             var option=index.UnverifiedFirst[fc];
-            companies.Add(new(fc,option.Company,0,1,[],members[fc].Select(ReadKitBag).ToArray()));
+            companies.Add(new(fc,option.Company,0,1,[],members[fc].Select(ReadKitBag).ToArray()){Tabs=kitRestocking?kitChestPages?.RegistrationTabs(fc,now):null});
         }
         // Keep fleet observations independent of delivery preferences. Crafting and
         // delivery use the same per-slot assignments until registration or reset.
@@ -94,11 +110,16 @@ public sealed partial class Plugin
         return planning?plannedKitSlots:kitSlots;
     }
 
-    private static string KitNote(Kits.Slot s)
+    private string KitNote(Kits.Slot s)
     {
-        string source=s.Holder?.Live==true?"Live bags":s.Known?"Saved bags":"No complete bag scan";
+        string source=s.Holder?.Live==true?"Live bags":s.Holder?.Counts!=null?"Saved bags":"Bags unverified";
+        if(s.FromChest!=null)source+=" + saved FC chest · "+string.Join(", ",s.FromChest.Select(e=>
+            e.Key==Kits.Credit?$"{e.Value} Dive Credit(s)":KitPart(e.Key)));
+        if(!s.Supplied && s.FromChest==null)
+            source+=!config.RestockSubmarinesFromChest?" · FC chest restocking off":
+                s.Holder?.ChestMask is not >0?" · FC withdrawal access unverified":" · recheck FC tabs at registration";
         string parts=s.Number==1?"First sub · SSSS":s.Upgrade?"SSSU · swap on "+s.Donor!.Name+" → SSSS":"SSSS";
-        string need=s.Missing.Length==0?"":" · missing "+string.Join(", ",s.Missing.Select(KitPart));
+        string need=s.Missing.Length==0?"":" · "+(config.RestockSubmarinesFromChest?"unconfirmed ":"missing ")+string.Join(", ",s.Missing.Select(KitPart));
         string credits=(s.Known?(s.Cost-s.CreditsMissing).ToString():"?")+"/"+s.Cost+
             (s.Cost==1?" Dive Credit":" Dive Credits");
         return $"{s.Readiness} · {parts} · {credits}{need}\n{source} · {s.Holder?.Label??s.Company}";

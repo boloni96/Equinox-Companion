@@ -122,7 +122,9 @@ internal static class SubmarineDelivery
                 void Add(uint id,int count,int shortage){
                     // Keep parts already assigned to another slot in this bag. Never
                     // use a second slot's three credits again for the third slot.
-                    var amount=selected?count:count-shortage;
+                    // A kit already in this FC's chest is not a delivery to the operator.
+                    int bagGoal=count-(slot.FromChest?.GetValueOrDefault(id)??0);
+                    var amount=selected?bagGoal:bagGoal-shortage;
                     if(amount>0)goal.Add(new(id,false,amount));
                     if(selected && shortage>0)missing.Add(new(id,false,shortage));
                 }

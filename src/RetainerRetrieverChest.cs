@@ -129,6 +129,9 @@ public sealed partial class Plugin
     private void AdvanceChestPage(DateTimeOffset now)
     {
         if(++chestPageIndex<chestPages.Length){BeginChestPage(now);return;}
+        if(fleetChestTransfer && fleetRun is {RegistrationTrip:{Scanning:true} pickup} owner){
+            StartRegistrationWithdrawal(owner,pickup,now);return;
+        }
         if(fleetChestTransfer && fleetRun is {} fleet && fleet.Upgrades is {Scanning:true} visit){
             StartUpgradeWithdrawal(fleet,visit,now);
             return;
@@ -151,6 +154,10 @@ public sealed partial class Plugin
                 ? fleetRun is { Step: FleetStep.Restock } fleet && (fleet.Depositing ? RewardDepositPolicy(fleet).Allow : config.RestockSubmarinesFromChest) && OwnFleetWorkshop() && SellerAddon("FreeCompanyChest") != null
                 : open;
             if(!canTransfer||!Player.IsLoaded||Player.ContentId!=chestOwner||Player.CurrentWorld.RowId!=chestWorld||fc==null||fc->Id!=chestCompany||organizeRunning||sellerRun.Running||TraderRunning||retrievalRun.Running){StopChest("Stopped: chest or character changed, or another task started.");return;}
+            if(fleetChestTransfer && fleetRun is {RegistrationTrip:not null} registering &&
+                (!RegistrationPickupAllowed(registering) || !FleetBagsLoaded())){
+                StopChest("Stopped · registration or operator changed");return;
+            }
             if(fleetChestTransfer && fleetRun is {Upgrades:{} upgrade} active && !UpgradeVisitCurrent(active.Fc,upgrade)){
                 StopChest("Stopped · submarine upgrade settings changed.");return;
             }
@@ -193,6 +200,11 @@ public sealed partial class Plugin
                     chestPageSample=sample;chestNext=now.AddMilliseconds(750);chestStatus="Waiting for chest contents to settle…";return;
                 }
                 chestPageReady=true;chestPageSample=null;
+            }
+            if(fleetChestTransfer && chestMode==0 && fleetRun?.RegistrationTrip is {Scanning:true} pickup){
+                pickup.Read++;
+                pickup.Stock.AddRange(chest.Where(s=>s.Quantity>0 && !s.Hq && SubmarineKits.Items.Contains(s.Item)));
+                AdvanceChestPage(now);return;
             }
             if(fleetChestTransfer && chestMode==0 && fleetRun?.Upgrades is {Scanning:true} scan){
                 scan.Stock.AddRange(chest.Where(s=>s.Item>0 && s.Quantity>0));

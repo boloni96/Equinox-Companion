@@ -22,6 +22,19 @@ internal static class WeeklySparePlan
             latest[key]=(at,stacks);
         }
 
+        internal Dictionary<int,Dictionary<uint,int>> RegistrationTabs(string fc,DateTimeOffset now)
+        {
+            var tabs=new Dictionary<int,Dictionary<uint,int>>();
+            for(int i=0;i<5;i++){
+                if(!latest.TryGetValue($"fc:{fc}:{20000+i}",out var page) ||
+                    page.Stacks==null || !Fresh(page.At,now))continue;
+                var items=tabs[i]=new();
+                foreach(var stack in page.Stacks.Where(s=>!s.Hq && SubmarineKits.Items.Contains(s.ItemId)))
+                    items[stack.ItemId]=items.GetValueOrDefault(stack.ItemId)+stack.Quantity;
+            }
+            return tabs;
+        }
+
         internal Dictionary<uint,int> Accessible(string fc,int? mask,DateTimeOffset now)
         {
             var counts=new Dictionary<uint,int>();

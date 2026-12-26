@@ -58,6 +58,8 @@ public sealed partial class Plugin
             if (page is >= 20000 and <= 20004)
             {
                 var key = $"fc:{company}:{page}";
+                kitChestPages?.Observe(key,now,[],stacks);
+                kitRefresh=default;
                 var reading = FleetChestPage.From(now, stacks);
                 if (!config.FleetChestPages.TryGetValue(key, out var old) || old.Tanks != reading.Tanks ||
                     old.Kits != reading.Kits || now - old.At >= TimeSpan.FromMinutes(5))

@@ -68,6 +68,8 @@ public sealed partial class Plugin
         public string LootReceipt="";
         public HashSet<string> BeforeRegistration = [];
         public bool RegistrationDenied;
+        public RegistrationPickup? RegistrationTrip;
+        public readonly HashSet<int> RegistrationChestChecks=[];
         public bool RegistrationBlocked, PartPickerRequested, PartChoiceSent, RegistrationSubmitted, RegistrationConfirmed;
         public int RegistrationPart, RegistrationCost;
         public int BridgeCost, UnkiuBefore;
@@ -688,7 +690,7 @@ public sealed partial class Plugin
                     if (RegistrationVisit && config.AutoRegisterSubmarines && run.Only == null && !run.RegistrationBlocked && registrationEntry != null
                         && CurrentSharedCharacter() is {} operatorCharacter && FleetOperator(operatorCharacter).Registration)
                     {
-                        if (!FleetBagsLoaded()) return;
+                        if (!FleetBagsLoaded() || StorageOperationsPending()) return;
                         var names = new HashSet<string>(StringComparer.Ordinal);
                         foreach (ref var vessel in fleet->Submersible.Data)
                             if (vessel.RegisterTime != 0 && vessel.NameString.Length > 0) names.Add(vessel.NameString);
@@ -703,7 +705,9 @@ public sealed partial class Plugin
                             }
                             else if (MissingRegistrationSupplies(cost) is {} missing)
                             {
-                                LogVoyage("", "Skipped registration · " + missing);
+                                if(BeginRegistrationPickup(run,cost,now))return;
+                                LogVoyage("", "Skipped registration · " + missing+" in bags · "+
+                                    (config.RestockSubmarinesFromChest?"check FC chest access":"FC chest restocking off"));
                                 run.RegistrationBlocked = true;
                             }
                             else if (Choose(registrationEntry))

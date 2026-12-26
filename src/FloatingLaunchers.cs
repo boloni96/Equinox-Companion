@@ -151,7 +151,7 @@ public sealed partial class Plugin
             {
                 var tex = Textures.GetFromFile(Path.Combine(Pi.AssemblyLocation.DirectoryName!, artwork)).GetWrapOrDefault();
                 if (tex is not null) draw.AddImage(tex.Handle, p + Size(2,2), p + Size(62,62), Vector2.Zero, Vector2.One, tint);
-                if (name == "Item Delivery") DrawDeliveryLauncherBadge(p, scale, o.Opacity, tex is null);
+                else if (name == "Item Delivery") DrawDeliveryFallback(p, scale, o.Opacity);
             }
             else if(name=="Auto Ventures")DrawVentureIcon(p+Size(2,2),Size(60,60),tint);
             else if(name=="Where is it cheapest?")DrawMarketSearchIcon(p,Size(64,64),o.Opacity);
@@ -204,25 +204,16 @@ public sealed partial class Plugin
         }
         ImGui.End(); ImGui.PopStyleVar();
     }
-    private static void DrawDeliveryLauncherBadge(Vector2 p, float scale, float opacity, bool waitingForArt)
+    private static void DrawDeliveryFallback(Vector2 p, float scale, float opacity)
     {
         var draw = ImGui.GetWindowDrawList();
         var navy = ImGui.ColorConvertFloat4ToU32(new Vector4(.02f, .08f, .17f, .95f * opacity));
         var ink = ImGui.ColorConvertFloat4ToU32(new Vector4(.90f, .97f, 1f, opacity));
         Vector2 At(float x, float y) => p + new Vector2(x, y) * scale;
-        if (waitingForArt)
-        {
-            // The launcher is still visible while the texture is loading.
-            draw.AddRectFilled(At(9, 14), At(55, 45), navy, 4 * scale);
-            draw.AddLine(At(11, 17), At(32, 32), ink, 2 * scale);
-            draw.AddLine(At(32, 32), At(53, 17), ink, 2 * scale);
-        }
-        if (scale < 1) return;
-        const string caption = "Delivery";
-        var text = ImGui.CalcTextSize(caption);
-        var fit = MathF.Min(1, MathF.Min(58 / MathF.Max(1, text.X), 16 / MathF.Max(1, text.Y)));
-        draw.AddRectFilled(At(1, 45), At(63, 64), navy, 5);
-        draw.AddText(ImGui.GetFont(), ImGui.GetFontSize() * fit, At(32, 54.5f) - text * (fit / 2), ink, caption);
+        // Keep the envelope visible until the artwork is ready.
+        draw.AddRectFilled(At(9, 16), At(55, 48), navy, 4 * scale);
+        draw.AddLine(At(11, 19), At(32, 34), ink, 2 * scale);
+        draw.AddLine(At(32, 34), At(53, 19), ink, 2 * scale);
     }
     private void DrawLauncherOptions(FloatingLauncherSlot slot, FloatingLauncherOptions o)
     {

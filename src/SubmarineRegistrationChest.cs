@@ -1,0 +1,95 @@
+using FFXIVClientStructs.FFXIV.Client.Game;
+using K=EquinoxCompanion.SubmarineKits;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private sealed class RegistrationPickup(int cost)
+    {
+        internal readonly int Cost=cost;
+        internal readonly List<ChestStack> Stock=[];
+        internal bool Scanning=true;
+        internal int Mask=-1,Read;
+        internal DateTimeOffset Changed;
+
+        // The access bits can still be zero on the first frame of an open chest.
+        internal bool Ready(int mask,DateTimeOffset now)
+        {
+            if(Mask!=mask){Mask=mask;Changed=now;return false;}
+            return now-Changed>=TimeSpan.FromMilliseconds(mask==0?3500:750);
+        }
+    }
+
+    private bool RegistrationPickupAllowed(FleetRun run)=>
+        RegistrationVisit && config.AutoRegisterSubmarines && config.RestockSubmarinesFromChest &&
+        run.Only==null && !run.RegistrationBlocked && Player.IsLoaded && Player.ContentId==run.Owner &&
+        CurrentSharedCharacter() is {} actor && actor.FcId==run.Fc && actor.FcMember!=false &&
+        FleetOperator(actor).Registration && OwnFleetWorkshop();
+
+    // Called only after the live registration offer matched the workshop's count.
+    // The game may disable the entry until the supplies are actually in bags.
+    private bool BeginRegistrationPickup(FleetRun run,int cost,DateTimeOffset now)
+    {
+        if(!RegistrationPickupAllowed(run) || run.Depositing || run.SpareTrip!=null ||
+            run.Upgrades!=null || !run.RegistrationChestChecks.Add(cost))return false;
+        run.RegistrationTrip=new(cost);
+        run.RestockGoals=K.RegistrationGoals(cost);
+        run.Step=FleetStep.Restock;
+        run.Deadline=now.AddMinutes(5);
+        fleetMessage=$"Checking FC chest · registration slot {(cost+1)/2} · SSSS + {cost} Dive Credit(s)";
+        LogVoyage("",fleetMessage);
+        return true;
+    }
+
+    private unsafe bool CanReuseRegistrationBridge(FleetRun run,int cost,DateTimeOffset now)
+    {
+        if(!config.AutoUpgradeSharkBridge || cost<3 || RetrievalHeld(K.Unkiu)==0 ||
+            RetrievalHeld(K.Shark)!=0 || !RegistrationPickupAllowed(run))return false;
+        foreach(ref var s in HousingManager.Instance()->WorkshopTerritory->Submersible.Data){
+            if(s.RegisterTime==0 || s.ReturnTime>now.ToUnixTimeSeconds() || !BridgeFits(s.RankId) ||
+                !K.AllShark(s.HullId,s.SternId,s.BowId,s.BridgeId))continue;
+            if(Order(run.Fc,s.NameString)!="Off" && !run.Attempted.Contains(s.NameString))return true;
+        }
+        return false;
+    }
+
+    private void StartRegistrationWithdrawal(FleetRun run,RegistrationPickup pickup,DateTimeOffset now)
+    {
+        if(!RegistrationPickupAllowed(run) || !FleetBagsLoaded()){
+            StopChest("Registration changed · no withdrawal");return;
+        }
+        if(pickup.Read==0){StopChest("No accessible registration tabs finished loading");return;}
+        var bags=FrameBags();
+        var goals=K.RegistrationGoals(pickup.Cost);
+        if(!pickup.Stock.Any(s=>s.Item==K.Shark) && CanReuseRegistrationBridge(run,pickup.Cost,now))
+            goals=K.RegistrationGoals(pickup.Cost,true);
+        if(!K.CanCollect(goals,pickup.Stock,bags,out var pages,out var missing)){
+            StopChest(missing.Count==0?"Not enough bag space for the full registration kit":
+                "Short in bags and accessible FC tabs · "+string.Join(", ",missing.Select(pair=>
+                    pair.Key==K.Credit?$"{pair.Value} Dive Credit(s)":KitPart(pair.Key))));
+            return;
+        }
+        if(pages.Length==0){StopChest("Registration supplies already in bags");return;}
+        pickup.Scanning=false;
+        chestGoals=new(goals);run.RestockGoals=new(goals);
+        chestPages=pages;chestPageIndex=0;
+        BeginChestPage(now);
+    }
+
+    private void FinishRegistrationPickup(FleetRun run,RegistrationPickup pickup,DateTimeOffset now,string reason)
+    {
+        ReleaseFleetChest(run);
+        run.RegistrationTrip=null;
+        run.RestockGoals=[];
+        kitRefresh=default;
+        bool ready=FleetBagsLoaded() && !StorageOperationsPending() &&
+            (MissingRegistrationSupplies(pickup.Cost)==null || CanSupplyUpgrade(pickup.Cost));
+        if(!ready)run.RegistrationBlocked=true;
+        var label=ready?"Registration kit verified":"Skipped registration";
+        LogVoyage("",$"{label} · slot {(pickup.Cost+1)/2} · FC chest · {pickup.Read}/5 tabs read · {reason}");
+        run.Step=FleetStep.Panel;run.Deadline=now.AddSeconds(50);
+        fleetNext=now.AddSeconds(1);
+        fleetMessage="Returning to the voyage control panel";
+    }
+}

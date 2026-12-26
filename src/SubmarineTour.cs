@@ -547,11 +547,11 @@ public sealed partial class Plugin
             if (registrationCost is int cost && current?.Id == target.Id && !OwnFleetWorkshop())
             {
                 if (!FleetBagsLoaded()) return;
-                if (!CanSupplyUpgrade(cost) && MissingRegistrationSupplies(cost) is {} missing)
+                if (!config.RestockSubmarinesFromChest && !CanSupplyUpgrade(cost) && MissingRegistrationSupplies(cost) is {} missing)
                 {
                     registrationCost = null;
                     if (earliest == null || earliest > now.ToUnixTimeSeconds())
-                        LogVoyage("", "Skipped registration · " + missing);
+                        LogVoyage("", "Skipped registration · " + missing+" in bags · FC chest restocking off");
                 }
             }
             if (!tour.CatchingUp && registrationCost == null && (earliest == null || earliest > now.ToUnixTimeSeconds()))

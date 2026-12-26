@@ -115,12 +115,13 @@ public sealed partial class Plugin
                 SaveConfiguration();
             }
             var restock = config.RestockSubmarinesFromChest;
-            if (ImGui.Checkbox("FC chest restock · tanks, repair kits and spares", ref restock))
+            if (ImGui.Checkbox("FC chest restock · supplies, spares and registration kits", ref restock))
             {
                 config.RestockSubmarinesFromChest = restock;
+                kitRefresh=default;
                 SaveConfiguration();
             }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Top up all ready, enabled submarines. Bag reserves are minimum totals. With 2+2 part sharing on, borrow missing normal spares and return them to the same tab.");
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Top up tanks and repairs. For an unlocked registration, check bags and accessible FC tabs, then withdraw only the missing Shark parts and Dive Credits for that slot. With 2+2 part sharing on, borrow missing normal spares and return them to the same tab.");
             var refit=config.AutoFitSubmarineUpgrades;
             if(ImGui.Checkbox("Fit completed upgrades before departure",ref refit)){
                 config.AutoFitSubmarineUpgrades=refit;SaveConfiguration();
@@ -137,7 +138,7 @@ public sealed partial class Plugin
                 config.AutoRegisterSubmarines = register;
                 SaveConfiguration();
             }
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("New submarines always register with four Shark parts and use Level up + unlock. Only live bags and an unlocked slot authorize registration.");
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("New submarines always register with four Shark parts and use Level up + unlock. With FC chest restocking on, collect missing parts and Dive Credits from permitted tabs. Recheck the live kit, slot and cost before registration.");
             var upgrade=config.AutoUpgradeSharkBridge;
             if(ImGui.Checkbox("Reuse a Shark bridge when registering",ref upgrade)){
                 config.AutoUpgradeSharkBridge=upgrade;SaveConfiguration();
@@ -159,7 +160,7 @@ public sealed partial class Plugin
                 config.RestockSubmarinesFromChest=true;
                 SaveConfiguration();
             }
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("Restocking is off on this client. Enable it to withdraw tanks and repair kits from accessible FC chest tabs.");
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Restocking is off on this client. Enable it to withdraw tanks, repair kits, registration parts and Dive Credits from accessible FC chest tabs.");
         }
         DrawFleetStartButtons(personWide: true);
     }

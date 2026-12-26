@@ -116,6 +116,9 @@ public sealed partial class Plugin
     {
         RefreshFleetBudget(now);
         if (workshopWalking) { StopIndependentWalk("FC chest restock ended"); workshopWalking = false; }
+        if(run.RegistrationTrip is {} pickup){
+            FinishRegistrationPickup(run,pickup,now,reason);return;
+        }
         if(run.SpareTrip is {} trip){
             FinishSpareTrip(run,now,trip,reason);return;
         }
@@ -181,6 +184,9 @@ public sealed partial class Plugin
         { EndFleet("FC identity changed."); return; }
         if (run.Depositing ? !RewardDepositPolicy(run).Allow : !config.RestockSubmarinesFromChest)
         { FinishFleetRestock(run, now, "FC chest restocking disabled"); return; }
+        if(run.RegistrationTrip!=null && !RegistrationPickupAllowed(run)){
+            FinishFleetRestock(run,now,"Registration, operator or workshop changed");return;
+        }
         if (run.Upgrades is {SpareStamp:null} && !config.AutoFitSubmarineUpgrades)
         { FinishFleetRestock(run, now, "Automatic upgrades disabled"); return; }
         if (run.RestockStarted)
@@ -199,10 +205,16 @@ public sealed partial class Plugin
         {
             retrievalError = "";
             var pages=run.SpareTrip?.Remaining.Select(l=>l.Page).Distinct().ToArray()??[20000u,20001u,20002u,20003u,20004u];
+            if(run.RegistrationTrip is {} pickup){
+                int mask=0;
+                for(int i=0;i<5;i++)if(ChestAccess(20000u+(uint)i)==3)mask|=1<<i;
+                if(!pickup.Ready(mask,now)){fleetMessage="Checking FC chest withdrawal rights";return;}
+                if(mask==0){FinishFleetRestock(run,now,"No FC tab with confirmed withdrawal access");return;}
+            }
             if(run.SpareTrip!=null && pages.Any(page=>ChestAccess(page)!=3)){
                 FinishFleetRestock(run,now,"Original FC tab requires full access.");return;
             }
-            StartChest(run.Depositing || run.SpareTrip is {Returning:true}?4:0, explicitGoals:run.RestockGoals, explicitPages:pages, explicitQuality:run.Depositing?run.DepositQuality:RetrievalQuality.Any);
+            StartChest(run.Depositing || run.SpareTrip is {Returning:true}?4:0, explicitGoals:run.RestockGoals, explicitPages:pages, explicitQuality:run.Depositing?run.DepositQuality:run.RegistrationTrip!=null?RetrievalQuality.NqOnly:RetrievalQuality.Any);
             if (!chestRunning) { FinishFleetRestock(run, now, retrievalError); return; }
             fleetChestTransfer = run.RestockOpened = run.RestockStarted = true;
             return;
