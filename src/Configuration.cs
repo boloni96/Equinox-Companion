@@ -209,6 +209,9 @@ public sealed class Configuration : IPluginConfiguration
     public Dictionary<string,FleetAccess> FleetAccessRecords { get; set; } = new();
     public Dictionary<string,FleetChestPage> FleetChestPages { get; set; } = new();
     public Dictionary<string,byte[]> FleetUnlockedSectors { get; set; } = new();
+    internal sealed record RankReading(uint Registration,int Rank,long Return,long Experience,long Needed);
+    [System.Text.Json.Serialization.JsonInclude]
+    internal Dictionary<string,RankReading> FleetRankReadings { get; set; } = [];
     public SubmarineWear FleetWear { get; set; } = new();
     public bool NotifySubmarines { get; set; } = true;
     public bool NotifyGardenCare { get; set; } = true;

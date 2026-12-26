@@ -48,10 +48,8 @@ public sealed partial class Plugin
     }
 
     private static int JobPairMask(A.Request q)=>(1<<q.Gil.Slot)|(1<<q.Level.Slot);
-    private FrameReserve JobReservations()
+    private FrameReserve JobReservations(string fc,ulong owner)
     {
-        string fc=FrameCompany().ToString();
-        var owner=Player.ContentId;
         var reserve=FrameSpareReserve(fc,owner);
         var counts=reserve.Outbound;
         // Only local weekly coverage is interchangeable. Orders, registrations,
@@ -81,15 +79,17 @@ public sealed partial class Plugin
         }
         return reserve;
     }
-    private A.Stock JobBagStock(uint extraLocal=0)
+    private A.Stock JobBagStock(uint extraLocal=0)=>
+        JobInventory(JobReservations(FrameCompany().ToString(),Player.ContentId),WeeklyHeld,extraLocal);
+
+    private A.Stock JobInventory(FrameReserve reserved,Func<ushort,int> quantity,uint extraLocal)
     {
         var held=new int[41];
         var committed=new int[41];
-        var reserved=JobReservations();
         for(ushort id=1;id<=40;id++){
             var item=WeeklyItem(id);
             if(item==0)continue;
-            held[id]=WeeklyHeld(id);
+            held[id]=quantity(id);
             committed[id]=reserved.Outbound.GetValueOrDefault(item);
             if(!reserved.Local.Contains(item))continue;
             if(id<=20)extraLocal|=SubmarineJobSpares.Flag(id);

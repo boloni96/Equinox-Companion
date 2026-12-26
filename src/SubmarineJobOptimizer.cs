@@ -6,7 +6,7 @@ using X=EquinoxCompanion.SubmarineExchange;
 namespace EquinoxCompanion;
 
 // All inputs belong to one snapshot. Never read Lumina, inventory or the UI on the worker.
-internal static class SubmarineJobOptimizer
+internal static partial class SubmarineJobOptimizer
 {
     internal sealed record Site(uint Id,uint Map,Vector3 Position,int Distance,int Minutes,int Rank,long XP,int Goal=0);
     internal sealed record Route(P.Benchmark Pay,uint[] Points,int[] Limits);

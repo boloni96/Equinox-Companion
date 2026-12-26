@@ -1,0 +1,303 @@
+using A=EquinoxCompanion.SubmarineJobOptimizer;
+using B=EquinoxCompanion.SubmarineBuildSearch;
+using L=EquinoxCompanion.SubmarineLevelKits;
+using P=EquinoxCompanion.SubmarineProgression;
+using V=EquinoxCompanion.SubmarineVoyagePolicy;
+using X=EquinoxCompanion.SubmarineExchange;
+
+namespace EquinoxCompanion;
+
+internal static partial class SubmarineJobOptimizer
+{
+    // A projection uses exactly one fitted kit. Reuse the real scoring, rank,
+    // distance and survey rules. Bound long-range searches on large maps.
+    internal static SubmarineMilestones.Trip? EstimateTrip(Chart chart,Vessel sub,string order,uint[] assigned)
+    {
+        if(Stats(chart,sub.Rank,sub.Parts) is not {} kit)return null;
+        var q=new Request(chart,sub,sub,new([],[],0,false),order==P.Best,order=="Level up + unlock");
+        if(order is P.Best or P.OJ){
+            var score=Farm(q,[kit]).FirstOrDefault();
+            if(score==null)return null;
+            var route=chart.Routes.First(r=>r.Pay.Route==score.Route);
+            // Daily is gil in this branch. Only sector rewards belong to the rank bar.
+            return new(route.Points,score.Seconds,score.Route,0);
+        }
+        if(P.Leveling(order)){
+            var stops=new List<Site>();
+            foreach(var map in chart.Sites.GroupBy(s=>s.Map)){
+                var port=map.FirstOrDefault(s=>s.XP==0);
+                if(port==null)continue;
+                stops.Add(port);
+                var reachable=map.Where(s=>s.XP>0 && s.Rank<=sub.Rank.Rank)
+                    .Select(s=>(Stop:s,Leg:Leg(port,s,kit.Speed))).Where(t=>t.Leg.Distance<=kit.Range).ToArray();
+                var priority=reachable.Where(t=>q.Unlock && t.Stop.Goal>0)
+                    .OrderByDescending(t=>t.Stop.Goal).ThenByDescending(t=>t.Stop.XP)
+                    .ThenBy(t=>t.Leg.Seconds).ThenBy(t=>t.Stop.Id).FirstOrDefault().Stop;
+                var shortlist=reachable.OrderByDescending(t=>(double)t.Stop.XP/(43200+t.Leg.Seconds))
+                    .Take(10).Select(t=>t.Stop).ToList();
+                if(priority!=null && !shortlist.Contains(priority))shortlist.Add(priority);
+                stops.AddRange(shortlist);
+            }
+            var score=Train(q with{Data=chart with{Sites=stops.ToArray()}},[kit]).FirstOrDefault();
+            if(score==null)return null;
+            return new(score.Route.Split(',').Select(s=>uint.Parse(s)).ToArray(),score.Seconds,order,score.Goal);
+        }
+        if(assigned.Length is <1 or >5 || assigned.Distinct().Count()!=assigned.Length)return null;
+        var points=chart.Sites.ToDictionary(s=>s.Id);
+        if(assigned.Any(id=>!points.TryGetValue(id,out var s) || s.XP<=0 || s.Rank>sub.Rank.Rank))return null;
+        uint region=points[assigned[0]].Map;
+        var start=chart.Sites.FirstOrDefault(s=>s.Map==region && s.XP==0);
+        if(start==null || assigned.Any(id=>points[id].Map!=region))return null;
+        var rows=assigned.Select(id=>points[id]).Prepend(start).ToArray();
+        var best=B.Routes(assigned.Length,(i,j)=>Leg(rows[i],rows[j],kit.Speed)).FirstOrDefault(l=>l.Distance<=kit.Range);
+        return best.Seconds>0?new(assigned,best.Seconds,order,0):null;
+    }
+}
+
+// Independent, read-only workshop simulation. Returns are credited together before
+// resolving the fleet's next jobs. Never alter observations or dispatch settings.
+internal static class SubmarineMilestones
+{
+    internal sealed record Trip(uint[] Points,int Seconds,string Label,uint Goal);
+    internal sealed record Entry(P.Boat Boat,ushort[] Parts,long Return,uint[] Route,long? Experience,
+        uint[] Saved,int FixedAt=0);
+    internal sealed record Input(long Now,B.Level[] Levels,long[] Needed,A.Chart Chart,int[] Open,byte Milestone,
+        P.Choice? Strategy,ushort[]? Preference,Entry[] Crew,A.Stock? Stock);
+    internal sealed record Fit(long When,bool Next,int Partner,ushort[] Before,ushort[] After,VoyageFit[] Moves,
+        ushort[] Taken,Dictionary<ushort,ushort>? Spares,A.Score Original,A.Score Selected,bool Gil);
+    internal sealed class Row(Entry initial)
+    {
+        internal readonly Entry Initial=initial;
+        internal readonly List<Fit> Fits=[];
+        internal long? To77,ToCap;
+        internal int Trips,Leveling,Unlocking,Farming,Other,Discoveries;
+        internal long Waiting,Incoming;
+        internal string Problem="",Reason="";
+        internal Trip? First;
+        internal long FirstXP;
+        internal bool UnknownReturn;
+    }
+
+    private sealed class Ship(Entry e,long now)
+    {
+        internal readonly Row Result=new(e);
+        internal P.Boat Boat=e.Boat;
+        internal ushort[] Parts=e.Parts;
+        internal long XP=e.Experience??0;
+        internal long Time=Math.Max(now,e.Return);
+        internal Trip? Sailing=e.Return>0?new(e.Route,0,"",0):null;
+        internal long Checked=-1;
+        internal void Stop(string reason){Result.Problem=reason;Time=long.MaxValue;}
+        internal A.Vessel Vessel(B.Level[] levels)=>new(Boat.Slot,levels[Boat.Rank],Parts,
+            Result.Initial.FixedAt>0 && Boat.Rank>=Result.Initial.FixedAt);
+    }
+
+    internal static Row[] Project(Input data,CancellationToken token=default)
+    {
+        var cap=data.Levels.Length-1;
+        var ships=data.Crew.Select(e=>new Ship(e,data.Now)).ToArray();
+        var known=data.Open.ToHashSet();
+        var all=data.Chart.Sites.ToDictionary(s=>s.Id);
+        bool Open(byte id)=>known.Contains(id);
+        int Required(uint id)=>all.TryGetValue(id,out var site)?site.Rank:int.MaxValue;
+        byte milestone=data.Milestone;
+        var strategy=data.Strategy;
+        var stock=data.Stock;
+        long firstWeek=strategy?.WeekIndex(data.Now)??0;
+        bool slots=ships.All(s=>s.Boat.Slot is >=0 and <=3 && s.Boat.Registration!=0) &&
+            ships.Select(s=>s.Boat.Slot).Distinct().Count()==ships.Length;
+        bool Enabled(Ship s)=>P.Enabled(s.Boat) && s.Boat.Rank>0 && s.Boat.Rank<=cap && X.Valid(s.Parts);
+        Ship At(int slot)=>ships.First(s=>s.Boat.Slot==slot);
+        long Reward(uint[] points)=>points.Length is >=1 and <=5 && points.Distinct().Count()==points.Length &&
+            points.All(id=>all.TryGetValue(id,out var site) && site.XP>0)?points.Sum(id=>all[id].XP):0;
+        var routes=new Dictionary<(int Rank,string Parts,string Mode,string Saved),Trip?>();
+        var charts=new Dictionary<int,A.Chart>();
+        void Unlock(uint id){
+            if(!known.Add((int)id))return;
+            charts.Clear();routes.Clear();
+        }
+        A.Chart Chart(int seeking){
+            if(charts.TryGetValue(seeking,out var c))return c;
+            uint rank=(uint)seeking;
+            var stop=seeking>0?V.SlotProgressStop(milestone,rank,Open,Required):0;
+            A.Site ForJob(A.Site s){
+                if(seeking==0 || s.XP==0)return s;
+                var children=V.CurrentUnlockTargets(s.Id,rank,Open,Required).ToArray();
+                return s with{Goal=s.Id==stop?3:children.Any(id=>all[id].Map!=s.Map)?2:children.Length>0?1:0};
+            }
+            return charts[seeking]=data.Chart with{Sites=data.Chart.Sites
+                .Where(s=>s.XP==0 || known.Contains((int)s.Id)).Select(ForJob).ToArray()};
+        }
+        Trip? Select(Ship s,string mode){
+            var entry=s.Result.Initial;
+            var saved=mode=="Redeploy"?entry.Route:entry.Saved;
+            var key=(s.Boat.Rank,P.Code(s.Parts),mode,string.Join(",",saved));
+            if(!routes.TryGetValue(key,out var trip))
+                routes[key]=trip=A.EstimateTrip(Chart(mode=="Level up + unlock"?s.Boat.Rank:0),
+                    s.Vessel(data.Levels),mode,saved);
+            return trip;
+        }
+        void Arrive(Ship s,long when){
+            var row=s.Result;
+            if(s.Sailing is {} voyage){
+                s.Sailing=null;
+                long xp=Reward(voyage.Points);
+                if(voyage.Seconds==0){row.Incoming=xp;row.UnknownReturn=xp==0;}
+                if(xp>0){
+                    row.Trips++;
+                    s.XP+=xp;
+                    if(voyage.Goal!=0){
+                        // One discovery per successful targeted voyage is an assumption,
+                        // never a new unlock in the actual fleet record.
+                        uint child=V.CurrentUnlockTargets(voyage.Goal,(uint)s.Boat.Rank,Open,Required)
+                            .OrderByDescending(id=>all[id].Map!=all[voyage.Goal].Map).FirstOrDefault();
+                        if(child!=0){Unlock(child);row.Discoveries++;}
+                        if(voyage.Goal==milestone){milestone=0;charts.Clear();routes.Clear();}
+                    }
+                }
+            }
+            while(s.Boat.Rank<cap){
+                long cost=data.Needed[s.Boat.Rank];
+                if(cost<=0){s.Stop("Missing rank EXP data");return;}
+                if(s.XP<cost)break;
+                s.XP-=cost;
+                s.Boat=s.Boat with{Rank=s.Boat.Rank+1};
+                if(s.Boat.Rank==P.Start)row.To77=when;
+            }
+            if(s.Boat.Rank>=cap)row.ToCap??=when;
+            if(!P.Enabled(s.Boat))s.Stop("Voyages off");
+            else if(!X.Valid(s.Parts))s.Stop("Check fitted parts in the workshop");
+        }
+        foreach(var s in ships){
+            if(s.Boat.Rank>=P.Start)s.Result.To77=data.Now;
+            if(s.Boat.Rank>=cap){
+                s.Result.ToCap=data.Now;
+                if(s.Boat.Rank>cap || s.Result.Initial.Return<0)s.Time=long.MaxValue;
+            }
+            else if(s.Boat.Rank<1 || data.Levels[s.Boat.Rank].Rank!=s.Boat.Rank)s.Stop("Rank unknown");
+            else if(s.Result.Initial.Return<0)s.Stop("Return unknown");
+        }
+        void Qualify(){
+            foreach(var s in ships.Where(Enabled))
+                s.Boat=s.Boat with{Fit=s.Boat.Rank>=P.Start && Select(s,P.OJ)!=null};
+        }
+        P.Boat[] Fleet()=>ships.Select(s=>s.Boat).ToArray();
+        long horizon=data.Now+5L*365*86400;
+        for(int cycle=0;cycle<16000 && ships.Length>0;cycle++){
+            token.ThrowIfCancellationRequested();
+            long when=ships.Min(s=>s.Time);
+            if(when>horizon)break;
+            foreach(var s in ships.Where(s=>s.Time==when))Arrive(s,when);
+            if(!ships.Any(s=>s.Time==when))continue;
+            Qualify();
+            var fleet=Fleet();
+            if(slots && strategy is {Weekly:true} settings){
+                settings=L.Anchor(settings,fleet,cap,data.Preference,i=>At(i).Parts,when);
+                strategy=settings;
+                long week=settings.WeekIndex(when);
+                // Preview the first decision in each of the two displayed shifts.
+                // No speculative refits or future purchases beyond that window.
+                if(stock!=null && week-firstWeek<=1 && L.Automatic(data.Preference) &&
+                    ships.All(s=>Enabled(s) || !P.Enabled(s.Boat)) &&
+                    (stock.Loose?P.JobShift(fleet,settings,cap,when):P.PartShift(fleet,settings,cap,when)) is {} shift){
+                    int leader=ships.Where(s=>(shift.Mask&(1<<s.Boat.Slot))==0)
+                        .OrderByDescending(s=>s.Boat.Rank).ThenBy(s=>s.Boat.Slot).FirstOrDefault()?.Boat.Slot??-1;
+                    foreach(var (g,l) in shift.Pairs){
+                        var a=At(g);var b=At(l);
+                        bool homeA=a.Time==when && a.Checked!=week,homeB=b.Time==when && b.Checked!=week;
+                        if(!homeA && !homeB)continue;
+                        token.ThrowIfCancellationRequested();
+                        var solo=shift.SoloOrders?.GetValueOrDefault(g);
+                        bool seek=solo!=null?solo=="Level up + unlock":settings.OneUnlocker?l==leader:b.Boat.Mode=="Level up + unlock";
+                        var request=new A.Request(Chart(seek?b.Boat.Rank:0),a.Vessel(data.Levels),b.Vessel(data.Levels),
+                            stock,solo==null?settings.BestGil:solo==P.Best,seek){
+                            Home=(homeA?1<<g:0)|(homeB?1<<l:0),SoloOrder=solo,
+                            Fleet=ships.Where(Enabled).Select(s=>s.Vessel(data.Levels)).ToArray()};
+                        var result=A.Live(request);
+                        var change=result.Pick;
+                        if(change is {Linked:true} && !(homeA && homeB)){
+                            var early=homeA?a:b;
+                            var late=homeA?b:a;
+                            if(late.Time>when && late.Time<=horizon && late.Checked!=week){
+                                early.Result.Waiting+=late.Time-when;
+                                early.Time=late.Time;
+                                continue;
+                            }
+                            change=null;
+                        }
+                        if(homeA)a.Checked=week;
+                        if(homeB)b.Checked=week;
+                        if(change==null){
+                            if(week==firstWeek){
+                                if(homeA)a.Result.Reason=result.Note;
+                                if(homeB)b.Result.Reason=result.Note;
+                            }
+                            continue;
+                        }
+                        var moves=change.Moves.Where(m=>(request.Home&(1<<m.Slot))!=0).ToArray();
+                        if(moves.Length==0)continue;
+                        if(!Apply(stock,change,moves,out var updated,out var take))continue;
+                        stock=updated;
+                        void FitShip(Ship s,bool gil,int other){
+                            var after=gil?change.Gil:change.Level;
+                            if(after.Parts.SequenceEqual(s.Parts))return;
+                            s.Result.Fits.Add(new(when,week!=firstWeek,change.Linked?other:-1,s.Parts,after.Parts,
+                                moves,take,change.Replacements,gil?change.BeforeGil:change.BeforeLevel,after,gil));
+                            s.Parts=after.Parts;
+                        }
+                        if(homeA)FitShip(a,solo==null || request.SoloGil,l);
+                        if(homeB && g!=l)FitShip(b,false,g);
+                    }
+                    Qualify();
+                }
+            }
+            var rotation=P.PlanFleet(Fleet(),strategy,cap,when);
+            foreach(var s in ships.Where(s=>s.Time==when)){
+                var row=s.Result;
+                if(s.Boat.Rank>=cap){s.Time=long.MaxValue;continue;}
+                string mode=rotation.Order(s.Boat);
+                var trip=Select(s,mode);
+                if(trip==null || trip.Seconds<=0 || Reward(trip.Points)==0){
+                    s.Stop("No reachable route recorded for "+mode);
+                    continue;
+                }
+                if(row.First==null){row.First=trip;row.FirstXP=Reward(trip.Points);}
+                if(mode=="Level up + unlock")row.Unlocking++;
+                else if(P.Leveling(mode))row.Leveling++;
+                else if(mode is P.OJ or P.Best)row.Farming++;
+                else row.Other++;
+                s.Sailing=trip;
+                s.Time=when+trip.Seconds;
+            }
+        }
+        foreach(var s in ships.Where(s=>s.Time!=long.MaxValue))s.Stop("Beyond the five-year estimate");
+        return ships.Select(s=>s.Result).ToArray();
+    }
+
+    // Reserve net quantities once per fleet. A borrowed placeholder is returned.
+    // The previous equipment is available to later jobs only after its removal.
+    internal static bool Apply(A.Stock stock,A.Change change,VoyageFit[] moves,out A.Stock updated,out ushort[] take)
+    {
+        updated=stock;take=[];
+        var bags=stock.Bags.ToArray();
+        var chest=stock.Chest.ToArray();
+        var owed=stock.Owed?.ToArray()??new int[41];
+        uint local=stock.LocalSpares;
+        foreach(var m in moves){bags[m.From]++;bags[m.To]--;}
+        var needed=new List<ushort>();
+        for(ushort id=1;id<=40;id++){
+            while(bags[id]<0){
+                if(chest[id]<=0 || needed.Count>=stock.Room)return false;
+                chest[id]--;bags[id]++;needed.Add(id);
+            }
+            int pay=Math.Min(owed[id],bags[id]);
+            owed[id]-=pay;bags[id]-=pay;
+        }
+        if(change.Replacements!=null)foreach(var (prior,replacement) in change.Replacements)
+            local=(local&~SubmarineJobSpares.Flag(prior))|SubmarineJobSpares.Flag(replacement);
+        take=needed.ToArray();
+        var offers=stock.Spares?.Select((priority,id)=>chest[id]>0?priority:0).ToArray();
+        updated=stock with{Bags=bags,Chest=chest,Owed=owed,LocalSpares=local,Room=stock.Room-take.Length,Spares=offers};
+        return true;
+    }
+}

@@ -12,14 +12,10 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    // Capture the same gates, sector graph and rank bonuses as the dispatch planner.
-    // Only immutable numbers are sent to the background comparison.
-    private A.Request[] JobRequests(string fc,ShiftSub[] ships,P.Choice choice,P.Shift target,
-        HashSet<int> open,byte milestone,A.Stock stock,int sharedFits=0)
+    private (B.Part[] Parts,A.Route[] Routes) JobDefinitions()
     {
         LoadFleetLoot();
         var parts=DataManager.GetExcelSheet<SubmarinePart>();
-        var ranks=DataManager.GetExcelSheet<SubmarineRank>();
         var defs=new B.Part[41];
         for(ushort id=1;id<=40;id++){
             var p=parts.GetRow(id);
@@ -33,6 +29,16 @@ public sealed partial class Plugin
             var limits=Enumerable.Range(0,5).Select(i=>stops.Max(s=>s.Breakpoints[i])).ToArray();
             voyages.Add(new(pay,points.ToArray(),limits));
         }
+        return (defs,voyages.ToArray());
+    }
+
+    // Capture the same gates, sector graph and rank bonuses as the dispatch planner.
+    // Only immutable numbers are sent to the background comparison.
+    private A.Request[] JobRequests(string fc,ShiftSub[] ships,P.Choice choice,P.Shift target,
+        HashSet<int> open,byte milestone,A.Stock stock,int sharedFits=0)
+    {
+        var (defs,voyages)=JobDefinitions();
+        var ranks=DataManager.GetExcelSheet<SubmarineRank>();
         var subs=ships.Select(s=>{
             var rank=ranks.GetRow((uint)s.Boat.Rank);
             var level=new B.Level(s.Boat.Rank,rank.Capacity,rank.SpeedBonus,rank.RangeBonus,
@@ -64,7 +70,7 @@ public sealed partial class Plugin
                 sites.Add(new(s.RowId,s.Map.RowId,new(s.X,s.Y,s.Z),s.SurveyDistance,s.SurveyDurationmin,
                     s.RankReq,s.StartingPoint?0:s.ExpReward,priority));
             }
-            requests.Add(new(new(defs,sites.ToArray(),voyages.ToArray()),farmer,leveler,stock,solo==null?choice.BestGil:solo==P.Best,seek){SoloOrder=solo,Fleet=enabled});
+            requests.Add(new(new(defs,sites.ToArray(),voyages),farmer,leveler,stock,solo==null?choice.BestGil:solo==P.Best,seek){SoloOrder=solo,Fleet=enabled});
         }
         return requests.ToArray();
     }

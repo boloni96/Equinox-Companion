@@ -179,7 +179,9 @@ public sealed partial class Plugin
                 ImGui.TextWrapped(note);
         }
         bool weeklyView=current is {Weekly:true};
-        if(weeklyView)ImGui.TextDisabled("Next week uses current ranks and unlocks. Jobs change on return.");
+        if(weeklyView)ImGui.TextDisabled("Next week shows today's ranks. Forecasts update jobs on return.");
+        var forecast=DrawRankSummary(view,fc,crew,current,now);
+        if(forecast!=null)ImGui.TextDisabled("Estimated ranks and part changes · hover for timing, swaps and assumptions.");
         if(ImGui.BeginTable("company-readiness",weeklyView?5:report==null?3:4,ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingStretchProp)){
             ImGui.TableSetupColumn("Submarine",ImGuiTableColumnFlags.WidthStretch,11);
             ImGui.TableSetupColumn("Saved voyage",ImGuiTableColumnFlags.WidthStretch,11);
@@ -194,6 +196,7 @@ public sealed partial class Plugin
                 ImGui.TextWrapped((sub.Boat.Slot is <0 or >3?"#? · ":$"#{sub.Boat.Slot+1} · ")+sub.Row.Name);
                 ImGui.TextDisabled((sub.Row.Rank>0?$"R{sub.Row.Rank}":"R?")+" · "+Policy.Code(sub.Parts));
                 if(AutoFitStatus(sub) is {Length:>0} fit)ImGui.TextWrapped(fit);
+                DrawRankRow(forecast?[i],sub,now);
                 ImGui.TableNextColumn();
                 ImGui.SetNextItemWidth(-1);
                 DrawVoyageOrder(fc,sub.Row.Name,compact:true);

@@ -48,6 +48,7 @@
   <Compile Include="../src/CollectionStoragePolicy.cs" />
   <Compile Include="../src/DeliveryFriendPolicy.cs" />
  </ItemGroup>
+<ItemGroup><Compile Include="../src/SubmarineMilestones.cs" /></ItemGroup>
 </Project>
 
 

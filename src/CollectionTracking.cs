@@ -191,6 +191,17 @@ public sealed partial class Plugin
             (expectedName != null && s.NameString != expectedName)) return null;
         ushort[] parts = [s.HullId, s.SternId, s.BowId, s.BridgeId];
         var route = s.CurrentExplorationPoints.ToArray();
+        // Do not carry an old bar across a registration, rank or voyage change.
+        if (s.NextLevelExp > 0 && s.CurrentExp < s.NextLevelExp)
+        {
+            var key = fc + "/" + slot;
+            var reading = new Configuration.RankReading(s.RegisterTime, s.RankId, s.ReturnTime, s.CurrentExp, s.NextLevelExp);
+            if (config.FleetRankReadings.GetValueOrDefault(key) != reading)
+            {
+                config.FleetRankReadings[key] = reading;
+                SaveConfiguration();
+            }
+        }
         var stains = ReadSubmarineStains(slot, parts, out var health);
         if (health != null && config.FleetWear.Observe(fc, slot, s.RegisterTime, parts,
             route.Select(id => (uint)id).ToArray(), s.ReturnTime, health, now.ToUnixTimeSeconds(), collected, launching))
