@@ -22,6 +22,9 @@ internal static class CollectionPolicyTests
         Check(Keep(new(405,false))<0 && Keep(new(402,true))<0 && Keep(new(500,false))<0,"filters cannot expand or undo protection");
         Check(Keep(new(3,false))==0,"crystal plan included");
         Dictionary<TradeItemKey,int> stock=new(){[new(400,true)]=12,[new(402,true)]=12,[new(3,false)]=900};
+        Check(CollectionPolicy.Reserve(10,6,5,0)==1,"carry the full relay quantity even with a larger Alt Keep");
+        Check(CollectionPolicy.Reserve(2,20,5,15)==15,"unselected inventory stays untouched");
+        Check(CollectionPolicy.Reserve(-1,20,5,15)==-1 && CollectionPolicy.Reserve(2,4,5,0)==-1,"reject protected and missing relay items");
         var selected=CollectionPolicy.Select(stock,Keep,false,new Dictionary<TradeItemKey,int>{{new(400,true),4}});
         Check(selected.Length==1 && selected[0]==new DeliveryItem(400,true,4),"unchecked bags preserve existing stock");
         var all=CollectionPolicy.Select(stock,Keep,true,new Dictionary<TradeItemKey,int>());

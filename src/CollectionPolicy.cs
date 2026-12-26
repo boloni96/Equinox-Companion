@@ -59,6 +59,14 @@ internal sealed class CollectionPolicy
     internal static Dictionary<TradeItemKey,int> Counts(IEnumerable<DeliveryItem> items)=>
         items.GroupBy(i=>new TradeItemKey(i.ItemId,i.Hq)).ToDictionary(g=>g.Key,g=>g.Sum(i=>i.Quantity));
 
+    // Keep applies to a character’s own items. Relayed quantities were already
+    // filtered on their original donor and must not pay Alt’s reserve a second time.
+    internal static int Reserve(int keep,int held,int relay,int untouched)
+    {
+        if(keep<0 || held<relay)return -1;
+        return Math.Max(untouched,relay==0?keep:Math.Min(keep,held-relay));
+    }
+
     internal static DeliveryItem[] Select(Dictionary<TradeItemKey,int> stock,Func<TradeItemKey,int> keep,
         bool bags,IReadOnlyDictionary<TradeItemKey,int> credited)
     {

@@ -49,7 +49,7 @@ public sealed partial class Plugin
     private string CollectionVenue(DeliveryLeg leg,DeliverySession s)
     {
         var m=s.Members.Values.FirstOrDefault(x=>x.CharacterId==leg.From && x.ContentId==leg.FromContentId);
-        if(m?.Location is {} loc && loc.World==leg.Meeting.World &&
+        if(m?.Location is {} loc &&
            (loc.Zone==133 || Client.TerritoryType==loc.Zone && Player.CurrentWorld.RowId!=0 &&
              WorldName(Player.CurrentWorld.RowId)==loc.World && !atOutdoorEstate || CollectionTeleport(loc.Zone,false)))return "current";
         return leg.Estate?"estate":"market";
@@ -60,13 +60,19 @@ public sealed partial class Plugin
     private bool CollectionRendezvous(DeliverySession s,DeliveryLeg route,SharedCharacter donor,bool visitor,DateTimeOffset now)
     {
         if(WorkflowTravelActive())return true;
-        var world=bidWorlds!.FirstOrDefault(w=>w.Name==donor.World).Id;
+        var location=s.Members.Values.FirstOrDefault(m=>m.CharacterId==donor.Id && m.ContentId==donor.ContentId &&
+            now-m.Seen<TimeSpan.FromSeconds(12))?.Location;
+        if(route.Venue=="current" && location==null){
+            StopDeliveryWalk("Waiting for the donor's current position.");
+            deliveryNotice="Waiting for "+donor.Name+" to finish travelling.";return true;
+        }
+        var destination=route.Venue=="current"?location!.World:donor.World;
+        var world=bidWorlds!.FirstOrDefault(w=>w.Name==destination).Id;
         if(Player.CurrentWorld.RowId!=world){
+            if(route.Venue=="current" && !visitor)return true;
             CollectionWorld(world,now);return true;
         }
         if(route.Venue=="estate")return false;
-        var location=s.Members.Values.FirstOrDefault(m=>m.CharacterId==donor.Id && m.ContentId==donor.ContentId &&
-            now-m.Seen<TimeSpan.FromSeconds(12))?.Location;
         if(route.Venue=="market" && Client.TerritoryType!=133 ||
            route.Venue=="current" && visitor && location?.Zone==133 && Client.TerritoryType!=133){
             if(collectionMarketTrip)throw new InvalidOperationException("Old Gridania arrival was not confirmed. "+nativeAethernetStatus);
@@ -79,7 +85,7 @@ public sealed partial class Plugin
             deliveryNotice="Waiting for the carrier at the collection point.";
             return true;
         }
-        if(location==null || location.World!=donor.World || route.Venue=="market" && location.Zone!=133){
+        if(location==null || location.World!=destination || route.Venue=="market" && location.Zone!=133){
             StopDeliveryWalk("Waiting for the donor to arrive.");
             deliveryNotice="Waiting for "+donor.Name+" to arrive.";return true;
         }

@@ -70,7 +70,8 @@ public sealed partial class Plugin
         var loggedIn = Player.IsLoaded && Player.ContentId.ToString() == key.ContentId;
         var other = DeliveryCharacter(key.Sending ? leg.To : leg.From)?.Name ?? "the other client";
         ImGui.Separator();
-        ImGui.TextWrapped($"{(key.Sending ? "Carrier" : "Receiver")} · {target.Name} @ {target.World} · service account {key.Slot + 1}");
+        var role=s.Plan.Collection!=null?(key.Sending?"Donor":"Carrier"):(key.Sending?"Carrier":"Receiver");
+        ImGui.TextWrapped($"{role} · {target.Name} @ {target.World} · service account {key.Slot + 1}");
         if (deliveryRecovery != null)
         {
             ImGui.TextWrapped(assignedLogin != null ? characterTravelStatus : deliveryNotice);

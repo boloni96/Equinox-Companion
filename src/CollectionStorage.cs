@@ -278,8 +278,15 @@ public sealed partial class Plugin
         return !saddle && !housing || scan.Gate.Observe(scan.Owner, 0, scan.World, page.Type, slots, now);
     }
 
-    private bool CollectionCopyAllowed(ChestStack stack) =>
-        stack.CanDeposit && !OrganizerGearProtected(stack.Item) && InventoryTradeFilterAllows(stack, 1);
+    private bool CollectionCopyAllowed(ChestStack stack)
+    {
+        if(!stack.CanDeposit || OrganizerGearProtected(stack.Item))return false;
+        // ReadChestContainer normalizes dedicated crystal slots by index,
+        // including clients that expose the base ID as zero in the raw slot.
+        return CrystalStorage.IsContainer(stack.Container)
+            ? CrystalStorage.IsItem(stack.Item) && stack.Slot==stack.Item-2 && !stack.Hq && stack.Quantity>0
+            : InventoryTradeFilterAllows(stack,1);
+    }
 
     // Both Organizer planners re-read live pages after the initial selection.
     // Reject even another copy of the same item if the planned slot has changed.

@@ -188,8 +188,7 @@ public sealed partial class Plugin
     {
         RefreshGearSetProtection();
         return OrganizerInventory(retainer,false).Concat(OrganizerInventory(retainer,true))
-            .Where(s=>s.Item!=0 && s.Quantity>0 && s.Limit>0 && !OrganizerGearProtected(s.Item) &&
-                InventoryTradeFilterAllows(s,1)).ToArray();
+            .Where(s=>s.Item!=0 && s.Quantity>0 && s.Limit>0 && CollectionCopyAllowed(s)).ToArray();
     }
 
     private unsafe void SubmitCollectionTransfer(CollectionBellVisit visit,DateTimeOffset now,Func<ChestStack[],DeliveryItem[]> select)

@@ -14,6 +14,7 @@ public sealed partial class Plugin
         internal readonly HashSet<string> RetainersDone=[],StorageDone=[];
         internal readonly Dictionary<TradeItemKey,int> Withdrawn=[],Stored=[];
         internal readonly Dictionary<uint,int> Garden=[];
+        internal Dictionary<TradeItemKey,int>? Untouched;
         internal string Leg="";
         internal int StoreSerial;
         internal bool Preparing,Blocked,Depositing;
@@ -38,7 +39,7 @@ public sealed partial class Plugin
         if(work.Leg!=leg.Id){
             work.Leg=leg.Id;
             work.Preparing=work.Depositing=work.Blocked=false;
-            work.Withdrawn.Clear();work.Stored.Clear();work.Garden.Clear();
+            work.Withdrawn.Clear();work.Stored.Clear();work.Garden.Clear();work.Untouched=null;
             work.StoreSerial=s.StoredSerial;
         }
         return work;
@@ -59,10 +60,12 @@ public sealed partial class Plugin
         RefreshGearSetProtection();
         var counts=ItemTradePlan.BagCounts(bags.Where(b=>b.Tradable));
         var reserve=CollectionPolicy.Counts(leg.Keep??[]);
+        var cargo=CollectionPolicy.Counts(leg.From==s.Plan.Collection!.Alt?s.AltCargo??[]:[]);
         foreach(var i in leg.Items){
             var key=new TradeItemKey(i.ItemId,i.Hq);
-            int keep=CollectionKeep(work,key);
-            if(keep<0 || counts.GetValueOrDefault(key)-i.Quantity<Math.Max(keep,reserve.GetValueOrDefault(key)))
+            int keep=CollectionPolicy.Reserve(CollectionKeep(work,key),counts.GetValueOrDefault(key),
+                cargo.GetValueOrDefault(key),reserve.GetValueOrDefault(key));
+            if(keep<0 || counts.GetValueOrDefault(key)-i.Quantity<keep)
                 throw new InvalidOperationException("The selected item or its protected reserve changed. Review "+SearchItemName(i.ItemId)+".");
         }
     }
@@ -94,15 +97,19 @@ public sealed partial class Plugin
         var alt=leg.From==plan.Alt;
         var cargo=CollectionPolicy.Counts(alt?s.AltCargo??[]:[]);
         var stock=ItemTradePlan.BagCounts(bags.Where(b=>b.Tradable && b.Quantity>0));
-        int Keep(TradeItemKey k)=>CollectionKeep(work,k);
+        if(!plan.IncludesBags)
+            work.Untouched??=stock.ToDictionary(p=>p.Key,p=>Math.Max(0,p.Value-cargo.GetValueOrDefault(p.Key)));
+        int Keep(TradeItemKey k)=>CollectionPolicy.Reserve(CollectionKeep(work,k),stock.GetValueOrDefault(k),
+            cargo.GetValueOrDefault(k),work.Untouched?.GetValueOrDefault(k)??0);
         var credit=new Dictionary<TradeItemKey,int>(cargo);
         foreach(var (key,count) in work.Withdrawn)credit[key]=checked(credit.GetValueOrDefault(key)+count);
         var items=CollectionPolicy.Select(stock,Keep,plan.IncludesBags,credit);
         if(cargo.Any(p=>stock.GetValueOrDefault(p.Key)<p.Value || Keep(p.Key)<0))
             throw new InvalidOperationException("Alt's confirmed cargo is missing or protected. Review bags before continuing.");
-        // Trade existing eligible bags first. Never leave a chest, storeroom or
-        // retainer open while the other account travels or trade is armed.
-        if(!leg.Overflow && (work.Preparing || items.Length==0 && !work.Blocked)){
+        // Fill remaining slots before a trip, unless this is an urgent Alt
+        // handoff. Always finish and close a storage visit before offering.
+        bool space=bags.Any(b=>b.Container<=3 && b.Item==0);
+        if(!leg.Overflow && (work.Preparing || !work.Blocked && (space || items.Length==0))){
             work.Preparing=true;
             void Credit(TradeItemKey key,int count)=>work.Withdrawn[key]=checked(work.Withdrawn.GetValueOrDefault(key)+count);
             if(plan.IncludesRetainers && !work.RetainersDone.Contains(leg.From)){
@@ -126,6 +133,8 @@ public sealed partial class Plugin
         }
         if(items.Length==0 && (work.Blocked || cargo.Count!=0))
             throw new InvalidOperationException("Free donor bag or crystal space. Only selected tradable items above Keep may be handed over.");
+        if(work.Withdrawn.Any(p=>stock.GetValueOrDefault(p.Key)<p.Value+(work.Untouched?.GetValueOrDefault(p.Key)??0)))
+            throw new InvalidOperationException("The donor's bags changed after a withdrawal. Check the original stacks before continuing.");
         var keep=items.Select(i=>i with{Quantity=stock[new(i.ItemId,i.Hq)]-i.Quantity}).Where(i=>i.Quantity>0).ToArray();
         bool estate=RecipientFcAddress()!=null;
         if(estate && items.Length!=0 && Player.CurrentWorld.RowId==Player.HomeWorld.RowId && !AtReceiverEstate(RecipientFcAddress())){
@@ -165,7 +174,8 @@ public sealed partial class Plugin
                 var available=slots.Where(x=>x.CanDeposit && x.Quantity>0).GroupBy(x=>new TradeItemKey(x.Item,x.Hq))
                     .ToDictionary(g=>g.Key,g=>g.Sum(x=>x.Quantity));
                 var remaining=cargo.ToDictionary(x=>x.Key,x=>Math.Max(0,x.Value-work.Stored.GetValueOrDefault(x.Key)));
-                return CollectionPolicy.Select(available,k=>CollectionKeep(work,k),plan.MainStock,remaining);
+                return CollectionPolicy.Select(available,k=>CollectionPolicy.Reserve(CollectionKeep(work,k),
+                    available.GetValueOrDefault(k),remaining.GetValueOrDefault(k),0),plan.MainStock,remaining);
             }
             void Moved(DeliveryItem item){
                 var key=new TradeItemKey(item.ItemId,item.Hq);
