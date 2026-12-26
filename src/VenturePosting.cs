@@ -71,7 +71,7 @@ public sealed partial class Plugin
             !run.CheckedForSale.Contains(p.Receipt!)).OrderBy(p=>p.Bag>3).ThenBy(p=>p.Receipt!.At).ToArray();
         if(pieces.Length==0)
         {
-            if(manual)run.PostResult="Reward changed, expired or protected · kept";
+            if(manual)run.PostResult="Reward changed or protected · kept";
             return false;
         }
         foreach(var p in pieces)run.CheckedForSale.Add(p.Receipt!);

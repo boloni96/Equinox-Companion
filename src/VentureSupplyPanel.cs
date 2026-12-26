@@ -793,7 +793,7 @@ public sealed partial class Plugin
         var funds=SupplyFunds();
         ImGui.TextWrapped($"{c.Name} · {funds.Balance:N0}/{funds.Max:N0} seals · keep {cfg.KeepSeals:N0} · bought today {SupplyToday(c.Id)}/{cfg.Daily}");
         if(funds.Rank<6)ImGui.TextColored(SupplyOrange,"Expert Delivery needs Sergeant Second Class.");
-        ImGui.TextWrapped("Auto Ventures only turns in verified rewards from the last 24 hours. Companion selects Hide Gear Set Items and rechecks saved sets before each delivery.");
+        ImGui.TextWrapped("Verified rewards stay tracked until processed. Moving gear yourself or adding a duplicate can end verification. Saved gear sets stay protected.");
         ImGui.TextWrapped("Protect keeps an item out of delivery, sales and reward storage. Organizer destinations alone do not reserve it.");
         if(ImGui.TreeNode("Permissions for this character"))
         {
@@ -952,6 +952,6 @@ public sealed partial class Plugin
         }
         ImGui.EndDisabled();
         MarketHelp("Use near a glamour dresser. Organizer checks live storage first, uses the Armoire where possible and spends prisms for missing dresser items. Existing storage filters apply.");
-        ImGui.TextWrapped(gearRouting?gearStatus:"First copies protected · open the dresser to refresh this character’s 24-hour check.");
+        ImGui.TextWrapped(gearRouting?gearStatus:"First copies protected · refresh this character’s dresser check every 24 hours. Reward receipts have no time limit.");
     }
 }

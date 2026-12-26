@@ -34,6 +34,10 @@ public sealed partial class Plugin
         public int Equipped,Starters,Posted,TurnedIn,TokensBought,Stored;
         public WardrobeVisit? Wardrobe;
         public bool WardrobeChecked;
+        public DateTimeOffset SteeringSince;
+        public bool CleanupWalk=>Stage==VStage.Wardrobe && Wardrobe is {OwnsStorage:false,Door:0,Shard:false} ||
+            (Request.Action==SupplyAction.Cleanup || CleanupDue) &&
+            (Stage==VStage.Walk || Stage==VStage.Supplies && Visit is {Phase:SupplyPhase.Reach,Shard:false});
         public readonly HashSet<SupplyStamp> SaleHolds=[];
         public bool CleanupDue,CleanupSpace,PendingDelivery;
         public VenturePosting? Posting;
@@ -99,6 +103,7 @@ public sealed partial class Plugin
         public void Go(VStage stage,DateTimeOffset now,int seconds=30)
         {
             PriceCheck=null;
+            SteeringSince=default;
             Stage=stage;Started=now;Deadline=now.AddSeconds(seconds);Next=now.AddMilliseconds(350);
             TutorialPages.Clear();
             if(stage is VStage.Walk or VStage.Gear or VStage.Supplies)
@@ -458,6 +463,33 @@ public sealed partial class Plugin
              o.Name.TextValue.Equals("Summoning Bell",StringComparison.OrdinalIgnoreCase)||o.Name.TextValue=="リテイナーベル"))
             .OrderByDescending(o=>o.IsTargetable).ThenBy(o=>Vector3.DistanceSquared(pos,o.Position)).FirstOrDefault();
     }
+    // Only the walk can be steered. Never extend a pending door confirmation,
+    // item operation or vendor dialog, or take control of a separate trip.
+    private bool YieldCleanupWalk(VRun run,DateTimeOffset now)
+    {
+        if(!run.CleanupWalk || !Player.IsLoaded || run.Owner!=Player.ContentId)return false;
+        if(questMovementPause.Observe(now,!FollowStopTextEntryActive() && FollowMovementKeysHeld()))
+        {
+            if(run.SteeringSince==default)
+            {
+                run.SteeringSince=now;
+                if(run.Walking){StopIndependentWalk("Manual guidance during gear cleanup");run.Walking=false;}
+                VentureNote(run.Target.Name,$"Gear cleanup · {run.Stage} paused for manual movement");
+            }
+            ventureStatus="Gear cleanup paused for your movement · release to continue";
+            return true;
+        }
+        if(run.SteeringSince==default)return false;
+        var pause=now-run.SteeringSince;
+        run.SteeringSince=default;
+        run.Deadline+=pause;
+        run.Started+=pause;
+        if(run.Wardrobe is {} wardrobe)wardrobe.Missing=default;
+        run.MarketApproach=null;
+        VentureNote(run.Target.Name,$"Gear cleanup · resuming {run.Stage} from your position after {pause.TotalSeconds:F1}s");
+        return false;
+    }
+
     private unsafe void TickVentureRoute(VRun run,DateTimeOffset now)
     {
         run.Next=now.AddMilliseconds(300);
@@ -476,6 +508,7 @@ public sealed partial class Plugin
         if(run.Request.Joint && fleetTour==null){StopVentures("Fleet stopped.");return;}
         // The quest runner owns its dialogs, combat handoff and per-step timeouts.
         if(run.Stage==VStage.Unlock){TickVentureUnlock(run,now);return;}
+        if(YieldCleanupWalk(run,now))return;
         if(now>run.Deadline)
         {
             if(run.Equipment is {} visit)
@@ -525,6 +558,7 @@ public sealed partial class Plugin
         if(run.Owner!=Player.ContentId){StopVentures("Character changed outside the run.",true);return;}
         if(run.Stage==VStage.Wardrobe)
         {
+            if(!RewardInventoryReady(now))return;
             if(current.Id!=target.Id || Player.HomeWorld.RowId!=Player.CurrentWorld.RowId || VS.Review.Contains(current.Id))
             {StopVentures("Storage context changed · gear kept",true);return;}
             TickVentureWardrobe(run,now);return;
@@ -670,6 +704,8 @@ public sealed partial class Plugin
                 if(run.Request.Action==SupplyAction.Cleanup && (VS.Review.Contains(target.Id) ||
                     Player.HomeWorld.RowId!=Player.CurrentWorld.RowId))
                 {StopVentures("Review pending actions and return home before cleanup");return;}
+                if(!RewardInventoryReady(now) || !VentureInventorySettled() || SupplySlots()==null)
+                {ventureStatus=target.Name+" · waiting for inventory before cleanup";return;}
                 if(open && run.Request.Action==SupplyAction.Cleanup && !run.Supplied)
                 {CloseSellerAddon("RetainerList");return;}
                 if(!open && !run.WardrobeChecked && BeginVentureWardrobe(run,now))return;

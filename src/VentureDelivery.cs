@@ -1,3 +1,4 @@
+using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
@@ -44,11 +45,18 @@ public sealed partial class Plugin
     private ulong rewardInventoryOwner;
     private DateTimeOffset rewardInventoryNext;
 
+    private bool RewardInventoryReady(DateTimeOffset now)=>Player.IsLoaded && Player.ContentId!=0 &&
+        character==Player.ContentId && (now>=characterReadyAt || Conditions[ConditionFlag.OccupiedSummoningBell]) &&
+        !Conditions[ConditionFlag.BetweenAreas] && !Conditions[ConditionFlag.BetweenAreas51] &&
+        !Conditions[ConditionFlag.LoggingOut] && now>=navigationArrivalReadyAt;
+
     private void CheckRecordedRewards(DateTimeOffset now)
     {
-        if(VS.Loot.Count==0 || Player.ContentId==0 || ventureRun?.Posting?.Phase is PostPhase.Open or PostPhase.Cancel)return;
+        if(VS.Loot.Count==0 || !RewardInventoryReady(now) ||
+            ventureRun?.Posting?.Phase is PostPhase.Open or PostPhase.Cancel)return;
         int revision=System.Threading.Volatile.Read(ref workshopInventoryRevision);
         if(rewardInventoryOwner==Player.ContentId && revision==rewardInventoryRevision && now<rewardInventoryNext)return;
+        if(!VentureInventorySettled())return;
         rewardInventoryOwner=Player.ContentId;
         rewardInventoryRevision=revision;
         rewardInventoryNext=now.AddSeconds(5);
@@ -60,7 +68,7 @@ public sealed partial class Plugin
     private void RefreshReceipts(List<SupplyStamp> loot,Dictionary<(int Bag,int Slot),uint> live,long now)
     {
         // Hold the original receipt while the single authorized Armoury move settles.
-        // TransferConfirmed will either relocate it or leave it to expire normally.
+        // TransferConfirmed relocates it. An unconfirmed move is rechecked on the next stable scan.
         if(ventureRun?.Posting?.Phase==PostPhase.Move)return;
         if(!VentureReceiptPolicy.Reconcile(loot,live,now))return;
         ventureDirty=true;
@@ -76,7 +84,7 @@ public sealed partial class Plugin
 
     private void CheckRewardHistory(DateTimeOffset now)
     {
-        if(now<rewardPoll)return;
+        if(now<rewardPoll || !RewardInventoryReady(now) || !VentureInventorySettled())return;
         rewardPoll=now.AddSeconds(3);
         if(CurrentSharedCharacter() is not {} c || Player.ContentId==0 ||
             c.ContentId!=Player.ContentId.ToString() || Player.HomeWorld.RowId!=Player.CurrentWorld.RowId)return;
@@ -93,10 +101,10 @@ public sealed partial class Plugin
             ventureDirty=true;
             foreach(var reward in pending.Task.Result)
             {
-                if(reward.At<stamp-86400 || live.GetValueOrDefault((reward.Bag,reward.Slot))!=reward.Item ||
+                if(reward.At<stamp-VentureReceiptPolicy.RecoverySeconds || live.GetValueOrDefault((reward.Bag,reward.Slot))!=reward.Item ||
                     live.Values.Count(x=>x==reward.Item)!=1)continue;
                 if(!VS.Loot.TryGetValue(cid,out var loot))VS.Loot[cid]=loot=[];
-                if(loot.Any(s=>s.Item==reward.Item && s.At>=reward.At-1))continue;
+                if(loot.Any(s=>s.Item==reward.Item && (!s.Retired || s.At>=reward.At-1)))continue;
                 loot.RemoveAll(s=>s.Item==reward.Item);
                 loot.Add(reward);
                 RewardAvailable(cid);
@@ -108,7 +116,7 @@ public sealed partial class Plugin
         rewardPoll=now.AddSeconds(15);
         long through=VS.RewardHistoryThrough.GetValueOrDefault(cid);
         if(!ventureBook.History.Any(h=>h.Character==c.Name && h.Item!=0 && h.Quantity==1 && h.At>through &&
-            h.At>=stamp-86400 && h.At<=stamp-15 && VS.Loot.GetValueOrDefault(cid)?.Any(s=>s.Item==h.Item && s.At>=h.At-1)!=true &&
+            h.At>=stamp-VentureReceiptPolicy.RecoverySeconds && h.At<=stamp-15 && VS.Loot.GetValueOrDefault(cid)?.Any(s=>s.Item==h.Item && (!s.Retired || s.At>=h.At-1))!=true &&
             DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(h.Item) is {} item &&
             item.EquipSlotCategory.RowId!=0))return;
         if(SupplySlots() is not {} slots)return;
@@ -166,6 +174,8 @@ public sealed partial class Plugin
     private unsafe List<SupplyPiece> SupplyPreview(string cid)
     {
         var pieces=new List<SupplyPiece>();
+        var time=DateTimeOffset.UtcNow;
+        if(!RewardInventoryReady(time))return pieces;
         var cfg=SupplyFor(cid);
         var ids=SupplySlots();
         var sets=SupplyGearSets();
@@ -175,14 +185,13 @@ public sealed partial class Plugin
         var rewards=VS.Loot.GetValueOrDefault(cid);
         var protection=GearProtections();
         var saved=config.OrganizerDresserSnapshots.GetValueOrDefault(Player.ContentId);
-        var time=DateTimeOffset.UtcNow;
         long now=time.ToUnixTimeSeconds();
-        if(rewards is {Count:>0})RefreshReceipts(rewards,ids,now);
+        if(rewards is {Count:>0} && VentureInventorySettled())RefreshReceipts(rewards,ids,now);
         foreach(var (location,id) in ids)
         {
             if(id==0 || sets?.Contains(id)==true)continue;
             var (bag,index)=location;
-            var stamp=rewards?.FirstOrDefault(x=>!x.Retired && x.Item==id && x.Bag==bag && x.Slot==index && x.At>=now-86400 && x.At<=now);
+            var stamp=rewards?.FirstOrDefault(x=>VentureReceiptPolicy.Matches(x,id,bag,index,now));
             if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item ||
                 item.EquipSlotCategory.RowId==0)continue;
             var slot=InventoryManager.Instance()->GetInventoryContainer((InventoryType)bag)->GetInventorySlot(index);

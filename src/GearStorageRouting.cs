@@ -222,6 +222,17 @@ public sealed partial class Plugin
                 gearRechecks++;gearDeadline=now.AddSeconds(30);
                 StorageTrace("gear","recheck",gearCopy?.Item??0,gearStatus);
             }
+            if(gearPhase==0 && gearInteractAt==default && !gearLookupOwned && !gearMoveOwned &&
+                ventureStorageSelection!=null && ventureRun?.Wardrobe is {OwnsStorage:true} visit &&
+                questMovementPause.Observe(now,!FollowStopTextEntryActive() && FollowMovementKeysHeld()))
+            {
+                // No item or interaction has been submitted. Let the route find
+                // the dresser again from the player's chosen position.
+                StopGearStorage("Rechecking the dresser after manual movement");
+                visit.OwnsStorage=false;
+                visit.Missing=default;
+                return;
+            }
             if(FollowMovementKeysHeld())throw new InvalidOperationException("Stopped by your movement input.");
             var inventory=InventoryManager.Instance();if(inventory==null)return;
             if(gearPhase!=3)foreach(var operation in inventory->PendingOperations)if(!operation.IsEmpty){gearStatus="Waiting for inventory operation · "+(gearCopy is {} waiting?SearchItemName(waiting.Item):"storage")+" · recheck "+gearRechecks+"/2";return;}
@@ -305,6 +316,10 @@ public sealed partial class Plugin
                 var receipt=$"item={gearItem}; held={held}; destinationPresent={present}; confirmationSent={gearConfirmationSent}";
                 if(gearReceiptStatus!=receipt){gearReceiptStatus=receipt;StorageTrace("gear","receipt observation",gearItem,receipt);}
                 if(!GearStoragePolicy.DeliveryConfirmed(held==0,present)){gearStatus="Waiting for "+gearDestination+" receipt · "+SearchItemName(gearItem)+" · recheck "+gearRechecks+"/2";return;}
+                if(ventureStorageSelection?.GetValueOrDefault(gearItem) is {} stored &&
+                    CurrentSharedCharacter() is {} owner && owner.ContentId==gearCharacter.ToString() &&
+                    VS.Loot.TryGetValue(owner.Id,out var receipts) && VentureReceiptPolicy.Retire(receipts,stored))
+                {ventureDirty=true;previewRefresh=0;}
                 StorageTrace("gear","confirmed",gearItem,gearDestination.ToString());gearKnownDresser.Add(gearItem);gearStored++;gearCopy=null;GearPhase(4,$"{gearStored} stored · delivering batch");
             }
         }catch(Exception e){StopGearStorage("Stopped: "+e.Message);Log.Warning(e,"Gear storage route stopped");}

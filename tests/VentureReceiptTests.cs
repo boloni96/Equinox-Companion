@@ -161,6 +161,7 @@ internal static class VentureReceiptTests
         var legacy=JsonSerializer.Deserialize<SupplyStamp>("""{"Item":123,"Bag":3208,"Slot":6,"At":12,"Quick":true}""")!;
         Check(!legacy.Retired && VentureReceiptPolicy.RewardRetainer(legacy with{At=at},"Example",[receipt])=="Helper" &&
             VentureReceiptPolicy.RewardRetainer(legacy with{At=at},"Other",[receipt])=="","restore labels only for matching history");
+        CheckLongLivedRewards(tracked,approved,inventory);
         var trackedList=new List<SupplyStamp>{tracked};
         Check(!VentureReceiptPolicy.Reconcile(trackedList,inventory,at+1),"unchanged reward stays valid");
         Check(VentureReceiptPolicy.Reconcile(trackedList,[],at+2) && trackedList.Single().Retired &&
@@ -171,10 +172,10 @@ internal static class VentureReceiptTests
             trackedList.Single().Retired && !(approved with{Receipt=trackedList[0]}).Automatic,
             "a duplicate from another source retires the old receipt");
         Check(VentureReceiptPolicy.Reconcile(trackedList,inventory,at+86401) && trackedList.Count==0,
-            "retired records expire after the original window");
+            "retired markers can be pruned once history reconstruction closes");
         Console.WriteLine("PASS venture source isolation, retainer labels, invalidated receipts and hand-in rechecks");
         Check(Recover([first,added,later],at).Length==0 && Recover([first,added,later],0,86401).Length==0,
-            "one check per return and original 24 hour expiry");
+            "only recent unverified returns may be reconstructed from logs");
         Check(Recover([first,Snapshot(15,Tab(true))]).Length==0 && Recover([added,later]).Length==0 &&
             Recover([first,Snapshot(4,Tab(true),"8")]).Length==0 && Recover([first,Snapshot(3,Tab(true,7,true))]).Length==0,
             "reject late item, missing before image, wrong owner and bound item");
@@ -204,6 +205,53 @@ internal static class VentureReceiptTests
         Console.WriteLine("PASS verified Armoury history, stale reward exclusions and retry from a later vendor report");
         CheckCancellation();
         Console.WriteLine("PASS automatic vendor receipts, protected Armoury rewards and Expert Delivery filter");
+    }
+
+    private static void CheckLongLivedRewards(SupplyStamp stamp,SupplyPiece gear,
+        Dictionary<(int Bag,int Slot),uint> inventory)
+    {
+        var bag=new SupplyStamp(789,0,2,stamp.At-5,false,"Miner");
+        var original=new VentureSupplies();
+        original.Loot["owner"]=[stamp,bag];
+        var state=JsonSerializer.Deserialize<VentureSupplies>(JsonSerializer.Serialize(original.Copy()))!;
+        var pending=state.Loot["owner"];
+        var slots=new Dictionary<(int Bag,int Slot),uint>(inventory){[(0,2)]=789};
+        long later=stamp.At+90*86400;
+        foreach(long time in new[]{stamp.At+86400,stamp.At+86401,stamp.At+7*86400,later})
+        {
+            Check(!VentureReceiptPolicy.Reconcile(pending,slots,time) &&
+                VentureReceiptPolicy.Matches(pending.Single(x=>x.Item==123),123,3208,6,time) &&
+                VentureReceiptPolicy.Matches(pending.Single(x=>x.Item==789),789,0,2,time),
+                "loaded bag and Armoury receipts survive idle days without reward history");
+        }
+        var old=gear with{Receipt=pending.Single(x=>x.Item==123)};
+        var protectedGear=old with{Block="Keep first copy",StoreReward=true};
+        var sale=old with{Market=true,PriceCandidate=true,Block="Above market ceiling"};
+        var settings=new SupplySettings(ArmouryRewards:true,SaleLimit:25000);
+        Check(!protectedGear.Automatic && VentureRewardPolicy.InRun(protectedGear,[gear]) &&
+            !VentureRewardPolicy.Candidate(protectedGear,settings) && VentureRewardPolicy.Candidate(sale,settings) &&
+            old.Automatic && gear.Approves(old),"a long wait preserves the drop and still requires live safety checks");
+        Check(!VentureReceiptPolicy.Matches(stamp,123,3208,7,later) &&
+            !VentureReceiptPolicy.Matches(stamp,123,0,6,later) &&
+            !VentureReceiptPolicy.Matches(stamp,123,3208,6,stamp.At-1) &&
+            !VentureReceiptPolicy.Matches(stamp with{At=0},123,3208,6,later),
+            "invalid times and foreign slots never qualify");
+        Check(!VentureReceiptPolicy.Retire(pending,old with{Receipt=stamp with{At=later}}) &&
+            VentureReceiptPolicy.Retire(pending,protectedGear) && !VentureReceiptPolicy.Retire(pending,protectedGear) &&
+            !VentureReceiptPolicy.Matches(pending[0],123,3208,6,later) && original.Loot["owner"][0]==stamp,
+            "only the selected storage receipt can be consumed, once");
+        Check(VentureReceiptPolicy.Reconcile(pending,slots,later) && pending.Single()==bag,
+            "a replacement cannot inherit a processed receipt");
+        foreach(var change in new Dictionary<(int Bag,int Slot),uint>[]{
+            new(),new(){[(0,3)]=789},new(){[(0,2)]=456},new(){[(0,2)]=789,[(1,4)]=789}})
+        {
+            var check=new List<SupplyStamp>{bag};
+            Check(VentureReceiptPolicy.Reconcile(check,change,later) &&
+                !check.Any(r=>!r.Retired),"old missing, moved, replaced or duplicated gear loses approval");
+            VentureReceiptPolicy.Reconcile(check,slots,later+1);
+            Check(!check.Any(r=>!r.Retired),"no approval from a reused slot");
+        }
+        Console.WriteLine("PASS persistent venture rewards, storage receipts and old gear protection");
     }
 
     private static void CheckCancellation()

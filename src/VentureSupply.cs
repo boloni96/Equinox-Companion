@@ -84,7 +84,8 @@ public sealed partial class Plugin
             retry=supplyRetry.GetValueOrDefault(cid),emptyCheck=supplyEmpty.Contains(cid),
             candidates=preview.Count(p=>p.Automatic),
             blocks=preview.Where(p=>p.Block!="").GroupBy(p=>p.Block).ToDictionary(g=>g.Key,g=>g.Count()),
-            rewards=(VS.Loot.GetValueOrDefault(cid)??[]).Where(s=>s.At>=SupplyNow-86400).TakeLast(30)
+            pendingRewards=VS.Loot.GetValueOrDefault(cid)?.Count(s=>!s.Retired)??0,
+            rewards=(VS.Loot.GetValueOrDefault(cid)??[]).Where(s=>!s.Retired || s.At>=SupplyNow-VentureReceiptPolicy.RecoverySeconds)
                 .Select(s=>new{s.Item,s.At,s.Bag,s.Slot,s.Quick,s.Retainer,s.Retired,
                     reason=s.Retired?"No longer tracked":preview.FirstOrDefault(p=>p.Receipt==s)?.Block??"Gear set or unavailable"}).ToArray(),
             otherReceiptChecks=receiptReasons.Take(30).Select(entry=>new{

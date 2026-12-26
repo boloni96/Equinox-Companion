@@ -363,11 +363,27 @@ internal static class VentureReceiptPolicy
         }
         return found;
     }
-    // Keep invalidated receipts until their original expiry. The history reader
-    // must never restore an old reward after it has been replaced or delivered.
+    // Only reconstruction from logs has a time limit. An observed reward keeps
+    // its original identity across saves, even after the logs have rolled over.
+    internal const long RecoverySeconds=24*60*60;
+    internal static bool Matches(SupplyStamp stamp,uint id,int bag,int slot,long now)=>
+        !stamp.Retired && stamp.At>0 && stamp.At<=now && id!=0 && stamp.Item==id &&
+        stamp.Bag==bag && stamp.Slot==slot;
+
+    internal static bool Retire(List<SupplyStamp> receipts,SupplyPiece piece)
+    {
+        if(!piece.Verified)return false;
+        int index=receipts.IndexOf(piece.Receipt!);
+        if(index<0)return false;
+        receipts[index]=receipts[index] with{Retired=true};
+        return true;
+    }
+
+    // Block history from resurrecting a removed or ambiguous copy while the
+    // matching return can still be recovered. Never follow an inferred move.
     internal static bool Reconcile(List<SupplyStamp> receipts,Dictionary<(int Bag,int Slot),uint> live,long now)
     {
-        bool changed=receipts.RemoveAll(s=>s.At<now-86400)>0;
+        bool changed=receipts.RemoveAll(s=>s.Retired && s.At<now-RecoverySeconds)>0;
         if(!receipts.Any(s=>!s.Retired))return changed;
         var seen=new HashSet<uint>();
         var duplicates=new HashSet<uint>();
@@ -376,8 +392,8 @@ internal static class VentureReceiptPolicy
         for(int i=0;i<receipts.Count;i++)
         {
             var r=receipts[i];
-            if(r.Retired || r.At<=now && r.Item!=0 && !duplicates.Contains(r.Item) &&
-               live.GetValueOrDefault((r.Bag,r.Slot))==r.Item)continue;
+            if(r.Retired || !duplicates.Contains(r.Item) &&
+               Matches(r,live.GetValueOrDefault((r.Bag,r.Slot)),r.Bag,r.Slot,now))continue;
             receipts[i]=r with{Retired=true};
             changed=true;
         }
@@ -449,11 +465,11 @@ internal static class VentureReceiptPolicy
     {
         if(string.IsNullOrEmpty(owner) || string.IsNullOrEmpty(name))return [];
         var returns=history.Where(x=>x.Character==name && x.Quantity==1 && x.Item>0 &&
-            x.At>through && x.At>=now-86400 && x.At<=now-15).GroupBy(x=>x.Item).ToArray();
+            x.At>through && x.At>=now-RecoverySeconds && x.At<=now-15).GroupBy(x=>x.Item).ToArray();
         var result=new List<SupplyStamp>();
         if(returns.Length==0)return [];
         var snapshots=observations.Where(e=>e.Kind=="storage.observed" && e.Actor.ContentId==owner &&
-            e.Actor.Name==name && e.Storage!=null && e.At.ToUnixTimeSeconds()>=now-88500 &&
+            e.Actor.Name==name && e.Storage!=null && e.At.ToUnixTimeSeconds()>=now-RecoverySeconds-2100 &&
             e.At.ToUnixTimeSeconds()<=now).ToLookup(e=>e.Storage!.Key);
         foreach(var group in returns)
         {

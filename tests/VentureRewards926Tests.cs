@@ -12,6 +12,11 @@ internal static class VentureRewards926Tests
             checks++;
         }
         var now=DateTimeOffset.UtcNow;
+        var movement=new QuestMovementPause();
+        Check(!movement.Observe(now,false) && movement.Observe(now,true) &&
+            movement.Observe(now.AddMilliseconds(300),false) && movement.Observe(now.AddMilliseconds(330),true) &&
+            movement.Observe(now.AddMilliseconds(829),false) && !movement.Observe(now.AddMilliseconds(830),false),
+            "brief releases do not restart the cleanup walk between movement inputs");
         var cfg=new SupplySettings(Enabled:true,Buy:true,Deliver:true,SaleLimit:25000,ArmouryRewards:true);
         var high=new SupplyForecast(10,80,1,0);
         Check(!cfg.ListRewards && cfg.KeepAppearances,"safe defaults");

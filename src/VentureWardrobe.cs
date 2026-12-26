@@ -43,7 +43,7 @@ public sealed partial class Plugin
         }
         run.Wardrobe=new(funds.Company,ready);
         run.Go(VStage.Wardrobe,now,300);
-        ventureStatus=run.Target.Name+" · "+(local?"Checking nearby dresser":"Visiting "+route!.Name);
+        VentureNote(run.Target.Name,$"Checking {ready.Length} verified rewards · "+(local?"nearby dresser":route!.Name));
         return true;
     }
 
@@ -71,9 +71,20 @@ public sealed partial class Plugin
             previewRefresh=0;
             run.Go(VStage.Prepare,now,150);
         }
+        var company=SupplyFunds().Company;
+        if(company==0 && v.Company!=0 && !v.OwnsStorage)
+        {ventureStatus="Waiting for Grand Company data after travel";return;}
         if(!cfg.KeepAppearances || run.Request.Action!=SupplyAction.Cleanup && (!cfg.Enabled || !cfg.StoreRewards) ||
-            !config.EnableRetriever || SupplyFunds().Company!=v.Company || FollowMovementKeysHeld())
-        {StopVentures("Storage stopped · character, movement or permissions changed",true);return;}
+            !config.EnableRetriever || company!=v.Company)
+        {StopVentures("Storage stopped · company or permissions changed",true);return;}
+        // The player can finish the approach and use the door themselves.
+        // Drop the old city's route before looking for objects in the new zone.
+        if(run.Walking && independentTerritory!=zone)
+        {
+            StopIndependentWalk("Barracks area changed");
+            run.Walking=false;
+            v.Missing=default;
+        }
         if(v.OwnsStorage)
         {
             ventureStatus=run.Target.Name+" · "+gearStatus;
@@ -116,7 +127,7 @@ public sealed partial class Plugin
             {
                 if(now-v.Asked>TimeSpan.FromSeconds(30))
                 {StopVentures("Barracks door unconfirmed · check the game window",true);return;}
-                if(v.Confirmed)return;
+                if(v.Confirmed || FollowMovementKeysHeld())return;
                 var prompt=(AddonSelectYesno*)SellerAddon("SelectYesno");
                 if(prompt==null || prompt->PromptText==null || prompt->YesButton==null || !prompt->YesButton->IsEnabled)return;
                 string expected=v.Leaving?
@@ -144,6 +155,7 @@ public sealed partial class Plugin
                 return;
             }
             if(run.Walking){StopIndependentWalk("At the Glamour Dresser");run.Walking=false;return;}
+            if(!VentureInventorySettled() || SupplySlots()==null)return;
             var ready=SupplyPreview(cid).Where(p=>p.StoreReward && VentureRewardPolicy.InRun(p,v.Rewards)).ToArray();
             if(ready.Length>0)
             {
@@ -152,6 +164,7 @@ public sealed partial class Plugin
                     StartGearStorage(ready.Select(p=>p.Id),false,RetrievalQuality.NqOnly,respectPlan:true);
                     ventureStorageSelection=ready.ToDictionary(p=>p.Id);
                     v.OwnsStorage=true;
+                    VentureNote(run.Target.Name,$"At the Glamour Dresser · checking storage for {ready.Length} rewards");
                     return;
                 }
                 catch(InvalidOperationException e){VentureNote(run.Target.Name,"Appearance kept · "+e.Message);}
