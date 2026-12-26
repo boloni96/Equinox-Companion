@@ -142,6 +142,9 @@ internal sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,SupplyS
     // Only set after every non-price check has passed. A price lookup is never approval.
     internal bool PriceCandidate {get;init;}
     internal bool StoreReward {get;init;}
+    internal GearStorageDestination OtherStorage {get;init;}
+    internal bool CanStoreOther=>Receipt==null && Id!=0 && Slot>=0 && Bag is (>=0 and <=3 or >=3200 and <=3500) &&
+        OtherStorage is GearStorageDestination.Armoire or GearStorageDestination.Dresser;
     internal bool SameDrop(SupplyPiece live)=>Id==live.Id && Bag==live.Bag && Slot==live.Slot && Receipt==live.Receipt;
     public bool Approves(SupplyPiece live)=>Block=="" && live.Block=="" && SameDrop(live);
 }

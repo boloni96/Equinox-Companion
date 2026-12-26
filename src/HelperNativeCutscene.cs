@@ -82,7 +82,7 @@ public sealed partial class Plugin
             helperNextAction=now.AddMilliseconds(450);return;
         }
         if(helperNativeSkipAction==a.Id)return;
-        if(HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon)||FollowStopTextEntryActive())return;
+        if(HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon)||WaitingOnTextEntry(now,ChatWait.HelperScene))return;
         if(BeginHelperNativeEscape(a,now))helperQuestStatus="Companion is waiting for the game's cutscene skip prompt.";
     }
 }

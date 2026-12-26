@@ -27,7 +27,7 @@ public sealed partial class Plugin
         }
         if(a.Scene.Length==0||HelperScene()!=a.Scene||!HelperInCutscene())return;
         if(helperTextAdvanceAction!=a.Id){
-            if(HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon)&&!TryHelperSkipMenu(out _,out _,out _)||FollowStopTextEntryActive())return;
+            if(HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon)&&!TryHelperSkipMenu(out _,out _,out _)||WaitingOnTextEntry(now,ChatWait.HelperScene))return;
             if(!StartHelperTextAdvance(a,now))return;
         }
         if(!helperTextAdvanceOwned)return;

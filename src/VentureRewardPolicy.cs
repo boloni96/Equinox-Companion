@@ -48,6 +48,11 @@ internal static class VentureRewardPolicy
         _=>null
     };
 
+    // Manual storage is independent of delivery rarity, prices and first-copy automation.
+    // Never substitute a different slot, a receipt, or a different destination.
+    internal static bool OtherStorageMatch(SupplyPiece live,SupplyPiece[]? captured)=>
+        live.CanStoreOther && captured?.Any(p=>p.CanStoreOther && p.OtherStorage==live.OtherStorage && p.SameDrop(live))==true;
+
     internal static bool InRun(SupplyPiece piece,SupplyPiece[]? captured)=>
         piece.Verified && (captured==null || captured.Any(p=>p.Verified && p.SameDrop(piece)));
 
@@ -167,6 +172,13 @@ internal static class VentureRewardPolicy
 
     internal static bool SameStock(MarketStock[] before,MarketStock[] after)=>
         before.Length==after.Length && before.All(old=>after.Any(x=>old.SamePricingItem(x) && x.Price==old.Price));
+
+    internal static bool ListingConfirmed(MarketStock[] before,MarketStock[]? observed,MarketStock[] reopened,
+        SupplyPiece sent,int price,Dictionary<(int Bag,int Slot),uint> inventory)=>
+        observed!=null && sent.Verified && sent.Bag is >=0 and <=3 &&
+        inventory.TryGetValue((sent.Bag,sent.Slot),out var source) && source==0 && !inventory.ContainsValue(sent.Id) &&
+        Posted(before,observed,sent.Id,price,true) && SameStock(observed,reopened) &&
+        Posted(before,reopened,sent.Id,price,true);
 
     internal static bool Posted(MarketStock[] before,MarketStock[] after,uint item,int price,bool sourceGone)=>
         sourceGone && item>0 && price>0 && before.Length<20 && after.Length==before.Length+1 &&

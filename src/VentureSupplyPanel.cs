@@ -13,6 +13,8 @@ public sealed partial class Plugin
     private bool unlockRescueAttacks=true,unlockRainOfDeath=true;
     private PreparationDraft prepDraft=new();
     private readonly HashSet<SupplyPiece> supplySelection=[];
+    private readonly HashSet<(uint Id,int Bag,int Slot,GearStorageDestination Destination)> otherStorage=[];
+    private static (uint,int,int,GearStorageDestination) StorageKey(SupplyPiece p)=>(p.Id,p.Bag,p.Slot,p.OtherStorage);
     private int supplySource;
     private List<SupplyPiece> supplyView=[];
     private string supplyPageOwner="",supplyAccount="",supplyFilter="";
@@ -21,7 +23,7 @@ public sealed partial class Plugin
     private long previewRefresh;
     private void ClearSupplyView()
     {
-        supplyDisplay.Clear();prepMembers.Clear();unlockMembers.Clear();prepDraft=new();supplySelection.Clear();supplyView.Clear();
+        supplyDisplay.Clear();prepMembers.Clear();unlockMembers.Clear();prepDraft=new();supplySelection.Clear();otherStorage.Clear();supplyView.Clear();
         supplyPageOwner=supplyFilter=supplyAccount="";
         supplyMissingRetainers=false;
         starterOwner="";starterQuote.Clear();supplyApproved=[];ventureMarket.Cancel(clear:true);previewRefresh=0;
@@ -781,11 +783,12 @@ public sealed partial class Plugin
     }
     private void RefreshSupplyPreview(string cid)
     {
-        if(supplyPageOwner!=cid){previewRefresh=0;supplySelection.Clear();supplyPageOwner=cid;supplyView.Clear();supplySource=0;}
+        if(supplyPageOwner!=cid){previewRefresh=0;supplySelection.Clear();otherStorage.Clear();supplyPageOwner=cid;supplyView.Clear();supplySource=0;}
         if(VenturePostingActive || Environment.TickCount64<previewRefresh)return;
         supplyView=SupplyPreview(cid);
         previewRefresh=Environment.TickCount64+1500;
         supplySelection.RemoveWhere(p=>p.Block!="" || !supplyView.Contains(p));
+        if(otherStorage.Count>0)otherStorage.IntersectWith(supplyView.Where(p=>p.CanStoreOther).Select(StorageKey));
     }
     private void DrawExpertDelivery(SharedPerson person,SharedCharacter c)
     {
@@ -796,6 +799,11 @@ public sealed partial class Plugin
         if(funds.Rank<6)ImGui.TextColored(SupplyOrange,"Expert Delivery needs Sergeant Second Class.");
         ImGui.TextWrapped("Verified rewards stay tracked until processed. Moving gear yourself or adding a duplicate can end verification. Saved gear sets stay protected.");
         ImGui.TextWrapped("Protect keeps an item out of delivery, sales and reward storage. Organizer destinations alone do not reserve it.");
+        if(!cfg.KeepAppearances)
+        {
+            ImGui.TextWrapped("First copies can be sold or delivered. Use Protect for relics and keepsakes.");
+            MarketHelp("There is no separate relic filter. Auto cleanup only handles verified venture rewards. Gear sets, duplicates, HQ, dye, materia, glamour, spiritbond and item exclusions still apply.");
+        }
         if(ImGui.TreeNode("Permissions for this character"))
         {
             if(!VS.Custom.ContainsKey(c.Id))
@@ -809,31 +817,38 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(VentureBusy);
         DrawSupplyReview(c);
         RefreshSupplyPreview(c.Id);
-        var rewards=supplyView.Where(p=>p.Verified && (cfg.Deliver && p.Automatic || cfg.KeepAppearances && p.StoreReward ||
-            VentureRewardPolicy.Candidate(p,cfg))).ToArray();
-        bool buyOnly=rewards.Length==0 && !VentureBusy && cfg.Enabled && cfg.Buy && funds.Company!=0 &&
-            VSnapshot(c.Id) is {} roster && (DisplayForecast(c.Id,roster) with{Tokens=VentureTokens()})
-                .RestockBatch(cfg,funds.Balance,SupplyToday(c.Id))>0;
-        var action=buyOnly?"Restock Ventures":VentureRewardPolicy.CleanupLabel(cfg,config.Seller.Enabled);
-        ImGui.BeginDisabled(rewards.Length==0 && !buyOnly || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
-        if(ImGui.Button($"{action} · {rewards.Length} verified###ventureCleanup"))
-            RequestVentures(person,[c],action:SupplyAction.Cleanup,batch:rewards);
-        ImGui.EndDisabled();
-        MarketHelp("Only this character’s verified venture gear, regardless of the displayed source.\n"+
-            (cfg.KeepAppearances?"Store first copies in the Armoire or Glamour Dresser. May use travel and glamour prisms. Missing appearances stay protected.\n":
-                "Keep first copy is off. Eligible first copies can be sold or delivered.\n")+
-            "Check home prices, compare uncertain or valuable gear at a retainer and post above the ceiling using Seller rules. Manual cleanup can post with auto-post off.\n"+
-            "Turn in eligible gear with delivery permission. Marketable gear needs a verified low home price. Deliveries are permanent.\n"+
-            (cfg.Enabled && cfg.Buy?$"Afterward, buy below {cfg.Restock}h toward {cfg.Target}h. Keep {cfg.KeepSeals:N0} seals and respect batch and daily limits.":"Venture purchases are disabled."));
         if(VentureCombo("Source",ref supplySource,["Verified venture gear","Other gear · all bags"],205))
         {
-            supplySelection.Clear();
+            supplySelection.Clear();otherStorage.Clear();
             supplyApproved=[];
         }
         bool other=supplySource==1;
         var view=supplyView.Where(p=>other?!p.Verified:p.Verified).ToArray();
-        if(other)ImGui.TextWrapped($"Manual only · inventory {(cfg.BagGear?"on":"preview")} · Armoury Chest {(cfg.ManualArmoury?"on":"preview")}. Select individual pieces to deliver. No automatic sales.");
-        else if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
+        if(other)
+        {
+            ImGui.TextWrapped($"Manual only · GC delivery from inventory {(cfg.BagGear?"on":"off")} · Armoury Chest {(cfg.ManualArmoury?"on":"off")}. Storage and price checks are separate. No automatic sales.");
+            DrawOtherStorage(person,c,view);
+        }
+        else
+        {
+            var rewards=supplyView.Where(p=>p.Verified && (cfg.Deliver && p.Automatic || cfg.KeepAppearances && p.StoreReward ||
+                VentureRewardPolicy.Candidate(p,cfg))).ToArray();
+            bool buyOnly=rewards.Length==0 && !VentureBusy && cfg.Enabled && cfg.Buy && funds.Company!=0 &&
+                VSnapshot(c.Id) is {} roster && (DisplayForecast(c.Id,roster) with{Tokens=VentureTokens()})
+                    .RestockBatch(cfg,funds.Balance,SupplyToday(c.Id))>0;
+            var action=buyOnly?"Restock Ventures":VentureRewardPolicy.CleanupLabel(cfg,config.Seller.Enabled);
+            ImGui.BeginDisabled(rewards.Length==0 && !buyOnly || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
+            if(ImGui.Button($"{action} · {rewards.Length} verified###ventureCleanup"))
+                RequestVentures(person,[c],action:SupplyAction.Cleanup,batch:rewards);
+            ImGui.EndDisabled();
+            MarketHelp("Only this character’s verified venture gear, regardless of the displayed source.\n"+
+                (cfg.KeepAppearances?"Store first copies in the Armoire or Glamour Dresser. May use travel and glamour prisms. Missing appearances stay protected.\n":
+                    "Keep first copy is off. Eligible first copies can be sold or delivered.\n")+
+                "Check home prices, compare uncertain or valuable gear at a retainer and post above the ceiling using Seller rules. Manual cleanup can post with auto-post off.\n"+
+                "Turn in eligible gear with delivery permission. Marketable gear needs a verified low home price. Deliveries are permanent.\n"+
+                (cfg.Enabled && cfg.Buy?$"Afterward, buy below {cfg.Restock}h toward {cfg.Target}h. Keep {cfg.KeepSeals:N0} seals and respect batch and daily limits.":"Venture purchases are disabled."));
+            if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
+        }
         ImGui.BeginDisabled(VS.Review.Contains(c.Id) || !cfg.Enabled || !cfg.Buy || funds.Company==0);
         if(ImGui.SmallButton("Restock to target"))RequestVentures(person,[c],action:SupplyAction.Restock);
         ImGui.EndDisabled();
@@ -880,7 +895,7 @@ public sealed partial class Plugin
                 if(missing.Length>0)ventureMarket.Begin(Player.ContentId,home,missing,now);
             }
             ImGui.BeginDisabled(ventureMarket.Pending!=null || now<ventureMarket.Next);
-            if(ImGui.SmallButton("Check home market"))
+            if(ImGui.SmallButton(other?$"Check all home prices ({market.DistinctBy(p=>p.Id).Count()})":"Check home market"))
                 ventureMarket.Begin(Player.ContentId,home,market,now);
             ImGui.EndDisabled();
             MarketHelp("Refresh prices for the displayed items. This does not change delivery permissions.");
@@ -899,7 +914,10 @@ public sealed partial class Plugin
             ImGui.PushID(p.Bag*100+p.Slot);
             bool select=supplySelection.Contains(p);
             ImGui.BeginDisabled(p.Block!="");
-            if(ImGui.Checkbox("##include",ref select)){if(select)supplySelection.Add(p);else supplySelection.Remove(p);}
+            if(ImGui.Checkbox(other?"Deliver":"##include",ref select)){
+                if(select){otherStorage.Remove(StorageKey(p));supplySelection.Add(p);}
+                else supplySelection.Remove(p);
+            }
             ImGui.EndDisabled();ImGui.SameLine();
             if(ImGui.SmallButton("Protect")){VS.Protect.Add(p.Id);ventureDirty=true;previewRefresh=0;}
             if(!other && VentureRewardPolicy.CanCompare(p,cfg,ventureMarket,Player.HomeWorld.RowId,DateTimeOffset.UtcNow))
@@ -922,7 +940,31 @@ public sealed partial class Plugin
                 string ask=price.Asking is long gil?$"{gil:N0}":"—";
                 ImGui.TextDisabled($"Home market · median {price.Median:N0} · lowest {ask} gil · {price.Sales} sales");
             }
-            if(other)ImGui.TextDisabled((p.Bag>3?((FFXIVClientStructs.FFXIV.Client.Game.InventoryType)p.Bag).ToString().Replace("Armory","Armoury · "):$"Bag {p.Bag+1}")+$" · slot {p.Slot+1}");
+            if(other)
+            {
+                if(p.CanStoreOther)
+                {
+                    bool store=otherStorage.Contains(StorageKey(p));
+                    if(ImGui.Checkbox(p.OtherStorage==GearStorageDestination.Armoire?"Armoire":"Dresser",ref store))
+                    {
+                        if(store){supplySelection.Remove(p);otherStorage.Add(StorageKey(p));}
+                        else otherStorage.Remove(StorageKey(p));
+                    }
+                    ImGui.SameLine();
+                }
+                if(p.Market)
+                {
+                    var now=DateTimeOffset.UtcNow;
+                    ImGui.BeginDisabled(ventureMarket.Pending!=null || now<ventureMarket.Next);
+                    if(ImGui.SmallButton("Price"))ventureMarket.Begin(Player.ContentId,Player.HomeWorld.RowId,[p],now);
+                    ImGui.EndDisabled();
+                    MarketHelp("Refresh this item’s home-world price. No sale or delivery.");
+                    ImGui.SameLine();
+                    if(ImGui.SmallButton("Where Is Cheap"))OpenMarketItem(p.Id);
+                    ImGui.SameLine();
+                }
+                ImGui.TextDisabled((p.Bag>3?((FFXIVClientStructs.FFXIV.Client.Game.InventoryType)p.Bag).ToString().Replace("Armory","Armoury · "):$"Bag {p.Bag+1}")+$" · slot {p.Slot+1}");
+            }
             if(p.Receipt is {} r)
             {
                 string retainer=VentureReceiptPolicy.RewardRetainer(r,c.Name,ventureBook.History);
@@ -937,7 +979,54 @@ public sealed partial class Plugin
     private SupplyPiece[] supplyApproved=[];
     private Dictionary<uint,SupplyPiece>? ventureStorageSelection;
     private bool VentureStorageMatch(SupplyPiece p)=>CurrentSharedCharacter() is {} c && !VS.Review.Contains(c.Id) &&
-        SupplyPreview(c.Id).Any(x=>x.Verified && x.StoreReward && p.SameDrop(x));
+        SupplyPreview(c.Id).Any(x=>ventureRun?.Request.Action==SupplyAction.StoreOther?
+            VentureRewardPolicy.OtherStorageMatch(x,[p]):x.Verified && x.StoreReward && p.SameDrop(x));
+
+    private void DrawOtherStorage(SharedPerson person,SharedCharacter c,SupplyPiece[] view)
+    {
+        void Select(GearStorageDestination destination,string label)
+        {
+            int count=view.Count(p=>p.CanStoreOther && p.OtherStorage==destination);
+            ImGui.BeginDisabled(count==0);
+            if(ImGui.SmallButton($"{label} ({count})"))
+                foreach(var p in view.Where(p=>p.CanStoreOther && p.OtherStorage==destination))
+                {
+                    supplySelection.Remove(p);
+                    otherStorage.Add(StorageKey(p));
+                }
+            ImGui.EndDisabled();
+        }
+        Select(GearStorageDestination.Armoire,"Select Armoire");
+        SameLineIfFits(190);
+        Select(GearStorageDestination.Dresser,"Select dresser");
+        SameLineIfFits(120);
+        if(ImGui.SmallButton("Clear storage"))otherStorage.Clear();
+        var chosen=view.Where(p=>p.CanStoreOther && otherStorage.Contains(StorageKey(p))).ToArray();
+        string hold=!config.EnableRetriever?"Enable Organizer for storage.":
+            Player.HomeWorld.RowId!=Player.CurrentWorld.RowId?"Return home for storage.":
+            VS.Review.Contains(c.Id)?"Review pending actions before storage.":"";
+        ImGui.BeginDisabled(chosen.Length==0 || hold!="" || gearRouting || armoireRunning || sellerRun.Running);
+        if(ImGui.SmallButton($"Store selected ({chosen.Length})###storeOther"))
+            ImGui.OpenPopup("Store selected gear");
+        if(ImGui.BeginPopup("Store selected gear"))
+        {
+            int cabinet=chosen.Count(p=>p.OtherStorage==GearStorageDestination.Armoire);
+            ImGui.Text($"Armoire · {cabinet}     Glamour Dresser · {chosen.Length-cabinet}");
+            ImGui.TextWrapped("Visit storage and add missing copies only? This may use teleport fees and glamour prisms. Dresser storage binds gear. No posting or GC delivery.");
+            if(ImGui.Button("Store gear"))
+            {
+                RequestVentures(person,[c],action:SupplyAction.StoreOther,batch:chosen);
+                otherStorage.Clear();
+                ImGui.CloseCurrentPopup();
+            }
+            ImGui.SameLine();
+            if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+        }
+        ImGui.EndDisabled();
+        if(hold!="")ImGui.TextColored(SupplyOrange,hold);
+        else ImGui.TextWrapped("Choose Armoire or Dresser beside each piece. Duplicate, damaged or protected pieces stay put. Organizer filters, space and existing copies are checked on arrival.");
+    }
 
     private void DrawRewardActions(SharedCharacter c,SupplySettings cfg,SupplyPiece[] view)
     {

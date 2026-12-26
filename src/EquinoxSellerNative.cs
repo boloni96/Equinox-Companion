@@ -447,7 +447,8 @@ public sealed partial class Plugin
             if(!Player.IsLoaded){manualEditor=null;sellerInventoryRetainer=0;marketPurchase=null;ReleaseSellerLocks();RestoreMarketHighlights();return;}
             RememberMarketOrder();
             var rm=RetainerManager.Instance();var active=rm==null?0:rm->LastSelectedRetainerId;
-            if(ReadSellerStock(active) is {} stock)RememberMarketStock(active,stock,now);
+            if(ventureRun?.Posting?.Phase!=PostPhase.Receipt && ReadSellerStock(active) is {} stock)
+                RememberMarketStock(active,stock,now);
             RememberMarketVisit(active,now);
             // The adventure owns the AutoRetainer pause while it approaches and opens the bell.
             if(!sellerRun.Running && !VenturePostingActive && retainerAdventure?.BellPause != true)UpdateManualSeller(active,now);

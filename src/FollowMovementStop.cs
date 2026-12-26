@@ -53,7 +53,7 @@ public sealed partial class Plugin
         followStopHadText=textActive;
         if(nativeFollowRequested&&TryNativeFollowStop(now))return;
         if(now>=followNativePulseUntil)EndNativeFollowStop();
-        if(nativeFollowRequested&&FollowStopTextEntryActive()){
+        if(nativeFollowRequested&&WaitingOnTextEntry(now,ChatWait.FollowStop)){
             
             if(now>=followStopNext){followStopNext=now.AddSeconds(30);TravelDiagnostic("Stop queued; close text input to finish stopping.");}
             return;

@@ -24,12 +24,14 @@ public sealed partial class Plugin
         string cid=run.Target.Id;
         var cfg=SupplyFor(cid);
         bool manual=run.Request.Action==SupplyAction.Cleanup;
-        if(!VentureRewardPolicy.StoreFirst(cfg,manual) || !manual && ventureCleanupRetry.GetValueOrDefault(cid)>now ||
+        bool other=run.Request.Action==SupplyAction.StoreOther;
+        if(!other && (!VentureRewardPolicy.StoreFirst(cfg,manual) || !manual && ventureCleanupRetry.GetValueOrDefault(cid)>now) ||
             VS.Review.Contains(cid) ||
             Player.HomeWorld.RowId!=Player.CurrentWorld.RowId)return false;
-        var ready=SupplyPreview(cid).Where(p=>p.StoreReward && VentureRewardPolicy.InRun(p,run.Request.Batch)).ToArray();
+        var ready=SupplyPreview(cid).Where(p=>other?VentureRewardPolicy.OtherStorageMatch(p,run.Request.Batch):
+            p.StoreReward && VentureRewardPolicy.InRun(p,run.Request.Batch)).ToArray();
         if(ready.Length==0)return false;
-        ventureCleanupRetry[cid]=now.AddMinutes(20);
+        if(!other)ventureCleanupRetry[cid]=now.AddMinutes(20);
         var funds=SupplyFunds();
         bool local=GearObject(false)!=null;
         var route=VentureRewardPolicy.Barracks(funds.Company);
@@ -38,12 +40,12 @@ public sealed partial class Plugin
                 !QuestManager.IsQuestComplete(route.Quest))?"unlock your squadron barracks or start near a dresser":"";
         if(why!="")
         {
-            VentureNote(run.Target.Name,$"Keeping {ready.Length} unverified or missing appearances · "+why);
+            VentureNote(run.Target.Name,$"Keeping {ready.Length} pieces · "+why);
             return false;
         }
         run.Wardrobe=new(funds.Company,ready);
         run.Go(VStage.Wardrobe,now,300);
-        VentureNote(run.Target.Name,$"Checking {ready.Length} verified rewards · "+(local?"nearby dresser":route!.Name));
+        VentureNote(run.Target.Name,$"Checking {ready.Length} selected pieces · "+(local?"nearby dresser":route!.Name));
         return true;
     }
 
@@ -74,7 +76,8 @@ public sealed partial class Plugin
         var company=SupplyFunds().Company;
         if(company==0 && v.Company!=0 && !v.OwnsStorage)
         {ventureStatus="Waiting for Grand Company data after travel";return;}
-        if(!VentureRewardPolicy.StoreFirst(cfg,run.Request.Action==SupplyAction.Cleanup) ||
+        bool other=run.Request.Action==SupplyAction.StoreOther;
+        if(!other && !VentureRewardPolicy.StoreFirst(cfg,run.Request.Action==SupplyAction.Cleanup) ||
             !config.EnableRetriever || company!=v.Company)
         {StopVentures("Storage stopped · company or permissions changed",true);return;}
         // The player can finish the approach and use the door themselves.
@@ -156,7 +159,8 @@ public sealed partial class Plugin
             }
             if(run.Walking){StopIndependentWalk("At the Glamour Dresser");run.Walking=false;return;}
             if(!VentureInventorySettled() || SupplySlots()==null)return;
-            var ready=SupplyPreview(cid).Where(p=>p.StoreReward && VentureRewardPolicy.InRun(p,v.Rewards)).ToArray();
+            var ready=SupplyPreview(cid).Where(p=>other?VentureRewardPolicy.OtherStorageMatch(p,v.Rewards):
+                p.StoreReward && VentureRewardPolicy.InRun(p,v.Rewards)).ToArray();
             if(ready.Length>0)
             {
                 try
@@ -164,7 +168,7 @@ public sealed partial class Plugin
                     StartGearStorage(ready.Select(p=>p.Id),false,RetrievalQuality.NqOnly,respectPlan:true);
                     ventureStorageSelection=ready.ToDictionary(p=>p.Id);
                     v.OwnsStorage=true;
-                    VentureNote(run.Target.Name,$"At the Glamour Dresser · checking storage for {ready.Length} rewards");
+                    VentureNote(run.Target.Name,$"At the Glamour Dresser · checking storage for {ready.Length} pieces");
                     return;
                 }
                 catch(InvalidOperationException e){VentureNote(run.Target.Name,"Appearance kept · "+e.Message);}

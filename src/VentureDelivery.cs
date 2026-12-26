@@ -69,7 +69,7 @@ public sealed partial class Plugin
     {
         // Hold the original receipt while the single authorized Armoury move settles.
         // TransferConfirmed relocates it. An unconfirmed move is rechecked on the next stable scan.
-        if(ventureRun?.Posting?.Phase==PostPhase.Move)return;
+        if(ventureRun?.Posting?.Phase is PostPhase.Move or PostPhase.Receipt)return;
         if(!VentureReceiptPolicy.Reconcile(loot,live,now))return;
         ventureDirty=true;
         previewRefresh=0;
@@ -208,9 +208,13 @@ public sealed partial class Plugin
                 protection.DeliveryExclusion(id,OrganizeCategory(id),listing:sellable) is {} exclusion?exclusion:
                 counts[id]!=1?"Duplicate copies":
                 item.IsCollectable?"Collectible":
-                !PlainPiece(slot)?"HQ, worn, dyed, melded or special":
-                !VentureReceiptPolicy.EligibleSource(cfg,bag,stamp!=null)?
-                    (stamp!=null?"Armoury rewards off":bag>3?"Manual Armoury delivery off":"Manual inventory delivery off"):"";
+                !PlainPiece(slot)?"HQ, worn, dyed, melded or special":"";
+            var other=GearStorageDestination.Skip;
+            if(reason=="" && stamp==null && bag is (>=0 and <=3 or >=3200 and <=3500) &&
+                slot->Condition>=30000 && GearStorageItemAllowed(id))
+                other=armoireRows!.ContainsKey(id)?GearStorageDestination.Armoire:GearStorageDestination.Dresser;
+            if(reason=="" && !VentureReceiptPolicy.EligibleSource(cfg,bag,stamp!=null))
+                reason=stamp!=null?"Armoury rewards off":bag>3?"Manual Armoury delivery off":"Manual inventory delivery off";
             bool store=false;
             if(reason=="" && cfg.KeepAppearances && GearStorageItemAllowed(id))
             {
@@ -225,7 +229,7 @@ public sealed partial class Plugin
             if(market)reason=ventureMarket.Block(Player.HomeWorld.RowId,id,cfg.SaleLimit,time);
             if(reason=="" && !deliveryRarity)reason="Rarity · no Expert Delivery";
             if(reason=="" && config.Seller.MinimumPrices.ContainsKey(id))reason="Seller minimum price";
-            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){PriceCandidate=market,StoreReward=store});
+            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){PriceCandidate=market,StoreReward=store,OtherStorage=other});
         }
         return pieces;
     }

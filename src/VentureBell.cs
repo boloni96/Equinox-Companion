@@ -194,7 +194,8 @@ public sealed partial class Plugin
     }
     private unsafe void TickVentureBell(VRun run,DateTimeOffset now)
     {
-        if(!Conditions[ConditionFlag.OccupiedSummoningBell] || Client.TerritoryType!=run.Territory ||
+        bool staging=run.Stage==VStage.Posting && run.Posting?.Phase is PostPhase.Stage or PostPhase.Move or PostPhase.ReopenBell;
+        if(!staging && !Conditions[ConditionFlag.OccupiedSummoningBell] || Client.TerritoryType!=run.Territory ||
             Player.CurrentWorld.RowId!=Player.HomeWorld.RowId || sellerRun.Running || organizeRunning || retainerGilRunning ||
             chestRunning || retrievalRun.Running || TraderRunning)
         {StopVentures("Bell or inventory context changed.",true);return;}

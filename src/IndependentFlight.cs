@@ -161,7 +161,7 @@ public sealed partial class Plugin
                 if(Conditions[ConditionFlag.InFlight])flightPhase="plan";
                 independentWalkStatus="Flight paused for your movement · resumes when released";return;
             }
-            if(HelperInCutscene()||IndependentMovementWindow()||FollowStopTextEntryActive()||Conditions[ConditionFlag.OccupiedInEvent]||Conditions[ConditionFlag.OccupiedInQuestEvent]||Conditions[ConditionFlag.Casting]){flightProgressAt=now;independentWalkStatus="Flight waiting for the game";return;}
+            if(HelperInCutscene()||IndependentMovementWindow()||Conditions[ConditionFlag.OccupiedInEvent]||Conditions[ConditionFlag.OccupiedInQuestEvent]||Conditions[ConditionFlag.Casting]||WaitingOnTextEntry(now,ChatWait.Flight)){flightProgressAt=now;independentWalkStatus="Flight waiting for the game";return;}
             var self=Objects.LocalPlayer;if(self==null)return;
             var action=ActionManager.Instance();if(action==null)return;
             if(flightPhase=="mount"){

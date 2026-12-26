@@ -1,3 +1,5 @@
+using Dalamud.Game.ClientState.Conditions;
+using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
@@ -7,7 +9,8 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum PostPhase { Price, Select, Market, Stock, Move, Staged, Open, Compare, Reference, Apply, Cancel, Receipt, Close }
+    private enum PostPhase { Price, Select, Stage, Move, ReopenBell, Market, Stock, Open, Compare, Reference, Apply, Cancel, Receipt, Close }
+    private enum ListingReceipt { Observe, Dismiss, Recall, Reopen, Verify }
     private sealed class VenturePosting(SellerPort port,VentureMarket.Check quote)
     {
         public readonly SellerPort Port=port;
@@ -16,6 +19,11 @@ public sealed partial class Plugin
         public readonly HashSet<ulong> Visited=[];
         public SellerRetainerRef Retainer=new(0,"");
         public MarketStock[] Stock=[];
+        public MarketStock[]? Observed;
+        public ListingReceipt Receipt;
+        public readonly Dictionary<SupplyStamp,SupplyPiece> Staged=[];
+        public readonly HashSet<SupplyStamp> Attempted=[];
+        public DateTimeOffset StableSince;
         public SupplyPiece? Piece;
         public (int Bag,int Slot) To;
         public Dictionary<(int Bag,int Slot),uint>? Before;
@@ -228,6 +236,64 @@ public sealed partial class Plugin
             manualEditor=null;sellerComparison.Clear();
             Step(PostPhase.Select);return;
         }
+        if(v.Phase==PostPhase.ReopenBell)
+        {
+            if(!Conditions[ConditionFlag.OccupiedSummoningBell] || SellerAddon("RetainerList")==null)return;
+            Step(PostPhase.Select);return;
+        }
+        // Inventory moves while a retainer is summoned can be rolled back on
+        // the next server refresh. Stage verified pieces outside the bell.
+        if(v.Phase is PostPhase.Stage or PostPhase.Move)
+        {
+            if(Conditions[ConditionFlag.OccupiedSummoningBell] || SellerAddon("RetainerList")!=null ||
+               SellerAddon("RetainerSellList")!=null || SellerAddon("RetainerSell")!=null ||
+               WorkflowWait(now)!=null || !RewardInventoryReady(now) || !VentureInventorySettled())
+            {v.StableSince=default;return;}
+            if(run.Bell==0 || Objects.LocalPlayer is not {} self || VentureBell(self.Position,run.Bell) is not {} bell ||
+               !TargetWithinInteractionRange(bell) || !bell.IsTargetable || run.Port==null || !run.Port.Prepare())return;
+            if(SupplySlots() is not {} slots)return;
+            if(v.Phase==PostPhase.Stage)
+            {
+                var empty=slots.FirstOrDefault(x=>x.Key.Bag is >=0 and <=3 && x.Value==0);
+                if(slots.TryGetValue(empty.Key,out var value) && value==0)
+                {
+                    var preview=SupplyPreview(cid);
+                    foreach(var candidate in v.Queue)
+                    {
+                        if(candidate.Bag<=3 || !v.Attempted.Add(candidate.Receipt!))continue;
+                        var held=preview.FirstOrDefault(candidate.SameDrop);
+                        if(held==null || !VentureRewardPolicy.CanInspect(held,candidate,cfg,ventureMarket,v.Quote,run.Owner,home,now))continue;
+                        v.Piece=held;v.Before=slots;v.To=empty.Key;v.StableSince=default;
+                        Step(PostPhase.Move);
+                        InventoryManager.Instance()->MoveItemSlot((InventoryType)held.Bag,(ushort)held.Slot,
+                            (InventoryType)v.To.Bag,(ushort)v.To.Slot);
+                        return;
+                    }
+                }
+                Step(PostPhase.ReopenBell);
+                TargetSystem.Instance()->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)bell.Address,false);
+                return;
+            }
+            var originalPiece=v.Piece!;
+            if(!VentureRewardPolicy.TransferConfirmed(originalPiece,v.To,v.Before!,slots))
+            {v.StableSince=default;return;}
+            if(v.StableSince==default){v.StableSince=now;return;}
+            if(now-v.StableSince<TimeSpan.FromSeconds(1.5))return;
+            var loot=VS.Loot.GetValueOrDefault(cid);
+            int index=loot?.IndexOf(originalPiece.Receipt!)??-1;
+            if(index<0){StopVentures("Armoury receipt changed. Check bags before retrying.",true);return;}
+            var relocated=originalPiece.Receipt! with{Bag=v.To.Bag,Slot=v.To.Slot};
+            loot![index]=relocated;
+            v.Piece=originalPiece with{Bag=v.To.Bag,Slot=v.To.Slot,Receipt=relocated};
+            VentureRewardPolicy.MoveSelection(run.Request.Batch,originalPiece,v.Piece);
+            run.CheckedForSale.Add(relocated);run.SaleHolds.Add(relocated);
+            v.Before=null;ventureDirty=true;previewRefresh=0;
+            VentureNote(run.Target.Name,$"Verified {SearchItemName(originalPiece.Id)} · Armoury → bag {v.To.Bag+1}, slot {v.To.Slot+1}");
+            SaveConfiguration();
+            v.Staged[originalPiece.Receipt!]=v.Piece;
+            v.Piece=null;
+            Step(PostPhase.Stage);return;
+        }
         run.Port??=new(this){Character=run.Owner,World=home};
         if(!run.Port.Prepare())return;
         if(!AcquireMarketBuddyLock()){StopVentures("Seller lock unavailable · "+sellerNotice,true);return;}
@@ -241,6 +307,15 @@ public sealed partial class Plugin
                 {
                     LogResult($"Kept {v.Queue.Count} reward(s) · no available retainer sale slots");
                     Finish();return;
+                }
+                if(VentureSpace()>0 && v.Queue.Any(p=>p.Bag>3 && !v.Attempted.Contains(p.Receipt!)))
+                {
+                    if(Objects.LocalPlayer is not {} player || VentureBell(player.Position,run.Bell) is not {} nearby ||
+                       !TargetWithinInteractionRange(nearby))
+                    {LogResult("Cannot verify the nearby bell · remaining gear kept");Finish();return;}
+                    run.Bell=nearby.GameObjectId;
+                    CloseSellerAddon("RetainerList");
+                    Step(PostPhase.Stage);return;
                 }
                 v.Visited.Add(seller.Id);
                 v.Retainer=seller;
@@ -260,6 +335,26 @@ public sealed partial class Plugin
             if(!v.Port.OpenMarket(id))return;
             Step(PostPhase.Stock);return;
         }
+        // An optimistic sale-list update is not a receipt. Dismiss and recall
+        // the same retainer, keeping the review lock until the second read.
+        if(v.Phase==PostPhase.Receipt)
+        {
+            ventureStatus=$"Verifying listing · {v.Retainer.Name} · {SearchItemName(v.Piece!.Id)} · {v.Receipt}";
+            switch(v.Receipt)
+            {
+                case ListingReceipt.Dismiss:
+                    if(SellerAddon("RetainerSell")!=null || !v.Port.CloseRetainer(id))return;
+                    sellerInventoryRetainer=0;
+                    v.Receipt=ListingReceipt.Recall;return;
+                case ListingReceipt.Recall:
+                    if(!v.Port.SelectRetainer(v.Retainer))return;
+                    v.Receipt=ListingReceipt.Reopen;return;
+                case ListingReceipt.Reopen:
+                    if(!v.Port.OpenMarket(id))return;
+                    sellerInventoryRetainer=0;
+                    v.Receipt=ListingReceipt.Verify;return;
+            }
+        }
         if(!SellerActive(id) || SellerAddon("RetainerSellList")==null)
         {
             StopVentures("Retainer or selling list changed · check the last item.",true);return;
@@ -270,8 +365,18 @@ public sealed partial class Plugin
                 ReadSellerStock(id) is not {} after || SupplySlots() is not {} live)return;
             var sent=v.Piece!;
             bool gone=live.TryGetValue((sent.Bag,sent.Slot),out uint source) && source==0 && !live.ContainsValue(sent.Id);
-            if(!VentureRewardPolicy.Posted(v.Stock,after,sent.Id,v.Price,gone))return;
-            if(VS.Loot.GetValueOrDefault(cid) is {} loot)RefreshReceipts(loot,live,SupplyNow);
+            if(v.Receipt==ListingReceipt.Observe)
+            {
+                if(!VentureRewardPolicy.Posted(v.Stock,after,sent.Id,v.Price,gone))return;
+                v.Observed=after;v.Receipt=ListingReceipt.Dismiss;
+                run.Deadline=now.AddSeconds(50);
+                return;
+            }
+            if(v.Receipt!=ListingReceipt.Verify ||
+                !VentureRewardPolicy.ListingConfirmed(v.Stock,v.Observed,after,sent,v.Price,live))return;
+            if(VS.Loot.GetValueOrDefault(cid) is not {} receipts || !VentureReceiptPolicy.Retire(receipts,sent))
+            {StopVentures("Listing receipt changed · verify the selling list before retrying",true);return;}
+            ventureDirty=true;previewRefresh=0;
             SupplyVerified(cid);
             SaveConfiguration();
             RememberMarketStock(id,after,now);
@@ -323,48 +428,28 @@ public sealed partial class Plugin
             if(SellerAddon("RetainerSell")!=null || SellerAddon("ItemSearchResult")!=null || SellerAddon("ItemSearchHistory")!=null)
             {StopVentures("Another sale editor opened. Check the current item.",true);return;}
             var expected=v.Queue.Peek();
-            var next=SupplyPreview(cid).FirstOrDefault(expected.SameDrop);
+            var location=v.Staged.GetValueOrDefault(expected.Receipt!,expected);
+            var next=SupplyPreview(cid).FirstOrDefault(location.SameDrop);
             if(next==null || !VentureRewardPolicy.CanInspect(next,expected,cfg,ventureMarket,v.Quote,run.Owner,home,now))
             {Skip("reward, protection or price changed");return;}
             v.Stock=current;v.Piece=next;v.Editor=0;v.Comparison=null;
             v.DeliveryPrice=null;v.Reference=null;v.Source="";
             if(next.Bag>3)
             {
-                var before=SupplySlots();
-                if(before==null)return;
-                var empty=before.FirstOrDefault(x=>x.Key.Bag is >=0 and <=3 && x.Value==0);
-                if(!before.TryGetValue(empty.Key,out uint found) || found!=0)
-                {Skip("free a bag slot to list from the Armoury Chest");return;}
-                v.Before=before;v.To=empty.Key;
-                Step(PostPhase.Move);
-                InventoryManager.Instance()->MoveItemSlot((InventoryType)next.Bag,(ushort)next.Slot,
-                    (InventoryType)v.To.Bag,(ushort)v.To.Slot);
-                return;
+                // A bag slot might have opened after a successful listing.
+                if(!v.Attempted.Contains(expected.Receipt!) && VentureSpace()>0)
+                {
+                    v.Piece=null;
+                    v.Visited.Remove(id);
+                    Step(PostPhase.Close);return;
+                }
+                Skip("no confirmed move into an ordinary bag");return;
             }
         }
-        if(v.Phase==PostPhase.Move)
-        {
-            if(!VentureInventorySettled() || SupplySlots() is not {} moved)return;
-            var originalPiece=v.Piece!;
-            if(!VentureRewardPolicy.TransferConfirmed(originalPiece,v.To,v.Before!,moved))return;
-            var loot=VS.Loot.GetValueOrDefault(cid);
-            int index=loot?.IndexOf(originalPiece.Receipt!)??-1;
-            if(index<0){StopVentures("Armoury receipt changed. Check bags before retrying.",true);return;}
-            var relocated=originalPiece.Receipt! with{Bag=v.To.Bag,Slot=v.To.Slot};
-            loot![index]=relocated;
-            v.Piece=originalPiece with{Bag=v.To.Bag,Slot=v.To.Slot,Receipt=relocated};
-            VentureRewardPolicy.MoveSelection(run.Request.Batch,originalPiece,v.Piece);
-            run.CheckedForSale.Add(relocated);run.SaleHolds.Add(relocated);
-            v.Before=null;ventureDirty=true;previewRefresh=0;
-            VentureNote(run.Target.Name,$"Verified {SearchItemName(originalPiece.Id)} · Armoury → bag {v.To.Bag+1}, slot {v.To.Slot+1}");
-            SaveConfiguration();
-            Step(PostPhase.Staged);return;
-        }
-
         var piece=v.Piece!;
         bool StillEligible()=>ReadyToList(id) && SupplyPreview(cid).Any(x=>piece.SameDrop(x) &&
             VentureRewardPolicy.CanInspect(x,v.Queue.Peek(),cfg,ventureMarket,v.Quote,run.Owner,home,now));
-        if(v.Phase is PostPhase.Staged or PostPhase.Stock)
+        if(v.Phase==PostPhase.Stock)
         {
             if(!VentureInventorySettled() || ReadSellerStock(id) is not {} rows)return;
             if(!StillEligible() || !VentureRewardPolicy.SameStock(v.Stock,rows))
@@ -468,6 +553,8 @@ public sealed partial class Plugin
         if(!SameRewardEditor(v,piece,price) || !StillEligible())
         {StopVentures("Price or item could not be verified. Nothing submitted.",true);return;}
         SupplyPending(cid,$"Venture listing · {SearchItemName(piece.Id)} · {price:N0} gil · {v.Retainer.Name}");
+        v.Receipt=ListingReceipt.Observe;
+        v.Observed=null;
         Step(PostPhase.Receipt);
         if(!SellerButton((AtkUnitBase*)edit,edit->Confirm,21))
         {

@@ -186,7 +186,7 @@ public sealed partial class Plugin
             if(window==0){keyboundDeadline=now.AddSeconds(2);keyboundStatus="Waiting for game input";return;}
             var focus=stage->GetFocus();var ownsFocus=editor.Active&&(focus==null||KeyboundContains(&input->UldManager,focus));
             var module=RaptureAtkModule.Instance();if(module==null)return;
-            if(!ownsFocus&&module->AtkModule.IsTextInputActive()){keyboundDeadline=now.AddSeconds(2);keyboundStatus="Paused: another text field has focus";return;}
+            if(!ownsFocus&&module->AtkModule.IsTextInputActive()){WaitingOnTextEntry(now,ChatWait.Keybound);keyboundDeadline=now.AddSeconds(2);keyboundStatus="Paused: another text field has focus";return;}
             // Hold throughout these casts, plus their landing animation. No keys,
             // including clearing or Enter, are sent while input is dangerous.
             var dangerName=keyboundDangerName??=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Action>().GetRowOrDefault(49529)?.Name.ExtractText()??"Cursed Gaze";

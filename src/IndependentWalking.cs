@@ -540,9 +540,11 @@ public sealed partial class Plugin
             }
             if(!independentRide && WaitForGroundDismount(now)){independentProgressAt=now;return;}
             // Chat consumes movement-bound letters: do not treat typing as a walk cancellation.
-            if(FollowStopTextEntryActive()){
+            if(FollowStopTextEntryActive() && (IndependentMovementWindow() || HelperInCutscene() ||
+                Conditions[ConditionFlag.OccupiedInEvent] || Conditions[ConditionFlag.OccupiedInQuestEvent] ||
+                Conditions[ConditionFlag.Casting] || WaitingOnTextEntry(now,ChatWait.Walk))){
                 independentEntranceForward?.Pause(now);
-                independentWalkStatus="Paused · close chat or text input to resume";
+                independentWalkStatus="Paused · waiting for chat or text entry";
                 independentInputBlock=independentWalkStatus;independentProgressAt=now;return;
             }
             if((AllowManualSteering || independentSearch!=null || independentUserPaused) && QuestManualMovementHeld(now)){

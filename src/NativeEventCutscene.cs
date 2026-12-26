@@ -56,7 +56,7 @@ public sealed partial class Plugin
             QuestSceneStatus("Quest scene · waiting for the open choice or confirmation");
             return dialogue();
         }
-        if(FollowStopTextEntryActive()){QuestSceneStatus("Quest cutscene · waiting for text entry to close");return true;}
+        if(WaitingOnTextEntry(now,ChatWait.QuestScene)){QuestSceneStatus("Quest cutscene · waiting for text entry to close");return true;}
         // A dialogue-only event can become skippable later without changing its scene ID.
         if(nativeEventSkipPulses>=3&&now-nativeEventSkipLastPulse>=TimeSpan.FromSeconds(12)&&
             (Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.WatchingCutscene]||

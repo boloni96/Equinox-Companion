@@ -66,7 +66,7 @@ public sealed partial class Plugin
             try{list->DispatchItemEvent(0,AtkEventType.ListItemClick);}finally{helperReplaying=false;}
             SceneStatus(departure ? "Skipping submarine departure cutscene" : "Skipping workshop production cutscene");RecordTravelPrompt("Workshop cutscene skipped",new{scene,project=workshopBefore?.ItemId});return true;
         }
-        if(workshopSkipConfirmed||!EventCutsceneRetry.Ready(workshopSkipPulses,now,workshopSkipLastPulse)||FollowStopTextEntryActive()||HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon))return true;
+        if(workshopSkipConfirmed||!EventCutsceneRetry.Ready(workshopSkipPulses,now,workshopSkipLastPulse)||HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon)||WaitingOnTextEntry(now,ChatWait.WorkshopScene))return true;
         try{
             helperEscapeDownHook??=Interop.HookFromAddress<FollowInputRead>(InputData.MemberFunctionPointers.IsInputIdDown,ReadHelperEscapeDown);
             helperEscapePressedHook??=Interop.HookFromAddress<FollowInputRead>(InputData.MemberFunctionPointers.IsInputIdPressed,ReadHelperEscapePressed);

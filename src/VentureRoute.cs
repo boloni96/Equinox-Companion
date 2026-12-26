@@ -10,7 +10,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Posting, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock, WaitFleet, Wardrobe }
-    private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery, Post, Cleanup }
+    private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery, Post, Cleanup, StoreOther }
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
         bool RescueAttacks=false,bool RainOfDeath=false,Dictionary<string,VentureStarterReview>? StarterReviews=null,
@@ -26,7 +26,7 @@ public sealed partial class Plugin
         public string Title=>Request.Unlock?"Unlock & prepare":Request.Action switch
         {
             SupplyAction.Scan=>"Retainer scan",SupplyAction.Prepare=>"Preparation",SupplyAction.Shop=>"Starter gear",
-            SupplyAction.Restock=>"Venture restock",SupplyAction.Delivery=>"Expert Delivery",SupplyAction.Post=>"Post venture reward",SupplyAction.Cleanup=>"Venture gear cleanup",_=>"Auto Ventures"
+            SupplyAction.Restock=>"Venture restock",SupplyAction.Delivery=>"Expert Delivery",SupplyAction.Post=>"Post venture reward",SupplyAction.Cleanup=>"Venture gear cleanup",SupplyAction.StoreOther=>"Store selected gear",_=>"Auto Ventures"
         };
         public VStage Stage;
         public DateTimeOffset Next,Deadline,Started;
@@ -37,7 +37,7 @@ public sealed partial class Plugin
         public DateTimeOffset SteeringSince;
         public RouteContext? SteeringRoute;
         public bool CleanupWalk=>Stage==VStage.Wardrobe && Wardrobe is {OwnsStorage:false,Door:0,Shard:false} ||
-            (Request.Action==SupplyAction.Cleanup || CleanupDue) &&
+            (Request.Action is SupplyAction.Cleanup or SupplyAction.StoreOther || CleanupDue) &&
             (Stage==VStage.Walk || Stage==VStage.Supplies && Visit is {Phase:SupplyPhase.Reach,Shard:false});
         public readonly HashSet<SupplyStamp> SaleHolds=[];
         public readonly Dictionary<SupplyStamp,VentureMarket.BellPrice> BellPrices=[];
@@ -246,6 +246,9 @@ public sealed partial class Plugin
         if(action==SupplyAction.Post && (postOnly==null || !postOnly.Verified || targets.Length!=1 || targets[0].Id!=current.Id))return;
         if(action==SupplyAction.Cleanup && (targets.Length!=1 || targets[0].Id!=current.Id || atBell || joint ||
             batch==null || batch.Any(p=>!p.Verified) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId))return;
+        if(action==SupplyAction.StoreOther && (targets.Length!=1 || targets[0].Id!=current.Id || atBell || joint || watch ||
+            batch is not {Length:>0} || batch.Any(p=>!p.CanStoreOther) || batch.DistinctBy(p=>p.Id).Count()!=batch.Length ||
+            Player.CurrentWorld.RowId!=Player.HomeWorld.RowId || VS.Review.Contains(current.Id)))return;
         var reviews=new Dictionary<string,VentureStarterReview>();
         var priorStarters=new Dictionary<string,int>();
         if(action==SupplyAction.Prepare)
@@ -618,7 +621,7 @@ public sealed partial class Plugin
             if(!run.Request.AtBell && WorkflowWait(now,true)!=null)return;
             // A manual cleanup is one character's single trip. Closing the
             // bell is a transition to the officer, not a character boundary.
-            var priority=run.Request.Joint || run.Request.AtBell || run.Request.Action==SupplyAction.Cleanup ?
+            var priority=run.Request.Joint || run.Request.AtBell || run.Request.Action is SupplyAction.Cleanup or SupplyAction.StoreOther ?
                 false : FleetPriorityState(now,false);
             bool checkSupply=current.Id==target.Id && !run.Request.Joint && !run.Request.AtBell &&
                 (run.Request.Action==SupplyAction.Cleanup && run.SupplyAfterPost ||
@@ -677,6 +680,7 @@ public sealed partial class Plugin
                 int total=run.Count+run.InitialSkipped;
                 var summary=run.Request.Action switch
                 {
+                    SupplyAction.StoreOther=>$"Gear · {run.Stored} stored · {Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored)} kept · see Activity",
                     SupplyAction.Cleanup=>$"Gear · {run.Stored} stored · {run.Posted} listed · {run.TurnedIn} delivered · "+
                         $"{Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored-run.TurnedIn-run.Posted)} kept · {run.TokensBought} Ventures bought",
                     SupplyAction.Post=>run.PostResult.Length>0?run.PostResult:"No reward posted · see Activity",
@@ -736,17 +740,20 @@ public sealed partial class Plugin
                 BeginVentureUnlock(run,now);return;
             }
             if(!run.Returning && !run.Request.Joint && !run.Request.AtBell &&
-                (run.Request.Action==SupplyAction.Cleanup || run.Request.Action==SupplyAction.Normal && run.CleanupDue))
+                (run.Request.Action is SupplyAction.Cleanup or SupplyAction.StoreOther || run.Request.Action==SupplyAction.Normal && run.CleanupDue))
             {
-                if(run.Request.Action==SupplyAction.Cleanup && (VS.Review.Contains(target.Id) ||
+                if(run.Request.Action is SupplyAction.Cleanup or SupplyAction.StoreOther && (VS.Review.Contains(target.Id) ||
                     Player.HomeWorld.RowId!=Player.CurrentWorld.RowId))
                 {StopVentures("Review pending actions and return home before cleanup");return;}
                 if(!RewardInventoryReady(now) || !VentureInventorySettled() || SupplySlots()==null)
                 {ventureStatus=target.Name+" · waiting for inventory before cleanup";return;}
-                if(open && run.Request.Action==SupplyAction.Cleanup && !run.Supplied)
+                if(open && run.Request.Action is (SupplyAction.Cleanup or SupplyAction.StoreOther) && !run.Supplied)
                 {CloseSellerAddon("RetainerList");return;}
+                if(run.Request.Action==SupplyAction.StoreOther && Conditions[ConditionFlag.OccupiedSummoningBell])return;
                 if(!open && !run.WardrobeChecked && BeginVentureWardrobe(run,now))return;
             }
+            // Storage only. Never enter the posting, turn-in or purchase paths.
+            if(run.Request.Action==SupplyAction.StoreOther){run.Go(VStage.Leave,now,40);return;}
             if(open && run.Request.Action is SupplyAction.Restock or SupplyAction.Delivery or SupplyAction.Shop)
             {StopVentures("Close the bell before starting a supply trip.");return;}
             if(!open && !run.Supplied && !run.Returning && run.Request.Action!=SupplyAction.Scan &&
