@@ -42,6 +42,7 @@ public sealed partial class Plugin
         SupplyPiece[]? selection=auto || cleanup?null:supplyApproved;
         IEnumerable<SupplyPiece> Preview()=>SupplyPreview(cid).Where(p=>
             (!cleanup || VentureRewardPolicy.InRun(p,run.Request.Batch)) &&
+            (!cleanup || !after || run.CleanupQuote!=null || p.Receipt!=null && run.BellPrices.ContainsKey(p.Receipt)) &&
             (p.Receipt==null || !run.SaleHolds.Contains(p.Receipt)));
         if(run.Request.Joint || run.Request.AtBell || mode is SupplyAction.Scan or SupplyAction.Prepare or SupplyAction.Post ||
             (auto && !run.PendingDelivery && supplyRetry.GetValueOrDefault(cid)>now))return false;
@@ -74,7 +75,7 @@ public sealed partial class Plugin
         // deliberately blocked until its exact home-world quote comes back.
         if(mayDeliver && cfg.SaleLimit>0 && run.PriceCheck==null){
             var market=VentureMarket.Candidates(Preview(),cfg.SaleLimit,selection);
-            run.PriceCheck=ventureMarket.Begin(Player.ContentId,Player.HomeWorld.RowId,market,now);
+            run.PriceCheck=ventureMarket.Begin(Player.ContentId,Player.HomeWorld.RowId,market,now,run.BellPrices);
             if(run.PriceCheck!=null)previewRefresh=0;
         }
         if(mayDeliver && run.PriceCheck is {Done:false} pending){
@@ -85,6 +86,15 @@ public sealed partial class Plugin
         run.PendingDelivery=false;
         var check=run.PriceCheck;
         run.PriceCheck=null;
+        // On manual cleanup, compare before the officer so a low live price
+        // can join the same delivery. With no staging space, free bags first.
+        if(cleanup && !after && mayDeliver && check is {Done:true,Aborted:false} && PostingBlock(cfg)=="" &&
+            Preview().Any(p=>(p.Bag<=3 || VentureSpace()>0) && check.Tracks(run.Owner,Player.HomeWorld.RowId,p) &&
+                VentureRewardPolicy.CanCompare(p,cfg,ventureMarket,Player.HomeWorld.RowId,now))){
+            run.CleanupQuote=check;
+            VentureNote(run.Target.Name,"Checking sale prices at a bell before Expert Delivery");
+            return false;
+        }
         SupplyPiece[] approved=mayDeliver?VentureMarket.Approve(Preview(),selection,
             check,Player.ContentId,Player.HomeWorld.RowId):[];
         if(check!=null){
@@ -117,6 +127,7 @@ public sealed partial class Plugin
         if(auto && deliver && canBuy && !tight)
             VentureNote(run.Target.Name,$"Recovery · checking {approved.Length} verified venture rewards before restocking · {balance:N0} seals, {cfg.KeepSeals:N0} protected");
         run.Supplied=true;
+        if(after)run.SupplyAfterPost=false;
         run.Visit=new(gc,after,deliver,f);
         if(deliver)run.Visit.Approved=approved;
         run.Visit.To(SupplyPhase.Reach,now);
@@ -136,7 +147,7 @@ public sealed partial class Plugin
         if(v.Forecast.Known && VentureTokens()>=v.Forecast.For(SupplyFor(cid).Resume) && VS.Recovering.Remove(cid))
             VentureNote(run.Target.Name,"Recovery complete · saved assignments restored");
         VentureNote(run.Target.Name,reason);
-        if(run.Request.Action==SupplyAction.Cleanup){run.Go(VStage.Prepare,now,120);return;}
+        if(run.Request.Action==SupplyAction.Cleanup && !v.After){run.Go(VStage.Prepare,now,120);return;}
         if(v.After || run.Request.Action!=SupplyAction.Normal || FleetPriority(now,false))run.Go(VStage.Leave,now,40);
         else run.Go(VStage.Prepare,now,120);
     }

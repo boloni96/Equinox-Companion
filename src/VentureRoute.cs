@@ -40,6 +40,9 @@ public sealed partial class Plugin
             (Request.Action==SupplyAction.Cleanup || CleanupDue) &&
             (Stage==VStage.Walk || Stage==VStage.Supplies && Visit is {Phase:SupplyPhase.Reach,Shard:false});
         public readonly HashSet<SupplyStamp> SaleHolds=[];
+        public readonly Dictionary<SupplyStamp,VentureMarket.BellPrice> BellPrices=[];
+        public VentureMarket.Check? CleanupQuote;
+        public bool SupplyAfterPost;
         public bool CleanupDue,CleanupSpace,PendingDelivery;
         public VenturePosting? Posting;
         public readonly HashSet<SupplyStamp> CheckedForSale=[];
@@ -613,8 +616,10 @@ public sealed partial class Plugin
             if(run.Request.AtBell && SellerAddon("RetainerList")==null && Conditions[ConditionFlag.OccupiedSummoningBell])return;
             if(!run.Request.AtBell && WorkflowWait(now,true)!=null)return;
             var priority=run.Request.Joint || run.Request.AtBell ? false : FleetPriorityState(now,false);
-            bool checkSupply=current.Id==target.Id && run.Done.Count>0 && (!run.Supplied || run.PendingDelivery) &&
-                !run.Request.Joint && !run.Request.AtBell && run.Request.Action==SupplyAction.Normal;
+            bool checkSupply=current.Id==target.Id && !run.Request.Joint && !run.Request.AtBell &&
+                (run.Request.Action==SupplyAction.Cleanup && run.SupplyAfterPost ||
+                 run.Request.Action==SupplyAction.Normal && (run.Done.Count>0 || run.BellPrices.Count>0) &&
+                 (!run.Supplied || run.PendingDelivery));
             var remaining=VentureBellPolicy.AfterBell(run.Stops.Count,run.RecheckGear);
             var next=VentureBellPolicy.NextCharacter(remaining,priority);
             if(checkSupply && priority==null && now-run.Started<TimeSpan.FromSeconds(15))
@@ -641,6 +646,7 @@ public sealed partial class Plugin
             run.StarterSample=null;
             run.Gear=new();
             run.CleanupDue=run.CleanupSpace=run.PendingDelivery=run.WardrobeChecked=false;run.CheckedForSale.Clear();run.SaleHolds.Clear();
+            run.CleanupQuote=null;run.SupplyAfterPost=false;run.BellPrices.Clear();
             run.Supplied=run.PublicBell=false;run.Forecast=null;run.Helpers.Clear();run.Original=null;
             run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
             if(next==VentureContinuation.Submarines)
@@ -748,7 +754,8 @@ public sealed partial class Plugin
                 var settings=SupplyFor(target.Id);
                 var reason=PostingBlock(settings);
                 if(reason!="" || !SupplyPreview(target.Id).Any(p=>VentureRewardPolicy.InRun(p,run.Request.Batch) &&
-                    VentureRewardPolicy.Candidate(p,settings) && !p.Automatic))
+                    !run.CheckedForSale.Contains(p.Receipt!) &&
+                    VentureRewardPolicy.CanCompare(p,settings,ventureMarket,Player.HomeWorld.RowId,now)))
                 {
                     if(reason!="")VentureNote(target.Name,"No listings · "+reason);
                     if(open)CloseSellerAddon("RetainerList");

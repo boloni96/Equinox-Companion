@@ -143,14 +143,21 @@ public sealed partial class Plugin
         var locked=config.WorkIndicatorLocked;if(ImGui.Checkbox("Lock position",ref locked)){config.WorkIndicatorLocked=locked;SaveConfiguration();}
         if(ImGui.Button(workIndicatorPreview?"Close preview":"Preview / move indicator"))workIndicatorPreview=!workIndicatorPreview;
         ImGui.SameLine();if(ImGui.Button("Reset position")){config.WorkIndicatorX=config.WorkIndicatorY=-1;SaveConfiguration();}
-        ImGui.TextWrapped("Hover for activity details. Drag the icon with the left mouse button. Right-click stops the routine shown. Confirmed progress is kept; an action already accepted by the game may finish. The indicator disappears when work ends. Preview is only for positioning and can be closed with right-click.");
+        ImGui.TextWrapped("GatherBuddy, Artisan and workshop estimates appear below the icon. Hover for activity details. Drag the icon with the left mouse button. Right-click stops the routine shown. Confirmed progress is kept; an action already accepted by the game may finish. The indicator disappears when work ends. Preview is only for positioning and can be closed with right-click.");
     }
     private void DrawWorkIndicator()
     {
         var work=CurrentIndicatorWork();
-        if(!workIndicatorPreview&&(!config.WorkIndicatorEnabled||work==null)){workIndicatorDragging=false;return;}
+        if(!workIndicatorPreview&&!config.WorkIndicatorEnabled){workIndicatorDragging=false;return;}
+        var timer=WorkshopIndicator();
+        if(!workIndicatorPreview&&work==null&&timer==null){workIndicatorDragging=false;return;}
         var preview=work==null&&workIndicatorPreview;
-        var viewport=ImGui.GetMainViewport();var size=Math.Clamp(config.WorkIndicatorSize,80,220);var bounds=new Vector2(size,size+ImGui.GetTextLineHeight()+7);
+        if(preview && timer==null)timer=("GBR · 124 left","~0h 12m","Example gathering estimate","After stock · 56 left");
+        var viewport=ImGui.GetMainViewport();var size=Math.Clamp(config.WorkIndicatorSize,80,220);
+        float line=ImGui.GetTextLineHeight()+2;
+        float activityHeight=size+line+5;
+        int rows=timer==null?0:timer.Value.Extra.Length==0?2:3;
+        var bounds=new Vector2(size,activityHeight+(rows>0?rows*line+3:0));
         var area=viewport.Size;var origin=viewport.Pos;
         var pos=new Vector2(config.WorkIndicatorX<0?(area.X-size)/2:config.WorkIndicatorX,config.WorkIndicatorY<0?35:config.WorkIndicatorY);
         pos=Vector2.Clamp(pos,Vector2.Zero,Vector2.Max(Vector2.Zero,area-bounds));
@@ -160,7 +167,8 @@ public sealed partial class Plugin
         if(ImGui.Begin("Goddess activity###EquinoxWorkIndicator",flags)){
             var top=ImGui.GetCursorScreenPos();ImGui.InvisibleButton("##activity",bounds);
             var hover=ImGui.IsItemHovered();
-            if(hover&&ImGui.IsMouseClicked(ImGuiMouseButton.Right)){
+            bool onTimer=timer!=null && ImGui.GetMousePos().Y>=top.Y+activityHeight;
+            if(hover&&!onTimer&&ImGui.IsMouseClicked(ImGuiMouseButton.Right)){
                 if(preview)workIndicatorPreview=false;
                 else {work?.Stop();workIndicatorPreview=false;}
                 workIndicatorDragging=false;
@@ -208,17 +216,33 @@ public sealed partial class Plugin
                 draw.AddText(font,fontSize,center-countSize/2,C(.9f,.98f,1,1),count);
             }
             // All activities share one compact caption; full status belongs in the tooltip.
-            var label=preview?"Preview":work?.Label??"";
+            var label=preview?"Preview":work?.Label??(workshopClockKind=="GBR"?"Gathering":workshopClockKind);
             var caption=label;
             while(caption.Length>1&&ImGui.CalcTextSize(caption).X>size-4)caption=caption[..^2]+"…";
             var labelSize=ImGui.CalcTextSize(caption);
             var labelAt=top+new Vector2((size-labelSize.X)/2,size+3);
             draw.AddText(labelAt+Vector2.One,C(0,0,0,1),caption);draw.AddText(labelAt,C(.8f,.92f,1,1),caption);
+            if(timer is {} reading){
+                var originY=top.Y+activityHeight;
+                draw.AddRectFilled(new Vector2(top.X,originY),top+bounds,C(.02f,.05f,.12f,.78f),5f);
+                void CenterLine(string text,float y,uint color)
+                {
+                    var font=ImGui.GetFont();
+                    float scale=Math.Min(1,(size-6)/Math.Max(1,ImGui.CalcTextSize(text).X));
+                    var extent=ImGui.CalcTextSize(text)*scale;
+                    draw.AddText(font,ImGui.GetFontSize()*scale,new Vector2(top.X+(size-extent.X)/2,y+(line-extent.Y)/2),color,text);
+                }
+                CenterLine(reading.Units,originY+1,C(.91f,.96f,1,1));
+                CenterLine(reading.Time,originY+1+line,C(.44f,.91f,1,1));
+                if(reading.Extra.Length>0)CenterLine(reading.Extra,originY+1+2*line,C(.65f,1,.78f,1));
+            }
             if(hover&&!workIndicatorDragging){
                 ImGui.BeginTooltip();ImGui.PushTextWrapPos(ImGui.GetFontSize()*24);
                 ImGui.TextUnformatted(preview?"Position preview":label);
                 if(!preview&&!string.IsNullOrWhiteSpace(work?.Detail))ImGui.TextUnformatted(work!.Detail);
-                ImGui.TextUnformatted(preview?"Right-click: close preview":"Right-click: stop this routine");
+                if(timer is {} info)ImGui.TextUnformatted(info.Detail);
+                if(preview)ImGui.TextUnformatted("Right-click the icon to close preview");
+                else if(work!=null)ImGui.TextUnformatted("Right-click the icon to stop "+label);
                 if(!config.WorkIndicatorLocked)ImGui.TextUnformatted("Left-drag: move");
                 ImGui.PopTextWrapPos();ImGui.EndTooltip();
             }

@@ -57,18 +57,75 @@ internal static class VentureRewardPolicy
         cfg.SaleLimit>0 && piece.Verified && piece.PriceCandidate && piece.Market && !piece.StoreReward &&
         VentureReceiptPolicy.EligibleSource(cfg,piece.Bag,true) && (chosen==null || chosen.SameDrop(piece));
 
-    internal static bool CanPost(SupplyPiece piece,SupplySettings cfg,VentureMarket market,uint home,DateTimeOffset now)=>
-        Candidate(piece,cfg) && !piece.Automatic && home!=0 && market.Above(home,piece.Id,cfg.SaleLimit,now);
+    // Known-high and unresolved prices can both enter Compare Prices.
+    // Neither grants permission to submit the editor.
+    internal static bool CanCompare(SupplyPiece piece,SupplySettings cfg,VentureMarket market,uint home,DateTimeOffset now)=>
+        Candidate(piece,cfg) && !piece.Automatic && home!=0 && !market.Within(home,piece.Id,cfg.SaleLimit,now);
+
+    internal static bool CanInspect(SupplyPiece current,SupplyPiece original,SupplySettings cfg,VentureMarket market,
+        VentureMarket.Check check,ulong owner,uint home,DateTimeOffset now)=>
+        check.Tracks(owner,home,original) && Candidate(original,cfg) && CanCompare(current,cfg,market,home,now) &&
+        (current.SameDrop(original) || original.Verified && original.Bag>3 && current.Bag is >=0 and <=3 &&
+            current.Id==original.Id && current.Receipt==(original.Receipt! with{Bag=current.Bag,Slot=current.Slot}));
 
     internal static SellerDecision Price(uint item,uint world,int ceiling,SellerComparison comparison,
-        ISet<ulong> own,SellerSettings rules,DateTimeOffset now,bool outfit)
+        ISet<ulong> own,SellerSettings rules,DateTimeOffset now,bool outfit)=>
+        Price(item,world,ceiling,comparison,own,rules,now,outfit,out _);
+
+    internal static SellerDecision Price(uint item,uint world,int ceiling,SellerComparison comparison,
+        ISet<ulong> own,SellerSettings rules,DateTimeOffset now,bool outfit,out int? calculated)
     {
         // A new offer has no previous sale price. Never use the editor's
         // initial vendor value as an existing listing or an increase limit.
         var decision=SellerPricing.Decide(item,world,false,0,comparison,own,rules,now,"",outfit);
+        calculated=decision.CanApply?decision.Price:null;
         if(!decision.CanApply)return decision;
         return ceiling>0 && decision.Price>ceiling?decision:
             new(SellerStatus.Skipped,null,$"Seller price {decision.Price:N0} gil does not exceed {ceiling:N0} gil. Gear kept.",decision.Source);
+    }
+
+    // A successful comparison with no usable home price is different from a
+    // bad packet, a protected listing or an actual price below the ceiling.
+    internal static bool NeedsReference(uint item,uint home,int ceiling,SellerComparison result,DateTimeOffset opened,
+        SellerSettings rules,DateTimeOffset now,bool outfit,int? calculated,MarketSearch.LootPrices? quote)
+    {
+        if(calculated!=null || !rules.Enabled || rules.ExcludedItems.Contains(item) || ceiling<=0 || item==0 || home==0 ||
+            !result.Complete || result.Error.Length!=0 || result.ItemId!=item || result.WorldId!=home ||
+            result.At<opened || result.At>now || now-result.At>TimeSpan.FromMinutes(5))return false;
+        if(quote!=null && quote.Item==item && quote.Checked<=now && now-quote.Checked<=TimeSpan.FromMinutes(15) &&
+            (quote.Asking is >0 && quote.Asking<=ceiling || quote.Sales>=3 && quote.Median is >0 && quote.Median<=ceiling))return false;
+        return !result.Offers.Any(x=>x.Quantity==0 || x.Price is <=0 or >SellerPricing.MaxPrice ||
+            (!x.Hq || outfit && rules.CombineLevelOneOutfitQuality) && !x.Mannequin &&
+            (x.Materia=="" || !SellerMateria.Known(x.Materia)));
+    }
+
+    internal static SellerDecision ReferencePrice(uint item,uint home,int ceiling,MarketResult result,
+        DateTimeOffset requested,SellerSettings rules,DateTimeOffset now)
+    {
+        const string source="Where Is Cheap";
+        SellerDecision Keep(string why)=>new(SellerStatus.Skipped,null,source+" · "+why,source);
+        if(!rules.Enabled || ceiling<=0 || rules.ExcludedItems.Contains(item) || home==0 || item==0 ||
+           item!=result.PlainItem || result.FailedRegions.Length>0 || result.FetchedAt<requested || result.FetchedAt>now ||
+           now-result.FetchedAt>TimeSpan.FromMinutes(1))return Keep("incomplete or stale search");
+        var recent=result.Listings.Where(x=>x.WorldId!=0 && !x.Hq && x.Quantity==1 &&
+            x.Price is >0 and <=SellerPricing.MaxPrice && x.Reviewed>=now.AddHours(-1).ToUnixTimeSeconds() &&
+            x.Reviewed<=now.ToUnixTimeSeconds()).ToArray();
+        if(recent.Any(x=>x.WorldId==home && x.Price<=ceiling))return Keep("low home listing conflicts with the live comparison");
+        var cheapest=recent.Where(x=>x.WorldId!=home).MinBy(x=>x.Price);
+        if(cheapest==null)return Keep("no recent matching listings on other worlds");
+        string detail=$"{cheapest.World} · {cheapest.Price:N0} gil";
+        if(cheapest.Price<=ceiling)return Keep(detail+" · at or below ceiling");
+        int price=SellerPricing.Adjust(cheapest.Price,rules,rules.MinimumPrices.GetValueOrDefault(item,1));
+        if(price<=ceiling)return Keep(detail+$" · final {price:N0} gil at or below ceiling");
+        return new(SellerStatus.Update,price,source+" · "+detail,source);
+    }
+
+    internal static void MoveSelection(SupplyPiece[]? batch,SupplyPiece from,SupplyPiece to)
+    {
+        if(batch==null || !from.Verified || !to.Verified || from.Bag<=3 || to.Bag is <0 or >3 ||
+            to.Receipt!=(from.Receipt! with{Bag=to.Bag,Slot=to.Slot}))return;
+        int index=Array.FindIndex(batch,from.SameDrop);
+        if(index>=0)batch[index]=to;
     }
 
     internal static bool TransferConfirmed(SupplyPiece from,(int Bag,int Slot) to,

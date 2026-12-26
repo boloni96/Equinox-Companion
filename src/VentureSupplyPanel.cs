@@ -97,7 +97,7 @@ public sealed partial class Plugin
                 BagGear=Toggle("Allow manual delivery of other inventory gear",s.BagGear),
                 ManualArmoury=Toggle("Allow manual delivery of other Armoury Chest gear",s.ManualArmoury),
                 SaleLimit=Input("Marketable gear ceiling (gil)",s.SaleLimit,99999999)};
-            MarketHelp("Zero protects all marketable gear. A positive limit checks the home market automatically before delivery. Both the recent median and lowest listing must be within the limit. Missing or stale prices and fewer than three sales protect the item.");
+            MarketHelp("Zero protects all marketable gear. Seller checks missing prices at the bell. If there is no usable home price, Where Is Cheap checks plain NQ listings reviewed in the last hour on other worlds. Only a final Seller price above the ceiling can post. Expert Delivery requires a fresh home-world listing and a median of at least three recent sales, both at or below the ceiling.");
             if(next.ListRewards && (!next.Enabled || PostingBlock(next)!=""))
                 ImGui.TextColored(SupplyOrange,!next.Enabled?"Enable Adaptive Venture management":PostingBlock(next));
             ImGui.TreePop();
@@ -815,7 +815,7 @@ public sealed partial class Plugin
         if(ImGui.Button($"Store + post + deliver · {rewards.Length} verified###ventureCleanup"))
             RequestVentures(person,[c],action:SupplyAction.Cleanup,batch:rewards);
         ImGui.EndDisabled();
-        MarketHelp("This character’s verified venture rewards only, regardless of the displayed source. Checks first copies at a dresser or your GC barracks, then visits the officer and a bell as needed. Uses travel, glamour prisms, enabled delivery and purchase permissions, and your Seller rules. Manual cleanup can post even with auto-post off. Deliveries are permanent.");
+        MarketHelp("This character’s verified venture rewards only, regardless of the displayed source. Checks first copies at a dresser or your GC barracks. Uses a retainer to check uncertain prices and post above the ceiling. Only verified low prices qualify for Expert Delivery. Uses travel, glamour prisms, enabled delivery and purchase permissions, and your Seller rules. Manual cleanup can post even with auto-post off. Deliveries are permanent.");
         if(VentureCombo("Source",ref supplySource,["Verified venture gear","Other gear · all bags"],205))
         {
             supplySelection.Clear();
@@ -893,15 +893,16 @@ public sealed partial class Plugin
             if(ImGui.Checkbox("##include",ref select)){if(select)supplySelection.Add(p);else supplySelection.Remove(p);}
             ImGui.EndDisabled();ImGui.SameLine();
             if(ImGui.SmallButton("Protect")){VS.Protect.Add(p.Id);ventureDirty=true;previewRefresh=0;}
-            if(!other && VentureRewardPolicy.CanPost(p,cfg,ventureMarket,Player.HomeWorld.RowId,DateTimeOffset.UtcNow))
+            if(!other && VentureRewardPolicy.CanCompare(p,cfg,ventureMarket,Player.HomeWorld.RowId,DateTimeOffset.UtcNow))
             {
                 ImGui.SameLine();
                 var reason=PostingBlock(cfg);
                 ImGui.BeginDisabled(reason!="" || VS.Review.Contains(c.Id));
-                if(ImGui.SmallButton("Post"))
+                bool above=ventureMarket.Above(Player.HomeWorld.RowId,p.Id,cfg.SaleLimit,DateTimeOffset.UtcNow);
+                if(ImGui.SmallButton(above?"Post":"Check & post"))
                     RequestVentures(person,[c],atBell:VisibleFollowAddon("RetainerList"),action:SupplyAction.Post,postOnly:p);
                 ImGui.EndDisabled();
-                MarketHelp(reason!=""?reason:"Post this reward only. Travel to a bell if needed. Recheck the live Seller price and choose any available retainer. Keep if the final price falls to the ceiling or lower.");
+                MarketHelp(reason!=""?reason:"Check this reward at a retainer, then use Where Is Cheap if the home price is missing. List only if the final Seller price exceeds the ceiling. No Expert Delivery from this button.");
             }
             ImGui.SameLine();
             ImGui.TextColored(p.Block==""?SupplyGreen:SupplyYellow,SearchItemName(p.Id)+" · "+(p.Block==""?"Check at GC":p.Block));
@@ -931,12 +932,16 @@ public sealed partial class Plugin
 
     private void DrawRewardActions(SharedCharacter c,SupplySettings cfg,SupplyPiece[] view)
     {
-        int count=view.Count(p=>VentureRewardPolicy.CanPost(p,cfg,ventureMarket,Player.HomeWorld.RowId,DateTimeOffset.UtcNow));
-        if(count>0 || cfg.ListRewards)
+        var now=DateTimeOffset.UtcNow;
+        var home=Player.HomeWorld.RowId;
+        var checks=view.Where(p=>VentureRewardPolicy.CanCompare(p,cfg,ventureMarket,home,now)).ToArray();
+        int count=checks.Count(p=>ventureMarket.Above(home,p.Id,cfg.SaleLimit,now));
+        if(checks.Length>0 || cfg.ListRewards)
         {
             string state=cfg.ListRewards && cfg.Enabled?"auto when low on space or Ventures":"manual";
             var block=PostingBlock(cfg);
-            ImGui.TextWrapped($"Seller · {count} above ceiling · "+(block==""?state:block));
+            ImGui.TextWrapped($"Seller · {count} above ceiling · {checks.Length-count} need a live check · "+(block==""?state:block));
+            MarketHelp("Compare at a retainer first. If there is no usable price, use the cheapest matching Where Is Cheap listing reviewed within an hour. Other worlds never authorize Expert Delivery.");
         }
         var keep=view.Where(p=>p.Verified && p.StoreReward).ToArray();
         if(keep.Length==0)return;

@@ -110,7 +110,7 @@ public sealed partial class Plugin
                 if(running){
                     if(gatherSawOwner!=Player.ContentId){gatherSawOwner=Player.ContentId;gatherActiveKey="";}
                     gatherSawActive=now;
-                    if(workshopClock is {Kind:"GBR"} clock && clock.Owner==Player.ContentId)gatherActiveKey=clock.Key;
+                    if(!workshopSavedTotals && !workshopBagsOnly && !workshopOtherList && workshopClock is {Kind:"GBR"} clock && clock.Owner==Player.ContentId)gatherActiveKey=clock.Key;
                 }else if(gatherSawOwner!=Player.ContentId || now-gatherSawActive>TimeSpan.FromSeconds(15) ||
                     GatherStopReason()!="Inventory is full")return;
                 if(!ReadChestContainer(2001).Any(s=>GatherStoragePolicy.CrystalDue(cfg,s)) &&

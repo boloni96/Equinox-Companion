@@ -7,7 +7,7 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum PostPhase { Price, Select, Market, Stock, Move, Staged, Open, Compare, Apply, Cancel, Receipt, Close }
+    private enum PostPhase { Price, Select, Market, Stock, Move, Staged, Open, Compare, Reference, Apply, Cancel, Receipt, Close }
     private sealed class VenturePosting(SellerPort port,VentureMarket.Check quote)
     {
         public readonly SellerPort Port=port;
@@ -23,7 +23,18 @@ public sealed partial class Plugin
         public int Initial,Price;
         public uint Editor;
         public SellerComparison? Comparison;
-        public DateTimeOffset Retry;
+        public DateTimeOffset Retry,Opened,Requested;
+        public VentureMarket.BellPrice? DeliveryPrice;
+        public Task<MarketResult>? Search;
+        public CancellationTokenSource? Stop;
+        public MarketResult? Reference;
+        public string Source="";
+        public void EndSearch()
+        {
+            Stop?.Cancel();Stop?.Dispose();Stop=null;
+            if(Search?.IsFaulted==true)_=Search.Exception;
+            Search=null;
+        }
     }
     private bool VenturePostingActive=>ventureRun?.Posting!=null;
     private readonly Dictionary<string,DateTimeOffset> ventureCleanupRetry=[];
@@ -53,7 +64,7 @@ public sealed partial class Plugin
              forecast.NeedsDeliveryForRestock(cfg,funds.Balance,SupplyToday(cid),VS.Recovering.Contains(cid)));
         bool storage=cfg.StoreRewards && cfg.KeepAppearances && config.EnableRetriever;
         return (sell||deliver||storage) && SupplyPreview(cid).Any(p=>p.Verified && (storage && p.StoreReward || deliver && p.Automatic ||
-            VentureRewardPolicy.Candidate(p,cfg) && (sell && VentureRewardPolicy.CanPost(p,cfg,ventureMarket,Player.HomeWorld.RowId,now)
+            VentureRewardPolicy.Candidate(p,cfg) && (sell && VentureRewardPolicy.CanCompare(p,cfg,ventureMarket,Player.HomeWorld.RowId,now)
                 || ventureMarket.Due(Player.HomeWorld.RowId,p,now))));
     }
 
@@ -85,7 +96,9 @@ public sealed partial class Plugin
             VentureNote(run.Target.Name,run.PostResult);
             return false;
         }
-        var check=ventureMarket.Begin(run.Owner,Player.HomeWorld.RowId,pieces,now);
+        var home=Player.HomeWorld.RowId;
+        var check=run.CleanupQuote is {Done:true,Aborted:false} previous && pieces.All(p=>previous.Tracks(run.Owner,home,p))?
+            previous:ventureMarket.Begin(run.Owner,home,pieces,now);
         if(check==null)return false;
         run.Posting=new(new SellerPort(this),check);
         foreach(var p in pieces)run.Posting.Queue.Enqueue(p);
@@ -98,6 +111,7 @@ public sealed partial class Plugin
     private unsafe void ReleaseVenturePosting(VRun run)
     {
         if(run.Posting==null)return;
+        run.Posting.EndSearch();
         if(run.PriceCheck!=null)ventureMarket.Cancel();
         if(SellerAddon("RetainerSell")!=null)manualSuspendUntilClose=true;
         sellerComparison.Clear();
@@ -198,10 +212,12 @@ public sealed partial class Plugin
             {
                 var original=v.Queue.Dequeue();
                 var p=fresh.FirstOrDefault(original.SameDrop);
-                if(p!=null && v.Quote.Includes(run.Owner,home,p) && VentureRewardPolicy.CanPost(p,cfg,ventureMarket,home,now))
+                if(p!=null && VentureRewardPolicy.CanInspect(p,original,cfg,ventureMarket,v.Quote,run.Owner,home,now))
                 {
                     run.SaleHolds.Add(p.Receipt!);
                     v.Queue.Enqueue(p);
+                    if(!ventureMarket.Above(home,p.Id,cfg.SaleLimit,now))
+                        VentureNote(run.Target.Name,$"Checking {SearchItemName(p.Id)} at a retainer · home price incomplete");
                 }
                 else if(manual || !v.Quote.Received.Contains(original.Id))
                     LogResult($"Kept {SearchItemName(original.Id)} · "+(!v.Quote.Received.Contains(original.Id)?
@@ -260,9 +276,9 @@ public sealed partial class Plugin
             SaveConfiguration();
             RememberMarketStock(id,after,now);
             var name=SearchItemName(sent.Id);
-            var log=new MarketPriceLog(now,id,v.Retainer.Name,sent.Id,name,false,0,v.Price,"Listed","Verified venture reward");
+            var log=new MarketPriceLog(now,id,v.Retainer.Name,sent.Id,name,false,0,v.Price,"Listed","Verified venture reward · "+v.Source);
             marketLedger=marketLedger with{Prices=[..marketLedger.Prices.TakeLast(1999),log]};DirtyMarket();
-            LogResult($"Listed {name} · {v.Price:N0} gil · {v.Retainer.Name}");
+            LogResult($"Listed {name} · {v.Price:N0} gil · {v.Retainer.Name} · {v.Source}");
             run.Posted++;
             v.Queue.Dequeue();
             v.Piece=null;
@@ -271,7 +287,26 @@ public sealed partial class Plugin
         }
         if(v.Phase==PostPhase.Cancel)
         {
-            if(SellerAddon("RetainerSell")!=null || !VentureInventorySettled())return;
+            if(SellerAddon("RetainerSell")!=null || SellerAddon("ItemSearchHistory")!=null ||
+                SellerAddon("ItemSearchResult")!=null || !VentureInventorySettled())return;
+            // Do not release a sale hold until the editor has closed, stock is
+            // unchanged and the same reward is still present and eligible.
+            if(v.DeliveryPrice is {} proof && v.Piece is {} kept &&
+               ReadSellerStock(id) is {} stock && VentureRewardPolicy.SameStock(v.Stock,stock) &&
+               SupplyPreview(cid).FirstOrDefault(kept.SameDrop) is {} actual &&
+               VentureRewardPolicy.CanInspect(actual,v.Queue.Peek(),cfg,ventureMarket,v.Quote,run.Owner,home,now) &&
+               ventureMarket.Record(proof,run.Owner,home,actual,cfg.SaleLimit,now))
+            {
+                previewRefresh=0;
+                if(cfg.Deliver && run.Request.Action!=SupplyAction.Post &&
+                   SupplyPreview(cid).FirstOrDefault(kept.SameDrop)?.Automatic==true)
+                {
+                    run.SaleHolds.Remove(kept.Receipt!);
+                    run.BellPrices[kept.Receipt!]=proof;
+                    run.PendingDelivery=true;
+                    LogResult($"Check at GC · {SearchItemName(kept.Id)} · live median {proof.Quote.Median:N0}, lowest {proof.Quote.Asking:N0} gil");
+                }
+            }
             v.Queue.Dequeue();
             v.Piece=null;
             Step(PostPhase.Stock);return;
@@ -289,10 +324,10 @@ public sealed partial class Plugin
             {StopVentures("Another sale editor opened. Check the current item.",true);return;}
             var expected=v.Queue.Peek();
             var next=SupplyPreview(cid).FirstOrDefault(expected.SameDrop);
-            if(next==null || !VentureRewardPolicy.CanPost(next,cfg,ventureMarket,home,now) ||
-                !v.Quote.Includes(run.Owner,home,expected))
+            if(next==null || !VentureRewardPolicy.CanInspect(next,expected,cfg,ventureMarket,v.Quote,run.Owner,home,now))
             {Skip("reward, protection or price changed");return;}
             v.Stock=current;v.Piece=next;v.Editor=0;v.Comparison=null;
+            v.DeliveryPrice=null;v.Reference=null;v.Source="";
             if(next.Bag>3)
             {
                 var before=SupplySlots();
@@ -318,6 +353,7 @@ public sealed partial class Plugin
             var relocated=originalPiece.Receipt! with{Bag=v.To.Bag,Slot=v.To.Slot};
             loot![index]=relocated;
             v.Piece=originalPiece with{Bag=v.To.Bag,Slot=v.To.Slot,Receipt=relocated};
+            VentureRewardPolicy.MoveSelection(run.Request.Batch,originalPiece,v.Piece);
             run.CheckedForSale.Add(relocated);run.SaleHolds.Add(relocated);
             v.Before=null;ventureDirty=true;previewRefresh=0;
             VentureNote(run.Target.Name,$"Verified {SearchItemName(originalPiece.Id)} · Armoury → bag {v.To.Bag+1}, slot {v.To.Slot+1}");
@@ -326,8 +362,8 @@ public sealed partial class Plugin
         }
 
         var piece=v.Piece!;
-        bool StillEligible()=>ReadyToList(id) && v.Quote.Includes(run.Owner,home,v.Queue.Peek()) &&
-            SupplyPreview(cid).Any(x=>piece.SameDrop(x) && VentureRewardPolicy.CanPost(x,cfg,ventureMarket,home,now));
+        bool StillEligible()=>ReadyToList(id) && SupplyPreview(cid).Any(x=>piece.SameDrop(x) &&
+            VentureRewardPolicy.CanInspect(x,v.Queue.Peek(),cfg,ventureMarket,v.Quote,run.Owner,home,now));
         if(v.Phase is PostPhase.Staged or PostPhase.Stock)
         {
             if(!VentureInventorySettled() || ReadSellerStock(id) is not {} rows)return;
@@ -337,6 +373,7 @@ public sealed partial class Plugin
                 SellerAddon("ItemSearchHistory")!=null || AgentRetainer.Instance()==null)
             {StopVentures("Unexpected market window · check your reward.",true);return;}
             sellerComparison.Clear();
+            v.Opened=now;
             Step(PostPhase.Open);
             AgentRetainer.Instance()->OpenRetainerSell((InventoryType)piece.Bag,(ushort)piece.Slot);
             return;
@@ -356,6 +393,7 @@ public sealed partial class Plugin
 
         void Keep(string reason)
         {
+            v.EndSearch();
             LogResult($"Kept {SearchItemName(piece.Id)} · "+reason);
             CloseSellerAddon("ItemSearchHistory");CloseSellerAddon("ItemSearchResult");
             sellerComparison.Clear();
@@ -367,21 +405,56 @@ public sealed partial class Plugin
         }
         if(v.Phase==PostPhase.Compare)
         {
-            var result=ReadSellerComparison();
+            var result=ReadSellerComparison(cfg.SaleLimit);
             if(result==null)
             {
                 if(run.Deadline-now<TimeSpan.FromSeconds(4))Keep("live comparison unavailable");
                 return;
             }
+            if(result.At<v.Opened || result.At>now || result.ItemId!=piece.Id || result.WorldId!=home)
+            {Keep("live comparison changed");return;}
             v.Comparison=result;
         }
-        var decision=VentureRewardPolicy.Price(piece.Id,home,cfg.SaleLimit,v.Comparison!,KnownSellerRetainers(),
-            config.Seller,now,IsSellerLevelOneOutfit(piece.Id));
-        if(!decision.CanApply || decision.Price is not int price)
-        {Keep(decision.Reason);return;}
-        if(!StillEligible()){Keep("reward, protection or price changed");return;}
-        if(v.Phase==PostPhase.Compare)
+        if(v.Phase==PostPhase.Reference)
         {
+            ventureStatus=$"{run.Target.Name} · Where Is Cheap · {SearchItemName(piece.Id)}";
+            if(v.Search is not {IsCompleted:true} query)
+            {
+                if(now-v.Requested>TimeSpan.FromSeconds(11))Keep("Where Is Cheap timed out");
+                return;
+            }
+            if(!query.IsCompletedSuccessfully){Keep("Where Is Cheap unavailable");return;}
+            v.Reference=query.GetAwaiter().GetResult();
+            v.EndSearch();
+        }
+        bool outfit=IsSellerLevelOneOutfit(piece.Id);
+        var decision=VentureRewardPolicy.Price(piece.Id,home,cfg.SaleLimit,v.Comparison!,KnownSellerRetainers(),
+            config.Seller,now,outfit,out var calculated);
+        if(!StillEligible()){Keep("reward, protection or price changed");return;}
+        bool fallback=VentureRewardPolicy.NeedsReference(piece.Id,home,cfg.SaleLimit,v.Comparison!,v.Opened,
+            config.Seller,now,outfit,calculated,ventureMarket.Get(home,piece.Id));
+        if(fallback && v.Phase==PostPhase.Compare)
+        {
+            CloseSellerAddon("ItemSearchHistory");CloseSellerAddon("ItemSearchResult");
+            sellerComparison.Clear();
+            v.Requested=now;
+            v.Stop=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            v.Search=marketSearch.VentureListings(piece.Id,v.Stop.Token);
+            VentureNote(run.Target.Name,$"No live price for {SearchItemName(piece.Id)} · checking Where Is Cheap");
+            Step(PostPhase.Reference);return;
+        }
+        if(fallback!=(v.Reference!=null)){Keep("price source or rules changed");return;}
+        if(v.Reference!=null)
+            decision=VentureRewardPolicy.ReferencePrice(piece.Id,home,cfg.SaleLimit,v.Reference,v.Requested,config.Seller,now);
+        if(!decision.CanApply || decision.Price is not int price)
+        {
+            if(calculated is >0 && calculated<=cfg.SaleLimit && v.Phase==PostPhase.Compare)
+                v.DeliveryPrice=VentureMarket.FromBell(run.Owner,home,piece,cfg.SaleLimit,v.Comparison!,v.Opened,now);
+            Keep(decision.Reason);return;
+        }
+        if(v.Phase is PostPhase.Compare or PostPhase.Reference)
+        {
+            v.Source=v.Reference==null?decision.Source:decision.Reason;
             v.Price=price;
             CloseSellerAddon("ItemSearchHistory");CloseSellerAddon("ItemSearchResult");
             sellerComparison.Clear();

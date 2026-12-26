@@ -6,7 +6,11 @@ internal sealed record MarketListing(string Region, uint WorldId, string World, 
 {
     public long Total => Price * Quantity;
 }
-internal sealed record MarketResult(MarketListing[] Listings, string[] FailedRegions, DateTimeOffset FetchedAt);
+internal sealed record MarketResult(MarketListing[] Listings, string[] FailedRegions, DateTimeOffset FetchedAt)
+{
+    // Only populated for responses parsed with strict item and listing checks.
+    internal uint PlainItem { get; init; }
+}
 
 internal sealed class MarketSearch : IDisposable
 {
@@ -19,7 +23,14 @@ internal sealed class MarketSearch : IDisposable
         http.Timeout = TimeSpan.FromSeconds(20);
         http.DefaultRequestHeaders.UserAgent.ParseAdd("EquinoxCompanion/0.5.1.131");
     }
-    internal async Task<MarketResult> Search(uint item, int region, int quality, CancellationToken token, bool force = false, uint world = 0, string worldName = "")
+    internal Task<MarketResult> Search(uint item, int region, int quality, CancellationToken token, bool force = false, uint world = 0, string worldName = "") =>
+        SearchCore(item,region,quality,token,force,world,worldName,false);
+
+    internal Task<MarketResult> VentureListings(uint item,CancellationToken token) =>
+        item==0 ? throw new ArgumentOutOfRangeException(nameof(item)) : SearchCore(item,0,1,token,true,0,"",true);
+
+    private async Task<MarketResult> SearchCore(uint item,int region,int quality,CancellationToken token,
+        bool force,uint world,string worldName,bool plain)
     {
         var key = $"{item}/{region}/{quality}/{world}";
         lock(cache)
@@ -33,16 +44,16 @@ internal sealed class MarketSearch : IDisposable
                 using var response = await http.GetAsync($"https://universalis.app/api/v2/{(world == 0 ? name : world.ToString(System.Globalization.CultureInfo.InvariantCulture))}/{item}?listings=100&entries=0{qualityQuery}", token).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
                 var body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
-                return (Rows: Parse(body, name, world, worldName), Failed: (string?)null);
+                return (Rows: Parse(body, name, world, worldName,plain?item:0), Failed: (string?)null);
             }
             catch(OperationCanceledException) when(token.IsCancellationRequested) { throw; }
             catch(Exception ex) when(ex is HttpRequestException or JsonException or OperationCanceledException or InvalidOperationException or FormatException or OverflowException or KeyNotFoundException)
             { return (Rows: Array.Empty<MarketListing>(), Failed: (string?)name); }
         })).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        var result = new MarketResult(responses.SelectMany(r => r.Rows).OrderBy(r => r.Price).ThenBy(r => r.Total).ThenBy(r => r.World).ToArray(), responses.Where(r => r.Failed is not null).Select(r => r.Failed!).ToArray(), DateTimeOffset.UtcNow);
+        var result = new MarketResult(responses.SelectMany(r => r.Rows).OrderBy(r => r.Price).ThenBy(r => r.Total).ThenBy(r => r.World).ToArray(), responses.Where(r => r.Failed is not null).Select(r => r.Failed!).ToArray(), DateTimeOffset.UtcNow){PlainItem=plain?item:0};
         // Never cache an incomplete outage as a successful empty search.
-        if(result.FailedRegions.Length == 0) lock(cache)
+        if(!plain && result.FailedRegions.Length == 0) lock(cache)
         {
             if(cache.Count >= 32) cache.Clear();
             cache[key] = result;
@@ -148,15 +159,21 @@ internal sealed class MarketSearch : IDisposable
         return new(prices,missing.Distinct().ToArray(),delay);
     }
 
-    internal static MarketListing[] Parse(string body, string region, uint fallbackWorld = 0, string fallbackName = "")
+    internal static MarketListing[] Parse(string body, string region, uint fallbackWorld = 0, string fallbackName = "", uint plainItem = 0)
     {
         using var document = JsonDocument.Parse(body);
         var root = document.RootElement;
+        if(plainItem!=0 && (!root.TryGetProperty("itemID",out var item) || item.GetUInt32()!=plainItem))
+            throw new JsonException("Wrong market item");
         if(!root.TryGetProperty("listings", out var listings) || listings.ValueKind != JsonValueKind.Array)
             throw new JsonException("Missing market listings");
         var rows = new List<MarketListing>();
         foreach(var listing in listings.EnumerateArray())
         {
+            if(plainItem!=0 && (listing.GetProperty("hq").GetBoolean() ||
+                !listing.TryGetProperty("onMannequin",out var dummy) || dummy.ValueKind!=JsonValueKind.False ||
+                !listing.TryGetProperty("materia",out var melds) || melds.ValueKind!=JsonValueKind.Array ||
+                melds.GetArrayLength()!=0))continue;
             var price = listing.GetProperty("pricePerUnit").GetInt64();
             var quantity = listing.GetProperty("quantity").GetInt32();
             var worldId = listing.TryGetProperty("worldID", out var worldValue) ? worldValue.GetUInt32() : fallbackWorld;

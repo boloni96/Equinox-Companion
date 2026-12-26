@@ -1,7 +1,7 @@
+using FFXIVClientStructs.FFXIV.Client.UI.Info;
 using System.Collections;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Dalamud.Bindings.ImGui;
 
 namespace EquinoxCompanion;
 
@@ -9,12 +9,42 @@ public sealed partial class Plugin
 {
     private WorkshopEstimate? workshopClock;
     private DateTimeOffset workshopClockNext,workshopClockRead;
-    private string workshopClockHint="";
+    private string workshopClockHint="",workshopClockKind="";
+    private ulong workshopClockOwner;
+    private bool workshopBagsOnly,workshopOtherList,workshopSavedTotals;
+    private DateTimeOffset workshopMonitorStart;
+    private GatherEstimateReader.Coverage? workshopCoverage;
+    private GatherEstimateReader.Stock? gatherTimerStock;
+    private (ulong Owner,ulong Company,uint World,long Revision,DateTimeOffset Retainers) gatherTimerKey;
+    private GatherEstimateReader.Stock GatherTimerStock()
+    {
+        ulong owner=Player.ContentId,company=GatherTimerCompany();
+        uint world=Player.HomeWorld.RowId;
+        var index=DiscoveryReads();
+        var changed=config.OrganizerInventories.Where(x=>x.Character==owner).Select(x=>x.At).DefaultIfEmpty().Max();
+        var key=(owner,company,world,index.GatherStorageRevision,changed);
+        if(gatherTimerStock!=null && gatherTimerKey==key)return gatherTimerStock;
+        gatherTimerStock=GatherEstimateReader.Storage(owner,company,world,config.OrganizerInventories,
+            index.StorageFor(owner.ToString()),index.AllStorage(),DateTimeOffset.UtcNow);
+        gatherTimerKey=key;
+        return gatherTimerStock;
+    }
+    private unsafe ulong GatherTimerCompany()
+    {
+        var member=CurrentSharedCharacter();
+        if(member?.FcMember==false)return 0;
+        ulong.TryParse(member?.FcId,out ulong saved);
+        var fc=InfoProxyFreeCompany.Instance();
+        if(fc==null || fc->Id==0)return saved;
+        if(fc->HomeWorldId!=Player.HomeWorld.RowId || saved!=0 && saved!=fc->Id)return 0;
+        return fc->Id;
+    }
 
     // Normal GBR lists are not IPC-owned temporary runs. Observe the public
     // active target collection without touching the list or its enabled flags.
     private static Type? GatherRuntime()=>AppDomain.CurrentDomain.GetAssemblies()
-        .Select(a=>a.GetType("GatherBuddy.GatherBuddy",false)).FirstOrDefault(t=>t!=null);
+        .Select(a=>a.GetType("GatherBuddy.GatherBuddy",false))
+        .FirstOrDefault(t=>t?.GetProperty("GatherListsManager")?.GetValue(null)!=null);
     private static string GatherStopReason()
     {
         var engine=GatherRuntime()?.GetProperty("AutoGather")?.GetValue(null);
@@ -45,6 +75,61 @@ public sealed partial class Plugin
         return (string.Join(",",rows.OrderBy(r=>r.Id).Select(r=>r.Id+"x"+r.Goal)),left);
     }
 
+    // Only for display. Storage and automatic restart still use GatherProgress(true)
+    // and require the original list and verified retainer inventory.
+    private (string Key,long Left)? GatherTimerSample()
+    {
+        workshopBagsOnly=workshopOtherList=workshopSavedTotals=false;workshopCoverage=null;
+        if(!FleetBagsLoaded()){workshopClockHint="Bags loading";return null;}
+        var runtime=GatherRuntime();
+        var manager=runtime?.GetProperty("GatherListsManager")?.GetValue(null);
+        if(manager==null){workshopClockHint="List unavailable";return null;}
+        var active=GatherEstimateReader.Targets(manager,"ActiveItems");
+        var live=GatherEstimateReader.LiveCounter(runtime!.Assembly.GetType("GatherBuddy.AutoGather.Extensions.GatherableExtensions"));
+        var count=WorkshopGatherRetainers(true,out _);
+        var settings=runtime.GetProperty("Config")?.GetValue(null);
+        var auto=settings==null?null:GatherEstimateReader.Member(settings,"AutoGatherConfig");
+        bool allowRetainers=auto==null || GatherEstimateReader.Member(auto,"CheckRetainers") is not false;
+        var stock=GatherTimerStock();
+        (string Key,long Left) Read(GatherEstimateReader.Target[] targets)
+        {
+            var bags=new Dictionary<uint,long>();
+            var retained=new Dictionary<uint,long>();
+            workshopSavedTotals=workshopBagsOnly=false;
+            var measured=GatherEstimateReader.Measure(targets,r=>{
+                long local;
+                try{local=live==null?WorkshopGatherBagCount(r.Id):live(r with{Count=false});}
+                catch(TargetInvocationException){local=WorkshopGatherBagCount(r.Id);}
+                bags[r.Id]=local;
+                if(!allowRetainers || !r.Count)return local;
+                if(count!=null){
+                    try{
+                        long total=live!=null?live(r):local+count(r.Id);
+                        if(total>=local){retained[r.Id]=total-local;return total;}
+                    }catch(Exception){ /* Optional plugin reloading. */ }
+                }
+                if(stock.Retainers.TryGetValue(r.Id,out var known)){
+                    workshopSavedTotals=true;
+                    return local+known;
+                }
+                workshopBagsOnly=true;
+                return local;
+            });
+            workshopCoverage=GatherEstimateReader.Cover(targets,stock,bags,retained);
+            return measured;
+        }
+        (string Key,long Left)? main=active is {Length:>0}?Read(active):null;
+        if(main is {Left:>0})return main;
+        if(GatherEstimateReader.Targets(manager,"FallbackItems") is {Length:>0} fallback){
+            workshopOtherList=true;
+            var next=Read(fallback);
+            return ("fallback/"+next.Key,next.Left);
+        }
+        if(main!=null)return main;
+        workshopClockHint=active==null?"List unavailable":"No active targets";
+        return null;
+    }
+
     private static (string Key,long Left)? ArtisanProgress()
     {
         var source=ArtisanSource();
@@ -73,33 +158,49 @@ public sealed partial class Plugin
                 current!.Sample(now,current.Left,pause.Length>0?pause:"Returning");
                 return;
             }
-            workshopClockHint="";
-            if(!Player.IsLoaded || !config.EnableRetriever){workshopClock=null;return;}
+            void ClearTimer()
+            {
+                workshopClock=null;workshopClockKind=workshopClockHint="";
+                workshopClockOwner=0;workshopClockRead=default;
+                workshopBagsOnly=workshopOtherList=workshopSavedTotals=false;workshopCoverage=null;
+            }
+            if(!Player.IsLoaded || !config.EnableRetriever || Player.ContentId==0){ClearTimer();return;}
             var owner=Player.ContentId;
-            (string Key,long Left)? sample;
-            if(WorkshopInProgress && workshopQueueRun && workshopActive is {} q && q.Character==owner){
+            var queue=workshopActive;
+            if(WorkshopInProgress && workshopQueueRun && queue!=null && queue.Character==owner)
                 kind="Turn-ins";
-                int total=workshopBatchThrough??q.Items.Sum(e=>e.Quantity);
-                sample=(total.ToString(),Math.Max(0,total-q.Completed));
-            }else if(ArtisanInstalled() && ArtisanRead("IsListRunning")){
-                kind="Artisan";
+            else if(ArtisanInstalled() && ArtisanRead("IsListRunning"))kind="Artisan";
+            else if(GatherBuddyLoaded() && AutoGatherEnabled())kind="GBR";
+            else{ClearTimer();return;}
+            if(kind!=workshopClockKind || owner!=workshopClockOwner){
+                ClearTimer();current=null;
+                workshopClockKind=kind;workshopClockOwner=owner;workshopMonitorStart=now;
+            }
+            if(kind=="GBR" && now<workshopClockRead)return;
+            workshopClockHint="";
+            (string Key,long Left)? sample;
+            bool wasLocal=workshopBagsOnly,wasSaved=workshopSavedTotals;
+            if(kind=="Turn-ins"){
+                int total=workshopBatchThrough??queue!.Items.Sum(e=>e.Quantity);
+                sample=(total.ToString(),Math.Max(0,total-queue!.Completed));
+            }else if(kind=="Artisan"){
                 if(ArtisanRead("IsListPaused"))pause="Paused";
                 sample=ArtisanProgress();
-            }else if(GatherBuddyLoaded() && AutoGatherEnabled()){
-                kind="GBR";
-                if(current?.Kind==kind && current.Owner==owner && now<workshopClockRead)return;
-                workshopClockRead=now.AddSeconds(8);
-                sample=GatherProgress();
-            }else{workshopClock=null;return;}
-            if(sample is not {} progress){
-                workshopClock=null;workshopClockHint=kind+" · waiting for live list counts";return;
+            }else{
+                sample=GatherTimerSample();
+                workshopClockRead=now.AddSeconds(sample==null?8:2);
             }
-            if(current==null || current.Owner!=owner || current.Kind!=kind || current.Key!=progress.Key)
+            if(sample is not {} progress){
+                workshopClock=null;
+                if(workshopClockHint=="")workshopClockHint="List unavailable";
+                return;
+            }
+            if(current==null || current.Owner!=owner || current.Kind!=kind || current.Key!=progress.Key || wasLocal!=workshopBagsOnly || wasSaved!=workshopSavedTotals)
                 workshopClock=current=new(owner,kind,progress.Key,progress.Left,now);
             current.Sample(now,progress.Left,pause);
         }catch(Exception){
-            workshopClock=null;
-            if(kind.Length>0)workshopClockHint=kind+" · progress unavailable";
+            workshopClock=null;workshopClockHint="Counts unavailable";
+            if(kind=="")workshopClockKind="";
             workshopClockNext=now.AddSeconds(10);
         }
     }
@@ -110,41 +211,42 @@ public sealed partial class Plugin
         var t=TimeSpan.FromSeconds(seconds);
         return t.Days>0?$"{t.Days}d {t.Hours}h":$"{t.Hours}h {t.Minutes:00}m";
     }
-    private void DrawOrganizerFooter()
+    private void DrawOrganizerFooter()=>DrawOrganizerInfo();
+
+    private (string Units,string Time,string Detail,string Extra)? WorkshopIndicator()
     {
-        DrawOrganizerInfo();
         var clock=workshopClock;
-        if(!Player.IsLoaded || clock!=null && clock.Owner!=Player.ContentId)return;
-        string title=workshopClockHint,tip="";
-        if(clock!=null){
-            bool interruptions=fleetWatch!=null || ventureWatcher.Length>0 || clock.Breaks>0;
-            var remaining=clock.RemainingSeconds(interruptions);
-            title=clock.Kind+" · "+(clock.Pause!=""?clock.Pause:remaining is {} s?
-                s==0?"Finishing…":"~"+WorkshopDuration(s):"Learning pace…");
-            string units=clock.Kind=="GBR"?"units":clock.Kind=="Artisan"?"crafts":"projects";
-            tip=$"{clock.Left:N0} {units} left · {WorkshopDuration(clock.Active)} working · {WorkshopDuration(clock.Breaks)} paused";
-            if(remaining is >0 and <31536000 && clock.Pause=="")
-                tip+="\nEstimated finish · "+DisplayTime.Local(DateTimeOffset.UtcNow.AddSeconds(remaining.Value));
-            else if(remaining==null)tip+="\nWaiting for two progress samples and at least 20 seconds of work.";
-            tip+="\nAuto Submarines "+(fleetWatch!=null?"on":"off")+" · Auto Ventures "+(ventureWatcher.Length>0?"on":"off")+
-                "\nIncludes observed interruptions at the current pace. Timed nodes and future breaks can change the estimate.";
+        if(!Player.IsLoaded || workshopClockOwner!=Player.ContentId || workshopClockKind=="")return null;
+        if(clock==null){
+            var elapsed=DateTimeOffset.UtcNow-workshopMonitorStart;
+            var duration=$"{(int)Math.Max(0,elapsed.TotalMinutes)}:{Math.Abs(elapsed.Seconds):00}";
+            return (workshopClockKind+" · "+duration,workshopClockHint,
+                workshopClockKind+" · elapsed "+duration+" · "+workshopClockHint+". No estimate until targets are available.","");
         }
-        if(title=="")return;
-        ImGui.SameLine();
-        float gap=ImGui.GetStyle().ItemSpacing.X;
-        float room=ImGui.GetContentRegionAvail().X-Math.Max(32,ImGui.GetFrameHeight())-gap;
-        if(room<=40)return;
-        float Width(string s)=>ImGui.CalcTextSize(s).X;
-        float statusWidth=room-Width(title)-gap;
-        if(windowStatus.Length>0 && statusWidth>38)
-        {
-            ImGui.TextUnformatted(BoundedUiText.Fit(windowStatus,statusWidth,Width));
-            if(ImGui.IsItemHovered())ImGui.SetTooltip(BoundedUiText.Prefix(windowStatus,4096));
-            ImGui.SameLine();
+        bool interruptions=fleetWatch!=null || ventureWatcher.Length>0 || clock.Breaks>0;
+        var remaining=clock.RemainingSeconds(interruptions);
+        string eta=clock.Pause!=""?clock.Pause:remaining is {} seconds?
+            seconds==0?"Finishing…":"~"+WorkshopDuration(seconds):clock.Warmup;
+        string units=clock.Kind=="GBR"?"units":clock.Kind=="Artisan"?"crafts":"projects";
+        string source=workshopSavedTotals?" · live bags + saved retainer pages":workshopBagsOnly?" · bags only":"";
+        string tip=$"{clock.Kind} · {clock.Left:N0} {units} left{source} · {WorkshopDuration(clock.Active)} working · {WorkshopDuration(clock.Breaks)} paused";
+        if(workshopOtherList)tip+="\nGatherBuddy fallback list";
+        if(remaining is >0 and <31536000 && clock.Pause=="")
+            tip+="\nEstimated finish · "+DisplayTime.Local(DateTimeOffset.UtcNow.AddSeconds(remaining.Value));
+        else if(remaining==null)tip+="\nTiming needs two decreases in the remaining count and 20 seconds of work.";
+        tip+="\nIncludes observed interruptions. Timed nodes and future breaks can change the estimate.";
+        string name=workshopSavedTotals?"GBR saved":workshopBagsOnly?"GBR bags":clock.Kind;
+        string extra="";
+        if(clock.Kind=="GBR" && workshopCoverage is {} coverage){
+            tip+=$"\nMatching stock · bags {coverage.Bags:N0} · retainers {coverage.Retainers:N0}"+
+                $" · saddlebags {coverage.Saddles:N0} · FC chest {coverage.Company:N0}"+
+                $"\nCompanion · {coverage.Need:N0} still needed after recorded storage";
+            if(coverage.Need<clock.Left){
+                extra=coverage.Need==0?"Stock covers list":$"After stock · {coverage.Need:N0} left";
+                if(remaining>0 && coverage.Need>0)tip+=" · ~"+WorkshopDuration(remaining.Value*coverage.Need/clock.Left);
+            }
+            tip+="\nSaved pages can be incomplete or outdated. No withdrawal or change to the GatherBuddy list.";
         }
-        else if(windowStatus.Length>0)tip=windowStatus+"\n"+tip;
-        windowStatus="";
-        ImGui.TextUnformatted(BoundedUiText.Fit(title,room,Width));
-        if(ImGui.IsItemHovered())ImGui.SetTooltip(title+"\n"+tip);
+        return ($"{name} · {clock.Left:N0} left",eta,tip,extra);
     }
 }

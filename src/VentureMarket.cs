@@ -12,9 +12,52 @@ internal sealed class VentureMarket
         internal readonly uint[] Items=pieces.Select(p=>p.Id).Distinct().ToArray();
         internal readonly HashSet<uint> Received=[];
         internal int Offset;
-        internal bool Done;
+        internal bool Done,Aborted;
+        // A failed lookup can still identify the item to compare at the bell.
+        // Only an actual quote can authorize the delivery path.
+        internal bool Tracks(ulong character,uint home,SupplyPiece live)=>
+            Done && !Aborted && Owner==character && World==home && pieces.Any(p=>p.SameDrop(live));
         internal bool Includes(ulong character,uint home,SupplyPiece live)=>
-            Done && Owner==character && World==home && Received.Contains(live.Id) && pieces.Any(p=>p.SameDrop(live));
+            Received.Contains(live.Id) && Tracks(character,home,live);
+    }
+
+    internal sealed record BellPrice(ulong Owner,uint World,SupplyStamp Drop,MarketSearch.LootPrices Quote)
+    {
+        internal bool Matches(ulong owner,uint home,SupplyPiece piece,DateTimeOffset now)=>
+            Owner!=0 && World!=0 && Owner==owner && World==home && piece.Verified &&
+            piece.Receipt==Drop && piece.Id==Quote.Item && piece.Market && piece.PriceCandidate && !piece.StoreReward &&
+            Quote.Checked<=now && now-Quote.Checked<=TimeSpan.FromMinutes(15);
+    }
+
+    // A complete live comparison may replace missing public data for this
+    // reward. Raw NQ asking price and sales, never the undercut, gate a hand-in.
+    internal static BellPrice? FromBell(ulong owner,uint home,SupplyPiece piece,int limit,
+        SellerComparison result,DateTimeOffset opened,DateTimeOffset now)
+    {
+        if(owner==0 || home==0 || limit<=0 || !piece.Verified || !piece.Market || !piece.PriceCandidate || piece.StoreReward ||
+           !result.Complete || !result.HistoryComplete || result.Error.Length!=0 || result.WorldId!=home ||
+           result.ItemId!=piece.Id || result.At<opened || result.At>now || now-result.At>TimeSpan.FromMinutes(5) ||
+           result.Offers.Any(o=>o.Quantity==0 || o.Price is <=0 or >SellerPricing.MaxPrice))return null;
+        var ask=result.Offers.Where(o=>!o.Hq && !o.Mannequin && o.Materia=="").Select(o=>(long?)o.Price).Min();
+        if(ask==null || ask>limit)return null;
+        var sales=result.History.Where(h=>!h.Hq && !h.Mannequin && h.Quantity>0 &&
+            h.Price is >0 and <=SellerPricing.MaxPrice && h.At>=now.AddDays(-7) && h.At<=now)
+            .OrderByDescending(h=>h.At).Take(20).Select(h=>h.Price).Order().ToArray();
+        int n=sales.Length;
+        if(n<3)return null;
+        long median=(sales[(n-1)/2]+sales[n/2]+1)/2;
+        if(!VentureSupplyPolicy.PriceAllowed(limit,median,ask,n,now-result.At))return null;
+        return new(owner,home,piece.Receipt!,new(piece.Id,median,n,ask,home.ToString(),result.At));
+    }
+
+    internal bool Record(BellPrice price,ulong owner,uint home,SupplyPiece piece,int limit,DateTimeOffset now)
+    {
+        var q=price.Quote;
+        if(!price.Matches(owner,home,piece,now) || Above(home,piece.Id,limit,now) ||
+            !VentureSupplyPolicy.PriceAllowed(limit,q.Median,q.Asking,q.Sales,now-q.Checked))return false;
+        prices[(home,piece.Id)]=q;
+        retry.Remove((home,piece.Id));
+        return true;
     }
 
     private readonly Dictionary<(uint World,uint Item),MarketSearch.LootPrices> prices=[];
@@ -29,6 +72,9 @@ internal sealed class VentureMarket
     internal bool Due(uint world,SupplyPiece piece,DateTimeOffset now)=>
         piece.Market && piece.PriceCandidate && world!=0 && now>=retry.GetValueOrDefault((world,piece.Id)) &&
         (Get(world,piece.Id) is not {} price || price.Checked>now || now-price.Checked>TimeSpan.FromMinutes(15));
+
+    internal bool Within(uint world,uint item,int limit,DateTimeOffset now)=>
+        Get(world,item) is {} q && VentureSupplyPolicy.PriceAllowed(limit,q.Median,q.Asking,q.Sales,now-q.Checked);
 
     internal bool Above(uint world,uint item,int limit,DateTimeOffset now)=>
         limit>0 && Get(world,item) is {} q && q.Checked<=now && now-q.Checked<=TimeSpan.FromMinutes(15)
@@ -54,20 +100,38 @@ internal sealed class VentureMarket
             (selected==null?p.Automatic:selected.Any(s=>s.Approves(p))) &&
             (!p.Market || check?.Includes(owner,home,p)==true)).ToArray();
 
-    internal Check? Begin(ulong owner,uint home,SupplyPiece[] pieces,DateTimeOffset now)
+    internal Check? Begin(ulong owner,uint home,SupplyPiece[] pieces,DateTimeOffset now,
+        IReadOnlyDictionary<SupplyStamp,BellPrice>? bell=null)
     {
         if(owner==0 || home==0 || pieces.Length==0)return null;
         Cancel();
+        // The display cache alone is never sufficient. Carry only unchanged
+        // live evidence from the same run, after the sale editor closed.
+        var covered=new HashSet<uint>();
+        if(bell is {Count:>0}){
+            foreach(var p in pieces)
+                if(p.Receipt is {} stamp && bell.TryGetValue(stamp,out var price) && price.Matches(owner,home,p,now) &&
+                   ReferenceEquals(Get(home,p.Id),price.Quote) && pieces.Count(x=>x.Id==p.Id)==1)covered.Add(p.Id);
+            pieces=pieces.OrderByDescending(p=>covered.Contains(p.Id)).ToArray();
+        }
         var check=new Check(owner,home,pieces,now.AddSeconds(15));
         foreach(uint id in check.Items){
+            if(covered.Contains(id)){check.Received.Add(id);check.Offset++;continue;}
             prices.Remove((home,id));
             retry[(home,id)]=now.AddMinutes(1);
         }
-        Pending=check;
+        if(check.Offset==check.Items.Length)check.Done=true;
+        else Pending=check;
         return check;
     }
 
     internal void Cancel(bool clear=false)
+    {
+        Finish(true);
+        if(clear){prices.Clear();retry.Clear();}
+    }
+
+    private void Finish(bool aborted)
     {
         cancel?.Cancel();
         cancel?.Dispose();
@@ -75,11 +139,11 @@ internal sealed class VentureMarket
         if(request?.IsFaulted==true)_=request.Exception;
         request=null;
         if(Pending is {} check){
-            check.Received.Clear();
+            check.Aborted=aborted;
+            if(aborted)check.Received.Clear();
             check.Done=true;
         }
         Pending=null;
-        if(clear){prices.Clear();retry.Clear();}
     }
 
     // Only the framework thread updates the cache. HTTP never waits on a
@@ -88,12 +152,12 @@ internal sealed class VentureMarket
     {
         if(Pending is not {} check)return false;
         if(owner!=check.Owner || home!=check.World){Cancel();return true;}
-        if(now>=check.Until){Cancel();return true;}
+        if(now>=check.Until){Finish(false);return true;}
         if(request is {IsCompleted:false})return false;
         if(request!=null){
             if(!request.IsCompletedSuccessfully){
                 Next=now.AddMinutes(1);
-                Cancel();return true;
+                Finish(false);return true;
             }
             var result=request.GetAwaiter().GetResult();
             request=null;

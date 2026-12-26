@@ -329,7 +329,7 @@ public sealed partial class Plugin
         sellerHistoryOpenAt=now.AddMilliseconds(100);
         capture.HistoryRequested=SellerButton((AtkUnitBase*)result,result->History,23);
     }
-    private unsafe SellerComparison? ReadSellerComparison()
+    private unsafe SellerComparison? ReadSellerComparison(int ventureCeiling=0)
     {
         DrainSellerComparison();
         var capture=sellerComparison;
@@ -343,9 +343,15 @@ public sealed partial class Plugin
             if(x.ItemId%1_000_000!=capture.Item||!capture.Contains(x.ListingId,offer))return null;
             rows.Add(offer);
         }
-        var wantHistory=((sellerRun.Running||VenturePostingActive)?config.Seller.OpenHistory:manualShowHistory) || SellerPricing.NeedsHistory(rows,capture.Hq,capture.Materia,KnownSellerRetainers(),config.Seller,IsSellerLevelOneOutfit(capture.Item));
+        bool venture=ventureCeiling>0;
+        bool low=venture && rows.Any(x=>!x.Hq && !x.Mannequin && x.Materia=="" && x.Price<=ventureCeiling);
+        bool need=SellerPricing.NeedsHistory(rows,capture.Hq,capture.Materia,KnownSellerRetainers(),config.Seller,IsSellerLevelOneOutfit(capture.Item));
+        bool wantHistory=low || need || (!venture && (sellerRun.Running?config.Seller.OpenHistory:manualShowHistory));
         if(wantHistory&&!capture.HistoryRequested)capture.HistoryRequested=SellerButton((AtkUnitBase*)result,result->History,23);
-        if(wantHistory&&!capture.HistoryReceived)return null;
+        // The listing packets must always be complete. A missing optional history
+        // cannot authorize a delivery, or prevent checking other worlds on an empty market.
+        if(wantHistory&&!capture.HistoryReceived && (!venture || DateTimeOffset.UtcNow-capture.RequestedAt<TimeSpan.FromSeconds(8) ||
+            need && rows.Any(x=>!x.Mannequin && !x.Hq && x.Materia=="")))return null;
         return new(capture.Item,capture.World,capture.RequestedAt,true,rows.ToArray(),capture.HistoryReceived,capture.History);
     }
 

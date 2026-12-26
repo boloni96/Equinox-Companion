@@ -11,6 +11,7 @@ public sealed class DiscoveryReadIndex
     // Only one latest record per actor and housing page, including empty pages.
     private readonly Dictionary<(string Actor,string Key),SyncEvent> housing=[];
     public long HousingRevision {get;private set;}
+    public long GatherStorageRevision {get;private set;}
     public IEnumerable<SyncEvent> HousingStorage()=>housing.Values;
     public long GardenRevision {get;private set;}
     public IReadOnlyList<SyncEvent> GardenEvents=>garden;
@@ -25,7 +26,7 @@ public sealed class DiscoveryReadIndex
     public void Refresh(IReadOnlyList<SyncEvent> rows)
     {
         if(!ReferenceEquals(source,rows)||rows.Count<count||(count>0&&!ReferenceEquals(rows[count-1],tail)))
-        {source=rows;count=0;tail=null;kinds.Clear();latest.Clear();empty.Clear();garden.Clear();storage.Clear();housing.Clear();HousingRevision++;GardenRevision++;Revision++;}
+        {source=rows;count=0;tail=null;kinds.Clear();latest.Clear();empty.Clear();garden.Clear();storage.Clear();housing.Clear();HousingRevision++;GatherStorageRevision++;GardenRevision++;Revision++;}
         for(;count<rows.Count;count++)
         {
             var e=rows[count];IndexedRecords++;Revision++;
@@ -34,6 +35,8 @@ public sealed class DiscoveryReadIndex
                 if(!storage.TryGetValue(e.Actor.ContentId,out var boxes))storage[e.Actor.ContentId]=boxes=[];
                 if(!boxes.TryGetValue(box.Key,out var previous)||e.At>previous.At){
                     boxes[box.Key]=e;
+                    if(box.Key.StartsWith("fc:",StringComparison.Ordinal) || box.Key.StartsWith("retainer:",StringComparison.Ordinal) ||
+                        box.Key is "bag:4000" or "bag:4001" or "bag:4100" or "bag:4101")GatherStorageRevision++;
                     if(box.Key.StartsWith("house:",StringComparison.Ordinal)){
                         housing[(e.Actor.ContentId,box.Key)]=e;
                         HousingRevision++;
