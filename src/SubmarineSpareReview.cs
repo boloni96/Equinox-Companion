@@ -196,9 +196,7 @@ public sealed partial class Plugin
                 if(tick)review.Checked[fc]=input.Stamp;else review.Checked.Remove(fc);
             }
             ImGui.TextColored(ImGuiColors.ParsedGold,(row.Verified?"Missing":row.Preview?$"At R{P.Start} · estimate":"Estimate")+" · "+string.Join(" · ",row.Need.Select(KitPart)));
-        }else ImGui.TextWrapped(title+" · "+(input.Hold.Length>0?input.Hold:
-            row.Current.Blocked || row.Next.Blocked?"Check routes and builds":
-            !row.UsesParts?"No swap needed":row.CheckStock?"Verify recorded spares":"Supplied"));
+        }else ImGui.TextWrapped(title+" · "+row.Status(false));
         if(input.Hold.Length!=0 && (op!=null || !review.Picks.ContainsKey(fc)))return;
         if(input.Operators.Length>1 || op==null){
             ImGui.SetNextItemWidth(-1);
@@ -219,8 +217,8 @@ public sealed partial class Plugin
         if(row.CheckStock){
             var bag=row.Current.Bags.Union(row.Next.Bags).ToArray();
             var chest=row.Current.Chest.Union(row.Next.Chest).ToArray();
-            if(bag.Length>0)ImGui.TextWrapped("Bags cover · "+SpareNames(bag));
-            if(chest.Length>0)ImGui.TextWrapped("FC chest records cover · "+SpareNames(chest));
+            if(bag.Length>0)ImGui.TextWrapped("Verify bags · "+SpareNames(bag));
+            if(chest.Length>0)ImGui.TextWrapped("Verify FC chest · "+SpareNames(chest));
         }
         if(ImGui.TreeNode("Parts by shift")){
             void Line(string label,W.Summary s){

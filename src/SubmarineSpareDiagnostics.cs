@@ -38,11 +38,12 @@ public sealed partial class Plugin
             var fc=input.Fleet.Id;
             string caption=input.Fleet.Company+" · "+input.Fleet.World+" · Swap spares";
             var held=(config.LocalVoyageSpares.GetValueOrDefault(fc)??[]).ToArray();
-            var waiting=(config.MissingVoyageSpares.GetValueOrDefault(fc)??[]).Where(parts.ContainsKey).Select(id=>parts[id]).ToArray();
+            var lastLiveRequest=(config.MissingVoyageSpares.GetValueOrDefault(fc)??[]).Where(parts.ContainsKey).Select(id=>parts[id]).ToArray();
             var shipments=config.OutboundVoyageSpares.Where(p=>p.Value.ContainsKey(fc))
                 .Select(p=>(Name:known[p.Key.ToString()].FirstOrDefault()?.Name??"Carrier",Items:p.Value[fc].ToArray())).ToArray();
             var check=PrepareSpareCheck(input);
-            report.Forecast("Submarines",caption,()=>DescribeStock(check(),parts,names,held,waiting,shipments));
+            var details=SpareReportDetails(input,false);
+            report.Forecast("Submarines",caption,()=>check().Describe(details,parts,names,held,lastLiveRequest,shipments));
             var selected=new Dictionary<string,ushort[]>();
             bool assigned=false;
             foreach(var s in crew[fc]){
@@ -72,65 +73,12 @@ public sealed partial class Plugin
         if(projected.Refits.Count==0)return;
         foreach(var input in ReadSpareInputs(view,projected,snapshot)){
             var check=PrepareSpareCheck(input);
-            report.Forecast("Submarines",captions[input.Fleet.Id],()=>DescribeStock(check(),parts,names,[],[],[]));
+            var details=SpareReportDetails(input,true);
+            report.Forecast("Submarines",captions[input.Fleet.Id],()=>check().Describe(details,parts,names,[],[],[]));
         }
     }
 
-    private static AutomationReport.Row DescribeStock(SpareResult r,Dictionary<ushort,uint> parts,Dictionary<uint,string> names,
-        uint[] local,uint[] waiting,(string Name,uint[] Items)[] outbound)
-    {
-        var input=r.Input;
-        var lines=new List<string>();
-        var flags=new List<string>();
-        string Name(uint id)=>names.GetValueOrDefault(id)??("Item "+id);
-        string Items(IEnumerable<uint> ids)=>string.Join(", ",ids.GroupBy(i=>i)
-            .Select(g=>(g.Count()>1?g.Count()+" × ":"")+Name(g.Key)));
-        string Labels(IEnumerable<ushort> ids)=>Items(ids.Select(id=>parts[id]));
-        string Source(ushort id){
-            var tabs=input.ChestTabs.GetValueOrDefault(parts[id])??[];
-            return Name(parts[id])+" · tab "+string.Join("/",tabs);
-        }
-        if(input.Member is {} op)lines.Add(op.Label+" · "+op.AccountLabel+" · "+input.Coverage);
-        if(r.Preview)lines.Add($"R{P.Start} forecast · waiting for "+input.Waiting);
-        if(input.Fits.Length>0){
-            foreach(var f in input.Fits){
-                var kept=f.Fitted.Where((id,i)=>f.Target[i]==id).ToArray();
-                var off=f.Fitted.Except(kept).ToArray();
-                lines.Add(f.Name+" · "+P.Code(f.Fitted)+" → "+P.Code(f.Target)+
-                    (kept.Length>0?" · keep "+Labels(kept):"")+(off.Length>0?" · remove "+Labels(off):""));
-            }
-            if(W.ReuseForTraining(input.Fits) is {Length:>0} used)lines.Add("Reused for leveling · "+Labels(used));
-            if(W.LooseAfterFit(input.Fits) is {Length:>0} loose)lines.Add("Released normals after fitting · "+Labels(loose));
-            if(r.Reused.Length>0)lines.Add("Reusable for swaps after fitting · "+Labels(r.Reused));
-        }else{
-            lines.Add("Frame exchange keeps one bound original per part type. Local reservations · "+(local.Length>0?Items(local):"none recorded"));
-            foreach(var order in outbound)lines.Add("Protected for delivery · "+order.Name+" · "+Items(order.Items));
-            if(waiting.Length>0)lines.Add("Last live spare request · "+Items(waiting));
-        }
-        void Shift(string label,W.Summary s){
-            var pool=new List<string>();
-            if(s.Bags.Except(input.Returned).ToArray() is {Length:>0} held)pool.Add("bags · "+Labels(held));
-            if(s.Bags.Intersect(input.Returned).ToArray() is {Length:>0} freed)pool.Add("from refit · "+Labels(freed));
-            if(s.Chest.Length>0)pool.Add("FC chest · "+string.Join(", ",s.Chest.Select(Source)));
-            if(s.Missing.Length>0)pool.Add((r.Verified?"missing · ":"verify · ")+Items(s.Missing));
-            if(s.Blocked)pool.Add("check routes / builds");
-            lines.Add(label+" · "+(pool.Count==0?"no temporary parts":string.Join(" / ",pool)));
-        }
-        if(input.Hold!="")lines.Add(input.Hold);
-        else{
-            Shift("This week · "+X.Labels(input.Mask),r.Current);
-            Shift("Next week · "+X.Labels(input.NextMask),r.Next);
-            if(r.Complete && !r.UsesParts && W.SameBuild(input.Ships.Select(s=>s.Parts)))
-                lines.Add("Identical builds · rotate jobs only · no temporary parts");
-            if(r.Need.Length>0){
-                string advice=(r.Verified?"Missing":"Verify")+" once per FC · "+Items(r.Need);
-                if(input.Fits.Length>0)lines.Add(advice);else flags.Add(advice);
-            }
-        }
-        return new(new{fc=input.Fleet.Id,input.Coverage,input.Waiting,input.Hold,r.Verified,
-            fittedChanges=input.Fits,bagParts=Labels(BagSpares(r)),chestParts=ChestSpares(r).Select(Source).ToArray(),
-            released=Labels(W.LooseAfterFit(input.Fits)),reuse=Labels(r.Reused),missing=r.Need,
-            local,waiting,outbound=outbound.Select(o=>new{o.Name,o.Items}).ToArray(),r.Current,r.Next},
-            lines.ToArray(),flags.ToArray());
-    }
+    private static WeeklySpareCheck.Details SpareReportDetails(SpareInput input,bool refit)=>
+        new(input.Fleet.Id,input.Member is {} op?op.Label+" · "+op.AccountLabel:"",input.Coverage,input.Mask,input.NextMask,
+            input.Fits,input.ChestTabs,W.SameBuild(input.Ships.Select(s=>s.Parts)),refit);
 }

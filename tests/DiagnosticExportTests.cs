@@ -75,6 +75,7 @@ internal static class DiagnosticExportTests
                     throw new Exception("Forecast, evidence, warning order or section isolation lost");
             }
             Console.WriteLine("PASS plan check: readable ZIP summary, structured data, optional forecast and bad record isolation");
+            await WeeklySpare958Tests.Run(folder);
             var partial=Path.Combine(folder,"incomplete.zip");
             var broken=await DiagnosticExportWriter.Start(partial,snapshot,new(),()=>throw new IOException(),()=>[]);
             if(broken.Error==null || File.Exists(partial) || File.Exists(partial+".tmp"))throw new Exception("Partial archive was published");

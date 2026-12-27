@@ -61,8 +61,8 @@ public sealed partial class Plugin
         ReviewOrAdd(queue,subs,0);
     }
 
-    private static ushort[] BagSpares(SpareResult r)=>r.Current.Bags.Union(r.Next.Bags).Except(r.Input.Returned).ToArray();
-    private static ushort[] ChestSpares(SpareResult r)=>r.Current.Chest.Union(r.Next.Chest).ToArray();
+    private static ushort[] BagSpares(SpareResult r)=>r.BagParts;
+    private static ushort[] ChestSpares(SpareResult r)=>r.ChestParts;
 
     // Mounted originals are available only to this FC, after its refit. Never
     // add their item IDs to the crafter's inventory or the frame calculations.
@@ -71,20 +71,20 @@ public sealed partial class Plugin
         foreach(var r in review.Rows!){
             var input=r.Input;
             lines.Add($"{input.Fleet.Company} · {input.Fleet.World} · "+(r.Preview?$"R{P.Start} preview":"2+2 after refit"));
+            lines.Add(r.Status(true));
             var consumed=W.ReuseForTraining(input.Fits);
             if(consumed.Length>0)lines.Add("Reuse for leveling · "+SpareNames(consumed));
             var released=W.LooseAfterFit(input.Fits);
             if(released.Length>0)lines.Add("Released after fitting · "+string.Join(", ",released.GroupBy(id=>id)
                 .Select(g=>$"{g.Count()} × {SearchItemName(WeeklyItem(g.Key))}")));
-            if(input.Hold!=""){lines.Add(input.Hold);continue;}
+            if(input.Hold!="")continue;
             if(input.Member!=null)lines.Add(input.Member.Label+" · "+input.Coverage);
             var reuse=r.Reused;
             if(reuse.Length>0)lines.Add("Reuse for swaps · "+SpareNames(reuse));
-            if(BagSpares(r) is {Length:>0} bag)lines.Add("In bags · "+SpareNames(bag));
-            if(ChestSpares(r) is {Length:>0} chest)lines.Add("In FC chest · "+SpareNames(chest));
-            if(r.Current.Blocked || r.Next.Blocked)lines.Add("Check routes and builds before sharing.");
-            else if(!r.UsesParts)lines.Add(W.SameBuild(input.Ships.Select(s=>s.Parts))?
-                "Same build · rotate jobs only · EXP/day stays active · 0 spares":"No temporary parts needed for these shifts.");
+            if(BagSpares(r) is {Length:>0} bag)lines.Add((r.CheckStock?"Verify bags · ":"In bags · ")+SpareNames(bag));
+            if(ChestSpares(r) is {Length:>0} chest)lines.Add((r.CheckStock?"Verify FC chest · ":"In FC chest · ")+SpareNames(chest));
+            if(r.Complete && !r.UsesParts && W.SameBuild(input.Ships.Select(s=>s.Parts)))
+                lines.Add("Same build · rotate jobs only · EXP/day stays active · 0 spares");
             if(r.Need.Length!=0)lines.Add((review.Checked.ContainsKey(input.Fleet.Id)?"Include":"Excluded estimate")+" · "+
                 string.Join(", ",r.Need.Select(KitPart)));
         }
@@ -157,7 +157,11 @@ public sealed partial class Plugin
 
     private void DrawUpgradeSpares(WorkshopQueueSave queue,RosterSub[] subs,SpareReview review)
     {
-        var estimates=review.Rows!.Where(r=>!r.Verified && r.Need.Length>0).ToArray();
+        var rows=review.Rows!;
+        int stockChecks=rows.Count(r=>r.CheckStock),unresolved=rows.Count(r=>!r.Complete);
+        if(stockChecks+unresolved>0)
+            ImGui.TextWrapped($"Swap spares · {stockChecks} FCs need stock checks · {unresolved} unresolved. See each FC in the review before crafting.");
+        var estimates=rows.Where(r=>!r.Verified && r.Need.Length>0).ToArray();
         if(estimates.Length>0){
             int omitted=estimates.Count(r=>!review.Checked.ContainsKey(r.Input.Fleet.Id));
             ImGui.TextWrapped($"{estimates.Length} estimated FCs · {omitted} excluded. Verify incomplete stock before crafting.");

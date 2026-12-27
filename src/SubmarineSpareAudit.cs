@@ -15,14 +15,8 @@ public sealed partial class Plugin
         string Hold,string Coverage,bool Verified,string Stamp,long Boundary,string Waiting,int OldTabs,int NextMask,ushort[] Returned,int SharedFits,
         WorkshopFitSelection[] Fits,Dictionary<uint,int[]> ChestTabs,bool Mixed);
     private sealed record SpareResult(SpareInput Input,W.Summary Current,W.Summary Next)
+        : WeeklySpareCheck(Current,Next,Input.Hold,Input.Waiting,Input.Verified,Input.Returned)
     {
-        internal uint[] Need=>Current.Missing.Union(Next.Missing).Order().ToArray();
-        internal bool Preview=>Input.Waiting.Length>0;
-        internal bool Verified=>!Preview && Input.Verified && !Current.Blocked && !Next.Blocked;
-        internal bool Complete=>Input.Hold.Length==0 && !Current.Blocked && !Next.Blocked;
-        internal ushort[] Reused=>Current.Bags.Union(Next.Bags).Intersect(Input.Returned).ToArray();
-        internal bool UsesParts=>Need.Length>0 || Current.Bags.Length+Current.Chest.Length+Next.Bags.Length+Next.Chest.Length>0;
-        internal bool CheckStock=>Input.Hold.Length==0 && UsesParts && !Input.Verified;
         internal W.Candidate Candidate=>new(Input.Fleet.Id,Input.Stamp,Verified);
         internal W.Order Order=>new(Input.Fleet.Id,Input.Member?.Id??"",Need,Verified);
     }
