@@ -8,6 +8,8 @@ internal static class SubmarineDelivery
 {
     internal sealed record Contact(SharedCharacter Character,string Account,string AccountLabel)
     {
+        internal string PersonId {get;init;}="";
+        internal bool SamePerson(Contact? other)=>PersonId.Length!=0 && PersonId==other?.PersonId;
         internal string Id=>Character.Id;
         internal string Label=>Character.Name+" @ "+Character.World;
         internal bool Synced=>Id.Length>0 && Character.AccountId.Length>0 && Character.GameAccountKey.Length>0 &&
@@ -39,8 +41,31 @@ internal static class SubmarineDelivery
     }
 
     internal static Contact[] Contacts(SharedRoster roster)=>roster.People
-        .SelectMany(p=>p.Characters.Select(c=>new Contact(c,p.Id+"/"+c.AccountId,p.Name+" / "+c.Account)))
+        .SelectMany(p=>p.Characters.Select(c=>new Contact(c,p.Id+"/"+c.AccountId,p.Name+" / "+c.Account){PersonId=p.Id}))
         .GroupBy(c=>c.Id).Where(g=>g.Count()==1).Select(g=>g.Single()).ToArray();
+
+    // The caller supplies voyage-capable operators in permission order.
+    // A fleet's FC master may be on a different person's service account.
+    internal static Contact? UpgradeOperator(Contact? source,string fc,IEnumerable<Contact> operators,
+        string? saved,bool preferOwn=true)
+    {
+        var eligible=operators.Where(c=>c.CanReceive(fc)).ToArray();
+        var original=string.IsNullOrEmpty(saved)?eligible.FirstOrDefault():eligible.FirstOrDefault(c=>c.Id==saved);
+        if(!preferOwn || source==null || !source.Synced || original?.SamePerson(source)==true)return original;
+        return eligible.FirstOrDefault(c=>c.Id==source.Id)??eligible.FirstOrDefault(c=>c.SamePerson(source))??original;
+    }
+
+    // Do not guess an Alt from the roster. Only reuse an unambiguous prior
+    // carrier choice on a compatible account, still visible before launch.
+    internal static string PreferredRelay(Contact source,Contact[] eligible,string round,string collection,
+        IEnumerable<string> saved)
+    {
+        bool Allowed(string id)=>eligible.Any(c=>c.Id==id && c.Synced && c.SamePerson(source) && !c.SameService(source));
+        if(Allowed(round))return round;
+        if(Allowed(collection))return collection;
+        var candidates=saved.Where(Allowed).Distinct().Take(2).ToArray();
+        return candidates.Length==1?candidates[0]:"";
+    }
 
     internal sealed record Choice(Contact Member,K.Slot Slot)
     {

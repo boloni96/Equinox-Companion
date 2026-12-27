@@ -66,7 +66,9 @@ public sealed partial class Plugin
             .Where(p=>p.Item>0).ToDictionary(p=>p.Item,p=>p.Id);
         if(!K.Basic.All(ids.ContainsKey))throw new InvalidOperationException("Missing submarine component records.");
         var pages=snapshot.Chest;
-        var contacts=D.Contacts(view.Roster).Where(c=>c.Character.FcMember!=false && FleetOperator(c.Character).Voyages)
+        var rosterContacts=D.Contacts(view.Roster);
+        var source=rosterContacts.FirstOrDefault(c=>c.Character.ContentId==review.Owner.ToString());
+        var contacts=rosterContacts.Where(c=>c.Character.FcMember!=false && FleetOperator(c.Character).Voyages)
             .OrderByDescending(c=>FleetOperator(c.Character).VerifiedVoyages)
             .ThenByDescending(c=>c.Character.FcMaster || PairedMasterId(c.Character.FcId,c.Character.World)==c.Id)
             .ThenByDescending(c=>c.Synced).ThenBy(c=>c.Floater).ThenBy(c=>c.Label).ThenBy(c=>c.Id)
@@ -126,7 +128,8 @@ public sealed partial class Plugin
                 W.Hold(ships.Select(s=>s.Boat).ToArray(),plan,CurrentSubCap(),pending);
             if(hold=="" && ships.Any(s=>!X.Valid(s.Parts)))hold="Scan the fitted parts in the workshop";
             var members=contacts[fc].ToArray();
-            var op=review.Picks.TryGetValue(fc,out var selected)?members.FirstOrDefault(m=>m.Pick==selected):members.FirstOrDefault();
+            var op=review.Picks.TryGetValue(fc,out var selected)?members.FirstOrDefault(m=>m.Pick==selected):
+                D.UpgradeOperator(source,fc,members,null)??members.FirstOrDefault();
             if(hold=="" && op==null)hold="Check the FC operator and voyage permissions";
             int[] bags=new int[41],offers=new int[41];
             bool verified=false;

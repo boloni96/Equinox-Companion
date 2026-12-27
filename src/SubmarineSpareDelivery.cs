@@ -14,6 +14,7 @@ public sealed partial class Plugin
             r.Input.Member!,r.Order.Goal,r.Preview,r.Verified)).ToArray();
         internal readonly HashSet<string> Skipped=[];
         internal string Account="",Relay="";
+        internal bool RelaySuggested;
         internal bool Estate=estate;
         internal KitShipment? Pending;
     }
@@ -44,9 +45,19 @@ public sealed partial class Plugin
             throw new InvalidOperationException("An FC operator changed. Review the workshop plan again.");
         var rows=draft.Rows.Where(r=>r.Member.Id!=source.Id).ToArray();
         if(draft.Upgrade is {} load){
+            bool prefer=load.PreferOwn;
+            if(ImGui.Checkbox("Prefer my FC operators for upgrades and spares",ref prefer)){
+                RefreshRoundStock(true);
+                var changed=PreparedParts(load.Batches,load.Combined,prefer);
+                var next=new SpareDelivery(review,[],draft.Estate,changed);
+                next.Skipped.UnionWith(draft.Skipped.Where(fc=>changed.Rows.Any(r=>r.Fc==fc && r.Member.Id!=source.Id)));
+                spareDraft=next;
+                return;
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Use a synced voyage operator from your own accounts when possible, including an eligible floater. Turn off to follow saved assignments. Registration choices stay separate.");
             if(load.Combined)ImGui.TextWrapped("Includes "+(workshopUpgradeKit?"SSSU / SSSS":"SSSS")+" kits and Dive Credits for selected open slots. Extra sets without a recipient stay here.");
             ImGui.TextWrapped("Upgrades and spares deduct fitted parts and accessible FC stock. Each operator gets one bag target. Frame materials stay here.");
-            if(load.Notes.Length>0 && ImGui.TreeNode($"Local, covered or skipped · {load.Notes.Length}")){
+            if(load.Notes.Length>0 && ImGui.TreeNode($"Local, covered or changed · {load.Notes.Length}")){
                 foreach(var note in load.Notes)ImGui.TextWrapped(note);
                 ImGui.TreePop();
             }
@@ -65,33 +76,48 @@ public sealed partial class Plugin
             rows=rows.Where(r=>!draft.Skipped.Contains(r.Fc)).ToArray();
         }
         if(rows.Length==0){ImGui.TextWrapped("Choose a receiving FC.");return;}
-        var groups=rows.GroupBy(r=>r.Member.Account).OrderBy(g=>g.First().Member.SameService(source)).ToArray();
-        if(!groups.Any(g=>g.Key==draft.Account)){draft.Account=groups.First().Key;draft.Relay="";}
+        var groups=rows.GroupBy(r=>r.Member.Account)
+            .OrderBy(g=>g.First().Member.SameService(source))
+            .ThenByDescending(g=>g.First().Member.SamePerson(source)).ToArray();
+        if(!groups.Any(g=>g.Key==draft.Account)){draft.Account=groups.First().Key;draft.Relay="";draft.RelaySuggested=false;}
         if(DrawReceivingAccount(groups.Select(g=>(g.Key,g.First().Member.AccountLabel+$" · {g.Count()} FCs")).ToArray(),
-            ref draft.Account)){draft.Relay="";deliveryNotice="";}
+            ref draft.Account)){draft.Relay="";draft.RelaySuggested=false;deliveryNotice="";}
         var current=groups.Single(g=>g.Key==draft.Account).ToArray();
         bool same=current[0].Member.SameService(source);
         var back=same?current:rows.Where(r=>r.Member.Account==source.Account).ToArray();
+        var remaining=back.Where(r=>r.Goal.Any(i=>(RoundOnHand(r.Member.Id,new(i.ItemId,i.Hq))??0)<i.Quantity)).ToArray();
+        bool requireRelay=same || draft.Upgrade!=null && remaining.Length>0;
         ImGui.TextWrapped($"Carrier · {source.Label} · Top up to the listed bag quantities.");
         ImGui.Checkbox("Skip floaters without FC estate teleport",ref draft.Estate);
         D.Contact? relay=null;
-        if(back.Length>0){
+        if(remaining.Length>0){
             var options=contacts.Where(c=>c.Synced && !c.SameService(source) && (same || c.Account==draft.Account) &&
                 ulong.TryParse(c.Character.ContentId,out var owner) && !HasSpareTransfer(owner)).ToArray();
-            if(DrawSecondCarrier(options,ref draft.Relay,same))deliveryNotice="";
+            if(!draft.RelaySuggested && draft.Upgrade!=null){
+                draft.RelaySuggested=true;
+                draft.Relay=D.PreferredRelay(source,options,roundSecondCarrier,collectionMain==source.Id?collectionAlt:"",
+                    config.DeliveryPlans.Select(p=>p.Round?.SecondCarrier??""));
+            }
+            if(DrawSecondCarrier(options,ref draft.Relay,requireRelay))deliveryNotice="";
             relay=options.FirstOrDefault(c=>c.Id==draft.Relay);
+        }else{
+            draft.Relay="";draft.RelaySuggested=false;
+            if(same){ImGui.TextWrapped("All selected operators on this account are stocked.");return;}
         }
         PartStop[] outward=same?[]:current;
-        PartStop[] returning=same || relay!=null?back:[];
-        if(same)ImGui.TextWrapped("These operators share the carrier's service account. Choose a second carrier for the handoff.");
+        PartStop[] returning=requireRelay || relay!=null?back:[];
+        if(requireRelay && relay==null)ImGui.TextWrapped("Choose the second carrier for "+string.Join(", ",remaining.Select(r=>r.Member.Label))+
+            (draft.Upgrade!=null?" or uncheck their FCs in Choose FCs.":"."));
+        if(!same && back.Length>0 && remaining.Length==0)ImGui.TextWrapped("Your account's operators are already stocked.");
         var shown=outward.Concat(returning).ToArray();
-        if(shown.Length<rows.Length)ImGui.TextWrapped($"{rows.Length-shown.Length} operators on other accounts are outside this route.");
+        int outside=rows.Length-shown.Length-(remaining.Length==0?back.Length:0);
+        if(outside>0)ImGui.TextWrapped($"{outside} operators on other accounts are outside this route.");
         foreach(var row in shown){
             var slots=row.Slots.Length==0?"":" · slots "+string.Join(", ",row.Slots);
             DrawDeliveryLine(DeliverySummary($"{row.Member.Label} · {row.Company}"+slots+(row.Preview?$" · R{P.Start} estimate":row.Verified?"":" · verify")+
                 (returning.Contains(row)?" · return":""),row.Goal));
         }
-        if(same && relay==null || draft.Relay!="" && relay==null)return;
+        if((requireRelay || draft.Relay!="") && relay==null)return;
         if(WorkshopCargoBlocked()){
             ImGui.TextWrapped("Preview only · finish queued frame and modified work, including any pending deposit. Keep the completed rows and reopen delivery.");
             return;
@@ -115,7 +141,7 @@ public sealed partial class Plugin
                 RefreshRoundStock(true);
                 var queue=config.WorkshopQueues.FirstOrDefault(q=>q.Character==Player.ContentId);
                 if(HasSpareTransfer(Player.ContentId) || WorkshopCargoBlocked() ||
-                    PreparedParts(queue?.UpgradeBatches??[],prepared.Combined).Stamp!=prepared.Stamp)
+                    PreparedParts(queue?.UpgradeBatches??[],prepared.Combined,prepared.PreferOwn).Stamp!=prepared.Stamp)
                     throw new InvalidOperationException("Fleet or FC stock changed. Reopen prepared deliveries.");
             }else ValidateSpareReview(review);
             var latest=D.Contacts(config.SharedRoster!);

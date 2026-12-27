@@ -12,17 +12,19 @@ public sealed partial class Plugin
     {
         internal int[] Slots {get;init;}=[];
     }
-    private sealed record UpgradeLoad(WorkshopUpgradeBatch[] Batches,PartStop[] Rows,string[] Notes,string Stamp,bool Combined=false);
+    private sealed record UpgradeLoad(WorkshopUpgradeBatch[] Batches,PartStop[] Rows,string[] Notes,string Stamp,
+        bool Combined=false,bool PreferOwn=true);
 
     // Resolve saved selections against live registrations and current equipment.
     // Frame ingredients, unassigned extra kits and loaned parts never become cargo.
-    private UpgradeLoad PreparedParts(WorkshopUpgradeBatch[] batches,bool combined=false)
+    private UpgradeLoad PreparedParts(WorkshopUpgradeBatch[] batches,bool combined=false,bool preferOwn=true)
     {
         var view=GetFleetView();
         if(view?.Roster==null || submarineDisplayCache.Busy || submarineDisplayCache.Error.Length>0 ||
             CurrentSharedCharacter() is not {} source || source.ContentId!=Player.ContentId.ToString())
             throw new InvalidOperationException("Wait for the paired carrier and fleet records.");
         var contacts=D.Contacts(view.Roster);
+        var carrier=contacts.FirstOrDefault(c=>c.Id==source.Id && c.Character.ContentId==source.ContentId);
         var crew=RosterSubs(view).ToLookup(s=>s.Row.Fc);
         var pages=RecordedSparePages();
         var now=DateTimeOffset.UtcNow;
@@ -39,7 +41,7 @@ public sealed partial class Plugin
                 .OrderByDescending(c=>FleetOperator(c.Character).VerifiedVoyages)
                 .ThenByDescending(c=>c.Character.FcMaster || PairedMasterId(fc,c.Character.World)==c.Id)
                 .ThenBy(c=>c.Floater).ThenBy(c=>c.Label).ThenBy(c=>c.Id);
-            var op=members.FirstOrDefault(c=>string.IsNullOrEmpty(record?.Recipient) || c.Id==record.Recipient);
+            var op=D.UpgradeOperator(carrier,fc,members,record?.Recipient,preferOwn);
             var fits=new List<WorkshopFitSelection>();
             bool changed=Loans(fc).Count>0 || config.PendingVoyageExchanges.ContainsKey(fc);
             foreach(var fit in group){
@@ -57,6 +59,8 @@ public sealed partial class Plugin
                     throw new InvalidOperationException(company+" · "+reason+" before using carrier stock.");
                 notes.Add(company+" · skipped · "+reason);continue;
             }
+            bool redirected=record!=null && !string.IsNullOrEmpty(record.Recipient) && op.Id!=record.Recipient;
+            if(redirected)notes.Add($"{company} · {op.Label} · {op.AccountLabel} · saved operator {record!.Operator}");
             var rights=DisplayFleetAccess(op.Character);
             var chest=config.RestockSubmarinesFromChest && W.Fresh(rights.ChestAt,now)?
                 pages.Accessible(fc,rights.ChestMask,now):new Dictionary<uint,int>();
@@ -74,7 +78,7 @@ public sealed partial class Plugin
                 notes.Add(company+" · covered by fitted parts, refits or FC chest");continue;
             }
             if(op.Id==source.Id)notes.Add("Keep for "+company+" · "+RoundAmounts(goal));
-            rows.Add(new(fc,company,op,goal,crew[fc].Any(s=>s.Row.Rank<P.Start),record?.Estimate!=true));
+            rows.Add(new(fc,company,op,goal,crew[fc].Any(s=>s.Row.Rank<P.Start),!redirected && record?.Estimate!=true));
         }
         if(combined){
             if(batches.Length==0)notes.Add("No upgrade receipts. Save the FC selections in Submarine upgrades to include them.");
@@ -99,7 +103,7 @@ public sealed partial class Plugin
                 if(member.Id==source.Id)notes.Add("Keep for registration · "+kit.Company+" · "+RoundAmounts(kit.Goal));
             }
         }
-        return new(batches,rows.ToArray(),notes.ToArray(),string.Join("/",stamp),combined);
+        return new(batches,rows.ToArray(),notes.ToArray(),string.Join("/",stamp),combined,preferOwn);
     }
 
     private void OpenPreparedDelivery(WorkshopUpgradeBatch[] batches,bool combined=false)
