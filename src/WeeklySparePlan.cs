@@ -263,7 +263,7 @@ internal static class WeeklySparePlan
     // Remove only normal upgrade rows whose demand disappeared. Never edit
     // frame originals, spares, other projects or any completed copy.
     internal static RetrievalEntry[]? RevisedUpgrades(WorkshopQueueSave queue,WorkshopFitSelection[] fits,
-        Func<ushort,uint> item)
+        Func<ushort,uint> item,RetrievalEntry[]? additional=null)
     {
         if(queue.UpgradeBatches is not [var prior] || queue.Completed!=0 || queue.FrameBases!=0 ||
             queue.PendingCollection!=0 || queue.PendingDeposit!=0 || queue.DepositInFlight!=0 ||
@@ -278,7 +278,12 @@ internal static class WeeklySparePlan
                 before.Target.SequenceEqual(kit)!=f.Target.SequenceEqual(kit))return null;
         }
         var removed=Changes(prior.Fits).ToList();
-        foreach(var id in Changes(fits))if(!removed.Remove(id))return null;
+        var needed=new List<uint>();
+        foreach(var id in Changes(fits)){
+            if(removed.Remove(id))continue;
+            if(id>20 || item(id)==0)return null;
+            needed.Add(item(id));
+        }
         if(removed.Count==0 || removed.Any(id=>id>20))return null;
         var cut=removed.Select(item).ToList();
         if(cut.Contains(0u))return null;
@@ -289,6 +294,14 @@ internal static class WeeklySparePlan
             if(n>0)revised.Add(entry with{Quantity=n});
         }
         if(cut.Count!=0)return null;
+        // A faster mixed build may keep its modified stern but use a
+        // different normal bridge. Append only the newly reviewed shortfall.
+        foreach(var entry in additional??[]){
+            if(entry.Purpose!=WorkshopPurpose.Upgrade || entry.Quantity<1)return null;
+            for(int i=0;i<entry.Quantity;i++)if(!needed.Remove(entry.ItemId))return null;
+            revised.Add(entry);
+        }
+        if(revised.Sum(e=>e.Quantity)>=prior.Upgrades.Sum(e=>e.Quantity))return null;
         if(queue.House.Length!=0 && !queue.Items.Take(1).SequenceEqual(Batch(prior.Originals,prior.Spares,revised.ToArray()).Take(1)))
             return null;
         return revised.ToArray();

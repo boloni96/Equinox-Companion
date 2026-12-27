@@ -12,7 +12,7 @@ public sealed partial class Plugin
     private sealed record MixedInput(string Fc,P.Choice Settings,A.Request Request);
     private sealed record MixedResult(MixedInput Input,A.WorkshopPair Builds);
 
-    private void DrawMixedFleets(RosterSub[] all,float width)
+    private void DrawMixedFleets(RosterSub[] all,float width,WorkshopQueueSave queue)
     {
         var companies=all.GroupBy(s=>s.Row.Fc).Where(g=>Handoff(g.Key) is {Weekly:true,ShareParts:true})
             .Select(g=>g.OrderBy(s=>s.Boat.Slot).ToArray()).OrderBy(g=>g[0].Row.Company).ToArray();
@@ -29,6 +29,24 @@ public sealed partial class Plugin
             partTargets.Clear();
             foreach(var crew in visible.Where(Ready))foreach(var s in crew)partTargets.Add(s.Key);
             Reset();
+        }
+        if(queue.UpgradeBatches.Length>0){
+            ImGui.SameLine();
+            if(ImGui.SmallButton("Select saved 2+2")){
+                var saved=W.Latest(queue.UpgradeBatches).GroupBy(f=>f.Fc)
+                    .Where(g=>g.Count()==4 && g.Count(f=>f.Target.SequenceEqual(P.GilKit()))==2).ToArray();
+                partTargets.Clear();partQuery="";Reset();
+                foreach(var group in saved){
+                    var crew=companies.FirstOrDefault(c=>c[0].Row.Fc==group.Key);
+                    if(crew==null || !Ready(crew) || !crew.All(s=>group.Any(f=>f.Slot==s.Boat.Slot &&
+                        f.Registration==s.Boat.Registration && f.Name==s.Row.Name)))continue;
+                    foreach(var s in crew)partTargets.Add(s.Key);
+                }
+                if(saved.Length==0)partReviewError="No saved mixed 2+2 fleets in this queue.";
+                else if(partTargets.Count!=saved.Length*4)
+                    partReviewError="Some saved FCs changed. Check the selection and refresh their workshop records.";
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Load this crafter's saved 2+2 FCs. Review them to compare builds using current ranks and fitted parts.");
         }
         ImGui.SameLine();ImGui.TextDisabled($"{partTargets.Count/4} FCs selected");
         ImGui.BeginChild("mixed-fcs",new System.Numerics.Vector2(width,ImGui.GetTextLineHeightWithSpacing()*6),true);

@@ -102,6 +102,37 @@ internal static class SubmarineWorkshop959Tests
         Check(W.RevisedUpgrades(queue,revised,id=>id)==null,"protect started batches");
         queue.Completed=0;queue.Items=queue.Items.Skip(1).ToArray();
         Check(W.RevisedUpgrades(queue,revised,id=>id)==null,"protect manual edits");
+        // One saved review can need fewer upgrades but a different bridge.
+        // All three FCs share the queue, never the equipped components.
+        var second=new[]{
+            Fit(0,[23,24,5,34],gil),Fit(1,[23,24,37,34],gil),
+            Fit(2,[23,24,37,34],L.Balanced()),Fit(3,[15,4,1,2],L.ReuseBridge())
+        }.Select(f=>f with{Fc="Second"}).ToArray();
+        var third=new[]{
+            Fit(0,[7,8,5,6],gil),Fit(1,[7,8,5,6],gil),
+            Fit(2,[3,4,1,2],L.ReuseBridge()),Fit(3,[3,4,1,2],L.ReuseBridge())
+        }.Select(f=>f with{Fc="Third"}).ToArray();
+        var before=original.Concat(second).Concat(third).ToArray();
+        second[2]=second[2] with{Target=[23,24,5,6]};
+        var after=revised.Concat(second).Concat(third).ToArray();
+        RetrievalEntry[] Orders(WorkshopFitSelection[] rows)=>W.Changes(rows).GroupBy(id=>id)
+            .Select(g=>new RetrievalEntry(g.Key,"Part",g.Count()){Purpose=WorkshopPurpose.Upgrade}).ToArray();
+        var batch=prior with{Fits=before,Upgrades=Orders(before),Originals=[
+            new(4,"Stern",2){Purpose=WorkshopPurpose.FrameOriginal},
+            new(5,"Bow",5){Purpose=WorkshopPurpose.FrameOriginal},
+            new(11,"Hull",6){Purpose=WorkshopPurpose.FrameOriginal},
+            new(14,"Bridge",4){Purpose=WorkshopPurpose.FrameOriginal}]};
+        var saved=new WorkshopQueueSave{Items=W.Batch(batch.Originals,[],batch.Upgrades),UpgradeBatches=[batch]};
+        var bridge=new RetrievalEntry(6,"Bridge",1){Purpose=WorkshopPurpose.Upgrade};
+        var next=W.RevisedUpgrades(saved,after,id=>id,[bridge]);
+        Check(saved.Items.Sum(x=>x.Quantity)==51 && next!=null && next.Sum(x=>x.Quantity)==31 &&
+            W.Batch(batch.Originals,[],next).Sum(x=>x.Quantity)==48 &&
+            next.SelectMany(x=>Enumerable.Repeat(x.ItemId,x.Quantity)).Order()
+                .SequenceEqual(W.Changes(after).Select(id=>(uint)id).Order()),
+            "51 to 48 with four dropped upgrades, one new bridge and 17 unchanged frame originals");
+        Check(W.RevisedUpgrades(saved,after,id=>id,[bridge with{Quantity=2}])==null &&
+            W.RevisedUpgrades(saved,after,id=>id,[bridge with{ItemId=26}])==null,
+            "no duplicate or unrelated replacements");
         Console.WriteLine($"PASS 959 2+2 workshop · {checks} checks · modified reuse, EXP, shifts, queue and delivery");
     }
 }
