@@ -178,7 +178,8 @@ public sealed partial class Plugin
     private static unsafe bool PlainPiece(InventoryItem* slot)=>slot!=null && !slot->IsSymbolic && slot->Quantity==1 &&
         slot->Flags==InventoryItem.ItemFlags.None && slot->GlamourId==0 && slot->SpiritbondOrCollectability==0 &&
         slot->GetMateriaCount()==0 && slot->GetStain(0)==0 && slot->GetStain(1)==0;
-    private unsafe List<SupplyPiece> SupplyPreview(string cid,List<(uint Id,int Bag,int Slot)>? protectedGear=null)
+    private unsafe List<SupplyPiece> SupplyPreview(string cid,List<(uint Id,int Bag,int Slot)>? protectedGear=null,
+        VRun? delivery=null)
     {
         var pieces=new List<SupplyPiece>();
         var time=DateTimeOffset.UtcNow;
@@ -188,6 +189,10 @@ public sealed partial class Plugin
         var sets=SupplyGearSets();
         if(ids==null || !Player.IsLoaded || Player.ContentId==0 || CurrentSharedCharacter() is not {} c ||
             c.Id!=cid || c.ContentId!=Player.ContentId.ToString())return pieces;
+        // Only cleanup calls supply a run. Never extend the sale editor's
+        // decision to the general preview or a manual delivery selection.
+        var evidence=delivery!=null && delivery.Owner==Player.ContentId && delivery.Target.Id==cid &&
+            Player.CurrentWorld.RowId==Player.HomeWorld.RowId && CanUseWorldPrice(delivery,cfg) ? delivery.BellPrices : null;
         var counts=ids.Values.CountBy(x=>x).ToDictionary(x=>x.Key,x=>x.Value);
         var rewards=VS.Loot.GetValueOrDefault(cid);
         var protection=GearProtections();
@@ -235,7 +240,9 @@ public sealed partial class Plugin
             if(relic)reason="Protected · "+(RelicGearPolicy.Series(id)??"purple gear");
             bool deliveryRarity=item.Rarity is 2 or 3;
             bool market=reason=="" && !item.IsUntradable && (deliveryRarity || sellable);
-            if(market)reason=ventureMarket.Block(Player.HomeWorld.RowId,id,cfg.SaleLimit,time);
+            if(market && !(deliveryRarity && stamp!=null && evidence!=null && evidence.TryGetValue(stamp,out var proof) &&
+                ventureMarket.AllowsReference(proof,Player.ContentId,Player.HomeWorld.RowId,stamp,cfg,config.Seller,time)))
+                reason=ventureMarket.Block(Player.HomeWorld.RowId,id,cfg.SaleLimit,time);
             if(reason=="" && !deliveryRarity)reason="Rarity · no Expert Delivery";
             if(reason=="" && config.Seller.MinimumPrices.ContainsKey(id))reason="Seller minimum price";
             pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){Rarity=item.Rarity,PriceCandidate=market,StoreReward=store,OtherStorage=other});
@@ -273,8 +280,9 @@ public sealed partial class Plugin
 
     // Only entries also offered by the current Expert Delivery list qualify.
     // A selected row is provisional. Match the reward dialog and the live bag slot again before delivery.
-    private unsafe List<SupplyPiece>? SupplyList(string cid,SupplyVisit visit,DateTimeOffset now)
+    private unsafe List<SupplyPiece>? SupplyList(VRun run,SupplyVisit visit,DateTimeOffset now)
     {
+        var cid=run.Target.Id;
         var list=(AddonGrandCompanySupplyList*)SellerAddon("GrandCompanySupplyList");
         var agent=AgentGrandCompanySupply.Instance();
         if(list==null || GearSetFilter(list,out bool filtered)<0 || !filtered || agent==null || agent->ItemArray==null ||
@@ -291,7 +299,7 @@ public sealed partial class Plugin
         if(page.Action!=ExpertDeliveryScan.Step.Read)return null;
         var result=new List<SupplyPiece>();
         if(count==0)return result;
-        var preview=SupplyPreview(cid);
+        var preview=SupplyPreview(cid,delivery:run);
         var eligible=preview.Where(p=>p.CanDeliver).ToDictionary(p=>p.Id);
         foreach(var expected in visit.Approved??[]){
             var live=preview.FirstOrDefault(p=>expected.SameDrop(p));

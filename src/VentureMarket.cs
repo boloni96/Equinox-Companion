@@ -21,12 +21,26 @@ internal sealed class VentureMarket
             Received.Contains(live.Id) && Tracks(character,home,live);
     }
 
-    internal sealed record BellPrice(ulong Owner,uint World,SupplyStamp Drop,MarketSearch.LootPrices Quote)
+    // A Where Is Cheap listing belongs only to this drop in this run. It
+    // cannot populate the home cache, supply sale history or price a copy.
+    internal sealed record WorldPrice(uint Item,uint Home,int Limit,MarketListing Listing,DateTimeOffset Checked)
     {
+        internal bool Valid(uint home,uint item,int limit,DateTimeOffset now)=>
+            Home==home && Item==item && Limit==limit && Listing.WorldId!=0 && Listing.WorldId!=home &&
+            !Listing.Hq && Listing.Quantity==1 && Listing.Price is >0 and <=SellerPricing.MaxPrice && Listing.Price<limit &&
+            Checked<=now && now-Checked<=TimeSpan.FromMinutes(15) &&
+            Listing.Reviewed>=now.AddHours(-1).ToUnixTimeSeconds() && Listing.Reviewed<=now.ToUnixTimeSeconds();
+    }
+
+    internal sealed record BellPrice(ulong Owner,uint World,SupplyStamp Drop,MarketSearch.LootPrices? Quote,WorldPrice? Reference=null)
+    {
+        internal bool ForDrop(ulong owner,uint home,SupplyStamp drop)=>
+            Owner!=0 && World!=0 && Owner==owner && World==home && !drop.Retired && Drop==drop;
         internal bool Matches(ulong owner,uint home,SupplyPiece piece,DateTimeOffset now)=>
-            Owner!=0 && World!=0 && Owner==owner && World==home && piece.Verified && !piece.RelicProtected &&
-            piece.Receipt==Drop && piece.Id==Quote.Item && piece.Market && piece.PriceCandidate && !piece.StoreReward &&
-            Quote.Checked<=now && now-Quote.Checked<=TimeSpan.FromMinutes(15);
+            piece.Verified && ForDrop(owner,home,piece.Receipt!) && !piece.RelicProtected &&
+            piece.Market && piece.PriceCandidate && !piece.StoreReward &&
+            (Reference is {} other ? Quote==null && other.Valid(home,piece.Id,other.Limit,now) :
+                Quote is {} q && piece.Id==q.Item && q.Checked<=now && now-q.Checked<=TimeSpan.FromMinutes(15));
     }
 
     // A complete live comparison may replace missing public data for this
@@ -40,25 +54,36 @@ internal sealed class VentureMarket
            result.Offers.Any(o=>o.Quantity==0 || o.Price is <=0 or >SellerPricing.MaxPrice))return null;
         var ask=result.Offers.Where(o=>!o.Hq && !o.Mannequin && o.Materia=="").Select(o=>(long?)o.Price).Min();
         if(ask==null || ask>limit)return null;
-        var sales=result.History.Where(h=>!h.Hq && !h.Mannequin && h.Quantity>0 &&
-            h.Price is >0 and <=SellerPricing.MaxPrice && h.At>=now.AddDays(-7) && h.At<=now)
-            .OrderByDescending(h=>h.At).Take(20).Select(h=>h.Price).Order().ToArray();
-        int n=sales.Length;
-        if(n<3)return null;
-        long median=(sales[(n-1)/2]+sales[n/2]+1)/2;
+        var (median,n)=RecentSales(result,now);
         if(!VentureSupplyPolicy.PriceAllowed(limit,median,ask,n,now-result.At))return null;
         return new(owner,home,piece.Receipt!,new(piece.Id,median,n,ask,home.ToString(),result.At));
     }
 
+    internal static (long Median,int Count) RecentSales(SellerComparison result,DateTimeOffset now)
+    {
+        var sales=result.History.Where(h=>!h.Hq && !h.Mannequin && h.Quantity>0 &&
+            h.Price is >0 and <=SellerPricing.MaxPrice && h.At>=now.AddDays(-7) && h.At<=now)
+            .OrderByDescending(h=>h.At).Take(20).Select(h=>h.Price).Order().ToArray();
+        int n=sales.Length;
+        return (n==0?0:(sales[(n-1)/2]+sales[n/2]+1)/2,n);
+    }
+
     internal bool Record(BellPrice price,ulong owner,uint home,SupplyPiece piece,int limit,DateTimeOffset now)
     {
-        var q=price.Quote;
-        if(!price.Matches(owner,home,piece,now) || Above(home,piece.Id,limit,now) ||
+        if(!price.Matches(owner,home,piece,now) || Above(home,piece.Id,limit,now))return false;
+        if(price.Reference is {} other)return other.Limit==limit && piece.Rarity is 2 or 3;
+        if(price.Quote is not {} q ||
             !VentureSupplyPolicy.PriceAllowed(limit,q.Median,q.Asking,q.Sales,now-q.Checked))return false;
         prices[(home,piece.Id)]=q;
         retry.Remove((home,piece.Id));
         return true;
     }
+
+    internal bool AllowsReference(BellPrice price,ulong owner,uint home,SupplyStamp drop,SupplySettings cfg,
+        SellerSettings rules,DateTimeOffset now)=>
+        cfg.Deliver && rules.Enabled && !rules.ExcludedItems.Contains(drop.Item) && !rules.MinimumPrices.ContainsKey(drop.Item) &&
+        price.Quote==null && price.Reference is {} other && price.ForDrop(owner,home,drop) &&
+        other.Valid(home,drop.Item,cfg.SaleLimit,now) && !Above(home,drop.Item,cfg.SaleLimit,now);
 
     private readonly Dictionary<(uint World,uint Item),MarketSearch.LootPrices> prices=[];
     private readonly Dictionary<(uint World,uint Item),DateTimeOffset> retry=[];
@@ -111,7 +136,8 @@ internal sealed class VentureMarket
         if(bell is {Count:>0}){
             foreach(var p in pieces)
                 if(p.Receipt is {} stamp && bell.TryGetValue(stamp,out var price) && price.Matches(owner,home,p,now) &&
-                   ReferenceEquals(Get(home,p.Id),price.Quote) && pieces.Count(x=>x.Id==p.Id)==1)covered.Add(p.Id);
+                   (price.Reference!=null ? p.Automatic : ReferenceEquals(Get(home,p.Id),price.Quote)) &&
+                   pieces.Count(x=>x.Id==p.Id)==1)covered.Add(p.Id);
             pieces=pieces.OrderByDescending(p=>covered.Contains(p.Id)).ToArray();
         }
         var check=new Check(owner,home,pieces,now.AddSeconds(15));

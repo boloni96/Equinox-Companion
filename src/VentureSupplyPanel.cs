@@ -100,7 +100,8 @@ public sealed partial class Plugin
                 BagGear=Toggle("Allow manual delivery of other inventory gear",s.BagGear),
                 ManualArmoury=Toggle("Allow manual delivery of other Armoury Chest gear",s.ManualArmoury),
                 SaleLimit=Input("Marketable gear ceiling (gil)",s.SaleLimit,99999999)};
-            MarketHelp("Zero protects all marketable gear. Seller checks missing prices at the bell. If there is no usable home price, Where Is Cheap checks plain NQ listings reviewed in the last hour on other worlds. Only a final Seller price above the ceiling can post. Expert Delivery requires a fresh home-world listing and a median of at least three recent sales, both at or below the ceiling.");
+            MarketHelp("Zero protects all marketable gear. Home prices qualify for delivery when the lowest listing and the median of at least three recent sales are both at or below the ceiling.\n"+
+                "If the retainer cannot confirm a home price, cleanup can deliver a verified reward when the cheapest matching plain NQ listing on another world is below the ceiling. Where Is Cheap checks listings reviewed in the last hour. Conflicting or incomplete prices keep the item safe. Only a final Seller price above the ceiling can post.");
             if(next.ListRewards && (!next.Enabled || PostingBlock(next)!=""))
                 ImGui.TextColored(SupplyOrange,!next.Enabled?"Enable Adaptive Venture management":PostingBlock(next));
             ImGui.TreePop();
@@ -853,7 +854,7 @@ public sealed partial class Plugin
                 (cfg.KeepAppearances?"Store first copies in the Armoire or Glamour Dresser. May use travel and glamour prisms. Missing appearances stay protected.\n":
                     "Keep first copy is off. Eligible first copies can be sold or delivered.\n")+
                 "Check home prices, compare uncertain or valuable gear at a retainer and post above the ceiling using Seller rules. Manual cleanup can post with auto-post off.\n"+
-                "Turn in eligible gear with delivery permission. Marketable gear needs a verified low home price. Deliveries are permanent.\n"+
+                "With delivery enabled, turn in eligible gear. If home data is insufficient, a matching Where Is Cheap listing below the ceiling can qualify. Deliveries are permanent.\n"+
                 (cfg.Enabled && cfg.Buy?$"Afterward, buy below {cfg.Restock}h toward {cfg.Target}h. Keep {cfg.KeepSeals:N0} seals and respect batch and daily limits.":"Venture purchases are disabled."));
             if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
         }
@@ -897,7 +898,8 @@ public sealed partial class Plugin
             uint home=Player.HomeWorld.RowId;
             var now=DateTimeOffset.UtcNow;
             if(cfg.SaleLimit==0)ImGui.TextWrapped("Marketable gear protected · set a positive ceiling in Delivery permissions for automatic checks.");
-            else ImGui.TextWrapped($"Automatic home market check · median and lowest listing up to {cfg.SaleLimit:N0} gil");
+            else ImGui.TextWrapped(other?$"Home market · median and lowest listing up to {cfg.SaleLimit:N0} gil":
+                $"Home market up to {cfg.SaleLimit:N0} gil · cleanup fallback below {cfg.SaleLimit:N0} gil");
             if(!VentureBusy && (cfg.Deliver || config.Seller.Enabled) && cfg.SaleLimit>0 && ventureMarket.Pending==null && now>=ventureMarket.Next){
                 var missing=market.Where(p=>ventureMarket.Due(home,p,now)).ToArray();
                 if(missing.Length>0)ventureMarket.Begin(Player.ContentId,home,missing,now);
@@ -1054,7 +1056,7 @@ public sealed partial class Plugin
             string state=cfg.ListRewards && cfg.Enabled?"auto when low on space or Ventures":"manual";
             var block=PostingBlock(cfg);
             ImGui.TextWrapped($"Seller · {count} above ceiling · {checks.Length-count} need a live check · "+(block==""?state:block));
-            MarketHelp("Compare at a retainer first. If there is no usable price, use the cheapest matching Where Is Cheap listing reviewed within an hour. Other worlds never authorize Expert Delivery.");
+            MarketHelp("Compare at a retainer first. If home data is insufficient, cleanup checks Where Is Cheap. A matching listing below the ceiling can qualify for Expert Delivery. Check & post alone never turns in gear.");
         }
         var keep=view.Where(p=>p.Verified && p.StoreReward).ToArray();
         if(keep.Length==0)return;

@@ -47,7 +47,9 @@ public sealed partial class Plugin
             SupplyAction.Delivery=>run.Request.Batch??[],
             _=>supplyApproved
         };
-        IEnumerable<SupplyPiece> Preview()=>SupplyPreview(cid).Where(p=>
+        bool referencesOnly=false;
+        IEnumerable<SupplyPiece> Preview()=>SupplyPreview(cid,delivery:run).Where(p=>
+            (!referencesOnly || p.Automatic && run.BellPrices.GetValueOrDefault(p.Receipt!)?.Reference!=null) &&
             (!cleanup || VentureRewardPolicy.InRun(p,run.Request.Batch)) &&
             (!cleanup || !after || VentureRewardPolicy.AfterListing(p,run.CleanupApproved,run.BellPrices)) &&
             (p.Receipt==null || !run.SaleHolds.Contains(p.Receipt)));
@@ -73,13 +75,19 @@ public sealed partial class Plugin
         bool shop=mode==SupplyAction.Shop;
         bool low=f.Below(cfg.Restock);
         bool tight=auto && (VentureRewardPolicy.LowSpace(VentureSpace()) || run.CleanupSpace);
-        if(auto && !low && !tight)return false;
         int today=SupplyToday(cid);
         bool canBuy=f.Buy(cfg,balance,today)>0;
+        bool needsSeals=auto && f.NeedsDeliveryForRestock(cfg,balance,today,VS.Recovering.Contains(cid));
+        // Finish a cheap reward already checked at the bell, even if a sale
+        // freed up space or there are enough seals to buy Ventures. Do not
+        // extend that exception to any other gear or wake an idle character.
+        referencesOnly=auto && !tight && !needsSeals && run.PendingDelivery && CanUseWorldPrice(run,cfg) &&
+            run.BellPrices.Values.Any(x=>x.Reference!=null);
+        if(auto && !low && !tight && !referencesOnly)return false;
         bool mayDeliver=cfg.Deliver && rank>=6 && max>0 && balance>=0 && balance<=max && (mode==SupplyAction.Delivery || cleanup ||
-            tight || auto && f.NeedsDeliveryForRestock(cfg,balance,today,VS.Recovering.Contains(cid)));
-        // Run this before filtering by Automatic. An unpriced reward is
-        // deliberately blocked until its exact home-world quote comes back.
+            tight || needsSeals || referencesOnly);
+        // Run this before filtering by Automatic. Only a verified price for
+        // this drop in the current run can satisfy the price check.
         // Price the manual batch even if this character can only sell. The
         // decision to buy Ventures comes after price checks and any listings.
         bool price=mayDeliver || cleanup && !after;
@@ -115,7 +123,7 @@ public sealed partial class Plugin
         }
         if(check!=null){
             int eligible=approved.Count(p=>p.Market);
-            VentureNote(run.Target.Name,$"Home market · {check.World} · {check.Received.Count}/{check.Items.Length} priced · "+
+            VentureNote(run.Target.Name,$"Gear prices · {check.Received.Count}/{check.Items.Length} priced · "+
                 $"{cfg.SaleLimit:N0} gil limit · {eligible} eligible · {check.Items.Length-eligible} kept");
             foreach(var id in check.Items.Where(id=>!approved.Any(p=>p.Id==id)).Take(5)){
                 string why=check.Received.Contains(id)?ventureMarket.Block(check.World,id,cfg.SaleLimit,now):"Price unavailable";
@@ -394,7 +402,7 @@ public sealed partial class Plugin
                 return;
             }
             v.FilterVerified=true;
-            var candidates=SupplyList(cid,v,now);
+            var candidates=SupplyList(run,v,now);
             if(candidates==null){run.Next=now.AddMilliseconds(125);Waiting("Reading the officer’s item list");return;}
             var offers=candidates.Where(x=>v.Approved?.Any(p=>p.Approves(x))==true &&
                 (run.Request.Action==SupplyAction.Delivery || x.Automatic)).ToArray();
@@ -459,7 +467,7 @@ public sealed partial class Plugin
         }
         if(!VentureInventorySettled()){Waiting("Waiting for inventory to settle");return;}
         var deliveryBlock=VentureReceiptPolicy.DeliveryBlock(p,v.FilterVerified,v.Approved,run.Request.Action!=SupplyAction.Delivery,
-            SupplyPreview(cid),v.Seals,seals,max) ?? ExpertDeliveryScan.SlotBlock(p,DeliveryGear(p));
+            SupplyPreview(cid,delivery:run),v.Seals,seals,max) ?? ExpertDeliveryScan.SlotBlock(p,DeliveryGear(p));
         if(deliveryBlock is {} block)
         {StopVentures("Expert Delivery · "+block+". Gear kept.",true);return;}
         SupplyPending(cid,$"Expert Delivery · {SearchItemName(p.Id)} · {seals:N0} seals before delivery");
@@ -508,7 +516,7 @@ public sealed partial class Plugin
         {
             bool authorized=v.Approved?.Any(p=>p.Approves(offer))==true &&
                 (run.Request.Action==SupplyAction.Delivery || offer.Verified) &&
-                SupplyPreview(cid).Any(offer.Approves);
+                SupplyPreview(cid,delivery:run).Any(offer.Approves);
             allowed=authorized?VentureRewardPolicy.RoomBatch(cfg,tokens,seals,SupplyFunds().Max,SupplyToday(cid),offer.Seals):0;
         }
         else if(run.Request.Action==SupplyAction.Cleanup && !v.RestockStarted)

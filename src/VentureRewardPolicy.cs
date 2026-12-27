@@ -27,7 +27,7 @@ internal static class VentureRewardPolicy
     }
 
     // After the bell a new lookup may shrink the pre-approved group, never
-    // promote a failed sale. A verified low live quote can add its exact drop.
+    // promote a failed sale. A verified low bell or cross-world price can add its exact drop.
     internal static bool AfterListing(SupplyPiece piece,SupplyPiece[] approved,
         IReadOnlyDictionary<SupplyStamp,VentureMarket.BellPrice> prices)=>
         piece.Verified && !piece.RelicProtected && (approved.Any(p=>p.Automatic && p.SameDrop(piece)) || prices.ContainsKey(piece.Receipt!));
@@ -140,7 +140,8 @@ internal static class VentureRewardPolicy
         ReferencePlan(item,home,ceiling,result,null,opened,rules,now,outfit,calculated,quote)==ReferenceUse.Listing;
 
     internal static ReferenceUse ReferencePlan(uint item,uint home,int ceiling,SellerComparison? result,LookupFailure? failure,
-        DateTimeOffset opened,SellerSettings rules,DateTimeOffset now,bool outfit,int? calculated,MarketSearch.LootPrices? quote)
+        DateTimeOffset opened,SellerSettings rules,DateTimeOffset now,bool outfit,int? calculated,MarketSearch.LootPrices? quote,
+        bool checkForDelivery=false)
     {
         if(!rules.Enabled || rules.ExcludedItems.Contains(item) || ceiling<=0 || item==0 || home==0 ||
             calculated>ceiling)return ReferenceUse.None;
@@ -151,20 +152,38 @@ internal static class VentureRewardPolicy
         }
         else if(result==null || !result.Complete || result.Error.Length!=0 || result.ItemId!=item || result.WorldId!=home ||
             result.At<opened || result.At>now || now-result.At>TimeSpan.FromMinutes(5) ||
-            result.Offers.Any(x=>x.Quantity==0 || x.Price is <=0 or >SellerPricing.MaxPrice ||
-                (!x.Hq || outfit && rules.CombineLevelOneOutfitQuality) && !x.Mannequin &&
-                (x.Materia=="" || !SellerMateria.Known(x.Materia))))return ReferenceUse.None;
+            result.Offers.Any(x=>x.Quantity==0 || x.Price is <=0 or >SellerPricing.MaxPrice))return ReferenceUse.None;
+        else
+        {
+            var comparable=result.Offers.Where(x=>(!x.Hq || outfit && rules.CombineLevelOneOutfitQuality) && !x.Mannequin).ToArray();
+            if(comparable.Any(x=>!SellerMateria.Known(x.Materia)))return ReferenceUse.None;
+            if(comparable.Any(x=>x.Materia==""))
+            {
+                // A low live ask with too few sales can seek corroboration for
+                // delivery only. Never replace a valid home decision or use
+                // the undercut to cross the ceiling.
+                if(!checkForDelivery || calculated is not >0 || !result.HistoryComplete ||
+                   !comparable.Any(x=>!x.Hq && x.Materia=="" && x.Price<=ceiling))return ReferenceUse.None;
+                var sales=VentureMarket.RecentSales(result,now);
+                return sales.Count<3 && sales.Median<=ceiling ? ReferenceUse.Information : ReferenceUse.None;
+            }
+        }
 
-        // With no matching listing, also show the cross-world result when
-        // local sales are low. It must never override a low home price.
+        // Low home evidence prevents a cross-world sale. A fresh low listing
+        // can still confirm a hand-in during cleanup.
         bool lowHome=quote!=null && quote.Item==item && quote.Checked<=now && now-quote.Checked<=TimeSpan.FromMinutes(15) &&
             (quote.Asking is >0 && quote.Asking<=ceiling || quote.Sales>=3 && quote.Median is >0 && quote.Median<=ceiling);
         return calculated!=null || lowHome?ReferenceUse.Information:ReferenceUse.Listing;
     }
 
     internal static SellerDecision ReferencePrice(uint item,uint home,int ceiling,MarketResult result,
-        DateTimeOffset requested,SellerSettings rules,DateTimeOffset now)
+        DateTimeOffset requested,SellerSettings rules,DateTimeOffset now)=>
+        ReferencePrice(item,home,ceiling,result,requested,rules,now,out _);
+
+    internal static SellerDecision ReferencePrice(uint item,uint home,int ceiling,MarketResult result,
+        DateTimeOffset requested,SellerSettings rules,DateTimeOffset now,out VentureMarket.WorldPrice? delivery)
     {
+        delivery=null;
         const string source="Where Is Cheap";
         SellerDecision Keep(string why)=>new(SellerStatus.Skipped,null,source+" · "+why,source);
         if(result.FailedRegions.Length>0)return Keep("incomplete search · "+string.Join(", ",result.FailedRegions));
@@ -172,11 +191,19 @@ internal static class VentureRewardPolicy
            item!=result.PlainItem || result.FetchedAt<requested || result.FetchedAt>now ||
            now-result.FetchedAt>TimeSpan.FromMinutes(1))return Keep("incomplete or stale search");
         var recent=result.RecentSingles(false,now).ToArray();
-        if(recent.Any(x=>x.WorldId==home && x.Price<=ceiling))return Keep("low home listing conflicts with the live comparison");
+        var local=recent.Where(x=>x.WorldId==home).MinBy(x=>x.Price);
         var cheapest=recent.Where(x=>x.WorldId!=home).MinBy(x=>x.Price);
         if(cheapest==null)return Keep("no recent matching listings on other worlds");
         string detail=$"{cheapest.World} · {cheapest.Price:N0} gil";
-        if(cheapest.Price<=ceiling)return Keep(detail+" · at or below ceiling");
+        if(cheapest.Price<ceiling)
+        {
+            if(local!=null && local.Price>ceiling)return Keep(detail+" · home listing above ceiling");
+            if(rules.MinimumPrices.ContainsKey(item))return Keep(detail+" · Seller minimum price");
+            delivery=new(item,home,ceiling,cheapest,result.FetchedAt);
+            return Keep(detail+" · below ceiling");
+        }
+        if(cheapest.Price==ceiling)return Keep(detail+" · at ceiling");
+        if(local!=null && local.Price<=ceiling)return Keep("low home listing conflicts with the live comparison");
         int price=SellerPricing.Adjust(cheapest.Price,rules,rules.MinimumPrices.GetValueOrDefault(item,1));
         if(price<=ceiling)return Keep(detail+$" · final {price:N0} gil at or below ceiling");
         return new(SellerStatus.Update,price,source+" · "+detail,source);

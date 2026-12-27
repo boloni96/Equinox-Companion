@@ -48,6 +48,10 @@ public sealed partial class Plugin
         }
     }
     private bool VenturePostingActive=>ventureRun?.Posting!=null;
+    private static bool CanUseWorldPrice(VRun run,SupplySettings cfg)=>
+        cfg.Deliver && !run.Request.AtBell && !run.Request.Joint &&
+        (run.Request.Action==SupplyAction.Cleanup ||
+         run.Request.Action==SupplyAction.Normal && cfg.Enabled && cfg.ListRewards && run.CleanupDue);
     private readonly Dictionary<string,DateTimeOffset> ventureCleanupRetry=[];
     private string PostingBlock(SupplySettings cfg)
     {
@@ -427,18 +431,24 @@ public sealed partial class Plugin
                ReadSellerStock(id) is {} stock && VentureRewardPolicy.SameStock(v.Stock,stock) &&
                SupplyPreview(cid).FirstOrDefault(kept.SameDrop) is {} actual &&
                VentureRewardPolicy.CanInspect(actual,v.Queue.Peek(),cfg,ventureMarket,v.Quote,run.Owner,home,now) &&
-               ventureMarket.Record(proof,run.Owner,home,actual,cfg.SaleLimit,now))
+               ventureMarket.Record(proof,run.Owner,home,actual,cfg.SaleLimit,now) &&
+               cfg.Deliver && run.Request.Action!=SupplyAction.Post)
             {
                 previewRefresh=0;
-                if(cfg.Deliver && run.Request.Action!=SupplyAction.Post &&
-                   SupplyPreview(cid).FirstOrDefault(kept.SameDrop)?.Automatic==true)
+                run.BellPrices[kept.Receipt!]=proof;
+                if(SupplyPreview(cid,delivery:run).FirstOrDefault(kept.SameDrop)?.Automatic==true)
                 {
                     run.SaleHolds.Remove(kept.Receipt!);
-                    run.BellPrices[kept.Receipt!]=proof;
                     run.PendingDelivery=true;
-                    LogResult($"Check at GC · {SearchItemName(kept.Id)} · live median {proof.Quote.Median:N0}, lowest {proof.Quote.Asking:N0} gil");
+                    var source=proof.Reference is {} other
+                        ?$"Where Is Cheap · {other.Listing.World} · {other.Listing.Price:N0} gil"
+                        :$"live median {proof.Quote!.Median:N0}, lowest {proof.Quote.Asking:N0} gil";
+                    LogResult($"Check at GC · {SearchItemName(kept.Id)} · {source}");
                 }
+                else run.BellPrices.Remove(kept.Receipt!);
             }
+            if(v.DeliveryPrice?.Reference!=null && v.Piece is {} held && !run.BellPrices.ContainsKey(held.Receipt!))
+                LogResult($"Kept {SearchItemName(held.Id)} · reward, price or delivery permission changed");
             v.Queue.Dequeue();
             v.Piece=null;
             Step(PostPhase.Stock);return;
@@ -508,7 +518,7 @@ public sealed partial class Plugin
         void Keep(string reason)
         {
             v.EndSearch();
-            LogResult($"Kept {SearchItemName(piece.Id)} · "+reason);
+            if(v.DeliveryPrice?.Reference==null)LogResult($"Kept {SearchItemName(piece.Id)} · "+reason);
             CloseSellerAddon("ItemSearchHistory");CloseSellerAddon("ItemSearchResult");
             sellerComparison.Clear();
             var owned=(AddonRetainerSell*)SellerAddon("RetainerSell");
@@ -579,8 +589,11 @@ public sealed partial class Plugin
                 config.Seller,now,outfit,out calculated)
             :new SellerDecision(SellerStatus.Skipped,null,v.Failure?.Reason??"retainer price unavailable","Retainer");
         if(!StillEligible()){Keep("reward, protection or price changed");return;}
+        bool checkForDelivery=CanUseWorldPrice(run,cfg) && piece.Rarity is 2 or 3 &&
+            !config.Seller.MinimumPrices.ContainsKey(piece.Id) && !ventureMarket.Above(home,piece.Id,cfg.SaleLimit,now) &&
+            (v.Comparison==null || VentureMarket.RecentSales(v.Comparison,now).Median<=cfg.SaleLimit);
         var use=VentureRewardPolicy.ReferencePlan(piece.Id,home,cfg.SaleLimit,v.Comparison,v.Failure,v.Opened,
-            config.Seller,now,outfit,calculated,ventureMarket.Get(home,piece.Id));
+            config.Seller,now,outfit,calculated,ventureMarket.Get(home,piece.Id),checkForDelivery);
         bool fallback=use!=VentureRewardPolicy.ReferenceUse.None;
         if(fallback && v.Phase==PostPhase.Compare)
         {
@@ -590,18 +603,22 @@ public sealed partial class Plugin
             v.RequestedUse=use;
             v.Stop=new CancellationTokenSource(TimeSpan.FromSeconds(10));
             v.Search=marketSearch.VentureListings(piece.Id,v.Stop.Token);
-            string why=v.Failure?.Reason??"no matching live listing";
+            string why=v.Failure?.Reason??"insufficient home price data";
             VentureNote(run.Target.Name,$"{SearchItemName(piece.Id)} · {why} · checking Where Is Cheap");
             Step(PostPhase.Reference);return;
         }
         if(fallback!=(v.Reference!=null) || use!=v.RequestedUse){Keep("price source or rules changed");return;}
         if(v.Reference!=null)
         {
-            decision=VentureRewardPolicy.ReferencePrice(piece.Id,home,cfg.SaleLimit,v.Reference,v.Requested,config.Seller,now);
+            decision=VentureRewardPolicy.ReferencePrice(piece.Id,home,cfg.SaleLimit,v.Reference,v.Requested,config.Seller,now,out var reference);
+            if(checkForDelivery && reference!=null && v.Phase==PostPhase.Reference)
+            {
+                v.DeliveryPrice=new(run.Owner,home,piece.Receipt!,null,reference);
+                Keep(decision.Reason);return;
+            }
             if(use==VentureRewardPolicy.ReferenceUse.Information)
             {
-                string low=calculated is int local?$"home sales {local:N0} gil":"low home price";
-                Keep($"{low} · {decision.Reason} · no verified home offer for GC");
+                Keep($"Low home price · {decision.Reason} · no confirmed turn-in");
                 return;
             }
         }
