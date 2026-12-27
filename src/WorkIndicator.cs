@@ -152,7 +152,7 @@ public sealed partial class Plugin
         var timer=WorkshopIndicator();
         if(!workIndicatorPreview&&work==null&&timer==null){workIndicatorDragging=false;return;}
         var preview=work==null&&workIndicatorPreview;
-        if(preview && timer==null)timer=("GBR · 124 left","~0h 12m active","Example gathering estimate","After stock · 56 left");
+        if(preview && timer==null)timer=("GBR · 124 left","~4d 10h active","Example gathering estimate","After stock · 56 left");
         var viewport=ImGui.GetMainViewport();var size=Math.Clamp(config.WorkIndicatorSize,80,220);
         float line=ImGui.GetTextLineHeight()+2;
         float activityHeight=size+line+5;
@@ -233,7 +233,11 @@ public sealed partial class Plugin
                     draw.AddText(font,ImGui.GetFontSize()*scale,new Vector2(top.X+(size-extent.X)/2,y+(line-extent.Y)/2),color,text);
                 }
                 CenterLine(reading.Units,originY+1,C(.91f,.96f,1,1));
-                CenterLine(reading.Time,originY+1+line,C(.44f,.91f,1,1));
+                var eta=reading.Time;
+                // Preserve all time units on small icons. The tooltip always labels active work.
+                if(eta.EndsWith(" active",StringComparison.Ordinal) && ImGui.CalcTextSize(eta).X>size-6)
+                    eta=eta[..^7];
+                CenterLine(eta,originY+1+line,C(.44f,.91f,1,1));
                 if(reading.Extra.Length>0)CenterLine(reading.Extra,originY+1+2*line,C(.65f,1,.78f,1));
             }
             if(hover&&!workIndicatorDragging){

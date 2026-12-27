@@ -243,6 +243,10 @@ public sealed partial class Plugin
         if(VentureStartBlocker(atBell,joint,DateTimeOffset.UtcNow,out _) is {} reason)
         {ReportVentureBlock(reason,atBell,watch,joint);return;}
         var targets=members.DistinctBy(x=>x.Id).ToArray();
+        if(action==SupplyAction.Delivery){
+            if(supplyApproved.Length==0 || targets.Length!=1 || targets[0].Id!=current.Id)return;
+            batch=supplyApproved.ToArray();
+        }
         if(action==SupplyAction.Post && (postOnly==null || !postOnly.Verified || targets.Length!=1 || targets[0].Id!=current.Id))return;
         if(action==SupplyAction.Cleanup && (targets.Length!=1 || targets[0].Id!=current.Id || atBell || joint ||
             batch==null || batch.Any(p=>!p.Verified) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId))return;
@@ -682,6 +686,7 @@ public sealed partial class Plugin
                 int total=run.Count+run.InitialSkipped;
                 var summary=run.Request.Action switch
                 {
+                    SupplyAction.Delivery=>ExpertDeliveryScan.Summary(run.Request.Batch?.Length??0,run.TurnedIn),
                     SupplyAction.StoreOther=>$"Gear · {run.Stored} stored · {Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored)} kept · see Activity",
                     SupplyAction.Cleanup=>$"Gear · {run.Stored} stored · {run.Posted} listed · {run.TurnedIn} delivered · "+
                         $"{Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored-run.TurnedIn-run.Posted)} kept · {run.TokensBought} Ventures bought",

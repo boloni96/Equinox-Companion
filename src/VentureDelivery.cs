@@ -260,31 +260,60 @@ public sealed partial class Plugin
 
     // Only entries also offered by the current Expert Delivery list qualify.
     // A selected row is provisional. Match the reward dialog and the live bag slot again before delivery.
-    private unsafe List<SupplyPiece>? SupplyList(string cid)
+    private unsafe List<SupplyPiece>? SupplyList(string cid,SupplyVisit visit,DateTimeOffset now)
     {
         var list=(AddonGrandCompanySupplyList*)SellerAddon("GrandCompanySupplyList");
         var agent=AgentGrandCompanySupply.Instance();
-        if(GearSetFilter(list,out bool filtered)<0 || !filtered || agent==null || agent->ItemArray==null ||
+        if(list==null || GearSetFilter(list,out bool filtered)<0 || !filtered || agent==null || agent->ItemArray==null ||
            agent->NumItems is <0 or >600 || !ShopUInt(&list->AtkUnitBase,6,out uint count) || count>500)return null;
+        var control=list->ExpertDeliveryList;
+        if(control==null)return null;
+        var scan=visit.Scan;
+        var page=scan.Inspect((int)count,control->ListLength,control->FirstVisibleItemIndex,
+            control->VisibleRowCount,control->ScrollMaxIndex,now);
+        if(page.Action==ExpertDeliveryScan.Step.Scroll){
+            control->ScrollToItem((short)page.First);
+            return null;
+        }
+        if(page.Action!=ExpertDeliveryScan.Step.Read)return null;
         var result=new List<SupplyPiece>();
         if(count==0)return result;
-        var eligible=SupplyPreview(cid).Where(p=>p.CanDeliver).ToDictionary(p=>p.Id);
+        var preview=SupplyPreview(cid);
+        var eligible=preview.Where(p=>p.CanDeliver).ToDictionary(p=>p.Id);
+        foreach(var expected in visit.Approved??[]){
+            var live=preview.FirstOrDefault(p=>expected.SameDrop(p));
+            if(live==null)scan.Reasons[expected.Id]="Inventory slot, receipt or gear set changed";
+            else if(!live.CanDeliver)scan.Reasons[expected.Id]=live.Block==""?"Protected":live.Block;
+            else scan.Reasons.TryAdd(expected.Id,"No matching entry in the officer's list");
+        }
+        // Read visible labels once per page. Still require the exact localized
+        // name and the matching native inventory entry before selecting a row.
+        var labels=new List<(int Index,string[] Text)>();
+        for(int row=page.First;row<page.End;row++){
+            var renderer=control->GetItemRenderer(row);
+            if(renderer!=null)labels.Add((row,TravelNodeText(&renderer->UldManager).ToArray()));
+        }
         for(int i=11;i<agent->NumItems;i++)
         {
             ref var entry=ref agent->ItemArray[i];
-            if(!eligible.TryGetValue(entry.ItemId,out var p) || entry.ItemLocation!=(p.Bag>3?2:1) || (int)entry.Inventory!=p.Bag ||
-                entry.Slot!=p.Slot || entry.IsHighQuality || entry.IsArmouryGearsetItem || entry.SealReward is <=0 or >10000)continue;
-            // Filters/sorting differ by client. Use the exact displayed row name, never the inventory sort order.
-            var control=list->ExpertDeliveryList;
-            if(control==null || control->ListLength!=count)continue;
+            if(!eligible.TryGetValue(entry.ItemId,out var p))continue;
+            if(entry.ItemLocation!=(p.Bag>3?2:1) || (int)entry.Inventory!=p.Bag || entry.Slot!=p.Slot){
+                scan.Reasons[p.Id]="Officer inventory location or slot differs";continue;
+            }
+            if(entry.IsHighQuality || entry.IsArmouryGearsetItem || entry.SealReward is <=0 or >10000){
+                scan.Reasons[p.Id]=entry.IsHighQuality?"HQ gear":entry.IsArmouryGearsetItem?"In a gear set":"Unverified seal reward";
+                continue;
+            }
             string name=ExchangeItemName(p.Id);
-            if(name.Length==0)continue;
-            for(int j=Math.Max(0,control->FirstVisibleItemIndex);j<Math.Min((int)count,control->FirstVisibleItemIndex+Math.Max(1,(int)control->VisibleRowCount)+1);j++)
-            {
-                var renderer=control->GetItemRenderer(j);
-                if(renderer==null || !VentureReceiptPolicy.DeliveryName(name,TravelNodeText(&renderer->UldManager)))continue;
-                var offer=p with{Index=j,Seals=entry.SealReward};
+            if(name.Length==0){scan.Reasons[p.Id]="Missing localized item name";continue;}
+            if(!scan.Reasons.TryGetValue(p.Id,out var previous) || previous!="Not enough room for seals")
+                scan.Reasons[p.Id]="Officer entry found but the displayed name could not be verified";
+            foreach(var row in labels){
+                if(!VentureReceiptPolicy.DeliveryName(name,row.Text))continue;
+                var offer=p with{Index=row.Index,Seals=entry.SealReward};
                 if(VS.ObserveQuickOffer(cid,offer))ventureDirty=true;
+                if(visit.Approved?.Any(x=>x.Approves(offer))!=true)
+                    scan.Reasons[p.Id]="Selection or venture receipt changed";
                 result.Add(offer);break;
             }
         }

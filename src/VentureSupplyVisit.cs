@@ -18,7 +18,8 @@ public sealed partial class Plugin
         public bool Delivery=delivery,Teleported,Shard,Tab,Rank,Category,Asked,FilterRequested,FilterVerified;
         public bool RestockStarted;
         public SupplyForecast Forecast=forecast;
-        public int Before,Seals,Amount,Delivered,Scroll;
+        public int Before,Seals,Amount,Delivered;
+        public readonly ExpertDeliveryScan Scan=new();
         public uint ShopItem;
         public ulong Npc;
         public SupplyPiece? Piece,RoomFor;
@@ -26,7 +27,7 @@ public sealed partial class Plugin
         {
             Delivery=delivery;
             Tab=Rank=Category=Asked=FilterRequested=FilterVerified=false;
-            Scroll=0;Npc=0;Piece=null;
+            Scan.Reset();Npc=0;Piece=null;
             To(SupplyPhase.Reach,now);
         }
         public SupplyPiece[]? Approved;
@@ -40,7 +41,11 @@ public sealed partial class Plugin
         var cid=run.Target.Id;
         var mode=run.Request.Action;
         bool auto=mode==SupplyAction.Normal,cleanup=mode==SupplyAction.Cleanup;
-        SupplyPiece[]? selection=auto || cleanup?null:supplyApproved;
+        SupplyPiece[]? selection=mode switch{
+            SupplyAction.Normal or SupplyAction.Cleanup=>null,
+            SupplyAction.Delivery=>run.Request.Batch??[],
+            _=>supplyApproved
+        };
         IEnumerable<SupplyPiece> Preview()=>SupplyPreview(cid).Where(p=>
             (!cleanup || VentureRewardPolicy.InRun(p,run.Request.Batch)) &&
             (!cleanup || !after || VentureRewardPolicy.AfterListing(p,run.CleanupApproved,run.BellPrices)) &&
@@ -351,9 +356,11 @@ public sealed partial class Plugin
             SupplyLog(cid,new(SupplyNow,Seals:delta,FromQuick:sent.Quick?delta:0,Gear:1));
             SupplyVerified(cid);
             VentureNote(run.Target.Name,$"Delivered {SearchItemName(sent.Id)} · +{delta:N0} seals");
-            v.Delivered++;run.TurnedIn++;v.Scroll=0;v.Piece=null;
+            v.Delivered++;run.TurnedIn++;v.Piece=null;
+            v.Approved=v.Approved?.Where(x=>!x.SameDrop(sent)).ToArray();
+            v.Scan.Reset();
             run.Deadline=now.AddSeconds(300);
-            v.To(SupplyPhase.List,now);run.Next=now.AddSeconds(1);return;
+            v.To(v.Approved is {Length:>0}?SupplyPhase.List:SupplyPhase.Exit,now);run.Next=now.AddSeconds(1);return;
         }
         if(!cfg.Deliver || run.Request.Action==SupplyAction.Normal && !cfg.Enabled || SupplyFunds().Rank<6)
         {StopVentures("Expert Delivery permission or rank changed.",true);return;}
@@ -386,8 +393,8 @@ public sealed partial class Plugin
                 return;
             }
             v.FilterVerified=true;
-            var candidates=SupplyList(cid);
-            if(candidates==null)return;
+            var candidates=SupplyList(cid,v,now);
+            if(candidates==null){run.Next=now.AddMilliseconds(125);Waiting("Reading the officer’s item list");return;}
             var offers=candidates.Where(x=>v.Approved?.Any(p=>p.Approves(x))==true &&
                 (run.Request.Action==SupplyAction.Delivery || x.Automatic)).ToArray();
             var selected=offers.FirstOrDefault(x=>VentureRewardPolicy.SealRoom(x.Seals)<=max-seals);
@@ -407,14 +414,20 @@ public sealed partial class Plugin
                         VentureNote(run.Target.Name,$"Making room for {SearchItemName(blocked.Id)} · {seals:N0}/{max:N0} seals · buying {amount} Ventures");
                         v.To(SupplyPhase.Exit,now);return;
                     }
-                    VentureNote(run.Target.Name,"Seal limit · check Adaptive, purchase permission, seal reserve and daily limit. Gear kept.");
+                    foreach(var offer in offers)v.Scan.Reasons[offer.Id]="Not enough room for seals";
                 }
-                var control=list->ExpertDeliveryList;
-                if(control!=null && control->ListLength is >0 and <=500 && control->FirstVisibleItemIndex<control->ScrollMaxIndex &&
-                    v.Scroll<control->ListLength-1)
-                {
-                    v.Scroll=Math.Min(control->ListLength-1,Math.Max(control->FirstVisibleItemIndex,v.Scroll)+Math.Max(1,(int)control->VisibleRowCount-1));
-                    control->ScrollToItem((short)v.Scroll);return;
+                if(!v.Scan.Exhausted(now)){
+                    run.Next=now.AddMilliseconds(125);
+                    Waiting("Checking remaining Expert Delivery rows");return;
+                }
+                var kept=(v.Approved??[]).Select(x=>new{x.Id,x.Bag,x.Slot,
+                    reason=v.Scan.Count==0?"Officer list empty":v.Scan.Reasons.GetValueOrDefault(x.Id,"No verified officer offer")}).ToArray();
+                if(kept.Length>0){
+                    foreach(var item in kept.Take(40))
+                        VentureNote(run.Target.Name,$"Kept {SearchItemName(item.Id)} · {item.reason}");
+                    if(kept.Length>40)VentureNote(run.Target.Name,$"Kept {kept.Length} items · showing the first 40 reasons");
+                    RecordTravelPrompt("Expert Delivery kept gear",new{rows=v.Scan.Count,delivered=v.Delivered,
+                        count=kept.Length,items=kept.Take(40).ToArray()});
                 }
                 v.To(SupplyPhase.Exit,now);return;
             }

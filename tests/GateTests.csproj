@@ -53,6 +53,7 @@
 <ItemGroup><Compile Include="../src/SubmarinePartVisits.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/SubmarinePartReturns.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/OrganizerPlanRows.cs" /></ItemGroup>
+<ItemGroup><Compile Include="../src/ExpertDeliveryScan.cs" /></ItemGroup>
 </Project>
 
 

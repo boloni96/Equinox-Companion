@@ -81,8 +81,12 @@ internal static class Cleanup937Tests
         clock.Sample(start.AddSeconds(4500),200903,bags:20585);
         Check(clock.Active==3600 && clock.Breaks==900 && clock.PerHour==1440 &&
             clock.WithPausesEta>clock.ActiveEta,"a separate projection can include repeated interruptions");
-        Check(WorkshopEstimate.Duration(243*3600,true)=="243h" && WorkshopEstimate.Duration(243*3600)=="10 days 3h" &&
+        Check(WorkshopEstimate.Duration(243*3600,true)=="10d 3h" && WorkshopEstimate.Duration(243*3600)=="10 days 3h" &&
             WorkshopEstimate.Duration(10*3600,true)=="10h 00m","long durations cannot be confused with 10 hours");
+        Check(WorkshopEstimate.Duration(106*3600,true)=="4d 10h" &&
+            WorkshopEstimate.Duration(106*3600+367,true)=="4d 10h 06m 07s" &&
+            WorkshopEstimate.Duration(86399.9,true)=="1d 0h" && WorkshopEstimate.Duration(59.1,true)=="1m" &&
+            WorkshopEstimate.Duration(.1,true)=="1s","Goddess timer rolls over days, hours, minutes and seconds");
         Console.WriteLine($"PASS 937 · {checks} cleanup, price, restock and gathering timer checks");
     }
 }

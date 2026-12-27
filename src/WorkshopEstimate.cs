@@ -60,13 +60,15 @@ internal sealed class WorkshopEstimate
     internal double? WithPausesEta=>Pause=="" && completedPauses>=2 && Active>=3600?RemainingSeconds(true):null;
     internal static string Duration(double seconds,bool compact=false)
     {
-        if(seconds<=0)return "0m";
-        if(seconds<60)return "<1m";
+        if(double.IsNaN(seconds) || seconds<=0)return "0s";
         if(seconds>86400*365)return ">1 year";
-        var t=TimeSpan.FromSeconds(seconds);
-        if(t.Days==0)return $"{t.Hours}h {t.Minutes:00}m";
-        if(compact)return $"{(int)t.TotalHours}h";
-        return $"{t.Days} {(t.Days==1?"day":"days")} {t.Hours}h";
+        var t=TimeSpan.FromSeconds(Math.Ceiling(seconds));
+        if(t.TotalMinutes<1)return $"{t.Seconds}s";
+        string days=t.Days==0?"":compact?$"{t.Days}d ":$"{t.Days} {(t.Days==1?"day":"days")} ";
+        string hours=t.TotalHours>=1?$"{t.Hours}h":"";
+        string minutes=hours==""?$"{t.Minutes}m":
+            t.Days>0 && t.Minutes==0 && t.Seconds==0?"":$" {t.Minutes:00}m";
+        return days+hours+minutes+(t.Seconds==0?"":$" {t.Seconds:00}s");
     }
 }
 
