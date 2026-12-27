@@ -76,7 +76,7 @@ public sealed partial class Plugin
         public readonly Dictionary<string,VentureRetainer[]> Verify=[];
         public GearBatch Gear=new();
         public bool Walking,SpaceTried,Returning,Reopened,OpenedSaddle,OwnStorage,Filtered,EntrustTried;
-        public ulong Owner,Bell,Retainer;
+        public ulong Owner,Bell,Retainer,ExitRetainer;
         public uint Territory;
         public RetrieverPort? Port;
         public readonly HashSet<string> Done=[];
@@ -125,12 +125,13 @@ public sealed partial class Plugin
     private DateTimeOffset ventureCheck,ventureTimerRecheck;
     private readonly Dictionary<string,DateTimeOffset> ventureRetry=[];
     private readonly Dictionary<string,DateTimeOffset> ventureVerifyRetry=[];
-    private bool VentureBusy=>ventureRequest!=null || ventureRun!=null;
+    private bool VentureBusy=>ventureRequest!=null || ventureRun!=null || recoveringBell;
     // Login keeps progressing at the title screen while venture ticks wait for a loaded player.
     private string VentureLiveStatus
     {
         get
         {
+            if(recoveringBell || bellExit.Active && ventureRun is {Stage:VStage.Leave})return bellExitStatus;
             if(ventureRun is {PromptWindow.Length:>0} active && DateTimeOffset.UtcNow-active.PromptAt>TimeSpan.FromSeconds(2))
                 return active.HasRetainerDialogue?active.DialogueStatus:ventureStatus+" · checking "+active.PromptWindow;
             if(ventureRun is not {Stage:VStage.Switch} run)return ventureStatus;
@@ -387,12 +388,14 @@ public sealed partial class Plugin
         }
         if(run.OpenedSaddle){CloseSellerAddon("InventoryBuddy");CloseSellerAddon("InventoryBuddy2");run.OpenedSaddle=false;}
     }
-    private void StopVentures(string message,bool disable=false)
+    private void StopVentures(string message,bool disable=false,bool recoverBell=false)
     {
+        if(recoveringBell)EndBellExit();
         if(disable)ventureWatcher="";
         ventureRequest=null;
         if(ventureRun is {} run)
         {
+            if(recoverBell)RecoverTimedOutBell(run,DateTimeOffset.UtcNow);
             if(run.PriceCheck!=null)ventureMarket.Cancel();
             StopVentureUnlock(run,message);
             if(run.Stage==VStage.Switch && assignedLogin!=null)CancelAssignedLogin(message);
@@ -429,7 +432,7 @@ public sealed partial class Plugin
                 }
                 else if(ventureMarket.Tick(marketSearch,Player.ContentId,Player.HomeWorld.RowId,now))previewRefresh=0;
             }
-            if(!VoyagesPaired)return;
+            if(!VoyagesPaired || recoveringBell)return;
             bool bell=Player.IsLoaded && Conditions[ConditionFlag.OccupiedSummoningBell];
             bool list=bell && VisibleFollowAddon("RetainerList");
             bool available=Player.IsLoaded && character==Player.ContentId && (now>=characterReadyAt || list);
@@ -543,6 +546,17 @@ public sealed partial class Plugin
             ventureStatus=gathering;
             return;
         }
+        if(run.Stage==VStage.Posting && now>run.Deadline && TryLeaveUnconfirmedListing(run,now))return;
+        // The exit monitor owns the complete bell sequence, including gaps
+        // between windows. Its warning and retry clock must outlive the route
+        // timeout so resolving a protected prompt can resume the same queue.
+        if(run.Stage==VStage.Leave && !run.Request.AtBell && AtSummoningBell &&
+            run.Owner==Player.ContentId && (!run.Request.Joint || fleetTour!=null))
+        {
+            ventureStatus=WorkflowWait(now,true,run.ExitRetainer) ?? "Leaving summoning bell";
+            run.Deadline=now.AddSeconds(40);
+            return;
+        }
         if(run.Stage!=VStage.Switch && Player.IsLoaded && run.Owner==Player.ContentId &&
             CheckVentureWindows(run,now))return;
         if(run.Request.Joint && fleetTour==null){StopVentures("Fleet stopped.");return;}
@@ -558,16 +572,16 @@ public sealed partial class Plugin
             }
             if(run.Stage==VStage.Gear || run.Gear.Moving!=null){StopVentures("Gear action timed out · check the last action before retrying",true);return;}
             if(run.Stage==VStage.Wardrobe){StopVentures("Storage time limit · "+ventureStatus+" · remaining gear kept",true);return;}
-            if(run.Stage==VStage.Posting){StopVentures("Listing unconfirmed · "+ventureStatus+" · inspect Seller and your items before retrying.",true);return;}
+            if(run.Stage==VStage.Posting){StopVentures("Listing unconfirmed · "+ventureStatus+" · inspect Seller and your items before retrying.",true,recoverBell:true);return;}
             if(run.Stage==VStage.Supplies){StopVentures("Supply timeout · "+ventureStatus+" · inspect the game window before restarting.",true);return;}
             if(run.Stage is VStage.Walk or VStage.Open && run.Location<2 && !run.Request.AtBell){NextBell("Bell could not be reached");return;}
             if(run.Stage==VStage.Saddle){EndVenturePacking(run,now);return;}
             if(run.Stage is VStage.Prepare or VStage.Leave or VStage.Travel or VStage.Switch || run.Returning)
-            {StopVentures("Timed out · "+VentureLiveStatus,true);return;}
+            {StopVentures("Timed out · "+VentureLiveStatus,true,recoverBell:true);return;}
             if(run.HasRetainerDialogue)
             {
                 ventureRetry[run.Target.Id]=now.AddMinutes(15);
-                StopVentures(run.DialogueStatus,true);
+                StopVentures(run.DialogueStatus,true,recoverBell:true);
                 return;
             }
             if(run.Stage is >=VStage.Select and <=VStage.Verify or VStage.Merge or VStage.Pack or VStage.Entrust)
@@ -575,7 +589,7 @@ public sealed partial class Plugin
                 // A missing receipt must never trigger a second dispatch.
                 ventureRetry[run.Target.Id]=now.AddMinutes(15);
                 StopVentures(run.Stage is VStage.Ask or VStage.Verify ? "Timed out · "+ventureStatus :
-                    "Check the retainer menu · "+run.Stage+" was not confirmed.",true);
+                    "Check the retainer menu · "+run.Stage+" was not confirmed.",true,recoverBell:true);
                 return;
             }
             SkipVentureStop(run,now,"Timeout during "+run.Stage);return;
@@ -624,7 +638,12 @@ public sealed partial class Plugin
         if(run.Stage==VStage.Leave)
         {
             if(run.Request.AtBell && SellerAddon("RetainerList")==null && Conditions[ConditionFlag.OccupiedSummoningBell])return;
-            if(!run.Request.AtBell && WorkflowWait(now,true)!=null)return;
+            if(!run.Request.AtBell && WorkflowWait(now,true,run.ExitRetainer) is {} leaving)
+            {
+                ventureStatus=leaving;
+                return;
+            }
+            run.ExitRetainer=0;
             // A manual cleanup is one character's single trip. Closing the
             // bell is a transition to the officer, not a character boundary.
             var priority=run.Request.Joint || run.Request.AtBell || run.Request.Action is SupplyAction.Cleanup or SupplyAction.StoreOther ?

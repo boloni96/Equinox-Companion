@@ -157,6 +157,10 @@ public sealed partial class Plugin
         {
             if (!AutoGatherEnabled())
             {
+                // A due fleet can inherit a pause made by Ventures. Do not
+                // restart gathering between closing the bell and departure.
+                if(watch!=null && config.FleetGatherResumeCharacter==Player.ContentId)
+                    gatheringPausedFor=watch;
                 if(gatherHandoff.ConfirmPause)TraceGathering("Pause confirmed after node check");
                 gatherHandoff.Released();
                 return null;
@@ -181,11 +185,12 @@ public sealed partial class Plugin
 
     private void RestoreFleetGathering(DateTimeOffset now)
     {
-        if (gatherStorageTrip!=null || VentureBusy || config.FleetGatherResumeCharacter == 0 || Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.OccupiedSummoningBell] || (gatheringPausedFor != null && gatheringPausedFor == fleetWatch) ||
-            now < gatherRestoreCheck) return;
+        if (gatherStorageTrip!=null || config.FleetGatherResumeCharacter==0 || now<gatherRestoreCheck ||
+            !Player.IsLoaded || !GatheringHandoff.CanRestore(config.FleetGatherResumeCharacter,Player.ContentId,
+                AtSummoningBell || bellExit.Active || now<transitionMenuNext,VentureBusy,
+                gatheringPausedFor!=null && gatheringPausedFor==fleetWatch || fleetTour!=null || fleetRun!=null))return;
         gatherRestoreCheck = now.AddSeconds(3);
-        if (!Player.IsLoaded || Player.ContentId != config.FleetGatherResumeCharacter || FollowTransitionBusy() ||
-            fleetTour != null || fleetRun != null || !GatherBuddyLoaded()) return;
+        if (FollowTransitionBusy() || !GatherBuddyLoaded()) return;
         try
         {
             if (!AutoGatherEnabled()) EnableAutoGather(true);

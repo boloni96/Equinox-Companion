@@ -11,6 +11,9 @@ internal enum GatheringSignals
 // actual point across those changes, including a cleared or replaced target.
 internal sealed class GatheringHandoff
 {
+    internal static bool CanRestore(ulong pausedFor,ulong current,bool occupied,bool ventures,bool fleet) =>
+        pausedFor!=0 && pausedFor==current && !occupied && !ventures && !fleet;
+
     private const GatheringSignals Work=GatheringSignals.Gathering|GatheringSignals.Swing|
         GatheringSignals.Fishing|GatheringSignals.Window|GatheringSignals.Collectable|GatheringSignals.Spearfishing;
     private static readonly TimeSpan Settle=TimeSpan.FromMilliseconds(1250);

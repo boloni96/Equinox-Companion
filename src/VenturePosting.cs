@@ -170,6 +170,30 @@ public sealed partial class Plugin
         return true;
     }
 
+    // The review was persisted before submitting. Keep it until the player
+    // verifies the item. A failed receipt does not own the rest of the queue.
+    private bool TryLeaveUnconfirmedListing(VRun run,DateTimeOffset now)
+    {
+        if(!Player.IsLoaded || run.Posting is not { Piece: {} piece } visit ||
+            !RetainerExitPolicy.CanLeaveListing(!run.Request.AtBell,visit.Phase==PostPhase.Receipt,
+                VS.Review.Contains(run.Target.Id),run.Owner,Player.ContentId,
+                CurrentSharedCharacter()?.Id==run.Target.Id,Client.TerritoryType==run.Territory,
+                visit.Retainer.Id,CurrentRetainerIdentity(),AtSummoningBell))return false;
+        run.ExitRetainer=visit.Retainer.Id;
+        var note=$"Listing unconfirmed · {SearchItemName(piece.Id)} · {visit.Retainer.Name} · {visit.Receipt}"+
+            " · supplies on hold for this character. Check the item and listings in Expert Delivery.";
+        run.LastSkip=run.PostResult=note;
+        run.Skipped++;
+        run.Supplied=true;
+        run.SupplyAfterPost=run.PendingDelivery=run.CleanupDue=false;
+        VentureNote(run.Target.Name,note);
+        PrintEquinox(run.Target.Name+" · "+note);
+        ReleaseVentureWork(run);
+        run.Go(VStage.Leave,now,60);
+        ventureStatus="Leaving the bell · "+note;
+        return true;
+    }
+
     private unsafe void TickVenturePosting(VRun run,DateTimeOffset now)
     {
         var v=run.Posting!;

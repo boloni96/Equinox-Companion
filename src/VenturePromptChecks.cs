@@ -47,6 +47,8 @@ public sealed partial class Plugin
         string phase=stage==VStage.Posting?"Listing/"+run.Posting?.Phase:
             stage==VStage.Gear?"Gear/"+run.Gear.Phase:
             stage==VStage.Supplies?"Supplies/"+run.Visit?.Phase:stage.ToString();
+        bool leavingBell=!run.Request.AtBell && AtSummoningBell &&
+            stage is VStage.Prepare or VStage.Locate;
         bool delegated=stage==VStage.Unlock || WorkflowTravelActive() ||
             stage is VStage.Travel or VStage.Pack or VStage.Entrust;
         string blocked="",blockedText="",windows="",key=phase;
@@ -59,7 +61,8 @@ public sealed partial class Plugin
                 (name is "Talk" or "SelectOk" or "SelectYesno") && ((int)addon->AtkValues[0].Type&15) is 8 or 10)
                 text=(TravelMenuText(addon->AtkValues[0].String.Value)??"").Trim();
             if(text.Length>220)text=text[..220];
-            if(!delegated && blocked.Length==0 && !VentureStepHandles(run,name))
+            if(!delegated && blocked.Length==0 && !VentureStepHandles(run,name) &&
+                !(leavingBell && name is ("Talk" or "SelectOk")))
             {blocked=name;blockedText=text;}
             windows+=(windows.Length>0?" + ":"")+name;
             key+="/"+name+(text.Length==0?"":" · "+text);
@@ -67,14 +70,15 @@ public sealed partial class Plugin
         if(key!=run.PromptKey)
         {
             run.PromptKey=key;run.PromptWindow=windows;run.PromptAt=now;
-            RecordTravelPrompt("Venture window",new{phase,windows,blocked,detail=key,retainer=run.Retainer,
+            RecordTravelPrompt("Venture window",new{phase,windows,blocked,detail=key,
+                retainer=run.Posting?.Retainer.Id ?? (run.ExitRetainer!=0?run.ExitRetainer:run.Retainer),
                 item=run.Selection?.Receipt.Item,price=run.Selection?.Receipt.Price});
         }
         if(blocked.Length==0)return false;
         ventureStatus=$"{run.Target.Name} · {phase} · waiting for you to resolve {blocked}"+
             (blockedText.Length==0?"":" · "+blockedText);
         if(now>=run.Deadline || now-run.PromptAt>TimeSpan.FromSeconds(45))
-            StopVentures("Unverified game window · "+ventureStatus,true);
+            StopVentures("Unverified game window · "+ventureStatus,true,recoverBell:true);
         return true;
     }
 

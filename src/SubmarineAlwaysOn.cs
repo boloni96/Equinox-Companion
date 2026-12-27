@@ -58,8 +58,13 @@ public sealed partial class Plugin
             Conditions[ConditionFlag.InDutyQueue] || (Conditions[ConditionFlag.Crafting] && !ArtisanInstalled()) ||
             Conditions[ConditionFlag.TradeOpen] || Conditions[ConditionFlag.Unconscious] || Conditions[ConditionFlag.InCombat] || HelperInCutscene() ||
             Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
-            Conditions[ConditionFlag.LoggingOut] || VisibleFollowAddon("SelectYesno"))
+           Conditions[ConditionFlag.LoggingOut])
             reason="Waiting for the current game activity to finish";
+        else if(VisibleFollowAddon("SelectYesno"))
+        {
+            if(AtSummoningBell)ObserveBellExit(now);
+            reason=AtSummoningBell?bellExitStatus:"Waiting for you to resolve the open confirmation";
+        }
         else if(CurrentIndicatorWork(includeWaitingFleet:false) is {} work)
             reason="Waiting for "+work.Label;
         else if(localStorageRunning || WorkflowTravelActive())

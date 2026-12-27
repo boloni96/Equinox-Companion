@@ -423,6 +423,7 @@ public sealed partial class Plugin : IDalamudPlugin
         using(TimeStage("Submarines: tour"))TickFleetTour(now);
         using(TimeStage("Submarines: vessel"))TickFleet(now);
         using(TimeStage("Submarines: chat"))UpdateFleetChat(now);
+        if(bellExit.Active)using(TimeStage("Retainer exit"))TickBellExit(now);
         using(TimeStage("Submarines: Always ON"))TickFleetWatch(now);
         using(TimeStage("Ventures: update"))TickVentures(now);
         using(TimeStage("Gathering: storage"))TickGatherStorage(now);

@@ -30,7 +30,7 @@ public sealed partial class Plugin
     private (ulong Owner,ulong Retainer,string Text,DateTimeOffset At) lastRetainerTalk;
     // A visible message owns this tick, including while waiting for identity or
     // handling an unknown message. Never fall through to a menu action behind it.
-    private unsafe bool WaitForRetainerDialogue(ulong id,RetainerPage page=RetainerPage.Menu,int chosen=0,bool closing=false)
+    private unsafe bool WaitForRetainerDialogue(ulong id,RetainerPage page=RetainerPage.Menu,int chosen=0,bool closing=false,bool departure=false)
     {
         var talk=SellerAddon("Talk");
         var ok=(AddonSelectOk*)SellerAddon("SelectOk");
@@ -38,14 +38,19 @@ public sealed partial class Plugin
         var rm=RetainerManager.Instance();
         if(!Player.IsLoaded || Player.ContentId==0 || rm==null || !rm->IsReady)return true;
         var active=rm->GetActiveRetainer();
-        if(active==null || !active->Available)return true;
         bool bell=Conditions[ConditionFlag.OccupiedSummoningBell];
         bool blocked=VisibleFollowAddon("RetainerList") || VisibleFollowAddon("SelectYesno") ||
             (ok!=null && talk!=null) || VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString") ||
             VisibleFollowAddon("RetainerSell") || VisibleFollowAddon("Bank") || VisibleFollowAddon("Shop") ||
             VisibleFollowAddon("RetainerTaskAsk") || VisibleFollowAddon("InputNumeric") ||
             VisibleFollowAddon("Request") || VisibleFollowAddon("Trade") || VisibleFollowAddon("ContextMenu");
-        if(!RetainerMenuPolicy.TalkOwner(id,rm->LastSelectedRetainerId,active->RetainerId,bell,blocked))
+        if(departure && (VisibleFollowAddon("RetainerSellList") || VisibleFollowAddon("RetainerTaskResult") ||
+            VisibleFollowAddon("ItemSearchHistory") || VisibleFollowAddon("ItemSearchResult") ||
+            VisibleFollowAddon("RetainerCharacter") || VisibleFollowAddon("Talk") && VisibleFollowAddon("SelectOk")))return true;
+        ulong activeId=active==null?0:active->RetainerId;
+        bool verified=active!=null && active->Available &&
+            RetainerMenuPolicy.TalkOwner(id,rm->LastSelectedRetainerId,activeId,bell,blocked);
+        if(!verified && !(departure && bellExit.QuitSent && talk!=null && ok==null && !blocked))
         {
             TraceRetainerNavigation($"Waiting for retainer message · {page} · "+(blocked?"another window is open":"checking identity"));
             return true;
@@ -68,16 +73,19 @@ public sealed partial class Plugin
             text=RetainerMenuPolicy.Plain(TravelMenuText(message.String.Value));
         }
         if(text.Length==0)return true;
-        string name=active->NameString;
+        string name=verified?active->NameString:bellExitName;
         if(string.IsNullOrWhiteSpace(name))return true;
         bool named=!string.IsNullOrWhiteSpace(who);
         if(named)
         {
             // Only the selected retainer's greeting, farewell or venture response.
-            if(who!=name || !SellerActive(id))return true;
+            if(who!=name || !(verified && SellerActive(id) ||
+                departure && id==bellExit.Retainer && bellExit.Farewell(Player.ContentId,Client.TerritoryType,
+                    bell,rm->LastSelectedRetainerId,activeId,blocked,bellExitName,who)))return true;
         }
         else
         {
+            if(!verified)return true;
             string title=page==RetainerPage.ClassResult && chosen>0?
                 DataManager.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>().GetRowOrDefault((uint)chosen)?.Name.ExtractText()??"":"";
             bool reminder=active->ClassJob!=0 &&

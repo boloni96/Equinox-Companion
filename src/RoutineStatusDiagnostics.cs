@@ -27,6 +27,7 @@ public sealed partial class Plugin
         Add("Preparing withdrawal",craftingWithdrawalPending,retrievalError);
         Add("Workshop",WorkshopInProgress,workshopStatus);
         Add("Auto Ventures",VentureBusy,VentureLiveStatus);
+        Add("Retainer exit",bellExit.Active,bellExitStatus);
         Add("Transfer",retrievalRun.Running,retrievalRun.Status);
         Add(localStorageRunning?"Storage transfer":"Company chest",chestRunning,chestStatus);
         Add("Retainer gil",retainerGilRunning,retainerGilStatus);

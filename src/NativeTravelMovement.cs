@@ -4,12 +4,15 @@ public sealed partial class Plugin
 {
     private DateTimeOffset transitionMenuNext;
     // Call only before a new action. The running action owns its menus and receipts.
-    private string? WorkflowWait(DateTimeOffset now,bool leaveBell=false)
+    private string? WorkflowWait(DateTimeOffset now,bool leaveBell=false,ulong expectedRetainer=0)
     {
+        bool exiting=leaveBell && AtSummoningBell;
+        if(exiting)ObserveBellExit(now,expectedRetainer);
         if(!WorkflowTransitionBusy(now,leaveBell))return null;
         if(WorkflowPauses.Active && WorkflowPauses.Check(now) is { Ready:false } wait)return wait.Status;
         if(ArtisanWorkActive && artisanWait!=null)return artisanWait;
         if(gatherHandoff.Holding)return gatherHandoff.Active?NodeWait:SettleWait;
+        if(exiting)return bellExitStatus;
         if(VisibleFollowAddon("SelectYesno"))return "Waiting for you to resolve the open confirmation";
         if(VisibleFollowAddon("Trade") || TraderRunning)return "Waiting for the current trade to finish";
         if(VisibleFollowAddon("Talk") || VisibleFollowAddon("JournalAccept") || VisibleFollowAddon("JournalResult"))
@@ -49,8 +52,16 @@ public sealed partial class Plugin
            VisibleFollowAddon("Request") || VisibleFollowAddon("JournalAccept") || VisibleFollowAddon("JournalResult") ||
            VisibleFollowAddon("CutSceneSelectString") || VisibleFollowAddon("HousingGardening") ||
            VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("InputNumeric") ||
-           VisibleFollowAddon("Trade") || VisibleFollowAddon("Talk") ||
+           VisibleFollowAddon("Trade") ||
            VisibleFollowAddon("SelectIconString"))return true;
+        if(leaveBell && AtSummoningBell)
+        {
+            AdvanceBellExit(now);
+            // Even a completely blank frame can be the gap between Quit,
+            // Talk and RetainerList. Never start travel while still occupied.
+            return true;
+        }
+        if(VisibleFollowAddon("Talk") || leaveBell && VisibleFollowAddon("SelectOk"))return true;
         if(VisibleFollowAddon("ContextMenu"))
         {
             if(SellerAddon("ContextMenu")!=null)
@@ -60,18 +71,6 @@ public sealed partial class Plugin
                 CloseSellerAddon("ContextMenu");
             }
             return true;
-        }
-        if(leaveBell && Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.OccupiedSummoningBell])
-        {
-            foreach(var name in idleSellerWindows)
-            {
-                if(SellerAddon(name)==null)continue;
-                if(StorageOperationsPending())return true;
-                transitionMenuNext=now.AddSeconds(1);
-                RecordTravelPrompt("Leaving idle Seller window before fleet run",new{addon=name});
-                CloseSellerAddon(name);
-                return true;
-            }
         }
         if(!CloseFleetMenus(now))return true;
         var menu=SellerAddon("SelectString");
@@ -99,7 +98,6 @@ public sealed partial class Plugin
         }
         return FollowTransitionBusy();
     }
-    private static readonly string[] idleSellerWindows=["ItemSearchHistory","ItemSearchResult","RetainerSell","RetainerSellList"];
     private static unsafe bool StorageOperationsPending()
     {
         var inventory=FFXIVClientStructs.FFXIV.Client.Game.InventoryManager.Instance();

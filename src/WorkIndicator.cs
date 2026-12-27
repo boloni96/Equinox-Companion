@@ -76,6 +76,7 @@ public sealed partial class Plugin
     {
         if(houseEntryRun is {} houses)return new("House entries",houseEntryStatus,houses.Progress,()=>StopHouseEntries(IndicatorStopReason));
         if(ventureRun is {} vr && vr.Stage!=VStage.WaitFleet)return new(vr.Title,VentureLiveStatus,vr.Progress,()=>StopVentures(IndicatorStopReason,true));
+        if(recoveringBell)return new("Leaving summoning bell",bellExitStatus,"",EndBellExit);
         if(fleetRun != null || fleetTour != null)
         {
             var progress = fleetTour is {} tour ? $"{Math.Min(tour.Total, tour.Total - tour.Stops.Count + 1)}/{tour.Total}" : "";
