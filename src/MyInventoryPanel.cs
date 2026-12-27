@@ -105,7 +105,8 @@ public sealed partial class Plugin
             ImGui.BeginDisabled(amounts.Count==0);if(ImGui.SmallButton(myInventoryDestination==GlamourStorageDestination?"Store selected gear":"Entrust selected"))RetrievalTry(EntrustMyInventory);ImGui.SameLine();
             if(ImGui.SmallButton("Add selected to plan"))RetrievalTry(()=>AddRetrieval(amounts.Select(x=>new RetrievalEntry(x.Key,MyInventoryName(x.Key),x.Value)).ToArray()));ImGui.EndDisabled();
             ImGui.TextDisabled($"{amounts.Count} selected matching items · temporary selection");
-            MarketHelp("Entrust selected uses only checked items matching these filters and their quantities. Assignments choose destinations only. Your loaded plan is unchanged. Open the summoning bell to entrust. Shift-hover selects; Alt-hover removes.");
+            MarketHelp("Entrust selected uses checked items matching these filters and quantities. Open the summoning bell to entrust. "+
+                (editingPlanItems?"Shift-hover and Alt-hover edit the plan. Checkboxes control temporary transfers.":"Shift-hover selects items. Alt-hover removes them from Temporary."));
             DrawBagStorageActions(amounts);
         }
         ImGui.EndDisabled();
@@ -125,7 +126,7 @@ public sealed partial class Plugin
                         var protectedItem=OrganizerGearProtected(row.Id);ImGui.BeginDisabled(protectedItem);
                         ImGui.BeginGroup();var selected=myInventorySelected.ContainsKey(row.Id);if(ImGui.Checkbox("##Selected",ref selected)){if(selected)myInventorySelected[row.Id]=row.Quantity;else myInventorySelected.Remove(row.Id);}ImGui.SameLine();DrawItemRowIcon(row.Id,myInventoryQuality==RetrievalQuality.HqOnly);ImGui.TextUnformatted(row.Name);ImGui.EndGroup();ImGui.EndDisabled();
                         if(protectedItem){ImGui.SameLine();ImGui.TextDisabled("[Gear set]");if(ImGui.IsItemHovered())ImGui.SetTooltip(OrganizerGearProtectionLabel(row.Id));}
-                        var pick=OrganizerHoverSelectionAction(protectedItem);if(pick>0)myInventorySelected.TryAdd(row.Id,row.Quantity);else if(pick<0)myInventorySelected.Remove(row.Id);
+                        var pick=OrganizerHoverSelectionAction(row.Id,protectedItem);if(pick>0)myInventorySelected.TryAdd(row.Id,row.Quantity);else if(pick<0)myInventorySelected.Remove(row.Id);
                         ImGui.TableNextColumn();ImGui.TextUnformatted(row.Quantity.ToString());ImGui.TableNextColumn();
                         if(myInventorySelected.TryGetValue(row.Id,out var quantity)){quantity=Math.Clamp(quantity,1,row.Quantity);ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);ImGui.InputInt("##Amount",ref quantity,0,0);myInventorySelected[row.Id]=Math.Clamp(quantity,1,row.Quantity);}else ImGui.TextDisabled("—");ImGui.PopID();
                     }

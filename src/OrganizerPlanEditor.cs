@@ -6,13 +6,18 @@ public sealed partial class Plugin
     private readonly OrganizerPlanRows organizerPlanRows = new();
     private RemovedPlanItem? removedPlanItem;
     private string planItemSearch = "", planNameSearch = "";
-    private bool editingPlanItems, focusPlanSearch, resetPlanScroll;
+    private bool editingPlanItems, resetPlanScroll;
+
+    private void FinishPlanEditor()
+    {
+        planItemSearch = "";
+        editingPlanItems = false;
+    }
 
     private void ResetPlanEditor()
     {
         removedPlanItem = null;
-        planItemSearch = "";
-        editingPlanItems = focusPlanSearch = false;
+        FinishPlanEditor();
         resetPlanScroll = true;
     }
 
@@ -20,7 +25,23 @@ public sealed partial class Plugin
     {
         organizerSelectInventory = false;
         retrievalShowList = true;
-        editingPlanItems = focusPlanSearch = resetPlanScroll = true;
+        // Don't grab keyboard focus. Inventory shortcuts must work immediately.
+        editingPlanItems = resetPlanScroll = true;
+    }
+
+    private void DrawPlanHoverStatus()
+    {
+        if (!editingPlanItems) return;
+        if (ImGui.SmallButton("Done editing")) {
+            FinishPlanEditor();
+            return;
+        }
+        ImGui.SameLine();
+        var hint = duplicateExclusionsOpen ? "Editing duplicate exclusions" :
+            OrganizerSelectionBusy ? "Inventory shortcuts paused during transfers" :
+            ImGui.GetIO().WantTextInput ? "Press Enter after typing to use inventory shortcuts" :
+            "Shift-hover adds · Alt-hover removes";
+        ImGui.TextWrapped($"{retrievalEditingPreset ?? "Unsaved list"} · {hint}");
     }
 
     private void SavePlanItemChanges()
@@ -43,6 +64,15 @@ public sealed partial class Plugin
         removedPlanItem = removed;
         retrievalItems = removed.After;
         SavePlanItemChanges();
+    }
+
+    private bool UndoPlanRemoval()
+    {
+        if (removedPlanItem == null || !removedPlanItem.Undo(retrievalEditingPreset, ref retrievalItems,
+            retrievalSelected, retrievalRecipeOverrides, retrievalEntrust)) return false;
+        removedPlanItem = null;
+        SavePlanItemChanges();
+        return true;
     }
 
     private void DrawSavedPlanSearch()
@@ -80,35 +110,18 @@ public sealed partial class Plugin
     private bool DrawPlanEditor()
     {
         if (NoOrganizerPlan && !editingPlanItems && removedPlanItem == null) return false;
-        if (focusPlanSearch) {
-            ImGui.SetKeyboardFocusHere();
-            focusPlanSearch = false;
-        }
-        ImGui.SetNextItemWidth(Math.Max(120, ImGui.GetContentRegionAvail().X - ImGui.GetFontSize()*9));
+        ImGui.SetNextItemWidth(Math.Max(120, ImGui.GetContentRegionAvail().X - ImGui.GetFontSize()*5));
         if (ImGui.InputTextWithHint("##PlanItemSearch", "Search plan items by name or ID…", ref planItemSearch, 128))
             editingPlanItems = resetPlanScroll = true;
         if (planItemSearch.Length != 0) {
             ImGui.SameLine();
             if (ImGui.SmallButton("Clear##PlanSearch")) {
                 planItemSearch = "";
-                resetPlanScroll = focusPlanSearch = true;
+                resetPlanScroll = true;
             }
-        }
-        if (editingPlanItems) {
-            ImGui.SameLine();
-            if (ImGui.SmallButton("Done##PlanSearch")) {
-                planItemSearch = "";
-                editingPlanItems = focusPlanSearch = false;
-            }
-            MarketHelp("Return to Transfer with the same category and quality filters.");
         }
         if (removedPlanItem is {} removed && removed.CanUndo(retrievalEditingPreset, retrievalItems)) {
-            if (ImGui.SmallButton("Undo remove")) {
-                if (removed.Undo(retrievalEditingPreset, ref retrievalItems, retrievalSelected, retrievalRecipeOverrides, retrievalEntrust)) {
-                    removedPlanItem = null;
-                    SavePlanItemChanges();
-                }
-            }
+            if (ImGui.SmallButton("Undo remove")) UndoPlanRemoval();
             ImGui.SameLine();
             ImGui.TextUnformatted(removed.Item.Name);
         }
@@ -117,7 +130,7 @@ public sealed partial class Plugin
         var hint = retrievalEditingPreset == null ? "Unsaved list" : "Changes save automatically";
         ImGui.TextDisabled($"{rows.Length:N0} / {retrievalItems.Length:N0} · All categories · {hint}");
         if (rows.Length == 0)
-            ImGui.TextWrapped(retrievalItems.Length == 0 ? "This plan is empty. Add items in Plans." : "No matching items in this plan.");
+            ImGui.TextWrapped(retrievalItems.Length == 0 ? "Shift-hover an inventory item or add items in Plans." : "No matching items in this plan.");
         else
             DrawEditablePlanRows("##FullPlanItems", rows, true);
         return true;

@@ -9,10 +9,40 @@ public sealed partial class Plugin
     [PluginService] internal static INotificationManager RetrievalNotifications { get; private set; }=null!;
     private bool retrievalPickItems;private uint retrievalPickLast;private int retrievalPickAction;
     private bool OrganizerSelectionBusy=>gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning||sellerRun.Running||TraderRunning||retainerGilRunning;
-    private int OrganizerHoverSelectionAction(bool protectedItem=false)
+    private int OrganizerHoverSelectionAction(uint item,bool protectedItem)
     {
         if(protectedItem||OrganizerSelectionBusy||duplicateExclusionsOpen||!ImGui.IsItemHovered()||ImGui.GetIO().WantTextInput||ImGui.IsAnyItemActive())return 0;
-        var io=ImGui.GetIO();return io.KeyCtrl?0:io.KeyShift&&!io.KeyAlt?1:io.KeyAlt&&!io.KeyShift?-1:0;
+        var io=ImGui.GetIO();
+        if(io.KeyCtrl || io.KeyShift==io.KeyAlt)return 0;
+        return RouteInventoryHover(item,io.KeyShift?1:-1);
+    }
+
+    // Consume the gesture even when the plan already matches it. Only a
+    // nonzero return value may change the current view's temporary selection.
+    private int RouteInventoryHover(uint item,int action)
+    {
+        var pick=organizerPlanRows.InventoryHover(editingPlanItems,retrievalItems,item,action);
+        if(pick==PlanHoverAction.SelectInventory)return action;
+        if(pick==PlanHoverAction.Ignore)return 0;
+        if(pick==PlanHoverAction.Full){
+            retrievalError="This plan already has 5,000 items. Remove an item before adding another.";
+            return 0;
+        }
+        var name=MyInventoryName(item);
+        retrievalError="";
+        if(pick==PlanHoverAction.Remove)RemovePlanItem(item);
+        else if(removedPlanItem?.Item.ItemId!=item || !UndoPlanRemoval()){
+            retrievalItems=[..retrievalItems,OrganizerPlanRows.InventoryEntry(item,name,retrievalQuantity,retrievalEntrust)];
+            retrievalSelected.Add(item);
+            removedPlanItem=null;
+            SavePlanItemChanges();
+        }
+        if(retrievalError.Length==0){
+            var plan=retrievalEditingPreset??"Unsaved list";
+            var message=(action>0?"Added to ":"Removed from ")+plan+" · "+name;
+            RetrievalNotifications.AddNotification(new Notification{Title=plan,Content=message,MinimizedText=message,Type=NotificationType.Info,InitialDuration=TimeSpan.FromSeconds(1.5),HardExpiry=DateTime.UtcNow.AddSeconds(2)});
+        }
+        return 0;
     }
     private void PickOrganizerRow(uint item,string name,uint recipe=0)
     {
@@ -28,13 +58,17 @@ public sealed partial class Plugin
     {
         if(retrieverWindow.IsOpen)ImGui.TextDisabled("Inventory shortcuts active · Shift add / Alt remove");
         else ImGui.Checkbox("Pick inventory items · Shift add / Alt remove",ref retrievalPickItems);
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("While Organizer is open, hover a game inventory item: Shift selects its available bag quantity; Alt removes it. Picks appear in Inventory as a temporary selection. Saved plans are unchanged. Shortcuts pause during transfers and text entry.");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip(editingPlanItems
+            ? "Shift-hover adds an item to the open plan. Alt-hover removes it. Done editing restores temporary selection."
+            : "Shift-hover selects the available bag quantity. Alt-hover removes it from Temporary. Choose Edit plan to change a plan instead. Shortcuts pause during transfers and text entry.");
     }
     private unsafe void TickRetrievalPicker()
     {
         var focused=ShortcutKeyboard.OwnGameFocused();var ui=RaptureAtkModule.Instance();
         var shift=ShortcutKeyboard.Down(0x10,focused);var alt=ShortcutKeyboard.Down(0x12,focused);
-        var blocked=(!duplicateExclusionsOpen&&!retrieverWindow.IsOpen&&!retrievalPickItems)||!Player.IsLoaded||!focused||gearRouting||armoireRunning||craftingWithdrawalPending||sellerRun.Running||TraderRunning||retrievalRun.Running||organizeRunning||chestRunning||retainerGilRunning||ImGui.GetIO().WantTextInput||ImGui.IsAnyItemActive()||ui==null||ui->IsTextInputActive()||ShortcutKeyboard.Down(0x11,focused);
+        var blocked=(!duplicateExclusionsOpen&&!retrieverWindow.IsOpen&&!retrievalPickItems)||!Player.IsLoaded||!focused||
+            OrganizerSelectionBusy||ImGui.GetIO().WantTextInput||ImGui.IsAnyItemActive()||ui==null||ui->IsTextInputActive()||
+            ShortcutKeyboard.Down(0x11,focused)||(editingPlanItems&&!duplicateExclusionsOpen&&ImGui.GetIO().WantCaptureMouse);
         var action=shift&&!alt?1:alt&&!shift?-1:0;
         var item=ItemContextPolicy.Normalize(GameGui.HoveredItem);
         if(blocked||action==0||item==0){retrievalPickLast=0;retrievalPickAction=0;return;}
@@ -52,6 +86,7 @@ public sealed partial class Plugin
         EnsureMyInventoryCharacter();
         RefreshGearSetProtection();
         if(action>0&&OrganizerGearProtected(item)){retrievalError=OrganizerGearProtectionLabel(item);return;}
+        if(RouteInventoryHover(item,action)==0)return;
         var stock=action>0?OrganizerInventory(false,false).Concat(OrganizerInventory(false,true)):Array.Empty<ChestStack>();
         if(!TemporaryInventorySelection.Pick(myInventorySelected,item,action,stock))return;
         myInventoryRefresh=default;

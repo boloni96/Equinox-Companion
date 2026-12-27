@@ -49,7 +49,7 @@ public sealed partial class Plugin
         public override void OnOpen()=>p.MeasureWindow(WindowName,OnOpenMeasured,"OnOpen");
         private void OnOpenMeasured(){Size??=new(720,500);SizeCondition=ImGuiCond.FirstUseEver;SizeConstraints=new(){MinimumSize=new(420,340),MaximumSize=new(float.MaxValue)};RespectCloseHotkey=false;AllowPinning=true;}
         public override void OnClose()=>p.MeasureWindow(WindowName,OnCloseMeasured,"OnClose");
-        private void OnCloseMeasured(){p.CancelCraftingWithdrawal("");p.retrievalPickItems=false;p.retrievalPickLast=0;}
+        private void OnCloseMeasured(){p.CancelCraftingWithdrawal("");p.FinishPlanEditor();p.retrievalPickItems=false;p.retrievalPickLast=0;}
         public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent);
         private void DrawMeasuredContent()=>p.DrawOrganizerWindow();
         public override void PostDraw()=>p.MeasureWindow(WindowName,PostDrawMeasured,"PostDraw");
@@ -128,9 +128,10 @@ public sealed partial class Plugin
             ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);
             DrawRetrievalPlanSelector(true);ImGui.SameLine();
             if(ImGui.SmallButton($"Edit plan · {retrievalItems.Length:N0}"))OpenPlanEditor();
-            MarketHelp("Find and remove items across the entire plan, including categories hidden from Transfer.");
+            MarketHelp("Search the whole plan. Shift-hover an inventory item to add it or Alt-hover to remove it. Saved plans update automatically.");
             EnsureMyInventoryCharacter();
-            ImGui.SameLine();if(ImGui.SmallButton($"Temporary · {myInventorySelected.Count}")){organizerSelectInventory=true;retrievalInventoryView=0;}
+            ImGui.SameLine();if(ImGui.SmallButton($"Temporary · {myInventorySelected.Count}")){FinishPlanEditor();organizerSelectInventory=true;retrievalInventoryView=0;}
+            MarketHelp("Finish editing and open your temporary bag selection. Use the Inventory tab to keep editing the plan.");
             ImGui.SameLine();if(ImGui.SmallButton("...##OrganizerOptions"))ImGui.OpenPopup("Organizer options");
             MarketHelp("Rename, save or clear the current list; inventory picking and chat messages.");
             if(ImGui.BeginPopup("Organizer options")){
@@ -142,6 +143,7 @@ public sealed partial class Plugin
                 DrawRetrievalPicker();DrawStorageChatOption();ImGui.Separator();DrawInventoryReviewExport();ImGui.EndPopup();
             }
             ImGui.EndDisabled();
+            DrawPlanHoverStatus();
         }
         using(TimeStage("Organizer: item picking"))TickRetrievalPicker();
         if(retrievalError.Length>0)ImGui.TextWrapped(retrievalError);
@@ -372,7 +374,13 @@ public sealed partial class Plugin
             foreach(var p in config.RetrievalPresets.Where(p=>p.Name.Contains(retrievalListSearch,StringComparison.OrdinalIgnoreCase)).ToArray()){
                 ImGui.PushID(p.Name);if(ImGui.SmallButton("Edit"))OpenSavedPlan(p,true);ImGui.SameLine();
                 if(ImGui.SmallButton("+"))RetrievalTry(()=>AddRetrieval(p.Items.Select(e=>e with{Quantity=checked(e.Quantity*p.Multiplier)}).ToArray()));MarketHelp("Add this list to the current plan");ImGui.SameLine();
-                if(ImGui.SmallButton("…"))ImGui.OpenPopup("SavedPlanOptions");if(ImGui.BeginPopup("SavedPlanOptions")){if(ImGui.MenuItem("Delete saved plan")){config.RetrievalPresets.Remove(p);SaveConfiguration();}ImGui.EndPopup();}ImGui.SameLine();
+                if(ImGui.SmallButton("…"))ImGui.OpenPopup("SavedPlanOptions");if(ImGui.BeginPopup("SavedPlanOptions")){
+                    if(ImGui.MenuItem("Delete saved plan")){
+                        if(retrievalEditingPreset==p.Name){ResetPlanEditor();retrievalEditingPreset=null;}
+                        config.RetrievalPresets.Remove(p);SaveConfiguration();
+                    }
+                    ImGui.EndPopup();
+                }ImGui.SameLine();
                 DrawPlanIcons(p);ImGui.TextUnformatted(p.Name);DrawRetrievalPresetContents(p);ImGui.PopID();
             }
             if(config.RetrievalPresets.Count==0)ImGui.TextDisabled("No saved plans yet.");ImGui.EndChild();ImGui.EndTabItem();

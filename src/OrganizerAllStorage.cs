@@ -61,7 +61,7 @@ public sealed partial class Plugin
                 foreach(var stack in VisibleStorageStacks(location).Where(s=>!OrganizerGearProtected(s.ItemId)))allStorageSelected.Set(location.Key,stack.ItemId,true);
         ImGui.SameLine();if(ImGui.SmallButton("Clear selection"))allStorageSelected.Clear(allStorageKey);
         ImGui.EndDisabled();
-        ImGui.TextDisabled("Shift-hover selects · Alt-hover removes");
+        if(!editingPlanItems)ImGui.TextDisabled("Shift-hover selects · Alt-hover removes");
         DrawRecordedStorageActions(locations,chosen);
         if(localStorageRunning&&ImGui.Button("Stop storage transfer"))StopChest("Stopped by you; an already-sent move may still complete.");
         if(localStorageStatusShown)DrawChestTransferStatus();
@@ -103,7 +103,7 @@ public sealed partial class Plugin
             var selected=allStorageSelected.Contains(location.Key,stack.ItemId);
             if(ImGui.Checkbox("##pick",ref selected))allStorageSelected.Set(location.Key,stack.ItemId,selected);
             ImGui.SameLine();DrawItemRowIcon(stack.ItemId,stack.Hq);ImGui.TextUnformatted(SearchItemName(stack.ItemId)+(stack.Hq?" HQ":""));
-            ImGui.EndGroup();var pick=OrganizerHoverSelectionAction(protectedItem);ImGui.EndDisabled();
+            ImGui.EndGroup();var pick=OrganizerHoverSelectionAction(stack.ItemId,protectedItem);ImGui.EndDisabled();
             if(pick!=0)allStorageSelected.Set(location.Key,stack.ItemId,pick>0);
             MarketHelp(protectedItem?OrganizerGearProtectionLabel(stack.ItemId):$"Recorded {location.At.ToLocalTime():g} · "+(stack.Bound==true?"Bound":stack.Tradable==true?"Tradable":stack.Tradable==false?"Untradable":"copy state unknown"));
             ImGui.TableNextColumn();ImGui.TextUnformatted(stack.Quantity>0?stack.Quantity.ToString():"Unknown");
@@ -126,7 +126,7 @@ public sealed partial class Plugin
                 var selected=allStorageSelected.Contains(e.Key,s.ItemId);if(ImGui.Checkbox("##pick",ref selected))allStorageSelected.Set(e.Key,s.ItemId,selected);ImGui.SameLine();
                 DrawItemRowIcon(s.ItemId,s.Hq);
                 ImGui.TextUnformatted($"{SearchItemName(s.ItemId)}{(s.Hq?" HQ":"")} · {(s.Quantity>0?s.Quantity.ToString():"quantity unknown")} · {(s.Bound==true?"Bound":s.Tradable==true?"Tradable":s.Tradable==false?"Untradable":"copy state unknown")}");
-                ImGui.EndGroup();var pick=OrganizerHoverSelectionAction(protectedItem);ImGui.EndDisabled();
+                ImGui.EndGroup();var pick=OrganizerHoverSelectionAction(s.ItemId,protectedItem);ImGui.EndDisabled();
                 if(pick!=0)allStorageSelected.Set(e.Key,s.ItemId,pick>0);
                 ImGui.PopID();
             }clip.End();clip.Destroy();

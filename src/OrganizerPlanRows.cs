@@ -1,5 +1,7 @@
 namespace EquinoxCompanion;
 
+internal enum PlanHoverAction { Ignore, SelectInventory, Add, Remove, Full }
+
 // View only. Transfers always resolve their own live scope via FilteredPlanItems.
 // The editor replaces the source array on edits, so scrolling needs no item lookups.
 internal sealed class OrganizerPlanRows
@@ -8,6 +10,30 @@ internal sealed class OrganizerPlanRows
     private RetrievalEntry[] matches = [], allowed = [];
     private string term = "";
     private readonly HashSet<uint> transferCategories = [];
+    private RetrievalEntry[]? hoverSource;
+    private uint hoverId;
+    private bool listed;
+
+    // The same item can appear in several stacks, or outside the current search.
+    // Only SelectInventory can fall through to the inventory's own selection.
+    internal PlanHoverAction InventoryHover(bool editing, RetrievalEntry[] items, uint id, int action)
+    {
+        if (id == 0 || action == 0) return PlanHoverAction.Ignore;
+        if (!editing) return PlanHoverAction.SelectInventory;
+        if (!ReferenceEquals(hoverSource, items) || hoverId != id) {
+            hoverSource = items;
+            hoverId = id;
+            listed = Array.Exists(items, e => e.ItemId == id);
+        }
+        if (action < 0) return listed ? PlanHoverAction.Remove : PlanHoverAction.Ignore;
+        if (listed) return PlanHoverAction.Ignore;
+        return items.Length >= RetainerRetrieval.MaxEntries ? PlanHoverAction.Full : PlanHoverAction.Add;
+    }
+
+    // Entrust uses Keep, while withdrawal plans use the add-items quantity.
+    // Neither depends on how many copies are in the hovered stack.
+    internal static RetrievalEntry InventoryEntry(uint id, string name, int quantity, EntrustSelection? entrust) =>
+        new(id, name, entrust == null ? Math.Clamp(quantity, 1, RetainerRetrieval.MaxQuantity) : 1);
 
     internal RetrievalEntry[] Search(RetrievalEntry[] items, string query)
     {

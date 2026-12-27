@@ -44,7 +44,7 @@ public sealed partial class Plugin
             if(plans.Length==0)ImGui.TextDisabled("No matching saved plans.");
             ImGui.EndCombo();
         }
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("Choose No plan to organize all retainer items using movement filters, or select a saved plan to restrict eligible items. No plan does not entrust existing bag items. Shift/Alt changes are saved to that selected plan. HQ/NQ and crafting modes remain part of the plan.");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Choose No plan to organize all retainer items using movement filters, or select a saved plan to restrict eligible items. Choose Edit to add or remove items with Shift or Alt while hovering an inventory. HQ/NQ and crafting modes remain part of the plan.");
     }
     private unsafe void TickRetainerTools(DateTimeOffset now)
     {
@@ -73,7 +73,7 @@ public sealed partial class Plugin
         if(SellerAddon("RetainerList")!=null){ImGui.SameLine();DrawVentureBellButton(busy);}
         ImGui.BeginDisabled(VentureBusy);
         ImGui.BeginDisabled(busy||retrievalCatalog==null);
-        if(ImGui.SmallButton("Withdraw")){if(retrievalEntrust!=null){retrievalEntrustWithdrawal=true;retrievalPreviewDirty=true;OpenRetriever();editingPlanItems=focusPlanSearch=false;planItemSearch="";retrievalShowList=true;}else StartRetrieval(false);}MarketHelp("Withdraw the calculated materials below, respecting the plan's quality and bag subtraction settings.");ImGui.SameLine();
+        if(ImGui.SmallButton("Withdraw")){if(retrievalEntrust!=null){retrievalEntrustWithdrawal=true;retrievalPreviewDirty=true;OpenRetriever();FinishPlanEditor();retrievalShowList=true;}else StartRetrieval(false);}MarketHelp("Withdraw the calculated materials below, respecting the plan's quality and bag subtraction settings.");ImGui.SameLine();
         if(ImGui.SmallButton("Entrust"))SendRetrievalList(false);MarketHelp("Entrust the calculated quantities from your bags to the plan's destination. Entrust categories, if selected, are additional.");ImGui.SameLine();
         if(ImGui.SmallButton("Gil"))StartRetainerGil();MarketHelp("Withdraw available gil from the open retainer, or all retainers from the retainer list. Checks your gil cap.");
         ImGui.EndDisabled();ImGui.SameLine();

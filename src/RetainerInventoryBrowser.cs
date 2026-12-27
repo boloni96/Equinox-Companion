@@ -107,8 +107,9 @@ public sealed partial class Plugin
             if(ImGui.Selectable(row.Name,selected)){if(selected)browseSelected.Remove(row.Item);else browseSelected.Add(row.Item);}
             ImGui.EndGroup();ImGui.EndDisabled();
             if(protectedItem){ImGui.SameLine();ImGui.TextDisabled("[Gear set]");if(ImGui.IsItemHovered())ImGui.SetTooltip(OrganizerGearProtectionLabel(row.Item));}
-            var pick=OrganizerHoverSelectionAction(protectedItem);if(pick>0)browseSelected.Add(row.Item);else if(pick<0)browseSelected.Remove(row.Item);
-            MarketHelp($"Shift hover: select · Alt hover: remove\n{row.Quantity-row.Hq:N0} NQ · {row.Hq:N0} HQ · recorded inventory\nSelect once across all retainers. Plan quality settings control actual withdrawals.");
+            var pick=OrganizerHoverSelectionAction(row.Item,protectedItem);if(pick>0)browseSelected.Add(row.Item);else if(pick<0)browseSelected.Remove(row.Item);
+            MarketHelp((editingPlanItems?"Shift-hover adds to the plan · Alt-hover removes from the plan":"Shift-hover selects · Alt-hover removes")+
+                $"\n{row.Quantity-row.Hq:N0} NQ · {row.Hq:N0} HQ · recorded inventory\nSelect once across all retainers. Plan quality settings control actual withdrawals.");
             ImGui.TableNextColumn();ImGui.TextUnformatted(row.Quantity.ToString());ImGui.TableNextColumn();ImGui.TextUnformatted(retrievalBrowseBags.GetValueOrDefault(row.Item).ToString());ImGui.TableNextColumn();ImGui.TextUnformatted(row.Holders);ImGui.PopID();
         }
         clip.End();clip.Destroy();ImGui.EndTable();
