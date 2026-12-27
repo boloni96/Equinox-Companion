@@ -10,12 +10,21 @@ public sealed partial class Plugin
     {
         ImGui.SetNextItemWidth(-1);
         if(ImGui.BeginCombo("##ChestSelection",chestCrystals?"Crystals · no plan":retrievalName)){
-            if(ImGui.Selectable("Crystals · no plan",chestCrystals))chestCrystals=true;
-            if(ImGui.Selectable("Current list · "+retrievalName,!chestCrystals))chestCrystals=false;
-            foreach(var plan in config.RetrievalPresets.ToArray()){DrawPlanIcons(plan);if(ImGui.Selectable(plan.Name,!chestCrystals&&retrievalEditingPreset==plan.Name)){SelectRetrievalPreset(plan);chestCrystals=false;}DrawRetrievalPresetContents(plan);}
+            DrawChestPlanChoices();
             ImGui.EndCombo();
         }
         MarketHelp("Crystals works directly without a saved plan. Other lists use the current Organizer quantities and settings.");
+    }
+    private void DrawChestPlanChoices()
+    {
+        DrawSavedPlanSearch();
+        if(string.IsNullOrWhiteSpace(planNameSearch)){
+            if(ImGui.Selectable("Crystals · no plan",chestCrystals))chestCrystals=true;
+            if(ImGui.Selectable("Current list · "+retrievalName,!chestCrystals))chestCrystals=false;
+        }
+        var plans=MatchingSavedPlans();
+        foreach(var plan in plans){DrawPlanIcons(plan);if(ImGui.Selectable(plan.Name,!chestCrystals&&retrievalEditingPreset==plan.Name)){SelectRetrievalPreset(plan);chestCrystals=false;}DrawRetrievalPresetContents(plan);}
+        if(plans.Length==0)ImGui.TextDisabled("No matching saved plans.");
     }
     private void DrawChestCrystalOptions()
     {

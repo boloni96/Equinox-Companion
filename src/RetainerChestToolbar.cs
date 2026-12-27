@@ -24,9 +24,7 @@ public sealed partial class Plugin
         // Fixed width keeps the docked toolbar compact.
         ImGui.PushItemWidth(160);
         if(ImGui.BeginCombo("##ChestPlan",chestCrystals?"Crystals · no plan":retrievalName)){
-            if(ImGui.Selectable("Crystals · no plan",chestCrystals))chestCrystals=true;
-            if(ImGui.Selectable("Current list · "+retrievalName,!chestCrystals))chestCrystals=false;
-            foreach(var plan in config.RetrievalPresets.ToArray()){DrawPlanIcons(plan);if(ImGui.Selectable(plan.Name,!chestCrystals&&retrievalEditingPreset==plan.Name)){SelectRetrievalPreset(plan);chestCrystals=false;}DrawRetrievalPresetContents(plan);}
+            DrawChestPlanChoices();
             ImGui.EndCombo();
         }ImGui.PopItemWidth();
         MarketHelp(chestCrystals?$"No plan needed. Withdraw {chestCrystalAmount:N0} more of each selected crystal type; Entrust all above Keep {chestKeep}. Choose types in Options.":"Current list: "+retrievalName);
@@ -62,7 +60,7 @@ public sealed partial class Plugin
             ImGui.EndDisabled();
             MarketHelp("Move matching plan items from selected source tabs to the destination tab. Crystals stay in dedicated storage.");
             ImGui.EndDisabled();ImGui.Separator();
-            if(ImGui.Button("Edit plans / open Organizer")){OpenRetriever();retrievalShowList=true;ImGui.CloseCurrentPopup();}
+            if(ImGui.Button("Edit plans / open Organizer")){OpenRetriever();OpenPlanEditor();ImGui.CloseCurrentPopup();}
             ImGui.Checkbox("Attach above chest",ref chestDock);
             if(ImGui.Button("Hide toolbar")){chestToolsWindow.IsOpen=false;ImGui.CloseCurrentPopup();}
             MarketHelp("Appears again next time you open the FC chest.");

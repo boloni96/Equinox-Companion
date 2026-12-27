@@ -34,6 +34,7 @@ public sealed partial class Plugin
         if(entries.Length==0)return;
         preparationRestore??=new(retrievalName,retrievalItems.ToArray(),retrievalMultiplier,retrievalIncludesSubcrafts,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality);
         // Work as a temporary list. Saved presets remain unchanged.
+        ResetPlanEditor();
         retrievalEditingPreset=null;retrievalEntrust=null;retrievalEntrustWithdrawal=false;
         retrievalItems=RetainerRetrieval.Combine(entries);retrievalMultiplier=1;retrievalIncludesSubcrafts=false;
         retrievalMode=RetrievalMode.CompletedItems;retrievalQuality=quality;retrievalSubtract=false;retrievalTransferAll=false;

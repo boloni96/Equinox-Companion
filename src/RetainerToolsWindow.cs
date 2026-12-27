@@ -28,7 +28,7 @@ public sealed partial class Plugin
     {
         if(string.IsNullOrWhiteSpace(retrievalName))throw new ArgumentException("Name this plan first.");
         var at=config.RetrievalPresets.FindIndex(x=>x.Name==(retrievalEditingPreset??retrievalName));
-        var p=new RetrievalPreset(retrievalName,RetainerRetrieval.Combine(retrievalItems),retrievalMultiplier,retrievalIncludesSubcrafts,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality,DestinationRetainer:retrievalSendTo,SendCategories:retrievalSendCategories.ToArray(),CategoryWithdrawQuantity:retrievalCategoryWithdraw,CategoryKeepQuantity:retrievalCategoryKeep,FilterPlanCategories:retrievalFilterCategories,Entrust:retrievalEntrust,PlanId:at>=0?config.RetrievalPresets[at].PlanId:Guid.NewGuid().ToString("N"));
+        var p=new RetrievalPreset(retrievalName,RetainerRetrieval.Combine(retrievalItems),retrievalMultiplier,retrievalIncludesSubcrafts,ArtisanPreset:at>=0&&config.RetrievalPresets[at].ArtisanPreset,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality,DestinationRetainer:retrievalSendTo,SendCategories:retrievalSendCategories.ToArray(),CategoryWithdrawQuantity:retrievalCategoryWithdraw,CategoryKeepQuantity:retrievalCategoryKeep,FilterPlanCategories:retrievalFilterCategories,Entrust:retrievalEntrust,PlanId:at>=0?config.RetrievalPresets[at].PlanId:Guid.NewGuid().ToString("N"));
         if(config.RetrievalPresets.Any(x=>x.Name==p.Name)&&at!=config.RetrievalPresets.FindIndex(x=>x.Name==p.Name))throw new ArgumentException("Another plan already has this name.");
         if(at>=0)config.RetrievalPresets[at]=p;else if(config.RetrievalPresets.Count<25)config.RetrievalPresets.Add(p);else throw new ArgumentException("Maximum 25 presets.");
         retrievalEditingPreset=p.Name;SaveConfiguration();InvalidateOrganizePreview();
@@ -37,8 +37,11 @@ public sealed partial class Plugin
     {
         ImGui.SetNextItemWidth(compact?200:220);
         if(ImGui.BeginCombo(compact?"##ToolbarPlan":"Plan",NoOrganizerPlan?"No plan · all retainer items":retrievalEditingPreset??retrievalName)){
-            if(ImGui.Selectable("No plan · all retainer items",NoOrganizerPlan)&&!NoOrganizerPlan)RetrievalTry(()=>{if(retrievalEditingPreset!=null)SaveRetrievalPreset();ClearRetrievalList();InvalidateOrganizePreview();});
-            foreach(var plan in config.RetrievalPresets.ToArray()){DrawPlanIcons(plan);if(ImGui.Selectable(plan.Name,retrievalEditingPreset==plan.Name)){if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);SelectRetrievalPreset(config.RetrievalPresets.First(x=>x.Name==plan.Name));}DrawRetrievalPresetContents(plan);}
+            DrawSavedPlanSearch();
+            if(string.IsNullOrWhiteSpace(planNameSearch)&&ImGui.Selectable("No plan · all retainer items",NoOrganizerPlan)&&!NoOrganizerPlan)RetrievalTry(()=>{if(retrievalEditingPreset!=null)SaveRetrievalPreset();ClearRetrievalList();InvalidateOrganizePreview();});
+            var plans=MatchingSavedPlans();
+            foreach(var plan in plans){DrawPlanIcons(plan);if(ImGui.Selectable(plan.Name,retrievalEditingPreset==plan.Name))OpenSavedPlan(plan,false);DrawRetrievalPresetContents(plan);}
+            if(plans.Length==0)ImGui.TextDisabled("No matching saved plans.");
             ImGui.EndCombo();
         }
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Choose No plan to organize all retainer items using movement filters, or select a saved plan to restrict eligible items. No plan does not entrust existing bag items. Shift/Alt changes are saved to that selected plan. HQ/NQ and crafting modes remain part of the plan.");
@@ -60,8 +63,8 @@ public sealed partial class Plugin
         var busy=craftingWithdrawalPending||organizeRunning||retrievalRun.Running||chestRunning||retainerGilRunning;
         if(!config.EnableRetriever){DrawVentureBellButton(busy);return;}
         ImGui.BeginDisabled(busy);DrawRetrievalPlanSelector(true);ImGui.SameLine();
-        if(ImGui.SmallButton("Edit")){OpenRetriever();retrievalShowList=true;}
-        MarketHelp("Edit the requested outputs, quantities and recipes in Equinox Organizer.");
+        if(ImGui.SmallButton("Edit")){OpenRetriever();OpenPlanEditor();}
+        MarketHelp("Search and edit the current plan in Equinox Organizer.");
         ImGui.EndDisabled();ImGui.SameLine();
         if(ImGui.SmallButton("...##RetainerOptions"))ImGui.OpenPopup("Retainer plan options");
         MarketHelp("Crafting mode, HQ/NQ, entrust destination and inventory item picking.");ImGui.SameLine();
@@ -70,7 +73,7 @@ public sealed partial class Plugin
         if(SellerAddon("RetainerList")!=null){ImGui.SameLine();DrawVentureBellButton(busy);}
         ImGui.BeginDisabled(VentureBusy);
         ImGui.BeginDisabled(busy||retrievalCatalog==null);
-        if(ImGui.SmallButton("Withdraw")){if(retrievalEntrust!=null){retrievalEntrustWithdrawal=true;retrievalPreviewDirty=true;OpenRetriever();retrievalShowList=true;}else StartRetrieval(false);}MarketHelp("Withdraw the calculated materials below, respecting the plan's quality and bag subtraction settings.");ImGui.SameLine();
+        if(ImGui.SmallButton("Withdraw")){if(retrievalEntrust!=null){retrievalEntrustWithdrawal=true;retrievalPreviewDirty=true;OpenRetriever();editingPlanItems=focusPlanSearch=false;planItemSearch="";retrievalShowList=true;}else StartRetrieval(false);}MarketHelp("Withdraw the calculated materials below, respecting the plan's quality and bag subtraction settings.");ImGui.SameLine();
         if(ImGui.SmallButton("Entrust"))SendRetrievalList(false);MarketHelp("Entrust the calculated quantities from your bags to the plan's destination. Entrust categories, if selected, are additional.");ImGui.SameLine();
         if(ImGui.SmallButton("Gil"))StartRetainerGil();MarketHelp("Withdraw available gil from the open retainer, or all retainers from the retainer list. Checks your gil cap.");
         ImGui.EndDisabled();ImGui.SameLine();

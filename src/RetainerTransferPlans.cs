@@ -31,7 +31,7 @@ public sealed partial class Plugin
     {
         if(!inline&&!ImGui.CollapsingHeader("Entrust this plan"))return;
         ImGui.SetNextItemWidth(200);DrawEntrustDestination("To retainer");ImGui.SameLine();DrawAssignmentEditor();
-        var entries=FilteredPlanItems();
+        var entries=VisibleTransferRows();
         ImGui.TextDisabled($"{entries.Length} listed items · assignments choose destinations only");
         if(entries.Length>0&&ImGui.TreeNode("Show plan items")){
             var height=ImGui.GetTextLineHeightWithSpacing();

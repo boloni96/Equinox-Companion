@@ -127,7 +127,8 @@ public sealed partial class Plugin
             DrawCraftingWithdrawalRestore();
             ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);
             DrawRetrievalPlanSelector(true);ImGui.SameLine();
-            if(ImGui.SmallButton($"Plan items · {retrievalItems.Length}"))retrievalShowList=true;
+            if(ImGui.SmallButton($"Edit plan · {retrievalItems.Length:N0}"))OpenPlanEditor();
+            MarketHelp("Find and remove items across the entire plan, including categories hidden from Transfer.");
             EnsureMyInventoryCharacter();
             ImGui.SameLine();if(ImGui.SmallButton($"Temporary · {myInventorySelected.Count}")){organizerSelectInventory=true;retrievalInventoryView=0;}
             ImGui.SameLine();if(ImGui.SmallButton("...##OrganizerOptions"))ImGui.OpenPopup("Organizer options");
@@ -163,7 +164,12 @@ public sealed partial class Plugin
                 if(retrievalPlansView==0)DrawRetrievalSources();else DrawRetrievalPresets();
                 ImGui.EndDisabled();ImGui.EndTabItem();
             }
-            if(ImGui.BeginTabItem("Transfer",retrievalShowList?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: transfer");retrievalShowList=false;ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);if(ImGui.CollapsingHeader("Gear storage filters")){DrawGearCategoryPicker("Equipment slots",gearCategories,false);DrawGearSourcePicker();}DrawRetrievalList();ImGui.EndDisabled();ImGui.EndTabItem();}
+            if(ImGui.BeginTabItem("Transfer",retrievalShowList?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: transfer");retrievalShowList=false;ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);if(!DrawPlanEditor()){
+                    if(ImGui.CollapsingHeader("Gear storage filters")){DrawGearCategoryPicker("Equipment slots",gearCategories,false);DrawGearSourcePicker();}
+                    DrawRetrievalList();
+                }
+                ImGui.EndDisabled();ImGui.EndTabItem();
+            }
             if(ImGui.BeginTabItem("Crafting")){using var timing=TimeStage("Organizer: crafting");DrawCraftingPreparation();ImGui.EndTabItem();}
             if(ImGui.BeginTabItem("FC workshop",focusPartWorkshop?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: fc workshop");focusPartWorkshop=false;DrawWorkshop();ImGui.EndTabItem();}
             if(ImGui.BeginTabItem("Organize###Organize retainers")){using var timing=TimeStage("Organizer: organize");if(!organizerTabWasVisible)InvalidateOrganizePreview();organizerTabWasVisible=true;DrawRetainerOrganizer();ImGui.EndTabItem();}else organizerTabWasVisible=false;
@@ -241,9 +247,13 @@ public sealed partial class Plugin
         if(ImGui.CollapsingHeader("Edit requested items / selection"))
         if(ImGui.BeginTable("RetrievalItems", 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH)){
             foreach(var title in new[]{"Item","Quantity","Recipe",""})ImGui.TableSetupColumn(title);ImGui.TableHeadersRow();
-            foreach(var e in FilteredPlanItems()){ImGui.PushID((int)e.ItemId);ImGui.TableNextRow();ImGui.TableNextColumn();var selected=retrievalSelected.Contains(e.ItemId);if(ImGui.Checkbox("##Selected",ref selected)){if(selected)retrievalSelected.Add(e.ItemId);else retrievalSelected.Remove(e.ItemId);if(retrievalPreviewSelected)retrievalPreviewDirty=true;}ImGui.SameLine();DrawOrganizerItemName(e.ItemId,e.Name,retrievalQuality==RetrievalQuality.HqOnly);ImGui.TableNextColumn();var q=e.Quantity;ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);if(ImGui.InputInt("##Qty",ref q)){retrievalItems=retrievalItems.Select(x=>x.ItemId==e.ItemId?x with{Quantity=Math.Clamp(q,1,RetainerRetrieval.MaxQuantity)}:x).ToArray();retrievalPreview=[];retrievalPreviewDirty=true;}
-                ImGui.TableNextColumn();if(retrievalCatalog!.Recipes.TryGetValue(e.ItemId,out var choices)&&ImGui.BeginCombo("##Recipe",e.RecipeId>0?e.RecipeId.ToString():"Auto")){foreach(var choice in choices)if(ImGui.Selectable(choice.Job+" · "+choice.Id+" · yield "+choice.Yield,e.RecipeId==choice.Id)){retrievalRecipeOverrides[e.ItemId]=choice.Id;retrievalItems=retrievalItems.Select(x=>x.ItemId==e.ItemId?x with{RecipeId=choice.Id}:x).ToArray();retrievalPreviewDirty=true;}ImGui.EndCombo();}else if(!retrievalCatalog.Recipes.ContainsKey(e.ItemId)){ImGui.TextDisabled("—");MarketHelp("No crafting recipe; transferred as listed.");}ImGui.TableNextColumn();if(ImGui.SmallButton("×")){retrievalSelected.Remove(e.ItemId);retrievalItems=retrievalItems.Where(x=>x.ItemId!=e.ItemId).ToArray();retrievalPreview=[];retrievalPreviewDirty=true;InvalidateOrganizePreview();if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}ImGui.PopID();}
-            ImGui.EndTable();}
+            var editRows=VisibleTransferRows();
+            var editHeight=Math.Max(ImGui.GetFrameHeight(),ImGui.GetTextLineHeight()+4)+ImGui.GetStyle().CellPadding.Y*2;
+            var editClip=ImGui.ImGuiListClipper();editClip.Begin(editRows.Length,editHeight);
+            while(editClip.Step())for(var i=editClip.DisplayStart;i<editClip.DisplayEnd;++i){
+                var e=editRows[i];ImGui.PushID((int)e.ItemId);ImGui.TableNextRow(ImGuiTableRowFlags.None,editHeight);ImGui.TableNextColumn();var selected=retrievalSelected.Contains(e.ItemId);if(ImGui.Checkbox("##Selected",ref selected)){if(selected)retrievalSelected.Add(e.ItemId);else retrievalSelected.Remove(e.ItemId);if(retrievalPreviewSelected)retrievalPreviewDirty=true;}ImGui.SameLine();DrawOrganizerItemName(e.ItemId,e.Name,retrievalQuality==RetrievalQuality.HqOnly);ImGui.TableNextColumn();var q=e.Quantity;ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);if(ImGui.InputInt("##Qty",ref q)){retrievalItems=retrievalItems.Select(x=>x.ItemId==e.ItemId?x with{Quantity=Math.Clamp(q,1,RetainerRetrieval.MaxQuantity)}:x).ToArray();retrievalPreview=[];retrievalPreviewDirty=true;}
+                ImGui.TableNextColumn();if(retrievalCatalog!.Recipes.TryGetValue(e.ItemId,out var choices)&&ImGui.BeginCombo("##Recipe",e.RecipeId>0?e.RecipeId.ToString():"Auto")){foreach(var choice in choices)if(ImGui.Selectable(choice.Job+" · "+choice.Id+" · yield "+choice.Yield,e.RecipeId==choice.Id)){retrievalRecipeOverrides[e.ItemId]=choice.Id;retrievalItems=retrievalItems.Select(x=>x.ItemId==e.ItemId?x with{RecipeId=choice.Id}:x).ToArray();retrievalPreviewDirty=true;}ImGui.EndCombo();}else if(!retrievalCatalog.Recipes.ContainsKey(e.ItemId)){ImGui.TextDisabled("—");MarketHelp("No crafting recipe; transferred as listed.");}ImGui.TableNextColumn();if(ImGui.SmallButton("Remove"))RemovePlanItem(e.ItemId);ImGui.PopID();}
+            editClip.End();editClip.Destroy();ImGui.EndTable();}
         ImGui.EndChild();
     }
     private void DrawRetrievalIcon(uint item)=>DrawItemRowIcon(item);
@@ -254,11 +264,12 @@ public sealed partial class Plugin
     }
     private void SelectRetrievalPreset(RetrievalPreset p)
     {
+        ResetPlanEditor();
         retrievalTransferAll=false;retrievalFilterCategories=p.FilterPlanCategories??(p.SendCategories?.Length>0);InvalidateOrganizePreview();
         retrievalCategoryWithdraw=Math.Clamp(p.CategoryWithdrawQuantity,1,RetainerRetrieval.MaxQuantity);retrievalCategoryKeep=Math.Clamp(p.CategoryKeepQuantity,0,RetainerRetrieval.MaxQuantity);
         CancelCraftingWithdrawal("");
         retrievalEditingPreset=config.RetrievalPresets.Any(x=>x.Name==p.Name)?p.Name:null;
-        retrievalEntrustWithdrawal=false;retrievalEntrust=p.Entrust;retrievalItems=p.Items.ToArray();retrievalSelected.Clear();foreach(var e in retrievalItems)retrievalSelected.Add(e.ItemId);
+        retrievalEntrustWithdrawal=false;retrievalEntrust=p.Entrust is {} entrust?entrust with{Keep=new(entrust.Keep)}:null;retrievalItems=p.Items.ToArray();retrievalSelected.Clear();foreach(var e in retrievalItems)retrievalSelected.Add(e.ItemId);
         retrievalRecipeOverrides.Clear();foreach(var pair in p.RecipeChoices??[])retrievalRecipeOverrides[pair.Key]=pair.Value;retrievalRecipeChoice=0;retrievalMode=p.Mode;retrievalQuality=p.Quality;retrievalPreviewSelected=false;retrievalPlan=[];retrievalCraftSteps=[];retrievalPickItems=false;retrievalPickLast=0;retrievalName=p.Name;retrievalSendTo=p.DestinationRetainer;retrievalSendCategories.Clear();foreach(var category in p.SendCategories??[])retrievalSendCategories.Add(category);retrievalMultiplier=p.Multiplier;retrievalIncludesSubcrafts=p.IncludesSubcrafts;retrievalPreview=[];retrievalPreviewDirty=true;retrievalShowList=true;
     }
     private void DrawRetrievalPresetContents(RetrievalPreset p)
@@ -266,7 +277,7 @@ public sealed partial class Plugin
         if(!ImGui.IsItemHovered())return;
         ImGui.BeginTooltip();ImGui.TextUnformatted(p.Name+" · ×"+p.Multiplier);
         foreach(var e in p.Items.Take(30)){DrawItemRowIcon(e.ItemId,p.Quality==RetrievalQuality.HqOnly,preview:false);ImGui.TextUnformatted($"{(long)e.Quantity*p.Multiplier:N0} × {e.Name}");}
-        if(p.Items.Length>30)ImGui.TextDisabled("Load to see all "+p.Items.Length+" items");ImGui.EndTooltip();
+        if(p.Items.Length>30)ImGui.TextDisabled("Open to see all "+p.Items.Length+" items");ImGui.EndTooltip();
     }
 
     private bool retrievalFilteredClearSaved;
@@ -293,6 +304,7 @@ public sealed partial class Plugin
     }
     private void ClearRetrievalList()
     {
+        ResetPlanEditor();
         retrievalFilteredClearSaved=false;
         retrievalTransferAll=false;retrievalCleared=new(retrievalName,retrievalItems.ToArray(),retrievalMultiplier,retrievalIncludesSubcrafts,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality,DestinationRetainer:retrievalSendTo,SendCategories:retrievalSendCategories.ToArray(),CategoryWithdrawQuantity:retrievalCategoryWithdraw,CategoryKeepQuantity:retrievalCategoryKeep,FilterPlanCategories:retrievalFilterCategories,Entrust:retrievalEntrust);retrievalPickItems=false;retrievalPickLast=0;retrievalItems=[];retrievalPreviewSelected=false;retrievalSelected.Clear();retrievalPlan=[];retrievalPreview=[];retrievalCraftSteps=[];retrievalExportSteps=[];retrievalRecipeChoice=0;retrievalRecipeOverrides.Clear();retrievalError="";retrievalPreviewDirty=true;retrievalName="New list";retrievalEditingPreset=null;retrievalMultiplier=1;retrievalIncludesSubcrafts=false;retrievalMode=RetrievalMode.DirectIngredients;retrievalQuality=RetrievalQuality.Any;retrievalSendTo=0;retrievalSendCategories.Clear();retrievalFilterCategories=false;retrievalCategoryWithdraw=1;retrievalCategoryKeep=0;retrievalEntrust=null;retrievalEntrustWithdrawal=false;
         InvalidateOrganizePreview();
@@ -358,7 +370,7 @@ public sealed partial class Plugin
         if(ImGui.BeginTabItem("Saved")){
             ImGui.BeginChild("SavedPlanRows",new(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-8)),false);
             foreach(var p in config.RetrievalPresets.Where(p=>p.Name.Contains(retrievalListSearch,StringComparison.OrdinalIgnoreCase)).ToArray()){
-                ImGui.PushID(p.Name);if(ImGui.SmallButton("Load"))SelectRetrievalPreset(p);ImGui.SameLine();
+                ImGui.PushID(p.Name);if(ImGui.SmallButton("Edit"))OpenSavedPlan(p,true);ImGui.SameLine();
                 if(ImGui.SmallButton("+"))RetrievalTry(()=>AddRetrieval(p.Items.Select(e=>e with{Quantity=checked(e.Quantity*p.Multiplier)}).ToArray()));MarketHelp("Add this list to the current plan");ImGui.SameLine();
                 if(ImGui.SmallButton("…"))ImGui.OpenPopup("SavedPlanOptions");if(ImGui.BeginPopup("SavedPlanOptions")){if(ImGui.MenuItem("Delete saved plan")){config.RetrievalPresets.Remove(p);SaveConfiguration();}ImGui.EndPopup();}ImGui.SameLine();
                 DrawPlanIcons(p);ImGui.TextUnformatted(p.Name);DrawRetrievalPresetContents(p);ImGui.PopID();

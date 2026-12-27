@@ -22,25 +22,14 @@ public sealed partial class Plugin
     {
         var plan=retrievalEntrust!;
         if(ImGui.SmallButton("Withdraw items…")){retrievalEntrustWithdrawal=true;retrievalPreviewDirty=true;}
-        MarketHelp("Withdraw listed items allowed by the category filter. Set withdrawal quantities separately from Keep; your Entrust rules remain saved.");
-        MarketHelp("Entrust all matching items from bags and crystals, minus Keep. HQ/NQ share the keep amount. No crafting expansion. Imported protection is a saved snapshot. Plans created here use your selected items; they do not read AutoRetainer protection.");
+        MarketHelp("Withdraw listed items allowed by the category filter. Set withdrawal quantities separately from Keep in bags. Your Entrust rules remain saved.");
         ImGui.SameLine();if(ImGui.SmallButton("Entrust…"))ImGui.OpenPopup("ImportedEntrustOptions");
+        MarketHelp("Entrust matching bag items and crystals above Keep in bags. HQ and NQ share that amount. Protected items stay in your bags.");
         if(ImGui.BeginPopup("ImportedEntrustOptions")){
             var q=(int)retrievalQuality;ImGui.SetNextItemWidth(160);if(ImGui.Combo("Quality",ref q,"Any quality\0NQ only\0HQ only\0")){retrievalQuality=(RetrievalQuality)q;if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}
             DrawRetrievalSendControls(true);ImGui.EndPopup();
         }
         if(plan.Protected.Length>0){ImGui.TextDisabled($"{plan.Protected.Length} protected items");MarketHelp("Protected items are excluded from Entrust. The imported protection snapshot is unchanged by withdrawal.");}
-        ImGui.BeginChild("EntrustSelectionItems",new(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-8)),false);
-        if(ImGui.BeginTable("EntrustSelection", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX)){
-            ImGui.TableSetupColumn("Item");ImGui.TableSetupColumn("Keep");ImGui.TableSetupColumn("");ImGui.TableHeadersRow();
-            var rows=FilteredPlanItems();var rowHeight=Math.Max(ImGui.GetFrameHeight(),ImGui.GetTextLineHeight()+4)+ImGui.GetStyle().CellPadding.Y*2;var clip=ImGui.ImGuiListClipper();clip.Begin(rows.Length,rowHeight);while(clip.Step())for(var index=clip.DisplayStart;index<clip.DisplayEnd;index++){var e=rows[index];
-                ImGui.PushID((int)e.ItemId);ImGui.TableNextRow(ImGuiTableRowFlags.None,rowHeight);ImGui.TableNextColumn();DrawItemRowIcon(e.ItemId,retrievalQuality==RetrievalQuality.HqOnly);ImGui.TextUnformatted(e.Name);
-                if(plan.Protected.Contains(e.ItemId)){ImGui.SameLine();ImGui.TextDisabled("(protected)");}
-                ImGui.TableNextColumn();var keep=plan.Keep.GetValueOrDefault(e.ItemId);ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);
-                if(ImGui.InputInt("##Keep",ref keep)){plan.Keep[e.ItemId]=Math.Clamp(keep,0,RetainerRetrieval.MaxQuantity);if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}
-                ImGui.TableNextColumn();if(ImGui.SmallButton("×")){retrievalItems=retrievalItems.Where(x=>x.ItemId!=e.ItemId).ToArray();retrievalSelected.Remove(e.ItemId);if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}ImGui.PopID();
-            }clip.End();clip.Destroy();ImGui.EndTable();
-        }ImGui.EndChild();
+        DrawEditablePlanRows("EntrustSelection",VisibleTransferRows(),false);
     }
 }
-
