@@ -9,7 +9,7 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum PostPhase { Price, Select, Stage, Move, ReopenBell, Market, Stock, Open, Compare, Reference, Apply, Cancel, Receipt, Close }
+    private enum PostPhase { Price, Select, Stage, Move, ReopenBell, Market, Stock, Open, Compare, RetryCompare, Reference, Apply, Cancel, Receipt, Close }
     private enum ListingReceipt { Observe, Dismiss, Recall, Reopen, Verify }
     private sealed class VenturePosting(SellerPort port,VentureMarket.Check quote)
     {
@@ -31,6 +31,9 @@ public sealed partial class Plugin
         public int Initial,Price;
         public uint Editor;
         public SellerComparison? Comparison;
+        public VentureRewardPolicy.LookupFailure? Failure;
+        public VentureRewardPolicy.ReferenceUse RequestedUse;
+        public bool Retried;
         public DateTimeOffset Retry,Opened,Requested;
         public VentureMarket.BellPrice? DeliveryPrice;
         public Task<MarketResult>? Search;
@@ -457,6 +460,7 @@ public sealed partial class Plugin
             if(next==null || !VentureRewardPolicy.CanInspect(next,expected,cfg,ventureMarket,v.Quote,run.Owner,home,now))
             {Skip("reward, protection or price changed");return;}
             v.Stock=current;v.Piece=next;v.Editor=0;v.Comparison=null;
+            v.Failure=null;v.Retried=false;v.RequestedUse=VentureRewardPolicy.ReferenceUse.None;
             v.DeliveryPrice=null;v.Reference=null;v.Source="";
             if(next.Bag>3)
             {
@@ -495,6 +499,7 @@ public sealed partial class Plugin
             v.Editor=((AtkUnitBase*)edit)->Id;
             v.Initial=edit->AskingPrice->Value;
             if(!BeginSellerComparison(piece.Id))return;
+            v.Retry=now.AddSeconds(3);
             Step(PostPhase.Compare);return;
         }
         if(edit==null || !SameRewardEditor(v,piece,v.Initial))
@@ -512,17 +517,48 @@ public sealed partial class Plugin
             {StopVentures("Review the open sale editor. No listing submitted.",true);return;}
             Step(PostPhase.Cancel);
         }
-        if(v.Phase==PostPhase.Compare)
+        if(v.Phase==PostPhase.RetryCompare)
+        {
+            if(SellerAddon("ItemSearchHistory")!=null || SellerAddon("ItemSearchResult")!=null)
+            {
+                if(run.Deadline-now<TimeSpan.FromSeconds(20))Keep("comparison window did not close");
+                return;
+            }
+            if(!StillEligible() || sellerComparison.Item!=0){Keep("item or comparison changed before retry");return;}
+            // Retry the price request once. The sale itself is never retried.
+            if(BeginSellerComparison(piece.Id))
+            {
+                v.Opened=now;v.Retry=now.AddSeconds(3);
+                v.Failure=null;
+                Step(PostPhase.Compare);return;
+            }
+            // The editor is still verified, but the compare button is unavailable.
+            // Keep the first failed request as the reason for the external lookup.
+            v.Phase=PostPhase.Compare;
+        }
+        if(v.Phase==PostPhase.Compare && v.Failure==null)
         {
             var result=ReadSellerComparison(cfg.SaleLimit);
-            if(result==null)
+            if(VentureRewardPolicy.Unavailable(sellerComparison,piece.Id,home,v.Opened,now) is {} failure)
+            {
+                v.Failure=failure;
+                if(!v.Retried)
+                {
+                    v.Retried=true;
+                    CloseSellerAddon("ItemSearchHistory");CloseSellerAddon("ItemSearchResult");
+                    sellerComparison.Clear();
+                    VentureNote(run.Target.Name,$"{SearchItemName(piece.Id)} · {failure.Reason} · retrying once");
+                    Step(PostPhase.RetryCompare);run.Next=now.AddSeconds(3);return;
+                }
+            }
+            else if(result==null)
             {
                 if(run.Deadline-now<TimeSpan.FromSeconds(4))Keep("live comparison unavailable");
                 return;
             }
-            if(result.At<v.Opened || result.At>now || result.ItemId!=piece.Id || result.WorldId!=home)
+            else if(result.At<v.Opened || result.At>now || result.ItemId!=piece.Id || result.WorldId!=home)
             {Keep("live comparison changed");return;}
-            v.Comparison=result;
+            else v.Comparison=result;
         }
         if(v.Phase==PostPhase.Reference)
         {
@@ -537,28 +573,42 @@ public sealed partial class Plugin
             v.EndSearch();
         }
         bool outfit=IsSellerLevelOneOutfit(piece.Id);
-        var decision=VentureRewardPolicy.Price(piece.Id,home,cfg.SaleLimit,v.Comparison!,KnownSellerRetainers(),
-            config.Seller,now,outfit,out var calculated);
+        int? calculated=null;
+        var decision=v.Comparison is {} comparison
+            ?VentureRewardPolicy.Price(piece.Id,home,cfg.SaleLimit,comparison,KnownSellerRetainers(),
+                config.Seller,now,outfit,out calculated)
+            :new SellerDecision(SellerStatus.Skipped,null,v.Failure?.Reason??"retainer price unavailable","Retainer");
         if(!StillEligible()){Keep("reward, protection or price changed");return;}
-        bool fallback=VentureRewardPolicy.NeedsReference(piece.Id,home,cfg.SaleLimit,v.Comparison!,v.Opened,
+        var use=VentureRewardPolicy.ReferencePlan(piece.Id,home,cfg.SaleLimit,v.Comparison,v.Failure,v.Opened,
             config.Seller,now,outfit,calculated,ventureMarket.Get(home,piece.Id));
+        bool fallback=use!=VentureRewardPolicy.ReferenceUse.None;
         if(fallback && v.Phase==PostPhase.Compare)
         {
             CloseSellerAddon("ItemSearchHistory");CloseSellerAddon("ItemSearchResult");
             sellerComparison.Clear();
             v.Requested=now;
+            v.RequestedUse=use;
             v.Stop=new CancellationTokenSource(TimeSpan.FromSeconds(10));
             v.Search=marketSearch.VentureListings(piece.Id,v.Stop.Token);
-            VentureNote(run.Target.Name,$"No live price for {SearchItemName(piece.Id)} · checking Where Is Cheap");
+            string why=v.Failure?.Reason??"no matching live listing";
+            VentureNote(run.Target.Name,$"{SearchItemName(piece.Id)} · {why} · checking Where Is Cheap");
             Step(PostPhase.Reference);return;
         }
-        if(fallback!=(v.Reference!=null)){Keep("price source or rules changed");return;}
+        if(fallback!=(v.Reference!=null) || use!=v.RequestedUse){Keep("price source or rules changed");return;}
         if(v.Reference!=null)
+        {
             decision=VentureRewardPolicy.ReferencePrice(piece.Id,home,cfg.SaleLimit,v.Reference,v.Requested,config.Seller,now);
+            if(use==VentureRewardPolicy.ReferenceUse.Information)
+            {
+                string low=calculated is int local?$"home sales {local:N0} gil":"low home price";
+                Keep($"{low} · {decision.Reason} · no verified home offer for GC");
+                return;
+            }
+        }
         if(!decision.CanApply || decision.Price is not int price)
         {
-            if(calculated is >0 && calculated<=cfg.SaleLimit && v.Phase==PostPhase.Compare)
-                v.DeliveryPrice=VentureMarket.FromBell(run.Owner,home,piece,cfg.SaleLimit,v.Comparison!,v.Opened,now);
+            if(calculated is >0 && calculated<=cfg.SaleLimit && v.Phase==PostPhase.Compare && v.Comparison is {} verified)
+                v.DeliveryPrice=VentureMarket.FromBell(run.Owner,home,piece,cfg.SaleLimit,verified,v.Opened,now);
             Keep(decision.Reason);return;
         }
         if(v.Phase is PostPhase.Compare or PostPhase.Reference)

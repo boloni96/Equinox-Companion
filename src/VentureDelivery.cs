@@ -213,6 +213,7 @@ public sealed partial class Plugin
                 protection.DeliveryExclusion(id,OrganizeCategory(id),listing:sellable) is {} exclusion?exclusion:
                 counts[id]!=1?"Duplicate copies":
                 item.IsCollectable?"Collectible":
+                slot==null || slot->ItemId!=id?"Inventory slot or item changed":
                 !PlainPiece(slot)?"HQ, worn, dyed, melded or special":"";
             var other=GearStorageDestination.Skip;
             if(reason=="" && stamp==null && bag is (>=0 and <=3 or >=3200 and <=3500) &&
@@ -258,6 +259,18 @@ public sealed partial class Plugin
         return index;
     }
 
+    private static unsafe ExpertDeliveryScan.Gear? DeliveryGear(SupplyPiece p)
+    {
+        var inv=InventoryManager.Instance();
+        if(inv==null || p.Slot<0)return null;
+        var bag=inv->GetInventoryContainer((InventoryType)p.Bag);
+        if(bag==null || !bag->IsLoaded || bag->Items==null || p.Slot>=bag->Size)return null;
+        var slot=bag->GetInventorySlot(p.Slot);
+        if(slot==null || slot->IsSymbolic || slot->Quantity!=1)return null;
+        return new ExpertDeliveryScan.Gear(slot->ItemId,p.Bag,p.Slot,
+            (slot->Flags&InventoryItem.ItemFlags.HighQuality)!=0,PlainPiece(slot));
+    }
+
     // Only entries also offered by the current Expert Delivery list qualify.
     // A selected row is provisional. Match the reward dialog and the live bag slot again before delivery.
     private unsafe List<SupplyPiece>? SupplyList(string cid,SupplyVisit visit,DateTimeOffset now)
@@ -267,7 +280,7 @@ public sealed partial class Plugin
         if(list==null || GearSetFilter(list,out bool filtered)<0 || !filtered || agent==null || agent->ItemArray==null ||
            agent->NumItems is <0 or >600 || !ShopUInt(&list->AtkUnitBase,6,out uint count) || count>500)return null;
         var control=list->ExpertDeliveryList;
-        if(control==null)return null;
+        if(control==null || !VentureInventorySettled())return null;
         var scan=visit.Scan;
         var page=scan.Inspect((int)count,control->ListLength,control->FirstVisibleItemIndex,
             control->VisibleRowCount,control->ScrollMaxIndex,now);
@@ -297,13 +310,11 @@ public sealed partial class Plugin
         {
             ref var entry=ref agent->ItemArray[i];
             if(!eligible.TryGetValue(entry.ItemId,out var p))continue;
-            if(entry.ItemLocation!=(p.Bag>3?2:1) || (int)entry.Inventory!=p.Bag || entry.Slot!=p.Slot){
-                scan.Reasons[p.Id]="Officer inventory location or slot differs";continue;
-            }
-            if(entry.IsHighQuality || entry.IsArmouryGearsetItem || entry.SealReward is <=0 or >10000){
-                scan.Reasons[p.Id]=entry.IsHighQuality?"HQ gear":entry.IsArmouryGearsetItem?"In a gear set":"Unverified seal reward";
-                continue;
-            }
+            var officer=new ExpertDeliveryScan.Offer(entry.ItemId,(int)entry.ItemLocation,(int)entry.Inventory,
+                (int)entry.Slot,entry.SealReward,entry.IsArmouryGearsetItem,entry.IsHighQuality);
+            if(officer.Block(p,DeliveryGear(p)) is {} block){scan.Reasons[p.Id]=block;continue;}
+            if(officer.HqHint && visit.QualityChecks.Add(p.Id))
+                RecordTravelPrompt("Expert Delivery quality rechecked",new{p.Id,p.Bag,p.Slot,officerHq=true,inventoryHq=false});
             string name=ExchangeItemName(p.Id);
             if(name.Length==0){scan.Reasons[p.Id]="Missing localized item name";continue;}
             if(!scan.Reasons.TryGetValue(p.Id,out var previous) || previous!="Not enough room for seals")

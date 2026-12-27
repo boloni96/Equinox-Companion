@@ -20,6 +20,7 @@ public sealed partial class Plugin
         public SupplyForecast Forecast=forecast;
         public int Before,Seals,Amount,Delivered;
         public readonly ExpertDeliveryScan Scan=new();
+        public readonly HashSet<uint> QualityChecks=[];
         public uint ShopItem;
         public ulong Npc;
         public SupplyPiece? Piece,RoomFor;
@@ -456,8 +457,10 @@ public sealed partial class Plugin
             StopVentures("Could not verify "+SearchItemName(p.Id)+" in the reward dialog. Gear kept.",true);
             return;
         }
-        if(VentureReceiptPolicy.DeliveryBlock(p,v.FilterVerified,v.Approved,run.Request.Action!=SupplyAction.Delivery,
-            SupplyPreview(cid),v.Seals,seals,max) is {} block)
+        if(!VentureInventorySettled()){Waiting("Waiting for inventory to settle");return;}
+        var deliveryBlock=VentureReceiptPolicy.DeliveryBlock(p,v.FilterVerified,v.Approved,run.Request.Action!=SupplyAction.Delivery,
+            SupplyPreview(cid),v.Seals,seals,max) ?? ExpertDeliveryScan.SlotBlock(p,DeliveryGear(p));
+        if(deliveryBlock is {} block)
         {StopVentures("Expert Delivery · "+block+". Gear kept.",true);return;}
         SupplyPending(cid,$"Expert Delivery · {SearchItemName(p.Id)} · {seals:N0} seals before delivery");
         v.To(SupplyPhase.Delivered,now);

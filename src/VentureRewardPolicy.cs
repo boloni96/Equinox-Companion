@@ -115,19 +115,51 @@ internal static class VentureRewardPolicy
             new(SellerStatus.Skipped,null,$"Seller price {decision.Price:N0} gil does not exceed {ceiling:N0} gil. Gear kept.",decision.Source);
     }
 
-    // A successful comparison with no usable home price is different from a
-    // bad packet, a protected listing or an actual price below the ceiling.
-    internal static bool NeedsReference(uint item,uint home,int ceiling,SellerComparison result,DateTimeOffset opened,
-        SellerSettings rules,DateTimeOffset now,bool outfit,int? calculated,MarketSearch.LootPrices? quote)
+    // A failed search is never a comparison or evidence for a hand-in.
+    // Distinguish an explicit zero-row error or no reply at all from a partial,
+    // conflicting or differently owned response.
+    internal readonly record struct LookupFailure(uint Item,uint World,DateTimeOffset At,int Error)
     {
-        if(calculated!=null || !rules.Enabled || rules.ExcludedItems.Contains(item) || ceiling<=0 || item==0 || home==0 ||
-            !result.Complete || result.Error.Length!=0 || result.ItemId!=item || result.WorldId!=home ||
-            result.At<opened || result.At>now || now-result.At>TimeSpan.FromMinutes(5))return false;
-        if(quote!=null && quote.Item==item && quote.Checked<=now && now-quote.Checked<=TimeSpan.FromMinutes(15) &&
-            (quote.Asking is >0 && quote.Asking<=ceiling || quote.Sales>=3 && quote.Median is >0 && quote.Median<=ceiling))return false;
-        return !result.Offers.Any(x=>x.Quantity==0 || x.Price is <=0 or >SellerPricing.MaxPrice ||
-            (!x.Hq || outfit && rules.CombineLevelOneOutfitQuality) && !x.Mannequin &&
-            (x.Materia=="" || !SellerMateria.Known(x.Materia)));
+        internal string Reason=>Error==0?"retainer comparison timed out":$"retainer comparison error {Error}";
+    }
+    internal static LookupFailure? Unavailable(SellerComparisonCapture capture,uint item,uint home,
+        DateTimeOffset opened,DateTimeOffset now)
+    {
+        if(item==0 || home==0 || capture.Item!=item || capture.World!=home || capture.Hq || capture.Materia!="" ||
+            capture.RequestedAt<opened || capture.RequestedAt>now || now-capture.RequestedAt>TimeSpan.FromMinutes(1) ||
+            capture.ReceivedCount!=0 || capture.PacketRequest!=null || capture.HistoryReceived)return null;
+        bool failed=capture.Expected==0 && capture.Error!=0 && capture.RespondedAt>=capture.RequestedAt && capture.RespondedAt<=now;
+        bool silent=capture.Expected<0 && capture.Error==0 && capture.RespondedAt==default &&
+            now-capture.RequestedAt>=TimeSpan.FromSeconds(9);
+        return failed || silent?new LookupFailure(item,home,capture.RequestedAt,capture.Error):null;
+    }
+
+    internal enum ReferenceUse { None, Information, Listing }
+    internal static bool NeedsReference(uint item,uint home,int ceiling,SellerComparison result,DateTimeOffset opened,
+        SellerSettings rules,DateTimeOffset now,bool outfit,int? calculated,MarketSearch.LootPrices? quote)=>
+        ReferencePlan(item,home,ceiling,result,null,opened,rules,now,outfit,calculated,quote)==ReferenceUse.Listing;
+
+    internal static ReferenceUse ReferencePlan(uint item,uint home,int ceiling,SellerComparison? result,LookupFailure? failure,
+        DateTimeOffset opened,SellerSettings rules,DateTimeOffset now,bool outfit,int? calculated,MarketSearch.LootPrices? quote)
+    {
+        if(!rules.Enabled || rules.ExcludedItems.Contains(item) || ceiling<=0 || item==0 || home==0 ||
+            calculated>ceiling)return ReferenceUse.None;
+        if(failure is {} missing)
+        {
+            if(result!=null || calculated!=null || missing.Item!=item || missing.World!=home || missing.At<opened ||
+                missing.At>now || now-missing.At>TimeSpan.FromMinutes(1))return ReferenceUse.None;
+        }
+        else if(result==null || !result.Complete || result.Error.Length!=0 || result.ItemId!=item || result.WorldId!=home ||
+            result.At<opened || result.At>now || now-result.At>TimeSpan.FromMinutes(5) ||
+            result.Offers.Any(x=>x.Quantity==0 || x.Price is <=0 or >SellerPricing.MaxPrice ||
+                (!x.Hq || outfit && rules.CombineLevelOneOutfitQuality) && !x.Mannequin &&
+                (x.Materia=="" || !SellerMateria.Known(x.Materia))))return ReferenceUse.None;
+
+        // With no matching listing, also show the cross-world result when
+        // local sales are low. It must never override a low home price.
+        bool lowHome=quote!=null && quote.Item==item && quote.Checked<=now && now-quote.Checked<=TimeSpan.FromMinutes(15) &&
+            (quote.Asking is >0 && quote.Asking<=ceiling || quote.Sales>=3 && quote.Median is >0 && quote.Median<=ceiling);
+        return calculated!=null || lowHome?ReferenceUse.Information:ReferenceUse.Listing;
     }
 
     internal static SellerDecision ReferencePrice(uint item,uint home,int ceiling,MarketResult result,
@@ -135,8 +167,9 @@ internal static class VentureRewardPolicy
     {
         const string source="Where Is Cheap";
         SellerDecision Keep(string why)=>new(SellerStatus.Skipped,null,source+" · "+why,source);
+        if(result.FailedRegions.Length>0)return Keep("incomplete search · "+string.Join(", ",result.FailedRegions));
         if(!rules.Enabled || ceiling<=0 || rules.ExcludedItems.Contains(item) || home==0 || item==0 ||
-           item!=result.PlainItem || result.FailedRegions.Length>0 || result.FetchedAt<requested || result.FetchedAt>now ||
+           item!=result.PlainItem || result.FetchedAt<requested || result.FetchedAt>now ||
            now-result.FetchedAt>TimeSpan.FromMinutes(1))return Keep("incomplete or stale search");
         var recent=result.Listings.Where(x=>x.WorldId!=0 && !x.Hq && x.Quantity==1 &&
             x.Price is >0 and <=SellerPricing.MaxPrice && x.Reviewed>=now.AddHours(-1).ToUnixTimeSeconds() &&

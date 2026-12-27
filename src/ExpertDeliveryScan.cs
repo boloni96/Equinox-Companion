@@ -6,6 +6,30 @@ internal sealed class ExpertDeliveryScan
 {
     internal enum Step { Wait, Scroll, Read }
     internal readonly record struct Page(Step Action, int First=0, int End=0);
+    internal readonly record struct Gear(uint Item,int Bag,int Slot,bool Hq,bool Plain);
+    internal readonly record struct Offer(uint Item,int Location,int Bag,int Slot,int Seals,bool GearSet,bool HqHint)
+    {
+        internal string? Block(SupplyPiece piece,Gear? live)
+        {
+            if(Item!=piece.Id || Location!=(piece.Bag>3?2:1) || Bag!=piece.Bag || Slot!=piece.Slot)
+                return "Officer inventory location or slot differs";
+            if(GearSet)return "In a gear set";
+            if(Seals is <=0 or >10000)return "Unverified seal reward";
+            // The officer flag can be set for normal-quality crafted gear.
+            // Quality belongs to the exact inventory copy, on both reads.
+            return SlotBlock(piece,live);
+        }
+    }
+
+    internal static string? SlotBlock(SupplyPiece piece,Gear? live)
+    {
+        if(live is not {} gear || gear.Item==0 || gear.Item!=piece.Id || gear.Bag!=piece.Bag || gear.Slot!=piece.Slot)
+            return "Inventory slot or item changed";
+        if(gear.Hq)return "HQ gear";
+        if(!gear.Plain || !piece.CanDeliver)return "Protected or modified gear";
+        return null;
+    }
+
     private int count=-1, first=-1, end=-1, covered;
     private bool secondPass;
     private DateTimeOffset settled, retryScroll;
