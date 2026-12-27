@@ -12,6 +12,7 @@ internal static class WeeklySparePlan
     internal sealed class Pages
     {
         private readonly Dictionary<string,(DateTimeOffset At,StorageStack[]? Stacks)> latest=[];
+        internal (DateTimeOffset At,StorageStack[]? Stacks) Latest(string key)=>latest.GetValueOrDefault(key);
         internal void Observe(string key,DateTimeOffset at,uint[] items,StorageStack[]? stacks)
         {
             if(!key.StartsWith("fc:",StringComparison.Ordinal) || at==default ||

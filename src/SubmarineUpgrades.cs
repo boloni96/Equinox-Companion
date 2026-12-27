@@ -132,8 +132,16 @@ public sealed partial class Plugin
             step(FleetStep.RotateParts,sub.Name+" · "+message);
             return true;
         }
-        if(config.RestockSubmarinesFromChest && !run.Jobs.Parts.JustChecked(now)){
+        if(config.RestockSubmarinesFromChest){
             var scan=ordered.Where(n=>!run.UpgradeScanned.Contains(n.Sub.Name)).ToArray();
+            if(scan.Length>0){
+                var saved=KnownUpgradeParts(run,now);
+                if(saved==null ? run.Jobs.Parts.JustChecked(now) :
+                   !saved.CanComplete(scan.Select(n=>n.Items),item=>RetrievalHeld(item),fleetPartItems.Value)){
+                    LogVoyage("","Auto-fit · Skipped FC chest visit · no complete upgrade in bags and checked tabs");
+                    scan=[];
+                }
+            }
             if(scan.Length>0){
                 if(!EventExchangeHasSpace(scan.Sum(n=>n.Moves.Count(m=>WeeklyHeld(m.To)<1))) &&
                     RewardDepositPolicy(run).Always && PrepareRewardSpace(run,run.Incoming,now,sweep:true))return true;

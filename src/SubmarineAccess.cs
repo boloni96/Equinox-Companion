@@ -35,12 +35,18 @@ public sealed partial class Plugin
     private FleetAccess DisplayFleetAccess(SharedCharacter c) =>
         KnownFleetAccess(c).ForDisplay(c.FcId,config.SharedRoster?.ChestWithdrawals?.GetValueOrDefault(c.Id));
 
-    private void RecordFleetAccess(string fc, bool? launch = null, int? chestMask = null, DateTimeOffset? chestAt = null)
+    private void RecordFleetAccess(string fc, bool? launch = null, int? chestMask = null, DateTimeOffset? chestAt = null,
+        int? unavailable=null, int visible=0)
     {
         var c = CurrentSharedCharacter();
         if (c == null || c.FcId != fc || c.FcMember == false) return;
         var previous = KnownFleetAccess(c);
-        var next = new FleetAccess(launch ?? previous.Launch, chestMask ?? previous.ChestMask, chestAt ?? previous.ChestAt);
+        var next = previous with {Launch=launch??previous.Launch};
+        if(chestMask is int mask && chestAt is {} at){
+            next=next.WithRights(mask,at);
+            if(unavailable is int hidden)next=next with{Unavailable=hidden&mask,SurveyedAt=at};
+            else if((visible&next.Unavailable)!=0)next=next with{Unavailable=next.Unavailable&~visible};
+        }
         if (next == previous) return;
         config.FleetAccessRecords[fc + "/" + c.Id] = next;
         fcAccessRevision++;

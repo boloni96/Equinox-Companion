@@ -22,18 +22,28 @@ public static class SubmarineSupplyStatus
 public sealed record ChestWithdrawal(string FcId,int Mask,DateTimeOffset At);
 public sealed record FleetAccess(bool? Launch = null, int? ChestMask = null, DateTimeOffset? ChestAt = null)
 {
+    // Certain FCs grant access bits for tabs which the chest does not yet
+    // display. Only a finished survey can distinguish these from unread tabs.
+    public int Unavailable {get;init;}
+    public DateTimeOffset? SurveyedAt {get;init;}
+    public FleetAccess WithRights(int mask,DateTimeOffset at) => this with{
+        ChestMask=mask,ChestAt=at,Unavailable=mask==ChestMask?Unavailable:0,
+        SurveyedAt=mask==ChestMask?SurveyedAt:null};
     // Legacy local masks have no timestamp and cannot establish current permissions.
     public FleetAccess ForDisplay(string fc,ChestWithdrawal? shared)
     {
         var local=ChestAt.HasValue && ChestMask is >=0 and <=31;
         if(shared is {Mask:>=0 and <=31} && shared.FcId==fc && (!local||shared.At>=ChestAt!.Value))
-            return this with {ChestMask=shared.Mask,ChestAt=shared.At};
+            return WithRights(shared.Mask,shared.At);
         return local?this:this with{ChestMask=null,ChestAt=null};
     }
 }
 
 public sealed record FleetChestPage(DateTimeOffset At, int Tanks, int Kits)
 {
+    // One item ID per part. An empty array is observed empty, null is unknown.
+    public uint[]? Parts {get;init;}
+    public DateTimeOffset? PartsPending {get;init;}
     public static FleetChestPage From(DateTimeOffset at, StorageStack[] stacks) =>
         new(at, stacks.Where(s => s.ItemId == 10155).Sum(s => s.Quantity),
                 stacks.Where(s => s.ItemId == 10373).Sum(s => s.Quantity));

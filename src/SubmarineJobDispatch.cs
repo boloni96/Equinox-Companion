@@ -5,6 +5,7 @@ using L=EquinoxCompanion.SubmarineLevelKits;
 using P=EquinoxCompanion.SubmarineProgression;
 using V=EquinoxCompanion.SubmarineVoyagePolicy;
 using X=EquinoxCompanion.SubmarineExchange;
+using Visits=EquinoxCompanion.SubmarinePartVisits;
 
 namespace EquinoxCompanion;
 
@@ -14,6 +15,7 @@ public sealed partial class Plugin
     {
         public int Checked;
         public readonly SubmarineJobSpares.PartCheck Parts=new();
+        public SavedJobCheck? Preview;
         public bool Scanned;
         public uint ChestSpares;
         public ChestStack[]? Available;
@@ -21,6 +23,7 @@ public sealed partial class Plugin
         public A.Request? Request;
         public Task<A.Result>? Search;
     }
+    private sealed record SavedJobCheck(string Key,Visits.Survey Pages,A.Stock Stock,uint Held,Task<bool> Work);
     private sealed class JobChest(string stamp,A.Request[] requests,int home)
     {
         public readonly string Stamp=stamp;
@@ -132,29 +135,51 @@ public sealed partial class Plugin
         }
         if(home==0 || run.WeeklyReports.Count!=0)return false;
         var stamp=JobStamp(run.Fc,crew,settings,target.Mask);
-        if(jobs.Search is {IsCompleted:false}){
+        if(jobs.Search is {IsCompleted:false} || jobs.Preview is {Work.IsCompleted:false}){
             fleetMessage="2+2 · Comparing gil/day and EXP/day";return true;
         }
         var stock=JobBagStock(jobs.ChestSpares);
         int room=FrameBags().Count(r=>r.Item==0);
         string key=stamp+"|"+home+"|"+room;
-        if(!jobs.Scanned && config.RestockSubmarinesFromChest && jobs.Parts.JustChecked(now)){
-            jobs.Scanned=true;
-            jobs.Available=[];
-            LogVoyage("",$"2+2 · Reused this run’s FC check · no parts on {jobs.Parts.Read} readable tab(s)");
-        }
-        if(!jobs.Scanned && config.RestockSubmarinesFromChest){
-            jobs.Scanned=true;
-            var pairs=DispatchJobs(run,crew,settings,target,stock).Where(q=>(JobPairMask(q)&home)!=0).ToArray();
-            run.Upgrades=config.AutoFitSubmarineUpgrades?new([]){Jobs=new(stamp,pairs,home)}:new([]){SpareStamp=stamp};
-            run.RestockGoals=[];
-            run.Step=FleetStep.Restock;run.Deadline=now.AddMinutes(5);
-            fleetMessage="2+2 · Checking FC chest for available parts";
-            LogVoyage("",fleetMessage+" · compare gil/day and EXP/day");
-            return true;
-        }
         if(jobs.Search==null || jobs.Key!=key || jobs.Request==null || !stock.SameBags(jobs.Request.Items)){
-            var request=DispatchJobs(run,crew,settings,target,stock).First(q=>(JobPairMask(q)&home)!=0);
+            var pairs=DispatchJobs(run,crew,settings,target,stock).Where(q=>(JobPairMask(q)&home)!=0).ToArray();
+            if(pairs.Length==0)return false;
+            if(!jobs.Scanned && config.RestockSubmarinesFromChest){
+                var previous=jobs.Preview;
+                jobs.Preview=null;
+                if(previous!=null)_=previous.Work.Exception;
+                var saved=KnownUpgradeParts(run,now);
+                string? skip=null;
+                if(saved==null && jobs.Parts.JustChecked(now))
+                    skip=$"no parts on {jobs.Parts.Read} tabs just checked";
+                if(saved!=null){
+                    if(saved.Empty)skip=$"no parts in {saved.Tabs} saved FC tab(s)";
+                    else{
+                        uint held=0;
+                        for(ushort id=1;id<=20;id++)if(WeeklyHeld(id)>0)held|=SubmarineJobSpares.Flag(id);
+                        if(previous==null || previous.Key!=key || !saved.Same(previous.Pages) ||
+                           !stock.SameBags(previous.Stock) || previous.Held!=held){
+                            var supply=Visits.Available(saved,stock,room,pairs.Any(q=>q.SoloOrder==null),held);
+                            jobs.Preview=new(key,saved,stock,held,Task.Run(()=>Visits.Needed(pairs,home,supply)));
+                            fleetMessage="2+2 · Comparing saved FC parts with bags and fitted builds";
+                            return true;
+                        }
+                        if(previous.Work.IsCompletedSuccessfully && !previous.Work.Result)
+                            skip=$"no useful pickup in {saved.Tabs} saved FC tab(s)";
+                    }
+                }
+                if(skip==null){
+                    jobs.Scanned=true;
+                    run.Upgrades=config.AutoFitSubmarineUpgrades?new([]){Jobs=new(stamp,pairs,home)}:new([]){SpareStamp=stamp};
+                    run.RestockGoals=[];
+                    run.Step=FleetStep.Restock;run.Deadline=now.AddMinutes(5);
+                    fleetMessage="2+2 · Checking FC chest for available parts";
+                    LogVoyage("",fleetMessage+(saved==null?" · incomplete or outdated records":" · verifying possible upgrade or loan"));
+                    return true;
+                }
+                LogVoyage("","2+2 · Skipped FC chest visit · "+skip);
+            }
+            var request=pairs[0];
             var offers=config.RestockSubmarinesFromChest && jobs.Available!=null?JobSpareOffers(jobs.Available,stock):null;
             request=request with{Home=home,Items=stock with{Spares=offers,Room=room}};
             jobs.Key=key;jobs.Request=request;jobs.Search=Task.Run(()=>A.Live(request));

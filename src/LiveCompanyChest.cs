@@ -4,6 +4,37 @@ using FFXIVClientStructs.FFXIV.Client.UI.Info;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
+    private static readonly Lazy<Dictionary<uint,ushort>> fleetPartItems=new(()=>{
+        var ids=new Dictionary<uint,ushort>();
+        for(ushort id=1;id<=40;id++){
+            var item=WeeklyItem(id);
+            if(item>0)ids[item]=id;
+        }
+        return ids;
+    });
+    private SubmarinePartVisits.Survey? KnownUpgradeParts(FleetRun run,DateTimeOffset now)
+    {
+        if(!Player.IsLoaded || Player.ContentId!=run.Owner || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId ||
+           CurrentSharedCharacter() is not {} member || member.FcId!=run.Fc || member.FcMember==false)return null;
+        var access=DisplayFleetAccess(member);
+        if(access.ChestMask is not (>0 and <=31) || !SubmarinePartVisits.Fresh(access.ChestAt,now))return null;
+        return SubmarinePartVisits.Read(run.Fc,access,now,config.FleetChestPages,RecordedSparePages(),fleetPartItems.Value);
+    }
+
+    // A part move can finish after a tab switch, or time out. Until either
+    // tab is seen again its older snapshot cannot rule out a visit.
+    private void InvalidatePartMove(ChestMove move,DateTimeOffset now)
+    {
+        if(!fleetPartItems.Value.ContainsKey(move.Source.Item))return;
+        foreach(var page in new[]{move.Source.Container,move.Destination.Container}){
+            if(page is <20000 or >20004)continue;
+            string key=$"fc:{chestCompany}:{page}";
+            var prior=config.FleetChestPages.GetValueOrDefault(key)??new FleetChestPage(default,0,0);
+            config.FleetChestPages[key]=prior with{PartsPending=now};
+        }
+        SaveConfiguration();
+    }
+
     private readonly ChestSnapshotGate liveChestGate=new();
     private DateTimeOffset liveChestNext,workshopChestRefreshDue;
     private readonly Dictionary<(ulong Character,ulong Company,uint World,uint Page),(DateTimeOffset At,StorageStack[] Stacks)> liveChestRecords=[];
@@ -35,6 +66,24 @@ public sealed partial class Plugin
         try{
             if(!TryReadReadyCompanyChest(out var company,out var page,out var slots)){liveChestGate.Reset();liveChestIdentity=null;return;}
             if(!liveChestGate.Observe(Player.ContentId,company,Player.CurrentWorld.RowId,page,slots,now))return;
+            RememberCompanyPage(now,company,page,slots);
+        }catch(Exception ex){liveChestGate.Reset();Log.Warning(ex,"Company chest observation failed");}
+    }
+
+    // TickChest has its own 750 ms settling check. Capture a tab before it
+    // advances even if the passive observer sampled it a frame later.
+    private void RememberTransferPage(uint expected,ChestStack[] settled,DateTimeOffset now)
+    {
+        if(expected is <20000 or >20004)return;
+        try{
+            if(TryReadReadyCompanyChest(out var company,out var page,out var slots) &&
+               company==chestCompany && page==expected && slots.AsSpan().SequenceEqual(settled))
+                RememberCompanyPage(now,company,page,slots);
+        }catch(Exception ex){Log.Warning(ex,"Could not record settled FC chest tab");}
+    }
+
+    private unsafe void RememberCompanyPage(DateTimeOffset now,ulong company,uint page,ChestStack[] slots)
+    {
             var identity=(Player.ContentId,company,Player.CurrentWorld.RowId,page);
             int mask = 0;
             for (int i = 0; i < 5; i++)
@@ -44,8 +93,11 @@ public sealed partial class Plugin
                 (lastFleetChestAccess!=accessKey || now>=nextChestRightsReport);
             if (reportAccess)
             {
-                if(CurrentSharedCharacter() is {} member && member.FcId == company.ToString())
-                    RecordFleetAccess(member.FcId, chestMask: mask, chestAt: now);
+                if(CurrentSharedCharacter() is {} member && member.FcId == company.ToString()){
+                    int visible=0;
+                    for(int i=0;i<5;i++)if(ChestPageButton(20000u+(uint)i)!=null)visible|=1<<i;
+                    RecordFleetAccess(member.FcId,chestMask:mask,chestAt:now,visible:visible);
+                }
                 lastFleetChestAccess = accessKey;
                 nextChestRightsReport=now.AddMinutes(5);
             }
@@ -60,9 +112,11 @@ public sealed partial class Plugin
                 var key = $"fc:{company}:{page}";
                 kitChestPages?.Observe(key,now,[],stacks);
                 kitRefresh=default;
-                var reading = FleetChestPage.From(now, stacks);
+                var reading = FleetChestPage.From(now, stacks) with{
+                    Parts=SubmarinePartVisits.Parts(stacks,fleetPartItems.Value)};
                 if (!config.FleetChestPages.TryGetValue(key, out var old) || old.Tanks != reading.Tanks ||
-                    old.Kits != reading.Kits || now - old.At >= TimeSpan.FromMinutes(5))
+                    old.Kits != reading.Kits || old.PartsPending!=null || old.Parts==null || reading.Parts==null ||
+                    !old.Parts.SequenceEqual(reading.Parts) || now - old.At >= TimeSpan.FromMinutes(5))
                 {
                     config.FleetChestPages[key] = reading;
                     voyageBudgetText.Clear();
@@ -77,6 +131,5 @@ public sealed partial class Plugin
                 }
             }
             if(workshopPreparation!=null||workshopView==2&&retrieverWindow.IsOpen)workshopChestRefreshDue=now.AddMilliseconds(500);
-        }catch(Exception ex){liveChestGate.Reset();Log.Warning(ex,"Company chest observation failed");}
     }
 }

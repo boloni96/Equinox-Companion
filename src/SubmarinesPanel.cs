@@ -126,7 +126,12 @@ public sealed partial class Plugin
             if(ImGui.Checkbox("Fit completed upgrades before departure",ref refit)){
                 config.AutoFitSubmarineUpgrades=refit;SaveConfiguration();
             }
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("R77+ · Follows Upgrade build or an assigned FC workshop build. Checks bags first.\nWith restocking on, also checks accessible FC chest tabs. Fits only complete sets.\nWorking builds stay equipped unless you assign a replacement. Off subs are skipped.");
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Checks bags and fitted builds first. With restocking on, saved FC tabs can skip an unnecessary trip.\nMissing or older records get a live check. Every withdrawal is verified at the chest. Off subs are skipped.");
+            var share=config.EntrustReplacedSubmarineParts;
+            if(ImGui.Checkbox("Entrust replaced parts with voyage loot",ref share)){
+                config.EntrustReplacedSubmarineParts=share;SaveConfiguration();
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("During the final loot deposit at a paired FC, share verified parts removed by this run's upgrades.\nKeeps committed parts in bags. Requires FC chest restock. No extra trip.");
             var deposit=config.DepositVoyageRewardsWhenFull;
             if(ImGui.Checkbox("Entrust voyage loot to paired FC chests",ref deposit)){
                 config.DepositVoyageRewardsWhenFull=deposit; SaveConfiguration();

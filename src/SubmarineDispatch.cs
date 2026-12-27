@@ -48,6 +48,7 @@ public sealed partial class Plugin
         public readonly HashSet<string> UpgradeChecked=new(),UpgradeScanned=new(),Upgraded=new();
         public UpgradeVisit? Upgrades;
         public readonly JobRun Jobs=new();
+        public readonly SubmarinePartReturns Removed=new();
         public SpareTransfer? SpareTrip;
         public bool BorrowedForProposal;
         public int SpareFailed;
@@ -455,6 +456,8 @@ public sealed partial class Plugin
 
         if(fleetRun is {} stopped && Loans(stopped.Fc).Any(x=>x.Operator==stopped.Owner))
             message+=" · FC spare return pending. Resume with the same operator. See FC strategies.";
+        if(fleetRun is {Removed:var parts} && (parts.Deposited>0 || parts.Left>0))
+            LogVoyage("",$"Replaced parts · {parts.Deposited} entrusted to FC · {parts.Left} without a confirmed deposit");
         if (fleetRun != null) LogVoyage(fleetRun.Vessel, message);
         if (fleetSceneArmed) ResetWorkshopCutscene();
         fleetRun = null;

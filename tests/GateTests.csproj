@@ -50,6 +50,8 @@
  </ItemGroup>
 <ItemGroup><Compile Include="../src/SubmarineMilestones.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/SubmarineIncome.cs" /></ItemGroup>
+<ItemGroup><Compile Include="../src/SubmarinePartVisits.cs" /></ItemGroup>
+<ItemGroup><Compile Include="../src/SubmarinePartReturns.cs" /></ItemGroup>
 </Project>
 
 

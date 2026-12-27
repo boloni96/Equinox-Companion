@@ -12,6 +12,8 @@ public sealed partial class Plugin
     private ChestToolsWindow chestToolsWindow=null!;
     private int chestTab,chestDestination=1,chestKeep,chestMode,chestMoves,chestUnmoved;
     private bool fleetChestTransfer;
+    private int chestSkippedTabs;
+    private bool chestReviewOnly;
     private bool chestRunning,chestWasOpen,chestDock=true,chestAllAvailable;
     private ulong chestOwner,chestCompany;private uint chestWorld;
     private bool chestDestinationRequested,chestPageReady;
@@ -123,16 +125,53 @@ public sealed partial class Plugin
             if(mode==3&&ChestAccess((uint)(19999+chestDestination))<2)throw new InvalidOperationException("Destination tab does not allow deposits.");
             if(chestPages.Length==0)throw new InvalidOperationException("No selected chest tabs permit this action.");
             chestOwner=Player.ContentId;chestWorld=Player.CurrentWorld.RowId;chestCompany=fc->Id;chestPageIndex=0;chestMoves=0;chestUnmoved=0;chestPending=null;
+            chestSkippedTabs=0;chestReviewOnly=false;
             BeginChestPage(DateTimeOffset.UtcNow);chestRunning=true;
         });
     }
+    private unsafe void SaveFleetSurvey(FleetRun run,int read,DateTimeOffset now)
+    {
+        if(read==0 || Player.ContentId!=run.Owner || chestCompany.ToString()!=run.Fc)return;
+        int mask=0,visible=0;
+        for(int i=0;i<5;i++){
+            if(ChestAccess(20000u+(uint)i)==3)mask|=1<<i;
+            if(ChestPageButton(20000u+(uint)i)!=null)visible|=1<<i;
+        }
+        int expected=0;
+        foreach(var page in chestPages)if(page is >=20000 and <=20004)expected|=1<<(int)(page-20000);
+        if(expected==mask && read+BitOperations.PopCount((uint)chestSkippedTabs)==chestPages.Length)
+            RecordFleetAccess(run.Fc,chestMask:mask,chestAt:now,unavailable:chestSkippedTabs&~visible);
+    }
+
+    // Once the loot is confirmed, refresh only older or missing visible tabs.
+    // This pass has no transfer goals and cannot start a walk to the chest.
+    private unsafe bool RefreshPartsAfterLoot(FleetRun run,uint current,DateTimeOffset now)
+    {
+        if(!run.FinalDeposit || !config.RestockSubmarinesFromChest || !config.AutoFitSubmarineUpgrades ||
+           run.Owner!=Player.ContentId || chestCompany.ToString()!=run.Fc)return false;
+        var refresh=new List<uint>();
+        for(uint page=20000;page<=20004;page++){
+            if(page==current || ChestAccess(page)!=3 || ChestPageButton(page)==null)continue;
+            if(SubmarinePartVisits.Refresh(config.FleetChestPages.GetValueOrDefault($"fc:{run.Fc}:{page}"),now))
+                refresh.Add(page);
+        }
+        if(refresh.Count==0)return false;
+        chestReviewOnly=true;chestPages=refresh.ToArray();chestPageIndex=0;
+        BeginChestPage(now);
+        LogVoyage("",$"FC chest · loot entrusted · updating {refresh.Count} saved tab(s) for future upgrades");
+        return true;
+    }
+
     private void AdvanceChestPage(DateTimeOffset now)
     {
         if(++chestPageIndex<chestPages.Length){BeginChestPage(now);return;}
+        if(chestReviewOnly){StopChest($"{chestMoves} transfers confirmed · voyage loot entrusted.");return;}
         if(fleetChestTransfer && fleetRun is {RegistrationTrip:{Scanning:true} pickup} owner){
+            SaveFleetSurvey(owner,pickup.Read,now);
             StartRegistrationWithdrawal(owner,pickup,now);return;
         }
         if(fleetChestTransfer && fleetRun is {} fleet && fleet.Upgrades is {Scanning:true} visit){
+            SaveFleetSurvey(fleet,visit.Read,now);
             StartUpgradeWithdrawal(fleet,visit,now);
             return;
         }
@@ -174,6 +213,7 @@ public sealed partial class Plugin
                 if(fleetChestTransfer && fleetRun is {} ownerRun && chestPending==null && !chestPageReady &&
                     liveChestGate.CanSkipMissingTab(chestOwner,chestCompany,chestWorld,page,chestTabMissingSince,now)){
                     LogVoyage(ownerRun.Vessel,$"Skipped FC chest tab {page-19999} · tab control unavailable");
+                    chestSkippedTabs|=1<<(int)(page-20000);
                     AdvanceChestPage(now);
                     return;
                 }
@@ -200,7 +240,9 @@ public sealed partial class Plugin
                     chestPageSample=sample;chestNext=now.AddMilliseconds(750);chestStatus="Waiting for chest contents to settle…";return;
                 }
                 chestPageReady=true;chestPageSample=null;
+                RememberTransferPage(page,chest,now);
             }
+            if(chestReviewOnly){AdvanceChestPage(now);return;}
             if(fleetChestTransfer && chestMode==0 && fleetRun?.RegistrationTrip is {Scanning:true} pickup){
                 pickup.Read++;
                 pickup.Stock.AddRange(chest.Where(s=>s.Item>0 && s.Quantity>0));
@@ -215,6 +257,17 @@ public sealed partial class Plugin
             if(chestPending is {} pending){
                 var all=chest.Concat(bags).Concat(destination).ToArray();var src=all.FirstOrDefault(s=>s.Container==pending.Source.Container&&s.Slot==pending.Source.Slot);var dst=all.FirstOrDefault(s=>s.Container==pending.Destination.Container&&s.Slot==pending.Destination.Slot);
                 if(src==null||dst==null||!ChestTransferPlanner.Confirmed(pending,src,dst)){if(now>chestDeadline)StopChest("Stopped: transfer was not confirmed. No automatic retry.");return;}
+                if(fleetPartItems.Value.ContainsKey(pending.Source.Item))RememberTransferPage(page,chest,now);
+                if(fleetChestTransfer && fleetRun is {Removed.Pending:not null} sharing){
+                    if(!sharing.Removed.Confirm(pending,src,dst)){
+                        StopChest("Stopped · check the replaced part in the FC chest.");return;
+                    }
+                    LogVoyage("",$"Entrusted replaced part · {SearchItemName(pending.Source.Item)} · FC tab {page-19999}");
+                    ReportStorageTransfer("Entrusted",pending.Source.Item,false,1,"FC chest");
+                    chestPending=null;chestNext=now.AddSeconds(1);
+                    chestStatus="Replaced part entrusted · waiting for the chest to settle";
+                    return;
+                }
                 ReportStorageTransfer(pending.Source.Container<10000?"Entrusted":pending.Destination.Container<10000?"Withdrew":"Moved within chest",pending.Source.Item,pending.Source.Hq,pending.Quantity,"FC chest");
                 string Place(uint container)=>SubmarineLedger.Place(container,chestOwner.ToString(),chestCompany.ToString());
                 int Total(uint container)=>all.Where(s=>s.Item==pending.Source.Item && s.Hq==pending.Source.Hq &&
@@ -238,13 +291,38 @@ public sealed partial class Plugin
                 var loanMove=NextSpareMove(borrower,spare,page,chest,bags);
                 if(loanMove==null){AdvanceChestPage(now);return;}
                 chestPending=loanMove;chestDeadline=now.AddSeconds(12);
+                InvalidatePartMove(loanMove,now);
                 chestStatus="2+2 · Verifying "+SearchItemName(loanMove.Source.Item);
                 chestMove!(manager,(InventoryType)loanMove.Source.Container,(ushort)loanMove.Source.Slot,
                     (InventoryType)loanMove.Destination.Container,(ushort)loanMove.Destination.Slot,1);
                 return;
             }
             if(fleetChestTransfer && fleetRun is {Depositing:true} depositing && chestGoals.Values.All(n=>n<=0)){
+                // Piggyback only after the run's loot is confirmed. Never add
+                // these items to loot accounting or request another visit.
+                if(depositing.FinalDeposit && depositing.Removed.Left>0 && chestMode==4 &&
+                   config.EntrustReplacedSubmarineParts && config.RestockSubmarinesFromChest &&
+                   Player.ContentId==depositing.Owner && chestCompany.ToString()==depositing.Fc &&
+                   Player.CurrentWorld.RowId==Player.HomeWorld.RowId && CurrentSharedCharacter()?.FcMember!=false &&
+                   depositing.ProposedExchange==null && !config.PendingVoyageExchanges.ContainsKey(depositing.Fc) &&
+                   Loans(depositing.Fc).Count==0 && FleetBagsLoaded()){
+                    RefreshGearSetProtection();
+                    var reserve=JobReservations(depositing.Fc,depositing.Owner);
+                    bool Keep(uint id)=>!fleetPartItems.Value.ContainsKey(id) || OrganizerGearProtected(id) ||
+                        (access!=3 && reserve.Local.Contains(id));
+                    var part=depositing.Removed.Next(bags,chest,page,reserve.Outbound,Keep,out bool full);
+                    if(part!=null){
+                        InvalidatePartMove(part,now);
+                        chestPending=part;chestDeadline=now.AddSeconds(12);chestNext=now.AddMilliseconds(500);
+                        chestStatus="Entrusting replaced "+SearchItemName(part.Source.Item);
+                        chestMove!(manager,(InventoryType)part.Source.Container,(ushort)part.Source.Slot,
+                            (InventoryType)part.Destination.Container,(ushort)part.Destination.Slot,1);
+                        return;
+                    }
+                    if(full && chestPageIndex+1<chestPages.Length){AdvanceChestPage(now);return;}
+                }
                 depositing.ChestPhaseComplete=true;
+                if(RefreshPartsAfterLoot(depositing,page,now))return;
                 StopChest($"{chestMoves} transfers confirmed · voyage loot entrusted.");return;
             }
             if (fleetChestTransfer && chestMode==0 && chestGoals.All(g => RetrievalHeld(g.Key) >= g.Value))
@@ -272,6 +350,7 @@ public sealed partial class Plugin
                 AdvanceChestPage(now);return;
             }
             ValidateCollectionMove(next);
+            InvalidatePartMove(next,now);
             chestPending=next;chestDeadline=now.AddSeconds(12);
             chestNext=now.AddMilliseconds(500);
             chestMove!(manager,(InventoryType)next.Source.Container,(ushort)next.Source.Slot,(InventoryType)next.Destination.Container,(ushort)next.Destination.Slot,next.Quantity);

@@ -187,6 +187,12 @@ public sealed partial class Plugin
             var moves=TryMoves(null);
             var stamp=JobStamp(run.Fc,crew,anchored,shift.Mask);
             if(moves==null && !run.Jobs.Scanned && config.RestockSubmarinesFromChest){
+                if(KnownUpgradeParts(run,now) is {} saved && TryMoves(saved.Offers())==null){
+                    run.SpareFailed|=pairMask;
+                    var reason="2+2 · Skipped FC chest visit · no compatible temporary parts in saved tabs";
+                    weeklyPartNotes[run.Fc]=reason;LogVoyage(a.Name,reason);
+                    continue;
+                }
                 run.Jobs.Scanned=true;
                 run.Upgrades=new([]){SpareStamp=stamp};
                 run.RestockGoals=[];run.Step=FleetStep.Restock;run.Deadline=now.AddMinutes(5);
@@ -314,6 +320,7 @@ public sealed partial class Plugin
                     LogVoyage(a.Name,$"2+2 · Swap spare changed · {SearchItemName(WeeklyItem(old))} → {SearchItemName(WeeklyItem(spare))} verified in bags");
                 }
             }
+            run.Removed.Complete(plan,FrameBags(),WeeklyItem);
             config.PendingVoyageExchanges.Remove(run.Fc);
             weeklyPartNotes.Remove(run.Fc);
             run.ProposedExchange=null;
@@ -390,6 +397,8 @@ public sealed partial class Plugin
                 run.ProposedExchange=null;
                 Stop("Spare or committed stock changed. Recheck the automatic build.");return;
             }
+            if(index==0 && config.EntrustReplacedSubmarineParts)
+                run.Removed.Begin(plan,FrameBags());
             if(!PickVesselPart(picker,WeeklyItem(move.To)))return;
             if(config.PendingVoyageExchanges.TryAdd(run.Fc,plan))SaveConfiguration();
             run.ExchangeSent=index;
