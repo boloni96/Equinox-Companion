@@ -17,6 +17,45 @@ public sealed partial class Plugin
     private enum PartGoal { GilKit, MarketKit, FastOJ, CapJORZ, BestGil, Leveling, Mixed, SelectedShip }
     private PartGoal partPreset;
     private int extraPartSets;
+    private bool includePlannedSubs;
+    private WeeklySparePlan.UpgradeIndex? upgradeIndex;
+    private RosterSub[]? upgradePlanRoster;
+    private RosterSub[] unplannedSubs=[];
+    private WeeklySparePlan.UpgradeIndex UpgradePlans(WorkshopQueueSave queue)
+    {
+        if(upgradeIndex==null || !ReferenceEquals(upgradeIndex.Source,queue.UpgradeBatches)){
+            upgradeIndex=new(queue.UpgradeBatches);
+            upgradePlanRoster=null;
+        }
+        return upgradeIndex;
+    }
+
+    private RosterSub[] DrawGilKitPlans(RosterSub[] all,WeeklySparePlan.UpgradeIndex plans)
+    {
+        if(partPreset!=PartGoal.GilKit || plans.Source.Length==0)return all;
+        bool Planned(RosterSub s)=>plans.Find(s.Row.Fc,s.Boat.Slot,s.Boat.Registration)!=null;
+        bool refresh=!ReferenceEquals(upgradePlanRoster,all);
+        if(refresh){
+            upgradePlanRoster=all;
+            unplannedSubs=all.Where(s=>!Planned(s)).ToArray();
+        }
+        int count=all.Length-unplannedSubs.Length;
+        if(count==0)return all;
+        if(ImGui.Checkbox($"Include planned submarines ({count})###include-planned-subs",ref includePlannedSubs)){
+            refresh=true;partReview=null;upgradeSpares=null;partReviewError="";
+        }
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Saved plans include all four submarines in each queued 2+2 fleet. Leave this off to keep those builds. Replanning a slot replaces its delivery target and leaves existing craft projects in the queue.");
+        ImGui.SameLine();
+        ImGui.TextDisabled(includePlannedSubs?"Can replace saved builds":"Skipped · plans kept");
+        if(includePlannedSubs)return all;
+        if(refresh && partTargets.Count!=0){
+            foreach(var sub in all)
+                if(Planned(sub) && partTargets.Remove(sub.Key)){
+                    partReview=null;upgradeSpares=null;partReviewError="";
+                }
+        }
+        return unplannedSubs;
+    }
     private sealed record PartReview(string[] Lines,RetrievalEntry[] Missing,RetrievalEntry[] Bases,
         RetrievalEntry[] Spares,int Frames,bool Incomplete,Dictionary<string,string> Targets,WorkshopFitSelection[] Fits)
     {
@@ -34,6 +73,7 @@ public sealed partial class Plugin
     private void StartPartReview()
     {
         partReview=null;upgradeSpares=null;partReviewError="";partQuery="";partTargets.Clear();
+        includePlannedSubs=false;upgradeIndex=null;
         partPairing=config.PairingKey;partCrafter=Player.ContentId;
         customShipParts=null;partPreset=PartGoal.GilKit;extraPartSets=0;workshopLevelParts=SubmarineLevelKits.Balanced();
     }
@@ -42,6 +82,7 @@ public sealed partial class Plugin
     {
         StartPartReview();
         partTargets.Add(key);
+        includePlannedSubs=true; // Explicitly opened one submarine from its own row.
         customShipParts=target;
         if(target!=null)partPreset=PartGoal.SelectedShip;
         focusPartWorkshop=showPartWorkshop=true;
@@ -68,6 +109,9 @@ public sealed partial class Plugin
         if(retrievalCatalog==null || partCrafter!=Player.ContentId || partPairing!=config.PairingKey ||
             queue.Character!=Player.ContentId || (subs.Length==0 && extras==0) || subs.Length!=partTargets.Count)
             throw new InvalidOperationException("Check the selected submarines and crafting character again.");
+        if(partPreset==PartGoal.GilKit && !includePlannedSubs &&
+           subs.Any(s=>UpgradePlans(queue).Find(s.Row.Fc,s.Boat.Slot,s.Boat.Registration)!=null))
+            throw new InvalidOperationException("A selected submarine already has a plan. Review the remaining submarines again.");
         var lines=new List<string>();
         var targets=new Dictionary<string,string>();
         var desired=new List<uint>();
@@ -241,6 +285,7 @@ public sealed partial class Plugin
                 "2+2 · Gil/day + EXP/day · 2 W+S+U+C+ + 2 normal\0"+
                 (customShipParts==null?"":"Selected Ship build · "+Policy.Code(customShipParts)+"\0"))){
                 if(partPreset==PartGoal.Mixed || (PartGoal)selected==PartGoal.Mixed)partTargets.Clear();
+                includePlannedSubs=false;upgradePlanRoster=null;
                 upgradeSpares=null;partPreset=(PartGoal)selected;
                 extraPartSets=0;partReview=null;partReviewError="";
             }
@@ -289,7 +334,9 @@ public sealed partial class Plugin
                 "T3 · optimal retrieval · favor · shortest voyage, then fewer repair kits");
             ImGui.SetNextItemWidth(width);
             ImGui.InputTextWithHint("##upgrade-query","Submarine, FC, world or person…",ref partQuery,100);
-            var visible=all.Where(s=>(s.Label+" "+s.Person+" "+s.Account).Contains(partQuery,StringComparison.OrdinalIgnoreCase)).ToArray();
+            var plans=UpgradePlans(queue);
+            var visible=DrawGilKitPlans(all,plans).Where(s=>
+                (s.Label+" "+s.Person+" "+s.Account).Contains(partQuery,StringComparison.OrdinalIgnoreCase)).ToArray();
             if(ImGui.SmallButton("Clear selection")){partTargets.Clear();partReview=null;partReviewError="";}
             if(partPreset!=PartGoal.SelectedShip){
                 var minimum=partPreset switch{
@@ -299,19 +346,26 @@ public sealed partial class Plugin
                     _=>0};
                 ImGui.SameLine();
                 if(ImGui.SmallButton(partPreset==PartGoal.Leveling?"Select visible 2+2 levelers":
+                    partPreset==PartGoal.GilKit && !includePlannedSubs?$"Select remaining R{minimum}+":
                     minimum>0?$"Select visible R{minimum}+":"Select visible gil suggestions")){
                     partTargets.Clear();
-                    foreach(var s in visible.Where(s=>partPreset==PartGoal.Leveling?
-                        SubmarineLevelKits.Training(s.Rotation,s.Boat,CurrentSubCap()):minimum>0?s.Row.Rank>=minimum:s.SelectedOJ||s.Effective==Policy.OJ))
+                    foreach(var s in visible.Where(s=>partPreset switch{
+                        PartGoal.GilKit=>plans.SelectGilKit(s.Row.Fc,s.Boat,s.Parts,includePlannedSubs),
+                        PartGoal.Leveling=>SubmarineLevelKits.Training(s.Rotation,s.Boat,CurrentSubCap()),
+                        _=>minimum>0?s.Row.Rank>=minimum:s.SelectedOJ||s.Effective==Policy.OJ}))
                         partTargets.Add(s.Key);
                     partReview=null;partReviewError="";
                 }
+                if(partPreset==PartGoal.GilKit && !includePlannedSubs && ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Select visible R77+ submarines that still need W+S+U+C+. Skips saved upgrade plans and already fitted W+S+U+C+ builds.");
             }
             ImGui.BeginChild("upgrade-subs",new Vector2(width,ImGui.GetTextLineHeightWithSpacing()*6),true);
             foreach(var s in visible.OrderByDescending(s=>partTargets.Contains(s.Key))){
                 bool include=partTargets.Contains(s.Key);
                 var assigned=WorkshopTarget(s.Row.Fc,s.Boat);
                 var suffix=assigned==null?"":$" · assigned {Policy.Code(assigned.Parts)} R{assigned.Rank}+"+(assigned.Once?" once":"");
+                if(partPreset==PartGoal.GilKit && includePlannedSubs && plans.Find(s.Row.Fc,s.Boat.Slot,s.Boat.Registration) is {} saved)
+                    suffix=$" · planned {Policy.Code(saved.Target)}"+suffix;
                 if(partPreset==PartGoal.Leveling && SubmarineLevelKits.Kept(s.Parts,workshopLevelParts) is {Length:>0} kept)
                     suffix=" · "+kept;
                 if(ImGui.Checkbox($"{s.Label} · {s.Person} · {Policy.Code(s.Parts)}{suffix}##{s.Key}",ref include)){

@@ -225,6 +225,25 @@ internal static class WeeklySparePlan
     internal static WorkshopFitSelection[] Latest(IEnumerable<WorkshopUpgradeBatch> batches)=>
         batches.Reverse().SelectMany(b=>b.Fits).DistinctBy(f=>(f.Fc,f.Slot)).ToArray();
 
+    // Delivery honors the latest plan per slot. Use those same selections
+    // even on old queues and after crafting finishes. A new registration
+    // in a reused slot does not inherit the previous submarine's plan.
+    internal sealed class UpgradeIndex(WorkshopUpgradeBatch[] batches)
+    {
+        internal readonly WorkshopUpgradeBatch[] Source=batches;
+        private readonly Dictionary<(string Fc,int Slot,uint Registration),WorkshopFitSelection> planned=
+            Latest(batches).Where(f=>f.Slot is >=0 and <4 && f.Registration!=0)
+                .ToDictionary(f=>(f.Fc,f.Slot,f.Registration));
+        private readonly ushort[] kit=P.GilKit();
+
+        internal WorkshopFitSelection? Find(string fc,int slot,uint registration)=>
+            planned.GetValueOrDefault((fc,slot,registration));
+
+        internal bool SelectGilKit(string fc,P.Boat boat,ushort[] fitted,bool includePlanned)=>
+            boat.Rank>=P.Start && (includePlanned ||
+                Find(fc,boat.Slot,boat.Registration)==null && !fitted.SequenceEqual(kit));
+    }
+
     internal static ushort[] Changes(WorkshopFitSelection[] fits)
     {
         if(fits.Any(f=>!X.Valid(f.Fitted) || !X.Valid(f.Target)))
