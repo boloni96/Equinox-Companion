@@ -123,9 +123,9 @@ internal static class VentureRewardPolicy
         internal string Reason=>Error==0?"retainer comparison timed out":$"retainer comparison error {Error}";
     }
     internal static LookupFailure? Unavailable(SellerComparisonCapture capture,uint item,uint home,
-        DateTimeOffset opened,DateTimeOffset now)
+        DateTimeOffset opened,DateTimeOffset now,bool hq=false)
     {
-        if(item==0 || home==0 || capture.Item!=item || capture.World!=home || capture.Hq || capture.Materia!="" ||
+        if(item==0 || home==0 || capture.Item!=item || capture.World!=home || capture.Hq!=hq || capture.Materia!="" ||
             capture.RequestedAt<opened || capture.RequestedAt>now || now-capture.RequestedAt>TimeSpan.FromMinutes(1) ||
             capture.ReceivedCount!=0 || capture.PacketRequest!=null || capture.HistoryReceived)return null;
         bool failed=capture.Expected==0 && capture.Error!=0 && capture.RespondedAt>=capture.RequestedAt && capture.RespondedAt<=now;
@@ -171,9 +171,7 @@ internal static class VentureRewardPolicy
         if(!rules.Enabled || ceiling<=0 || rules.ExcludedItems.Contains(item) || home==0 || item==0 ||
            item!=result.PlainItem || result.FetchedAt<requested || result.FetchedAt>now ||
            now-result.FetchedAt>TimeSpan.FromMinutes(1))return Keep("incomplete or stale search");
-        var recent=result.Listings.Where(x=>x.WorldId!=0 && !x.Hq && x.Quantity==1 &&
-            x.Price is >0 and <=SellerPricing.MaxPrice && x.Reviewed>=now.AddHours(-1).ToUnixTimeSeconds() &&
-            x.Reviewed<=now.ToUnixTimeSeconds()).ToArray();
+        var recent=result.RecentSingles(false,now).ToArray();
         if(recent.Any(x=>x.WorldId==home && x.Price<=ceiling))return Keep("low home listing conflicts with the live comparison");
         var cheapest=recent.Where(x=>x.WorldId!=home).MinBy(x=>x.Price);
         if(cheapest==null)return Keep("no recent matching listings on other worlds");

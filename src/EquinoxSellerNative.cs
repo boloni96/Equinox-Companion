@@ -29,6 +29,9 @@ public sealed partial class Plugin
     private DateTimeOffset sellerInventorySince;
     private MarketStock? manualEditor;
     private SellerDecision? manualDecision;
+    private sealed record ManualSellerReference(ulong Owner,ulong Retainer,uint World,MarketStock Item,
+        DateTimeOffset Compared,DateTimeOffset Requested,CancellationTokenSource Stop,Task<MarketResult> Search);
+    private ManualSellerReference? manualReference;
     private ulong manualRetainer;
     private bool manualAutoCompare,manualShowHistory,manualSuspendUntilClose;
     private InventoryType manualInventory;
@@ -88,6 +91,7 @@ public sealed partial class Plugin
     }
     private void DisableMarketHooks()
     {
+        CancelManualReference();
         sellerRun?.Stop("Market tools disabled; settings kept.");ReleaseSellerLocks();
         StopMarketWatch();
         RemoveMarketBar();
@@ -142,6 +146,7 @@ public sealed partial class Plugin
     }
     private void ArmSellerComparison(uint item,bool hq,string? materia)
     {
+        CancelManualReference();
         sellerComparison.Begin(item,Player.CurrentWorld.RowId,hq,DateTimeOffset.UtcNow,materia);
         if(!sellerRun.Running && !VenturePostingActive){manualCompareAt=sellerComparison.RequestedAt;manualDecision=null;}
         TraceSeller("Comparison request",$"Item {item} · new listings and history request");
@@ -162,6 +167,7 @@ public sealed partial class Plugin
     private void SellerEditorOpened(AddonEvent e,AddonArgs args)=>BeginManualSeller();
     private void BeginManualSeller()
     {
+        CancelManualReference();
         if(!config.Seller.Enabled || sellerRun.Running || VenturePostingActive || retainerAdventure?.BellPause == true)return;
         manualEditor=null;manualDecision=null;manualRetainer=0;manualEditorAt=DateTimeOffset.UtcNow;manualCompareAt=default;manualSuspendUntilClose=false;
         sellerComparison.Clear();manualInventory=default;marketPollAt=DateTimeOffset.UtcNow;
@@ -346,7 +352,7 @@ public sealed partial class Plugin
         sellerHistoryOpenAt=now.AddMilliseconds(100);
         capture.HistoryRequested=SellerButton((AtkUnitBase*)result,result->History,23);
     }
-    private unsafe SellerComparison? ReadSellerComparison(int ventureCeiling=0)
+    private unsafe SellerComparison? ReadSellerComparison(int ventureCeiling=0,bool newSuggestion=false)
     {
         DrainSellerComparison();
         var capture=sellerComparison;
@@ -367,7 +373,9 @@ public sealed partial class Plugin
         if(wantHistory&&!capture.HistoryRequested)capture.HistoryRequested=SellerButton((AtkUnitBase*)result,result->History,23);
         // The listing packets must always be complete. A missing optional history
         // cannot authorize a delivery, or prevent checking other worlds on an empty market.
-        if(wantHistory&&!capture.HistoryReceived && (!venture || DateTimeOffset.UtcNow-capture.RequestedAt<TimeSpan.FromSeconds(8) ||
+        bool emptyManual=newSuggestion && !venture && rows.Count==0 &&
+            DateTimeOffset.UtcNow-capture.RequestedAt>=TimeSpan.FromSeconds(9);
+        if(wantHistory && !capture.HistoryReceived && !emptyManual && (!venture || DateTimeOffset.UtcNow-capture.RequestedAt<TimeSpan.FromSeconds(8) ||
             need && rows.Any(x=>!x.Mannequin && !x.Hq && x.Materia=="")))return null;
         return new(capture.Item,capture.World,capture.RequestedAt,true,rows.ToArray(),capture.HistoryReceived,capture.History);
     }
@@ -461,7 +469,7 @@ public sealed partial class Plugin
             UpdateMarketBar(now);
             if(now<marketPollAt)return;marketPollAt=now.AddMilliseconds(500);
             ObserveSellerDiagnostics(now);
-            if(!Player.IsLoaded){manualEditor=null;sellerInventoryRetainer=0;marketPurchase=null;ReleaseSellerLocks();RestoreMarketHighlights();return;}
+            if(!Player.IsLoaded){CancelManualReference();manualEditor=null;sellerInventoryRetainer=0;marketPurchase=null;ReleaseSellerLocks();RestoreMarketHighlights();return;}
             RememberMarketOrder();
             var rm=RetainerManager.Instance();var active=rm==null?0:rm->LastSelectedRetainerId;
             if(ventureRun?.Posting?.Phase!=PostPhase.Receipt && ReadSellerStock(active) is {} stock)
@@ -469,12 +477,44 @@ public sealed partial class Plugin
             RememberMarketVisit(active,now);
             // The adventure owns the AutoRetainer pause while it approaches and opens the bell.
             if(!sellerRun.Running && !VenturePostingActive && retainerAdventure?.BellPause != true)UpdateManualSeller(active,now);
+            else CancelManualReference();
             UpdateMarketHighlights();
         }catch(Exception ex){sellerRun.Stop("Seller stopped after an unexpected response; check the last listing.");sellerNotice="Market tools paused: "+ex.GetType().Name;TraceSeller("Error",sellerNotice,new {message=ex.Message,stack=ex.StackTrace});throw;}
     }
+    private void CancelManualReference()
+    {
+        if(manualReference is not {} pending)return;
+        manualReference=null;
+        pending.Stop.Cancel();pending.Stop.Dispose();
+        if(pending.Search.IsFaulted)_=pending.Search.Exception;
+    }
+
+    private SellerDecision ManualReferencePrice(ulong active,uint world,MarketStock item,DateTimeOffset now)
+    {
+        if(manualReference is {} previous && (previous.Owner!=Player.ContentId || previous.Retainer!=active ||
+            previous.World!=world || !ReferenceEquals(previous.Item,item) || previous.Compared!=sellerComparison.RequestedAt))
+            CancelManualReference();
+        if(manualReference==null)
+        {
+            var stop=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            manualReference=new(Player.ContentId,active,world,item,sellerComparison.RequestedAt,now,stop,
+                marketSearch.SellerListings(item.ItemId,item.Hq,stop.Token));
+        }
+        var pending=manualReference;
+        if(!pending.Search.IsCompleted)return new(SellerStatus.Checking,null,"Checking recent matching listings","Where Is Cheap");
+        if(!pending.Search.IsCompletedSuccessfully)
+        {
+            _=pending.Search.Exception;
+            return new(SellerStatus.Skipped,null,pending.Search.IsCanceled?"Search timed out":"Search unavailable","Where Is Cheap");
+        }
+        return SellerEditorPricing.SuggestReference(item,config.Seller,pending.Search.GetAwaiter().GetResult(),pending.Requested,now);
+    }
+
     private unsafe void UpdateManualSeller(ulong active,DateTimeOffset now)
     {
         var edit=(AddonRetainerSell*)SellerAddon("RetainerSell");var agent=AgentRetainer.Instance();
+        if(edit==null || manualSuspendUntilClose || agent==null || manualRetainer!=active || !SellerActive(active))
+            CancelManualReference();
         if(manualSuspendUntilClose){if(edit==null){manualSuspendUntilClose=false;manualEditor=null;}else return;}
         if(edit==null){manualEditor=null;manualEditorAt=default;sellerComparison.Clear();if(SellerAddon("RetainerList")==null&&SellerAddon("RetainerSellList")==null&&!SellerActive(active))ReleaseSellerLocks();else AcquireMarketBuddyLock();return;}
         if(agent==null||!SellerActive(active)){TraceSeller("Manual capture blocked",agent==null?"Retainer agent is unavailable.":"Active retainer identity has not been confirmed.",sellerLastNativeState);return;}
@@ -497,11 +537,25 @@ public sealed partial class Plugin
         if(manualEditor!=null&&manualCompareAt==default&&manualAutoCompare){
             if(BeginSellerComparison(manualEditor.ItemId))manualCompareAt=now;
         }
-        if(manualEditor!=null&&ReadSellerComparison() is {} comparison){
-            var decision=SellerPricing.Decide(manualEditor.ItemId,Player.CurrentWorld.RowId,manualEditor.Hq,manualEditor.Price,comparison,KnownSellerRetainers(),config.Seller,now,manualEditor.Materia,IsSellerLevelOneOutfit(manualEditor.ItemId));
-            if(decision!=manualDecision){manualDecision=decision;TraceSellerDecision(active,manualEditor,decision,false,"Manual suggestion");}
-            sellerReviews[(active,manualEditor.Slot)]=(manualEditor,decision,comparison.At);
-        }
+        if(manualEditor is not {} selected || sellerComparison.Item==0)return;
+        uint world=Player.CurrentWorld.RowId;
+        var native=SellerEditorItem(out var inventory,out var position);
+        if(active!=manualRetainer || native==null || inventory!=manualInventory || position!=selected.Slot ||
+            native->ItemId%1_000_000!=selected.ItemId || ((native->Flags&InventoryItem.ItemFlags.HighQuality)!=0)!=selected.Hq ||
+            !SellerMateria.Matches(selected.Materia,SellerMateria.FromInventory(native->Materia,native->MateriaGrades)) ||
+            sellerComparison.World!=world || sellerComparison.Item!=selected.ItemId || sellerComparison.Hq!=selected.Hq)
+        {CancelManualReference();manualDecision=null;return;}
+        bool existing=manualInventory==InventoryType.RetainerMarket;
+        var comparison=ReadSellerComparison(newSuggestion:!existing);
+        if(comparison==null && VentureRewardPolicy.Unavailable(sellerComparison,selected.ItemId,world,manualEditorAt,now,selected.Hq)==null)return;
+        bool outfit=IsSellerLevelOneOutfit(selected.ItemId);
+        var decision=SellerEditorPricing.Suggest(selected,existing,world,comparison,KnownSellerRetainers(),config.Seller,now,outfit);
+        if(!SellerGearProtected(selected.ItemId) && SellerEditorPricing.SearchNeeded(selected,existing,world,config.Seller,
+            sellerComparison,manualEditorAt,now,comparison,decision,outfit))
+            decision=ManualReferencePrice(active,world,selected,now);
+        else CancelManualReference();
+        if(decision!=manualDecision){manualDecision=decision;TraceSellerDecision(active,selected,decision,false,"Manual suggestion");}
+        if(existing && comparison!=null)sellerReviews[(active,selected.Slot)]=(selected,decision,comparison.At);
     }
     private unsafe bool SetManualSellerPrice(int price,bool confirm)
     {

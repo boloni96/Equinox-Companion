@@ -122,7 +122,9 @@ public sealed partial class Plugin
         if(sellerNotice.Length>0)ImGui.TextColored(SellerColor(SellerStatus.Skipped),sellerNotice);
         else ImGui.TextWrapped(sellerRun.Status);
         if(!sellerRun.Running&&manualEditor!=null&&manualDecision is {} d){
-            ImGui.TextColored(SellerColor(d.VisualStatus),d.CanApply?$"Suggested: {d.Price:N0} gil":d.Status==SellerStatus.Competitive?"Price kept":"Skipped");
+            string source=d.Source=="None"?"":" · "+d.Source;
+            ImGui.TextColored(SellerColor(d.VisualStatus),d.CanApply?$"Suggested {d.Price:N0} gil"+source:
+                d.Status==SellerStatus.Checking?"Checking"+source:d.Status==SellerStatus.Competitive?"Price kept":"Skipped"+source);
             MarketHelp((d.Source=="None"?"":d.Source+"\n")+d.Reason+"\nOpening an item only calculates a suggestion. Update prices applies permitted changes; Check prices does not.");
         }
         if(sellerAutoRetainerPause.Held||sellerAutoRetainerPause.RestorePending){ImGui.TextDisabled(sellerAutoRetainerPause.RestorePending?"AutoRetainer: restoring…":"AutoRetainer: paused");MarketHelp(sellerAutoRetainerPause.Status+"\nThe previous pause state is restored when all automatic work ends. Existing AutoRetainer settings are kept.");}

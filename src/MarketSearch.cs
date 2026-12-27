@@ -10,6 +10,10 @@ internal sealed record MarketResult(MarketListing[] Listings, string[] FailedReg
 {
     // Only populated for responses parsed with strict item and listing checks.
     internal uint PlainItem { get; init; }
+    internal IEnumerable<MarketListing> RecentSingles(bool hq,DateTimeOffset now)=>
+        Listings.Where(x=>x.WorldId!=0 && x.Hq==hq && x.Quantity==1 &&
+            x.Price is >0 and <=SellerPricing.MaxPrice && x.Reviewed>=now.AddHours(-1).ToUnixTimeSeconds() &&
+            x.Reviewed<=now.ToUnixTimeSeconds());
 }
 
 internal sealed class MarketSearch : IDisposable
@@ -26,8 +30,10 @@ internal sealed class MarketSearch : IDisposable
     internal Task<MarketResult> Search(uint item, int region, int quality, CancellationToken token, bool force = false, uint world = 0, string worldName = "") =>
         SearchCore(item,region,quality,token,force,world,worldName,false);
 
-    internal Task<MarketResult> VentureListings(uint item,CancellationToken token) =>
-        item==0 ? throw new ArgumentOutOfRangeException(nameof(item)) : SearchCore(item,0,1,token,true,0,"",true);
+    internal Task<MarketResult> VentureListings(uint item,CancellationToken token)=>SellerListings(item,false,token);
+
+    internal Task<MarketResult> SellerListings(uint item,bool hq,CancellationToken token) =>
+        item==0 ? throw new ArgumentOutOfRangeException(nameof(item)) : SearchCore(item,0,hq?2:1,token,true,0,"",true);
 
     private async Task<MarketResult> SearchCore(uint item,int region,int quality,CancellationToken token,
         bool force,uint world,string worldName,bool plain)
@@ -44,7 +50,7 @@ internal sealed class MarketSearch : IDisposable
                 using var response = await http.GetAsync($"https://universalis.app/api/v2/{(world == 0 ? name : world.ToString(System.Globalization.CultureInfo.InvariantCulture))}/{item}?listings=100&entries=0{qualityQuery}", token).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
                 var body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
-                return (Rows: Parse(body, name, world, worldName,plain?item:0), Failed: (string?)null);
+                return (Rows: Parse(body, name, world, worldName,plain?item:0,quality==2), Failed: (string?)null);
             }
             catch(OperationCanceledException) when(token.IsCancellationRequested) { throw; }
             catch(Exception ex) when(ex is HttpRequestException or JsonException or OperationCanceledException or InvalidOperationException or FormatException or OverflowException or KeyNotFoundException)
@@ -159,7 +165,7 @@ internal sealed class MarketSearch : IDisposable
         return new(prices,missing.Distinct().ToArray(),delay);
     }
 
-    internal static MarketListing[] Parse(string body, string region, uint fallbackWorld = 0, string fallbackName = "", uint plainItem = 0)
+    internal static MarketListing[] Parse(string body, string region, uint fallbackWorld = 0, string fallbackName = "", uint plainItem = 0,bool plainHq=false)
     {
         using var document = JsonDocument.Parse(body);
         var root = document.RootElement;
@@ -170,7 +176,7 @@ internal sealed class MarketSearch : IDisposable
         var rows = new List<MarketListing>();
         foreach(var listing in listings.EnumerateArray())
         {
-            if(plainItem!=0 && (listing.GetProperty("hq").GetBoolean() ||
+            if(plainItem!=0 && (listing.GetProperty("hq").GetBoolean()!=plainHq ||
                 !listing.TryGetProperty("onMannequin",out var dummy) || dummy.ValueKind!=JsonValueKind.False ||
                 !listing.TryGetProperty("materia",out var melds) || melds.ValueKind!=JsonValueKind.Array ||
                 melds.GetArrayLength()!=0))continue;
