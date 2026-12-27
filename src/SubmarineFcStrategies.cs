@@ -224,7 +224,7 @@ public sealed partial class Plugin
                     bool unlock=sub.Effective=="Level up + unlock";
                     string duty=unlock?"Leveling + unlock":"Leveling";
                     ImGui.TextWrapped(share!=null?share:byJob?(level?duty+" · EXP/day":"Auto · gil/day"):
-                        level?duty+(SubmarineLevelKits.Automatic(LevelPreference(fc))?" · EXP/day":" · normal parts"):
+                        level?duty+(SubmarineLevelKits.Automatic(LevelPreference(fc))?" · EXP/day":" · "+Policy.Code(sub.Parts)):
                         unlock && sub.Rotation?.Active==true?duty+" · "+step.Text:step.Text);
                     if(step.Action)ImGui.PopStyleColor();
                 }
@@ -359,7 +359,7 @@ public sealed partial class Plugin
         if(setting.Weekly){
             var set=Kits.Decode(parts);
             job+=!setting.ShareParts?" · sharing off":Kits.Automatic(set)?" · Auto":set==null?" · original":
-                set.Length==0?" · keep normal":" · "+Policy.Code(set);
+                set.Length==0?" · keep leveling sets":" · "+Policy.Code(set);
         }else job+=setting.Registration==0?" · Auto":$" · #{setting.Slot+1}";
         return job+(setting.BestGil?" · BEST":" · OJ")+(setting.OneUnlocker?" · 1 unlocker":"");
     }
@@ -384,7 +384,7 @@ public sealed partial class Plugin
         bool weekly=bulkStrategy is 0 or 2;
         bool three=bulkStrategy is 0 or 1;
         if(weekly){
-            Field("2+2 leveling parts",ref bulkLevel,"Automatic · Best by job\0Off · original swaps\0Keep normal sets\0SSSU · reuse starter\0CSUU · reuse SSSU stern and bridge\0CSUW · balanced\0");
+            Field("2+2 leveling parts",ref bulkLevel,"Automatic · Best by job\0Off · original swaps\0Keep leveling sets\0SSSU · reuse starter\0CSUU · reuse SSSU stern and bridge\0CSUW · balanced\0");
             Field("Share fitted parts",ref bulkSharing,"On · only when needed\0Off\0");
         }
         if(three)Field("3+1 until #4 is ready",ref bulkFarmer,"Automatic\0Slot 1\0Slot 2\0Slot 3\0");

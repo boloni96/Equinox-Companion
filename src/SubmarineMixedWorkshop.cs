@@ -68,7 +68,11 @@ public sealed partial class Plugin
             var requests=JobRequests(g.Key,ships,settings,shift,crew[0].Sectors.ToHashSet(),0,new(new int[41],new int[41],0,false),15);
             jobs.AddRange(requests.Select(q=>new MixedInput(g.Key,settings,q)));
         }
-        review.Kits=Task.Run(()=>jobs.Select(j=>new MixedResult(j,A.Workshop(j.Request))).ToArray());
+        review.Kits=Task.Run(()=>jobs.GroupBy(j=>j.Fc).SelectMany(group=>{
+            var pair=group.ToArray();
+            var builds=A.WorkshopFleet(pair.Select(j=>j.Request).ToArray());
+            return pair.Select((j,i)=>new MixedResult(j,builds[i]));
+        }).ToArray());
     }
 
     private void FinishMixedKits(SpareReview review,RosterSub[] subs,MixedResult[] results)
@@ -88,7 +92,10 @@ public sealed partial class Plugin
             targets[leveler.Key]=exp.Parts;
             review.Rates[farmer.Key]=farm==null?"Verify O + J, rank and range before farming":
                 $"{farm.Route} · {farm.Daily:N0} gil/day";
-            review.Rates[leveler.Key]=(q.Unlock?"Level + unlock":"Level")+$" · {exp.Daily:N0} base EXP/day";
+            string rate=result.Builds.NormalLeveler is {} baseline?
+                $"Reuse · {P.Code(baseline.Parts)} {baseline.Daily:N0} → {P.Code(exp.Parts)} {exp.Daily:N0} base EXP/day (+{(exp.Daily/baseline.Daily-1)*100:N2}%)":
+                $"{exp.Daily:N0} base EXP/day";
+            review.Rates[leveler.Key]=(q.Unlock?"Level + unlock":"Level")+" · "+rate;
         }
     }
 

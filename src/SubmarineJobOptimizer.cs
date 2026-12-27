@@ -176,9 +176,11 @@ internal static partial class SubmarineJobOptimizer
     }
 
 
-    // The workshop prepares two complete interchangeable sets. Require the
-    // normal set to fit either boat and keep unlock priority when requested.
-    internal sealed record WorkshopPair(Score? Farmer,Score? Leveler);
+    // Normal-only baseline for the whole-FC reuse comparison.
+    internal sealed record WorkshopPair(Score? Farmer,Score? Leveler)
+    {
+        internal Score? NormalLeveler {get;init;}
+    }
     internal static WorkshopPair Workshop(Request request)
     {
         var q=request with{Best=true};

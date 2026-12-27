@@ -39,7 +39,7 @@ public sealed partial class Plugin
         if(upgradeSpares is not {} review)return;
         if(upgradeSpareKey!=UpgradeSelection()){upgradeSpares=null;partReview=null;return;}
         if(review.Kits is {} kits){
-            if(!kits.IsCompleted){ImGui.TextDisabled("Finding normal builds by EXP/day…");return;}
+            if(!kits.IsCompleted){ImGui.TextDisabled("Comparing normal builds and reusable parts by EXP/day…");return;}
             review.Kits=null;
             try{
                 FinishMixedKits(review,subs,kits.GetAwaiter().GetResult());

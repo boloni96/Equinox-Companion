@@ -60,6 +60,8 @@ public sealed partial class Plugin
         RetrievalEntry[] Spares,int Frames,bool Incomplete,Dictionary<string,string> Targets,WorkshopFitSelection[] Fits)
     {
         internal RetrievalEntry[] All=>WeeklySparePlan.Batch(Bases,Spares,Missing);
+        internal RetrievalEntry[]? Revision {get;init;}
+        internal int Saved {get;init;}
     }
     private PartReview? partReview;
     private SearchBuilds.Build BestGilBuild(int rank,bool cap)
@@ -187,8 +189,11 @@ public sealed partial class Plugin
             }
         }
         if(partPreset==PartGoal.Mixed && upgradeSpares?.Rows is {} rows)
-            foreach(var row in rows)
-                foreach(var id in WeeklySparePlan.ReuseForTraining(row.Input.Fits))desired.Remove(ItemFor(id));
+        {
+            if(rows.Sum(r=>r.Input.Fits.Length)!=fits.Count)
+                throw new InvalidOperationException("Refresh the four workshop builds before planning 2+2.");
+            foreach(var id in WeeklySparePlan.ReuseForTraining(fits.ToArray()))desired.Remove(ItemFor(id));
+        }
         RefreshRetrievalStock();
         var stock=RetrievalBagTotals(new Dictionary<uint,int>()).ToDictionary(e=>e.Key,e=>e.Value);
         foreach(var s in retrievalStock)stock[s.Item]=stock.GetValueOrDefault(s.Item)+s.Quantity;
@@ -198,11 +203,21 @@ public sealed partial class Plugin
         var spares=new Dictionary<uint,int>();
         if(upgradeSpares is {} reviewed)AppendUpgradeSpares(reviewed,lines);
         var bases=UpgradeOriginals(queue,desired,stock,deficit,spares,lines,out int frames);
+        var revision=partPreset==PartGoal.Mixed && deficit.Count+bases.Count+spares.Count==0?
+            WeeklySparePlan.RevisedUpgrades(queue,fits.ToArray(),WeeklyItem):null;
+        int saved=0;
+        if(revision!=null){
+            var pending=revision.GroupBy(e=>e.ItemId).ToDictionary(g=>g.Key,g=>g.Sum(e=>e.Quantity));
+            foreach(var g in queue.UpgradeBatches[0].Upgrades.GroupBy(e=>e.ItemId)){
+                int skip=g.Sum(e=>e.Quantity)-pending.GetValueOrDefault(g.Key);
+                if(skip>0){lines.Add($"Skip queued upgrade · {skip} × {g.First().Name}");saved+=skip;}
+            }
+        }
         RetrievalEntry[] Entries(Dictionary<uint,int> counts,WorkshopPurpose purpose)=>counts.Select(p=>
             new RetrievalEntry(p.Key,retrievalCatalog.Projects[p.Key].Name,p.Value){Purpose=purpose}).ToArray();
-        return new(lines.ToArray(),Entries(deficit,WorkshopPurpose.Upgrade),
+        return new PartReview(lines.ToArray(),Entries(deficit,WorkshopPurpose.Upgrade),
             Entries(bases,WorkshopPurpose.FrameOriginal),Entries(spares,WorkshopPurpose.WeeklySpare),
-            frames,!retrievalStockComplete,targets,fits.ToArray());
+            frames,!retrievalStockComplete,targets,fits.ToArray()){Revision=revision,Saved=saved};
     }
 
     private void ReviewOrAdd(WorkshopQueueSave queue,RosterSub[] subs,int add)
@@ -216,7 +231,8 @@ public sealed partial class Plugin
             if(!partReview.Fits.Select(f=>(f.Fc,f.Slot,f.Registration,f.Name)).SequenceEqual(before.Fits.Select(f=>(f.Fc,f.Slot,f.Registration,f.Name))) ||
                 !partReview.Lines.SequenceEqual(before.Lines) || !partReview.Missing.SequenceEqual(before.Missing) ||
                 !partReview.Bases.SequenceEqual(before.Bases) || !partReview.Spares.SequenceEqual(before.Spares) ||
-                before.Incomplete!=partReview.Incomplete ||
+                before.Incomplete!=partReview.Incomplete || before.Saved!=partReview.Saved ||
+                !(before.Revision??[]).SequenceEqual(partReview.Revision??[]) ||
                 before.Targets.Count!=partReview.Targets.Count || before.Targets.Any(x=>partReview.Targets.GetValueOrDefault(x.Key)!=x.Value)){
                 partReviewError="The stock or selection changed. Check the updated quantities.";
                 return;
@@ -240,8 +256,17 @@ public sealed partial class Plugin
                 (entries.Length==0 && (add==4 || subs.Length==0) && WorkshopPolicy.Next(queue)==null))return;
             if(add==4)CheckFrameStart(queue,true);
             var receipt=subs.Length>0?UpgradeReceipt(partReview):null;
-            if(entries.Length>0)AddWorkshopProjects(entries);
-            if(receipt!=null){
+            if(add==5){
+                if(receipt==null || partReview.Revision is not {} revised || entries.Length!=0 ||
+                    spareDraft!=null || kitDraft!=null || queue.UpgradeBatches is not [var prior])return;
+                var updated=receipt with{Originals=prior.Originals,Spares=prior.Spares,Upgrades=revised};
+                queue.Items=WeeklySparePlan.Batch(updated.Originals,updated.Spares,updated.Upgrades);
+                queue.UpgradeBatches=[updated];
+                ResetWorkshopGatherPreview();workshopArtisanPreview=null;workshopArtisanNotice="";
+                workshopPreparation=null;workshopPreparationNotice="";workshopNqWithdraw=[];workshopHqWithdraw=[];
+                workshopStatus=$"Updated 2+2 · {partReview.Saved} fewer upgrades · {queue.Items.Sum(e=>e.Quantity)} projects";
+            }else if(entries.Length>0)AddWorkshopProjects(entries);
+            if(receipt!=null && add!=5){
                 queue.UpgradeBatches=queue.UpgradeBatches.Append(receipt).TakeLast(100).ToArray();
                 workshopStatus=UpgradeCount(partReview,"Queued");
             }
@@ -282,7 +307,7 @@ public sealed partial class Plugin
                 $"W+S+U+C+ · BEST + leveling · R{Policy.Start}+\0C+U+Y+C+ · Market Board · R{Policy.MarketRank}\0"+
                 $"Fastest OJ · R{Policy.Start} or current rank\0Fastest JORZ · rank cap\0Best gil/day · R{Policy.Start} or current rank\0"+
                 $"Leveling · {Policy.Code(workshopLevelParts)} · normal parts · 2+2\0"+
-                "2+2 · Gil/day + EXP/day · 2 W+S+U+C+ + 2 normal\0"+
+                "2+2 · Gil/day + EXP/day · 2 W+S+U+C+ + 2 leveling\0"+
                 (customShipParts==null?"":"Selected Ship build · "+Policy.Code(customShipParts)+"\0"))){
                 if(partPreset==PartGoal.Mixed || (PartGoal)selected==PartGoal.Mixed)partTargets.Clear();
                 includePlannedSubs=false;upgradePlanRoster=null;
@@ -291,7 +316,7 @@ public sealed partial class Plugin
             }
             bool mixed=partPreset==PartGoal.Mixed;
             if(mixed){
-                ImGui.TextWrapped("Per FC · two W+S+U+C+ and two normal EXP/day builds. Lower ranks preview R77. Includes weekly swap spares.");
+                ImGui.TextWrapped("Per FC · two W+S+U+C+ and two leveling builds. Reuse fitted or released modified parts for higher EXP/day. Only normal parts can be added for leveling. Lower ranks preview R77.");
                 DrawMixedFleets(all,width);
             }else{
             var fixedKit=partPreset is PartGoal.GilKit or PartGoal.MarketKit or PartGoal.Leveling;
@@ -402,7 +427,7 @@ public sealed partial class Plugin
             ImGui.EndChild();
             ImGui.TextWrapped(UpgradeCount(review,"To queue"));
             if(review.Frames>0)ImGui.TextWrapped("Frames use existing tokens first. Both exchange tools protect swap reservations and one bound copy per normal part. Binding is checked live.");
-            if(mixed)ImGui.TextWrapped("Fit on return sets BEST and Keep normal sets. The kits follow the weekly jobs after the first fit. Queueing alone leaves duty unchanged.");
+            if(mixed)ImGui.TextWrapped("Fit on return sets BEST and Keep leveling sets. A reused part must come off its current sub first. Queueing alone leaves duty unchanged.");
             else if(upgradeSpares!=null)ImGui.TextWrapped("Weekly FCs fit the selected kit once, then share it. Other FCs keep assigned builds.");
             ImGui.BeginDisabled(WorkshopUiBusy);
             if(subs.Length>0){
@@ -429,7 +454,13 @@ public sealed partial class Plugin
             }
             bool hasNew=review.All.Length!=0;
             ImGui.BeginDisabled(fleetRun!=null || StorageOperationsPending() || deliveryRun.Length!=0);
-            if(hasNew || subs.Length>0 || WorkshopPolicy.Next(queue)!=null){
+            if(review.Revision!=null){
+                ImGui.BeginDisabled(spareDraft!=null || kitDraft!=null);
+                if(ImGui.Button($"Update saved 2+2 · skip {review.Saved} queued upgrades",new Vector2(width,0)))
+                    ReviewOrAdd(queue,subs,5);
+                ImGui.EndDisabled();
+                ImGui.TextWrapped("Updates the saved delivery builds and removes only the upgrades listed above. Assign fitting separately.");
+            }else if(hasNew || subs.Length>0 || WorkshopPolicy.Next(queue)!=null){
                 if((hasNew || subs.Length>0) && ImGui.Button(hasNew?
                     $"Queue all missing ({review.All.Sum(e=>e.Quantity)})":"Save plan for existing queue",new Vector2(width,0)))
                     ReviewOrAdd(queue,subs,2);

@@ -58,14 +58,18 @@ internal static class SubmarineLevelKits
         plan is {Active:true,Settings.Weekly:true,Settings.ShareParts:true} &&
         plan.Applies(b) && !plan.Farmers.Contains(b.Slot) && b.Rank>=P.Start && b.Rank<cap;
 
-    // Preserve complete working sets. The receiver takes over gil and the
-    // donor inherits the normal parts. A shared slot never needs a move.
+    // In Keep mode a workshop leveling kit may have modified pieces. Keep
+    // it together when a W+S+U+C+ farmer passes the gil job to its partner.
+    internal static bool KeepLevelSet(ushort[]? preference,ushort[] incoming,ushort[] outgoing)=>
+        Normal(incoming) || preference is {Length:0} && outgoing.SequenceEqual(P.GilKit()) &&
+            !incoming.SequenceEqual(outgoing);
+
     internal static X.Option[] Exchange(int receiver,int donor,ushort[] incoming,ushort[] outgoing,
         Func<int,ushort[],X.Grade> grade,ushort[] preference)
     {
         if(receiver==donor || !X.Valid(incoming) || !X.Valid(outgoing) || incoming.SequenceEqual(outgoing) ||
             !grade(donor,outgoing).Gil)return [];
-        if(!Normal(incoming)){
+        if(!KeepLevelSet(preference,incoming,outgoing)){
             // Two mixed kits still use the original minimum-component rule.
             return X.Options(receiver,donor,incoming,outgoing,grade);
         }

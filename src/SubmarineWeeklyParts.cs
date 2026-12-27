@@ -93,7 +93,8 @@ public sealed partial class Plugin
             int rank=slot==receiver.Boat.Slot?receiver.Boat.Rank:donor.Boat.Rank;
             if(!CanFitWeekly(rank,parts))return default;
             var stats=FleetStats((uint)rank,parts);
-            bool training=preference!=null && slot==donor.Boat.Slot && L.Normal(parts);
+            bool training=preference!=null && slot==donor.Boat.Slot && (L.Normal(parts) ||
+                parts.SequenceEqual(receiver.Parts) && L.KeepLevelSet(preference,parts,donor.Parts));
             bool legal=training?(live?LevelReach(rank,parts):stats.Range>0 && stats.Speed>0):stats.Range>=OjMinimumRange();
             return new(legal,OjBuildStatus(rank,parts).Ready,stats.Speed);
         }

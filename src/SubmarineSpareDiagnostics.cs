@@ -1,7 +1,6 @@
 using P=EquinoxCompanion.SubmarineProgression;
 using W=EquinoxCompanion.WeeklySparePlan;
 using X=EquinoxCompanion.SubmarineExchange;
-using L=EquinoxCompanion.SubmarineLevelKits;
 
 namespace EquinoxCompanion;
 
@@ -61,7 +60,7 @@ public sealed partial class Plugin
                 foreach(var s in crew[fc])selected[s.Key]=P.GilKit();
             }
             projected.Refits[fc]=selected;
-            if(selected.Count==4 && selected.Values.Count(L.Normal)==2 &&
+            if(selected.Count==4 && selected.Values.All(X.Valid) &&
                 selected.Values.Count(set=>set.SequenceEqual(P.GilKit()))==2){
                 int mask=crew[fc].Where(s=>s.Boat.Slot is >=0 and <4 && selected[s.Key].SequenceEqual(P.GilKit()))
                     .Sum(s=>1<<s.Boat.Slot);

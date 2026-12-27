@@ -205,10 +205,16 @@ internal static class WeeklySparePlan
     internal static ushort[] ReuseForTraining(WorkshopFitSelection[] fits)
     {
         var used=new List<ushort>();
+        var kit=P.GilKit();
         foreach(var group in fits.GroupBy(f=>f.Fc)){
-            var loose=group.Where(f=>f.Target.SequenceEqual(P.GilKit()))
+            var loose=group.Where(f=>f.Target.SequenceEqual(kit))
                 .SelectMany(f=>Released(f.Fitted,f.Target)).ToList();
-            foreach(var f in group.Where(f=>SubmarineLevelKits.Normal(f.Target)))
+            // Modified parts are local refit supplies only. Never put them in
+            // the pool of ordinary temporary spares or in the frame budget.
+            if(group.Count()==4 && group.Count(f=>f.Target.SequenceEqual(kit))==2)
+                foreach(var f in group.Where(f=>X.Valid(f.Fitted) && X.Valid(f.Target)))
+                    loose.AddRange(P.Upgrades(f.Target,f.Fitted).Where(id=>id>20));
+            foreach(var f in group.Where(f=>X.Valid(f.Target) && X.Valid(f.Fitted) && !f.Target.SequenceEqual(kit)))
                 foreach(var id in P.Upgrades(f.Fitted,f.Target))
                     if(loose.Remove(id))used.Add(id);
         }
@@ -251,6 +257,41 @@ internal static class WeeklySparePlan
         var changes=fits.SelectMany(f=>P.Upgrades(f.Fitted,f.Target)).ToList();
         foreach(var id in ReuseForTraining(fits))changes.Remove(id);
         return changes.ToArray();
+    }
+
+    // A revision is offered only for an intact, single batch before crafting.
+    // Remove only normal upgrade rows whose demand disappeared. Never edit
+    // frame originals, spares, other projects or any completed copy.
+    internal static RetrievalEntry[]? RevisedUpgrades(WorkshopQueueSave queue,WorkshopFitSelection[] fits,
+        Func<ushort,uint> item)
+    {
+        if(queue.UpgradeBatches is not [var prior] || queue.Completed!=0 || queue.FrameBases!=0 ||
+            queue.PendingCollection!=0 || queue.PendingDeposit!=0 || queue.DepositInFlight!=0 ||
+            queue.ReadyToCollect!=0 || prior.Fits.Length!=fits.Length || fits.Length==0 ||
+            prior.Upgrades.Any(e=>e.Purpose!=WorkshopPurpose.Upgrade) ||
+            !queue.Items.SequenceEqual(Batch(prior.Originals,prior.Spares,prior.Upgrades)))return null;
+        var kit=P.GilKit();
+        foreach(var f in fits){
+            var before=prior.Fits.FirstOrDefault(x=>x.Fc==f.Fc && x.Slot==f.Slot);
+            if(before==null || f.Registration==0 || before.Registration!=f.Registration || before.Name!=f.Name ||
+                !before.Fitted.SequenceEqual(f.Fitted) || !X.Valid(before.Target) ||
+                before.Target.SequenceEqual(kit)!=f.Target.SequenceEqual(kit))return null;
+        }
+        var removed=Changes(prior.Fits).ToList();
+        foreach(var id in Changes(fits))if(!removed.Remove(id))return null;
+        if(removed.Count==0 || removed.Any(id=>id>20))return null;
+        var cut=removed.Select(item).ToList();
+        if(cut.Contains(0u))return null;
+        var revised=new List<RetrievalEntry>();
+        foreach(var entry in prior.Upgrades){
+            int n=entry.Quantity;
+            while(n>0 && cut.Remove(entry.ItemId))n--;
+            if(n>0)revised.Add(entry with{Quantity=n});
+        }
+        if(cut.Count!=0)return null;
+        if(queue.House.Length!=0 && !queue.Items.Take(1).SequenceEqual(Batch(prior.Originals,prior.Spares,revised.ToArray()).Take(1)))
+            return null;
+        return revised.ToArray();
     }
 
     // Earlier reviews can already own part of the same queue. Only a new

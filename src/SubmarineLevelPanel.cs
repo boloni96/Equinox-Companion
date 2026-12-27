@@ -16,7 +16,7 @@ public sealed partial class Plugin
     private string LevelKitStatus(ushort[] set,ushort[] fitted)
     {
         if(L.Automatic(set))return "Auto · EXP/day · "+P.Code(fitted);
-        if(set.Length==0)return L.Normal(fitted)?"Level · keep "+P.Code(fitted):"Level · keep current parts";
+        if(set.Length==0)return "Level · keep "+P.Code(fitted);
         if(set.SequenceEqual(fitted))return "Level · "+P.Code(set)+" fitted";
         return "Level · "+P.Code(set)+(config.AutoFitSubmarineUpgrades?" on return":" · auto-fit off");
     }
@@ -80,20 +80,20 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(config.PendingVoyageExchanges.ContainsKey(fc));
         try{
             ushort[]? set=LevelPreference(fc);
-            string label=set==null?"Off · original swaps":L.Automatic(set)?"Automatic · Best by job":set.Length==0?"Keep normal sets":P.Code(set)+" · normal";
+            string label=set==null?"Off · original swaps":L.Automatic(set)?"Automatic · Best by job":set.Length==0?"Keep leveling sets":P.Code(set)+" · normal";
             ImGui.SetNextItemWidth(ImGui.GetFontSize()*15);
             if(ImGui.BeginCombo("2+2 leveling parts",label)){
                 if(ImGui.Selectable("Automatic · Best by job",L.Automatic(set)))SetLevelKit(fc,L.ByJob());
                 if(ImGui.Selectable("Off · original swaps",set==null))SetLevelKit(fc,null);
-                if(ImGui.Selectable("Keep normal sets",set?.Length==0))SetLevelKit(fc,[]);
+                if(ImGui.Selectable("Keep leveling sets",set?.Length==0))SetLevelKit(fc,[]);
                 if(ImGui.Selectable("CSUU · reuse SSSU stern and bridge",set?.SequenceEqual(L.ReuseBridge())==true))SetLevelKit(fc,L.ReuseBridge());
                 if(ImGui.Selectable("CSUW · balanced",set?.SequenceEqual(L.Balanced())==true))SetLevelKit(fc,L.Balanced());
                 ImGui.EndCombo();
             }
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("Keep moves the complete normal set to the new leveler. A chosen kit also checks for missing parts in bags and eligible FC chest tabs. Gil orders and saved refits stay saved. Capped subs leave the leveling pair.");
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Keep moves the leveling set with its job, including modified parts reused from a workshop refit. A chosen kit also checks bags and eligible FC chest tabs. Gil orders and saved refits stay saved. Capped subs leave the leveling pair.");
             if(L.Automatic(set))DrawJobComparison(fc,crew);
             else if(set!=null){
-                ImGui.TextWrapped(set.Length==0?"Keep equipped parts while leveling. On a shift, trade normal and gil sets using temporary spares.":
+                ImGui.TextWrapped(set.Length==0?"Keep equipped parts while leveling. On a shift, trade leveling and gil sets using temporary spares.":
                     P.Code(set)+" follows the leveling jobs. "+(config.AutoFitSubmarineUpgrades?
                     "Checks complete sets in bags"+(config.RestockSubmarinesFromChest?" and the FC chest.":"."):
                     "Enable auto-fit for loose parts."));
