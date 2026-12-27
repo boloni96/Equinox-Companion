@@ -129,11 +129,11 @@ internal static class SubmarineKits
         if(goals.Count==0 || missing.Count>0)return false;
         var touched=new List<uint>();
         while(ChestTransferPlanner.Withdraw(stock,bags,goals,RetrievalQuality.NqOnly) is {} move){
-            var from=move.Source;
-            var to=move.Destination;
-            stock[Array.IndexOf(stock,from)]=from with{Quantity=from.Quantity-move.Quantity};
-            bags[Array.IndexOf(bags,to)]=to with{Item=from.Item,Hq=false,Limit=from.Limit,Quantity=to.Quantity+move.Quantity};
-            touched.Add(from.Container);
+            var source=move.Source;
+            var destination=move.Destination;
+            stock[Array.IndexOf(stock,source)]=source with{Quantity=source.Quantity-move.Quantity};
+            bags[Array.IndexOf(bags,destination)]=destination with{Item=source.Item,Hq=false,Limit=source.Limit,Quantity=destination.Quantity+move.Quantity};
+            touched.Add(source.Container);
         }
         pages=touched.Distinct().ToArray();
         return goals.All(g=>Held(g.Key)>=g.Value);
