@@ -78,13 +78,21 @@ internal static class SubmarineMilestones
         internal bool UnknownReturn;
     }
 
-    private sealed class Ship(Entry e,long now)
+    // The rank preview stops at cap. An income run continues through a fixed
+    // horizon, including max-rank vessels. Record each collection once, before
+    // EXP, refits or waiting for another vessel can change the next dispatch.
+    internal sealed record Landing(int Index,long At,Trip Voyage,ushort[] Parts,int Rank,int NextRank);
+    internal sealed record Schedule(long Until,long[] Delay,Action<Landing> Collected);
+    private sealed class Ship(Entry e,long now,int index,long delay)
     {
         internal readonly Row Result=new(e);
         internal P.Boat Boat=e.Boat;
         internal ushort[] Parts=e.Parts;
         internal long XP=e.Experience??0;
-        internal long Time=Math.Max(now,e.Return);
+        internal readonly int Index=index;
+        internal readonly long Delay=delay;
+        internal uint[] Last=e.Route;
+        internal long Time=e.Return>0?Math.Max(now,e.Return+delay):now;
         internal Trip? Sailing=e.Return>0?new(e.Route,0,"",0):null;
         internal long Checked=-1;
         internal void Stop(string reason){Result.Problem=reason;Time=long.MaxValue;}
@@ -92,10 +100,10 @@ internal static class SubmarineMilestones
             Result.Initial.FixedAt>0 && Boat.Rank>=Result.Initial.FixedAt);
     }
 
-    internal static Row[] Project(Input data,CancellationToken token=default)
+    internal static Row[] Project(Input data,CancellationToken token=default,Schedule? schedule=null)
     {
         var cap=data.Levels.Length-1;
-        var ships=data.Crew.Select(e=>new Ship(e,data.Now)).ToArray();
+        var ships=data.Crew.Select((e,i)=>new Ship(e,data.Now,i,schedule?.Delay[i]??0)).ToArray();
         var known=data.Open.ToHashSet();
         var all=data.Chart.Sites.ToDictionary(s=>s.Id);
         bool Open(byte id)=>known.Contains(id);
@@ -104,6 +112,7 @@ internal static class SubmarineMilestones
         var strategy=data.Strategy;
         var stock=data.Stock;
         long firstWeek=strategy?.WeekIndex(data.Now)??0;
+        long fitThrough=firstWeek+1;
         bool slots=ships.All(s=>s.Boat.Slot is >=0 and <=3 && s.Boat.Registration!=0) &&
             ships.Select(s=>s.Boat.Slot).Distinct().Count()==ships.Length;
         bool Enabled(Ship s)=>P.Enabled(s.Boat) && s.Boat.Rank>0 && s.Boat.Rank<=cap && X.Valid(s.Parts);
@@ -130,7 +139,7 @@ internal static class SubmarineMilestones
         }
         Trip? Select(Ship s,string mode){
             var entry=s.Result.Initial;
-            var saved=mode=="Redeploy"?entry.Route:entry.Saved;
+            var saved=mode=="Redeploy"?s.Last:entry.Saved;
             var key=(s.Boat.Rank,P.Code(s.Parts),mode,string.Join(",",saved));
             if(!routes.TryGetValue(key,out var trip))
                 routes[key]=trip=A.EstimateTrip(Chart(mode=="Level up + unlock"?s.Boat.Rank:0),
@@ -139,8 +148,11 @@ internal static class SubmarineMilestones
         }
         void Arrive(Ship s,long when){
             var row=s.Result;
-            if(s.Sailing is {} voyage){
+            var inbound=s.Sailing;
+            int departed=s.Boat.Rank;
+            if(inbound is {} voyage){
                 s.Sailing=null;
+                if(schedule!=null)s.Last=voyage.Points;
                 long xp=Reward(voyage.Points);
                 if(voyage.Seconds==0){row.Incoming=xp;row.UnknownReturn=xp==0;}
                 if(xp>0){
@@ -163,12 +175,29 @@ internal static class SubmarineMilestones
                 s.XP-=cost;
                 s.Boat=s.Boat with{Rank=s.Boat.Rank+1};
                 if(s.Boat.Rank==P.Start)row.To77=when;
+                // A formerly unusable part may be on hand long before this
+                // submarine can equip it. Revisit both shifts at that rank.
+                if(schedule!=null && strategy is {Weekly:true} choice && stock!=null &&
+                    (s.Boat.Rank==P.Start || s.Boat.Rank==cap ||
+                    data.Chart.Parts.Any(p=>p.Id>0 && p.Rank==s.Boat.Rank && stock.Free(p.Id)>0))){
+                    fitThrough=choice.WeekIndex(when)+1;
+                    s.Checked=-1;
+                }
             }
+            if(inbound!=null && schedule!=null)
+                schedule.Collected(new(s.Index,when,inbound,s.Parts,departed,s.Boat.Rank));
             if(s.Boat.Rank>=cap)row.ToCap??=when;
             if(!P.Enabled(s.Boat))s.Stop("Voyages off");
             else if(!X.Valid(s.Parts))s.Stop("Check fitted parts in the workshop");
         }
         foreach(var s in ships){
+            if(schedule!=null){
+                if(!P.Enabled(s.Boat)){s.Stop("Voyages off");continue;}
+                if(s.Boat.Rank<1 || s.Boat.Rank>cap || data.Levels[s.Boat.Rank].Rank!=s.Boat.Rank){
+                    s.Stop("Rank unknown");continue;
+                }
+                if(s.Result.Initial.Return<0){s.Stop("Return unknown");continue;}
+            }
             if(s.Boat.Rank>=P.Start)s.Result.To77=data.Now;
             if(s.Boat.Rank>=cap){
                 s.Result.ToCap=data.Now;
@@ -182,7 +211,7 @@ internal static class SubmarineMilestones
                 s.Boat=s.Boat with{Fit=s.Boat.Rank>=P.Start && Select(s,P.OJ)!=null};
         }
         P.Boat[] Fleet()=>ships.Select(s=>s.Boat).ToArray();
-        long horizon=data.Now+5L*365*86400;
+        long horizon=schedule!=null?schedule.Until-1:data.Now+5L*365*86400;
         for(int cycle=0;cycle<16000 && ships.Length>0;cycle++){
             token.ThrowIfCancellationRequested();
             long when=ships.Min(s=>s.Time);
@@ -195,9 +224,9 @@ internal static class SubmarineMilestones
                 settings=L.Anchor(settings,fleet,cap,data.Preference,i=>At(i).Parts,when);
                 strategy=settings;
                 long week=settings.WeekIndex(when);
-                // Preview the first decision in each of the two displayed shifts.
-                // No speculative refits or future purchases beyond that window.
-                if(stock!=null && week-firstWeek<=1 && L.Automatic(data.Preference) &&
+                // Preview both shifts when fittings become available. Later
+                // weeks still resolve the role and route on every departure.
+                if(stock!=null && week<=fitThrough && L.Automatic(data.Preference) &&
                     ships.All(s=>Enabled(s) || !P.Enabled(s.Boat)) &&
                     (stock.Loose?P.JobShift(fleet,settings,cap,when):P.PartShift(fleet,settings,cap,when)) is {} shift){
                     int leader=ships.Where(s=>(shift.Mask&(1<<s.Boat.Slot))==0)
@@ -254,7 +283,7 @@ internal static class SubmarineMilestones
             var rotation=P.PlanFleet(Fleet(),strategy,cap,when);
             foreach(var s in ships.Where(s=>s.Time==when)){
                 var row=s.Result;
-                if(s.Boat.Rank>=cap){s.Time=long.MaxValue;continue;}
+                if(schedule==null && s.Boat.Rank>=cap){s.Time=long.MaxValue;continue;}
                 string mode=rotation.Order(s.Boat);
                 var trip=Select(s,mode);
                 if(trip==null || trip.Seconds<=0 || Reward(trip.Points)==0){
@@ -267,10 +296,13 @@ internal static class SubmarineMilestones
                 else if(mode is P.OJ or P.Best)row.Farming++;
                 else row.Other++;
                 s.Sailing=trip;
-                s.Time=when+trip.Seconds;
+                s.Time=when+trip.Seconds+s.Delay;
             }
         }
-        foreach(var s in ships.Where(s=>s.Time!=long.MaxValue))s.Stop("Beyond the five-year estimate");
+        foreach(var s in ships.Where(s=>s.Time!=long.MaxValue)){
+            if(schedule==null)s.Stop("Beyond the five-year estimate");
+            else if(s.Time<=horizon)s.Stop("Simulation limit reached");
+        }
         return ships.Select(s=>s.Result).ToArray();
     }
 

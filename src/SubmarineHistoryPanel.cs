@@ -61,16 +61,25 @@ public sealed partial class Plugin
     private void DrawVoyageReturns(SubmarineForecast.Report report)
     {
         var all=report.Returns;
+        if(incomeOpen){
+            if(ImGui.SmallButton("Back to returns")){incomeOpen=false;StopIncome();return;}
+            SameLineIfFits(165);
+            ImGui.TextDisabled("Forecast · NPC gil");
+        }else{
+            if(ImGui.SmallButton("Forecast · week / month / year")){incomeOpen=true;StopIncome();return;}
+        }
+        var current=incomeOpen?incomeState?.Ready?.Ships??Array.Empty<SubmarineIncome.Vessel>():Array.Empty<SubmarineIncome.Vessel>();
         var today=DateOnly.FromDateTime(DateTime.Now);
         float em=ImGui.GetFontSize();
-        if(StockCombo("##haul-person","All people",ref haulPerson,all.Select(r=>r.Person),em*8))haulOffset=0;
+        if(StockCombo("##haul-person","All people",ref haulPerson,all.Select(r=>r.Person).Concat(current.Select(r=>r.Company.Person)),em*8))haulOffset=0;
         SameLineIfFits(em*8);
-        if(StockCombo("##haul-world","All worlds",ref haulWorld,all.Select(r=>r.World),em*8))haulOffset=0;
+        if(StockCombo("##haul-world","All worlds",ref haulWorld,all.Select(r=>r.World).Concat(current.Select(r=>r.Company.World)),em*8))haulOffset=0;
         SameLineIfFits(em*12+ButtonWidth("Reset"));
         ImGui.SetNextItemWidth(Math.Max(em*10,ImGui.GetContentRegionAvail().X-ButtonWidth("Reset")-ImGui.GetStyle().ItemSpacing.X));
-        ImGui.InputTextWithHint("##haul-query","FC, sub or collector",ref haulQuery,96);
+        ImGui.InputTextWithHint("##haul-query",incomeOpen?"FC, sub or operator":"FC, sub or collector",ref haulQuery,96);
         SameLineIfFits(ButtonWidth("Reset"));
         if(ImGui.Button("Reset")){haulPerson=haulWorld=haulQuery="";haulOffset=haulGroup=0;haulUnit=1;haulOlder=true;}
+        if(incomeOpen){DrawIncome(report);return;}
         var view=FilterHauls(all,today);
         if(ImGui.BeginTable("haul-periods",3,ImGuiTableFlags.SizingStretchSame|ImGuiTableFlags.BordersInnerV)){
             string[] labels=["Today","This week","This month"];

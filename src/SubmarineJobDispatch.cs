@@ -13,6 +13,7 @@ public sealed partial class Plugin
     private sealed class JobRun
     {
         public int Checked;
+        public readonly SubmarineJobSpares.PartCheck Parts=new();
         public bool Scanned;
         public uint ChestSpares;
         public ChestStack[]? Available;
@@ -137,6 +138,11 @@ public sealed partial class Plugin
         var stock=JobBagStock(jobs.ChestSpares);
         int room=FrameBags().Count(r=>r.Item==0);
         string key=stamp+"|"+home+"|"+room;
+        if(!jobs.Scanned && config.RestockSubmarinesFromChest && jobs.Parts.JustChecked(now)){
+            jobs.Scanned=true;
+            jobs.Available=[];
+            LogVoyage("",$"2+2 · Reused this run’s FC check · no parts on {jobs.Parts.Read} readable tab(s)");
+        }
         if(!jobs.Scanned && config.RestockSubmarinesFromChest){
             jobs.Scanned=true;
             var pairs=DispatchJobs(run,crew,settings,target,stock).Where(q=>(JobPairMask(q)&home)!=0).ToArray();
@@ -144,6 +150,7 @@ public sealed partial class Plugin
             run.RestockGoals=[];
             run.Step=FleetStep.Restock;run.Deadline=now.AddMinutes(5);
             fleetMessage="2+2 · Checking FC chest for available parts";
+            LogVoyage("",fleetMessage+" · compare gil/day and EXP/day");
             return true;
         }
         if(jobs.Search==null || jobs.Key!=key || jobs.Request==null || !stock.SameBags(jobs.Request.Items)){

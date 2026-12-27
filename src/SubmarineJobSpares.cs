@@ -9,6 +9,29 @@ internal static class SubmarineJobSpares
 {
     internal static uint Flag(ushort id) => id is >= 1 and <= 20 ? 1u << id : 0;
 
+    // Scoped to one operator's workshop run. A finished, empty parts search
+    // can avoid another speculative visit. It never authorizes a withdrawal.
+    internal sealed class PartCheck
+    {
+        private DateTimeOffset? emptyAt;
+        internal int Read { get; private set; }
+        internal void Finish(DateTimeOffset now, int read, IEnumerable<uint> seen, Func<ushort,uint> item)
+        {
+            emptyAt = null;
+            Read = read;
+            if (read <= 0) return;
+            var found = seen.ToHashSet();
+            for (ushort id = 1; id <= 40; id++)
+            {
+                uint key = item(id);
+                if (key == 0 || found.Contains(key)) return;
+            }
+            emptyAt = now;
+        }
+        internal bool JustChecked(DateTimeOffset now) => emptyAt is {} at &&
+            now >= at && now - at < TimeSpan.FromSeconds(60);
+    }
+
     internal static A.Stock Inventory(int[] held, int[] committed, uint local, bool loose)
     {
         var free = new int[41];

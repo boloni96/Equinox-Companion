@@ -121,6 +121,7 @@ public sealed partial class Plugin
             voyageSampleKey=null;profitFleet=null;profitDiscovery=-1;
             ResetStock();stockItem=0;profitSelected="";
             haulPerson=haulWorld=haulQuery="";haulOffset=0;
+            StopIncome();
             StopWorldPrices();
         }
         var view=GetFleetView();

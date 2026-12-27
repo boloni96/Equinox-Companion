@@ -15,6 +15,7 @@ public sealed partial class Plugin
     {
         public readonly UpgradeNeed[] Needs=needs;
         public readonly List<ChestStack> Stock=[];
+        public int Read;
         public bool Scanning=true;
         public JobChest? Jobs;
         public string? SpareStamp;
@@ -131,7 +132,7 @@ public sealed partial class Plugin
             step(FleetStep.RotateParts,sub.Name+" · "+message);
             return true;
         }
-        if(config.RestockSubmarinesFromChest){
+        if(config.RestockSubmarinesFromChest && !run.Jobs.Parts.JustChecked(now)){
             var scan=ordered.Where(n=>!run.UpgradeScanned.Contains(n.Sub.Name)).ToArray();
             if(scan.Length>0){
                 if(!EventExchangeHasSpace(scan.Sum(n=>n.Moves.Count(m=>WeeklyHeld(m.To)<1))) &&
@@ -183,6 +184,7 @@ public sealed partial class Plugin
             CurrentSharedCharacter()?.FcId!=run.Fc || Player.ContentId!=run.Owner){
             StopChest("Upgrade check cancelled · inventory or FC changed.");return;
         }
+        run.Jobs.Parts.Finish(now,visit.Read,visit.Stock.Select(s=>s.Item),WeeklyItem);
         if(visit.SpareStamp!=null)run.Jobs.Available=visit.Stock.ToArray();
         if(visit.SpareStamp!=null){StopChest("2+2 · Checked accessible FC chest tabs for spares.");return;}
         if(visit.Jobs is {} jobs){StartJobShopping(run,visit,jobs,now);return;}

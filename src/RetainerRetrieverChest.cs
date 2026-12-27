@@ -203,10 +203,11 @@ public sealed partial class Plugin
             }
             if(fleetChestTransfer && chestMode==0 && fleetRun?.RegistrationTrip is {Scanning:true} pickup){
                 pickup.Read++;
-                pickup.Stock.AddRange(chest.Where(s=>s.Quantity>0 && !s.Hq && SubmarineKits.Items.Contains(s.Item)));
+                pickup.Stock.AddRange(chest.Where(s=>s.Item>0 && s.Quantity>0));
                 AdvanceChestPage(now);return;
             }
             if(fleetChestTransfer && chestMode==0 && fleetRun?.Upgrades is {Scanning:true} scan){
+                scan.Read++;
                 scan.Stock.AddRange(chest.Where(s=>s.Item>0 && s.Quantity>0));
                 AdvanceChestPage(now);
                 return;

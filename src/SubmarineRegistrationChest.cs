@@ -59,10 +59,11 @@ public sealed partial class Plugin
         if(!RegistrationPickupAllowed(run) || !FleetBagsLoaded()){
             StopChest("Registration changed · no withdrawal");return;
         }
+        run.Jobs.Parts.Finish(now,pickup.Read,pickup.Stock.Select(s=>s.Item),WeeklyItem);
         if(pickup.Read==0){StopChest("No accessible registration tabs finished loading");return;}
         var bags=FrameBags();
         var goals=K.RegistrationGoals(pickup.Cost);
-        if(!pickup.Stock.Any(s=>s.Item==K.Shark) && CanReuseRegistrationBridge(run,pickup.Cost,now))
+        if(!pickup.Stock.Any(s=>!s.Hq && s.Item==K.Shark) && CanReuseRegistrationBridge(run,pickup.Cost,now))
             goals=K.RegistrationGoals(pickup.Cost,true);
         if(!K.CanCollect(goals,pickup.Stock,bags,out var pages,out var missing)){
             StopChest(missing.Count==0?"Not enough bag space for the full registration kit":

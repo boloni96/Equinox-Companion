@@ -94,7 +94,8 @@ public sealed partial class Plugin
         return bags with{Room=room,Spares=offers,LocalSpares=local};
     }
 
-    private F.Input CaptureRanks(FleetView view,string fc,RosterSub[] crew,P.Choice? choice,long now,out string label)
+    private sealed record RankTables(B.Level[] Levels,long[] Costs,A.Chart Chart);
+    private RankTables CaptureRankTables()
     {
         int cap=CurrentSubCap();
         var levels=new B.Level[cap+1];
@@ -110,6 +111,13 @@ public sealed partial class Plugin
             .Where(s=>s.StartingPoint || s.RowId is >0 and <=255 && s.ExpReward>0)
             .Select(s=>new A.Site(s.RowId,s.Map.RowId,new(s.X,s.Y,s.Z),s.SurveyDistance,s.SurveyDurationmin,
                 s.RankReq,s.StartingPoint?0:s.ExpReward)).ToArray();
+        return new(levels,costs,new(parts,sites,routes));
+    }
+
+    private F.Input CaptureRanks(FleetView view,string fc,RosterSub[] crew,P.Choice? choice,long now,out string label,
+        RankTables? shared=null)
+    {
+        var tables=shared??CaptureRankTables();
         var entries=crew.Select(sub=>{
             var b=sub.Boat;
             var live=sub.Observed;
@@ -117,7 +125,7 @@ public sealed partial class Plugin
                 live.Route.Where(id=>id>0).Select(id=>(uint)id).ToArray():Array.Empty<uint>();
             if(path.Length==0 && sub.Saved is {} cached && cached.ReturnTime==sub.Row.Return && cached.Rank==b.Rank)
                 path=cached.Route.Where(id=>id>0).Select(id=>(uint)id).ToArray();
-            return new F.Entry(b,sub.Parts.ToArray(),sub.Row.Return,path,StartingExp(sub,costs.ElementAtOrDefault(b.Rank)),
+            return new F.Entry(b,sub.Parts.ToArray(),sub.Row.Return,path,StartingExp(sub,tables.Costs.ElementAtOrDefault(b.Rank)),
                 ResolveVoyagePlan(b.Mode).ToArray(),WorkshopTarget(fc,b)?.Rank??0);
         }).ToArray();
         var open=V.ForecastSectors([],crew[0].Sectors).Select(i=>(int)i).ToArray();
@@ -134,7 +142,7 @@ public sealed partial class Plugin
             else stock=RankPreviewStock(view,fc,DateTimeOffset.FromUnixTimeSeconds(now),out label);
         }
         if(crew[0].Sectors.Count==0)label+=" · starting sectors assumed";
-        return new(now,levels,costs,new(parts,sites,routes),open,target,choice,preference?.ToArray(),entries,stock);
+        return new(now,tables.Levels,tables.Costs,tables.Chart,open,target,choice,preference?.ToArray(),entries,stock);
     }
 
     private F.Row[]? DrawRankSummary(FleetView view,string fc,RosterSub[] crew,P.Choice? choice,long now)
