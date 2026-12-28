@@ -10,7 +10,7 @@ public sealed partial class Plugin
         internal readonly int Cost=cost;
         internal readonly List<ChestStack> Stock=[];
         internal bool Scanning=true;
-        internal int Mask=-1,Read;
+        internal int Mask=-1,Read,Expected;
         internal DateTimeOffset Changed;
 
         // The access bits can still be zero on the first frame of an open chest.
@@ -29,16 +29,30 @@ public sealed partial class Plugin
 
     // Called only after the live registration offer matched the workshop's count.
     // The game may disable the entry until the supplies are actually in bags.
-    private bool BeginRegistrationPickup(FleetRun run,int cost,DateTimeOffset now)
+    private bool BeginRegistrationPickup(FleetRun run,int cost,DateTimeOffset now,out string? skipped)
     {
+        skipped=null;
         if(!RegistrationPickupAllowed(run) || run.Depositing || run.SpareTrip!=null ||
             run.Upgrades!=null || !run.RegistrationChestChecks.Add(cost))return false;
+        var known=KnownUpgradeParts(run,now);
+        if(known!=null)
+        {
+            if(known.Mask==0){skipped="No FC chest withdrawal access · no trip";return false;}
+            var missing=known.RegistrationShortage(cost,CanReuseRegistrationBridge(run,cost,now),
+                item=>RetrievalHeld(item,RetrievalQuality.NqOnly),fleetPartItems.Value);
+            if(missing.Count>0)
+            {
+                skipped=$"No trip · slot {(cost+1)/2} · bags and {known.Tabs} saved FC tab(s) short · "+
+                    string.Join(", ",missing.Select(e=>e.Key==K.Credit?$"{e.Value} Dive Credit(s)":KitPart(e.Key)));
+                return false;
+            }
+        }
         run.RegistrationTrip=new(cost);
         run.RestockGoals=K.RegistrationGoals(cost);
         run.Step=FleetStep.Restock;
         run.Deadline=now.AddMinutes(5);
         fleetMessage=$"Checking FC chest · registration slot {(cost+1)/2} · SSSS + {cost} Dive Credit(s)";
-        LogVoyage("",fleetMessage);
+        LogVoyage("",fleetMessage+(known==null?" · stock or access needs verification":" · verifying possible pickup"));
         return true;
     }
 
@@ -88,7 +102,8 @@ public sealed partial class Plugin
             (MissingRegistrationSupplies(pickup.Cost)==null || CanSupplyUpgrade(pickup.Cost));
         if(!ready)run.RegistrationBlocked=true;
         var label=ready?"Registration kit verified":"Skipped registration";
-        LogVoyage("",$"{label} · slot {(pickup.Cost+1)/2} · FC chest · {pickup.Read}/5 tabs read · {reason}");
+        string coverage=pickup.Expected>0?$"{pickup.Read}/{pickup.Expected} accessible tabs read":"No accessible tabs read";
+        LogVoyage("",$"{label} · slot {(pickup.Cost+1)/2} · FC chest · {coverage} · {reason}");
         run.Step=FleetStep.Panel;run.Deadline=now.AddSeconds(50);
         fleetNext=now.AddSeconds(1);
         fleetMessage="Returning to the voyage control panel";

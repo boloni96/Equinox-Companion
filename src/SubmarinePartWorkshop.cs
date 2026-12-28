@@ -275,7 +275,6 @@ public sealed partial class Plugin
             if(upgradeSpares!=null)ProtectWeeklySpares(upgradeSpares);
             else SaveConfiguration();
             if(add==4){
-                queue.AutoFrames=true;SaveConfiguration();
                 partReview=null;ImGui.CloseCurrentPopup();StartWorkshop(true);return;
             }
             workshopView=2;workshopMaterialView=0;
@@ -467,8 +466,13 @@ public sealed partial class Plugin
                     $"Queue all missing ({review.All.Sum(e=>e.Quantity)})":"Save plan for existing queue",new Vector2(width,0)))
                     ReviewOrAdd(queue,subs,2);
                 if(ImGui.IsItemHovered())ImGui.SetTooltip("Add missing originals, swap spares and finished upgrades together. Keeps your existing queue. Fitting is assigned separately.");
-                if((hasNew || WorkshopPolicy.Next(queue)!=null) && ImGui.Button(hasNew?"Queue all + run full queue with automatic frames":"Run full queue with automatic frames"))ReviewOrAdd(queue,subs,4);
-                if(ImGui.IsItemHovered())ImGui.SetTooltip("Runs the entire queue. Checks bags, retainers and accessible FC chest tabs before exchanging loose originals.");
+                if(hasNew || WorkshopPolicy.Next(queue)!=null){
+                    var runLabel=hasNew?"Queue all + run full queue":"Run full queue";
+                    if(ImGui.Button(runLabel+(queue.AutoFrames?" · automatic frames on":" · automatic frames off")))ReviewOrAdd(queue,subs,4);
+                    if(ImGui.IsItemHovered())ImGui.SetTooltip(queue.AutoFrames?
+                        "Checks bags, retainers and accessible FC chest tabs before exchanging loose originals.":
+                        "Automatic frames is off for this character. Supply any required frames or enable Automatic frames in the workshop.");
+                }
             }
             ImGui.EndDisabled();
             ImGui.EndDisabled();

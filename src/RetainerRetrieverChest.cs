@@ -268,7 +268,7 @@ public sealed partial class Plugin
             if(chestPending is {} pending){
                 var all=chest.Concat(bags).Concat(destination).ToArray();var src=all.FirstOrDefault(s=>s.Container==pending.Source.Container&&s.Slot==pending.Source.Slot);var dst=all.FirstOrDefault(s=>s.Container==pending.Destination.Container&&s.Slot==pending.Destination.Slot);
                 if(src==null||dst==null||!ChestTransferPlanner.Confirmed(pending,src,dst)){if(now>chestDeadline)StopChest("Stopped: transfer was not confirmed. No automatic retry.");return;}
-                if(fleetPartItems.Value.ContainsKey(pending.Source.Item))RememberTransferPage(page,chest,now);
+                if(pending.Source.Item==SubmarineKits.Credit || fleetPartItems.Value.ContainsKey(pending.Source.Item))RememberTransferPage(page,chest,now);
                 if(fleetChestTransfer && fleetRun is {Removed.Pending:not null} sharing){
                     if(!sharing.Removed.Confirm(pending,src,dst)){
                         StopChest("Stopped · check the replaced part in the FC chest.");return;

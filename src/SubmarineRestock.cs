@@ -6,20 +6,20 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private unsafe (int Fuel,int Kits,int Count,bool Collect) FleetRoundCost(FleetRun run,DateTimeOffset now,bool arrival=false)
+    private unsafe (int Fuel,int Kits,int Count,bool Collect) FleetRoundCost(FleetRun run,DateTimeOffset now)
     {
         var workshop=HousingManager.Instance()->WorkshopTerritory;
         var costs=new List<(int Fuel,int[] Parts)>();
         var definitions=DataManager.GetExcelSheet<SubmarinePart>();
         var sectors=DataManager.GetExcelSheet<SubmarineExploration>();
-        bool collect=false, loaded=false;
+        bool collect=false;
         void Include(string name,long returns,uint rank,ushort[] parts,uint[] previous)
         {
             if(!InFleetRound(run,name,returns,now))return;
             if(returns<0 || returns>now.ToUnixTimeSeconds() || string.IsNullOrWhiteSpace(name) ||
                run.Only!=null && name!=run.Only || run.Attempted.Contains(name) && name!=run.Vessel)return;
             var savedOrder=Order(run.Fc,name);
-            var mode=loaded?LiveHandoff(run.Fc,name,savedOrder):RecordedOrder(run.Fc,name,savedOrder);
+            var mode=LiveHandoff(run.Fc,name,savedOrder);
             if(mode=="Off")return;
             collect |= SubmarineVoyagePolicy.PendingReport(returns,now.ToUnixTimeSeconds(),run.Collected.Contains(name));
             var kits=parts.Select(id=>id!=0 && definitions.TryGetRow(id,out var part)?(int)part.RepairMaterials:0).ToArray();
@@ -38,27 +38,9 @@ public sealed partial class Plugin
         foreach(ref var vessel in workshop->Submersible.Data)
         {
             if(vessel.RegisterTime==0 || string.IsNullOrWhiteSpace(vessel.NameString))continue;
-            loaded=true;
             Include(vessel.NameString,vessel.ReturnTime,vessel.RankId,
                 [vessel.HullId,vessel.SternId,vessel.BowId,vessel.BridgeId],
                 vessel.CurrentExplorationPoints.ToArray().Where(id=>id>0).Select(id=>(uint)id).ToArray());
-        }
-        // A cold workshop may have no roster until the first panel interaction.
-        // Use a measured FC snapshot for preparation only. Dispatch always reads live data.
-        var index=arrival && !loaded ? GetFleetView()?.Index : null;
-        if(arrival && !loaded && (index?.Direct.GetValueOrDefault(run.Fc) ??
-           config.SharedRoster?.Voyages?.Where(v=>v.FcId==run.Fc).MaxBy(v=>v.At)) is {} saved && now-saved.At<TimeSpan.FromDays(7))
-        {
-            foreach(var sub in saved.Submarines)
-            {
-                if(sub.RegisterTime==0 || sub.Parts is not {Length:4} || sub.Route==null || sub.Rank<0)return default;
-                var timer=sub.ReturnTime;
-                if(index?.CompanyCaches.GetValueOrDefault(run.Fc) is {} cache && cache.ImportedAt>saved.At &&
-                   cache.Data.Submarines.FirstOrDefault(x=>x.Name==sub.Name) is {} newer && newer.ReturnTime>now.ToUnixTimeSeconds())
-                    timer=newer.ReturnTime;
-                Include(sub.Name,timer,(uint)sub.Rank,sub.Parts,sub.Route.Where(id=>id>0).Select(id=>(uint)id).ToArray());
-            }
-            if(costs.Count>0 && !collect)LogVoyage("", "Preparing supplies from recorded FC fleet before opening the panel");
         }
         var goals=SubmarineVoyagePolicy.RoundSupplyGoals(costs,config.SubmarineFuelReserve,config.SubmarineRepairReserve);
         return (goals.Fuel,goals.Kits,costs.Count,collect);
@@ -73,7 +55,7 @@ public sealed partial class Plugin
     private bool BeginFleetRestock(FleetRun run, DateTimeOffset now, uint item = 0, int needed = 0)
     {
         if(item!=0 && (!config.RestockSubmarinesFromChest || run.RestockUnavailable.Contains(item) || RetrievalHeld(item)>=needed))return false;
-        var round=FleetRoundCost(run,now,run.Step==FleetStep.Workshop);
+        var round=FleetRoundCost(run,now);
         if(item==0 && round.Count==0)return false;
         run.RestockGoals.Clear();
         void Add(uint id, int reserve)
@@ -204,10 +186,14 @@ public sealed partial class Plugin
         if (SellerAddon("FreeCompanyChest") != null)
         {
             retrievalError = "";
-            var pages=run.SpareTrip?.Remaining.Select(l=>l.Page).Distinct().ToArray()??[20000u,20001u,20002u,20003u,20004u];
+            // Returns keep the exact loan pages. Other fleet work only visits
+            // unlocked tabs. The chest still checks each live permission.
+            int tabs=FleetScanTabs(run,now);
+            var pages=run.SpareTrip?.Remaining.Select(l=>l.Page).Distinct().ToArray()??
+                Enumerable.Range(20000,tabs).Select(i=>(uint)i).ToArray();
             if(run.RegistrationTrip is {} pickup){
                 int mask=0;
-                for(int i=0;i<5;i++)if(ChestAccess(20000u+(uint)i)==3)mask|=1<<i;
+                for(int i=0;i<tabs;i++)if(ChestAccess(20000u+(uint)i)==3)mask|=1<<i;
                 if(!pickup.Ready(mask,now)){fleetMessage="Checking FC chest withdrawal rights";return;}
                 if(mask==0){FinishFleetRestock(run,now,"No FC tab with confirmed withdrawal access");return;}
             }
@@ -216,6 +202,7 @@ public sealed partial class Plugin
             }
             StartChest(run.Depositing || run.SpareTrip is {Returning:true}?4:0, explicitGoals:run.RestockGoals, explicitPages:pages, explicitQuality:run.Depositing?run.DepositQuality:run.RegistrationTrip!=null?RetrievalQuality.NqOnly:RetrievalQuality.Any);
             if (!chestRunning) { FinishFleetRestock(run, now, retrievalError); return; }
+            if(run.RegistrationTrip is {} started)started.Expected=chestPages.Length;
             fleetChestTransfer = run.RestockOpened = run.RestockStarted = true;
             return;
         }

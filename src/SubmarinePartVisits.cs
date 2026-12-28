@@ -10,6 +10,24 @@ internal static class SubmarinePartVisits
 {
     internal sealed record Survey(int Mask,int[] Counts,DateTimeOffset Oldest)
     {
+        internal int? DiveCredits {get;init;}
+
+        // A negative result only suppresses a trip. A possible kit must still
+        // pass the in-game offer, space, bridge and live slot checks.
+        internal Dictionary<uint,int> RegistrationShortage(int cost,bool reuseBridge,
+            Func<uint,int> held,IReadOnlyDictionary<uint,ushort> ids)
+        {
+            var missing=new Dictionary<uint,int>();
+            foreach(var (item,goal) in SubmarineKits.RegistrationGoals(cost,reuseBridge)){
+                int? available=item==SubmarineKits.Credit?DiveCredits:
+                    ids.TryGetValue(item,out var id)?Counts[id]:null;
+                if(available is not int stock)continue;
+                int shortfall=goal-held(item)-stock;
+                if(shortfall>0)missing[item]=shortfall;
+            }
+            return missing;
+        }
+
         internal int Tabs=>System.Numerics.BitOperations.PopCount((uint)Mask);
         internal bool Empty=>!Counts.Any(n=>n>0);
         internal bool Same(Survey? other)=>other!=null && Mask==other.Mask && Counts.SequenceEqual(other.Counts);
@@ -39,13 +57,20 @@ internal static class SubmarinePartVisits
         return items.ToArray();
     }
 
+    // Never let an older rank hide an extra tab already visible in game.
+    internal static int ScanTabs(int unlocked,int visibleMask)=>
+        unlocked is >=1 and <=5?Math.Max(unlocked,32-System.Numerics.BitOperations.LeadingZeroCount((uint)visibleMask&31u)):5;
+
     internal static Survey? Read(string fc,FleetAccess access,DateTimeOffset now,
         IReadOnlyDictionary<string,FleetChestPage> local,WeeklySparePlan.Pages shared,
-        IReadOnlyDictionary<uint,ushort> ids)
+        IReadOnlyDictionary<uint,ushort> ids,int unlocked=0)
     {
         if(!SubmarineProgression.HasCompany(fc) || access.ChestMask is not int mask || mask is <1 or >31 ||
             !Fresh(access.ChestAt,now) || ids.Count!=40 || ids.ContainsKey(0) ||
             ids.Values.Any(i=>i is <1 or >40) || ids.Values.Distinct().Count()!=40)return null;
+        bool ranked=unlocked is >=1 and <=5;
+        if(ranked)mask&=(1<<unlocked)-1;
+        int? credits=0;
         int covered=0;
         var counts=new int[41];
         var oldest=now;
@@ -59,8 +84,9 @@ internal static class SubmarinePartVisits
             // Keep the newest reading per tab across operators and clients.
             // Never combine an older quantity with a newer snapshot.
             bool useLocal=page!=null && page.At>=at && (page.Parts!=null || page.At>at);
+            var sharedAt=at;
             if(useLocal)at=page!.At;
-            if((access.Unavailable&bit)!=0 && access.SurveyedAt is {} checkedAt &&
+            if(!ranked && (access.Unavailable&bit)!=0 && access.SurveyedAt is {} checkedAt &&
                 Fresh(checkedAt,now) && at<checkedAt)continue;
             if(!Fresh(at,now))return null;
             var items=useLocal?page!.Parts:stacks==null?null:Parts(stacks,ids);
@@ -69,10 +95,15 @@ internal static class SubmarinePartVisits
                 if(!ids.TryGetValue(item,out var id))return null;
                 counts[id]++;
             }
+            // Never use a previous credit count after a newer tab observation.
+            int? tabCredits=useLocal?page!.DiveCredits:null;
+            if(tabCredits==null && at==sharedAt && stacks!=null)
+                tabCredits=stacks.Where(s=>s.ItemId==SubmarineKits.Credit && !s.Hq).Sum(s=>s.Quantity);
+            credits+=tabCredits;
             covered|=bit;
             if(at<oldest)oldest=at;
         }
-        return covered==0?null:new(covered,counts,oldest);
+        return covered==0?null:new(covered,counts,oldest){DiveCredits=credits};
     }
 
     // Mirror the live reservation rules, including Shark parts saved for new

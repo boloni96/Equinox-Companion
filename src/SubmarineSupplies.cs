@@ -44,9 +44,13 @@ public sealed record FleetChestPage(DateTimeOffset At, int Tanks, int Kits)
     // One item ID per part. An empty array is observed empty, null is unknown.
     public uint[]? Parts {get;init;}
     public DateTimeOffset? PartsPending {get;init;}
+    // Older local records tracked components only. Missing credits are unknown.
+    public int? DiveCredits {get;init;}
     public static FleetChestPage From(DateTimeOffset at, StorageStack[] stacks) =>
         new(at, stacks.Where(s => s.ItemId == 10155).Sum(s => s.Quantity),
-                stacks.Where(s => s.ItemId == 10373).Sum(s => s.Quantity));
+                stacks.Where(s => s.ItemId == 10373).Sum(s => s.Quantity)){
+            DiveCredits=stacks.Where(s=>!s.Hq && s.ItemId==22317).Sum(s=>s.Quantity)
+        };
 }
 
 public readonly record struct FleetChestStockView(int Pages, int Tanks, int Kits, int UsableTanks, int UsableKits, DateTimeOffset Oldest)

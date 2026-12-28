@@ -79,7 +79,7 @@ internal static class WorkshopFrameTests
         WorkshopPolicy.ClearCompleted(q);
         Check(q.FrameBases==2 && q.Completed==0 && q.AutoFrames,"clear receipts without losing pending originals");
         WorkshopPolicy.Clear(q,0,"");
-        Check(!q.AutoFrames && q.FrameBases==0,"clearing a queue also clears frame authorization");
+        Check(q.AutoFrames && q.FrameBases==0,"clearing a queue resets frame progress and preserves the character preference");
         for(int frames=0;frames<5;frames++)for(int bound=0;bound<5;bound++)for(int trade=0;trade<5;trade++)
         for(int demand=1;demand<=12;demand++){
             var plan=WorkshopFrames.Allocate([new(stern,demand)],

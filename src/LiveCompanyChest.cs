@@ -13,20 +13,47 @@ public sealed partial class Plugin
         }
         return ids;
     });
+    private unsafe int FleetUnlockedTabs(FleetRun run,SharedCharacter member,DateTimeOffset now,
+        WeeklySparePlan.Pages? saved=null)
+    {
+        if(!Player.IsLoaded || Player.ContentId!=run.Owner || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId ||
+            member.FcId!=run.Fc || member.FcMember==false || !ulong.TryParse(run.Fc,out var company) || company==0)return 0;
+        var proxy=InfoProxyFreeCompany.Instance();
+        var membership=InfoProxyFreeCompanyMember.Instance();
+        if(proxy!=null && membership!=null && proxy->Id==company && membership->FreeCompanyId==company &&
+            proxy->HomeWorldId==Player.HomeWorld.RowId){
+            int tabs=WeeklySparePlan.ChestTabs((int)proxy->Rank);
+            if(tabs>0)return tabs;
+        }
+        return (saved??RecordedSparePages()).Scope(run.Fc,member.World,null,now,config.FleetChestPages).Unlocked;
+    }
+
+    private unsafe int FleetScanTabs(FleetRun run,DateTimeOffset now)
+    {
+        int tabs=CurrentSharedCharacter() is {} actor?FleetUnlockedTabs(run,actor,now):0;
+        int visible=0;
+        for(int i=0;i<5;i++)if(ChestPageButton(20000u+(uint)i)!=null)visible|=1<<i;
+        return SubmarinePartVisits.ScanTabs(tabs,visible);
+    }
+
     private SubmarinePartVisits.Survey? KnownUpgradeParts(FleetRun run,DateTimeOffset now)
     {
         if(!Player.IsLoaded || Player.ContentId!=run.Owner || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId ||
            CurrentSharedCharacter() is not {} member || member.FcId!=run.Fc || member.FcMember==false)return null;
         var access=DisplayFleetAccess(member);
-        if(access.ChestMask is not (>0 and <=31) || !SubmarinePartVisits.Fresh(access.ChestAt,now))return null;
-        return SubmarinePartVisits.Read(run.Fc,access,now,config.FleetChestPages,RecordedSparePages(),fleetPartItems.Value);
+        if(access.ChestMask is not (>=0 and <=31) || !SubmarinePartVisits.Fresh(access.ChestAt,now))return null;
+        var saved=RecordedSparePages();
+        int tabs=FleetUnlockedTabs(run,member,now,saved);
+        if((access.ChestMask.Value & ((1<<(tabs>0?tabs:5))-1))==0)
+            return new SubmarinePartVisits.Survey(0,new int[41],now){DiveCredits=0};
+        return SubmarinePartVisits.Read(run.Fc,access,now,config.FleetChestPages,saved,fleetPartItems.Value,tabs);
     }
 
     // A part move can finish after a tab switch, or time out. Until either
     // tab is seen again its older snapshot cannot rule out a visit.
     private void InvalidatePartMove(ChestMove move,DateTimeOffset now)
     {
-        if(!fleetPartItems.Value.ContainsKey(move.Source.Item))return;
+        if(move.Source.Item!=SubmarineKits.Credit && !fleetPartItems.Value.ContainsKey(move.Source.Item))return;
         foreach(var page in new[]{move.Source.Container,move.Destination.Container}){
             if(page is <20000 or >20004)continue;
             string key=$"fc:{chestCompany}:{page}";
@@ -125,7 +152,7 @@ public sealed partial class Plugin
                 var reading = FleetChestPage.From(now, stacks) with{
                     Parts=SubmarinePartVisits.Parts(stacks,fleetPartItems.Value)};
                 if (!config.FleetChestPages.TryGetValue(key, out var old) || old.Tanks != reading.Tanks ||
-                    old.Kits != reading.Kits || old.PartsPending!=null || old.Parts==null || reading.Parts==null ||
+                    old.Kits != reading.Kits || old.DiveCredits!=reading.DiveCredits || old.PartsPending!=null || old.Parts==null || reading.Parts==null ||
                     !old.Parts.SequenceEqual(reading.Parts) || now - old.At >= TimeSpan.FromMinutes(5))
                 {
                     config.FleetChestPages[key] = reading;

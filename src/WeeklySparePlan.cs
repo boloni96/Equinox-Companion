@@ -47,14 +47,18 @@ internal static class WeeklySparePlan
             profiles[fc.Id]=(at,p.HomeWorld,(int)p.Rank);
         }
 
-        internal ChestScope Scope(string fc,string world,int? rights,DateTimeOffset now)
+        internal ChestScope Scope(string fc,string world,int? rights,DateTimeOffset now,
+            IReadOnlyDictionary<string,FleetChestPage>? local=null)
         {
             if(!profiles.TryGetValue(fc,out var p) || !Fresh(p.At,now) ||
                 !string.Equals(p.World,world,StringComparison.OrdinalIgnoreCase))return new(0,rights);
             // A later page can reveal a rank-up before the next profile capture.
-            for(int i=ChestTabs(p.Rank);i<5;i++)
-                if(latest.TryGetValue($"fc:{fc}:{20000+i}",out var page) && page.At>=p.At && page.Stacks!=null)
+            for(int i=ChestTabs(p.Rank);i<5;i++){
+                var key=$"fc:{fc}:{20000+i}";
+                if(latest.TryGetValue(key,out var page) && page.At>=p.At && page.Stacks!=null ||
+                   local?.GetValueOrDefault(key) is {} recorded && (recorded.At>=p.At || recorded.PartsPending>=p.At))
                     return new(0,rights);
+            }
             return new(p.Rank,rights);
         }
 

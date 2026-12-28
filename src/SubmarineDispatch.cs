@@ -582,7 +582,8 @@ public sealed partial class Plugin
                 if (estateTrip != null)
                     return;
                 if (!FleetBagsLoaded()) return;
-                if (BeginFleetRestock(run, now)) return;
+                // The roster, reports and repair needs may have changed while away.
+                // Plan the first supply run from the panel once the live fleet is loaded.
                 Step(FleetStep.Panel, "Finding the voyage control panel");
             }
 
@@ -708,9 +709,9 @@ public sealed partial class Plugin
                             }
                             else if (MissingRegistrationSupplies(cost) is {} missing)
                             {
-                                if(BeginRegistrationPickup(run,cost,now))return;
-                                LogVoyage("", "Skipped registration · " + missing+" in bags · "+
-                                    (config.RestockSubmarinesFromChest?"check FC chest access":"FC chest restocking off"));
+                                if(BeginRegistrationPickup(run,cost,now,out var skipped))return;
+                                LogVoyage("", "Skipped registration · " + (skipped ?? (missing+" in bags · "+
+                                    (config.RestockSubmarinesFromChest?"check FC chest access":"FC chest restocking off"))));
                                 run.RegistrationBlocked = true;
                             }
                             else if (Choose(registrationEntry))

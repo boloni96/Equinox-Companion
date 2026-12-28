@@ -100,8 +100,11 @@ public sealed record WorkshopUpgradeBatch(DateTimeOffset At,WorkshopFitSelection
 public sealed class WorkshopQueueSave
 {
     public WorkshopUpgradeBatch[] UpgradeBatches {get;set;}=[];
-    public bool AutoFrames {get;set;}
-    public bool RememberAutoFrames {get;set;}
+    // Old queues wrote AutoFrames=false on every clear. Only an explicit
+    // character opt-out can disable frames, including after a config reload.
+    public bool AutoFramesDisabled {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore,Newtonsoft.Json.JsonIgnore]
+    public bool AutoFrames {get=>!AutoFramesDisabled;set=>AutoFramesDisabled=!value;}
     public int FrameBases {get;set;}
     public ulong Character {get;set;}
     public uint World {get;set;}
@@ -187,15 +190,8 @@ internal static class WorkshopPolicy
             Clear(queue,0,"");
         return removed;
     }
-    internal static void SetFramePreference(WorkshopQueueSave queue,bool enabled,bool remember)
-    {
-        queue.AutoFrames=enabled;
-        queue.RememberAutoFrames=enabled && remember;
-    }
     internal static void Clear(WorkshopQueueSave queue,uint world,string house)
     {
-        // Starting an upgrade batch can enable frames for just that queue.
-        if(!queue.RememberAutoFrames || !queue.AutoFrames)SetFramePreference(queue,false,false);
         queue.FrameBases=0;queue.UpgradeBatches=[];
         queue.Items=[];queue.Completed=0;queue.PendingCollection=0;queue.ReadyToCollect=0;queue.CollectionBefore=0;queue.PendingDeposit=0;queue.DepositInFlight=0;
         queue.World=world;queue.House=house;
