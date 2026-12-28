@@ -556,7 +556,11 @@ internal static partial class VentureReceiptPolicy
     // match substrings, or ignore punctuation, casing or ordinary interior spaces.
     internal static bool DeliveryName(string expected,IEnumerable<string> visible,string? dialogName=null)
     {
-        if(string.IsNullOrWhiteSpace(expected) || dialogName!=null && dialogName.Trim()!=expected)return false;
+        if(string.IsNullOrWhiteSpace(expected))return false;
+        // Some localized item rows have trailing spaces (Vanguard Rapier, 42389).
+        // Trim the sheet name just like the officer row and confirmation dialog.
+        expected=expected.Trim();
+        if(dialogName!=null && dialogName.Trim()!=expected)return false;
         foreach(var node in visible){
             if(string.IsNullOrWhiteSpace(node))continue;
             var text=node.Trim();

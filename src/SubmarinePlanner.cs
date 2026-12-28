@@ -116,6 +116,7 @@ public sealed partial class Plugin
                 {
                     planMap=sea.RowId;
                     planPoints.Clear();
+                    lootTargets.Clear();
                 }
             ImGui.EndCombo();
         }
@@ -137,7 +138,10 @@ public sealed partial class Plugin
                 if (ImGui.Checkbox($"{row.Location} · {row.Destination}##{row.RowId}",ref selected))
                 {
                     if (selected) planPoints.Add(row.RowId);
-                    else planPoints.Remove(row.RowId);
+                    else{
+                        planPoints.Remove(row.RowId);
+                        foreach(var goal in lootTargets.Where(p=>p.Value==row.RowId).ToArray())lootTargets.Remove(goal.Key);
+                    }
                 }
                 ImGui.EndDisabled();
                 ImGui.TableNextColumn();
@@ -147,6 +151,34 @@ public sealed partial class Plugin
             }
             ImGui.EndTable();
         }
+    }
+
+    private void DrawCustomLootTargets()
+    {
+        if(planPoints.Count==0)return;
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);
+        int count=lootTargets.Count(t=>planPoints.Contains(t.Value));
+        if(!ImGui.BeginCombo("##route-targets",count==0?"Loot targets…":$"Loot targets · {count}"))return;
+        LoadFleetLoot();
+        ImGui.TextDisabled("Pick a stop for each item, then save the plan.");
+        foreach(var point in planPoints){
+            var stop=fleetLoot!.FirstOrDefault(l=>l.Sector==point);
+            if(stop==null)continue;
+            ImGui.Separator();
+            ImGui.TextUnformatted(Sector(point).Destination.ToString());
+            foreach(var id in stop.Items){
+                var tier=stop.Tier(id);
+                if(tier==0)continue;
+                bool selected=lootTargets.GetValueOrDefault(id)==point;
+                if(ImGui.Checkbox($"{SearchItemName(id)} · T{tier}+##loot-{point}-{id}",ref selected)){
+                    // Changing priorities here never removes a route stop.
+                    if(selected)lootTargets[id]=point;
+                    else lootTargets.Remove(id);
+                }
+            }
+        }
+        ImGui.EndCombo();
     }
 
     private void DrawPlannerPlanControls()
@@ -243,6 +275,7 @@ public sealed partial class Plugin
         if (BeginFleetTab("Route",footerSpace))
         {
             if(ImGui.SmallButton("Choose loot…")) OpenFleetLoot();
+            DrawCustomLootTargets();
             DrawPlannerRoute();
             EndFleetTab();
         }
@@ -297,6 +330,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Stat colors use the highest breakpoint among selected sectors. White means unknown. Red is below minimum. Pink meets T2 or Normal. Green hits the final target exactly. Gold exceeds it. Parentheses show the target.");
             ImGui.TextWrapped("Best EXP compares base XP/day for routes of up to five sectors on this map, including the fixed 12 hours, travel and survey time. Bonus XP and bonus loot are variable.");
             ImGui.TextWrapped("Ship ranks part combinations by their fastest reachable order, then by repair cost.");
+            ImGui.TextWrapped("On return, custom plans prioritize the selected loot tiers, then haul size and favor. Without targets they aim for T2 at every stop. The preview shows the draft build. Active FC strategies and explicit workshop fits take priority.");
             ImGui.TextWrapped("Leveling projects repeats of the draft route. Repair estimates start with four fully repaired parts.");
             ImGui.TextWrapped("Save and assign shares the named route and this vessel’s voyage choice through Journal pairing. Planning parts and rank are local previews.");
             EndFleetTab();
@@ -335,6 +369,9 @@ public sealed partial class Plugin
                 ImGui.TextWrapped(plannerOrderSummary);
             }
             DrawRouteWarning(route);
+            ImGui.TextDisabled(!config.AutoFitSubmarineUpgrades?"Custom plan · Auto-fit off":
+                "Auto-fit on return · "+(lootTargets.Count==0?"T2, Normal, Favor":"Selected loot first")+
+                (config.RestockSubmarinesFromChest?" · bags + saved FC parts":" · bags only"));
         }
         DrawPlannerPlanControls();
         plannerFooterHeight=ImGui.GetCursorPosY()-footerStart+2*ImGui.GetStyle().ItemSpacing.Y;

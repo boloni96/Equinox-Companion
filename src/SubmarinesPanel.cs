@@ -126,7 +126,7 @@ public sealed partial class Plugin
             if(ImGui.Checkbox("Fit completed upgrades before departure",ref refit)){
                 config.AutoFitSubmarineUpgrades=refit;SaveConfiguration();
             }
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("Checks bags and fitted builds first. With restocking on, saved FC tabs can skip an unnecessary trip.\nMissing or older records get a live check. Every withdrawal is verified at the chest. Off subs are skipped.");
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Custom plans compare owned parts for selected loot and range. Active FC strategies and workshop targets take priority.\nWith restocking on, saved FC tabs skip unnecessary trips. Missing or outdated records get a live check. Every withdrawal is verified.");
             var share=config.EntrustReplacedSubmarineParts;
             if(ImGui.Checkbox("Entrust replaced parts with voyage loot",ref share)){
                 config.EntrustReplacedSubmarineParts=share;SaveConfiguration();

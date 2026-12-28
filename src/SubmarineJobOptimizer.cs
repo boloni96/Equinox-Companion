@@ -29,6 +29,7 @@ internal static partial class SubmarineJobOptimizer
         internal int Home {get;init;}=15;
         internal Vessel[] Fleet {get;init;}=[];
         internal string? SoloOrder {get;init;}
+        internal LootStop[]? Custom {get;init;}
         internal bool SoloGil=>SoloOrder is P.Best or P.OJ;
     }
     internal sealed record Score(ushort[] Parts,string Route,double Daily,int Seconds,uint Goal=0);
@@ -303,6 +304,7 @@ internal static partial class SubmarineJobOptimizer
 
     internal static Result Find(Request q)
     {
+        if(q.Custom is {} stops)return CustomVoyage(q,stops);
         if(q.SoloOrder!=null)return Solo(q);
         var farm=Farm(q,Kits(q,q.Gil,q.Level)).OrderByDescending(k=>k.Daily).ToArray();
         var train=Train(q,Kits(q,q.Level,q.Gil)).OrderByDescending(k=>k.Daily).ToArray();
@@ -366,7 +368,7 @@ internal static partial class SubmarineJobOptimizer
             }
             for(ushort id=1;id<=40;id++){
                 if(demand[id]<=0)continue;
-                int reserved=Math.Min(stock.Bags[id],demand[id]);
+                int reserved=q.Custom!=null && pick.Withdraw.Contains(id)?0:Math.Min(stock.Bags[id],demand[id]);
                 stock.Bags[id]-=reserved;
                 for(int n=reserved;n<demand[id];n++){
                     stock.Chest[id]--;take.Add(id);

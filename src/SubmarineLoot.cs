@@ -8,7 +8,17 @@ public sealed partial class Plugin
 {
     // Observed sector/item pairs and unlock prerequisites from Infiziert90/FFXIVGachaSpreadsheet,
     // website/static/data/Submarines.json. An entry means a recorded drop, not a guaranteed reward.
-    private sealed record LootSector(uint Sector, uint From, uint[] Items, long Records, long[] Quantities, long[] Hits,int[] Breakpoints);
+    // Pools.Tier{1,2,3}.Rewards, source blob 6fa62877d9e22a7979c58ce0ba6ca71381fbeddd.
+    // Bits 0..2 parallel Items. A drop can occur at more than one tier.
+    private sealed record LootSector(uint Sector, uint From, uint[] Items, long Records, long[] Quantities, long[] Hits,int[] Breakpoints)
+    {
+        public int[] TierMasks {get;init;}=[];
+        internal int Tier(uint item)
+        {
+            int i=Array.IndexOf(Items,item);
+            return i<0 || i>=TierMasks.Length?0:SubmarineJobOptimizer.MinimumTier(TierMasks[i]);
+        }
+    }
     private LootSector[]? fleetLoot;
     private (uint Id,string Name)[] lootItems = [];
     private readonly HashSet<uint> marketableLoot = [];

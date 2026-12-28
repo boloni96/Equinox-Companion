@@ -137,6 +137,17 @@ internal static class VentureReceiptTests
         Check(!VentureReceiptPolicy.DeliveryName(name,["Filibuster's Trousers of Aiming","1240"]) &&
             !VentureReceiptPolicy.DeliveryName("",[""]) && !VentureReceiptPolicy.DeliveryName(name,[]),
             "reject a different or unreadable reward");
+        const string rapier="Vanguard Rapier "; // English item sheet, 42389
+        Check(VentureReceiptPolicy.DeliveryName(rapier,["Vanguard Rapier"]) &&
+            VentureReceiptPolicy.DeliveryName(rapier,["Vanguard Rapier "],"Vanguard Rapier") &&
+            VentureReceiptPolicy.DeliveryName(rapier,["Vanguard\nRapier"],rapier),
+            "Vanguard Rapier matches the officer row and reward dialog despite sheet padding");
+        Check(!VentureReceiptPolicy.DeliveryName(rapier,["Vanguard Rapier"],"Vanguard Blade") &&
+            !VentureReceiptPolicy.DeliveryName(rapier,["Vanguard  Rapier"],rapier) &&
+            !VentureReceiptPolicy.DeliveryName(rapier,["Vanguard rapier"],rapier) &&
+            !VentureReceiptPolicy.DeliveryName(rapier,["Vanguard Rapier Replica"],rapier) &&
+            !VentureReceiptPolicy.DeliveryName(" ",[" "]," "),
+            "sheet padding never permits a partial, different or blank item name");
         const string coat="Augmented Lost Allagan Coat of Striking";
         const string label="Augmented Lost Allagan Coat of \r\nStriking";
         Check(VentureReceiptPolicy.DeliveryName(coat,["Reward",label,"Expert Delivery"],coat) &&

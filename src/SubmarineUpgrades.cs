@@ -26,6 +26,10 @@ public sealed partial class Plugin
 
     private string AutoFitStatus(RosterSub sub)
     {
+        if(sub.Boat.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal) &&
+            sub.Rotation?.Active!=true && WorkshopTarget(sub.Row.Fc,sub.Boat)==null)
+            return !config.AutoFitSubmarineUpgrades?"Custom plan · Auto-fit off":
+                "Auto-fit for loot on return · "+(config.RestockSubmarinesFromChest?"bags + saved FC parts":"bags only");
         if(L.Automatic(LevelPreference(sub.Row.Fc)) && sub.Rotation?.Settings is {Weekly:true,ShareParts:true} &&
             config.AutoFitSubmarineUpgrades && P.Enabled(sub.Boat) &&
             (WorkshopTarget(sub.Row.Fc,sub.Boat) is not {} target || target.Rank>sub.Boat.Rank)){
@@ -89,7 +93,8 @@ public sealed partial class Plugin
     {
         if(!config.AutoFitSubmarineUpgrades || run.UpgradeChecked.Contains(run.Vessel))return false;
         var sub=WorkshopShift(run.Fc).FirstOrDefault(s=>s.Name==run.Vessel && s.Boat.Slot==run.VesselSlot);
-        return sub!=null && NeededUpgrade(run.Fc,sub)!=null;
+        return sub!=null && (NeededUpgrade(run.Fc,sub)!=null ||
+            OwnFleetWorkshop() && IsVoyagePanel(Targets.Target) && CurrentSharedCharacter()?.FcId==run.Fc && CustomOrder(run.Fc,sub));
     }
 
     // Called only from the live submersible list, after interrupted operations

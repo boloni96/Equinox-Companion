@@ -147,6 +147,8 @@ public sealed partial class Plugin
         }
         if(PrepareUpgrades(run,now,choices,step))return true;
         if(run.WeeklyReports.Count>0)return false;
+        if(PrepareCustomParts(run,now,choices,step))return true;
+        if(run.WeeklyReports.Count>0)return false;
         if(run.Only!=null || run.FromOpenRoute || Handoff(run.Fc) is not {Weekly:true,ShareParts:true} settings ||
             !OwnFleetWorkshop() || !IsVoyagePanel(Targets.Target) || CurrentSharedCharacter()?.FcId!=run.Fc)return false;
         var crew=WorkshopShift(run.Fc);
@@ -347,10 +349,12 @@ public sealed partial class Plugin
             move.To is 0 or >40 || move.From!=vessel.Parts[move.Part] || WeeklyHeld(move.To)<=0){
             Stop("The next required component is unavailable.");return;
         }
-        if(plan.JobStamp is {} stamp && index==0 && !SameJobs(run.Fc,stamp)){
+        if(plan.JobStamp is {} stamp && index==0 && (!SameJobs(run.Fc,stamp) ||
+            stamp.StartsWith(CustomStampPrefix,StringComparison.Ordinal) &&
+                (!CustomOrder(run.Fc,a) || !AvailableRoute(ResolveVoyagePlan(a.Boat.Mode),a.Boat.Rank)))){
             if(config.PendingVoyageExchanges.Remove(run.Fc))SaveConfiguration();
             run.ProposedExchange=null;
-            Stop("Automatic plan changed. Recheck ranks, builds and weekly settings.");return;
+            Stop("Automatic plan changed. Recheck rank, build and voyage settings.");return;
         }
         if(plan.JobStamp==null && plan.Refit && index==0 && (NeededUpgrade(run.Fc,a) is not {} need || !need.Moves.SequenceEqual(plan.Moves))){
             Stop("The upgrade target changed. Check the workshop selection.");return;

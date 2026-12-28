@@ -29,6 +29,7 @@ public sealed partial class Plugin
         public readonly string Stamp=stamp;
         public readonly A.Request[] Requests=requests;
         public readonly int Home=home;
+        public string Label=>Requests[0].Custom!=null?"Custom plan":"2+2";
         public Task<ushort[]>? Shopping;
         public readonly HashSet<(uint Page,int Slot)> Reserved=[];
     }
@@ -38,7 +39,10 @@ public sealed partial class Plugin
                 $"{s.Boat.Slot}/{s.Boat.Registration}/{s.Boat.Rank}/{s.Boat.Mode}/{P.Code(s.Parts)}/"+
                 config.VoyageOrders.GetValueOrDefault(X.TargetKey(fc,s.Boat)))));
 
-    private bool SameJobs(string fc,string stamp)=>L.Automatic(LevelPreference(fc)) && SameSpareShift(fc,stamp);
+    private bool SameJobs(string fc,string stamp)=>stamp.StartsWith(CustomStampPrefix,StringComparison.Ordinal)
+        ?config.AutoFitSubmarineUpgrades && OwnFleetWorkshop() && CurrentSharedCharacter()?.FcId==fc &&
+            stamp==CustomStamp(fc,WorkshopShift(fc))
+        :L.Automatic(LevelPreference(fc)) && SameSpareShift(fc,stamp);
     private bool SameSpareShift(string fc,string stamp)
     {
         if(!OwnFleetWorkshop() || CurrentSharedCharacter()?.FcId!=fc ||
@@ -135,14 +139,33 @@ public sealed partial class Plugin
         }
         if(home==0 || run.WeeklyReports.Count!=0)return false;
         var stamp=JobStamp(run.Fc,crew,settings,target.Mask);
+        return CompareJobParts(run,now,crew,home,stamp,step,
+            stock=>DispatchJobs(run,crew,settings,target,stock).Where(q=>(JobPairMask(q)&home)!=0).ToArray(),settings);
+    }
+
+    // Resolve one fitting at a time. Preview the whole group for the chest trip,
+    // then rebuild the next request from actual inventory after every receipt.
+    private bool CompareJobParts(FleetRun run,DateTimeOffset now,ShiftSub[] crew,int home,string stamp,
+        Action<FleetStep,string> step,Func<A.Stock,A.Request[]> capture,P.Choice? weekly)
+    {
+        var jobs=run.Jobs;
+        bool custom=weekly==null;
+        string label=custom?"Custom plan":"2+2";
+        var settings=weekly.GetValueOrDefault();
+        long utc=now.ToUnixTimeSeconds();
         if(jobs.Search is {IsCompleted:false} || jobs.Preview is {Work.IsCompleted:false}){
-            fleetMessage="2+2 · Comparing gil/day and EXP/day";return true;
+            fleetMessage=custom?"Custom plan · Comparing loot and voyage time":"2+2 · Comparing gil/day and EXP/day";return true;
         }
         var stock=JobBagStock(jobs.ChestSpares);
         int room=FrameBags().Count(r=>r.Item==0);
         string key=stamp+"|"+home+"|"+room;
         if(jobs.Search==null || jobs.Key!=key || jobs.Request==null || !stock.SameBags(jobs.Request.Items)){
-            var pairs=DispatchJobs(run,crew,settings,target,stock).Where(q=>(JobPairMask(q)&home)!=0).ToArray();
+            var pairs=capture(stock);
+            if(custom)foreach(var s in crew)
+                if((home&(1<<s.Boat.Slot))!=0 && !pairs.Any(q=>q.Level.Slot==s.Boat.Slot)){
+                    run.UpgradeChecked.Add(s.Name);
+                    LogVoyage(s.Name,"Custom plan · Missing rank or loot data. Keeping fitted parts.");
+                }
             if(pairs.Length==0)return false;
             if(!jobs.Scanned && config.RestockSubmarinesFromChest){
                 var previous=jobs.Preview;
@@ -150,9 +173,10 @@ public sealed partial class Plugin
                 if(previous!=null)_=previous.Work.Exception;
                 var saved=KnownUpgradeParts(run,now);
                 string? skip=null;
-                if(saved==null && jobs.Parts.JustChecked(now))
+                if(custom && room==0)skip="no bag space for more parts";
+                else if(saved==null && jobs.Parts.JustChecked(now))
                     skip=$"no parts on {jobs.Parts.Read} tabs just checked";
-                if(saved!=null){
+                else if(saved!=null){
                     if(saved.Empty)skip=$"no parts in {saved.Tabs} saved FC tab(s)";
                     else{
                         uint held=0;
@@ -161,10 +185,12 @@ public sealed partial class Plugin
                            !stock.SameBags(previous.Stock) || previous.Held!=held){
                             var supply=Visits.Available(saved,stock,room,pairs.Any(q=>q.SoloOrder==null),held);
                             jobs.Preview=new(key,saved,stock,held,Task.Run(()=>Visits.Needed(pairs,home,supply)));
-                            fleetMessage="2+2 · Comparing saved FC parts with bags and fitted builds";
+                            fleetMessage=label+" · Comparing saved FC parts with bags and fitted builds";
                             return true;
                         }
-                        if(previous.Work.IsCompletedSuccessfully && !previous.Work.Result)
+                        if(custom && !previous.Work.IsCompletedSuccessfully)
+                            skip="saved parts comparison unavailable";
+                        else if(previous.Work.IsCompletedSuccessfully && !previous.Work.Result)
                             skip=$"no useful pickup in {saved.Tabs} saved FC tab(s)";
                     }
                 }
@@ -173,26 +199,28 @@ public sealed partial class Plugin
                     run.Upgrades=config.AutoFitSubmarineUpgrades?new([]){Jobs=new(stamp,pairs,home)}:new([]){SpareStamp=stamp};
                     run.RestockGoals=[];
                     run.Step=FleetStep.Restock;run.Deadline=now.AddMinutes(5);
-                    fleetMessage="2+2 · Checking FC chest for available parts";
+                    fleetMessage=label+" · Checking FC chest for available parts";
                     LogVoyage("",fleetMessage+(saved==null?" · incomplete or outdated records":" · verifying possible upgrade or loan"));
                     return true;
                 }
-                LogVoyage("","2+2 · Skipped FC chest visit · "+skip);
+                if(custom)jobs.Scanned=true;
+                LogVoyage("",label+" · Skipped FC chest visit · "+skip);
             }
             var request=pairs[0];
             var offers=config.RestockSubmarinesFromChest && jobs.Available!=null?JobSpareOffers(jobs.Available,stock):null;
             request=request with{Home=home,Items=stock with{Spares=offers,Room=room}};
             jobs.Key=key;jobs.Request=request;jobs.Search=Task.Run(()=>A.Live(request));
-            fleetMessage="2+2 · Comparing available builds";return true;
+            fleetMessage=label+" · Comparing available builds";return true;
         }
         var query=jobs.Request!;
         var completed=jobs.Search;
         jobs.Search=null;jobs.Request=null;
         int mask=JobPairMask(query);
-        jobs.Checked|=mask;
+        if(custom)run.UpgradeChecked.Add(crew.First(s=>s.Boat.Slot==query.Level.Slot).Name);
+        else jobs.Checked|=mask;
         if(!completed.IsCompletedSuccessfully){
             _=completed.Exception;
-            LogVoyage("","2+2 · Could not compare builds. Keeping fitted parts.");return true;
+            LogVoyage("",label+" · Could not compare builds. Keeping fitted parts.");return true;
         }
         var result=completed.Result;
         var a=crew.First(s=>s.Boat.Slot==query.Gil.Slot);var b=crew.First(s=>s.Boat.Slot==query.Level.Slot);
@@ -203,8 +231,8 @@ public sealed partial class Plugin
         if(!solo && query.Items.Spares!=null)SpareNeeds(run,mask,result.Missing);
         if(result.Pick is not {} change){
             var note=pairName+" · "+(result.Missing.Length>0?SpareRequest(result.Missing):result.Note);
-            weeklyPartNotes[run.Fc]=note;
-            LogVoyage("",note);return true;
+            if(!custom)weeklyPartNotes[run.Fc]=note;
+            LogVoyage("",custom?label+" · "+note:note);return true;
         }
         if(change.Linked && (!homeA || !homeB)){
             var first=homeA?a:b;var later=homeA?b:a;
@@ -221,13 +249,16 @@ public sealed partial class Plugin
         if(change.Replacements is {} swaps)
             foreach(var id in swaps.Values)inventory.TryAdd(id,WeeklyHeld(id));
         if(inventory.Keys.Any(id=>WeeklyItem(id)==0))return true;
-        if(homeA && (!solo || query.SoloGil))LogVoyage(a.Name,"2+2 · "+JobSummary(change.BeforeGil,change.Gil,true));
-        if(homeB && (!solo || !query.SoloGil))LogVoyage(b.Name,"2+2 · "+JobSummary(change.BeforeLevel,change.Level,false));
+        if(custom)LogVoyage(a.Name,$"{query.SoloOrder} · {P.Code(a.Parts)} → {P.Code(change.Level.Parts)} · {result.Note}");
+        else{
+            if(homeA && (!solo || query.SoloGil))LogVoyage(a.Name,"2+2 · "+JobSummary(change.BeforeGil,change.Gil,true));
+            if(homeB && (!solo || !query.SoloGil))LogVoyage(b.Name,"2+2 · "+JobSummary(change.BeforeLevel,change.Level,false));
+        }
         run.ProposedExchange=new(run.Owner,firstSub.Boat.Slot,two?b.Boat.Slot:-1,firstSub.Boat.Registration,
             two?b.Boat.Registration:0,firstSub.Name,two?b.Name:"",firstSub.Parts,two?b.Parts:[],moves,inventory,!two)
             {JobStamp=stamp,SpareChanges=change.Replacements};
         if(!solo && BorrowForExchange(run,now,stamp,mask))return true;
-        step(FleetStep.RotateParts,"2+2 · Fitting the selected builds for "+(two?pairName:firstSub.Name));
+        step(FleetStep.RotateParts,label+" · Fitting the selected builds for "+(two?pairName:firstSub.Name));
         return true;
     }
 
@@ -237,7 +268,7 @@ public sealed partial class Plugin
     private void StartJobShopping(FleetRun run,UpgradeVisit visit,JobChest work,DateTimeOffset now)
     {
         var bags=JobBagStock();
-        if(!bags.SameBags(work.Requests[0].Items)){StopChest("2+2 · Stock or reservations changed.");return;}
+        if(!bags.SameBags(work.Requests[0].Items)){StopChest(work.Label+" · Stock or reservations changed.");return;}
         var chest=new int[41];
         bool paired=work.Requests.Any(r=>r.SoloOrder==null);
         for(ushort id=1;id<=40;id++){
@@ -263,24 +294,24 @@ public sealed partial class Plugin
             LocalSpares=bags.LocalSpares|run.Jobs.ChestSpares};
         work.Shopping=Task.Run(()=>A.Shopping(work.Requests,work.Home,stock));
         chestDeadline=now.AddSeconds(40);
-        chestStatus="2+2 · Comparing accessible FC chest parts";
+        chestStatus=work.Label+" · Comparing accessible FC chest parts";
     }
     private void FinishJobShopping(FleetRun run,UpgradeVisit visit,JobChest work,DateTimeOffset now)
     {
         var task=work.Shopping!;
-        if(now>chestDeadline){StopChest("2+2 · Part comparison timed out.");return;}
+        if(now>chestDeadline){StopChest(work.Label+" · Part comparison timed out.");return;}
         if(!task.IsCompleted || !FleetBagsLoaded() || StorageOperationsPending())return;
         work.Shopping=null;
         if(!task.IsCompletedSuccessfully || !JobBagStock().SameBags(work.Requests[0].Items)){
-            _=task.Exception;StopChest("2+2 · Check bag stock and retry the comparison.");return;
+            _=task.Exception;StopChest(work.Label+" · Check bag stock and retry the comparison.");return;
         }
-        if(task.Result.Length==0){StopChest("2+2 · No chest parts needed.");return;}
+        if(task.Result.Length==0){StopChest(work.Label+" · No chest parts needed.");return;}
         chestGoals=task.Result.GroupBy(id=>id).ToDictionary(g=>WeeklyItem(g.Key),g=>WeeklyHeld(g.Key)+g.Count());
         run.RestockGoals=new(chestGoals);
         chestPages=chestPages.Where(p=>visit.Stock.Any(s=>s.Container==p && chestGoals.ContainsKey(s.Item))).ToArray();
         if(chestPages.Length==0){StopChest("No accessible upgrade parts.");return;}
         chestPageIndex=0;
         BeginChestPage(now);
-        chestStatus="2+2 · Collecting parts for the selected builds";
+        chestStatus=work.Label+" · Collecting parts for the selected builds";
     }
 }

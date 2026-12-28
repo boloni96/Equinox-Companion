@@ -45,7 +45,7 @@
 <ItemGroup><Compile Include="../src/WorkshopPartPlan.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/WorkshopGatherList.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/HouseEntryPolicy.cs" /></ItemGroup>
-<ItemGroup><Compile Include="../src/SubmarineJobOptimizer.cs" /><Compile Include="../src/SubmarineJobSpares.cs" /></ItemGroup>
+<ItemGroup><Compile Include="../src/SubmarineJobOptimizer.cs" /><Compile Include="../src/SubmarineJobSpares.cs" /><Compile Include="../src/SubmarineCustomBuild.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/GatherStoragePolicy.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/WorkshopEstimate.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureRewardPolicy.cs" /><Compile Include="../src/QuestMovementPause.cs" /></ItemGroup>
