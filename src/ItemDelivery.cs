@@ -9,7 +9,8 @@ public sealed partial class Plugin
     private sealed record DeliveryMeeting(string Id,string Name,string World,string District,int Ward,int Plot);
     private sealed record DeliveryLeg(string Id,string From,string To,string FromAccount,string ToAccount,DeliveryMeeting Meeting,DeliveryItem[] Items,Dictionary<string,JsonElement> Receipts,Dictionary<string,Dictionary<string,int>> Baseline,Dictionary<string,bool> Armed,bool Started=false,int Attempt=0,DeliveryItem[]? Requested=null,bool CheckEstate=false,bool TopUp=false,bool Checked=false,string Outcome="",
         string FromContentId="",string ToContentId="",DeliveryKitCheck? Kit=null,bool Overflow=false,DeliveryItem[]? Offered=null,DeliveryItem[]? Keep=null,bool Flushed=false,bool Estate=false,string Venue="",
-        bool StockChecked=false,Dictionary<string,int>? Limits=null);
+        bool StockChecked=false,Dictionary<string,int>? Limits=null,
+        Dictionary<string,Dictionary<string,int>>? Reconciliation=null);
     private sealed record DeliveryPlan(string Source,string Recipient,string Intermediary,string[] AccountKeys,DeliveryLeg[] Legs,bool Round=false,bool Supply=false,
         string SecondCarrier="",int HandoffIndex=-1,DeliveryItem[]? SourceReserve=null,DeliveryItem[]? SecondReserve=null,CollectionPlan? Collection=null,bool LiveStock=false)
     {
@@ -166,6 +167,7 @@ public sealed partial class Plugin
     }
     private void PauseItemDelivery(DeliverySession s,string reason)
     {
+        if(reason!=CollectionPolicy.SpacePause)collectionSpaceFailure=null;
         HoldDeliveryWork(reason);
         deliveryMustReconcile=true;deliveryNotice=reason;
         DeliveryPost(new{type="pause",id=s.Id,revision=s.Revision,clientId=deliveryClientId,reason});
@@ -179,7 +181,10 @@ public sealed partial class Plugin
                 if(reply.Error is "Delivery changed; refresh before retrying" or "Another client updated the delivery. Refresh first."){
                     deliveryRevisionRefresh=deliveryRun;
                     deliveryNotice="Refreshing delivery after a partner update…";
-                }else deliveryReconcile=null;
+                }else{
+                    collectionSpaceFailure=null;
+                    deliveryReconcile=null;
+                }
                 deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);
             }
             if(!wasReading && reply.Session!=null && deliveryReconcile.HasValue){
@@ -205,6 +210,7 @@ public sealed partial class Plugin
         if(deliveryReconcile?.Session!=deliveryRun || config.PairingKey!=deliveryPairing)deliveryReconcile=null;
         if(deliveryRun.Length>0&&config.PairingKey!=deliveryPairing){HoldDeliveryWork("Pairing changed.");CancelDeliveryLogin("Pairing changed.");deliveryRun="";deliveryNotice="Delivery stopped: pairing changed.";return;}
         if(DeliveryDisconnected(now)){
+            collectionSpaceFailure=null;
             HoldDeliveryWork("Delivery connection lost.");
             deliveryMustReconcile=true;
             deliveryNotice="Connection lost · waiting for Journal. You can still log in.";
@@ -253,7 +259,17 @@ public sealed partial class Plugin
                 deliveryRecovery=null;
                 deliveryNotice="The handoff changed. Check the current assignment.";
             }
-            if(deliveryMustReconcile){if(session.Paused || session.Status=="paused")deliveryMustReconcile=false;else{PauseItemDelivery(session,"Reconcile both inventories before resuming.");return;}}
+            if(deliveryMustReconcile){
+                if(session.Paused || session.Status=="paused")deliveryMustReconcile=false;
+                else{
+                    // A partner heartbeat can win the revision race with our pause.
+                    var space=deliveryRecovery==null && session.Plan.Collection!=null &&
+                        session.Plan.Legs.ElementAtOrDefault(session.Index) is {Started:true,Attempt:0} &&
+                        collectionSpaceFailure?.Matches(session.Id,session.Index,0,itemTrade.Owner,itemTrade.Trades,now)==true;
+                    PauseItemDelivery(session,space?CollectionPolicy.SpacePause:"Reconcile both inventories before resuming.");
+                    return;
+                }
+            }
             if(now>=deliveryHeartbeat || session.Plan.Round && now>=deliveryIdentityCheck){
                 var c=CurrentSharedCharacter();
                 var characterId=c?.Id??"";
@@ -273,6 +289,7 @@ public sealed partial class Plugin
                 // Time spent waiting for the other client is not travel time.
                 deliveryActionDeadline=now.AddMinutes(15);
                 if(deliveryRecovery!=null)UpdateDeliveryRecovery(session,now);
+                else if(session.Reason==CollectionPolicy.SpacePause)CheckCollectionSpace(session,now);
                 else RecoverRoundLogin(session,now);
                 if(deliveryRequest!=null)return;
             }else if(session.Status is "ready" or "trading"){
@@ -320,6 +337,7 @@ public sealed partial class Plugin
     }
     private void StartDeliveryTrade(DeliveryLeg leg,bool sending,string attempt)
     {
+        collectionSpaceFailure=null;
         if(TraderRunning)throw new InvalidOperationException("Another trade is active.");
         if(!config.EnableGilTrader)throw new InvalidOperationException("Enable Gil & Item Trader to continue delivery.");
         var items=leg.Items.Select(i=>new TradeItemAmount(i.ItemId,i.Hq,i.Quantity)).ToArray();
@@ -487,7 +505,7 @@ public sealed partial class Plugin
             if(!DeliveryPartnerReady(nearby,moving,now))return;
         }
         if(!sending && deliveryTrade!=trade && s.Plan.Collection!=null &&
-           !CollectionPolicy.FitBatch(leg.Items,bags,id=>OrganizerStackLimit(id)).SequenceEqual(leg.Items))
+           !CollectionBatch(s,leg,leg.Items,bags).SequenceEqual(leg.Items))
             throw new InvalidOperationException("Collection needs fresh inventory space. Check both bags to resize the handoff with Journal 7.11.345 or later.");
         if(!sending&&deliveryTrade!=trade&&!ItemTradePlan.CanReceiveManifest(leg.Items.Select(i=>new TradeItemAmount(i.ItemId,i.Hq,i.Quantity)).ToArray(),bags,id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id)))throw new InvalidOperationException("Free enough inventory space for the complete delivery.");
         if(sending&&deliveryTrade!=trade){PrepareTradeItemShortcutLabels();if(tradeItemLabelsTask?.IsFaulted==true)throw new InvalidOperationException("Item trade actions could not be loaded.");if(tradeItemLabelsTask?.IsCompletedSuccessfully!=true)return;}
@@ -498,7 +516,12 @@ public sealed partial class Plugin
         }
         if(deliveryTrade!=trade){StartDeliveryTrade(leg,sending,trade);return;}
         if(itemTrade.Running)return;
-        if(itemTrade.Stage!=ItemTradeStage.Complete)throw new InvalidOperationException(itemTrade.Status);
+        if(itemTrade.Stage!=ItemTradeStage.Complete){
+            if(s.Plan.Collection!=null && leg.Started && leg.Attempt==0 &&
+                collectionSpaceFailure?.Matches(s.Id,s.Index,leg.Attempt,itemTrade.Owner,itemTrade.Trades,now)==true)
+                throw new InvalidOperationException(CollectionPolicy.SpacePause);
+            throw new InvalidOperationException(itemTrade.Status);
+        }
         if(!leg.Receipts.ContainsKey(deliveryClientId))DeliveryPost(new{type="receipt",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,confirmed=true,counts=DeliveryCounts(s,leg)});
     }
     private int GardenDeliveryReserve(uint item)

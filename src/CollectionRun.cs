@@ -12,6 +12,8 @@ public sealed partial class Plugin
         internal readonly string Session=session;
         internal readonly CollectionPolicy Policy=new(plan);
         internal readonly HashSet<string> RetainersDone=[],StorageDone=[];
+        internal readonly HashSet<TradeItemKey> RejectedMerges=[];
+        internal (string From,string To) Pair;
         internal readonly Dictionary<TradeItemKey,int> Withdrawn=[],Stored=[];
         internal readonly Dictionary<uint,int> Garden=[];
         internal Dictionary<TradeItemKey,int>? Untouched;
@@ -20,6 +22,34 @@ public sealed partial class Plugin
         internal bool Preparing,Blocked,Depositing;
     }
     private CollectionWork? collectionWork;
+    private CollectionSpaceFailure? collectionSpaceFailure;
+
+    // A game capacity rejection grants no credit. After the trade window closes
+    // both clients independently report their live totals to the existing
+    // reconciliation endpoint. Only Journal can release the remaining offer.
+    private void CheckCollectionSpace(DeliverySession s,DateTimeOffset now)
+    {
+        if(!s.Paused || s.Plan.Collection==null || s.Reason!=CollectionPolicy.SpacePause ||
+           s.Plan.Legs.ElementAtOrDefault(s.Index) is not {Started:true,Attempt:0} leg ||
+           collectionSpaceFailure is not {} failure || failure.Checks>=3 ||
+           !failure.Matches(s.Id,s.Index,leg.Attempt,itemTrade.Owner,itemTrade.Trades,now) ||
+           leg.Reconciliation?.ContainsKey(deliveryClientId)==true ||
+           deliveryReconcile!=null || DeliveryWriting || deliveryMustReconcile || now<deliveryTick ||
+           now-failure.Observed<TimeSpan.FromSeconds(3) || TraderRunning || StorageOperationsPending())return;
+        // Read the receiver first so the two submissions don't race on one revision.
+        var partner=s.Members.FirstOrDefault(p=>p.Value.AccountKey==leg.ToAccount);
+        if(partner.Value==null || deliveryAccount==leg.FromAccount &&
+            leg.Reconciliation?.ContainsKey(partner.Key)!=true)return;
+        var frame=ReadGilTradeFrame();
+        if(!frame.Ready || frame.TradeOpen || frame.Confirmation || frame.OtherDialog || frame.SyncPending ||
+           frame.Character!=itemTrade.Character)return;
+        if(deliveryAccount==leg.ToAccount){
+            var work=CollectionState(s,leg);
+            foreach(var row in itemTrade.Offer)work.RejectedMerges.Add(row.Key);
+        }
+        deliveryTick=now.AddSeconds(1);
+        if(ReconcileRound(s,false))failure.Checks++;
+    }
 
     private void StopCollectionWork()
     {
@@ -36,6 +66,10 @@ public sealed partial class Plugin
         if(collectionWork==null || collectionWork.Session!=s.Id)
             collectionWork=new(s.Id,s.Plan.Collection!);
         var work=collectionWork;
+        if(work.Pair!=(leg.From,leg.To)){
+            work.RejectedMerges.Clear();
+            work.Pair=(leg.From,leg.To);
+        }
         if(work.Leg!=leg.Id){
             work.Leg=leg.Id;
             work.Preparing=work.Depositing=work.Blocked=false;
@@ -159,14 +193,22 @@ public sealed partial class Plugin
         DeliveryPost(new{type="collectOffer",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,items,keep,estate});
     }
 
+    private DeliveryItem[] CollectionBatch(DeliverySession s,DeliveryLeg leg,DeliveryItem[] offer,TradeBagSlot[] bags)
+    {
+        var rejected=CollectionState(s,leg).RejectedMerges;
+        // A handoff restored from an earlier client has no record of which
+        // merges failed. Reserve real slots for that first recovery batch.
+        return CollectionPolicy.FitBatch(offer,bags,id=>OrganizerStackLimit(id),
+            requireSpace:leg.Attempt>0 && rejected.Count==0,rejected:rejected);
+    }
+
     private void CollectToCarrier(DeliverySession s,DeliveryLeg leg,CollectionWork work,TradeBagSlot[] bags,DateTimeOffset now)
     {
         var plan=s.Plan.Collection!;
         var main=leg.To==s.Plan.Source;
         var offer=leg.Offered!;
-        var items=CollectionPolicy.FitBatch(offer,bags,id=>OrganizerStackLimit(id));
+        var items=CollectionBatch(s,leg,offer,bags);
         bool blocked=offer.Length>0 && items.Length==0;
-        bool full=CollectionPolicy.NeedsUnload(offer,bags);
         if(main && work.Stored.Count!=0 && !work.Depositing){
             if(s.StoredSerial==work.StoreSerial){
                 var moved=work.Stored.Select(x=>new DeliveryItem(x.Key.Item,x.Key.Hq,x.Value)).ToArray();
@@ -176,14 +218,14 @@ public sealed partial class Plugin
             }
             work.Stored.Clear();work.StoreSerial=s.StoredSerial;
         }
-        if(!main && (blocked || full && s.AltCargo is {Length:>0})){
+        if(!main && blocked){
             if(leg.Flushed || (s.AltCargo?.Length??0)==0 && !plan.IncludesBags)
                 throw new InvalidOperationException("Alt needs more inventory or crystal space. The pending donor is saved.");
             deliveryNotice="Alt is full · handing off to Main before returning to this donor.";
             DeliveryPost(new{type="collectFlush",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id});
             return;
         }
-        if(main && (work.Depositing || blocked || full && (s.MainCargo is {Length:>0} || plan.MainStock))){
+        if(main && (work.Depositing || blocked)){
             var cargo=CollectionPolicy.Counts(s.MainCargo??[]);
             DeliveryItem[] Select(ChestStack[] slots){
                 var available=slots.Where(x=>x.CanDeposit && x.Quantity>0).GroupBy(x=>new TradeItemKey(x.Item,x.Hq))

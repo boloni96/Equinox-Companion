@@ -17,6 +17,10 @@ public sealed partial class Plugin
     private void ObserveWorkflowError(string message,string source)
     {
         itemTrade.ObserveRangeError(message,DateTimeOffset.UtcNow);
+        if(itemTrade.DeliveryOwned && itemTrade.Owner is {} trade && CollectingDelivery &&
+           itemTrade.Stage is (ItemTradeStage.Locking or ItemTradeStage.Confirming or ItemTradeStage.Settling) &&
+           itemTrade.Offer.Length>0 && CollectionPolicy.SpaceMessage(message.Trim(),itemTrade.Sending))
+            collectionSpaceFailure=new(trade,itemTrade.Trades,DateTimeOffset.UtcNow);
         ObserveBellMessage(message);
         if (fleetRun is { RepairWindowOwned: true, Step: FleetStep.Repair or FleetStep.RepairPrompt or FleetStep.RepairReceipt } repair
             && Player.IsLoaded && Player.ContentId == repair.Owner && SubmarineVoyagePolicy.RepairMaterialsRejected(message))

@@ -51,6 +51,15 @@ internal sealed record CollectionPlan(string Alt,int Sources,CollectionRule[] Ru
     internal CollectionStorageSource Storage=>(CollectionStorageSource)(Sources&63);
 }
 
+internal sealed record CollectionSpaceFailure(DeliveryTradeKey Owner,int Trades,DateTimeOffset Observed)
+{
+    internal int Checks;
+    internal bool Matches(string session,int index,int attempt,DeliveryTradeKey? current,
+        int completed,DateTimeOffset now) =>
+        Owner == current && Owner.Run==session && Owner.Attempt==$"{session}:{index}:{attempt}" &&
+        Trades==completed && now>=Observed && now-Observed<TimeSpan.FromMinutes(2);
+}
+
 internal sealed class CollectionPolicy
 {
     private readonly Dictionary<TradeItemKey,int> items=[],categories=[];
@@ -106,15 +115,28 @@ internal sealed class CollectionPolicy
         return offer.ToArray();
     }
 
-    // A multi-trade handoff cannot unload halfway through. Reserve one fresh
-    // slot per ordinary stack even if a partial stack looks mergeable. Actual
-    // merges release that capacity for the next offer. Crystals use their wallet.
-    internal static DeliveryItem[] FitBatch(DeliveryItem[] offered,TradeBagSlot[] bags,Func<uint,int> limit) =>
-        Fit(offered,bags.Where(b=>b.Container==2001 || b.Container<=3 && b.Item==0).ToArray(),limit)
-            .Take(100).ToArray();
+    // Journal carries the unaccepted remainder into the next stop. Fill existing
+    // stacks first, then re-read bags before spending any ordinary slots.
+    internal static DeliveryItem[] FitBatch(DeliveryItem[] offered,TradeBagSlot[] bags,Func<uint,int> limit,
+        bool requireSpace=false,IReadOnlySet<TradeItemKey>? rejected=null)
+    {
+        if(!requireSpace){
+            var partial=bags.Where(b=>b.Container==2001 || b.Container<=3 && b.Item>1 &&
+                b.Tradable && b.Quantity>0 && b.Quantity<b.Limit && rejected?.Contains(b.Key)!=true).ToArray();
+            var merges=Fit(offered,partial,limit);
+            if(merges.Length!=0)return merges.Take(100).ToArray();
+        }
+        // A rejected stack must have a real slot. Other matching stacks can
+        // still receive their share, even with no ordinary slots left.
+        var empty=bags.Where(b=>b.Container==2001 || b.Container<=3 && b.Item==0).ToArray();
+        return Fit(offered,empty,limit).Take(100).ToArray();
+    }
 
-    internal static bool NeedsUnload(DeliveryItem[] offer,TradeBagSlot[] bags) =>
-        offer.Any(i=>!CrystalStorage.IsItem(i.ItemId)) && !bags.Any(b=>b.Container<=3 && b.Item==0);
+    internal const string SpacePause="Collection trade rejected for inventory space. Checking both inventories.";
+    internal static bool SpaceMessage(string text,bool sending) => sending
+        ? text.StartsWith("Trade not complete. ",StringComparison.Ordinal) &&
+          text.EndsWith(" does not have sufficient inventory space.",StringComparison.Ordinal)
+        : text=="Trade not complete. Insufficient inventory space.";
 
     internal static DeliveryItem[] Fit(DeliveryItem[] offered, TradeBagSlot[] bags,Func<uint,int> limit)
     {
