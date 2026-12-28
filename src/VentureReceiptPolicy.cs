@@ -9,7 +9,7 @@ public sealed record VenturePurchase(string Owner,uint Item,int Price,long Gil,i
 internal sealed record PriorGearPurchase(uint Item,string Prompt,long At,int Bag=-1,int Slot=-1,bool FromHistory=false);
 internal sealed record PurchaseSearch(PriorGearPurchase? Purchase,string Reason);
 
-internal static class VentureReceiptPolicy
+internal static partial class VentureReceiptPolicy
 {
     internal const string Timeout="Auto Ventures paused · Gear step unverified · Receipt · check the game window.";
     internal const string WarningHold="Auto Ventures paused · Vendor item or price differs. Check the prompt.";
@@ -375,30 +375,10 @@ internal static class VentureReceiptPolicy
         if(!piece.Verified)return false;
         int index=receipts.IndexOf(piece.Receipt!);
         if(index<0)return false;
-        receipts[index]=receipts[index] with{Retired=true};
+        receipts[index]=receipts[index] with{Retired=true,Ended="Processed"};
         return true;
     }
 
-    // Block history from resurrecting a removed or ambiguous copy while the
-    // matching return can still be recovered. Never follow an inferred move.
-    internal static bool Reconcile(List<SupplyStamp> receipts,Dictionary<(int Bag,int Slot),uint> live,long now)
-    {
-        bool changed=receipts.RemoveAll(s=>s.Retired && s.At<now-RecoverySeconds)>0;
-        if(!receipts.Any(s=>!s.Retired))return changed;
-        var seen=new HashSet<uint>();
-        var duplicates=new HashSet<uint>();
-        foreach(uint id in live.Values)
-            if(id!=0 && !seen.Add(id))duplicates.Add(id);
-        for(int i=0;i<receipts.Count;i++)
-        {
-            var r=receipts[i];
-            if(r.Retired || !duplicates.Contains(r.Item) &&
-               Matches(r,live.GetValueOrDefault((r.Bag,r.Slot)),r.Bag,r.Slot,now))continue;
-            receipts[i]=r with{Retired=true};
-            changed=true;
-        }
-        return changed;
-    }
 
     // Older receipts did not include the retainer name. This lookup supplies a
     // display label only and can never grant or extend a receipt.

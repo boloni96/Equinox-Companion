@@ -19,6 +19,7 @@
  <ItemGroup><Compile Include="../src/GatheringHandoff.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureBellPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureReceiptPolicy.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../src/VentureRewardMoves.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/SubmarineWear.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureMarket.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VenturePopupPolicy.cs" /></ItemGroup>

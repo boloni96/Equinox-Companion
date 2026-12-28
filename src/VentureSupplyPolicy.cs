@@ -133,7 +133,12 @@ internal static class VentureStarterPolicy
 
 public sealed record SupplyOwner(int Company,int Rank,int Seals,int Max,int[] Levels);
 public sealed record SupplyOverride(uint Original,string Reset,long Timer);
-public sealed record SupplyStamp(uint Item,int Bag,int Slot,long At,bool Quick,string Retainer="",bool Retired=false);
+public sealed record SupplyStamp(uint Item,int Bag,int Slot,long At,bool Quick,string Retainer="",bool Retired=false)
+{
+    // A manual move invalidates approvals, even if another sort returns it to its original slot.
+    public int Moves {get;init;}
+    public string Ended {get;init;}="";
+}
 internal sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,SupplyStamp? Receipt,bool Market,int Index=-1,int Seals=0)
 {
     public bool Quick=>Receipt?.Quick==true;
@@ -147,6 +152,8 @@ internal sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,SupplyS
     // These flags carry no venture, GC or automatic posting permission.
     internal bool OtherTradable=>Receipt==null && Market && Id!=0;
     internal bool OtherHq {get;init;}
+    internal bool Relinkable {get;init;}
+    internal ulong RelinkCrafter {get;init;}
     internal bool OtherPostable {get;init;}
     internal bool CanPostOther=>OtherTradable && OtherPostable && !RelicProtected && !StoreReward &&
         (Bag is >=0 and <=3 && Slot is >=0 and <35 || Bag is >=3200 and <=3500 && Slot is >=0 and <100);

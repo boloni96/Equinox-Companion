@@ -291,7 +291,9 @@ public sealed partial class Plugin
     private DateTimeOffset workshopRetryAt;
     private void WorkshopInventoryChanged(IReadOnlyCollection<Dalamud.Game.Inventory.InventoryEventArgTypes.InventoryEventArgs> changes)
     {
-        if(changes.Count>0)Interlocked.Increment(ref workshopInventoryRevision);
+        if(changes.Count==0)return;
+        Interlocked.Increment(ref workshopInventoryRevision);
+        ObserveRewardChanges(changes);
     }
     private void DrawWorkshopMaterials()
     {

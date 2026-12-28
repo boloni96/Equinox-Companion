@@ -39,14 +39,14 @@ public sealed partial class Plugin
         public bool CleanupWalk=>Stage==VStage.Wardrobe && Wardrobe is {OwnsStorage:false,Door:0,Shard:false} ||
             (Request.Action is SupplyAction.Cleanup or SupplyAction.StoreOther || CleanupDue) &&
             (Stage==VStage.Walk || Stage==VStage.Supplies && Visit is {Phase:SupplyPhase.Reach,Shard:false});
-        public readonly HashSet<SupplyStamp> SaleHolds=[];
+        public readonly HashSet<SupplyStamp> SaleHolds=new(VentureReceiptPolicy.SameReward);
         public readonly Dictionary<SupplyStamp,VentureMarket.BellPrice> BellPrices=[];
         public VentureMarket.Check? CleanupQuote;
         public SupplyPiece[] CleanupApproved=[];
         public bool SupplyAfterPost;
         public bool CleanupDue,CleanupSpace,PendingDelivery;
         public VenturePosting? Posting;
-        public readonly HashSet<SupplyStamp> CheckedForSale=[];
+        public readonly HashSet<SupplyStamp> CheckedForSale=new(VentureReceiptPolicy.SameReward);
         public string PostResult="";
         public bool OtherPost=>Request.Action==SupplyAction.Post && Request.PostOnly==null && Request.Batch is {Length:>0};
         public bool OtherPostStarted;
@@ -438,6 +438,8 @@ public sealed partial class Plugin
     {
         try
         {
+            if(!Player.IsLoaded || character!=Player.ContentId || Conditions[ConditionFlag.LoggingOut])
+                rewardWatch.Reset();
             TickOtherPrices(now);
             using(TimeStage("Ventures: sharing"))TickVentureSharing(now);
             if(ventureMarket.Pending is {} query){

@@ -88,8 +88,8 @@ public sealed partial class Plugin
             bagHistoryThrough=VS.RewardBagHistoryThrough.GetValueOrDefault(cid),
             armouryHistoryThrough=VS.RewardHistoryThrough.GetValueOrDefault(cid),
             rewards=(VS.Loot.GetValueOrDefault(cid)??[]).Where(s=>!s.Retired || s.At>=SupplyNow-VentureReceiptPolicy.RecoverySeconds)
-                .Select(s=>new{s.Item,s.At,s.Bag,s.Slot,s.Quick,s.Retainer,s.Retired,
-                    reason=s.Retired?"No longer tracked":preview.FirstOrDefault(p=>p.Receipt==s)?.Block??"Gear set or unavailable"}).ToArray(),
+                .Select(s=>new{s.Item,s.At,s.Bag,s.Slot,s.Quick,s.Retainer,s.Retired,s.Moves,
+                    reason=s.Retired?(string.IsNullOrEmpty(s.Ended)?"No longer tracked":s.Ended):preview.FirstOrDefault(p=>p.Receipt==s)?.Block??"Gear set or unavailable"}).ToArray(),
             otherReceiptChecks=receiptReasons.Take(30).Select(entry=>new{
                 character=config.SharedRoster?.People.SelectMany(p=>p.Characters).FirstOrDefault(x=>x.Id==entry.Key)?.Name,
                 reason=entry.Value}).ToArray()};

@@ -1,4 +1,5 @@
 using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.Inventory.InventoryEventArgTypes;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
@@ -9,6 +10,34 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private readonly VentureMarket ventureMarket=new();
+    private readonly VentureGearWatch rewardWatch=new();
+    private void ObserveRewardChanges(IReadOnlyCollection<InventoryEventArgs> changes)
+    {
+        if(!rewardWatch.Watching(Player.ContentId))return;
+        foreach(var change in changes)
+        {
+            if(!GearBags.Contains((InventoryType)change.Item.ContainerType))continue;
+            if(change is InventoryItemChangedArgs edit)rewardWatch.Change(edit.OldItemState.ItemId,-1);
+            rewardWatch.Change(change.Item.ItemId,change is InventoryItemRemovedArgs?-1:1);
+        }
+        rewardWatch.FinishBatch();
+    }
+    private unsafe VentureGearMark? ReadRewardMark(uint id,int bag,int index)
+    {
+        var inv=InventoryManager.Instance();
+        if(inv==null)return null;
+        var slot=RewardSlot(inv->GetInventorySlot((InventoryType)bag,index),bag,index);
+        if(slot==null || slot->IsSymbolic || slot->ItemId!=id || slot->Quantity!=1)return null;
+        var m=slot->Materia;
+        var g=slot->MateriaGrades;
+        return new(slot->CrafterContentId,slot->Condition,(byte)slot->Flags,slot->SpiritbondOrCollectability,
+            slot->GlamourId,slot->Stains[0],slot->Stains[1],
+            (m[0],m[1],m[2],m[3],m[4]),(g[0],g[1],g[2],g[3],g[4]));
+    }
+    private void RememberReward(SupplyStamp stamp)
+    {
+        rewardWatch.Remember(Player.ContentId,SupplyNow,stamp,ReadRewardMark(stamp.Item,stamp.Bag,stamp.Slot));
+    }
     // Only the item in our own price editor may be temporarily symbolic.
     private unsafe InventoryItem* RewardSlot(InventoryItem* slot,int bag,int index)
     {
@@ -31,7 +60,7 @@ public sealed partial class Plugin
             for(int j=0;j<bag->Size;j++)
             {
                 var slot=RewardSlot(&bag->Items[j],(int)type,j);
-                if(slot==null)return null;
+                if(slot==null || slot->IsSymbolic)return null;
                 ids[((int)type,j)]=slot->ItemId;
             }
         }
@@ -70,7 +99,7 @@ public sealed partial class Plugin
         // Hold the original receipt while the single authorized Armoury move settles.
         // TransferConfirmed relocates it. An unconfirmed move is rechecked on the next stable scan.
         if(ventureRun?.Posting?.Phase is PostPhase.Move or PostPhase.Receipt)return;
-        if(!VentureReceiptPolicy.Reconcile(loot,live,now))return;
+        if(!rewardWatch.Scan(Player.ContentId,loot,live,now,ReadRewardMark))return;
         ventureDirty=true;
         previewRefresh=0;
     }
@@ -112,6 +141,7 @@ public sealed partial class Plugin
                 if(loot.Any(s=>s.Item==reward.Item && (!s.Retired || s.At>=reward.At-1)))continue;
                 loot.RemoveAll(s=>s.Item==reward.Item);
                 loot.Add(reward);
+                RememberReward(reward);
                 RewardAvailable(cid);
                 var source=reward.Bag<4?$"Bag {reward.Bag+1}, slot {reward.Slot+1}":"Armoury Chest";
                 VentureNote(c.Name,"Verified recent venture gear · "+SearchItemName(reward.Item)+" · "+source);
@@ -159,6 +189,7 @@ public sealed partial class Plugin
                DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item || item.EquipSlotCategory.RowId==0)continue;
             loot.RemoveAll(s=>s.Item==id);
             loot.Add(new(id,location.Bag,location.Slot,collected,quick,run.Row.Name));
+            RememberReward(loot[^1]);
             run.PendingDelivery=true;
             RewardAvailable(cid);
         }
@@ -252,7 +283,9 @@ public sealed partial class Plugin
                 reason=ventureMarket.Block(Player.HomeWorld.RowId,id,cfg.SaleLimit,time);
             if(reason=="" && !deliveryRarity)reason="Rarity · no Expert Delivery";
             if(reason=="" && config.Seller.MinimumPrices.ContainsKey(id))reason="Seller minimum price";
-            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){Rarity=item.Rarity,PriceCandidate=market,StoreReward=store,OtherStorage=other,OtherHq=hq,OtherPostable=postable});
+            bool relink=stamp==null && !relic && common=="" && PlainPiece(slot) && slot->Condition>=30000;
+            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){Rarity=item.Rarity,PriceCandidate=market,StoreReward=store,OtherStorage=other,OtherHq=hq,OtherPostable=postable,
+                Relinkable=relink,RelinkCrafter=relink?slot->CrafterContentId:0});
         }
         return pieces;
     }
