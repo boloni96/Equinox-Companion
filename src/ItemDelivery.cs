@@ -8,9 +8,10 @@ public sealed partial class Plugin
 {
     private sealed record DeliveryMeeting(string Id,string Name,string World,string District,int Ward,int Plot);
     private sealed record DeliveryLeg(string Id,string From,string To,string FromAccount,string ToAccount,DeliveryMeeting Meeting,DeliveryItem[] Items,Dictionary<string,JsonElement> Receipts,Dictionary<string,Dictionary<string,int>> Baseline,Dictionary<string,bool> Armed,bool Started=false,int Attempt=0,DeliveryItem[]? Requested=null,bool CheckEstate=false,bool TopUp=false,bool Checked=false,string Outcome="",
-        string FromContentId="",string ToContentId="",DeliveryKitCheck? Kit=null,bool Overflow=false,DeliveryItem[]? Offered=null,DeliveryItem[]? Keep=null,bool Flushed=false,bool Estate=false,string Venue="");
+        string FromContentId="",string ToContentId="",DeliveryKitCheck? Kit=null,bool Overflow=false,DeliveryItem[]? Offered=null,DeliveryItem[]? Keep=null,bool Flushed=false,bool Estate=false,string Venue="",
+        bool StockChecked=false,Dictionary<string,int>? Limits=null);
     private sealed record DeliveryPlan(string Source,string Recipient,string Intermediary,string[] AccountKeys,DeliveryLeg[] Legs,bool Round=false,bool Supply=false,
-        string SecondCarrier="",int HandoffIndex=-1,DeliveryItem[]? SourceReserve=null,DeliveryItem[]? SecondReserve=null,CollectionPlan? Collection=null)
+        string SecondCarrier="",int HandoffIndex=-1,DeliveryItem[]? SourceReserve=null,DeliveryItem[]? SecondReserve=null,CollectionPlan? Collection=null,bool LiveStock=false)
     {
         internal bool Relay=>SecondCarrier.Length>0;
         internal int Protocol=>Collection!=null?3:Relay?2:1;
@@ -126,7 +127,7 @@ public sealed partial class Plugin
                     deliveryMustReconcile=deliveryReturning=false;deliveryRecovery=null;
                     deliveryActionDeadline=DateTimeOffset.UtcNow.AddMinutes(15);
                     if(gardenTendRoute!=null){deliveryResumeGarden=gardenTendBoard;StopTendAdventure("Paused for item delivery.");}
-                    DeliveryPost(new{type="join",id=session.Id,revision=session.Revision,clientId=deliveryClientId,accountKey=deliveryAccount,fingerprint=roundFingerprint,characterId=c.Id,contentId=c.ContentId});
+                    DeliveryPost(new{type="join",liveStock=true,id=session.Id,revision=session.Revision,clientId=deliveryClientId,accountKey=deliveryAccount,fingerprint=roundFingerprint,characterId=c.Id,contentId=c.ContentId});
                 }catch(InvalidOperationException e){deliveryNotice=e.Message;}
             }
             ImGui.EndDisabled();
@@ -227,7 +228,7 @@ public sealed partial class Plugin
             if(session.Status is "stopped" or "complete"){StopCollectionWork();ResetRoundApproach();CancelDeliveryLogin("Delivery ended.");
                 if(itemTrade.Running && itemTrade.DeliveryOwned)StopItemTrade("Delivery ended.");
                 if(session.Plan.Round && session.Stopped && deliveryTrip.Length>0)StopNativeHousing("Delivery stopped.");
-                if(session.Plan.Round)deliveryNotice=session.Status=="complete"?"All deliveries confirmed.":"Delivery stopped.";
+                if(session.Plan.Round)deliveryNotice=session.Status=="complete"?"Delivery round finished. Check the stops for partial or skipped items.":"Delivery stopped.";
 
                 if(!session.Plan.Round&&session.Status=="complete"&&(!Player.IsLoaded||Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)){
                     if(!deliveryReturning){
@@ -434,11 +435,16 @@ public sealed partial class Plugin
             DeliveryPost(new{type="checkBags",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,fcTeleport,counts=DeliveryCounts(s,leg)});
             return;
         }
+        bool checkStock=s.Plan.LiveStock && s.Plan.Collection==null && !leg.StockChecked && !leg.Started && leg.Attempt==0;
+        if(checkStock && (!sending || member.CharacterId!=cid)){
+            deliveryNotice="Checking the sender's available stock.";
+            return;
+        }
         var bags=ReadItemTradeBags();
         if(!sending && leg.TopUp && !leg.Started && leg.Attempt==0 && deliveryTrade!=trade){
             var counts=DeliveryHoldings.Counts(bags,s.Plan.Relay && s.Index==s.Plan.HandoffIndex);
             foreach(var item in leg.Requested??[]){
-                int missing=Math.Max(0,item.Quantity-counts.GetValueOrDefault(new(item.ItemId,item.Hq)));
+                int missing=DeliveryAvailability.Gap(item,counts.GetValueOrDefault(new(item.ItemId,item.Hq)),leg.Limits);
                 if(missing!=(leg.Items.FirstOrDefault(i=>i.ItemId==item.ItemId && i.Hq==item.Hq)?.Quantity??0))
                     throw new InvalidOperationException("Recipient bags changed. Reconcile to recalculate missing amounts.");
             }
@@ -448,6 +454,13 @@ public sealed partial class Plugin
             if(s.Plan.Relay && leg.Kit is {} guard && !leg.Started && !RelayKitReady(leg,guard))return;
             if(kits!=null && !leg.Started && leg.Attempt==0 && !KitShipmentReady(kits,leg))return;
             if(s.Plan.Collection!=null && !leg.Started)CheckCollectionOffer(s,leg,bags);
+            if(checkStock){
+                var items=DeliveryAvailability.Offer(leg.Items,bags,
+                    item=>cid==s.Plan.Carrier(s.Index)?GardenDeliveryReserve(item):0,s.Plan.Reserve(s.Index)??kits?.Reserve);
+                DeliveryPost(new{type="checkStock",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,items});
+                return;
+            }
+            // Once both sides have the offer, never change quantities locally.
             foreach(var i in leg.Items){
                 var have=bags.Where(b=>b.Item==i.ItemId&&b.Hq==i.Hq&&b.Tradable).Sum(b=>b.Quantity);
                 var reserve=cid==s.Plan.Carrier(s.Index)?GardenDeliveryReserve(i.ItemId):0;

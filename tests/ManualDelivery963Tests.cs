@@ -64,8 +64,8 @@ internal static class ManualDelivery963Tests
         Check(new ManualDeliveryStock(Copies,_=>0,None).Allocate(
             [new("hq",[new(gear,true,1)],false)],false).Length==0,"no visits for only bound copies");
         Check(new ManualDeliveryStock(_=>null,_=>0,None).Allocate([Stop("a",9)],false).Single().Items[0].Quantity==9 &&
-            new ManualDeliveryStock(_=>new DeliveryCopies(1,1),_=>0,None).Allocate([Stop("a",9)],false).Single().Items[0].Quantity==9,
-            "unknown stock and ordinary shortages are not treated as binding");
+            new ManualDeliveryStock(_=>new DeliveryCopies(1,1),_=>0,None).Allocate([Stop("a",9)],false).Single().Items[0].Quantity==1,
+            "unobserved stock defers to live checks, known shortages reduce the offer");
 
         var pages=new DeliveryBagIndex();
         var now=DateTimeOffset.UtcNow;

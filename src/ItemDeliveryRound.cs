@@ -336,7 +336,7 @@ public sealed partial class Plugin
             DrawRoundItemPicker("Other characters",ref otherSupplies);
         ImGui.Checkbox("Top up to these bag quantities",ref roundTopUp);
         ImGui.Checkbox("Skip floaters without FC estate teleport",ref roundCheckEstate);
-        ImGui.TextWrapped(roundTopUp?"Skip fully stocked recipients before login. Check missing or unknown amounts in game.":"Each recipient gets the listed amounts.");
+        ImGui.TextWrapped(roundTopUp?"Top up in route order with available stock. Skip stocked recipients and empty stops.":"Send up to each amount in route order. Skip unavailable items and empty stops.");
         var targets = recipients.Where(c => roundRecipients.Contains(c.Id)).ToArray();
         if(targets.Length<roundRecipients.Count)ImGui.TextWrapped($"{roundRecipients.Count-targets.Length} selected recipients are unavailable on the receiving account.");
         try{
@@ -355,23 +355,23 @@ public sealed partial class Plugin
                     roundCheckEstate && SharedCharacterGrouping.Group(c)=="Floaters")).ToArray();
                 var stock=ManualStock(current?.Id??"");
                 var selectedStops=stock.Allocate(requested,roundTopUp);
-                DrawManualSkips(stock);
+                DrawDeliverySkips(stock);
                 if(selectedStops.Length<targets.Length)
-                    ImGui.TextWrapped($"{targets.Length-selectedStops.Length} recipients skipped · no tradable items left for them.");
+                    ImGui.TextWrapped($"{targets.Length-selectedStops.Length} recipients skipped · nothing available for them.");
                 var stops=DeliveryRoundStop.Visits(selectedStops,roundTopUp,RoundOnHand);
                 var stocked=selectedStops.Length-stops.Length;
                 if(stocked>0)ImGui.TextWrapped(stops.Length==0
                     ?$"All {stocked} stocked in saved bags · no login or travel needed."
                     :$"{stops.Length} to visit · {stocked} already stocked and skipped");
                 DrawDeliveryTotals(stops.Select(s=>(s.Recipient,s.Items,roundTopUp)),true);
-                if(roundTopUp && ImGui.TreeNode("What each recipient needs")){
+                if((roundTopUp || stock.Skipped.Count>0) && ImGui.TreeNode("What each recipient needs")){
                     try{
                         var visits=stops.ToDictionary(s=>s.Recipient);
                         var included=selectedStops.Select(s=>s.Recipient).ToHashSet();
                         foreach(var target in targets){
                             var heading=$"{target.Name} @ {target.World}";
-                            if(visits.TryGetValue(target.Id,out var visit))DrawDeliveryLine(DeliverySummary(heading,visit.Items,target.Id));
-                            else ImGui.TextWrapped(heading+(included.Contains(target.Id)?" · Skip · stocked in saved bags":" · Skip · no tradable items"));
+                            if(visits.TryGetValue(target.Id,out var visit))DrawDeliveryLine(DeliverySummary(heading,visit.Items,roundTopUp?target.Id:null));
+                            else ImGui.TextWrapped(heading+(included.Contains(target.Id)?" · Skip · stocked in saved bags":" · Skip · nothing available"));
                         }
                     }finally{ImGui.TreePop();}
                 }
@@ -387,7 +387,7 @@ public sealed partial class Plugin
                     stops=DeliveryRoundStop.Visits(fresh,roundTopUp,RoundOnHand);
                     if(stops.Length>0){
                         StartSupplyRound(current,stops,roundTopUp);
-                    }else deliveryNotice="No delivery started. Items are stocked or untradable.";
+                    }else deliveryNotice="No delivery started. Items are stocked or unavailable.";
                 }
             }else{
                 ImGui.BeginDisabled(true);
@@ -404,12 +404,16 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Finish the active delivery first.");
         CheckRoundClient();
         roundAction=kits?"createKits":"create";
-        DeliveryPost(new {type="createSupplyRound", supplyProtocol=1, plan=new {source=current.Id, stops, topUp}, clientId=deliveryClientId,
+        DeliveryPost(new {type="createSupplyRound", liveStock=true, supplyProtocol=1, plan=new {source=current.Id, stops, topUp}, clientId=deliveryClientId,
             accountKey=CurrentDeliveryAccount(), fingerprint=roundFingerprint, characterId=current.Id, contentId=current.ContentId});
     }
 
-    private DeliveryItem[] RoundItems(SharedCharacter c)=>ParseDeliveryItems(SharedCharacterGrouping.Group(c) switch{
-        "Floaters"=>floaterSupplies,"Regulars"=>regularSupplies,_=>otherSupplies}).Items;
+    private DeliveryItem[] RoundItems(SharedCharacter c)
+    {
+        var text=SharedCharacterGrouping.Group(c) switch{
+            "Floaters"=>floaterSupplies,"Regulars"=>regularSupplies,_=>otherSupplies};
+        return string.IsNullOrWhiteSpace(text)?[]:ParseDeliveryItems(text).Items;
+    }
 
     private readonly DeliveryStockCache deliveryStockCache=new();
     private DateTimeOffset roundStockRefresh;
@@ -601,7 +605,7 @@ public sealed partial class Plugin
             CheckRoundClient();
             deliveryNotice="Logged in as "+c.Name+" · joining the delivery.";
             roundAction="menuJoin";
-            DeliveryPost(new{type="join",supplyProtocol=session.Plan.Protocol,id=session.Id,revision=session.Revision,clientId=deliveryClientId,
+            DeliveryPost(new{type="join",liveStock=true,supplyProtocol=session.Plan.Protocol,id=session.Id,revision=session.Revision,clientId=deliveryClientId,
                 accountKey=CurrentDeliveryAccount(),fingerprint=roundFingerprint,characterId=c.Id,contentId=c.ContentId});
         }catch(Exception e){ClearMenuDelivery(e.Message);}
     }
@@ -679,7 +683,7 @@ public sealed partial class Plugin
                 if(c==null || active==null || !s.Plan.AccountKeys.Contains(account) || (s.Plan.Collection==null && account==active.FromAccount && c.Id!=active.From))
                     throw new InvalidOperationException("Log in on the assigned carrier or receiving account.");
                 roundAction="join";
-                DeliveryPost(new {type="join",supplyProtocol=s.Plan.Protocol,id=s.Id, revision=s.Revision,clientId=deliveryClientId,accountKey=account,
+                DeliveryPost(new {type="join",liveStock=true,supplyProtocol=s.Plan.Protocol,id=s.Id, revision=s.Revision,clientId=deliveryClientId,accountKey=account,
                     fingerprint=roundFingerprint,characterId=c.Id,contentId=c.ContentId});
             }
             catch(Exception e){deliveryNotice=e.Message;}

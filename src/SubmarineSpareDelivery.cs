@@ -151,8 +151,13 @@ public sealed partial class Plugin
                 fleetRun!=null || WorkshopUiBusy || StorageOperationsPending())
                 throw new InvalidOperationException("Carrier or stock changed. Review the delivery plan.");
         }
+        KitShipment Shipment(DeliveryRoundStop[] selected){
+            var recipients=outward.Select(r=>new D.Target(r.Member,r.Company,r.Fc,
+                r.Slots,r.Verified,false,r.Goal,r.Goal)).ToArray();
+            return new("",recipients,selected,reserve,true);
+        }
         if(relay!=null){
-            DeliveryRelayPlan Route(){
+            DeliveryRelayPlan Route(bool preview){
                 var second=Reserve(relay.Id);
                 var stopsOut=Stops(outward);
                 // A second carrier may itself be an operator short a different
@@ -160,42 +165,31 @@ public sealed partial class Plugin
                 for(int i=0;i<stopsOut.Length;i++)
                     if(stopsOut[i].Recipient==relay.Id)
                         stopsOut[i]=stopsOut[i] with{Items=stopsOut[i].Items.UnionBy(second,p=>p.ItemId).ToArray()};
-                return DeliveryRelayPlan.Build(source.Id,relay.Id,stopsOut,Stops(returning),true,RoundOnHand,reserve,second);
+                var stock=ManualStock(source.Id,relay.Id);
+                var plan=stock.Relay(source.Id,relay.Id,stopsOut,Stops(returning),true,
+                    key=>ManualCopies(relay.Id,key),reserve,second);
+                if(preview)DrawDeliverySkips(stock,pickup:true);
+                return plan;
             }
-            var plan=Route();
-            if(plan.Returns.Length==0){ImGui.TextWrapped("Return operators already supplied. Refresh the plan.");return;}
-            bool ShortLoad(DeliveryRelayPlan route)=>D.Shortages(route.Stops,(id,key)=>RoundOnHand(id,key)??0,roundStock!,reserve).Length>0;
-            if(ShortLoad(plan)){
-                DrawDeliveryTotals(plan.Stops.Select(s=>(s.Recipient,s.Items,true)),true,reserve);
-                ImGui.TextWrapped("Collect enough tradable parts for the full handoff before starting.");
-                DrawPartPickup(D.Shortages(plan.Stops,(id,key)=>RoundOnHand(id,key)??0,roundStock!,reserve));return;
-            }
-            DrawRelayLaunch(plan,()=>{
+            DrawRelayLaunch(Route(true),()=>{
                 Recheck();
-                var fresh=Route();
-                if(ShortLoad(fresh))throw new InvalidOperationException("Review the remaining carrier stock.");
-                return fresh;
-            });
+                return Route(false);
+            },direct=>draft.Pending=Shipment(direct.Stops));
             return;
         }
-        DeliveryRoundStop[] Direct()=>DeliveryRoundStop.Visits(Stops(outward),true,RoundOnHand);
-        var stops=Direct();
-        if(stops.Length==0){ImGui.TextWrapped("All selected operators are stocked.");return;}
+        DeliveryRoundStop[] Direct(bool preview)=>AvailableTopUps(source.Id,Stops(outward),reserve,preview,pickup:true);
+        var stops=Direct(true);
+        if(stops.Length==0){ImGui.TextWrapped("No deliveries needed or no available stock.");return;}
         DrawDeliveryTotals(stops.Select(s=>(s.Recipient,s.Items,true)),true,reserve);
-        bool Short()=>D.Shortages(stops,(id,key)=>RoundOnHand(id,key)??0,roundStock!,reserve).Length>0;
-        if(Short()){
-            DrawPartPickup(D.Shortages(stops,(id,key)=>RoundOnHand(id,key)??0,roundStock!,reserve));return;
-        }
         ImGui.BeginDisabled(WorkshopUiBusy || fleetRun!=null || !CanOpenKitDelivery);
         bool start=ImGui.Button($"Start carrier · {stops.Length} FCs",new System.Numerics.Vector2(-1,0));
         ImGui.EndDisabled();
         if(!start)return;
+        RefreshRoundStock(force:true);
         Recheck();
-        if(!D.Matches(stops,Direct()) || Short())
+        if(!D.Matches(stops,Direct(false)))
             throw new InvalidOperationException("Recipient stock changed. Review the delivery plan.");
-        var recipients=outward.Select(r=>new D.Target(r.Member,r.Company,r.Fc,
-            r.Slots,r.Verified,false,r.Goal,r.Goal)).ToArray();
-        draft.Pending=new("",recipients,stops,reserve,true);
+        draft.Pending=Shipment(stops);
         StartSupplyRound(source.Character,stops,true,kits:true);
     }
 }

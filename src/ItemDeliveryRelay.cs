@@ -21,18 +21,24 @@ public sealed partial class Plugin
         return previous!=second;
     }
 
-    private void DrawRelayLaunch(DeliveryRelayPlan plan,Func<DeliveryRelayPlan> rebuild)
+    private void DrawRelayLaunch(DeliveryRelayPlan plan,Func<DeliveryRelayPlan> rebuild,
+        Action<DeliveryRelayPlan>? prepareDirect=null)
     {
         var first=DeliveryCharacter(plan.Source);
+        if(plan.Stops.Length==0){ImGui.TextWrapped("Nothing available for these recipients.");return;}
         if(plan.Returns.Length==0){
             ImGui.TextWrapped("No return stops remain. No carrier handoff needed.");
-            if(first==null || plan.Stops.Length==0)return;
-            DrawDeliveryTotals(plan.Stops.Select(s=>(s.Recipient,s.Items,plan.TopUp)),true);
+            if(first==null)return;
+            DrawDeliveryTotals(plan.Stops.Select(s=>(s.Recipient,s.Items,plan.TopUp)),true,plan.SourceReserve);
             if(ImGui.Button($"Start carrier · {plan.Stops.Length} outbound stops")){
                 RefreshRoundStock(force:true);
-                if(!plan.Matches(rebuild()) || roundLiveRecipient!=first.Id)
-                    throw new InvalidOperationException("Stock changed. Review both routes.");
-                StartSupplyRound(first,plan.Stops,plan.TopUp);
+                var direct=rebuild();
+                if(direct.Returns.Length>0 || roundLiveRecipient!=first.Id || first.ContentId!=Player.ContentId.ToString() ||
+                    !CanOpenKitDelivery || WorkshopUiBusy || prepareDirect!=null && !plan.Matches(direct))
+                    throw new InvalidOperationException("Carrier or destinations changed. Review both routes.");
+                if(direct.Stops.Length==0){deliveryNotice="Nothing left to deliver.";return;}
+                prepareDirect?.Invoke(direct);
+                StartSupplyRound(first,direct.Stops,direct.TopUp,kits:prepareDirect!=null);
             }
             return;
         }
@@ -67,12 +73,19 @@ public sealed partial class Plugin
         if(!start)return;
         RefreshRoundStock(force:true);
         var fresh=rebuild();
-        if(!CanOpenKitDelivery || WorkshopUiBusy || !plan.Matches(fresh) || CurrentSharedCharacter()?.Id!=plan.Source ||
-            roundLiveRecipient!=plan.Source || first.ContentId!=Player.ContentId.ToString() || roundStock==null || RelayShortfall(fresh))
+        if(!CanOpenKitDelivery || WorkshopUiBusy || CurrentSharedCharacter()?.Id!=plan.Source ||
+            roundLiveRecipient!=plan.Source || first.ContentId!=Player.ContentId.ToString() || roundStock==null ||
+            prepareDirect!=null && !plan.Matches(fresh) || RelayShortfall(fresh))
             throw new InvalidOperationException("Carriers, bags or recipients changed. Review the refreshed routes.");
+        if(fresh.Stops.Length==0){deliveryNotice="Nothing left to deliver.";return;}
+        if(fresh.Returns.Length==0){
+            prepareDirect?.Invoke(fresh);
+            StartSupplyRound(first,fresh.Stops,fresh.TopUp,kits:prepareDirect!=null);
+            return;
+        }
         CheckRoundClient();
         roundAction="createRelay";
-        DeliveryPost(new {type="createRelayRound",supplyProtocol=2,plan=fresh,clientId=deliveryClientId,
+        DeliveryPost(new {type="createRelayRound",liveStock=true,supplyProtocol=2,plan=fresh,clientId=deliveryClientId,
             accountKey=CurrentDeliveryAccount(),fingerprint=roundFingerprint,characterId=first.Id,contentId=first.ContentId});
     }
 

@@ -32,14 +32,23 @@ public sealed partial class Plugin
 
     // A carrier must be able to pass the stock on, unlike a final recipient.
     private int? RelayOnHand(string owner, TradeItemKey key) =>
-        ManualCopies(owner,key) is { HasBlocked: true } copies ? copies.Tradable : RoundOnHand(owner,key);
+        ManualCopies(owner,key) is {} copies ? copies.Tradable : RoundOnHand(owner,key);
 
-    private void DrawManualSkips(ManualDeliveryStock stock)
+    private void DrawDeliverySkips(ManualDeliveryStock stock, bool pickup = false)
     {
         if (stock.Skipped.Count == 0) return;
         var skipped = stock.Skipped.Select(p => new DeliveryItem(p.Key.Item,p.Key.Hq,p.Value)).ToArray();
-        ImGui.TextWrapped("Skipped from this run · only tradable copies can be sent");
-        DrawDeliveryLine(DeliverySummary("",skipped));
+        DrawDeliveryLine(DeliverySummary("Left out this run · unavailable, reserved or untradable",skipped));
+        if (pickup) DrawPartPickup(skipped);
+    }
+
+    private DeliveryRoundStop[] AvailableTopUps(string source,DeliveryRoundStop[] targets,
+        DeliveryItem[] reserve,bool preview,bool pickup=false)
+    {
+        var stock=ManualStock(source);
+        var allocated=stock.Allocate(targets,true,protectedStock:reserve);
+        if(preview)DrawDeliverySkips(stock,pickup);
+        return DeliveryRoundStop.Visits(allocated,true,RoundOnHand);
     }
 
     private void DrawManualHandoff()
@@ -52,26 +61,32 @@ public sealed partial class Plugin
                 RefreshRoundStock(force:launch);
                 if (roundLiveRecipient != deliverySource && CurrentSharedCharacter()?.Id == deliverySource)
                     throw new InvalidOperationException("Waiting for the supplier's bags.");
+                if (roundLiveRecipient != deliverySource && deliverySupplyProtocol >= 4) {
+                    if (!launch) ImGui.TextWrapped("The supplier will offer up to each requested amount from live bags.");
+                    return items;
+                }
                 var stock = ManualStock(deliverySource);
                 var stops = stock.Allocate([new DeliveryRoundStop(deliveryRecipient,items,false)], false);
                 if (!launch) {
                     if (roundLiveRecipient != deliverySource)
                         ImGui.TextWrapped("Using recorded supplier bags where available. The supplier checks live copies before trading.");
-                    DrawManualSkips(stock);
+                    DrawDeliverySkips(stock);
+                    if (stock.Skipped.Count > 0 && stops.Length > 0)
+                        DrawDeliveryLine(DeliverySummary("Will send",stops[0].Items));
                 }
                 return stops.Length == 0 ? [] : stops[0].Items;
             }
 
             var preview = Prepare(false);
             if (preview.Length == 0 && deliverySource.Length != 0 && deliveryItemsText.Length != 0)
-                ImGui.TextDisabled("No tradable items to send.");
+                ImGui.TextDisabled("Nothing available to send.");
             ImGui.BeginDisabled(preview.Length == 0);
             bool create = ImGui.Button("Create shared delivery");
             ImGui.EndDisabled();
             if (!create) return;
             var fresh = Prepare(true);
-            if (fresh.Length == 0) { deliveryNotice = "No tradable items left. No delivery started."; return; }
-            DeliveryPost(new {type="create",plan=new {source=deliverySource,recipient=deliveryRecipient,
+            if (fresh.Length == 0) { deliveryNotice = "Nothing available. No delivery started."; return; }
+            DeliveryPost(new {type="create",liveStock=true,plan=new {source=deliverySource,recipient=deliveryRecipient,
                 intermediary=deliveryIntermediary,preferredHouse=deliveryPreferred,materiaHouse=deliveryMateria,items=fresh}});
         } catch (InvalidOperationException e) { ImGui.TextWrapped(e.Message); }
     }
@@ -82,12 +97,12 @@ public sealed partial class Plugin
             var stock = ManualStock(first.Id,roundSecondCarrier);
             var plan = stock.Relay(first.Id,roundSecondCarrier,outbound,returning,roundTopUp,
                 key => ManualCopies(roundSecondCarrier,key));
-            if (preview) DrawManualSkips(stock);
+            if (preview) DrawDeliverySkips(stock);
             return plan;
         }
         var plan = Build(true);
         if (plan.Stops.Length == 0) {
-            ImGui.TextWrapped("No visits needed. Items are stocked or untradable.");
+            ImGui.TextWrapped("No visits needed. Items are stocked or unavailable.");
             return;
         }
         DrawRelayLaunch(plan, () => Build(false));

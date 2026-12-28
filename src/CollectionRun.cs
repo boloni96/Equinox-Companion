@@ -79,6 +79,13 @@ public sealed partial class Plugin
             deliveryNotice=sending?"Waiting for carrier capacity.":"Waiting for the donor to check bags and storage.";
             return;
         }
+        // No stock means no trade, no trip and no need to make carrier space.
+        // An empty take closes just this donor. Journal keeps any earlier cargo.
+        if(!sending && leg.Offered is {Length:0} && !work.Depositing && work.Stored.Count==0){
+            DeliveryPost(new{type="collectTake",id=s.Id,revision=s.Revision,clientId=deliveryClientId,
+                legId=leg.Id,items=Array.Empty<DeliveryItem>(),venue=""});
+            return;
+        }
         if(collectionBell==null && collectionScan==null &&
            (WorkflowTravelActive() || WorkflowTransitionBusy(now))){
             deliveryNotice="Waiting for travel or inventory updates.";return;
@@ -117,8 +124,11 @@ public sealed partial class Plugin
                     .GroupBy(x=>new TradeItemKey(x.Item,x.Hq)).Select(g=>new DeliveryItem(g.Key.Item,g.Key.Hq,g.Sum(x=>x.Quantity))).ToArray();
                 var done=TickCollectionRetainers(now,false,Select,i=>Credit(new(i.ItemId,i.Hq),i.Quantity),out var full,out deliveryNotice);
                 if(!done)return;
-                if(!full)work.RetainersDone.Add(leg.From);
-                work.Blocked=full;work.Preparing=false;return;
+                // If nothing can be handed over, another visit to the same
+                // full inventory would make no progress. Try the other sources.
+                if(!full || items.Length==0)work.RetainersDone.Add(leg.From);
+                if(full && items.Length==0)Log.Information("Collection skipped remaining retainer stock. Donor has no space or transferable items.");
+                work.Blocked=full && items.Length>0;work.Preparing=false;return;
             }
             if(plan.Storage!=CollectionStorageSource.None && !work.StorageDone.Contains(leg.From)){
                 if((plan.Sources&56)!=0 && Player.CurrentWorld.RowId!=Player.HomeWorld.RowId){
@@ -131,8 +141,12 @@ public sealed partial class Plugin
             }
             work.Preparing=false;
         }
-        if(items.Length==0 && (work.Blocked || cargo.Count!=0))
-            throw new InvalidOperationException("Free donor bag or crystal space. Only selected tradable items above Keep may be handed over.");
+        if(items.Length==0 && cargo.Count!=0)
+            throw new InvalidOperationException("Review Alt's confirmed cargo before continuing.");
+        if(items.Length==0 && work.Blocked){
+            Log.Information("Collection skipped remaining storage. Donor has no space or transferable items.");
+            collectionResume=null;
+        }
         if(work.Withdrawn.Any(p=>stock.GetValueOrDefault(p.Key)<p.Value+(work.Untouched?.GetValueOrDefault(p.Key)??0)))
             throw new InvalidOperationException("The donor's bags changed after a withdrawal. Check the original stacks before continuing.");
         var keep=items.Select(i=>i with{Quantity=stock[new(i.ItemId,i.Hq)]-i.Quantity}).Where(i=>i.Quantity>0).ToArray();

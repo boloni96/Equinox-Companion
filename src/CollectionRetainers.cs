@@ -162,7 +162,9 @@ public sealed partial class Plugin
     private unsafe bool ReadCollectionRetainers(CollectionBellVisit visit,Func<ChestStack[],DeliveryItem[]> select)
     {
         var manager=RetainerManager.Instance();
-        if(manager==null || !manager->IsReady || manager->GetRetainerCount() is 0 or >10)return false;
+        if(manager==null || !manager->IsReady || manager->GetRetainerCount()>10)return false;
+        // A loaded list with no retainers is a valid donor with no stock here.
+        if(manager->GetRetainerCount()==0 && (!VisibleFollowAddon("RetainerList") || visit.Entrust))return false;
         var live=new List<ulong>();
         for(uint i=0;i<manager->GetRetainerCount();i++)
         {

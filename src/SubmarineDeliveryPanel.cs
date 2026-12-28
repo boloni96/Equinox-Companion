@@ -335,15 +335,21 @@ public sealed partial class Plugin
                 if((same?draft.Selected:draft.Back.Selected).Length==0){
                     ImGui.TextWrapped("Select the remaining slots on the original account or choose one-way delivery.");return;
                 }
-                DeliveryRelayPlan Build()=>Supply.Relay(source,relay,same?[]:draft.Selected,
-                    same?draft.Selected:draft.Back.Selected,draft.Rows,draft.Estate,RoundOnHand);
-                DrawRelayLaunch(Build(),()=>{
+                DeliveryRelayPlan Build(bool preview){
+                    var stock=ManualStock(source.Id,relay.Id);
+                    var plan=Supply.Relay(source,relay,same?[]:draft.Selected,
+                        same?draft.Selected:draft.Back.Selected,draft.Rows,draft.Estate,RoundOnHand,
+                        stock,key=>ManualCopies(relay.Id,key));
+                    if(preview)DrawDeliverySkips(stock);
+                    return plan;
+                }
+                DrawRelayLaunch(Build(true),()=>{
                     draft.Refresh(KnownKits(view.Index,true,planning:true),view.Roster);
                     if(draft.Pairing!=config.PairingKey || draft.Owner!=Player.ContentId ||
                         !draft.Contacts.Any(c=>c.Pick==relay.Pick) || !draft.Contacts.Any(c=>c.Pick==source.Pick))
                         throw new InvalidOperationException("Carrier changed. Review your kit delivery.");
-                    return Build();
-                });
+                    return Build(false);
+                },direct=>draft.Pending=new("",draft.Selected,direct.Stops,direct.SourceReserve));
                 return;
             }
             var selected=draft.Selected;
@@ -366,13 +372,13 @@ public sealed partial class Plugin
                 }
                 ImGui.TreePop();
             }
-            var stops=Supply.Plan(source,selected,null,draft.Rows,draft.Estate,RoundOnHand);
-            if(stops.Length==0){ImGui.TextWrapped("Everyone selected is stocked.");return;}
+            var targets=Supply.Plan(source,selected,null,draft.Rows,draft.Estate,RoundOnHand);
+            if(targets.Length==0){ImGui.TextWrapped("Everyone selected is stocked.");return;}
             var reserve=own?.Goal??[];
+            var stops=AvailableTopUps(source.Id,targets,reserve,preview:true);
+            if(stops.Length==0){ImGui.TextWrapped("No available parts or credits to send.");return;}
             DrawDeliveryTotals(stops.Select(s=>(s.Recipient,s.Items,true)),true,reserve);
-            var shortfall=Supply.Shortages(stops,RoundOnHand,roundStock,reserve);
-            if(shortfall.Length>0)DrawDeliveryLine(DeliverySummary("Still needed in the carrier's tradable bags",shortfall));
-            ImGui.BeginDisabled(WorkshopUiBusy || shortfall.Length!=0 || !CanOpenKitDelivery);
+            ImGui.BeginDisabled(WorkshopUiBusy || !CanOpenKitDelivery);
             bool start=ImGui.Button($"Start carrier · {stops.Length} {(stops.Length==1?"recipient":"recipients")}",new Vector2(-1,0));
             ImGui.EndDisabled();
             if(start)StartKitDelivery(draft,view,source,selected,stops);
@@ -387,13 +393,13 @@ public sealed partial class Plugin
         draft.Refresh(KnownKits(view.Index,true,planning:true),view.Roster!);
         var fresh=draft.Selected;
         var reserve=draft.Rows.FirstOrDefault(t=>t.Receiver?.Id==source.Id)?.Goal??[];
-        var stops=Supply.Plan(source,fresh,null,draft.Rows,draft.Estate,RoundOnHand);
+        var targets=Supply.Plan(source,fresh,null,draft.Rows,draft.Estate,RoundOnHand);
+        var stops=AvailableTopUps(source.Id,targets,reserve,preview:false);
         if(!CanOpenKitDelivery || WorkshopUiBusy || draft.Owner!=Player.ContentId || draft.Pairing!=config.PairingKey ||
             roundLiveRecipient!=source.Id || roundStock==null || fresh.Length!=selected.Length ||
             !Supply.Matches(preview,stops) || !fresh.Zip(selected).All(p=>p.First.Fc==p.Second.Fc &&
                 p.First.Receiver?.Pick==p.Second.Receiver?.Pick && p.First.Missing.SequenceEqual(p.Second.Missing) &&
-                p.First.Slots.SequenceEqual(p.Second.Slots) && p.First.Verified==p.Second.Verified) ||
-            Supply.Shortages(stops,RoundOnHand,roundStock,reserve).Length>0)
+                p.First.Slots.SequenceEqual(p.Second.Slots) && p.First.Verified==p.Second.Verified))
             throw new InvalidOperationException("Stock or recipients changed. Review the updated amounts before starting.");
         draft.Pending=new("",fresh,stops,reserve);
         StartSupplyRound(source.Character,stops,true,kits:true);

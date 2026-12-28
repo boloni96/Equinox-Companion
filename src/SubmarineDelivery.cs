@@ -173,7 +173,8 @@ internal static class SubmarineDelivery
     }
 
     internal static DeliveryRelayPlan Relay(Contact source,Contact second,Target[] outbound,Target[] returning,
-        Target[] all,bool checkEstate,Func<string,TradeItemKey,int?> onHand)
+        Target[] all,bool checkEstate,Func<string,TradeItemKey,int?> onHand,
+        ManualDeliveryStock? stock=null,Func<TradeItemKey,DeliveryCopies?>? secondStock=null)
     {
         if(!source.Synced || !second.Synced || source.SameService(second) ||
             outbound.Any(t=>t.Receiver==null || t.Receiver.Account!=second.Account || t.Receiver.SameService(source)) ||
@@ -192,8 +193,10 @@ internal static class SubmarineDelivery
         var protectedStock=other==null?Array.Empty<DeliveryItem>():other.Goal.Select(i=>i with{
             Quantity=i.Quantity-(other.Missing.FirstOrDefault(m=>m.ItemId==i.ItemId)?.Quantity??0)
         }).Where(i=>i.Quantity>0).ToArray();
-        return DeliveryRelayPlan.Build(source.Id,second.Id,outbound.Select(Stop).ToArray(),
-            returning.Select(Stop).ToArray(),true,onHand,own?.Goal,protectedStock);
+        var forward=outbound.Select(Stop).ToArray();
+        var back=returning.Select(Stop).ToArray();
+        return stock==null?DeliveryRelayPlan.Build(source.Id,second.Id,forward,back,true,onHand,own?.Goal,protectedStock)
+            :stock.Relay(source.Id,second.Id,forward,back,true,secondStock??(_=>null),own?.Goal,protectedStock);
     }
 
     internal static DeliveryRoundStop[] Plan(Contact source,Target[] selected,Contact? relay,Target[] all,

@@ -25,14 +25,33 @@ internal sealed record ManualDeliveryList(DeliveryDraftRow[] Rows)
     }
 }
 
-internal readonly record struct DeliveryCopies(int Total, int Tradable)
+internal readonly record struct DeliveryCopies(int Total, int Tradable);
+
+// Journal only accepts a reduction before either client arms the trade.
+// The receiver checks the same reduced top-up against its own live counts.
+internal static class DeliveryAvailability
 {
-    internal bool HasBlocked => Total > Tradable;
+    internal static DeliveryItem[] Offer(DeliveryItem[] requested, TradeBagSlot[] bags,
+        Func<uint,int> garden, DeliveryItem[]? protectedStock)
+    {
+        var available=DeliveryHoldings.Counts(bags,true);
+        var stock=new ManualDeliveryStock(key=>new DeliveryCopies(available.GetValueOrDefault(key),
+            available.GetValueOrDefault(key)),garden,(_,_)=>0);
+        var stop=stock.Allocate([new("",requested,false)],false,protectedStock:protectedStock);
+        return stop.Length==0?[]:stop[0].Items;
+    }
+
+    internal static int Gap(DeliveryItem item,int held,Dictionary<string,int>? limits)
+    {
+        int need=Math.Max(0,item.Quantity-held);
+        return limits!=null && limits.TryGetValue(item.ItemId+(item.Hq?":true":":false"),out int cap)
+            ? Math.Min(need,cap) : need;
+    }
 }
 
-// Allocate a limited supply only where actual untradable copies are known.
-// Missing items and incomplete observations still use normal shortage checks.
-// Build this before posting the route so both clients agree on every quantity.
+// Allocate one pool in route order. Zero is a known shortage. Only a remote
+// supplier with incomplete observations needs to defer the count to the live check.
+// Never mutate the saved requests or the workshop's target quantities.
 internal sealed class ManualDeliveryStock(
     Func<TradeItemKey,DeliveryCopies?> source,
     Func<uint,int> reserve,
@@ -41,22 +60,23 @@ internal sealed class ManualDeliveryStock(
     private readonly Dictionary<TradeItemKey,int> remaining = [];
     internal readonly Dictionary<TradeItemKey,int> Skipped = [];
 
-    private int? Available(TradeItemKey key)
+    private int? Available(TradeItemKey key, DeliveryItem[]? protectedStock)
     {
         if (remaining.TryGetValue(key, out var count)) return count;
-        if (source(key) is not { HasBlocked: true } stock) return null;
-        return remaining[key] = Math.Max(0, stock.Tradable - reserve(key.Item));
+        if (source(key) is not {} stock) return null;
+        var keep = protectedStock?.FirstOrDefault(i => i.ItemId == key.Item && i.Hq == key.Hq)?.Quantity ?? 0;
+        return remaining[key] = Math.Max(0, stock.Tradable - reserve(key.Item) - keep);
     }
 
     // Top-ups are bag targets. Charge only the gap, in visit order, once per key.
-    internal DeliveryRoundStop[] Allocate(IEnumerable<DeliveryRoundStop> stops, bool topUp, string? second = null)
+    internal DeliveryRoundStop[] Allocate(IEnumerable<DeliveryRoundStop> stops, bool topUp, string? second = null, DeliveryItem[]? protectedStock = null)
     {
         var result = new List<DeliveryRoundStop>();
         foreach (var stop in stops) {
             var items = new List<DeliveryItem>();
             foreach (var item in stop.Items) {
                 var key = new TradeItemKey(item.ItemId, item.Hq);
-                if (Available(key) is not int available) {
+                if (Available(key, protectedStock) is not int available) {
                     items.Add(item);
                     continue;
                 }
@@ -79,28 +99,28 @@ internal sealed class ManualDeliveryStock(
     }
 
     internal DeliveryRelayPlan Relay(string first, string second, DeliveryRoundStop[] outbound,
-        DeliveryRoundStop[] returning, bool topUp, Func<TradeItemKey,DeliveryCopies?> secondStock)
+        DeliveryRoundStop[] returning, bool topUp, Func<TradeItemKey,DeliveryCopies?> secondStock,
+        DeliveryItem[]? sourceReserve = null, DeliveryItem[]? secondReserve = null)
     {
         // The second carrier is visited last, with personal supplies reserved first.
-        var forward = Allocate(outbound.OrderBy(s => s.Recipient == second), topUp, second);
+        var forward = Allocate(outbound.OrderBy(s => s.Recipient == second), topUp, second, sourceReserve);
         if (topUp) {
-            var personal = forward.FirstOrDefault(s => s.Recipient == second).Items ?? [];
+            // Unselected workshop reserves only describe existing usable copies.
+            // A bound part on Alt cannot create a second purchase on Main.
+            if (secondReserve != null)
+                secondReserve = secondReserve.Select(i => i with {
+                    Quantity = Math.Min(i.Quantity, secondStock(new(i.ItemId,i.Hq))?.Tradable ?? i.Quantity)
+                }).Where(i => i.Quantity > 0).ToArray();
+            var personal = forward.FirstOrDefault(s => s.Recipient == second).Items ?? secondReserve ?? [];
             foreach (var key in returning.SelectMany(s => s.Items).Select(i => new TradeItemKey(i.ItemId,i.Hq)).Distinct()) {
-                if (secondStock(key) is not {} other) continue;
-                int? left = Available(key);
-                if (!left.HasValue && other.HasBlocked && source(key) is {} main)
-                    left = Math.Max(0, main.Tradable - reserve(key.Item) - forward.Sum(s => {
-                        var target = s.Items.FirstOrDefault(i => i.ItemId == key.Item && i.Hq == key.Hq)?.Quantity ?? 0;
-                        return Math.Max(0, target - (onHand(s.Recipient, key) ?? 0));
-                    }));
-                if (!left.HasValue) continue;
+                if (Available(key, sourceReserve) is not int left || secondStock(key) is not {} other) continue;
                 int keep = personal.FirstOrDefault(i => i.ItemId == key.Item && i.Hq == key.Hq)?.Quantity ?? 0;
-                remaining[key] = checked(left.Value + Math.Max(0, other.Tradable - keep));
+                remaining[key] = checked(left + Math.Max(0, other.Tradable - keep));
             }
         }
-        var back = Allocate(returning, topUp);
+        var back = Allocate(returning, topUp, protectedStock: sourceReserve);
         if (back.Length == 0)
-            return new(first, "", topUp, DeliveryRoundStop.Visits(forward, topUp, onHand), [], [], []);
-        return DeliveryRelayPlan.Build(first, second, forward, back, topUp, onHand);
+            return new(first, "", topUp, DeliveryRoundStop.Visits(forward, topUp, onHand), [], sourceReserve ?? [], []);
+        return DeliveryRelayPlan.Build(first, second, forward, back, topUp, onHand, sourceReserve, secondReserve);
     }
 }

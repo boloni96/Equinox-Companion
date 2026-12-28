@@ -62,7 +62,7 @@ public sealed partial class Plugin
                 DrawRetrievalPresetContents(p);
             }
             if(plans.Length==0)ImGui.TextWrapped("Save a plan in Organizer first.");
-            ImGui.TextWrapped("Collect all matching tradable stock above Keep. Overlaps count once. Protected items and saved gear sets stay put.");
+            ImGui.TextWrapped("Plans choose which items to collect. Send every matching tradable copy above Keep, regardless of the plan quantity. Skip empty donors. Overlaps count once. Protected items and saved gear sets stay put.");
             ImGui.Separator();
             ImGui.TextUnformatted("Sources · applies to every donor and Alt");
             foreach(var (flag,label) in CollectionSources){
