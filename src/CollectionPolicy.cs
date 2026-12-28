@@ -106,6 +106,16 @@ internal sealed class CollectionPolicy
         return offer.ToArray();
     }
 
+    // A multi-trade handoff cannot unload halfway through. Reserve one fresh
+    // slot per ordinary stack even if a partial stack looks mergeable. Actual
+    // merges release that capacity for the next offer. Crystals use their wallet.
+    internal static DeliveryItem[] FitBatch(DeliveryItem[] offered,TradeBagSlot[] bags,Func<uint,int> limit) =>
+        Fit(offered,bags.Where(b=>b.Container==2001 || b.Container<=3 && b.Item==0).ToArray(),limit)
+            .Take(100).ToArray();
+
+    internal static bool NeedsUnload(DeliveryItem[] offer,TradeBagSlot[] bags) =>
+        offer.Any(i=>!CrystalStorage.IsItem(i.ItemId)) && !bags.Any(b=>b.Container<=3 && b.Item==0);
+
     internal static DeliveryItem[] Fit(DeliveryItem[] offered, TradeBagSlot[] bags,Func<uint,int> limit)
     {
         var free=bags.Count(x=>x.Container<=3 && x.Item==0);

@@ -36,8 +36,51 @@ internal sealed class CollectionSaddlebagAccess
     }
 }
 
+internal enum CollectionTabAction { Wait, Select, SkipDenied, SkipUnavailable }
+
+// Only a verified, idle chest can establish permissions. A different tab or
+// a loading interval invalidates evidence from the previous observation.
+internal sealed class CollectionChestAccess
+{
+    private uint observed;
+    private CollectionTabAction reason;
+    private DateTimeOffset since;
+
+    internal void Reset() => observed = 0;
+
+    internal CollectionTabAction Observe(uint page, bool ready, int access, bool selectable, DateTimeOffset now)
+    {
+        if (!ready || CollectionStoragePolicy.Source(page) != CollectionStorageSource.FcChest)
+        {
+            Reset();
+            return CollectionTabAction.Wait;
+        }
+        if (access == 3 && selectable)
+        {
+            Reset();
+            return CollectionTabAction.Select;
+        }
+        var blocked = access == 3 ? CollectionTabAction.SkipUnavailable : CollectionTabAction.SkipDenied;
+        if (observed != page || reason != blocked)
+        {
+            observed = page;
+            reason = blocked;
+            since = now;
+        }
+        var delay = blocked == CollectionTabAction.SkipDenied ? 2 : 5;
+        return now - since >= TimeSpan.FromSeconds(delay) ? blocked : CollectionTabAction.Wait;
+    }
+}
+
 internal static class CollectionStoragePolicy
 {
+    // Only the scan's exact, already confirmed, single withdrawal ends the
+    // chest operation early. The scan still verifies the total in the bags.
+    internal static bool ConfirmedChestStep(ChestMove? expected, ChestMove actual, int moves) =>
+        moves == 1 && expected == actual && actual.Quantity > 0 &&
+        (actual.Source.Container is >= 20000 and <= 20004 && actual.Destination.Container <= 3 ||
+         actual.Source.Container == 22001 && actual.Destination.Container == 2001);
+
     internal static int SkipClosedSaddlebags<T>(Queue<T> pages, Func<T,uint> type)
     {
         var before = pages.Count;

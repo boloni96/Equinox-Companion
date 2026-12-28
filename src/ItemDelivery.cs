@@ -486,6 +486,9 @@ public sealed partial class Plugin
             if(!atMeeting){StopDeliveryWalk("Left the meeting point.");if(deliveryTrip!=trip){if(LifestreamBusy()||followSession.Armed)throw new InvalidOperationException("Another travel operation is active.");GoSeeBid(world.Id,leg.Meeting.District,leg.Meeting.Ward,leg.Meeting.Plot);deliveryTrip=trip;}return;}
             if(!DeliveryPartnerReady(nearby,moving,now))return;
         }
+        if(!sending && deliveryTrade!=trade && s.Plan.Collection!=null &&
+           !CollectionPolicy.FitBatch(leg.Items,bags,id=>OrganizerStackLimit(id)).SequenceEqual(leg.Items))
+            throw new InvalidOperationException("Collection needs fresh inventory space. Check both bags to resize the handoff with Journal 7.11.345 or later.");
         if(!sending&&deliveryTrade!=trade&&!ItemTradePlan.CanReceiveManifest(leg.Items.Select(i=>new TradeItemAmount(i.ItemId,i.Hq,i.Quantity)).ToArray(),bags,id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id)))throw new InvalidOperationException("Free enough inventory space for the complete delivery.");
         if(sending&&deliveryTrade!=trade){PrepareTradeItemShortcutLabels();if(tradeItemLabelsTask?.IsFaulted==true)throw new InvalidOperationException("Item trade actions could not be loaded.");if(tradeItemLabelsTask?.IsCompletedSuccessfully!=true)return;}
         if(!leg.Started){

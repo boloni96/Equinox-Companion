@@ -31,6 +31,9 @@ public sealed partial class Plugin
         internal readonly Queue<CollectionPage> Pages = [];
         internal readonly ChestSnapshotGate Gate = new();
         internal readonly CollectionSaddlebagAccess Saddlebag = new();
+        internal readonly Dictionary<uint, CollectionChestAccess> ChestTabs = [];
+        internal DateTimeOffset ChestRequested;
+        internal int ChestRequests;
         internal ulong Company;
         internal CollectionPage? Open;
         internal EstateTrip? Trip;
@@ -141,6 +144,12 @@ public sealed partial class Plugin
         scan.Next = now.AddSeconds(3);
     }
 
+    private unsafe bool CollectionTabSelectable(uint page)
+    {
+        var button = ChestPageButton(page);
+        return button != null && button->IsEnabled;
+    }
+
     private unsafe bool ReadyCollectionChest(CollectionScan scan, CollectionPage page, DateTimeOffset now,
         out ChestStack[] slots)
     {
@@ -148,6 +157,8 @@ public sealed partial class Plugin
         var fc = InfoProxyFreeCompany.Instance();
         if (fc == null || fc->Id == 0)
         {
+            scan.ChestTabs.Clear();
+            scan.Gate.Reset();
             scan.Status = "Waiting for the donor's live FC membership";
             return false;
         }
@@ -156,8 +167,21 @@ public sealed partial class Plugin
         var addon = SellerAddon("FreeCompanyChest");
         if (addon == null)
         {
-            scan.Status = "Open the donor's FC chest on their home world";
+            scan.ChestTabs.Clear();
+            scan.Gate.Reset();
+            scan.Status = "Opening the donor's FC chest";
             if (Objects.LocalPlayer is not {} player || WorkflowTransitionBusy(now)) return false;
+            if (scan.ChestRequests >= 2)
+            {
+                if (now - scan.ChestRequested < TimeSpan.FromSeconds(10)) return false;
+                // The game accepted two interactions but never opened a chest.
+                // No move was submitted. Leave other selected storage in the queue.
+                while (scan.Pages.TryPeek(out var denied) && denied.Source == CollectionStorageSource.FcChest)
+                    scan.Advance(now);
+                scan.Skipped.Add("FC chest did not open");
+                scan.Status = "FC chest unavailable · continuing collection";
+                return false;
+            }
             var chest = FindWorkshopChest(player.Position);
             var workshop = OwnFleetWorkshop();
             if (chest != null && (workshop || TargetWithinInteractionRange(chest)))
@@ -166,7 +190,9 @@ public sealed partial class Plugin
                 if ((!workshop || ApproachWorkshopTarget(chest, 4, now)) && HousingInteract(chest))
                 {
                     scan.Walking = false;
-                    scan.Next = now.AddSeconds(2);
+                    scan.ChestRequests++;
+                    scan.ChestRequested = now;
+                    scan.Next = now.AddSeconds(3);
                 }
             }
             else if (!workshop && AddressOf(EstateDestinationHouse(2)) is { Apartment: false } plot &&
@@ -174,42 +200,48 @@ public sealed partial class Plugin
                 StartCollectionJourney(scan, 2, 3, "inside the FC workshop", now);
             return false;
         }
+        scan.ChestRequests = 0;
         scan.Status = "Checking " + page.Label;
-        if (!addon->IsReady) return false;
-        if (scan.OpenedAt == default) scan.OpenedAt = now;
-        if (!TryReadReadyCompanyChest(out var company, out _, out _))
+        if (!ReadyCompanyChestControls(out var company, out _, out _))
         {
-            // The chest may open on the gil tab or a page the donor cannot use.
-            var first = scan.Pages.FirstOrDefault(p => p.Source == CollectionStorageSource.FcChest &&
-                ChestAccess(p.Type) == 3 && ChestPageButton(p.Type) != null);
-            if (first != null) ChestPageSelected(first.Type, now);
-            else if (now - scan.OpenedAt >= TimeSpan.FromSeconds(5) &&
-                !scan.Pages.Any(p => p.Source == CollectionStorageSource.FcChest && ChestAccess(p.Type) == 3))
-            {
-                scan.Skipped.Add("FC tabs without withdrawal rights");
-                scan.Advance(now);
-            }
-            else scan.Status = "Open an accessible FC chest item or crystal tab";
+            scan.ChestTabs.Clear();
+            scan.Gate.Reset();
             return false;
         }
         if (company != scan.Company) throw new InvalidOperationException("Unexpected FC chest.");
-        if (ChestAccess(page.Type) != 3)
+
+        // Observe the remaining tabs together, including crystals. Several
+        // denied pages should cost one settling period, even when opened on gil.
+        var action = CollectionTabAction.Wait;
+        foreach (var candidate in scan.Pages)
         {
-            scan.Skipped.Add("FC tabs without withdrawal rights");
-            scan.Advance(now);
-            return false;
+            if (candidate.Source != CollectionStorageSource.FcChest) break;
+            var type = candidate.Type;
+            if (!scan.ChestTabs.TryGetValue(type, out var gate))
+                scan.ChestTabs[type] = gate = new();
+            var state = gate.Observe(type, true, ChestAccess(type), CollectionTabSelectable(type), now);
+            if (type == page.Type) action = state;
         }
-        if (!ChestPageSelected(page.Type, now))
+        if (action != CollectionTabAction.Select)
         {
-            if (liveChestGate.CanSkipMissingTab(scan.Owner, company, scan.World, page.Type, chestTabMissingSince, now))
+            scan.Gate.Reset();
+            if (action is CollectionTabAction.SkipDenied or CollectionTabAction.SkipUnavailable)
             {
-                scan.Skipped.Add("unavailable FC tabs");
+                var why = action == CollectionTabAction.SkipDenied ? "no withdrawal rights" : "tab unavailable";
+                scan.Skipped.Add(page.Label + " (" + why + ")");
+                scan.Status = "Skipped " + page.Label + " · " + why;
                 scan.Advance(now);
             }
             return false;
         }
-        return TryReadReadyCompanyChest(out company, out var current, out slots) && current == page.Type &&
-            company == scan.Company && scan.Gate.Observe(scan.Owner, company, scan.World, current, slots, now);
+        if (!ChestPageSelected(page.Type, now) ||
+            !TryReadReadyCompanyChest(out company, out var current, out slots) ||
+            current != page.Type || company != scan.Company)
+        {
+            scan.Gate.Reset();
+            return false;
+        }
+        return scan.Gate.Observe(scan.Owner, company, scan.World, current, slots, now);
     }
 
     private unsafe bool ReadyCollectionLocal(CollectionScan scan, CollectionPage page, DateTimeOffset now,
@@ -346,6 +378,9 @@ public sealed partial class Plugin
                 explicitPages: [page.Type], explicitQuality: quality);
             if (!chestRunning)
                 throw new InvalidOperationException(retrievalError.Length > 0 ? retrievalError : "FC chest withdrawal unavailable.");
+            // This exact page just passed the scan's 750 ms stability check.
+            // TickChest still re-reads every slot and restarts settling on any difference.
+            chestPageSample = slots;
         }
         else
         {
@@ -460,7 +495,10 @@ public sealed partial class Plugin
         {
             if (chestRunning) { status = chestStatus; return false; }
             ConfirmCollectionMove(scan, move, credited, now);
-            return false;
+            if (CollectionStoragePolicy.Source(move.Source.Container) != CollectionStorageSource.FcChest)
+                return false;
+            // Start observing the new page contents on this tick. The reset
+            // snapshot gate cannot authorize a second withdrawal yet.
         }
         if (chestRunning || organizeRunning || retrievalRun.Running || gearRouting || armoireRunning ||
             craftingWithdrawalPending || sellerRun.Running || TraderRunning || retainerGilRunning)
@@ -469,7 +507,13 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Collection requires a donor outside combat, duties and cutscenes.");
         var manager = InventoryManager.Instance();
         if (manager == null) return false;
-        foreach (var transaction in manager->PendingOperations) if (!transaction.IsEmpty) return false;
+        foreach (var transaction in manager->PendingOperations)
+        {
+            if (transaction.IsEmpty) continue;
+            scan.ChestTabs.Clear();
+            scan.Gate.Reset();
+            return false;
+        }
 
         var page = scan.Full || scan.Pages.Count == 0 ? null : scan.Pages.Peek();
         if (scan.Open is {} previous && (page == null || page.House != previous.House ||

@@ -205,6 +205,17 @@ public sealed partial class Plugin
                 FinishJobShopping(jobsRun,jobVisit,purchase,now);return;
             }
             var page=chestPages[chestPageIndex];var access=ChestAccess(page);
+            if(!fleetChestTransfer && chestMode==0 && chestPending==null && chestMoves==0 &&
+               collectionScan is { Pending: {} planned } chestScan && planned.Source.Container==page &&
+               chestScan.Owner==chestOwner && chestScan.Company==chestCompany && chestScan.World==chestWorld &&
+               (access!=3 || !CollectionTabSelectable(page))){
+                // The permission or control changed before dispatch. Return to
+                // the scan without claiming a receipt or retrying a sent move.
+                chestScan.Pending=null;
+                chestScan.Gate.Reset();
+                StopChest("Checking collection tab access again.");
+                return;
+            }
             if(chestMode==3&&ChestAccess((uint)(19999+chestDestination))<2){StopChest("Stopped: destination access changed.");return;}
             if(access!=3&&!((chestMode==1||chestMode==4)&&access==2)){StopChest("Stopped: chest permissions changed.");return;}
             var manager=InventoryManager.Instance();if(manager==null)throw new InvalidOperationException("Inventory unavailable.");
@@ -284,6 +295,11 @@ public sealed partial class Plugin
                 if(fleetChestTransfer && fleetRun is {Depositing:true} owner)
                     ConsumeBagReward(owner,pending.Source.Item,pending.Source.Hq,pending.Quantity);
                 if(chestMode==4 && !(fleetChestTransfer && fleetRun?.SpareTrip!=null))chestGoals[pending.Source.Item]-=pending.Quantity;chestPending=null;chestMoves++;chestStatus=$"{chestMoves} transfers confirmed · waiting for the chest to settle";
+                if(!fleetChestTransfer && chestMode==0 &&
+                   CollectionStoragePolicy.ConfirmedChestStep(collectionScan?.Pending,pending,chestMoves)){
+                    StopChest("Collection withdrawal confirmed · checking bags.");
+                    return;
+                }
                 chestNext=now.AddMilliseconds(1000);return;
             }
             if(fleetChestTransfer && fleetRun is {SpareTrip:{} spare} borrower){

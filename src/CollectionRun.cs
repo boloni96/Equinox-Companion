@@ -164,9 +164,9 @@ public sealed partial class Plugin
         var plan=s.Plan.Collection!;
         var main=leg.To==s.Plan.Source;
         var offer=leg.Offered!;
-        var items=CollectionPolicy.Fit(offer,bags,id=>OrganizerStackLimit(id)).Take(100).ToArray();
+        var items=CollectionPolicy.FitBatch(offer,bags,id=>OrganizerStackLimit(id));
         bool blocked=offer.Length>0 && items.Length==0;
-        bool full=!bags.Any(b=>b.Container<=3 && b.Item==0);
+        bool full=CollectionPolicy.NeedsUnload(offer,bags);
         if(main && work.Stored.Count!=0 && !work.Depositing){
             if(s.StoredSerial==work.StoreSerial){
                 var moved=work.Stored.Select(x=>new DeliveryItem(x.Key.Item,x.Key.Hq,x.Value)).ToArray();
@@ -179,6 +179,7 @@ public sealed partial class Plugin
         if(!main && (blocked || full && s.AltCargo is {Length:>0})){
             if(leg.Flushed || (s.AltCargo?.Length??0)==0 && !plan.IncludesBags)
                 throw new InvalidOperationException("Alt needs more inventory or crystal space. The pending donor is saved.");
+            deliveryNotice="Alt is full · handing off to Main before returning to this donor.";
             DeliveryPost(new{type="collectFlush",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id});
             return;
         }
@@ -199,7 +200,8 @@ public sealed partial class Plugin
             if(!work.Depositing && cargo.Count==0 && !plan.MainStock)
                 throw new InvalidOperationException("Main has no collected cargo to entrust. Free space or allow matching items on Main.");
             work.Depositing=true;
-            if(TickCollectionRetainers(now,true,Select,Moved,out _,out deliveryNotice))work.Depositing=false;
+            if(TickCollectionRetainers(now,true,Select,Moved,out _,out var storage))work.Depositing=false;
+            deliveryNotice="Making room on Main · "+storage;
             return;
         }
         DeliveryPost(new{type="collectTake",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,items,venue=items.Length==0?"":CollectionVenue(leg,s)});

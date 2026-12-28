@@ -108,6 +108,12 @@ public sealed partial class Plugin
             full=visit.Full;
             status=visit.Notice!=VentureBellResult.Unknown?VentureBellPolicy.Label(visit.Notice):
                 $"{visit.Confirmed} confirmed retainer transfers";
+            if(!entrust && visit.Retainers.Length==0)
+            {
+                status=visit.Notice==VentureBellResult.Unknown?"No available retainers":status;
+                status+=" · continuing collection";
+                Log.Information("Item collection: {Status}",status);
+            }
             if(entrust && visit.Confirmed==0)
                 throw new InvalidOperationException(status+". Check Main's retainer assignments and storage capacity.");
             return true;
@@ -169,8 +175,10 @@ public sealed partial class Plugin
         for(uint i=0;i<manager->GetRetainerCount();i++)
         {
             var retainer=manager->GetRetainerBySortedIndex(i);
-            if(retainer==null || retainer->RetainerId==0 || string.IsNullOrWhiteSpace(retainer->NameString))return false;
-            if(retainer->Available)live.Add(retainer->RetainerId);
+            if(retainer==null)return false;
+            if(!retainer->Available)continue;
+            if(retainer->RetainerId==0 || string.IsNullOrWhiteSpace(retainer->NameString))return false;
+            live.Add(retainer->RetainerId);
         }
         visit.Retainers=live.Distinct().ToArray();
         if(visit.Entrust && live.Count>0)
