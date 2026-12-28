@@ -25,7 +25,7 @@ public sealed partial class Plugin
     {
         var first=DeliveryCharacter(plan.Source);
         if(plan.Returns.Length==0){
-            ImGui.TextWrapped("Return recipients already stocked. No carrier handoff needed.");
+            ImGui.TextWrapped("No return stops remain. No carrier handoff needed.");
             if(first==null || plan.Stops.Length==0)return;
             DrawDeliveryTotals(plan.Stops.Select(s=>(s.Recipient,s.Items,plan.TopUp)),true);
             if(ImGui.Button($"Start carrier · {plan.Stops.Length} outbound stops")){
@@ -42,7 +42,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Choose synced carriers on separate service accounts.");
         ImGui.TextWrapped($"{first.Name} · {plan.Stops.Length-1} stops → handoff to {second.Name} @ {second.World} → {plan.Returns.Length} return stops");
         var load=plan.Stops[^1];
-        DrawDeliveryLine(DeliverySummary("Handoff",load.Items,plan.TopUp?load.Recipient:null));
+        DrawDeliveryLine(DeliverySummary("Handoff",load.Items,plan.TopUp?load.Recipient:null,forwarding:true));
         if(plan.SecondReserve.Length>0)
             DrawDeliveryLine(DeliverySummary($"Keep on {second.Name}",plan.SecondReserve));
         if(ImGui.TreeNode("What each recipient needs")){
@@ -52,7 +52,7 @@ public sealed partial class Plugin
             }
             ImGui.TreePop();
         }
-        DrawDeliveryTotals(plan.Stops.Select(s=>(s.Recipient,s.Items,plan.TopUp)),true,plan.SourceReserve);
+        DrawDeliveryTotals(plan.Stops.Select(s=>(s.Recipient,s.Items,plan.TopUp)),true,plan.SourceReserve,plan.SecondCarrier);
         ImGui.TextWrapped("Join the second client once. Both clients switch roles automatically after the handoff.");
         if(deliverySupplyProtocol<2){
             ImGui.TextWrapped(deliverySupplyProtocol==0?"Checking the Journal delivery service…":
@@ -83,7 +83,8 @@ public sealed partial class Plugin
         foreach(var stop in plan.Stops)
             foreach(var item in stop.Items){
                 var key=new TradeItemKey(item.ItemId,item.Hq);
-                var need=plan.TopUp?DeliverySupplyTotal.Missing(item.Quantity,RoundOnHand(stop.Recipient,key))??0:item.Quantity;
+                var held=stop.Recipient==plan.SecondCarrier?RelayOnHand(stop.Recipient,key):RoundOnHand(stop.Recipient,key);
+                var need=plan.TopUp?DeliverySupplyTotal.Missing(item.Quantity,held)??0:item.Quantity;
                 needed[key]=needed.GetValueOrDefault(key)+need;
             }
         foreach(var (key,count) in needed){

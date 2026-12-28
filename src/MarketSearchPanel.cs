@@ -25,6 +25,7 @@ public sealed partial class Plugin
     private IEnumerator<Lumina.Excel.Sheets.Item>? marketIndexReader;
     private readonly List<(uint Id, string Name)> marketItems = [];
     private readonly Dictionary<string, uint> marketItemNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<uint>> duplicateItemNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<uint> marketableIds = [];
     private (uint Id, string Name)[] marketMatches = [];
     private readonly Dictionary<uint, string> marketDataCenters = [];
@@ -82,7 +83,14 @@ public sealed partial class Plugin
             var item = marketIndexReader.Current;
             var name = item.Name.ToString();
             if(name.Length == 0) continue;
-            if(!marketItemNames.TryAdd(name, item.RowId)) marketItemNames[name] = 0;
+            if(!marketItemNames.TryAdd(name, item.RowId)) {
+                // Keep the ambiguous marker for market search. Delivery can
+                // resolve a name shared by one tradable and one locked item.
+                if(!duplicateItemNames.TryGetValue(name,out var ids))
+                    duplicateItemNames[name]=ids=[marketItemNames[name]];
+                ids.Add(item.RowId);
+                marketItemNames[name] = 0;
+            }
             if(item.ItemSearchCategory.RowId != 0 && !item.IsUntradable)
             { marketItems.Add((item.RowId, name)); marketableIds.Add(item.RowId); }
         } while(Stopwatch.GetElapsedTime(start).TotalMilliseconds < 1);

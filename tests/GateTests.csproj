@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+ <ItemGroup><Compile Include="../src/ManualDelivery.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/SubmarineWorkshopReuse.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/WeeklySpareCheck.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/SellerEditorPricing.cs" /></ItemGroup>

@@ -92,7 +92,7 @@ public sealed partial class Plugin
         if(deliveryRun.Length>0 && roundBoard==deliveryRun)return;
         if(!deliveryOpenCreate && !ImGui.CollapsingHeader("Individual deliveries"))return;
         if(deliveryOpenCreate){ImGui.SetNextItemOpen(true);deliveryOpenCreate=false;}
-        if(ImGui.CollapsingHeader("Create delivery")){
+        if(ImGui.CollapsingHeader("Create delivery") && DeliveryCatalogReady()){
             ImGui.BeginDisabled(DeliveryWriting||deliveryRun.Length>0);
             DrawSavedDeliveryPlans(false);
             DeliveryCharacterPicker("Supplier",ref deliverySource);DeliveryCharacterPicker("Recipient",ref deliveryRecipient);DeliveryCharacterPicker("Intermediary (same-account deliveries)",ref deliveryIntermediary);
@@ -100,11 +100,8 @@ public sealed partial class Plugin
             ImGui.TextWrapped("House priority: supplier, intermediary, recipient, then fallback. Cross-region handoffs use Materia houses. The chosen address is shared by both clients.");
             DrawRoundItemPicker("Items",ref deliveryItemsText);
             ImGui.TextDisabled("Put the selected items in the supplier’s bags before departure.");
-            if(ImGui.Button("Create shared delivery")){
-                try{var items=ParseDeliveryItems(deliveryItemsText);
-                    DeliveryPost(new{type="create",plan=new{source=deliverySource,recipient=deliveryRecipient,intermediary=deliveryIntermediary,preferredHouse=deliveryPreferred,materiaHouse=deliveryMateria,items}});
-                }catch(Exception e){deliveryNotice=e.Message;}
-            }ImGui.EndDisabled();
+            DrawManualHandoff();
+            ImGui.EndDisabled();
         }
         ImGui.SetNextItemWidth(-1);
         if(ImGui.BeginCombo("Saved delivery",deliverySessions.FirstOrDefault(s=>!s.Plan.Round&&s.Id==deliverySelected) is {} selected?$"{DeliveryCharacter(selected.Plan.Source)?.Name} → {DeliveryCharacter(selected.Plan.Recipient)?.Name} · {selected.Status}":"Choose session")){
@@ -156,7 +153,13 @@ public sealed partial class Plugin
         }catch(Exception e){return new(null,null,"Delivery connection: "+e.Message);}
     }
     private void DeliveryPost(object body){if(DeliveryWriting)return;deliveryReading=false;deliveryRequest=DeliveryRequest(body,config.PairingKey);deliveryPoll=DateTimeOffset.UtcNow.AddSeconds(1);}
-    private Dictionary<string,int> DeliveryCounts(DeliveryLeg leg){var counts=ItemTradePlan.BagCounts(ReadItemTradeBags());return (leg.TopUp ? leg.Requested??leg.Items : leg.Items).ToDictionary(i=>i.ItemId+":"+i.Hq.ToString().ToLowerInvariant(),i=>counts.GetValueOrDefault(new(i.ItemId,i.Hq)));}
+    private Dictionary<string,int> DeliveryCounts(DeliverySession s,DeliveryLeg leg)
+    {
+        bool forwarding=leg.TopUp && s.Plan.Relay && s.Index==s.Plan.HandoffIndex && CurrentSharedCharacter()?.Id==leg.To;
+        var counts=DeliveryHoldings.Counts(ReadItemTradeBags(),forwarding);
+        return (leg.TopUp ? leg.Requested??leg.Items : leg.Items).ToDictionary(
+            i=>i.ItemId+":"+i.Hq.ToString().ToLowerInvariant(),i=>counts.GetValueOrDefault(new(i.ItemId,i.Hq)));
+    }
     private void PauseItemDelivery(DeliverySession s,string reason)
     {
         HoldDeliveryWork(reason);
@@ -428,12 +431,12 @@ public sealed partial class Plugin
             if(sending || member.CharacterId!=cid)return;
             var fcTeleport=leg.CheckEstate && meeting!=DeliveryMeetingRoute.Nearby && !AtReceiverEstate(RecipientFcAddress())?RoundFcTeleport(now):true;
             if(!fcTeleport.HasValue){deliveryNotice="Waiting to verify FC estate teleport on the recipient’s home World.";deliveryActionDeadline=now.AddMinutes(15);return;}
-            DeliveryPost(new{type="checkBags",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,fcTeleport,counts=DeliveryCounts(leg)});
+            DeliveryPost(new{type="checkBags",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,fcTeleport,counts=DeliveryCounts(s,leg)});
             return;
         }
         var bags=ReadItemTradeBags();
         if(!sending && leg.TopUp && !leg.Started && leg.Attempt==0 && deliveryTrade!=trade){
-            var counts=ItemTradePlan.BagCounts(bags);
+            var counts=DeliveryHoldings.Counts(bags,s.Plan.Relay && s.Index==s.Plan.HandoffIndex);
             foreach(var item in leg.Requested??[]){
                 int missing=Math.Max(0,item.Quantity-counts.GetValueOrDefault(new(item.ItemId,item.Hq)));
                 if(missing!=(leg.Items.FirstOrDefault(i=>i.ItemId==item.ItemId && i.Hq==item.Hq)?.Quantity??0))
@@ -472,12 +475,12 @@ public sealed partial class Plugin
         if(!leg.Started){
             // The receiver must be listening before its readiness allows a sender to request trade.
             if(!sending&&deliveryTrade!=trade)StartDeliveryTrade(leg,false,trade);
-            if(!leg.Armed.ContainsKey(deliveryClientId))DeliveryPost(new{type="arm",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,counts=DeliveryCounts(leg)});return;
+            if(!leg.Armed.ContainsKey(deliveryClientId))DeliveryPost(new{type="arm",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,counts=DeliveryCounts(s,leg)});return;
         }
         if(deliveryTrade!=trade){StartDeliveryTrade(leg,sending,trade);return;}
         if(itemTrade.Running)return;
         if(itemTrade.Stage!=ItemTradeStage.Complete)throw new InvalidOperationException(itemTrade.Status);
-        if(!leg.Receipts.ContainsKey(deliveryClientId))DeliveryPost(new{type="receipt",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,confirmed=true,counts=DeliveryCounts(leg)});
+        if(!leg.Receipts.ContainsKey(deliveryClientId))DeliveryPost(new{type="receipt",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,confirmed=true,counts=DeliveryCounts(s,leg)});
     }
     private int GardenDeliveryReserve(uint item)
     {

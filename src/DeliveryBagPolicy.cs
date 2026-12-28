@@ -2,6 +2,14 @@ namespace EquinoxCompanion;
 
 internal sealed record DeliveryItem(uint ItemId,bool Hq,int Quantity);
 
+internal static class DeliveryHoldings
+{
+    // Owned copies satisfy a final recipient. A relay carrier can forward
+    // only usable copies. Use the same basis for the check and reconciliation.
+    internal static Dictionary<TradeItemKey,int> Counts(TradeBagSlot[] bags, bool forwarding) =>
+        ItemTradePlan.BagCounts(forwarding ? bags.Where(b => b.Tradable) : bags);
+}
+
 internal readonly record struct DeliveryRecipientFilter(string Group,string Owner,string Search)
 {
     internal bool Matches(SharedCharacter character,(string Company,string Master,string Person,string OwnerId) fc,
@@ -109,6 +117,36 @@ internal sealed class DeliveryBagIndex
         var bags=Enumerable.Range(0,4).Select(i=>pages.GetValueOrDefault((owner,i))).ToArray();
         return (bags.All(p=>p?.Stacks!=null)?bags.Min(p=>p!.At):null,
             bags.SelectMany(p=>p?.Stacks??[]).Where(s=>!s.Hq && s.Quantity>0).ToArray());
+    }
+
+    // A mixed stack summary may have no single Tradable value. Use the actual
+    // positions and require complete pages before reducing a remote supplier's load.
+    internal DeliveryCopies? Copies(string owner, TradeItemKey key)
+    {
+        bool crystal = CrystalStorage.IsItem(key.Item);
+        long total = 0, tradable = 0;
+        for (int bag = crystal ? 4 : 0; bag < (crystal ? 5 : 4); bag++) {
+            if (!pages.TryGetValue((owner, bag), out var page) || page.Stacks == null) return null;
+            foreach (var stack in page.Stacks) {
+                if (stack.ItemId != key.Item || stack.Hq != key.Hq) continue;
+                total += stack.Quantity;
+                if (stack.Positions is { Length: > 0 } positions) {
+                    long observed = 0;
+                    foreach (var slot in positions) {
+                        if (slot.Quantity <= 0) return null;
+                        observed += slot.Quantity;
+                        if (slot.Bound == true) continue;
+                        if ((slot.Tradable ?? stack.Tradable) is not bool allowed) return null;
+                        if (allowed) tradable += slot.Quantity;
+                    }
+                    if (observed != stack.Quantity) return null;
+                } else if (stack.Bound != true) {
+                    if (stack.Tradable is not bool allowed) return null;
+                    if (allowed) tradable += stack.Quantity;
+                }
+            }
+        }
+        return total <= int.MaxValue ? new DeliveryCopies((int)total, (int)tradable) : null;
     }
 
     internal int? Count(string owner, TradeItemKey key, int? supplyCount = null, DateTimeOffset supplyAt = default)
