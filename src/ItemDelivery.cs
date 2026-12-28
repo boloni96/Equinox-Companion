@@ -422,6 +422,12 @@ public sealed partial class Plugin
         deliverySwitchRequested=false;
         var trip=s.Id+":"+s.Index;var trade=trip+":"+leg.Attempt;
         if(deliveryTrade.Length>0&&deliveryTrade!=trade){deliveryTrade="";deliveryTrip="";deliveryActionDeadline=now.AddMinutes(15);}
+        // The exit owns its two confirmation dialogs. The generic handoff
+        // wait would otherwise block the very prompt that needs a response.
+        if(collectionExit is {} exit){
+            UpdateCollectionExit(exit,s,leg,now);
+            return;
+        }
         if(s.Plan.Collection!=null && !leg.Checked){
             if(member.CharacterId!=cid || member.ContentId!=Player.ContentId.ToString() ||
                !s.Members.Values.Any(m=>m.AccountKey==(sending?leg.ToAccount:leg.FromAccount) && m.CharacterId==partner.Id &&

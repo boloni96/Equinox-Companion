@@ -159,6 +159,7 @@ public sealed partial class Plugin
     }
     private void ResetRoundApproach()
     {
+        StopCollectionExit();
         if(roundMeetingTrip!=null && nativeHousingTrip==roundMeetingTrip)StopNativeHousing("Delivery meeting ended.");
         if(collectionMarketTrip && nativeAethernetTrip!=null)StopNativeAethernet("Collection route ended.");
         collectionMarketTrip=false;collectionTeleportAt=default;
@@ -181,6 +182,9 @@ public sealed partial class Plugin
         }
         if(session.Plan.Collection!=null && partner!=null)return DeliveryPartnerReady(partner,sending,now);
         if(session.Plan.Collection!=null && CollectionRendezvous(session,leg,recipient,sending,now))return false;
+        // Collection reverses the walking roles. The stationary donor is the
+        // one who needs to get from the workshop to the outdoor meeting point.
+        if(session.Plan.Collection!=null && !sending && StartCollectionExit(session,now))return false;
         if(!sending && !ReceiverAtMeeting(now))return false;
         if(partner!=null)return DeliveryPartnerReady(partner,sending,now);
         if(!sending){deliveryActionDeadline=now.AddMinutes(15);deliveryNotice="Waiting for the carrier at "+recipient.Name+"’s FC estate.";return false;}

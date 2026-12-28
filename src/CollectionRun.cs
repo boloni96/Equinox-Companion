@@ -53,6 +53,7 @@ public sealed partial class Plugin
 
     private void StopCollectionWork()
     {
+        StopCollectionExit();
         StopCollectionRetainers();
         StopCollectionStorage();
         if(collectionWork is {} work){
@@ -187,10 +188,14 @@ public sealed partial class Plugin
         var address=RecipientFcAddress();
         bool estate=address!=null;
         if(estate && items.Length!=0 && Player.CurrentWorld.RowId==Player.HomeWorld.RowId){
-            var teleport=AtReceiverEstate(address);
-            if(teleport==false)teleport=RoundFcTeleport(now);
-            if(!teleport.HasValue){deliveryNotice="Checking collection estate access.";return;}
-            estate=teleport.Value;
+            var access=AtReceiverEstate(address);
+            if(access==false){
+                var interior=CollectionInterior(address!);
+                if(interior==CollectionExitArea.Unknown){deliveryNotice="Checking the current estate.";return;}
+                access=interior is CollectionExitArea.Workshop or CollectionExitArea.Hall ? true : RoundFcTeleport(now);
+            }
+            if(!access.HasValue){deliveryNotice="Checking collection estate access.";return;}
+            estate=access.Value;
         }
         DeliveryPost(new{type="collectOffer",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,items,keep,estate});
     }

@@ -13,7 +13,8 @@ public sealed partial class Plugin
         if(!Player.IsLoaded || Objects.LocalPlayer is not {} actor || WorkflowTravelActive() ||
            Client.TerritoryType==0 || WorldName(Player.CurrentWorld.RowId) is not {Length:>0} world)return null;
         var housing=FFXIVClientStructs.FFXIV.Client.Game.HousingManager.Instance();
-        if(atOutdoorEstate || housing!=null && housing->IsInside())return null;
+        if(atOutdoorEstate || housing!=null && (housing->IsInside() ||
+            housing->GetCurrentHousingTerritoryType()==FFXIVClientStructs.FFXIV.Client.Game.HousingTerritoryType.Workshop))return null;
         var p=actor.Position;
         return float.IsFinite(p.X)&&float.IsFinite(p.Y)&&float.IsFinite(p.Z)?
             new(world,Client.TerritoryType,p.X,p.Y,p.Z):null;
