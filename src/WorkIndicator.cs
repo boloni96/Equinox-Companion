@@ -56,6 +56,7 @@ public sealed partial class Plugin
     }
     private void StopIndicatorLogin()
     {
+        if(menuDelivery!=null)ClearMenuDelivery("Delivery join cancelled.");
         loginMenuReturn.Stop();
         if(titleLoginProbe.Active)StopTitleLoginCheck(IndicatorStopReason);
         CancelAssignedLogin(IndicatorStopReason);

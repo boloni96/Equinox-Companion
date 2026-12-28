@@ -210,6 +210,39 @@ internal sealed record DeliveryReconnectKey(string Session,int Index,string Leg,
 
 internal enum DeliveryLoginStep { Wait, Login, Changed, Verify }
 
+// One explicit Start belongs to one client and one stop. Heartbeats can change
+// the revision while the login queue, character sync or Journal request finishes.
+internal sealed record DeliveryJoinIntent(string Session, int Index, string Leg, int Attempt,
+    string Target, string ContentId, string Account, string Pairing, DateTimeOffset Deadline, bool FromMenu)
+{
+    internal DateTimeOffset RetryAt { get; init; }
+    internal int Failures { get; init; }
+
+    internal static string MenuTarget(bool collection, string secondAccount, string fromAccount, string from, string to)
+        => collection && fromAccount == secondAccount ? from : to;
+
+    internal bool MatchesStop(string session, int index, string leg, int attempt, string pairing) =>
+        Session == session && Index == index && Leg == leg && Attempt == attempt && Pairing == pairing;
+
+    internal bool MatchesCharacter(string character, string contentId, string account) =>
+        Target == character && ContentId.Length > 0 && ContentId != "0" && ContentId == contentId &&
+        Account.Length > 0 && Account == account;
+
+    internal static bool Retryable(string error) =>
+        error.StartsWith("Delivery connection:", StringComparison.OrdinalIgnoreCase) ||
+        error is "Delivery request failed." or "Log in on the selected account to verify this client." or
+            "That account is already assigned to the other client." or
+            "Delivery changed; refresh before retrying" or "Another client updated the delivery. Refresh first.";
+
+    internal DeliveryJoinIntent? Retry(string error, DateTimeOffset now)
+    {
+        if (!Retryable(error)) return null;
+        var next = now.AddSeconds(Math.Min(8, 1 << Math.Min(Failures, 3)));
+        var end = Failures == 0 && Deadline > now.AddSeconds(90) ? now.AddSeconds(90) : Deadline;
+        return next >= end ? null : this with { Failures = Failures + 1, RetryAt = next, Deadline = end };
+    }
+}
+
 // A change of character may give the client a different observed account key.
 // Keep the original server reservation and require proof of this exact assigned login.
 internal sealed record DeliveryLoginProof(string Session, int Leg, int Slot, string Recipient, string ContentId)

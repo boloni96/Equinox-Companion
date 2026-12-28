@@ -71,6 +71,9 @@ public sealed partial class Plugin
         if(!config.SyncEnabled||config.PairingKey.Length!=64){ImGui.TextWrapped("Pair both clients with the same Journal first.");return;}
         DrawDeliveryFriendOption();
         if(itemTrade.DeliveryOwned)DrawDeliveryTradeStatus();
+        if(deliveryRun.Length==0 && (menuDelivery!=null || spareDraft==null && kitDraft==null) &&
+           !itemTrade.DeliveryOwned && deliveryNotice.Length>0)
+            ImGui.TextWrapped(deliveryNotice);
         if(deliveryRun.Length==0 && menuDelivery==null && Player.IsLoaded){
             if(spareDraft is {} spares){
                 try{using(TimeStage("Delivery: spares"))DrawSpareDelivery(spares);}
@@ -89,8 +92,8 @@ public sealed partial class Plugin
         }
         if(deliveryRun.Length==0 && menuDelivery==null && Player.IsLoaded)using(TimeStage("Delivery: collection"))DrawCollectionPlanner();
         using(TimeStage("Delivery: round"))DrawDeliveryRound();
-        if(!itemTrade.DeliveryOwned&&deliveryNotice.Length>0)ImGui.TextWrapped(deliveryNotice);
-        if(deliveryRun.Length>0 && roundBoard==deliveryRun)return;
+        if(deliveryRun.Length>0 && !itemTrade.DeliveryOwned && deliveryNotice.Length>0)ImGui.TextWrapped(deliveryNotice);
+        if(menuDelivery!=null || deliveryRun.Length>0 && roundBoard==deliveryRun)return;
         if(!deliveryOpenCreate && !ImGui.CollapsingHeader("Individual deliveries"))return;
         if(deliveryOpenCreate){ImGui.SetNextItemOpen(true);deliveryOpenCreate=false;}
         if(ImGui.CollapsingHeader("Create delivery") && DeliveryCatalogReady()){

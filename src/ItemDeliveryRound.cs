@@ -284,15 +284,15 @@ public sealed partial class Plugin
                 ImGui.Selectable($"Open delivery · {DeliveryCharacter(next.From)?.Name} → {RoundAccountName(next.ToAccount)} · {session.Index}/{session.Plan.Legs.Length} done##{session.Id}",roundBoard==session.Id))
                 roundBoard=session.Id;
         }
-        if(deliveryRun.Length==0 && ImGui.TreeNode("Past deliveries"))
+        if(deliveryRun.Length==0 && menuDelivery==null && ImGui.TreeNode("Past deliveries"))
         {
             foreach(var past in deliverySessions.Where(s=>s.Plan.Round && s.Plan.AccountKeys.Contains(account) && (s.Stopped || s.Status=="complete")))
                 if(ImGui.Selectable($"{DeliveryCharacter(past.Plan.Source)?.Name} · {past.Index}/{past.Plan.Legs.Length} · {past.Status}##{past.Id}"))roundBoard=past.Id;
             ImGui.TreePop();
         }
-        var board = deliverySessions.FirstOrDefault(s => s.Id == roundBoard && s.Plan.Round);
+        var board = deliverySessions.FirstOrDefault(s => s.Id == (menuDelivery?.Session ?? roundBoard) && s.Plan.Round);
         if (board != null) DrawRoundBoard(board);
-        if (deliveryRun.Length > 0 || !ImGui.CollapsingHeader("Plan a delivery") || !DeliveryCatalogReady()) return;
+        if (deliveryRun.Length > 0 || menuDelivery!=null || !ImGui.CollapsingHeader("Plan a delivery") || !DeliveryCatalogReady()) return;
         ImGui.BeginDisabled(DeliveryWriting);
         DrawSavedDeliveryPlans(true);
         var current = CurrentSharedCharacter();
@@ -521,10 +521,16 @@ public sealed partial class Plugin
     {
         if (!Player.IsLoaded || !config.EnableGilTrader || TraderRunning || retrievalRun.Running || organizeRunning || chestRunning || followSession.Armed)
             throw new InvalidOperationException("Log in, enable Gil & Item Trader and finish active trade or storage first.");
+        if (!VerifyRoundAccount()) throw new InvalidOperationException("Waiting for service account verification.");
+    }
+
+    private bool VerifyRoundAccount()
+    {
         roundFingerprint = RememberLoadedLoginAccount();
         roundServiceSlot = CurrentLoginServiceAccount();
-        if (roundFingerprint.Length == 0 || roundServiceSlot is <0 or >15) throw new InvalidOperationException("Waiting for service account verification.");
+        if (roundFingerprint.Length == 0 || roundServiceSlot is <0 or >15) return false;
         deliveryPairing = config.PairingKey;
+        return true;
     }
 
     private string RoundAccountName(string key) => DeliveryCharacters().Where(x => x.Person.Id + "/" + x.Character.AccountId == key)
@@ -533,14 +539,51 @@ public sealed partial class Plugin
     private (string Session,int Index,bool Checked,int Attempt,DateTimeOffset Refreshed) roundLabelKey;
     private (string Name,DeliveryDisplayLine Items,DeliveryItem[] Target)[] roundLabels=[];
 
-    private sealed record MenuDelivery(string Session,string Target,int Leg,string Pairing,DateTimeOffset Deadline);
-    private MenuDelivery? menuDelivery;
+    private DeliveryJoinIntent? menuDelivery;
 
     private static string MenuTarget(DeliverySession session,DeliveryLeg leg)=>
-        session.Plan.Collection!=null && leg.FromAccount==session.Plan.AccountKeys[1]?leg.From:leg.To;
+        DeliveryJoinIntent.MenuTarget(session.Plan.Collection!=null,session.Plan.AccountKeys[1],leg.FromAccount,leg.From,leg.To);
+
+    private bool BeginRoundJoin(DeliverySession session, DeliveryLeg leg, SharedCharacter character, bool fromMenu)
+    {
+        if (deliveryRun.Length!=0 || menuDelivery!=null || roundAction.Length!=0 || DeliveryWriting) return false;
+        var account=RoundAccount(character.Id);
+        if (!config.EnableGilTrader || !config.SyncEnabled || config.PairingKey.Length!=64) {
+            deliveryNotice="Pair Journal and enable Gil & Item Trader before joining.";return false;
+        }
+        if (account.Length==0 || !session.Plan.AccountKeys.Contains(account) ||
+            !ulong.TryParse(character.ContentId,out var cid) || cid==0 ||
+            (session.Plan.Collection==null && account==leg.FromAccount && character.Id!=leg.From)) {
+            deliveryNotice="Verify the assigned carrier or receiving account in the paired roster.";return false;
+        }
+        var now=DateTimeOffset.UtcNow;
+        menuDelivery=new(session.Id,session.Index,leg.Id,leg.Attempt,character.Id,character.ContentId,
+            account,config.PairingKey,now.AddMinutes(6),fromMenu);
+        roundBoard=session.Id;
+        deliveryPoll=default;
+        deliveryNotice=fromMenu ? $"Logging in as {character.Name} for the delivery." : $"Verifying {character.Name} for the delivery.";
+        WorkflowPauses.Update(true,now);
+        return true;
+    }
+
+    private bool SameJoinStop(DeliveryJoinIntent pending, DeliverySession session) =>
+        session.Plan.Round && !session.Stopped && session.Status is not ("complete" or "stopped") &&
+        session.Plan.Legs.ElementAtOrDefault(session.Index) is {} leg &&
+        pending.MatchesStop(session.Id,session.Index,leg.Id,leg.Attempt,config.PairingKey) &&
+        (leg.FromAccount==pending.Account || leg.ToAccount==pending.Account) &&
+        (!pending.FromMenu || MenuTarget(session,leg)==pending.Target);
 
     private void DrawMenuDelivery(DeliverySession session)
     {
+        if (menuDelivery is {} pending) {
+            var character=DeliveryCharacter(pending.Target);
+            if (character!=null) {
+                ImGui.TextWrapped($"Joining as {character.Name} @ {character.World}");
+                if (pending.FromMenu && !Player.IsLoaded) DrawCharacterTravel(character,false);
+            }
+            if(ImGui.SmallButton("Cancel delivery join"))ClearMenuDelivery("Delivery join cancelled.");
+            return;
+        }
         var leg=session.Plan.Legs[session.Index];
         var target=MenuTarget(session,leg);
         var recipient=DeliveryCharacter(target);
@@ -554,26 +597,20 @@ public sealed partial class Plugin
                     assignedLogin!=null || titleLoginProbe.Active || DateTimeOffset.UtcNow<characterSwitchUntil){
                     deliveryNotice="Wait for the title or character selection menu to be ready.";return;
                 }
-                menuDelivery=new(session.Id,target,session.Index,config.PairingKey,DateTimeOffset.UtcNow.AddMinutes(6));
-                WorkflowPauses.Update(true,DateTimeOffset.UtcNow);
-                deliveryNotice="Logging in as "+recipient.Name+" for the delivery.";
+                if(!BeginRoundJoin(session,leg,recipient,true))return;
                 var from=CurrentCharacterSwitchScope(mode,true);var to=CharacterSwitchScope(recipient.Id);
                 if(CharacterLoginPolicy.InitialAction(mode,LoginRelationship(recipient,from,to),from.PersonId.Length>0 && from.AccountId.Length>0)==CharacterLoginAction.Confirm)
                     queuedLoginConfirmation=recipient.Id;
                 else SwitchSharedCharacter(recipient);
             }
         }
-        if(menuDelivery?.Session==session.Id){
-            ImGui.TextWrapped("Joining as "+recipient.Name+" @ "+recipient.World);
-            if(!Player.IsLoaded)DrawCharacterTravel(recipient,false);
-            if(ImGui.SmallButton("Cancel delivery join"))ClearMenuDelivery("Delivery join cancelled.");
-        }
     }
 
     private void ClearMenuDelivery(string reason)
     {
         var pending=menuDelivery;menuDelivery=null;deliveryNotice=reason;
-        if(pending==null)return;
+        if(roundAction=="menuJoin")roundAction="";
+        if(pending==null || !pending.FromMenu)return;
         if(queuedLoginConfirmation==pending.Target)queuedLoginConfirmation="";
         if(titleLoginProbe.Target?.Id==pending.Target)StopTitleLoginCheck(reason);
         if(assignedLogin?.Target.Id==pending.Target)CancelAssignedLogin(reason);
@@ -583,30 +620,41 @@ public sealed partial class Plugin
     {
         if(menuDelivery is not {} pending)return;
         var session=deliverySessions.FirstOrDefault(s=>s.Id==pending.Session);
-        if(config.PairingKey!=pending.Pairing || session==null || session.Stopped || session.Status=="complete" ||
-            session.Index!=pending.Leg || session.Index>=session.Plan.Legs.Length || MenuTarget(session,session.Plan.Legs[session.Index])!=pending.Target || now>=pending.Deadline){
-            ClearMenuDelivery("Delivery join ended. Reopen the current handoff.");return;
+        if(!config.EnableGilTrader || !config.SyncEnabled || deliveryRun.Length>0 || session==null || !SameJoinStop(pending,session)){
+            ClearMenuDelivery("Delivery join stopped. Check the current handoff and paired account.");return;
         }
-        if(!Player.IsLoaded || !Client.IsLoggedIn || Player.ContentId==0 || NavigationArrivalPending(now))return;
-        if(deliveryRequest!=null)return;
-        if(CurrentSharedCharacter() is not {} c || CurrentDeliveryAccount().Length==0){
+        if(now>=pending.Deadline){
+            ClearMenuDelivery("Delivery join timed out. "+deliveryNotice);return;
+        }
+        if(deliveryRequest!=null || now<pending.RetryAt)return;
+        if(pending.RetryAt!=default){
+            // Fetch after the backoff so a carrier heartbeat during the wait
+            // cannot leave this retry using the previous revision.
+            menuDelivery=pending with { RetryAt=default };
+            deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);
+            deliveryPoll=now.AddSeconds(2);
+            return;
+        }
+        if(assignedLogin!=null || titleLoginProbe.Active ||
+            !Player.IsLoaded || !Client.IsLoggedIn || Player.ContentId==0 || NavigationArrivalPending(now))return;
+        var account=CurrentDeliveryAccount();
+        if(CurrentSharedCharacter() is not {} c || account.Length==0){
             deliveryNotice="Waiting for the receiving character to appear in the paired roster.";return;
-        }
-        if(c.Id!=pending.Target || CurrentDeliveryAccount()!=RoundAccount(pending.Target)){
-            ClearMenuDelivery("A different character logged in. Reopen the delivery on the receiving client.");return;
-        }
-        if(RememberLoadedLoginAccount().Length==0){
-            deliveryNotice="Logged in as "+c.Name+" · waiting for service account verification.";return;
         }
         if(TraderRunning || retrievalRun.Running || organizeRunning || chestRunning || followSession.Armed){
             deliveryNotice="Logged in as "+c.Name+" · waiting for the active trade, storage or follow routine to finish.";return;
         }
         try{
-            CheckRoundClient();
+            if(!VerifyRoundAccount()){
+                deliveryNotice="Logged in as "+c.Name+" · waiting for service account verification.";return;
+            }
+            if(!pending.MatchesCharacter(c.Id,c.ContentId,account) || c.ContentId!=Player.ContentId.ToString()){
+                ClearMenuDelivery("The logged-in character or account changed. Check the delivery before joining.");return;
+            }
             deliveryNotice="Logged in as "+c.Name+" · joining the delivery.";
             roundAction="menuJoin";
             DeliveryPost(new{type="join",liveStock=true,supplyProtocol=session.Plan.Protocol,id=session.Id,revision=session.Revision,clientId=deliveryClientId,
-                accountKey=CurrentDeliveryAccount(),fingerprint=roundFingerprint,characterId=c.Id,contentId=c.ContentId});
+                accountKey=account,fingerprint=roundFingerprint,characterId=c.Id,contentId=c.ContentId});
         }catch(Exception e){ClearMenuDelivery(e.Message);}
     }
 
@@ -677,14 +725,11 @@ public sealed partial class Plugin
         {
             try
             {
-                CheckRoundClient();
                 var c = CurrentSharedCharacter();
                 var account = CurrentDeliveryAccount();
                 if(c==null || active==null || !s.Plan.AccountKeys.Contains(account) || (s.Plan.Collection==null && account==active.FromAccount && c.Id!=active.From))
                     throw new InvalidOperationException("Log in on the assigned carrier or receiving account.");
-                roundAction="join";
-                DeliveryPost(new {type="join",liveStock=true,supplyProtocol=s.Plan.Protocol,id=s.Id, revision=s.Revision,clientId=deliveryClientId,accountKey=account,
-                    fingerprint=roundFingerprint,characterId=c.Id,contentId=c.ContentId});
+                BeginRoundJoin(s,active,c,false);
             }
             catch(Exception e){deliveryNotice=e.Message;}
         }
@@ -747,10 +792,30 @@ public sealed partial class Plugin
     {
         if(roundAction.Length==0)return;
         if(roundAction=="menuJoin"){
-            if(reply.Session==null && (reply.Error.StartsWith("Delivery connection:",StringComparison.OrdinalIgnoreCase) ||
-                reply.Error.Contains("refresh",StringComparison.OrdinalIgnoreCase) ||
-                reply.Error.Contains("updated the delivery",StringComparison.OrdinalIgnoreCase))){
-                roundAction="";deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);return;
+            roundAction="";
+            if(menuDelivery is not {} intent)return;
+            if(intent.Pairing!=config.PairingKey || !config.SyncEnabled || !config.EnableGilTrader){
+                ClearMenuDelivery("Pairing or delivery settings changed while joining.");return;
+            }
+            if(reply.Session is not {} joined){
+                if(intent.Retry(reply.Error,DateTimeOffset.UtcNow) is not {} retry){
+                    ClearMenuDelivery("Could not join this delivery. "+reply.Error);return;
+                }
+                // Refresh the revision without sending another character login or any trade.
+                menuDelivery=retry;
+                var verifying=reply.Error=="Log in on the selected account to verify this client.";
+                if(verifying && retry.Failures==1 && config.SyncCharacterDetails && Player.ContentId.ToString()==intent.ContentId)
+                    nextCharacterRefresh=characterReadyAt;
+                deliveryNotice=verifying
+                    ? "Waiting for Journal to verify this character. The delivery will start automatically."
+                    : $"Retrying delivery join · {retry.Failures} · {reply.Error}";
+                deliveryPoll=retry.RetryAt;
+                return;
+            }
+            if(!SameJoinStop(intent,joined) || !joined.Members.TryGetValue(deliveryClientId,out var accepted) ||
+                !intent.MatchesCharacter(accepted.CharacterId,accepted.ContentId,accepted.AccountKey) ||
+                accepted.Fingerprint!=roundFingerprint || Player.ContentId.ToString()!=intent.ContentId){
+                ClearMenuDelivery("The delivery stop or client identity changed while joining. Review the assignment.");return;
             }
             menuDelivery=null;
         }

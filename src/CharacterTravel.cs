@@ -179,7 +179,11 @@ public sealed partial class Plugin
    ImGui.TextWrapped("Different service accounts can share one Square Enix login. Once a character from each account logs into this game client, Equinox remembers the link for every character in those accounts.");
    ImGui.TextWrapped("A different Square Enix login needs you to exit and sign in again, or use its already signed-in game client.");
    var unchanged=CharacterSwitchConsentCurrent(character,from,to);
-   if(ImGui.Button("Cancel")){CancelCharacterLoginConfirmation(mode,unchanged);ImGui.CloseCurrentPopup();}ImGui.SameLine();
+   if(ImGui.Button("Cancel")){
+    CancelCharacterLoginConfirmation(mode,unchanged);
+    if(menuDelivery?.Target==character.Id)ClearMenuDelivery("Delivery join cancelled.");
+    ImGui.CloseCurrentPopup();
+   }ImGui.SameLine();
    ImGui.BeginDisabled(!unchanged||mode==CharacterLoginMode.Unavailable||switching);
    if(ImGui.Button(mode==CharacterLoginMode.Title?"Same login — check character list":characterSwitchConfirmFrom==0?"Same login — log in":"Same login — switch")){characterSwitchReturnOnCancel=false;ImGui.CloseCurrentPopup();SwitchSharedCharacter(character,true);characterSwitchConfirmTarget="";}
    ImGui.EndDisabled();if(!unchanged)ImGui.TextUnformatted("The current character, account or pairing changed. Cancel and choose again.");
@@ -188,6 +192,7 @@ public sealed partial class Plugin
   if(switching){
    SameLineIfFits(ButtonWidth(loginMenuReturn.Active?"Stop return":titleLoginProbe.Active?"Stop check":"Stop switch"));
    if(ImGui.SmallButton(loginMenuReturn.Active?"Stop return":titleLoginProbe.Active?"Stop check":"Stop switch")){
+    if(menuDelivery?.Target==character.Id)ClearMenuDelivery("Delivery join cancelled.");
     if(loginMenuReturn.Active){loginMenuReturn.Stop();characterTravelStatus="Return stopped. No character login was requested.";}
     else{
      if(bringTrip!=null)EndBring("Character switch stopped.");
