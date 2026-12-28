@@ -59,16 +59,21 @@ internal static class VentureRewardPolicy
     // Keep the same 50% margin as the final reward-dialog check. Buying
     // space is permitted above the hourly target only for an actual GC offer.
     internal static int SealRoom(int reward)=>checked((reward*3+1)/2);
-    internal static int RoomBatch(SupplySettings cfg,int tokens,int seals,int max,int today,int reward)
+    internal static int RoomBudget(SupplySettings cfg,int tokens,int seals,int max,int today,int reward,bool started=false)
     {
         if(!cfg.Enabled || !cfg.Buy || !cfg.Deliver || !cfg.Valid() || tokens is <0 or >=65000 ||
             today<0 || today>=cfg.Daily || seals<0 || seals>max || max<=0 || reward is <=0 or >10000)return 0;
         int deficit=SealRoom(reward)-(max-seals);
-        if(deficit<=0)return 0;
-        int need=(deficit+199)/200;
-        if(need>cfg.Daily-today || need>65000-tokens || (seals-cfg.KeepSeals)/200<need)return 0;
-        return Math.Min(cfg.Batch,need);
+        if(!started && deficit<=0)return 0;
+        int available=Math.Min(Math.Max(0,seals-cfg.KeepSeals)/200,Math.Min(cfg.Daily-today,65000-tokens));
+        // Don't start a trip that cannot fit even the blocked offer. Once
+        // started, use all spendable seals on this visit, one receipt at a time.
+        return available*200>=deficit?available:0;
     }
+
+    internal static int RoomBatch(SupplySettings cfg,int tokens,int seals,int max,int today,int reward,
+        int remaining=int.MaxValue,bool started=false)=>
+        Math.Max(0,Math.Min(Math.Min(remaining,cfg.Batch),RoomBudget(cfg,tokens,seals,max,today,reward,started)));
 
     // Require positive evidence for this character and exact item. Shared
     // models, locked pieces of an outfit and old cabinet-only scans do not count.
@@ -227,6 +232,32 @@ internal static class VentureRewardPolicy
             before.All(p=>after.TryGetValue(p.Key,out var value) &&
                 value==(p.Key==key?0u:p.Key==to?from.Id:p.Value));
     }
+
+    // Return to Inventory chooses its own destination. Only accept one new
+    // slot, the original slot emptied, and every other slot unchanged.
+    internal static (int Bag,int Slot)? ReturnedToInventory(SupplyPiece from,
+        Dictionary<(int Bag,int Slot),uint> before,Dictionary<(int Bag,int Slot),uint> live)
+    {
+        if(!from.Verified || from.Id==0 || from.Bag is <3200 or >3500 || from.Slot<0)return null;
+        foreach(var (key,item) in live)
+            if(key.Bag is >=0 and <=3 && item==from.Id && TransferConfirmed(from,key,before,live))
+                return key;
+        return null;
+    }
+
+    // Only the one in-flight command has a pre-move snapshot. Never search
+    // old receipts or follow a matching item to another slot.
+    internal static bool ReversedTransfer(SupplyPiece original,SupplyPiece sent,
+        Dictionary<(int Bag,int Slot),uint> before,Dictionary<(int Bag,int Slot),uint> live,
+        MarketStock[] stock,MarketStock[] reopened)=>
+        original.Verified && original.Id>0 && original.Bag is >=3200 and <=3500 && original.Slot>=0 &&
+        sent.Verified && sent.Bag is >=0 and <=3 && sent.Slot is >=0 and <35 &&
+        sent.Receipt==(original.Receipt! with{Bag=sent.Bag,Slot=sent.Slot}) &&
+        before.GetValueOrDefault((original.Bag,original.Slot))==original.Id &&
+        before.TryGetValue((sent.Bag,sent.Slot),out var empty) && empty==0 &&
+        before.Values.Count(id=>id==original.Id)==1 && before.Count==live.Count &&
+        before.All(pair=>live.TryGetValue(pair.Key,out var id) && id==pair.Value) &&
+        SameStock(stock,reopened);
 
     internal static bool SameStock(MarketStock[] before,MarketStock[] after)=>
         before.Length==after.Length && before.All(old=>after.Any(x=>old.SamePricingItem(x) && x.Price==old.Price));

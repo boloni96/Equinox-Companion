@@ -60,11 +60,11 @@ internal static class VentureRewards926Tests
             !flames.ProbeClimb(130,2007529,1,78.6f),"probe only a distant climb to the correct barracks entrance");
         int Room(SupplySettings settings,int seals=90000,int bought=0,int tokens=5000,int reward=2049)=>
             VentureRewardPolicy.RoomBatch(settings,tokens,seals,90000,bought,reward);
-        Check(Room(cfg)==16 && Room(cfg,86926)==0 && Room(cfg,86927)==1 && Room(cfg,90000,0,5000,0)==0,
-            "next award with margin, exact fit and no officer offer");
+        Check(Room(cfg)==99 && Room(cfg,86926)==0 && Room(cfg,86927)==99 && Room(cfg,90000,0,5000,0)==0,
+            "full first batch only for a blocked award, exact fit and no officer offer");
         var small=cfg with{Batch=5};
         Check(Room(small)==5 && Room(small,89000,5)==5 && Room(small,88000,10)==5 &&
-            Room(small,87000,15)==1 && Room(small,86800,16)==0,"resume immediately after enough confirmed purchases");
+            Room(small,87000,15)==5 && Room(small,86800,16)==0,"per-exchange limit and no fresh trip after the offer fits");
         Check(Room(cfg with{KeepSeals=87000})==0 && Room(cfg,90000,cfg.Daily-15)==0 &&
             Room(cfg with{Enabled=false})==0 && Room(cfg with{Deliver=false})==0 &&
             Room(cfg with{Buy=false})==0 && Room(cfg,tokens:64990)==0 && Room(cfg,tokens:-1)==0,

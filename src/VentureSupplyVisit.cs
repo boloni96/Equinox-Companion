@@ -24,6 +24,8 @@ public sealed partial class Plugin
         public uint ShopItem;
         public ulong Npc;
         public SupplyPiece? Piece,RoomFor;
+        public int RoomRemaining;
+        public bool RoomStarted;
         public void SwitchOfficer(bool delivery,DateTimeOffset now)
         {
             Delivery=delivery;
@@ -287,6 +289,7 @@ public sealed partial class Plugin
                     EndSupply(run,now,"No seal space within purchase limits · remaining gear kept");return;
                 }
                 v.RoomFor=null;
+                v.RoomRemaining=0;v.RoomStarted=false;
                 v.SwitchOfficer(true,now);
                 VentureNote(run.Target.Name,"Seal space verified · resuming Expert Delivery");
                 return;
@@ -416,11 +419,11 @@ public sealed partial class Plugin
                     int today=SupplyToday(cid),tokens=VentureTokens();
                     if(tokens<0)return;
                     var blocked=offers.MinBy(p=>p.Seals)!;
-                    int amount=VentureRewardPolicy.RoomBatch(cfg,tokens,seals,max,today,blocked.Seals);
+                    int amount=VentureRewardPolicy.RoomBudget(cfg,tokens,seals,max,today,blocked.Seals);
                     if(amount>0 && !VS.Review.Contains(cid))
                     {
-                        v.RoomFor=blocked;
-                        VentureNote(run.Target.Name,$"Making room for {SearchItemName(blocked.Id)} · {seals:N0}/{max:N0} seals · buying {amount} Ventures");
+                        v.RoomFor=blocked;v.RoomRemaining=amount;v.RoomStarted=false;
+                        VentureNote(run.Target.Name,$"Making room for {SearchItemName(blocked.Id)} · {seals:N0}/{max:N0} seals · up to {amount:N0} Ventures this visit · {cfg.Batch} per exchange");
                         v.To(SupplyPhase.Exit,now);return;
                     }
                     foreach(var offer in offers)v.Scan.Reasons[offer.Id]="Not enough room for seals";
@@ -499,6 +502,7 @@ public sealed partial class Plugin
             if(!VentureSupplyPolicy.MatchReceipt(v.Before,tokens,v.Seals,seals,v.Amount))return;
             SupplyLog(cid,new(SupplyNow,Bought:v.Amount));
             if(v.RoomFor==null)v.RestockStarted=true;
+            else {v.RoomRemaining-=v.Amount;v.RoomStarted=true;}
             run.TokensBought+=v.Amount;
             run.Deadline=now.AddSeconds(300);
             SupplyVerified(cid);
@@ -514,10 +518,13 @@ public sealed partial class Plugin
         int allowed;
         if(v.RoomFor is {} offer)
         {
-            bool authorized=v.Approved?.Any(p=>p.Approves(offer))==true &&
+            var funds=SupplyFunds();
+            bool authorized=funds.Rank>=6 && funds.Company==v.Company && funds.Balance==seals &&
+                !VS.Review.Contains(cid) && v.RoomRemaining>0 && v.Approved?.Any(p=>p.Approves(offer))==true &&
                 (run.Request.Action==SupplyAction.Delivery || offer.Verified) &&
                 SupplyPreview(cid,delivery:run).Any(offer.Approves);
-            allowed=authorized?VentureRewardPolicy.RoomBatch(cfg,tokens,seals,SupplyFunds().Max,SupplyToday(cid),offer.Seals):0;
+            allowed=authorized?VentureRewardPolicy.RoomBatch(cfg,tokens,seals,funds.Max,SupplyToday(cid),offer.Seals,
+                v.RoomRemaining,v.RoomStarted):0;
         }
         else if(run.Request.Action==SupplyAction.Cleanup && !v.RestockStarted)
             allowed=forecast.RestockBatch(cfg,seals,SupplyToday(cid));

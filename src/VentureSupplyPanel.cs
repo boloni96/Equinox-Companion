@@ -77,7 +77,7 @@ public sealed partial class Plugin
             Buy=Toggle("Purchase Ventures with Company Seals",s.Buy),
             Deliver=Toggle("Allow native Expert Delivery",s.Deliver),
             Assist=Toggle("Borrow unlocked retainers for Quick Exploration",s.Assist)};
-        ImGui.TextWrapped("During delivery, Adaptive + purchase permission allow buying enough Ventures to fit the next seal reward, even above the hourly target. The reserve, batch and daily limits still apply.");
+        ImGui.TextWrapped("When Expert Delivery runs out of seal space, Adaptive and purchase permission allow spending all seals above your reserve on Ventures, even above the hourly target. Purchases repeat at the same shop within your per-purchase and daily limits.");
         ImGui.TextWrapped("Automatic recovery needs all four options and Sergeant Second Class. The bell shortcut never leaves the bell. Settings apply on this client.");
         next=next with{
             Target=Input("Purchase target (hours)",s.Target,168),
@@ -700,6 +700,8 @@ public sealed partial class Plugin
         ImGui.TextColored(SupplyOrange,"Unverified transaction · "+c.Name);
         if(VS.ReviewDetails.TryGetValue(c.Id,out var detail))ImGui.TextWrapped(detail);
         else if(!CanCheckPurchase(c))ImGui.TextWrapped("No saved details. Check the last gear or supply action in the game.");
+        if(detail?.StartsWith("Venture listing · ",StringComparison.Ordinal)==true)
+            ImGui.TextWrapped("Check the retainer’s sale list and sale history, then check your bags and Armoury Chest. Clearing this hold does not confirm a sale or resubmit the listing.");
         bool starter=CanCheckStarter(c);
         if(starter)ImGui.TextWrapped("Prepare selected or Unlock & prepare · "+StarterReviewText(c));
         bool check=CanCheckPurchase(c);
@@ -855,7 +857,7 @@ public sealed partial class Plugin
                     "Keep first copy is off. Eligible first copies can be sold or delivered.\n")+
                 "Check home prices, compare uncertain or valuable gear at a retainer and post above the ceiling using Seller rules. Manual cleanup can post with auto-post off.\n"+
                 "With delivery enabled, turn in eligible gear. If home data is insufficient, a matching Where Is Cheap listing below the ceiling can qualify. Deliveries are permanent.\n"+
-                (cfg.Enabled && cfg.Buy?$"Afterward, buy below {cfg.Restock}h toward {cfg.Target}h. Keep {cfg.KeepSeals:N0} seals and respect batch and daily limits.":"Venture purchases are disabled."));
+                (cfg.Enabled && cfg.Buy?$"If a hand-in needs seal space, spend all available seals on Ventures. Keep {cfg.KeepSeals:N0} seals and respect batch and daily limits. Ordinary restocks buy below {cfg.Restock}h toward {cfg.Target}h.":"Venture purchases are disabled."));
             if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
         }
         ImGui.BeginDisabled(VS.Review.Contains(c.Id) || !cfg.Enabled || !cfg.Buy || funds.Company==0);
