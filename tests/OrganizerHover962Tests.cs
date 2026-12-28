@@ -51,12 +51,12 @@ internal static class OrganizerHover962Tests
             "Done restores temporary selections without changing plan");
         Check(view.InventoryHover(true, [], 2201, 1) == A.Add &&
               view.InventoryHover(true, [], 2201, -1) == A.Ignore, "empty plan and switching plans");
-        var full = Enumerable.Range(1, RetainerRetrieval.MaxEntries).Select(i => new RetrievalEntry((uint)i,"Item",1)).ToArray();
-        Check(view.InventoryHover(true, full, prism, 1) == A.Full &&
-              view.InventoryHover(true, full, 1, 1) == A.Ignore && view.InventoryHover(true, full, 1, -1) == A.Remove,
-            "at capacity only new entries are blocked");
+        var large = Enumerable.Range(1, 50_000).Select(i => new RetrievalEntry((uint)i,"Item",1)).ToArray();
+        Check(view.InventoryHover(true, large, 50001, 1) == A.Add &&
+              view.InventoryHover(true, large, prism, 1) == A.Ignore && view.InventoryHover(true, large, prism, -1) == A.Remove,
+            "large plans accept new entries and preserve duplicate and removal behavior");
         Check(view.InventoryHover(true, items, 0, 1) == A.Ignore &&
               view.InventoryHover(true, items, prism, 0) == A.Ignore, "invalid input");
-        Console.WriteLine($"PASS 962 Organizer inventory hover · {checks} checks · plan editing, temporary selection, Keep, undo and limits");
+        Console.WriteLine($"PASS 962 Organizer inventory hover · {checks} checks · plan editing, temporary selection, Keep, undo and large plans");
     }
 }

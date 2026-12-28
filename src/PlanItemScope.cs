@@ -11,10 +11,14 @@ public static class PlanItemScope
     public static StorageRoute[] Restrict(IEnumerable<StorageRoute> rules,IEnumerable<uint> items,Func<uint,uint> category)
     {
         var allowed=items.ToHashSet();
-        return rules.Select(r=>r with{
-            Items=allowed.Where(id=>r.AllItems||r.Items.Contains(id)||r.Categories.Contains(category(id))).ToArray(),
-            Categories=[],AllItems=false,Duplicates=false,
-            Amounts=r.Amounts==null?null:new(r.Amounts),Destinations=r.Destinations?.ToArray()
+        return rules.Select(r=>{
+            var listed=r.AllItems?null:r.Items.ToHashSet();
+            return r with{
+                Items=allowed.Where(id=>listed==null||listed.Contains(id)||
+                    r.Categories.Length>0&&r.Categories.Contains(category(id))).ToArray(),
+                Categories=[],AllItems=false,Duplicates=false,
+                Amounts=r.Amounts==null?null:new(r.Amounts),Destinations=r.Destinations?.ToArray()
+            };
         }).Where(r=>r.Items.Length>0).ToArray();
     }
     public static StorageRoute[] FromRetainers(IEnumerable<StorageRoute> rules,IReadOnlyDictionary<ulong,ChestStack[]> inventories,Func<uint,uint> category)=>

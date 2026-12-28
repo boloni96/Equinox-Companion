@@ -3,6 +3,32 @@ namespace EquinoxCompanion;
 // Send a snapshot, since the two clients do not necessarily share Organizer presets.
 internal sealed record CollectionRule(string Name, RetrievalQuality Quality, uint[][] Items, uint[][] Categories, uint[] Exclude)
 {
+    // The receiver applies the union of the selected plans. Send each item and
+    // quality once, with the strongest Keep, without expanding any categories.
+    // Keep the original names so both clients can still review their selection.
+    internal static CollectionRule[] ForDelivery(CollectionRule[] rules)
+    {
+        if(rules.Length<2)return rules;
+        var highest=new Dictionary<(RetrievalQuality Quality,uint Id),uint>();
+        foreach(var rule in rules)
+            foreach(var row in rule.Items){
+                var key=(rule.Quality,row[0]);
+                highest[key]=Math.Max(highest.GetValueOrDefault(key),row[1]);
+            }
+        var sent=new HashSet<uint>();
+        var emitted=new HashSet<(RetrievalQuality Quality,uint Id)>();
+        return rules.Select(rule=>rule with{
+            Items=rule.Items.Where(row=>{
+                var key=(rule.Quality,row[0]);
+                if(row[1]!=highest[key])return false;
+                if(rule.Quality!=RetrievalQuality.Any &&
+                    highest.TryGetValue((RetrievalQuality.Any,row[0]),out var both) && both>=row[1])return false;
+                return emitted.Add(key);
+            }).ToArray(),
+            Exclude=rule.Exclude.Where(sent.Add).ToArray()
+        }).ToArray();
+    }
+
     internal static CollectionRule Snapshot(RetrievalPreset plan, Func<uint,uint> category)
     {
         var cats=plan.SendCategories??[];

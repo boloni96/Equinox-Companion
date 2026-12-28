@@ -87,6 +87,7 @@ public sealed partial class Plugin
                     throw new InvalidOperationException("Review duplicate or empty Organizer plans and their category filters.");
                 if(chosen.Any(c=>c.ContentId.Length==0) || CurrentSharedCharacter()?.Id!=main.Id || main.ContentId!=Player.ContentId.ToString())
                     throw new InvalidOperationException("Sync all selected characters first.");
+                rules=CollectionRule.ForDelivery(rules);
                 roundAction="createCollection";
                 DeliveryPost(new{type="createCollection",supplyProtocol=3,
                     plan=new{source=main.Id,alt=alt.Id,donors=chosen.Select(c=>c.Id).ToArray(),rules,sources=collectionSources,mainStock=collectionMainStock},

@@ -24,10 +24,6 @@ public sealed partial class Plugin
         var pick=organizerPlanRows.InventoryHover(editingPlanItems,retrievalItems,item,action);
         if(pick==PlanHoverAction.SelectInventory)return action;
         if(pick==PlanHoverAction.Ignore)return 0;
-        if(pick==PlanHoverAction.Full){
-            retrievalError="This plan already has 5,000 items. Remove an item before adding another.";
-            return 0;
-        }
         var name=MyInventoryName(item);
         retrievalError="";
         if(pick==PlanHoverAction.Remove)RemovePlanItem(item);

@@ -13,9 +13,15 @@ public sealed partial class Plugin
     private bool NoOrganizerPlan=>retrievalEditingPreset==null&&retrievalItems.Length==0&&retrievalEntrust==null;
     private StorageRoute[] WholeOrganizerRules()=>[new(StorageRouting.AllSources,StorageAutoRouting.AllRetainers,organizeCategories.ToArray(),[],AllItems:organizeCategories.Count==0,Quality:retrievalQuality)];
     private RetrievalEntry[] FilteredPlanItems()=>PlanItemScope.Filter(retrievalItems,retrievalFilterCategories,retrievalSendCategories,OrganizeCategory);
-    private RetrievalEntry[] PlanEntrustEntries()=>retrievalTransferAll
-        ?FilteredPlanItems().Select(e=>e with{Quantity=Math.Max(0,RetrievalHeld(e.ItemId,retrievalQuality)-chestKeep)}).Where(e=>e.Quantity>0).ToArray()
-        :RetainerRetrieval.Combine(FilteredPlanItems().Select(e=>e with{Quantity=checked(e.Quantity*retrievalMultiplier)}));
+    private RetrievalEntry[] PlanEntrustEntries()
+    {
+        var entries=FilteredPlanItems();
+        if(!retrievalTransferAll)
+            return RetainerRetrieval.Combine(entries.Select(e=>e with{Quantity=checked(e.Quantity*retrievalMultiplier)}));
+        var held=RetrievalBagTotals(quality:retrievalQuality);
+        return entries.Where(e=>held.GetValueOrDefault(e.ItemId)>chestKeep)
+            .Select(e=>e with{Quantity=held[e.ItemId]-chestKeep}).ToArray();
+    }
     private StorageRoute[] ScopeOrganizeRules(IEnumerable<StorageRoute> rules)=>PlanItemScope.Restrict(rules,FilteredPlanItems().Where(e=>retrievalEntrust==null||!retrievalEntrust.Protected.Contains(e.ItemId)).Select(e=>e.ItemId),OrganizeCategory);
     private void DrawPlanCategoryRules()
     {

@@ -1,6 +1,6 @@
 namespace EquinoxCompanion;
 
-internal enum PlanHoverAction { Ignore, SelectInventory, Add, Remove, Full }
+internal enum PlanHoverAction { Ignore, SelectInventory, Add, Remove }
 
 // View only. Transfers always resolve their own live scope via FilteredPlanItems.
 // The editor replaces the source array on edits, so scrolling needs no item lookups.
@@ -27,7 +27,7 @@ internal sealed class OrganizerPlanRows
         }
         if (action < 0) return listed ? PlanHoverAction.Remove : PlanHoverAction.Ignore;
         if (listed) return PlanHoverAction.Ignore;
-        return items.Length >= RetainerRetrieval.MaxEntries ? PlanHoverAction.Full : PlanHoverAction.Add;
+        return PlanHoverAction.Add;
     }
 
     // Entrust uses Keep, while withdrawal plans use the add-items quantity.
