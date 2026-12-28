@@ -5,12 +5,18 @@ public sealed partial class Plugin
 {
     private readonly OrganizerPlanRows organizerPlanRows = new();
     private RemovedPlanItem? removedPlanItem;
+    private PlanAmountEdit? planAmountEdit;
+    private string planAmountInput = "";
+    private bool planAmountUnchanged;
     private string planItemSearch = "", planNameSearch = "";
     private bool editingPlanItems, resetPlanScroll;
 
     private void FinishPlanEditor()
     {
         planItemSearch = "";
+        planAmountInput = "";
+        planAmountEdit = null;
+        planAmountUnchanged = false;
         editingPlanItems = false;
     }
 
@@ -46,6 +52,9 @@ public sealed partial class Plugin
 
     private void SavePlanItemChanges()
     {
+        planAmountUnchanged = false;
+        if (planAmountEdit?.CanUndo(retrievalEditingPreset, retrievalItems, retrievalEntrust) == false)
+            planAmountEdit = null;
         retrievalPreview = [];
         retrievalPlan = [];
         retrievalCraftSteps = [];
@@ -111,12 +120,15 @@ public sealed partial class Plugin
     {
         if (NoOrganizerPlan && !editingPlanItems && removedPlanItem == null) return false;
         ImGui.SetNextItemWidth(Math.Max(120, ImGui.GetContentRegionAvail().X - ImGui.GetFontSize()*5));
-        if (ImGui.InputTextWithHint("##PlanItemSearch", "Search plan items by name or ID…", ref planItemSearch, 128))
+        if (ImGui.InputTextWithHint("##PlanItemSearch", "Search plan items by name or ID…", ref planItemSearch, 128)) {
             editingPlanItems = resetPlanScroll = true;
+            planAmountUnchanged = false;
+        }
         if (planItemSearch.Length != 0) {
             ImGui.SameLine();
             if (ImGui.SmallButton("Clear##PlanSearch")) {
                 planItemSearch = "";
+                planAmountUnchanged = false;
                 resetPlanScroll = true;
             }
         }
@@ -129,11 +141,61 @@ public sealed partial class Plugin
         var rows = organizerPlanRows.Search(retrievalItems, planItemSearch);
         var hint = retrievalEditingPreset == null ? "Unsaved list" : "Changes save automatically";
         ImGui.TextDisabled($"{rows.Length:N0} / {retrievalItems.Length:N0} · All categories · {hint}");
+        if (retrievalItems.Length > 0 && DrawPlanAmountControls(rows))
+            rows = organizerPlanRows.Search(retrievalItems, planItemSearch);
         if (rows.Length == 0)
             ImGui.TextWrapped(retrievalItems.Length == 0 ? "Shift-hover an inventory item or add items in Plans." : "No matching items in this plan.");
         else
             DrawEditablePlanRows("##FullPlanItems", rows, true);
         return true;
+    }
+
+    private bool DrawPlanAmountControls(RetrievalEntry[] rows)
+    {
+        var keep = retrievalEntrust != null;
+        var min = keep ? 0 : 1;
+        var max = RetainerRetrieval.MaxQuantity / (keep ? 1 : Math.Max(1, retrievalMultiplier));
+        var filtered = !string.IsNullOrWhiteSpace(planItemSearch);
+        ImGui.TextUnformatted(keep ? "Keep in bags" : "Quantity");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);
+        if (ImGui.InputTextWithHint("##PlanBulkAmount", $"{min}–{max:N0}", ref planAmountInput, 24))
+            planAmountUnchanged = false;
+        var valid = int.TryParse(planAmountInput, out var amount) && amount >= min && amount <= max;
+        ImGui.SameLine();
+        ImGui.BeginDisabled(!valid || rows.Length == 0 || OrganizerSelectionBusy);
+        var apply = ImGui.Button(filtered ? $"Set matches · {rows.Length:N0}" : $"Set all · {rows.Length:N0}");
+        ImGui.EndDisabled();
+        MarketHelp(keep
+            ? "Set Keep in bags for every matching item. Zero keeps none. Protected items and category rules stay unchanged."
+            : $"Set each requested quantity before the ×{retrievalMultiplier:N0} multiplier. All available ignores these amounts.");
+        if (apply) {
+            var edit = PlanAmountEdit.Create(retrievalEditingPreset, retrievalItems, retrievalEntrust, rows, amount);
+            if (edit != null) {
+                removedPlanItem = null;
+                retrievalItems = edit.After;
+                retrievalEntrust = edit.AfterEntrust;
+                planAmountEdit = edit;
+                SavePlanItemChanges();
+                return true;
+            }
+            planAmountUnchanged = true;
+        }
+        if (!valid && planAmountInput.Length > 0)
+            ImGui.TextDisabled($"Enter a whole number from {min} to {max:N0}.");
+        else if (planAmountUnchanged) ImGui.TextDisabled("No editable amounts needed changing.");
+        if (planAmountEdit is {} undo && undo.CanUndo(retrievalEditingPreset, retrievalItems, retrievalEntrust)) {
+            ImGui.BeginDisabled(OrganizerSelectionBusy);
+            var restore = ImGui.SmallButton($"Undo bulk edit · {undo.Changed:N0}");
+            ImGui.EndDisabled();
+            MarketHelp("Restore all amounts from the last bulk edit, even if the search has changed.");
+            if (restore && undo.Undo(retrievalEditingPreset, ref retrievalItems, ref retrievalEntrust)) {
+                planAmountEdit = null;
+                SavePlanItemChanges();
+                return true;
+            }
+        }
+        return false;
     }
 
     private void DrawEditablePlanRows(string table, RetrievalEntry[] rows, bool editor)
@@ -165,8 +227,9 @@ public sealed partial class Plugin
                 ImGui.TextDisabled("Protected");
             } else if (ImGui.InputInt("##PlanAmount", ref amount)) {
                 if (plan != null) {
+                    planAmountEdit = null;
                     plan.Keep[e.ItemId] = Math.Clamp(amount, 0, RetainerRetrieval.MaxQuantity);
-                    if (retrievalEditingPreset != null) RetrievalTry(SaveRetrievalPreset);
+                    SavePlanItemChanges();
                 } else {
                     amount = Math.Clamp(amount, 1, RetainerRetrieval.MaxQuantity);
                     retrievalItems = retrievalItems.Select(x => x.ItemId == e.ItemId ? x with { Quantity = amount } : x).ToArray();

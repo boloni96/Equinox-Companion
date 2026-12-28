@@ -59,6 +59,53 @@ internal sealed class OrganizerPlanRows
     }
 }
 
+// Apply a single editor change to the full plan or to the cached search results.
+// Copy only the affected data so Undo can restore mixed amounts exactly.
+internal sealed record PlanAmountEdit(string? Plan, RetrievalEntry[] Before, RetrievalEntry[] After,
+    EntrustSelection? BeforeEntrust, EntrustSelection? AfterEntrust, int Changed)
+{
+    internal static PlanAmountEdit? Create(string? plan, RetrievalEntry[] items, EntrustSelection? entrust,
+        RetrievalEntry[] scope, int amount)
+    {
+        if (amount < (entrust == null ? 1 : 0) || amount > RetainerRetrieval.MaxQuantity)
+            throw new ArgumentOutOfRangeException(nameof(amount));
+        if (scope.Length == 0) return null;
+        var ids = ReferenceEquals(items, scope) ? null : scope.Select(e => e.ItemId).ToHashSet();
+        var protectedIds = entrust?.Protected.ToHashSet();
+        var after = items;
+        var settings = entrust;
+        var changed = 0;
+        for (var i = 0; i < items.Length; i++) {
+            var entry = items[i];
+            var id = entry.ItemId;
+            if (ids != null && !ids.Contains(id)) continue;
+            if (settings == null) {
+                if (entry.Quantity == amount) continue;
+                if (changed == 0) after = (RetrievalEntry[])items.Clone();
+                after[i] = entry with { Quantity = amount };
+            } else {
+                if (protectedIds!.Contains(id) || settings.Keep.GetValueOrDefault(id) == amount) continue;
+                if (changed == 0) settings = settings with { Keep = new(settings.Keep) };
+                if (amount == 0) settings.Keep.Remove(id);
+                else settings.Keep[id] = amount;
+            }
+            changed++;
+        }
+        return changed == 0 ? null : new(plan, items, after, entrust, settings, changed);
+    }
+
+    internal bool CanUndo(string? plan, RetrievalEntry[] items, EntrustSelection? entrust) =>
+        Plan == plan && ReferenceEquals(After, items) && ReferenceEquals(AfterEntrust, entrust);
+
+    internal bool Undo(string? plan, ref RetrievalEntry[] items, ref EntrustSelection? entrust)
+    {
+        if (!CanUndo(plan, items, entrust)) return false;
+        items = Before;
+        entrust = BeforeEntrust;
+        return true;
+    }
+}
+
 internal sealed record RemovedPlanItem(string? Plan, RetrievalEntry Item, RetrievalEntry[] Before,
     RetrievalEntry[] After, bool Selected, uint? Recipe, int? Keep)
 {
