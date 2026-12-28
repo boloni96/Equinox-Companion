@@ -505,8 +505,49 @@ internal static partial class VentureReceiptPolicy
         if(balance!=before || balance<0 || balance+VentureRewardPolicy.SealRoom(selected.Seals)>cap)
             return "Company Seal balance or available space changed";
         var matches=current.Where(p=>p.Id==selected.Id).ToArray();
-        if(matches.Length!=1 || !selected.Approves(matches[0]))
+        if(!matches.Any(p=>selected.Approves(p) && VentureRewardPolicy.SameCopies(selected,p)) ||
+           !ApprovedCopies(matches,approved))
             return "Gear, venture receipt or protection changed";
+        return null;
+    }
+
+    private static bool ApprovedCopies(SupplyPiece[] copies,SupplyPiece[]? approved)
+    {
+        if(copies.Length==1)return copies[0].VerifiedLocations==null;
+        if(copies.Length==0 || approved==null)return false;
+        var slots=copies.Select(p=>(p.Bag,p.Slot)).ToHashSet();
+        return slots.Count==copies.Length && copies.All(p=>p.Automatic && p.Id==copies[0].Id &&
+            p.VerifiedLocations is {} known && known.Length==slots.Count && slots.SetEquals(known) &&
+            approved.Any(a=>a.Approves(p))) &&
+            copies.Select(p=>p.Receipt!).Distinct(SameReward).Count()==copies.Length;
+    }
+
+    // Native entries identify slots, but the officer renders identical names.
+    // For a group, all slots must have an equal, checked offer and approval.
+    internal static bool OfficerCopies(SupplyPiece[] offers,IReadOnlyList<SupplyPiece> preview,SupplyPiece[]? approved)
+    {
+        if(offers.Length==0)return false;
+        var first=offers[0];
+        var copies=preview.Where(p=>p.Id==first.Id).ToArray();
+        return offers.Length==copies.Length && ApprovedCopies(copies,approved) &&
+            offers.All(p=>p.Seals==first.Seals && p.Index>=0 && p.Seals is >0 and <=10000) &&
+            copies.All(c=>offers.Any(o=>o.Approves(c) && VentureRewardPolicy.SameCopies(o,c)));
+    }
+
+    // The officer may take either of two indistinguishable approved pieces.
+    // Accept exactly one emptied slot and no other inventory change.
+    internal static SupplyPiece? DeliveredCopy(SupplyPiece sent,SupplyPiece[] group,
+        Dictionary<(int Bag,int Slot),uint>? before,Dictionary<(int Bag,int Slot),uint>? after,
+        int seals,int balance,bool dialogOpen)
+    {
+        if(sent.VerifiedLocations==null)
+            return DeliveryReceived(sent,seals,balance,dialogOpen,after)?sent:null;
+        if(dialogOpen || balance<=seals || before==null || after==null || before.Count!=after.Count ||
+            !ApprovedCopies(group,group) || !group.Any(p=>VentureRewardPolicy.SameCopies(sent,p)) ||
+            group.Any(p=>before.GetValueOrDefault((p.Bag,p.Slot))!=p.Id))return null;
+        foreach(var p in group)
+            if(VentureRewardPolicy.SelectedGone(p,after) && before.All(kv=>after.TryGetValue(kv.Key,out var value) &&
+               value==(kv.Key==(p.Bag,p.Slot)?0u:kv.Value)))return p;
         return null;
     }
 

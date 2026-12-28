@@ -30,10 +30,12 @@ public sealed partial class Plugin
         {
             Delivery=delivery;
             Tab=Rank=Category=Asked=FilterRequested=FilterVerified=false;
-            Scan.Reset();Npc=0;Piece=null;
+            Scan.Reset();Npc=0;Piece=null;Confirming=[];BeforeDelivery=null;
             To(SupplyPhase.Reach,now);
         }
         public SupplyPiece[]? Approved;
+        public SupplyPiece[] Confirming=[];
+        public Dictionary<(int Bag,int Slot),uint>? BeforeDelivery;
         public string DeliveryWait="";
         public SupplyPhase Phase;
         public DateTimeOffset Changed;
@@ -125,8 +127,9 @@ public sealed partial class Plugin
         }
         if(check!=null){
             int eligible=approved.Count(p=>p.Market);
+            int kept=check.Items.Count(id=>!approved.Any(p=>p.Id==id));
             VentureNote(run.Target.Name,$"Gear prices · {check.Received.Count}/{check.Items.Length} priced · "+
-                $"{cfg.SaleLimit:N0} gil limit · {eligible} eligible · {check.Items.Length-eligible} kept");
+                $"{cfg.SaleLimit:N0} gil limit · {eligible} eligible pieces · {kept} item types kept");
             foreach(var id in check.Items.Where(id=>!approved.Any(p=>p.Id==id)).Take(5)){
                 string why=check.Received.Contains(id)?ventureMarket.Block(check.World,id,cfg.SaleLimit,now):"Price unavailable";
                 VentureNote(run.Target.Name,$"Kept {SearchItemName(id)} · "+(why==""?"Gear or eligibility changed":why));
@@ -355,24 +358,30 @@ public sealed partial class Plugin
         }
         if(v.Phase==SupplyPhase.Delivered)
         {
-            var sent=v.Piece!;
+            if(!VentureInventorySettled()){Waiting("Waiting for inventory to settle");return;}
             var after=SupplySlots();
-            if(!VentureReceiptPolicy.DeliveryReceived(sent,v.Seals,seals,reward!=null,after))
+            if(VentureReceiptPolicy.DeliveredCopy(v.Piece!,v.Confirming,v.BeforeDelivery,after,
+                v.Seals,seals,reward!=null) is not {} sent)
             {
                 Waiting(reward!=null?"Deliver pressed · waiting for the dialog to close":
                     seals<=v.Seals?"Waiting for Company Seals":"Waiting for the delivered item to leave inventory");
                 return;
             }
-            if(VS.Loot.GetValueOrDefault(cid) is {} loot)RefreshReceipts(loot,after!,SupplyNow);
+            var loot=VS.Loot.GetValueOrDefault(cid);
+            if(sent.Verified && (loot==null || !VentureReceiptPolicy.Retire(loot,sent)))
+            {StopVentures("Hand-in observed but the venture receipt changed. Check inventory before retrying.",true);return;}
             int delta=seals-v.Seals;
             SupplyLog(cid,new(SupplyNow,Seals:delta,FromQuick:sent.Quick?delta:0,Gear:1));
             SupplyVerified(cid);
             VentureNote(run.Target.Name,$"Delivered {SearchItemName(sent.Id)} · +{delta:N0} seals");
             v.Delivered++;run.TurnedIn++;v.Piece=null;
+            v.Confirming=[];v.BeforeDelivery=null;
             v.Approved=v.Approved?.Where(x=>!x.SameDrop(sent)).ToArray();
             v.Scan.Reset();
             run.Deadline=now.AddSeconds(300);
-            v.To(v.Approved is {Length:>0}?SupplyPhase.List:SupplyPhase.Exit,now);run.Next=now.AddSeconds(1);return;
+            v.To(v.Approved is {Length:>0}?SupplyPhase.List:SupplyPhase.Exit,now);
+            if(loot!=null)RefreshReceipts(loot,after!,SupplyNow);
+            run.Next=now.AddSeconds(1);return;
         }
         if(!cfg.Deliver || run.Request.Action==SupplyAction.Normal && !cfg.Enabled || SupplyFunds().Rank<6)
         {StopVentures("Expert Delivery permission or rank changed.",true);return;}
@@ -443,6 +452,7 @@ public sealed partial class Plugin
                 }
                 v.To(SupplyPhase.Exit,now);return;
             }
+            v.Confirming=offers.Where(p=>p.Id==selected.Id).ToArray();
             v.Piece=selected;v.Seals=seals;
             v.To(SupplyPhase.Reward,now);
             VentureCallback(&list->AtkUnitBase,1,selected.Index,true);return;
@@ -469,10 +479,21 @@ public sealed partial class Plugin
             return;
         }
         if(!VentureInventorySettled()){Waiting("Waiting for inventory to settle");return;}
+        var current=SupplyPreview(cid,delivery:run);
         var deliveryBlock=VentureReceiptPolicy.DeliveryBlock(p,v.FilterVerified,v.Approved,run.Request.Action!=SupplyAction.Delivery,
-            SupplyPreview(cid,delivery:run),v.Seals,seals,max) ?? ExpertDeliveryScan.SlotBlock(p,DeliveryGear(p));
+            current,v.Seals,seals,max) ?? ExpertDeliveryScan.SlotBlock(p,DeliveryGear(p));
         if(deliveryBlock is {} block)
         {StopVentures("Expert Delivery · "+block+". Gear kept.",true);return;}
+        if(p.VerifiedLocations!=null)
+        {
+            var slots=SupplySlots();
+            if(slots==null || !VentureReceiptPolicy.OfficerCopies(v.Confirming,current,v.Approved) ||
+                v.Confirming.Any(x=>ExpertDeliveryScan.SlotBlock(x,DeliveryGear(x))!=null ||
+                    slots.GetValueOrDefault((x.Bag,x.Slot))!=x.Id) ||
+                slots.Values.Count(id=>id==p.Id)!=v.Confirming.Length)
+            {StopVentures("Matching pieces or approvals changed. Gear kept.",true);return;}
+            v.BeforeDelivery=slots;
+        }
         SupplyPending(cid,$"Expert Delivery · {SearchItemName(p.Id)} · {seals:N0} seals before delivery");
         v.To(SupplyPhase.Delivered,now);
         if(!VentureClick(&reward->AtkUnitBase,button))

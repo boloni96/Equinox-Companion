@@ -8,7 +8,8 @@ internal readonly record struct VentureGearMark(ulong Crafter,ushort Condition,b
 
 internal sealed class VentureGearWatch
 {
-    private readonly Dictionary<uint,(SupplyStamp Stamp,VentureGearMark Mark)> prior=[];
+    private readonly Dictionary<SupplyStamp,VentureGearMark> prior=[];
+    private readonly HashSet<uint> watched=[];
     private readonly Dictionary<uint,int> delta=[];
     private readonly HashSet<uint> interrupted=[];
     private ulong owner;
@@ -19,7 +20,7 @@ internal sealed class VentureGearWatch
     // original slot at once. Only an unbalanced batch breaks continuity.
     internal void Change(uint item,int difference)
     {
-        if(prior.ContainsKey(item))delta[item]=delta.GetValueOrDefault(item)+difference;
+        if(watched.Contains(item))delta[item]=delta.GetValueOrDefault(item)+difference;
     }
     internal void FinishBatch()
     {
@@ -29,7 +30,7 @@ internal sealed class VentureGearWatch
     }
     internal void Reset()
     {
-        prior.Clear();delta.Clear();interrupted.Clear();owner=0;seen=0;
+        prior.Clear();watched.Clear();delta.Clear();interrupted.Clear();owner=0;seen=0;
     }
     internal void Remember(ulong character,long now,SupplyStamp stamp,VentureGearMark? mark)
     {
@@ -39,9 +40,13 @@ internal sealed class VentureGearWatch
             Reset();
             owner=character;seen=now;
         }
-        prior.Remove(stamp.Item);
+        prior.Remove(stamp);
         interrupted.Remove(stamp.Item);
-        if(!stamp.Retired && mark is {} gear)prior[stamp.Item]=(stamp,gear);
+        if(!stamp.Retired && mark is {} gear)
+        {
+            prior[stamp]=gear;
+            watched.Add(stamp.Item);
+        }
     }
     internal bool Scan(ulong character,List<SupplyStamp> receipts,
         Dictionary<(int Bag,int Slot),uint> live,long now,Func<uint,int,int,VentureGearMark?> read)
@@ -52,10 +57,10 @@ internal sealed class VentureGearWatch
         if(character!=owner || now<seen || now-seen>15)Reset();
         owner=character;seen=now;
         bool CanMove(SupplyStamp stamp,int bag,int slot)=>
-            !interrupted.Contains(stamp.Item) && prior.TryGetValue(stamp.Item,out var previous) &&
-            previous.Stamp==stamp && read(stamp.Item,bag,slot)==previous.Mark;
+            !interrupted.Contains(stamp.Item) && prior.TryGetValue(stamp,out var previous) &&
+            read(stamp.Item,bag,slot)==previous;
         bool changed=VentureReceiptPolicy.Reconcile(receipts,live,now,CanMove);
-        prior.Clear();interrupted.Clear();
+        prior.Clear();watched.Clear();interrupted.Clear();
         foreach(var stamp in receipts)
             if(!stamp.Retired)Remember(character,now,stamp,read(stamp.Item,stamp.Bag,stamp.Slot));
         return changed;
@@ -69,8 +74,8 @@ internal static partial class VentureReceiptPolicy
     private sealed class RewardComparer : IEqualityComparer<SupplyStamp>
     {
         public bool Equals(SupplyStamp? x,SupplyStamp? y)=>ReferenceEquals(x,y) ||
-            x!=null && y!=null && x.Item==y.Item && x.At==y.At && x.Quick==y.Quick && x.Retainer==y.Retainer;
-        public int GetHashCode(SupplyStamp x)=>HashCode.Combine(x.Item,x.At,x.Quick,x.Retainer);
+            x!=null && y!=null && x.Drop==y.Drop && x.Item==y.Item && x.At==y.At && x.Quick==y.Quick && x.Retainer==y.Retainer;
+        public int GetHashCode(SupplyStamp x)=>HashCode.Combine(x.Drop,x.Item,x.At,x.Quick,x.Retainer);
     }
     internal static readonly IEqualityComparer<SupplyStamp> SameReward=new RewardComparer();
     private static bool GearLocation(int bag,int slot)=>bag is >=0 and <=3 ? slot is >=0 and <35 :
@@ -86,32 +91,68 @@ internal static partial class VentureReceiptPolicy
     {
         bool changed=receipts.RemoveAll(s=>s.Retired && s.At<now-RecoverySeconds)>0;
         if(!receipts.Any(s=>!s.Retired))return changed;
-        var unique=new Dictionary<uint,(int Bag,int Slot)>();
-        var duplicates=new HashSet<uint>();
-        foreach(var (location,id) in live)
-            if(id!=0 && !unique.TryAdd(id,location))duplicates.Add(id);
-        var tracked=new HashSet<uint>();
-        foreach(var r in receipts)
-            if(!r.Retired && !tracked.Add(r.Item))duplicates.Add(r.Item);
-        for(int i=0;i<receipts.Count;i++)
+        var positions=live.Where(kv=>kv.Value!=0).ToLookup(kv=>kv.Value,kv=>kv.Key);
+        var groups=Enumerable.Range(0,receipts.Count).Where(i=>!receipts[i].Retired)
+            .GroupBy(i=>receipts[i].Item);
+        void Close(int i,string reason)
         {
-            var r=receipts[i];
-            if(r.Retired)continue;
-            string reason;
-            if(r.Item==0 || r.At<=0 || r.At>now || !GearLocation(r.Bag,r.Slot) ||
-                !live.ContainsKey((r.Bag,r.Slot)))reason="Invalid receipt";
-            else if(duplicates.Contains(r.Item))reason="Duplicate";
-            else if(!unique.TryGetValue(r.Item,out var pos) || !GearLocation(pos.Bag,pos.Slot))reason="Removed";
-            else if(pos==(r.Bag,r.Slot))continue;
-            else if(canMove?.Invoke(r,pos.Bag,pos.Slot)==true)
+            receipts[i]=receipts[i] with{Retired=true,Ended=reason};
+            changed=true;
+        }
+        foreach(var group in groups)
+        {
+            var stamps=group.Select(i=>receipts[i]).ToArray();
+            var slots=positions[group.Key];
+            if(group.Key==0 || !DistinctReceipts(stamps) || stamps.Any(r=>r.At<=0 || r.At>now ||
+               !GearLocation(r.Bag,r.Slot) || !live.ContainsKey((r.Bag,r.Slot))))
             {
-                receipts[i]=Moved(r,pos.Bag,pos.Slot);
-                changed=true;
+                foreach(int i in group)Close(i,"Invalid receipt");
                 continue;
             }
-            else reason="Move unconfirmed";
-            receipts[i]=r with{Retired=true,Ended=reason};
-            changed=true;
+            if(slots.Count()>stamps.Length || slots.Any(p=>!GearLocation(p.Bag,p.Slot)))
+            {
+                foreach(int i in group)Close(i,"Duplicate");
+                continue;
+            }
+            // Reserve unchanged positions first. If a copy left, continue
+            // tracking its stationary siblings but do not infer another move.
+            if(slots.Count()<stamps.Length)
+            {
+                foreach(int i in group)
+                    if(live[(receipts[i].Bag,receipts[i].Slot)]!=group.Key)Close(i,"Removed");
+                continue;
+            }
+            if(stamps.All(s=>live[(s.Bag,s.Slot)]==group.Key))continue;
+            var remaining=slots.OrderBy(p=>p.Bag).ThenBy(p=>p.Slot).ToList();
+            var pending=new List<int>();
+            foreach(int i in group)
+            {
+                var s=receipts[i];
+                if(live[(s.Bag,s.Slot)]==s.Item && canMove?.Invoke(s,s.Bag,s.Slot)==true)
+                    remaining.Remove((s.Bag,s.Slot));
+                else pending.Add(i);
+            }
+            var moves=new List<(int Index,int Bag,int Slot)>();
+            foreach(int i in pending)
+            {
+                var stamp=receipts[i];
+                int j=remaining.FindIndex(p=>canMove?.Invoke(stamp,p.Bag,p.Slot)==true);
+                if(j<0)break;
+                var dest=remaining[j];
+                moves.Add((i,dest.Bag,dest.Slot));
+                remaining.RemoveAt(j);
+            }
+            // Whole-group proof prevents a single lookalike filling two roles.
+            if(remaining.Count!=0)
+            {
+                foreach(int i in group)Close(i,stamps.Length==1?"Move unconfirmed":"Duplicate");
+                continue;
+            }
+            foreach(var move in moves)
+            {
+                receipts[move.Index]=Moved(receipts[move.Index],move.Bag,move.Slot);
+                changed=true;
+            }
         }
         return changed;
     }

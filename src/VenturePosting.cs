@@ -23,7 +23,7 @@ public sealed partial class Plugin
         public ListingReceipt Receipt;
         public VentureArmouryMove? Armoury;
         public string ReceiptDetail="";
-        public readonly HashSet<uint> Attempted=[];
+        public readonly HashSet<(uint Id,int Bag,int Slot)> Attempted=[];
         public DateTimeOffset StableSince;
         public SupplyPiece? Piece;
         public (int Bag,int Slot)? Destination;
@@ -322,7 +322,7 @@ public sealed partial class Plugin
             if(v.Phase==PostPhase.Stage)
             {
                 if(SellerAddon("ContextMenu")!=null)return;
-                if(candidate.Bag>3 && v.Attempted.Add(candidate.Id) &&
+                if(candidate.Bag>3 && v.Attempted.Add((candidate.Id,candidate.Bag,candidate.Slot)) &&
                     slots.Any(x=>x.Key.Bag is >=0 and <=3 && x.Value==0) &&
                     SupplyPreview(cid).FirstOrDefault(candidate.SameDrop) is {} held &&
                     Inspect(held,candidate))
@@ -342,7 +342,7 @@ public sealed partial class Plugin
             if(!move.Sent)
             {
                 if(!slots.Any(x=>x.Key.Bag is >=0 and <=3 && x.Value==0) ||
-                   SupplyPreview(cid).FirstOrDefault(originalPiece.SameDrop) is not {} eligible ||
+                   SupplyPreview(cid).FirstOrDefault(x=>VentureRewardPolicy.SameCopies(originalPiece,x)) is not {} eligible ||
                    !Inspect(eligible,candidate))
                 {StopVentures("Armoury reward, free space or protections changed. No move sent.",true);return;}
                 RequestVentureArmouryMove(run,move,slots,now);
@@ -366,7 +366,7 @@ public sealed partial class Plugin
                 if(index<0){StopVentures("Armoury receipt changed. Check bags before retrying.",true);return;}
                 var relocated=originalPiece.Receipt! with{Bag=to.Bag,Slot=to.Slot};
                 loot![index]=relocated;
-                move.Moved=originalPiece with{Bag=to.Bag,Slot=to.Slot,Receipt=relocated};
+                move.Moved=VentureRewardPolicy.StagedPiece(originalPiece,to,relocated);
                 VentureRewardPolicy.MoveSelection(run.Request.Batch,originalPiece,move.Moved);
                 run.CheckedForSale.Add(relocated);run.SaleHolds.Add(relocated);
                 ventureDirty=true;
@@ -392,7 +392,7 @@ public sealed partial class Plugin
                     LogResult($"Kept {v.Queue.Count} reward(s) · no available retainer sale slots");
                     Finish();return;
                 }
-                if(VentureSpace()>0 && v.Queue.Peek() is {Bag:>3} head && !v.Attempted.Contains(head.Id))
+                if(VentureSpace()>0 && v.Queue.Peek() is {Bag:>3} head && !v.Attempted.Contains((head.Id,head.Bag,head.Slot)))
                 {
                     if(Objects.LocalPlayer is not {} player || VentureBell(player.Position,run.Bell) is not {} nearby ||
                        !TargetWithinInteractionRange(nearby))
@@ -448,7 +448,7 @@ public sealed partial class Plugin
             if(SellerAddon("RetainerSell")!=null || !VentureInventorySettled() ||
                 ReadSellerStock(id) is not {} after || SupplySlots() is not {} live)return;
             var sent=v.Piece!;
-            bool gone=live.TryGetValue((sent.Bag,sent.Slot),out uint source) && source==0 && !live.ContainsValue(sent.Id);
+            bool gone=VentureRewardPolicy.SelectedGone(sent,live);
             if(v.Receipt==ListingReceipt.Observe)
             {
                 if(!VentureRewardPolicy.Posted(v.Stock,after,sent.Id,v.Price,gone,sent.OtherHq))return;
@@ -486,7 +486,7 @@ public sealed partial class Plugin
             // unchanged and the same reward is still present and eligible.
             if(!other && v.DeliveryPrice is {} proof && v.Piece is {} kept &&
                ReadSellerStock(id) is {} stock && VentureRewardPolicy.SameStock(v.Stock,stock) &&
-               SupplyPreview(cid).FirstOrDefault(kept.SameDrop) is {} actual &&
+               SupplyPreview(cid).FirstOrDefault(x=>VentureRewardPolicy.SameCopies(kept,x)) is {} actual &&
                VentureRewardPolicy.CanInspect(actual,v.Queue.Peek(),cfg,ventureMarket,v.Quote,run.Owner,home,now) &&
                ventureMarket.Record(proof,run.Owner,home,actual,cfg.SaleLimit,now) &&
                cfg.Deliver && run.Request.Action!=SupplyAction.Post)
@@ -532,7 +532,7 @@ public sealed partial class Plugin
             if(next.Bag>3)
             {
                 // A bag slot might have opened after a successful listing.
-                if(!v.Attempted.Contains(expected.Id) && VentureSpace()>0)
+                if(!v.Attempted.Contains((expected.Id,expected.Bag,expected.Slot)) && VentureSpace()>0)
                 {
                     v.Piece=null;
                     v.Visited.Remove(id);
@@ -542,7 +542,7 @@ public sealed partial class Plugin
             }
         }
         var piece=v.Piece!;
-        bool StillEligible()=>ReadyToList(id) && SupplyPreview(cid).Any(x=>piece.SameDrop(x) &&
+        bool StillEligible()=>ReadyToList(id) && SupplyPreview(cid).Any(x=>VentureRewardPolicy.SameCopies(piece,x) &&
             Inspect(x,v.Queue.Peek()));
         if(v.Phase==PostPhase.Stock)
         {

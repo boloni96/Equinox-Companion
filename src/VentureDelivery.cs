@@ -98,7 +98,11 @@ public sealed partial class Plugin
     {
         // Hold the original receipt while the single authorized Armoury move settles.
         // TransferConfirmed relocates it. An unconfirmed move is rechecked on the next stable scan.
-        if(ventureRun?.Posting?.Phase is PostPhase.Move or PostPhase.Receipt)return;
+        // Keep the pre-collection records intact until the new drop and its
+        // inventory delta can be applied together. The GC also owns its receipt.
+        if(ventureRun?.Posting?.Phase is PostPhase.Move or PostPhase.Receipt ||
+            ventureRun is {BeforeLoot:not null,Stage:VStage.Report or VStage.Ask or VStage.Category or VStage.Verify} ||
+            ventureRun?.Visit?.Phase==SupplyPhase.Delivered)return;
         if(!rewardWatch.Scan(Player.ContentId,loot,live,now,ReadRewardMark))return;
         ventureDirty=true;
         previewRefresh=0;
@@ -182,17 +186,16 @@ public sealed partial class Plugin
         run.BeforeLoot=null;
         if(after==null || before==null)return;
         if(!VS.Loot.TryGetValue(cid,out var loot))VS.Loot[cid]=loot=[];
-        RefreshReceipts(loot,after,SupplyNow);
-        foreach(var (id,count) in run.Rewards)
+        foreach(var group in run.Rewards.GroupBy(x=>x.Id))
         {
-            if(count!=1 || !VentureReceiptPolicy.NewReward(before,after,id,out var location) ||
-               DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item || item.EquipSlotCategory.RowId==0)continue;
-            loot.RemoveAll(s=>s.Item==id);
-            loot.Add(new(id,location.Bag,location.Slot,collected,quick,run.Row.Name));
-            RememberReward(loot[^1]);
+            uint id=group.Key;
+            if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item ||
+               item.EquipSlotCategory.RowId==0 || !VentureReceiptPolicy.RecordDrops(loot,before,after,id,
+                   group.Sum(x=>x.Count),collected,quick,run.Row.Name,ReadRewardMark))continue;
             run.PendingDelivery=true;
             RewardAvailable(cid);
         }
+        RefreshReceipts(loot,after,collected);
     }
     private static unsafe HashSet<uint>? SupplyGearSets()
     {
@@ -230,6 +233,7 @@ public sealed partial class Plugin
         var saved=config.OrganizerDresserSnapshots.GetValueOrDefault(Player.ContentId);
         long now=time.ToUnixTimeSeconds();
         if(rewards is {Count:>0} && VentureInventorySettled())RefreshReceipts(rewards,ids,now);
+        var copies=VentureReceiptPolicy.VerifiedGroups(rewards,ids,counts,now);
         foreach(var (location,id) in ids)
         {
             if(id==0)continue;
@@ -237,6 +241,7 @@ public sealed partial class Plugin
             if(inSet && protectedGear==null)continue;
             var (bag,index)=location;
             var stamp=rewards?.FirstOrDefault(x=>VentureReceiptPolicy.Matches(x,id,bag,index,now));
+            var group=copies.GetValueOrDefault(id);
             if(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is not {} item ||
                 item.EquipSlotCategory.RowId==0)continue;
             bool relic=RelicGearPolicy.Protected(id,item.Rarity,true);
@@ -248,7 +253,7 @@ public sealed partial class Plugin
             bool hq=stamp==null && slot!=null && (slot->Flags&InventoryItem.ItemFlags.HighQuality)!=0;
             string common=sets==null?"Gear sets unavailable":
                 protection.DeliveryExclusion(id,OrganizeCategory(id),listing:!item.IsUntradable) is {} exclusion?exclusion:
-                counts[id]!=1?"Duplicate copies":
+                counts[id]!=1 && (stamp==null || group==null)?"Unverified duplicate copies":
                 item.IsCollectable?"Collectible":
                 slot==null || slot->ItemId!=id?"Inventory slot or item changed":"";
             bool postable=stamp==null && !item.IsUntradable && !relic && common=="" &&
@@ -269,9 +274,11 @@ public sealed partial class Plugin
                 var ui=UIState.Instance();
                 bool? live=cabinet && ui!=null && ui->Cabinet.IsCabinetLoaded()?ui->Cabinet.IsItemInCabinet(row):null;
                 var collection=VentureRewardPolicy.CollectionBlock(saved,id,cabinet,time,live);
+                if(group!=null && collection!="")
+                    collection=group.Reserved==stamp?"Keep first copy · store after duplicates clear":"";
                 if(reason=="")reason=collection;
                 if(collection!="")postable=false;
-                store=stamp!=null && reason!="";
+                store=stamp!=null && group==null && reason!="";
             }
             // Keep storage independent. GC and Seller never get a relic candidate,
             // even if first-copy storage is off or this appearance is already saved.
@@ -285,7 +292,7 @@ public sealed partial class Plugin
             if(reason=="" && config.Seller.MinimumPrices.ContainsKey(id))reason="Seller minimum price";
             bool relink=stamp==null && !relic && common=="" && PlainPiece(slot) && slot->Condition>=30000;
             pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){Rarity=item.Rarity,PriceCandidate=market,StoreReward=store,OtherStorage=other,OtherHq=hq,OtherPostable=postable,
-                Relinkable=relink,RelinkCrafter=relink?slot->CrafterContentId:0});
+                VerifiedLocations=group?.Locations,Relinkable=relink,RelinkCrafter=relink?slot->CrafterContentId:0});
         }
         return pieces;
     }
@@ -340,7 +347,7 @@ public sealed partial class Plugin
         var result=new List<SupplyPiece>();
         if(count==0)return result;
         var preview=SupplyPreview(cid,delivery:run);
-        var eligible=preview.Where(p=>p.CanDeliver).ToDictionary(p=>p.Id);
+        var eligible=preview.Where(p=>p.CanDeliver).ToDictionary(p=>(p.Id,p.Bag,p.Slot));
         foreach(var expected in visit.Approved??[]){
             var live=preview.FirstOrDefault(p=>expected.SameDrop(p));
             if(live==null)scan.Reasons[expected.Id]="Inventory slot, receipt or gear set changed";
@@ -357,7 +364,7 @@ public sealed partial class Plugin
         for(int i=11;i<agent->NumItems;i++)
         {
             ref var entry=ref agent->ItemArray[i];
-            if(!eligible.TryGetValue(entry.ItemId,out var p))continue;
+            if(!eligible.TryGetValue((entry.ItemId,(int)entry.Inventory,(int)entry.Slot),out var p))continue;
             var officer=new ExpertDeliveryScan.Offer(entry.ItemId,(int)entry.ItemLocation,(int)entry.Inventory,
                 (int)entry.Slot,entry.SealReward,entry.IsArmouryGearsetItem,entry.IsHighQuality);
             if(officer.Block(p,DeliveryGear(p)) is {} block){scan.Reasons[p.Id]=block;continue;}
@@ -375,6 +382,14 @@ public sealed partial class Plugin
                     scan.Reasons[p.Id]="Selection or venture receipt changed";
                 result.Add(offer);break;
             }
+        }
+        // The visible rows and confirmation name alone cannot distinguish
+        // two identical drops. Only offer them when every copy is approved.
+        foreach(var group in result.GroupBy(p=>p.Id).ToArray())
+        {
+            if(VentureReceiptPolicy.OfficerCopies(group.ToArray(),preview,visit.Approved))continue;
+            scan.Reasons[group.Key]="Every matching copy must be verified, eligible and selected";
+            result.RemoveAll(p=>p.Id==group.Key);
         }
         return result;
     }

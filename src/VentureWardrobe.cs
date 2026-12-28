@@ -19,6 +19,20 @@ public sealed partial class Plugin
         public DateTimeOffset Asked,Missing;
     }
 
+    // Armoire chooses by item ID. Check all copies before filtering to a
+    // reviewed batch. GearFindCopy rechecks the equipped slots at storage.
+    private static IEnumerable<SupplyPiece> SingleStoragePieces(IEnumerable<SupplyPiece> preview)=>
+        preview.GroupBy(p=>p.Id).Where(g=>g.Count()==1).Select(g=>g.Single())
+            .Where(p=>p.VerifiedLocations is not {Length:>1});
+
+    private void StartVentureStorage(SupplyPiece[] ready)
+    {
+        if(ready.Length==0)throw new InvalidOperationException("The selected gear changed. Check the remaining copies.");
+        var reviewed=ready.ToDictionary(p=>p.Id);
+        StartGearStorage(reviewed.Keys,false,RetrievalQuality.NqOnly,respectPlan:true);
+        ventureStorageSelection=reviewed;
+    }
+
     private unsafe bool BeginVentureWardrobe(VRun run,DateTimeOffset now)
     {
         run.WardrobeChecked=true;
@@ -29,7 +43,7 @@ public sealed partial class Plugin
         if(!other && (!VentureRewardPolicy.StoreFirst(cfg,manual) || !manual && ventureCleanupRetry.GetValueOrDefault(cid)>now) ||
             VS.Review.Contains(cid) ||
             Player.HomeWorld.RowId!=Player.CurrentWorld.RowId)return false;
-        var ready=SupplyPreview(cid).Where(p=>other?VentureRewardPolicy.OtherStorageMatch(p,run.Request.Batch):
+        var ready=SingleStoragePieces(SupplyPreview(cid)).Where(p=>other?VentureRewardPolicy.OtherStorageMatch(p,run.Request.Batch):
             p.StoreReward && VentureRewardPolicy.InRun(p,run.Request.Batch)).ToArray();
         if(ready.Length==0)return false;
         if(!other)ventureCleanupRetry[cid]=now.AddMinutes(20);
@@ -161,14 +175,13 @@ public sealed partial class Plugin
             }
             if(run.Walking){StopIndependentWalk("At the Glamour Dresser");run.Walking=false;return;}
             if(!VentureInventorySettled() || SupplySlots()==null)return;
-            var ready=SupplyPreview(cid).Where(p=>other?VentureRewardPolicy.OtherStorageMatch(p,v.Rewards):
+            var ready=SingleStoragePieces(SupplyPreview(cid)).Where(p=>other?VentureRewardPolicy.OtherStorageMatch(p,v.Rewards):
                 p.StoreReward && VentureRewardPolicy.InRun(p,v.Rewards)).ToArray();
             if(ready.Length>0)
             {
                 try
                 {
-                    StartGearStorage(ready.Select(p=>p.Id),false,RetrievalQuality.NqOnly,respectPlan:true);
-                    ventureStorageSelection=ready.ToDictionary(p=>p.Id);
+                    StartVentureStorage(ready);
                     v.OwnsStorage=true;
                     VentureNote(run.Target.Name,$"At the Glamour Dresser · checking storage for {ready.Length} pieces");
                     return;

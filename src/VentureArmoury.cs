@@ -125,7 +125,7 @@ public sealed partial class Plugin
         Dictionary<(int Bag,int Slot),uint> live,MarketStock[] reopened,DateTimeOffset now)
     {
         var cid=run.Target.Id;
-        if(visit.Armoury is not {Moved:{} moved,Before:{} before} move || !sent.SameDrop(moved) ||
+        if(visit.Armoury is not {Moved:{} moved,Before:{} before} move || !VentureRewardPolicy.SameCopies(sent,moved) ||
            !visit.Queue.Peek().SameDrop(move.Source) || !VS.Review.Contains(cid) ||
            !VentureRewardPolicy.ReversedTransfer(move.Source,sent,before,live,visit.Stock,reopened))
         {visit.StableSince=default;return;}
@@ -138,7 +138,12 @@ public sealed partial class Plugin
         var original=move.Source;
         var inv=InventoryManager.Instance();
         if(inv==null || !PlainPiece(inv->GetInventorySlot((InventoryType)original.Bag,original.Slot)) ||
-           VS.Loot.GetValueOrDefault(cid) is not {} loot || loot.Count(s=>!s.Retired && s.Item==sent.Id)!=1)return;
+           VS.Loot.GetValueOrDefault(cid) is not {} loot)return;
+        var copies=loot.Where(s=>!s.Retired && s.Item==sent.Id).ToArray();
+        if(copies.Length!=(sent.VerifiedLocations?.Length??1) ||
+            copies.Distinct(VentureReceiptPolicy.SameReward).Count()!=copies.Length ||
+            sent.VerifiedLocations is {} positions &&
+            !positions.ToHashSet().SetEquals(copies.Select(s=>(s.Bag,s.Slot))))return;
         int index=loot.IndexOf(sent.Receipt!);
         if(index<0)return;
         loot[index]=original.Receipt!;

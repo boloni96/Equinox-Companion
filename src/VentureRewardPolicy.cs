@@ -272,13 +272,46 @@ internal static class VentureRewardPolicy
         if(index>=0)batch[index]=to;
     }
 
+    // Only a complete set of separately verified drops may share an item ID.
+    // Freeze the set when opening an editor or selecting an officer row.
+    private static bool ValidCopies(SupplyPiece p)=>
+        p.VerifiedLocations is not {} copies || p.Verified && copies.Length>1 &&
+        copies.Contains((p.Bag,p.Slot)) && copies.Distinct().Count()==copies.Length &&
+        copies.All(k=>k.Bag is >=0 and <=3 ? k.Slot is >=0 and <35 :
+            k.Bag is (>=3200 and <=3203 or >=3205 and <=3209 or 3300 or 3500) && k.Slot is >=0 and <100);
+
+    internal static bool SameCopies(SupplyPiece expected,SupplyPiece live)=>
+        expected.SameDrop(live) && ValidCopies(expected) && ValidCopies(live) &&
+        (expected.VerifiedLocations is {} copies
+            ? live.VerifiedLocations is {} current && copies.ToHashSet().SetEquals(current)
+            : live.VerifiedLocations==null);
+
+    // The exact selected slot must disappear. A second copy elsewhere is
+    // expected only if it was verified there and is still in that very slot.
+    private static bool CopiesAt(SupplyPiece piece,Dictionary<(int Bag,int Slot),uint> live,bool removed)
+    {
+        var source=(piece.Bag,piece.Slot);
+        if(piece.Id==0 || !ValidCopies(piece) || !live.TryGetValue(source,out uint id) ||
+            id!=(removed?0u:piece.Id))return false;
+        var slots=piece.VerifiedLocations;
+        return live.Values.Count(x=>x==piece.Id)==(slots?.Length??1)-(removed?1:0) &&
+            (slots==null || slots.All(k=>k==source || live.GetValueOrDefault(k)==piece.Id));
+    }
+
+    internal static bool SelectedGone(SupplyPiece piece,Dictionary<(int Bag,int Slot),uint> live)=>
+        CopiesAt(piece,live,true);
+
+    internal static SupplyPiece StagedPiece(SupplyPiece from,(int Bag,int Slot) to,SupplyStamp relocated)=>
+        from with{Bag=to.Bag,Slot=to.Slot,Receipt=relocated,
+            VerifiedLocations=from.VerifiedLocations?.Select(k=>k==(from.Bag,from.Slot)?to:k).ToArray()};
+
     internal static bool TransferConfirmed(SupplyPiece from,(int Bag,int Slot) to,
         Dictionary<(int Bag,int Slot),uint> before,Dictionary<(int Bag,int Slot),uint> after,bool other=false)
     {
         var key=(from.Bag,from.Slot);
         return (other?from.CanPostOther:from.Verified) && from.Bag>3 && to.Bag is >=0 and <=3 && to.Slot is >=0 and <35 &&
-            before.GetValueOrDefault(key)==from.Id && before.TryGetValue(to,out var empty) && empty==0 &&
-            before.Values.Count(v=>v==from.Id)==1 && before.Count==after.Count &&
+            before.TryGetValue(to,out var empty) && empty==0 && before.Count==after.Count &&
+            CopiesAt(from,before,false) &&
             before.All(p=>after.TryGetValue(p.Key,out var value) &&
                 value==(p.Key==key?0u:p.Key==to?from.Id:p.Value));
     }
@@ -302,10 +335,10 @@ internal static class VentureRewardPolicy
         MarketStock[] stock,MarketStock[] reopened)=>
         original.Verified && original.Id>0 && original.Bag is >=3200 and <=3500 && original.Slot>=0 &&
         sent.Verified && sent.Bag is >=0 and <=3 && sent.Slot is >=0 and <35 &&
-        sent.Receipt==(original.Receipt! with{Bag=sent.Bag,Slot=sent.Slot}) &&
-        before.GetValueOrDefault((original.Bag,original.Slot))==original.Id &&
+        SameCopies(StagedPiece(original,(sent.Bag,sent.Slot),original.Receipt! with{Bag=sent.Bag,Slot=sent.Slot}),sent) &&
+        CopiesAt(original,before,false) &&
         before.TryGetValue((sent.Bag,sent.Slot),out var empty) && empty==0 &&
-        before.Values.Count(id=>id==original.Id)==1 && before.Count==live.Count &&
+        before.Count==live.Count &&
         before.All(pair=>live.TryGetValue(pair.Key,out var id) && id==pair.Value) &&
         SameStock(stock,reopened);
 
@@ -315,7 +348,7 @@ internal static class VentureRewardPolicy
     internal static bool ListingConfirmed(MarketStock[] before,MarketStock[]? observed,MarketStock[] reopened,
         SupplyPiece sent,int price,Dictionary<(int Bag,int Slot),uint> inventory,bool other=false)=>
         observed!=null && (other?sent.CanPostOther:sent.Verified) && sent.Bag is >=0 and <=3 &&
-        inventory.TryGetValue((sent.Bag,sent.Slot),out var source) && source==0 && !inventory.ContainsValue(sent.Id) &&
+        SelectedGone(sent,inventory) &&
         Posted(before,observed,sent.Id,price,true,other && sent.OtherHq) && SameStock(observed,reopened) &&
         Posted(before,reopened,sent.Id,price,true,other && sent.OtherHq);
 

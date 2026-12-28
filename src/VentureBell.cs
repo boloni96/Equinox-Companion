@@ -169,10 +169,10 @@ public sealed partial class Plugin
         // The task state can update before the item reaches inventory. Stay on this
         // retainer for a bounded read-only retry. Never repeat the collection click.
         if(now-run.Started<TimeSpan.FromSeconds(3) && run.BeforeLoot is {} before &&
-            run.Rewards.Any(x=>x.Count==1 && !before.ContainsValue(x.Id) &&
-                (after==null || !after.ContainsValue(x.Id)) &&
-                DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(x.Id) is {} item &&
-                item.EquipSlotCategory.RowId!=0))
+            run.Rewards.GroupBy(x=>x.Id).Any(g=>
+                DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(g.Key) is {} item &&
+                item.EquipSlotCategory.RowId!=0 &&
+                VentureReceiptPolicy.AwaitingReward(before,after,g.Key,g.Sum(x=>x.Count))))
         {
             ventureStatus=run.Row.Name+" · waiting for venture gear to reach inventory";
             run.Next=now.AddMilliseconds(200);
@@ -441,6 +441,8 @@ public sealed partial class Plugin
                     run.Next=now.AddMilliseconds(200);
                     return;
                 }
+                if(before!=null && VS.Loot.GetValueOrDefault(run.Target.Id) is {} previous)
+                    RefreshReceipts(previous,before,stamp);
                 if(VentureChoice(2385)){
                     run.BeforeLoot=before;
                     run.Go(VStage.Report,now);

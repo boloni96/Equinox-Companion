@@ -134,10 +134,14 @@ internal sealed class VentureMarket
         // live evidence from the same run, after the sale editor closed.
         var covered=new HashSet<uint>();
         if(bell is {Count:>0}){
-            foreach(var p in pieces)
-                if(p.Receipt is {} stamp && bell.TryGetValue(stamp,out var price) && price.Matches(owner,home,p,now) &&
-                   (price.Reference!=null ? p.Automatic : ReferenceEquals(Get(home,p.Id),price.Quote)) &&
-                   pieces.Count(x=>x.Id==p.Id)==1)covered.Add(p.Id);
+            // Transport requests are grouped by item ID. Each individual
+            // piece still needs fresh evidence from its own editor.
+            foreach(var group in pieces.GroupBy(p=>p.Id))
+                if(group.DistinctBy(p=>(p.Bag,p.Slot)).Count()==group.Count() &&
+                   group.All(p=>p.Receipt is {} stamp && bell.TryGetValue(stamp,out var price) &&
+                       price.Matches(owner,home,p,now) &&
+                       (price.Reference!=null?p.Automatic:ReferenceEquals(Get(home,p.Id),price.Quote))))
+                    covered.Add(group.Key);
             pieces=pieces.OrderByDescending(p=>covered.Contains(p.Id)).ToArray();
         }
         var check=new Check(owner,home,pieces,now.AddSeconds(15));

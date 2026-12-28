@@ -135,12 +135,30 @@ public sealed record SupplyOwner(int Company,int Rank,int Seals,int Max,int[] Le
 public sealed record SupplyOverride(uint Original,string Reset,long Timer);
 public sealed record SupplyStamp(uint Item,int Bag,int Slot,long At,bool Quick,string Retainer="",bool Retired=false)
 {
+    // Generated once for each observed drop. Old single-copy receipts have no key.
+    public Guid Drop {get;init;}
     // A manual move invalidates approvals, even if another sort returns it to its original slot.
     public int Moves {get;init;}
     public string Ended {get;init;}="";
 }
 internal sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,SupplyStamp? Receipt,bool Market,int Index=-1,int Seals=0)
 {
+    // Refreshing a preview reconstructs the locations. Compare by value so
+    // unchanged groups do not lose their selections on every redraw.
+    private readonly struct CopySlots((int Bag,int Slot)[]? slots) : IEquatable<CopySlots>
+    {
+        internal readonly (int Bag,int Slot)[]? Values=slots;
+        public bool Equals(CopySlots other)=>Values.AsSpan().SequenceEqual(other.Values.AsSpan());
+        public override bool Equals(object? obj)=>obj is CopySlots other && Equals(other);
+        public override int GetHashCode()
+        {
+            var hash=new HashCode();
+            if(Values!=null)foreach(var slot in Values)hash.Add(slot);
+            return hash.ToHashCode();
+        }
+    }
+    private readonly CopySlots copies;
+    internal (int Bag,int Slot)[]? VerifiedLocations {get=>copies.Values;init=>copies=new(value);}
     public bool Quick=>Receipt?.Quick==true;
     public bool Verified=>Receipt is {Retired:false} r && r.Item==Id && r.Bag==Bag && r.Slot==Slot;
     internal uint Rarity {get;init;}
