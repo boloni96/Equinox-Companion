@@ -32,7 +32,7 @@ public sealed partial class Plugin
 
     // A carrier must be able to pass the stock on, unlike a final recipient.
     private int? RelayOnHand(string owner, TradeItemKey key) =>
-        ManualCopies(owner,key)?.Tradable ?? RoundOnHand(owner,key);
+        ManualCopies(owner,key) is { HasBlocked: true } copies ? copies.Tradable : RoundOnHand(owner,key);
 
     private void DrawManualSkips(ManualDeliveryStock stock)
     {

@@ -49,7 +49,7 @@ internal sealed class ManualDeliveryStock(
     }
 
     // Top-ups are bag targets. Charge only the gap, in visit order, once per key.
-    internal DeliveryRoundStop[] Allocate(IEnumerable<DeliveryRoundStop> stops, bool topUp)
+    internal DeliveryRoundStop[] Allocate(IEnumerable<DeliveryRoundStop> stops, bool topUp, string? second = null)
     {
         var result = new List<DeliveryRoundStop>();
         foreach (var stop in stops) {
@@ -67,7 +67,10 @@ internal sealed class ManualDeliveryStock(
                 if (grant == need) items.Add(item);
                 else {
                     Skipped[key] = checked(Skipped.GetValueOrDefault(key) + need - grant);
-                    if (grant > 0) items.Add(item with { Quantity = held + grant });
+                    // Preserve the Alt's personal copies even when the Main has
+                    // nothing to add. They cannot fund the return deliveries.
+                    if (grant > 0 || (held > 0 && stop.Recipient == second))
+                        items.Add(item with { Quantity = held + grant });
                 }
             }
             if (items.Count > 0) result.Add(stop with { Items = items.ToArray() });
@@ -79,7 +82,7 @@ internal sealed class ManualDeliveryStock(
         DeliveryRoundStop[] returning, bool topUp, Func<TradeItemKey,DeliveryCopies?> secondStock)
     {
         // The second carrier is visited last, with personal supplies reserved first.
-        var forward = Allocate(outbound.OrderBy(s => s.Recipient == second), topUp);
+        var forward = Allocate(outbound.OrderBy(s => s.Recipient == second), topUp, second);
         if (topUp) {
             var personal = forward.FirstOrDefault(s => s.Recipient == second).Items ?? [];
             foreach (var key in returning.SelectMany(s => s.Items).Select(i => new TradeItemKey(i.ItemId,i.Hq)).Distinct()) {

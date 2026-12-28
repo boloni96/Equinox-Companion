@@ -87,6 +87,13 @@ internal static class ManualDelivery963Tests
         var reduced=new ManualDeliveryStock(_=>new DeliveryCopies(1,1),_=>0,Held)
             .Relay("main","alt",[],[Stop("home",5)],true,_=>new DeliveryCopies(7,2));
         Check(reduced.Returns.Single().Items.Single().Quantity==3,"a bound copy on the second carrier cannot fund a return");
+        var personal=new ManualDeliveryStock(k=>k==nq?new DeliveryCopies(3,0):new DeliveryCopies(4,4),_=>0,
+            (id,k)=>id=="alt" && k==nq?2:0).Relay("main","alt",[Stop("alt",3)],
+            [new("home",[new(gear,false,2),new(wood,false,1)],false)],true,
+            k=>k==nq?new DeliveryCopies(2,2):new DeliveryCopies(0,0));
+        Check(personal.SecondReserve.Single()==new DeliveryItem(gear,false,2) &&
+            personal.Returns.Single().Items.Single()==new DeliveryItem(wood,false,1),
+            "unfilled personal top-up cannot donate the Alt's own stock to another character");
         var oneWay=new ManualDeliveryStock(Copies,_=>0,None)
             .Relay("main","alt",[Stop("away",2)],[Stop("home",1)],false,_=>null);
         Check(oneWay.SecondCarrier=="" && oneWay.Stops.Single().Recipient=="away" && oneWay.Returns.Length==0,
