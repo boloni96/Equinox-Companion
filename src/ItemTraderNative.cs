@@ -129,12 +129,16 @@ public sealed partial class Plugin
         var slot=itemTradePending!;var f=frame.Context;
         if(!f.Ready||f.Character!=itemTrade.Character||!f.PartnerNearby||f.PartnerEntity!=itemTrade.Partner||!f.TradeOpen||f.TradePartner!=itemTrade.Partner||f.OtherDialog||f.LocalGil!=0||f.RemoteGil!=0||frame.Remote.Length>0||f.LocalState!=3)
             throw new InvalidOperationException("Trade changed while adding an item.");
-        if(now-itemTradeOfferAt>TimeSpan.FromSeconds(8))throw new InvalidOperationException("Timed out adding an item; no retry was sent.");
+        if(now-itemTradeOfferAt>ItemOfferQuantityPolicy.OfferTimeout)
+            throw new InvalidOperationException($"Item {slot.Source.Item}: timed out waiting for quantity {slot.Quantity}. Trade cancelled before acceptance.");
         if(!f.TradeReady||f.SyncPending)return;
         var observed=frame.Local.Where(x=>x.Key==slot.Source.Key).Sum(x=>(long)x.Quantity);
         var numeric=SellerAddon("InputNumeric");
         var quantityState=$"Item {slot.Source.Item}: requested {slot.Quantity}, offered {observed-itemTradeOfferedBefore}, bag stack {slot.Source.Quantity}, quantity dialog {numeric!=null}, submitted {itemTradeQuantitySent}";
-        if(quantityState!=itemTradeQuantityTrace){itemTradeQuantityTrace=quantityState;TraceGilTrade(quantityState);}
+        if(quantityState!=itemTradeQuantityTrace){
+            itemTradeQuantityTrace=quantityState;
+            TraceGilTrade($"{quantityState}, {(now-itemTradeQuantityActionAt).TotalMilliseconds:0} ms since last action");
+        }
         var decision=ItemOfferQuantityPolicy.Decide(itemTradeOfferedBefore,observed,slot.Quantity,slot.Source.Quantity,
             itemTradeMenuSelected,numeric!=null,itemTradeQuantitySent,(now-itemTradeQuantityActionAt).TotalMilliseconds);
         if(decision==ItemOfferQuantityDecision.Complete){
