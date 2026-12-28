@@ -22,6 +22,37 @@ public sealed partial class Plugin
         public override void PostDraw()=>HandleNativeCollapse(this,()=>p.MinimizeLauncher("Auto Ventures"));
     }
     private void OpenVentures(){ventureWindow.IsOpen=true;ventureWindow.BringToFront();}
+    private static bool BeginVenturePopup(string name,float columns=28,bool modal=false)
+    {
+        if(!ImGui.IsPopupOpen(name))return false;
+        var viewport=ImGui.GetMainViewport();
+        var bounds=VenturePopupPolicy.Bounds(viewport.WorkPos,viewport.WorkSize,ImGui.GetFontSize(),columns);
+        ImGui.SetNextWindowPos(bounds.Center,ImGuiCond.Appearing,new Vector2(.5f,.5f));
+        ImGui.SetNextWindowSize(new Vector2(bounds.Width,0),ImGuiCond.Appearing);
+        ImGui.SetNextWindowSizeConstraints(new Vector2(bounds.Width,0),new Vector2(bounds.Width,bounds.MaxHeight));
+        ImGui.SetNextWindowBgAlpha(1f);
+        bool open=modal?ImGui.BeginPopupModal(name,ImGuiWindowFlags.AlwaysAutoResize):ImGui.BeginPopup(name);
+        if(open)ImGui.PushTextWrapPos(0);
+        return open;
+    }
+    private static void EndVenturePopup()
+    {
+        ImGui.PopTextWrapPos();
+        ImGui.EndPopup();
+    }
+    private static bool VenturePopupCheck(string id,string label,ref bool value)
+    {
+        // Native checkbox labels stay on a single line. Keep the whole label
+        // clickable even when a long account or quest name needs to wrap.
+        if(ImGui.CalcTextSize(label).X+ImGui.GetFrameHeight()+ImGui.GetStyle().ItemInnerSpacing.X<=ImGui.GetContentRegionAvail().X)
+            return ImGui.Checkbox(label+"###"+id,ref value);
+        bool changed=ImGui.Checkbox("###"+id,ref value);
+        ImGui.SameLine();
+        ImGui.TextWrapped(label);
+        if(!ImGui.IsItemClicked(ImGuiMouseButton.Left))return changed;
+        value=!value;
+        return true;
+    }
     private string venturePerson="",ventureFilter="",ventureEditor="",venturePlanName="",ventureSearch="",ventureTablePerson="";
     private readonly HashSet<string> ventureSelected=[];
     private int ventureFilterJob,ventureFilterState,ventureBulkMode,ventureBulkJob,ventureMin=1,ventureMax=100,ventureEnd;
@@ -222,19 +253,21 @@ public sealed partial class Plugin
             ImGui.Checkbox($"Selected characters only ({ventureSelected.Count})",ref ventureSelectedOnly);
             SameLineIfFits(150);
             if(ImGui.SmallButton("Choose characters"))ImGui.OpenPopup("Bulk selection");
-            if(ImGui.BeginPopup("Bulk selection"))
+            if(BeginVenturePopup("Bulk selection",30))
             {
                 if(ImGui.SmallButton("Clear selection"))ventureSelected.Clear();
-                if(ImGui.BeginChild("choices",new Vector2(320,240)))
+                if(ImGui.BeginChild("choices",new Vector2(0,ImGui.GetFrameHeightWithSpacing()*10)))
+                {
                     foreach(var member in OrderedSharedCharacters(person))
                     {
                         bool selected=ventureSelected.Contains(member.Id);
-                        if(!ImGui.Checkbox($"{member.Name} · {member.World}##{member.Id}",ref selected))continue;
+                        if(!VenturePopupCheck(member.Id,$"{member.Name} · {member.World}",ref selected))continue;
                         if(selected)ventureSelected.Add(member.Id);else ventureSelected.Remove(member.Id);
                         ventureSelectedOnly=true;
                     }
+                }
                 ImGui.EndChild();
-                ImGui.EndPopup();
+                EndVenturePopup();
             }
             var members=OrderedSharedCharacters(person).Where(c=>!ventureSelectedOnly || ventureSelected.Contains(c.Id)).ToArray();
             var eligible=members.SelectMany(c=>directory.For(c.Id).Where(x=>x.CanConfigure).Select(x=>x.Row).Where(r=>ventureBulkJob==0||VJobGroup(r.Job)==ventureBulkJob)
@@ -245,16 +278,18 @@ public sealed partial class Plugin
             ImGui.BeginDisabled(compatible.Length==0||VentureBusy);
             if(ImGui.Button(label))ImGui.OpenPopup("Apply venture settings");
             ImGui.EndDisabled();
-            if(ImGui.BeginPopup("Apply venture settings"))
+            if(BeginVenturePopup("Apply venture settings"))
             {
                 ImGui.TextWrapped($"{person.Name} · Enable {compatible.Length} retainers for "+(ventureBulkMode==2?ventureBulkPlan:VentureModes[ventureBulkMode])+"?");
+                ImGui.BeginDisabled(compatible.Length==0 || VentureBusy);
                 if(ImGui.Button("Apply"))
                 {
                     foreach(var x in compatible)SetVentureOrder(x.key,true,(VentureMode)ventureBulkMode,ventureBulkMode==2?ventureBulkPlan:"");
                     ventureStatus=$"Updated {compatible.Length} retainers.";ImGui.CloseCurrentPopup();
                 }
-                ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
-                ImGui.EndPopup();
+                ImGui.EndDisabled();
+                SameLineIfFits(ButtonWidth("Cancel"));if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
+                EndVenturePopup();
             }
             ImGui.TreePop();
         }

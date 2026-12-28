@@ -16,7 +16,7 @@ public sealed partial class Plugin
         otherGearSearch="";
         otherLocation=otherQuality=otherEligibility=otherPriceFilter=0;
         otherMarketSelection.Clear();
-        otherReview=null;
+        otherReview=null;otherStorageReview=null;
     }
 
     private bool OtherCanList(SupplyPiece p)=>p.CanPostOther && !otherStorage.Contains(StorageKey(p)) &&
@@ -45,6 +45,7 @@ public sealed partial class Plugin
 
     private SupplyPiece[] DrawOtherGearMarket(SharedPerson person,SharedCharacter c,SupplySettings cfg,SupplyPiece[] all)
     {
+        ImGui.BeginDisabled(VentureBusy);
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##otherGearSearch","Search gear by name or item ID…",ref otherGearSearch,100);
         VentureCombo("##otherLocation",ref otherLocation,["All locations","Inventory","Armoury Chest","Bag 1","Bag 2","Bag 3","Bag 4"],142);
@@ -95,22 +96,22 @@ public sealed partial class Plugin
         MarketHelp("Review before posting. Skips protected, bound, damaged, modified or duplicate pieces and anything marked for storage or GC. Live prices are checked at a retainer.");
         SameLineIfFits(233);
         ImGui.TextWrapped(block!=""?block:$"Post only above {cfg.SaleLimit:N0} gil · {selected.Length-eligible.Length} excluded");
-        if(ImGui.BeginPopupModal("Review selected gear",ImGuiWindowFlags.AlwaysAutoResize))
+        ImGui.EndDisabled();
+        if(BeginVenturePopup("Review selected gear",34,modal:true))
         {
             if(otherReview is {} review)
             {
-                float width=ImGui.GetFontSize()*32;
-                ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+width);
                 ImGui.TextWrapped($"{c.Name} · {review.Pieces.Length} pieces. Recheck at the bell and list only above {review.Ceiling:N0} gil after Seller adjustments. If home has no matching price, use the cheapest matching listing on {OtherDcName}.");
                 ImGui.TextWrapped("Armoury pieces may move into inventory. No GC hand-ins. A listed item can sell immediately.");
-                ImGui.PopTextWrapPos();
-                if(ImGui.BeginChild("##reviewGear",new Vector2(width,ImGui.GetTextLineHeightWithSpacing()*9),true))
+                if(ImGui.BeginChild("##reviewGear",new Vector2(0,ImGui.GetTextLineHeightWithSpacing()*9),true))
                 {
+                    ImGui.PushTextWrapPos(0);
                     foreach(var p in review.Pieces)
                     {
                         ImGui.TextWrapped($"{SearchItemName(p.Id)} · {(p.OtherHq?"HQ":"NQ")} · {SupplyLocation(p.Bag,p.Slot)}");
                         if(OtherPriceText(p) is {Length:>0} quote)ImGui.TextDisabled(quote);
                     }
+                    ImGui.PopTextWrapPos();
                 }
                 ImGui.EndChild();
                 bool unchanged=ready && review.Owner==Player.ContentId && review.Home==home &&
@@ -124,10 +125,10 @@ public sealed partial class Plugin
                     otherMarketSelection.Clear();otherReview=null;
                     ImGui.CloseCurrentPopup();
                 }
-                ImGui.EndDisabled();ImGui.SameLine();
+                ImGui.EndDisabled();SameLineIfFits(ButtonWidth("Cancel"));
             }
             if(ImGui.Button("Cancel")){otherReview=null;ImGui.CloseCurrentPopup();}
-            ImGui.EndPopup();
+            EndVenturePopup();
         }
         return view;
     }

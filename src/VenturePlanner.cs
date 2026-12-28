@@ -67,22 +67,26 @@ public sealed partial class Plugin
         SameLineIfFits(75);
         ImGui.BeginDisabled(VentureBusy);
         if(ImGui.Button("Save plan"))SaveVentureDraft();
+        ImGui.EndDisabled();
         MarketHelp("Save with the same name to update linked retainers. A new name saves a copy.");
         if(ventureLoaded!="")
         {
             SameLineIfFits(60);
+            ImGui.BeginDisabled(VentureBusy);
             if(ImGui.SmallButton("Delete"))ImGui.OpenPopup("Delete saved plan");
-            if(ImGui.BeginPopup("Delete saved plan"))
+            ImGui.EndDisabled();
+            if(BeginVenturePopup("Delete saved plan"))
             {
                 bool linked=ventureBook.Local.Keys.Where(x=>x.StartsWith("o/")).Any(x=>VOrder(x[2..]).Plan==ventureLoaded && VOrder(x[2..]).Mode==VentureMode.Plan);
                 ImGui.TextWrapped(linked?"Unlink this plan from retainers first.":"Delete "+ventureLoaded+" for both people?");
+                ImGui.BeginDisabled(VentureBusy);
                 if(!linked && ImGui.Button("Delete for everyone"))
                 {VentureSet<VenturePlan>("p/"+ventureLoaded,null);LoadVentureDraft("");ImGui.CloseCurrentPopup();}
+                ImGui.EndDisabled();
                 if(ImGui.Button("Close"))ImGui.CloseCurrentPopup();
-                ImGui.EndPopup();
+                EndVenturePopup();
             }
         }
-        ImGui.EndDisabled();
         VentureCombo("On completion",ref ventureEnd,VentureEnds,195);
         if(venturePlanNotice!="")ImGui.TextWrapped(venturePlanNotice);
         if(selected.Row==null)return;

@@ -14,7 +14,8 @@ public sealed partial class Plugin
         public readonly int Company=company;
         public readonly SupplyPiece[] Rewards=rewards;
         public bool Teleported,Shard,OwnsStorage,Leaving,Confirmed;
-        public ulong Door;
+        public ulong Door,ApproachTarget;
+        public DateTimeOffset ApproachLost;
         public DateTimeOffset Asked,Missing;
     }
 
@@ -86,7 +87,8 @@ public sealed partial class Plugin
         {
             StopIndependentWalk("Barracks area changed");
             run.Walking=false;
-            v.Missing=default;
+            v.Missing=v.ApproachLost=default;
+            v.ApproachTarget=0;
         }
         if(v.OwnsStorage)
         {
@@ -200,6 +202,17 @@ public sealed partial class Plugin
         ventureStatus=(v.Leaving?"Leaving ":"Entering ")+route.Name;
         if(door==null)
         {
+            if(!inside && !v.Leaving && run.Walking && independentTerritory==zone &&
+                independentCharacter==Player.ContentId && (independentPath!=null || independentSearch!=null) &&
+                independentInteractionRegion && v.ApproachTarget!=0)
+            {
+                if(v.ApproachLost==default)v.ApproachLost=now;
+                if(route.KeepApproach(zone,v.ApproachTarget,independentInteractionTarget,now-v.ApproachLost))
+                {
+                    ventureStatus="Approaching "+route.Name+" · waiting for the entrance to reappear";
+                    return;
+                }
+            }
             if(!inside && Vector3.Distance(self.Position,route.Officer)>8)
             {
                 run.Walking=true;
@@ -214,8 +227,10 @@ public sealed partial class Plugin
             }
             return;
         }
+        v.ApproachLost=v.Missing=default;
         if(!TargetWithinInteractionRange(door))
         {
+            v.ApproachTarget=door.GameObjectId;
             run.Walking=true;
             IndependentWalk(door.Position,InteractionLimit(door),now,allowFlight:false,interactionTarget:door,useInteractionRegion:true);
             return;

@@ -14,6 +14,7 @@ public sealed partial class Plugin
     private PreparationDraft prepDraft=new();
     private readonly HashSet<SupplyPiece> supplySelection=[];
     private readonly HashSet<(uint Id,int Bag,int Slot,GearStorageDestination Destination)> otherStorage=[];
+    private VenturePopupPolicy.StorageReview? otherStorageReview;
     private static (uint,int,int,GearStorageDestination) StorageKey(SupplyPiece p)=>(p.Id,p.Bag,p.Slot,p.OtherStorage);
     private int supplySource;
     private List<SupplyPiece> supplyView=[];
@@ -230,20 +231,32 @@ public sealed partial class Plugin
     private void DrawPreparationBulk(SharedPerson person,bool own,SharedCharacter[] visible,int selectedCount,VentureDirectory directory,Dictionary<string,int> pairs)
     {
         SameLineIfFits(ButtonWidth("Bulk settings…"));
+        ImGui.BeginDisabled(!own || VentureBusy);
         if(ImGui.SmallButton("Bulk settings…"))
         {
             prepDraft=new(){Person=person.Id,Scope=(int)(selectedCount>0?PreparationScope.Selected:PreparationScope.Visible)};
             ImGui.OpenPopup("Bulk preparation");
         }
+        ImGui.EndDisabled();
         MarketHelp("Change individual settings for selected, visible or all characters belonging to "+person.Name+".");
-        if(!ImGui.BeginPopup("Bulk preparation"))return;
+        if(!BeginVenturePopup("Bulk preparation",36))return;
         try
         {
             var draft=prepDraft;
             if(!own || draft.Person!=person.Id || VentureBusy){ImGui.CloseCurrentPopup();return;}
+            void Choice(string label,ref int value,string[] choices,float width)
+            {
+                float available=ImGui.GetContentRegionAvail().X;
+                if(width+ImGui.CalcTextSize(label).X+ImGui.GetStyle().ItemInnerSpacing.X>available)
+                {
+                    ImGui.TextWrapped(label);
+                    label="##"+label;
+                }
+                VentureCombo(label,ref value,choices,MathF.Min(width,available));
+            }
             string name=person.Name.Replace("##","");
             ImGui.TextUnformatted("Bulk preparation · "+name);
-            VentureCombo("Characters",ref draft.Scope,[$"Selected ({selectedCount})",$"Visible ({visible.Length})",
+            Choice("Characters",ref draft.Scope,[$"Selected ({selectedCount})",$"Visible ({visible.Length})",
                 $"All {name} ({person.Characters.Length})"],210);
             var scope=(PreparationScope)draft.Scope;
             var targets=PreparationEdit.Targets(person,visible,prepMembers,scope);
@@ -257,31 +270,31 @@ public sealed partial class Plugin
                         var settings=GearRules(member.Id);
                         var preview=draft.Edit.Valid?draft.Edit.Apply(settings):settings;
                         string access=!preview.Auto?"gear off":preview.Withdraw?"gear + retainer gil":"gear · inventory gil";
-                        ImGui.TextUnformatted(member.Name+" · "+member.World+" · "+member.Account+" · "+access);
+                        ImGui.TextWrapped(member.Name+" · "+member.World+" · "+member.Account+" · "+access);
                         if(ImGui.IsItemHovered())ImGui.SetTooltip($"Daily gear limit · {(preview.Daily==0?"No cap":preview.Daily.ToString("N0"))}\nKeep in inventory · {preview.Keep:N0} gil");
                     }
                 ImGui.EndChild();
                 ImGui.TreePop();
             }
             ImGui.Separator();
-            VentureCombo("Include in Auto Ventures",ref draft.Include,PreparationChoices,125);
+            Choice("Include in Auto Ventures",ref draft.Include,PreparationChoices,125);
             MarketHelp("Updates eligible retainers in the paired plans. Keeps assignments, plan progress and timers.");
-            ImGui.Checkbox("Recommend classes for empty slots",ref draft.Recommend);
+            VenturePopupCheck("recommend","Recommend classes for empty slots",ref draft.Recommend);
             MarketHelp(StarterHelp);
             ImGui.Separator();
             ImGui.TextDisabled("Gear settings · per character on this client");
-            VentureCombo("Auto buy and equip basic NPC gear",ref draft.Auto,PreparationChoices,125);
-            VentureCombo("Use retainer gil for the shortfall",ref draft.Withdraw,PreparationChoices,125);
+            Choice("Auto buy and equip basic NPC gear",ref draft.Auto,PreparationChoices,125);
+            Choice("Use retainer gil for the shortfall",ref draft.Withdraw,PreparationChoices,125);
             MarketHelp("Only takes effect with automatic gear enabled. No change preserves each character's existing permission.");
-            VentureCombo("Also upgrade for better yields",ref draft.Yield,PreparationChoices,125);
-            ImGui.Checkbox("Set daily gear limit (gil)",ref draft.SetDaily);
+            Choice("Also upgrade for better yields",ref draft.Yield,PreparationChoices,125);
+            VenturePopupCheck("setDaily","Set daily gear limit (gil)",ref draft.SetDaily);
             if(draft.SetDaily)
             {
-                ImGui.SameLine();ImGui.SetNextItemWidth(138);ImGui.InputInt("##bulk-daily",ref draft.Daily);
+                SameLineIfFits(138);ImGui.SetNextItemWidth(138);ImGui.InputInt("##bulk-daily",ref draft.Daily);
                 if(draft.Daily==0)ImGui.TextColored(SupplyOrange,"Zero removes the daily gear cap for every target.");
             }
-            ImGui.Checkbox("Set gil to keep in inventory",ref draft.SetKeep);
-            if(draft.SetKeep){ImGui.SameLine();ImGui.SetNextItemWidth(138);ImGui.InputInt("##bulk-keep",ref draft.Keep);}
+            VenturePopupCheck("setKeep","Set gil to keep in inventory",ref draft.SetKeep);
+            if(draft.SetKeep){SameLineIfFits(138);ImGui.SetNextItemWidth(138);ImGui.InputInt("##bulk-keep",ref draft.Keep);}
             var edit=draft.Edit;
             if(!edit.Valid)
             {
@@ -332,9 +345,9 @@ public sealed partial class Plugin
                 ImGui.CloseCurrentPopup();
             }
             ImGui.EndDisabled();
-            ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
+            SameLineIfFits(ButtonWidth("Cancel"));if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
         }
-        finally{ImGui.EndPopup();}
+        finally{EndVenturePopup();}
     }
     private void DrawVentureUnlock(SharedCharacter c)
     {
@@ -356,11 +369,12 @@ public sealed partial class Plugin
         FilterQuestCatalogue();
         OpenQuestLibrary();
     }
-    private void DrawUnlockBatch(SharedPerson person,SharedCharacter[] group,SharedCharacter[] selected)
+    private void DrawUnlockBatch(SharedPerson person,SharedCharacter[] group,SharedCharacter[] selected,bool own)
     {
         var eligible=group.Where(UnlockCandidate).ToArray();
         if(eligible.Length==0)return;
         SameLineIfFits(185);
+        ImGui.BeginDisabled(!own || VentureBusy);
         if(ImGui.SmallButton($"Unlock & prepare ({eligible.Length})###open-venture-unlocks"))
         {
             unlockMembers.Clear();
@@ -370,19 +384,19 @@ public sealed partial class Plugin
                 if(selected.Length==0 || prepMembers.Contains(c.Id))unlockMembers.Add(c.Id);
             ImGui.OpenPopup("Unlock Retainer Ventures");
         }
+        ImGui.EndDisabled();
         MarketHelp("Review the venture quest and missing gathering classes. Includes characters who already unlocked Ventures. A starter equipment check can return to the bell. Other transaction holds stay out.");
-        if(!ImGui.BeginPopup("Unlock Retainer Ventures"))return;
-        ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+ImGui.GetFontSize()*32);
+        if(!BeginVenturePopup("Unlock Retainer Ventures",36))return;
         ImGui.TextColored(SupplyBlue,"Ventures and retainer classes · "+person.Name);
         ImGui.TextWrapped("Quest Helper resumes unfinished quests. Navigator visits the required guilds, then returns to the bell. Normal teleport costs apply.");
-        ImGui.Checkbox("Use one ranged attack per rescue enemy",ref unlockRescueAttacks);
+        VenturePopupCheck("rescue","Use one ranged attack per rescue enemy",ref unlockRescueAttacks);
         MarketHelp("Only during An Ill-conceived Venture for this batch. Skips FATEs and other enemies. Finish any survivors manually. Helper talks to the rescued NPC when the fight ends.");
         if(unlockRescueAttacks)
         {
-            ImGui.Checkbox("Bard · Rain of Death for grouped rescue enemies",ref unlockRainOfDeath);
+            VenturePopupCheck("rain","Bard · Rain of Death for grouped rescue enemies",ref unlockRainOfDeath);
             MarketHelp("Use one area attack only when at least two fresh quest enemies are together and the area is clear of other enemies. Otherwise use individual shots.");
         }
-        ImGui.Checkbox("Fill blank slots with the recommended classes",ref unlockRecommendations);
+        VenturePopupCheck("recommend","Fill blank slots with the recommended classes",ref unlockRecommendations);
         MarketHelp(StarterHelp);
         ImGui.TextWrapped("A blocked route keeps the same quest active. Navigator tries other paths and can use unlocked flight for a rescue. You can take over movement at any time.");
         ImGui.TextWrapped("Only listed choices are added. Existing choices, gear settings and gil limits apply. Hover a character to review the retainers.");
@@ -392,9 +406,10 @@ public sealed partial class Plugin
         if(ImGui.SmallButton("All listed"))foreach(var c in eligible)unlockMembers.Add(c.Id);
         ImGui.SameLine();
         if(ImGui.SmallButton("Clear list"))unlockMembers.Clear();
-        if(ImGui.BeginChild("##unlock-members",new Vector2(ImGui.GetFontSize()*32,
+        if(ImGui.BeginChild("##unlock-members",new Vector2(0,
             ImGui.GetFrameHeightWithSpacing()*Math.Min(10,2*eligible.Length)+6)))
         {
+            ImGui.PushTextWrapPos(0);
             foreach(var c in eligible)
             {
                 bool include=unlockMembers.Contains(c.Id);
@@ -406,7 +421,7 @@ public sealed partial class Plugin
                 if(VS.VentureQuestNeeded.Contains(c.Id))tasks.Insert(0,"Ventures");
                 var recovery=StarterReviewFor(c);
                 string work=recovery!=null?"Verify starter at bell":tasks.Count==0?"Check at bell":"Unlock "+string.Join(", ",tasks);
-                if(ImGui.Checkbox($"{c.Name} · {c.World} · {work}###unlock-{c.Id}",ref include))
+                if(VenturePopupCheck("unlock-"+c.Id,$"{c.Name} · {c.World} · {work}",ref include))
                 {
                     if(include)unlockMembers.Add(c.Id);else unlockMembers.Remove(c.Id);
                 }
@@ -421,13 +436,14 @@ public sealed partial class Plugin
                     plan.Length==0?"    No new assignments":"    "+
                     string.Join(" · ",plan.GroupBy(x=>x.Job).Select(g=>$"{g.Count()} {VentureJob(g.Key)}")));
             }
+            ImGui.PopTextWrapPos();
         }
         ImGui.EndChild();
         var batch=eligible.Where(c=>unlockMembers.Contains(c.Id) &&
             (CanCheckStarter(c) || VS.VentureQuestNeeded.Contains(c.Id) || plans[c.Id].Length>0)).ToArray();
         if(batch.Any(c=>!CanCheckStarter(c) && GearRules(c.Id).Auto))
             ImGui.TextColored(SupplyOrange,"NPC gear purchases enabled · hover a row for limits");
-        ImGui.BeginDisabled(batch.Length==0 || QuestActionBusy);
+        ImGui.BeginDisabled(!own || VentureBusy || batch.Length==0 || QuestActionBusy);
         if(ImGui.Button($"Start unlock & prepare ({batch.Length})"))
         {
             RequestVentures(person,batch,action:SupplyAction.Prepare,unlock:true,
@@ -436,10 +452,9 @@ public sealed partial class Plugin
             ImGui.CloseCurrentPopup();
         }
         ImGui.EndDisabled();
-        ImGui.SameLine();
+        SameLineIfFits(ButtonWidth("Cancel"));
         if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
-        ImGui.PopTextWrapPos();
-        ImGui.EndPopup();
+        EndVenturePopup();
     }
     private void DrawPreparation(SharedPerson person,bool own)
     {
@@ -467,11 +482,11 @@ public sealed partial class Plugin
         SameLineIfFits(166);ImGui.Checkbox("Missing retainers",ref supplyMissingRetainers);
         SameLineIfFits(142);
         if(ImGui.SmallButton("Retainer targets"))ImGui.OpenPopup("Retainer targets##hire");
-        if(ImGui.BeginPopup("Retainer targets##hire"))
+        if(BeginVenturePopup("Retainer targets##hire",32))
         {
             ImGui.TextUnformatted("Expected retainers per character");
-            ImGui.TextUnformatted("Auto uses the largest known roster on this account, starting at 2.");
-            ImGui.TextUnformatted("These counts are reminders. Hire new retainers at a Retainer Vocate.");
+            ImGui.TextWrapped("Auto uses the largest known roster on this account, starting at 2.");
+            ImGui.TextWrapped("These counts are reminders. Hire new retainers at a Retainer Vocate.");
             ImGui.BeginDisabled(!own);
             foreach(var account in all.GroupBy(AccountKey))
             {
@@ -488,11 +503,11 @@ public sealed partial class Plugin
                         }
                     ImGui.EndCombo();
                 }
-                ImGui.SameLine();ImGui.TextUnformatted(account.First().Account);
+                ImGui.SameLine();ImGui.TextWrapped(account.First().Account);
                 ImGui.PopID();
             }
             ImGui.EndDisabled();
-            ImGui.EndPopup();
+            EndVenturePopup();
         }
         var group=all.Where(c=>(supplyAccount==""||c.Account==supplyAccount) &&
             (!supplyRegulars || SharedCharacterGrouping.Group(c)=="Regulars") &&
@@ -512,7 +527,9 @@ public sealed partial class Plugin
         SameLineIfFits(145);
         if(ImGui.SmallButton($"Scan selected ({selected.Length})"))RequestVentures(person,selected,action:SupplyAction.Scan);
         SameLineIfFits(152);if(ImGui.SmallButton("Prepare selected"))ImGui.OpenPopup("Apply starter classes");
-        if(ImGui.BeginPopup("Apply starter classes"))
+        ImGui.EndDisabled();
+        ImGui.EndDisabled();
+        if(BeginVenturePopup("Apply starter classes",34))
         {
             ImGui.TextWrapped("Apply chosen starter classes and equip starter main hands? Existing classes stay intact. With automatic gear enabled, Companion fits eligible owned upgrades first, then buys missing pieces together. Retainers on a venture wait for collection.");
             var (ready,awaitingReview)=VS.SplitPreparation(selected,HasIdleGearTarget,CanCheckPreparation);
@@ -532,18 +549,16 @@ public sealed partial class Plugin
                 ImGui.TextWrapped(CanCheckPurchase(c)?c.Name+" · verify vendor purchase first":
                     VS.Review.Contains(c.Id)?c.Name+" · owned gear only · no purchases or class changes":
                     c.Name+" · NPC gear"+(GearRules(c.Id).Withdraw?" · retainer gil allowed":" · inventory gil only"));
-            ImGui.BeginDisabled(ready.Length==0);
+            ImGui.BeginDisabled(!own || VentureBusy || ready.Length==0);
             if(ImGui.Button($"Prepare ({ready.Length})")){RequestVentures(person,selected,action:SupplyAction.Prepare);ImGui.CloseCurrentPopup();}
             ImGui.EndDisabled();
-            ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
-            ImGui.EndPopup();
+            SameLineIfFits(ButtonWidth("Cancel"));if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
+            EndVenturePopup();
         }
-        ImGui.EndDisabled();
-        DrawUnlockBatch(person,group,selected);
+        DrawUnlockBatch(person,group,selected,own);
         var directory=VentureProfiles();
         var pairs=VentureSupplyPolicy.PairGatherers(VS,person.Characters.Select(c=>c.Id),VSnapshot);
         DrawPreparationBulk(person,own,group,selected.Length,directory,pairs);
-        ImGui.EndDisabled();
         ImGui.TextWrapped("1. Scan every retainer on selected characters.  2. Review gear and choose classes.  3. Prepare selected. Auto Ventures maintains enabled retainers when automatic gear is on.");
         foreach(var c in group)
         {
@@ -834,6 +849,7 @@ public sealed partial class Plugin
             supplySelection.Clear();otherStorage.Clear();ResetOtherFilters();
             supplyApproved=[];
         }
+        ImGui.EndDisabled();
         bool other=supplySource==1;
         var view=supplyView.Where(p=>other?!p.Verified:p.Verified).ToArray();
         if(other)
@@ -850,7 +866,7 @@ public sealed partial class Plugin
                 VSnapshot(c.Id) is {} roster && (DisplayForecast(c.Id,roster) with{Tokens=VentureTokens()})
                     .RestockBatch(cfg,funds.Balance,SupplyToday(c.Id))>0;
             var action=buyOnly?"Restock Ventures":VentureRewardPolicy.CleanupLabel(cfg,config.Seller.Enabled);
-            ImGui.BeginDisabled(rewards.Length==0 && !buyOnly || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
+            ImGui.BeginDisabled(VentureBusy || rewards.Length==0 && !buyOnly || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
             if(ImGui.Button($"{action} · {rewards.Length} verified###ventureCleanup"))
                 RequestVentures(person,[c],action:SupplyAction.Cleanup,batch:rewards);
             ImGui.EndDisabled();
@@ -862,12 +878,13 @@ public sealed partial class Plugin
                 (cfg.Enabled && cfg.Buy?$"If a hand-in needs seal space, spend all available seals on Ventures. Keep {cfg.KeepSeals:N0} seals and respect batch and daily limits. Ordinary restocks buy below {cfg.Restock}h toward {cfg.Target}h.":"Venture purchases are disabled."));
             if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
         }
-        ImGui.BeginDisabled(VS.Review.Contains(c.Id) || !cfg.Enabled || !cfg.Buy || funds.Company==0);
+        ImGui.BeginDisabled(VentureBusy || VS.Review.Contains(c.Id) || !cfg.Enabled || !cfg.Buy || funds.Company==0);
         if(ImGui.SmallButton("Restock to target"))RequestVentures(person,[c],action:SupplyAction.Restock);
         ImGui.EndDisabled();
         MarketHelp("Requires Adaptive and purchase permissions. Uses the configured daily limit and seal reserve.");
         int count=view.Count(x=>x.CanDeliver);
-        ImGui.BeginDisabled(VS.Review.Contains(c.Id) || !cfg.Deliver || funds.Rank<6 || count==0);
+        bool deliveryBlocked=VentureBusy || VS.Review.Contains(c.Id) || !cfg.Deliver || funds.Rank<6 || count==0;
+        ImGui.BeginDisabled(deliveryBlocked);
         if(!other)
         {
             SameLineIfFits(175);
@@ -885,17 +902,21 @@ public sealed partial class Plugin
             else RequestVentures(person,[c],action:SupplyAction.Delivery);
         }
         ImGui.EndDisabled();
-        if(ImGui.BeginPopup("Confirm hand-in"))
+        ImGui.EndDisabled();
+        if(BeginVenturePopup("Confirm hand-in"))
         {
             string source=other?"selected items without venture receipts":"verified venture rewards";
             ImGui.TextWrapped($"Submit up to {supplyApproved.Length} {source}? The game cannot undo Expert Delivery.");
+            ImGui.BeginDisabled(deliveryBlocked || supplyApproved.Length==0);
             if(ImGui.Button("Deliver"))
             {
                 RequestVentures(person,[c],action:SupplyAction.Delivery);ImGui.CloseCurrentPopup();
             }
-            ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();ImGui.EndPopup();
+            ImGui.EndDisabled();
+            SameLineIfFits(ButtonWidth("Cancel"));if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
+            EndVenturePopup();
         }
-        ImGui.EndDisabled();
+        ImGui.BeginDisabled(VentureBusy);
         var market=view.Where(p=>p.Market && (!other || p.PriceCandidate)).ToArray();
         if(market.Length>0)
         {
@@ -1020,34 +1041,62 @@ public sealed partial class Plugin
                 }
             ImGui.EndDisabled();
         }
+        ImGui.BeginDisabled(VentureBusy);
         Select(GearStorageDestination.Armoire,"Select Armoire");
         SameLineIfFits(190);
         Select(GearStorageDestination.Dresser,"Select dresser");
         SameLineIfFits(120);
         if(ImGui.SmallButton("Clear storage"))otherStorage.Clear();
+        ImGui.EndDisabled();
         var chosen=view.Where(p=>p.CanStoreOther && otherStorage.Contains(StorageKey(p))).ToArray();
         string hold=!config.EnableRetriever?"Enable Organizer for storage.":
             Player.HomeWorld.RowId!=Player.CurrentWorld.RowId?"Return home for storage.":
             VS.Review.Contains(c.Id)?"Review pending actions before storage.":"";
-        ImGui.BeginDisabled(chosen.Length==0 || hold!="" || gearRouting || armoireRunning || sellerRun.Running);
+        bool blocked=VentureBusy || chosen.Length==0 || hold!="" || gearRouting || armoireRunning || sellerRun.Running;
+        ImGui.BeginDisabled(blocked);
         if(ImGui.SmallButton($"Store selected ({chosen.Length})###storeOther"))
-            ImGui.OpenPopup("Store selected gear");
-        if(ImGui.BeginPopup("Store selected gear"))
         {
-            int cabinet=chosen.Count(p=>p.OtherStorage==GearStorageDestination.Armoire);
-            ImGui.Text($"Armoire · {cabinet}     Glamour Dresser · {chosen.Length-cabinet}");
-            ImGui.TextWrapped("Visit storage and add missing copies only? This may use teleport fees and glamour prisms. Dresser storage binds gear. No posting or GC delivery.");
-            if(ImGui.Button("Store gear"))
-            {
-                RequestVentures(person,[c],action:SupplyAction.StoreOther,batch:chosen);
-                otherStorage.Clear();
-                ImGui.CloseCurrentPopup();
-            }
-            ImGui.SameLine();
-            if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
-            ImGui.EndPopup();
+            otherStorageReview=new(Player.ContentId,Player.HomeWorld.RowId,chosen);
+            ImGui.OpenPopup("Store selected gear");
         }
         ImGui.EndDisabled();
+        if(BeginVenturePopup("Store selected gear",30))
+        {
+            var review=otherStorageReview;
+            if(review!=null)
+            {
+                int cabinet=review.Pieces.Count(p=>p.OtherStorage==GearStorageDestination.Armoire);
+                ImGui.TextWrapped($"Armoire · {cabinet}     Glamour Dresser · {review.Pieces.Length-cabinet}");
+            }
+            ImGui.TextWrapped("Visit storage and add missing copies only? This may use teleport fees and glamour prisms. Dresser storage binds gear. No posting or GC delivery.");
+            var home=Player.HomeWorld.RowId;
+            bool unchanged=review!=null && review.Matches(Player.ContentId,home,chosen);
+            if(!unchanged)ImGui.TextColored(SupplyOrange,"Gear or destinations changed. Cancel and review again.");
+            else if(hold!="")ImGui.TextColored(SupplyOrange,hold);
+            ImGui.BeginDisabled(blocked || !unchanged);
+            if(ImGui.Button("Store gear") && !blocked && unchanged && review!=null)
+            {
+                // The displayed preview is cached. Only the confirmation click
+                // needs another live inventory scan before queuing this batch.
+                var query=otherGearSearch.Trim();
+                int ceiling=SupplyFor(c.Id).SaleLimit;
+                var live=SupplyPreview(c.Id).Where(p=>p.CanStoreOther && otherStorage.Contains(StorageKey(p)) &&
+                    OtherVisible(p,query,home,ceiling)).ToArray();
+                if(review.Matches(Player.ContentId,home,live))
+                {
+                    RequestVentures(person,[c],action:SupplyAction.StoreOther,batch:review.Pieces);
+                    otherStorage.Clear();
+                    ImGui.CloseCurrentPopup();
+                }
+                else previewRefresh=0;
+                otherStorageReview=null;
+            }
+            ImGui.EndDisabled();
+            SameLineIfFits(ButtonWidth("Cancel"));
+            if(ImGui.Button("Cancel")){otherStorageReview=null;ImGui.CloseCurrentPopup();}
+            EndVenturePopup();
+        }
+        else otherStorageReview=null;
         if(hold!="")ImGui.TextColored(SupplyOrange,hold);
         else ImGui.TextWrapped("Choose Armoire or Dresser beside each piece. Duplicate, damaged or protected pieces stay put. Organizer filters, space and existing copies are checked on arrival.");
     }

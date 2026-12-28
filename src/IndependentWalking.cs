@@ -429,7 +429,12 @@ public sealed partial class Plugin
             independentSearch==null || !independentManualOpening && independentSearch.Expanded<64 ||
             manualJoinAttempts.Any(p=>Vector3.DistanceSquared(p,start)<4))return false;
         manualJoinAttempts.Add(start);
-        return StartManualOpening(start,nearby:true);
+        if(!StartManualOpening(start,nearby:true))return false;
+        // Includes recorded legs as well as partial openings. Navigation
+        // resumes from where the player is, not from the search endpoint.
+        independentPrevious=independentLastProgress=start;
+        independentProgressAt=DateTimeOffset.UtcNow;
+        return true;
     }
     private bool StartManualOpening(Vector3 start,bool nearby=false)
     {
@@ -629,7 +634,7 @@ public sealed partial class Plugin
                 if(now-independentGatePauseSince>TimeSpan.FromSeconds(60))throw new InvalidOperationException("The game kept movement locked for 60 seconds. Finish the current scene or prompt and restart.");
                 independentSpeed=0;independentProgressAt=now;
                 // Recheck the native gate with zero movement until the game releases it.
-                independentLease.Arm(DateTimeOffset.UtcNow);renewed=true;independentMoving=false;
+                independentLease.Arm(DateTimeOffset.UtcNow,moving:false);renewed=true;independentMoving=false;
                 independentWalkStatus="Paused · game movement locked; waiting for scene or transition";return;
             }
             independentGatePauseSince=default;
@@ -808,13 +813,13 @@ public sealed partial class Plugin
             if(checkCollision){
                 independentCollisionAt=now.AddMilliseconds(150);independentCheckedWaypoint=independentWaypoint;
             }
-            var stalled=now-independentProgressAt>TimeSpan.FromSeconds(independentInputOverrides>0?1.5:4);
+            var stalled=independentLease.Stalled(now,independentProgressAt,independentInputOverrides>0);
             var noConnector=Vector3.DistanceSquared(self.Position,target)<.0001f;
             if(noConnector||stalled||!AvoidStalledTargets.ClearOfBlocked(self.Position,target,independentBlockedTargets)||checkCollision&&!independentCollision.Traverse(self.Position,target)){
                 independentMoving=false;independentForwardHook?.Disable();
                 if(crossingApproach!=null && independentPath==crossingApproach)
                     throw new CrossingBlocked("The checked route to the ledge is obstructed");
-                if(independentInputOverrides==0&&now-independentProgressAt>TimeSpan.FromSeconds(4))throw new InvalidOperationException($"Movement not delivered · ground reads {independentForwardReads}, game blocked {independentNativeGateRejects}, other input {independentNativeManualReads}, expired {independentExpiredReads}. {independentInputBlock}");
+                if(independentInputOverrides==0 && stalled)throw new InvalidOperationException($"Movement not delivered · ground reads {independentForwardReads}, game blocked {independentNativeGateRejects}, other input {independentNativeManualReads}, expired {independentExpiredReads}. {independentInputBlock}");
                 if(independentBacktracking)throw new WalkingRouteException("The checked backtrack became blocked; movement stopped.");
                 if(independentDirectOnly){
                     if(RecoverBlockedEstateEntry("Short path obstructed"))return;

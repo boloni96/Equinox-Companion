@@ -37,6 +37,11 @@ internal static class VentureRewardPolicy
     internal sealed record BarracksRoute(string Name,uint Quest,uint City,uint Crystal,uint Interior,
         uint Entrance,uint Exit,uint ExitWarp,System.Numerics.Vector3 Officer)
     {
+        // The barracks door can briefly disappear on the stairs. Only keep
+        // the current approach, never use a stale target to open the door.
+        internal bool KeepApproach(uint zone,ulong seen,ulong target,TimeSpan missing)=>
+            zone==City && seen!=0 && target==seen && missing>=TimeSpan.Zero && missing<TimeSpan.FromSeconds(8);
+
         internal bool ProbeClimb(uint zone,uint target,float rise,float distance)=>
             zone==City && target==Entrance && rise>=2 && distance is >=12 and <=90;
     }

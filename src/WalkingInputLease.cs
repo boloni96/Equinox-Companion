@@ -6,8 +6,20 @@ internal sealed class WalkingInputLease
     public static bool CanSupplyGround(float left,float forward,float turn)=>
         float.IsFinite(left)&&float.IsFinite(forward)&&float.IsFinite(turn)&&left==0&&forward==0&&turn==0;
     public DateTimeOffset Until { get; private set; }
-    public void Arm(DateTimeOffset readyAt)=>Until=readyAt.AddMilliseconds(180);
-    public void Revoke()=>Until=default;
+    // Only count time during an actual request to move. A route may have
+    // been planning for seconds before the first input can be submitted.
+    private DateTimeOffset requestedSince;
+    public void Arm(DateTimeOffset readyAt)=>Arm(readyAt,true);
+    public void Arm(DateTimeOffset readyAt,bool moving)
+    {
+        Until=readyAt.AddMilliseconds(180);
+        if(!moving)requestedSince=default;
+        else if(requestedSince==default)requestedSince=readyAt;
+    }
+    public void Revoke(){Until=requestedSince=default;}
+    public bool Stalled(DateTimeOffset now,DateTimeOffset progressAt,bool delivered)=>
+        requestedSince!=default && now-(progressAt>requestedSince?progressAt:requestedSince)>
+            TimeSpan.FromSeconds(delivered?1.5:4);
     public WalkingInputDecision Check(DateTimeOffset now)=>Until==default?WalkingInputDecision.Inactive:
         now>=Until?WalkingInputDecision.Expired:WalkingInputDecision.Allowed;
 }
