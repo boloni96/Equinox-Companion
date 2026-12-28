@@ -153,6 +153,16 @@ public sealed partial class Plugin
         }
     }
 
+    private void DrawFarmingTargets(Dictionary<uint,uint> targets)
+    {
+        if(targets.Count==0)return;
+        string Label(KeyValuePair<uint,uint> p)=>$"{SearchItemName(p.Key)} ({Sector(p.Value).Location})";
+        var text=string.Join(" · ",targets.Take(3).Select(Label));
+        ImGui.TextWrapped("Loot · "+text+(targets.Count>3?$" · +{targets.Count-3}":""));
+        if(targets.Count>3 && ImGui.IsItemHovered())
+            ImGui.SetTooltip(string.Join("\n",targets.Select(Label)));
+    }
+
     private void DrawCustomLootTargets()
     {
         if(planPoints.Count==0)return;
@@ -276,6 +286,7 @@ public sealed partial class Plugin
         {
             if(ImGui.SmallButton("Choose loot…")) OpenFleetLoot();
             DrawCustomLootTargets();
+            DrawFarmingTargets(lootTargets);
             DrawPlannerRoute();
             EndFleetTab();
         }
@@ -332,7 +343,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Ship ranks part combinations by their fastest reachable order, then by repair cost.");
             ImGui.TextWrapped("On return, custom plans prioritize the selected loot tiers, then haul size and favor. Without targets they aim for T2 at every stop. The preview shows the draft build. Active FC strategies and explicit workshop fits take priority.");
             ImGui.TextWrapped("Leveling projects repeats of the draft route. Repair estimates start with four fully repaired parts.");
-            ImGui.TextWrapped("Save and assign shares the named route and this vessel’s voyage choice through Journal pairing. Planning parts and rank are local previews.");
+            ImGui.TextWrapped("Save plan shares the route and loot targets through Journal pairing. Save and assign also shares this vessel’s voyage choice. Planning parts and rank are local previews.");
             EndFleetTab();
         }
         ImGui.EndTabBar();
@@ -602,7 +613,10 @@ public sealed partial class Plugin
         if (best.Length == 0) { ImGui.TextWrapped("No route satisfies these limits."); return; }
         DrawSubmarineRoute(best.Select(x=>(int)x),"Highest base XP/day");
         ImGui.TextWrapped(DescribeFleetRoute(best,speed,range));
-        if (ImGui.Button("Use in route draft")) planPoints = best.ToList();
+        if (ImGui.Button("Use in route draft")){
+            planPoints=best.ToList();
+            foreach(var target in lootTargets.Where(t=>!planPoints.Contains(t.Value)).ToArray())lootTargets.Remove(target.Key);
+        }
     }
 
 }

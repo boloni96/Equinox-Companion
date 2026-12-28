@@ -5,11 +5,10 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private sealed record VoyageChange(string Id, string? Previous, string Value);
     private sealed record VoyageReply(Dictionary<string,string> Settings);
     private readonly HttpClient voyageClient = new() { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 2_000_000 };
     private Task<VoyageReply>? voyageExchange;
-    private Dictionary<string,string> voyageSent = [];
+    private VoyageTargetSync.Batch voyageSent = null!;
     private string voyageRequestKey = "";
     private DateTimeOffset voyagePoll;
     private bool voyageAgain, voyageStartInRequest;
@@ -17,14 +16,6 @@ public sealed partial class Plugin
     private const string VoyageSyncSuccess = "Paired voyage settings synced.";
     private string voyageSharingStatus = "";
     private bool VoyagesPaired => config.SyncEnabled && config.PairingKey.Length == 64;
-
-    private Dictionary<string,string> VoyageSettings()
-    {
-        var settings = new Dictionary<string,string>();
-        foreach (var (name, points) in config.VoyagePlans) settings["plan/" + name] = string.Join(",", points);
-        foreach (var (vessel, mode) in config.VoyageOrders) settings["order/" + vessel] = mode;
-        return settings;
-    }
 
     private void VoyageEdited()
     {
@@ -52,7 +43,7 @@ public sealed partial class Plugin
         fleetMessage = "Checking paired voyage settings before starting…";
     }
 
-    private async Task<VoyageReply> ExchangeVoyages(string key, VoyageChange[] changes)
+    private async Task<VoyageReply> ExchangeVoyages(string key, VoyageTargetSync.Change[] changes)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://equinoxjournal.pages.dev/api/companion/voyage-settings");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
@@ -65,6 +56,15 @@ public sealed partial class Plugin
 
     private void TickVoyageSharing(DateTimeOffset now)
     {
+        void Error(string error)
+        {
+            voyageSharingStatus = "Voyage settings could not sync · " + error;
+            if (voyageStart != null) fleetMessage = voyageSharingStatus + ". Press Start to retry.";
+            if (voyageStart != null && fleetWatch?.Preparing == true)
+                LogVoyage("", "Always ON sync failed · " + error, true);
+            voyageStart = null;
+            voyagePoll = now.AddMinutes(1);
+        }
         if (voyageExchange is { IsCompleted: false }) return;
         if (voyageExchange != null)
         {
@@ -79,36 +79,29 @@ public sealed partial class Plugin
             }
             if (!task.IsCompletedSuccessfully)
             {
-                var error = task.Exception?.GetBaseException().Message ?? "Request cancelled";
-                voyageSharingStatus = "Voyage settings could not sync · " + error;
-                if (voyageStart != null) fleetMessage = voyageSharingStatus + ". Press Start to retry.";
-                if (voyageStart != null && fleetWatch?.Preparing == true)
-                    LogVoyage("", "Always ON sync failed · " + error, true);
-                voyageStart = null;
-                voyagePoll = now.AddMinutes(1);
+                Error(task.Exception?.GetBaseException().Message ?? "Request cancelled");
                 return;
             }
-            var local = VoyageSettings();
-            var remote = task.Result.Settings;
-            bool changed = false, conflict = false;
-            foreach (var (id, value) in remote)
-            {
-                var sent = voyageSent.GetValueOrDefault(id);
-                var current = local.GetValueOrDefault(id);
-                if (current != sent || current == value) continue;
-                if (sent != null && config.VoyageSyncBase.GetValueOrDefault(id) != sent) conflict = true;
-                if (id.StartsWith("order/")) config.VoyageOrders[id[6..]] = value;
-                else if (id.StartsWith("plan/")) config.VoyagePlans[id[5..]] = value.Split(',').Select(uint.Parse).ToArray();
-                changed = true;
-            }
-            if (changed || remote.Count != config.VoyageSyncBase.Count || remote.Any(x => config.VoyageSyncBase.GetValueOrDefault(x.Key) != x.Value))
-            {
+            // Refresh a clean, open plan in place. Unsaved edits belong to
+            // the person at the keyboard and are never overwritten by a poll.
+            var name=planName;
+            bool open=name.Length>0 && config.VoyagePlans.TryGetValue(name,out var prior) &&
+                planPoints.SequenceEqual(prior) && SameDraftTargets(name);
+            VoyageTargetSync.Result result;
+            try{ result=VoyageTargetSync.Apply(config,voyageSent,task.Result.Settings); }
+            catch(InvalidDataException e){ Error(e.Message);return; }
+            if(result.Changed){
+                if(open && config.VoyagePlans.TryGetValue(name,out var updated) &&
+                    (!planPoints.SequenceEqual(updated) || !SameDraftTargets(name))){
+                    planPoints=updated.ToList();
+                    planMap=Sector(updated[0]).Map.RowId;
+                    RestoreLootTargets(name);
+                }
                 rosterRevision++;
-                config.VoyageSyncBase = remote;
                 voyageBudgetText.Clear();
                 SaveConfiguration();
             }
-            voyageSharingStatus = conflict ? "Paired settings synced · a competing edit was kept from the Journal." : VoyageSyncSuccess;
+            voyageSharingStatus = result.Conflict ? "Paired settings synced · a competing edit was kept from the Journal." : VoyageSyncSuccess;
             var ready = !voyageAgain && voyageStartInRequest;
             if (ready && voyageStart != null)
             {
@@ -120,31 +113,30 @@ public sealed partial class Plugin
         }
         if (!VoyagesPaired || now < voyagePoll) return;
         var scope = MarketHistorySharing.Hash(config.PairingKey);
-        if (config.VoyageSyncScope != scope)
-        {
-            if (config.VoyageSyncScope.Length > 0)
-            {
-                config.VoyageScopeCopies[config.VoyageSyncScope] = VoyageSettings();
-                config.VoyagePlans.Clear();
-                config.VoyageOrders.Clear();
-                if (config.VoyageScopeCopies.TryGetValue(scope, out var saved))
-                    foreach (var (id, value) in saved)
-                    {
-                        if (id.StartsWith("order/")) config.VoyageOrders[id[6..]] = value;
-                        else if (id.StartsWith("plan/")) config.VoyagePlans[id[5..]] = value.Split(',').Select(uint.Parse).ToArray();
-                    }
+        try{
+            bool switching=config.VoyageSyncScope.Length>0 && config.VoyageSyncScope!=scope;
+            if(VoyageTargetSync.Scope(config,scope)){
+                if(switching){
+                    planName=plannerVessel=plannerFc="";
+                    planPoints.Clear();
+                    lootTargets.Clear();
+                }
+                rosterRevision++;
                 voyageBudgetText.Clear();
+                SaveConfiguration();
             }
-            config.VoyageSyncBase = [];
-            config.VoyageSyncScope = scope;
-            SaveConfiguration();
-        }
-        voyageSent = VoyageSettings();
-        var changes = voyageSent.Where(x => config.VoyageSyncBase.GetValueOrDefault(x.Key) != x.Value)
-            .Select(x => new VoyageChange(x.Key, config.VoyageSyncBase.GetValueOrDefault(x.Key), x.Value)).Take(201).ToArray();
-        voyageAgain = changes.Length > 200;
-        voyageStartInRequest = voyageStart != null;
-        voyageRequestKey = config.PairingKey;
-        voyageExchange = ExchangeVoyages(voyageRequestKey, changes.Take(200).ToArray());
+            voyageSent=VoyageTargetSync.Begin(config);
+        }catch(InvalidDataException e){ Error(e.Message);return; }
+        voyageAgain=voyageSent.More;
+        voyageStartInRequest=voyageStart!=null;
+        voyageRequestKey=config.PairingKey;
+        voyageExchange=ExchangeVoyages(voyageRequestKey,voyageSent.Changes);
+    }
+
+    private bool SameDraftTargets(string name)
+    {
+        var saved=config.VoyagePlanLootTargets.GetValueOrDefault(TargetKey(name));
+        return (saved?.Count??0)==lootTargets.Count &&
+            lootTargets.All(p=>saved?.GetValueOrDefault(p.Key)==p.Value);
     }
 }

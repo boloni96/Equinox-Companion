@@ -184,6 +184,8 @@ public sealed partial class Plugin
 
         if(tracked)HoverBestOrder();
         else HoverVoyageLoot(ResolveVoyagePlan(mode));
+        if(mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal) && CustomTargets(mode) is {Count:>0} targets)
+            DrawFarmingTargets(targets);
         ImGui.PopID();
     }
 
@@ -261,6 +263,7 @@ public sealed partial class Plugin
                 {
                     planMap = map.RowId;
                     planPoints.Clear();
+                    lootTargets.Clear();
                 }
             ImGui.EndCombo();
         }
@@ -286,13 +289,18 @@ public sealed partial class Plugin
             ImGui.SameLine();
             ImGui.TextUnformatted($"{index + 1}. {stop.Destination} ({stop.Location})");
             ImGui.PopID();
-            if (remove) { planPoints.RemoveAt(index); break; }
+            if (remove) {
+                planPoints.RemoveAt(index);
+                foreach(var target in lootTargets.Where(p=>p.Value==stop.RowId).ToArray())lootTargets.Remove(target.Key);
+                break;
+            }
         }
         if (ImGui.SmallButton("Save plan") && planName.Trim().Length > 0 && planPoints.Count > 0)
         {
             SaveOrderedVoyage(false);
             planName = "";
             planPoints.Clear();
+            lootTargets.Clear();
         }
 
         foreach (var plan in config.VoyagePlans)
