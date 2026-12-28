@@ -451,7 +451,11 @@ public sealed partial class Plugin
         if(s.Plan.Supply && !leg.Checked){
             deliveryNotice="Checking "+DeliveryCharacter(leg.To)?.Name+(meeting==DeliveryMeetingRoute.Nearby?"’s bags.":"’s bags and FC access.");
             if(sending || member.CharacterId!=cid)return;
-            var fcTeleport=leg.CheckEstate && meeting!=DeliveryMeetingRoute.Nearby && !AtReceiverEstate(RecipientFcAddress())?RoundFcTeleport(now):true;
+            bool? fcTeleport=true;
+            if(leg.CheckEstate && meeting!=DeliveryMeetingRoute.Nearby){
+                fcTeleport=AtReceiverEstate(RecipientFcAddress());
+                if(fcTeleport==false)fcTeleport=RoundFcTeleport(now);
+            }
             if(!fcTeleport.HasValue){deliveryNotice="Waiting to verify FC estate teleport on the recipient’s home World.";deliveryActionDeadline=now.AddMinutes(15);return;}
             DeliveryPost(new{type="checkBags",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,fcTeleport,counts=DeliveryCounts(s,leg)});
             return;
@@ -500,8 +504,9 @@ public sealed partial class Plugin
             if(!RoundPartnersReady(s,route,nearby,moving,now))return;
         }else if(deliveryTrade!=trade){
             var world=bidWorlds!.FirstOrDefault(w=>w.Name==leg.Meeting.World);if(world.Id==0)throw new InvalidOperationException("Meeting world is unavailable.");
-            var atMeeting=atOutdoorEstate&&currentAddress?.WorldId==world.Id&&currentAddress.Ward==leg.Meeting.Ward&&currentAddress.Plot==leg.Meeting.Plot&&currentAddress.DistrictName.Replace("The ","")==leg.Meeting.District.Replace("The ","");
-            if(!atMeeting){StopDeliveryWalk("Left the meeting point.");if(deliveryTrip!=trip){if(LifestreamBusy()||followSession.Armed)throw new InvalidOperationException("Another travel operation is active.");GoSeeBid(world.Id,leg.Meeting.District,leg.Meeting.Ward,leg.Meeting.Plot);deliveryTrip=trip;}return;}
+            var atMeeting=AtDeliveryEstate(world.Id,leg.Meeting.District,leg.Meeting.Ward,leg.Meeting.Plot);
+            if(!atMeeting.HasValue){deliveryNotice="Checking the meeting point.";return;}
+            if(!atMeeting.Value){StopDeliveryWalk("Left the meeting point.");if(deliveryTrip!=trip){if(LifestreamBusy()||followSession.Armed)throw new InvalidOperationException("Another travel operation is active.");GoSeeBid(world.Id,leg.Meeting.District,leg.Meeting.Ward,leg.Meeting.Plot);deliveryTrip=trip;}return;}
             if(!DeliveryPartnerReady(nearby,moving,now))return;
         }
         if(!sending && deliveryTrade!=trade && s.Plan.Collection!=null &&

@@ -20,6 +20,7 @@ public sealed partial class Plugin
         public readonly GardenArrivalGate EntryArrival=new();public bool NearApproachSelected;public Vector3? Approach;public HousingShard? Shard;public Vector3 Source;
     }
     private NativeHousingTrip? nativeHousingTrip;
+    private VerifiedEstateLanding? lastEstateLanding;
     private string nativeHousingStatus="";
     private void HousingStage(NativeHousingTrip trip,int stage,string status)
     {
@@ -132,6 +133,7 @@ public sealed partial class Plugin
                 if(at==null&&!trip.Geometry.IsCompletedSuccessfully)throw new InvalidOperationException("Estate landing geometry is unavailable; arrival could not be verified.");
                 var placard=at!=null?self.Position:trip.Geometry.Result.Placards[trip.Plot-1];
                 if(NativeHousingPolicy.GoSeeArrival(true,at!=null,self.Position,placard,true,true)){
+                    lastEstateLanding=new(trip.Character,trip.World,trip.District.Territory,trip.Ward,trip.Plot,self.Position);
                     if(gardenTendRoute!=null&&gardenTendTravelSent)
                         gardenEstateLanding=new(Player.ContentId,trip.World,Client.TerritoryType,trip.Ward,trip.Plot,self.Position,self.Rotation);
                     goSeeNativeUntil=default;
@@ -327,6 +329,8 @@ public sealed partial class Plugin
                 var matching=address!=null&&address.WorldId==trip.World&&address.Ward==trip.Ward&&address.Plot==trip.Plot;
                 if(NativeHousingPolicy.GoSeeArrival(true,matching,self.Position,targetPlot,false,
                     Vector3.Distance(self.Position,targetPlot)<=4.5f&&independentCollision.InteractionVisible(self.Position,targetPlot))){
+                    if(HousingAtWard(trip) && (address==null || matching))
+                        lastEstateLanding=new(trip.Character,trip.World,trip.District.Territory,trip.Ward,trip.Plot,self.Position);
                     StopNativeHousing($"Reached the plot entrance at {trip.District.Name} W{trip.Ward} P{trip.Plot} · GO SEE complete.");return;
                 }
                 // Re-evaluate the approach once from the actual nearby street. A

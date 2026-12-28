@@ -184,9 +184,11 @@ public sealed partial class Plugin
         if(work.Withdrawn.Any(p=>stock.GetValueOrDefault(p.Key)<p.Value+(work.Untouched?.GetValueOrDefault(p.Key)??0)))
             throw new InvalidOperationException("The donor's bags changed after a withdrawal. Check the original stacks before continuing.");
         var keep=items.Select(i=>i with{Quantity=stock[new(i.ItemId,i.Hq)]-i.Quantity}).Where(i=>i.Quantity>0).ToArray();
-        bool estate=RecipientFcAddress()!=null;
-        if(estate && items.Length!=0 && Player.CurrentWorld.RowId==Player.HomeWorld.RowId && !AtReceiverEstate(RecipientFcAddress())){
-            var teleport=RoundFcTeleport(now);
+        var address=RecipientFcAddress();
+        bool estate=address!=null;
+        if(estate && items.Length!=0 && Player.CurrentWorld.RowId==Player.HomeWorld.RowId){
+            var teleport=AtReceiverEstate(address);
+            if(teleport==false)teleport=RoundFcTeleport(now);
             if(!teleport.HasValue){deliveryNotice="Checking collection estate access.";return;}
             estate=teleport.Value;
         }

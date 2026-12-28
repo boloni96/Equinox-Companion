@@ -2,6 +2,18 @@ using System.Numerics;
 using System.Text.RegularExpressions;
 namespace EquinoxCompanion;
 public sealed record NativeHousingDistrict(uint Territory,uint LandSet,uint Gateway,string Name);
+
+// A successful GO SEE can finish just outside the plot boundary. Keep the
+// original position, never the most recent sample, so this cannot drift.
+internal readonly record struct VerifiedEstateLanding(ulong Character,uint World,uint Territory,int Ward,int Plot,Vector3 Position)
+{
+    internal bool Matches(ulong character,uint world,uint territory,int ward,int plot,Vector3 position) =>
+        Character!=0 && Character==character && World!=0 && World==world && Territory!=0 && Territory==territory &&
+        NativeHousingPolicy.Address(ward,plot) && Ward==ward && Plot==plot &&
+        NativeHousingPolicy.Position(Position) && NativeHousingPolicy.Position(position) &&
+        Vector3.DistanceSquared(Position,position)<=9f;
+}
+
 public static class NativeHousingPolicy
 {
     // A residential shard is often a small event object. Its layout point

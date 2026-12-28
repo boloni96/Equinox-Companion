@@ -30,14 +30,46 @@ public sealed partial class Plugin
     }
     private unsafe Address? RecipientFcAddress() => AddressOf(EstateDestinationHouse(2));
 
-    private bool AtReceiverEstate(Address? address) =>
-        address is { DistrictName: { Length: > 0 } district } && atOutdoorEstate &&
-        CharacterTravelPolicy.MatchesEstate(currentAddress,address.WorldId,district,address.Ward,address.Plot);
+    private bool? AtReceiverEstate(Address? address) =>
+        address is { DistrictName: { Length: > 0 } district }
+            ? AtDeliveryEstate(address.WorldId,district,address.Ward,address.Plot) : false;
+
+    // Delivery runs before the garden address is refreshed. Read the current
+    // outdoor ward directly. Unknown while loading must never buy a teleport.
+    private unsafe bool? AtDeliveryEstate(uint world,string district,int ward,int plot)
+    {
+        if(!Player.IsLoaded || Objects.LocalPlayer is not {} self || Player.CurrentWorld.RowId==0 ||
+            Client.TerritoryType==0 || Player.ContentId==0)return null;
+        if(world!=Player.CurrentWorld.RowId || !NativeHousingPolicy.Address(ward,plot) ||
+           NativeHousingPolicy.District(district) is not {} area || Client.TerritoryType!=area.Territory)return false;
+        var manager=HousingManager.Instance();
+        if(manager==null || manager->CurrentTerritory==null || !manager->CurrentTerritory->IsLoaded())return null;
+        if(manager->GetCurrentHousingTerritoryType()!=HousingTerritoryType.Outdoor)return false;
+        var liveWard=manager->GetCurrentWard()+1;
+        if(liveWard is <1 or >30)return null;
+        if(liveWard!=ward)return false;
+        var address=AddressOf(manager->GetCurrentHouseId());
+        if(address!=null)return address.TerritoryTypeId==area.Territory &&
+            CharacterTravelPolicy.MatchesEstate(address,world,district,ward,plot);
+
+        // Streets can have no plot ID. A verified landing survives handoffs
+        // and the partner's retainer trip, but never overrides another plot.
+        var position=self.Position;
+        if(!NativeHousingPolicy.Position(position))return null;
+        if(lastEstateLanding?.Matches(Player.ContentId,world,area.Territory,ward,plot,position)==true)return true;
+        var geometry=LoadHousingGeometry(area);
+        if(!geometry.IsCompleted)return null;
+        if(!geometry.IsCompletedSuccessfully)
+            throw new InvalidOperationException("Cannot verify the delivery entrance in this ward. Check the housing layout before retrying.");
+        return NativeHousingPolicy.CanWalkFromPlot(plot,null,position,geometry.Result.Placards,geometry.Result.InteriorLandings);
+    }
 
     private bool ReceiverAtMeeting(DateTimeOffset now)
     {
         var estate=RecipientFcAddress();
-        if(AtReceiverEstate(estate))return true;
+        var atEstate=AtReceiverEstate(estate);
+        if(!atEstate.HasValue){deliveryNotice="Checking the FC meeting point.";return false;}
+        if(atEstate.Value)return true;
         if(estate?.DistrictName is not { Length: > 0 } district)
         {
             deliveryNotice="Waiting for the recipient’s FC estate address.";
@@ -174,8 +206,9 @@ public sealed partial class Plugin
                 && h.Ward is >=1 and <=30 && h.Plot is >=1 and <=60 && h.District.Length>0)
             .DistinctBy(h=>(h.World,h.District,h.Ward,h.Plot)).Take(2).ToArray();
         var house=fcHouses.Length==1?fcHouses[0]:null;
-        if(house!=null && atOutdoorEstate && currentAddress!=null &&
-           CharacterTravelPolicy.MatchesEstate(currentAddress,world.Id,house.District,house.Ward,house.Plot))
+        var atHouse=house==null?false:AtDeliveryEstate(world.Id,house.District,house.Ward,house.Plot);
+        if(!atHouse.HasValue){deliveryNotice="Checking the FC meeting point.";return false;}
+        if(atHouse.Value)
         {
             deliveryNotice="At the FC estate · waiting for "+recipient.Name+" to be within sight.";
             deliveryActionDeadline=now.AddMinutes(15);
