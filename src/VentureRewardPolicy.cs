@@ -301,9 +301,9 @@ internal static class VentureRewardPolicy
     internal static bool SelectedGone(SupplyPiece piece,Dictionary<(int Bag,int Slot),uint> live)=>
         CopiesAt(piece,live,true);
 
-    internal static SupplyPiece StagedPiece(SupplyPiece from,(int Bag,int Slot) to,SupplyStamp relocated)=>
-        from with{Bag=to.Bag,Slot=to.Slot,Receipt=relocated,
-            VerifiedLocations=from.VerifiedLocations?.Select(k=>k==(from.Bag,from.Slot)?to:k).ToArray()};
+    internal static SupplyPiece StagedPiece(SupplyPiece source,(int Bag,int Slot) to,SupplyStamp relocated)=>
+        source with{Bag=to.Bag,Slot=to.Slot,Receipt=relocated,
+            VerifiedLocations=source.VerifiedLocations?.Select(k=>k==(source.Bag,source.Slot)?to:k).ToArray()};
 
     internal static bool TransferConfirmed(SupplyPiece from,(int Bag,int Slot) to,
         Dictionary<(int Bag,int Slot),uint> before,Dictionary<(int Bag,int Slot),uint> after,bool other=false)
