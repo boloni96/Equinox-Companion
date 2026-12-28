@@ -27,7 +27,7 @@ public sealed partial class Plugin
         public Vector3? Forward,RecoveryStep;
         public int MovementRetries;
         public int DoorApproachSide,DoorApproachSteps;
-        public bool TryShortApproach, ForwardEntryBlocked;
+        public bool TryShortApproach, ForwardEntryBlocked, WalkingFromPlot;
         public ulong Door;
         public HouseStep[]? Trail;
         public int TrailIndex;
@@ -96,6 +96,28 @@ public sealed partial class Plugin
         manager != null && manager->GetCurrentHousingTerritoryType() == HousingTerritoryType.Outdoor &&
         EstateTravelCommand.CanCheckDoor(destination.Plot, Client.TerritoryType == destination.TerritoryTypeId,
             manager->GetCurrentWard() == destination.Ward - 1, outside != null && !SameEstate(outside, destination));
+
+    // A collection trade can end at the gate, beyond click range. Preserve
+    // the bell or chest trip so that cancelling collection also stops the walk.
+    private bool TryCollectionDoorApproach(EstateTrip trip, Address? outside, Vector3 position, DateTimeOffset now)
+    {
+        if (!ReferenceEquals(collectionBell?.Travel, trip) && !ReferenceEquals(collectionScan?.Trip, trip))
+            return false;
+        var address = trip.Destination;
+        var area = NativeHousingPolicy.District(DistrictName(address.TerritoryTypeId) ?? "");
+        if (area == null) return false;
+        var geometry = LoadHousingGeometry(area);
+        if (!geometry.IsCompleted) return now - trip.Started < TimeSpan.FromSeconds(5);
+        if (!geometry.IsCompletedSuccessfully || !NativeHousingPolicy.CanWalkFromPlot(
+            address.Plot, outside?.Plot, position, geometry.Result.Placards, geometry.Result.InteriorLandings))
+            return false;
+
+        trip.Stage = 2;
+        trip.YardChecked = trip.WalkingFromPlot = true;
+        estateTravelStatus = "Walking from the collection point to the estate entrance";
+        RecordTravelPrompt("Collection walking to estate door", new { address.Ward, address.Plot, onPlot = outside != null });
+        return true;
+    }
 
     private static unsafe HouseId EstateDestinationHouse(int property) => property>=3
         ?HousingManager.GetOwnedHouseId(EstateType.SharedEstate,EstateTravelCommand.SharedSlot(property))
@@ -256,6 +278,7 @@ public sealed partial class Plugin
                         StartHouseTrail(trip,path,next,false,now);
                         return;
                     }
+                    if (TryCollectionDoorApproach(trip, outside, self.Position, now)) return;
                 }
                 estateTrip = null;
                 StartEstateTravelCommand((trip.Property, trip.Mode, trip.Label), trip.RefreshYard, checkNearbyDoor: false);
@@ -280,9 +303,9 @@ public sealed partial class Plugin
             }
             Vector3? yardLanding = null;
             HousingGeometry? plotLayout = null;
-            if (trip.Stage == 2 && (trip.Mode == 3 || trip.ForwardEntryBlocked))
+            if (trip.Stage == 2 && (trip.Mode == 3 || trip.ForwardEntryBlocked || trip.WalkingFromPlot))
             {
-                if(trip.ForwardEntryBlocked && outside!=null && !SameEstate(outside,trip.Destination))
+                if((trip.ForwardEntryBlocked || trip.WalkingFromPlot) && outside!=null && !SameEstate(outside,trip.Destination))
                     throw new InvalidOperationException("The entrance approach reached a different plot.");
                 var district = NativeHousingPolicy.District(DistrictName(trip.Destination.TerritoryTypeId) ?? "");
                 if (district == null || trip.Destination.Plot is < 1 or > 60)
@@ -407,7 +430,7 @@ public sealed partial class Plugin
                 .OrderBy(o=>Vector3.DistanceSquared(o.Position,entranceOrigin)).ToArray();
             var door=trip.Door==0?doors.FirstOrDefault():doors.FirstOrDefault(o=>o.GameObjectId==trip.Door);
             if(door==null){
-                if (yardLanding is {} landing && SameEstate(outside,trip.Destination) && trip.Door==0)
+                if (yardLanding is {} landing && (trip.WalkingFromPlot || SameEstate(outside,trip.Destination)) && trip.Door==0)
                 {
                     if (Vector3.DistanceSquared(self.Position,landing)>1f)
                     {

@@ -30,6 +30,7 @@ public sealed partial class Plugin
         internal readonly CollectionStorageSource Sources = sources;
         internal readonly Queue<CollectionPage> Pages = [];
         internal readonly ChestSnapshotGate Gate = new();
+        internal readonly CollectionSaddlebagAccess Saddlebag = new();
         internal ulong Company;
         internal CollectionPage? Open;
         internal EstateTrip? Trip;
@@ -238,13 +239,42 @@ public sealed partial class Plugin
                 return false;
             }
         }
-        if ((saddle && SellerAddon("InventoryBuddy") == null && SellerAddon("InventoryBuddy2") == null) ||
-            (housing && !HousingStorageUiActive()))
+        if (saddle)
+        {
+            var visible = SellerAddon("InventoryBuddy") != null || SellerAddon("InventoryBuddy2") != null;
+            var action = scan.Saddlebag.Observe(visible, !visible && WorkflowTransitionBusy(now), now);
+            if (action != SaddlebagAction.Read)
+            {
+                scan.OpenedAt = default;
+                scan.Status = "Checking the donor's " + page.Label + " access";
+                if (action == SaddlebagAction.Open)
+                {
+                    var agents = AgentModule.Instance();
+                    var agent = agents == null ? null : agents->GetAgentByInternalId(AgentId.InventoryBuddy);
+                    if (agent != null && !agent->IsAgentActive()) agent->Show();
+                    scan.Next = now.AddSeconds(1);
+                }
+                else if (action == SaddlebagAction.Skip)
+                {
+                    // No shared window, so none of the remaining saddlebag pages can be read.
+                    // Pending transfers are always settled before ReadyCollectionLocal runs.
+                    var count = CollectionStoragePolicy.SkipClosedSaddlebags(scan.Pages, p => p.Type);
+                    scan.Skipped.Add("unavailable saddlebag window");
+                    scan.Status = "Saddlebag unavailable on this donor · continuing collection";
+                    Log.Information("Item collection skipped {Count} saddlebag pages. The window did not open.", count);
+                    scan.Gate.Reset();
+                    scan.Deadline = now.AddMinutes(5);
+                    scan.Next = now.AddSeconds(1);
+                }
+                return false;
+            }
+        }
+        if (housing && !HousingStorageUiActive())
         {
             if (!scan.Opening && !WorkflowTransitionBusy(now))
             {
                 var agents = AgentModule.Instance();
-                var agent = agents == null ? null : agents->GetAgentByInternalId(saddle ? AgentId.InventoryBuddy : AgentId.Housing);
+                var agent = agents == null ? null : agents->GetAgentByInternalId(AgentId.Housing);
                 if (agent != null)
                 {
                     scan.Opening = true;
@@ -252,7 +282,6 @@ public sealed partial class Plugin
                     scan.Next = now.AddSeconds(1);
                 }
             }
-            if (saddle) scan.Status = "Open the donor's " + page.Label;
             return false;
         }
         if (scan.OpenedAt == default) scan.OpenedAt = now;

@@ -7,8 +7,45 @@ internal enum CollectionStorageSource
     FcChest = 8, Indoor = 16, Outdoor = 32
 }
 
+internal enum SaddlebagAction { Wait, Open, Read, Skip }
+
+// Both saddlebag types share the same window. Some donors cannot open it at all.
+// Count only time in which the character is ready to open inventory.
+internal sealed class CollectionSaddlebagAccess
+{
+    private DateTimeOffset? requested;
+    private bool retried;
+
+    internal SaddlebagAction Observe(bool visible, bool busy, DateTimeOffset now)
+    {
+        if (visible || busy)
+        {
+            requested = null;
+            retried = false;
+            return visible ? SaddlebagAction.Read : SaddlebagAction.Wait;
+        }
+        if (requested is not {} start)
+        {
+            requested = now;
+            return SaddlebagAction.Open;
+        }
+        if (now - start >= TimeSpan.FromSeconds(5)) return SaddlebagAction.Skip;
+        if (retried || now - start < TimeSpan.FromSeconds(2)) return SaddlebagAction.Wait;
+        retried = true;
+        return SaddlebagAction.Open;
+    }
+}
+
 internal static class CollectionStoragePolicy
 {
+    internal static int SkipClosedSaddlebags<T>(Queue<T> pages, Func<T,uint> type)
+    {
+        var before = pages.Count;
+        while (pages.TryPeek(out var page) && LocalStoragePolicy.Saddle(type(page)))
+            pages.Dequeue();
+        return before - pages.Count;
+    }
+
     internal static CollectionStorageSource Source(uint page) => page switch
     {
         4000 or 4001 => CollectionStorageSource.Saddlebag,

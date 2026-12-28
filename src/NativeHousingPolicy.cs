@@ -28,6 +28,33 @@ public static class NativeHousingPolicy
     public static bool GoSeeArrival(bool correctWard,bool matchingPlot,Vector3 position,Vector3 placard,bool estateTeleport,bool visible)=>
         correctWard&&Position(position)&&Position(placard)&&(matchingPlot||
         MathF.Abs(position.Y-placard.Y)<=3&&Vector3.Distance(position,placard)<=(estateTeleport?12f:4.5f)&&(estateTeleport||visible));
+
+    // Called only in the correct outdoor ward. A trade can finish just outside
+    // the gate, where the game reports no plot. Require a unique nearby marker.
+    internal static bool CanWalkFromPlot(int plot, int? currentPlot, Vector3 position,
+        Vector3[] placards, Vector3?[] landings)
+    {
+        var index = plot - 1;
+        if (plot is < 1 or > 60 || index >= placards.Length || index >= landings.Length ||
+            landings[index] is not {} landing || !Position(position) ||
+            !Position(placards[index]) || !Position(landing)) return false;
+        if (currentPlot.HasValue) return currentPlot == plot;
+
+        bool Closest(Vector3 marker, float range, bool door)
+        {
+            var distance = Vector3.DistanceSquared(position, marker);
+            if (MathF.Abs(position.Y - marker.Y) > 3 || distance > range * range) return false;
+            for (int i = 0; i < (door ? landings.Length : placards.Length); i++)
+            {
+                if (i == index) continue;
+                var other = door ? landings[i] : placards[i];
+                if (other is {} point && Vector3.DistanceSquared(position, point) <= distance) return false;
+            }
+            return true;
+        }
+        return Closest(placards[index], 12, false) || Closest(landing, 18, true);
+    }
+
     public static bool WardChoice(string expected,string actual){
         static string Clean(string text)=>Regex.Replace(text,@"\s*\([^)]*\)","").Trim().TrimEnd('.').Trim();
         return !string.IsNullOrWhiteSpace(expected)&&string.Equals(Clean(expected),Clean(actual),StringComparison.OrdinalIgnoreCase)||

@@ -53,7 +53,7 @@ public sealed partial class Plugin
                     StartEstateTravelCommand(dest,refreshYard:true);
                     if(estateTrip==null && estateHomeReturn==null)continue;
                     visit.Travel=estateTrip;
-                    visit.Go(CollectionBellStep.Estate,now,"Looking for a bell at "+dest.Label,600);
+                    visit.Go(CollectionBellStep.Estate,now,"Looking for a summoning bell "+dest.Label,600);
                     return;
                 }
                 if(!RequestUnlockedAethernet(26,out var reason))throw new InvalidOperationException(reason);
