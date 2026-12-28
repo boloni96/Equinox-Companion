@@ -35,6 +35,86 @@ internal sealed class MarketSearch : IDisposable
     internal Task<MarketResult> SellerListings(uint item,bool hq,CancellationToken token) =>
         item==0 ? throw new ArgumentOutOfRangeException(nameof(item)) : SearchCore(item,0,hq?2:1,token,true,0,"",true);
 
+    // The caller supplies the home world's DC and its world table. Request all
+    // current asks so an inexpensive DC page cannot hide a higher home offer.
+    // These results never populate the ordinary regional or home-history caches.
+    internal async Task<Dictionary<uint,MarketResult>> GearListings(string dc,IReadOnlyDictionary<uint,string> worlds,
+        uint[] ids,bool hq,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if(string.IsNullOrWhiteSpace(dc) || worlds.Count==0 || ids.Length is <1 or >20 || ids.Contains(0u))return [];
+        var wanted=ids.Distinct().ToArray();
+        var path=$"{Uri.EscapeDataString(dc)}/{string.Join(",",wanted)}?entries=0&hq={(hq?"true":"false")}";
+        try
+        {
+            using var response=await http.GetAsync("https://universalis.app/api/v2/"+path,token).ConfigureAwait(false);
+            if(!response.IsSuccessStatusCode)return [];
+            using var data=JsonDocument.Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+            var root=data.RootElement;
+            if(!GearScope(root,dc))return [];
+            bool multi=root.TryGetProperty("items",out var items);
+            if(multi?items.ValueKind!=JsonValueKind.Object:wanted.Length!=1)return [];
+            var unavailable=new HashSet<uint>();
+            if(root.TryGetProperty("unresolvedItems",out var missing))
+                foreach(var value in missing.EnumerateArray())unavailable.Add(value.GetUInt32());
+            var now=DateTimeOffset.UtcNow;
+            var results=new Dictionary<uint,MarketResult>();
+            foreach(var id in wanted)
+            {
+                token.ThrowIfCancellationRequested();
+                var entry=root;
+                if(unavailable.Contains(id) ||
+                   multi && !items.TryGetProperty(id.ToString(System.Globalization.CultureInfo.InvariantCulture),out entry))continue;
+                try
+                {
+                    if(GearResult(entry,id,hq,dc,worlds,now) is {} valid)results.Add(id,valid);
+                }
+                catch(Exception e) when(e is InvalidOperationException or FormatException or KeyNotFoundException)
+                {
+                    // Isolate a malformed item. A partial list can hide the true minimum.
+                }
+            }
+            return results;
+        }
+        catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
+        catch(Exception e) when(e is HttpRequestException or JsonException or OperationCanceledException or InvalidOperationException or FormatException)
+        {return [];}
+    }
+
+    private static bool GearScope(JsonElement entry,string dc)=>
+        entry.ValueKind==JsonValueKind.Object &&
+        (!entry.TryGetProperty("dcName",out var name) || string.Equals(name.GetString(),dc,StringComparison.OrdinalIgnoreCase)) &&
+        (!entry.TryGetProperty("worldID",out var world) || world.ValueKind==JsonValueKind.Null) &&
+        (!entry.TryGetProperty("regionName",out var region) || region.ValueKind==JsonValueKind.Null);
+
+    private static MarketResult? GearResult(JsonElement entry,uint item,bool hq,string dc,
+        IReadOnlyDictionary<uint,string> worlds,DateTimeOffset now)
+    {
+        if(!GearScope(entry,dc) || entry.GetProperty("itemID").GetUInt32()!=item ||
+           entry.TryGetProperty("hasData",out var data) && !data.GetBoolean())return null;
+        var listings=entry.GetProperty("listings");
+        if(listings.ValueKind!=JsonValueKind.Array ||
+           entry.TryGetProperty("listingsCount",out var count) && count.GetInt32()!=listings.GetArrayLength())return null;
+        var rows=new List<MarketListing>();
+        foreach(var row in listings.EnumerateArray())
+        {
+            var world=row.GetProperty("worldID").GetUInt32();
+            if(world==0 || !worlds.TryGetValue(world,out var name) || string.IsNullOrWhiteSpace(name) ||
+               row.TryGetProperty("worldName",out var supplied) && !string.Equals(supplied.GetString(),name,StringComparison.OrdinalIgnoreCase) ||
+               row.TryGetProperty("itemID",out var suppliedItem) && suppliedItem.GetUInt32()!=item)return null;
+            if(row.GetProperty("hq").GetBoolean()!=hq || row.GetProperty("onMannequin").GetBoolean() ||
+               row.GetProperty("materia").GetArrayLength()!=0)continue;
+            long price=row.GetProperty("pricePerUnit").GetInt64();
+            int quantity=row.GetProperty("quantity").GetInt32();
+            long reviewed=row.GetProperty("lastReviewTime").GetInt64();
+            if(price is <=0 or >SellerPricing.MaxPrice || quantity<=0 || reviewed<=0)return null;
+            var retainer=row.TryGetProperty("retainerName",out var seller)?seller.GetString()??"":"";
+            rows.Add(new(dc,world,name,hq,price,quantity,retainer,reviewed));
+        }
+        var result=new MarketResult(rows.ToArray(),[],now){PlainItem=item};
+        return result with{Listings=result.RecentSingles(hq,now).OrderBy(r=>r.Price).ThenBy(r=>r.WorldId).ToArray()};
+    }
+
     private async Task<MarketResult> SearchCore(uint item,int region,int quality,CancellationToken token,
         bool force,uint world,string worldName,bool plain)
     {

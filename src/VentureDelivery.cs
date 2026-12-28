@@ -175,8 +175,8 @@ public sealed partial class Plugin
     }
     private VentureGearProtection GearProtections()=>new(config,VS,Player.ContentId,retrievalPlan,retrievalEntrust);
     private bool SupplyReserved(uint id)=>GearProtections().ReservedForPreparation(id,OrganizeCategory(id));
-    private static unsafe bool PlainPiece(InventoryItem* slot)=>slot!=null && !slot->IsSymbolic && slot->Quantity==1 &&
-        slot->Flags==InventoryItem.ItemFlags.None && slot->GlamourId==0 && slot->SpiritbondOrCollectability==0 &&
+    private static unsafe bool PlainPiece(InventoryItem* slot,bool hq=false)=>slot!=null && !slot->IsSymbolic && slot->Quantity==1 &&
+        slot->Flags==(hq?InventoryItem.ItemFlags.HighQuality:InventoryItem.ItemFlags.None) && slot->GlamourId==0 && slot->SpiritbondOrCollectability==0 &&
         slot->GetMateriaCount()==0 && slot->GetStain(0)==0 && slot->GetStain(1)==0;
     private unsafe List<SupplyPiece> SupplyPreview(string cid,List<(uint Id,int Bag,int Slot)>? protectedGear=null,
         VRun? delivery=null)
@@ -214,11 +214,16 @@ public sealed partial class Plugin
             var slot=InventoryManager.Instance()->GetInventoryContainer((InventoryType)bag)->GetInventorySlot(index);
             slot=RewardSlot(slot,bag,index);
             bool sellable=stamp!=null && !item.IsUntradable;
-            string reason=sets==null?"Gear sets unavailable":
-                protection.DeliveryExclusion(id,OrganizeCategory(id),listing:sellable) is {} exclusion?exclusion:
+            bool hq=stamp==null && slot!=null && (slot->Flags&InventoryItem.ItemFlags.HighQuality)!=0;
+            string common=sets==null?"Gear sets unavailable":
+                protection.DeliveryExclusion(id,OrganizeCategory(id),listing:!item.IsUntradable) is {} exclusion?exclusion:
                 counts[id]!=1?"Duplicate copies":
                 item.IsCollectable?"Collectible":
-                slot==null || slot->ItemId!=id?"Inventory slot or item changed":
+                slot==null || slot->ItemId!=id?"Inventory slot or item changed":"";
+            bool postable=stamp==null && !item.IsUntradable && !relic && common=="" &&
+                PlainPiece(slot,hq) && slot->Condition>=30000;
+            string reason=common!=""?common:
+                stamp==null && config.Seller.MinimumPrices.ContainsKey(id)?"Seller minimum price":
                 !PlainPiece(slot)?"HQ, worn, dyed, melded or special":"";
             var other=GearStorageDestination.Skip;
             if(reason=="" && stamp==null && bag is (>=0 and <=3 or >=3200 and <=3500) &&
@@ -227,12 +232,14 @@ public sealed partial class Plugin
             if(reason=="" && !VentureReceiptPolicy.EligibleSource(cfg,bag,stamp!=null))
                 reason=stamp!=null?"Armoury rewards off":bag>3?"Manual Armoury delivery off":"Manual inventory delivery off";
             bool store=false;
-            if(reason=="" && cfg.KeepAppearances && GearStorageItemAllowed(id))
+            if((reason=="" || postable) && cfg.KeepAppearances && GearStorageItemAllowed(id))
             {
                 bool cabinet=armoireRows!.TryGetValue(id,out var row);
                 var ui=UIState.Instance();
                 bool? live=cabinet && ui!=null && ui->Cabinet.IsCabinetLoaded()?ui->Cabinet.IsItemInCabinet(row):null;
-                reason=VentureRewardPolicy.CollectionBlock(saved,id,cabinet,time,live);
+                var collection=VentureRewardPolicy.CollectionBlock(saved,id,cabinet,time,live);
+                if(reason=="")reason=collection;
+                if(collection!="")postable=false;
                 store=stamp!=null && reason!="";
             }
             // Keep storage independent. GC and Seller never get a relic candidate,
@@ -245,7 +252,7 @@ public sealed partial class Plugin
                 reason=ventureMarket.Block(Player.HomeWorld.RowId,id,cfg.SaleLimit,time);
             if(reason=="" && !deliveryRarity)reason="Rarity · no Expert Delivery";
             if(reason=="" && config.Seller.MinimumPrices.ContainsKey(id))reason="Seller minimum price";
-            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){Rarity=item.Rarity,PriceCandidate=market,StoreReward=store,OtherStorage=other});
+            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){Rarity=item.Rarity,PriceCandidate=market,StoreReward=store,OtherStorage=other,OtherHq=hq,OtherPostable=postable});
         }
         return pieces;
     }

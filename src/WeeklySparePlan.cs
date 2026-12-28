@@ -9,9 +9,55 @@ namespace EquinoxCompanion;
 // that pool, since a completed exchange leaves its temporary component loose.
 internal static class WeeklySparePlan
 {
+    // The company's rank unlocks tabs. The operator's role independently
+    // controls which of those tabs can be used for restocking.
+    internal static int ChestTabs(int rank)=>rank switch{
+        >=1 and <=2=>1,>=3 and <=9=>3,>=10 and <=14=>4,>=15 and <=30=>5,_=>0
+    };
+
+    internal readonly record struct ChestScope(int Rank,int? Rights)
+    {
+        internal int Unlocked=>ChestTabs(Rank);
+        // Unknown permissions allow a preview only. The rank cap must never
+        // count as evidence of permission, even when every tab was recorded.
+        internal int? Mask=>Unlocked==0?Rights:(Rights??31)&((1<<Unlocked)-1);
+        internal bool Verified(int count,int expected,int oldTabs,DateTimeOffset? rightsAt,DateTimeOffset now)=>
+            Rights.HasValue && expected>0 && count==expected && oldTabs==0 && Fresh(rightsAt,now);
+        internal string Coverage(int count,int expected)
+        {
+            if(expected==0)return "No withdrawal access";
+            if(Unlocked==0)return $"FC tabs recorded · {count} · FC rank unknown";
+            if(!Rights.HasValue)return $"FC tabs recorded · {count} · FC rank {Rank}";
+            return expected==Unlocked?$"FC tabs {count}/{expected} · FC rank {Rank}":
+                $"FC withdrawal tabs {count}/{expected} · {Unlocked} unlocked at FC rank {Rank}";
+        }
+    }
+
     internal sealed class Pages
     {
         private readonly Dictionary<string,(DateTimeOffset At,StorageStack[]? Stacks)> latest=[];
+        private readonly Dictionary<string,(DateTimeOffset At,string World,int Rank)> profiles=[];
+        internal void ObserveCompany(FreeCompanyDetails? company,DateTimeOffset at)
+        {
+            // Member counts can still be loading when the FC rank is known.
+            if(SyncValidation.CompleteCompany(company) is not {} fc ||
+                fc.Profile is not {Rank:>=1 and <=30,Source:"company-profile" or "member-list"} p ||
+                string.IsNullOrWhiteSpace(p.HomeWorld) ||
+                profiles.TryGetValue(fc.Id,out var last) && last.At>at)return;
+            profiles[fc.Id]=(at,p.HomeWorld,(int)p.Rank);
+        }
+
+        internal ChestScope Scope(string fc,string world,int? rights,DateTimeOffset now)
+        {
+            if(!profiles.TryGetValue(fc,out var p) || !Fresh(p.At,now) ||
+                !string.Equals(p.World,world,StringComparison.OrdinalIgnoreCase))return new(0,rights);
+            // A later page can reveal a rank-up before the next profile capture.
+            for(int i=ChestTabs(p.Rank);i<5;i++)
+                if(latest.TryGetValue($"fc:{fc}:{20000+i}",out var page) && page.At>=p.At && page.Stacks!=null)
+                    return new(0,rights);
+            return new(p.Rank,rights);
+        }
+
         internal (DateTimeOffset At,StorageStack[]? Stacks) Latest(string key)=>latest.GetValueOrDefault(key);
         internal void Observe(string key,DateTimeOffset at,uint[] items,StorageStack[]? stacks)
         {

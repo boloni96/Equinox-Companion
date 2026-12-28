@@ -89,6 +89,42 @@ internal static class VentureRewardPolicy
         return "Keep first copy · Armoire";
     }
 
+    // Manual sales have no venture receipt. Bind them to one reviewed batch
+    // and the exact slots. A moved item needs the active Armoury transfer.
+    internal static bool OtherBatch(SupplyPiece[]? batch)=>batch is {Length:>0} &&
+        batch.All(p=>p.CanPostOther) && batch.DistinctBy(p=>p.Id).Count()==batch.Length &&
+        batch.DistinctBy(p=>(p.Bag,p.Slot)).Count()==batch.Length;
+
+    internal static bool OtherMatches(SupplyPiece current,SupplyPiece original,SupplyPiece? moved)=>
+        current.SameOther(original) || original.CanPostOther && original.Bag>3 &&
+        moved!=null && moved.Bag is >=0 and <=3 && original.Id==moved.Id &&
+        original.OtherHq==moved.OtherHq && current.SameOther(moved);
+
+    internal static MarketListing? OtherAsk(MarketResult result,uint item,uint home,bool hq,
+        IReadOnlyDictionary<uint,string> worlds,DateTimeOffset now)
+    {
+        if(item==0 || home==0 || !worlds.ContainsKey(home) || result.PlainItem!=item ||
+            result.FailedRegions.Length>0 || result.FetchedAt>now || now-result.FetchedAt>TimeSpan.FromMinutes(15))
+            return null;
+        return result.RecentSingles(hq,now)
+            .Where(x=>worlds.TryGetValue(x.WorldId,out var name) && name==x.World)
+            .OrderByDescending(x=>x.WorldId==home).ThenBy(x=>x.Price).ThenBy(x=>x.WorldId).FirstOrDefault();
+    }
+
+    internal static SellerDecision OtherReference(SupplyPiece piece,uint home,int limit,MarketResult result,
+        IReadOnlyDictionary<uint,string> worlds,DateTimeOffset requested,SellerSettings rules,DateTimeOffset now)
+    {
+        SellerDecision Keep(string why)=>new(SellerStatus.Skipped,null,why,"Home data center");
+        if(!piece.CanPostOther || limit<=0 || !rules.Enabled || rules.ExcludedItems.Contains(piece.Id) ||
+            result.FetchedAt<requested || now-result.FetchedAt>TimeSpan.FromMinutes(1) ||
+            OtherAsk(result,piece.Id,home,piece.OtherHq,worlds,now) is not {} ask)
+            return Keep("No fresh matching home or data center listing");
+        string detail=$"{ask.World} · {ask.Price:N0} gil";
+        int price=SellerPricing.Adjust(ask.Price,rules,rules.MinimumPrices.GetValueOrDefault(piece.Id,1));
+        if(ask.Price<=limit || price<=limit)return Keep(detail+" · at or below the sale threshold");
+        return new(SellerStatus.Update,price,detail,"Home data center");
+    }
+
     internal static bool Candidate(SupplyPiece piece,SupplySettings cfg,SupplyPiece? chosen=null)=>
         cfg.SaleLimit>0 && !piece.RelicProtected && piece.Verified && piece.PriceCandidate && piece.Market && !piece.StoreReward &&
         VentureReceiptPolicy.EligibleSource(cfg,piece.Bag,true) && (chosen==null || chosen.SameDrop(piece));
@@ -109,11 +145,20 @@ internal static class VentureRewardPolicy
         Price(item,world,ceiling,comparison,own,rules,now,outfit,out _);
 
     internal static SellerDecision Price(uint item,uint world,int ceiling,SellerComparison comparison,
-        ISet<ulong> own,SellerSettings rules,DateTimeOffset now,bool outfit,out int? calculated)
+        ISet<ulong> own,SellerSettings rules,DateTimeOffset now,bool outfit,out int? calculated,bool hq=false,bool other=false)
     {
+        if(other)
+        {
+            calculated=null;
+            // Match the manual preview and DC fallback. A Seller minimum must
+            // not promote a low ask. No matching listing triggers a DC check.
+            var ask=comparison.Offers.Where(x=>x.Hq==hq && !x.Mannequin && x.Materia=="").MinBy(x=>x.Price);
+            if(ask==null || ask.Price<=ceiling)
+                return new(SellerStatus.Skipped,null,ask==null?"No matching home listing":"Home price at or below the ceiling","Live listings");
+        }
         // A new offer has no previous sale price. Never use the editor's
         // initial vendor value as an existing listing or an increase limit.
-        var decision=SellerPricing.Decide(item,world,false,0,comparison,own,rules,now,"",outfit);
+        var decision=SellerPricing.Decide(item,world,hq,0,comparison,own,rules,now,"",outfit);
         calculated=decision.CanApply?decision.Price:null;
         if(!decision.CanApply)return decision;
         return ceiling>0 && decision.Price>ceiling?decision:
@@ -146,7 +191,7 @@ internal static class VentureRewardPolicy
 
     internal static ReferenceUse ReferencePlan(uint item,uint home,int ceiling,SellerComparison? result,LookupFailure? failure,
         DateTimeOffset opened,SellerSettings rules,DateTimeOffset now,bool outfit,int? calculated,MarketSearch.LootPrices? quote,
-        bool checkForDelivery=false)
+        bool checkForDelivery=false,bool hq=false)
     {
         if(!rules.Enabled || rules.ExcludedItems.Contains(item) || ceiling<=0 || item==0 || home==0 ||
             calculated>ceiling)return ReferenceUse.None;
@@ -160,7 +205,7 @@ internal static class VentureRewardPolicy
             result.Offers.Any(x=>x.Quantity==0 || x.Price is <=0 or >SellerPricing.MaxPrice))return ReferenceUse.None;
         else
         {
-            var comparable=result.Offers.Where(x=>(!x.Hq || outfit && rules.CombineLevelOneOutfitQuality) && !x.Mannequin).ToArray();
+            var comparable=result.Offers.Where(x=>(x.Hq==hq || outfit && rules.CombineLevelOneOutfitQuality) && !x.Mannequin).ToArray();
             if(comparable.Any(x=>!SellerMateria.Known(x.Materia)))return ReferenceUse.None;
             if(comparable.Any(x=>x.Materia==""))
             {
@@ -223,10 +268,10 @@ internal static class VentureRewardPolicy
     }
 
     internal static bool TransferConfirmed(SupplyPiece from,(int Bag,int Slot) to,
-        Dictionary<(int Bag,int Slot),uint> before,Dictionary<(int Bag,int Slot),uint> after)
+        Dictionary<(int Bag,int Slot),uint> before,Dictionary<(int Bag,int Slot),uint> after,bool other=false)
     {
         var key=(from.Bag,from.Slot);
-        return from.Verified && from.Bag>3 && to.Bag is >=0 and <=3 && to.Slot is >=0 and <35 &&
+        return (other?from.CanPostOther:from.Verified) && from.Bag>3 && to.Bag is >=0 and <=3 && to.Slot is >=0 and <35 &&
             before.GetValueOrDefault(key)==from.Id && before.TryGetValue(to,out var empty) && empty==0 &&
             before.Values.Count(v=>v==from.Id)==1 && before.Count==after.Count &&
             before.All(p=>after.TryGetValue(p.Key,out var value) &&
@@ -236,11 +281,11 @@ internal static class VentureRewardPolicy
     // Return to Inventory chooses its own destination. Only accept one new
     // slot, the original slot emptied, and every other slot unchanged.
     internal static (int Bag,int Slot)? ReturnedToInventory(SupplyPiece from,
-        Dictionary<(int Bag,int Slot),uint> before,Dictionary<(int Bag,int Slot),uint> live)
+        Dictionary<(int Bag,int Slot),uint> before,Dictionary<(int Bag,int Slot),uint> live,bool other=false)
     {
-        if(!from.Verified || from.Id==0 || from.Bag is <3200 or >3500 || from.Slot<0)return null;
+        if((other?!from.CanPostOther:!from.Verified) || from.Id==0 || from.Bag is <3200 or >3500 || from.Slot<0)return null;
         foreach(var (key,item) in live)
-            if(key.Bag is >=0 and <=3 && item==from.Id && TransferConfirmed(from,key,before,live))
+            if(key.Bag is >=0 and <=3 && item==from.Id && TransferConfirmed(from,key,before,live,other))
                 return key;
         return null;
     }
@@ -263,15 +308,15 @@ internal static class VentureRewardPolicy
         before.Length==after.Length && before.All(old=>after.Any(x=>old.SamePricingItem(x) && x.Price==old.Price));
 
     internal static bool ListingConfirmed(MarketStock[] before,MarketStock[]? observed,MarketStock[] reopened,
-        SupplyPiece sent,int price,Dictionary<(int Bag,int Slot),uint> inventory)=>
-        observed!=null && sent.Verified && sent.Bag is >=0 and <=3 &&
+        SupplyPiece sent,int price,Dictionary<(int Bag,int Slot),uint> inventory,bool other=false)=>
+        observed!=null && (other?sent.CanPostOther:sent.Verified) && sent.Bag is >=0 and <=3 &&
         inventory.TryGetValue((sent.Bag,sent.Slot),out var source) && source==0 && !inventory.ContainsValue(sent.Id) &&
-        Posted(before,observed,sent.Id,price,true) && SameStock(observed,reopened) &&
-        Posted(before,reopened,sent.Id,price,true);
+        Posted(before,observed,sent.Id,price,true,other && sent.OtherHq) && SameStock(observed,reopened) &&
+        Posted(before,reopened,sent.Id,price,true,other && sent.OtherHq);
 
-    internal static bool Posted(MarketStock[] before,MarketStock[] after,uint item,int price,bool sourceGone)=>
+    internal static bool Posted(MarketStock[] before,MarketStock[] after,uint item,int price,bool sourceGone,bool hq=false)=>
         sourceGone && item>0 && price>0 && before.Length<20 && after.Length==before.Length+1 &&
         after.Any(x=>x.Slot is >=0 and <20 && before.All(o=>o.Slot!=x.Slot) && x.ItemId==item &&
-            x.Price==price && x.Quantity==1 && !x.Hq && x.Materia=="") &&
+            x.Price==price && x.Quantity==1 && x.Hq==hq && x.Materia=="") &&
         before.All(old=>after.Any(x=>old.SamePricingItem(x) && x.Price==old.Price));
 }

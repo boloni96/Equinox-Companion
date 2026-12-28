@@ -367,7 +367,7 @@ public sealed partial class Plugin
             rows.Add(offer);
         }
         bool venture=ventureCeiling>0;
-        bool low=venture && rows.Any(x=>!x.Hq && !x.Mannequin && x.Materia=="" && x.Price<=ventureCeiling);
+        bool low=venture && rows.Any(x=>x.Hq==capture.Hq && !x.Mannequin && x.Materia=="" && x.Price<=ventureCeiling);
         bool need=SellerPricing.NeedsHistory(rows,capture.Hq,capture.Materia,KnownSellerRetainers(),config.Seller,IsSellerLevelOneOutfit(capture.Item));
         bool wantHistory=low || need || (!venture && (sellerRun.Running?config.Seller.OpenHistory:manualShowHistory));
         if(wantHistory&&!capture.HistoryRequested)capture.HistoryRequested=SellerButton((AtkUnitBase*)result,result->History,23);
@@ -376,7 +376,7 @@ public sealed partial class Plugin
         bool emptyManual=newSuggestion && !venture && rows.Count==0 &&
             DateTimeOffset.UtcNow-capture.RequestedAt>=TimeSpan.FromSeconds(9);
         if(wantHistory && !capture.HistoryReceived && !emptyManual && (!venture || DateTimeOffset.UtcNow-capture.RequestedAt<TimeSpan.FromSeconds(8) ||
-            need && rows.Any(x=>!x.Mannequin && !x.Hq && x.Materia=="")))return null;
+            need && rows.Any(x=>!x.Mannequin && x.Hq==capture.Hq && x.Materia=="")))return null;
         return new(capture.Item,capture.World,capture.RequestedAt,true,rows.ToArray(),capture.HistoryReceived,capture.History);
     }
 

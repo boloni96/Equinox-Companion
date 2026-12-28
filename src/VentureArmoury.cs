@@ -33,7 +33,7 @@ public sealed partial class Plugin
             a->OwnerAddonId!=move.Board || a->TargetInventoryId!=bag || a->TargetInventorySlotId!=p.Slot ||
             !TradeItemShortcutNative.ContainerSlotAvailable(inv->GetInventoryContainer(bag),bag,p.Slot))return false;
         var slot=inv->GetInventorySlot(bag,p.Slot);
-        if(!PlainPiece(slot) || slot->ItemId!=p.Id ||
+        if(!PlainPiece(slot,p.OtherHq) || slot->ItemId!=p.Id ||
            !TradeItemShortcutNative.CaptureItem(slot,a->TargetInventorySlot,bag,p.Slot,out target))return false;
         target=target with{Character=owner};
         return true;

@@ -24,10 +24,10 @@ public sealed partial class Plugin
     private long previewRefresh;
     private void ClearSupplyView()
     {
-        supplyDisplay.Clear();prepMembers.Clear();unlockMembers.Clear();prepDraft=new();supplySelection.Clear();otherStorage.Clear();supplyView.Clear();supplyRelics.Clear();
+        supplyDisplay.Clear();prepMembers.Clear();unlockMembers.Clear();prepDraft=new();supplySelection.Clear();otherStorage.Clear();ResetOtherFilters();supplyView.Clear();supplyRelics.Clear();
         supplyPageOwner=supplyFilter=supplyAccount="";
         supplyMissingRetainers=false;
-        starterOwner="";starterQuote.Clear();supplyApproved=[];ventureMarket.Cancel(clear:true);previewRefresh=0;
+        starterOwner="";starterQuote.Clear();supplyApproved=[];CancelOtherPrices();ventureMarket.Cancel(clear:true);previewRefresh=0;
     }
     private SupplyForecast DisplayForecast(string cid,VentureRoster data)
     {
@@ -700,7 +700,8 @@ public sealed partial class Plugin
         ImGui.TextColored(SupplyOrange,"Unverified transaction · "+c.Name);
         if(VS.ReviewDetails.TryGetValue(c.Id,out var detail))ImGui.TextWrapped(detail);
         else if(!CanCheckPurchase(c))ImGui.TextWrapped("No saved details. Check the last gear or supply action in the game.");
-        if(detail?.StartsWith("Venture listing · ",StringComparison.Ordinal)==true)
+        if(detail?.StartsWith("Venture listing · ",StringComparison.Ordinal)==true ||
+           detail?.StartsWith("Selected gear listing · ",StringComparison.Ordinal)==true)
             ImGui.TextWrapped("Check the retainer’s sale list and sale history, then check your bags and Armoury Chest. Clearing this hold does not confirm a sale or resubmit the listing.");
         bool starter=CanCheckStarter(c);
         if(starter)ImGui.TextWrapped("Prepare selected or Unlock & prepare · "+StarterReviewText(c));
@@ -789,7 +790,7 @@ public sealed partial class Plugin
     }
     private void RefreshSupplyPreview(string cid)
     {
-        if(supplyPageOwner!=cid){previewRefresh=0;supplySelection.Clear();otherStorage.Clear();supplyPageOwner=cid;supplyView.Clear();supplyRelics.Clear();supplySource=0;}
+        if(supplyPageOwner!=cid){previewRefresh=0;supplySelection.Clear();otherStorage.Clear();ResetOtherFilters();supplyPageOwner=cid;supplyView.Clear();supplyRelics.Clear();supplySource=0;}
         if(VenturePostingActive || Environment.TickCount64<previewRefresh)return;
         supplyRelics.Clear();
         supplyView=SupplyPreview(cid,supplyRelics);
@@ -830,7 +831,7 @@ public sealed partial class Plugin
         }
         if(VentureCombo("Source",ref supplySource,["Verified venture gear","Other gear · all bags"],205))
         {
-            supplySelection.Clear();otherStorage.Clear();
+            supplySelection.Clear();otherStorage.Clear();ResetOtherFilters();
             supplyApproved=[];
         }
         bool other=supplySource==1;
@@ -838,6 +839,7 @@ public sealed partial class Plugin
         if(other)
         {
             ImGui.TextWrapped($"Manual only · GC delivery from inventory {(cfg.BagGear?"on":"off")} · Armoury Chest {(cfg.ManualArmoury?"on":"off")}. Storage and price checks are separate. No automatic sales.");
+            view=DrawOtherGearMarket(person,c,cfg,view);
             DrawOtherStorage(person,c,view);
         }
         else
@@ -875,7 +877,7 @@ public sealed partial class Plugin
                 ImGui.OpenPopup("Confirm hand-in");
             }
         }
-        SameLineIfFits(160);ImGui.BeginDisabled(supplySelection.Count==0);
+        SameLineIfFits(160);ImGui.BeginDisabled(supplySelection.Count==0 || !view.Any(supplySelection.Contains));
         if(ImGui.SmallButton("Deliver selected"))
         {
             supplyApproved=view.Where(x=>x.CanDeliver && supplySelection.Contains(x)).ToArray();
@@ -894,20 +896,20 @@ public sealed partial class Plugin
             ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();ImGui.EndPopup();
         }
         ImGui.EndDisabled();
-        var market=view.Where(p=>p.Market).ToArray();
+        var market=view.Where(p=>p.Market && (!other || p.PriceCandidate)).ToArray();
         if(market.Length>0)
         {
             uint home=Player.HomeWorld.RowId;
             var now=DateTimeOffset.UtcNow;
             if(cfg.SaleLimit==0)ImGui.TextWrapped("Marketable gear protected · set a positive ceiling in Delivery permissions for automatic checks.");
-            else ImGui.TextWrapped(other?$"Home market · median and lowest listing up to {cfg.SaleLimit:N0} gil":
+            else ImGui.TextWrapped(other?$"GC eligibility · home median and lowest listing up to {cfg.SaleLimit:N0} gil":
                 $"Home market up to {cfg.SaleLimit:N0} gil · cleanup fallback below {cfg.SaleLimit:N0} gil");
             if(!VentureBusy && (cfg.Deliver || config.Seller.Enabled) && cfg.SaleLimit>0 && ventureMarket.Pending==null && now>=ventureMarket.Next){
                 var missing=market.Where(p=>ventureMarket.Due(home,p,now)).ToArray();
                 if(missing.Length>0)ventureMarket.Begin(Player.ContentId,home,missing,now);
             }
             ImGui.BeginDisabled(ventureMarket.Pending!=null || now<ventureMarket.Next);
-            if(ImGui.SmallButton(other?$"Check all home prices ({market.DistinctBy(p=>p.Id).Count()})":"Check home market"))
+            if(ImGui.SmallButton(other?$"Check GC home prices ({market.DistinctBy(p=>p.Id).Count()})":"Check home market"))
                 ventureMarket.Begin(Player.ContentId,home,market,now);
             ImGui.EndDisabled();
             MarketHelp("Refresh prices for the displayed items. This does not change delivery permissions.");
@@ -926,6 +928,7 @@ public sealed partial class Plugin
         foreach(var p in view)
         {
             ImGui.PushID(p.Bag*100+p.Slot);
+            if(other && p.OtherTradable)DrawOtherMarketSelection(p);
             bool select=supplySelection.Contains(p);
             ImGui.BeginDisabled(!p.CanDeliver);
             if(ImGui.Checkbox(other?"Deliver":"##include",ref select)){
@@ -948,12 +951,13 @@ public sealed partial class Plugin
             SameLineIfFits(190);
             DrawItemRowIcon(p.Id);
             ImGui.PushTextWrapPos(0);
-            ImGui.TextColored(p.Block==""?SupplyGreen:SupplyYellow,SearchItemName(p.Id)+" · "+(p.Block==""?"Check at GC":p.Block));
+            string status=other?(p.OtherHq?"HQ":"NQ")+" · "+(p.OtherTradable?(OtherCanList(p)?"May post":"Price only"):"Untradable")+" · GC · ":"";
+            ImGui.TextColored(p.Block==""?SupplyGreen:SupplyYellow,SearchItemName(p.Id)+" · "+status+(p.Block==""?"Check at GC":p.Block));
             ImGui.PopTextWrapPos();
             var price=ventureMarket.Get(Player.HomeWorld.RowId,p.Id);
             MarketHelp((p.Bag>3?"Armoury Chest":$"Bag {p.Bag+1}")+$" · slot {p.Slot+1} · item {p.Id}"+
                 (price==null?"":$" · checked {price.Checked.ToLocalTime():HH:mm}"));
-            if(p.Market && price!=null){
+            if(p.Market && price!=null && (!other || p.PriceCandidate)){
                 string ask=price.Asking is long gil?$"{gil:N0}":"—";
                 ImGui.TextDisabled($"Home market · median {price.Median:N0} · lowest {ask} gil · {price.Sales} sales");
             }
@@ -969,18 +973,19 @@ public sealed partial class Plugin
                     }
                     ImGui.SameLine();
                 }
-                if(p.Market)
+                if(p.OtherTradable)
                 {
-                    var now=DateTimeOffset.UtcNow;
-                    ImGui.BeginDisabled(ventureMarket.Pending!=null || now<ventureMarket.Next);
-                    if(ImGui.SmallButton("Price"))ventureMarket.Begin(Player.ContentId,Player.HomeWorld.RowId,[p],now);
+                    ImGui.BeginDisabled(OtherPricesBusy);
+                    if(ImGui.SmallButton("Price"))CheckOtherPrices([p]);
                     ImGui.EndDisabled();
-                    MarketHelp("Refresh this item’s home-world price. No sale or delivery.");
+                    MarketHelp("Check matching listings on your home world first, then its data center.");
                     ImGui.SameLine();
                     if(ImGui.SmallButton("Where Is Cheap"))OpenMarketItem(p.Id);
                     ImGui.SameLine();
                 }
                 ImGui.TextDisabled(SupplyLocation(p.Bag,p.Slot));
+                if(OtherPriceText(p) is {Length:>0} quote)
+                    ImGui.TextColored(OtherAsk(p)!=null?SupplyBlue:SupplyYellow,quote);
             }
             if(p.Receipt is {} r)
             {

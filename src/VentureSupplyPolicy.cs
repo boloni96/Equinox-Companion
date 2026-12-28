@@ -144,6 +144,13 @@ internal sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,SupplyS
     public bool Automatic=>Verified && CanDeliver;
     // Only set after every non-price check has passed. A price lookup is never approval.
     internal bool PriceCandidate {get;init;}
+    // These flags carry no venture, GC or automatic posting permission.
+    internal bool OtherTradable=>Receipt==null && Market && Id!=0;
+    internal bool OtherHq {get;init;}
+    internal bool OtherPostable {get;init;}
+    internal bool CanPostOther=>OtherTradable && OtherPostable && !RelicProtected && !StoreReward &&
+        (Bag is >=0 and <=3 && Slot is >=0 and <35 || Bag is >=3200 and <=3500 && Slot is >=0 and <100);
+    internal bool SameOther(SupplyPiece p)=>CanPostOther && p.CanPostOther && OtherHq==p.OtherHq && SameDrop(p);
     internal bool StoreReward {get;init;}
     internal GearStorageDestination OtherStorage {get;init;}
     internal bool CanStoreOther=>Receipt==null && Id!=0 && Slot>=0 && Bag is (>=0 and <=3 or >=3200 and <=3500) &&

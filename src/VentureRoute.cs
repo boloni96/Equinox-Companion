@@ -14,7 +14,7 @@ public sealed partial class Plugin
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
         bool RescueAttacks=false,bool RainOfDeath=false,Dictionary<string,VentureStarterReview>? StarterReviews=null,
-        Dictionary<string,int>? PriorStarters=null,DateTimeOffset? TimersUntil=null,SupplyPiece? PostOnly=null,SupplyPiece[]? Batch=null);
+        Dictionary<string,int>? PriorStarters=null,DateTimeOffset? TimersUntil=null,SupplyPiece? PostOnly=null,SupplyPiece[]? Batch=null,int OtherLimit=0);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -26,7 +26,7 @@ public sealed partial class Plugin
         public string Title=>Request.Unlock?"Unlock & prepare":Request.Action switch
         {
             SupplyAction.Scan=>"Retainer scan",SupplyAction.Prepare=>"Preparation",SupplyAction.Shop=>"Starter gear",
-            SupplyAction.Restock=>"Venture restock",SupplyAction.Delivery=>"Expert Delivery",SupplyAction.Post=>"Post venture reward",SupplyAction.Cleanup=>"Venture gear cleanup",SupplyAction.StoreOther=>"Store selected gear",_=>"Auto Ventures"
+            SupplyAction.Restock=>"Venture restock",SupplyAction.Delivery=>"Expert Delivery",SupplyAction.Post=>OtherPost?"Post selected gear":"Post venture reward",SupplyAction.Cleanup=>"Venture gear cleanup",SupplyAction.StoreOther=>"Store selected gear",_=>"Auto Ventures"
         };
         public VStage Stage;
         public DateTimeOffset Next,Deadline,Started;
@@ -48,6 +48,8 @@ public sealed partial class Plugin
         public VenturePosting? Posting;
         public readonly HashSet<SupplyStamp> CheckedForSale=[];
         public string PostResult="";
+        public bool OtherPost=>Request.Action==SupplyAction.Post && Request.PostOnly==null && Request.Batch is {Length:>0};
+        public bool OtherPostStarted;
         public long GearSpent;
         public int InitialSkipped,CheckedCharacters,ScannedRetainers,NoneHired,HiringLocked;
         public VentureQuestVisit? UnlockVisit;
@@ -248,7 +250,17 @@ public sealed partial class Plugin
             if(supplyApproved.Length==0 || targets.Length!=1 || targets[0].Id!=current.Id)return;
             batch=supplyApproved.ToArray();
         }
-        if(action==SupplyAction.Post && (postOnly==null || !postOnly.Verified || targets.Length!=1 || targets[0].Id!=current.Id))return;
+        if(action==SupplyAction.Post)
+        {
+            if(watch || joint || targets.Length!=1 || targets[0].Id!=current.Id || VS.Review.Contains(current.Id) ||
+                Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)return;
+            if(postOnly!=null){if(!postOnly.Verified || batch!=null)return;}
+            else
+            {
+                if(!VentureRewardPolicy.OtherBatch(batch) || PostingBlock(SupplyFor(current.Id))!="")return;
+                batch=batch!.ToArray();
+            }
+        }
         if(action==SupplyAction.Cleanup && (targets.Length!=1 || targets[0].Id!=current.Id || atBell || joint ||
             batch==null || batch.Any(p=>!p.Verified) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId))return;
         if(action==SupplyAction.StoreOther && (targets.Length!=1 || targets[0].Id!=current.Id || atBell || joint || watch ||
@@ -263,7 +275,8 @@ public sealed partial class Plugin
                 if(StarterReviewFor(c) is {} review)reviews[c.Id]=review;
             }
         ventureRequest=new(++ventureRevision,current.Id,person.Id,targets.Select(x=>x.Id).ToArray(),atBell,watch,joint,
-            action,unlock,classPlans,unlock && rescueAttacks,unlock && rescueAttacks && rainOfDeath,reviews,priorStarters,PostOnly:postOnly,Batch:batch);
+            action,unlock,classPlans,unlock && rescueAttacks,unlock && rescueAttacks && rainOfDeath,reviews,priorStarters,PostOnly:postOnly,Batch:batch,
+            OtherLimit:action==SupplyAction.Post && postOnly==null?SupplyFor(current.Id).SaleLimit:0);
         venturePoll=default;
         ventureStatus="Checking paired venture plans…";
     }
@@ -425,6 +438,7 @@ public sealed partial class Plugin
     {
         try
         {
+            TickOtherPrices(now);
             using(TimeStage("Ventures: sharing"))TickVentureSharing(now);
             if(ventureMarket.Pending is {} query){
                 if(!VoyagesPaired || !Player.IsLoaded || ventureRun!=null && ventureRun.PriceCheck!=query){
@@ -709,6 +723,8 @@ public sealed partial class Plugin
                     SupplyAction.StoreOther=>$"Gear · {run.Stored} stored · {Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored)} kept · see Activity",
                     SupplyAction.Cleanup=>$"Gear · {run.Stored} stored · {run.Posted} listed · {run.TurnedIn} delivered · "+
                         $"{Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored-run.TurnedIn-run.Posted)} kept · {run.TokensBought} Ventures bought",
+                    SupplyAction.Post when run.OtherPost=>$"Selected gear · {run.Posted}/{run.Request.Batch!.Length} listed · "+
+                        (VS.Review.Contains(target.Id)?"check the last listing in Expert Delivery":"see Activity for items kept"),
                     SupplyAction.Post=>run.PostResult.Length>0?run.PostResult:"No reward posted · see Activity",
                     SupplyAction.Scan=>VentureBellPolicy.ScanSummary(total,run.CheckedCharacters,run.ScannedRetainers,run.NoneHired,run.HiringLocked,run.Skipped),
                     SupplyAction.Prepare when run.Request.Unlock=>VentureUnlockPolicy.Summary(total,run.Unlocked,run.AlreadyUnlocked,

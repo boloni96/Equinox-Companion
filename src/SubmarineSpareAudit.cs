@@ -43,7 +43,12 @@ public sealed partial class Plugin
     {
         var pages=new W.Pages();
         foreach(var p in config.SharedRoster?.ItemLocations??[])pages.Observe(p.Key,p.At,p.Items,p.Stacks);
-        foreach(var e in DiscoveryReads().AllStorage())
+        var reads=DiscoveryReads();
+        foreach(var e in reads.Kind("character.updated"))
+            if(e.Character is {FcMember:not false,FreeCompany:{} company} && company.WorldId==e.Actor.HomeWorldId)
+                pages.ObserveCompany(company,e.At);
+        foreach(var e in reads.Kind("company.observed"))pages.ObserveCompany(e.Company,e.At);
+        foreach(var e in reads.AllStorage())
             if(e.Storage is {} p)pages.Observe(p.Key,e.At,p.Items,p.Stacks);
         if(Player.IsLoaded)foreach(var (identity,p) in liveChestRecords)
             if(identity.Character==Player.ContentId && identity.World==Player.CurrentWorld.RowId)
@@ -134,6 +139,7 @@ public sealed partial class Plugin
             int[] bags=new int[41],offers=new int[41];
             bool verified=false;
             int oldTabs=0;
+            int? chestMask=null;
             string coverage="";
             if(hold=="" && op!=null){
                 bool live=op.Id==snapshot.Actor && snapshot.Bags!=null;
@@ -146,22 +152,23 @@ public sealed partial class Plugin
                 foreach(var id in returned)bags[id]=1;
                 bool restock=config.RestockSubmarinesFromChest;
                 var access=DisplayFleetAccess(op.Character);
-                var chest=pages.Read(fc,restock,access.ChestMask,ids,now,review.RecentChest);
-                tabs=pages.Locations(fc,access.ChestMask,restock,now,review.RecentChest);
+                var scope=pages.Scope(fc,op.Character.World,access.ChestMask,now);
+                chestMask=restock?scope.Mask:null;
+                var chest=pages.Read(fc,restock,chestMask,ids,now,review.RecentChest);
+                tabs=pages.Locations(fc,chestMask,restock,now,review.RecentChest);
                 oldTabs=chest.OldTabs;
                 offers=chest.Offers;
                 bool bagOk=live || Fresh(oldest);
-                bool chestOk=!restock || access.ChestMask.HasValue && chest.Count==chest.Expected &&
-                    oldTabs==0 && Fresh(access.ChestAt);
+                bool chestOk=!restock || scope.Verified(chest.Count,chest.Expected,oldTabs,access.ChestAt,now);
                 verified=bagOk && chestOk;
                 coverage=live?"Live bags":oldest is {} at?(bagOk?"Bags · ":"Refresh bags · ")+DisplayTime.Local(at):"Bags incomplete";
-                coverage+=!restock?" · Chest borrowing off":chest.Expected==0?" · No withdrawal access":
-                    $" · FC tabs {chest.Count}/{chest.Expected}"+(chest.Oldest is {} time?" · oldest "+DisplayTime.Local(time):"");
+                coverage+=!restock?" · Chest borrowing off":" · "+scope.Coverage(chest.Count,chest.Expected)+
+                    (chest.Oldest is {} time?" · oldest "+DisplayTime.Local(time):"");
                 if(oldTabs!=0)coverage+=(review.RecentChest?" · Ignored old tabs ":" · Reopen old tabs ")+
                     string.Join(", ",Enumerable.Range(1,5).Where(i=>(oldTabs&(1<<(i-1)))!=0));
                 if(restock && (!access.ChestMask.HasValue || !Fresh(access.ChestAt)))coverage+=" · Check withdrawal rights";
             }
-            string stamp=string.Join("|",JobStamp(fc,ships,settings,mask),boundary,op?.Pick,hold,verified,
+            string stamp=string.Join("|",JobStamp(fc,ships,settings,mask),boundary,op?.Pick,hold,verified,chestMask,
                 original,nextMask,sharedFits,mixed,Handoff(fc),string.Join(",",returned.Order()),preview?.Waiting,oldTabs,oldTabs!=0 && review.RecentChest,
                 string.Join(",",open.Order()),string.Join(",",bags.Select(n=>n>0?1:0)),string.Join(",",offers));
             inputs.Add(new(fleet,op,members,ships,settings,mask,open,new(bags,new int[41],4,false){Spares=offers},
