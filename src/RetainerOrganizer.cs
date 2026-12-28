@@ -42,7 +42,8 @@ public sealed partial class Plugin
             ImGui.TableNextColumn();var q=(int)retrievalQuality;ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);if(ImGui.Combo("##MovementQuality",ref q,"Any quality\0NQ only\0HQ only\0")){retrievalQuality=(RetrievalQuality)q;InvalidateOrganizePreview();retrievalPreviewDirty=true;}ImGui.EndTable();
         }
         if(ImGui.Button("Preview"))RetrievalTry(CheckOrganize);MarketHelp("Preview this scope without summoning retainers or moving items.");
-        ImGui.SameLine();ImGui.BeginDisabled(VisibleOrganizeRules().Length==0||organizeSelectionMode&&organizeTo==0&&organizeRules.Count==0);
+        var hasMovement=NoOrganizerPlan||organizerPlanRows.HasMovements(organizePreviewVersion,retrievalItems,VisibleOrganizeRules);
+        ImGui.SameLine();ImGui.BeginDisabled(!hasMovement||organizeSelectionMode&&organizeTo==0&&organizeRules.Count==0);
         if(ImGui.Button("Organize"))StartStorageRouting(VisibleOrganizeRules(),false);ImGui.EndDisabled();
         ImGui.SameLine();if(ImGui.SmallButton(config.SortItemsAfterOrganizing?"Options · sort on":"Options…"))ImGui.OpenPopup("MovementOptions");
         if(ImGui.BeginPopup("MovementOptions")){

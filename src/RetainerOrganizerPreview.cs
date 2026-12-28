@@ -18,8 +18,7 @@ public sealed partial class Plugin
     private void CheckAllOrganize(){organizeSelectionMode=false;CheckOrganize();}
     private unsafe void BeginOrganizePreview()
     {
-        var rules=VisibleOrganizeRules();
-        if(!NoOrganizerPlan)rules=ScopeOrganizeRules(rules);
+        var rules=VisibleOrganizeRules(); // Already scoped to the current plan and its protections.
         if(rules.Length==0){organizePreviewMessage=OrganizeScopeMessage();return;}
         var retainers=ReadSellerRetainers();
         if(!Player.IsLoaded||retainers.Length==0){organizePreviewMessage="Open the summoning bell to preview this character’s retainers.";return;}

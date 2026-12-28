@@ -44,6 +44,8 @@ public sealed partial class Plugin
         return new {
             loggedIn=Player.IsLoaded,territory=Client.TerritoryType,section=config.CompanionSection,openWindows=open,window=measuredWindow,windowPhase=measuredWindowPhase,windowOpening=measuredWindowOpening,operation=measuredOperation,
             firstSlowStage=performanceContextFrame==performanceFrame?performanceContextStage:"",marketActiveTab,retrievalInventoryView,retrievalPlansView,
+            organizerPlanItems=retrievalItems.Length,organizerPreviewItems=retrievalPreview.Length,retainerToolsMaterials,
+            lastBellMaterialRows=retainerMaterialRowsDrawn,
             activity=work?.Label??"Idle",progress=work?.Count??"",detail=Brief(work?.Detail),
             celebrationChecking=celebrationEventWork!=null,celebrationStatus=Brief(eventCelebrationStatus),celebrationLastTrigger,celebrationLastTriggerAt,
             cofferAutoStatus=Brief(cofferAutoStatus),cofferStatus=Brief(cofferStatus),

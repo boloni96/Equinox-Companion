@@ -62,6 +62,7 @@ public sealed partial class Plugin
     private void AddRetrieval(RetrievalEntry[] items){CancelCraftingWithdrawal("");retrievalItems=RetainerRetrieval.Combine(retrievalItems.Concat(items));foreach(var e in items)retrievalSelected.Add(e.ItemId);retrievalPreview=[];retrievalPreviewDirty=true;InvalidateOrganizePreview();if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}
     private void PreviewRetrieval(bool selected=false,bool refreshStock=true,bool includeCategories=true)
     {
+        using var timing=TimeStage("Organizer: build transfer preview");
         if(retrievalCatalog==null)throw new InvalidOperationException("Item catalogue is not ready.");
         retrievalPreviewSelected=selected;
         retrievalRecipeChoice=0;retrievalPlan=[];retrievalPreview=[];retrievalCraftSteps=[];
@@ -244,10 +245,24 @@ public sealed partial class Plugin
             ImGui.TableSetupColumn("Item");foreach(var t in new[]{"Required","Bags used","To fetch","Retainers*","Missing*"})ImGui.TableSetupColumn(t);ImGui.TableHeadersRow();
             var previewRowHeight=ImGui.GetTextLineHeight()+4+ImGui.GetStyle().CellPadding.Y*2;var previewClip=ImGui.ImGuiListClipper();previewClip.Begin(retrievalPreview.Length,previewRowHeight);
             while(previewClip.Step())for(var previewIndex=previewClip.DisplayStart;previewIndex<previewClip.DisplayEnd;previewIndex++){var r=retrievalPreview[previewIndex];ImGui.TableNextRow(ImGuiTableRowFlags.None,previewRowHeight);ImGui.TableNextColumn();DrawOrganizerItemName(r.ItemId,r.Name,retrievalQuality==RetrievalQuality.HqOnly);
-                if(ImGui.IsItemHovered())ImGui.SetTooltip(r.Name+"\n"+string.Join("\n",retrievalStock.Where(x=>x.Item==r.ItemId&&RetainerRetrieval.AllowsQuality(x.Hq,retrievalQuality)).Select(x=>x.Holder+": "+x.Quantity)));
+                if(ImGui.IsItemHovered())ImGui.SetTooltip(r.Name+"\n"+organizerPlanRows.HolderDetails(retrievalStock,retrievalQuality,r.ItemId));
                 foreach(var t in new[]{retrievalTransferAll?"All":r.Required.ToString(),r.Held.ToString(),retrievalTransferAll?"All available":r.Need.ToString(),r.Available?.ToString()??(r.RecordedAvailable>0?r.RecordedAvailable+"+":"Unknown"),retrievalTransferAll?"—":r.Missing?.ToString()??"Unknown"}){ImGui.TableNextColumn();ImGui.TextUnformatted(t);}}
             previewClip.End();previewClip.Destroy();ImGui.EndTable();ImGui.TextDisabled("* Recorded stock · hover item for retainers · Preview refreshes counts");}
-        if(retrievalCraftSteps.Length>0&&ImGui.CollapsingHeader("Subcrafts and outputs · craft order")){foreach(var step in retrievalCraftSteps){DrawRetrievalIcon(step.ItemId);ImGui.TextUnformatted($"{step.Name} · {step.Crafts} crafts → {step.Crafts*step.Yield} items");if(retrievalCatalog!.Recipes.TryGetValue(step.ItemId,out var alternatives)&&alternatives.Length>1){ImGui.SameLine();if(ImGui.SmallButton("Recipe##"+step.ItemId))retrievalRecipeChoice=step.ItemId;}}ImGui.TextWrapped("These are made from the ingredients above, not additional items to withdraw.");}
+        if(retrievalCraftSteps.Length>0&&ImGui.CollapsingHeader("Subcrafts and outputs · craft order")){
+            var steps=ImGui.ImGuiListClipper();
+            steps.Begin(retrievalCraftSteps.Length,ImGui.GetTextLineHeightWithSpacing()+4);
+            while(steps.Step())for(var i=steps.DisplayStart;i<steps.DisplayEnd;i++){
+                var step=retrievalCraftSteps[i];
+                DrawRetrievalIcon(step.ItemId);
+                ImGui.TextUnformatted($"{step.Name} · {step.Crafts} crafts → {step.Crafts*step.Yield} items");
+                if(retrievalCatalog!.Recipes.TryGetValue(step.ItemId,out var alternatives)&&alternatives.Length>1){
+                    ImGui.SameLine();
+                    if(ImGui.SmallButton("Recipe##"+i))retrievalRecipeChoice=step.ItemId;
+                }
+            }
+            steps.End();steps.Destroy();
+            ImGui.TextWrapped("These are made from the ingredients above, not additional items to withdraw.");
+        }
         if(retrievalItems.Length==0)ImGui.TextWrapped("Choose Plans → Saved lists / import / export, or Plans → Add items to build your own.");
         if(ImGui.CollapsingHeader("Edit requested items / selection"))
         if(ImGui.BeginTable("RetrievalItems", 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH)){

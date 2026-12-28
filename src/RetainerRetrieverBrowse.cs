@@ -2,7 +2,6 @@ using Dalamud.Bindings.ImGui;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private sealed record RetrieverStock(ulong Retainer,string Holder,uint Item,string Name,int Quantity,DateTimeOffset? At,bool Hq=false);
     private Dictionary<uint,int> retrievalBrowseBags=[];
     private Dictionary<ulong,HashSet<ulong[]>> retrievalRawInventory=[];
     private RetrieverStock[] retrievalStock=[];private bool retrievalStockComplete;private string retrievalStockNotice="Refresh at a summoning bell to identify this character's retainers.";

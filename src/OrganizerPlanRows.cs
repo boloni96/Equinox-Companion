@@ -1,6 +1,7 @@
 namespace EquinoxCompanion;
 
 internal enum PlanHoverAction { Ignore, SelectInventory, Add, Remove }
+internal sealed record RetrieverStock(ulong Retainer,string Holder,uint Item,string Name,int Quantity,DateTimeOffset? At,bool Hq=false);
 
 // View only. Transfers always resolve their own live scope via FilteredPlanItems.
 // The editor replaces the source array on edits, so scrolling needs no item lookups.
@@ -13,6 +14,40 @@ internal sealed class OrganizerPlanRows
     private RetrievalEntry[]? hoverSource;
     private uint hoverId;
     private bool listed;
+    private RetrieverStock[]? holderStock;
+    private uint holderItem;
+    private RetrievalQuality holderQuality;
+    private string holderText = "";
+    private RetrievalEntry[]? movementSource;
+    private int movementVersion;
+    private bool hasMovements;
+
+    // Stock refresh replaces the array. Only look up a tooltip on hover, once per snapshot.
+    internal string HolderDetails(RetrieverStock[] stock, RetrievalQuality quality, uint item)
+    {
+        if (ReferenceEquals(stock, holderStock) && item == holderItem && quality == holderQuality)
+            return holderText;
+        var holders = new List<string>();
+        foreach (var row in stock)
+            if (row.Item == item && RetainerRetrieval.AllowsQuality(row.Hq, quality))
+                holders.Add(row.Holder + ": " + row.Quantity);
+        holderText = string.Join("\n", holders);
+        holderStock = stock;
+        holderItem = item;
+        holderQuality = quality;
+        return holderText;
+    }
+
+    // Only cache the button state. Clicking Organize always resolves the current rules.
+    internal bool HasMovements(int version, RetrievalEntry[] items, Func<StorageRoute[]> resolve)
+    {
+        if (version != movementVersion || !ReferenceEquals(movementSource, items)) {
+            hasMovements = resolve().Length != 0;
+            movementVersion = version;
+            movementSource = items;
+        }
+        return hasMovements;
+    }
 
     // The same item can appear in several stacks, or outside the current search.
     // Only SelectInventory can fall through to the inventory's own selection.

@@ -58,8 +58,10 @@ public sealed partial class Plugin
         if(open&&config.EnableRetriever&&retrievalRefreshPending&&(!retrieverWindow.IsOpen||!organizerResizeGate.Active)&&!organizeRunning&&!retrievalRun.Running&&!retainerGilRunning){retrievalRefreshPending=false;RetrievalTry(RefreshRetrievalStock);}
     }
     private bool retainerToolsMaterials=true;
+    private int retainerMaterialRowsDrawn;
     private unsafe void DrawRetainerTools()
     {
+        retainerMaterialRowsDrawn=0;
         var busy=craftingWithdrawalPending||organizeRunning||retrievalRun.Running||chestRunning||retainerGilRunning;
         if(!config.EnableRetriever){DrawVentureBellButton(busy);return;}
         ImGui.BeginDisabled(busy);DrawRetrievalPlanSelector(true);ImGui.SameLine();
@@ -100,7 +102,9 @@ public sealed partial class Plugin
         }
         // Picking must keep working when the options popup is closed.
         if(retrievalPickItems){TickRetrievalPicker();ImGui.TextDisabled("Picking · Shift add / Alt remove");}
-        if(!busy&&!retrieverWindow.IsOpen&&retrievalCatalog!=null&&(retrievalPreviewDirty||retrievalPreviewSelected)){
+        // A hidden preview can stay dirty. Withdraw and Entrust resolve live quantities independently.
+        if(retainerToolsMaterials && retrievalEntrust==null && !busy && !retrieverWindow.IsOpen &&
+            retrievalCatalog!=null && (retrievalPreviewDirty||retrievalPreviewSelected)){
             retrievalPreviewDirty=false;RetrievalTry(()=>PreviewRetrieval(false,false));
         }
         ImGui.EndDisabled();
@@ -120,16 +124,42 @@ public sealed partial class Plugin
         ImGui.TextDisabled($"{label} · {retrievalPreview.Length} · {(retrievalQuality==RetrievalQuality.Any?"NQ + HQ":retrievalQuality==RetrievalQuality.HqOnly?"HQ only":"NQ only")}");
         MarketHelp("Total = required by this plan. Bags = counted towards withdrawal. Withdraw = still needed. Hover an item for recorded retainer stock and missing quantities. Entrust uses Total, limited to what you hold.");
         if(retrievalPreview.Length==0){ImGui.TextDisabled("Choose a plan or add items in Edit.");return;}
-        var height=Math.Min(8,retrievalPreview.Length)*(ImGui.GetTextLineHeight()+7)+ImGui.GetFrameHeight()+8;
-        if(ImGui.BeginTable("ToolbarMaterials", 4, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollX, new Vector2(430,height))){
+        DrawRetainerMaterials();
+    }
+
+    private void DrawRetainerMaterials()
+    {
+        using var timing=TimeStage("Organizer: bell materials");
+        var rowHeight=ImGui.GetTextLineHeight()+4+ImGui.GetStyle().CellPadding.Y*2;
+        var height=Math.Min(8,retrievalPreview.Length)*rowHeight+ImGui.GetFrameHeight()+8;
+        if(!ImGui.BeginTable("ToolbarMaterials",4,ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY |
+            ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollX,new Vector2(430,height)))return;
+        var clip=ImGui.ImGuiListClipper();
+        try {
             ImGui.TableSetupColumn("Item");
-            foreach(var title in new[]{"Total","Bags","Withdraw"})ImGui.TableSetupColumn(title);
+            ImGui.TableSetupColumn("Total");
+            ImGui.TableSetupColumn("Bags");
+            ImGui.TableSetupColumn("Withdraw");
             ImGui.TableSetupScrollFreeze(0,1);ImGui.TableHeadersRow();
-            foreach(var row in retrievalPreview){
-                ImGui.TableNextRow();ImGui.TableNextColumn();DrawItemRowIcon(row.ItemId,retrievalQuality==RetrievalQuality.HqOnly);ImGui.TextUnformatted(row.Name);
-                MarketHelp(row.Name+"\nRecorded retainer stock: "+(row.Available?.ToString()??"Unknown")+"\nMissing after withdrawal: "+(row.Missing?.ToString()??"Unknown")+"\n"+string.Join("\n",retrievalStock.Where(x=>x.Item==row.ItemId&&RetainerRetrieval.AllowsQuality(x.Hq,retrievalQuality)).Select(x=>x.Holder+": "+x.Quantity)));
-                foreach(var n in new[]{row.Required,row.Held,row.Need}){ImGui.TableNextColumn();ImGui.TextUnformatted(n.ToString());}
+            clip.Begin(retrievalPreview.Length,rowHeight);
+            while(clip.Step())for(var i=clip.DisplayStart;i<clip.DisplayEnd;i++) {
+                var row=retrievalPreview[i];
+                retainerMaterialRowsDrawn++;
+                ImGui.TableNextRow(ImGuiTableRowFlags.None,rowHeight);
+                ImGui.TableNextColumn();
+                DrawItemRowIcon(row.ItemId,retrievalQuality==RetrievalQuality.HqOnly);
+                ImGui.TextUnformatted(row.Name);
+                if(ImGui.IsItemHovered())
+                    ImGui.SetTooltip(row.Name+"\nRecorded retainer stock: "+(row.Available?.ToString()??"Unknown")+
+                        "\nMissing after withdrawal: "+(row.Missing?.ToString()??"Unknown")+"\n"+
+                        organizerPlanRows.HolderDetails(retrievalStock,retrievalQuality,row.ItemId));
+                ImGui.TableNextColumn();ImGui.TextUnformatted(row.Required.ToString());
+                ImGui.TableNextColumn();ImGui.TextUnformatted(row.Held.ToString());
+                ImGui.TableNextColumn();ImGui.TextUnformatted(row.Need.ToString());
             }
+        } finally {
+            clip.End();
+            clip.Destroy();
             ImGui.EndTable();
         }
     }
