@@ -12,6 +12,7 @@ public sealed partial class Plugin
     private bool workshopRunning,workshopQueueRun,workshopHq,workshopHqConfirmed;
     private bool WorkshopInProgress=>WorkshopPolicy.InProgress(workshopRunning,workshopCombinedStage,workshopWithdrawalPending,frameRun!=null);
     private WorkshopStage workshopStage;
+    private readonly WorkshopContributionRetry workshopContributionRetry = new();
     private WorkshopQueueSave? workshopActive;
     private WorkshopPhase? workshopBefore;
     private WorkshopSupply? workshopSupply;
@@ -57,6 +58,10 @@ public sealed partial class Plugin
     }
     private void StopWorkshop(string reason)
     {
+        workshopContributionRetry.Reset();
+        var journey = workshopJourney;
+        workshopJourney = null;
+        if (journey != null && estateTrip?.WorkshopRun == journey) StopEstateTravel(reason);
         var wasQueue=workshopQueueRun;
         workshopBatchThrough=null;
         workshopQueueRun=false;
@@ -76,12 +81,20 @@ public sealed partial class Plugin
     private void StartWorkshop(bool queue,bool resumePrepared=false,int batchCount=0)
     {
         try{
+            workshopContributionRetry.Reset();
             if(!resumePrepared){framesPreparedThrough=0;workshopBatchThrough=null;}
-            if(!config.EnableWorkshop||!Player.IsLoaded||WorkshopHouse().Length==0)throw new InvalidOperationException("Enable the tool and enter the company workshop first.");
+            if(!config.EnableWorkshop)throw new InvalidOperationException("Enable workshop automation in Workshop options.");
+            if(!config.EnableRetriever)throw new InvalidOperationException("Enable Organizer before starting the workshop.");
+            if(!Player.IsLoaded)throw new InvalidOperationException("Wait for your character to load.");
             if(retrievalRun.Running||craftingWithdrawalPending||organizeRunning||chestRunning||gearRouting||armoireRunning||gardenCareRun?.Running==true||gardenAutoPlantPlan!=null||gardenTendRoute!=null||nativeWorldTrip!=null||nativeHousingTrip!=null)throw new InvalidOperationException("Stop the other active routine first.");
             if(VisibleFollowAddon("Request")||VisibleFollowAddon("SelectYesno"))throw new InvalidOperationException("Close the existing request or confirmation before starting.");
             var saved=config.WorkshopQueues.FirstOrDefault(q=>q.Character==Player.ContentId);
             if(queue&&(saved==null||WorkshopPolicy.Next(saved)==null&&saved.PendingCollection==0&&saved.PendingDeposit==0))throw new InvalidOperationException("Add projects to the queue first.");
+            if(WorkshopHouse().Length==0){
+                if(!queue||resumePrepared)throw new InvalidOperationException("The workshop is no longer open. Resume the queue when ready.");
+                BeginWorkshopJourney(saved!,batchCount);
+                return;
+            }
             if(queue){
                 WorkshopPolicy.BindForRun(saved!,Player.CurrentWorld.RowId,WorkshopHouse());
                 if(batchCount>0)workshopBatchThrough=checked(saved!.Completed+batchCount);
@@ -109,6 +122,7 @@ public sealed partial class Plugin
     {
         if(now<workshopNext)return;workshopNext=now.AddMilliseconds(250);
         try{
+            if(workshopJourney is {} journey){TickWorkshopJourney(journey,now);return;}
             if((workshopRunning || workshopCombinedStage!=0 || workshopWithdrawalPending) &&
                 ArtisanDepartureWait(now) is {} craftWait){
                 workshopDeadline=now.AddSeconds(45);workshopStatus=craftWait;return;
@@ -194,6 +208,35 @@ public sealed partial class Plugin
                 return;
             }
             var menu=SellerAddon("SelectString");
+            if (workshopContributionRetry.Pending || workshopContributionRetry.Retries > 0)
+            {
+                var project = workshopContributionRetry.Project;
+                if (WorkshopPolicy.Next(workshopActive)?.ItemId != project || phase != null && phase.ItemId != project ||
+                    SellerAddon("CompanyCraftRecipeNoteBook") != null || VisibleFollowAddon("Request"))
+                {
+                    StopWorkshop("Workshop project or window changed during the retry. Queue preserved.");
+                    return;
+                }
+                // A verified live phase takes priority over a delayed error notification.
+                if (phase == null)
+                {
+                    switch (workshopContributionRetry.Check(now))
+                    {
+                        case WorkshopRetryStep.Wait:
+                            workshopStatus = "Project is still progressing · waiting to reopen materials";
+                            return;
+                        case WorkshopRetryStep.Reopen:
+                            workshopInteraction = default;
+                            workshopMenuBefore = "";
+                            WorkshopTransition(WorkshopStage.Browse,
+                                $"Reopening workshop materials · retry {workshopContributionRetry.Retries}/3", now);
+                            return;
+                        case WorkshopRetryStep.Stop:
+                            StopWorkshop("The game is still progressing the project after 3 retries. Queue preserved.");
+                            return;
+                    }
+                }
+            }
             if(workshopStage==WorkshopStage.MenuTransition){
                 // Do not click the old entry again while the server is processing it.
                 if(!WorkshopPolicy.MenuArrived(phase!=null,SellerAddon("CompanyCraftRecipeNoteBook")!=null,menu!=null,
@@ -202,6 +245,7 @@ public sealed partial class Plugin
                 WorkshopTransition(WorkshopStage.Browse,"Checking next workshop step",now);
             }
             if(phase!=null){
+                workshopContributionRetry.Reset();
                 if(workshopQueueRun){var expected=WorkshopPolicy.Next(workshopActive);if(expected==null){StopWorkshop("Queue complete.");return;}if(phase.ItemId!=expected.ItemId){
                         if(workshopBatchThrough!=null){StopWorkshop("The active project changed. Recheck the batch before continuing.");return;}
                         if(!WorkshopPolicy.PrioritizeActive(workshopActive,phase.ItemId)){StopWorkshop("The active project is not among the remaining queued projects. Add it to the queue or use Deliver selected.");return;}
@@ -260,6 +304,11 @@ public sealed partial class Plugin
             }
             if(menu!=null){
                 var choices=TransportChoices(menu);var index=-1;
+                if (workshopContributionRetry.Retries > 0 && !choices.Any(s => s.StartsWith("Contribute materials.", StringComparison.Ordinal)))
+                {
+                    StopWorkshop("The contribution option changed during the retry. Queue preserved.");
+                    return;
+                }
                 if(workshopBefore!=null){
                     index=choices.FindIndex(s=>s.StartsWith("Contribute materials.",StringComparison.Ordinal));
                     if(index<0&&workshopBefore.Rows.All(r=>r.RemainingSets==0))index=choices.FindIndex(s=>s.StartsWith("Advance to the next phase of production.",StringComparison.Ordinal)||s.StartsWith("Complete the construction of the "+next.Name.ToLowerInvariant()+".",StringComparison.OrdinalIgnoreCase));
@@ -274,6 +323,9 @@ public sealed partial class Plugin
                 if(index<0&&choices.Contains("View company crafting log.")&&!choices.Any(s=>s.StartsWith("Discontinue project.",StringComparison.Ordinal)))index=choices.IndexOf("View company crafting log.");
                 if(index<0){StopWorkshop("Unrecognized workshop menu; queue preserved.");return;}
                 workshopMenuBefore=string.Join('|',choices);
+                if (choices[index].StartsWith("Contribute materials.", StringComparison.Ordinal))
+                    workshopContributionRetry.Arm(next.ItemId, now);
+                else workshopContributionRetry.Reset();
                 if(workshopStage!=WorkshopStage.CollectConfirm)WorkshopTransition(WorkshopStage.MenuTransition,"Workshop: "+choices[index],now);
                 if(choices[index].StartsWith("Advance to the next phase of production.",StringComparison.Ordinal)||choices[index].StartsWith("Complete the construction of the ",StringComparison.Ordinal)){
                     ResetWorkshopCutscene();workshopSceneArmed=true;UpdateHelperSceneHook();

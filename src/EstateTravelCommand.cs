@@ -12,6 +12,7 @@ public sealed partial class Plugin
 {
     private sealed class EstateTrip
     {
+        public WorkshopJourney? WorkshopRun;
         public required Address Destination;
         public required ulong Character;
         public required int Mode;
@@ -101,7 +102,7 @@ public sealed partial class Plugin
     // the bell or chest trip so that cancelling collection also stops the walk.
     private bool TryCollectionDoorApproach(EstateTrip trip, Address? outside, Vector3 position, DateTimeOffset now)
     {
-        if (!ReferenceEquals(collectionBell?.Travel, trip) && !ReferenceEquals(collectionScan?.Trip, trip))
+        if (trip.WorkshopRun == null && !ReferenceEquals(collectionBell?.Travel, trip) && !ReferenceEquals(collectionScan?.Trip, trip))
             return false;
         var address = trip.Destination;
         var area = NativeHousingPolicy.District(DistrictName(address.TerritoryTypeId) ?? "");
@@ -114,8 +115,10 @@ public sealed partial class Plugin
 
         trip.Stage = 2;
         trip.YardChecked = trip.WalkingFromPlot = true;
-        estateTravelStatus = "Walking from the collection point to the estate entrance";
-        RecordTravelPrompt("Collection walking to estate door", new { address.Ward, address.Plot, onPlot = outside != null });
+        estateTravelStatus = trip.WorkshopRun == null ? "Walking from the collection point to the estate entrance" :
+            "Walking to the FC door for the workshop";
+        RecordTravelPrompt(trip.WorkshopRun == null ? "Collection walking to estate door" : "Workshop walking to FC door",
+            new { address.Ward, address.Plot, onPlot = outside != null });
         return true;
     }
 
@@ -282,10 +285,14 @@ public sealed partial class Plugin
                 }
                 estateTrip = null;
                 StartEstateTravelCommand((trip.Property, trip.Mode, trip.Label), trip.RefreshYard, checkNearbyDoor: false);
+                if (estateTrip is {} replacement) replacement.WorkshopRun = trip.WorkshopRun;
                 return;
             }
             var indoors=manager->GetCurrentHousingTerritoryType()!=HousingTerritoryType.Outdoor&&SameEstate(inside,trip.Destination);
-            if(EstateTravelCommand.InteriorArrived(trip.Mode,indoors,inside?.Workshop??false,inside?.Room??-1)&&trip.Mode==3){StopEstateTravel("Arrived inside the FC workshop.");return;}
+            if(EstateTravelCommand.InteriorArrived(trip.Mode,indoors,inside?.Workshop??false,inside?.Room??-1)&&trip.Mode==3){
+                trip.WorkshopRun?.ConfirmArrival();
+                StopEstateTravel("Arrived inside the FC workshop.");return;
+            }
             if(indoors&&!inside!.Workshop&&inside.Room==0){
                 if(trip.Mode==2){StopEstateTravel("Arrived "+trip.Label+".");return;}
                 if(trip.Mode==3&&trip.Stage<5){trip.Stage=5;trip.Trail=null;trip.Door=0;trip.DoorAttempt=0;trip.ActionAt=now;trip.DoorMissingSince=default;trip.Arrival.Reset();StopIndependentWalk("Loading FC interior");}

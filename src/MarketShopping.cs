@@ -31,7 +31,7 @@ internal static class MarketShopping
             var index=result.FindIndex(e=>e.Name.Equals(item.Name,StringComparison.OrdinalIgnoreCase));
             if(index<0)result.Add(item);else result[index]=item;
         }
-        if(result.Count>MaxItems)throw new ArgumentException($"Where Is Cheap supports {MaxItems} items. Clear some shopping entries first.");
+        if(result.Count>MaxItems)throw new ArgumentException($"Each shopping list supports {MaxItems} items. Split this export into smaller lists.");
         return result.ToArray();
     }
     internal static MarketImport Parse(string text)

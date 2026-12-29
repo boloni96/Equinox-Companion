@@ -118,6 +118,30 @@ public sealed class WorkshopQueueSave
     public uint PendingCollection {get;set;}
     public int CollectionBefore {get;set;}
 }
+// A trip belongs to one explicit Start request. An idle travel controller alone
+// cannot distinguish a successful workshop entry from cancellation or failure.
+internal enum WorkshopJourneyStep { Depart, Wait, Stop, Resume }
+internal sealed class WorkshopJourney(WorkshopQueueSave queue, uint world, ulong company, int batchCount)
+{
+    internal WorkshopQueueSave Queue { get; } = queue;
+    internal int BatchCount { get; } = batchCount;
+    private readonly ulong characterId = queue.Character, companyId = company;
+    private readonly uint worldId = world;
+    private readonly RetrievalEntry[] items = queue.Items;
+    private readonly int completed = queue.Completed;
+    private bool started, confirmed;
+
+    internal bool Matches(WorkshopQueueSave? selected, ulong character, uint world, ulong company) =>
+        ReferenceEquals(selected, Queue) && Queue.Character == characterId && characterId == character &&
+        worldId == world && (companyId == 0 || company == 0 || companyId == company) &&
+        ReferenceEquals(items, Queue.Items) && completed == Queue.Completed;
+
+    internal void Depart() => started = true;
+    internal void ConfirmArrival() => confirmed = started;
+    internal WorkshopJourneyStep Step(bool ownTrip, bool verifiedInside) =>
+        !started ? WorkshopJourneyStep.Depart : ownTrip ? WorkshopJourneyStep.Wait :
+        !confirmed ? WorkshopJourneyStep.Stop : verifiedInside ? WorkshopJourneyStep.Resume : WorkshopJourneyStep.Wait;
+}
 internal sealed record WorkshopSupply(uint ItemId,string Name,int SetSize,int SetsRequired,int SetsDelivered=0)
 {
     internal int RemainingSets=>Math.Max(0,SetsRequired-SetsDelivered);

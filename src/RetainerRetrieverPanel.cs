@@ -195,7 +195,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException(unknown > 0
                 ? "No confirmed shortages. Refresh retainer inventories to resolve the unknown quantities."
                 : "No missing items in the current Transfer preview.");
-        OpenMarketShoppingRequirements(missing);
+        OpenMarketShoppingRequirements(missing, string.IsNullOrWhiteSpace(retrievalName) ? "Transfer" : "Transfer · "+retrievalName);
         if(unknown > 0) PrintEquinox($"Where Is Cheap: {unknown} items with unknown retainer stock skipped.");
         ImGui.CloseCurrentPopup();
     }
@@ -229,7 +229,7 @@ public sealed partial class Plugin
             if(ImGui.SmallButton("Where Is Cheap"))RetrievalTry(ShopMissingTransferItems);
             ImGui.EndDisabled();
             if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(retrievalTransferAll ? "Choose Plan quantities to calculate missing items." : "Send positive Missing quantities from the current preview to your shopping list.");
+                ImGui.SetTooltip(retrievalTransferAll ? "Choose Plan quantities to calculate missing items." : "Create a new shopping list with the missing quantities in this preview.");
             if(ImGui.SmallButton("Prepare Artisan list…"))RetrievalTry(PrepareRetrievalArtisanExport);
             if(ImGui.SmallButton("Send list to Item Trader…")){OpenGilTrader();if(gilTraderWindow.IsOpen&&!TraderRunning){gilItemsMode=true;gilReceive=false;try{LoadOrganizerTradeItems();}catch(Exception e){gilTradeNotice=e.Message;}}ImGui.CloseCurrentPopup();}
             MarketHelp("Review the listed items available in your bags, choose a player, then Send items in Trader.");ImGui.EndPopup();

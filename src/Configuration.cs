@@ -117,7 +117,8 @@ public sealed class Configuration : IPluginConfiguration
     public Dictionary<string,AdventureChecklistRound> AdventureRounds { get; set; } = [];
     public string AdventureRoundsPairing { get; set; } = "";
     public string SelectedAdventure { get; set; } = "";
-    public List<MarketShoppingRequest> MarketShoppingItems { get; set; } = [];
+    public List<MarketShoppingRequest> MarketShoppingItems { get; set; } = []; // Legacy single list.
+    public List<MarketShoppingList> MarketShoppingLists { get; set; } = [];
     public int MarketRefreshSeconds { get; set; } = 30;
     public int VoyageTankGil { get; set; }
     public int VoyageKitGil { get; set; } = -1;

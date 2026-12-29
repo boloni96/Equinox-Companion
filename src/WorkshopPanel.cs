@@ -121,7 +121,14 @@ public sealed partial class Plugin
             if(workshopCombinedStage!=0){if(ImGui.Button("Stop withdraw + turn in",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}
             else if(workshopWithdrawalPending){if(ImGui.Button("Stop withdrawal",new Vector2(-1,0)))CancelWorkshopWithdrawal();}
             else if(workshopRunning){if(ImGui.Button("Stop workshop",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}
-            else {ImGui.BeginDisabled(WorkshopUiBusy||!config.EnableWorkshop||total<=q.Completed&&q.PendingDeposit==0);if(ImGui.Button("Start / resume",new Vector2(-1,0)))StartWorkshop(true);ImGui.EndDisabled();}
+            else {
+                ImGui.BeginDisabled(WorkshopUiBusy||!config.EnableWorkshop||total<=q.Completed&&q.PendingDeposit==0);
+                if(ImGui.Button("Start / resume",new Vector2(-1,0)))StartWorkshop(true);
+                ImGui.EndDisabled();
+                if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(!config.EnableWorkshop
+                    ?"Enable workshop automation in Workshop options."
+                    :"Run this queue at the fabrication station. Walk into your FC workshop or use the FC teleport if needed. Teleport fees may apply.");
+            }
             ImGui.TableNextColumn();if(ImGui.Button("Workshop options…",new Vector2(-1,0)))workshopOptionsRequested=true;
             ImGui.EndTable();
         }

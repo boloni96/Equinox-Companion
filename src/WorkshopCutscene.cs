@@ -49,7 +49,9 @@ public sealed partial class Plugin
             ResetWorkshopCutscene();
             if(!departure && workshopStage==WorkshopStage.MenuTransition){
                 workshopMenuBefore="";workshopInteraction=default;
-                WorkshopTransition(WorkshopStage.Browse,"Production cutscene finished · reopening the fabrication station",now);
+                workshopNext=now.AddSeconds(2);
+                WorkshopTransition(WorkshopStage.Browse,"Waiting for the workshop to finish progressing the project",now);
+                return true;
             }
             return false;
         }

@@ -2,6 +2,7 @@
  <ItemGroup>
   <Compile Include="../src/VoyageTargetSync.cs" />
   <Compile Include="../src/WorkshopQueueBook.cs" />
+  <Compile Include="../src/MarketShoppingBook.cs" />
   <EmbeddedResource Include="../src/submarine-loot.json" LogicalName="Equinox.submarine-loot.json" />
  </ItemGroup>
  <ItemGroup><Compile Include="../src/ManualDelivery.cs" /></ItemGroup>

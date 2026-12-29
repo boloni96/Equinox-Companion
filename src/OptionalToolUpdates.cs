@@ -7,7 +7,7 @@ public sealed partial class Plugin
     private bool OptionalToolHasWork(string name)=>name switch
     {
         "Equinox Market"=>true,
-        "Equinox Organizer"=>gearRouting||armoireRunning||gearPause?.RestorePending==true||config.EnableRetriever||retainerGilRunning||retainerGilPort?.Pause.RestorePending==true||retrievalRun.Running||chestRunning||organizeRunning||organizePort?.Pause.RestorePending==true||retrievalPort.Pause.RestorePending,
+        "Equinox Organizer"=>WorkshopInProgress||gearRouting||armoireRunning||gearPause?.RestorePending==true||config.EnableRetriever||retainerGilRunning||retainerGilPort?.Pause.RestorePending==true||retrievalRun.Running||chestRunning||organizeRunning||organizePort?.Pause.RestorePending==true||retrievalPort.Pause.RestorePending,
         "Gil Trader"=>TraderRunning,
         "Trade item shortcut"=>pendingTradeItemShortcut is not null||tradeItemMenuCleanup is not null||tradeItemOfferWatch is not null,
         "Camera"=>OptionalToolAvailable("Camera")&&config.RememberCameraHeight||cameraHeightDefaultPending,
