@@ -40,6 +40,20 @@ internal sealed partial class MarketShoppingBook
             seen.Add(list.Id);
             QueueCreation(list);
         }
+        // Preserve the original migration ID even when a second client still
+        // runs a version that includes frames in the saved list.
+        lists.RemoveAll(RemoveFrameRows);
+    }
+
+    private bool RemoveFrameRows(MarketShoppingList list)
+    {
+        int removed = list.Items.RemoveAll(item =>
+        {
+            if (!IsFrameName(item.Name)) return false;
+            QueueChange(list.Id, "remove", item.Name);
+            return true;
+        });
+        return removed != 0 && !list.Items.Any(item => item.Quantity > 0);
     }
 
     internal void SaveTo(MarketShoppingState state)
@@ -95,6 +109,10 @@ internal sealed partial class MarketShoppingBook
         // Inventory changes and edits can arrive while a request is in flight.
         // Reapply only that unsent tail on top of the authoritative response.
         foreach (var change in pending.Skip(sent.Changes.Length)) Replay(incoming, change);
+        // Apply outstanding row removals first, so another sync while a batch
+        // is pending cannot queue the same cleanup again.
+        foreach (var list in incoming.Values.ToArray())
+            if (RemoveFrameRows(list)) incoming.Remove(list.Id);
         var ordered = new List<MarketShoppingList>();
         foreach (var local in lists)
         {

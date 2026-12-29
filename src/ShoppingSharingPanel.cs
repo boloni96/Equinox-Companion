@@ -46,7 +46,7 @@ public sealed partial class Plugin
         shoppingInventory.Reset();
         shoppingInventoryOwner = 0;
         LoadSelectedShoppingList();
-        if (changed) SaveShoppingBook();
+        if (changed || shoppingBook.PendingCount != (state.Pending?.Count ?? 0)) SaveShoppingBook();
     }
 
     private void UpdateShoppingLists(DateTimeOffset now)

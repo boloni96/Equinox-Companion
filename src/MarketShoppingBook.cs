@@ -14,6 +14,20 @@ internal sealed partial class MarketShoppingBook
     internal IReadOnlyList<MarketShoppingList> Lists => lists;
     internal MarketShoppingList? Active => lists.FirstOrDefault();
 
+    // Saved and shared rows carry English names only. Resolve the exact game
+    // items once, so unrelated furnishings and other kinds of frame stay eligible.
+    private readonly HashSet<string> frameNames = new(StringComparer.OrdinalIgnoreCase);
+    internal void UseFrameNames(Func<uint, string> lookup)
+    {
+        frameNames.Clear();
+        for (uint id = WorkshopFrames.FirstFrame; id <= WorkshopFrames.LastFrame; id++)
+        {
+            var name = lookup(id);
+            if (!string.IsNullOrWhiteSpace(name)) frameNames.Add(name.Trim());
+        }
+    }
+    internal bool IsFrameName(string? name) => name != null && frameNames.Contains(name.Trim());
+
     private string UniqueName(string? name)
     {
         var stem = string.Concat((name ?? "").Where(c => !char.IsControl(c)).Take(96))
@@ -50,7 +64,7 @@ internal sealed partial class MarketShoppingBook
 
     internal void Add(string name, IEnumerable<MarketShoppingRequest> requests)
     {
-        var items = MarketShopping.WithRequirements([], requests);
+        var items = MarketShopping.WithRequirements([], requests.Where(item => !IsFrameName(item.Name)));
         if (items.Length == 0) throw new ArgumentException("No items to add to a shopping list.");
         var list = new MarketShoppingList { Id = Guid.NewGuid().ToString("N"), Name = UniqueName(name), Items = [.. items] };
         lists.Insert(0, list);

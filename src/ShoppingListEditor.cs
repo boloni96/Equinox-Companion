@@ -90,7 +90,8 @@ public sealed partial class Plugin
             bool byId = uint.TryParse(query, out uint id);
             // Lists use English item names. Ambiguous entries have no unique ID.
             shoppingDraftMatches = query.Length == 0 ? [] : marketItemNames
-                .Where(x => x.Value != 0 && (byId ? x.Value == id : x.Key.Contains(query, StringComparison.OrdinalIgnoreCase)))
+                .Where(x => x.Value != 0 && !WorkshopFrames.IsFrame(x.Value) &&
+                    (byId ? x.Value == id : x.Key.Contains(query, StringComparison.OrdinalIgnoreCase)))
                 .Where(x => x.Key.Length <= 200 && !x.Key.Any(char.IsControl))
                 .OrderByDescending(x => x.Key.Equals(query, StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(x => x.Key.StartsWith(query, StringComparison.OrdinalIgnoreCase))

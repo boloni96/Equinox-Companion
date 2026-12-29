@@ -31,7 +31,7 @@ public sealed partial class Plugin
     private void DrawMaterialShoppingButtons(PreparationPlan? plan, bool workshop)
     {
         ImGui.TextUnformatted("Where Is Cheap");
-        var empty = plan == null || plan.Missing.Length == 0;
+        var empty = plan == null || !plan.Missing.Any(item => item.Quantity > 0 && !WorkshopFrames.IsFrame(item.ItemId));
         ImGui.BeginDisabled(empty);
         DrawChoice("All missing", false);
         DrawChoice("Non-gatherable only", true);
@@ -47,10 +47,10 @@ public sealed partial class Plugin
             }
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 ImGui.SetTooltip(plan == null ? "Waiting for material data." :
-                    empty ? "No raw materials are missing." :
+                    empty ? (plan.Missing.Length == 0 ? "No raw materials are missing." : "Only submarine frames are missing. These stay in FC Workshop.") :
                     (nonGatherableOnly ? "Check missing materials GatherBuddy cannot gather. Uses game data when GatherBuddy is unavailable."
                         : "Check every raw material still missing, including gatherable items.") +
-                    "\nCreates a separate shopping list. Other lists keep their quantities.");
+                    "\nCreates a separate shopping list without submarine frames. Other lists keep their quantities.");
         }
     }
     private void ShopMissingMaterials(bool workshop, bool nonGatherableOnly)
@@ -64,7 +64,9 @@ public sealed partial class Plugin
         if (missing.Length == 0)
         {
             var message = plan.Missing.Length == 0 ? "No raw materials are missing." :
-                "All missing materials are gatherable. Shopping list unchanged.";
+                plan.Missing.All(item => WorkshopFrames.IsFrame(item.ItemId)) ?
+                    "Only submarine frames are missing. These stay in FC Workshop." :
+                    "No non-gatherable shopping materials are missing. Shopping list unchanged.";
             if (workshop) workshopStatus = message;
             else craftingPreparationError = message;
             return;
@@ -73,7 +75,8 @@ public sealed partial class Plugin
             string.IsNullOrWhiteSpace(retrievalName) ? "Crafting" : retrievalName;
         var filter = nonGatherableOnly ? "Non-gatherable only" : "All missing";
         OpenMarketShoppingRequirements(missing, $"{source} · {filter}");
-        if (workshop) workshopStatus = $"Created a Where Is Cheap list with {missing.Length} missing material types.";
+        if (workshop) workshopStatus = missing.Length == 1 ? "Where Is Cheap · 1 missing material." :
+            $"Where Is Cheap · {missing.Length} missing materials.";
     }
     private void OpenMarketShoppingRequirements(IEnumerable<MarketShoppingRequest> requirements, string name = "Transfer")
     {
@@ -198,7 +201,7 @@ public sealed partial class Plugin
             if(marketImportError.Length > 0) ImGui.TextWrapped(marketImportError);
             if(ImGui.Button("Import list"))
             {
-                var imported = MarketShopping.Parse(marketImportText);
+                var imported = MarketShopping.Parse(marketImportText, shoppingBook.IsFrameName);
                 if(imported.Errors.Length > 0) marketImportError = string.Join("\n", imported.Errors.Take(5));
                 else
                 {

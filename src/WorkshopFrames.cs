@@ -14,8 +14,10 @@ internal sealed record FrameAllocation(FramePull[] Pulls,FrameCost[] Trades,Fram
 internal static class WorkshopFrames
 {
     internal const ulong Bags=0,Chest=1;
+    internal const uint FirstFrame = 26508, LastFrame = 26527;
+    internal static bool IsFrame(uint itemId) => itemId is >= FirstFrame and <= LastFrame;
 
-    internal static bool Valid(FrameRecipe r)=>r.Normal>0 && r.Modified>0 && r.Frame is >=26508 and <=26527 &&
+    internal static bool Valid(FrameRecipe r)=>r.Normal>0 && r.Modified>0 && IsFrame(r.Frame) &&
         r.Normal!=r.Modified && r.Normal!=r.Frame && r.Modified!=r.Frame;
     internal static bool Price(FrameRecipe recipe,uint output,int quantity,uint cost,int price,int currencies)=>
         Valid(recipe) && output==recipe.Frame && quantity==1 && cost==recipe.Normal && price==1 && currencies==1;

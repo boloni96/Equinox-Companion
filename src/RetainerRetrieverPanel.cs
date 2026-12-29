@@ -188,13 +188,15 @@ public sealed partial class Plugin
     private void ShopMissingTransferItems()
     {
         PreviewRetrieval(retrievalPreviewSelected);
-        var missing = retrievalPreview.Where(row => row.Missing is > 0)
+        var missing = retrievalPreview.Where(row => row.Missing is > 0 && !WorkshopFrames.IsFrame(row.ItemId))
             .Select(row => new MarketShoppingRequest(row.Name, row.Missing.GetValueOrDefault())).ToArray();
-        var unknown = retrievalPreview.Count(row => row.Missing is null);
+        var unknown = retrievalPreview.Count(row => row.Missing is null && !WorkshopFrames.IsFrame(row.ItemId));
         if(missing.Length == 0)
             throw new InvalidOperationException(unknown > 0
                 ? "No confirmed shortages. Refresh retainer inventories to resolve the unknown quantities."
-                : "No missing items in the current Transfer preview.");
+                : retrievalPreview.Any(row => row.Missing is > 0 && WorkshopFrames.IsFrame(row.ItemId))
+                    ? "Only submarine frames are missing. These stay in FC Workshop."
+                    : "No missing items in the current Transfer preview.");
         OpenMarketShoppingRequirements(missing, string.IsNullOrWhiteSpace(retrievalName) ? "Transfer" : "Transfer · "+retrievalName);
         if(unknown > 0) PrintEquinox($"Where Is Cheap: {unknown} items with unknown retainer stock skipped.");
         ImGui.CloseCurrentPopup();

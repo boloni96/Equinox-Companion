@@ -107,7 +107,7 @@ internal static class MarketShopping
     // Shopping always uses net shortages. GatherBuddy's absolute targets include stock already owned.
     internal static MarketShoppingRequest[] MissingMaterials(PreparationPlan plan, Func<uint, bool>? canGather = null)
     {
-        var missing = RetainerRetrieval.Combine(plan.Missing.Where(e => e.Quantity > 0));
+        var missing = RetainerRetrieval.Combine(plan.Missing.Where(e => e.Quantity > 0 && !WorkshopFrames.IsFrame(e.ItemId)));
         return missing.Where(e => canGather == null || !canGather(e.ItemId))
             .Select(e => new MarketShoppingRequest(e.Name, e.Quantity)).ToArray();
     }
@@ -125,9 +125,10 @@ internal static class MarketShopping
         if(result.Count>MaxItems)throw new ArgumentException($"Each shopping list supports {MaxItems} items. Split this export into smaller lists.");
         return result.ToArray();
     }
-    internal static MarketImport Parse(string text)
+    internal static MarketImport Parse(string text, Func<string, bool>? skipFrame = null)
     {
         if(text.Length > 20000) return new([], ["The list is too long (maximum 20,000 characters)."]);
+        bool skippedFrames = false;
         var items = new List<MarketShoppingRequest>(); var errors = new List<string>(); var lineNumber = 0;
         foreach(var line in text.Replace("\r", "").Split('\n'))
         {
@@ -136,6 +137,7 @@ internal static class MarketShopping
             if(!match.Success || !int.TryParse(match.Groups[1].Value.Replace(",", ""), NumberStyles.None, CultureInfo.InvariantCulture, out var quantity) || quantity is < 1 or > MaxQuantity || match.Groups[2].Value.Length > 200)
             { errors.Add($"Line {lineNumber}: use a positive quantity and item name, like 3x Ashen Alumen."); continue; }
             var name = match.Groups[2].Value.Trim();
+            if (skipFrame?.Invoke(name) == true) { skippedFrames = true; continue; }
             var at = items.FindIndex(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             if(at >= 0)
             {
@@ -145,7 +147,9 @@ internal static class MarketShopping
             else items.Add(new(name, quantity));
         }
         if(items.Count > MaxItems) errors.Add($"Import up to {MaxItems} different items at once.");
-        if(items.Count == 0 && errors.Count == 0) errors.Add("Paste the remaining-ingredients list first.");
+        if(items.Count == 0 && errors.Count == 0) errors.Add(skippedFrames
+            ? "Only submarine frames were found. These stay in FC Workshop."
+            : "Paste the remaining-ingredients list first.");
         return new(items.ToArray(), errors.ToArray());
     }
     internal static MarketWorldPlan[] Plans(IEnumerable<MarketListing> listings, int needed)

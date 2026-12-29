@@ -48,6 +48,7 @@ public sealed partial class Plugin
     {
         marketRefreshChoice = config.MarketRefreshSeconds == 15 ? 0 : config.MarketRefreshSeconds == 60 ? 2 : 1;
         marketWindow = new(this); windows.AddWindow(marketWindow);
+        shoppingBook.UseFrameNames(SearchItemName);
         RestoreMarketShopping();
         marketCommandRegistered = Commands.AddHandler("/whereischeap", new CommandInfo((_, args) => OpenMarketSearch(args)) { HelpMessage = "Find cheapest recorded market listings: /whereischeap item name or ID. Opens a separate window." });
         if(!marketCommandRegistered) Log.Warning("/whereischeap is already registered. Use /equinox cheap instead.");
