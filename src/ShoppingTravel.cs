@@ -9,27 +9,67 @@ public static class ShoppingDestination
 }
 public sealed partial class Plugin
 {
- private sealed record ShoppingTrip(ulong Character,uint World,int City,string Shard,DateTimeOffset Deadline,int Stage=0,DateTimeOffset NotBefore=default);
+ private const int ShoppingPreparing = -1;
+ private sealed record ShoppingTrip(ulong Character,uint World,int City,string Shard,DateTimeOffset Deadline,int Stage=0,DateTimeOffset NotBefore=default)
+ {
+  internal ShoppingBoardDeparture Departure { get; } = new();
+ }
  private readonly ShoppingTravelGate shoppingTravelGate=new();
  private ShoppingTrip? shoppingTravel;private DateTimeOffset shoppingTravelTick;
  private void DrawShoppingDestination(){
   var city=Math.Clamp(config.ShoppingCity,0,2);var arrival=Math.Clamp(config.ShoppingArrival,0,1);
   ImGui.SetNextItemWidth(160);if(ImGui.Combo("Shopping city",ref city,"Limsa Lominsa\0Gridania\0Ul'dah\0")){config.ShoppingCity=city;config.ShoppingArrival=0;arrival=0;SaveConfiguration();}
   ImGui.SameLine();ImGui.SetNextItemWidth(180);if(ImGui.Combo("Arrival",ref arrival,"Main aetheryte\0"+ShoppingDestination.Shard(city,1)+"\0")){config.ShoppingArrival=arrival;SaveConfiguration();}
-  if(shoppingTravel is not null){ImGui.SameLine();if(ImGui.SmallButton("Stop travel")){shoppingTravel=null;StopNativeWorldTravel("Shopping travel stopped.");StopNativeAethernet("Shopping travel stopped.");try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}marketTravelStatus="Shopping travel stopped.";}}
+  if(shoppingTravel is not null){ImGui.SameLine();if(ImGui.SmallButton("Stop travel"))StopShoppingTrip();}
+ }
+ private void StopShoppingTrip(){
+  if(shoppingTravel is not {} trip)return;
+  const string reason="Shopping travel stopped.";
+  if(trip.Stage!=ShoppingPreparing && nativeWorldTrip?.Owner=="shopping")StopNativeWorldTravel(reason);
+  if(trip.Stage==3 && nativeAethernetTrip!=null)StopNativeAethernet(reason);
+  EndShoppingTravel(reason);
  }
  private void BeginShoppingTravel(uint world){
   if(!Player.IsLoaded||Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]){marketTravelStatus="Wait until you are out of combat and loading, then click Travel.";return;}
   marketTravelNext=DateTimeOffset.UtcNow.AddSeconds(2);
   try{
-   if(NativeGardenWalking||shoppingTravel is not null||nativeHousingTrip!=null||nativeWorldTrip!=null||nativeAethernetTrip!=null||LifestreamBusy()){marketTravelStatus="Travel is already in progress.";return;}
+   if(NativeGardenWalking||shoppingTravel is not null||WorkflowTravelActive()){marketTravelStatus="Travel is already in progress.";return;}
+   if(Player.CurrentWorld.RowId!=world&&!CanRequestWorldTravel(world,out var rejection)){marketTravelStatus=rejection;return;}
    var city=Math.Clamp(config.ShoppingCity,0,2);var shard=ShoppingDestination.Shard(city,config.ShoppingArrival);
-   if(Player.CurrentWorld.RowId!=world&&!StartNativeWorldTravel(world,"shopping")){marketTravelStatus=nativeTravelStatus;return;}
    shoppingTravelGate.Reset();
-   shoppingTravel=new(Player.ContentId,world,city,shard,DateTimeOffset.UtcNow.AddMinutes(10),NotBefore:DateTimeOffset.UtcNow.AddSeconds(2));
-   marketTravelStatus=$"Travelling to {ShoppingDestination.Cities[city]}{(shard.Length>0?" → "+shard:"")} on the listing's world.";
-   if(Player.CurrentWorld.RowId!=world)ShareFollowWorldIntent(world);
+   shoppingTravel=new(Player.ContentId,world,city,shard,DateTimeOffset.UtcNow.AddMinutes(2),Stage:ShoppingPreparing);
+   marketTravelStatus="Preparing shopping travel · checking open windows";
   }catch(Exception){marketTravelStatus="Shopping travel could not start. Check the current game prompt.";}
+ }
+ private void PrepareShoppingDeparture(ShoppingTrip trip,DateTimeOffset now){
+  if(now>trip.Deadline){EndShoppingTravel("Shopping travel timed out before departure. "+marketTravelStatus);return;}
+  if(!Player.IsLoaded||Player.ContentId!=trip.Character||Conditions[ConditionFlag.InCombat]||
+     Conditions[ConditionFlag.BoundByDuty]||Conditions[ConditionFlag.LoggingOut]||
+     Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||
+     NativeGardenWalking||WorkflowTravelActive()){
+   EndShoppingTravel("Shopping travel cancelled · character, activity or travel changed before departure.");return;
+  }
+  if(Conditions[ConditionFlag.Casting]||HelperInCutscene()){marketTravelStatus="Waiting for the current action to finish";return;}
+  var board=trip.Departure.Check(now,VisibleFollowAddon,
+   sellerRun.Running||VenturePostingActive||Conditions[ConditionFlag.OccupiedSummoningBell],
+   StorageOperationsPending()||TraderRunning||VisibleFollowAddon("Trade"),Conditions[ConditionFlag.OccupiedInEvent]);
+  switch(board.Step){
+   case ShoppingBoardStep.Retainer:marketTravelStatus="Waiting for the retainer session to finish";return;
+   case ShoppingBoardStep.Confirmation:marketTravelStatus="Resolve the open game prompt · travel will continue automatically";return;
+   case ShoppingBoardStep.Busy:marketTravelStatus="Waiting for the inventory or trade to finish";return;
+   case ShoppingBoardStep.Close:
+    marketTravelStatus="Closing the Market Board before travel";
+    RecordTravelPrompt("Shopping travel closing Market Board",new{board.Addon,trip.World});
+    CloseSellerAddon(board.Addon!);return;
+   case ShoppingBoardStep.Settle:marketTravelStatus="Waiting for the previous interaction to close";return;
+   case ShoppingBoardStep.Blocked:EndShoppingTravel("The Market Board did not close. Close it and retry Travel.");return;
+  }
+  if(WorkflowWait(now) is {} wait){marketTravelStatus=wait;return;}
+  var changeWorld=Player.CurrentWorld.RowId!=trip.World;
+  if(changeWorld&&!StartNativeWorldTravel(trip.World,"shopping")){EndShoppingTravel(nativeTravelStatus);return;}
+  shoppingTravel=trip with{Stage=0,Deadline=now.AddMinutes(10),NotBefore=now.AddSeconds(2)};
+  marketTravelStatus=$"Travelling to {ShoppingDestination.Cities[trip.City]}{(trip.Shard.Length>0?" → "+trip.Shard:"")} on the listing's world.";
+  if(changeWorld)ShareFollowWorldIntent(trip.World);
  }
  private void EndShoppingTravel(string message){
   shoppingTravel=null;marketTravelStatus=message;RecordTravelPrompt("Shopping journey ended",new{message});
@@ -38,6 +78,11 @@ public sealed partial class Plugin
   Objects.LocalPlayer is {} self&&IndependentCrystalPosition(id) is {} point&&System.Numerics.Vector3.Distance(self.Position,point)<35;
  private void UpdateShoppingTravel(DateTimeOffset now){
   if(shoppingTravel is not {} trip||now<shoppingTravelTick)return;shoppingTravelTick=now.AddMilliseconds(500);
+  if(trip.Stage==ShoppingPreparing){
+   try{PrepareShoppingDeparture(trip,now);}
+   catch(Exception ex){EndShoppingTravel("Shopping departure stopped: "+ex.Message);}
+   return;
+  }
   if(now>trip.Deadline){StopNativeWorldTravel("Shopping trip timed out");StopNativeAethernet("Shopping trip timed out");EndShoppingTravel("Shopping travel timed out. Export diagnostics to review the last step.");return;}
   if(!Player.IsLoaded){shoppingTravelGate.Ready(now,false);if(nativeWorldTrip==null&&trip.Stage==0)EndShoppingTravel("World travel stopped before login. "+nativeTravelStatus);return;}
   if(Player.ContentId!=trip.Character){StopNativeWorldTravel("Shopping character changed");StopNativeAethernet("Shopping character changed");EndShoppingTravel("Shopping travel cancelled: character changed.");return;}

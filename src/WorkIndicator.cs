@@ -89,7 +89,7 @@ public sealed partial class Plugin
             return new("Event rewards",keyboundBuyStatus,"",()=>StopKeyboundBuying(IndicatorStopReason));
         if(retainerAdventure!=null)return new("Retainer adventure",retainerAdventureStatus,retainerAdventure.Step==RetainerStep.Seller?$"{sellerRun.RetainerIndex+1}/{sellerRun.RetainerCount}":"",()=>StopRetainerAdventure(IndicatorStopReason));
         if(nativeHousingTrip!=null)return new("Housing travel",nativeHousingStatus,$"{Math.Min(6,nativeHousingTrip.Stage/2+1)}/6",StopIndicatorTravel);
-        if(shoppingTravel!=null)return new("Shopping travel",marketTravelStatus,$"{Math.Clamp(shoppingTravel.Stage+1,1,4)}/4",StopIndicatorTravel);
+        if(shoppingTravel!=null)return new("Shopping travel",marketTravelStatus,$"{Math.Clamp(shoppingTravel.Stage+1,1,4)}/4",StopShoppingTrip);
         if(nativeAethernetTrip!=null)return new("Aethernet",nativeAethernetStatus,$"{Math.Min(3,nativeAethernetTrip.Stage)+1}/4",StopIndicatorTravel);
         if(nativeWorldTrip!=null)return new("World travel",nativeTravelStatus,NativeTravelPolicy.Progress(nativeWorldTrip.Stage),StopIndicatorTravel);
         if(gardenTendRoute!=null||gardenCareRun?.Running==true||gardenAutoPlantPlan!=null||gardenHousePlant!=null||gardenHouseHarvest!=null){
