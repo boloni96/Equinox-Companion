@@ -151,6 +151,32 @@ internal sealed record WorkshopProject(uint Sequence,uint ItemId,string Name,Wor
 internal sealed record WorkshopPhase(uint ItemId,int Phase,int TotalPhases,WorkshopSupply[] Rows);
 internal static class WorkshopPolicy
 {
+    // A queued deposit is only an intention. Once a transfer has been submitted
+    // its receipt must be verified, even if the user then turns entrusting off.
+    internal static bool ReleaseDisabledDeposit(WorkshopQueueSave queue, bool enabled)
+    {
+        if (enabled || queue.PendingDeposit == 0 || queue.DepositInFlight != 0) return false;
+        queue.PendingDeposit = 0;
+        return true;
+    }
+
+    internal static bool CanDeposit(WorkshopQueueSave queue, bool enabled) =>
+        enabled && queue.PendingDeposit != 0 && queue.DepositInFlight == 0;
+
+    internal static bool Collect(WorkshopQueueSave queue, bool deposit)
+    {
+        if (queue.PendingCollection == 0)
+            throw new InvalidOperationException("No finished project is awaiting collection.");
+        if (queue.DepositInFlight != 0 || deposit && queue.PendingDeposit != 0)
+            throw new InvalidOperationException("Review the previous deposit in Workshop options before resuming.");
+        ReleaseDisabledDeposit(queue, deposit);
+        queue.Completed++;
+        if (queue.FrameBases > 0) queue.FrameBases--;
+        else if (deposit) queue.PendingDeposit = queue.PendingCollection;
+        queue.PendingCollection = queue.ReadyToCollect = 0;
+        return CanDeposit(queue, deposit);
+    }
+
     // Queue mode chooses the delivery algorithm. Only live work owns the
     // workshop, including the intervals spent walking or collecting materials.
     internal static bool InProgress(bool running,int combinedStage,bool withdrawing,bool frames)=>

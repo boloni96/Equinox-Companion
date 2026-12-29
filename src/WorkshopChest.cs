@@ -9,17 +9,20 @@ public sealed partial class Plugin
     private int workshopChestGoal;
     private int workshopChestBagBefore;
     private DateTimeOffset workshopChestInteraction;
-    private void BeginWorkshopChest(DateTimeOffset now)
+    private void BeginWorkshopChest(DateTimeOffset now, bool deposit)
     {
         if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId){StopWorkshop("FC chest workflow requires your home world.");return;}
-        if(workshopActive is {PendingDeposit:>0} q && Enumerable.Range(1,40).Any(i=>WeeklyItem((ushort)i)==q.PendingDeposit)){
+        if(deposit && (workshopActive==null || !WorkshopPolicy.CanDeposit(workshopActive,config.WorkshopDepositParts)))
+            throw new InvalidOperationException("Finished part deposit is disabled or awaiting verification.");
+        if(deposit && workshopActive is {PendingDeposit:>0} q && Enumerable.Range(1,40).Any(i=>WeeklyItem((ushort)i)==q.PendingDeposit)){
             StartPartStorage(q,new(true,new(){{q.PendingDeposit,1}}),now);
             return;
         }
-        workshopChestDeposit=true;
+        workshopChestDeposit=deposit;
         workshopWithdrawalCharacter=Player.ContentId;workshopWithdrawalWorld=Player.CurrentWorld.RowId;workshopCombinedHouse=WorkshopHouse();
         workshopCombinedStage=4;workshopCombinedDeadline=now.AddMinutes(3);workshopChestInteraction=default;
-        workshopRunning=false;PauseWorkshop(true);workshopStatus="Entrusting finished part · opening FC chest";
+        workshopRunning=false;PauseWorkshop(true);
+        workshopStatus=deposit?"Entrusting finished part · opening FC chest":"Withdrawing workshop materials · opening FC chest";
     }
     private Dalamud.Game.ClientState.Objects.Types.IGameObject? FindWorkshopChest(Vector3 position) =>
         Objects.Where(o=>o.IsTargetable&&o.ObjectKind==ObjectKind.EventObj&&
@@ -39,13 +42,15 @@ public sealed partial class Plugin
             }
             var id=workshopActive!.PendingDeposit;
             if(!WorkshopPolicy.DepositReceived(workshopChestBagBefore,RetrievalHeld(id),chestGoals.GetValueOrDefault(id)))throw new InvalidOperationException("Finished part was not confirmed in the selected FC chest tab. Check capacity and permissions, then resume.");
-            workshopActive.PendingDeposit=0;
+            workshopActive.PendingDeposit=0;workshopActive.DepositInFlight=0;
             if(workshopActive.Items.Length==0 && workshopActive.ReadyToCollect==0 && workshopActive.PendingCollection==0)
                 WorkshopPolicy.Clear(workshopActive,0,"");
             SaveConfiguration();
             if(WorkshopPolicy.Next(workshopActive)==null){CloseSellerAddon("FreeCompanyChest");StopWorkshop("Queue complete · all finished parts entrusted to FC chest.");return;}
             workshopCombinedStage=3;workshopCombinedDeadline=now.AddMinutes(2);return;
         }
+        if(workshopChestDeposit && (workshopActive==null || !WorkshopPolicy.CanDeposit(workshopActive,config.WorkshopDepositParts)))
+            throw new InvalidOperationException("Finished part deposit is disabled or awaiting verification.");
         if(VisibleFollowAddon("Request")||VisibleFollowAddon("SelectYesno"))throw new InvalidOperationException("Close the current request or confirmation before resuming.");
         if(SellerAddon("CompanyCraftRecipeNoteBook")!=null){CloseSellerAddon("CompanyCraftRecipeNoteBook");return;}
         if(SellerAddon("SubmarinePartsMenu")!=null){CloseSellerAddon("SubmarinePartsMenu");return;}
@@ -69,6 +74,7 @@ public sealed partial class Plugin
             var pages=workshopChestDeposit?new[]{(uint)(19999+Math.Clamp(config.WorkshopChestTab,1,5))}:workshopChestSources;
             retrievalError="";StartChest(workshopChestDeposit?4:0,explicitGoals:goals,explicitPages:pages,explicitQuality:quality);
             if(!chestRunning)throw new InvalidOperationException(retrievalError.Length>0?retrievalError:"FC chest transfer could not start.");
+            if(workshopChestDeposit){workshopActive!.DepositInFlight=workshopChestBagBefore;SaveConfiguration();}
             workshopCombinedStage=5;workshopCombinedDeadline=now.AddMinutes(5);return;
         }
         var self=Objects.LocalPlayer;if(self==null)return;

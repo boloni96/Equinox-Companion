@@ -22,8 +22,8 @@ public sealed partial class Plugin
         if(!OwnFleetWorkshop() || FrameCompany()==0 || !Player.IsLoaded || q.Character!=Player.ContentId ||
             Player.CurrentWorld.RowId!=Player.HomeWorld.RowId || frameRun!=null || FrameConflict())
             throw new InvalidOperationException("Return to your FC workshop and finish other storage work first.");
-        if(work.Deposit && q.DepositInFlight!=0)
-            throw new InvalidOperationException("Check the previous part deposit under Workshop options before resuming.");
+        if(work.Deposit && !WorkshopPolicy.CanDeposit(q,config.WorkshopDepositParts))
+            throw new InvalidOperationException("Finished part deposit is disabled or awaiting verification.");
         var j=new FrameJob(q,FrameCompany(),WorkshopHouse(),[]){Storage=work};
         frameRun=j;workshopRunning=true;workshopActive=q;workshopSingleDelivery=false;
         PauseWorkshop(true);
@@ -59,8 +59,11 @@ public sealed partial class Plugin
         }
         if(work.Done)return true;
         var tradable=bags.Where(s=>s.Item==0 || s.CanDeposit && !s.Hq).ToArray();
-        if(deposit && (!config.WorkshopDepositParts || j.Queue.PendingDeposit==0 ||
-            !work.Goals.ContainsKey(j.Queue.PendingDeposit) || !tradable.Any(s=>s.Item==j.Queue.PendingDeposit)))
+        if(deposit && !config.WorkshopDepositParts)
+            throw new InvalidOperationException("Finished part deposits are off. The part stays in bags.");
+        if(deposit && (j.Queue.PendingDeposit==0 || !work.Goals.ContainsKey(j.Queue.PendingDeposit)))
+            throw new InvalidOperationException("The pending workshop part changed. Review the queue before resuming.");
+        if(deposit && !tradable.Any(s=>s.Item==j.Queue.PendingDeposit))
             throw new InvalidOperationException("The finished tradable part is missing. Review bags and the last transfer before resuming.");
         if(!deposit && work.Goals.All(p=>tradable.Where(s=>s.Item==p.Key).Sum(s=>s.Quantity)>=p.Value)){
             work.Done=true;return true;

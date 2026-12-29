@@ -89,6 +89,10 @@ public sealed partial class Plugin
             if(retrievalRun.Running||craftingWithdrawalPending||organizeRunning||chestRunning||gearRouting||armoireRunning||gardenCareRun?.Running==true||gardenAutoPlantPlan!=null||gardenTendRoute!=null||nativeWorldTrip!=null||nativeHousingTrip!=null)throw new InvalidOperationException("Stop the other active routine first.");
             if(VisibleFollowAddon("Request")||VisibleFollowAddon("SelectYesno"))throw new InvalidOperationException("Close the existing request or confirmation before starting.");
             var saved=config.WorkshopQueues.FirstOrDefault(q=>q.Character==Player.ContentId);
+            if(queue && saved!=null){
+                if(saved.DepositInFlight!=0)throw new InvalidOperationException("Verify the previous part transfer in Workshop options before resuming.");
+                if(WorkshopPolicy.ReleaseDisabledDeposit(saved,config.WorkshopDepositParts))SaveConfiguration();
+            }
             if(queue&&(saved==null||WorkshopPolicy.Next(saved)==null&&saved.PendingCollection==0&&saved.PendingDeposit==0))throw new InvalidOperationException("Add projects to the queue first.");
             if(WorkshopHouse().Length==0){
                 if(!queue||resumePrepared)throw new InvalidOperationException("The workshop is no longer open. Resume the queue when ready.");
@@ -108,7 +112,7 @@ public sealed partial class Plugin
             workshopActive=queue?saved:new(){Character=Player.ContentId,World=Player.CurrentWorld.RowId,House=WorkshopHouse()};
             workshopSingleDelivery=false;workshopQueueRun=queue;
             if(queue&&(!resumePrepared||saved!.Completed>=workshopPreparedThrough))workshopNeedsPreparation=frameReceiptRun||config.WorkshopWithdrawAndDeliver||saved!.AutoFrames;
-            if(queue&&saved!.PendingDeposit!=0&&config.WorkshopDepositParts){BeginWorkshopChest(DateTimeOffset.UtcNow);return;}
+            if(queue&&WorkshopPolicy.CanDeposit(saved!,config.WorkshopDepositParts)){BeginWorkshopChest(DateTimeOffset.UtcNow,deposit:true);return;}
             workshopBefore=ReadWorkshopPhase();workshopSupply=null;workshopRequestId=0;workshopInteraction=default;
             if(queue&&saved!.PendingCollection!=0&&RetrievalHeld(saved.PendingCollection)<=saved.CollectionBefore){
                 // No receipt yet: retain the verified project identity and retry only its collection menu.
@@ -154,12 +158,10 @@ public sealed partial class Plugin
                 var q=workshopActive;
                 if(q.PendingCollection==0){StopWorkshop("Collection record is unavailable; review the queue.");return;}
                 if(RetrievalHeld(q.PendingCollection)>=q.CollectionBefore+1){
-                    q.Completed++;
-                    if(q.FrameBases>0)q.FrameBases--;
-                    else if(config.WorkshopDepositParts)q.PendingDeposit=q.PendingCollection;
-                    q.PendingCollection=0;q.ReadyToCollect=0;SaveConfiguration();workshopBefore=null;
+                    var deposit = WorkshopPolicy.Collect(q,config.WorkshopDepositParts);
+                    SaveConfiguration();workshopBefore=null;
                     WorkshopTransition(WorkshopStage.Browse,"Collected project · checking next queued part",now);
-                    if(q.PendingDeposit!=0)BeginWorkshopChest(now);
+                    if(deposit)BeginWorkshopChest(now,deposit:true);
                 }
                 return;
             }

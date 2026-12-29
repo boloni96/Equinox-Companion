@@ -42,8 +42,8 @@ public sealed partial class Plugin
         var self=Objects.LocalPlayer;if(self==null)return false;
         float Distance(string name)=>Objects.Where(o=>o.IsTargetable&&string.Equals(o.Name.TextValue,name,StringComparison.OrdinalIgnoreCase)).Select(o=>Vector3.DistanceSquared(self.Position,o.Position)).DefaultIfEmpty(float.PositiveInfinity).Min();
         if(!WorkshopPolicy.PreferRecordedChest(row.SetSize-held,ret,chest,Distance("Company Chest"),Distance("Summoning Bell")))return false;
-        BeginWorkshopChest(now);if(workshopCombinedStage!=4)return true;
-        workshopChestDeposit=false;workshopChestSupply=row;workshopChestHq=high;
+        BeginWorkshopChest(now,deposit:false);if(workshopCombinedStage!=4)return true;
+        workshopChestSupply=row;workshopChestHq=high;
         var take=Math.Min(batch.Value.Quantity,chest);
         workshopChestGoal=checked(held+take);
         workshopChestSources=stock.Where(s=>s.Hq==high).Select(s=>s.Page).Distinct().ToArray();

@@ -6,6 +6,15 @@ internal static class WorkshopQueueBook
 {
     internal const int MaxName=60;
 
+    internal static bool ReleaseDisabledDeposits(Configuration config)
+    {
+        if (config.WorkshopDepositParts) return false;
+        bool changed = false;
+        foreach (var queue in (config.WorkshopQueues ?? []).Concat(config.SavedWorkshopQueues ?? []))
+            if (queue != null) changed |= WorkshopPolicy.ReleaseDisabledDeposit(queue, enabled:false);
+        return changed;
+    }
+
     internal static WorkshopQueueSave Active(Configuration c,ulong owner)
     {
         var selected=c.WorkshopQueues.FirstOrDefault(q=>q.Character==owner);

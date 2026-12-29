@@ -144,7 +144,14 @@ public sealed partial class Plugin
             var combined=config.WorkshopWithdrawAndDeliver;
             if(ImGui.Checkbox("Withdraw + turn in",ref combined)){config.WorkshopWithdrawAndDeliver=combined;SaveConfiguration();}
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Review the whole remaining queue and withdraw its turn-ins from recorded retainer / FC chest sources before delivering. Smaller batches only when bag capacity requires it. Uses the Materials quality filter. Home world required.");
-            var deposit=config.WorkshopDepositParts;if(ImGui.Checkbox("Entrust finished parts to FC chest",ref deposit)){config.WorkshopDepositParts=deposit;SaveConfiguration();}
+            var deposit=config.WorkshopDepositParts;
+            if(ImGui.Checkbox("Entrust finished parts to FC chest",ref deposit)){
+                config.WorkshopDepositParts=deposit;
+                if(WorkshopQueueBook.ReleaseDisabledDeposits(config))
+                    workshopStatus="Unsent deposits cancelled. Finished parts stay in bags.";
+                SaveConfiguration();
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Off keeps finished parts in bags and cancels unsent deposits. Material withdrawals are separate.");
             var tab=Math.Clamp(config.WorkshopChestTab,1,5)-1;
             if(ImGui.Combo("First FC tab",ref tab,"Tab 1\0Tab 2\0Tab 3\0Tab 4\0Tab 5\0")){config.WorkshopChestTab=tab+1;SaveConfiguration();}
             var overflow=config.WorkshopRetainerOverflow;
@@ -155,14 +162,16 @@ public sealed partial class Plugin
             if(q.DepositInFlight>0 && q.PendingDeposit!=0 && !WorkshopUiBusy){
                 DrawItemLine(q.PendingDeposit,"Unconfirmed transfer · "+SearchItemName(q.PendingDeposit)+". Check bags and storage before choosing.");
                 if(ImGui.SmallButton("I verified it was stored")){q.PendingDeposit=0;q.DepositInFlight=0;SaveConfiguration();}
-                if(ImGui.SmallButton("I verified it is still in bags")){q.DepositInFlight=0;SaveConfiguration();}
+                if(ImGui.SmallButton("I verified it is still in bags")){q.DepositInFlight=0;WorkshopPolicy.ReleaseDisabledDeposit(q,config.WorkshopDepositParts);SaveConfiguration();}
             }
             var manual=config.WorkshopManualDelivery;
             if(ImGui.Checkbox("Complete turn-ins I click in game",ref manual)){config.WorkshopManualDelivery=manual;if(manual)config.EnableWorkshop=true;SaveConfiguration();if(!manual){if(workshopRunning&&workshopSingleDelivery)StopWorkshop("Manual assistance disabled.");else if(!workshopRunning)PauseWorkshop(false);}}
             ImGui.TextWrapped("Click a material in the game to deliver one full NQ or HQ set, including its confirmations. No queue required.");
-            ImGui.BeginDisabled(WorkshopUiBusy||WorkshopQueueBook.Empty(q));
+            ImGui.BeginDisabled(WorkshopUiBusy||WorkshopQueueBook.Empty(q)||q.DepositInFlight!=0);
             if(ImGui.MenuItem("Clear queue…"))workshopClearRequested=true;
             ImGui.EndDisabled();
+            if(q.DepositInFlight!=0 && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip("Verify the last transfer above before clearing this queue.");
             ImGui.EndPopup();
         }
         if(!config.EnableWorkshop)ImGui.TextDisabled("Automation off · enable in Options");
@@ -170,7 +179,7 @@ public sealed partial class Plugin
         if(ImGui.BeginPopupModal("Clear workshop queue",ImGuiWindowFlags.AlwaysAutoResize)){
             ImGui.TextUnformatted($"Clear {q.Name}, including its progress and saved upgrade assignments?");
             ImGui.TextUnformatted("The current in-game project will remain active.");
-            ImGui.BeginDisabled(WorkshopUiBusy);
+            ImGui.BeginDisabled(WorkshopUiBusy||q.DepositInFlight!=0);
             if(ImGui.Button("Clear queue")){ClearWorkshopQueue(q);ImGui.CloseCurrentPopup();}
             ImGui.EndDisabled();ImGui.SameLine();if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
             ImGui.EndPopup();

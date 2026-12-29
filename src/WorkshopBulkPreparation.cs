@@ -92,7 +92,7 @@ public sealed partial class Plugin
             workshopBulkCurrent=batch=batch with{Items=items.ToArray()};
         }
         workshopBulkTargets=batch.Items.ToDictionary(e=>e.ItemId,e=>checked(RetrievalHeld(e.ItemId,batch.Quality)+e.Quantity));
-        if(batch.Chest){BeginWorkshopChest(now);workshopChestDeposit=false;}
+        if(batch.Chest)BeginWorkshopChest(now,deposit:false);
         else {workshopCombinedItems=batch.Items;workshopCombinedQuality=batch.Quality;workshopCombinedStage=1;workshopCombinedDeadline=now.AddMinutes(2);}
         workshopStatus=$"Preparing queue materials · {batch.Items.Length} items from "+(batch.Chest?"FC chest":"retainers");
     }
