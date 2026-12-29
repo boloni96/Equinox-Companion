@@ -130,7 +130,9 @@ public sealed partial class Plugin
                 if(!pause.Remember())return "Waiting for the current Artisan recipe";
                 if(ArtisanFleetOrVenture)
                 {
-                    if(ReadArtisanOrigin() is not {} origin)return "Waiting to identify the original crafting spot";
+                    ArtisanOrigin? origin=null;
+                    try{origin=ReadArtisanOrigin();}
+                    catch(Exception e){RecordTravelPrompt("Crafting spot unavailable",new{e.Message});}
                     pause.Return=new(origin);
                 }
                 ArtisanStop(true);
@@ -165,9 +167,16 @@ public sealed partial class Plugin
             pause.StopReason="Companion closed before the return.";
             EndArtisanMovement(pause,pause.StopReason);
         }
-        if(pause.Return is {Active:true} trip &&
-            (now>=trip.Deadline || Player.IsLoaded && Player.ContentId!=0 && Player.ContentId!=pause.Owner))
-            StopArtisanReturn("The crafting return timed out or the character changed.");
+        if(pause.Return is {Active:true} trip)
+        {
+            if(Player.IsLoaded && Player.ContentId!=0 && Player.ContentId!=pause.Owner)
+                StopArtisanReturn("The character changed during the crafting return.");
+            else if(trip.Expired(now))
+            {
+                SkipArtisanReturn(pause,"Return to the crafting spot timed out.",now);
+                return;
+            }
+        }
         if(!Player.IsLoaded || Player.ContentId!=pause.Owner){pause.CrossedLogin=true;return;}
         if(!shutdown && (ArtisanWorkActive || now<artisanRestoreAt || assignedLogin!=null ||
             character!=pause.Owner || now<characterReadyAt))return;
@@ -211,20 +220,25 @@ public sealed partial class Plugin
                 ArtisanNotice(pause.StopReason+" Resume unfinished crafts manually in Artisan.");
                 return;
             }
-            if(pause.Return is {} route)
+            if(pause.Return is {Origin:{} spot} route)
             {
                 try{
-                    if(!BackAtArtisanSpot(route,now))return;
+                    if(!BackAtArtisanSpot(route,spot,now))return;
                     EndArtisanMovement(pause,"Returned to the crafting spot");
                 }catch(Exception e){
-                    StopArtisanReturn("Artisan return stopped · "+e.Message);
+                    SkipArtisanReturn(pause,e.Message,now);
                     return;
                 }
             }
+            if(pause.Return is {Origin:null} && !ReadyToCraftHere(now))return;
             pause.Resume(current.List);
             artisanPause=null;artisanNext=default;
             ArtisanNotice(ReadArtisan().Task==pause.Task?
-                (pause.Return!=null?"Artisan resumed at your crafting spot.":"Artisan resumed on your original character."):
+                (pause.Return switch {
+                    null=>"Artisan resumed on your original character.",
+                    {Origin:null}=>"Original spot unavailable · Artisan resumed here.",
+                    _=>"Artisan resumed at your crafting spot."
+                }):
                 "Artisan did not confirm resuming · check your craft.");
         }catch(Exception e){
             if(!artisanStatus.StartsWith("Waiting to restore Artisan",StringComparison.Ordinal))

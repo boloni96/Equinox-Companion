@@ -27,7 +27,7 @@ internal static class ArtisanOrigin997Tests
             "standing at the door is not an indoor arrival");
         Check(shop.Next(house,false)==Step.Travel && shop.Next(house,true)==Step.Blocked,
             "the main FC hall cannot substitute for the workshop or trigger a second journey");
-        Check(shop.Next(outside,true)==Step.Blocked,"failed entry does not retry or resume outside");
+        Check(shop.Next(outside,true)==Step.Blocked,"failed entry does not repeat the journey");
         Check(house.Next(house with{Interior=other},false)==Step.Travel &&
             house.Next(house with{Interior=plot with{Ward=15}},true)==Step.Blocked,
             "identical interior coordinates on another plot or ward are unsafe");
@@ -36,7 +36,7 @@ internal static class ArtisanOrigin997Tests
             "verify room and workshop independently of the coordinates");
         Check(shop.Next(outside with{World=74},false)==Step.Blocked,"do not travel on a different world");
         Check(shop.Next(shop with{Position=spot+new Vector3(0,4,0)},true)==Step.Walk,
-            "wrong floor cannot release Artisan");
+            "try to reach the original floor");
         Check(shop.Next(shop with{Position=spot+new Vector3(.9f,0,.9f)},true)==Step.Walk,
             "walking distance uses both horizontal axes");
         Check(shop.Next(shop with{Position=spot+new Vector3(.5f,.2f,0)},true)==Step.Arrived &&
@@ -68,7 +68,7 @@ internal static class ArtisanOrigin997Tests
             city.Next(city with{Position=spot+3*Vector3.UnitX},true)==Step.Walk,
             "return to the original public map only once, then walk");
         Check(city.Next(city with{Position=new(float.NaN,0,0)},true)==Step.Wait &&
-            shop.Next(shop with{Interior=null},true)!=Step.Arrived,"unreadable location cannot resume a craft");
+            shop.Next(shop with{Interior=null},true)!=Step.Arrived,"unreadable location is not a confirmed arrival");
         Console.WriteLine($"PASS Companion 997 · {checks} Artisan return checks");
     }
 }

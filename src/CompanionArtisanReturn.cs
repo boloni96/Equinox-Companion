@@ -10,20 +10,20 @@ public sealed partial class Plugin
 {
     // Lives only on the pause that took control of Artisan. A second character or
     // another due routine cannot replace the original position during the handoff.
-    private sealed class ArtisanReturn(ArtisanOrigin origin)
+    private sealed class ArtisanReturn(ArtisanOrigin? origin):ArtisanReturnPlan(origin)
     {
-        internal readonly ArtisanOrigin Origin=origin;
-        internal bool Active,Attempted;
-        internal DateTimeOffset Deadline,TeleportUntil;
+        internal bool Active;
         internal NativeHousingTrip? WardTrip;
         internal NativeAethernetTrip? ShardTrip;
         internal string Walk="";
-        internal bool OwnsWalk(string run,Vector3 goal)=>Walk.Length>0 && Walk==run && Origin.Position==goal;
+        internal bool OwnsWalk(string run,Vector3 goal)=>Walk.Length>0 && Walk==run && Origin?.Position==goal;
     }
 
     private bool ArtisanReturnActive=>artisanPause?.Return is {Active:true};
     private bool ArtisanReturnBusy=>independentMoving || independentSearch!=null || independentPath!=null ||
         independentRetryAt!=default || independentEntranceForward!=null || FlightActive;
+    private bool ArtisanMovementBusy=>ArtisanReturnBusy || followSession.Armed || independentQuestId!=0 ||
+        NativeGardenWalking || nativeEventActive || shoppingTravel!=null || sellerRun.Running;
 
     private unsafe ArtisanOrigin? ReadArtisanOrigin()
     {
@@ -65,9 +65,29 @@ public sealed partial class Plugin
         artisanRestoreAt=default;
     }
 
-    private unsafe void StartArtisanJourney(ArtisanReturn trip,DateTimeOffset now)
+    private void SkipArtisanReturn(ArtisanPause pause,string reason,DateTimeOffset now)
     {
-        var spot=trip.Origin;
+        // Leave the owned Artisan pause and any workshop cycle intact. Check
+        // the owner, recipe and game state again after movement settles.
+        EndArtisanMovement(pause,reason);
+        pause.Return!.ResumeInPlace();
+        artisanRestoreAt=now.AddSeconds(1);
+        artisanStatus="Waiting to resume Artisan here";
+        RecordTravelPrompt("Artisan return skipped",new{reason});
+    }
+
+    private bool ReadyToCraftHere(DateTimeOffset now)
+    {
+        if(Objects.LocalPlayer==null || ArtisanMovementBusy || Conditions[ConditionFlag.Casting] ||
+            Conditions[ConditionFlag.MountOrOrnamentTransition] || Conditions[ConditionFlag.InFlight] ||
+            Conditions[ConditionFlag.Diving] || Conditions[ConditionFlag.OccupiedInEvent] ||
+            Conditions[ConditionFlag.OccupiedInQuestEvent] || NavigationArrivalPending(now))return false;
+        if(WorkflowWait(now) is {} wait){artisanStatus=wait;return false;}
+        return !WaitForGroundDismount(now);
+    }
+
+    private unsafe void StartArtisanJourney(ArtisanReturn trip,ArtisanOrigin spot,DateTimeOffset now)
+    {
         trip.Attempted=true;
         if(spot.Interior!=null)
         {
@@ -120,20 +140,16 @@ public sealed partial class Plugin
         ArtisanNotice("Returning to the original crafting area.");
     }
 
-    private bool BackAtArtisanSpot(ArtisanReturn trip,DateTimeOffset now)
+    private bool BackAtArtisanSpot(ArtisanReturn trip,ArtisanOrigin spot,DateTimeOffset now)
     {
         if(!trip.Active)
         {
-            if(ArtisanReturnBusy || followSession.Armed || independentQuestId!=0 || NativeGardenWalking ||
-                nativeEventActive || shoppingTravel!=null || sellerRun.Running)return false;
+            if(ArtisanMovementBusy)return false;
             trip.Active=true;
-            trip.Deadline=now.AddMinutes(7);
+            trip.Deadline=now.AddSeconds(30);
         }
-        if(now>=trip.Deadline)throw new InvalidOperationException("Return to the crafting spot timed out.");
         if(Conditions[ConditionFlag.Casting] || NavigationArrivalPending(now))return false;
-        var spot=trip.Origin;
-        var current=ReadArtisanOrigin();
-        var next=spot.Next(current,trip.Attempted);
+        var next=trip.Next(ReadArtisanOrigin(),now);
         if(next==ArtisanReturnStep.Wait)return false;
         if(trip.Walk.Length!=0 && !trip.OwnsWalk(independentNavigationRun,independentGoal))
             throw new InvalidOperationException("Another walk took over.");
@@ -149,7 +165,6 @@ public sealed partial class Plugin
         }
         if(next==ArtisanReturnStep.Blocked)
         {
-            if(now<trip.TeleportUntil)return false;
             throw new InvalidOperationException("Could not confirm the original crafting area or room.");
         }
         if(trip.Walk.Length>0)
@@ -157,17 +172,24 @@ public sealed partial class Plugin
             if(!ArtisanReturnBusy)throw new InvalidOperationException("The walk ended before reaching the crafting spot.");
             return false;
         }
+        // Once the correct area is loaded, allow a short time for collision
+        // data to become usable even if a long travel deadline was pending.
+        if(next==ArtisanReturnStep.Walk && trip.Deadline>now.AddSeconds(30))trip.Deadline=now.AddSeconds(30);
         if(WorkflowWait(now) is {} wait){artisanStatus=wait;return false;}
         if(next==ArtisanReturnStep.Travel)
         {
-            StartArtisanJourney(trip,now);
+            trip.Deadline=now.AddMinutes(7);
+            StartArtisanJourney(trip,spot,now);
             return false;
         }
         var previous=independentNavigationRun;
-        IndependentWalk(spot.Position,ArtisanOrigin.Range,now,allowFlight:false,geometryOnly:true);
-        if(previous!=independentNavigationRun)
+        try{IndependentWalk(spot.Position,ArtisanOrigin.Range,now,allowFlight:false,geometryOnly:true);}
+        finally
         {
-            trip.Walk=independentNavigationRun;
+            if(previous!=independentNavigationRun)trip.Walk=independentNavigationRun;
+        }
+        if(trip.Walk.Length>0)
+        {
             trip.Deadline=now.AddMinutes(2);
             ArtisanNotice("Walking back to the original crafting spot.");
         }

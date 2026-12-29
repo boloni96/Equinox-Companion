@@ -4,6 +4,33 @@ namespace EquinoxCompanion;
 
 internal enum ArtisanReturnStep { Wait, Travel, Walk, Arrived, Blocked }
 
+// Returning is optional. Discard the destination after a failed attempt so
+// that waiting for a safe resume cannot start a second journey.
+internal class ArtisanReturnPlan(ArtisanOrigin? origin)
+{
+    internal ArtisanOrigin? Origin {get;private set;}=origin;
+    internal bool Attempted;
+    internal DateTimeOffset Deadline,TeleportUntil;
+    private DateTimeOffset missingSince;
+
+    internal void ResumeInPlace()=>Origin=null;
+    internal bool Expired(DateTimeOffset now)=>Origin!=null && Deadline!=default && now>=Deadline;
+
+    internal ArtisanReturnStep Next(ArtisanOrigin? current,DateTimeOffset now)
+    {
+        if(Origin==null || Expired(now))return ArtisanReturnStep.Blocked;
+        var step=Origin.Next(current,Attempted);
+        if(step==ArtisanReturnStep.Wait)
+        {
+            if(missingSince==default)missingSince=now;
+            if(now>=TeleportUntil && now-missingSince>=TimeSpan.FromSeconds(12))return ArtisanReturnStep.Blocked;
+        }
+        else missingSince=default;
+        if(step==ArtisanReturnStep.Blocked && now<TeleportUntil)return ArtisanReturnStep.Wait;
+        return step;
+    }
+}
+
 // Interior maps and coordinates are shared by many houses. Ward is one-based
 // outdoors. Indoors the address includes its own district, ward, plot and room.
 internal sealed record ArtisanOrigin(uint World,uint Territory,Vector3 Position,Address? Interior,int Ward=0)
