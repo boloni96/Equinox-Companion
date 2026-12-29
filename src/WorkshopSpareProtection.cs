@@ -41,6 +41,8 @@ public sealed partial class Plugin
             // needs one reservation in the carrier's bags.
             if(shipments?.GetValueOrDefault(fc) is {} same)local.ExceptWith(same);
         }
+        foreach(var (part,count) in WorkshopPartPlan.InactiveReservations(config.SavedWorkshopQueues,owner,WeeklyItem))
+            outbound[part]=outbound.GetValueOrDefault(part)+count;
         var queue=config.WorkshopQueues.FirstOrDefault(q=>q.Character==owner);
         if(queue!=null && queue.Completed>0){
             var plan=WorkshopPartPlan.Read(queue,WeeklyItem);

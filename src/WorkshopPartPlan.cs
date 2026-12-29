@@ -93,20 +93,47 @@ internal sealed class WorkshopPartPlan
         Enumerable.Range(20000,5).Select(i=>(uint)i).Where(p=>access(p)==3)
             .OrderByDescending(p=>p==19999+Math.Clamp(preference,1,5)).ToArray();
 
-    internal static WorkshopPartPlan Read(WorkshopQueueSave queue,Func<ushort,uint> item)
+    // Inactive queues reserve collected parts until the owner clears their
+    // receipts. Weekly spares already have character-wide FC reservations.
+    internal static Dictionary<uint,int> InactiveReservations(IEnumerable<WorkshopQueueSave> saved,
+        ulong owner,Func<ushort,uint> item)
     {
-        var result=new WorkshopPartPlan();
-        if(queue.Items.Length==0)return result;
-        var parts=Assignments(queue);
-        int done=Math.Clamp(queue.Completed,0,parts.Length);
-        // Before saved receipts, the upgrade planner put the normal originals
-        // BEFORE their modified projects. Walk backwards so later kit additions
-        // remain available. Never assume more originals than modified demand.
+        var reserved=new Dictionary<uint,int>();
+        Dictionary<uint,uint>? originals=null;
+        HashSet<uint>? parts=null;
+        foreach(var queue in saved){
+            if(queue.Character!=owner || queue.Completed<=0 || queue.Items.Length==0)continue;
+            originals??=Originals(item);
+            parts??=originals.Keys.Concat(originals.Values).ToHashSet();
+            foreach(var (key,count) in Read(queue,originals).completed){
+                if(count<=0 || key.Purpose==Use.WeeklySpare || !parts.Contains(key.Item))continue;
+                reserved[key.Item]=reserved.GetValueOrDefault(key.Item)+count;
+            }
+        }
+        return reserved;
+    }
+
+    private static Dictionary<uint,uint> Originals(Func<ushort,uint> item)
+    {
         var normalFor=new Dictionary<uint,uint>();
         for(ushort id=1;id<=20;id++){
             uint normal=item(id),modified=item((ushort)(id+20));
             if(normal!=0 && modified!=0)normalFor[modified]=normal;
         }
+        return normalFor;
+    }
+
+    internal static WorkshopPartPlan Read(WorkshopQueueSave queue,Func<ushort,uint> item)=>
+        queue.Items.Length==0?new():Read(queue,Originals(item));
+
+    private static WorkshopPartPlan Read(WorkshopQueueSave queue,Dictionary<uint,uint> normalFor)
+    {
+        var result=new WorkshopPartPlan();
+        var parts=Assignments(queue);
+        int done=Math.Clamp(queue.Completed,0,parts.Length);
+        // Before saved receipts, the upgrade planner put the normal originals
+        // BEFORE their modified projects. Walk backwards so later kit additions
+        // remain available. Never assume more originals than modified demand.
         var needed=new Dictionary<uint,int>();
         for(int i=parts.Length-1;i>=0;i--){
             var (id,purpose)=parts[i];

@@ -198,6 +198,8 @@ public sealed partial class Plugin
         var stock=RetrievalBagTotals(new Dictionary<uint,int>()).ToDictionary(e=>e.Key,e=>e.Value);
         foreach(var s in retrievalStock)stock[s.Item]=stock.GetValueOrDefault(s.Item)+s.Quantity;
         foreach(var s in WorkshopRecordedChest(0,requireReady:true))stock[s.Item]=stock.GetValueOrDefault(s.Item)+s.Quantity;
+        foreach(var (part,count) in WorkshopPartPlan.InactiveReservations(config.SavedWorkshopQueues,queue.Character,WeeklyItem))
+            if(stock.TryGetValue(part,out int held))stock[part]=Math.Max(0,held-count);
         var available=WeeklySparePlan.AvailableForReview(queue,fits.ToArray(),stock,WeeklyItem);
         var deficit=Policy.Outstanding(desired,available,[],0);
         var spares=new Dictionary<uint,int>();

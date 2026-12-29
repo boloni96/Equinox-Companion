@@ -11,12 +11,7 @@ public sealed partial class Plugin
     private Dictionary<(uint Item,int Set),Queue<bool>> workshopPreparedQualities=[];
     private RetrievalEntry[] workshopNqWithdraw=[],workshopHqWithdraw=[];
     private string workshopPreparationNotice="";
-    private WorkshopQueueSave WorkshopSaved()
-    {
-        var q=config.WorkshopQueues.FirstOrDefault(q=>q.Character==Player.ContentId);
-        if(q!=null)return q;
-        q=new(){Character=Player.ContentId};config.WorkshopQueues.Add(q);return q;
-    }
+    private WorkshopQueueSave WorkshopSaved()=>WorkshopQueueBook.Active(config,Player.ContentId);
     private void AddWorkshopProjects(RetrievalEntry[] entries)
     {
         if(!Player.IsLoaded)throw new InvalidOperationException("Log in to create this character’s queue.");
@@ -25,7 +20,8 @@ public sealed partial class Plugin
         // Preserve completed prefix and ordering when appending more copies.
         if(q.Items.Sum(e=>e.Quantity)+entries.Sum(e=>e.Quantity)>999)throw new InvalidOperationException("Queue is limited to 999 projects.");
         q.Items=q.Items.Concat(entries).ToArray();SaveConfiguration();
-        ResetWorkshopGatherPreview();workshopArtisanPreview=null;workshopArtisanNotice="";workshopPreparation=null;workshopPreparationNotice="";workshopNqWithdraw=[];workshopHqWithdraw=[];workshopStatus=$"Added {entries.Sum(e=>e.Quantity)} projects to the queue.";
+        ResetWorkshopMaterialPreviews();
+        workshopStatus=$"Added {entries.Sum(e=>e.Quantity)} projects to {q.Name}.";
     }
     private void PrepareWorkshopMaterials(int maxProjects=int.MaxValue,bool currentPhaseOnly=false)
     {
@@ -73,23 +69,36 @@ public sealed partial class Plugin
         if(WorkshopUiBusy || !Player.IsLoaded || q.Character!=Player.ContentId)return;
         var removed=WorkshopPolicy.ClearCompleted(q,row);
         if(removed==0)return;
-        workshopPreparation=workshopArtisanPreview=null;
-        workshopPreparationOutputs=[];workshopNqWithdraw=[];workshopHqWithdraw=[];
-        workshopPreparationNotice=workshopArtisanNotice="";workshopRetryAt=default;
+        ResetWorkshopMaterialPreviews();
         workshopStatus=removed==1?"Cleared 1 completed project.":$"Cleared {removed} completed projects.";
         SaveConfiguration();
     }
     private void ClearWorkshopQueue(WorkshopQueueSave q)
     {
         WorkshopPolicy.Clear(q,0,"");
-        workshopPreparation=null;workshopNqWithdraw=[];workshopHqWithdraw=[];workshopPreparationNotice="";
-        workshopSelection.Clear();workshopActive=null;workshopBefore=null;workshopSupply=null;
+        ResetQueueSelection();
         workshopStatus="Queue cleared. The in-game project is unchanged.";SaveConfiguration();
     }
     private void DrawWorkshop()
     {
-        if(!Player.IsLoaded){ImGui.TextWrapped("Log in to view this character's queue.");return;}
-        var q=WorkshopSaved();var total=q.Items.Sum(e=>e.Quantity);
+        if(!Player.IsLoaded || Player.ContentId==0){ImGui.TextWrapped("Log in to view this character's queues.");return;}
+        var q=WorkshopSaved();
+        if(workshopDisplayedQueue!=q){
+            if(workshopDisplayedQueue!=null && !WorkshopInProgress){
+                ResetQueueSelection();
+                workshopStatus=$"Selected {q.Name}.";
+            }
+            workshopDisplayedQueue=q;
+        }
+        // Different queues must not share active inputs or confirmations.
+        ImGui.PushID(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(q));
+        try{
+            if(!DrawWorkshopQueuePicker(q))DrawSelectedWorkshop(q);
+        }finally{ImGui.PopID();}
+    }
+    private void DrawSelectedWorkshop(WorkshopQueueSave q)
+    {
+        var total=q.Items.Sum(e=>e.Quantity);
         ImGui.TextUnformatted($"{q.Completed}/{total} collected · {Math.Max(0,total-q.Completed)} remaining");
         if(q.Completed>0){
             SameLineIfFits(ButtonWidth("Clear completed"));
@@ -144,7 +153,7 @@ public sealed partial class Plugin
             var manual=config.WorkshopManualDelivery;
             if(ImGui.Checkbox("Complete turn-ins I click in game",ref manual)){config.WorkshopManualDelivery=manual;if(manual)config.EnableWorkshop=true;SaveConfiguration();if(!manual){if(workshopRunning&&workshopSingleDelivery)StopWorkshop("Manual assistance disabled.");else if(!workshopRunning)PauseWorkshop(false);}}
             ImGui.TextWrapped("Click a material in the game to deliver one full NQ or HQ set, including its confirmations. No queue required.");
-            ImGui.BeginDisabled(WorkshopUiBusy||total==0&&q.PendingCollection==0&&q.ReadyToCollect==0&&q.PendingDeposit==0);
+            ImGui.BeginDisabled(WorkshopUiBusy||WorkshopQueueBook.Empty(q));
             if(ImGui.MenuItem("Clear queue…"))workshopClearRequested=true;
             ImGui.EndDisabled();
             ImGui.EndPopup();
@@ -152,7 +161,7 @@ public sealed partial class Plugin
         if(!config.EnableWorkshop)ImGui.TextDisabled("Automation off · enable in Options");
         if(workshopClearRequested){ImGui.OpenPopup("Clear workshop queue");workshopClearRequested=false;}
         if(ImGui.BeginPopupModal("Clear workshop queue",ImGuiWindowFlags.AlwaysAutoResize)){
-            ImGui.TextUnformatted("Clear this character's saved queue and progress?");
+            ImGui.TextUnformatted($"Clear {q.Name}, including its progress and saved upgrade assignments?");
             ImGui.TextUnformatted("The current in-game project will remain active.");
             ImGui.BeginDisabled(WorkshopUiBusy);
             if(ImGui.Button("Clear queue")){ClearWorkshopQueue(q);ImGui.CloseCurrentPopup();}
@@ -219,7 +228,7 @@ public sealed partial class Plugin
             if(clearRow>=0)ClearCompletedWorkshopProjects(q,clearRow);
             else if(edited>=0)RetrievalTry(()=>{
                 WorkshopPolicy.EditRemaining(q,edited,requested);SaveConfiguration();
-                workshopPreparation=null;workshopNqWithdraw=[];workshopHqWithdraw=[];workshopPreparationNotice="";
+                ResetWorkshopMaterialPreviews();
                 workshopStatus="Queue updated. The in-game project is unchanged.";
             });
         }

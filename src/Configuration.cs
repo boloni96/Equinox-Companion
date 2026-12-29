@@ -65,7 +65,10 @@ public sealed class Configuration : IPluginConfiguration
     public bool WorkshopWithdrawAndDeliver { get; set; }
     public bool WorkshopManualDelivery { get; set; }
     public bool CraftingColors { get; set; } = true;
+    // One selected queue per character. Existing runs and delivery lookups
+    // must never pick up projects from the other saved queues.
     public List<WorkshopQueueSave> WorkshopQueues { get; set; } = [];
+    public List<WorkshopQueueSave> SavedWorkshopQueues { get; set; } = [];
     public Dictionary<ulong,List<RetainerAssignment>> RetainerAssignments { get; set; } = [];
     public HashSet<ulong> UseRetainerAssignments { get; set; } = [];
     public List<RetainerInventoryRecord> OrganizerInventories { get; set; } = [];

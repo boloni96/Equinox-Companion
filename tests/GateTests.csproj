@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
  <ItemGroup>
   <Compile Include="../src/VoyageTargetSync.cs" />
+  <Compile Include="../src/WorkshopQueueBook.cs" />
   <EmbeddedResource Include="../src/submarine-loot.json" LogicalName="Equinox.submarine-loot.json" />
  </ItemGroup>
  <ItemGroup><Compile Include="../src/ManualDelivery.cs" /></ItemGroup>
