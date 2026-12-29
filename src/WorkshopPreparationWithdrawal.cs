@@ -13,7 +13,11 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Return to your home world to withdraw workshop materials.");
         if(!config.EnableRetriever)
             throw new InvalidOperationException("Enable the Organizer to withdraw workshop materials.");
-        if(batchAmounts==null)PrepareWorkshopMaterials();
+        if(batchAmounts==null){
+            PrepareWorkshopMaterials();
+            if(turnIns && ingredients && (workshopQueueSpace is {Fits:false} || workshopSpaceIssue!=""))
+                throw new InvalidOperationException("The full queue no longer fits. Review the next Artisan batch.");
+        }
         var plan=batchAmounts?.Plan??workshopPreparation??throw new InvalidOperationException(workshopPreparationNotice);
         var nq=batchAmounts?.Nq??workshopNqWithdraw;
         var hq=batchAmounts?.Hq??workshopHqWithdraw;

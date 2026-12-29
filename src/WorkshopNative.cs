@@ -64,6 +64,7 @@ public sealed partial class Plugin
         if (journey != null && estateTrip?.WorkshopRun == journey) StopEstateTravel(reason);
         var wasQueue=workshopQueueRun;
         workshopBatchThrough=null;
+        workshopAdvance=null;
         workshopQueueRun=false;
         reason=CancelFrameRun(reason);
         if(workshopWalking){workshopWalking=false;StopIndependentWalk("Workshop stopped");}
@@ -141,9 +142,7 @@ public sealed partial class Plugin
             if(workshopQueueRun && workshopBatchThrough is {} end && workshopActive.Completed>=end &&
                 workshopActive.PendingCollection==0 && workshopActive.PendingDeposit==0 && workshopActive.DepositInFlight==0)
             {
-                workshopPreparation=null;
-                workshopArtisanBatch=null;
-                StopWorkshop(WorkshopPolicy.Next(workshopActive)==null?"Queue complete.":"Batch complete · plan the next Artisan batch in Materials.");
+                FinishWorkshopBatch(workshopActive);
                 return;
             }
             if(workshopQueueRun&&(frameReceiptRun||config.WorkshopWithdrawAndDeliver||workshopActive.AutoFrames)&&workshopActive.Completed>=workshopPreparedThrough)workshopNeedsPreparation=true;

@@ -32,6 +32,8 @@ public sealed partial class Plugin
         workshopSeenStock=retrievalStock;
         workshopSeenRevision=Volatile.Read(ref workshopInventoryRevision);
         workshopArtisanBatch=null;workshopBatchOwner=0;workshopBatchMessage="";
+        workshopQueueSpace=null;workshopSpaceIssue=workshopFrameSources="";
+        workshopPinnedCount=workshopSuggestedCount=0;workshopOpenBatch=false;
     }
 
     // Called only at rest. Never stop a live operation or bind the next queue

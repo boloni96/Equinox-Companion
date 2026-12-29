@@ -50,6 +50,9 @@ public sealed partial class Plugin
             var stock=retrievalStock.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,false))
                 .Concat(recordedChest.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,true))).ToArray();
             var a=WorkshopBatchPolicy.Prepare(supplies,workshopWithdrawQuality,allBags,hqBags,stock,RetrievalRecipes(),retrievalStockComplete);
+            if(maxProjects==int.MaxValue && !currentPhaseOnly)
+                PreviewWorkshopSpace(q,parts.Length,a,live,allBags,hqBags,stock);
+            else {workshopQueueSpace=null;workshopSpaceIssue="";workshopSuggestedCount=0;}
             workshopPreparation=a.Plan;
             workshopPreparedQualities=a.Qualities;
             if(maxProjects==int.MaxValue&&!currentPhaseOnly)workshopSeenStock=retrievalStock;
@@ -78,6 +81,20 @@ public sealed partial class Plugin
         WorkshopPolicy.Clear(q,0,"");
         ResetQueueSelection();
         workshopStatus="Queue cleared. The in-game project is unchanged.";SaveConfiguration();
+    }
+    private bool DrawWorkshopDepositSetting()
+    {
+        var deposit=config.WorkshopDepositParts;
+        bool changed=ImGui.Checkbox("Entrust finished parts to FC chest",ref deposit);
+        if(changed){
+            config.WorkshopDepositParts=deposit;
+            if(WorkshopQueueBook.ReleaseDisabledDeposits(config))
+                workshopStatus="Unsent deposits cancelled. Finished parts stay in bags.";
+            workshopPreparation=null;
+            SaveConfiguration();
+        }
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Workshop setting for all queues. Off keeps finished parts in bags and cancels unsent deposits. Material withdrawals are separate.");
+        return changed;
     }
     private void DrawWorkshop()
     {
@@ -144,14 +161,7 @@ public sealed partial class Plugin
             var combined=config.WorkshopWithdrawAndDeliver;
             if(ImGui.Checkbox("Withdraw + turn in",ref combined)){config.WorkshopWithdrawAndDeliver=combined;SaveConfiguration();}
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Review the whole remaining queue and withdraw its turn-ins from recorded retainer / FC chest sources before delivering. Smaller batches only when bag capacity requires it. Uses the Materials quality filter. Home world required.");
-            var deposit=config.WorkshopDepositParts;
-            if(ImGui.Checkbox("Entrust finished parts to FC chest",ref deposit)){
-                config.WorkshopDepositParts=deposit;
-                if(WorkshopQueueBook.ReleaseDisabledDeposits(config))
-                    workshopStatus="Unsent deposits cancelled. Finished parts stay in bags.";
-                SaveConfiguration();
-            }
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("Off keeps finished parts in bags and cancels unsent deposits. Material withdrawals are separate.");
+            DrawWorkshopDepositSetting();
             var tab=Math.Clamp(config.WorkshopChestTab,1,5)-1;
             if(ImGui.Combo("First FC tab",ref tab,"Tab 1\0Tab 2\0Tab 3\0Tab 4\0Tab 5\0")){config.WorkshopChestTab=tab+1;SaveConfiguration();}
             var overflow=config.WorkshopRetainerOverflow;
@@ -338,10 +348,26 @@ public sealed partial class Plugin
             workshopRetryAt=workshopPreparation==null?now.AddSeconds(5):default;
         }
         var p=workshopPreparation;
+        if(p!=null && !WorkshopUiBusy)DrawWorkshopSpace();
         if(ImGui.BeginTable("WorkshopMaterialActions", 3, ImGuiTableFlags.SizingStretchSame)){
             ImGui.TableNextColumn();ImGui.BeginDisabled(p==null);
-            if(ImGui.Button("Withdraw all",new Vector2(-1,0)))RetrievalTry(()=>BeginWorkshopPreparationWithdrawal(true,true));
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("Withdraw turn-ins and ingredients still needed from recorded storage.");
+            bool split=WorkshopBatchPinned || workshopQueueSpace is {Fits:false} || workshopSpaceIssue!="";
+            if(split){
+                int count=WorkshopNextCount;
+                if(WorkshopBatchPinned && count!=workshopPinnedCount)count=0;
+                if(ImGui.Button(count>0?$"Withdraw batch ({count})":"Check space…",new Vector2(-1,0))){
+                    if(count>0){
+                        PlanWorkshopBatch(count);
+                        if(workshopArtisanBatch is {Space.Fits:true} fit && fit.Count==count)RunWorkshopBatch("withdraw");
+                        else workshopStatus="Space changed. Review the updated batch before withdrawing.";
+                    }
+                    else workshopOpenBatch=true;
+                }
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Withdraw only this batch, then use Current Artisan batch to copy its recipes.");
+            }else{
+                if(ImGui.Button("Withdraw all",new Vector2(-1,0)))RetrievalTry(()=>BeginWorkshopPreparationWithdrawal(true,true));
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Recheck bag space, then withdraw turn-ins and ingredients still needed from recorded storage.");
+            }
             ImGui.TableNextColumn();
             if(ImGui.Button("Turn-ins only",new Vector2(-1,0)))RetrievalTry(()=>BeginWorkshopPreparationWithdrawal(true,false));
             ImGui.EndDisabled();ImGui.TableNextColumn();
@@ -357,8 +383,15 @@ public sealed partial class Plugin
                 if(ImGui.IsItemHovered())ImGui.SetTooltip("Filter the NQ/HQ turn-ins allocated by the materials review. Both withdraws each quality separately, preserving complete sets.");
                 ImGui.BeginDisabled(p==null);
                 if(ImGui.MenuItem("Withdraw ingredients only"))RetrievalTry(()=>BeginWorkshopPreparationWithdrawal(false,true));
-                ImGui.BeginDisabled(p==null||workshopExportMissing&&p.Steps.Length==0);if(ImGui.Button("Copy Artisan list",new Vector2(-1,0)))RetrievalTry(CopyWorkshopArtisanList);ImGui.EndDisabled();
-                if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("Copies every recipe in the chosen export mode, ingredients before outputs. Artisan can replace import settings with its defaults; verify stock skipping after import.");
+                bool batchCopy=WorkshopBatchPinned && workshopExportMissing;
+                ImGui.BeginDisabled(p==null||workshopExportMissing&&p.Steps.Length==0);
+                if(ImGui.Button(batchCopy?"Copy Artisan batch":"Copy Artisan list",new Vector2(-1,0))){
+                    if(batchCopy){PlanWorkshopBatch();if(workshopArtisanBatch!=null)RunWorkshopBatch("copy");workshopStatus=workshopBatchMessage;}
+                    else RetrievalTry(CopyWorkshopArtisanList);
+                }
+                ImGui.EndDisabled();
+                if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(batchCopy?
+                    "Copy only the selected batch. Replan to change the project count.":"Copies every recipe in the chosen export mode, ingredients before outputs. Check stock skipping after import.");
                 ImGui.BeginDisabled(!Pi.InstalledPlugins.Any(x=>x.InternalName=="Artisan"&&x.IsLoaded));if(ImGui.Button("Open Artisan",new Vector2(-1,0)))Commands.ProcessCommand("/artisan lists");ImGui.EndDisabled();
                 DrawWorkshopGatherButton(p);
                 if(ImGui.Button("Copy missing raw",new Vector2(-1,0)))ImGui.SetClipboardText(string.Join('\n',p!.Missing.Select(e=>$"{e.Quantity} x {e.Name}")));

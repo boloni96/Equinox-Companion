@@ -13,9 +13,19 @@ internal sealed record WorkshopWindow(RetrievalEntry[] Remaining,WorkshopChapter
     };
 }
 internal sealed record WorkshopAmounts(PreparationPlan Plan,RetrievalEntry[] Outputs,RetrievalEntry[] Nq,RetrievalEntry[] Hq,
-    Dictionary<(uint Item,int Set),Queue<bool>> Qualities,string[] Notes);
+    Dictionary<(uint Item,int Set),Queue<bool>> Qualities,string[] Notes)
+{
+    // A turn-in can also be a raw ingredient. Only the unfilled HQ sets
+    // require HQ purchases; the rest of that row can use normal materials.
+    internal Dictionary<uint,int> MissingHq {get;init;}=[];
+}
 internal sealed record WorkshopSpace(int Slots,int Free,string Crystal)
 {
+    internal int WithdrawSlots {get;init;}
+    internal int MissingSlots {get;init;}
+    internal int CraftSlots {get;init;}
+    internal int FinishedSlots {get;init;}
+    internal int ReserveSlots {get;init;}
     internal bool Fits=>Crystal=="" && Slots<=Free;
 }
 internal sealed record WorkshopArtisanBatch(WorkshopWindow Window,int Count,WorkshopAmounts Materials,WorkshopSpace Space)
@@ -23,6 +33,22 @@ internal sealed record WorkshopArtisanBatch(WorkshopWindow Window,int Count,Work
     internal int Frames=>Materials.Plan.Missing.Where(r=>r.ItemId is >=26508 and <=26527).Sum(r=>r.Quantity);
     internal bool Ready(bool automatic)=>Materials.Plan.Steps.Length==0 &&
         Materials.Plan.Missing.All(x=>automatic && Window.Current==WorkshopChapter.Modified && x.ItemId is >=26508 and <=26527);
+}
+
+// Consent to withdraw one more batch is tied to this exact queue and the
+// projected schedule, even if the initial turn-in requires a trip to the FC.
+internal sealed class WorkshopBatchAdvance(WorkshopQueueSave queue,WorkshopArtisanBatch selected,uint world,int quality)
+{
+    private readonly ulong owner=queue.Character;
+    private readonly bool automatic=queue.AutoFrames;
+    private readonly int end=checked(queue.Completed+selected.Count);
+    private readonly RetrievalEntry[] expected=selected.Window.Remaining.Skip(selected.Count).ToArray();
+
+    internal bool Matches(WorkshopQueueSave current,ulong character,uint home,int filter,bool deposit,WorkshopWindow next)=>
+        deposit && ReferenceEquals(queue,current) && owner!=0 && owner==character && current.Character==owner &&
+        world!=0 && world==home && quality==filter && current.AutoFrames==automatic && current.Completed==end &&
+        current.PendingCollection==0 && current.ReadyToCollect==0 && current.PendingDeposit==0 &&
+        current.DepositInFlight==0 && expected.Length>0 && next.Remaining.SequenceEqual(expected);
 }
 
 internal static class WorkshopBatchPolicy
@@ -59,6 +85,7 @@ internal static class WorkshopBatchPolicy
         var hqWithdraw=new List<RetrievalEntry>();
         var choices=new Dictionary<(uint,int),Queue<bool>>();
         var reserved=new Dictionary<uint,PreparationStockAllocation>();
+        var missingHq=new Dictionary<uint,int>();
         var notes=new List<string>();
         var recorded=stock.GroupBy(s=>(s.Item,s.Hq)).ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
         foreach(var group in supplies.GroupBy(r=>r.ItemId))
@@ -73,11 +100,12 @@ internal static class WorkshopBatchPolicy
             if(a.Required>0)outputs.Add(new(id,name,a.Required));
             if(a.WithdrawNq>0)nqWithdraw.Add(new(id,name,a.WithdrawNq));
             if(a.WithdrawHq>0)hqWithdraw.Add(new(id,name,a.WithdrawHq));
+            if(quality==2 && a.Missing>0)missingHq.Add(id,a.Missing);
             if(a.Missing>0)notes.Add($"{name} · prepare {a.Missing} {(quality==2?"HQ":"NQ")} to complete the planned sets. HQ remnants are kept separate.");
         }
         var allRet=stock.GroupBy(s=>s.Item).ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
         var plan=CraftingPreparation.Build(outputs,recipes,allBags,allRet,complete,reserved);
-        return new(plan,outputs.ToArray(),nqWithdraw.ToArray(),hqWithdraw.ToArray(),choices,notes.ToArray());
+        return new(plan,outputs.ToArray(),nqWithdraw.ToArray(),hqWithdraw.ToArray(),choices,notes.ToArray()){MissingHq=missingHq};
     }
 
     // Include inputs and the full output of every intermediate craft together.
@@ -100,25 +128,31 @@ internal static class WorkshopBatchPolicy
             int nq=Math.Clamp(normal.GetValueOrDefault(e.ItemId)-additions.GetValueOrDefault((e.ItemId,false)),0,e.Quantity);
             Add(e.ItemId,false,nq);Add(e.ItemId,true,e.Quantity-nq);
         }
-        int slots=checked(Math.Max(1,finished)+Math.Max(0,reserve));
+        finished=Math.Max(1,finished);
+        reserve=Math.Max(0,reserve);
+        int withdraw=0,missing=0,craft=0;
         var room=bags.Where(s=>s.Item!=0).GroupBy(s=>(s.Item,s.Hq))
             .ToDictionary(g=>g.Key,g=>g.Sum(s=>Math.Max(0,s.Limit-s.Quantity)));
-        string crystal="";
+        var crystals=new List<string>();
         foreach(var row in materials.Plan.Rows)
         {
             uint id=row.ItemId;
             if(CrystalStorage.IsItem(id))
             {
-                if(row.Required>9999)crystal=$"{row.Name} · {row.Required:N0} exceeds 9,999";
+                if(row.Required>9999)crystals.Add($"{row.Name} · {row.Required:N0} exceeds 9,999");
                 continue;
             }
             int size=Math.Max(1,limit(id));
-            int nq=additions.GetValueOrDefault((id,false))+row.Missing;
+            int nq=additions.GetValueOrDefault((id,false));
             int hq=additions.GetValueOrDefault((id,true));
             int n=room.GetValueOrDefault((id,false)),h=room.GetValueOrDefault((id,true));
             int New(int amount,int space)=>WorkshopBulkPolicy.NewSlots(amount,space,size);
-            int known=New(nq,n)+New(hq,h);
-            slots=checked(slots+known);
+            int pulled=New(nq,n)+New(hq,h);
+            withdraw=checked(withdraw+pulled);
+            int high=Math.Min(row.Missing,materials.MissingHq.GetValueOrDefault(id));
+            nq=checked(nq+row.Missing-high);
+            hq=checked(hq+high);
+            missing=checked(missing+New(nq,n)+New(hq,h)-pulled);
             if(row.CraftQuantity>0)
             {
                 int nFree=n+New(nq,n)*size-nq, hFree=h+New(hq,h)*size-hq;
@@ -127,10 +161,11 @@ internal static class WorkshopBatchPolicy
                 int extra=New(made,Math.Min(nFree,hFree));
                 if(made>=nFree+hFree+2)
                     extra=Math.Max(extra,2+(made-nFree-hFree-2)/size);
-                slots=checked(slots+extra);
+                craft=checked(craft+extra);
             }
         }
-        return new(slots,bags.Count(s=>s.Item==0),crystal);
+        return new(checked(withdraw+missing+craft+finished+reserve),bags.Count(s=>s.Item==0),string.Join("\n",crystals)){
+            WithdrawSlots=withdraw,MissingSlots=missing,CraftSlots=craft,FinishedSlots=finished,ReserveSlots=reserve};
     }
 
     internal static WorkshopArtisanBatch Fit(WorkshopWindow window,int maximum,Func<int,WorkshopAmounts> prepare,
