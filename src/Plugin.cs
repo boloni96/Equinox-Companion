@@ -358,8 +358,7 @@ public sealed partial class Plugin : IDalamudPlugin
         using(TimeStage("Travel: availability"))UpdateTravelAvailability(now);
         UpdateMaintenanceNotices(now);
         UpdateTeleportTicketPrompt(now);
-        if (activeShoppingList != null || shoppingInventoryOwner != 0)
-            ObserveSafely("Shopping: inventory", () => UpdateShoppingInventory(now));
+        ObserveSafely("Shopping: lists and inventory", () => UpdateShoppingLists(now));
         if(UpdateLoginBackupReminder(now))return;
         MeasureWork("Quest tools: update",()=>UpdateQuestTools(now));
         UpdateTravelPromptRecorder(now);
@@ -1301,7 +1300,7 @@ public sealed partial class Plugin : IDalamudPlugin
                     {
                         var changed = !string.Equals(config.PairingKey, key, StringComparison.OrdinalIgnoreCase);
                         config.PairingKey = key.ToLowerInvariant(); showSavedPairingKey = false;
-                        if (changed) { config.SharedRoster = null; config.SentEvents.Clear(); }
+                        if (changed) { config.SharedRoster = null; config.SentEvents.Clear(); RestoreMarketShopping(); }
                         nextRosterRead = default; pairingInput = ""; nextSync = default;
                         SaveConfiguration();
                         syncStatus = changed ? "Paired. Enable sync to send saved entries and tending." : "Existing key kept. Retrying sync without resending acknowledged records.";

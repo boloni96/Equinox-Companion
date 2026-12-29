@@ -119,6 +119,7 @@ public sealed class Configuration : IPluginConfiguration
     public string SelectedAdventure { get; set; } = "";
     public List<MarketShoppingRequest> MarketShoppingItems { get; set; } = []; // Legacy single list.
     public List<MarketShoppingList> MarketShoppingLists { get; set; } = [];
+    public Dictionary<string, MarketShoppingState> ShoppingByPairing { get; set; } = [];
     public int MarketRefreshSeconds { get; set; } = 30;
     public int VoyageTankGil { get; set; }
     public int VoyageKitGil { get; set; } = -1;

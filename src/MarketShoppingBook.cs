@@ -2,12 +2,13 @@ namespace EquinoxCompanion;
 
 public sealed class MarketShoppingList
 {
+    public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public List<MarketShoppingRequest> Items { get; set; } = [];
 }
 
 // Persist the active list first. Completing it brings back the previous selection.
-internal sealed class MarketShoppingBook
+internal sealed partial class MarketShoppingBook
 {
     private readonly List<MarketShoppingList> lists = [];
     internal IReadOnlyList<MarketShoppingList> Lists => lists;
@@ -36,14 +37,14 @@ internal sealed class MarketShoppingBook
         lists.Clear();
         if (stored.Length == 0) RestoreOne("Previous shopping list", legacy);
         else foreach (var list in stored)
-            if (list != null) RestoreOne(list.Name, list.Items);
+            if (list != null) RestoreOne(list.Name, list.Items, list.Id);
 
-        void RestoreOne(string? name, IEnumerable<MarketShoppingRequest>? requests)
+        void RestoreOne(string? name, IEnumerable<MarketShoppingRequest>? requests, string id = "")
         {
             if (requests == null) return;
             var items = requests.Where(Valid).DistinctBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
                 .Take(MarketShopping.MaxItems).ToList();
-            if (items.Any(x => x.Quantity > 0)) lists.Add(new() { Name = UniqueName(name), Items = items });
+            if (items.Any(x => x.Quantity > 0)) lists.Add(new() { Id = id, Name = UniqueName(name), Items = items });
         }
     }
 
@@ -51,7 +52,9 @@ internal sealed class MarketShoppingBook
     {
         var items = MarketShopping.WithRequirements([], requests);
         if (items.Length == 0) throw new ArgumentException("No items to add to a shopping list.");
-        lists.Insert(0, new() { Name = UniqueName(name), Items = [.. items] });
+        var list = new MarketShoppingList { Id = Guid.NewGuid().ToString("N"), Name = UniqueName(name), Items = [.. items] };
+        lists.Insert(0, list);
+        QueueCreation(list);
     }
 
     internal void Select(MarketShoppingList list)
@@ -72,6 +75,7 @@ internal sealed class MarketShoppingBook
             string.Equals(x.Name, itemName, StringComparison.OrdinalIgnoreCase));
         if (row < 0) return false;
         var item = list.Items[row];
+        QueueChange(list.Id, "gain", item.Name, (int)Math.Min(quantity, (uint)MarketShopping.MaxQuantity));
         list.Items[row] = item with { Quantity = (int)Math.Max(0L, (long)item.Quantity - quantity) };
         if (!list.Items.Any(x => x.Quantity > 0)) lists.RemoveAt(index);
         return true;
@@ -83,6 +87,13 @@ internal sealed class MarketShoppingBook
         var items = requests.ToList();
         if (items.Count > MarketShopping.MaxItems || !items.All(Valid))
             throw new ArgumentException("Invalid shopping list or quantity.");
+        if (items.Count == 0) QueueChange(active.Id, "delete");
+        else foreach (var old in active.Items)
+        {
+            var replacement = items.FirstOrDefault(x => string.Equals(old.Name, x.Name, StringComparison.OrdinalIgnoreCase));
+            if (replacement == null) QueueChange(active.Id, "remove", old.Name);
+            else if (replacement.Quantity != old.Quantity) QueueChange(active.Id, "set", old.Name, replacement.Quantity);
+        }
         if (!items.Any(x => x.Quantity > 0))
         {
             lists.RemoveAt(0);

@@ -59,6 +59,7 @@ public sealed partial class Plugin
     }
     private void OpenMarketSearch(string query)
     {
+        shoppingPollAt = default;
         marketWindow.IsOpen = true; minimizedLaunchers.Remove("Where is it cheapest?");
         if(string.IsNullOrWhiteSpace(query)) return;
         marketShoppingMode = false; CancelMarketShopping();

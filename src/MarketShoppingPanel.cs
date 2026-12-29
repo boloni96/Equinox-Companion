@@ -79,17 +79,13 @@ public sealed partial class Plugin
     {
         UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
         shoppingBook.Add(name, requirements);
+        shoppingState.CountInventory = true;
         CancelMarketSearch();
         LoadSelectedShoppingList(captureStock: true);
         marketShoppingMode = true;
         marketPendingLookup = false;
         SaveShoppingBook();
         OpenMarketSearch("");
-    }
-    private void RestoreMarketShopping()
-    {
-        shoppingBook.Restore(config.MarketShoppingLists, config.MarketShoppingItems);
-        LoadSelectedShoppingList();
     }
     private void LoadSelectedShoppingList(bool captureStock = false)
     {
@@ -107,9 +103,13 @@ public sealed partial class Plugin
             UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
         }
     }
-    private void SyncShoppingQuantities()
+    private void SyncShoppingQuantities(bool fromJournal = false)
     {
-        if (!ReferenceEquals(shoppingBook.Active, activeShoppingList)) LoadSelectedShoppingList();
+        if (!ReferenceEquals(shoppingBook.Active, activeShoppingList))
+            LoadSelectedShoppingList(captureStock: fromJournal);
+        else if (fromJournal && activeShoppingList is {} updated &&
+            !updated.Items.Select(i => i.Name).SequenceEqual(marketShoppingEntries.Select(e => e.Request.Name)))
+            LoadSelectedShoppingList();
         else if (activeShoppingList is {} current)
         {
             // Only the amounts changed. Retain the selected list's price results.
@@ -132,8 +132,7 @@ public sealed partial class Plugin
     }
     private void SaveShoppingBook()
     {
-        config.MarketShoppingLists = shoppingBook.Lists.ToList();
-        config.MarketShoppingItems = [];
+        shoppingBook.SaveTo(shoppingState);
         SaveConfiguration();
     }
     private void CancelMarketShopping()
@@ -165,7 +164,8 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Market board prices across NA, Europe, Japan and Oceania. Recorded listings may have changed or sold. Totals exclude tax; check your character's world access before travel.");
             ImGui.Separator();
             ImGui.TextWrapped("Each import or shortage export creates a new list. Only the selected list checks prices. Completed lists disappear automatically.");
-            ImGui.TextWrapped("New items from any source reduce Needed on the selected list, even with this window closed. Existing stock and moves between bags, equipped gear and the Armoury Chest don’t count. Using an item won’t raise Needed.");
+            ImGui.TextWrapped("Paired clients share lists, remaining quantities, edits and deletions. Each client chooses its own list and price filters. The first list received on an empty client opens with counting off.");
+            ImGui.TextWrapped("Enable Count my items to reduce Needed when you receive items, even with this window closed. Existing stock and moves between bags, equipped gear and the Armoury Chest don’t count. Turn it off before receiving items already counted by another client.");
             ImGui.TextWrapped("Click a column header to sort, click again to reverse, and click a third time to restore the original order. Price sorting includes worlds with partial stock.");
             ImGui.TextWrapped("Shopping lists check one item at a time while open. Large lists take longer than the selected refresh interval. Up to 100 listings are returned per queried world/region.");
             ImGui.TextWrapped("Compare total spend and price per item: buying extra can lower the unit price but cost more overall. Whole stacks only; estimates are not a guaranteed lowest-cost combination.");
@@ -248,6 +248,7 @@ public sealed partial class Plugin
     private void DrawMarketShopping()
     {
         if(DrawMarketFilters()) ResetMarketShoppingResults();
+        DrawShoppingSharing();
         if (activeShoppingList is {} list)
         {
             ImGui.SetNextItemWidth(-1);
@@ -275,12 +276,13 @@ public sealed partial class Plugin
         ImGui.SameLine(); if(ImGui.Button("Refresh list")) foreach(var entry in marketShoppingEntries) entry.Due = default;
         if (activeShoppingList is {} current)
         {
-            ImGui.PushID(current.Name);
+            ImGui.PushID(current.Id);
             ImGui.SameLine();
             if (ImGui.Button("Delete list…")) ImGui.OpenPopup("Delete shopping list");
             if (ImGui.BeginPopup("Delete shopping list"))
             {
                 ImGui.TextUnformatted($"Delete {current.Name}?");
+                if (shoppingScope != "local") ImGui.TextWrapped("This deletes the list for all paired clients when synced.");
                 if (ImGui.Button("Delete list"))
                 {
                     marketShoppingEntries.Clear();

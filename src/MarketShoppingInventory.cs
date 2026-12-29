@@ -15,7 +15,7 @@ public sealed partial class Plugin
 
     private void UpdateShoppingInventory(DateTimeOffset now, bool force = false)
     {
-        var owner = activeShoppingList != null && Player.IsLoaded && !Conditions[ConditionFlag.LoggingOut]
+        var owner = shoppingState.CountInventory && activeShoppingList != null && Player.IsLoaded && !Conditions[ConditionFlag.LoggingOut]
             ? Player.ContentId : 0;
         if (owner != shoppingInventoryOwner)
         {
