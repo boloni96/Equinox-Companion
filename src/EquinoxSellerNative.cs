@@ -368,7 +368,9 @@ public sealed partial class Plugin
         }
         bool venture=ventureCeiling>0;
         bool low=venture && rows.Any(x=>x.Hq==capture.Hq && !x.Mannequin && x.Materia=="" && x.Price<=ventureCeiling);
-        bool need=SellerPricing.NeedsHistory(rows,capture.Hq,capture.Materia,KnownSellerRetainers(),config.Seller,IsSellerLevelOneOutfit(capture.Item));
+        bool hqReference=venture && VentureRewardPolicy.UseHqAsk(rows,capture.Hq);
+        bool need=SellerPricing.NeedsHistory(rows,capture.Hq || hqReference,capture.Materia,KnownSellerRetainers(),config.Seller,
+            !hqReference && IsSellerLevelOneOutfit(capture.Item));
         bool wantHistory=low || need || (!venture && (sellerRun.Running?config.Seller.OpenHistory:manualShowHistory));
         if(wantHistory&&!capture.HistoryRequested)capture.HistoryRequested=SellerButton((AtkUnitBase*)result,result->History,23);
         // The listing packets must always be complete. A missing optional history

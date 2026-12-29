@@ -44,7 +44,7 @@ public sealed partial class Plugin
     }
     private async Task<MarketResult> ReadOtherReference(string dc,IReadOnlyDictionary<uint,string> worlds,SupplyPiece piece,CancellationToken token)
     {
-        var results=await marketSearch.GearListings(dc,worlds,[piece.Id],piece.OtherHq,token).ConfigureAwait(false);
+        var results=await marketSearch.GearListings(dc,worlds,[piece.Id],piece.OtherHq,token,includeHqReference:true).ConfigureAwait(false);
         return results.TryGetValue(piece.Id,out var result)?result:new MarketResult([],[dc],DateTimeOffset.UtcNow);
     }
 

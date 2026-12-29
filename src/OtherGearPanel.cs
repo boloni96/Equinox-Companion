@@ -64,7 +64,7 @@ public sealed partial class Plugin
         var market=view.Where(p=>p.OtherTradable).ToArray();
         // A changing price or bag filter must never leave hidden pieces in a sale.
         if(otherMarketSelection.Count!=0)otherMarketSelection.IntersectWith(market.Select(OtherKey));
-        ImGui.TextDisabled($"{view.Length}/{all.Length} pieces · {market.Length} marketable · home first, then {OtherDcName} · match HQ/NQ");
+        ImGui.TextDisabled($"{view.Length}/{all.Length} pieces · {market.Length} marketable · home first, then {OtherDcName} · NQ can use HQ prices");
         ImGui.BeginDisabled(market.Length==0);
         if(ImGui.SmallButton("Select all##otherMarket"))otherMarketSelection.UnionWith(market.Select(OtherKey));
         ImGui.EndDisabled();
@@ -101,8 +101,8 @@ public sealed partial class Plugin
         {
             if(otherReview is {} review)
             {
-                ImGui.TextWrapped($"{c.Name} · {review.Pieces.Length} pieces. Recheck at the bell and list only above {review.Ceiling:N0} gil after Seller adjustments. If home has no matching price, use the cheapest matching listing on {OtherDcName}.");
-                ImGui.TextWrapped("Armoury pieces may move into inventory. No GC hand-ins. A listed item can sell immediately.");
+                ImGui.TextWrapped($"{c.Name} · {review.Pieces.Length} pieces. Recheck at the bell and list only above {review.Ceiling:N0} gil after Seller adjustments. Check home first, then {OtherDcName}. NQ gear can use an HQ price if that market has no NQ listing.");
+                ImGui.TextWrapped("Armoury gear lists directly. No GC hand-ins. A listed item can sell immediately.");
                 if(ImGui.BeginChild("##reviewGear",new Vector2(0,ImGui.GetTextLineHeightWithSpacing()*9),true))
                 {
                     ImGui.PushTextWrapPos(0);

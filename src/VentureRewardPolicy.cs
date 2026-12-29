@@ -111,9 +111,12 @@ internal static class VentureRewardPolicy
         if(item==0 || home==0 || !worlds.ContainsKey(home) || result.PlainItem!=item ||
             result.FailedRegions.Length>0 || result.FetchedAt>now || now-result.FetchedAt>TimeSpan.FromMinutes(15))
             return null;
-        return result.RecentSingles(hq,now)
+        // Prefer home, then the rest of its DC. Within each scope an NQ
+        // piece uses an HQ ask only in the absence of any valid NQ ask.
+        return result.RecentSingles(hq ? true : null,now)
             .Where(x=>worlds.TryGetValue(x.WorldId,out var name) && name==x.World)
-            .OrderByDescending(x=>x.WorldId==home).ThenBy(x=>x.Price).ThenBy(x=>x.WorldId).FirstOrDefault();
+            .OrderByDescending(x=>x.WorldId==home).ThenByDescending(x=>x.Hq==hq)
+            .ThenBy(x=>x.Price).ThenBy(x=>x.WorldId).FirstOrDefault();
     }
 
     internal static SellerDecision OtherReference(SupplyPiece piece,uint home,int limit,MarketResult result,
@@ -124,7 +127,7 @@ internal static class VentureRewardPolicy
             result.FetchedAt<requested || now-result.FetchedAt>TimeSpan.FromMinutes(1) ||
             OtherAsk(result,piece.Id,home,piece.OtherHq,worlds,now) is not {} ask)
             return Keep("No fresh matching home or data center listing");
-        string detail=$"{ask.World} · {ask.Price:N0} gil";
+        string detail=(ask.Hq && !piece.OtherHq ? "HQ reference for NQ · " : "")+$"{ask.World} · {ask.Price:N0} gil";
         int price=SellerPricing.Adjust(ask.Price,rules,rules.MinimumPrices.GetValueOrDefault(piece.Id,1));
         if(ask.Price<=limit || price<=limit)return Keep(detail+" · at or below the sale threshold");
         return new(SellerStatus.Update,price,detail,"Home data center");
@@ -145,6 +148,12 @@ internal static class VentureRewardPolicy
         (current.SameDrop(original) || original.Verified && original.Bag>3 && current.Bag is >=0 and <=3 &&
             current.Id==original.Id && current.Receipt==(original.Receipt! with{Bag=current.Bag,Slot=current.Slot}));
 
+    // Only a live, unmelded single may stand in for an absent NQ listing.
+    // Unknown NQ materia is not evidence that no plain NQ offer exists.
+    internal static bool UseHqAsk(IEnumerable<SellerOffer> offers,bool hq)=>
+        !hq && !offers.Any(x=>!x.Hq && !x.Mannequin && (x.Materia=="" || !SellerMateria.Known(x.Materia))) &&
+        offers.Any(x=>x.Hq && !x.Mannequin && x.Materia=="" && x.Quantity==1 && x.Price is >0 and <=SellerPricing.MaxPrice);
+
     internal static SellerDecision Price(uint item,uint world,int ceiling,SellerComparison comparison,
         ISet<ulong> own,SellerSettings rules,DateTimeOffset now,bool outfit)=>
         Price(item,world,ceiling,comparison,own,rules,now,outfit,out _);
@@ -152,6 +161,25 @@ internal static class VentureRewardPolicy
     internal static SellerDecision Price(uint item,uint world,int ceiling,SellerComparison comparison,
         ISet<ulong> own,SellerSettings rules,DateTimeOffset now,bool outfit,out int? calculated,bool hq=false,bool other=false)
     {
+        var fallback=UseHqAsk(comparison.Offers,hq);
+        if(fallback)
+        {
+            calculated=null;
+            const string source="Live listings · HQ reference for NQ";
+            if(!rules.Enabled || ceiling<=0 || comparison.At>now ||
+                comparison.Offers.Any(x=>x.Quantity==0 || x.Price is <=0 or >SellerPricing.MaxPrice))
+                return new(SellerStatus.Skipped,null,"HQ reference unavailable",source);
+            var singles=comparison.Offers.Where(x=>x.Hq && !x.Mannequin && x.Materia=="" && x.Quantity==1).ToArray();
+            if(singles.Min(x=>x.Price)<=ceiling)
+                return new(SellerStatus.Skipped,null,"HQ reference at or below the ceiling",source);
+            // Price as an HQ comparison only. The editor, item receipt and
+            // confirmation still require the original NQ copy.
+            var offer=SellerPricing.Decide(item,world,true,0,comparison with{Offers=singles},own,rules,now);
+            calculated=offer.CanApply?offer.Price:null;
+            if(offer.CanApply && offer.Price<=ceiling)
+                return new(SellerStatus.Skipped,null,"Adjusted HQ reference at or below the ceiling",source);
+            return offer with{Source=source};
+        }
         if(other)
         {
             calculated=null;
@@ -210,6 +238,7 @@ internal static class VentureRewardPolicy
             result.Offers.Any(x=>x.Quantity==0 || x.Price is <=0 or >SellerPricing.MaxPrice))return ReferenceUse.None;
         else
         {
+            if(UseHqAsk(result.Offers,hq))return ReferenceUse.None;
             var comparable=result.Offers.Where(x=>(x.Hq==hq || outfit && rules.CombineLevelOneOutfitQuality) && !x.Mannequin).ToArray();
             if(comparable.Any(x=>!SellerMateria.Known(x.Materia)))return ReferenceUse.None;
             if(comparable.Any(x=>x.Materia==""))
@@ -246,6 +275,15 @@ internal static class VentureRewardPolicy
            item!=result.PlainItem || result.FetchedAt<requested || result.FetchedAt>now ||
            now-result.FetchedAt>TimeSpan.FromMinutes(1))return Keep("incomplete or stale search");
         var recent=result.RecentSingles(false,now).ToArray();
+        if(recent.Length==0 && result.RecentSingles(true,now)
+            .OrderByDescending(x=>x.WorldId==home).ThenBy(x=>x.Price).FirstOrDefault() is {} high)
+        {
+            string label=$"HQ reference for NQ · {high.World} · {high.Price:N0} gil";
+            int adjusted=SellerPricing.Adjust(high.Price,rules,rules.MinimumPrices.GetValueOrDefault(item,1));
+            // HQ can only set a listing price, never a WorldPrice for GC.
+            if(high.Price<=ceiling || adjusted<=ceiling)return Keep(label+" · at or below ceiling");
+            return new(SellerStatus.Update,adjusted,source+" · "+label,source);
+        }
         var local=recent.Where(x=>x.WorldId==home).MinBy(x=>x.Price);
         var cheapest=recent.Where(x=>x.WorldId!=home).MinBy(x=>x.Price);
         if(cheapest==null)return Keep("no recent matching listings on other worlds");

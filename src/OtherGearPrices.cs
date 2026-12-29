@@ -97,7 +97,7 @@ public sealed partial class Plugin
         {
             run.Stop=new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var token=run.Stop.Token;
-            run.Query=Task.Run(()=>marketSearch.GearListings(run.Dc,run.Worlds,items,hq,token),token);
+            run.Query=Task.Run(()=>marketSearch.GearListings(run.Dc,run.Worlds,items,hq,token,includeHqReference:true),token);
             return;
         }
         if(!run.Query.IsCompleted)return;
@@ -128,7 +128,8 @@ public sealed partial class Plugin
             }
             var expiry=DateTimeOffset.FromUnixTimeSeconds(ask.Reviewed).AddHours(1);
             var source=ask.WorldId==otherQuoteHome?"Home":run.Dc;
-            string text=$"{(hq?"HQ":"NQ")} · {source} · {run.Worlds[ask.WorldId]} · {ask.Price:N0} gil";
+            var quality=hq?"HQ":ask.Hq?"HQ reference for NQ":"NQ";
+            string text=$"{quality} · {source} · {run.Worlds[ask.WorldId]} · {ask.Price:N0} gil";
             otherQuotes[key]=new(ask,text,until<expiry?until:expiry);
             run.Priced++;
         }

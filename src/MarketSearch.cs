@@ -10,8 +10,8 @@ internal sealed record MarketResult(MarketListing[] Listings, string[] FailedReg
 {
     // Only populated for responses parsed with strict item and listing checks.
     internal uint PlainItem { get; init; }
-    internal IEnumerable<MarketListing> RecentSingles(bool hq,DateTimeOffset now)=>
-        Listings.Where(x=>x.WorldId!=0 && x.Hq==hq && x.Quantity==1 &&
+    internal IEnumerable<MarketListing> RecentSingles(bool? hq,DateTimeOffset now)=>
+        Listings.Where(x=>x.WorldId!=0 && (!hq.HasValue || x.Hq==hq.Value) && x.Quantity==1 &&
             x.Price is >0 and <=SellerPricing.MaxPrice && x.Reviewed>=now.AddHours(-1).ToUnixTimeSeconds() &&
             x.Reviewed<=now.ToUnixTimeSeconds());
 }
@@ -30,7 +30,15 @@ internal sealed class MarketSearch : IDisposable
     internal Task<MarketResult> Search(uint item, int region, int quality, CancellationToken token, bool force = false, uint world = 0, string worldName = "") =>
         SearchCore(item,region,quality,token,force,world,worldName,false);
 
-    internal Task<MarketResult> VentureListings(uint item,CancellationToken token)=>SellerListings(item,false,token);
+    internal async Task<MarketResult> VentureListings(uint item,CancellationToken token)
+    {
+        // The regional API caps each response. Keep all 100 NQ results and
+        // request HQ only after a complete search found no usable NQ price.
+        var normal=await SellerListings(item,false,token).ConfigureAwait(false);
+        if(normal.FailedRegions.Length!=0 || normal.RecentSingles(false,DateTimeOffset.UtcNow).Any())return normal;
+        token.ThrowIfCancellationRequested();
+        return await SellerListings(item,true,token).ConfigureAwait(false);
+    }
 
     internal Task<MarketResult> SellerListings(uint item,bool hq,CancellationToken token) =>
         item==0 ? throw new ArgumentOutOfRangeException(nameof(item)) : SearchCore(item,0,hq?2:1,token,true,0,"",true);
@@ -39,12 +47,14 @@ internal sealed class MarketSearch : IDisposable
     // current asks so an inexpensive DC page cannot hide a higher home offer.
     // These results never populate the ordinary regional or home-history caches.
     internal async Task<Dictionary<uint,MarketResult>> GearListings(string dc,IReadOnlyDictionary<uint,string> worlds,
-        uint[] ids,bool hq,CancellationToken token)
+        uint[] ids,bool hq,CancellationToken token,bool includeHqReference=false)
     {
         token.ThrowIfCancellationRequested();
         if(string.IsNullOrWhiteSpace(dc) || worlds.Count==0 || ids.Length is <1 or >20 || ids.Contains(0u))return [];
         var wanted=ids.Distinct().ToArray();
-        var path=$"{Uri.EscapeDataString(dc)}/{string.Join(",",wanted)}?entries=0&hq={(hq?"true":"false")}";
+        bool? quality=includeHqReference && !hq ? null : hq;
+        var path=$"{Uri.EscapeDataString(dc)}/{string.Join(",",wanted)}?entries=0"+
+            (quality.HasValue ? quality.Value ? "&hq=true" : "&hq=false" : "");
         try
         {
             using var response=await http.GetAsync("https://universalis.app/api/v2/"+path,token).ConfigureAwait(false);
@@ -67,7 +77,7 @@ internal sealed class MarketSearch : IDisposable
                    multi && !items.TryGetProperty(id.ToString(System.Globalization.CultureInfo.InvariantCulture),out entry))continue;
                 try
                 {
-                    if(GearResult(entry,id,hq,dc,worlds,now) is {} valid)results.Add(id,valid);
+                    if(GearResult(entry,id,quality,dc,worlds,now) is {} valid)results.Add(id,valid);
                 }
                 catch(Exception e) when(e is InvalidOperationException or FormatException or KeyNotFoundException)
                 {
@@ -87,7 +97,7 @@ internal sealed class MarketSearch : IDisposable
         (!entry.TryGetProperty("worldID",out var world) || world.ValueKind==JsonValueKind.Null) &&
         (!entry.TryGetProperty("regionName",out var region) || region.ValueKind==JsonValueKind.Null);
 
-    private static MarketResult? GearResult(JsonElement entry,uint item,bool hq,string dc,
+    private static MarketResult? GearResult(JsonElement entry,uint item,bool? quality,string dc,
         IReadOnlyDictionary<uint,string> worlds,DateTimeOffset now)
     {
         if(!GearScope(entry,dc) || entry.GetProperty("itemID").GetUInt32()!=item ||
@@ -102,7 +112,8 @@ internal sealed class MarketSearch : IDisposable
             if(world==0 || !worlds.TryGetValue(world,out var name) || string.IsNullOrWhiteSpace(name) ||
                row.TryGetProperty("worldName",out var supplied) && !string.Equals(supplied.GetString(),name,StringComparison.OrdinalIgnoreCase) ||
                row.TryGetProperty("itemID",out var suppliedItem) && suppliedItem.GetUInt32()!=item)return null;
-            if(row.GetProperty("hq").GetBoolean()!=hq || row.GetProperty("onMannequin").GetBoolean() ||
+            var hq=row.GetProperty("hq").GetBoolean();
+            if(quality.HasValue && hq!=quality.Value || row.GetProperty("onMannequin").GetBoolean() ||
                row.GetProperty("materia").GetArrayLength()!=0)continue;
             long price=row.GetProperty("pricePerUnit").GetInt64();
             int quantity=row.GetProperty("quantity").GetInt32();
@@ -112,7 +123,7 @@ internal sealed class MarketSearch : IDisposable
             rows.Add(new(dc,world,name,hq,price,quantity,retainer,reviewed));
         }
         var result=new MarketResult(rows.ToArray(),[],now){PlainItem=item};
-        return result with{Listings=result.RecentSingles(hq,now).OrderBy(r=>r.Price).ThenBy(r=>r.WorldId).ToArray()};
+        return result with{Listings=result.RecentSingles(quality,now).OrderBy(r=>r.Price).ThenBy(r=>r.WorldId).ToArray()};
     }
 
     private async Task<MarketResult> SearchCore(uint item,int region,int quality,CancellationToken token,
@@ -172,7 +183,8 @@ internal sealed class MarketSearch : IDisposable
         {
             try
             {
-                using var response = await http.GetAsync($"https://universalis.app/api/v2/{Uri.EscapeDataString(scope)}/{string.Join(",",ids)}?listings=10&entries={entries}",token).ConfigureAwait(false);
+                var qualityQuery=verifyHomeWorld?"&hq=false":"";
+                using var response = await http.GetAsync($"https://universalis.app/api/v2/{Uri.EscapeDataString(scope)}/{string.Join(",",ids)}?listings=10&entries={entries}{qualityQuery}",token).ConfigureAwait(false);
                 if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
                 {
                     var retry = response.Headers.RetryAfter?.Delta ?? response.Headers.RetryAfter?.Date-now ?? TimeSpan.FromMinutes(1);
@@ -204,6 +216,8 @@ internal sealed class MarketSearch : IDisposable
                     int within=0;
                     foreach (var sale in history.EnumerateArray())
                     {
+                        // This home quote can authorize a permanent GC turn-in.
+                        if(verifyHomeWorld && (!sale.TryGetProperty("hq",out var hq) || hq.ValueKind!=JsonValueKind.False))continue;
                         if(!sale.TryGetProperty("timestamp",out var ts) || !ts.TryGetInt64(out var at) ||
                             at<now.AddDays(-7).ToUnixTimeSeconds() || at>now.ToUnixTimeSeconds())continue;
                         within++;
@@ -217,6 +231,7 @@ internal sealed class MarketSearch : IDisposable
                     string world = "";
                     foreach (var row in listings.EnumerateArray())
                     {
+                        if(verifyHomeWorld && (!row.TryGetProperty("hq",out var hq) || hq.ValueKind!=JsonValueKind.False))continue;
                         if (row.TryGetProperty("onMannequin",out var m) && m.ValueKind==JsonValueKind.True) continue;
                         if (!row.TryGetProperty("pricePerUnit",out var px) || !px.TryGetInt64(out var price) || price<=0 || ask.HasValue && ask.Value<=price) continue;
                         ask = price;

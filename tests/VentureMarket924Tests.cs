@@ -35,9 +35,9 @@ internal static class VentureMarket924Tests
         using var client=new MarketSearch(server);
         var market=new VentureMarket();
         HttpResponseMessage Json(object body)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(body))};
-        object Quote(uint id,int ask=4900,uint world=home,int[]? sales=null)=>new{
-            itemID=id,worldID=world,worldName="Test",listings=new[]{new{pricePerUnit=ask}},
-            recentHistory=(sales??[4000,5000,6000]).Select(n=>new{timestamp=time,pricePerUnit=n})};
+        object Quote(uint id,int ask=4900,uint world=home,int[]? sales=null,bool hq=false)=>new{
+            itemID=id,worldID=world,worldName="Test",listings=new[]{new{pricePerUnit=ask,hq}},
+            recentHistory=(sales??[4000,5000,6000]).Select(n=>new{timestamp=time,pricePerUnit=n,hq})};
         SupplyPiece Gear(uint id,int slot=1)=>new(id,0,slot,"Home market price unverified",
             new(id,0,slot,time,true,"Test"),true){PriceCandidate=true};
         var first=Gear(101);
@@ -77,14 +77,16 @@ internal static class VentureMarket924Tests
             "unmarketable gear is independent, no expanded approval or changed receipt");
         server.Reply=_=>Json(new{items=new Dictionary<uint,object>{
             [101]=Quote(102),[102]=Quote(102,world:54),[103]=Quote(103,sales:[20,30]),
-            [104]=Quote(104,sales:[4900,5000,5001,6000]),[105]=Quote(105)}});
-        var partial=market.Begin(owner,home,[first,second,Gear(103),Gear(104),Gear(105),Gear(106)],now)!;
+            [104]=Quote(104,sales:[4900,5000,5001,6000]),[105]=Quote(105),[107]=Quote(107,hq:true)}});
+        var partial=market.Begin(owner,home,[first,second,Gear(103),Gear(104),Gear(105),Gear(106),Gear(107)],now)!;
         Test(market.Get(home,101)==null,"prior cheap quote invalidated before refresh");
         Poll(now);
         now=now.AddSeconds(3);
         Test(partial.Done && !partial.Includes(owner,home,first) && !partial.Includes(owner,home,second) &&
             !Live(Gear(103)).Automatic && !Live(Gear(104)).Automatic && Live(Gear(105)).Automatic &&
             !Live(Gear(106)).Automatic,"wrong item, world, insufficient sales, half-gil excess and missing quote");
+        Test(!Live(Gear(107)).Automatic && !partial.Includes(owner,home,Gear(107)),
+            "HQ-only home quotes cannot preapprove NQ gear for delivery");
         server.Reply=ids=>Json(new{worldID=home,items=ids.ToDictionary(id=>id,id=>Quote(id))});
         var pieces=Enumerable.Range(201,41).Select(i=>Gear((uint)i)).ToArray();
         var many=market.Begin(owner,home,pieces,now)!;

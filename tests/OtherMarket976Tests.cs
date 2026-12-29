@@ -76,6 +76,27 @@ internal static class OtherMarket976Tests
         try{market.GearListings("Dynamis",worlds,[101],false,new CancellationToken(true)).GetAwaiter().GetResult();}
         catch(OperationCanceledException){cancelled=true;}
         Check(cancelled && feed.Requests.Count==issued,"caller cancellation propagates without another request");
+        feed.Status=HttpStatusCode.OK;
+        feed.Body=JsonSerializer.Serialize(Item(101,ask with{hq=true},other));
+        var mixed=market.GearListings("Dynamis",worlds,[101],false,CancellationToken.None,includeHqReference:true)
+            .GetAwaiter().GetResult();
+        Check(!feed.Requests.Last().Query.Contains("hq=") &&
+            mixed[101].Listings is [{Hq:false,WorldId:2},{Hq:true,WorldId:1}],
+            "NQ gear lookup keeps both qualities intact for home and DC ranking");
+        feed.Body=JsonSerializer.Serialize(Item(101,ask with{hq=true}));
+        int start=feed.Requests.Count;
+        var venture=market.VentureListings(101,CancellationToken.None).GetAwaiter().GetResult();
+        int regions=MarketSearch.Regions.Length;
+        Check(feed.Requests.Count==start+2*regions &&
+            feed.Requests.Skip(start).Take(regions).All(x=>x.Query.Contains("hq=false")) &&
+            feed.Requests.Skip(start+regions).All(x=>x.Query.Contains("hq=true")) &&
+            venture.Listings.Length==regions && venture.Listings.All(x=>x.Hq && x.Price==50000),
+            "complete empty NQ search may retry with HQ");
+        feed.Status=HttpStatusCode.TooManyRequests;
+        start=feed.Requests.Count;
+        var failed=market.VentureListings(101,CancellationToken.None).GetAwaiter().GetResult();
+        Check(failed.FailedRegions.Length==regions && feed.Requests.Count==start+regions,
+            "failed NQ search never triggers an HQ fallback");
         Console.WriteLine($"PASS 976 other gear DC · {checks} scoped batch, identity and freshness checks");
     }
 }

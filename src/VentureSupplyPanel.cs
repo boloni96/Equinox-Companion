@@ -106,7 +106,7 @@ public sealed partial class Plugin
                 ManualArmoury=Toggle("Allow manual delivery of other Armoury Chest gear",s.ManualArmoury),
                 SaleLimit=Input("Marketable gear ceiling (gil)",s.SaleLimit,99999999)};
             MarketHelp("Zero protects all marketable gear. Home prices qualify for delivery when the lowest listing and the median of at least three recent sales are both at or below the ceiling.\n"+
-                "If the retainer cannot confirm a home price, cleanup can deliver a verified reward when the cheapest matching plain NQ listing on another world is below the ceiling. Where Is Cheap checks listings reviewed in the last hour. Conflicting or incomplete prices keep the item safe. Only a final Seller price above the ceiling can post.");
+                "If there is no NQ listing, an HQ listing can price an NQ sale. HQ prices never authorize GC delivery. If home prices are missing, Where Is Cheap checks listings reviewed in the last hour. A plain NQ listing below the ceiling can qualify for delivery. Only a final Seller price above the ceiling can post.");
             if(next.ListRewards && (!next.Enabled || PostingBlock(next)!=""))
                 ImGui.TextColored(SupplyOrange,!next.Enabled?"Enable Adaptive Venture management":PostingBlock(next));
             ImGui.TreePop();
@@ -888,7 +888,7 @@ public sealed partial class Plugin
             MarketHelp("Only this character’s verified venture gear, regardless of the displayed source.\n"+
                 (cfg.KeepAppearances?"Store first copies in the Armoire or Glamour Dresser. May use travel and glamour prisms. Missing appearances stay protected.\n":
                     "Keep first copy is off. Eligible first copies can be sold or delivered.\n")+
-                "Check home prices, compare uncertain or valuable gear at a retainer and post above the ceiling using Seller rules. Manual cleanup can post with auto-post off.\n"+
+                "Check home prices, compare uncertain or valuable gear at a retainer and post above the ceiling using Seller rules. If no NQ listing is available, an HQ price can be used for an NQ sale. Manual cleanup can post with auto-post off.\n"+
                 "With delivery enabled, turn in eligible gear. If home data is insufficient, a matching Where Is Cheap listing below the ceiling can qualify. Deliveries are permanent.\n"+
                 (cfg.Enabled && cfg.Buy?$"If a hand-in needs seal space, spend all available seals on Ventures. Keep {cfg.KeepSeals:N0} seals and respect batch and daily limits. Ordinary restocks buy below {cfg.Restock}h toward {cfg.Target}h.":"Venture purchases are disabled."));
             if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
@@ -989,7 +989,7 @@ public sealed partial class Plugin
                 if(ImGui.SmallButton(above?"Post":"Check & post"))
                     RequestVentures(person,[c],atBell:VisibleFollowAddon("RetainerList"),action:SupplyAction.Post,postOnly:p);
                 ImGui.EndDisabled();
-                MarketHelp(reason!=""?reason:"Check this reward at a retainer, then use Where Is Cheap if the home price is missing. List only if the final Seller price exceeds the ceiling. No Expert Delivery from this button.");
+                MarketHelp(reason!=""?reason:"Check the retainer first, then Where Is Cheap. If NQ is unavailable, use an HQ listing to price NQ gear. List only above the ceiling. No Expert Delivery from this button.");
             }
             SameLineIfFits(190);
             DrawItemRowIcon(p.Id);

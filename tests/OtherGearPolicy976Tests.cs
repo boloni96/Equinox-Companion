@@ -65,8 +65,8 @@ internal static class OtherGearPolicy976Tests
         var dc=Data(second,normal,cheapest);
         Check(Ask(dc)==cheapest && Price(hq,dc).Price==38999 && Price(nq,dc).Price==30999,
             "an NQ home listing cannot displace the cheapest matching HQ listing in the DC");
-        Check(!Price(nq,Data(cheapest)).CanApply && !Price(hq,Data(normal)).CanApply,
-            "no cross-quality fallback in either direction");
+        Check(Price(nq,Data(cheapest)).Price==38999 && !Price(hq,Data(normal)).CanApply,
+            "an HQ ask may price NQ gear, never the reverse");
         Check(!Price(hq,Data(local with{Price=limit},second)).CanApply &&
             !Price(hq,Data(second with{Price=limit+1})).CanApply &&
             Price(hq,Data(second with{Price=limit+2})).Price==limit+1 && !Price(hq,dc,0).CanApply,
@@ -101,8 +101,8 @@ internal static class OtherGearPolicy976Tests
         Check(Live(true).Price==56999 && Live(false).Price==30999,"the bell comparison uses the selected quality");
         var low=live with{Offers=[new(4,limit+1,true,1)]};
         Check(!Policy.Price(item,home,limit,low,new HashSet<ulong>(),rules,now,false,out var adjusted,true).CanApply &&
-            adjusted==limit && Plan(low,true)==Use.None && Plan(low,false)==Use.Listing,
-            "a low same-quality home comparison blocks fallback, an unmatched quality permits it");
+            adjusted==limit && Plan(low,true)==Use.None && Plan(low,false)==Use.None,
+            "a low home HQ reference cannot be bypassed by a DC price for either quality");
         Check(Plan(live with{Complete=false},true)==Use.None && Plan(live with{At=opened.AddSeconds(-1)},true)==Use.None,
             "partial or old bell responses cannot trigger a DC sale");
         rules.MinimumPrices[item]=50000;
