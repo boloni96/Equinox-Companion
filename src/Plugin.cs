@@ -358,6 +358,8 @@ public sealed partial class Plugin : IDalamudPlugin
         using(TimeStage("Travel: availability"))UpdateTravelAvailability(now);
         UpdateMaintenanceNotices(now);
         UpdateTeleportTicketPrompt(now);
+        if (activeShoppingList != null || shoppingInventoryOwner != 0)
+            ObserveSafely("Shopping: inventory", () => UpdateShoppingInventory(now));
         if(UpdateLoginBackupReminder(now))return;
         MeasureWork("Quest tools: update",()=>UpdateQuestTools(now));
         UpdateTravelPromptRecorder(now);
@@ -419,7 +421,6 @@ public sealed partial class Plugin : IDalamudPlugin
         if (faulted) return;
         perf = System.Diagnostics.Stopwatch.GetTimestamp();
         using(TimeStage("Submarines: AutoRetainer"))UpdateAutoRetainer(now);
-        using(TimeStage("Shopping: purchases"))ApplyShoppingPurchases();
         if(now>=nextFirstSlotCheck)ObserveSafely("FC workshop",()=>ObserveFirstWorkshop(now));
         using(TimeStage("Submarines: tour"))TickFleetTour(now);
         using(TimeStage("Submarines: vessel"))TickFleet(now);
@@ -1412,8 +1413,6 @@ public sealed partial class Plugin : IDalamudPlugin
         itemDeliveryClient.Dispose();
         DisposeEquinoxMarket();
         if (titleLoginProbe.Active) StopTitleLoginCheck("Login check stopped because Companion is unloading.");
-        MarketBoard.ItemPurchased -= RecordShoppingPurchase;
-        ApplyShoppingPurchases();
         DisposeMaintenanceNotices();
         CancelMarketShopping();
         catalogueQuests?.Dispose(); catalogueHair?.Dispose();

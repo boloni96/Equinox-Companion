@@ -1,6 +1,4 @@
-using System.Collections.Concurrent;
 using System.Numerics;
-using Dalamud.Game.Network.Structures;
 using Dalamud.Bindings.ImGui;
 namespace EquinoxCompanion;
 
@@ -21,9 +19,7 @@ public sealed partial class Plugin
     }
     private readonly List<ShoppingEntry> marketShoppingEntries = [];
     private readonly MarketShoppingBook shoppingBook = new();
-    // The receipt can arrive before the next framework update. Pin it to the selected list.
-    private volatile MarketShoppingList? activeShoppingList;
-    private readonly ConcurrentQueue<(MarketShoppingList List, uint ItemId, uint Quantity)> shoppingPurchases = new();
+    private MarketShoppingList? activeShoppingList;
     private bool marketShoppingMode;
     private string marketImportText = "", marketImportError = "";
     private CancellationTokenSource? marketShoppingCancellation;
@@ -81,9 +77,10 @@ public sealed partial class Plugin
     }
     private void OpenMarketShoppingRequirements(IEnumerable<MarketShoppingRequest> requirements, string name = "Transfer")
     {
+        UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
         shoppingBook.Add(name, requirements);
         CancelMarketSearch();
-        LoadSelectedShoppingList();
+        LoadSelectedShoppingList(captureStock: true);
         marketShoppingMode = true;
         marketPendingLookup = false;
         SaveShoppingBook();
@@ -94,7 +91,7 @@ public sealed partial class Plugin
         shoppingBook.Restore(config.MarketShoppingLists, config.MarketShoppingItems);
         LoadSelectedShoppingList();
     }
-    private void LoadSelectedShoppingList()
+    private void LoadSelectedShoppingList(bool captureStock = false)
     {
         CancelMarketShopping();
         activeShoppingList = shoppingBook.Active;
@@ -104,24 +101,14 @@ public sealed partial class Plugin
         marketShoppingCursor = 0;
         marketShoppingNext = default;
         marketShoppingExpand = false;
-    }
-    private void RecordShoppingPurchase(IMarketBoardPurchase purchase)
-    {
-        var itemId = purchase.CatalogId % 1_000_000;
-        if (itemId != 0 && purchase.ItemQuantity > 0 && activeShoppingList is {} list)
-            shoppingPurchases.Enqueue((list, itemId, purchase.ItemQuantity));
-    }
-    private void ApplyShoppingPurchases()
-    {
-        var changed = false;
-        while (shoppingPurchases.TryDequeue(out var purchase))
+        if (captureStock)
         {
-            var entry = ReferenceEquals(purchase.List, activeShoppingList)
-                ? marketShoppingEntries.FirstOrDefault(e => e.ItemId == purchase.ItemId) : null;
-            var name = entry?.Request.Name ?? SearchItemName(purchase.ItemId);
-            if (shoppingBook.Purchase(purchase.List, name, purchase.Quantity)) changed = true;
+            shoppingInventory.Reset();
+            UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
         }
-        if (!changed) return;
+    }
+    private void SyncShoppingQuantities()
+    {
         if (!ReferenceEquals(shoppingBook.Active, activeShoppingList)) LoadSelectedShoppingList();
         else if (activeShoppingList is {} current)
         {
@@ -140,7 +127,7 @@ public sealed partial class Plugin
     private void SaveMarketShopping()
     {
         if (shoppingBook.UpdateActive(marketShoppingEntries.Select(x => x.Request)))
-            LoadSelectedShoppingList();
+            LoadSelectedShoppingList(captureStock: true);
         SaveShoppingBook();
     }
     private void SaveShoppingBook()
@@ -177,7 +164,8 @@ public sealed partial class Plugin
         {
             ImGui.TextWrapped("Market board prices across NA, Europe, Japan and Oceania. Recorded listings may have changed or sold. Totals exclude tax; check your character's world access before travel.");
             ImGui.Separator();
-            ImGui.TextWrapped("Each import or shortage export creates a new list. Only the selected list checks prices and counts purchases. Completed lists disappear automatically.");
+            ImGui.TextWrapped("Each import or shortage export creates a new list. Only the selected list checks prices. Completed lists disappear automatically.");
+            ImGui.TextWrapped("New items from any source reduce Needed on the selected list, even with this window closed. Existing stock and moves between bags, equipped gear and the Armoury Chest don’t count. Using an item won’t raise Needed.");
             ImGui.TextWrapped("Click a column header to sort, click again to reverse, and click a third time to restore the original order. Price sorting includes worlds with partial stock.");
             ImGui.TextWrapped("Shopping lists check one item at a time while open. Large lists take longer than the selected refresh interval. Up to 100 listings are returned per queried world/region.");
             ImGui.TextWrapped("Compare total spend and price per item: buying extra can lower the unit price but cost more overall. Whole stacks only; estimates are not a guaranteed lowest-cost combination.");
@@ -270,8 +258,9 @@ public sealed partial class Plugin
                     var selected = ReferenceEquals(option, list);
                     if (ImGui.Selectable($"{option.Name} · {option.Items.Count(x => x.Quantity > 0)} left", selected) && !selected)
                     {
+                        UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
                         shoppingBook.Select(option);
-                        LoadSelectedShoppingList();
+                        LoadSelectedShoppingList(captureStock: true);
                         SaveShoppingBook();
                         break;
                     }

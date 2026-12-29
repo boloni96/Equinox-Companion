@@ -62,7 +62,7 @@ internal sealed class MarketShoppingBook
         lists.Insert(0, list);
     }
 
-    // A purchase can be processed after the player has switched lists.
+    // Credit the list that owned this batch, even if completing it changes Active.
     internal bool Purchase(MarketShoppingList list, string itemName, uint quantity)
     {
         if (quantity == 0) return false;
@@ -90,5 +90,57 @@ internal sealed class MarketShoppingBook
         }
         active.Items = items;
         return false;
+    }
+}
+
+// Compare complete totals across all carried slots. A move, sort or stack split
+// leaves the total unchanged. A decrease only lowers the baseline for next time.
+internal sealed class MarketInventoryTracker
+{
+    private Dictionary<uint, int> previous = new(640), current = new(640);
+    private MarketShoppingList? watching;
+    private ulong owner;
+
+    internal void Reset()
+    {
+        previous.Clear();
+        current.Clear();
+        watching = null;
+        owner = 0;
+    }
+
+    internal void Begin() => current.Clear();
+
+    internal void Add(uint itemId, int quantity)
+    {
+        if (itemId != 0 && quantity > 0)
+            current[itemId] = current.GetValueOrDefault(itemId) + quantity;
+    }
+
+    internal bool Finish(ulong character, MarketShoppingBook book, Func<uint, string> name)
+    {
+        if (character == 0 || book.Active is not { } list)
+        {
+            Reset();
+            return false;
+        }
+
+        bool changed = false;
+        if (owner == character && ReferenceEquals(watching, list))
+        {
+            foreach (var (id, total) in current)
+            {
+                int gained = total - previous.GetValueOrDefault(id);
+                if (gained <= 0 || !book.Purchase(list, name(id), (uint)gained)) continue;
+                changed = true;
+                if (!ReferenceEquals(list, book.Active)) break;
+            }
+        }
+
+        // The next list inherits the final stock level, never the gains in this batch.
+        (previous, current) = (current, previous);
+        watching = book.Active;
+        owner = character;
+        return changed;
     }
 }
