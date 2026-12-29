@@ -61,7 +61,16 @@ public sealed partial class Plugin
     {
         shoppingPollAt = default;
         marketWindow.IsOpen = true; minimizedLaunchers.Remove("Where is it cheapest?");
-        if(string.IsNullOrWhiteSpace(query)) return;
+        if(string.IsNullOrWhiteSpace(query))
+        {
+            if (activeShoppingList != null || ShoppingPaired)
+            {
+                marketShoppingMode = true;
+                marketPendingLookup = false;
+                CancelMarketSearch();
+            }
+            return;
+        }
         marketShoppingMode = false; CancelMarketShopping();
         marketExactId = 0; marketQuery = query.Trim().Trim('"'); marketPendingLookup = true;
         CancelMarketSearch(); marketResult = null; marketSelectedId = 0; marketMatches = [];
@@ -145,9 +154,9 @@ public sealed partial class Plugin
     {
         BuildMarketItemIndex();
         PumpMarketSources();
-        DrawShoppingDestination();
         DrawMarketShoppingToolbar();
         if(marketShoppingMode) { DrawMarketShopping(); return; }
+        DrawShoppingDestination();
         if(marketIndexReady && marketPendingLookup) FindMarketItem();
         if(marketTask?.IsCompleted == true)
         {

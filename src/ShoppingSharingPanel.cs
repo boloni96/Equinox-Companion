@@ -6,6 +6,7 @@ public sealed partial class Plugin
 {
     private sealed record ShoppingFlight(ShoppingRequest Batch, Task<ShoppingExchange> Task);
     private ShoppingFlight? shoppingFlight;
+    private MarketShoppingList? newSharedShoppingList;
     private MarketShoppingState shoppingState = new();
     private string shoppingScope = "", shoppingSyncError = "";
     private DateTimeOffset shoppingPollAt, shoppingRetryAfter, shoppingLastSync;
@@ -19,6 +20,7 @@ public sealed partial class Plugin
         shoppingLastSync = shoppingPollAt = shoppingRetryAfter = default;
         shoppingSyncError = "";
         shoppingScope = ShoppingScope;
+        newSharedShoppingList = null;
         var saved = config.ShoppingByPairing ??= [];
         var changed = false;
         if (!saved.TryGetValue(shoppingScope, out var state))
@@ -76,10 +78,14 @@ public sealed partial class Plugin
             shoppingPollAt = now.AddSeconds(marketWindow.IsOpen ? 5 : 30);
             if (reply.Lists != null)
             {
-                // A newly discovered list can be viewed by a second client
-                // without silently spending that client's inventory gains.
-                if (activeShoppingList == null && shoppingBook.Active != null)
-                    shoppingState.CountInventory = false;
+                // A new request should be easy to find, but it must never
+                // redirect a shopper's existing selection while they collect.
+                var newest = shoppingBook.NewestShared;
+                if (activeShoppingList == null && newest != null) shoppingState.CountInventory = false;
+                else if (newest != null) newSharedShoppingList = newest;
+                if (newSharedShoppingList == shoppingBook.Active ||
+                    (newSharedShoppingList != null && !shoppingBook.Lists.Contains(newSharedShoppingList)))
+                    newSharedShoppingList = null;
                 SyncShoppingQuantities(fromJournal: true);
             }
         }
@@ -91,33 +97,53 @@ public sealed partial class Plugin
         shoppingFlight = new(batch, Task.Run(() => sync.ShareShoppingLists(key, batch)));
     }
 
+    private void DrawShoppingCounter()
+    {
+        bool enabled = shoppingState.CountInventory;
+        if (ImGui.Checkbox("Count my items", ref enabled))
+        {
+            UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
+            shoppingState.CountInventory = enabled;
+            shoppingInventory.Reset();
+            UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
+            SaveShoppingBook();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Reduce Needed as this client receives items.\nTurn off before accepting items another client already counted.");
+    }
+
     private void DrawShoppingSharing()
     {
-        if (activeShoppingList != null)
-        {
-            bool enabled = shoppingState.CountInventory;
-            if (ImGui.Checkbox("Count my items", ref enabled))
-            {
-                UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
-                shoppingState.CountInventory = enabled;
-                shoppingInventory.Reset();
-                UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
-                SaveShoppingBook();
-            }
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Count items received on this client toward the selected list.\nTurn this off before accepting a handoff that another client already counted.");
-            ImGui.SameLine();
-        }
+        ImGui.SameLine();
         if (!ShoppingPaired)
         {
-            ImGui.TextDisabled(shoppingScope == "local" ? "Local lists" : "Sync off · saved locally");
+            ImGui.TextDisabled(shoppingScope == "local" ? "Local" : "Sync off");
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Pair with Journal and enable sync to share your lists.");
             return;
         }
-        if (ImGui.SmallButton("Sync now")) shoppingPollAt = shoppingRetryAfter = default;
+        string label = shoppingSyncError.Length != 0 ? "Retry sync" : shoppingBook.PendingCount > 0
+            ? $"Sync ({shoppingBook.PendingCount})" : shoppingLastSync == default ? "Syncing…" : "Sync now";
+        if (ImGui.SmallButton(label + "###ShoppingSync")) shoppingPollAt = shoppingRetryAfter = default;
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip((shoppingSyncError.Length > 0 ? shoppingSyncError + " · saved locally" :
+                shoppingLastSync == default ? "Checking for shared lists" :
+                $"Paired with Journal · synced at {shoppingLastSync.LocalDateTime:HH:mm:ss}") + "\nClick to sync now.");
+    }
+
+    private void DrawNewSharedList()
+    {
+        if (newSharedShoppingList is not { } list || list == activeShoppingList) return;
+        if (ImGui.SmallButton($"Open new list · {list.Name}##SharedShopping")) SelectShoppingList(list);
         ImGui.SameLine();
-        string status = shoppingSyncError.Length != 0 ? shoppingSyncError + " · saved locally" :
-            shoppingBook.PendingCount > 0 ? $"Paired · {shoppingBook.PendingCount} pending" :
-            shoppingLastSync == default ? "Checking paired lists…" : $"Paired · synced {shoppingLastSync.LocalDateTime:HH:mm:ss}";
-        ImGui.TextWrapped(status);
+        if (ImGui.SmallButton("X##DismissShopping")) newSharedShoppingList = null;
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Dismiss this notice. The list stays in the menu.");
+    }
+
+    private void SelectShoppingList(MarketShoppingList list)
+    {
+        UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
+        shoppingBook.Select(list);
+        LoadSelectedShoppingList(captureStock: true);
+        SaveShoppingBook();
     }
 }

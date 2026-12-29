@@ -20,10 +20,12 @@ internal sealed partial class MarketShoppingBook
     private readonly List<ShoppingChange> pending = [];
     private long revision = -1;
     internal int PendingCount => pending.Count;
+    internal MarketShoppingList? NewestShared { get; private set; }
 
     internal void Connect(MarketShoppingState state, string installationId)
     {
         revision = -1; // Always read the full Journal once, including after a restart.
+        NewestShared = null;
         pending.Clear();
         pending.AddRange(state.Pending ?? []);
         Restore(state.Lists, null);
@@ -101,13 +103,19 @@ internal sealed partial class MarketShoppingBook
             local.Items = updated.Items;
             ordered.Add(local);
         }
+        bool firstDelivery = lists.Count == 0;
         lists.Clear();
         lists.AddRange(ordered);
+        NewestShared = null;
+        // Journal returns lists in creation order. Highlight the last new
+        // one, leaving an existing local selection untouched.
         foreach (var added in incoming.Values)
         {
             added.Name = UniqueName(added.Name);
             lists.Add(added);
+            NewestShared = added;
         }
+        if (firstDelivery && NewestShared != null) Select(NewestShared);
         revision = reply.Revision;
         pending.RemoveRange(0, sent.Changes.Length);
         return true;

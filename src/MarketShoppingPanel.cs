@@ -20,7 +20,7 @@ public sealed partial class Plugin
     private readonly List<ShoppingEntry> marketShoppingEntries = [];
     private readonly MarketShoppingBook shoppingBook = new();
     private MarketShoppingList? activeShoppingList;
-    private bool marketShoppingMode;
+    private bool marketShoppingMode, shoppingShowFilters, shoppingShowDone, shoppingConfirmDelete;
     private string marketImportText = "", marketImportError = "";
     private CancellationTokenSource? marketShoppingCancellation;
     private Task<MarketResult>? marketShoppingTask;
@@ -90,7 +90,9 @@ public sealed partial class Plugin
     private void LoadSelectedShoppingList(bool captureStock = false)
     {
         CancelMarketShopping();
+        shoppingConfirmDelete = false;
         activeShoppingList = shoppingBook.Active;
+        if (newSharedShoppingList == activeShoppingList) newSharedShoppingList = null;
         marketShoppingEntries.Clear();
         if (activeShoppingList is {} list)
             marketShoppingEntries.AddRange(list.Items.Select(x => new ShoppingEntry(x)));
@@ -149,15 +151,29 @@ public sealed partial class Plugin
     }
     private void DrawMarketShoppingToolbar()
     {
-        if(ImGui.Button("Import Artisan list")) { marketImportError = ""; ImGui.OpenPopup("Import shopping list"); }
+        DrawNewShoppingListButton();
         ImGui.SameLine();
-        if(ImGui.Button(marketShoppingMode ? "Single item search" : $"Shopping lists ({shoppingBook.Lists.Count})"))
+        if(ImGui.SmallButton(marketShoppingMode ? "Item search" : $"Lists ({shoppingBook.Lists.Count})"))
         {
             marketShoppingMode = !marketShoppingMode;
-            if(marketShoppingMode) CancelMarketSearch(); else CancelMarketShopping();
+            if(marketShoppingMode) { shoppingPollAt = default; CancelMarketSearch(); }
+            else CancelMarketShopping();
         }
         ImGui.SameLine();
-        if(ImGui.Button("Help")) ImGui.OpenPopup("MarketHelp");
+        if(ImGui.SmallButton("Import")) { marketImportError = ""; ImGui.OpenPopup("Import shopping list"); }
+        if(ImGui.IsItemHovered()) ImGui.SetTooltip("Import an Artisan list");
+        if (marketShoppingMode)
+        {
+            ImGui.SameLine();
+            var filtered = marketWorld != 0 || marketRegion != 0 || marketQuality != 0;
+            if (ImGui.SmallButton(shoppingShowFilters ? "Hide filters" : filtered ? "Filters *" : "Filters"))
+                shoppingShowFilters = !shoppingShowFilters;
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Prices, quality, refresh interval and travel destination");
+        }
+        ImGui.SameLine();
+        if(ImGui.SmallButton("?##MarketHelp")) ImGui.OpenPopup("MarketHelp");
+        if(ImGui.IsItemHovered()) ImGui.SetTooltip("Shopping help");
+        if (marketShoppingMode) DrawShoppingSharing();
         ImGui.SetNextWindowSize(new Vector2(460, 0), ImGuiCond.Always);
         if(ImGui.BeginPopup("MarketHelp"))
         {
@@ -247,11 +263,18 @@ public sealed partial class Plugin
     }
     private void DrawMarketShopping()
     {
-        if(DrawMarketFilters()) ResetMarketShoppingResults();
-        DrawShoppingSharing();
+        if (shoppingShowFilters)
+        {
+            DrawShoppingDestination();
+            if (DrawMarketFilters()) ResetMarketShoppingResults();
+        }
+        else if (shoppingTravel != null && ImGui.SmallButton("Stop travel")) StopShoppingTrip();
+        DrawNewSharedList();
         if (activeShoppingList is {} list)
         {
-            ImGui.SetNextItemWidth(-1);
+            var controls = ImGui.GetFrameHeight() + ImGui.CalcTextSize("Count my items").X +
+                ButtonWidth("More…") + ImGui.GetStyle().ItemSpacing.X * 4;
+            ImGui.SetNextItemWidth(Math.Max(100, ImGui.GetContentRegionAvail().X - controls));
             if (ImGui.BeginCombo("##ShoppingLists", $"{list.Name} · {list.Items.Count(x => x.Quantity > 0)} left"))
             {
                 foreach (var option in shoppingBook.Lists)
@@ -259,58 +282,34 @@ public sealed partial class Plugin
                     var selected = ReferenceEquals(option, list);
                     if (ImGui.Selectable($"{option.Name} · {option.Items.Count(x => x.Quantity > 0)} left", selected) && !selected)
                     {
-                        UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
-                        shoppingBook.Select(option);
-                        LoadSelectedShoppingList(captureStock: true);
-                        SaveShoppingBook();
+                        SelectShoppingList(option);
                         break;
                     }
                     if (selected) ImGui.SetItemDefaultFocus();
                 }
                 ImGui.EndCombo();
             }
-        }
-        PumpMarketShopping();
-        if(ImGui.Button("Expand all")) marketShoppingExpand = true;
-        ImGui.SameLine(); if(ImGui.Button("Collapse all")) marketShoppingExpand = false;
-        ImGui.SameLine(); if(ImGui.Button("Refresh list")) foreach(var entry in marketShoppingEntries) entry.Due = default;
-        if (activeShoppingList is {} current)
-        {
-            ImGui.PushID(current.Id);
             ImGui.SameLine();
-            if (ImGui.Button("Delete list…")) ImGui.OpenPopup("Delete shopping list");
-            if (ImGui.BeginPopup("Delete shopping list"))
+            DrawShoppingCounter();
+            if (activeShoppingList is {} current)
             {
-                ImGui.TextUnformatted($"Delete {current.Name}?");
-                if (shoppingScope != "local") ImGui.TextWrapped("This deletes the list for all paired clients when synced.");
-                if (ImGui.Button("Delete list"))
-                {
-                    marketShoppingEntries.Clear();
-                    SaveMarketShopping();
-                    ImGui.CloseCurrentPopup();
-                }
                 ImGui.SameLine();
-                if (ImGui.Button("Cancel")) ImGui.CloseCurrentPopup();
-                ImGui.EndPopup();
+                DrawShoppingListActions(current);
             }
-            ImGui.PopID();
         }
-        else ImGui.TextWrapped("Import an Artisan list or send missing items from Organizer to start.");
-        if(marketTravelStatus.Length > 0) ImGui.TextWrapped(marketTravelStatus);
+        else ImGui.TextDisabled(shoppingFlight != null ? "Checking paired lists…" : "Create a list or import missing items.");
+        PumpMarketShopping();
+        if (marketTravelStatus.Length > 0 && (shoppingTravel != null || shoppingShowFilters ||
+            !(marketTravelStatus.StartsWith("Arrived at ") || marketTravelStatus.StartsWith("Already at "))))
+            ImGui.TextWrapped(marketTravelStatus);
         if(ImGui.BeginChild("ShoppingItems", new Vector2(0, 0), false))
         {
             for(var i = 0; i < marketShoppingEntries.Count; i++)
             {
-                var entry = marketShoppingEntries[i]; ImGui.PushID(entry.Request.Name);
-                var best = entry.Plans.FirstOrDefault(x => x.Complete);
-                var summary = entry.Request.Quantity == 0 ? " · Complete" : best is not null ? $" · est. {best.Cost:N0} gil · {best.World}" : entry.Plans.Length > 0 ? " · partial stock" : " · " + entry.Status;
-                if(entry.ItemId != 0) summary = " · " + MarketSourceLabel(entry.ItemId) + summary;
-                if(marketShoppingExpand is {} expanded) ImGui.SetNextItemOpen(expanded, ImGuiCond.Always);
-                var open = ImGui.TreeNodeEx("##ShoppingItem", ImGuiTreeNodeFlags.None);
-                if(ImGui.IsItemHovered()) ImGui.SetTooltip("Expand or collapse item details");
-                ImGui.SameLine(); ImGui.TextUnformatted($"{entry.Request.Quantity:N0} × {entry.Request.Name}{summary}");
-                CopyTextOnClick(entry.Request.Name);ItemRightClick(entry.ItemId);
-                if(open)
+                var entry = marketShoppingEntries[i];
+                if (entry.Request.Quantity == 0 && !shoppingShowDone) continue;
+                ImGui.PushID(entry.Request.Name);
+                if(DrawShoppingRow(entry))
                 {
                     var quantity = entry.Request.Quantity; ImGui.SetNextItemWidth(140);
                     if(ImGui.InputInt("Needed", ref quantity) && quantity is > 0 and <= MarketShopping.MaxQuantity)
