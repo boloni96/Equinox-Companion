@@ -13,6 +13,14 @@ internal static class MarketShopping
 {
     internal const int MaxItems = 100, MaxQuantity = 1_000_000;
     private static readonly Regex Line = new(@"^\s*([0-9]+(?:,[0-9]{3})*)\s*[x×]\s*(\S.*?)\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // Shopping always uses net shortages. GatherBuddy's absolute targets include stock already owned.
+    internal static MarketShoppingRequest[] MissingMaterials(PreparationPlan plan, Func<uint, bool>? canGather = null)
+    {
+        var missing = RetainerRetrieval.Combine(plan.Missing.Where(e => e.Quantity > 0));
+        return missing.Where(e => canGather == null || !canGather(e.ItemId))
+            .Select(e => new MarketShoppingRequest(e.Name, e.Quantity)).ToArray();
+    }
+
     // Updating a shortage twice must not double the purchase quantity.
     // Keep unrelated shopping entries; the latest shortage replaces a matching quantity.
     internal static MarketShoppingRequest[] WithRequirements(IEnumerable<MarketShoppingRequest> existing,IEnumerable<MarketShoppingRequest> requirements)

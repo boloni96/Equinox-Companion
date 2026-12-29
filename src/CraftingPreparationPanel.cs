@@ -58,9 +58,7 @@ public sealed partial class Plugin
         if(ImGui.Button("Withdraw allocated stock"))RetrievalTry(()=>WithdrawPreparation(p.Withdraw));
         ImGui.SameLine();if(ImGui.Button("Prepare Artisan list…"))PrepareRetrievalArtisanExport();
         ImGui.SameLine();if(ImGui.Button("Copy missing ingredients"))ImGui.SetClipboardText(string.Join('\n',p.Missing.Select(e=>$"{e.Quantity} x {e.Name}")));
-        ImGui.BeginDisabled(p.Missing.Length==0);
-        if(ImGui.Button("Where Is Cheap · missing ingredients"))RetrievalTry(()=>{RefreshPreparation();if(craftingPreparation is {} current)OpenMissingMaterialShopping(current);});
-        ImGui.EndDisabled();if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("Send missing raw materials and quantities. Updates matching items; keeps other shopping entries.");
+        DrawMaterialShoppingButtons(p, workshop:false);
         ImGui.EndDisabled();DrawRetrievalArtisanExport();
         ImGui.TextDisabled($"{p.Steps.Length} recipes to craft · {p.Withdraw.Length} items to withdraw · {p.Missing.Length} ingredient shortages");
         if(!ImGui.BeginTable("Preparation", 6, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX, new Vector2(0,Math.Max(100,ImGui.GetContentRegionAvail().Y))))return;

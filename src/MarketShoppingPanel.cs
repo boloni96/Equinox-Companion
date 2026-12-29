@@ -18,6 +18,10 @@ public sealed partial class Plugin
         internal int Failures;
     }
     private readonly List<ShoppingEntry> marketShoppingEntries = [];
+    // Share the actual rows with the saved list so purchases and quantity edits remain in sync.
+    private sealed record MaterialShoppingView(bool NonGatherableOnly, List<ShoppingEntry> Entries);
+    private MaterialShoppingView? marketMaterialView;
+    private List<ShoppingEntry> VisibleShoppingEntries => marketMaterialView?.Entries ?? marketShoppingEntries;
     private readonly ConcurrentQueue<(uint ItemId, uint Quantity)> shoppingPurchases = new();
     private bool marketShoppingMode;
     private string marketImportText = "", marketImportError = "";
@@ -27,16 +31,56 @@ public sealed partial class Plugin
     private DateTimeOffset marketShoppingNext;
     private int marketShoppingCursor;
     private bool? marketShoppingExpand;
-    private void OpenMissingMaterialShopping(PreparationPlan plan)
+    private void DrawMaterialShoppingButtons(PreparationPlan? plan, bool workshop)
     {
-        var missing=plan.Missing.Where(e=>e.Quantity>0).Select(e=>new MarketShoppingRequest(e.Name,e.Quantity)).ToArray();
-        if(missing.Length==0)throw new InvalidOperationException("No missing raw materials in this review.");
+        ImGui.TextUnformatted("Where Is Cheap");
+        var empty = plan == null || plan.Missing.Length == 0;
+        ImGui.BeginDisabled(empty);
+        DrawChoice("All missing", false);
+        DrawChoice("Non-gatherable only", true);
+        ImGui.EndDisabled();
+
+        void DrawChoice(string label, bool nonGatherableOnly)
+        {
+            if (!workshop) SameLineIfFits(ButtonWidth(label));
+            if (ImGui.Button(label, workshop ? new Vector2(-1, 0) : Vector2.Zero))
+            {
+                RetrievalTry(() => ShopMissingMaterials(workshop, nonGatherableOnly));
+                if (workshop) ImGui.CloseCurrentPopup();
+            }
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(plan == null ? "Waiting for material data." :
+                    empty ? "No raw materials are missing." :
+                    (nonGatherableOnly ? "Check missing materials GatherBuddy cannot gather. Uses game data when GatherBuddy is unavailable."
+                        : "Check every raw material still missing, including gatherable items.") +
+                    "\nUpdates matching quantities and keeps other shopping entries.");
+        }
+    }
+    private void ShopMissingMaterials(bool workshop, bool nonGatherableOnly)
+    {
+        if (workshop) PrepareWorkshopMaterials();
+        else RefreshPreparation();
+        var plan = workshop ? workshopPreparation : craftingPreparation;
+        if (plan == null || retrievalCatalog == null) return;
+        var missing = MarketShopping.MissingMaterials(plan,
+            nonGatherableOnly ? WorkshopGatherCheck(GatherBuddyLoaded()) : null);
+        if (missing.Length == 0)
+        {
+            var message = plan.Missing.Length == 0 ? "No raw materials are missing." :
+                "All missing materials are gatherable. Shopping list unchanged.";
+            if (workshop) workshopStatus = message;
+            else craftingPreparationError = message;
+            return;
+        }
         OpenMarketShoppingRequirements(missing);
+        var names = missing.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        marketMaterialView = new(nonGatherableOnly, marketShoppingEntries.Where(e => names.Contains(e.Request.Name)).ToList());
+        if (workshop) workshopStatus = $"Sent {missing.Length} missing material types to Where Is Cheap.";
     }
     private void OpenMarketShoppingRequirements(IEnumerable<MarketShoppingRequest> requirements)
     {
         var items=MarketShopping.WithRequirements(marketShoppingEntries.Select(e=>e.Request),requirements);
-        CancelMarketSearch();CancelMarketShopping();marketShoppingEntries.Clear();
+        CancelMarketSearch();CancelMarketShopping();marketMaterialView=null;marketShoppingEntries.Clear();
         marketShoppingEntries.AddRange(items.Select(e=>new ShoppingEntry(e)));
         marketShoppingCursor=0;marketShoppingNext=default;marketShoppingMode=true;marketShoppingExpand=false;
         marketPendingLookup=false;SaveMarketShopping();OpenMarketSearch("");
@@ -121,7 +165,7 @@ public sealed partial class Plugin
                 if(imported.Errors.Length > 0) marketImportError = string.Join("\n", imported.Errors.Take(5));
                 else
                 {
-                    CancelMarketSearch(); CancelMarketShopping(); marketShoppingEntries.Clear();
+                    CancelMarketSearch(); CancelMarketShopping(); marketMaterialView = null; marketShoppingEntries.Clear();
                     marketShoppingEntries.AddRange(imported.Items.Select(x => new ShoppingEntry(x)));
                     marketShoppingCursor = 0; marketShoppingMode = true; marketShoppingExpand = false;
                     SaveMarketShopping(); ImGui.CloseCurrentPopup();
@@ -157,7 +201,8 @@ public sealed partial class Plugin
             marketShoppingCancellation?.Dispose(); marketShoppingCancellation = null;
         }
         if(!marketIndexReady) return;
-        foreach(var entry in marketShoppingEntries.Where(x => !x.Resolved))
+        var visible = VisibleShoppingEntries;
+        foreach(var entry in visible.Where(x => !x.Resolved))
         {
             entry.Resolved = true;
             if(!marketItemNames.TryGetValue(entry.Request.Name, out var id))
@@ -167,10 +212,10 @@ public sealed partial class Plugin
             entry.Status = marketableIds.Contains(id) ? "Queued…" : "Not marketable · see sources below.";
         }
         if(marketShoppingTask is not null || now < marketShoppingNext) return;
-        for(var scanned = 0; scanned < marketShoppingEntries.Count; scanned++)
+        for(var scanned = 0; scanned < visible.Count; scanned++)
         {
-            marketShoppingCursor %= marketShoppingEntries.Count;
-            var entry = marketShoppingEntries[marketShoppingCursor++];
+            marketShoppingCursor %= visible.Count;
+            var entry = visible[marketShoppingCursor++];
             if(entry.Request.Quantity == 0 || entry.ItemId == 0 || !marketableIds.Contains(entry.ItemId) || now < entry.Due) continue;
             var selected = marketWorlds?.FirstOrDefault(w => w.Id == marketWorld) ?? default;
             var id = entry.ItemId; var region = marketWorld == 0 ? marketRegion : selected.Region;
@@ -185,24 +230,35 @@ public sealed partial class Plugin
     private void DrawMarketShopping()
     {
         if(DrawMarketFilters()) ResetMarketShoppingResults();
+        if (marketMaterialView is {} view)
+        {
+            ImGui.TextUnformatted((view.NonGatherableOnly ? "Non-gatherable only" : "All missing") +
+                $" · {view.Entries.Count} of {marketShoppingEntries.Count} items");
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Show full list")) { marketMaterialView = null; marketShoppingCursor = 0; }
+        }
+        var visible = VisibleShoppingEntries;
         PumpMarketShopping();
         if(ImGui.Button("Expand all")) marketShoppingExpand = true;
         ImGui.SameLine(); if(ImGui.Button("Collapse all")) marketShoppingExpand = false;
-        ImGui.SameLine(); if(ImGui.Button("Refresh list")) foreach(var entry in marketShoppingEntries) entry.Due = default;
-        ImGui.SameLine(); ImGui.BeginDisabled(marketShoppingEntries.Count == 0);
-        if(ImGui.Button("Reset list"))
+        ImGui.SameLine(); if(ImGui.Button("Refresh list")) foreach(var entry in visible) entry.Due = default;
+        ImGui.SameLine(); ImGui.BeginDisabled(visible.Count == 0);
+        if(ImGui.Button(marketMaterialView == null ? "Reset list" : "Reset shown"))
         {
-            CancelMarketShopping(); marketShoppingEntries.Clear(); marketShoppingCursor = 0;
+            CancelMarketShopping(); marketShoppingCursor = 0;
+            if (marketMaterialView != null) marketShoppingEntries.RemoveAll(visible.Contains);
+            visible.Clear();
             marketImportText = ""; marketImportError = ""; SaveMarketShopping();
         }
         ImGui.EndDisabled();
         if(marketShoppingEntries.Count == 0) ImGui.TextWrapped("Import your remaining ingredients from Artisan to start.");
+        else if(visible.Count == 0) ImGui.TextWrapped("No items left in this selection. Show the full list to see your other items.");
         if(marketTravelStatus.Length > 0) ImGui.TextWrapped(marketTravelStatus);
         if(ImGui.BeginChild("ShoppingItems", new Vector2(0, 0), false))
         {
-            for(var i = 0; i < marketShoppingEntries.Count; i++)
+            for(var i = 0; i < visible.Count; i++)
             {
-                var entry = marketShoppingEntries[i]; ImGui.PushID(i);
+                var entry = visible[i]; ImGui.PushID(entry.Request.Name);
                 var best = entry.Plans.FirstOrDefault(x => x.Complete);
                 var summary = entry.Request.Quantity == 0 ? " · Complete" : best is not null ? $" · est. {best.Cost:N0} gil · {best.World}" : entry.Plans.Length > 0 ? " · partial stock" : " · " + entry.Status;
                 if(entry.ItemId != 0) summary = " · " + MarketSourceLabel(entry.ItemId) + summary;
@@ -230,7 +286,8 @@ public sealed partial class Plugin
                     if(remove)
                     {
                         if(ReferenceEquals(marketShoppingActive, entry)) CancelMarketShopping();
-                        marketShoppingEntries.RemoveAt(i); SaveMarketShopping(); ImGui.PopID(); break;
+                        marketMaterialView?.Entries.RemoveAt(i);
+                        marketShoppingEntries.Remove(entry); SaveMarketShopping(); ImGui.PopID(); break;
                     }
                 }
                 ImGui.PopID();

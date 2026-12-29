@@ -346,9 +346,8 @@ public sealed partial class Plugin
                 ImGui.BeginDisabled(!Pi.InstalledPlugins.Any(x=>x.InternalName=="Artisan"&&x.IsLoaded));if(ImGui.Button("Open Artisan",new Vector2(-1,0)))Commands.ProcessCommand("/artisan lists");ImGui.EndDisabled();
                 DrawWorkshopGatherButton(p);
                 if(ImGui.Button("Copy missing raw",new Vector2(-1,0)))ImGui.SetClipboardText(string.Join('\n',p!.Missing.Select(e=>$"{e.Quantity} x {e.Name}")));
-                ImGui.BeginDisabled(p==null||p.Missing.Length==0);
-                if(ImGui.Button("Where Is Cheap",new Vector2(-1,0)))RetrievalTry(()=>{PrepareWorkshopMaterials();if(workshopPreparation is {} current)OpenMissingMaterialShopping(current);});
-                ImGui.EndDisabled();if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("Send the whole queue’s missing raw materials and quantities to Where Is Cheap. Updates matching items; keeps other shopping entries.");
+                ImGui.Separator();
+                DrawMaterialShoppingButtons(p, workshop:true);
                 ImGui.EndDisabled();
                 ImGui.EndPopup();
             }

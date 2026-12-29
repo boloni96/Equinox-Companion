@@ -18,7 +18,7 @@ public sealed partial class Plugin
     }
 
     // Match the three item sources recognized by GBR's clipboard importer.
-    // Build the fallback only on a copy request without a live CanGather provider.
+    // Build the fallback only on a shopping or copy request without a live CanGather provider.
     private static HashSet<uint> WorkshopGatherableIds()
     {
         var ids = new HashSet<uint>();
@@ -27,6 +27,31 @@ public sealed partial class Plugin
         foreach (var row in DataManager.GetExcelSheet<Sheets.SpearfishingItem>()) ids.Add(row.Item.RowId);
         ids.RemoveWhere(id => id == 0 || id >= 1_000_000);
         return ids;
+    }
+
+    // Both exports use the same item check. A provider can unload during a request.
+    private Func<uint, bool> WorkshopGatherCheck(bool loaded, Action? onFallback = null)
+    {
+        Func<uint, bool>? live = null;
+        if (loaded)
+        {
+            try
+            {
+                var ipc = Pi.GetIpcSubscriber<uint, bool>(GatherBuddyIpc + "AutoGather.CanGather");
+                if (ipc.HasFunction) live = id => ipc.InvokeFunc(id);
+            }
+            catch (Exception) { /* Optional plugin is reloading. */ }
+        }
+        return id =>
+        {
+            if (live != null)
+            {
+                try { return live(id); }
+                catch (Exception) { live = null; }
+            }
+            onFallback?.Invoke();
+            return (workshopGatherableIds ??= WorkshopGatherableIds()).Contains(id);
+        };
     }
 
     // A normal GBR list optionally credits retainers through Allagan Tools.
@@ -77,14 +102,12 @@ public sealed partial class Plugin
             throw new InvalidOperationException(workshopPreparationNotice);
         var plan = CraftingPreparation.ArtisanPlan(current, workshopPreparationOutputs, RetrievalRecipes(), workshopExportMissing);
         var loaded = GatherBuddyLoaded();
-        var canGather = Pi.GetIpcSubscriber<uint, bool>(GatherBuddyIpc + "AutoGather.CanGather");
-        var live = loaded && canGather.HasFunction;
-        bool Gatherable(uint id) => live ? canGather.InvokeFunc(id) :
-            (workshopGatherableIds ??= WorkshopGatherableIds()).Contains(id);
+        var usedGameData = false;
+        var canGather = WorkshopGatherCheck(loaded, () => usedGameData = true);
 
         var retainers = WorkshopGatherRetainers(loaded, out var verified);
         WorkshopGatherList.Have Have(uint id) => new(WorkshopGatherBagCount(id), retainers?.Invoke(id) ?? 0);
-        var result = WorkshopGatherList.Build(plan.Missing, workshopExportMissing, Gatherable, Have);
+        var result = WorkshopGatherList.Build(plan.Missing, workshopExportMissing, canGather, Have);
         if (result.Materials.Length == 0)
         {
             workshopGatherPreview = result;
@@ -97,7 +120,7 @@ public sealed partial class Plugin
         workshopGatherNotice = $"Copied {result.Materials.Length} gatherable items · {result.Skipped.Length} skipped. " +
             (result.MissingOnly ? $"GBR targets include {counts} plus shortages." : "Full raw requirements copied.") +
             "\nGBR → Auto-Gather → clipboard beside + → name the list → Import. Enable it when ready.";
-        if (!live) workshopGatherNotice += "\nUsed game data because GBR's item check is unavailable.";
+        if (usedGameData) workshopGatherNotice += "\nUsed game data because GBR's item check is unavailable.";
         if (!verified && result.MissingOnly) workshopGatherNotice += "\nCheck GBR’s retainer setting. Only bags were verified.";
         if (!retrievalStockComplete && result.MissingOnly) workshopGatherNotice += "\nIncomplete retainer records. Verify shortages before gathering.";
         if (result.Materials.Any(m => m.MultipleLoads))
