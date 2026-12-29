@@ -5,14 +5,20 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private enum BatchStage { Travel, Review, Storage, Crafting, TurnIn }
-    private sealed class WorkshopCycle(WorkshopQueueSave queue,WorkshopArtisanBatch batch,uint world,ulong company,int quality)
+    private sealed class WorkshopCycle(WorkshopQueueSave queue,int start,int end,RetrievalEntry[] remaining,
+        uint world,ulong company,int quality)
     {
         internal readonly WorkshopQueueSave Queue=queue;
         internal readonly ulong Character=queue.Character,Company=company;
         internal readonly uint World=world;
-        internal readonly int Start=queue.Completed,Quality=quality;
+        internal readonly int Start=start,End=end,Quality=quality;
+        internal int Count=>End-Start;
         internal readonly bool Automatic=queue.AutoFrames;
-        internal WorkshopArtisanBatch Batch=batch;
+        internal readonly RetrievalEntry[] Remaining=remaining;
+        internal RetrievalEntry[] Outputs=[];
+        internal uint[] RecipeIds=[];
+        internal int[] Counts=[];
+        internal WorkshopBatchCheckpoint? Recovery;
         internal BatchStage Stage;
         internal int ListId,Lists,Withdrawals;
         internal object? Created;
@@ -30,6 +36,8 @@ public sealed partial class Plugin
     private void BeginWorkshopCycle(WorkshopArtisanBatch b)
     {
         var q=WorkshopSaved();
+        if(q.BatchCheckpoint!=null)
+            throw new InvalidOperationException("Resume the saved batch or forget it before starting a new one.");
         if(!config.EnableWorkshop || !config.EnableRetriever || !config.WorkshopDepositParts)
             throw new InvalidOperationException("Enable workshop automation and Entrust finished parts to FC chest first.");
         if(!WorkshopArtisanAvailable())throw new InvalidOperationException("Update or enable Artisan to run batches.");
@@ -39,7 +47,8 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Return home and finish the active routine or Artisan list first.");
         if(WorkshopBatchPolicy.NextAction(b,q.AutoFrames)==WorkshopBatchAction.Blocked)
             throw new InvalidOperationException(WorkshopBatchBlock(b,q.AutoFrames));
-        var cycle=new WorkshopCycle(q,b,Player.CurrentWorld.RowId,FrameCompany(),workshopWithdrawQuality);
+        var cycle=new WorkshopCycle(q,q.Completed,checked(q.Completed+b.Count),b.Window.Remaining,
+            Player.CurrentWorld.RowId,FrameCompany(),workshopWithdrawQuality);
         if(WorkshopHouse().Length==0)
         {
             cycle.Stage=BatchStage.Travel;
@@ -52,6 +61,7 @@ public sealed partial class Plugin
             workshopStatus="Checking materials for the next Artisan list";
         }
         workshopPinnedCount=b.Count;
+        config.WorkshopBatchTracked=true;
         workshopCycle=cycle;
     }
 
@@ -97,7 +107,7 @@ public sealed partial class Plugin
             {
                 cycle.ReadyAt=default;
                 workshopStatus=state.Paused?"Artisan paused · resume this list in Artisan or stop batches":
-                    $"Artisan list {cycle.ListId} · projects {cycle.Start+1}–{cycle.Start+cycle.Batch.Count}";
+                    $"Artisan list {cycle.ListId} · projects {cycle.Start+1}–{cycle.End}";
                 return;
             }
             if(cycle.ReadyAt==default)
@@ -115,13 +125,13 @@ public sealed partial class Plugin
             // A user cancellation, a skipped recipe and a finished list can all
             // look idle. Do not start a replacement list just because it stopped.
             if(!WorkshopArtisanEmpty(cycle.Created) &&
-                !WorkshopBatchPolicy.OutputsPresent(cycle.Batch.Materials.Plan,RetrievalBagTotals()))
+                !WorkshopBatchPolicy.OutputsPresent(cycle.Outputs,RetrievalBagTotals()))
                 throw new InvalidOperationException("Artisan stopped with unfinished outputs. Check the list and resume the batch.");
             cycle.ListId=0;
             cycle.Created=null;
             if(WorkshopHouse().Length==0)
             {
-                BeginWorkshopJourney(q,cycle.Batch.Count);
+                BeginWorkshopJourney(q,cycle.Count);
                 cycle.Stage=BatchStage.Travel;
                 return;
             }
@@ -137,10 +147,9 @@ public sealed partial class Plugin
         }
         if(Conditions[ConditionFlag.OccupiedSummoningBell] || VisibleFollowAddon("FreeCompanyChest") ||
             VisibleFollowAddon("Request") || VisibleFollowAddon("SelectYesno"))return;
-        var b=ReadWorkshopBatch(cycle.Batch.Count,cycleReview:true);
-        if(b.Count!=cycle.Batch.Count || !b.Window.Remaining.SequenceEqual(cycle.Batch.Window.Remaining))
+        var b=ReadWorkshopBatch(cycle.Count,cycleReview:true);
+        if(b.Count!=cycle.Count || !b.Window.Remaining.SequenceEqual(cycle.Remaining))
             throw new InvalidOperationException("Projects or free space changed. Replan the batch.");
-        cycle.Batch=b;
         SelectWorkshopBatch(b);
         var plan=b.Materials.Plan;
         switch(WorkshopBatchPolicy.NextAction(b,cycle.Automatic))
@@ -154,14 +163,18 @@ public sealed partial class Plugin
                 BeginWorkshopPreparationWithdrawal(true,true,b.Materials);
                 if(workshopCycle==cycle && !workshopWithdrawOnly)
                     throw new InvalidOperationException("No withdrawal started. Check stock and crystal space.");
+                cycle.Recovery=null;
                 return;
             case WorkshopBatchAction.Craft:
                 long crafts=plan.Steps.Sum(s=>(long)s.Crafts);
                 if(cycle.Lists>=3 || crafts>=cycle.LastCrafts)
                     throw new InvalidOperationException("The remaining quality sets need review. "+string.Join(" ",b.Materials.Notes));
-                string label=$"Equinox · {q.Name} · {cycle.Start+1}–{cycle.Start+b.Count}"+
-                    (cycle.Lists==0?"":$" · Top-up {cycle.Lists}");
+                string label=WorkshopResumePolicy.Label(q.Name,cycle.Start,cycle.End,cycle.Lists);
+                cycle.Outputs=b.Materials.Outputs;
+                cycle.RecipeIds=plan.Steps.Select(s=>s.RecipeId).ToArray();
+                cycle.Counts=plan.Steps.Select(s=>s.Crafts).ToArray();
                 cycle.ListId=StartWorkshopArtisanList(label,plan.Steps,q.QuickSynthesisAll,out cycle.Created);
+                cycle.Recovery=null;
                 cycle.Lists++;
                 cycle.LastCrafts=crafts;
                 cycle.Stage=BatchStage.Crafting;
@@ -173,6 +186,7 @@ public sealed partial class Plugin
                 cycle.Stage=BatchStage.TurnIn;
                 workshopAdvance=b.Count<b.Window.Remaining.Length?new(q,b,cycle.World,cycle.Quality):null;
                 StartWorkshop(true,batchCount:b.Count);
+                cycle.Recovery=null;
                 return;
         }
     }

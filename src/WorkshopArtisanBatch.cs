@@ -73,18 +73,74 @@ internal sealed record WorkshopArtisanBatch(WorkshopWindow Window,int Count,Work
 
 // Consent to withdraw one more batch is tied to this exact queue and the
 // projected schedule, even if the initial turn-in requires a trip to the FC.
-internal sealed class WorkshopBatchAdvance(WorkshopQueueSave queue,WorkshopArtisanBatch selected,uint world,int quality)
+internal sealed class WorkshopBatchAdvance(WorkshopQueueSave queue,int end,RetrievalEntry[] expected,uint world,int quality)
 {
     private readonly ulong owner=queue.Character;
     private readonly bool automatic=queue.AutoFrames;
-    private readonly int end=checked(queue.Completed+selected.Count);
-    private readonly RetrievalEntry[] expected=selected.Window.Remaining.Skip(selected.Count).ToArray();
+    internal WorkshopBatchAdvance(WorkshopQueueSave queue,WorkshopArtisanBatch selected,uint world,int quality)
+        :this(queue,checked(queue.Completed+selected.Count),selected.Window.Remaining.Skip(selected.Count).ToArray(),world,quality){}
 
     internal bool Matches(WorkshopQueueSave current,ulong character,uint home,int filter,bool deposit,WorkshopWindow next)=>
         deposit && ReferenceEquals(queue,current) && owner!=0 && owner==character && current.Character==owner &&
         world!=0 && world==home && quality==filter && current.AutoFrames==automatic && current.Completed==end &&
         current.PendingCollection==0 && current.ReadyToCollect==0 && current.PendingDeposit==0 &&
         current.DepositInFlight==0 && expected.Length>0 && next.Remaining.SequenceEqual(expected);
+}
+
+internal static class WorkshopResumePolicy
+{
+    internal static string Label(string queue,int start,int end,int topUp)=>
+        $"Equinox · {queue} · {start+1}–{end}"+(topUp==0?"":$" · Top-up {topUp}");
+
+    // Pre-checkpoint releases only left the original generated name in Artisan.
+    // Match the whole queue name, even when it contains the separator.
+    internal static bool TryRead(string name,string queue,int completed,int total,out int end,out int topUp)
+    {
+        end=topUp=0;
+        string prefix=$"Equinox · {queue} · {completed+1}–";
+        if(completed<0 || completed>=total || !name.StartsWith(prefix,StringComparison.Ordinal))return false;
+        string[] fields=name[prefix.Length..].Split(" · Top-up ");
+        return fields.Length<=2 && int.TryParse(fields[0],out end) && end>completed && end<=total &&
+            (fields.Length==1 || int.TryParse(fields[1],out topUp) && topUp is 1 or 2) &&
+            name==Label(queue,completed,end,topUp);
+    }
+
+    internal static bool SameRecipes(uint[] ids,int[] counts,uint[] actual)
+    {
+        if(ids.Length==0 || ids.Length!=counts.Length)return false;
+        int index=0;
+        for(int i=0;i<ids.Length;i++)
+        {
+            if(ids[i]==0 || counts[i]<=0 || counts[i]>actual.Length-index)return false;
+            for(int j=0;j<counts[i];j++)if(actual[index++]!=ids[i])return false;
+        }
+        return index==actual.Length;
+    }
+
+    internal static bool ValidProgress(uint[] expanded,int saved,int current,IEnumerable<(uint Recipe,int Count)> remaining)
+    {
+        if(expanded.Length==0 || saved<0 || current<saved || current>expanded.Length)return false;
+        foreach(var (recipe,count) in remaining)
+        {
+            if(recipe==0 || count<=0 || count>expanded.Length-current)return false;
+            for(int i=0;i<count;i++)if(expanded[current++]!=recipe)return false;
+        }
+        return current==expanded.Length;
+    }
+
+    // Stock may have covered any of the ingredients before the first update.
+    // Require a nonempty ordered subset of the recipes for these projects.
+    internal static bool PossibleRecipes(RetainerRetrieval.CraftStep[] full,uint[] actual)
+    {
+        int index=0;
+        foreach(var step in full)
+        {
+            int start=index;
+            while(index<actual.Length && actual[index]==step.RecipeId)index++;
+            if(index-start>step.Crafts)return false;
+        }
+        return index>0 && index==actual.Length;
+    }
 }
 
 internal static class WorkshopBatchPolicy
@@ -101,8 +157,9 @@ internal static class WorkshopBatchPolicy
     // A stopped list can also report idle. Only a confirmed list whose
     // output is present can advance to quality reconciliation and turn-in.
     internal static bool OutputsPresent(PreparationPlan plan,IReadOnlyDictionary<uint,int> held)=>
-        plan.Rows.Where(r=>r.RequestedQuantity>0 && !WorkshopFrames.IsFrame(r.ItemId))
-            .All(r=>held.GetValueOrDefault(r.ItemId)>=r.RequestedQuantity);
+        OutputsPresent(plan.Rows.Where(r=>r.RequestedQuantity>0).Select(r=>new RetrievalEntry(r.ItemId,r.Name,r.RequestedQuantity)),held);
+    internal static bool OutputsPresent(IEnumerable<RetrievalEntry> outputs,IReadOnlyDictionary<uint,int> held)=>
+        outputs.Where(r=>!WorkshopFrames.IsFrame(r.ItemId)).All(r=>held.GetValueOrDefault(r.ItemId)>=r.Quantity);
 
     // Project the same ordering as Start / resume on a private queue. Viewing
     // or exporting a batch never rearranges a project, receipt or old upgrade.

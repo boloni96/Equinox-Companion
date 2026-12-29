@@ -61,6 +61,13 @@ public sealed partial class Plugin
     }
     private void StopWorkshop(string reason)
     {
+        // A failed trip or preflight hasn't handed the batch back to a
+        // controller yet. Let the user retry without losing the saved range.
+        if(workshopCycle is {Recovery:{} retry} restoring && restoring.Queue.BatchCheckpoint==null)
+        {
+            restoring.Queue.BatchCheckpoint=retry;
+            SaveConfiguration();
+        }
         if(workshopCycle is {ListId:>0} cycle)
         {
             if(artisanPause is {Task:ArtisanTask.List} pause && pause.Owner==cycle.Character && SameWorkshopArtisanList(cycle.ListId))
@@ -115,7 +122,8 @@ public sealed partial class Plugin
             }
             if(queue){
                 WorkshopPolicy.BindForRun(saved!,Player.CurrentWorld.RowId,WorkshopHouse());
-                if(batchCount>0)workshopBatchThrough=checked(saved!.Completed+batchCount);
+                if(workshopCycle is {Stage:BatchStage.TurnIn} batch)workshopBatchThrough=batch.End;
+                else if(batchCount>0)workshopBatchThrough=checked(saved!.Completed+batchCount);
                 if(!resumePrepared && ReadWorkshopPhase()==null && WorkshopPartPlan.Schedule(saved!,WeeklyItem)){
                     ResetWorkshopGatherPreview();workshopArtisanPreview=null;workshopPreparation=null;
                     RecordTravelPrompt("Workshop · prioritized registration kits",new{saved!.Completed});

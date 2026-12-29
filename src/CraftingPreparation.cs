@@ -97,8 +97,56 @@ public sealed record WorkshopSpareSelection(string Fc,string Company,string Oper
 }
 public sealed record WorkshopUpgradeBatch(DateTimeOffset At,WorkshopFitSelection[] Fits,WorkshopSpareSelection[] Companies,
     RetrievalEntry[] Originals,RetrievalEntry[] Upgrades,RetrievalEntry[] Spares);
+// Saved on orderly plugin unload. Keep only durable facts, never a UI handle,
+// a pending native command, or a stale count of inventory materials to move.
+public sealed class WorkshopBatchCheckpoint
+{
+    public ulong Character {get;set;}
+    public ulong Company {get;set;}
+    public uint World {get;set;}
+    public string House {get;set;}="";
+    public string Queue {get;set;}="";
+    public string Stage {get;set;}="";
+    public int Start {get;set;}
+    public int End {get;set;}
+    public int Completed {get;set;}
+    public int FrameBases {get;set;}
+    public bool Automatic {get;set;}
+    public bool Quick {get;set;}
+    public bool VerifyFrames {get;set;}
+    public int Quality {get;set;}
+    public int Reserve {get;set;}
+    public RetrievalEntry[] Items {get;set;}=[];
+    public RetrievalEntry[] Remaining {get;set;}=[];
+    public int Lists {get;set;}
+    public int ListId {get;set;}
+    public int ListPosition {get;set;}
+    public uint[] RecipeIds {get;set;}=[];
+    public int[] Counts {get;set;}=[];
+    public RetrievalEntry[] Outputs {get;set;}=[];
+    public long LastCrafts {get;set;}=long.MaxValue;
+
+    internal static WorkshopBatchCheckpoint Capture(WorkshopQueueSave queue,uint world,ulong company,
+        int start,int end,int quality,int reserve,string stage,RetrievalEntry[] remaining)=>new()
+    {
+        Character=queue.Character,Company=company,World=world,House=queue.House,Queue=queue.Name,
+        Stage=stage,Start=start,End=end,Completed=queue.Completed,FrameBases=queue.FrameBases,
+        Automatic=queue.AutoFrames,Quick=queue.QuickSynthesisAll,Quality=quality,Reserve=reserve,
+        Items=queue.Items.ToArray(),Remaining=remaining.ToArray()
+    };
+
+    internal bool Matches(WorkshopQueueSave queue,ulong character,uint world,ulong company)=>
+        Character!=0 && Character==character && Character==queue.Character && World!=0 && World==world &&
+        (queue.World==0 || queue.World==world) && (Company==0 || Company==company) &&
+        House==queue.House && Queue==queue.Name && Completed==queue.Completed && FrameBases==queue.FrameBases &&
+        Automatic==queue.AutoFrames && Quick==queue.QuickSynthesisAll && Items.SequenceEqual(queue.Items) &&
+        Quality is >=0 and <=2 && Reserve is >=0 and <=30 && Start>=0 && End>Start &&
+        Completed>=Start && Completed<=End && End<=Items.Sum(e=>e.Quantity) &&
+        (Stage=="TurnIn" || Completed==Start && Stage is "Crafting" or "Review" or "Travel" or "Storage");
+}
 public sealed class WorkshopQueueSave
 {
+    public WorkshopBatchCheckpoint? BatchCheckpoint {get;set;}
     public string Name {get;set;}="Main";
     public bool QuickSynthesisAll {get;set;}
     public WorkshopUpgradeBatch[] UpgradeBatches {get;set;}=[];
@@ -244,6 +292,7 @@ internal static class WorkshopPolicy
     }
     internal static void Clear(WorkshopQueueSave queue,uint world,string house)
     {
+        queue.BatchCheckpoint=null;
         queue.FrameBases=0;queue.UpgradeBatches=[];
         queue.Items=[];queue.Completed=0;queue.PendingCollection=0;queue.ReadyToCollect=0;queue.CollectionBefore=0;queue.PendingDeposit=0;queue.DepositInFlight=0;
         queue.World=world;queue.House=house;

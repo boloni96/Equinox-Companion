@@ -60,6 +60,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool EnableRetriever { get; set; }
     public bool EnableWorkshop { get; set; }
     public bool WorkshopDepositParts { get; set; }
+    public bool WorkshopBatchTracked { get; set; }
     public bool WorkshopRetainerOverflow { get; set; } = true;
     public int WorkshopChestTab { get; set; } = 1;
     public bool WorkshopWithdrawAndDeliver { get; set; }

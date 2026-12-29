@@ -52,6 +52,107 @@ public sealed partial class Plugin
     private static bool WorkshopArtisanEmpty(object? list)=>
         list?.GetType().GetProperty("Recipes")?.GetValue(list) is ICollection {Count:0};
 
+    private static IEnumerable<object> WorkshopSavedArtisanLists(Assembly source)
+    {
+        var plugin=source.GetType("Artisan.Artisan",true)!;
+        var instance=plugin.GetField("P",ArtisanBridgeStatic)?.GetValue(null);
+        var settings=plugin.GetField("Config",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)?.GetValue(instance);
+        if(settings?.GetType().GetProperty("NewCraftingLists")?.GetValue(settings) is not IEnumerable lists)
+            throw new InvalidOperationException("Cannot verify Artisan's saved lists.");
+        return lists.Cast<object>();
+    }
+
+    // Preview only. A name and ID do not establish ownership of a running list.
+    private static (int Id,string Name)? ActiveWorkshopList()
+    {
+        try
+        {
+            if(!ArtisanRead("IsListRunning"))return null;
+            var ui=ArtisanSource()?.GetType("Artisan.CraftingLists.CraftingListUI");
+            var list=ui?.GetField("selectedList",ArtisanBridgeStatic)?.GetValue(null);
+            if(list!=null && list.GetType().GetProperty("ID")?.GetValue(list) is int id && id>0 &&
+                list.GetType().GetProperty("Name")?.GetValue(list) is string name)return (id,name);
+        }
+        catch{ /* Artisan can unload while the workshop panel is open. */ }
+        return null;
+    }
+
+    private static int WorkshopListPosition(int id)
+    {
+        try
+        {
+            if(SameWorkshopArtisanList(id) && ArtisanSource()?.GetType("Artisan.CraftingLists.CraftingListFunctions")
+                ?.GetField("CurrentIndex",ArtisanBridgeStatic)?.GetValue(null) is int index && index>=0)return index;
+        }
+        catch{ /* Artisan may have unloaded first. */ }
+        return 0;
+    }
+
+    private static (object List,uint[] Expanded) ReconnectWorkshopList(int id,string name,bool quick,int position,Func<uint[],bool> accept)
+    {
+        if(id<=0 || !WorkshopArtisanAvailable() || ArtisanSource() is not {} source)
+            throw new InvalidOperationException("Cannot verify the active Artisan list.");
+        var ui=source.GetType("Artisan.CraftingLists.CraftingListUI",true)!;
+        var selected=ui.GetField("selectedList",ArtisanBridgeStatic);
+        var list=WorkshopSavedArtisanLists(source).SingleOrDefault(x=>x.GetType().GetProperty("ID")?.GetValue(x) is int key && key==id);
+        if(list==null || !ReferenceEquals(list,selected?.GetValue(null)) ||
+            !Equals(list.GetType().GetProperty("Name")?.GetValue(list),name))
+            throw new InvalidOperationException("The active Artisan list does not match this workshop batch.");
+        var type=list.GetType();
+        if(type.GetProperty("IsPremade")?.GetValue(list) is not false ||
+            type.GetProperty("SkipIfEnough")?.GetValue(list) is not false ||
+            type.GetField("RemoveCraftedItems")?.GetValue(list) is not true ||
+            type.GetField("DeleteWhenEmpty")?.GetValue(list) is not true ||
+            !Equals(type.GetField("AddAsQuickSynth")?.GetValue(list),quick))
+            throw new InvalidOperationException("Artisan list settings changed. Check the workshop batch.");
+
+        // Quick synthesis can advance while Companion reloads, even on local
+        // pause. Recipes shrinks on success, but ExpandedList retains the full run.
+        var functions=source.GetType("Artisan.CraftingLists.CraftingListFunctions",true)!;
+        if(functions.GetField("CurrentIndex",ArtisanBridgeStatic)?.GetValue(null) is not int index ||
+            type.GetProperty("ExpandedList")?.GetValue(list) is not IEnumerable<uint> sequence ||
+            type.GetProperty("Recipes")?.GetValue(list) is not IEnumerable rows)
+            throw new InvalidOperationException("Cannot read Artisan's current recipe position.");
+        var expanded=sequence.ToArray();
+        var remaining=new List<(uint Recipe,int Count)>();
+        foreach(object row in rows)
+        {
+            if(row.GetType().GetProperty("ID")?.GetValue(row) is not uint recipe ||
+                row.GetType().GetProperty("Quantity")?.GetValue(row) is not int count ||
+                row.GetType().GetProperty("ListItemOptions")?.GetValue(row) is not {} options ||
+                options.GetType().GetProperty("Skipping")?.GetValue(options) is not false ||
+                !Equals(options.GetType().GetProperty("NQOnly")?.GetValue(options),quick))
+                throw new InvalidOperationException("Artisan recipe quantities or settings changed. Check the list.");
+            remaining.Add((recipe,count));
+        }
+        // At the end Artisan still needs its local pause released to clean up.
+        if(!WorkshopResumePolicy.ValidProgress(expanded,position,index,remaining) || !accept(expanded))
+            throw new InvalidOperationException("Artisan recipes no longer match this workshop batch.");
+
+        var state=ReadArtisan();
+        if(!state.List || state.Repeat || state.StopRequested || !ReferenceEquals(list,selected?.GetValue(null)) ||
+            ui.GetField("IsStoppingAfterCraft",ArtisanBridgeStatic)?.GetValue(null) is not false)
+            throw new InvalidOperationException("Artisan stopped or another task took control of the list.");
+        workshopArtisanList=new(list);
+        if(state.Paused)
+        {
+            try
+            {
+                Pi.GetIpcSubscriber<bool,object>("Artisan.SetListPause").InvokeAction(false);
+                state=ReadArtisan();
+                if(!state.List || state.Paused || state.Repeat || state.StopRequested || !SameWorkshopArtisanList(id))
+                    throw new InvalidOperationException("Artisan did not confirm resuming this workshop list.");
+            }
+            catch
+            {
+                PauseWorkshopArtisanList(id);
+                workshopArtisanList=null;
+                throw;
+            }
+        }
+        return (list,expanded);
+    }
+
     private static int StartWorkshopArtisanList(string name,RetainerRetrieval.CraftStep[] steps,bool quick,out object created)
     {
         if(steps.Length==0 || steps.Any(s=>s.RecipeId==0 || s.Crafts<=0))
@@ -75,15 +176,11 @@ public sealed partial class Plugin
 
         // CreateList applies Artisan's defaults. The workshop has already
         // deducted owned stock, so change only the new list before starting.
-        var plugin=source.GetType("Artisan.Artisan",true)!;
-        var instance=plugin.GetField("P",ArtisanBridgeStatic)?.GetValue(null);
-        var settings=plugin.GetField("Config",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)?.GetValue(instance);
-        if(settings?.GetType().GetProperty("NewCraftingLists")?.GetValue(settings) is not IEnumerable lists)
-            throw new InvalidOperationException("Cannot verify Artisan's saved lists.");
-        var existing=lists.Cast<object>().ToHashSet(ReferenceEqualityComparer.Instance);
+        var lists=WorkshopSavedArtisanLists(source);
+        var existing=lists.ToHashSet(ReferenceEqualityComparer.Instance);
         var id=Pi.GetIpcSubscriber<string,uint[],int[],int>("Artisan.CreateList").InvokeFunc(name,
             steps.Select(s=>s.RecipeId).ToArray(),steps.Select(s=>s.Crafts).ToArray());
-        var list=lists.Cast<object>().SingleOrDefault(x=>x.GetType().GetProperty("ID")?.GetValue(x) is int key && key==id);
+        var list=lists.SingleOrDefault(x=>x.GetType().GetProperty("ID")?.GetValue(x) is int key && key==id);
         if(id<=0 || list==null || existing.Contains(list) || !Equals(list.GetType().GetProperty("Name")?.GetValue(list),name))
             throw new InvalidOperationException("Could not identify the newly created Artisan list.");
         WorkshopListOptions.Apply(list,quick);

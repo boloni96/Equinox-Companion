@@ -131,19 +131,27 @@ public sealed partial class Plugin
         }
         var status=workshopStatus.Length>85?workshopStatus[..82]+"…":workshopStatus;
         ImGui.TextUnformatted(status);if(ImGui.IsItemHovered())ImGui.SetTooltip(workshopStatus);
+        var legacy=LegacyWorkshopBatch(q,total);
+        DrawWorkshopRecovery(q,legacy);
         // Fixed controls stay outside the scrolling content and confirmation is rendered outside disabled scopes.
         // Full-width buttons need stretch columns. Auto-fit would size each cell from the button that fills it.
         if(ImGui.BeginTable("WorkshopToolbar", 2, ImGuiTableFlags.SizingStretchSame)){
             ImGui.TableNextColumn();
-            if(workshopCycle!=null){if(ImGui.Button("Stop Artisan batches",new Vector2(-1,0)))StopWorkshop("Batches stopped. Check Artisan before resuming.");}
+            if(workshopCycle!=null){
+                if(ImGui.Button("Stop Artisan batches",new Vector2(-1,0))){
+                    workshopCycle.Recovery=null;
+                    StopWorkshop("Batches stopped. Check Artisan before resuming.");
+                }
+            }
             else if(workshopCombinedStage!=0){if(ImGui.Button("Stop withdraw + turn in",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}
             else if(workshopWithdrawalPending){if(ImGui.Button("Stop withdrawal",new Vector2(-1,0)))CancelWorkshopWithdrawal();}
             else if(workshopRunning){if(ImGui.Button("Stop workshop",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}
             else {
-                ImGui.BeginDisabled(WorkshopUiBusy||!config.EnableWorkshop||total<=q.Completed&&q.PendingDeposit==0);
+                ImGui.BeginDisabled(WorkshopUiBusy||q.BatchCheckpoint!=null||legacy!=null||!config.EnableWorkshop||total<=q.Completed&&q.PendingDeposit==0);
                 if(ImGui.Button("Start / resume",new Vector2(-1,0)))StartWorkshop(true);
                 ImGui.EndDisabled();
-                if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(!config.EnableWorkshop
+                if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(q.BatchCheckpoint!=null||legacy!=null
+                    ?"Resume or forget the previous Artisan batch above first.":!config.EnableWorkshop
                     ?"Enable workshop automation in Workshop options."
                     :"Run this queue at the fabrication station. Walk into your FC workshop or use the FC teleport if needed. Teleport fees may apply.");
             }

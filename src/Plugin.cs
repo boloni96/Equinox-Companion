@@ -1395,6 +1395,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        RememberWorkshopBatch();
         StopCollectionWork();
         StopVentures("Companion closing.",true);
         if(ventureDirty)SaveConfiguration();

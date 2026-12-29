@@ -127,6 +127,8 @@ public sealed partial class Plugin
     {
         try
         {
+            if(WorkshopSaved().BatchCheckpoint!=null)
+                throw new InvalidOperationException("Resume the saved batch or forget it before starting a new one.");
             if(workshopArtisanBatch is not {} selected || Player.ContentId!=workshopBatchOwner ||
                 WorkshopSaved().Completed!=workshopBatchStart || WorkshopSaved().AutoFrames!=workshopBatchAutoFrames)
                 throw new InvalidOperationException("Character, queue or frame settings changed. Refresh the batch.");

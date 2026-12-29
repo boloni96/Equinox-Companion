@@ -1,0 +1,216 @@
+using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Conditions;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private DateTimeOffset workshopLegacyCheck;
+    private (int Id,string Name)? workshopLegacyList;
+
+    private void RememberWorkshopBatch()
+    {
+        // Dispose will stop the native controllers and pause our Artisan list.
+        // The original character may currently be away on a venture handoff.
+        if(workshopCycle is not {} cycle)return;
+        try
+        {
+            var q=cycle.Queue;
+            var saved=WorkshopBatchCheckpoint.Capture(q,cycle.World,cycle.Company,cycle.Start,cycle.End,
+                cycle.Quality,workshopBatchReserve,cycle.Stage.ToString(),cycle.Remaining);
+            saved.Lists=cycle.Lists;
+            saved.LastCrafts=cycle.LastCrafts;
+            if(cycle.Stage==BatchStage.Crafting)
+            {
+                saved.ListId=cycle.ListId;
+                saved.ListPosition=WorkshopListPosition(cycle.ListId);
+                saved.RecipeIds=cycle.RecipeIds;
+                saved.Counts=cycle.Counts;
+                saved.Outputs=cycle.Outputs;
+            }
+            saved.VerifyFrames=frameRun is {Storage:null} job && (job.Parked.Count>0 || job.Pending!=null || job.Sent);
+            q.BatchCheckpoint=saved;
+            SaveConfiguration();
+        }
+        catch(Exception e){Log.Warning("Could not save the workshop batch · "+e.Message);}
+    }
+
+    // The first upgrade from .996–.998 has no saved ID. Only offer the active
+    // automatic list, never a historical list found by searching saved names.
+    private (int Id,string Name)? LegacyWorkshopBatch(WorkshopQueueSave q,int total)
+    {
+        if(config.WorkshopBatchTracked || q.BatchCheckpoint!=null || WorkshopUiBusy ||
+            q.Completed>=total || !WorkshopQueueBook.CanSwitch(q))return null;
+        var now=DateTimeOffset.UtcNow;
+        if(now>=workshopLegacyCheck)
+        {
+            workshopLegacyCheck=now.AddSeconds(2);
+            workshopLegacyList=ActiveWorkshopList();
+        }
+        return workshopLegacyList is {} list &&
+            WorkshopResumePolicy.TryRead(list.Name,q.Name,q.Completed,total,out _,out _)?list:null;
+    }
+
+    private void DrawWorkshopRecovery(WorkshopQueueSave q,(int Id,string Name)? legacy)
+    {
+        var saved=q.BatchCheckpoint;
+        if(saved==null && legacy==null)return;
+        ImGui.BeginDisabled(WorkshopUiBusy || VentureBusy);
+        if(saved is {VerifyFrames:true})
+        {
+            ImGui.TextWrapped("Check the frame exchange and any protected parts parked on retainers before continuing.");
+            if(ImGui.SmallButton("I verified the parts")){saved.VerifyFrames=false;SaveConfiguration();}
+        }
+        else
+        {
+            string title=saved!=null?$"{saved.Start+1}–{saved.End} · {saved.Stage}":legacy!.Value.Name;
+            if(ImGui.Button("Resume batch · "+title))
+            {
+                try{ResumeWorkshopBatch(q,saved,legacy);}
+                catch(Exception ex){workshopStatus="Resume · "+ex.Message;}
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip(saved==null?
+                "Confirm this is your previous automatic list on the original character. Uses the current quality and slot settings.":
+                "Continue this batch and the rest of this queue. Reconnect to active crafts or check progress first.");
+        }
+        if(workshopCycle==null)
+        {
+            SameLineIfFits(ButtonWidth("Forget batch"));
+            if(ImGui.SmallButton("Forget batch"))
+            {
+                q.BatchCheckpoint=null;
+                config.WorkshopBatchTracked=true;
+                SaveConfiguration();
+                workshopStatus="Resume cleared. Queue, receipts and Artisan lists kept.";
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Clear the resume reminder. Keep all projects, items and Artisan lists.");
+        }
+        ImGui.EndDisabled();
+    }
+
+    private void ResumeWorkshopBatch(WorkshopQueueSave q,WorkshopBatchCheckpoint? saved,(int Id,string Name)? legacy)
+    {
+        if(!Player.IsLoaded || Player.ContentId==0 || Player.ContentId!=q.Character || !ReferenceEquals(WorkshopSaved(),q) ||
+            retrievalCatalog==null || !FleetBagsLoaded() || StorageOperationsPending())
+            throw new InvalidOperationException("Wait for the original character, inventory and recipes to load.");
+        var world=Player.CurrentWorld.RowId;
+        var company=FrameCompany();
+        if(world==0 || world!=Player.HomeWorld.RowId || company==0 || q.World!=0 && q.World!=world ||
+            WorkshopHouse().Length!=0 && (!OwnFleetWorkshop() || q.House!="" && WorkshopHouse()!=q.House))
+            throw new InvalidOperationException("Return to your own FC on the original home world.");
+        if(!config.EnableWorkshop || !config.EnableRetriever || !config.WorkshopDepositParts || !WorkshopArtisanAvailable())
+            throw new InvalidOperationException("Enable Organizer, workshop automation, finished part storage and Artisan.");
+        if(WorkshopUiBusy || FrameConflict() || ArtisanWorkActive || artisanPause!=null || assignedLogin!=null ||
+            WorkflowTravelActive() || Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty] ||
+            Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
+            Conditions[ConditionFlag.LoggingOut] || Conditions[ConditionFlag.OccupiedSummoningBell] ||
+            VisibleFollowAddon("Request") || VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("FreeCompanyChest"))
+            throw new InvalidOperationException("Finish the current routine or close the open game dialog first.");
+        if(q.DepositInFlight!=0)
+            throw new InvalidOperationException("Verify the previous part transfer in Workshop options first.");
+        var state=ReadArtisan();
+        if(state.Repeat || state.StopRequested)
+            throw new InvalidOperationException("Another Artisan task or stop request is active.");
+        if(saved==null)
+        {
+            if(!state.List || legacy is not {} active || config.WorkshopBatchTracked ||
+                !WorkshopResumePolicy.TryRead(active.Name,q.Name,q.Completed,q.Items.Sum(e=>e.Quantity),out int end,out int topUp))
+                throw new InvalidOperationException("The previous automatic Artisan list is no longer active.");
+            var window=WorkshopBatchPolicy.Window(q,WeeklyItem,ReadWorkshopPhase());
+            saved=WorkshopBatchCheckpoint.Capture(q,world,company,q.Completed,end,workshopWithdrawQuality,
+                workshopBatchReserve,nameof(BatchStage.Crafting),window.Remaining);
+            saved.ListId=active.Id;
+            saved.Lists=topUp+1;
+        }
+        if(!saved.Matches(q,Player.ContentId,world,company) || saved.VerifyFrames ||
+            saved.Remaining.Length!=q.Items.Sum(e=>e.Quantity)-saved.Start)
+            throw new InvalidOperationException("The character, FC, projects or batch settings changed. Review the queue.");
+        var cycle=new WorkshopCycle(q,saved.Start,saved.End,saved.Remaining,world,company,saved.Quality)
+            {Lists=saved.Lists,LastCrafts=saved.LastCrafts};
+        bool turnIn=saved.Stage==nameof(BatchStage.TurnIn);
+        if(!turnIn)
+        {
+            var window=WorkshopBatchPolicy.Window(q,WeeklyItem,ReadWorkshopPhase());
+            if(window.Length<cycle.Count || !window.Remaining.SequenceEqual(saved.Remaining))
+                throw new InvalidOperationException("The order of the workshop projects changed. Replan the batch.");
+        }
+        if(state.List)
+        {
+            if(saved.Stage!=nameof(BatchStage.Crafting) || saved.Lists is <1 or >3)
+                throw new InvalidOperationException("Finish the other Artisan list first.");
+            AttachWorkshopCrafts(cycle,saved,legacy!=null);
+        }
+        else
+        {
+            if(ActiveSynthesis() || Conditions[ConditionFlag.Crafting] || ArtisanRead("IsBusy"))
+                throw new InvalidOperationException("Wait for Artisan and the current synthesis to finish.");
+            // A completed automatic list can already be deleted. Review live
+            // inventory and full quality sets before issuing any new work.
+            cycle.Recovery=saved;
+            cycle.Stage=turnIn?BatchStage.TurnIn:BatchStage.Travel;
+            if(WorkshopHouse().Length==0)BeginWorkshopJourney(q,saved.End-q.Completed);
+            else if(!turnIn)
+            {
+                cycle.Review(DateTimeOffset.UtcNow);
+                workshopStatus="Resuming batch · checking inventory and complete quality sets";
+            }
+        }
+        ResetWorkshopMaterialPreviews();
+        workshopBatchOwner=q.Character;
+        workshopBatchStart=cycle.Start;
+        workshopBatchAutoFrames=cycle.Automatic;
+        workshopPinnedCount=cycle.Count;
+        workshopWithdrawQuality=cycle.Quality;
+        workshopBatchReserve=saved.Reserve;
+        workshopCycle=cycle;
+        config.WorkshopBatchTracked=true;
+        q.BatchCheckpoint=null;
+        if(turnIn)
+        {
+            var future=cycle.Remaining.Skip(cycle.Count).ToArray();
+            workshopAdvance=future.Length>0?new(q,cycle.End,future,world,cycle.Quality):null;
+            if(workshopJourney==null)ContinueWorkshopTurnIn(cycle);
+        }
+        SaveConfiguration();
+    }
+
+    private void ContinueWorkshopTurnIn(WorkshopCycle cycle)
+    {
+        var q=cycle.Queue;
+        if(q.Completed==cycle.End && WorkshopQueueBook.CanSwitch(q))
+        {
+            cycle.Recovery=null;
+            FinishWorkshopBatch(q);
+            return;
+        }
+        // Let the station and deposit handlers read the live phase and saved
+        // receipts. A partially delivered project must not be costed from zero.
+        StartWorkshop(true,batchCount:cycle.End-q.Completed);
+        cycle.Recovery=null;
+    }
+
+    private void AttachWorkshopCrafts(WorkshopCycle cycle,WorkshopBatchCheckpoint saved,bool legacy)
+    {
+        var name=WorkshopResumePolicy.Label(saved.Queue,cycle.Start,cycle.End,saved.Lists-1);
+        WorkshopAmounts? full=null;
+        if(legacy)
+        {
+            var supplies=cycle.Remaining.Take(cycle.Count)
+                .SelectMany(e=>retrievalCatalog!.Projects[e.ItemId].Phases.SelectMany(p=>p));
+            full=WorkshopBatchPolicy.Prepare(supplies,cycle.Quality,[],[],[],RetrievalRecipes(),true);
+        }
+        bool Accept(uint[] actual)=>full==null?
+            WorkshopResumePolicy.SameRecipes(saved.RecipeIds,saved.Counts,actual):
+            WorkshopResumePolicy.PossibleRecipes(full.Plan.Steps,actual);
+        var (list,expanded)=ReconnectWorkshopList(saved.ListId,name,saved.Quick,saved.ListPosition,Accept);
+        cycle.Stage=BatchStage.Crafting;
+        cycle.Created=list;
+        cycle.ListId=saved.ListId;
+        cycle.Outputs=full?.Outputs??saved.Outputs;
+        cycle.LastCrafts=expanded.Length;
+        var runs=expanded.GroupBy(id=>id).ToArray();
+        cycle.RecipeIds=runs.Select(r=>r.Key).ToArray();
+        cycle.Counts=runs.Select(r=>r.Count()).ToArray();
+        workshopStatus="Reconnected · "+name;
+    }
+}

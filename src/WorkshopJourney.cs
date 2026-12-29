@@ -76,6 +76,11 @@ public sealed partial class Plugin
                 // and approaches the fabrication station. Never start a second trip here.
                 workshopJourney = null;
                 workshopRunning = false;
+                if(workshopCycle is {Stage:BatchStage.TurnIn} interrupted)
+                {
+                    ContinueWorkshopTurnIn(interrupted);
+                    return;
+                }
                 if(workshopCycle is {Stage:BatchStage.Travel} cycle)
                 {
                     workshopQueueRun=false;
