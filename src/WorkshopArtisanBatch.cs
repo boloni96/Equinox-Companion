@@ -143,6 +143,39 @@ internal static class WorkshopResumePolicy
     }
 }
 
+internal static class WorkshopLivePolicy
+{
+    // Use the batch's scheduled order. A full queue can include later chapters.
+    internal static WorkshopSupply[][] Supplies(RetrievalEntry[] remaining,int count,
+        IReadOnlyDictionary<uint,WorkshopProject> projects,WorkshopPhase? phase)
+    {
+        if(count<=0 || count>remaining.Length)throw new InvalidOperationException("Check the active batch range.");
+        if(phase!=null && phase.ItemId!=remaining[0].ItemId)
+            throw new InvalidOperationException("The active project differs from this batch.");
+        return remaining.Take(count).Select((part,i)=>{
+            if(!projects.TryGetValue(part.ItemId,out var project))
+                throw new InvalidOperationException("Missing workshop recipe · "+part.Name);
+            return i==0 && phase!=null?
+                phase.Rows.Concat(project.Phases.Skip(phase.Phase+1).SelectMany(x=>x)).ToArray():
+                project.Phases.SelectMany(x=>x).ToArray();
+        }).ToArray();
+    }
+
+    // Rate-limit from the previous read, so a continuous stream of quick
+    // synthesis events cannot keep postponing the refresh.
+    internal static bool Refresh(DateTimeOffset now,DateTimeOffset last,bool changed)=>
+        last==default || now-last>=TimeSpan.FromSeconds(changed?1:5);
+
+    internal static bool Show(PreparationRow row,int filter)=>filter switch
+    {
+        0=>row.CraftQuantity>0 || row.Missing>0,
+        1=>row.Missing>0,
+        2=>row.CraftQuantity>0,
+        4 or 5=>row.MatchesView(filter-3),
+        _=>true
+    };
+}
+
 internal static class WorkshopBatchPolicy
 {
     internal static WorkshopBatchAction NextAction(WorkshopArtisanBatch batch,bool automatic)

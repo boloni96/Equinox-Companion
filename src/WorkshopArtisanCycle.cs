@@ -15,6 +15,7 @@ public sealed partial class Plugin
         internal int Count=>End-Start;
         internal readonly bool Automatic=queue.AutoFrames;
         internal readonly RetrievalEntry[] Remaining=remaining;
+        internal WorkshopLiveView? LiveView;
         internal RetrievalEntry[] Outputs=[];
         internal uint[] RecipeIds=[];
         internal int[] Counts=[];

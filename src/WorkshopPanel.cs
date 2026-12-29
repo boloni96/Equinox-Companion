@@ -40,15 +40,10 @@ public sealed partial class Plugin
                 else supplies.AddRange(project.Phases.SelectMany(p=>p));
             }
             if(parts.Length==0&&live!=null)supplies.AddRange(live.Rows.Where(r=>workshopSelection.Contains(r.ItemId)));
-            var recordedChest=WorkshopRecordedChest(0,requireReady:true);
-            workshopMaterialSources=retrievalStock.Select(s=>(s.Item,Text:$"Retainer {s.Holder}: {s.Quantity} {(s.Hq?"HQ":"NQ")} "))
-                .Concat(recordedChest.Select(s=>(s.Item,Text:$"FC chest {(s.Page==22001?"crystals":"tab "+(s.Page-19999))}: {s.Quantity} {(s.Hq?"HQ":"NQ")} ")))
-                .GroupBy(s=>s.Item).ToDictionary(g=>g.Key,g=>string.Join("\n",g.Select(s=>s.Text)));
-
+            var (stock,sources)=ReadWorkshopMaterialStock();
+            workshopMaterialSources=sources;
             var hqBags=new Dictionary<uint,int>();
             var allBags=RetrievalBagTotals(hqBags);
-            var stock=retrievalStock.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,false))
-                .Concat(recordedChest.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,true))).ToArray();
             var a=WorkshopBatchPolicy.Prepare(supplies,workshopWithdrawQuality,allBags,hqBags,stock,RetrievalRecipes(),retrievalStockComplete);
             if(maxProjects==int.MaxValue && !currentPhaseOnly)
                 PreviewWorkshopSpace(q,parts.Length,a,live,allBags,hqBags,stock);
@@ -205,11 +200,17 @@ public sealed partial class Plugin
         }
         ImGui.SetNextItemWidth(-1);ImGui.Combo("##WorkshopView",ref workshopView,"Project queue\0Current delivery\0Materials / Artisan / GatherBuddy\0");
         ImGui.BeginChild("WorkshopContent",new Vector2(0,Math.Max(60,ImGui.GetContentRegionAvail().Y)),false);
-        ImGui.BeginDisabled(WorkshopUiBusy);
-        if(workshopView==0)DrawWorkshopQueue(q);
-        else if(workshopView==1)DrawWorkshopDelivery();
-        else DrawWorkshopMaterials();
-        ImGui.EndDisabled();ImGui.EndChild();
+        if(workshopView==2 && workshopCycle is {Stage:BatchStage.Crafting} cycle)
+            DrawLiveWorkshopMaterials(q,cycle);
+        else
+        {
+            ImGui.BeginDisabled(WorkshopUiBusy);
+            if(workshopView==0)DrawWorkshopQueue(q);
+            else if(workshopView==1)DrawWorkshopDelivery();
+            else DrawWorkshopMaterials();
+            ImGui.EndDisabled();
+        }
+        ImGui.EndChild();
     }
     private void DrawWorkshopQueue(WorkshopQueueSave q)
     {
@@ -412,7 +413,12 @@ public sealed partial class Plugin
             }
             ImGui.EndTable();
         }
-        if(p==null){ImGui.TextWrapped(workshopPreparationNotice.Length>0?workshopPreparationNotice:"Updating workshop materials…");return;}
+        if(p==null)
+        {
+            ImGui.TextWrapped(workshopPreparationNotice.Length>0?workshopPreparationNotice:
+                WorkshopUiBusy?"Waiting for the current operation to finish before checking materials.":"Updating workshop materials…");
+            return;
+        }
         DrawWorkshopBatchButton();
         DrawWorkshopGatherPreview();
         if(workshopArtisanNotice.Length>0)ImGui.TextWrapped(workshopArtisanNotice);
@@ -426,11 +432,33 @@ public sealed partial class Plugin
         if(ImGui.CollapsingHeader("Details / quality notes"))ImGui.TextWrapped(workshopPreparationNotice);
         ImGui.SetNextItemWidth(-1);ImGui.Combo("##WorkshopMaterialView",ref workshopMaterialView,"All materials (turn-ins + ingredients)\0Turn-ins only\0Ingredients only (subcrafts + raw)\0");
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Filters this table only. An item needed both as a turn-in and an ingredient appears in both views; its totals stay shared across the queue.");
+        DrawWorkshopMaterialRows(p.Rows,workshopMaterialSources,live:false);
+    }
+
+    private void DrawWorkshopMaterialRows(PreparationRow[] rows,Dictionary<uint,string> sources,bool live)
+    {
         if(ImGui.BeginTable("WorkshopMaterialRows", 6, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.Sortable | ImGuiTableFlags.SortTristate | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX, new Vector2(0,Math.Max(100,ImGui.GetContentRegionAvail().Y)))){
             ImGui.TableSetupColumn("Item");
             foreach(var name in new[]{"Need","Bags","Stored","Craft","Missing"})ImGui.TableSetupColumn(name, ImGuiTableColumnFlags.PreferSortDescending);
             ImGui.TableSetupScrollFreeze(1,1);ImGui.TableHeadersRow();
-            foreach(var r in SortedWorkshopRows(p.Rows).Where(r=>r.MatchesView(workshopMaterialView))){ImGui.TableNextRow();OrganizerMaterialRow(r.Coverage);ImGui.TableNextColumn();DrawOrganizerItemName(r.ItemId, r.Name);if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(OrganizerMaterialDetails(r)+"\n\nRecorded storage:\n"+workshopMaterialSources.GetValueOrDefault(r.ItemId,"No recorded storage location"));ImGui.TableNextColumn();ImGui.TextUnformatted(r.Required.ToString("N0"));ImGui.TableNextColumn();ImGui.TextUnformatted(r.Bags.ToString("N0"));ImGui.TableNextColumn();ImGui.TextUnformatted(r.Retainers.ToString("N0"));ImGui.TableNextColumn();ImGui.TextUnformatted(r.CraftQuantity.ToString("N0"));ImGui.TableNextColumn();DrawOrganizerMissing(r);}
+            foreach(var r in SortedWorkshopRows(rows))
+            {
+                if(!live && !r.MatchesView(workshopMaterialView))continue;
+                ImGui.TableNextRow();OrganizerMaterialRow(r.Coverage);ImGui.TableNextColumn();
+                if(live)
+                {
+                    DrawItemRowIcon(r.ItemId,compact:true);
+                    ImGui.TextUnformatted(r.Name);
+                }
+                else DrawOrganizerItemName(r.ItemId,r.Name);
+                if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui.SetTooltip(OrganizerMaterialDetails(r)+"\n\nRecorded storage:\n"+sources.GetValueOrDefault(r.ItemId,"No recorded storage location"));
+                ImGui.TableNextColumn();ImGui.TextUnformatted(r.Required.ToString("N0"));
+                ImGui.TableNextColumn();ImGui.TextUnformatted(r.Bags.ToString("N0"));
+                ImGui.TableNextColumn();ImGui.TextUnformatted(r.Retainers.ToString("N0"));
+                ImGui.TableNextColumn();ImGui.TextUnformatted(r.CraftQuantity.ToString("N0"));
+                ImGui.TableNextColumn();DrawOrganizerMissing(r);
+            }
             ImGui.EndTable();
         }
     }

@@ -79,13 +79,7 @@ public sealed partial class Plugin
         Dictionary<uint,int> bags,Dictionary<uint,int> hq,WorkshopBulkStock[] stock)
     {
         var window=WorkshopBatchPolicy.Window(q,WeeklyItem,phase);
-        var supplies=window.Remaining.Take(Math.Min(max,window.Length)).Select((part,i)=>{
-            if(!retrievalCatalog!.Projects.TryGetValue(part.ItemId,out var project))
-                throw new InvalidOperationException("Missing workshop recipe · "+part.Name);
-            return i==0 && phase!=null?
-                phase.Rows.Concat(project.Phases.Skip(phase.Phase+1).SelectMany(x=>x)).ToArray():
-                project.Phases.SelectMany(x=>x).ToArray();
-        }).ToArray();
+        var supplies=WorkshopLivePolicy.Supplies(window.Remaining,Math.Min(max,window.Length),retrievalCatalog!.Projects,phase);
         var recipes=RetrievalRecipes();
         var sizes=new Dictionary<uint,int>();
         int Size(uint id)
