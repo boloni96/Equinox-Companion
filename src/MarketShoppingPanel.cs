@@ -14,6 +14,8 @@ public sealed partial class Plugin
         internal string Status = "Preparing item names…";
         internal MarketResult? Result;
         internal MarketWorldPlan[] Plans = [];
+        internal readonly MarketPlanOrder PlanOrder = new();
+        internal readonly MarketListingOrder AllOrder = new(), ChosenOrder = new();
         internal DateTimeOffset Due;
         internal int Failures;
     }
@@ -176,6 +178,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Market board prices across NA, Europe, Japan and Oceania. Recorded listings may have changed or sold. Totals exclude tax; check your character's world access before travel.");
             ImGui.Separator();
             ImGui.TextWrapped("Each import or shortage export creates a new list. Only the selected list checks prices and counts purchases. Completed lists disappear automatically.");
+            ImGui.TextWrapped("Click a column header to sort, click again to reverse, and click a third time to restore the original order. Price sorting includes worlds with partial stock.");
             ImGui.TextWrapped("Shopping lists check one item at a time while open. Large lists take longer than the selected refresh interval. Up to 100 listings are returned per queried world/region.");
             ImGui.TextWrapped("Compare total spend and price per item: buying extra can lower the unit price but cost more overall. Whole stacks only; estimates are not a guaranteed lowest-cost combination.");
             ImGui.EndPopup();
@@ -338,7 +341,7 @@ public sealed partial class Plugin
                         if(result.FailedRegions.Length > 0) ImGui.TextWrapped("Unavailable / possibly older: " + string.Join(", ", result.FailedRegions));
                         ImGui.TextDisabled("Stock shown is limited to the returned 100 listings per queried region/world.");
                         DrawMarketShoppingPlans(entry);
-                        if(ImGui.TreeNode("All returned listings")) { DrawMarketListings(result, entry.Request.Name, "ShoppingListings", 240); ImGui.TreePop(); }
+                        if(ImGui.TreeNode("All returned listings")) { DrawMarketListings(result.Listings, entry.Request.Name, "ShoppingListings", entry.AllOrder, 240); ImGui.TreePop(); }
                     }
                     ImGui.TreePop();
                     if(remove)
@@ -354,29 +357,26 @@ public sealed partial class Plugin
     }
     private void DrawMarketShoppingPlans(ShoppingEntry entry)
     {
-        if(!ImGui.BeginTable("WorldPlans", 8, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX, new Vector2(0, 210))) return;
-        foreach(var column in new[] { "World","DC / Region","Option","Buy quantity","Gil / item","Total gil","Stacks","Travel" })
+        if(!ImGui.BeginTable("WorldPlans", 8, MarketPriceTableFlags, new Vector2(0, 210))) return;
+        foreach(var column in new[] { "World","DC / Region","Option","Buy quantity","Gil / item","Total gil","Stacks" })
             ImGui.TableSetupColumn(column);
+        ImGui.TableSetupColumn("Travel", ImGuiTableColumnFlags.NoSort);
         ImGui.TableSetupScrollFreeze(1, 1); ImGui.TableHeadersRow();
-        foreach(var plan in entry.Plans)
-        {
-            ImGui.PushID((int)plan.WorldId);
-            DrawOption(plan, plan.Purchases, false);
-            if(plan.HasUnitPriceAlternative) DrawOption(plan, plan.UnitPricePurchases, true);
-            ImGui.PopID();
-        }
+        foreach(var option in entry.PlanOrder.Rows(entry.Plans, MarketHeaderSort(), MarketDataCenter))
+            DrawOption(option);
         ImGui.EndTable();
         if(entry.Plans.FirstOrDefault(x => x.WorldId == entry.PlanWorld) is {} selected)
         {
             var rows = entry.PlanUnitPrice && selected.HasUnitPriceAlternative ? selected.UnitPricePurchases : selected.Purchases;
             var quantity = rows.Sum(x => (long)x.Quantity); var cost = rows.Sum(x => x.Total);
             ImGui.TextWrapped($"{selected.World} · {MarketDataCenter(selected.WorldId)} / {selected.Region}: buy {quantity:N0} for {cost:N0} gil before tax · need {entry.Request.Quantity:N0} · " + QuantityDifference(quantity));
-            DrawMarketListings(new(rows, [], entry.Result!.FetchedAt), entry.Request.Name, "ChosenStacks", 170);
+            DrawMarketListings(rows, entry.Request.Name, "ChosenStacks", entry.ChosenOrder, 170);
         }
         string QuantityDifference(long quantity) => quantity >= entry.Request.Quantity ? $"{quantity - entry.Request.Quantity:N0} extra" : $"{entry.Request.Quantity - quantity:N0} short";
-        void DrawOption(MarketWorldPlan plan, MarketListing[] rows, bool unitPrice)
+        void DrawOption(MarketPlanRow option)
         {
-            var quantity = rows.Sum(x => (long)x.Quantity); var cost = rows.Sum(x => x.Total);
+            var (plan, unitPrice, quantity, cost) = option;
+            ImGui.PushID((int)plan.WorldId);
             ImGui.PushID(unitPrice ? 1 : 0); ImGui.TableNextRow();
             ImGui.TableNextColumn(); ImGui.TextUnformatted(plan.World);
             if(ImGui.IsItemHovered()) ImGui.SetTooltip($"Returned stock on this world: {plan.Available:N0}");
@@ -384,14 +384,14 @@ public sealed partial class Plugin
             ImGui.TableNextColumn(); ImGui.TextUnformatted(unitPrice ? "Lowest unit first" : "Lower total est.");
             if(ImGui.IsItemHovered()) ImGui.SetTooltip(unitPrice ? "Whole stacks ordered by unit price until your required quantity is covered." : "Lower total of the cheapest-unit stack plan and a single sufficient stack. Not an exhaustive combination search.");
             ImGui.TableNextColumn(); ImGui.TextUnformatted($"{quantity:N0} ({QuantityDifference(quantity)})");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(quantity > 0 ? ((decimal)cost / quantity).ToString("N2") : "—");
+            ImGui.TableNextColumn(); ImGui.TextUnformatted(quantity > 0 ? option.GilPerItem.ToString("N2") : "—");
             if(ImGui.IsItemHovered()) ImGui.SetTooltip("Average gil per purchased item across these whole stacks.");
             ImGui.TableNextColumn(); ImGui.TextUnformatted(cost.ToString("N0"));
-            ImGui.TableNextColumn(); if(ImGui.SmallButton("View")) { entry.PlanWorld = plan.WorldId; entry.PlanUnitPrice = unitPrice; }
-            ImGui.TableNextColumn(); var here = Player.IsLoaded && Player.CurrentWorld.RowId == plan.WorldId;
+            ImGui.TableNextColumn(); if(ImGui.SmallButton($"View ({option.Stacks.Length})")) { entry.PlanWorld = plan.WorldId; entry.PlanUnitPrice = unitPrice; }
+            ImGui.TableNextColumn();
             ImGui.BeginDisabled(!Player.IsLoaded || shoppingTravel is not null || DateTimeOffset.UtcNow < marketTravelNext);
             if(ImGui.SmallButton("Travel")) TravelToMarketWorld(plan.WorldId);
-            ImGui.EndDisabled(); ImGui.PopID();
+            ImGui.EndDisabled(); ImGui.PopID(); ImGui.PopID();
         }
     }
 }

@@ -12,6 +12,7 @@ public sealed partial class Plugin
     private CancellationTokenSource? marketCancellation;
     private Task<MarketResult>? marketTask;
     private MarketResult? marketResult;
+    private readonly MarketListingOrder marketSearchOrder = new();
     private bool marketCommandRegistered, marketIndexReady, marketPendingLookup;
     private string marketQuery = "", marketMessage = "Search by item name or item ID.", marketSelectedName = "";
     private uint marketSelectedId, marketExactId, marketWorld;
@@ -225,7 +226,7 @@ public sealed partial class Plugin
         }
         if(marketResult is null) return;
         if(marketTravelStatus.Length > 0) windowStatus=marketTravelStatus;
-        DrawMarketListings(marketResult, marketSelectedName, "MarketListings");
+        DrawMarketListings(marketResult.Listings, marketSelectedName, "MarketListings", marketSearchOrder);
     }
     private bool DrawMarketFilters()
     {
@@ -261,18 +262,31 @@ public sealed partial class Plugin
         ImGui.EndTable();
         return changed;
     }
-    private void DrawMarketListings(MarketResult result, string itemName, string tableId, float height = 0)
+    private const ImGuiTableFlags MarketPriceTableFlags = ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg |
+        ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX |
+        ImGuiTableFlags.Sortable | ImGuiTableFlags.SortTristate;
+
+    private static unsafe MarketTableSort MarketHeaderSort()
     {
-        if(ImGui.BeginTable(tableId, 9, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX, new Vector2(0, height)))
+        var specs = ImGui.TableGetSortSpecs();
+        return specs.SpecsCount == 0 ? new(-1) :
+            new(specs.Specs.ColumnIndex, specs.Specs.SortDirection == ImGuiSortDirection.Descending);
+    }
+
+    private void DrawMarketListings(MarketListing[] listings, string itemName, string tableId, MarketListingOrder order, float height = 0)
+    {
+        if(ImGui.BeginTable(tableId, 9, MarketPriceTableFlags, new Vector2(0, height)))
         {
             foreach(var heading in new[] { "Unit gil", "Qty", "Stack gil", "Quality", "World", "DC / Region", "Checked", "Location" }) ImGui.TableSetupColumn(heading);
-            ImGui.TableSetupColumn("Travel");
+            ImGui.TableSetupColumn("Travel", ImGuiTableColumnFlags.NoSort);
             ImGui.TableSetupScrollFreeze(0, 1); ImGui.TableHeadersRow();
+            var indices = order.Indices(listings, MarketHeaderSort(), MarketDataCenter);
             var now = DateTimeOffset.UtcNow;
-            var clipper = ImGui.ImGuiListClipper(); clipper.Begin(result.Listings.Length);
+            var clipper = ImGui.ImGuiListClipper(); clipper.Begin(indices.Length);
             while(clipper.Step()) for(var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
             {
-                var row = result.Listings[i]; ImGui.PushID($"{row.WorldId}:{row.Retainer}:{row.Price}:{row.Quantity}:{row.Hq}:{i}"); ImGui.TableNextRow();
+                var index = indices[i];
+                var row = listings[index]; ImGui.PushID($"{row.WorldId}:{row.Retainer}:{row.Price}:{row.Quantity}:{row.Hq}:{index}"); ImGui.TableNextRow();
                 ImGui.TableNextColumn(); ImGui.TextUnformatted(row.Price.ToString("N0"));
                 ImGui.TableNextColumn(); ImGui.TextUnformatted(row.Quantity.ToString());
                 ImGui.TableNextColumn(); ImGui.TextUnformatted(row.Total.ToString("N0"));

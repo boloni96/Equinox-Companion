@@ -9,6 +9,97 @@ internal sealed record MarketWorldPlan(uint WorldId, string World, string Region
     internal MarketListing[] UnitPricePurchases { get; init; } = [];
     internal bool HasUnitPriceAlternative => !Purchases.SequenceEqual(UnitPricePurchases);
 }
+
+internal readonly record struct MarketTableSort(int Column, bool Descending = false)
+{
+    internal IEnumerable<T> By<T, TKey>(IEnumerable<T> rows, Func<T, TKey> key, IComparer<TKey>? comparer = null) =>
+        Descending ? rows.OrderByDescending(key, comparer) : rows.OrderBy(key, comparer);
+}
+
+// A world's smaller total and lowest-unit-price options can belong at different
+// positions in the table. Always keep the actual stacks with the displayed price.
+internal readonly record struct MarketPlanRow(MarketWorldPlan Plan, bool UnitPrice, long Quantity, long Cost)
+{
+    internal MarketListing[] Stacks => UnitPrice ? Plan.UnitPricePurchases : Plan.Purchases;
+    internal decimal GilPerItem => Quantity > 0 ? (decimal)Cost / Quantity : 0;
+}
+
+// Display orders are local to a table. New search results and quantity edits
+// replace the source arrays, so unchanged frames can reuse the sorted rows.
+internal sealed class MarketPlanOrder
+{
+    private MarketWorldPlan[]? source;
+    private MarketTableSort last;
+    private MarketPlanRow[] rows = [];
+
+    internal MarketPlanRow[] Rows(MarketWorldPlan[] plans, MarketTableSort sort, Func<uint, string> dataCenter)
+    {
+        if (ReferenceEquals(source, plans) && last == sort) return rows;
+        var options = new List<MarketPlanRow>(plans.Length);
+        foreach (var plan in plans)
+        {
+            options.Add(new(plan, false, plan.BuyQuantity, plan.Cost));
+            var alternative = plan.UnitPricePurchases;
+            if (alternative.Length > 0 && plan.HasUnitPriceAlternative)
+                options.Add(new(plan, true, alternative.Sum(x => (long)x.Quantity), alternative.Sum(x => x.Total)));
+        }
+        var text = StringComparer.OrdinalIgnoreCase;
+        IEnumerable<MarketPlanRow> ordered = sort.Column switch
+        {
+            0 => sort.By(options, r => r.Plan.World, text),
+            1 => sort.By(options, r => dataCenter(r.Plan.WorldId) + " / " + r.Plan.Region, text),
+            2 => sort.By(options, r => r.UnitPrice),
+            3 => sort.By(options, r => r.Quantity),
+            4 => sort.By(options, r => r.GilPerItem),
+            5 => sort.By(options, r => r.Cost),
+            6 => sort.By(options, r => r.Stacks.Length),
+            _ => options
+        };
+        rows = ordered.ToArray();
+        source = plans;
+        last = sort;
+        return rows;
+    }
+}
+
+internal sealed class MarketListingOrder
+{
+    private MarketListing[]? source;
+    private MarketTableSort last;
+    private int[] indices = [];
+
+    internal int[] Indices(MarketListing[] listings, MarketTableSort sort, Func<uint, string> dataCenter)
+    {
+        if (ReferenceEquals(source, listings) && last == sort) return indices;
+        var positions = Enumerable.Range(0, listings.Length);
+        var text = StringComparer.OrdinalIgnoreCase;
+        IEnumerable<int> ordered = sort.Column switch
+        {
+            0 => sort.By(positions, i => listings[i].Price),
+            1 => sort.By(positions, i => listings[i].Quantity),
+            2 => sort.By(positions, i => listings[i].Total),
+            3 => sort.By(positions, i => !listings[i].Hq),
+            4 => sort.By(positions, i => listings[i].World, text),
+            5 => sort.By(positions, i => dataCenter(listings[i].WorldId) + " / " + listings[i].Region, text),
+            6 => ByAge(positions, listings, sort.Descending),
+            7 => sort.By(positions, i => listings[i].Retainer, text),
+            _ => positions
+        };
+        indices = ordered.ToArray();
+        source = listings;
+        last = sort;
+        return indices;
+    }
+
+    private static IEnumerable<int> ByAge(IEnumerable<int> positions, MarketListing[] rows, bool descending)
+    {
+        var latest = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 300;
+        long Reviewed(int i) => rows[i].Reviewed > 0 && rows[i].Reviewed <= latest ? rows[i].Reviewed : 0;
+        var knownFirst = positions.OrderBy(i => Reviewed(i) == 0);
+        return descending ? knownFirst.ThenBy(Reviewed) : knownFirst.ThenByDescending(Reviewed);
+    }
+}
+
 internal static class MarketShopping
 {
     internal const int MaxItems = 100, MaxQuantity = 1_000_000;
