@@ -87,6 +87,7 @@ public sealed partial class Plugin
     private bool OtherRetainerAdventureWork()=>houseEntryRun!=null||RetainerWorkBlocker()!=null;
     private string? RetainerWorkBlocker()
     {
+        if(ArtisanReturnActive)return "Returning to the original crafting spot";
         if(WorkshopInProgress)return "FC Workshop · "+workshopStatus;
         if(gardenTendRoute!=null || gardenCareRun?.Running==true)return "Gardening is running";
         if(TraderRunning)return "A trade is in progress";

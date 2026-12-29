@@ -17,6 +17,8 @@ public sealed partial class Plugin
         internal readonly DateTimeOffset Requested=requested;
         internal bool CrossedLogin;
         internal bool KeepPaused;
+        internal ArtisanReturn? Return;
+        internal string StopReason="Workshop batches stopped.";
         private object? list;
         private ArtisanListMark? mark;
         private int recipe;
@@ -92,8 +94,9 @@ public sealed partial class Plugin
     private static void ArtisanStop(bool stop)=>Pi.GetIpcSubscriber<bool,object>("Artisan.SetStopRequest").InvokeAction(stop);
     private bool ActiveSynthesis()=>Conditions[ConditionFlag.ExecutingCraftingAction] ||
         VisibleFollowAddon("Synthesis") || VisibleFollowAddon("SynthesisSimple");
-    private bool ArtisanWorkActive=>fleetTour!=null || fleetRun!=null || fleetWatch?.Preparing==true ||
-        fleetWatch?.Warning.Started==true || VentureBusy || deliveryRun.Length!=0 || deliveryReturning ||
+    private bool ArtisanFleetOrVenture=>fleetTour!=null || fleetRun!=null || fleetWatch?.Preparing==true ||
+        fleetWatch?.Warning.Started==true || VentureBusy;
+    private bool ArtisanWorkActive=>ArtisanFleetOrVenture || deliveryRun.Length!=0 || deliveryReturning ||
         retainerAdventure!=null || gardenTendRoute!=null || eventAccountActive || questChainActive ||
         workshopRunning || workshopCombinedStage!=0 || workshopWithdrawalPending || retrievalRun.Running ||
         organizeRunning || localStorageRunning || chestRunning || craftingWithdrawalPending;
@@ -125,6 +128,11 @@ public sealed partial class Plugin
                 if(ArtisanSource() is not {} source)return "Waiting for a compatible Artisan instance";
                 var pause=new ArtisanPause(Player.ContentId,current.Task,source,now);
                 if(!pause.Remember())return "Waiting for the current Artisan recipe";
+                if(ArtisanFleetOrVenture)
+                {
+                    if(ReadArtisanOrigin() is not {} origin)return "Waiting to identify the original crafting spot";
+                    pause.Return=new(origin);
+                }
                 ArtisanStop(true);
                 artisanPause=pause;
                 artisanRestoreAt=now.AddSeconds(1);
@@ -133,6 +141,7 @@ public sealed partial class Plugin
             }
             if(artisanPause!=null){
                 if(!current.StopRequested){
+                    EndArtisanMovement(artisanPause,"Artisan pause released externally");
                     artisanPause=null;
                     ArtisanNotice("Artisan pause released externally · resume left to Artisan.");
                     return "Checking Artisan again";
@@ -150,10 +159,23 @@ public sealed partial class Plugin
     private void RestoreArtisan(DateTimeOffset now,bool shutdown=false)
     {
         if(artisanPause is not {} pause)return;
+        if(shutdown && pause.Return!=null)
+        {
+            pause.KeepPaused=true;
+            pause.StopReason="Companion closed before the return.";
+            EndArtisanMovement(pause,pause.StopReason);
+        }
+        if(pause.Return is {Active:true} trip &&
+            (now>=trip.Deadline || Player.IsLoaded && Player.ContentId!=0 && Player.ContentId!=pause.Owner))
+            StopArtisanReturn("The crafting return timed out or the character changed.");
         if(!Player.IsLoaded || Player.ContentId!=pause.Owner){pause.CrossedLogin=true;return;}
-        if(!shutdown && (ArtisanWorkActive || now<artisanRestoreAt || assignedLogin!=null || WorkflowTravelActive() ||
-            character!=pause.Owner || now<characterReadyAt || FollowTransitionBusy() || TraderRunning ||
-            VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("RetainerList")))return;
+        if(!shutdown && (ArtisanWorkActive || now<artisanRestoreAt || assignedLogin!=null ||
+            character!=pause.Owner || now<characterReadyAt))return;
+        // Check that the pause is still ours during estate travel too. Travel
+        // can take several minutes and its own dialogs must finish before resume.
+        bool waiting=!shutdown && (WorkflowTravelActive() || FollowTransitionBusy() || TraderRunning ||
+            VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("RetainerList"));
+        if(waiting && !ArtisanReturnActive)return;
         if(Conditions[ConditionFlag.BoundByDuty] || Conditions[ConditionFlag.InDutyQueue] ||
             Conditions[ConditionFlag.OccupiedSummoningBell] || Conditions[ConditionFlag.InCombat] ||
             Conditions[ConditionFlag.LoggingOut] || Conditions[ConditionFlag.BetweenAreas] ||
@@ -161,6 +183,7 @@ public sealed partial class Plugin
         artisanRestoreAt=now.AddSeconds(2);
         try{
             if(!ArtisanInstalled() || ArtisanSource()!=pause.Source){
+                EndArtisanMovement(pause,"Artisan changed");
                 artisanPause=null;ArtisanNotice("Artisan changed or unloaded. Check your craft before resuming.");return;
             }
             var current=ReadArtisan();
@@ -168,25 +191,40 @@ public sealed partial class Plugin
                 pause.Task,pause.Unchanged(),pause.CrossedLogin,pause.KeepPaused);
             if(step==ArtisanStep.Wait)return;
             if(step==ArtisanStep.KeepPaused){
+                EndArtisanMovement(pause,"Artisan state changed");
                 artisanPause=null;
                 ArtisanNotice("Artisan state changed · check the saved recipe position and resume manually.");
                 return;
             }
-            if(step==ArtisanStep.ReleaseStoppedList){
+            if(waiting)return;
+            if(step==ArtisanStep.ReleaseStoppedList || pause.KeepPaused){
                 // Stop was clicked during our handoff. Drop only our stop request
                 // and put the same running list back on local pause in this tick.
                 // If logout cleared Processing, leave it stopped.
-                var localPause=Pi.GetIpcSubscriber<bool,object>("Artisan.SetListPause");
-                if(current.List && !localPause.HasAction)throw new InvalidOperationException("Cannot keep the Artisan list paused.");
+                EndArtisanMovement(pause,pause.StopReason);
+                bool repeat=pause.Task==ArtisanTask.Repeat;
+                var localPause=Pi.GetIpcSubscriber<bool,object>(repeat?"Artisan.SetEnduranceStatus":"Artisan.SetListPause");
+                if((current.List || repeat) && !localPause.HasAction)throw new InvalidOperationException("Cannot keep Artisan paused.");
                 ArtisanStop(false);
-                if(current.List)localPause.InvokeAction(true);
+                if(current.List || repeat)localPause.InvokeAction(!repeat);
                 artisanPause=null;artisanNext=default;
-                ArtisanNotice("Workshop batches stopped. Resume unfinished crafts manually in Artisan.");
+                ArtisanNotice(pause.StopReason+" Resume unfinished crafts manually in Artisan.");
                 return;
+            }
+            if(pause.Return is {} route)
+            {
+                try{
+                    if(!BackAtArtisanSpot(route,now))return;
+                    EndArtisanMovement(pause,"Returned to the crafting spot");
+                }catch(Exception e){
+                    StopArtisanReturn("Artisan return stopped · "+e.Message);
+                    return;
+                }
             }
             pause.Resume(current.List);
             artisanPause=null;artisanNext=default;
-            ArtisanNotice(ReadArtisan().Task==pause.Task?"Artisan resumed on your original character.":
+            ArtisanNotice(ReadArtisan().Task==pause.Task?
+                (pause.Return!=null?"Artisan resumed at your crafting spot.":"Artisan resumed on your original character."):
                 "Artisan did not confirm resuming · check your craft.");
         }catch(Exception e){
             if(!artisanStatus.StartsWith("Waiting to restore Artisan",StringComparison.Ordinal))

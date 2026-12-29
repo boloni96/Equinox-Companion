@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+ <ItemGroup><Compile Include="../src/ArtisanOrigin.cs" /></ItemGroup>
  <ItemGroup>
   <Compile Include="../src/VoyageTargetSync.cs" />
   <Compile Include="../src/WorkshopQueueBook.cs" />

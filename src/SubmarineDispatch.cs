@@ -401,7 +401,7 @@ public sealed partial class Plugin
         if(VentureBusy && !(WaitingForVentureFleet && fleetTour!=null && fleetWatch?.Run==fleetTour))
         {fleetMessage="Waiting for Auto Ventures to finish the current menu.";return;}
         var fc = CurrentSharedCharacter()?.FcId;
-        if (!Player.IsLoaded || string.IsNullOrEmpty(fc) || workshopRunning || estateTrip != null || nativeWorldTrip != null)
+        if (!Player.IsLoaded || string.IsNullOrEmpty(fc) || ArtisanReturnActive || workshopRunning || estateTrip != null || nativeWorldTrip != null)
         {
             fleetMessage = "Log in with a paired FC member and finish active travel or crafting.";
             return;

@@ -29,6 +29,7 @@ public sealed partial class Plugin
     }
     private void StopIndicatorTravel()
     {
+        if(ArtisanReturnActive){StopArtisanReturn(IndicatorStopReason);return;}
         if(houseEntryRun!=null)StopHouseEntries(IndicatorStopReason);
         if(retainerAdventure!=null)StopRetainerAdventure(IndicatorStopReason);
         if(nativeHousingTrip!=null&&gardenTendRoute!=null)StopIndicatorGarden();
@@ -88,6 +89,9 @@ public sealed partial class Plugin
         if(keyboundStartRequest?.Source=="event-rewards"||keyboundBuying&&keyboundAllEventRewards)
             return new("Event rewards",keyboundBuyStatus,"",()=>StopKeyboundBuying(IndicatorStopReason));
         if(retainerAdventure!=null)return new("Retainer adventure",retainerAdventureStatus,retainerAdventure.Step==RetainerStep.Seller?$"{sellerRun.RetainerIndex+1}/{sellerRun.RetainerCount}":"",()=>StopRetainerAdventure(IndicatorStopReason));
+        if(ArtisanReturnActive)return new("Artisan return",estateTrip?.CraftReturn!=null?estateTravelStatus:
+            nativeHousingTrip!=null?nativeHousingStatus:nativeAethernetTrip!=null?nativeAethernetStatus:
+            ArtisanReturnBusy?independentWalkStatus:artisanStatus,IndicatorWalkingCount(),()=>StopArtisanReturn(IndicatorStopReason));
         if(nativeHousingTrip!=null)return new("Housing travel",nativeHousingStatus,$"{Math.Min(6,nativeHousingTrip.Stage/2+1)}/6",StopIndicatorTravel);
         if(shoppingTravel!=null)return new("Shopping travel",marketTravelStatus,$"{Math.Clamp(shoppingTravel.Stage+1,1,4)}/4",StopShoppingTrip);
         if(nativeAethernetTrip!=null)return new("Aethernet",nativeAethernetStatus,$"{Math.Min(3,nativeAethernetTrip.Stage)+1}/4",StopIndicatorTravel);

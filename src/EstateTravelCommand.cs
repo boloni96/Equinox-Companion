@@ -13,6 +13,7 @@ public sealed partial class Plugin
     private sealed class EstateTrip
     {
         public WorkshopJourney? WorkshopRun;
+        public ArtisanReturn? CraftReturn;
         public required Address Destination;
         public required ulong Character;
         public required int Mode;
@@ -102,7 +103,7 @@ public sealed partial class Plugin
     // the bell or chest trip so that cancelling collection also stops the walk.
     private bool TryCollectionDoorApproach(EstateTrip trip, Address? outside, Vector3 position, DateTimeOffset now)
     {
-        if (trip.WorkshopRun == null && !ReferenceEquals(collectionBell?.Travel, trip) && !ReferenceEquals(collectionScan?.Trip, trip))
+        if (trip.WorkshopRun == null && trip.CraftReturn==null && !ReferenceEquals(collectionBell?.Travel, trip) && !ReferenceEquals(collectionScan?.Trip, trip))
             return false;
         var address = trip.Destination;
         var area = NativeHousingPolicy.District(DistrictName(address.TerritoryTypeId) ?? "");
@@ -115,9 +116,11 @@ public sealed partial class Plugin
 
         trip.Stage = 2;
         trip.YardChecked = trip.WalkingFromPlot = true;
-        estateTravelStatus = trip.WorkshopRun == null ? "Walking from the collection point to the estate entrance" :
+        estateTravelStatus = trip.CraftReturn!=null ? "Walking back to the estate entrance" :
+            trip.WorkshopRun == null ? "Walking from the collection point to the estate entrance" :
             "Walking to the FC door for the workshop";
-        RecordTravelPrompt(trip.WorkshopRun == null ? "Collection walking to estate door" : "Workshop walking to FC door",
+        RecordTravelPrompt(trip.CraftReturn!=null ? "Artisan walking to estate door" :
+            trip.WorkshopRun == null ? "Collection walking to estate door" : "Workshop walking to FC door",
             new { address.Ward, address.Plot, onPlot = outside != null });
         return true;
     }
@@ -283,9 +286,15 @@ public sealed partial class Plugin
                     }
                     if (TryCollectionDoorApproach(trip, outside, self.Position, now)) return;
                 }
+                if(trip.CraftReturn!=null && !SameEstate(AddressOf(EstateDestinationHouse(trip.Property)),trip.Destination))
+                    throw new InvalidOperationException("The original estate is no longer available.");
                 estateTrip = null;
                 StartEstateTravelCommand((trip.Property, trip.Mode, trip.Label), trip.RefreshYard, checkNearbyDoor: false);
-                if (estateTrip is {} replacement) replacement.WorkshopRun = trip.WorkshopRun;
+                if (estateTrip is {} replacement)
+                {
+                    replacement.WorkshopRun = trip.WorkshopRun;
+                    replacement.CraftReturn = trip.CraftReturn;
+                }
                 return;
             }
             var indoors=manager->GetCurrentHousingTerritoryType()!=HousingTerritoryType.Outdoor&&SameEstate(inside,trip.Destination);

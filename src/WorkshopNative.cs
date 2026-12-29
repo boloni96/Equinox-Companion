@@ -64,7 +64,10 @@ public sealed partial class Plugin
         if(workshopCycle is {ListId:>0} cycle)
         {
             if(artisanPause is {Task:ArtisanTask.List} pause && pause.Owner==cycle.Character && SameWorkshopArtisanList(cycle.ListId))
+            {
                 pause.KeepPaused=true;
+                EndArtisanMovement(pause,reason);
+            }
             PauseWorkshopArtisanList(cycle.ListId);
         }
         workshopCycle=null;
