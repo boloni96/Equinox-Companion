@@ -50,6 +50,8 @@ public sealed partial class Plugin
     }
     private sealed class EquinoxSellerWindow(Plugin p):Window("Equinox Seller###EquinoxSeller")
     {
+        // Keep the user's open/closed state and floating geometry intact during a bell visit.
+        public override bool DrawConditions()=>!p.DockBellSeller;
         public override void OnOpen()=>p.MeasureWindow(WindowName,OnOpenMeasured,"OnOpen");
         private void OnOpenMeasured(){Size??=new(440,230);SizeCondition=ImGuiCond.FirstUseEver;SizeConstraints=new(){MinimumSize=new(330,180),MaximumSize=new(float.MaxValue)};RespectCloseHotkey=false;AllowPinning=true;AllowClickthrough=true;}
         public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent);
@@ -94,20 +96,78 @@ public sealed partial class Plugin
             LoadMarketLedger(true);
     }
 
-    private void DrawEquinoxSeller()
+    private const float BellSellerGap=4;
+    private static float BellSellerWidth=>Math.Max(275,ImGui.GetFontSize()*20);
+    private bool DockBellSeller=>config.Seller.Enabled && config.EnableRetriever && retainerToolsWindow?.IsOpen==true;
+    private float bellSellerHeight;
+    private void DrawBellSeller()
+    {
+        var viewport=ImGui.GetMainViewport();
+        var min=viewport.Pos;
+        var max=min+viewport.Size;
+        var width=Math.Min(BellSellerWidth,viewport.Size.X);
+        var height=bellSellerHeight>0?bellSellerHeight:ImGui.GetFrameHeight()*4;
+        var position=retainerToolbarPosition+new Vector2(retainerToolbarSize.X+BellSellerGap,0);
+        if(position.X+width>max.X){
+            // Narrow viewport or a freely positioned Organizer while switching retainers.
+            position.X=retainerToolbarPosition.X;
+            position.Y+=retainerToolbarSize.Y+BellSellerGap;
+            if(position.Y+height>max.Y)position.Y=retainerToolbarPosition.Y-height-BellSellerGap;
+        }
+        position.X=Math.Clamp(position.X,min.X,Math.Max(min.X,max.X-width));
+        position.Y=Math.Clamp(position.Y,min.Y,Math.Max(min.Y,max.Y-height));
+        ImGui.SetNextWindowPos(position,ImGuiCond.Always);
+        ImGui.SetNextWindowSize(new(width,0),ImGuiCond.Always);
+        ImGui.SetNextWindowSizeConstraints(new(width,0),new(width,viewport.Size.Y));
+        PushRetainerToolbarStyle();
+        try{
+            if(ImGui.Begin("##EquinoxBellSeller",ImGuiWindowFlags.NoTitleBar|ImGuiWindowFlags.NoMove|
+                    ImGuiWindowFlags.NoResize|ImGuiWindowFlags.NoSavedSettings|ImGuiWindowFlags.NoFocusOnAppearing|
+                    ImGuiWindowFlags.AlwaysAutoResize)){
+                bellSellerHeight=ImGui.GetWindowSize().Y;
+                sellerToolbarFocused=ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
+                DrawSellerBody(true);
+            }
+        }finally{ImGui.End();ImGui.PopStyleVar(2);ImGui.PopStyleColor(7);}
+    }
+    private void DrawEquinoxSeller()=>DrawSellerBody(false);
+    private void DrawSellerBody(bool compact)
     {
         if(!config.Seller.Enabled)return;
         if(marketLoad!=null)ImGui.TextDisabled("Loading saved market records…");
         DrawMarketFileStatus();
+        if(compact){ImGui.TextUnformatted("Seller");ImGui.SameLine();}
         ImGui.BeginDisabled(sellerRun.Running);
-        ImGui.SetNextItemWidth(Math.Min(180,ImGui.GetContentRegionAvail().X));ImGui.Combo("##sellerScope",ref sellerScope,"Current retainer\0Selected retainers\0All retainers\0");
-        if(sellerScope==1 && ImGui.CollapsingHeader("Choose retainers"))foreach(var r in ReadSellerRetainers()){
-            var selected=config.Seller.SelectedRetainers.Contains(r.Id);
-            if(ImGui.Checkbox(r.Name+"###seller-retainer-"+r.Id,ref selected)){if(selected)config.Seller.SelectedRetainers.Add(r.Id);else config.Seller.SelectedRetainers.Remove(r.Id);SaveConfiguration();}
+        var available=ImGui.GetContentRegionAvail().X;
+        ImGui.SetNextItemWidth(compact?Math.Max(1,available-2*ImGui.GetFrameHeight()-12):Math.Min(180,available));
+        ImGui.Combo("##sellerScope",ref sellerScope,"Current retainer\0Selected retainers\0All retainers\0");
+        if(compact){
+            ImGui.EndDisabled();
+            ImGui.SameLine();if(ImGui.SmallButton("...##SellerDetails"))ImGui.OpenPopup("Seller details");
+            MarketHelp("Market and Seller diagnostics");
+            if(ImGui.IsPopupOpen("Seller details"))ImGui.SetNextWindowSize(new(ImGui.GetFontSize()*26,0),ImGuiCond.Always);
+            if(ImGui.BeginPopup("Seller details")){
+                if(ImGui.SmallButton("Market")){OpenEquinoxMarket();ImGui.CloseCurrentPopup();}
+                if(ImGui.CollapsingHeader("Diagnostics##seller"))DrawSellerDiagnostics();
+                ImGui.EndPopup();
+            }
+            ImGui.SameLine();if(ImGui.SmallButton("×##CloseBellSeller"))sellerWindow.IsOpen=false;
+            MarketHelp("Hide Seller. Use /eqseller to reopen it.");
+            ImGui.BeginDisabled(sellerRun.Running);
         }
-        if(ImGui.Button("Check prices"))StartSeller(false);
+        if(sellerScope==1){
+            if(compact && ImGui.SmallButton("Choose retainers…"))ImGui.OpenPopup("Seller retainers");
+            if(compact?ImGui.BeginPopup("Seller retainers"):ImGui.CollapsingHeader("Choose retainers")){
+                foreach(var r in ReadSellerRetainers()){
+                    var selected=config.Seller.SelectedRetainers.Contains(r.Id);
+                    if(ImGui.Checkbox(r.Name+"###seller-retainer-"+r.Id,ref selected)){if(selected)config.Seller.SelectedRetainers.Add(r.Id);else config.Seller.SelectedRetainers.Remove(r.Id);SaveConfiguration();}
+                }
+                if(compact)ImGui.EndPopup();
+            }
+        }
+        if(compact?ImGui.SmallButton("Check prices"):ImGui.Button("Check prices"))StartSeller(false);
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Pauses AutoRetainer and waits for its current action to finish, then compares each selected listing. Does not change prices. AutoRetainer's previous pause state is restored afterward.");
-        ImGui.SameLine();if(ImGui.Button("Update prices"))StartSeller(true);
+        ImGui.SameLine();if(compact?ImGui.SmallButton("Update prices"):ImGui.Button("Update prices"))StartSeller(true);
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Pauses AutoRetainer, waits for its current action, then checks live prices and applies your rules. Existing stack quantities stay unchanged. Restores AutoRetainer's previous pause state afterward.");
         ImGui.EndDisabled();
         ImGui.SameLine();
@@ -119,6 +179,7 @@ public sealed partial class Plugin
             if(ImGui.Button(sellerRun.Paused?"Resume":"Pause"))sellerRun.Pause(DateTimeOffset.UtcNow);
             ImGui.SameLine();if(ImGui.Button("Stop"))sellerRun.Stop("Stopped. Already confirmed changes are kept.");
         }
+        if(compact)ImGui.PushTextWrapPos(0);
         if(sellerNotice.Length>0)ImGui.TextColored(SellerColor(SellerStatus.Skipped),sellerNotice);
         else ImGui.TextWrapped(sellerRun.Status);
         if(!sellerRun.Running&&manualEditor!=null&&manualDecision is {} d){
@@ -128,6 +189,7 @@ public sealed partial class Plugin
             MarketHelp((d.Source=="None"?"":d.Source+"\n")+d.Reason+"\nOpening an item only calculates a suggestion. Update prices applies permitted changes; Check prices does not.");
         }
         if(sellerAutoRetainerPause.Held||sellerAutoRetainerPause.RestorePending){ImGui.TextDisabled(sellerAutoRetainerPause.RestorePending?"AutoRetainer: restoring…":"AutoRetainer: paused");MarketHelp(sellerAutoRetainerPause.Status+"\nThe previous pause state is restored when all automatic work ends. Existing AutoRetainer settings are kept.");}
+        if(compact){ImGui.PopTextWrapPos();return;}
         if(ImGui.CollapsingHeader("Diagnostics##seller"))DrawSellerDiagnostics();
 
         windowFooter=()=>{if(ImGui.SmallButton("Market"))OpenEquinoxMarket();};
@@ -191,7 +253,7 @@ public sealed partial class Plugin
             if(s.VisitReminders)Number("Visit reminder after days",s.VisitReminderDays,1,14,v=>s.VisitReminderDays=v,"A precautionary reminder, not proof that the game stopped selling. Summon the retainer to refresh its observed visit.");
         }
         if(ImGui.CollapsingHeader("Windows & highlighting")){
-            Toggle("Open Seller at summoning bells",s.OpenAtBell,v=>s.OpenAtBell=v,"Opens the compact Check prices / Update prices panel when the bell's retainer list appears.");
+            Toggle("Open Seller at summoning bells",s.OpenAtBell,v=>s.OpenAtBell=v,"Opens Seller to the right of Organizer at the bell. Without the Organizer toolbar, Seller opens in its own window.");
             Toggle("Close Seller when leaving the bell",s.CloseAtBell,v=>s.CloseAtBell=v,"Closes Seller after you finish using the summoning bell. It stays open while switching retainers. Turn off to keep Seller open.");
             Toggle("Show selling toolbar",s.ShowToolbar,v=>s.ShowToolbar=v,"Shows stack size and undercut beside the game's selling list.");
             if(s.ShowToolbar)Toggle("Attach toolbar to selling window",s.ToolbarOnTop,v=>s.ToolbarOnTop=v,"On: align with the upper-right area of the game window. Off: drag the toolbar to your preferred location.");
@@ -214,6 +276,8 @@ public sealed partial class Plugin
     private unsafe void DrawSellerToolbar()
     {
         sellerToolbarFocused=false;
+        // The bell panel is independent of the optional stack controls on RetainerSellList.
+        if(DockBellSeller && sellerWindow.IsOpen && retainerToolbarFrame==ImGui.GetFrameCount())DrawBellSeller();
         if(!config.Seller.Enabled||!config.Seller.ShowToolbar||!Player.IsLoaded)return;
         var a=SellerAddon("RetainerSellList");if(a==null)return;
         var flags=ImGuiWindowFlags.AlwaysAutoResize|ImGuiWindowFlags.NoDecoration|ImGuiWindowFlags.NoFocusOnAppearing;
@@ -233,7 +297,7 @@ public sealed partial class Plugin
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding,new Vector2(5,3));
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing,new Vector2(5,2));
         if(ImGui.Begin("##EquinoxSellerToolbar",flags)){
-            sellerToolbarFocused=ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
+            sellerToolbarFocused|=ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
             ImGui.BeginDisabled(sellerRun.Running);
             var size=config.Seller.NewStackSize;var limit=config.Seller.LimitNewStacks;
             if(ImGui.Checkbox("Stack",ref limit)){config.Seller.LimitNewStacks=limit;SaveConfiguration();}MarketHelp("Limit the quantity of new listings. Existing stacks keep their quantity.");

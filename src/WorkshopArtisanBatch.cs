@@ -1,6 +1,42 @@
 namespace EquinoxCompanion;
 
 internal enum WorkshopChapter { Registration, Originals, Modified, Other }
+internal enum WorkshopBatchAction { Blocked, Withdraw, Craft, TurnIn }
+// Only applied to a newly created list after the bridge verifies its identity.
+// Automatic lists contain exact craft counts. Stock was allocated by quality.
+internal static class WorkshopListOptions
+{
+    internal static void Apply(object list,bool quick)
+    {
+        var type=list.GetType();
+        void Field(string name,bool value)
+        {
+            var field=type.GetField(name);
+            if(field==null || field.FieldType!=typeof(bool))throw new InvalidOperationException("Unsupported Artisan option · "+name);
+            field.SetValue(list,value);
+        }
+        void Flag(object target,string name,bool value)
+        {
+            var flag=target.GetType().GetProperty(name);
+            if(flag is not {CanRead:true,CanWrite:true} || flag.PropertyType!=typeof(bool))
+                throw new InvalidOperationException("Unsupported Artisan option · "+name);
+            flag.SetValue(target,value);
+            if(!Equals(flag.GetValue(target),value))throw new InvalidOperationException("Artisan rejected "+name);
+        }
+        if(type.GetProperty("Recipes")?.GetValue(list) is not System.Collections.IList {Count:>0} rows)
+            throw new InvalidOperationException("Cannot read the new Artisan list.");
+        Flag(list,"SkipIfEnough",false);
+        Field("AddAsQuickSynth",quick);
+        foreach(object row in rows)
+        {
+            var options=row.GetType().GetProperty("ListItemOptions")?.GetValue(row)
+                ?? throw new InvalidOperationException("Artisan recipe settings unavailable.");
+            Flag(options,"NQOnly",quick);
+        }
+        Field("RemoveCraftedItems",true);
+        Field("DeleteWhenEmpty",true);
+    }
+}
 internal sealed record WorkshopWindow(RetrievalEntry[] Remaining,WorkshopChapter[] Stages)
 {
     internal WorkshopChapter Current=>Stages[0];
@@ -53,6 +89,21 @@ internal sealed class WorkshopBatchAdvance(WorkshopQueueSave queue,WorkshopArtis
 
 internal static class WorkshopBatchPolicy
 {
+    internal static WorkshopBatchAction NextAction(WorkshopArtisanBatch batch,bool automatic)
+    {
+        var plan=batch.Materials.Plan;
+        if(!batch.Space.Fits || plan.Missing.Any(x=>!automatic || batch.Window.Current!=WorkshopChapter.Modified ||
+            !WorkshopFrames.IsFrame(x.ItemId)))return WorkshopBatchAction.Blocked;
+        if(plan.Withdraw.Length>0)return WorkshopBatchAction.Withdraw;
+        return plan.Steps.Length>0?WorkshopBatchAction.Craft:WorkshopBatchAction.TurnIn;
+    }
+
+    // A stopped list can also report idle. Only a confirmed list whose
+    // output is present can advance to quality reconciliation and turn-in.
+    internal static bool OutputsPresent(PreparationPlan plan,IReadOnlyDictionary<uint,int> held)=>
+        plan.Rows.Where(r=>r.RequestedQuantity>0 && !WorkshopFrames.IsFrame(r.ItemId))
+            .All(r=>held.GetValueOrDefault(r.ItemId)>=r.RequestedQuantity);
+
     // Project the same ordering as Start / resume on a private queue. Viewing
     // or exporting a batch never rearranges a project, receipt or old upgrade.
     internal static WorkshopWindow Window(WorkshopQueueSave q,Func<ushort,uint> item,WorkshopPhase? live)

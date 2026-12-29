@@ -16,6 +16,7 @@ public sealed partial class Plugin
         internal readonly Assembly Source=assembly;
         internal readonly DateTimeOffset Requested=requested;
         internal bool CrossedLogin;
+        internal bool KeepPaused;
         private object? list;
         private ArtisanListMark? mark;
         private int recipe;
@@ -164,7 +165,7 @@ public sealed partial class Plugin
             }
             var current=ReadArtisan();
             var step=current.After(pause.Owner,Player.ContentId,!shutdown && ArtisanWorkActive,true,
-                pause.Task,pause.Unchanged(),pause.CrossedLogin);
+                pause.Task,!pause.KeepPaused && pause.Unchanged(),pause.CrossedLogin);
             if(step==ArtisanStep.Wait)return;
             if(step==ArtisanStep.KeepPaused){
                 artisanPause=null;

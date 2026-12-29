@@ -76,6 +76,12 @@ public sealed partial class Plugin
                 // and approaches the fabrication station. Never start a second trip here.
                 workshopJourney = null;
                 workshopRunning = false;
+                if(workshopCycle is {Stage:BatchStage.Travel} cycle)
+                {
+                    workshopQueueRun=false;
+                    cycle.Review(now);
+                    return;
+                }
                 StartWorkshop(true, batchCount: journey.BatchCount);
                 return;
         }

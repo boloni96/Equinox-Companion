@@ -7,6 +7,8 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private RetainerToolsWindow retainerToolsWindow=null!;
+    private Vector2 retainerToolbarPosition,retainerToolbarSize;
+    private int retainerToolbarFrame=-1;
     private bool retainerToolsWasOpen;private string? retrievalEditingPreset;
     private sealed class RetainerToolsWindow(Plugin p):Window("Retainer tools · Equinox###EquinoxRetainerTools",ImGuiWindowFlags.AlwaysAutoResize|ImGuiWindowFlags.NoDecoration|ImGuiWindowFlags.NoSavedSettings|ImGuiWindowFlags.NoFocusOnAppearing)
     {
@@ -15,11 +17,29 @@ public sealed partial class Plugin
         {
             p.DrawRetainerTools();
             p.DrawRetainerGilTotal();
+            p.retainerToolbarPosition=ImGui.GetWindowPos();
+            p.retainerToolbarSize=ImGui.GetWindowSize();
+            p.retainerToolbarFrame=ImGui.GetFrameCount();
         }
         public override void OnClose()=>p.MeasureWindow(WindowName,OnCloseMeasured,"OnClose");
         private void OnCloseMeasured(){p.retrievalPickItems=false;}
         public override unsafe void PreDraw()=>p.MeasureWindow(WindowName,PreDrawMeasured,"PreDraw");
-        private unsafe void PreDrawMeasured(){var a=SellerAddon("RetainerList");if(a!=null){Position=new Vector2(Math.Max(0,(int)a->X),Math.Max(0,a->Y+a->GetScaledHeight(true)+4));PositionCondition=ImGuiCond.Always;}else Position=null;RespectCloseHotkey=false;AllowPinning=false;PushRetainerToolbarStyle();}
+        private unsafe void PreDrawMeasured()
+        {
+            var a=SellerAddon("RetainerList");
+            if(a!=null){
+                var viewport=ImGui.GetMainViewport();
+                var position=new Vector2(Math.Max(0,(int)a->X),Math.Max(0,a->Y+a->GetScaledHeight(true)+4));
+                if(p.DockBellSeller && p.sellerWindow.IsOpen && p.retainerToolbarSize.X>0){
+                    // Keep both tools together below the list, even near the right screen edge.
+                    var pairWidth=p.retainerToolbarSize.X+BellSellerGap+BellSellerWidth;
+                    if(pairWidth<=viewport.Size.X)position.X=Math.Min(position.X,viewport.Size.X-pairWidth);
+                }
+                Position=ForceMainWindow?position:viewport.Pos+position;
+                PositionCondition=ImGuiCond.Always;
+            }else Position=null;
+            RespectCloseHotkey=false;AllowPinning=false;PushRetainerToolbarStyle();
+        }
         public override void PostDraw()=>p.MeasureWindow(WindowName,PostDrawMeasured,"PostDraw");
         private void PostDrawMeasured(){ImGui.PopStyleVar(2);ImGui.PopStyleColor(7);}
     }

@@ -100,6 +100,7 @@ public sealed record WorkshopUpgradeBatch(DateTimeOffset At,WorkshopFitSelection
 public sealed class WorkshopQueueSave
 {
     public string Name {get;set;}="Main";
+    public bool QuickSynthesisAll {get;set;}
     public WorkshopUpgradeBatch[] UpgradeBatches {get;set;}=[];
     // Old queues wrote AutoFrames=false on every clear. Only an explicit
     // character opt-out can disable frames, including after a config reload.

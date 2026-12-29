@@ -59,10 +59,10 @@ public sealed partial class Plugin
         catch(Exception e){workshopSpaceIssue=e.Message;}
     }
 
-    private WorkshopArtisanBatch ReadWorkshopBatch(int max)
+    private WorkshopArtisanBatch ReadWorkshopBatch(int max,bool cycleReview=false)
     {
         if(!Player.IsLoaded || retrievalCatalog==null)throw new InvalidOperationException("Wait for your character and the recipe list.");
-        if(WorkshopUiBusy || VentureBusy)throw new InvalidOperationException("Finish the active workshop or transfer first.");
+        if(!cycleReview && WorkshopUiBusy || VentureBusy)throw new InvalidOperationException("Finish the active workshop or transfer first.");
         var q=WorkshopSaved();
         var phase=ReadWorkshopPhase();
         RefreshRetrievalStock();
@@ -139,6 +139,10 @@ public sealed partial class Plugin
             var a=b.Materials;
             switch(action)
             {
+                case "auto":
+                    BeginWorkshopCycle(b);
+                    workshopBatchMessage=workshopStatus;
+                    return;
                 case "withdraw":
                     BeginWorkshopPreparationWithdrawal(true,true,a);
                     workshopPinnedCount=b.Count;
@@ -149,7 +153,7 @@ public sealed partial class Plugin
                     bool skip=workshopArtisanSkipsStock;
                     var steps=skip?CraftingPreparation.ArtisanTargets(a.Plan):a.Plan.Steps;
                     string name=$"Workshop {workshopBatchStart+1}–{workshopBatchStart+b.Count} · {b.Window.Label}";
-                    ImGui.SetClipboardText(RetainerRetrieval.ExportArtisan(name,steps,skipIfEnough:skip));
+                    ImGui.SetClipboardText(RetainerRetrieval.ExportArtisan(name,steps,skipIfEnough:skip,quick:WorkshopSaved().QuickSynthesisAll));
                     workshopPinnedCount=b.Count;
                     workshopBatchMessage=$"Copied {steps.Length} recipes for {b.Count} projects. "+
                         (skip?"Use stock skipping up to the list amount. Withdraw allocated items first.":"Use exact counts with stock skipping off.");
@@ -176,6 +180,7 @@ public sealed partial class Plugin
         // Close the old run before taking a new bag/stock snapshot. A manual
         // stop, failed deposit or changed queue can never reach the withdrawal.
         var advance=workshopAdvance;
+        bool repeat=workshopCycle is {Stage:BatchStage.TurnIn};
         bool complete=WorkshopPolicy.Next(q)==null;
         StopWorkshop(complete?"Queue complete.":"Batch complete · plan the next Artisan batch in Materials.");
         ResetWorkshopMaterialPreviews();
@@ -191,7 +196,8 @@ public sealed partial class Plugin
             if(!batch.Space.Fits)
                 throw new InvalidOperationException(batch.Space.Crystal!=""?batch.Space.Crystal:
                     $"Free {batch.Space.Slots-batch.Space.Free} more slots for the next project.");
-            RunWorkshopBatch("withdraw");
+            if(repeat)BeginWorkshopCycle(batch);
+            else RunWorkshopBatch("withdraw");
         }
         catch(Exception ex){workshopStatus="Batch complete · "+ex.Message;}
     }
@@ -214,6 +220,18 @@ public sealed partial class Plugin
             }
         }
         if(workshopSpaceIssue!="")ImGui.TextWrapped(workshopSpaceIssue);
+    }
+
+    private void DrawWorkshopQuickSynthesis()
+    {
+        var queue=WorkshopSaved();
+        bool quick=queue.QuickSynthesisAll;
+        if(ImGui.Checkbox("Quick synthesis all",ref quick)){
+            queue.QuickSynthesisAll=quick;
+            SaveConfiguration();
+        }
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("For this queue's new Artisan lists and top-ups. Recipes without quick synthesis use normal crafting.");
+        if(quick && workshopWithdrawQuality==2)ImGui.TextWrapped("Quick synthesis cannot guarantee HQ. Choose Both or supply HQ sets first.");
     }
 
     private void DrawWorkshopBatchButton()
@@ -249,6 +267,7 @@ public sealed partial class Plugin
             PlanWorkshopBatch();
         }
         if(DrawWorkshopDepositSetting()){PrepareWorkshopMaterials();PlanWorkshopBatch();}
+        DrawWorkshopQuickSynthesis();
         ImGui.EndDisabled();
         if(workshopArtisanBatch is {} b)
         {
@@ -282,6 +301,14 @@ public sealed partial class Plugin
                 ImGui.TreePop();
             }
             ImGui.BeginDisabled(busy || !space.Fits || q.Completed!=workshopBatchStart);
+            ImGui.BeginDisabled(!config.WorkshopDepositParts || !config.EnableWorkshop || !ArtisanInstalled());
+            if(ImGui.Button("Run batches with Artisan",new Vector2(-1,0)))RunWorkshopBatch("auto");
+            ImGui.EndDisabled();
+            if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(
+                "Enable Artisan, workshop automation and finished part storage. Runs the remaining queue.\n"+
+                "Withdraw, create and start an exact Artisan list, recheck NQ/HQ sets, turn in, store and repeat.\n"+
+                "Artisan removes completed crafts and deletes empty automatic lists. Teleport fees may apply.");
+            ImGui.Separator();
             ImGui.Checkbox("Artisan skips owned stock",ref workshopArtisanSkipsStock);
             if(ImGui.Button("Withdraw batch",new Vector2(-1,0)))RunWorkshopBatch("withdraw");
             ImGui.BeginDisabled(plan.Steps.Length==0);
@@ -294,11 +321,11 @@ public sealed partial class Plugin
                 if(ImGui.Button("Turn in + store + withdraw next",new Vector2(-1,0)))RunWorkshopBatch("next");
                 ImGui.EndDisabled();
                 if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(config.WorkshopDepositParts?
-                    "Store each finished part, then recheck bags and withdraw one more batch. Copy its Artisan list after withdrawal.":
+                    "Store finished parts, keep required frame bases and withdraw one more batch. Copy its Artisan list after withdrawal.":
                     "Enable Entrust finished parts to FC chest above to use this action.");
             }
             ImGui.EndDisabled();
-            ImGui.TextWrapped("Refresh after crafting. Automatic frames runs during turn-in for modified parts. The next batch waits for Artisan.");
+            ImGui.TextWrapped("Manual batches wait for you to start Artisan. Automatic frames runs during turn-in for modified parts.");
         }
         if(busy)ImGui.TextWrapped(workshopStatus);
         else if(workshopBatchMessage!="")ImGui.TextWrapped(workshopBatchMessage);

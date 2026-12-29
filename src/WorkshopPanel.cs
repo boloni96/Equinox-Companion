@@ -66,7 +66,7 @@ public sealed partial class Plugin
     private bool workshopExportMissing=true;
     private bool workshopArtisanSkipsStock=true;
     private bool workshopClearRequested,workshopOptionsRequested;
-    private bool WorkshopUiBusy=>WorkshopInProgress||retrievalRun.Running||craftingWithdrawalPending||organizeRunning||chestRunning||gearRouting||armoireRunning;
+    private bool WorkshopUiBusy=>workshopCycle!=null||WorkshopInProgress||retrievalRun.Running||craftingWithdrawalPending||organizeRunning||chestRunning||gearRouting||armoireRunning;
     private void ClearCompletedWorkshopProjects(WorkshopQueueSave q,int? row=null)
     {
         if(WorkshopUiBusy || !Player.IsLoaded || q.Character!=Player.ContentId)return;
@@ -101,7 +101,7 @@ public sealed partial class Plugin
         if(!Player.IsLoaded || Player.ContentId==0){ImGui.TextWrapped("Log in to view this character's queues.");return;}
         var q=WorkshopSaved();
         if(workshopDisplayedQueue!=q){
-            if(workshopDisplayedQueue!=null && !WorkshopInProgress){
+            if(workshopDisplayedQueue!=null && !WorkshopInProgress && workshopCycle==null){
                 ResetQueueSelection();
                 workshopStatus=$"Selected {q.Name}.";
             }
@@ -135,7 +135,8 @@ public sealed partial class Plugin
         // Full-width buttons need stretch columns. Auto-fit would size each cell from the button that fills it.
         if(ImGui.BeginTable("WorkshopToolbar", 2, ImGuiTableFlags.SizingStretchSame)){
             ImGui.TableNextColumn();
-            if(workshopCombinedStage!=0){if(ImGui.Button("Stop withdraw + turn in",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}
+            if(workshopCycle!=null){if(ImGui.Button("Stop Artisan batches",new Vector2(-1,0)))StopWorkshop("Batches stopped. Check Artisan before resuming.");}
+            else if(workshopCombinedStage!=0){if(ImGui.Button("Stop withdraw + turn in",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}
             else if(workshopWithdrawalPending){if(ImGui.Button("Stop withdrawal",new Vector2(-1,0)))CancelWorkshopWithdrawal();}
             else if(workshopRunning){if(ImGui.Button("Stop workshop",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}
             else {
@@ -286,7 +287,7 @@ public sealed partial class Plugin
         var skipStock=!workshopExportMissing||workshopArtisanSkipsStock;
         if(workshopExportMissing&&skipStock)
             export=export with{Steps=CraftingPreparation.ArtisanTargets(current)};
-        var text=RetainerRetrieval.ExportArtisan(workshopExportMissing?"Workshop missing materials":"Workshop full requirements",export.Steps,skipIfEnough:skipStock);
+        var text=RetainerRetrieval.ExportArtisan(workshopExportMissing?"Workshop missing materials":"Workshop full requirements",export.Steps,skipIfEnough:skipStock,quick:WorkshopSaved().QuickSynthesisAll);
         ImGui.SetClipboardText(text);workshopArtisanPreview=export;
         workshopArtisanNotice=$"Copied {export.Steps.Length} recipes · {export.Steps.Sum(s=>(long)s.Crafts):N0} crafts. "+
             (skipStock?"Inventory targets copied. Withdraw allocated turn-ins and ingredients before crafting. Use Companion for net shopping quantities.":"Exact craft counts copied for Artisan with stock skipping off.");
@@ -373,6 +374,7 @@ public sealed partial class Plugin
             ImGui.EndDisabled();ImGui.TableNextColumn();
             if(ImGui.Button("More…",new Vector2(-1,0)))ImGui.OpenPopup("Material options");
             if(ImGui.BeginPopup("Material options")){
+                DrawWorkshopQuickSynthesis();
                 if(ImGui.Checkbox("Export missing only",ref workshopExportMissing)){workshopArtisanPreview=null;workshopArtisanNotice="";ResetWorkshopGatherPreview();}
                 if(ImGui.IsItemHovered())ImGui.SetTooltip("Apply recorded bags, retainers and FC chest stock to Artisan recipes and GatherBuddy materials. Uncheck for the full remaining queue.");
                 if(workshopExportMissing){

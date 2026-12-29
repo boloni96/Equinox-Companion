@@ -10,7 +10,10 @@ public sealed partial class Plugin
 {
     private enum WorkshopStage { Browse, ProjectList, ProjectConfirm, Request, Slot, Inserted, DeliveryConfirm, Receipt, MenuTransition, CollectConfirm, CollectionReceipt }
     private bool workshopRunning,workshopQueueRun,workshopHq,workshopHqConfirmed;
-    private bool WorkshopInProgress=>WorkshopPolicy.InProgress(workshopRunning,workshopCombinedStage,workshopWithdrawalPending,frameRun!=null);
+    // While Artisan owns the craft, the fleet and venture schedulers must
+    // reach ArtisanDepartureWait. Storage and turn-ins remain exclusive.
+    private bool WorkshopInProgress=>workshopCycle is {Stage:not BatchStage.Crafting} ||
+        WorkshopPolicy.InProgress(workshopRunning,workshopCombinedStage,workshopWithdrawalPending,frameRun!=null);
     private WorkshopStage workshopStage;
     private readonly WorkshopContributionRetry workshopContributionRetry = new();
     private WorkshopQueueSave? workshopActive;
@@ -58,6 +61,13 @@ public sealed partial class Plugin
     }
     private void StopWorkshop(string reason)
     {
+        if(workshopCycle is {ListId:>0} cycle)
+        {
+            if(artisanPause is {Task:ArtisanTask.List} pause && pause.Owner==cycle.Character && SameWorkshopArtisanList(cycle.ListId))
+                pause.KeepPaused=true;
+            PauseWorkshopArtisanList(cycle.ListId);
+        }
+        workshopCycle=null;
         workshopContributionRetry.Reset();
         var journey = workshopJourney;
         workshopJourney = null;
@@ -128,6 +138,11 @@ public sealed partial class Plugin
         if(now<workshopNext)return;workshopNext=now.AddMilliseconds(250);
         try{
             if(workshopJourney is {} journey){TickWorkshopJourney(journey,now);return;}
+            if(workshopCycle is {Stage:BatchStage.Review or BatchStage.Crafting} cycle)
+            {
+                TickWorkshopCycle(cycle,now);
+                return;
+            }
             if((workshopRunning || workshopCombinedStage!=0 || workshopWithdrawalPending) &&
                 ArtisanDepartureWait(now) is {} craftWait){
                 workshopDeadline=now.AddSeconds(45);workshopStatus=craftWait;return;

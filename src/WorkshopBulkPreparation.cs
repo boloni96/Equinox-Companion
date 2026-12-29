@@ -71,7 +71,17 @@ public sealed partial class Plugin
     {
         if(!workshopBulkBatches.TryDequeue(out var batch)){
             workshopBulkCurrent=null;workshopBulkRunning=false;workshopBulkTargets.Clear();
-            if(workshopWithdrawOnly){StopWorkshop(WorkshopWithdrawalSummary());return;}
+            if(workshopWithdrawOnly){
+                var cycle=workshopCycle;
+                StopWorkshop(WorkshopWithdrawalSummary());
+                if(cycle is {Stage:BatchStage.Storage} && workshopDeferredCrystals==0)
+                {
+                    cycle.Review(now);
+                    workshopCycle=cycle;
+                    workshopStatus="Withdrawal confirmed · checking complete NQ and HQ sets";
+                }
+                return;
+            }
             workshopCombinedStage=3;workshopCombinedDeadline=now.AddMinutes(2);
             workshopStatus="Queue materials received · returning to fabrication station";return;
         }

@@ -8,7 +8,8 @@ public sealed partial class Plugin
 
     private void BeginWorkshopPreparationWithdrawal(bool turnIns,bool ingredients,WorkshopAmounts? batchAmounts=null)
     {
-        if(WorkshopUiBusy)throw new InvalidOperationException("Stop the active operation first.");
+        if(WorkshopUiBusy && !(batchAmounts!=null && workshopCycle is {Stage:BatchStage.Storage}))
+            throw new InvalidOperationException("Stop the active operation first.");
         if(!Player.IsLoaded || Player.CurrentWorld.RowId != Player.HomeWorld.RowId)
             throw new InvalidOperationException("Return to your home world to withdraw workshop materials.");
         if(!config.EnableRetriever)
