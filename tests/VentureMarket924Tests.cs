@@ -85,8 +85,12 @@ internal static class VentureMarket924Tests
         Test(partial.Done && !partial.Includes(owner,home,first) && !partial.Includes(owner,home,second) &&
             !Live(Gear(103)).Automatic && !Live(Gear(104)).Automatic && Live(Gear(105)).Automatic &&
             !Live(Gear(106)).Automatic,"wrong item, world, insufficient sales, half-gil excess and missing quote");
-        Test(!Live(Gear(107)).Automatic && !partial.Includes(owner,home,Gear(107)),
-            "HQ-only home quotes cannot preapprove NQ gear for delivery");
+        var hqOnly=Live(Gear(107));
+        var cfg=new SupplySettings(Enabled:true,Deliver:true,SaleLimit:limit){ListRewards=true};
+        Test(market.Get(home,107) is {Sales:0,Asking:null} && !hqOnly.Automatic &&
+            VentureMarket.Approve([hqOnly],null,partial,owner,home).Length==0 &&
+            VentureRewardPolicy.CanInspect(hqOnly,Gear(107),cfg,market,partial,owner,home,now),
+            "HQ-only home quotes leave NQ gear for retainer comparison without GC approval");
         server.Reply=ids=>Json(new{worldID=home,items=ids.ToDictionary(id=>id,id=>Quote(id))});
         var pieces=Enumerable.Range(201,41).Select(i=>Gear((uint)i)).ToArray();
         var many=market.Begin(owner,home,pieces,now)!;
