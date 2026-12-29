@@ -95,7 +95,7 @@ internal static class VentureRewardPolicy
     }
 
     // Manual sales have no venture receipt. Bind them to one reviewed batch
-    // and the exact slots. A moved item needs the active Armoury transfer.
+    // and the exact slots. A moved item requires a fresh selection.
     internal static bool OtherBatch(SupplyPiece[]? batch)=>batch is {Length:>0} &&
         batch.All(p=>p.CanPostOther) && batch.DistinctBy(p=>p.Id).Count()==batch.Length &&
         batch.DistinctBy(p=>(p.Bag,p.Slot)).Count()==batch.Length;
@@ -277,8 +277,7 @@ internal static class VentureRewardPolicy
     private static bool ValidCopies(SupplyPiece p)=>
         p.VerifiedLocations is not {} copies || p.Verified && copies.Length>1 &&
         copies.Contains((p.Bag,p.Slot)) && copies.Distinct().Count()==copies.Length &&
-        copies.All(k=>k.Bag is >=0 and <=3 ? k.Slot is >=0 and <35 :
-            k.Bag is (>=3200 and <=3203 or >=3205 and <=3209 or 3300 or 3500) && k.Slot is >=0 and <100);
+        copies.All(k=>VentureReceiptPolicy.GearLocation(k.Bag,k.Slot));
 
     internal static bool SameCopies(SupplyPiece expected,SupplyPiece live)=>
         expected.SameDrop(live) && ValidCopies(expected) && ValidCopies(live) &&
@@ -345,9 +344,13 @@ internal static class VentureRewardPolicy
     internal static bool SameStock(MarketStock[] before,MarketStock[] after)=>
         before.Length==after.Length && before.All(old=>after.Any(x=>old.SamePricingItem(x) && x.Price==old.Price));
 
+    internal static bool ListingReturned(SupplyPiece sent,Dictionary<(int Bag,int Slot),uint> inventory,
+        MarketStock[] before,MarketStock[] reopened)=>
+        VentureReceiptPolicy.GearLocation(sent.Bag,sent.Slot) && CopiesAt(sent,inventory,false) && SameStock(before,reopened);
+
     internal static bool ListingConfirmed(MarketStock[] before,MarketStock[]? observed,MarketStock[] reopened,
         SupplyPiece sent,int price,Dictionary<(int Bag,int Slot),uint> inventory,bool other=false)=>
-        observed!=null && (other?sent.CanPostOther:sent.Verified) && sent.Bag is >=0 and <=3 &&
+        observed!=null && (other?sent.CanPostOther:sent.Verified) && VentureReceiptPolicy.GearLocation(sent.Bag,sent.Slot) &&
         SelectedGone(sent,inventory) &&
         Posted(before,observed,sent.Id,price,true,other && sent.OtherHq) && SameStock(observed,reopened) &&
         Posted(before,reopened,sent.Id,price,true,other && sent.OtherHq);

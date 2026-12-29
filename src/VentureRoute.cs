@@ -808,9 +808,8 @@ public sealed partial class Plugin
             {
                 var settings=SupplyFor(target.Id);
                 var reason=PostingBlock(settings);
-                bool room=VentureSpace()>0;
                 if(reason!="" || !SupplyPreview(target.Id).Any(p=>VentureRewardPolicy.InRun(p,run.Request.Batch) &&
-                    (p.Bag<=3 || room) && !run.CheckedForSale.Contains(p.Receipt!) &&
+                    !run.CheckedForSale.Contains(p.Receipt!) &&
                     VentureRewardPolicy.CanCompare(p,settings,ventureMarket,Player.HomeWorld.RowId,now)))
                 {
                     if(reason!="")VentureNote(target.Name,"No listings · "+reason);

@@ -96,11 +96,10 @@ public sealed partial class Plugin
     }
     private void RefreshReceipts(List<SupplyStamp> loot,Dictionary<(int Bag,int Slot),uint> live,long now)
     {
-        // Hold the original receipt while the single authorized Armoury move settles.
-        // TransferConfirmed relocates it. An unconfirmed move is rechecked on the next stable scan.
+        // Listing verification owns the original receipt until the retainer is recalled.
         // Keep the pre-collection records intact until the new drop and its
         // inventory delta can be applied together. The GC also owns its receipt.
-        if(ventureRun?.Posting?.Phase is PostPhase.Move or PostPhase.Receipt ||
+        if(ventureRun?.Posting?.Phase==PostPhase.Receipt ||
             ventureRun is {BeforeLoot:not null,Stage:VStage.Report or VStage.Ask or VStage.Category or VStage.Verify} ||
             ventureRun?.Visit?.Phase==SupplyPhase.Delivered)return;
         if(!rewardWatch.Scan(Player.ContentId,loot,live,now,ReadRewardMark))return;

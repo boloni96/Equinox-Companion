@@ -9,6 +9,48 @@ internal sealed record TradeBagSlot(uint Container,int Slot,uint Item,bool Hq,in
     internal TradeItemKey Key=>new(Item,Hq);
 }
 internal sealed record TradeBatchSlot(TradeBagSlot Source,int Quantity);
+internal static class TradeInventoryHover
+{
+    internal static int Action(bool shift, bool alt, bool control) =>
+        control || shift == alt ? 0 : shift ? 1 : -1;
+
+    internal static TradeItemKey FromHoveredItem(ulong raw) => raw switch
+    {
+        > 1 and < 500_000 => new((uint)raw, false),
+        > 1_000_001 and < 1_500_000 => new((uint)(raw - 1_000_000), true),
+        _ => default
+    };
+
+    // One tabbed grid, two grids per tab, or four grids open at once.
+    internal static int BagPage(string grid, int tab) => grid switch
+    {
+        "InventoryGrid" when tab is >= 0 and < 4 => tab,
+        "InventoryGrid0" when tab is 0 or 1 => 2 * tab,
+        "InventoryGrid1" when tab is 0 or 1 => 2 * tab + 1,
+        "InventoryGrid0E" => 0,
+        "InventoryGrid1E" => 1,
+        "InventoryGrid2E" => 2,
+        "InventoryGrid3E" => 3,
+        _ => -1
+    };
+
+    internal static int Available(TradeBagSlot[] bags, TradeItemKey key)
+    {
+        var total = 0;
+        foreach (var slot in bags)
+            if (slot.Container is <= 3 or 2001 && slot.Tradable && slot.Quantity > 0 && slot.Key == key)
+                total = checked(total + slot.Quantity);
+        return total;
+    }
+
+    internal static bool Apply(Dictionary<TradeItemKey, int> selected, TradeItemKey key, int action, int available)
+    {
+        if (key.Item <= 1) return false;
+        if (action == -1) return selected.Remove(key);
+        return action == 1 && available > 0 && selected.TryAdd(key, available);
+    }
+}
+
 internal static class ItemTradePlan
 {
     internal static Dictionary<TradeItemKey,int> Counts(IEnumerable<TradeItemAmount> items)=>items

@@ -113,17 +113,15 @@ public sealed partial class Plugin
         // A later price refresh must not turn a failed or unavailable sale
         // into a hand-in. Preserve only exact drops already cleared for GC.
         if(cleanup && !after && check is {Done:true,Aborted:false} && PostingBlock(cfg)==""){
-            bool room=VentureSpace()>0;
             var compare=Preview().Where(p=>check.Tracks(run.Owner,Player.HomeWorld.RowId,p) &&
                 VentureRewardPolicy.CanCompare(p,cfg,ventureMarket,Player.HomeWorld.RowId,now)).ToArray();
-            if(compare.Any(p=>p.Bag<=3 || room)){
+            if(compare.Length>0){
                 run.CleanupQuote=check;
                 run.CleanupApproved=approved;
                 run.SupplyAfterPost=true;
                 VentureNote(run.Target.Name,$"Home market · {check.Items.Length} checked · {compare.Length} to compare at a retainer · {approved.Length} ready for GC");
                 return false;
             }
-            if(compare.Length>0)VentureNote(run.Target.Name,"No room to move Armoury gear · checking for free space again after delivery");
         }
         if(check!=null){
             int eligible=approved.Count(p=>p.Market);

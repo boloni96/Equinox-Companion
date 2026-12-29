@@ -78,7 +78,7 @@ internal static partial class VentureReceiptPolicy
         public int GetHashCode(SupplyStamp x)=>HashCode.Combine(x.Drop,x.Item,x.At,x.Quick,x.Retainer);
     }
     internal static readonly IEqualityComparer<SupplyStamp> SameReward=new RewardComparer();
-    private static bool GearLocation(int bag,int slot)=>bag is >=0 and <=3 ? slot is >=0 and <35 :
+    internal static bool GearLocation(int bag,int slot)=>bag is >=0 and <=3 ? slot is >=0 and <35 :
         bag is (>=3200 and <=3203 or >=3205 and <=3209 or 3300 or 3500) && slot is >=0 and <100;
 
     private static SupplyStamp Moved(SupplyStamp stamp,int bag,int slot)=>

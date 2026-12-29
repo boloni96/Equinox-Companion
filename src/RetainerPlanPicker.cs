@@ -52,22 +52,35 @@ public sealed partial class Plugin
     }
     private unsafe void DrawRetrievalPicker()
     {
-        if(retrieverWindow.IsOpen)ImGui.TextDisabled("Inventory shortcuts active · Shift add / Alt remove");
+        if(TradeInventoryPickerOpen)ImGui.TextDisabled("Inventory shortcuts go to Gil & Item Trader");
+        else if(retrieverWindow.IsOpen)ImGui.TextDisabled("Inventory shortcuts active · Shift add / Alt remove");
         else ImGui.Checkbox("Pick inventory items · Shift add / Alt remove",ref retrievalPickItems);
-        if(ImGui.IsItemHovered())ImGui.SetTooltip(editingPlanItems
+        if(ImGui.IsItemHovered())ImGui.SetTooltip(TradeInventoryPickerOpen
+            ? "Close or minimize the Trader to use bag shortcuts in Organizer."
+            : editingPlanItems
             ? "Shift-hover adds an item to the open plan. Alt-hover removes it. Done editing restores temporary selection."
             : "Shift-hover selects the available bag quantity. Alt-hover removes it from Temporary. Choose Edit plan to change a plan instead. Shortcuts pause during transfers and text entry.");
     }
-    private unsafe void TickRetrievalPicker()
+    private unsafe int NativeInventoryHoverAction(bool respectMouseCapture)
     {
-        var focused=ShortcutKeyboard.OwnGameFocused();var ui=RaptureAtkModule.Instance();
-        var shift=ShortcutKeyboard.Down(0x10,focused);var alt=ShortcutKeyboard.Down(0x12,focused);
-        var blocked=(!duplicateExclusionsOpen&&!retrieverWindow.IsOpen&&!retrievalPickItems)||!Player.IsLoaded||!focused||
-            OrganizerSelectionBusy||ImGui.GetIO().WantTextInput||ImGui.IsAnyItemActive()||ui==null||ui->IsTextInputActive()||
-            ShortcutKeyboard.Down(0x11,focused)||(editingPlanItems&&!duplicateExclusionsOpen&&ImGui.GetIO().WantCaptureMouse);
-        var action=shift&&!alt?1:alt&&!shift?-1:0;
+        var io = ImGui.GetIO();
+        if (!Player.IsLoaded || OrganizerSelectionBusy || io.WantTextInput || ImGui.IsAnyItemActive() ||
+            (respectMouseCapture && io.WantCaptureMouse)) return 0;
+        var focused = ShortcutKeyboard.OwnGameFocused();
+        if (!focused) return 0;
+        var action = TradeInventoryHover.Action(ShortcutKeyboard.Down(0x10, focused),
+            ShortcutKeyboard.Down(0x12, focused), ShortcutKeyboard.Down(0x11, focused));
+        if (action == 0) return 0;
+        var ui = RaptureAtkModule.Instance();
+        return ui == null || ui->IsTextInputActive() ? 0 : action;
+    }
+    private void TickRetrievalPicker()
+    {
+        // One owner for native hovers, regardless of the order the windows draw in.
+        var blocked=TradeInventoryPickerOpen||(!duplicateExclusionsOpen&&!retrieverWindow.IsOpen&&!retrievalPickItems);
+        var action=blocked?0:NativeInventoryHoverAction(editingPlanItems&&!duplicateExclusionsOpen);
         var item=ItemContextPolicy.Normalize(GameGui.HoveredItem);
-        if(blocked||action==0||item==0){retrievalPickLast=0;retrievalPickAction=0;return;}
+        if(action==0||item==0){retrievalPickLast=0;retrievalPickAction=0;return;}
         if(item==retrievalPickLast&&action==retrievalPickAction)return;
         retrievalPickLast=item;retrievalPickAction=action;
         if(retrievalCatalog==null||!retrievalCatalog.Names.TryGetValue(item,out var name))return;

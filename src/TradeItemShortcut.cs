@@ -77,7 +77,6 @@ public sealed partial class Plugin
         CaptureItemTradeMenu(args);
         CaptureOrganizerSortMenu(args);
         CaptureSaddleDepositMenu(args);
-        CaptureVentureArmouryMenu(args);
         retrievalPort?.CaptureTransferSortMenu(args);
         if(!ReferenceEquals(organizePort,retrievalPort))organizePort?.CaptureTransferSortMenu(args);
     }

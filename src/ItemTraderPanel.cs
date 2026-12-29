@@ -44,6 +44,7 @@ public sealed partial class Plugin
         var owner=Player.IsLoaded?Player.ContentId:0;
         if(owner!=itemTradeBagOwner){itemTradeBagOwner=owner;itemTradeSelection.Clear();itemTradeBags=[];itemTradeBagRefresh=default;}
         try{if(!TraderRunning&&DateTimeOffset.UtcNow>=itemTradeBagRefresh)RefreshItemTradePicker();}catch(Exception e){gilTradeNotice=e.Message;itemTradeBagRefresh=DateTimeOffset.UtcNow.AddSeconds(2);}
+        TickItemTradeInventoryHover();
         if(ImGui.BeginTable("TradeItemFilters", 2, ImGuiTableFlags.SizingFixedFit)){
             ImGui.TableNextRow();ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);ImGui.InputTextWithHint("##TradeItemSearch","Search bag items…",ref itemTradeSearch,80);
             ImGui.TableNextColumn();ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);DrawStorageCategoryPicker("##TradeItemCategories",itemTradeCategories,"All categories");
@@ -60,7 +61,10 @@ public sealed partial class Plugin
         MarketHelp("Select every item matching the current search, categories and Selected only filter, including rows below the scroll area. Existing selected quantities are preserved.");
         ImGui.SameLine();if(ImGui.SmallButton("Clear selection"))itemTradeSelection.Clear();
         ImGui.TextDisabled($"{itemTradeSelection.Count} selected · {itemTradeSelection.Values.Sum():N0} items");
-        MarketHelp("Only tradable copies in your bags and crystals. HQ and NQ are separate. Shift-hover an item to select it; Alt-hover to deselect. Each trade contains at most five stacks. Review quantities; nothing moves until Send items.");
+        ImGui.TextDisabled(duplicateExclusionsOpen ? "Bag shortcuts go to duplicate exclusions" :
+            OrganizerSelectionBusy ? "Bag shortcuts paused during transfers" :
+            "Inventory · Shift-hover adds · Alt-hover removes");
+        MarketHelp("Hover a bag item or a row here. Shift selects all tradable copies of that quality. Alt removes that selection. Existing quantities are preserved. Bag shortcuts ignore the search and filters. Each trade contains at most five stacks. Nothing moves until Send items.");
         var height=Math.Max(90,Math.Min(260,ImGui.GetContentRegionAvail().Y-100));
         if(ImGui.BeginTable("TradeBagItems", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollX, new(0,height))){
             ImGui.TableSetupColumn("Item");ImGui.TableSetupColumn("Have");ImGui.TableSetupColumn("Send");ImGui.TableSetupScrollFreeze(0,1);ImGui.TableHeadersRow();
@@ -68,7 +72,10 @@ public sealed partial class Plugin
                 if(ImGui.Checkbox("##Selected",ref selected)){if(selected)itemTradeSelection[row.Key]=row.Count;else itemTradeSelection.Remove(row.Key);}ImGui.SameLine();
                 DrawItemRowIcon(row.Key.Item,row.Key.Hq);
                 ImGui.TextUnformatted(itemTradeNames.GetValueOrDefault(row.Key.Item,row.Key.Item.ToString())+(row.Key.Hq?" HQ":""));ImGui.EndGroup();
-                if(!TraderRunning&&ImGui.IsItemHovered()&&!ImGui.GetIO().WantTextInput){if(ImGui.GetIO().KeyShift&&!ImGui.GetIO().KeyAlt)itemTradeSelection.TryAdd(row.Key,row.Count);else if(ImGui.GetIO().KeyAlt&&!ImGui.GetIO().KeyShift)itemTradeSelection.Remove(row.Key);}
+                if(!TraderRunning&&ImGui.IsItemHovered()&&!ImGui.GetIO().WantTextInput){
+                    var io=ImGui.GetIO();
+                    TradeInventoryHover.Apply(itemTradeSelection,row.Key,TradeInventoryHover.Action(io.KeyShift,io.KeyAlt,io.KeyCtrl),row.Count);
+                }
                 selected=itemTradeSelection.ContainsKey(row.Key);
                 ImGui.TableNextColumn();ImGui.TextUnformatted(row.Count.ToString());ImGui.TableNextColumn();ImGui.BeginDisabled(!selected);
                 var qty=itemTradeSelection.GetValueOrDefault(row.Key);ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);if(ImGui.InputInt("##Quantity",ref qty,0,0))itemTradeSelection[row.Key]=Math.Clamp(qty,1,row.Count);ImGui.EndDisabled();ImGui.PopID();

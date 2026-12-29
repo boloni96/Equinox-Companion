@@ -45,6 +45,7 @@ public sealed partial class Plugin
         ImGui.SameLine();
         var hint = duplicateExclusionsOpen ? "Editing duplicate exclusions" :
             OrganizerSelectionBusy ? "Inventory shortcuts paused during transfers" :
+            TradeInventoryPickerOpen ? "Bag shortcuts go to Gil & Item Trader" :
             ImGui.GetIO().WantTextInput ? "Press Enter after typing to use inventory shortcuts" :
             "Shift-hover adds · Alt-hover removes";
         ImGui.TextWrapped($"{retrievalEditingPreset ?? "Unsaved list"} · {hint}");
