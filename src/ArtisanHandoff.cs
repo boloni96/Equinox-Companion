@@ -1,7 +1,7 @@
 namespace EquinoxCompanion;
 
 internal enum ArtisanTask { None, List, Repeat }
-internal enum ArtisanStep { Continue, Wait, Request, Resume, KeepPaused }
+internal enum ArtisanStep { Continue, Wait, Request, Resume, KeepPaused, ReleaseStoppedList }
 
 // A busy signal by itself includes a list which is already paused.
 // Only the pause requested by this client belongs to the current workflow.
@@ -18,12 +18,12 @@ internal readonly record struct ArtisanActivity(bool List,bool Paused,bool Repea
     }
 
     internal ArtisanStep After(ulong original,ulong current,bool workPending,bool safe,ArtisanTask owned,
-        bool unchanged,bool crossedLogin)
+        bool unchanged,bool crossedLogin,bool stoppedList=false)
     {
         if(original==0 || current!=original || workPending || !safe)return ArtisanStep.Wait;
         if(!StopRequested || owned==ArtisanTask.None || !unchanged || Repeat ||
             (owned==ArtisanTask.List ? (List?!Paused:!crossedLogin) : List))return ArtisanStep.KeepPaused;
-        return ArtisanStep.Resume;
+        return stoppedList && owned==ArtisanTask.List?ArtisanStep.ReleaseStoppedList:ArtisanStep.Resume;
     }
 }
 

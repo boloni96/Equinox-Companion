@@ -85,6 +85,11 @@ internal static class WorkshopTopUp996Tests
         Check(paused.After(42,42,false,true,ArtisanTask.List,checkpoint.Matches(checkpoint with{Index=3}),true)==ArtisanStep.KeepPaused &&
             paused.After(42,42,false,true,ArtisanTask.List,checkpoint.Matches(checkpoint with{Recipes=[(102,1)]}),true)==ArtisanStep.KeepPaused,
             "leave a changed batch paused");
+        Check(paused.After(42,77,false,true,ArtisanTask.List,true,true,true)==ArtisanStep.Wait &&
+            paused.After(42,42,false,true,ArtisanTask.List,false,true,true)==ArtisanStep.KeepPaused &&
+            paused.After(42,42,false,true,ArtisanTask.List,true,false,true)==ArtisanStep.ReleaseStoppedList &&
+            new ArtisanActivity(false,false,false,true).After(42,42,false,true,ArtisanTask.List,true,true,true)==ArtisanStep.ReleaseStoppedList,
+            "manual stop during a handoff releases the owned stop request without restarting the batch");
         Console.WriteLine($"PASS Companion 996 · {checks} workshop top-up checks");
     }
 }

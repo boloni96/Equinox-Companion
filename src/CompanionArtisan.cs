@@ -165,11 +165,23 @@ public sealed partial class Plugin
             }
             var current=ReadArtisan();
             var step=current.After(pause.Owner,Player.ContentId,!shutdown && ArtisanWorkActive,true,
-                pause.Task,!pause.KeepPaused && pause.Unchanged(),pause.CrossedLogin);
+                pause.Task,pause.Unchanged(),pause.CrossedLogin,pause.KeepPaused);
             if(step==ArtisanStep.Wait)return;
             if(step==ArtisanStep.KeepPaused){
                 artisanPause=null;
                 ArtisanNotice("Artisan state changed · check the saved recipe position and resume manually.");
+                return;
+            }
+            if(step==ArtisanStep.ReleaseStoppedList){
+                // Stop was clicked during our handoff. Drop only our stop request
+                // and put the same running list back on local pause in this tick.
+                // If logout cleared Processing, leave it stopped.
+                var localPause=Pi.GetIpcSubscriber<bool,object>("Artisan.SetListPause");
+                if(current.List && !localPause.HasAction)throw new InvalidOperationException("Cannot keep the Artisan list paused.");
+                ArtisanStop(false);
+                if(current.List)localPause.InvokeAction(true);
+                artisanPause=null;artisanNext=default;
+                ArtisanNotice("Workshop batches stopped. Resume unfinished crafts manually in Artisan.");
                 return;
             }
             pause.Resume(current.List);
