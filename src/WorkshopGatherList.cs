@@ -35,7 +35,7 @@ internal sealed record WorkshopGatherList(bool MissingOnly, WorkshopGatherList.M
         return new(missingOnly, materials.ToArray(), skipped.ToArray());
     }
 
-    internal string ClipboardText()
+    internal string ClipboardText(string? name=null,string? description=null)
     {
         if (Materials.Length == 0)
             throw new InvalidOperationException("No gatherable materials to copy.");
@@ -48,8 +48,8 @@ internal sealed record WorkshopGatherList(bool MissingOnly, WorkshopGatherList.M
             Quantities = Materials.ToDictionary(m => m.Source.ItemId, m => m.Target),
             PrefferedLocations = new Dictionary<uint, uint>(),
             EnabledItems = Materials.ToDictionary(m => m.Source.ItemId, _ => true),
-            Name = MissingOnly ? "Workshop missing materials" : "Workshop full requirements",
-            Description = "Imported from Equinox Companion FC workshop",
+            Name = name ?? (MissingOnly ? "Workshop missing materials" : "Workshop full requirements"),
+            Description = description ?? "Imported from Equinox Companion FC workshop",
             FolderPath = "",
             Order = 0,
             Enabled = false,

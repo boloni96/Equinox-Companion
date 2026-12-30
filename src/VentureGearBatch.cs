@@ -152,6 +152,7 @@ public sealed partial class Plugin
             if(fit && b.FittingStock)
             {
                 b.FittingStock=false;
+                if(b.Buy.Count==0){StartFitting(run,now);return;}
                 b.To(VentureGearPhase.Provision,now);
                 return;
             }

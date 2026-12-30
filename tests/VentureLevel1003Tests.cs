@@ -66,15 +66,23 @@ internal static class VentureLevel1003Tests
         Skip(At(5,5,7,0),host,LevelPreparation.CheckBell);
         Skip(At(16,1),host,LevelPreparation.OwnerCap);
         Skip(At(17,3),Owner(91,9),LevelPreparation.OwnerCap);
-        Check(Prep.Inspect(trainee,plain,host,false)==LevelPreparation.Unchanged &&
-            Prep.Enable(trainee,plain,host,false)==plain,"never change enabled level-only orders");
+        Check(Prep.Inspect(trainee,plain,host,false)==LevelPreparation.Ready &&
+            Prep.Enable(trainee,plain,host,false)==active,"add the switch to an enabled Level order without toggling it");
+        Check(Prep.Inspect(trainee,active,host,false)==LevelPreparation.Unchanged &&
+            Prep.Enable(trainee,active,host,false)==active,"do not offer an enrolled trainee again");
+        Check(Prep.Enable(At(16,1),plain,host,false)==plain &&
+            Prep.Enable(trainee,plain,host,true)==plain,"enabled blocked retainers are untouched");
         Check(Prep.Enable(At(16,9),waiting,Owner(91,10),false)==active,"owner level ten permits the transition");
         var quick=waiting with{Enabled=true,Mode=VentureMode.Quick};
         Check(Prep.Enable(At(16,10),waiting,Owner(91,10),false)==quick,"Quick can start at the owner's level-ten cap");
+        Check(Prep.Enable(At(5,35,VenturePolicy.Quick,1700000000),plain,host,false)==quick,
+            "enabled level 35 with an existing completed Quick goes straight to Quick");
+        Check(Prep.Enable(At(1,9,7,2100000000),plain,host,false)==active,
+            "allow enrollment during a running venture");
 
         // Report mix: 10 existing Quick, 16 new combat trainees, one level 35
         // with a completed venture, and 30 gatherers with level-one owner jobs.
-        int unchanged=0,blocked=0,ready=0,leveling=0,immediate=0;
+        int unchanged=0,blocked=0,ready=0,leveling=0,immediate=0,alreadyEnabled=0;
         for(int i=0;i<57;i++)
         {
             var owner=i<10?Owner(100,100):host;
@@ -87,6 +95,9 @@ internal static class VentureLevel1003Tests
             };
             var result=Prep.Inspect(profile,order,owner,false);
             var next=Prep.Enable(profile,order,owner,false);
+            var updated=i is >=10 and <27?plain:order;
+            if(updated.Enabled && Prep.Inspect(profile,updated,owner,false)==LevelPreparation.Ready &&
+                Prep.Enable(profile,updated,owner,false)==next)alreadyEnabled++;
             if(result==LevelPreparation.Unchanged && next==order)unchanged++;
             if(result==LevelPreparation.OwnerCap && next==order)blocked++;
             if(result==LevelPreparation.Ready && next.Enabled)
@@ -98,6 +109,7 @@ internal static class VentureLevel1003Tests
         }
         Check(unchanged==10 && blocked==30 && ready==17 && leveling==16 && immediate==1,
             "preserve ten Quick and thirty owner-capped retainers, start sixteen trainees and one immediate Quick");
+        Check(alreadyEnabled==17,"after combat retainers are enabled, preview the same 17 without touching gatherers or Quick");
         Console.WriteLine($"PASS Companion 1003 · {checks} retainer leveling checks");
     }
 }

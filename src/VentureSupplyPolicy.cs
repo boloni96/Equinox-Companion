@@ -34,6 +34,27 @@ internal enum StarterOutcome { Wait, Verified, Reopen, Retry, Hold }
 internal enum EquipmentReceipt { Wait, Verified, Unchanged, Conflict }
 internal static class VentureEquipmentPolicy
 {
+    // An absent command is different from an explicit refusal. Only a complete
+    // native menu on an empty main hand can authorize the extra fallback.
+    internal static bool MissingEquip(IReadOnlyList<string> labels,string equip)=>
+        !string.IsNullOrWhiteSpace(equip) && labels.Count is >0 and <=32 &&
+        labels.All(label=>!string.IsNullOrWhiteSpace(label) && label.Trim()!=equip.Trim());
+
+    internal static bool EmptyHandFallback(bool missing,bool sameWindow,bool mainHandSource,
+        int destination,uint previous,uint main,uint offhand)=>
+        missing && sameWindow && mainHandSource && destination==0 && previous==0 && main==0 && offhand==0;
+
+    // Before shopping a skipped retainer may also have reserved purchases.
+    // Release only its copies, preserving route order and other reservations.
+    internal static Queue<GearOffer> WithoutPurchases(IEnumerable<GearOffer> queue,GearChange[] skipped)
+    {
+        var remaining=queue.ToList();
+        foreach(var change in skipped)
+            if(change.Buy && !remaining.Remove(change.Offer))
+                throw new InvalidOperationException("Gear shopping reservation changed.");
+        return new(remaining);
+    }
+
     internal static EquipmentReceipt Receipt(bool reselected,bool busy,bool stable,bool mainHasItem,
         int destination,uint replacement,uint old,int before,uint worn,uint source,int held)
     {
@@ -139,15 +160,17 @@ internal static class VentureStarterPolicy
 
 public sealed record SupplyOwner(int Company,int Rank,int Seals,int Max,int[] Levels);
 
-// Preparation can turn on an existing Level order without changing a class,
-// replacing a saved plan, or treating an imported row as a bell observation.
+// An enabled Level order only needs the switch. An off order also needs
+// explicit selection before it can be enabled in Preparation.
 internal enum LevelPreparation { Unchanged, Ready, OwnerCap, CheckBell, OnHold }
 internal static class VentureLevelPreparation
 {
+    internal static bool Candidate(VentureOrder order)=>order.Mode==VentureMode.Level && !(order.Enabled && order.QuickAtTen);
+
     internal static LevelPreparation Inspect(VentureProfile profile,VentureOrder order,SupplyOwner? owner,bool held)
     {
         var row=profile.Row;
-        if(order.Enabled || order.Mode!=VentureMode.Level || row.Job<=0)return LevelPreparation.Unchanged;
+        if(!Candidate(order) || row.Job<=0)return LevelPreparation.Unchanged;
         if(held)return LevelPreparation.OnHold;
         int cap=VentureSupplyPolicy.Cap(owner,row.Job);
         if(!profile.Recorded || profile.NeedsBell || row.Level<=0 || cap<=0 || row.Level>cap)

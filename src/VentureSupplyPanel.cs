@@ -518,7 +518,7 @@ public sealed partial class Plugin
             (c.Name+" "+c.World).Contains(supplyFilter,StringComparison.OrdinalIgnoreCase) &&
             (!supplyMissingRetainers || Missing(c)>0) &&
             (!supplyOnlyMissing || Missing(c)>0 || VS.Review.Contains(c.Id) || VS.VentureQuestNeeded.Contains(c.Id) || VSnapshot(c.Id) is not {} d || d.Rows.Length==0 ||
-                d.Rows.Any(r=>r.Job==0||r.Gear<0||VOrder(VK(c.Id,r)) is {Enabled:false,Mode:VentureMode.Level}))).ToArray();
+                d.Rows.Any(r=>r.Job==0||r.Gear<0||VentureLevelPreparation.Candidate(VOrder(VK(c.Id,r)))))).ToArray();
         int toHire=group.Sum(Missing);
         if(toHire>0){
             int characters=group.Count(c=>Missing(c)>0);

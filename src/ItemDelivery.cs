@@ -76,6 +76,7 @@ public sealed partial class Plugin
            !itemTrade.DeliveryOwned && deliveryNotice.Length>0)
             ImGui.TextWrapped(deliveryNotice);
         if(deliveryRun.Length==0 && menuDelivery==null && Player.IsLoaded){
+            if(DrawGcRequestDelivery())return;
             if(spareDraft is {} spares){
                 try{using(TimeStage("Delivery: spares"))DrawSpareDelivery(spares);}
                 catch(InvalidOperationException e){deliveryNotice=e.Message;}

@@ -427,6 +427,7 @@ public sealed partial class Plugin : IDalamudPlugin
         if(bellExit.Active)using(TimeStage("Retainer exit"))TickBellExit(now);
         using(TimeStage("Submarines: Always ON"))TickFleetWatch(now);
         using(TimeStage("Ventures: update"))TickVentures(now);
+        ObserveSafely("GC supply and provisioning",()=>TickGcRequests(now));
         using(TimeStage("Gathering: storage"))TickGatherStorage(now);
         using(TimeStage("Workshop: estimate"))TickWorkshopEstimate(now);
         TrackPerformance("submarine cache", perf);
@@ -1220,6 +1221,7 @@ public sealed partial class Plugin : IDalamudPlugin
             MeasureWork("Overlay: nearby travel",DrawNearbyTravelMenu);
             MeasureWork("Overlay: travel suggestions",DrawTravelCommandSuggestions);
             MeasureWork("Overlay: seller toolbar",DrawSellerToolbar);
+            MeasureWork("Overlay: GC requests",DrawGcRequestToolbar);
             MeasureWork("Overlay: saddlebag duplicates",DrawSaddlebagDuplicateButton);
             DrawDuplicateExclusionsWindow();
             MeasureWork("Overlay: market item hover",DrawMarketNativeHover);

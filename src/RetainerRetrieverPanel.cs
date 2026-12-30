@@ -177,6 +177,11 @@ public sealed partial class Plugin
                 ImGui.EndDisabled();ImGui.EndTabItem();
             }
             if(ImGui.BeginTabItem("Crafting")){using var timing=TimeStage("Organizer: crafting");DrawCraftingPreparation();ImGui.EndTabItem();}
+            if(ImGui.BeginTabItem("GC requests",gcOpenRequests?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
+            {
+                gcOpenRequests=false;
+                try{DrawGcRequests();}finally{ImGui.EndTabItem();}
+            }
             if(ImGui.BeginTabItem("FC workshop",focusPartWorkshop?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: fc workshop");focusPartWorkshop=false;DrawWorkshop();ImGui.EndTabItem();}
             if(ImGui.BeginTabItem("Organize###Organize retainers")){using var timing=TimeStage("Organizer: organize");if(!organizerTabWasVisible)InvalidateOrganizePreview();organizerTabWasVisible=true;DrawRetainerOrganizer();ImGui.EndTabItem();}else organizerTabWasVisible=false;
             if(ImGui.BeginTabItem("Armoire",organizerOpenArmoire?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: armoire");organizerOpenArmoire=false;DrawArmoireOrganizer();ImGui.EndTabItem();}

@@ -8,7 +8,7 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum EquipmentPhase { Open, Context, Settle, Close, List, Select, Verify }
+    private enum EquipmentPhase { Open, Context, Defer, Settle, Close, List, Select, Verify }
 
     // Both class preparation and ordinary upgrades must use the actual retainer
     // equipment window. A local slot update at SelectString can roll back.
@@ -27,7 +27,7 @@ public sealed partial class Plugin
         public DateTimeOffset Since=now,Stable;
         public (uint Worn,uint Source,int Held,bool Main)? Sample;
         public uint Window;
-        public bool Sent;
+        public bool Sent,MissingEquip;
         public void Next(EquipmentPhase phase,DateTimeOffset at)
         {
             Phase=phase;Since=at;Sample=null;Stable=default;
@@ -141,6 +141,57 @@ public sealed partial class Plugin
         visit.Next(EquipmentPhase.Settle,now);
     }
 
+    // EquippedItemsInventoryType is also used to calculate displayed item
+    // levels. It can still point at the player inside RetainerCharacter.
+    // Never change it or use it as a destination. For a missing command only,
+    // verify the same window, the real source and both empty retainer hands.
+    private static unsafe bool EmptyRetainerHand(EquipmentVisit v,AtkUnitBase* window,InventoryManager* inv)
+    {
+        var source=inv->GetInventoryContainer(v.Bag);
+        var target=inv->GetInventoryContainer(InventoryType.RetainerEquippedItems);
+        if(inv->EquippedItemsInventoryType!=InventoryType.EquippedItems ||
+            !TradeItemShortcutNative.ContainerSlotAvailable(source,v.Bag,v.Slot) ||
+            !TradeItemShortcutNative.ContainerSlotAvailable(target,InventoryType.RetainerEquippedItems,12) ||
+            source->Items[v.Slot].ItemId!=v.Item || source->Items[v.Slot].Quantity!=1)return false;
+        return VentureEquipmentPolicy.EmptyHandFallback(v.MissingEquip,
+            v.Window==window->Id && SellerAddon("RetainerCharacter")==window,
+            v.Bag is InventoryType.ArmoryMainHand or InventoryType.Inventory1 or InventoryType.Inventory2 or
+                InventoryType.Inventory3 or InventoryType.Inventory4,
+            v.Destination,v.Old,target->Items[0].ItemId,target->Items[1].ItemId);
+    }
+
+    private void DeferEquipment(VRun run,EquipmentVisit v,DateTimeOffset now)
+    {
+        if(v.Sent || run.Gear.Moving!=null)
+            throw new InvalidOperationException("Cannot skip an unverified gear transaction.");
+        var reason="Equip to Retainer unavailable · "+SearchItemName(v.Item)+" kept";
+        run.Equipment=null;
+        if(v.Change==null && run.PrepStage==4){HoldStarter(run,now,reason);return;}
+        VentureSkippedOrder(run,v.Row,reason);
+        var b=run.Gear;
+        b.Lines.Add(v.Row.Name+" · "+reason);
+        if(run.Stage==VStage.Gear)
+        {
+            if(b.Phase!=VentureGearPhase.FitMenu || !b.Inspect.TryPeek(out var row) || row.Id!=v.Row.Id ||
+                !b.Jobs.Remove(row.Id,out var skipped))
+                throw new InvalidOperationException("Gear queue changed while closing the retainer.");
+            if(b.FittingStock)
+            {
+                b.Buy=VentureEquipmentPolicy.WithoutPurchases(b.Buy,skipped.Changes);
+                b.Price=b.Buy.Sum(x=>x.Price);
+            }
+            b.Index=0;
+            run.Done.Add(row.Id);
+            run.Deadline=now.AddSeconds(600);
+            b.To(VentureGearPhase.FitClose,now);
+            return;
+        }
+        b.Jobs.Remove(v.Row.Id);
+        b.Index=0;
+        run.RefreshStarter=false;
+        run.Go(VStage.Close,now,40);
+    }
+
     private unsafe void SendEquipment(VRun run,EquipmentVisit v,AtkUnitBase* window,InventoryManager* inv,DateTimeOffset now)
     {
         if(v.Sent || window->Id==0 || v.Window!=0 && v.Window!=window->Id)
@@ -160,8 +211,9 @@ public sealed partial class Plugin
                 context->OpenForItemSlot(v.Bag,v.Slot,0,window->Id);
                 return;
             }
-            if(inv->EquippedItemsInventoryType!=InventoryType.RetainerEquippedItems)
+            if(inv->EquippedItemsInventoryType!=InventoryType.RetainerEquippedItems && !EmptyRetainerHand(v,window,inv))
             {
+                if(now-v.Since>=TimeSpan.FromSeconds(3))v.Next(EquipmentPhase.Defer,now);
                 ventureStatus=v.Row.Name+" · waiting for retainer equipment mode";
                 return;
             }
@@ -174,11 +226,11 @@ public sealed partial class Plugin
         var menu=SellerAddon("ContextMenu");
         if(menu==null || agent==null || !agent->IsAgentActive())
         {
-            if(menu==null && agent!=null && !agent->IsAgentActive() &&
-                now-v.Since>TimeSpan.FromSeconds(3) && inv->EquippedItemsInventoryType==InventoryType.RetainerEquippedItems)
+            if(menu==null && agent!=null && !agent->IsAgentActive() && now-v.Since>TimeSpan.FromSeconds(3))
             {
                 v.Attempt=2;
-                v.Next(EquipmentPhase.Open,now);
+                v.Next(inv->EquippedItemsInventoryType==InventoryType.RetainerEquippedItems?
+                    EquipmentPhase.Open:EquipmentPhase.Defer,now);
             }
             return;
         }
@@ -202,13 +254,12 @@ public sealed partial class Plugin
             if(now-v.Since<TimeSpan.FromSeconds(1))return;
             RecordTravelPrompt("Retainer gear command unavailable",new{v.Retainer,v.Item,labels,
                 disabled=agent->ContextItemDisabledMask,submenus=agent->ContextItemSubmenuMask,mode=inv->EquippedItemsInventoryType.ToString()});
-            // Never choose a different context action. Use a verified slot move
-            // only when the game has explicitly selected retainer equipment.
-            if(labels.Contains(text) || inv->EquippedItemsInventoryType!=InventoryType.RetainerEquippedItems)
-                throw new InvalidOperationException("Equip to Retainer is unavailable. No item command sent.");
+            // No callback on an absent, disabled or ambiguous command. Recheck
+            // all actor, protection and slot guards after the menu has closed.
+            v.MissingEquip=VentureEquipmentPolicy.MissingEquip(labels,text);
             menu->Close(true);
             v.Attempt=2;
-            v.Next(EquipmentPhase.Open,now);
+            v.Next(v.MissingEquip?EquipmentPhase.Open:EquipmentPhase.Defer,now);
             run.Next=now.AddMilliseconds(650);
             return;
         }
@@ -248,6 +299,20 @@ public sealed partial class Plugin
         }
         if(!EquipmentActor(v))return;
         var window=RetainerGearWindow();
+        if(v.Phase==EquipmentPhase.Defer)
+        {
+            if(VisibleFollowAddon("ContextMenu"))return;
+            if(window==null)
+            {
+                if(EquipmentMenu(v.Retainer)!=0)DeferEquipment(run,v,now);
+                return;
+            }
+            if(window->Id!=v.Window)throw new InvalidOperationException("Gear window replaced.");
+            CheckEquipmentSource(run,v);
+            window->Close(true);
+            run.Next=now.AddMilliseconds(650);
+            return;
+        }
         if(v.Phase is EquipmentPhase.Open or EquipmentPhase.Context)
         {
             if(window==null || now-v.Since<TimeSpan.FromMilliseconds(400))return;

@@ -25,6 +25,14 @@ public sealed partial class Plugin
         var stock=retrievalStock.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,false))
             .Concat(WorkshopRecordedChest(0,true).Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,true))).ToArray();
         var extras=ingredients?CraftingPreparation.IngredientWithdrawals(plan,nq.Concat(hq)):[];
+        StartMaterialWithdrawal(nq,hq,turnIns,extras,stock,ingredients);
+    }
+
+    // Both material planners pass an immutable allocation. A withdrawal-only
+    // route never starts a workshop project or changes the project queue.
+    private void StartMaterialWithdrawal(RetrievalEntry[] nq,RetrievalEntry[] hq,bool turnIns,
+        RetrievalEntry[] extras,WorkshopBulkStock[] stock,bool ingredients)
+    {
         var position=Objects.LocalPlayer?.Position??Vector3.Zero;
         float Distance(string name)=>Objects.Where(o=>o.IsTargetable&&o.Name.TextValue==name).Select(o=>Vector3.DistanceSquared(position,o.Position)).DefaultIfEmpty(float.PositiveInfinity).Min();
         var batches=WorkshopBulkPolicy.Preparation(nq,hq,turnIns,extras,stock,Distance("Company Chest")<Distance("Summoning Bell"),id=>RetrievalHeld(id),out workshopDeferredCrystals);
