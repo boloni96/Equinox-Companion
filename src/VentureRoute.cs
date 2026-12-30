@@ -9,7 +9,7 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Posting, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock, WaitFleet, Wardrobe }
+    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Posting, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock, WaitFleet, Wardrobe, ReadGcTimers }
     private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery, Post, Cleanup, StoreOther, GcRequests }
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
@@ -26,7 +26,7 @@ public sealed partial class Plugin
         public string Progress=>Returning?"":$"{Math.Min(Count,Count-Stops.Count+1)}/{Count}";
         public string Title=>Request.Unlock?"Unlock & prepare":Request.Action switch
         {
-            SupplyAction.GcRequests=>"GC turn-ins",
+            SupplyAction.GcRequests=>Request.Daily?.Scan!=null?"GC daily scan":"GC turn-ins",
             SupplyAction.Scan=>"Retainer scan",SupplyAction.Prepare=>"Preparation",SupplyAction.Shop=>"Starter gear",
             SupplyAction.Restock=>"Venture restock",SupplyAction.Delivery=>"Expert Delivery",SupplyAction.Post=>OtherPost?"Post selected gear":"Post venture reward",SupplyAction.Cleanup=>"Venture gear cleanup",SupplyAction.StoreOther=>"Store selected gear",_=>"Auto Ventures"
         };
@@ -393,6 +393,7 @@ public sealed partial class Plugin
     }
     private void ReleaseVentureWork(VRun run)
     {
+        if(run.Request.Daily?.Scan is {} scan)ReleaseGcTimers(scan);
         if(run.Wardrobe!=null)ReleaseVentureWardrobe(run);
         if(run.Posting!=null)ReleaseVenturePosting(run);
         run.Port?.Release();run.Port=null;
@@ -442,7 +443,7 @@ public sealed partial class Plugin
     private void SkipVentureStop(VRun run,DateTimeOffset now,string reason)
     {
         if(run.Returning){StopVentures("Return failed · "+reason,true);return;}
-        if(run.Request.Daily!=null)VentureNote(run.Target.Name,"GC turn-ins skipped · "+reason);
+        if(run.Request.Daily!=null)VentureNote(run.Target.Name,run.Title+" skipped · "+reason);
         else
         {
             ventureRetry[run.Target.Id]=now.AddMinutes(15);
@@ -656,6 +657,11 @@ public sealed partial class Plugin
             return;
         }
         if(run.Owner!=Player.ContentId){StopVentures("Character changed outside the run.",true);return;}
+        if(run.Stage==VStage.ReadGcTimers)
+        {
+            TickGcTimerScan(run,current,now);
+            return;
+        }
         if(run.Stage==VStage.Wardrobe)
         {
             if(!RewardInventoryReady(now))return;
@@ -752,6 +758,7 @@ public sealed partial class Plugin
                 int total=run.Count+run.InitialSkipped;
                 var summary=run.Request.Action switch
                 {
+                    SupplyAction.GcRequests when run.Request.Daily?.Scan is {} scan=>FinishGcScan(run,scan,now),
                     SupplyAction.GcRequests=>$"GC turn-ins · {run.TurnedIn} verified · {run.Skipped} characters skipped · see Activity",
                     SupplyAction.Delivery=>ExpertDeliveryScan.Summary(run.Request.Batch?.Length??0,run.TurnedIn),
                     SupplyAction.StoreOther=>$"Gear · {run.Stored} stored · {Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored)} kept · see Activity",

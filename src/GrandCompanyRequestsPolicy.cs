@@ -46,6 +46,15 @@ internal static class GcRequestPolicy
     internal static bool Today(GcDailyList? list,long now)=>list!=null && list.Reset==NextReset(now) &&
         list.Captured>=list.Reset-86400 && list.Captured<list.Reset && list.Captured<=now+60 && Valid(list.Rows);
 
+    // A sync during a character change can replace a snapshot. Include only
+    // freshly read lists that still agree with the jobs and items we saw.
+    internal static bool ConfirmedScan(GcDailyList? scanned,GcDailyList? current,long now)=>
+        Today(scanned,now) && Today(current,now) && current!.Captured>=scanned!.Captured && scanned.Rows.Length==current.Rows.Length &&
+        scanned.Rows.All(row=>current.Rows.Any(live=>live.Job==row.Job && live.Item==row.Item &&
+            live.Quantity==row.Quantity && (!row.Done || live.Done)));
+
+    internal static bool CompleteTimers(int expected,int seen)=>expected!=0 && expected==seen;
+
     // A character can complete jobs between planning the route and reaching
     // the officer. A changed request invalidates the stop, even if others match.
     internal static GcRequest[]? Pending(GcRequest[] selected,GcRequest[] today,long reset,long now)

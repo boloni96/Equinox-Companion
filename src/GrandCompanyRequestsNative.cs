@@ -211,7 +211,7 @@ public sealed partial class Plugin
         }
         // A missing row is not proof of completion. Never replace a complete
         // character list with an incomplete or still-loading Timers page.
-        if(seen==0 || seen!=expected)
+        if(!GcRequestPolicy.CompleteTimers(expected,seen))
         {
             if(GcCapturePending)gcCaptureNotice="Incomplete Timers list. Check today's hand-ins at the Personnel Officer.";
             return false;

@@ -4,7 +4,7 @@ public sealed partial class Plugin
 {
     private sealed record GcTourList(string Content,string Account,string World,GcRequest[] Rows);
     private sealed record GcTour(string Pairing,long Reset,bool Hq,Dictionary<string,GcTourList> Lists,
-        string ResumeGarden="",string Service="");
+        string ResumeGarden="",string Service="",GcScanSession? Scan=null);
     private string gcTourMessage="";
     private bool gcTourHq,gcTourRequested;
     private bool GcTourActive=>ventureRequest?.Daily!=null || ventureRun?.Request.Daily!=null;
@@ -17,7 +17,7 @@ public sealed partial class Plugin
     private bool GcHandInContext(VRun? route,string characterId)
     {
         if(route==null)return !VentureBusy;
-        return ventureRun==route && route.Request.Daily is {} tour && GcTourValid(tour,DateTimeOffset.UtcNow) &&
+        return ventureRun==route && route.Request.Daily is {Scan:null} tour && GcTourValid(tour,DateTimeOffset.UtcNow) &&
             route.Stage==VStage.Supplies && route.Request.Action==SupplyAction.GcRequests &&
             route.Visit is {Phase:SupplyPhase.List,DailyStarted:true,DailyVerified:false} visit &&
             route.Target.Id==characterId && GcTourMember(tour,route.Target) &&
@@ -29,12 +29,6 @@ public sealed partial class Plugin
 
     private void DrawGcTour(SharedCharacter current,(SharedCharacter Character,GcRequest[] Rows)[] recipients,long reset)
     {
-        if(gcTourRequested)
-        {
-            gcTourRequested=false;
-            if(gcTourMessage=="")gcTourMessage=ventureStatus;
-        }
-        if(gcTourMessage!="")ImGui.TextWrapped(gcTourMessage);
         var person=config.SharedRoster?.People.FirstOrDefault(p=>p.Characters.Any(c=>c.Id==current.Id));
         if(person==null)return;
         var targets=recipients.Where(c=>person.Characters.Any(t=>t.Id==c.Character.Id)).ToArray();
@@ -89,9 +83,14 @@ public sealed partial class Plugin
     {
         var tour=run.Request.Daily!;
         if(open || GcDeliveryActive || GcRequestTurnInBusy)
-        {StopVentures("Close the bell or finish the current delivery before starting GC turn-ins.");return;}
+        {StopVentures("Close the bell or finish the current delivery before starting GC requests.");return;}
         if(!GcTourMember(tour,current) || current.ContentId!=Player.ContentId.ToString())
         {SkipVentureStop(run,now,"Check character or service account");return;}
+        if(tour.Scan is {} scan && scan.OfficerFor!=current.Id)
+        {
+            BeginGcTimerScan(run,current,now,scan);
+            return;
+        }
         if(Player.HomeWorld.RowId!=Player.CurrentWorld.RowId)
         {
             if(run.GcHomeAttempted || !StartNativeWorldTravel(Player.HomeWorld.RowId,"gc-requests"))
@@ -104,6 +103,13 @@ public sealed partial class Plugin
             if(now-run.Started>TimeSpan.FromSeconds(15))SkipVentureStop(run,now,"No Grand Company or bags unavailable");
             return;
         }
+        if(tour.Scan!=null)
+        {
+            var company=SupplyFunds().Company;
+            if(company is <1 or >3){SkipVentureStop(run,now,"No Grand Company");return;}
+            TravelToGcOfficer(run,company,now);
+            return;
+        }
         var rows=GcRequestPolicy.Pending(tour.Lists[current.Id].Rows,GcToday(current.Id),tour.Reset,now.ToUnixTimeSeconds());
         if(rows==null || rows.Length==0)
         {SkipVentureStop(run,now,rows==null?"Daily requests changed":"Already complete");return;}
@@ -113,7 +119,12 @@ public sealed partial class Plugin
         var funds=SupplyFunds();
         if(funds.Company is <1 or >3 || funds.Max<=0 || funds.Balance<0 || funds.Balance>=funds.Max)
         {SkipVentureStop(run,now,"Check company and free seal space");return;}
-        run.Visit=new(funds.Company,false,true,default);
+        TravelToGcOfficer(run,funds.Company,now);
+    }
+
+    private void TravelToGcOfficer(VRun run,int company,DateTimeOffset now)
+    {
+        run.Visit=new(company,false,true,default);
         run.Visit.To(SupplyPhase.Reach,now);
         run.Go(VStage.Supplies,now,600);
         ventureStatus=current.Name+" · travelling to the Personnel Officer";
@@ -125,6 +136,11 @@ public sealed partial class Plugin
         string id=run.Target.Id;
         if(!GcTourValid(tour,now) || !GcTourMember(tour,run.Target) || GcDeliveryActive)
         {StopVentures("GC selection, day or active delivery changed. Check the officer window.");return;}
+        if(tour.Scan is {} scan)
+        {
+            ReadGcOfficerOnly(run,visit,scan,now);
+            return;
+        }
         if(!visit.DailyStarted)
         {
             if(!TryReadGcRequests(out var live))

@@ -44,6 +44,28 @@ internal static class GcRequests1004Tests
         var main=tool with{Quantity=4,Owned=4};
         var shield=tool with{Job=10,Item=202,Quantity=1,Owned=0};
         var live=tool with{Owned=6,Bonus=true,Seals=240,Exp=16400};
+        int unlocked=(1<<tool.Job)|(1<<ore.Job);
+        Check(Gc.CompleteTimers(unlocked,unlocked) && !Gc.CompleteTimers(0,0) &&
+            !Gc.CompleteTimers(unlocked,0) && !Gc.CompleteTimers(unlocked,1<<tool.Job) &&
+            !Gc.CompleteTimers(unlocked,unlocked|(1<<shield.Job)),
+            "Timers must show exactly the unlocked jobs before accepting a scan");
+        var synced=saved with{Captured=reset-1,Rows=[ore,live]};
+        Check(Gc.ConfirmedScan(saved,synced,reset-1) && Gc.Need(synced.Rows).Count==0,
+            "a reordered list with updated stock and rewards still matches the scan");
+        Check(!Gc.ConfirmedScan(null,synced,reset-1) && !Gc.ConfirmedScan(saved,null,reset-1) &&
+            !Gc.ConfirmedScan(saved,synced,reset) && !Gc.ConfirmedScan(saved,synced with{Captured=reset-86401},reset-1) &&
+            !Gc.ConfirmedScan(saved,synced with{Captured=reset-90},reset-1),
+            "neither a missing nor a stale snapshot can confirm copied requests");
+        Check(!Gc.ConfirmedScan(saved,synced with{Rows=[ore]},reset-1) &&
+            !Gc.ConfirmedScan(saved,synced with{Rows=[ore,live,shield]},reset-1) &&
+            !Gc.ConfirmedScan(saved,synced with{Rows=[ore,live with{Job=10}]},reset-1) &&
+            !Gc.ConfirmedScan(saved,synced with{Rows=[ore,live with{Item=202}]},reset-1) &&
+            !Gc.ConfirmedScan(saved,synced with{Rows=[ore,live with{Quantity=5}]},reset-1),
+            "a sync that adds, removes or changes a request invalidates the scan");
+        Check(Gc.ConfirmedScan(saved,synced with{Rows=[ore,live with{Done=true}]},reset-1) &&
+            !Gc.ConfirmedScan(saved,synced with{Rows=[timer,live]},reset-1),
+            "sync may confirm another turn-in but cannot reopen a completed one");
+
         Check(Gc.Pending([timer,tool],[shield,live,ore],reset,reset-1) is [var next] && next==live,
             "skip completed jobs, use current rewards and bag counts, leave unselected requests alone");
         Check(Gc.Pending([timer],[ore],reset,reset-1) is [] && Gc.Pending([ore],[timer],reset,reset-1) is [],

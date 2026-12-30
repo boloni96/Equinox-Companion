@@ -27,6 +27,26 @@ public sealed partial class Plugin
         var copies=roster.People.SelectMany(p=>p.Characters.Select(c=>(Person:p,Character:c,List:GcSnapshot(c.Id))))
             .Where(x=>GcRequestPolicy.Today(x.List,now)).DistinctBy(x=>x.Character.Id)
             .OrderByDescending(x=>x.Character.Id==current.Id).ThenBy(x=>x.Person.Name).ThenBy(x=>x.Character.Name).ToArray();
+        if(GcTourActive)
+        {
+            bool scanning=GcScanActive;
+            if(ImGui.Button(scanning?"Stop daily scan":"Stop GC turn-ins"))
+                StopVentures(scanning?"Daily scan stopped. Saved lists are still available.":"GC turn-ins stopped. Check any open hand-in.");
+            ImGui.TextWrapped((ventureRun?.Progress??"")+" · "+VentureLiveStatus);
+            return;
+        }
+        if(gcTourRequested)
+        {
+            gcTourRequested=false;
+            if(gcTourMessage=="")gcTourMessage=ventureStatus;
+        }
+        if(gcTourMessage!="")ImGui.TextWrapped(gcTourMessage);
+        if(roster.People.FirstOrDefault(p=>p.Characters.Any(c=>c.Id==current.Id)) is {} person)
+        {
+            DrawGcScan(person,current,reset);
+            if(GcTourActive)return;
+            SameLineIfFits(ButtonWidth("Copy my list"));
+        }
         ImGui.BeginDisabled(GcRequestTurnInBusy || GcCapturePending || VentureBusy);
         if(ImGui.Button("Copy my list"))RequestGcCopy();
         ImGui.EndDisabled();
@@ -39,16 +59,10 @@ public sealed partial class Plugin
         if(gcCaptureNotice!="")ImGui.TextWrapped(gcCaptureNotice);
         if(gcRequestsMessage!="")ImGui.TextWrapped(gcRequestsMessage);
         if(gcRequestTurnInStatus!="")ImGui.TextWrapped(gcRequestTurnInStatus);
-        if(GcTourActive)
-        {
-            if(ImGui.Button("Stop GC turn-ins"))StopVentures("GC turn-ins stopped. Check any open hand-in.");
-            ImGui.TextWrapped((ventureRun?.Progress??"")+" · "+VentureLiveStatus);
-            return;
-        }
         if(GcRequestTurnInBusy && ImGui.Button("Stop turn-ins"))CancelGcRequestTurnIn();
         if(copies.Length==0)
         {
-            ImGui.TextWrapped("No lists for today. On each character, click Copy list beside Supply & Provisioning or use Copy my list here. Come back on your main to prepare them together.");
+            ImGui.TextWrapped("No lists for today. Start a daily scan on your crafter to collect requests and return here with a combined materials list.");
             return;
         }
         ImGui.SetNextItemWidth(150);

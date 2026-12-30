@@ -12,7 +12,7 @@ public sealed partial class Plugin
     private sealed record GcRoundDraft(string Pairing,long Reset,D.Contact Sender,GcStop[] Stops)
     {
         internal string Account="",Relay="";
-        internal bool Suggested,PreferHq=true,AutoTurnIn,TurnInHq;
+        internal bool Suggested,PreferHq=true,AutoTurnIn,TurnInHq=true;
     }
     private GcRoundDraft? gcRoundDraft;
 

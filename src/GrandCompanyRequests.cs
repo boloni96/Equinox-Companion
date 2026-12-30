@@ -57,6 +57,7 @@ public sealed partial class Plugin
         }
         if(!VoyagesPaired || !Player.IsLoaded || ventureScope!=config.PairingKey)return;
         ObserveGcPanels();
+        if(GcScanActive)return; // The scan owns the read and records its result, even for unchanged lists.
         if(gcHandIn is {Route:null})TickGcRequestTurnIn(now);
         long tick=Environment.TickCount64;
         if(tick<gcPoll)return;
