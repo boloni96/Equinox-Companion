@@ -33,14 +33,41 @@ public sealed partial class Plugin
         SetYesAlreadyPause(ref ventureDialoguePause,"EquinoxCompanion.Ventures",false);
         run.Go(VStage.WaitFleet,now,180);
         watch.NextCheck=default;
-        ventureStatus=$"Paused for submarines · resuming on {run.Target.Name} · {run.Stops.Count} remaining";
+        ventureStatus=run.Returning?"Submarines first · rechecking ventures before returning to "+run.Origin.Name:
+            $"Paused for submarines · resuming on {run.Target.Name} · {run.Stops.Count} remaining";
         VentureNote(current.Name,ventureStatus);
     }
 
     private void TickVentureFleetPause(VRun run,DateTimeOffset now)
     {
+        // Failed starts must not strand a normal run on its last alt. Only
+        // return from the verified owner, never take over a different login.
+        if(AutoVentureTour(run.Request) && run.Pause is {} held && held.Watch.Pairing==config.PairingKey &&
+            Player.IsLoaded && Player.ContentId==run.Owner && CurrentSharedCharacter() is {} owner &&
+            config.SharedRoster?.People.FirstOrDefault(p=>p.Id==run.Request.Person) is {} roster &&
+            AutoVisitHistory.CanReturnAfterFailedStart(roster,run.Origin,owner,Player.ContentId,held.ReturnId,
+                active:held.Watch.Run!=null || fleetTour!=null || fleetRun!=null || assignedLogin!=null,
+                failed:!WaitingForVentureFleet || now>=run.Deadline || run.FleetStartFailed ||
+                    held.Watch.Preparing && voyageStart==null))
+        {
+            if(held.Watch.Preparing && held.Watch==fleetWatch)
+            {
+                voyageStart=null;
+                held.Watch.Preparing=false;
+                if(gatheringPausedFor==held.Watch)gatheringPausedFor=null;
+            }
+            held.Watch.Warning.Reset();
+            run.FleetStartFailed=true;
+            run.Pause=null;
+            run.Stops.Clear();
+            run.Returning=true;
+            run.LastSkip="Submarine handoff unavailable · remaining visits deferred";
+            VentureNote(owner.Name,run.LastSkip+" · returning to "+run.Origin.Name);
+            run.Go(VStage.Prepare,now,120);
+            return;
+        }
         if(!WaitingForVentureFleet || run.Pause is not {} pause)
-        {StopVentures("Submarine run stopped or changed. Restart the remaining preparation when ready.");return;}
+        {StopVentures("Submarine run stopped or changed. Restart the remaining "+run.Title+" when ready.");return;}
         if(pause.Watch.Run!=null || fleetTour!=null || fleetRun!=null)
         {
             // A real tour may take much longer than the normal bell timeout.
@@ -48,24 +75,24 @@ public sealed partial class Plugin
             return;
         }
         if(now>=run.Deadline)
-        {StopVentures("Submarine return unconfirmed · restart the remaining preparation.");return;}
+        {StopVentures("Submarine return unconfirmed · restart "+run.Title+".");return;}
         if(!Player.IsLoaded || character!=Player.ContentId || now<characterReadyAt || assignedLogin!=null ||
             Conditions[ConditionFlag.LoggingOut] || Conditions[ConditionFlag.BetweenAreas] ||
             Conditions[ConditionFlag.BetweenAreas51] || CurrentSharedCharacter() is not {} current)return;
         if(run.Owner!=Player.ContentId || current.ContentId!=Player.ContentId.ToString() || current.Id!=pause.ReturnId)
-        {StopVentures("Submarines did not return to the expected character. Preparation stopped.");return;}
+        {StopVentures("Submarines did not return to the expected character. "+run.Title+" stopped.");return;}
         if(FleetPriorityState(now,false)!=false || !ventureSynced || VentureDuty() || OtherRetainerAdventureWork() ||
             CurrentIndicatorWork(false)!=null || WorkflowWait(now)!=null)return;
 
         var person=config.SharedRoster?.People.FirstOrDefault(p=>p.Id==run.Request.Person);
         var starters=QueuedStarters(run);
-        if(person==null || run.Stops.Any(c=>!person.Characters.Any(live=>live.Id==c.Id && live.AccountId==c.AccountId &&
-            live.World==c.World && live.Name==c.Name && (c.ContentId=="" || c.ContentId==live.ContentId))) ||
+        if(person==null || run.Stops.Any(c=>!person.Characters.Any(live=>AutoVisitHistory.SameLogin(c,live))) ||
+            AutoVentureTour(run.Request) && !AutoVisitHistory.CanContinue(person,run.Origin,current,Player.ContentId) ||
             run.Request.Action==SupplyAction.Prepare && (
                 starters.Count!=pause.Starters.Count || starters.Any(p=>pause.Starters.GetValueOrDefault(p.Key)!=p.Value) ||
                 run.Stops.Any(c=>pause.Rules[c.Id]!=GearRules(c.Id)) ||
                 run.RecheckGear && VS.Review.Contains(run.Target.Id)))
-        {StopVentures("Roster, gear settings, class choices or transaction holds changed. Review Preparation.");return;}
+        {StopVentures("Roster, gear settings, class choices or transaction holds changed. Review "+run.Title+".");return;}
 
         run.Pause=null;
         ventureStatus=run.Target.Name+(run.RecheckGear?" · back from submarines · rechecking gear and gil at the bell":

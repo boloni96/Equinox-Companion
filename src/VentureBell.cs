@@ -332,6 +332,8 @@ public sealed partial class Plugin
             if(work.Count==0 || continuation!=VentureContinuation.Continue)
             {
                 run.BellComplete=work.Count==0;
+                run.BellCheckedAt=stamp;
+                run.BellInterrupted=work.Count>0 && continuation!=VentureContinuation.Continue;
                 ReleaseVentureWork(run);
                 if(!run.Request.AtBell)CloseSellerAddon("RetainerList");
                 run.Go(VStage.Leave,now,40);return;

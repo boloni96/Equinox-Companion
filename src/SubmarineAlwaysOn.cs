@@ -95,7 +95,7 @@ public sealed partial class Plugin
     }
 
     private List<(string Fc,string Vessel,long Return)> WatchReturns(FleetWatch watch, SharedPerson person,
-        SubmarineDisplayIndex index, DateTimeOffset now, out long? next,out DateTimeOffset? retry)
+        SubmarineDisplayIndex index, DateTimeOffset now, out long? next,out DateTimeOffset? retry,FleetTour? active=null)
     {
         List<(string Fc,string Vessel,long Return)> due = [];
         next = null;
@@ -103,7 +103,7 @@ public sealed partial class Plugin
         foreach (var group in person.Characters.Where(c => c.FcMember != false && c.FcId.Length > 0 && c.FcId != "0").GroupBy(c => c.FcId))
         {
             if (!group.Any(c => FleetOperator(c).Voyages)) continue;
-            foreach (var (name,time) in RecordedTourTimers(watch.WorkshopTimers,index,group.Key,now))
+            foreach (var (name,time) in RecordedTourTimers(active?.WorkshopTimers??watch.WorkshopTimers,index,group.Key,now))
             {
                 if (time > now.ToUnixTimeSeconds()) next = Math.Min(next ?? long.MaxValue,time);
                 else if (SubmarineVoyagePolicy.WatchReturnDue(time,now,watch.RetryAfter.GetValueOrDefault((group.Key,name,time))))
@@ -173,6 +173,7 @@ public sealed partial class Plugin
             {
                 gatheringPausedFor = null;
                 watch.Status = fleetMessage;
+                if(PausedAutoVentures is {} paused)paused.FleetStartFailed=true;
                 LogVoyage("", "Always ON could not start · " + fleetMessage, true);
                 watch.NextCheck = start.AddMinutes(1);
                 return;

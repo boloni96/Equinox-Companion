@@ -41,6 +41,8 @@ public sealed partial class Plugin
             Clock.Discard();
         }
         public readonly SharedCharacter? Starter = starter;
+        public AutoVisitHistory Visits=new();
+        public bool VenturesRequested;
         public WorldAvailability? WorldStatus;
         public bool Returning;
         public int Total = stops.Length;
@@ -285,17 +287,30 @@ public sealed partial class Plugin
             fleetMessage = "Waiting to identify the starting character. Try Start again once the roster is ready.";
             return;
         }
+        if (ArtisanReturnActive || VentureBusy && !(alwaysOn && WaitingForVentureFleet) || titleLoginProbe.Active || loginMenuReturn.Active || assignedLogin != null || estateTrip != null || estateHomeReturn != null || nativeWorldTrip != null || workshopRunning || retainerAdventure != null || houseEntryRun != null)
+        {
+            fleetMessage = "Finish active travel or workshop work before starting the fleet run.";
+            return;
+        }
+        var stops = FleetStops(person,members,current,alwaysOn);
+        if (stops.Length == 0) return;
+        var paused = alwaysOn ? PausedAutoVentures : null;
+        fleetTour = new(config.PairingKey, person.Id, person.Name, paused?.Origin??current, stops);
+        if(paused!=null)fleetTour.Visits=paused.Visits;
+        PauseFleetDialogue(true);
+        fleetMessage = $"Starting {person.Name} · {stops.Select(c => c.FcId).Distinct().Count()} workshops";
+        LogVoyage("", fleetMessage,alwaysOn);
+    }
+
+    private SharedCharacter[] FleetStops(SharedPerson person,IEnumerable<SharedCharacter> members,
+        SharedCharacter? current,bool alwaysOn)
+    {
         var mode = ReadCharacterLoginMode(true);
         var source = CurrentCharacterSwitchScope(mode, true);
         if (mode == CharacterLoginMode.Unavailable || source.PersonId != person.Id || source.AccountId.Length == 0)
         {
             fleetMessage = "Select this person's verified service account to start their fleet run.";
-            return;
-        }
-        if (ArtisanReturnActive || VentureBusy && !(alwaysOn && WaitingForVentureFleet) || titleLoginProbe.Active || loginMenuReturn.Active || assignedLogin != null || estateTrip != null || estateHomeReturn != null || nativeWorldTrip != null || workshopRunning || retainerAdventure != null || houseEntryRun != null)
-        {
-            fleetMessage = "Finish active travel or workshop work before starting the fleet run.";
-            return;
+            return [];
         }
         var stops = new List<SharedCharacter>();
         var readiness=new Dictionary<string,bool?>();
@@ -312,13 +327,13 @@ public sealed partial class Plugin
             if (candidates.Length > 0) stops.AddRange(candidates);
             else LogVoyage("", "Skipped " + fc.First().Name + "'s fleet · no eligible submarine operator on this login",alwaysOn);
         }
-        if (stops.Count == 0) { fleetMessage = "No configured fleets with a verified login in this selection."; return; }
+        if(stops.Count==0){fleetMessage="No configured fleets with a verified login in this selection.";return [];}
         var prepared=new HashSet<string>();
         if(config.AutoRegisterSubmarines && GetFleetView() is {} kits)
             foreach(var slot in KnownKits(kits.Index,true))
                 if(slot.Supplied && slot.Holder is {Registration:true} holder &&
                     (!slot.Upgrade || config.AutoUpgradeSharkBridge))prepared.Add(holder.Owner);
-        fleetTour = new(config.PairingKey, person.Id, person.Name, current, stops
+        return stops
             .OrderByDescending(c=>prepared.Contains(c.Id))
             .ThenByDescending(c=>readiness[c.Id]==true)
             .ThenByDescending(c=>config.AutoRegisterSubmarines && FleetOperator(c).Registration)
@@ -327,14 +342,12 @@ public sealed partial class Plugin
             .ThenBy(SubmarineVoyagePolicy.RoleOrder)
             .ThenByDescending(c => KnownFleetAccess(c).Launch == true)
             .ThenByDescending(c => KnownFleetAccess(c).ChestMask is > 0)
-            .ToArray());
-        PauseFleetDialogue(true);
-        fleetMessage = $"Starting {person.Name} · {stops.Select(c => c.FcId).Distinct().Count()} workshops";
-        LogVoyage("", fleetMessage,alwaysOn);
+            .ToArray();
     }
 
     private void StopAllFleets()
     {
+        if(fleetTour!=null && ventureRequest?.AfterFleet==fleetTour)ventureRequest=null;
         if (fleetWatch is {} watch && (watch.Run != null || watch.Preparing))
         {
             LogVoyage("", "Always ON monitoring stopped.", true);
@@ -433,11 +446,28 @@ public sealed partial class Plugin
         return false;
     }
 
+    private void FinishTour(FleetTour tour,string returnStatus = "")
+    {
+        fleetMessage = tour.Visited == 0 ? tour.Label + " · no workshops visited." : tour.Label + " · fleet run finished.";
+        if (tour.NextReturn is long next) fleetMessage += " Next recorded return: " + DateTimeOffset.FromUnixTimeSeconds(next).ToLocalTime().ToString("g") + ".";
+        if (returnStatus.Length > 0) fleetMessage += " " + returnStatus;
+        fleetMessage += " See Activity & errors.";
+        LogVoyage("", fleetMessage);
+        FinishWatchedFleet(tour,returnStatus);
+        fleetTour = null;
+        PauseFleetDialogue(false);
+    }
+
     private void TickFleetTour(DateTimeOffset now)
     {
         TickVoyageSharing(now);
         if (fleetTour is not {} tour || now < fleetTourNext) return;
-        if(VentureWithFleet){tour.Deadline=now.AddMinutes(6);return;}
+        if(ventureRequest?.AfterFleet==tour && now>=tour.Deadline)
+        {
+            ventureRequest=null;
+            LogVoyage("","Venture settings timed out · returning to the starting character");
+        }
+        if(VentureWithFleet){if(ventureRequest?.AfterFleet!=tour)tour.Deadline=now.AddMinutes(6);return;}
         fleetTourNext = now.AddMilliseconds(500);
         tour.TimingHold="";
         if (tour.Pairing != config.PairingKey)
@@ -473,17 +503,6 @@ public sealed partial class Plugin
             tour.Deadline = now.AddMinutes(6);
             if(TryJointVentures(now))return;
         }
-        void FinishTour(string returnStatus = "")
-        {
-            fleetMessage = tour.Visited == 0 ? tour.Label + " · no workshops visited." : tour.Label + " · fleet run finished.";
-            if (tour.NextReturn is long next) fleetMessage += " Next recorded return: " + DateTimeOffset.FromUnixTimeSeconds(next).ToLocalTime().ToString("g") + ".";
-            if (returnStatus.Length > 0) fleetMessage += " " + returnStatus;
-            fleetMessage += " See Activity & errors.";
-            LogVoyage("", fleetMessage);
-            FinishWatchedFleet(tour,returnStatus);
-            fleetTour = null;
-            PauseFleetDialogue(false);
-        }
         if (tour.Stops.Count == 0 && !tour.Returning)
         {
             var view = GetFleetView();
@@ -494,32 +513,60 @@ public sealed partial class Plugin
             }
             tour.CatchingUp = true;
             tour.NextReturn = null;
-            int checkedVessels = 0;
-            foreach (var (fc, targetOperator) in tour.Operators)
+            if(fleetWatch is {} watch && watch.Run==tour &&
+                config.SharedRoster?.People.FirstOrDefault(p=>p.Id==tour.Person) is {} person &&
+                view!=null && CurrentSharedCharacter() is {} logged && logged.ContentId==Player.ContentId.ToString() &&
+                person.Characters.Any(c=>c.Id==logged.Id))
             {
-                var timers = TourTimers(tour,view?.Index,fc,now);
-                checkedVessels += timers.Count;
-                bool due = false;
-                foreach (var (name, returns) in timers)
+                // The initial watch queue only contained the FCs due at departure.
+                // Include all enabled FCs and prefer live workshop readings over older sync data.
+                var ready=WatchReturns(watch,person,view.Index,now,out tour.NextReturn,out _,tour);
+                var companies=AutoVisitHistory.NewCompanies(ready,tour.Rechecked);
+                if(companies.Count>0)
                 {
-                    if (returns > now.ToUnixTimeSeconds())
-                        tour.NextReturn = Math.Min(tour.NextReturn ?? long.MaxValue,returns);
-                    else if (SubmarineVoyagePolicy.ReturnedDuringRound(tour.StartedAt,now.ToUnixTimeSeconds(),returns)
-                        && tour.Rechecked.Add((fc,name,returns))) due = true;
+                    var added=FleetStops(person,person.Characters.Where(c=>companies.Contains(c.FcId)),logged,true);
+                    tour.StartedAt=Math.Min(tour.StartedAt,ready.Where(r=>companies.Contains(r.Fc)).Min(r=>r.Return));
+                    foreach(var member in added.OrderBy(c=>c.FcId==tour.Starter?.FcId && c.FcId!=logged.FcId))
+                    {
+                        tour.FinishedCompanies.Remove(member.FcId);
+                        tour.Operators.TryAdd(member.FcId,member);
+                        tour.Stops.Enqueue(member);
+                        tour.Total++;
+                    }
                 }
-                if (!due) continue;
-                tour.FinishedCompanies.Remove(fc);
-                QueueFleetReturn(tour,targetOperator);
+                fleetMessage=$"Rechecked all monitored voyage timers · {tour.Stops.Select(c=>c.FcId).Distinct().Count()} workshops due";
+                LogVoyage("",fleetMessage);
             }
-            fleetMessage = $"Rechecked recorded voyage timers · {checkedVessels} enabled submarines · {tour.Stops.Count} workshops to revisit";
-            LogVoyage("",fleetMessage);
+            else
+            {
+                int checkedVessels = 0;
+                foreach (var (fc, targetOperator) in tour.Operators)
+                {
+                    var timers = TourTimers(tour,view?.Index,fc,now);
+                    checkedVessels += timers.Count;
+                    bool due = false;
+                    foreach (var (name, returns) in timers)
+                    {
+                        if (returns > now.ToUnixTimeSeconds())
+                            tour.NextReturn = Math.Min(tour.NextReturn ?? long.MaxValue,returns);
+                        else if (SubmarineVoyagePolicy.ReturnedDuringRound(tour.StartedAt,now.ToUnixTimeSeconds(),returns)
+                            && tour.Rechecked.Add((fc,name,returns))) due = true;
+                    }
+                    if (!due) continue;
+                    tour.FinishedCompanies.Remove(fc);
+                    QueueFleetReturn(tour,targetOperator);
+                }
+                fleetMessage = $"Rechecked recorded voyage timers · {checkedVessels} enabled submarines · {tour.Stops.Count} workshops to revisit";
+                LogVoyage("",fleetMessage);
+            }
             if (tour.Stops.Count > 0)
             {
                 tour.Deadline = now.AddMinutes(6);
                 return;
             }
+            if (ContinueAfterFleet(tour,now)) return;
             if (tour.Starter == null || Player.IsLoaded && Player.ContentId.ToString() == tour.Starter.ContentId)
-            { FinishTour(); return; }
+            { FinishTour(tour); return; }
             tour.Returning = true;
             tour.Switching = "";
             tour.Deadline = now.AddMinutes(6);
@@ -540,7 +587,7 @@ public sealed partial class Plugin
             if (tour.Switching == target.Id && titleLoginProbe.Target?.Id == target.Id) StopTitleLoginCheck(reason);
             if (tour.Returning)
             {
-                FinishTour($"Return to {target.Name} failed · {reason}");
+                FinishTour(tour,$"Return to {target.Name} failed · {reason}");
                 return;
             }
             tour.Advance();
@@ -638,8 +685,8 @@ public sealed partial class Plugin
         {
             if (Player.IsLoaded && Player.ContentId.ToString() == target.ContentId)
             {
-                tour.Returning = false;
                 LogVoyage("", $"Returned to {target.Name} @ {target.World}.");
+                FinishTour(tour);
             }
             return;
         }

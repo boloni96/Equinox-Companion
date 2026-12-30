@@ -15,7 +15,7 @@ public sealed partial class Plugin
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
         bool RescueAttacks=false,bool RainOfDeath=false,Dictionary<string,VentureStarterReview>? StarterReviews=null,
         Dictionary<string,int>? PriorStarters=null,DateTimeOffset? TimersUntil=null,SupplyPiece? PostOnly=null,SupplyPiece[]? Batch=null,int OtherLimit=0,
-        GcTour? Daily=null);
+        GcTour? Daily=null,FleetTour? AfterFleet=null);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -25,7 +25,10 @@ public sealed partial class Plugin
         public string TimingHold="";
         public readonly SharedCharacter Origin=origin;
         public readonly Queue<SharedCharacter> Stops=new(stops);
-        public readonly int Count=stops.Length;
+        public int Count=stops.Length;
+        public AutoVisitHistory Visits=new();
+        public long BellCheckedAt;
+        public bool BellInterrupted,HomeSwitchStarted,FleetStartFailed;
         public SharedCharacter Target=>Stops.Count==0?Origin:Stops.Peek();
         public string Progress=>Returning?"":$"{Math.Min(Count,Count-Stops.Count+1)}/{Count}";
         public string Title=>Request.Unlock?"Unlock & prepare":Request.Action switch
@@ -154,7 +157,8 @@ public sealed partial class Plugin
     private string VentureWatchNotice(SharedPerson person,string status,DateTimeOffset now)=>
         ventureRetry.Count==0 ? status : VentureBellPolicy.WithNextRetry(status,
             person.Characters.Select(c=>(c.Name,ventureRetry.GetValueOrDefault(c.Id))),now);
-    private bool VentureWithFleet=>ventureRequest?.Joint==true||ventureRun?.Request.Joint==true;
+    private bool VentureWithFleet=>ventureRequest?.Joint==true||ventureRun?.Request.Joint==true||
+        ventureRequest?.AfterFleet!=null;
     private bool VentureDuty(bool preparing=false)=>Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.InDutyQueue]||
         Conditions[ConditionFlag.BoundByDuty]||(Conditions[ConditionFlag.Crafting] && !(preparing && ArtisanInstalled()))||Conditions[ConditionFlag.Unconscious]||
         Conditions[ConditionFlag.TradeOpen]||HelperInCutscene();
@@ -242,7 +246,7 @@ public sealed partial class Plugin
         if(atBell)PrintEquinox("Auto Ventures · "+ventureStatus);
     }
     private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false,SupplyAction action=SupplyAction.Normal,bool unlock=false,
-        Dictionary<string,VentureClassChoice[]>? classPlans=null,bool rescueAttacks=false,bool rainOfDeath=false,SupplyPiece? postOnly=null,SupplyPiece[]? batch=null,GcTour? daily=null)
+        Dictionary<string,VentureClassChoice[]>? classPlans=null,bool rescueAttacks=false,bool rainOfDeath=false,SupplyPiece? postOnly=null,SupplyPiece[]? batch=null,GcTour? daily=null,FleetTour? afterFleet=null)
     {
         if(unlock && (action!=SupplyAction.Prepare || atBell || watch || joint || QuestActionBusy))
         {ventureStatus="Finish the current quest or helper before starting unlocks.";return;}
@@ -250,7 +254,7 @@ public sealed partial class Plugin
         if(!VoyagesPaired||current==null||current.ContentId!=Player.ContentId.ToString()||!person.Characters.Any(x=>x.Id==current.Id))
         {ventureStatus="Log in on this person's verified character to start.";return;}
         if(VentureBusy)return;
-        if(VentureStartBlocker(atBell,joint,DateTimeOffset.UtcNow,out _) is {} reason)
+        if(VentureStartBlocker(atBell,joint || afterFleet!=null,DateTimeOffset.UtcNow,out _) is {} reason)
         {ReportVentureBlock(reason,atBell,watch,joint);return;}
         var targets=members.DistinctBy(x=>x.Id).ToArray();
         if(action==SupplyAction.Delivery){
@@ -283,7 +287,7 @@ public sealed partial class Plugin
             }
         ventureRequest=new(++ventureRevision,current.Id,person.Id,targets.Select(x=>x.Id).ToArray(),atBell,watch,joint,
             action,unlock,classPlans,unlock && rescueAttacks,unlock && rescueAttacks && rainOfDeath,reviews,priorStarters,PostOnly:postOnly,Batch:batch,
-            OtherLimit:action==SupplyAction.Post && postOnly==null?SupplyFor(current.Id).SaleLimit:0,Daily:daily);
+            OtherLimit:action==SupplyAction.Post && postOnly==null?SupplyFor(current.Id).SaleLimit:0,Daily:daily,AfterFleet:afterFleet);
         venturePoll=default;
         ventureStatus="Checking paired venture plans…";
     }
@@ -295,7 +299,11 @@ public sealed partial class Plugin
         if(person==null || current==null || current.Id!=request.Origin || current.ContentId!=Player.ContentId.ToString() ||
             !person.Characters.Any(c=>c.Id==current.Id))
         {Block("The logged-in character or pairing changed");return;}
-        if(VentureStartBlocker(request.AtBell,request.Joint,now,out var timersBusy) is {} reason)
+        var parent=request.AfterFleet;
+        if(parent!=null && (parent!=fleetTour || parent.Pairing!=config.PairingKey || parent.Person!=person.Id ||
+            ventureWatcher!=person.Id || parent.Starter==null || !AutoVisitHistory.CanContinue(person,parent.Starter,current,Player.ContentId)))
+        {Block("Submarine tour, character or pairing changed");return;}
+        if(VentureStartBlocker(request.AtBell,request.Joint || parent!=null,now,out var timersBusy) is {} reason)
         {Block(reason);return;}
         if(VentureDuty(preparing:true))
         {Block("Finish the current combat, duty, trade, cutscene or craft first");return;}
@@ -335,7 +343,8 @@ public sealed partial class Plugin
         foreach(var c in candidates)
         {
             VentureRetainer[] pending=directory==null?[]:VentureChecks(directory,c.Id,now,request.Watch);
-            if(directory!=null && !request.AtBell && !VentureDue(c.Id,now,false,
+            if(parent!=null && !CanRevisit(parent.Visits,c.Id,now))continue;
+            if(directory!=null && !request.AtBell && !VentureDue(c.Id,now,parent!=null && c.Id!=current.Id,
                 request.Watch || c.Id!=current.Id,pending.Length>0,request.Joint))continue;
             if(c.Id!=current.Id && GardenServiceAccount(c)<0)
             {
@@ -347,7 +356,8 @@ public sealed partial class Plugin
             planned.Add(c);
             if(pending.Length>0)checks[c.Id]=pending;
         }
-        var stops=planned.OrderByDescending(c=>c.Id==current.Id).ThenBy(c=>c.AccountId).ToArray();
+        var home=parent?.Starter??current;
+        var stops=AutoVisitHistory.OrderStops(planned,current.Id,home.Id);
         if(stops.Length==0)
         {
             ventureStatus=held.Length>0?"Preparation"+VentureSupplyPolicy.ReviewSummary(holds)+" · verify items and balances on each character"+
@@ -355,7 +365,14 @@ public sealed partial class Plugin
                 skipped>0?$"{skipped} skipped · "+lastSkip:"No eligible retainers due on a verified character.";
             return;
         }
-        ventureRun=new(request,current,stops){Owner=Player.ContentId,Skipped=skipped,InitialSkipped=skipped+held.Length,LastSkip=lastSkip,ReviewHolds=holds};
+        ventureRun=new(request with {AfterFleet=null},home,stops){Owner=Player.ContentId,Skipped=skipped,InitialSkipped=skipped+held.Length,LastSkip=lastSkip,ReviewHolds=holds};
+        if(parent!=null)
+        {
+            ventureRun.Visits=parent.Visits;
+            LogVoyage("",$"Continuing directly to Auto Ventures · {stops[0].Name} · returning to {home.Name} afterwards");
+            FinishTour(parent);
+        }
+        else if(request.Joint && fleetTour!=null)ventureRun.Visits=fleetTour.Visits;
         foreach(var (cid,pending) in checks)ventureRun.Verify[cid]=pending;
         ventureRun.Go(VStage.Prepare,now,180);
         VentureNote(current.Name,ventureRun.Title+$" · {stops.Length} character(s)"+VentureSupplyPolicy.ReviewSummary(holds));
@@ -391,6 +408,7 @@ public sealed partial class Plugin
         if(WaitingForVentureFleet)return false;
         if(ventureWatcher.Length==0 || ventureWatcher!=fleetTour?.Person || CurrentSharedCharacter() is not {} current ||
             config.SharedRoster?.People.FirstOrDefault(x=>x.Id==ventureWatcher) is not {} person ||
+            !CanRevisit(fleetTour.Visits,current.Id,now) ||
             !VentureDue(current.Id,now,false,true,VentureChecks(VentureProfiles(),current.Id,now,true).Length>0,joint:true))return false;
         RequestVentures(person,[current],watch:true,joint:true);
         return VentureWithFleet;
@@ -737,6 +755,10 @@ public sealed partial class Plugin
                     run.BellComplete=false;
                     run.BellTotal=0;
                 }
+                if(run.Request.Action==SupplyAction.Normal)
+                    run.Visits.LeftBell(target.Id,run.BellCheckedAt>0?run.BellCheckedAt:now.ToUnixTimeSeconds(),run.BellInterrupted);
+                run.BellCheckedAt=0;
+                run.BellInterrupted=false;
                 run.Stops.Dequeue();
                 run.UnlockVerified=run.AccessCounted=false;
                 run.SavedChoices=null;
@@ -752,7 +774,7 @@ public sealed partial class Plugin
             run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
             if(next==VentureContinuation.Submarines)
             {
-                if(MayPauseForFleet(run))
+                if(MayPauseForFleet(run) || CanDeferAutoVentures(run))
                 {
                     PauseVenturesForFleet(run,current,now);
                     return;
@@ -768,6 +790,7 @@ public sealed partial class Plugin
         }
         if(run.Stage==VStage.Prepare)
         {
+            if(run.Returning && !run.HomeSwitchStarted && ContinueBeforeHome(run,current,now))return;
             if(run.Request.AtBell && !run.Returning && !VisibleFollowAddon("RetainerList"))
             {StopVentures("The retainer list closed before starting.");return;}
             if(run.Returning && current.Id==target.Id)
@@ -810,6 +833,7 @@ public sealed partial class Plugin
                 if(run.Request.AtBell || run.Request.Joint){StopVentures("Character changed.");return;}
                 if(!HasRecentWorldStatus(now)){ventureStatus=WorldStatusWait(now);return;}
                 if(!StartAssignedCharacterSwitch(target,allowLinkedAccounts:run.Request.Daily is not {Service.Length:>0})){SkipVentureStop(run,now,characterTravelStatus);return;}
+                if(run.Returning)run.HomeSwitchStarted=true;
                 ventureStatus=(run.Returning?"Returning to ":"Switching to ")+target.Name;
                 run.Go(VStage.Switch,now,360);return;
             }
