@@ -3,7 +3,7 @@ using Dalamud.Bindings.ImGui;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private sealed record IndicatorWork(string Label,string Detail,string Count,Action Stop);
+    private sealed record IndicatorWork(string Label,string Detail,string Count,Action Stop,RoutineEstimate? Timer=null);
     private bool workIndicatorPreview,workIndicatorDragging;
     private Vector2 workIndicatorDragOffset;
     private const string IndicatorStopReason="Stopped by you from the Goddess indicator.";
@@ -78,13 +78,13 @@ public sealed partial class Plugin
     private IndicatorWork? CurrentIndicatorWork(bool includeWaitingFleet=true)
     {
         if(houseEntryRun is {} houses)return new("House entries",houseEntryStatus,houses.Progress,()=>StopHouseEntries(IndicatorStopReason));
-        if(ventureRun is {} vr && vr.Stage!=VStage.WaitFleet)return new(vr.Title,VentureLiveStatus,vr.Progress,()=>StopVentures(IndicatorStopReason,true));
+        if(ventureRun is {} vr && vr.Stage!=VStage.WaitFleet)return new(vr.Title,VentureLiveStatus,vr.Progress,()=>StopVentures(IndicatorStopReason,true),vr.Clock);
         if(recoveringBell)return new("Leaving summoning bell",bellExitStatus,"",EndBellExit);
         if(fleetRun != null || fleetTour != null)
         {
             var progress = fleetTour is {} tour ? $"{Math.Min(tour.Total, tour.Total - tour.Stops.Count + 1)}/{tour.Total}" : "";
             if(fleetRun is { Step: FleetStep.Route } voyage) progress = $"{voyage.Point}/{voyage.Points.Length}";
-            return new("Submarines", fleetMessage, progress, StopAllFleets);
+            return new("Submarines", fleetMessage, progress, StopAllFleets, fleetTour?.Clock??fleetRun?.Clock);
         }
         if(rewardRun is {} rewards)return new("Event rewards",rewardNotice,IndicatorWalkingCount(),()=>EndRewardRun(IndicatorStopReason));
         if(keyboundStartRequest?.Source=="event-rewards"||keyboundBuying&&keyboundAllEventRewards)
@@ -133,7 +133,7 @@ public sealed partial class Plugin
             return new("Navigation",independentWalkStatus,IndicatorWalkingCount(),StopIndicatorTravel);
         if(nativeFollowRequested&&followSession.Armed)return new("Following",followStatus,"",()=>StopFollowThem(IndicatorStopReason));
         if(includeWaitingFleet && ventureRun is {Stage:VStage.WaitFleet} pausedBatch)
-            return new(pausedBatch.Title,VentureLiveStatus,pausedBatch.Progress,()=>StopVentures(IndicatorStopReason,true));
+            return new(pausedBatch.Title,VentureLiveStatus,pausedBatch.Progress,()=>StopVentures(IndicatorStopReason,true),pausedBatch.Clock);
         if(includeWaitingFleet && ventureWatcher.Length>0 && fleetWatch==null)
             return new("Always ON Ventures",ventureWaiting,"",()=>StopVentures(IndicatorStopReason,true));
         if(includeWaitingFleet && fleetWatch is {} watch)
@@ -151,13 +151,14 @@ public sealed partial class Plugin
         var locked=config.WorkIndicatorLocked;if(ImGui.Checkbox("Lock position",ref locked)){config.WorkIndicatorLocked=locked;SaveConfiguration();}
         if(ImGui.Button(workIndicatorPreview?"Close preview":"Preview / move indicator"))workIndicatorPreview=!workIndicatorPreview;
         ImGui.SameLine();if(ImGui.Button("Reset position")){config.WorkIndicatorX=config.WorkIndicatorY=-1;SaveConfiguration();}
-        ImGui.TextWrapped("GatherBuddy, Artisan and workshop estimates appear below the icon. Hover for activity details. Drag the icon with the left mouse button. Right-click stops the routine shown. Confirmed progress is kept; an action already accepted by the game may finish. The indicator disappears when work ends. Preview is only for positioning and can be closed with right-click.");
+        ImGui.TextWrapped("Auto Ventures, Auto Submarines, GatherBuddy, Artisan and workshop timers appear below the icon. Venture and submarine visits learn from up to nine matching local visits in the last four weeks. Hover for activity details. Drag the icon with the left mouse button. Right-click stops the routine shown. Confirmed progress is kept; an action already accepted by the game may finish. The indicator disappears when work ends. Preview is only for positioning and can be closed with right-click.");
     }
     private void DrawWorkIndicator()
     {
         var work=CurrentIndicatorWork();
         if(!workIndicatorPreview&&!config.WorkIndicatorEnabled){workIndicatorDragging=false;return;}
-        var timer=WorkshopIndicator();
+        var background=WorkshopIndicator();
+        var timer=work?.Timer?.Reading??background;
         if(!workIndicatorPreview&&work==null&&timer==null){workIndicatorDragging=false;return;}
         var preview=work==null&&workIndicatorPreview;
         if(preview && timer==null)timer=("GBR · 124 left","~4d 10h active","Example gathering estimate","After stock · 56 left");
@@ -253,6 +254,7 @@ public sealed partial class Plugin
                 ImGui.TextUnformatted(preview?"Position preview":label);
                 if(!preview&&!string.IsNullOrWhiteSpace(work?.Detail))ImGui.TextUnformatted(work!.Detail);
                 if(timer is {} info)ImGui.TextUnformatted(info.Detail);
+                if(work?.Timer?.Reading!=null && background is {} held)ImGui.TextUnformatted(held.Detail);
                 if(preview)ImGui.TextUnformatted("Right-click the icon to close preview");
                 else if(work!=null)ImGui.TextUnformatted("Right-click the icon to stop "+label);
                 if(!config.WorkIndicatorLocked)ImGui.TextUnformatted("Left-drag: move");

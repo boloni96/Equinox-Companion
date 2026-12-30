@@ -19,6 +19,10 @@ public sealed partial class Plugin
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
+        public readonly RoutineEstimate? Clock=request.Action==SupplyAction.Normal?new(DateTimeOffset.UtcNow):null;
+        public bool BellComplete;
+        public int BellTotal,StartingSkipped;
+        public string TimingHold="";
         public readonly SharedCharacter Origin=origin;
         public readonly Queue<SharedCharacter> Stops=new(stops);
         public readonly int Count=stops.Length;
@@ -575,6 +579,7 @@ public sealed partial class Plugin
     private unsafe void TickVentureRoute(VRun run,DateTimeOffset now)
     {
         run.Next=now.AddMilliseconds(300);
+        run.TimingHold="";
         if(run.Stage==VStage.WaitFleet){TickVentureFleetPause(run,now);return;}
         if(run.Request.Daily is {} daily && !run.Returning && run.Stage!=VStage.Switch && !GcTourValid(daily,now))
         {StopVentures("GC day or pairing changed. Review the new requests.");return;}
@@ -590,6 +595,7 @@ public sealed partial class Plugin
             // Wait for the current craft or gathering interaction on the original character.
             // They must not exhaust the timer for a trip that hasn't started yet.
             run.Deadline=now.AddSeconds(run.Stage==VStage.Switch?360:180);
+            run.TimingHold="Current task";
             ventureStatus=gathering;
             return;
         }
@@ -643,7 +649,7 @@ public sealed partial class Plugin
         }
         if(!Player.IsLoaded || Conditions[ConditionFlag.BetweenAreas]||Conditions[ConditionFlag.BetweenAreas51]||Conditions[ConditionFlag.LoggingOut])return;
         if(VentureDuty()||VisibleFollowAddon("SelectYesno") && run.Stage is not (VStage.Supplies or VStage.Gear or VStage.Wardrobe) &&
-            !(run.Stage==VStage.Menu && run.Request.Action==SupplyAction.Prepare && run.PrepStage==2)){ventureStatus="Waiting for the current game activity";return;}
+            !(run.Stage==VStage.Menu && run.Request.Action==SupplyAction.Prepare && run.PrepStage==2)){run.TimingHold="Game activity";ventureStatus="Waiting for the current game activity";return;}
         var current=CurrentSharedCharacter();
         if(current==null||current.ContentId!=Player.ContentId.ToString())return;
         var target=run.Target;
@@ -720,6 +726,13 @@ public sealed partial class Plugin
             if(checkSupply && priority==false && BeginSupply(run,now,true))return;
             if(!run.RecheckGear)
             {
+                if(run.Clock is {} clock)
+                {
+                    int confirmed=run.BellComplete && run.Skipped==run.StartingSkipped?clock.Confirmed:0;
+                    if(clock.Finish(config.VisitTimings??=new(),now,confirmed))SaveConfiguration();
+                    run.BellComplete=false;
+                    run.BellTotal=0;
+                }
                 run.Stops.Dequeue();
                 run.UnlockVerified=run.AccessCounted=false;
                 run.SavedChoices=null;

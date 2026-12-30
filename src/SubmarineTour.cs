@@ -32,6 +32,14 @@ public sealed partial class Plugin
     {
         public readonly string Pairing = pairing, Person = person, Label = label;
         public readonly Queue<SharedCharacter> Stops = new(stops);
+        public readonly RoutineEstimate Clock=new(DateTimeOffset.UtcNow);
+        public SubmarineDisplayIndex? TimingIndex;
+        public string TimingHold="";
+        public void Advance()
+        {
+            Stops.Dequeue();
+            Clock.Discard();
+        }
         public readonly SharedCharacter? Starter = starter;
         public WorldAvailability? WorldStatus;
         public bool Returning;
@@ -82,44 +90,75 @@ public sealed partial class Plugin
         ImGui.EndTabItem();
     }
 
+    private float fleetHeaderHeight;
+
+    private void DrawFleetWindowHeader()
+    {
+        // One stable set of controls for every tab. Expanded plans and long
+        // status messages scroll here without pushing the tab bar off screen.
+        float line=ImGui.GetFrameHeightWithSpacing();
+        float available=ImGui.GetContentRegionAvail().Y;
+        float limit=Math.Max(line,available*.45f);
+        float height=Math.Min(limit,fleetHeaderHeight>0?fleetHeaderHeight:line*4);
+        bool visible=ImGui.BeginChild("fleet-window-header",new System.Numerics.Vector2(0,height),false);
+        try
+        {
+            if(!visible)return;
+            float top=ImGui.GetCursorPosY();
+            DrawSubmarineHeaderControls();
+            fleetHeaderHeight=Math.Max(line,MathF.Ceiling(ImGui.GetCursorPosY()-top));
+        }
+        finally{ImGui.EndChild();}
+    }
+
     private void DrawSubmarineWindow()
     {
+        // Keep the tab strip fixed. At small sizes the page can scroll past
+        // its filters and summaries to reach the tables and nested tabs.
+        static bool BeginPage(string label,int rows,ImGuiTabItemFlags flags=ImGuiTabItemFlags.None)
+        {
+            if(!ImGui.BeginTabItem(label,flags))return false;
+            float minimum=rows*ImGui.GetFrameHeightWithSpacing();
+            if(ImGui.GetContentRegionAvail().Y<minimum)
+                ImGui.SetNextWindowContentSize(new System.Numerics.Vector2(0,minimum));
+            if(ImGui.BeginChild("fleet-page##"+label,System.Numerics.Vector2.Zero,false))return true;
+            EndFleetTab();
+            return false;
+        }
+
         AdvanceWorldPrices();
         var spacing=ImGui.GetStyle().ItemSpacing;
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing,new System.Numerics.Vector2(spacing.X,Math.Min(2,spacing.Y)));
         var padding=ImGui.GetStyle().FramePadding;
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding,new System.Numerics.Vector2(padding.X,Math.Min(padding.Y,2)));
+        DrawFleetWindowHeader();
+        ImGui.Separator();
         if (ImGui.BeginTabBar("fleet-window"))
         {
-            if (ImGui.BeginTabItem("Fleets"))
+            if (BeginPage("Fleets",16))
             {
                 DrawSubmarines(standalone: true);
-                ImGui.EndTabItem();
+                EndFleetTab();
             }
-            if (ImGui.BeginTabItem("Voyage planner", plannerFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
+            if (BeginPage("Voyage planner",10,plannerFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
             {
                 plannerFocus = false;
                 DrawVoyagePlanner();
-                ImGui.EndTabItem();
+                EndFleetTab();
             }
-            if (ImGui.BeginTabItem("Loot",lootFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
+            if (BeginPage("Loot",6,lootFocus ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None))
             {
                 lootFocus=false;
                 DrawFleetLoot();
-                ImGui.EndTabItem();
+                EndFleetTab();
             }
             if (BeginFleetTab("Manage FCs"))
             {
                 DrawFcManagement();
                 EndFleetTab();
             }
-            if (ImGui.BeginTabItem("Activity & errors"))
+            if (BeginPage("Activity & errors",6))
             {
-                if (fleetRun != null || fleetTour != null)
-                {
-                    if (ImGui.Button("Stop Auto Submarines")) StopAllFleets();
-                    ImGui.TextWrapped(fleetMessage);
-                }
                 if (fleetErrors == null)
                 {
                     fleetActivity = config.VoyageHistory.AsEnumerable().Reverse().ToArray();
@@ -128,7 +167,7 @@ public sealed partial class Plugin
                     fleetAlwaysErrors = fleetErrors.Where(SubmarineVoyagePolicy.IsAlwaysOnEntry).ToArray();
                 }
                 ImGui.Checkbox("Errors only", ref fleetErrorsOnly);
-                ImGui.SameLine();
+                SameLineIfFits(ImGui.GetFrameHeight()+ImGui.GetStyle().ItemInnerSpacing.X+ImGui.CalcTextSize("Always ON only").X);
                 ImGui.Checkbox("Always ON only", ref fleetAlwaysOnly);
                 var entries = (fleetAlwaysOnly, fleetErrorsOnly) switch
                 {
@@ -137,14 +176,15 @@ public sealed partial class Plugin
                     (false, true) => fleetErrors,
                     _ => fleetActivity
                 };
-                ImGui.SameLine();
-                ImGui.TextDisabled(fleetErrorsOnly ? $"{entries.Length} errors & skips" : $"{entries.Length} entries · newest first");
+                string count=fleetErrorsOnly ? $"{entries.Length} errors & skips" : $"{entries.Length} entries · newest first";
+                SameLineIfFits(ImGui.CalcTextSize(count).X);
+                ImGui.TextDisabled(count);
                 ImGui.BeginChild($"fleet-entries-{fleetErrorsOnly}-{fleetAlwaysOnly}",System.Numerics.Vector2.Zero,false);
                 ImGui.Separator();
                 if (entries.Length == 0) ImGui.TextDisabled(fleetErrorsOnly ? "No recorded errors or skips." : "No recorded activity.");
                 foreach (var entry in entries) ImGui.TextWrapped(entry);
                 ImGui.EndChild();
-                ImGui.EndTabItem();
+                EndFleetTab();
             }
             ImGui.EndTabBar();
         }
@@ -200,7 +240,7 @@ public sealed partial class Plugin
         RecordedTourTimers(tour.WorkshopTimers,index,fc,now);
 
     private Dictionary<string,long> RecordedTourTimers(Dictionary<string,(DateTimeOffset At,Dictionary<string,long> Timers)> workshopTimers,
-        SubmarineDisplayIndex? index,string fc,DateTimeOffset now)
+        SubmarineDisplayIndex? index,string fc,DateTimeOffset now,bool prune=true)
     {
         bool Enabled(string name) => Order(fc,name) != "Off";
         var timers = index?.RecordedTimers(fc,Enabled,now.ToUnixTimeSeconds()) ?? new Dictionary<string,long>();
@@ -219,7 +259,9 @@ public sealed partial class Plugin
                     current.WaitKey(now.ToUnixTimeSeconds())!=wait.Mask || LevelSetting(fc)!=wait.Level ||
                     Order(fc,name)=="Off" || Order(fc,wait.Partner)=="Off" ||
                     (timers.TryGetValue(wait.Partner,out var other) && other!=wait.Until))
-                    weeklyReturns.Remove((fc,name));
+                {
+                    if(prune)weeklyReturns.Remove((fc,name));
+                }
                 else timers[name]=wait.Until;
             }
         }
@@ -397,17 +439,20 @@ public sealed partial class Plugin
         if (fleetTour is not {} tour || now < fleetTourNext) return;
         if(VentureWithFleet){tour.Deadline=now.AddMinutes(6);return;}
         fleetTourNext = now.AddMilliseconds(500);
+        tour.TimingHold="";
         if (tour.Pairing != config.PairingKey)
         { StopAllFleets(); return; }
         if(fleetRun==null && Player.IsLoaded && (ArtisanDepartureWait(now) ?? GatheringDepartureWait(now)) is {} gathering)
         {
             tour.Deadline=now.AddMinutes(6);
+            tour.TimingHold="Current task";
             fleetMessage=gathering;
             return;
         }
         tour.WorldStatus=WorldAvailability.ForTour(tour.WorldStatus,availability,now);
         if(tour.WorldStatus==null)
         {
+            tour.TimingHold="World status";
             fleetMessage=WorldStatusWait(now);
             tour.Deadline=now.AddMinutes(6);
             return;
@@ -415,6 +460,7 @@ public sealed partial class Plugin
         if (Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty])
         {
             tour.Deadline = now.AddMinutes(6);
+            tour.TimingHold="Combat or duty";
             fleetMessage = "Fleet run paused until combat or duty ends";
             return;
         }
@@ -422,7 +468,7 @@ public sealed partial class Plugin
         PauseFleetDialogue(true);
         if (tour.RunningFleet)
         {
-            tour.Stops.Dequeue();
+            tour.Advance();
             tour.RunningFleet = false;
             tour.Deadline = now.AddMinutes(6);
             if(TryJointVentures(now))return;
@@ -483,7 +529,7 @@ public sealed partial class Plugin
         var target = tour.Returning ? tour.Starter! : tour.Stops.Peek();
         if (!tour.Returning && tour.FinishedCompanies.Contains(target.FcId))
         {
-            tour.Stops.Dequeue();
+            tour.Advance();
             tour.Deadline = now.AddMinutes(6);
             return;
         }
@@ -497,7 +543,7 @@ public sealed partial class Plugin
                 FinishTour($"Return to {target.Name} failed · {reason}");
                 return;
             }
-            tour.Stops.Dequeue();
+            tour.Advance();
             tour.Switching = "";
             tour.Deadline = now.AddMinutes(6);
         }
@@ -526,6 +572,7 @@ public sealed partial class Plugin
         if (source.PersonId != tour.Person)
         {
             tour.Deadline = now.AddMinutes(6);
+            tour.TimingHold="Waiting for login";
             fleetMessage = $"Fleet run paused · waiting for {tour.Label}’s login";
             return;
         }
@@ -533,11 +580,12 @@ public sealed partial class Plugin
         {
             var view = GetFleetView();
             if (submarineDisplayCache.Busy) { fleetMessage = "Reading recorded voyage timers"; return; }
+            tour.TimingIndex=view?.Index;
             var earliest = view?.Index.NextEnabledReturn(target.FcId, name => Order(target.FcId, name) != "Off", now.ToUnixTimeSeconds());
             if (tour.CatchingUp && (!TourTimers(tour,view?.Index,target.FcId,now).Values.Any(
                 t => SubmarineVoyagePolicy.ReturnedDuringRound(tour.StartedAt,now.ToUnixTimeSeconds(),t))))
             {
-                tour.Stops.Dequeue();
+                tour.Advance();
                 tour.Switching = "";
                 return;
             }
@@ -557,7 +605,7 @@ public sealed partial class Plugin
             if (!tour.CatchingUp && registrationCost == null && (earliest == null || earliest > now.ToUnixTimeSeconds()))
             {
                 if (earliest == null) LogVoyage("", $"{target.Name} @ {target.World} · No recorded timer for an enabled submarine");
-                tour.Stops.Dequeue();
+                tour.Advance();
                 tour.Switching = "";
                 tour.Deadline = now.AddMinutes(6);
                 return;

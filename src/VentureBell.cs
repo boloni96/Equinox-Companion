@@ -179,6 +179,7 @@ public sealed partial class Plugin
             return false;
         }
         run.Collected++;
+        run.Clock?.Confirm(run.Row.Id,now);
         SupplyLoot(run,after);
         foreach(var (id,count) in run.Rewards)
             VentureNote(run.Target.Name,run.Row.Name+" · "+count+" × "+SearchItemName(id),id,count);
@@ -297,6 +298,7 @@ public sealed partial class Plugin
                 }
                 work.Add(candidate);
             }
+            if(run.Clock is {} clock)run.BellTotal=clock.Confirmed+work.Count;
             if(work.Count==0 && run.Done.Count>0)ventureRetry.Remove(cid);
             var priority=run.Request.Joint || run.Request.AtBell || run.Done.Count==0 || work.Count==0?
                 false:FleetPriorityState(now,false);
@@ -329,6 +331,7 @@ public sealed partial class Plugin
             }
             if(work.Count==0 || continuation!=VentureContinuation.Continue)
             {
+                run.BellComplete=work.Count==0;
                 ReleaseVentureWork(run);
                 if(!run.Request.AtBell)CloseSellerAddon("RetainerList");
                 run.Go(VStage.Leave,now,40);return;
@@ -533,6 +536,7 @@ public sealed partial class Plugin
                         VentureSet("o/"+run.Id,run.Order with{Mode=VentureMode.Quick,QuickAtTen=false});
                 }
                 run.Sent++;
+                run.Clock?.Confirm(run.Row.Id,now);
                 VentureNote(run.Target.Name,run.Row.Name+(run.Original==null?" · sent for ":" · temporary recovery instead of "+run.Original.Name+" · ")+task.Name+" · "+VoyageTimer(active->VentureComplete));
                 CaptureVentures(run.Target,now);
                 run.Go(VStage.Close,now);break;

@@ -430,6 +430,8 @@ public sealed partial class Plugin : IDalamudPlugin
         ObserveSafely("GC supply and provisioning",()=>TickGcRequests(now));
         using(TimeStage("Gathering: storage"))TickGatherStorage(now);
         using(TimeStage("Workshop: estimate"))TickWorkshopEstimate(now);
+        if(ventureRun?.Clock!=null || fleetRun!=null || fleetTour!=null)
+            ObserveSafely("Routine timers",()=>TickRoutineEstimates(now));
         TrackPerformance("submarine cache", perf);
 
         if (!Player.IsLoaded || Player.ContentId == 0)

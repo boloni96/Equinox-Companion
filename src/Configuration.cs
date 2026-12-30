@@ -30,6 +30,7 @@ public sealed class Configuration : IPluginConfiguration
     public int EmoteIconSize { get; set; } = 24;
     public int EmotesPerPage { get; set; } = 6;
     public bool WorkIndicatorEnabled { get; set; } = true;
+    public Dictionary<string,VisitSample[]> VisitTimings { get; set; } = new();
     public bool WorkIndicatorLocked { get; set; }
     public int WorkIndicatorStyle { get; set; }
     public float WorkIndicatorSize { get; set; } = 130;
@@ -95,12 +96,14 @@ public sealed class Configuration : IPluginConfiguration
         // Published observation/roster records are immutable. Copy their mutable list
         // containers, but do not serialize the large history on the game's thread.
         var small=(Configuration)MemberwiseClone();
+        small.VisitTimings=[];
         small.VoyageHauls=[];small.VoyageStock=[];
         small.FleetWear=new();
         small.VentureBooks=[];small.SavedFcAccess=[];small.TestingByPairing=[];small.MarketJournal=new();small.OrganizerInventories=[];
         small.AdventureRounds=[];small.CachedAdventures=[];small.SharedRoster=null;small.Discoveries=[];small.Houses=[];
         small.Planting=[];small.Tending=[];small.SentEvents=[];small.RetrievalPresets=[];
         var copy=System.Text.Json.JsonSerializer.Deserialize<Configuration>(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(small))!;
+        copy.VisitTimings=new(VisitTimings??[]);
         copy.FleetWear=FleetWear.Snapshot();
         copy.VoyageHauls=[..VoyageHauls];
         copy.VoyageStock=VoyageStock.ToDictionary(e=>e.Key,e=>new Dictionary<uint,VoyageBagReward>(e.Value));

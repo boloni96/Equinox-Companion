@@ -39,6 +39,9 @@ public sealed partial class Plugin
         public readonly ulong Owner = owner;
         public readonly string Fc = fc;
         public readonly string? Only = only;
+        public readonly RoutineEstimate Clock=new(DateTimeOffset.UtcNow);
+        public int RoundSize;
+        public string TimingHold="";
         public bool WorkshopStartPending;
         public readonly QuestMovementPause MovementPause=new();
         public FleetStep Step = FleetStep.Workshop;
@@ -451,8 +454,13 @@ public sealed partial class Plugin
         fleetRun.WorkshopStartPending=!OwnFleetWorkshop();
     }
 
-    private void EndFleet(string message)
+    private void EndFleet(string message,bool completed=false)
     {
+        if(completed && fleetRun is {HadSkippedVessel:false,RegistrationBlocked:false,Sent:>0} visit)
+        {
+            var clock=fleetTour?.Clock??visit.Clock;
+            if(clock.Finish(config.VisitTimings??=new(),DateTimeOffset.UtcNow,visit.Sent))SaveConfiguration();
+        }
         if (fleetRun?.Step == FleetStep.Workshop && (estateTrip?.Mode == 3 || estateHomeReturn != null))
             StopEstateTravel(message);
         if (fleetRun is { Step: FleetStep.Restock } restocking) ReleaseFleetChest(restocking);
@@ -477,6 +485,7 @@ public sealed partial class Plugin
 
     private void PauseWatchedWorkshop(FleetRun run,DateTimeOffset now)
     {
+        run.TimingHold="Manual movement";
         run.MovementPause.Observe(now,true);
         run.WorkshopStartPending=true;
         run.Deadline=now.AddMinutes(6);
@@ -490,6 +499,7 @@ public sealed partial class Plugin
         if (fleetRun is not { } run || now < fleetNext)
             return;
         fleetNext = now.AddMilliseconds(450);
+        run.TimingHold="";
         PauseFleetDialogue(true);
         void Step(FleetStep step, string status)
         {
@@ -504,17 +514,20 @@ public sealed partial class Plugin
                 (ArtisanDepartureWait(now) ?? (run.WorkshopStartPending?GatheringDepartureWait(now):null)) is {} gathering)
             {
                 run.Deadline=now.AddMinutes(6);
+                run.TimingHold="Current task";
                 fleetMessage=gathering;
                 return;
             }
             if (Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty])
             {
+                run.TimingHold="Combat or duty";
                 run.Deadline = now.AddSeconds(run.Step == FleetStep.Workshop ? 360 : 50);
                 return;
             }
             if(WatchingFleetMovement && run.WorkshopStartPending &&
                 run.MovementPause.Observe(now,!FollowStopTextEntryActive() && FollowMovementKeysHeld())){
                 run.Deadline=now.AddMinutes(6);
+                run.TimingHold="Manual movement";
                 fleetMessage="Waiting for your movement to finish before approaching the workshop";
                 return;
             }
@@ -579,7 +592,7 @@ public sealed partial class Plugin
                         if(!FleetBagsLoaded())return;
                         run.FinalDeposit=true;
                         if(RewardDepositPolicy(run).Always && PrepareRewardSpace(run,run.Incoming,now,sweep:true))return;
-                        EndFleet($"Finished · {run.Sent} dispatched.");
+                        EndFleet($"Finished · {run.Sent} dispatched.",completed:true);
                     }
                 }
                 return;
@@ -839,6 +852,7 @@ public sealed partial class Plugin
                     {
                         if (fleetSceneArmed) ResetWorkshopCutscene();
                         run.Sent++;
+                        (fleetTour?.Clock??run.Clock).Confirm(run.Vessel,now);
                         CaptureFleetWear(run, now);
                         RefreshFleetBudget(now);
                         RecordFleetAccess(run.Fc, launch: true);

@@ -193,7 +193,7 @@ public sealed partial class Plugin
             DrawSubmarineHeaderControls();
         }
         var view = GetFleetView();
-        if(view is null){if(standalone)DrawSubmarineHeaderControls(); ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Preparing fleet history…");return;}
+        if(view is null){ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Preparing fleet history…");return;}
         if(submarineDisplayCache.Error.Length>0)ImGui.TextWrapped(submarineDisplayCache.Error);
         var index=view.Index;
         var people=view.Roster?.People??[];
@@ -220,9 +220,7 @@ public sealed partial class Plugin
         foreach(var c in people.SelectMany(p=>p.Characters).Where(c=>c.FcMember!=false&&direct.ContainsKey(c.FcId)))represented.Add(c.FcId);
         if(standalone && !people.Any() && direct.Count==0)
         {
-            ImGui.BeginChild("empty-fleets",System.Numerics.Vector2.Zero);
-            DrawSubmarineHeaderControls();
-            ImGui.EndChild();
+            ImGui.TextWrapped("No fleets recorded yet. Open the voyage panel in your FC workshop to record a fleet.");
             return;
         }
         DrawFleetTotals("All",allFleetTotals.Get(index,now.ToString(),Environment.TickCount64,
@@ -238,7 +236,6 @@ public sealed partial class Plugin
                 ()=>index.Summary(accounts.SelectMany(a=>a).Where(c=>c.FcMember!=false).Select(c=>c.FcId),now)),index,accounts.SelectMany(a=>a));
             ImGui.PushID(person.Id);
             ImGui.BeginChild("submarine-person-scroll",System.Numerics.Vector2.Zero);
-            if(standalone) DrawSubmarineHeaderControls();
             DrawFleetScope(person, null, index);
             if(!hasData)ImGui.TextWrapped("No submarine or supply records for this person yet.");
             foreach(var account in accounts)
@@ -359,23 +356,19 @@ public sealed partial class Plugin
             ImGui.EndChild();ImGui.PopID();ImGui.EndTabItem();
         }
         if(ImGui.BeginTabItem("All Fleets###submarine-all-fleets")){
-            if(standalone)DrawSubmarineHeaderControls();
             DrawAllFleetTimers(view,now);
             ImGui.EndTabItem();
         }
         if(standalone && ImGui.BeginTabItem("All Submarines###submarine-all-vessels")){
-            DrawSubmarineHeaderControls();
             DrawSubmarineRoster(view,now);
             ImGui.EndTabItem();
         }
         if(standalone && ImGui.BeginTabItem("FC strategies###submarine-fc-strategies")){
-            DrawSubmarineHeaderControls();
             DrawFcStrategies(view,now);
             ImGui.EndTabItem();
         }
         if(direct.Values.Any(v=>!represented.Contains(v.FcId))&&ImGui.BeginTabItem("Other fleets###submarine-unassigned")){
         ImGui.BeginChild("UnassignedFleetsBody",System.Numerics.Vector2.Zero,false);
-        if(standalone) DrawSubmarineHeaderControls();
         foreach(var v in direct.Values.Where(v=>!represented.Contains(v.FcId)))
         {
             shown++;

@@ -56,6 +56,7 @@ public sealed partial class Plugin
     {
         if(item!=0 && (!config.RestockSubmarinesFromChest || run.RestockUnavailable.Contains(item) || RetrievalHeld(item)>=needed))return false;
         var round=FleetRoundCost(run,now);
+        run.RoundSize=run.Sent+round.Count;
         if(item==0 && round.Count==0)return false;
         run.RestockGoals.Clear();
         void Add(uint id, int reserve)
@@ -131,7 +132,7 @@ public sealed partial class Plugin
             ReleaseFleetChest(run);
             if(run.FinalDeposit)
             {
-                EndFleet($"Finished · {run.Sent} dispatched · FC chest · {reason}");
+                EndFleet($"Finished · {run.Sent} dispatched · FC chest · {reason}",completed:complete);
                 return;
             }
             run.Step=FleetStep.Panel;
