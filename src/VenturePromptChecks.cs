@@ -16,6 +16,11 @@ public sealed partial class Plugin
         bool bell=stage is >=VStage.Open and <=VStage.Close;
         bool gear=stage==VStage.Gear;
         bool supplies=stage==VStage.Supplies;
+        // The daily hand-in verifies the exact request, stack and HQ prompt.
+        // Keep all other confirmation windows under the ordinary guard.
+        if(supplies && run.Request.Action==SupplyAction.GcRequests &&
+            run.Visit is {Phase:SupplyPhase.List,DailyStarted:true,DailyVerified:false} &&
+            name is "Request" or "SelectYesno")return true;
         return name switch
         {
             "RetainerCharacter"=>run.Equipment!=null,

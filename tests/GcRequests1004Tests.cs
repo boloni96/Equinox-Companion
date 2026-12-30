@@ -42,6 +42,19 @@ internal static class GcRequests1004Tests
         var other=tool with{Owned=5};
         var main=tool with{Quantity=4,Owned=4};
         var shield=tool with{Job=10,Item=202,Quantity=1,Owned=0};
+        var live=tool with{Owned=6,Bonus=true,Seals=240,Exp=16400};
+        Check(Gc.Pending([timer,tool],[shield,live,ore],reset,reset-1) is [var next] && next==live,
+            "skip completed jobs, use current rewards and bag counts, leave unselected requests alone");
+        Check(Gc.Pending([timer],[ore],reset,reset-1) is [] && Gc.Pending([ore],[timer],reset,reset-1) is [],
+            "completed stops need no turn-ins and cannot reopen");
+        Check(Gc.Pending([tool],[live],reset,reset)==null,"expire a route at the daily reset");
+        Check(Gc.Pending([tool,tool],[live],reset,reset-1)==null && Gc.Pending([tool],[live,live],reset,reset-1)==null &&
+            Gc.Pending([],[live],reset,reset-1)==null,"reject invalid or empty selections and duplicate live jobs");
+        Check(Gc.Pending([tool,shield],[live],reset,reset-1)==null &&
+            Gc.Pending([tool],[live with{Job=10}],reset,reset-1)==null &&
+            Gc.Pending([tool],[live with{Quantity=5}],reset,reset-1)==null &&
+            Gc.Pending([tool],[live with{Item=202}],reset,reset-1)==null,
+            "reject the entire stop on missing or mismatched requests");
         Check(Gc.Need([tool])[201]==2 && Gc.Need([other])[201]==1,"distinct recipient shortages for the same item");
         Check(Gc.Need([tool,tool,tool with{Job=10}])[201]==8,"two jobs share one bag count and a repeated row counts once");
         var totals=Gc.Combine("main",[("main",[main]),("one",[tool,ore]),("two",[other,shield]),("one",[tool])]);

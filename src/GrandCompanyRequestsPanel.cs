@@ -39,6 +39,12 @@ public sealed partial class Plugin
         if(gcCaptureNotice!="")ImGui.TextWrapped(gcCaptureNotice);
         if(gcRequestsMessage!="")ImGui.TextWrapped(gcRequestsMessage);
         if(gcRequestTurnInStatus!="")ImGui.TextWrapped(gcRequestTurnInStatus);
+        if(GcTourActive)
+        {
+            if(ImGui.Button("Stop GC turn-ins"))StopVentures("GC turn-ins stopped. Check any open hand-in.");
+            ImGui.TextWrapped((ventureRun?.Progress??"")+" · "+VentureLiveStatus);
+            return;
+        }
         if(GcRequestTurnInBusy && ImGui.Button("Stop turn-ins"))CancelGcRequestTurnIn();
         if(copies.Length==0)
         {
@@ -75,6 +81,8 @@ public sealed partial class Plugin
             return;
         }
         var mine=recipients.FirstOrDefault(x=>x.Character.Id==current.Id).Rows??[];
+        DrawGcTour(current,recipients,reset);
+        if(GcTourActive)return;
         if(mine.Length>0)
         {
             ImGui.BeginDisabled(GcRequestTurnInBusy || VentureBusy || WorkshopUiBusy);

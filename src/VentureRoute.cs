@@ -10,11 +10,12 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Posting, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock, WaitFleet, Wardrobe }
-    private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery, Post, Cleanup, StoreOther }
+    private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery, Post, Cleanup, StoreOther, GcRequests }
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
         bool RescueAttacks=false,bool RainOfDeath=false,Dictionary<string,VentureStarterReview>? StarterReviews=null,
-        Dictionary<string,int>? PriorStarters=null,DateTimeOffset? TimersUntil=null,SupplyPiece? PostOnly=null,SupplyPiece[]? Batch=null,int OtherLimit=0);
+        Dictionary<string,int>? PriorStarters=null,DateTimeOffset? TimersUntil=null,SupplyPiece? PostOnly=null,SupplyPiece[]? Batch=null,int OtherLimit=0,
+        GcTour? Daily=null);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -25,6 +26,7 @@ public sealed partial class Plugin
         public string Progress=>Returning?"":$"{Math.Min(Count,Count-Stops.Count+1)}/{Count}";
         public string Title=>Request.Unlock?"Unlock & prepare":Request.Action switch
         {
+            SupplyAction.GcRequests=>"GC turn-ins",
             SupplyAction.Scan=>"Retainer scan",SupplyAction.Prepare=>"Preparation",SupplyAction.Shop=>"Starter gear",
             SupplyAction.Restock=>"Venture restock",SupplyAction.Delivery=>"Expert Delivery",SupplyAction.Post=>OtherPost?"Post selected gear":"Post venture reward",SupplyAction.Cleanup=>"Venture gear cleanup",SupplyAction.StoreOther=>"Store selected gear",_=>"Auto Ventures"
         };
@@ -94,6 +96,7 @@ public sealed partial class Plugin
         public VentureInfo? Original;
         public Dictionary<(int Bag,int Slot),uint>? BeforeLoot;
         public SupplyVisit? Visit;
+        public bool GcHomeAttempted;
         public VentureMarket.Check? PriceCheck;
         public bool Supplied,PublicBell;
         public DateTimeOffset BellArrival;
@@ -235,7 +238,7 @@ public sealed partial class Plugin
         if(atBell)PrintEquinox("Auto Ventures · "+ventureStatus);
     }
     private void RequestVentures(SharedPerson person,IEnumerable<SharedCharacter> members,bool atBell=false,bool watch=false,bool joint=false,SupplyAction action=SupplyAction.Normal,bool unlock=false,
-        Dictionary<string,VentureClassChoice[]>? classPlans=null,bool rescueAttacks=false,bool rainOfDeath=false,SupplyPiece? postOnly=null,SupplyPiece[]? batch=null)
+        Dictionary<string,VentureClassChoice[]>? classPlans=null,bool rescueAttacks=false,bool rainOfDeath=false,SupplyPiece? postOnly=null,SupplyPiece[]? batch=null,GcTour? daily=null)
     {
         if(unlock && (action!=SupplyAction.Prepare || atBell || watch || joint || QuestActionBusy))
         {ventureStatus="Finish the current quest or helper before starting unlocks.";return;}
@@ -276,7 +279,7 @@ public sealed partial class Plugin
             }
         ventureRequest=new(++ventureRevision,current.Id,person.Id,targets.Select(x=>x.Id).ToArray(),atBell,watch,joint,
             action,unlock,classPlans,unlock && rescueAttacks,unlock && rescueAttacks && rainOfDeath,reviews,priorStarters,PostOnly:postOnly,Batch:batch,
-            OtherLimit:action==SupplyAction.Post && postOnly==null?SupplyFor(current.Id).SaleLimit:0);
+            OtherLimit:action==SupplyAction.Post && postOnly==null?SupplyFor(current.Id).SaleLimit:0,Daily:daily);
         venturePoll=default;
         ventureStatus="Checking paired venture plans…";
     }
@@ -308,6 +311,9 @@ public sealed partial class Plugin
         int skipped=0;
         string lastSkip="";
         var candidates=person.Characters.Where(c=>request.Characters.Contains(c.Id) && (!request.AtBell || c.Id==current.Id)).ToArray();
+        if(request.Action==SupplyAction.GcRequests && (request.Daily is not {} tour || request.AtBell || request.Joint ||
+            candidates.Length!=tour.Lists.Count || !GcTourValid(tour,now) || candidates.Any(c=>!GcTourMember(tour,c))))
+        {ventureStatus="GC requests or characters changed. Review today's lists again.";return;}
         if(request.Unlock && (QuestActionBusy || candidates.Length!=request.Characters.Length ||
             candidates.Any(c=>VS.BellResults.ContainsKey(c.Id) ||
                 VSnapshot(c.Id)?.Rows is not {Length:>0} rows || request.ClassPlans?.GetValueOrDefault(c.Id) is not {} plan ||
@@ -403,6 +409,12 @@ public sealed partial class Plugin
     }
     private void StopVentures(string message,bool disable=false,bool recoverBell=false)
     {
+        if(GcTourActive)
+        {
+            if(gcHandIn?.Route!=null)CancelGcRequestTurnIn();
+            if(nativeWorldTrip?.Owner=="gc-requests")StopNativeWorldTravel("GC turn-ins stopped.");
+            gcTourMessage=message;
+        }
         if(recoveringBell)EndBellExit();
         if(disable)ventureWatcher="";
         ventureRequest=null;
@@ -428,8 +440,12 @@ public sealed partial class Plugin
     private void SkipVentureStop(VRun run,DateTimeOffset now,string reason)
     {
         if(run.Returning){StopVentures("Return failed · "+reason,true);return;}
-        ventureRetry[run.Target.Id]=now.AddMinutes(15);
-        VentureNote(run.Target.Name,$"Skipped · {reason} · retry after {ventureRetry[run.Target.Id].ToLocalTime():HH:mm:ss}");
+        if(run.Request.Daily!=null)VentureNote(run.Target.Name,"GC turn-ins skipped · "+reason);
+        else
+        {
+            ventureRetry[run.Target.Id]=now.AddMinutes(15);
+            VentureNote(run.Target.Name,$"Skipped · {reason} · retry after {ventureRetry[run.Target.Id].ToLocalTime():HH:mm:ss}");
+        }
         run.Skipped++;run.LastSkip=reason;
         ReleaseVentureWork(run);
         run.Go(VStage.Leave,now,40);
@@ -553,6 +569,14 @@ public sealed partial class Plugin
     {
         run.Next=now.AddMilliseconds(300);
         if(run.Stage==VStage.WaitFleet){TickVentureFleetPause(run,now);return;}
+        if(run.Request.Daily is {} daily && !run.Returning && run.Stage!=VStage.Switch && !GcTourValid(daily,now))
+        {StopVentures("GC day or pairing changed. Review the new requests.");return;}
+        if(run.Request.Daily!=null && run.Stage==VStage.Prepare && nativeWorldTrip?.Owner=="gc-requests")
+        {
+            run.Deadline=now.AddSeconds(120);
+            ventureStatus=run.Target.Name+" · "+nativeTravelStatus;
+            return;
+        }
         if(run.Stage is VStage.Prepare or VStage.Switch && Player.IsLoaded && run.Owner==Player.ContentId &&
             (ArtisanDepartureWait(now) ?? GatheringDepartureWait(now)) is {} gathering)
         {
@@ -709,6 +733,7 @@ public sealed partial class Plugin
                 run.Stops.Clear();
             }
             run.RecheckGear=false;
+            run.GcHomeAttempted=false;
             run.Returning=run.Stops.Count==0;
             run.Go(VStage.Prepare,now,120);return;
         }
@@ -721,6 +746,7 @@ public sealed partial class Plugin
                 int total=run.Count+run.InitialSkipped;
                 var summary=run.Request.Action switch
                 {
+                    SupplyAction.GcRequests=>$"GC turn-ins · {run.TurnedIn} verified · {run.Skipped} characters skipped · see Activity",
                     SupplyAction.Delivery=>ExpertDeliveryScan.Summary(run.Request.Batch?.Length??0,run.TurnedIn),
                     SupplyAction.StoreOther=>$"Gear · {run.Stored} stored · {Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored)} kept · see Activity",
                     SupplyAction.Cleanup=>$"Gear · {run.Stored} stored · {run.Posted} listed · {run.TurnedIn} delivered · "+
@@ -756,6 +782,11 @@ public sealed partial class Plugin
                 run.Go(VStage.Switch,now,360);return;
             }
             if(VentureSpace()<0)return;
+            if(run.Request.Daily!=null)
+            {
+                BeginGcTourVisit(run,current,now,open);
+                return;
+            }
             if(run.Request.Action==SupplyAction.Normal && !run.Returning && !run.Request.Joint &&
                 VSnapshot(target.Id) is {} snapshot)
             {

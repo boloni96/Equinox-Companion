@@ -16,6 +16,21 @@ internal static class GcRequestPolicy
     internal static bool Today(GcDailyList? list,long now)=>list!=null && list.Reset==NextReset(now) &&
         list.Captured>=list.Reset-86400 && list.Captured<list.Reset && list.Captured<=now+60 && Valid(list.Rows);
 
+    // A character can complete jobs between planning the route and reaching
+    // the officer. A changed request invalidates the stop, even if others match.
+    internal static GcRequest[]? Pending(GcRequest[] selected,GcRequest[] today,long reset,long now)
+    {
+        if(reset!=NextReset(now) || !Valid(selected) || !Valid(today))return null;
+        var pending=new List<GcRequest>(selected.Length);
+        foreach(var row in selected)
+        {
+            var live=today.FirstOrDefault(r=>r.Job==row.Job);
+            if(live==null || live.Item!=row.Item || live.Quantity!=row.Quantity)return null;
+            if(!row.Done && !live.Done)pending.Add(live);
+        }
+        return pending.ToArray();
+    }
+
     // Counting the same bag snapshot once per job would understate a repeated request.
     internal static Dictionary<uint,int> Need(IEnumerable<GcRequest> rows,bool useOwned=true)=>
         rows.Where(r=>!r.Done).DistinctBy(r=>r.Job).GroupBy(r=>r.Item)

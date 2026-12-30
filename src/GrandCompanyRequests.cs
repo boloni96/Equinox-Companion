@@ -57,7 +57,7 @@ public sealed partial class Plugin
         }
         if(!VoyagesPaired || !Player.IsLoaded || ventureScope!=config.PairingKey)return;
         ObserveGcPanels();
-        if(GcRequestTurnInBusy)TickGcRequestTurnIn(now);
+        if(gcHandIn is {Route:null})TickGcRequestTurnIn(now);
         long tick=Environment.TickCount64;
         if(tick<gcPoll)return;
         gcPoll=tick+(gcCopyPending || GcRequestTurnInBusy?250:1500);

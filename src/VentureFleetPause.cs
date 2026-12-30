@@ -12,7 +12,7 @@ public sealed partial class Plugin
         pause.Watch==fleetWatch && pause.Watch.Pairing==config.PairingKey;
 
     private bool MayPauseForFleet(VRun run)=>!run.Request.Joint && !run.Request.AtBell &&
-        run.Request.Action is SupplyAction.Prepare or SupplyAction.Scan &&
+        run.Request.Action is SupplyAction.Prepare or SupplyAction.Scan or SupplyAction.GcRequests &&
         fleetWatch is {} watch && watch.PersonId==run.Request.Person && watch.Pairing==config.PairingKey;
 
     private Dictionary<string,int> QueuedStarters(VRun run)

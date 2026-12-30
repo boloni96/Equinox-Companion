@@ -16,6 +16,7 @@ public sealed partial class Plugin
         public readonly long Reset=reset;
         public readonly bool AllowHq=allowHq;
         public readonly GcRequest[] Rows=rows;
+        public VRun? Route;
         public int Index,Sent,Balance,Before,Stack,Slot;
         public uint Officer,Request;
         public InventoryType Bag;
@@ -43,7 +44,7 @@ public sealed partial class Plugin
     }
     private void BeginGcRequestTurnIn(string characterId,long resetUnix,int job,uint itemId,int quantity,bool allowHq=false)=>
         BeginGcRequestTurnIn(characterId,resetUnix,[new GcRequest(job,itemId,quantity,false,false,0,0)],allowHq);
-    private unsafe void BeginGcRequestTurnIn(string characterId,long resetUnix,GcRequest[] requests,bool allowHq=false)
+    private unsafe void BeginGcRequestTurnIn(string characterId,long resetUnix,GcRequest[] requests,bool allowHq=false,VRun? route=null)
     {
         if(GcRequestTurnInBusy)return;
         var now=DateTimeOffset.UtcNow;
@@ -52,7 +53,7 @@ public sealed partial class Plugin
             resetUnix!=GcPanelDay())
         {EndGcHandIn("Refresh today's supply and provisioning requests.");return;}
         if(!Player.IsLoaded || CurrentSharedCharacter()?.Id!=characterId || Player.HomeWorld.RowId!=Player.CurrentWorld.RowId ||
-            VentureBusy || WorkshopInProgress)
+            !GcHandInContext(route,characterId) || WorkshopInProgress)
         {EndGcHandIn("Use the selected character on their Home World after other work finishes.");return;}
         var officer=SellerAddon("GrandCompanySupplyList");
         if(officer==null || !TryReadGcRequests(out var current))
@@ -61,7 +62,7 @@ public sealed partial class Plugin
         {EndGcHandIn("Close the existing request or confirmation first.");return;}
         if(rows.Any(r=>!current.Any(live=>SameGcRequest(live,r))))
         {EndGcHandIn("The officer's requests changed. Refresh the list.");return;}
-        gcHandIn=new(characterId,Player.ContentId,resetUnix,rows,allowHq){Officer=officer->Id};
+        gcHandIn=new(characterId,Player.ContentId,resetUnix,rows,allowHq){Officer=officer->Id,Route=route};
         gcHandIn.Go(GcHandInStep.List,now);
         gcRequestTurnInStatus="Checking daily requests…";
     }
@@ -69,10 +70,16 @@ public sealed partial class Plugin
         live.Job==row.Job && live.Item==row.Item && live.Quantity==row.Quantity;
     private void AdvanceGcHandIn(GcHandIn run,DateTimeOffset now,string? skip=null)
     {
+        if(run.Route is {} route)
+        {
+            if(skip==null)route.TurnedIn++;
+            VentureNote(route.Target.Name,SearchItemName(run.Row.Item)+" · "+(skip??"GC hand-in verified"),run.Row.Item,skip==null?run.Row.Quantity:0);
+        }
         if(skip==null)run.Sent++;
         else run.Skipped=SearchItemName(run.Row.Item)+" · "+skip;
         if(++run.Index>=run.Rows.Length)
         {
+            if(run.Route?.Visit is {} visit)visit.DailyVerified=true;
             EndGcHandIn($"Verified {run.Sent}/{run.Rows.Length} turn-ins"+(run.Skipped==""?"":" · Last skipped · "+run.Skipped));
             return;
         }
@@ -88,7 +95,7 @@ public sealed partial class Plugin
         {
             if(!Player.IsLoaded || run.Owner==0 || run.Owner!=Player.ContentId || CurrentSharedCharacter()?.Id!=run.Character ||
                 Player.HomeWorld.RowId!=Player.CurrentWorld.RowId || run.Reset!=GcRequestPolicy.NextReset(now.ToUnixTimeSeconds()) ||
-                run.Reset!=GcPanelDay() || VentureBusy || WorkshopInProgress)
+                run.Reset!=GcPanelDay() || !GcHandInContext(run.Route,run.Character) || WorkshopInProgress)
             {EndGcHandIn("Character, daily reset or active task changed. Check the officer window.");return;}
             gcRequestTurnInStatus=$"{run.Index+1}/{run.Rows.Length} · {SearchItemName(run.Row.Item)} · {run.Step}";
             if(now>=run.Deadline)
@@ -170,6 +177,9 @@ public sealed partial class Plugin
             if(reward!=null || request!=null || yes!=null || officer==null || funds.Balance<=run.Balance ||
                 !TryReadGcRequests(out var after) || !after.Any(r=>SameGcRequest(r,row) && r.Done) ||
                 RetrievalHeld(row.Item,run.Hq?RetrievalQuality.HqOnly:RetrievalQuality.NqOnly)!=run.Before-row.Quantity)return;
+            var current=CurrentSharedCharacter();
+            if(current==null || !GcSave(current,GcRequestPolicy.Save(GcSnapshot(run.Character),now.ToUnixTimeSeconds(),true,after)))
+            {EndGcHandIn("Check the hand-in receipt. Character synchronization changed.");return;}
             AdvanceGcHandIn(run,now);return;
         }
         if(run.Step==GcHandInStep.List)

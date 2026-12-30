@@ -18,6 +18,7 @@ public sealed partial class Plugin
         public bool Delivery=delivery,Teleported,Shard,Tab,Rank,Category,Asked,FilterRequested,FilterVerified;
         public bool RestockStarted;
         public SupplyForecast Forecast=forecast;
+        public bool DailyStarted,DailyVerified;
         public int Before,Seals,Amount,Delivered;
         public readonly ExpertDeliveryScan Scan=new();
         public readonly HashSet<uint> QualityChecks=[];
@@ -171,6 +172,13 @@ public sealed partial class Plugin
         if(v.Shard && nativeAethernetTrip!=null)StopNativeAethernet(reason);
         run.Visit=null;
         var cid=run.Target.Id;
+        if(run.Request.Daily!=null)
+        {
+            if(!v.DailyVerified){run.Skipped++;run.LastSkip=reason;}
+            VentureNote(run.Target.Name,reason);
+            run.Go(VStage.Leave,now,40);
+            return;
+        }
         supplyRetry[cid]=now.AddMinutes(20);
         CaptureVentures(run.Target,now);
         if(v.Forecast.Known && VentureTokens()>=v.Forecast.For(SupplyFor(cid).Resume) && VS.Recovering.Remove(cid))
@@ -249,6 +257,11 @@ public sealed partial class Plugin
         var funds=SupplyFunds();
         if(!starter && funds.Company!=v.Company || v.Phase is not (SupplyPhase.Reach or SupplyPhase.Exit) && Targets.Target?.GameObjectId!=v.Npc)
         {StopVentures("Supply vendor or company changed. Check the game window.",true);return;}
+        if(run.Request.Daily!=null && v.Phase==SupplyPhase.List)
+        {
+            TickGcTourVisit(run,v,now);
+            return;
+        }
         if(VisibleFollowAddon("SelectYesno") && v.Phase is not (SupplyPhase.Confirm or SupplyPhase.StarterReceipt))
         {StopVentures("Unexpected prompt during supply visit. Nothing else confirmed.",true);return;}
         if(v.Phase!=SupplyPhase.Reach && now-v.Changed>TimeSpan.FromSeconds(20))
@@ -261,7 +274,7 @@ public sealed partial class Plugin
         }
         if(v.Phase==SupplyPhase.Reach){SupplyReach(run,v,now);return;}
         if(WaitForVentureVendor(run,v.Npc,now))return;
-        ventureStatus=run.Target.Name+" · "+(starter?"Starter gear":v.Delivery?"Expert Delivery":"Venture restock")+" · "+v.Phase;
+        ventureStatus=run.Target.Name+" · "+(run.Request.Daily!=null?"GC turn-ins":starter?"Starter gear":v.Delivery?"Expert Delivery":"Venture restock")+" · "+v.Phase;
         var list=(AddonGrandCompanySupplyList*)SellerAddon("GrandCompanySupplyList");
         var shop=SellerAddon("GrandCompanyExchange");
         var menu=SellerAddon("SelectString");
@@ -277,6 +290,7 @@ public sealed partial class Plugin
             {CloseSellerAddon("SelectIconString");return;}
             if(menu!=null && Targets.Target?.GameObjectId==v.Npc){CloseSellerAddon("SelectString");return;}
             if(WorkflowWait(now)!=null)return;
+            if(run.Request.Daily!=null){EndSupply(run,now,gcRequestTurnInStatus);return;}
             if(v.RoomFor is {} blocked)
             {
                 if(v.Delivery)
@@ -328,6 +342,7 @@ public sealed partial class Plugin
             return;
         }
         v.Asked=false;
+        if(run.Request.Daily!=null){StopVentures("Unexpected officer step. Review GC requests.");return;}
         if(v.Delivery)SupplyDeliverTick(run,v,now,funds.Balance,funds.Max);
         else SupplyBuyTick(run,v,now,funds.Balance);
     }
