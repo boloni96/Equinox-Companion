@@ -81,8 +81,8 @@ internal static class GearPriceFallback994Tests
             var offer = dcHigh with { Price = price };
             var sale = Policy.ReferencePrice(item, home, limit, Data(offer), opened, rules, now, out var handIn);
             bool Expected(SellerDecision result) => price > limit ? result.CanApply && result.Price == price : !result.CanApply;
-            Check(handIn == null && Expected(sale),
-                "an isolated foreign HQ offer must exceed the ceiling to post and cannot alone authorize GC");
+            Check((price < limit ? handIn?.Listing == offer : handIn == null) && Expected(sale),
+                "a sole foreign HQ single can support GC below the ceiling and a sale above it");
             Check(Expected(Other(Data(offer))) && Expected(Other(Data(offer, dc))) &&
                 Expected(Other(Data(local with { Price = price }, dc))),
                 "Other Gear applies the same ceiling at home and on the DC");

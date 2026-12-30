@@ -50,7 +50,8 @@ internal static class VentureHq1012Tests
         SellerDecision Search(MarketResult data,SellerComparison? bell=null)
         {
             var sale=Policy.ReferencePrice(item,home,limit,data,requested,rules,now,out var proof,bell);
-            if(proof!=null && (sale.CanApply || proof.Listing.Hq))throw new InvalidOperationException("HQ delivery overlap");
+            if(proof!=null && (sale.CanApply || !proof.Valid(home,item,limit,now)))
+                throw new InvalidOperationException("Invalid or conflicting delivery price");
             return sale;
         }
         Check(Search(Data(),only).Price==30017 && Search(Data(normal),only).Price==30017,

@@ -25,9 +25,12 @@ internal sealed class VentureMarket
     // cannot populate the home cache, supply sale history or price a copy.
     internal sealed record WorldPrice(uint Item,uint Home,int Limit,MarketListing Listing,DateTimeOffset Checked)
     {
+        // The listing quality describes the price source. The actual inventory
+        // item must still pass the independent NQ reward and officer checks.
+        internal string SourceLabel=>$"{Listing.World} · {(Listing.Hq?"HQ reference":"NQ listing")} · {Listing.Price:N0} gil";
         internal bool Valid(uint home,uint item,int limit,DateTimeOffset now)=>
             Home==home && Item==item && Limit==limit && Listing.WorldId!=0 && Listing.WorldId!=home &&
-            !Listing.Hq && Listing.Quantity==1 && Listing.Price is >0 and <=SellerPricing.MaxPrice && Listing.Price<limit &&
+            Listing.Quantity==1 && Listing.Price is >0 and <=SellerPricing.MaxPrice && Listing.Price<limit &&
             Checked<=now && now-Checked<=TimeSpan.FromMinutes(15) &&
             Listing.Reviewed>=now.AddHours(-1).ToUnixTimeSeconds() && Listing.Reviewed<=now.ToUnixTimeSeconds();
     }

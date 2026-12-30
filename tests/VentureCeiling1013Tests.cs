@@ -64,9 +64,10 @@ internal static class VentureCeiling1013Tests
         Check(Plan(thin)==Use.Information && Plan(thin,false)==Use.None && Proof(thin)==null,
             "insufficient total sales cannot authorize a home delivery");
         var foreign=new MarketListing("Europe",30,"Other",false,19000,1,"",now.ToUnixTimeSeconds());
-        var pair=new MarketResult([foreign,foreign with{Hq=true,Price=15000}],[],now){PlainItem=item};
-        Check(!Policy.ReferencePrice(item,home,limit,pair,opened,rules,now,out var proofNq).CanApply &&
-            proofNq?.Listing==foreign,"a low HQ price does not hide a qualifying external NQ listing");
+        var cheaperHq=foreign with{Hq=true,Price=15000};
+        var pair=new MarketResult([foreign,cheaperHq],[],now){PlainItem=item};
+        Check(!Policy.ReferencePrice(item,home,limit,pair,opened,rules,now,out var proofHq).CanApply &&
+            proofHq?.Listing==cheaperHq,"the cheaper external HQ single is the GC reference");
         Check(Proof(live with{Offers=[high with{Materia="17"}]})==null &&
             Proof(live with{Offers=[high with{Mannequin=true}]})==null &&
             Proof(live with{Offers=[high,normal with{Materia=null}]})==null &&

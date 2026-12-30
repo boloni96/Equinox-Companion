@@ -28,6 +28,7 @@ public sealed partial class Plugin
         public SellerComparison? Comparison;
         public VentureRewardPolicy.LookupFailure? Failure;
         public VentureRewardPolicy.ReferenceUse RequestedUse;
+        public bool RequestedDelivery;
         public bool Retried;
         public readonly VentureEditorOpen Opening=new();
         public DateTimeOffset Retry,Opened,Requested;
@@ -406,7 +407,7 @@ public sealed partial class Plugin
                     run.SaleHolds.Remove(kept.Receipt!);
                     run.PendingDelivery=true;
                     var source=proof.Reference is {} otherPrice
-                        ?$"Where Is Cheap · {otherPrice.Listing.World} · {otherPrice.Listing.Price:N0} gil"
+                        ?"Where Is Cheap · "+otherPrice.SourceLabel
                         :$"live median {proof.Quote!.Median:N0} ({proof.Quote.SaleMix}), {(proof.Quote.CheaperHq?"HQ reference":"NQ listing")} {proof.Quote.EffectiveAsk:N0} gil";
                     LogResult($"Check at GC · {SearchItemName(kept.Id)} · {source}");
                 }
@@ -590,21 +591,23 @@ public sealed partial class Plugin
             sellerComparison.Clear();
             v.Requested=now;
             v.RequestedUse=use;
+            v.RequestedDelivery=checkForDelivery;
             v.Stop=new CancellationTokenSource(TimeSpan.FromSeconds(10));
             if(other)
             {
                 if(OtherGearScope(home) is not {} scope){Keep("Home data center unavailable");return;}
                 v.Search=ReadOtherReference(scope.Dc,scope.Worlds,piece,v.Stop.Token);
             }
-            else v.Search=use is VentureRewardPolicy.ReferenceUse.CheckNq or VentureRewardPolicy.ReferenceUse.Information
-                ?marketSearch.VentureNqListings(piece.Id,v.Stop.Token)
-                :marketSearch.VentureListings(piece.Id,v.Stop.Token);
+            else v.Search=VentureRewardPolicy.NeedsHqListings(use,checkForDelivery)
+                ?marketSearch.VentureListings(piece.Id,v.Stop.Token)
+                :marketSearch.VentureNqListings(piece.Id,v.Stop.Token);
             string why=use==VentureRewardPolicy.ReferenceUse.CheckNq?"checking NQ against the home HQ price":
                 v.Failure?.Reason??"insufficient home price data";
             VentureNote(run.Target.Name,$"{SearchItemName(piece.Id)} · {why} · checking {(other?OtherDcName:"Where Is Cheap")}");
             Step(PostPhase.Reference);return;
         }
-        if(fallback!=(v.Reference!=null) || use!=v.RequestedUse){Keep("price source or rules changed");return;}
+        if(fallback!=(v.Reference!=null) || use!=v.RequestedUse || fallback && v.RequestedDelivery!=checkForDelivery)
+        {Keep("price source or rules changed");return;}
         if(v.Reference!=null)
         {
             VentureMarket.WorldPrice? reference=null;

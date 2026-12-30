@@ -244,6 +244,13 @@ internal static class VentureRewardPolicy
     }
 
     internal enum ReferenceUse { None, Information, Listing, CheckNq, HqOrDelivery }
+
+    // A sale-only check against an existing live HQ price can omit HQ pages.
+    // Expert Delivery always compares both qualities on other worlds.
+    internal static bool NeedsHqListings(ReferenceUse use,bool checkForDelivery)=>
+        use is ReferenceUse.Listing or ReferenceUse.HqOrDelivery ||
+        checkForDelivery && use is ReferenceUse.Information or ReferenceUse.CheckNq;
+
     internal static bool NeedsReference(uint item,uint home,int ceiling,SellerComparison result,DateTimeOffset opened,
         SellerSettings rules,DateTimeOffset now,bool outfit,int? calculated,MarketSearch.LootPrices? quote)=>
         ReferencePlan(item,home,ceiling,result,null,opened,rules,now,outfit,calculated,quote)==ReferenceUse.Listing;
@@ -267,7 +274,7 @@ internal static class VentureRewardPolicy
                 if(match<=ceiling)
                 {
                     // A low ask can never be replaced with a higher sale. When
-                    // home history is thin, only seek corroborating NQ data.
+                    // home history is thin, seek an independent GC reference.
                     if(other || !checkForDelivery || !result.HistoryComplete || rules.MinimumPrices.ContainsKey(item))
                         return ReferenceUse.None;
                     var history=VentureMarket.RecentSales(result,now);
@@ -319,9 +326,9 @@ internal static class VentureRewardPolicy
         if(!rules.Enabled || ceiling<=0 || rules.ExcludedItems.Contains(item) || home==0 || item==0 ||
            item!=result.PlainItem || result.FetchedAt<requested || result.FetchedAt>now ||
            now-result.FetchedAt>TimeSpan.FromMinutes(1))return Keep("incomplete or stale search");
-        var recent=result.RecentSingles(false,now).ToArray();
-        // A live HQ-only comparison needs just the NQ pages. Revalidate it
-        // again on Apply. No HQ match can manufacture a delivery quote.
+        var recent=result.RecentSingles(null,now).ToArray();
+        // A live HQ-only comparison can cap a sale. It cannot serve as its
+        // own independent reference, and must still be current on Apply.
         long? cap=null;
         string hqSource=source;
         if(liveHq!=null)
@@ -332,28 +339,30 @@ internal static class VentureRewardPolicy
             cap=livePrice;
             hqSource="Live listings";
         }
-        else if(result.RecentSingles(true,now).MinBy(x=>x.Price) is {} high)
+        else if(recent.Where(x=>x.Hq).MinBy(x=>x.Price) is {} high)
         {
             cap=high.Price;
             hqSource+=" · "+high.World;
         }
+        // Rank raw single-item prices before any Seller adjustments. On a
+        // tie use NQ, and retain the original listing through confirmation.
         var local=recent.Where(x=>x.WorldId==home).MinBy(x=>x.Price);
-        var cheapest=recent.Where(x=>x.WorldId!=home).MinBy(x=>x.Price);
-        // A cheap HQ cap must neither bypass the ceiling nor hide a valid
-        // independent NQ listing that qualifies for Expert Delivery.
-        if(cap is {} match && !recent.Any(x=>x.Price<=match) && !(cheapest?.Price<ceiling))
+        var external=recent.Where(x=>x.WorldId!=home).MinBy(x=>(x.Price,x.Hq,x.WorldId));
+        if(external!=null && external.Price<=ceiling)
+        {
+            var proof=new VentureMarket.WorldPrice(item,home,ceiling,external,result.FetchedAt);
+            if(external.Price==ceiling)return Keep(proof.SourceLabel+" · at ceiling");
+            if(local!=null && local.Price>ceiling)return Keep(proof.SourceLabel+" · home listing above ceiling");
+            if(rules.MinimumPrices.ContainsKey(item))return Keep(proof.SourceLabel+" · Seller minimum price");
+            delivery=proof;
+            return Keep(proof.SourceLabel+" · below ceiling");
+        }
+        if(cap is {} match && !recent.Any(x=>!x.Hq && x.Price<=match))
             return MatchHqPrice(item,match,ceiling,rules,hqSource);
+        var cheapest=recent.Where(x=>!x.Hq && x.WorldId!=home).MinBy(x=>x.Price);
         if(cheapest==null)return Keep("no recent matching listings on other worlds");
         string detail=$"{cheapest.World} · {cheapest.Price:N0} gil";
-        if(cheapest.Price<ceiling)
-        {
-            if(local!=null && local.Price>ceiling)return Keep(detail+" · home listing above ceiling");
-            if(rules.MinimumPrices.ContainsKey(item))return Keep(detail+" · Seller minimum price");
-            delivery=new(item,home,ceiling,cheapest,result.FetchedAt);
-            return Keep(detail+" · below ceiling");
-        }
         if(hqOrDelivery)return Keep(detail+" · low home sales history");
-        if(cheapest.Price==ceiling)return Keep(detail+" · at ceiling");
         if(local!=null && local.Price<=ceiling)return Keep("low home listing conflicts with the live comparison");
         int price=SellerPricing.Adjust(cheapest.Price,rules,rules.MinimumPrices.GetValueOrDefault(item,1));
         if(price>cap)return Keep(detail+" · Seller price exceeds the HQ listing");

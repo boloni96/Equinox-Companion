@@ -56,9 +56,9 @@ internal static class VentureReference956Tests
             "mismatched, incomplete and stale searches");
         Check(Low(result with{Listings=[cheap with{WorldId=home}]})==null &&
             Low(result with{Listings=[cheap,expensive with{WorldId=home}]})==null &&
-            Low(result with{Listings=[cheap with{Hq=true},cheap with{Quantity=3},cheap with{Reviewed=now.AddHours(-2).ToUnixTimeSeconds()},
+            Low(result with{Listings=[cheap with{Hq=true,Quantity=2},cheap with{Quantity=3},cheap with{Reviewed=now.AddHours(-2).ToUnixTimeSeconds()},
                 cheap with{Reviewed=now.AddMinutes(1).ToUnixTimeSeconds()}]})==null,
-            "no external match, conflicting home listing, quality, quantity and age");
+            "no external match, conflicting home listing, multi-item stacks and age");
         var proof=new VentureMarket.BellPrice(owner,home,stamp,null,quote);
         var market=new VentureMarket();
         bool Allowed(DateTimeOffset at)=>market.AllowsReference(proof,owner,home,stamp,cfg,rules,at);

@@ -109,7 +109,8 @@ public sealed partial class Plugin
                 ManualArmoury=Toggle("Allow manual delivery of other Armoury Chest gear",s.ManualArmoury),
                 SaleLimit=Input("Marketable gear ceiling (gil)",s.SaleLimit,99999999)};
             MarketHelp(GearSaleHelp+"\n"+GearCleanupHelp+"\nFor verified venture gear, the home listing and median must both be at or below the ceiling. Use NQ sales from the last 7 days. With fewer than 3 NQ sales, include HQ sales too. At least 3 sales are required. "+
-                "If home data is missing, Where Is Cheap checks listings reviewed in the last hour.");
+                "With insufficient home data, Where Is Cheap compares single items on other worlds reviewed within the last hour. "+
+                "For GC it uses HQ if NQ is missing or more expensive. The price must be below the ceiling.");
             if(next.ListRewards && (!next.Enabled || PostingBlock(next)!=""))
                 ImGui.TextColored(SupplyOrange,!next.Enabled?"Enable Adaptive Venture management":PostingBlock(next));
             ImGui.TreePop();
@@ -847,7 +848,7 @@ public sealed partial class Plugin
         uint home=Player.HomeWorld.RowId;
         if(!price.Matches(run.Owner,home,piece,now))return null;
         if(price.Reference is {} reference && ventureMarket.AllowsReference(price,run.Owner,home,piece.Receipt!,cfg,config.Seller,now))
-            return $"Check at GC this run · {reference.Listing.World} · {reference.Listing.Price:N0} gil";
+            return "Check at GC this run · "+reference.SourceLabel;
         if(price.Quote is {} quote && ReferenceEquals(quote,ventureMarket.Get(home,piece.Id)) &&
             ventureMarket.Within(home,piece.Id,cfg.SaleLimit,now))
             return $"Check at GC this run · home {(quote.CheaperHq?"HQ reference":"NQ listing")} {quote.EffectiveAsk:N0} gil";

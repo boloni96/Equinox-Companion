@@ -48,8 +48,11 @@ internal static class VenturePrices1011Tests
             return proof;
         }
         Check(Ref(external)?.Listing==nq,"fresh single NQ under ceiling can reach officer check");
-        Check(Ref(external with{Listings=[nq with{Hq=true}]})==null &&
-            Ref(external with{Listings=[nq with{Price=limit}]})==null,"no hand-in based on HQ alone or equal price");
+        var hq=nq with{Hq=true};
+        Check(Ref(external with{Listings=[hq]})?.Listing==hq &&
+            Ref(external with{Listings=[hq,nq]})?.Listing==nq,"HQ can fill a missing NQ price and NQ wins ties");
+        Check(Ref(external with{Listings=[nq with{Price=limit}]})==null &&
+            Ref(external with{Listings=[hq with{Price=limit}]})==null,"neither quality qualifies at the regional ceiling");
         Check(Ref(external with{Listings=[nq,nq with{WorldId=home,Price=26000}]})==null &&
             Ref(external with{FailedRegions=["Europe"]})==null,"expensive home listing or missing market data");
         var quote=new MarketSearch.LootPrices(item,9000,2,9500,"Home",at);
