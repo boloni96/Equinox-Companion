@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
- <ItemGroup><Compile Include="../src/VentureCreditPolicy.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../src/VentureFuelPolicy.cs" /><Compile Include="../src/VentureCreditPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/ArtisanOrigin.cs" /></ItemGroup>
  <ItemGroup>
   <Compile Include="../src/VoyageTargetSync.cs" />

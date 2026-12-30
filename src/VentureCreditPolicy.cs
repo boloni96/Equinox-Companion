@@ -8,7 +8,7 @@ public sealed record VentureCreditBudget
     public long SavedAt {get;init;}
     public long Since {get;init;}
     public int Price {get;init;}=100;
-    public int Scope {get;init;}
+    public int Scope {get;init;}=1;
     public int DailyTanks {get;init;}
     public int Total {get;init;}=10;
     public int Garden {get;init;}
@@ -16,6 +16,9 @@ public sealed record VentureCreditBudget
     public bool Manual {get;init;}
     public int ItemLevel {get;init;}
     public int Percent {get;init;}
+    public bool DailyOverride {get;init;}
+    public int DailyIncome {get;init;}
+    public int IncomeTeam {get;init;}=10;
 }
 
 public sealed record VentureCreditDay(long Day,string Character,int Gear,long Credits,int Unknown);
@@ -90,6 +93,21 @@ internal static class VentureCreditPolicy
     internal static long? RequiredQuick(double dailyTanks,int price,double perRetainerDailyCredits)=>
         dailyTanks<=0?0L:price<=0 || perRetainerDailyCredits<=0 || !double.IsFinite(perRetainerDailyCredits)?
             null:(long)Math.Ceiling(dailyTanks*price/perRetainerDailyCredits);
+    internal static double PerQuick(VentureCreditBudget budget,VentureCreditSample sample)
+    {
+        if(budget.DailyOverride)return Math.Max(0,budget.DailyIncome)/(double)Math.Max(1,budget.IncomeTeam);
+        double runs=budget.Runs>0?budget.Runs:sample.Runs;
+        double perReturn=budget.Manual?Credits((uint)budget.ItemLevel)*budget.Percent/100d:sample.PerReturn;
+        return runs*perReturn;
+    }
+
+    // Use the continuous replacement rate here. Project rounds purchases up once
+    // for each time window, so a small fraction of one tank can shift the last day.
+    internal static double? ReserveDays(long funds,double dailyCredits,double dailyTanks,int price)
+    {
+        double gap=dailyTanks*price-dailyCredits;
+        return funds>=0 && gap>0 && double.IsFinite(gap)?funds/gap:null;
+    }
     internal static (long Earned,long Tanks,long Net,long? Balance) Project(int days,double dailyCredits,
         double dailyTanks,int price,long funds)
     {

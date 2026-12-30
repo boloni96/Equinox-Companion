@@ -136,21 +136,29 @@ public sealed partial class Plugin
                 demand=need.Daily;
                 partial=need.Unknown>0;
                 if(need.Ships>0)
-                    ImGui.TextWrapped($"{need.Ships} enabled submarines · ~{demand:N1} tanks/day · {Credit.Demand(demand,7):N0} tanks/week");
+                    ImGui.TextWrapped($"{need.Ships}/{need.Ships+need.Unknown} submarines · {need.Ships-need.Estimated} recorded routes · {need.Estimated} estimated");
+                else if(VentureTankDemandPending)ImGui.TextDisabled("Calculating voyages from builds and saved orders…");
                 else ImGui.TextWrapped("No usable routes yet. Check the fleet or choose Custom tanks / day.");
                 if(partial)ImGui.TextColored(SupplyOrange,$"Partial estimate · {need.Unknown} submarines lack usable route or part data.");
-                MarketHelp("Repeats the last recorded routes with no idle time. Existing tank stock is excluded. All tracked FCs compares their combined fuel use with this FC's income only.");
+                MarketHelp("Uses fitted parts, rank, saved orders and unlocked sectors. If the plan cannot run, a feasible recorded trip can stand in. Assumes immediate redispatch and excludes stocked tanks. All tracked FCs charges all fuel to this FC.");
             }
             if(ImGui.TreeNode("Forecast settings"))
             {
                 int total=CreditField("Retainers across characters",b.Total,1,20);
                 int garden=CreditField("Reserved for soil, seeds or other tasks",b.Garden,0,total);
-                int runs=CreditField("Quick returns per retainer/day (0 = observed)",b.Runs,0,24);
                 int price=CreditField("FC credits per tank",b.Price,1,100000);
-                bool manual=b.Manual;
-                ImGui.Checkbox("Use my own gear estimate",ref manual);
-                b=b with{Total=total,Garden=garden,Runs=runs,Price=price,Manual=manual};
-                if(manual)b=b with{
+                int source=b.DailyOverride?1:b.Manual?2:0;
+                VentureCombo("Income",ref source,["Quick history","Daily credits","Gear estimate"],180);
+                b=b with{Total=total,Garden=garden,Price=price,DailyOverride=source==1,Manual=source==2};
+                if(b.DailyOverride)
+                {
+                    b=b with{
+                        DailyIncome=CreditField("FC credits earned per day",b.DailyIncome,0,100_000_000),
+                        IncomeTeam=CreditField("Quick retainers who earned them",b.IncomeTeam,1,20)};
+                    MarketHelp("Use a typical day's Expert Delivery income before buying tanks. The forecast scales this rate to the Quick retainers in your scenario. This does not change your balance.");
+                }
+                else b=b with{Runs=CreditField("Quick returns per retainer/day (0 = observed)",b.Runs,0,24)};
+                if(b.Manual)b=b with{
                     Percent=CreditField("Gear delivered per 100 Quick returns",b.Percent,0,100),
                     ItemLevel=CreditField("Average item level (NQ)",b.ItemLevel,0,2000)};
                 ImGui.TextWrapped("These settings only model a scenario. Additional retainers assume the same results and FC. Assignments stay unchanged.");
@@ -174,33 +182,45 @@ public sealed partial class Plugin
         var s=creditSample;
         int quick=b.Total-b.Garden;
         double runs=b.Runs>0?b.Runs:s.Runs;
-        double perReturn=b.Manual?Credit.Credits((uint)b.ItemLevel)*b.Percent/100d:s.PerReturn;
-        bool trial=!b.Manual && (s.Offers || s.Early);
-        if(!b.Manual && s.Offers)
+        bool demandKnown=demand>0 || b.Scope==2;
+        if(demandKnown)
+            ImGui.TextWrapped($"~{demand:N1} tanks/day · {Credit.Demand(demand,7):N0} tanks/week · ~{demand*b.Price:N0} FC credits/day");
+        if(b.DailyOverride)
+            ImGui.TextWrapped($"Daily estimate · {b.DailyIncome:N0} credits from {b.IncomeTeam} Quick retainers");
+        else if(b.Manual)ImGui.TextDisabled("Using your gear estimate");
+        else if(s.Offers)
             ImGui.TextColored(SupplyYellow,$"What if all {s.Delivered} earlier GC offers were delivered? · {s.Returns} Quick returns");
-        else if(!b.Manual && s.Returns>0)
-            ImGui.TextWrapped($"{s.Delivered}/{s.Returns} Quick returns delivered · ~{perReturn:N1} credits per return · last 7 days"+(s.Early?" · early sample":""));
-        if(b.Manual)ImGui.TextDisabled("Using your gear estimate");
-        ImGui.TextWrapped($"Model · {quick} Quick · {b.Garden} reserved · {runs:N1} returns each/day · {creditQuick} last recorded on Quick");
-        if(runs<=0 || !b.Manual && s.Returns==0 || b.Manual && b.ItemLevel<=0)
+        else if(s.Returns>0)
+            ImGui.TextWrapped($"{s.Delivered}/{s.Returns} Quick returns delivered · ~{s.PerReturn:N1} credits per return · last 7 days"+(s.Early?" · early sample":""));
+        string activity=b.DailyOverride?"":$" · {runs:N1} returns each/day";
+        ImGui.TextWrapped($"Model · {quick} Quick · {b.Garden} reserved{activity} · {creditQuick} last recorded on Quick");
+        if(quick>0 && !b.DailyOverride && (runs<=0 || !b.Manual && s.Returns==0 || b.Manual && b.ItemLevel<=0))
         {
-            ImGui.TextWrapped("Waiting for Quick returns. For an estimate now, set daily returns and gear assumptions in Forecast settings.");
+            if(demandKnown && demand>0)
+                ImGui.TextWrapped($"To cover fuel · ~{demand*b.Price/quick:N0} credits per Quick retainer/day");
+            ImGui.TextWrapped("Waiting for Quick returns. To forecast now, choose Daily credits under Forecast settings.");
             return;
         }
-        double perRetainer=runs*perReturn;
+        double perRetainer=Credit.PerQuick(b,s);
         double daily=quick*perRetainer;
         ImGui.TextWrapped($"~{daily:N0} FC credits/day · {Credit.Tanks((long)daily,b.Price):N0} tanks/day at {b.Price:N0} credits each");
-        bool demandKnown=demand>0 || b.Scope==2;
         if(demandKnown && demand>0)
         {
             var required=Credit.RequiredQuick(demand,b.Price,perRetainer);
             if(required is {} n)
             {
                 string result=partial?"Known routes only":quick<n?$"Short by {n-quick:N0} Quick retainers":$"{Math.Max(0,b.Total-n):N0} of {b.Total} could do other jobs";
-                ImGui.TextColored(partial || trial || b.Manual?SupplyYellow:quick<n?SupplyOrange:SupplyGreen,
+                ImGui.TextColored(partial || !b.DailyOverride && !b.Manual && (s.Offers || s.Early)?SupplyYellow:quick<n?SupplyOrange:SupplyGreen,
                     $"Break-even · {(partial?"at least ":"")}{n:N0} Quick · {result}");
             }
-            else ImGui.TextWrapped("No Quick gear income recorded for this sample.");
+            else ImGui.TextWrapped("No Quick gear income in this estimate.");
+            if(!partial)
+            {
+                string reserve=Credit.ReserveDays(funds,daily,demand,b.Price) is {} daysLeft
+                    ?$" · ~{daysLeft:N1} days before credits run out":"";
+                ImGui.TextWrapped($"After fuel · {daily-demand*b.Price:+#,0;-#,0;0} FC credits/day{reserve}");
+            }
+            else ImGui.TextWrapped("Net and balance omitted until all routes are covered.");
         }
         if(ImGui.BeginTable("CreditProjection",5,ImGuiTableFlags.SizingStretchSame|ImGuiTableFlags.RowBg))
         {
@@ -213,8 +233,8 @@ public sealed partial class Plugin
                 ImGui.TableNextColumn();ImGui.TextUnformatted(days.ToString());
                 ImGui.TableNextColumn();ImGui.TextUnformatted(earned.ToString("N0"));
                 ImGui.TableNextColumn();ImGui.TextUnformatted(demandKnown?tanks.ToString("N0"):"—");
-                ImGui.TableNextColumn();ImGui.TextUnformatted(demandKnown?net.ToString("+#,0;-#,0;0"):"—");
-                ImGui.TableNextColumn();ImGui.TextUnformatted(demandKnown && balance is {} value?value.ToString("N0"):"—");
+                ImGui.TableNextColumn();ImGui.TextUnformatted(demandKnown && !partial?net.ToString("+#,0;-#,0;0"):"—");
+                ImGui.TableNextColumn();ImGui.TextUnformatted(demandKnown && !partial && balance is {} value?value.ToString("N0"):"—");
             }
             ImGui.EndTable();
         }

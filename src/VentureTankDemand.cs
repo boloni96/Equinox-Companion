@@ -1,81 +1,51 @@
 using Lumina.Excel.Sheets;
+using static EquinoxCompanion.VentureFuelPolicy;
+using V=EquinoxCompanion.SubmarineVoyagePolicy;
 
 namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private readonly Dictionary<string,(double Daily,int Ships,int Unknown)> ventureTankByFc=[];
-    private (double Daily,int Ships,int Unknown) ventureTankTotal;
-    private long ventureTankRefresh;
-    private int ventureTankRevision;
+    private BackgroundDisplayProjection<TankForecast> ventureTankCache=new(keepVisibleDuringRefresh:true);
     private string? ventureTankPairing;
+    private bool VentureTankDemandPending=>submarineDisplayCache.Busy || ventureTankCache.Busy;
 
-    // Repeat each enabled ship's last recorded route with its recorded build.
-    // This is a steady-state replacement rate with no idle time, independent
-    // of how many tanks are currently in bags or available for withdrawal.
-    private (double Daily,int Ships,int Unknown) VentureTankDemand(string fc,bool all)
+    // Compute the entire fleet together so changing the budget scope is just a lookup.
+    // Results assume continuous dispatches, independent of available fuel or storage.
+    private (double Daily,int Ships,int Unknown,int Estimated) VentureTankDemand(string fc,bool all)
     {
-        long now=Environment.TickCount64;
-        if(now>=ventureTankRefresh || ventureTankRevision!=rosterRevision || ventureTankPairing!=config.PairingKey)
+        if(ventureTankPairing!=config.PairingKey)
         {
-            var view=GetFleetView();
-            if(view==null || submarineDisplayCache.Busy)return default;
-            var paired=(view.Roster?.People??[]).SelectMany(p=>p.Characters)
-                .Where(c=>c.FcMember!=false && c.FcId!="" && c.FcId!="0").Select(c=>c.FcId).ToHashSet();
-            var ports=DataManager.GetExcelSheet<SubmarineExploration>().Where(p=>p.StartingPoint)
-                .GroupBy(p=>p.Map.RowId).ToDictionary(g=>g.Key,g=>g.First());
-            ventureTankByFc.Clear();
-            ventureTankTotal=default;
-            foreach(var row in BuildFleetTimers(view,DateTimeOffset.UtcNow.ToUnixTimeSeconds()).DistinctBy(r=>(r.Fc,r.Name)))
-            {
-                string mode=Order(row.Fc,row.Name);
-                if(mode=="Off" || string.IsNullOrWhiteSpace(mode))continue;
-                double daily;
-                try{daily=RecordedTankRate(view.Index,row,ports);}
-                catch(Exception){daily=0;} // An unreadable ship is unknown, never a free voyage.
-                var total=ventureTankByFc.GetValueOrDefault(row.Fc);
-                if(daily>0){total.Daily+=daily;total.Ships++;}
-                else total.Unknown++;
-                ventureTankByFc[row.Fc]=total;
-            }
-            foreach(var (id,total) in ventureTankByFc)
-            {
-                if(view.Roster!=null && !paired.Contains(id))continue;
-                ventureTankTotal.Daily+=total.Daily;
-                ventureTankTotal.Ships+=total.Ships;
-                ventureTankTotal.Unknown+=total.Unknown;
-            }
             ventureTankPairing=config.PairingKey;
-            ventureTankRevision=rosterRevision;
-            ventureTankRefresh=now+45_000;
+            ventureTankCache=new(keepVisibleDuringRefresh:true);
         }
-        return all?ventureTankTotal:ventureTankByFc.GetValueOrDefault(fc);
+        var view=GetFleetView();
+        if(view==null)return default;
+        var forecast=ventureTankCache.Get(this,$"{rosterRevision}:{Environment.TickCount64/45_000}",
+            ()=>CaptureTankForecast(view));
+        if(forecast==null)return default;
+        return all?forecast.Total:forecast.ByFc.GetValueOrDefault(fc);
     }
 
-    private double RecordedTankRate(SubmarineDisplayIndex index,FleetTimerRow row,
-        Dictionary<uint,SubmarineExploration> ports)
+    private Func<TankForecast> CaptureTankForecast(FleetView view)
     {
-        var observed=index.Direct.GetValueOrDefault(row.Fc)?.Submarines.FirstOrDefault(s=>s.Name==row.Name);
-        var (saved,newer,rank)=index.VesselForReturn(row.Fc,row.Name,row.Return,observed);
-        var live=observed?.ReturnTime==row.Return?observed:null;
-        uint[] route=newer ? saved?.Route.Where(id=>id!=0).Select(id=>(uint)id).ToArray()??[] :
-            live?.Route.Where(id=>id!=0).Select(id=>(uint)id).ToArray()??[];
-        if(rank<=0 || !DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)rank,out _) ||
-            route.Length is <1 or >5 || !AvailableRoute(route,rank,_=>true))return 0;
-        var parts=RecordedParts(live,saved,newer);
-        if(parts.Any(id=>id==0 || !DataManager.GetExcelSheet<SubmarinePart>().TryGetRow(id,out _)))return 0;
-        var speed=FleetStats((uint)rank,parts).Speed;
-        if(speed<=0 || !ports.TryGetValue(Sector(route[0]).Map.RowId,out var prior))return 0;
-        // Use the planner's trip duration, retaining the actual stop order.
-        int seconds=43_200,tanks=0;
-        foreach(var id in route)
+        var tables=CaptureRankTables();
+        var fuel=DataManager.GetExcelSheet<SubmarineExploration>().Where(s=>s.CeruleumTankReq>0)
+            .ToDictionary(s=>s.RowId,s=>(int)s.CeruleumTankReq);
+        var ships=RosterSubs(view).DistinctBy(s=>s.Key).Select(s=>
         {
-            var stop=Sector(id);
-            if(stop.CeruleumTankReq<=0)return 0;
-            seconds+=FleetLeg(prior,stop,speed).Seconds+(int)(stop.SurveyDurationmin*4200d/speed);
-            tanks+=(int)stop.CeruleumTankReq;
-            prior=stop;
-        }
-        return tanks*86_400d/seconds;
+            var direct=s.Observed?.Route.Where(i=>i>0).Select(i=>(uint)i).ToArray()??[];
+            var cached=s.Saved?.Route.Where(i=>i>0).Select(i=>(uint)i).ToArray()??[];
+            bool freshDirect=direct.Length>0 && s.Observed is {} live && live.ReturnTime==s.Row.Return && live.Rank==s.Boat.Rank;
+            bool freshSaved=cached.Length>0 && s.Saved is {} saved && saved.ReturnTime==s.Row.Return && saved.Rank==s.Boat.Rank;
+            bool useSaved=freshSaved && (s.CachedFirst || !freshDirect) ||
+                !freshDirect && !freshSaved && (s.CachedFirst || direct.Length==0);
+            int slots=view.Index.RegistrationSlots(s.Row.Fc).Slots;
+            byte milestone=slots is >=1 and <=3?V.SlotSectors[slots-1]:(byte)0;
+            return new TankVessel(s.Row.Fc,s.Boat,s.Parts.ToArray(),s.Effective,ResolveVoyagePlan(s.Effective).ToArray(),
+                V.ForecastSectors([],s.Sectors),milestone,useSaved?cached:direct,useSaved?direct:cached,freshDirect || freshSaved);
+        }).ToArray();
+        var input=new VentureFuelPolicy.Tables(tables.Levels,tables.Chart,fuel);
+        return ()=>VentureFuelPolicy.Compute(input,ships);
     }
 }
