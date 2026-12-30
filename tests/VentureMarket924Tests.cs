@@ -9,11 +9,13 @@ internal static class VentureMarket924Tests
     private sealed class FakeMarket : HttpMessageHandler
     {
         internal readonly List<string> Paths=[];
+        internal readonly List<string> Queries=[];
         internal Func<uint[],HttpResponseMessage> Reply=null!;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
             string path=request.RequestUri!.AbsolutePath;
             Paths.Add(path);
+            Queries.Add(request.RequestUri!.Query);
             var ids=path.Split('/')[^1].Split(',').Select(uint.Parse).ToArray();
             return Task.FromResult(Reply(ids));
         }
@@ -91,6 +93,37 @@ internal static class VentureMarket924Tests
             VentureMarket.Approve([hqOnly],null,partial,owner,home).Length==0 &&
             VentureRewardPolicy.CanInspect(hqOnly,Gear(107),cfg,market,partial,owner,home,now),
             "HQ-only home quotes leave NQ gear for retainer comparison without GC approval");
+        var normal=new{pricePerUnit=4900,hq=false,quantity=1,materia=Array.Empty<int>(),onMannequin=false,lastReviewTime=time};
+        var high=normal with{pricePerUnit=4000,hq=true};
+        object Mixed(uint item,params object[] listings)=>new{itemID=item,listings,
+            recentHistory=new[]{4000,4500,5000,1}.Select(n=>new{timestamp=time,pricePerUnit=n,hq=n==1})};
+        server.Reply=_=>Json(new{worldID=home,items=new Dictionary<uint,object>{
+            [111]=Mixed(111,normal,high with{pricePerUnit=6000},high),
+            [112]=Mixed(112,high with{pricePerUnit=5100},normal),
+            [113]=Mixed(113,normal,high with{lastReviewTime=time-3700},high with{lastReviewTime=time+3600},
+                high with{quantity=2},high with{onMannequin=true},high with{materia=new[]{1}},
+                high with{pricePerUnit=0},new{hq=true,pricePerUnit=200}),
+            [114]=Mixed(114,normal,high with{pricePerUnit=4900}),
+            [115]=Mixed(115,high),[116]=Mixed(116,high,normal with{pricePerUnit=5100})}});
+        int issued=server.Paths.Count;
+        var mixed=market.Begin(owner,home,Enumerable.Range(111,6).Select(i=>Gear((uint)i)).ToArray(),now)!;
+        Poll(now);
+        now=now.AddSeconds(3);
+        var held=Live(Gear(111));
+        Test(mixed.Done && server.Paths.Count==issued+1 && !server.Queries.Last().Contains("hq=") &&
+            server.Queries.Last().Contains("listings=10") &&
+            market.Get(home,111) is {Asking:4900,HqAsking:4000,Sales:3,Median:4500},
+            "one mixed home page keeps the lowest HQ single separate from NQ asks and sales");
+        Test(!held.Automatic && held.Block.Contains("HQ cheaper") && !market.Within(home,111,limit,now) &&
+            !market.Above(home,111,limit,now) && VentureMarket.Approve([held],null,mixed,owner,home).Length==0 &&
+            VentureRewardPolicy.CanInspect(held,Gear(111),cfg,market,mixed,owner,home,now),
+            "cheaper HQ vetoes an otherwise eligible delivery and sends the drop to the bell");
+        Test(market.Get(home,112) is {HqAsking:5100} && market.Get(home,113) is {HqAsking:null} &&
+            Live(Gear(112)).Automatic && Live(Gear(113)).Automatic && Live(Gear(114)).Automatic,
+            "higher, stale, future, non-plain, invalid and tied HQ asks cannot veto NQ delivery");
+        Test(market.Get(home,115) is {Asking:null,HqAsking:4000,Sales:3} && !Live(Gear(115)).Automatic &&
+            market.Above(home,116,limit,now) && !Live(Gear(116)).Automatic,
+            "HQ never replaces a missing NQ listing or lowers an above-ceiling NQ quote");
         server.Reply=ids=>Json(new{worldID=home,items=ids.ToDictionary(id=>id,id=>Quote(id))});
         var pieces=Enumerable.Range(201,41).Select(i=>Gear((uint)i)).ToArray();
         var many=market.Begin(owner,home,pieces,now)!;

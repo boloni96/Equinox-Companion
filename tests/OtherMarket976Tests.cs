@@ -83,7 +83,7 @@ internal static class OtherMarket976Tests
         Check(!feed.Requests.Last().Query.Contains("hq=") &&
             mixed[101].Listings is [{Hq:false,WorldId:2},{Hq:true,WorldId:1}],
             "NQ gear lookup keeps both qualities intact for home and DC ranking");
-        feed.Body=JsonSerializer.Serialize(Item(101,ask with{hq=true}));
+        feed.Body=JsonSerializer.Serialize(new{itemID=101,listings=new[]{ask with{hq=true}}});
         int start=feed.Requests.Count;
         var venture=market.VentureListings(101,CancellationToken.None).GetAwaiter().GetResult();
         int regions=MarketSearch.Regions.Length;
@@ -91,7 +91,7 @@ internal static class OtherMarket976Tests
             feed.Requests.Skip(start).Take(regions).All(x=>x.Query.Contains("hq=false")) &&
             feed.Requests.Skip(start+regions).All(x=>x.Query.Contains("hq=true")) &&
             venture.Listings.Length==regions && venture.Listings.All(x=>x.Hq && x.Price==50000),
-            "complete empty NQ search may retry with HQ");
+            "complete empty NQ search retains HQ listings");
         feed.Status=HttpStatusCode.TooManyRequests;
         start=feed.Requests.Count;
         var failed=market.VentureListings(101,CancellationToken.None).GetAwaiter().GetResult();

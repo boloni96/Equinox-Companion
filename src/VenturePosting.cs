@@ -581,7 +581,7 @@ public sealed partial class Plugin
             !config.Seller.MinimumPrices.ContainsKey(piece.Id) && !ventureMarket.Above(home,piece.Id,cfg.SaleLimit,now) &&
             (v.Comparison==null || VentureMarket.RecentSales(v.Comparison,now).Median<=cfg.SaleLimit);
         var use=VentureRewardPolicy.ReferencePlan(piece.Id,home,cfg.SaleLimit,v.Comparison,v.Failure,v.Opened,
-            config.Seller,now,outfit,calculated,other?null:ventureMarket.Get(home,piece.Id),checkForDelivery,piece.OtherHq);
+            config.Seller,now,outfit,calculated,other?null:ventureMarket.Get(home,piece.Id),checkForDelivery,piece.OtherHq,other);
         if(other && use==VentureRewardPolicy.ReferenceUse.Information)use=VentureRewardPolicy.ReferenceUse.None;
         bool fallback=use!=VentureRewardPolicy.ReferenceUse.None;
         if(fallback && v.Phase==PostPhase.Compare)
@@ -596,8 +596,11 @@ public sealed partial class Plugin
                 if(OtherGearScope(home) is not {} scope){Keep("Home data center unavailable");return;}
                 v.Search=ReadOtherReference(scope.Dc,scope.Worlds,piece,v.Stop.Token);
             }
-            else v.Search=marketSearch.VentureListings(piece.Id,v.Stop.Token);
-            string why=v.Failure?.Reason??"insufficient home price data";
+            else v.Search=use==VentureRewardPolicy.ReferenceUse.CheckNq
+                ?marketSearch.VentureNqListings(piece.Id,v.Stop.Token)
+                :marketSearch.VentureListings(piece.Id,v.Stop.Token);
+            string why=use==VentureRewardPolicy.ReferenceUse.CheckNq?"checking NQ against the home HQ price":
+                v.Failure?.Reason??"insufficient home price data";
             VentureNote(run.Target.Name,$"{SearchItemName(piece.Id)} · {why} · checking {(other?OtherDcName:"Where Is Cheap")}");
             Step(PostPhase.Reference);return;
         }
@@ -610,7 +613,9 @@ public sealed partial class Plugin
                 if(OtherGearScope(home) is not {} scope){Keep("Home data center unavailable");return;}
                 decision=VentureRewardPolicy.OtherReference(piece,home,cfg.SaleLimit,v.Reference,scope.Worlds,v.Requested,config.Seller,now);
             }
-            else decision=VentureRewardPolicy.ReferencePrice(piece.Id,home,cfg.SaleLimit,v.Reference,v.Requested,config.Seller,now,out reference);
+            else decision=VentureRewardPolicy.ReferencePrice(piece.Id,home,cfg.SaleLimit,v.Reference,v.Requested,config.Seller,now,
+                out reference,use==VentureRewardPolicy.ReferenceUse.CheckNq?v.Comparison:null,
+                use==VentureRewardPolicy.ReferenceUse.HqOrDelivery);
             if(checkForDelivery && reference!=null && v.Phase==PostPhase.Reference)
             {
                 v.DeliveryPrice=new(run.Owner,home,piece.Receipt!,null,reference);

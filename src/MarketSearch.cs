@@ -32,13 +32,20 @@ internal sealed class MarketSearch : IDisposable
 
     internal async Task<MarketResult> VentureListings(uint item,CancellationToken token)
     {
-        // The regional API caps each response. Keep all 100 NQ results and
-        // request HQ only after a complete search found no usable NQ price.
-        var normal=await SellerListings(item,false,token).ConfigureAwait(false);
-        if(normal.FailedRegions.Length!=0 || normal.RecentSingles(false,DateTimeOffset.UtcNow).Any())return normal;
+        // A mixed page can hide either quality behind the 100-listing cap.
+        // Keep the older timestamp so the HQ lookup cannot refresh NQ evidence.
+        var normal=await VentureNqListings(item,token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        return await SellerListings(item,true,token).ConfigureAwait(false);
+        if(normal.FailedRegions.Length!=0)return normal;
+        var high=await SearchCore(item,0,2,token,true,0,"",true,requireComplete:true).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return normal with{
+            Listings=normal.Listings.Concat(high.Listings).OrderBy(x=>x.Price).ThenBy(x=>x.Total).ThenBy(x=>x.World).ToArray(),
+            FailedRegions=high.FailedRegions};
     }
+
+    internal Task<MarketResult> VentureNqListings(uint item,CancellationToken token) =>
+        item==0 ? throw new ArgumentOutOfRangeException(nameof(item)) : SearchCore(item,0,1,token,true,0,"",true,requireComplete:true);
 
     internal Task<MarketResult> SellerListings(uint item,bool hq,CancellationToken token) =>
         item==0 ? throw new ArgumentOutOfRangeException(nameof(item)) : SearchCore(item,0,hq?2:1,token,true,0,"",true);
@@ -127,8 +134,9 @@ internal sealed class MarketSearch : IDisposable
     }
 
     private async Task<MarketResult> SearchCore(uint item,int region,int quality,CancellationToken token,
-        bool force,uint world,string worldName,bool plain)
+        bool force,uint world,string worldName,bool plain,bool requireComplete=false)
     {
+        if(requireComplete)token.ThrowIfCancellationRequested();
         var key = $"{item}/{region}/{quality}/{world}";
         lock(cache)
             if(!force && cache.TryGetValue(key, out var saved) && DateTimeOffset.UtcNow - saved.FetchedAt < TimeSpan.FromSeconds(60)) return saved;
@@ -140,8 +148,9 @@ internal sealed class MarketSearch : IDisposable
                 var qualityQuery = quality == 0 ? "" : quality == 1 ? "&hq=false" : "&hq=true";
                 using var response = await http.GetAsync($"https://universalis.app/api/v2/{(world == 0 ? name : world.ToString(System.Globalization.CultureInfo.InvariantCulture))}/{item}?listings=100&entries=0{qualityQuery}", token).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
+                if(requireComplete && response.StatusCode!=System.Net.HttpStatusCode.OK)throw new HttpRequestException("Incomplete market response");
                 var body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
-                return (Rows: Parse(body, name, world, worldName,plain?item:0,quality==2), Failed: (string?)null);
+                return (Rows: Parse(body, name, world, worldName,plain?item:0,quality==2,requireComplete), Failed: (string?)null);
             }
             catch(OperationCanceledException) when(token.IsCancellationRequested) { throw; }
             catch(Exception ex) when(ex is HttpRequestException or JsonException or OperationCanceledException or InvalidOperationException or FormatException or OverflowException or KeyNotFoundException)
@@ -162,9 +171,28 @@ internal sealed class MarketSearch : IDisposable
         // Only populated for a single world. A regional sample cannot measure local demand.
         internal long? WeeklyUnits { get; init; }
         internal bool Capped { get; init; }
+        // A plain home HQ single may veto delivery, never supply the NQ quote.
+        internal long? HqAsking { get; init; }
+        internal bool CheaperHq=>HqAsking is >0 and <=SellerPricing.MaxPrice && HqAsking<Asking;
     }
     internal sealed record LootBatch(LootPrices[] Prices,string[] Missing,TimeSpan Delay);
-    private sealed record LootSample(uint Item,List<long> Sales,long? Asking,string World,long? Units,bool Capped);
+    private sealed record LootSample(uint Item,List<long> Sales,long? Asking,string World,long? Units,bool Capped,long? HqAsking);
+
+    private static long? HomeHqAsk(JsonElement row,uint item,DateTimeOffset now)
+    {
+        bool Number(string key,out long value)
+        {
+            value=0;
+            return row.TryGetProperty(key,out var field) && field.ValueKind==JsonValueKind.Number && field.TryGetInt64(out value);
+        }
+        if(row.TryGetProperty("itemID",out _) && (!Number("itemID",out var id) || id!=item) ||
+            !row.TryGetProperty("onMannequin",out var dummy) || dummy.ValueKind!=JsonValueKind.False ||
+            !row.TryGetProperty("materia",out var melds) || melds.ValueKind!=JsonValueKind.Array || melds.GetArrayLength()!=0 ||
+            !Number("quantity",out var quantity) || quantity!=1 ||
+            !Number("lastReviewTime",out var reviewed) || reviewed<now.AddHours(-1).ToUnixTimeSeconds() || reviewed>now.ToUnixTimeSeconds() ||
+            !Number("pricePerUnit",out var price) || price is <=0 or >SellerPricing.MaxPrice)return null;
+        return price;
+    }
 
     internal async Task<LootBatch> ReadLootPrices(string[] scopes,uint[] ids,CancellationToken token,int entries=20,
         bool verifyHomeWorld=false)
@@ -183,8 +211,7 @@ internal sealed class MarketSearch : IDisposable
         {
             try
             {
-                var qualityQuery=verifyHomeWorld?"&hq=false":"";
-                using var response = await http.GetAsync($"https://universalis.app/api/v2/{Uri.EscapeDataString(scope)}/{string.Join(",",ids)}?listings=10&entries={entries}{qualityQuery}",token).ConfigureAwait(false);
+                using var response = await http.GetAsync($"https://universalis.app/api/v2/{Uri.EscapeDataString(scope)}/{string.Join(",",ids)}?listings=10&entries={entries}",token).ConfigureAwait(false);
                 if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
                 {
                     var retry = response.Headers.RetryAfter?.Delta ?? response.Headers.RetryAfter?.Date-now ?? TimeSpan.FromMinutes(1);
@@ -227,18 +254,24 @@ internal sealed class MarketSearch : IDisposable
                         if(sale.TryGetProperty("quantity",out var qty) && qty.TryGetInt32(out int count) && count>0)units+=count;
                         else units=null;
                     }
-                    long? ask = null;
+                    long? ask = null, hqAsk = null;
                     string world = "";
                     foreach (var row in listings.EnumerateArray())
                     {
-                        if(verifyHomeWorld && (!row.TryGetProperty("hq",out var hq) || hq.ValueKind!=JsonValueKind.False))continue;
+                        if(verifyHomeWorld)
+                        {
+                            if(!row.TryGetProperty("hq",out var hq))continue;
+                            if(hq.ValueKind==JsonValueKind.True && HomeHqAsk(row,id,now) is {} high && (hqAsk==null || high<hqAsk))
+                                hqAsk=high;
+                            if(hq.ValueKind!=JsonValueKind.False)continue;
+                        }
                         if (row.TryGetProperty("onMannequin",out var m) && m.ValueKind==JsonValueKind.True) continue;
                         if (!row.TryGetProperty("pricePerUnit",out var px) || !px.TryGetInt64(out var price) || price<=0 || ask.HasValue && ask.Value<=price) continue;
                         ask = price;
                         world = row.TryGetProperty("worldName",out var w) ? w.GetString()??"" :
                             entry.TryGetProperty("worldName",out var ew) ? ew.GetString()??"" : scope;
                     }
-                    samples.Add(new(id,sales,ask,world,units,within>=entries));
+                    samples.Add(new(id,sales,ask,world,units,within>=entries,hqAsk));
                 }
                 if (incomplete) missing.Add(scope);
             }
@@ -255,12 +288,12 @@ internal sealed class MarketSearch : IDisposable
             if(verifyHomeWorld && n>0)median+=(sales[n/2]-sales[(n-1)/2])%2;
             var first=group.First();
             return new LootPrices(group.Key,median,n,cheapest?.Asking,cheapest?.World??"",now){
-                WeeklyUnits=singleWorld?first.Units:null,Capped=singleWorld && first.Capped};
+                WeeklyUnits=singleWorld?first.Units:null,Capped=singleWorld && first.Capped,HqAsking=first.HqAsking};
         }).ToArray();
         return new(prices,missing.Distinct().ToArray(),delay);
     }
 
-    internal static MarketListing[] Parse(string body, string region, uint fallbackWorld = 0, string fallbackName = "", uint plainItem = 0,bool plainHq=false)
+    internal static MarketListing[] Parse(string body, string region, uint fallbackWorld = 0, string fallbackName = "", uint plainItem = 0,bool plainHq=false,bool requireComplete=false)
     {
         using var document = JsonDocument.Parse(body);
         var root = document.RootElement;
@@ -268,9 +301,23 @@ internal sealed class MarketSearch : IDisposable
             throw new JsonException("Wrong market item");
         if(!root.TryGetProperty("listings", out var listings) || listings.ValueKind != JsonValueKind.Array)
             throw new JsonException("Missing market listings");
+        // An unavailable or truncated search cannot establish the absence of NQ.
+        if(requireComplete && (
+            root.TryGetProperty("hasData",out var data) && !data.GetBoolean() ||
+            root.TryGetProperty("listingsCount",out var count) && count.GetInt32()!=listings.GetArrayLength() ||
+            root.TryGetProperty("regionName",out var name) && !string.Equals(name.GetString()?.Replace(' ','-'),region,StringComparison.OrdinalIgnoreCase) ||
+            root.TryGetProperty("worldID",out var world) && world.ValueKind!=JsonValueKind.Null ||
+            root.TryGetProperty("dcName",out var dc) && dc.ValueKind!=JsonValueKind.Null ||
+            root.TryGetProperty("unresolvedItems",out var missing) && missing.GetArrayLength()!=0))
+            throw new JsonException("Incomplete regional market listings");
         var rows = new List<MarketListing>();
         foreach(var listing in listings.EnumerateArray())
         {
+            if(requireComplete && (
+                listing.TryGetProperty("itemID",out var id) && id.GetUInt32()!=plainItem ||
+                listing.GetProperty("onMannequin").ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+                listing.GetProperty("materia").ValueKind!=JsonValueKind.Array))
+                throw new JsonException("Unverified market listing");
             if(plainItem!=0 && (listing.GetProperty("hq").GetBoolean()!=plainHq ||
                 !listing.TryGetProperty("onMannequin",out var dummy) || dummy.ValueKind!=JsonValueKind.False ||
                 !listing.TryGetProperty("materia",out var melds) || melds.ValueKind!=JsonValueKind.Array ||
@@ -278,6 +325,8 @@ internal sealed class MarketSearch : IDisposable
             var price = listing.GetProperty("pricePerUnit").GetInt64();
             var quantity = listing.GetProperty("quantity").GetInt32();
             var worldId = listing.TryGetProperty("worldID", out var worldValue) ? worldValue.GetUInt32() : fallbackWorld;
+            if(requireComplete && (price is <=0 or >SellerPricing.MaxPrice || quantity<=0 || worldId==0 ||
+                listing.GetProperty("lastReviewTime").GetInt64()<=0))throw new JsonException("Invalid market listing");
             if(price <= 0 || quantity <= 0 || worldId == 0 || price > long.MaxValue / quantity) continue;
             rows.Add(new(region, worldId, listing.TryGetProperty("worldName", out var worldLabel) ? worldLabel.GetString() ?? $"World {worldId}" : fallbackName.Length > 0 ? fallbackName : $"World {worldId}", listing.GetProperty("hq").GetBoolean(), price, quantity,
                 listing.TryGetProperty("retainerName", out var retainer) ? retainer.GetString() ?? "" : "",

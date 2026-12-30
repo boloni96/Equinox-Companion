@@ -24,7 +24,7 @@ internal static class VentureReference956Tests
         var piece=new SupplyPiece(item,0,31,"Insufficient home market data",stamp,true){Rarity=2,PriceCandidate=true};
         var cheap=new MarketListing("Europe",30,"Other",false,24999,1,"",now.AddMinutes(-50).ToUnixTimeSeconds());
         var expensive=cheap with{Price=33000};
-        var result=new MarketResult([expensive,cheap,cheap with{Price=15,Hq=true},cheap with{Price=10,Quantity=2},
+        var result=new MarketResult([expensive,cheap,cheap with{Price=25000,Hq=true},cheap with{Price=10,Quantity=2},
             cheap with{Price=1,Reviewed=now.AddHours(-2).ToUnixTimeSeconds()}],[],now){PlainItem=item};
         VentureMarket.WorldPrice? Low(MarketResult data)
         {
@@ -36,7 +36,7 @@ internal static class VentureReference956Tests
             Enumerable.Repeat(new SellerSale(18600,false,1,now.AddDays(-1)),20).ToArray());
         Use Plan(SellerComparison? live,int? calculated,Policy.LookupFailure? error=null)=>
             Policy.ReferencePlan(item,home,limit,live,error,opened,rules,now,false,calculated,null,true);
-        Check(Plan(history,18600)==Use.Information && Plan(null,null,new(item,home,opened,1879048195))==Use.Listing,
+        Check(Plan(history,18600)==Use.HqOrDelivery && Plan(null,null,new(item,home,opened,1879048195))==Use.Listing,
             "missing live listing and a failed comparison both allow a search");
         var ask=history with{Offers=[new(1,20000,false,1)]};
         Check(Plan(ask,19800)==Use.None && VentureMarket.FromBell(owner,home,piece,limit,ask,opened,now)!=null,

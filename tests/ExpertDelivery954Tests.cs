@@ -62,8 +62,8 @@ internal static class ExpertDelivery954Tests
         capture.Response(ring,0,gameError,now);
         var failed=Missing();
         Check(failed is {Error:gameError} && Plan(failed)==Use.Listing,"zero-row game error can escalate to a fresh search");
-        Check(Plan(failed,quote:new(ring,18600,20,null,"Home",now))==Use.Information &&
-            Plan(failed,quote:new(ring,0,0,21000,"Home",now))==Use.Information,"low home evidence still blocks a sale");
+        Check(Plan(failed,quote:new(ring,18600,20,null,"Home",now))==Use.HqOrDelivery &&
+            Plan(failed,quote:new(ring,0,0,21000,"Home",now))==Use.Information,"low home history permits an HQ match, a low home NQ listing blocks repricing");
         Check(Plan(failed!.Value with{Item=ring+1})==Use.None && Plan(failed.Value with{World=home+1})==Use.None &&
             Plan(failed.Value with{At=opened.AddSeconds(-1)})==Use.None,"never reuse a failed lookup on another item, world or editor");
         rules.ExcludedItems.Add(ring);
@@ -91,15 +91,17 @@ internal static class ExpertDelivery954Tests
             Enumerable.Repeat(new SellerSale(18600,false,1,now.AddHours(-1)),20).ToArray());
         Policy.Price(lorica,home,limit,history,new HashSet<ulong>(),rules,now,false,out var calculated);
         Check(calculated==18600 &&
-            Policy.ReferencePlan(lorica,home,limit,history,null,opened,rules,now,false,calculated,null)==Use.Information,
-            "a low local sales price with no live listings allows information only");
+            Policy.ReferencePlan(lorica,home,limit,history,null,opened,rules,now,false,calculated,null)==Use.HqOrDelivery,
+            "a low local sales price without an ask allows an HQ match or NQ delivery check");
         var reward=new SupplyPiece(lorica,0,31,"Insufficient home market data",new(lorica,0,31,100,true),true){PriceCandidate=true};
         Check(VentureMarket.FromBell(1,home,reward,limit,history,opened,now)==null,"history alone cannot authorize a hand-in");
         var listing=new MarketListing("A",30,"Other",false,31000,1,"",now.ToUnixTimeSeconds());
         var result=new MarketResult([listing,listing with{Price=30000},listing with{Price=100,Hq=true},
             listing with{Price=500,Reviewed=now.AddHours(-2).ToUnixTimeSeconds()}],[],now){PlainItem=ring};
         SellerDecision Price(MarketResult r)=>Policy.ReferencePrice(ring,home,limit,r,opened,rules,now);
-        Check(Price(result).Price==29700,"cheapest matching recent listing with the one percent adjustment");
+        Check(Price(result).Price==100,"cheaper HQ price wins without an undercut");
+        Check(Price(result with{Listings=result.Listings.Where(x=>!x.Hq).ToArray()}).Price==29700,
+            "cheapest matching recent NQ listing with the one percent adjustment");
         Check(!Price(result with{Listings=[listing with{Price=25100}]}).CanApply &&
             !Price(result with{Listings=[listing with{Price=20000}]}).CanApply,"both reference and final listing must exceed the ceiling");
         Check(!Price(result with{FailedRegions=["Japan"]}).CanApply &&

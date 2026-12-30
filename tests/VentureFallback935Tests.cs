@@ -13,12 +13,13 @@ internal static class VentureFallback935Tests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
         {
             var uri=request.RequestUri!;
-            if(!uri.Query.Contains("hq=false") || !uri.AbsolutePath.EndsWith("/101"))throw new InvalidOperationException("Wrong query");
+            bool high=uri.Query.Contains("hq=true");
+            if(!high && !uri.Query.Contains("hq=false") || !uri.AbsolutePath.EndsWith("/101"))throw new InvalidOperationException("Wrong query");
             Calls++;
             object Offer(long price,bool hq=false,bool mannequin=false,int[]? melds=null,long? stamp=null)=>new{
                 pricePerUnit=price,quantity=1,hq,onMannequin=mannequin,materia=melds??[],worldID=99,worldName="Test World",lastReviewTime=stamp??time};
             var body=new{itemID=Wrong && uri.AbsolutePath.Contains("Japan")?102:101,
-                listings=new[]{Offer(12,true),Offer(13,mannequin:true),Offer(14,melds:[10]),Offer(15,stamp:time-3700),
+                listings=high ? new[]{Offer(48000,true)} : new[]{Offer(12,true),Offer(13,mannequin:true),Offer(14,melds:[10]),Offer(15,stamp:time-3700),
                     Offer(16,stamp:time+3600),Offer(38000),Offer(32000)}};
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(body))});
         }
@@ -100,7 +101,7 @@ internal static class VentureFallback935Tests
         var result=client.VentureListings(id,CancellationToken.None).GetAwaiter().GetResult();
         var end=DateTimeOffset.UtcNow;
         SellerDecision Reference(MarketResult r)=>VentureRewardPolicy.ReferencePrice(id,home,limit,r,now,rules,end);
-        Check(server.Calls==4 && result.Listings.Length==16 && Reference(result).Price==31999 &&
+        Check(server.Calls==8 && result.Listings.Length==20 && result.Listings.Count(x=>x.Hq)==4 && Reference(result).Price==31999 &&
             Reference(result).Reason.Contains("Test World"),"cheapest recent NQ plain listing across four regions");
         var row=result.Listings.First();
         Check(!Reference(result with{PlainItem=102}).CanApply && !Reference(result with{Listings=[]}).CanApply &&

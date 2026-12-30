@@ -64,7 +64,7 @@ public sealed partial class Plugin
         var market=view.Where(p=>p.OtherTradable).ToArray();
         // A changing price or bag filter must never leave hidden pieces in a sale.
         if(otherMarketSelection.Count!=0)otherMarketSelection.IntersectWith(market.Select(OtherKey));
-        ImGui.TextDisabled($"{view.Length}/{all.Length} pieces · {market.Length} marketable · home first, then {OtherDcName} · NQ can use HQ prices");
+        ImGui.TextDisabled($"{view.Length}/{all.Length} pieces · {market.Length} marketable · home first, then {OtherDcName}");
         ImGui.BeginDisabled(market.Length==0);
         if(ImGui.SmallButton("Select all##otherMarket"))otherMarketSelection.UnionWith(market.Select(OtherKey));
         ImGui.EndDisabled();
@@ -93,15 +93,15 @@ public sealed partial class Plugin
             ImGui.OpenPopup("Review selected gear");
         }
         ImGui.EndDisabled();
-        MarketHelp("Review before posting. Skips protected, bound, damaged, modified or duplicate pieces and anything marked for storage or GC. Live prices are checked at a retainer.");
+        MarketHelp("Review before posting. Skips protected, bound, damaged, modified or duplicate pieces and anything marked for storage or GC. Live prices are checked at a retainer.\n"+GearSaleHelp);
         SameLineIfFits(233);
-        ImGui.TextWrapped(block!=""?block:$"Post only above {cfg.SaleLimit:N0} gil · {selected.Length-eligible.Length} excluded");
+        ImGui.TextWrapped(block!=""?block:$"Ceiling {cfg.SaleLimit:N0} gil · NQ may match lower HQ · {selected.Length-eligible.Length} excluded");
         ImGui.EndDisabled();
         if(BeginVenturePopup("Review selected gear",34,modal:true))
         {
             if(otherReview is {} review)
             {
-                ImGui.TextWrapped($"{c.Name} · {review.Pieces.Length} pieces. Recheck at the bell and list only above {review.Ceiling:N0} gil after Seller adjustments. Check home first, then {OtherDcName}. NQ gear can use an HQ price if that market has no NQ listing.");
+                ImGui.TextWrapped($"{c.Name} · {review.Pieces.Length} pieces. Check home at the bell, then {OtherDcName}. Seller normally posts above {review.Ceiling:N0} gil. "+GearHqMatchHelp);
                 ImGui.TextWrapped("Armoury gear lists directly. No GC hand-ins. A listed item can sell immediately.");
                 if(ImGui.BeginChild("##reviewGear",new Vector2(0,ImGui.GetTextLineHeightWithSpacing()*9),true))
                 {

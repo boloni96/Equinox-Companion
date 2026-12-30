@@ -33,12 +33,12 @@ internal static class VenturePrices1011Tests
         var live=new SellerComparison(item,home,at,true,[low],true,[]);
         Use Plan(SellerComparison data,bool delivery=true,int? price=null)=>Policy.ReferencePlan(item,home,limit,
             data,null,opened,settings,at,false,price,null,delivery);
-        Check(Plan(live)==Use.Information && Plan(live,false)==Use.None,"low HQ can trigger an NQ search only for cleanup");
-        Check(Plan(live with{HistoryComplete=false})==Use.None && Plan(live with{Complete=false})==Use.None,
-            "partial comparison cannot approve the search");
-        Check(Plan(live with{Offers=[low with{Price=29000}]})==Use.None &&
-            Plan(live with{Offers=[low with{Price=25010}]},price:24990)==Use.None,"no fallback from an expensive ask or undercut");
-        Check(Plan(live with{History=[new SellerSale(55000,false,1,at)]})==Use.None,"protect expensive NQ sales");
+        Check(Plan(live)==Use.CheckNq && Plan(live,false)==Use.CheckNq,"cleanup and post-only check NQ before using HQ");
+        Check(Plan(live with{HistoryComplete=false})==Use.CheckNq && Plan(live with{Complete=false})==Use.None,
+            "complete listings required, sale history optional");
+        Check(Plan(live with{Offers=[low with{Price=29000}]},price:29000)==Use.CheckNq &&
+            Plan(live with{Offers=[low with{Price=25010}]},price:25010)==Use.CheckNq,"check NQ even above the ceiling");
+        Check(Plan(live with{History=[new SellerSale(55000,false,1,at)]})==Use.CheckNq,"history is not a live NQ listing");
         var nq=new MarketListing("Japan",31,"Yojimbo",false,10000,1,"",at.ToUnixTimeSeconds());
         var external=new MarketResult([nq],[],at){PlainItem=item};
         VentureMarket.WorldPrice? Ref(MarketResult result)

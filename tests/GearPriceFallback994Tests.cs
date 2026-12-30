@@ -28,10 +28,10 @@ internal static class GearPriceFallback994Tests
                 Policy.Price(item, home, limit, quote, own, rules, now, false, out _, hq, manual);
             var sale = Policy.Price(item, home, limit, live, own, rules, now, false, out var calculated,
                 hq: false, other: manual);
-            Check(sale.CanApply && sale.Price == 39600 && calculated == sale.Price, "apply 1% to a live HQ reference");
-            Check(Price(live with { Offers = [high, normal] }).Price == 49500 &&
+            Check(sale.CanApply && sale.Price == 40000 && calculated == sale.Price, "match a live HQ reference exactly");
+            Check(Price(live with { Offers = [high, normal] }).Price == 40000 &&
                 !Price(live with { Offers = [high, normal with { Price = 20000 }] }).CanApply,
-                "use an available NQ ask even if it blocks the sale");
+                "match lower HQ, keep normal rules for cheaper NQ");
             Check(Price(live with { Offers = [high with { RetainerId = 17 }] }).Price == 40000,
                 "match an owned retainer without undercutting it");
             Check(!Price(live with { Offers = [normal] }, true).CanApply &&
@@ -43,7 +43,7 @@ internal static class GearPriceFallback994Tests
             Check(!Price(live with { Complete = false }).CanApply && !Price(live with { WorldId = home + 1 }).CanApply &&
                 !Price(live with { ItemId = item + 1 }).CanApply && !Price(live with { At = now.AddMinutes(-6) }).CanApply &&
                 !Price(live with { Offers = [high with { Quantity = 0 }] }).CanApply, "invalid live comparison");
-            Check(!Price(live with { Offers = [high with { Price = 25100 }] }).CanApply, "adjusted price below threshold");
+            Check(Price(live with { Offers = [high with { Price = 25100 }] }).Price == 25100, "exact HQ avoids crossing the threshold by undercut");
             rules.MinimumPrices[item] = 50000;
             Check(!Price(live with { Offers = [high with { Price = limit }] }).CanApply, "minimum cannot promote a low HQ ask");
             rules.MinimumPrices.Clear();
@@ -57,7 +57,7 @@ internal static class GearPriceFallback994Tests
         VentureMarket.BellPrice? Proof(SellerComparison quote) => VentureMarket.FromBell(123, home, reward, limit, quote, opened, now);
         Check(Proof(low) == null && Proof(low with { Offers = [normal with { Price = 18000 }] }) != null,
             "only an actual low NQ offer can corroborate a GC hand-in");
-        var listed = new MarketStock(2, item, "Gear", false, 1, 39600, now, Materia: "");
+        var listed = new MarketStock(2, item, "Gear", false, 1, 40000, now, Materia: "");
         bool Confirm(MarketStock row) => Policy.ListingConfirmed([], [row], [row], reward, listed.Price,
             new Dictionary<(int, int), uint> { [(0, 3)] = 0 });
         Check(Confirm(listed) && !Confirm(listed with { Hq = true }), "an HQ reference must still produce an NQ listing");
@@ -70,15 +70,15 @@ internal static class GearPriceFallback994Tests
         MarketListing? Ask(MarketResult result, bool hq = false) => Policy.OtherAsk(result, item, home, hq, worlds, now);
         SellerDecision Other(MarketResult result, bool hq = false) =>
             Policy.OtherReference(piece with { OtherHq = hq }, home, limit, result, worlds, opened, rules, now);
-        Check(Ask(Data(dc, local)) == local && Other(Data(dc, local)).Price == 39600, "home HQ ahead of cheaper DC NQ");
-        Check(Ask(Data(dcHigh, dc)) == dc && Other(Data(dcHigh, dc)).Price == 32670 &&
-            Other(Data(dcHigh)).Price == 29700, "DC NQ first, then DC HQ");
+        Check(Ask(Data(dc, local)) == local && Other(Data(dc, local)).Price == 40000, "home HQ ahead of cheaper DC NQ");
+        Check(Ask(Data(dcHigh, dc)) == dcHigh && Other(Data(dcHigh, dc)).Price == 30000 &&
+            Other(Data(dcHigh)).Price == 30000, "DC matches the lower or only HQ ask");
         Check(Ask(Data(dc), true) == null && !Other(Data(dc), true).CanApply, "HQ gear cannot use DC NQ");
         foreach (int price in new[] { 18000, limit, 25100, 30000 })
         {
             var sale = Policy.ReferencePrice(item, home, limit, Data(dcHigh with { Price = price }), opened,
                 rules, now, out var handIn);
-            Check(handIn == null && (price == 30000 ? sale.Price == 29700 && sale.CanApply : !sale.CanApply),
+            Check(handIn == null && sale.Price == price && sale.CanApply,
                 "another world's HQ price can authorize a sale but never a GC hand-in");
         }
         Console.WriteLine("PASS 994 gear price fallback · live offers, DC priority, exact quality and GC protection");

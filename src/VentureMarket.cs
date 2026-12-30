@@ -53,7 +53,7 @@ internal sealed class VentureMarket
            result.ItemId!=piece.Id || result.At<opened || result.At>now || now-result.At>TimeSpan.FromMinutes(5) ||
            result.Offers.Any(o=>o.Quantity==0 || o.Price is <=0 or >SellerPricing.MaxPrice))return null;
         var ask=result.Offers.Where(o=>!o.Hq && !o.Mannequin && o.Materia=="").Select(o=>(long?)o.Price).Min();
-        if(ask==null || ask>limit)return null;
+        if(ask==null || ask>limit || VentureRewardPolicy.UseHqAsk(result.Offers,false))return null;
         var (median,n)=RecentSales(result,now);
         if(!VentureSupplyPolicy.PriceAllowed(limit,median,ask,n,now-result.At))return null;
         return new(owner,home,piece.Receipt!,new(piece.Id,median,n,ask,home.ToString(),result.At));
@@ -72,7 +72,7 @@ internal sealed class VentureMarket
     {
         if(!price.Matches(owner,home,piece,now) || Above(home,piece.Id,limit,now))return false;
         if(price.Reference is {} other)return other.Limit==limit && piece.Rarity is 2 or 3;
-        if(price.Quote is not {} q ||
+        if(price.Quote is not {} q || q.CheaperHq ||
             !VentureSupplyPolicy.PriceAllowed(limit,q.Median,q.Asking,q.Sales,now-q.Checked))return false;
         prices[(home,piece.Id)]=q;
         retry.Remove((home,piece.Id));
@@ -99,7 +99,7 @@ internal sealed class VentureMarket
         (Get(world,piece.Id) is not {} price || price.Checked>now || now-price.Checked>TimeSpan.FromMinutes(15));
 
     internal bool Within(uint world,uint item,int limit,DateTimeOffset now)=>
-        Get(world,item) is {} q && VentureSupplyPolicy.PriceAllowed(limit,q.Median,q.Asking,q.Sales,now-q.Checked);
+        Get(world,item) is {CheaperHq:false} q && VentureSupplyPolicy.PriceAllowed(limit,q.Median,q.Asking,q.Sales,now-q.Checked);
 
     internal bool Above(uint world,uint item,int limit,DateTimeOffset now)=>
         limit>0 && Get(world,item) is {} q && q.Checked<=now && now-q.Checked<=TimeSpan.FromMinutes(15)
@@ -110,7 +110,8 @@ internal sealed class VentureMarket
         if(limit<=0)return "Marketable · protected";
         if(Get(world,item) is not {} quote || quote.Checked>now || now-quote.Checked>TimeSpan.FromMinutes(15))
             return "Home market price unverified";
-        if(VentureSupplyPolicy.PriceAllowed(limit,quote.Median,quote.Asking,quote.Sales,now-quote.Checked))return "";
+        if(VentureSupplyPolicy.PriceAllowed(limit,quote.Median,quote.Asking,quote.Sales,now-quote.Checked))
+            return quote.CheaperHq?$"Home HQ cheaper than NQ · {quote.HqAsking:N0} gil · compare at bell":"";
         if(Above(world,item,limit,now))return "Above market ceiling";
         return MissingQuote(quote);
     }
