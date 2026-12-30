@@ -5,6 +5,7 @@ namespace EquinoxCompanion;
 public sealed record VentureCreditBudget
 {
     public long Balance {get;init;}=-1;
+    public FcBalanceSource Source {get;init;}
     public long SavedAt {get;init;}
     public long Since {get;init;}
     public int Price {get;init;}=100;

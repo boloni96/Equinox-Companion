@@ -625,7 +625,11 @@ public sealed partial class Plugin
             }
             if(run.Stage==VStage.Gear || run.Gear.Moving!=null){StopVentures("Gear action timed out · check the last action before retrying",true);return;}
             if(run.Stage==VStage.Wardrobe){StopVentures("Storage time limit · "+ventureStatus+" · remaining gear kept",true);return;}
-            if(run.Stage==VStage.Posting){StopVentures("Listing unconfirmed · "+ventureStatus+" · inspect Seller and your items before retrying.",true,recoverBell:true);return;}
+            if(run.Stage==VStage.Posting)
+            {
+                var message=run.Posting?.Phase==PostPhase.Open?"Sale editor unavailable · no listing submitted · ":"Listing unconfirmed · ";
+                StopVentures(message+ventureStatus+" · inspect Seller and your items before retrying.",true,recoverBell:true);return;
+            }
             if(run.Stage==VStage.Supplies){StopVentures("Supply timeout · "+ventureStatus+" · inspect the game window before restarting.",true);return;}
             if(run.Stage is VStage.Walk or VStage.Open && run.Location<2 && !run.Request.AtBell){NextBell("Bell could not be reached");return;}
             if(run.Stage==VStage.Saddle){EndVenturePacking(run,now);return;}

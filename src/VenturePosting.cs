@@ -29,6 +29,7 @@ public sealed partial class Plugin
         public VentureRewardPolicy.LookupFailure? Failure;
         public VentureRewardPolicy.ReferenceUse RequestedUse;
         public bool Retried;
+        public readonly VentureEditorOpen Opening=new();
         public DateTimeOffset Retry,Opened,Requested;
         public VentureMarket.BellPrice? DeliveryPrice;
         public Task<MarketResult>? Search;
@@ -413,6 +414,8 @@ public sealed partial class Plugin
             }
             if(v.DeliveryPrice?.Reference!=null && v.Piece is {} held && !run.BellPrices.ContainsKey(held.Receipt!))
                 LogResult($"Kept {SearchItemName(held.Id)} · reward, price or delivery permission changed");
+            // The editor can disappear before the retainer accepts a new slot.
+            v.Retry=now.AddMilliseconds(1100);
             v.Queue.Dequeue();
             v.Piece=null;
             Step(PostPhase.Stock);return;
@@ -451,14 +454,45 @@ public sealed partial class Plugin
             if(!VentureListingSlotReady(piece)){Skip("gear slot changed before comparison");return;}
             sellerComparison.Clear();
             v.Opened=now;
+            v.Opening.Start(now);
             Step(PostPhase.Open);
+            ventureStatus=$"{run.Target.Name} · Opening sale editor · {v.Retainer.Name} · {SearchItemName(piece.Id)}";
             AgentRetainer.Instance()->OpenRetainerSell((InventoryType)piece.Bag,(ushort)piece.Slot);
             return;
         }
         var edit=(AddonRetainerSell*)SellerAddon("RetainerSell");
         if(v.Phase==PostPhase.Open)
         {
-            if(edit==null || edit->Quantity==null || edit->AskingPrice==null)return;
+            if(edit==null)
+            {
+                // An error while asking for an editor is not a sale receipt.
+                // Never resubmit a listing or release this drop's GC hold.
+                if(v.Editor!=0 || now-v.Opened<TimeSpan.FromSeconds(2) ||
+                    VisibleFollowAddon("RetainerSell") || VisibleFollowAddon("ItemSearchResult") ||
+                    VisibleFollowAddon("ItemSearchHistory") || VisibleFollowAddon("SelectYesno") ||
+                    VisibleFollowAddon("SelectOk") || !VentureInventorySettled())return;
+                var agent=AgentRetainer.Instance();
+                bool unchanged=agent!=null && CurrentRetainerIdentity()==id && ReadyToList(id) &&
+                    Client.TerritoryType==run.Territory && CurrentSharedCharacter()?.Id==cid &&
+                    ReadSellerStock(id) is {} stock && VentureRewardPolicy.SameStock(v.Stock,stock) &&
+                    VentureListingSlotReady(piece) && StillEligible();
+                switch(v.Opening.Check(now,false,unchanged))
+                {
+                    case EditorOpenAction.Retry:
+                        VentureNote(run.Target.Name,$"Retrying editor once · {SearchItemName(piece.Id)} · {v.Retainer.Name}");
+                        sellerComparison.Clear();
+                        v.Opened=now;
+                        Step(PostPhase.Open);
+                        agent->OpenRetainerSell((InventoryType)piece.Bag,(ushort)piece.Slot);
+                        break;
+                    case EditorOpenAction.Keep:
+                        Skip("sale editor did not open twice · no listing submitted");
+                        v.Retry=now.AddSeconds(1);
+                        break;
+                }
+                return;
+            }
+            if(edit->Quantity==null || edit->AskingPrice==null)return;
             if(!SameRewardEditor(v,piece,null)){StopVentures("Seller opened another item. Check the editor.",true);return;}
             v.Editor=((AtkUnitBase*)edit)->Id;
             v.Initial=edit->AskingPrice->Value;

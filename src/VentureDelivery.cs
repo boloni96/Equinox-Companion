@@ -248,14 +248,14 @@ public sealed partial class Plugin
             if(inSet)continue;
             var slot=InventoryManager.Instance()->GetInventoryContainer((InventoryType)bag)->GetInventorySlot(index);
             slot=RewardSlot(slot,bag,index);
-            bool sellable=stamp!=null && !item.IsUntradable;
+            bool listedCategory=!item.IsUntradable && item.ItemSearchCategory.RowId!=0;
             bool hq=stamp==null && slot!=null && (slot->Flags&InventoryItem.ItemFlags.HighQuality)!=0;
             string common=sets==null?"Gear sets unavailable":
                 protection.DeliveryExclusion(id,OrganizeCategory(id),listing:!item.IsUntradable) is {} exclusion?exclusion:
                 counts[id]!=1 && (stamp==null || group==null)?"Unverified duplicate copies":
                 item.IsCollectable?"Collectible":
                 slot==null || slot->ItemId!=id?"Inventory slot or item changed":"";
-            bool postable=stamp==null && !item.IsUntradable && !relic && common=="" &&
+            bool postable=stamp==null && listedCategory && !relic && common=="" &&
                 PlainPiece(slot,hq) && slot->Condition>=30000;
             string reason=common!=""?common:
                 stamp==null && config.Seller.MinimumPrices.ContainsKey(id)?"Seller minimum price":
@@ -283,14 +283,17 @@ public sealed partial class Plugin
             // even if first-copy storage is off or this appearance is already saved.
             if(relic)reason="Protected · "+(RelicGearPolicy.Series(id)??"purple gear");
             bool deliveryRarity=item.Rarity is 2 or 3;
-            bool market=reason=="" && !item.IsUntradable && (deliveryRarity || sellable);
-            if(market && !(deliveryRarity && stamp!=null && evidence!=null && evidence.TryGetValue(stamp,out var proof) &&
+            // Sale checks also cover basic gear. Do not let a missing quote
+            // obscure the fact that the officer cannot take it at any price.
+            bool market=reason=="" && listedCategory && (deliveryRarity || stamp!=null);
+            if(reason=="" && !deliveryRarity)reason="Rarity · no Expert Delivery";
+            if(reason=="" && !item.IsUntradable && !listedCategory)reason="Missing market category · kept";
+            if(reason=="" && market && !(stamp!=null && evidence!=null && evidence.TryGetValue(stamp,out var proof) &&
                 ventureMarket.AllowsReference(proof,Player.ContentId,Player.HomeWorld.RowId,stamp,cfg,config.Seller,time)))
                 reason=ventureMarket.Block(Player.HomeWorld.RowId,id,cfg.SaleLimit,time);
-            if(reason=="" && !deliveryRarity)reason="Rarity · no Expert Delivery";
             if(reason=="" && config.Seller.MinimumPrices.ContainsKey(id))reason="Seller minimum price";
             bool relink=stamp==null && !relic && common=="" && PlainPiece(slot) && slot->Condition>=30000;
-            pieces.Add(new(id,bag,index,reason,stamp,!item.IsUntradable){Rarity=item.Rarity,PriceCandidate=market,StoreReward=store,OtherStorage=other,OtherHq=hq,OtherPostable=postable,
+            pieces.Add(new(id,bag,index,reason,stamp,listedCategory){Rarity=item.Rarity,PriceCandidate=market,StoreReward=store,OtherStorage=other,OtherHq=hq,OtherPostable=postable,
                 VerifiedLocations=group?.Locations,Relinkable=relink,RelinkCrafter=relink?slot->CrafterContentId:0});
         }
         return pieces;

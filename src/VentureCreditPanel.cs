@@ -38,7 +38,7 @@ public sealed partial class Plugin
 
     private VentureCreditBook? creditBook;
     private string creditCompany="",creditCharacter="";
-    private int creditInput,creditQuick,creditEligible;
+    private int creditQuick,creditEligible;
     private long creditRefresh,creditPotential;
     private VentureCreditSample creditSample;
     private (int Gear,long Credits,int Unknown) creditToday,creditWeek,creditMonth;
@@ -51,7 +51,6 @@ public sealed partial class Plugin
             creditCompany=fc;
             creditCharacter=c.Id;
             creditBook=book;
-            creditInput=(int)Math.Clamp(book.Budgets.GetValueOrDefault(fc)?.Balance??0,0,int.MaxValue);
             creditRefresh=0;
         }
         if(now<creditRefresh)return;
@@ -106,19 +105,18 @@ public sealed partial class Plugin
             var book=VS.Credits;
             var saved=book.Budgets.GetValueOrDefault(fc)??new VentureCreditBudget();
             var b=saved;
-            ImGui.SetNextItemWidth(155);
-            ImGui.InputInt("FC balance",ref creditInput,0,0);
-            creditInput=Math.Max(0,creditInput);
-            SameLineIfFits(ButtonWidth("Set balance"));
-            if(ImGui.Button("Set balance"))b=b with{Balance=creditInput,SavedAt=now,Since=0};
-            MarketHelp("Enter the current balance from the Free Company window. Setting it again resets the starting point and keeps delivery history.");
             long funds=b.Balance<0?-1:b.Balance+b.Since;
-            if(funds>=0)
+            if(funds<0)ImGui.TextWrapped("Balance unknown · Open Free Company or the FC credit shop to read it automatically.");
+            else
             {
-                ImGui.TextWrapped($"~{funds:N0} FC credits · {Credit.Tanks(funds,b.Price):N0} tanks before spending");
-                ImGui.TextDisabled($"Set {DateTimeOffset.FromUnixTimeSeconds(b.SavedAt).ToLocalTime():dd MMM HH:mm} · +~{b.Since:N0} from this FC's deliveries on this client");
-                ImGui.TextWrapped("Update the balance after purchases. Other credit sources and spending are not tracked.");
+                var source=b.Source switch {FcBalanceSource.Company=>"Free Company",FcBalanceSource.Shop=>"FC credit shop",_=>"Previous manual entry"};
+                var stamp=b.SavedAt>0?DateTimeOffset.FromUnixTimeSeconds(b.SavedAt).ToLocalTime().ToString("dd MMM HH:mm"):"";
+                ImGui.TextWrapped($"FC balance · {b.Balance:N0} credits · {source} · {stamp}");
+                if(b.Since>0)ImGui.TextWrapped($"~{funds:N0} available with ~{b.Since:N0} from later hand-ins");
+                ImGui.TextWrapped($"{Credit.Tanks(funds,b.Price):N0} tanks before spending");
             }
+            DrawFcBalanceRefresh();
+            MarketHelp("The forecast uses the last balance read for this FC plus estimated credits from later confirmed deliveries on this client. Open Free Company again to include purchases and other members' activity.");
 
             int scope=Math.Clamp(b.Scope,0,2);
             VentureCombo("Tank demand",ref scope,["This FC","All tracked FCs","Custom tanks / day"],180);

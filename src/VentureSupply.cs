@@ -72,7 +72,7 @@ public sealed partial class Plugin
         string cid=c.Id;
         var cfg=SupplyFor(cid);
         var funds=SupplyFunds();
-        var preview=SupplyPreview(cid);
+        var preview=SupplyPreview(cid,delivery:ventureRun);
         return new{character=c.Name,custom=VS.Custom.ContainsKey(cid),permissions=cfg,
             seals=funds.Balance,rank=funds.Rank,tokens=VentureTokens(),today=SupplyToday(cid),
             quickHelperSample7Days=VS.QuickSample(cid,SupplyNow),
@@ -83,6 +83,8 @@ public sealed partial class Plugin
             starterMove=VS.PendingStarters.GetValueOrDefault(cid),receipt=receiptReasons.GetValueOrDefault(cid),
             retry=supplyRetry.GetValueOrDefault(cid),emptyCheck=supplyEmpty.Contains(cid),
             candidates=preview.Count(p=>p.Automatic),
+            clearedAtBell=preview.Where(p=>p.Automatic).Select(p=>new{item=p.Id,p.Bag,p.Slot,via=ActiveGcPrice(cid,p,cfg)})
+                .Where(p=>p.via!=null).ToArray(),
             blocks=preview.Where(p=>p.Block!="").GroupBy(p=>p.Block).ToDictionary(g=>g.Key,g=>g.Count()),
             pendingRewards=VS.Loot.GetValueOrDefault(cid)?.Count(s=>!s.Retired)??0,
             bagHistoryThrough=VS.RewardBagHistoryThrough.GetValueOrDefault(cid),

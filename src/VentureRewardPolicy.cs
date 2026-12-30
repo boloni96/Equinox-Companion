@@ -238,7 +238,15 @@ internal static class VentureRewardPolicy
             result.Offers.Any(x=>x.Quantity==0 || x.Price is <=0 or >SellerPricing.MaxPrice))return ReferenceUse.None;
         else
         {
-            if(UseHqAsk(result.Offers,hq))return ReferenceUse.None;
+            if(UseHqAsk(result.Offers,hq))
+            {
+                // A cheap HQ listing cannot value an NQ turn-in. During cleanup
+                // look for an independent NQ single, with no permission to list.
+                return checkForDelivery && result.HistoryComplete && calculated==null &&
+                    result.Offers.Any(x=>x.Hq && !x.Mannequin && x.Materia=="" && x.Quantity==1 && x.Price<=ceiling) &&
+                    VentureMarket.RecentSales(result,now).Median<=ceiling
+                    ?ReferenceUse.Information:ReferenceUse.None;
+            }
             var comparable=result.Offers.Where(x=>(x.Hq==hq || outfit && rules.CombineLevelOneOutfitQuality) && !x.Mannequin).ToArray();
             if(comparable.Any(x=>!SellerMateria.Known(x.Materia)))return ReferenceUse.None;
             if(comparable.Any(x=>x.Materia==""))

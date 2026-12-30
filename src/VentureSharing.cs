@@ -102,6 +102,7 @@ public sealed partial class Plugin
         if(key!=ventureScope)
         {
             StopVentures(ventureScope.Length==0?"":"Pairing changed.",true);
+            fcBalance=new();
             ventureScope=key;
             ventureBook=new();
             ventureReadCache.Clear();
@@ -134,6 +135,7 @@ public sealed partial class Plugin
             ScanVenturePlans();
         }
         if(key.Length==0)return;
+        TickFcBalance(now);
         if(ventureImport is { IsCompleted:true } import)
         {
             ventureImport=null;

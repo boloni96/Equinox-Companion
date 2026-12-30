@@ -22,6 +22,9 @@ public sealed partial class Plugin
            itemTrade.Offer.Length>0 && CollectionPolicy.SpaceMessage(message.Trim(),itemTrade.Sending))
             collectionSpaceFailure=new(trade,itemTrade.Trades,DateTimeOffset.UtcNow);
         ObserveBellMessage(message);
+        if(ventureRun is {Stage:VStage.Posting,Posting:{Phase:PostPhase.Open,Piece:not null,Editor:0} post} run &&
+            Player.IsLoaded && Player.ContentId==run.Owner)
+            post.Opening.Reject(message,DateTimeOffset.UtcNow);
         if (workshopRunning && workshopQueueRun && workshopStage == WorkshopStage.MenuTransition)
             workshopContributionRetry.Observe(message, DateTimeOffset.UtcNow);
         if (fleetRun is { RepairWindowOwned: true, Step: FleetStep.Repair or FleetStep.RepairPrompt or FleetStep.RepairReceipt } repair

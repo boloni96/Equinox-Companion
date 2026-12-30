@@ -833,6 +833,24 @@ public sealed partial class Plugin
         supplySelection.RemoveWhere(p=>!CanSelectDelivery(p) || !supplyView.Contains(p));
         if(otherStorage.Count>0)otherStorage.IntersectWith(supplyView.Where(p=>p.CanStoreOther).Select(StorageKey));
     }
+    // Annotate the active cleanup without authorizing a future manual batch.
+    private string? ActiveGcPrice(string cid,SupplyPiece piece,SupplySettings cfg)
+    {
+        if(!piece.Verified || !piece.PriceCandidate || piece.Rarity is not (2 or 3) ||
+            ventureRun is not {} run || run.Target.Id!=cid || run.Owner!=Player.ContentId ||
+            Player.HomeWorld.RowId!=Player.CurrentWorld.RowId || !CanUseWorldPrice(run,cfg) ||
+            run.SaleHolds.Contains(piece.Receipt!) || !run.BellPrices.TryGetValue(piece.Receipt!,out var price))return null;
+        var now=DateTimeOffset.UtcNow;
+        uint home=Player.HomeWorld.RowId;
+        if(!price.Matches(run.Owner,home,piece,now))return null;
+        if(price.Reference is {} reference && ventureMarket.AllowsReference(price,run.Owner,home,piece.Receipt!,cfg,config.Seller,now))
+            return $"Check at GC this run · {reference.Listing.World} · {reference.Listing.Price:N0} gil";
+        if(price.Quote is {} quote && ReferenceEquals(quote,ventureMarket.Get(home,piece.Id)) &&
+            ventureMarket.Within(home,piece.Id,cfg.SaleLimit,now))
+            return $"Check at GC this run · home listing {quote.Asking:N0} gil";
+        return null;
+    }
+
     private void DrawExpertDelivery(SharedPerson person,SharedCharacter c)
     {
         var cfg=SupplyFor(c.Id);
@@ -1003,14 +1021,17 @@ public sealed partial class Plugin
             ImGui.PushTextWrapPos(0);
             string status=other?(p.OtherHq?"HQ":"NQ")+" · "+(p.OtherTradable?(OtherCanList(p)?"May post":"Price only"):"Untradable")+" · GC · ":"";
             string block=p.Block=="" && blockedCopyDeliveries.Contains(p.Id)?"GC needs every copy to qualify":p.Block;
-            ImGui.TextColored(block==""?SupplyGreen:SupplyYellow,SearchItemName(p.Id)+" · "+status+(block==""?"Check at GC":block));
+            string? approved=ActiveGcPrice(c.Id,p,cfg);
+            ImGui.TextColored(approved!=null?SupplyBlue:block==""?SupplyGreen:SupplyYellow,
+                SearchItemName(p.Id)+" · "+status+(approved??(block==""?"Check at GC":block)));
             ImGui.PopTextWrapPos();
             var price=ventureMarket.Get(Player.HomeWorld.RowId,p.Id);
             MarketHelp((p.Bag>3?"Armoury Chest":$"Bag {p.Bag+1}")+$" · slot {p.Slot+1} · item {p.Id}"+
                 (price==null?"":$" · checked {price.Checked.ToLocalTime():HH:mm}"));
             if(p.Market && price!=null && (!other || p.PriceCandidate)){
                 string ask=price.Asking is long gil?$"{gil:N0}":"—";
-                ImGui.TextDisabled($"Home market · median {price.Median:N0} · lowest {ask} gil · {price.Sales} sales");
+                string median=price.Sales>0 && price.Median>0?$"{price.Median:N0}":"—";
+                ImGui.TextDisabled($"Home market · NQ median {median} · lowest {ask} gil · {price.Sales} sales");
             }
             if(other)
             {

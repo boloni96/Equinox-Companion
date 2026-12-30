@@ -54,7 +54,8 @@ public sealed partial class Plugin
         };
         bool referencesOnly=false;
         IEnumerable<SupplyPiece> Preview()=>SupplyPreview(cid,delivery:run).Where(p=>
-            (!referencesOnly || p.Automatic && run.BellPrices.GetValueOrDefault(p.Receipt!)?.Reference!=null) &&
+            (!referencesOnly || p.Automatic && run.BellPrices.TryGetValue(p.Receipt!,out var proof) &&
+                proof.Matches(run.Owner,Player.HomeWorld.RowId,p,now)) &&
             (!cleanup || VentureRewardPolicy.InRun(p,run.Request.Batch)) &&
             (!cleanup || !after || VentureRewardPolicy.AfterListing(p,run.CleanupApproved,run.BellPrices)) &&
             (p.Receipt==null || !run.SaleHolds.Contains(p.Receipt)));
@@ -87,7 +88,7 @@ public sealed partial class Plugin
         // freed up space or there are enough seals to buy Ventures. Do not
         // extend that exception to any other gear or wake an idle character.
         referencesOnly=auto && !tight && !needsSeals && run.PendingDelivery && CanUseWorldPrice(run,cfg) &&
-            run.BellPrices.Values.Any(x=>x.Reference!=null);
+            run.BellPrices.Count>0;
         if(auto && !low && !tight && !referencesOnly)return false;
         bool mayDeliver=cfg.Deliver && rank>=6 && max>0 && balance>=0 && balance<=max && (mode==SupplyAction.Delivery || cleanup ||
             tight || needsSeals || referencesOnly);

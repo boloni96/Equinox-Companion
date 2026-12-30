@@ -111,7 +111,15 @@ internal sealed class VentureMarket
         if(Get(world,item) is not {} quote || quote.Checked>now || now-quote.Checked>TimeSpan.FromMinutes(15))
             return "Home market price unverified";
         if(VentureSupplyPolicy.PriceAllowed(limit,quote.Median,quote.Asking,quote.Sales,now-quote.Checked))return "";
-        return Above(world,item,limit,now)?"Above market ceiling":"Insufficient home market data";
+        if(Above(world,item,limit,now))return "Above market ceiling";
+        return MissingQuote(quote);
+    }
+
+    internal static string MissingQuote(MarketSearch.LootPrices quote)
+    {
+        bool missingAsk=quote.Asking is not >0;
+        if(quote.Sales<3)return $"Home market · {quote.Sales}/3 NQ sales"+(missingAsk?" · no NQ listing":"");
+        return missingAsk?"Home market · no NQ listing":"Home market · no verified median";
     }
 
     internal static SupplyPiece[] Candidates(IEnumerable<SupplyPiece> pieces,int limit,SupplyPiece[]? selected)=>
