@@ -27,15 +27,42 @@ public sealed class SellerTrace
 
 public sealed class SellerBellSession
 {
-    private bool observed;
+    private bool observed,attached,manualReopen;
     private DateTimeOffset? absentSince;
-    public bool Observe(bool atBell,DateTimeOffset now)
+    // The toolbar can disappear before the first poll, between retainers,
+    // or during the one-second exit check. Don't switch to a floating
+    // window until the end of a docked visit has been confirmed.
+    public void ListOpened(bool dock)
     {
+        observed=true;
+        absentSince=null;
+        attached=dock;
+        manualReopen=false;
+    }
+    public void OpenManually(bool atBell)
+    {
+        attached=false;
+        manualReopen=observed && !atBell;
+    }
+    public void Dock()
+    {
+        if(!attached)ListOpened(true);
+    }
+    public bool ShowFloating(bool dockVisible,bool organizerEnabled)=>
+        !dockVisible && !(organizerEnabled && attached);
+
+    public bool Observe(bool atBell,DateTimeOffset now)=>Observe(atBell,now,true,out _);
+    public bool Observe(bool atBell,DateTimeOffset now,bool closeAtBell,out bool closeWindow)
+    {
+        closeWindow=false;
         if(atBell){observed=true;absentSince=null;return false;}
         if(!observed)return false;
         absentSince??=now;
         if(now-absentSince.Value<TimeSpan.FromSeconds(1))return false;
-        observed=false;absentSince=null;return true;
+        closeWindow=closeAtBell && !manualReopen;
+        observed=attached=manualReopen=false;
+        absentSince=null;
+        return true;
     }
 }
 

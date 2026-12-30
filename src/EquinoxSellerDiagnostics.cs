@@ -50,13 +50,17 @@ public sealed partial class Plugin
             proxy==null?0:proxy->SearchItemId,proxy!=null&&proxy->WaitingForListings,proxy==null?-1:(int)proxy->ListingCount,
             button==null||button->OwnerNode==null?0:button->OwnerNode->NodeId,button!=null&&button->IsEnabled,SellerButtonEvents(button),sellerComparison.Expected,sellerComparison.Error,sellerRun.State.ToString(),manualEditor!=null);
     }
+    // The game also sets OccupiedSummoningBell while using the FC chest.
+    private unsafe bool SellerAtBell()=>Player.IsLoaded && SellerAddon("FreeCompanyChest")==null &&
+            (Conditions[ConditionFlag.OccupiedSummoningBell]||SellerAddon("RetainerList")!=null||
+             SellerAddon("RetainerSellList")!=null||SellerAddon("RetainerSell")!=null);
     private unsafe void ObserveSellerDiagnostics(DateTimeOffset now)
     {
-        var atBell=Conditions[ConditionFlag.OccupiedSummoningBell]||SellerAddon("RetainerList")!=null||SellerAddon("RetainerSellList")!=null||SellerAddon("RetainerSell")!=null;
-        if(sellerBellSession.Observe(atBell,now)){
+        var atBell=SellerAtBell();
+        if(sellerBellSession.Observe(atBell,now,config.Seller.CloseAtBell,out var closeWindow)){
             if(sellerRun.Running)sellerRun.Stop("Stopped: summoning bell closed.");
-            if(config.Seller.CloseAtBell){sellerWindow.IsOpen=false;minimizedLaunchers.Remove("Equinox Seller");}
-            TraceSeller("Bell","Closed",new {sellerClosed=config.Seller.CloseAtBell});
+            if(closeWindow){sellerWindow.IsOpen=false;minimizedLaunchers.Remove("Equinox Seller");}
+            TraceSeller("Bell","Closed",new {sellerClosed=closeWindow});
         }
         var state=sellerRun.State+" · "+sellerRun.Status;
         if(state!=sellerLastRunState){sellerLastRunState=state;TraceSeller("Run",state);}

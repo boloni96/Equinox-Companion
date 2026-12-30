@@ -51,7 +51,7 @@ public sealed partial class Plugin
     private sealed class EquinoxSellerWindow(Plugin p):Window("Equinox Seller###EquinoxSeller")
     {
         // Keep the user's open/closed state and floating geometry intact during a bell visit.
-        public override bool DrawConditions()=>!p.DockBellSeller;
+        public override bool DrawConditions()=>p.sellerBellSession.ShowFloating(p.DockBellSeller,p.config.EnableRetriever);
         public override void OnOpen()=>p.MeasureWindow(WindowName,OnOpenMeasured,"OnOpen");
         private void OnOpenMeasured(){Size??=new(440,230);SizeCondition=ImGuiCond.FirstUseEver;SizeConstraints=new(){MinimumSize=new(330,180),MaximumSize=new(float.MaxValue)};RespectCloseHotkey=false;AllowPinning=true;AllowClickthrough=true;}
         public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent);
@@ -69,7 +69,13 @@ public sealed partial class Plugin
     }
     private void DisposeMarketWindows(){voyageClient.Dispose();DisposeMarketHistorySync();if(eqMarketCommand)Commands.RemoveHandler("/eqmarket");if(eqSellerCommand)Commands.RemoveHandler("/eqseller");}
     private void OpenEquinoxMarket(){if(!RequireOptionalTool("Equinox Market"))return;equinoxMarketWindow.IsOpen=true;minimizedLaunchers.Remove("Equinox Market");}
-    private void OpenEquinoxSeller(){if(!RequireOptionalTool("Equinox Seller"))return;sellerWindow.IsOpen=true;minimizedLaunchers.Remove("Equinox Seller");}
+    private void OpenEquinoxSeller()
+    {
+        if(!RequireOptionalTool("Equinox Seller"))return;
+        if(!DockBellSeller)sellerBellSession.OpenManually(SellerAtBell());
+        ShowSellerWindow();
+    }
+    private void ShowSellerWindow(){sellerWindow.IsOpen=true;minimizedLaunchers.Remove("Equinox Seller");}
     private static Vector4 SellerColor(SellerStatus status)=>status switch {SellerStatus.Update=>new(1,.35f,.35f,1),SellerStatus.Competitive=>new(.35f,.85f,.50f,1),SellerStatus.Checking=>new(.4f,.75f,1,1),SellerStatus.History or SellerStatus.Skipped=>new(1,.75f,.35f,1),_=>new(.85f,.7f,.4f,1)};
     private SellerDecision ReviewFor(ulong retainer,int slot)
     {
@@ -102,6 +108,7 @@ public sealed partial class Plugin
     private float bellSellerHeight;
     private void DrawBellSeller()
     {
+        sellerBellSession.Dock();
         var viewport=ImGui.GetMainViewport();
         var min=viewport.Pos;
         var max=min+viewport.Size;

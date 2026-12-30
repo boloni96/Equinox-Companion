@@ -161,7 +161,9 @@ public sealed partial class Plugin
     {
         marketPollAt=DateTimeOffset.UtcNow;
         TraceSeller("Bell","Retainer list opened");
-        if(config.Seller.Enabled && config.Seller.OpenAtBell && !sellerRun.Running)OpenEquinoxSeller();
+        if(!config.Seller.Enabled)return;
+        sellerBellSession.ListOpened(config.EnableRetriever);
+        if(config.Seller.OpenAtBell && !sellerRun.Running && RequireOptionalTool("Equinox Seller"))ShowSellerWindow();
     }
     private void SellerListOpened(AddonEvent e,AddonArgs args){sellerInventoryRetainer=0;marketPollAt=DateTimeOffset.UtcNow.AddMilliseconds(300);}
     private void SellerEditorOpened(AddonEvent e,AddonArgs args)=>BeginManualSeller();

@@ -69,8 +69,44 @@ static class MarketFixTests
         check("retainer transition does not close Seller",!bell.Observe(false,now.AddMilliseconds(100))&&!bell.Observe(true,now.AddMilliseconds(700)));
         check("bell departure waits for settled state",!bell.Observe(false,now.AddSeconds(1))&&bell.Observe(false,now.AddSeconds(3)));
         check("bell departure closes only once",!bell.Observe(false,now.AddSeconds(5)));
+        CheckSellerDock(check,now);
         check("selling count has labels",SellerLabels.Selling(13,6,true)=="13 selling · 6 updates");
         check("unknown data is explicit not question mark",SellerLabels.Selling(13,0,true)=="13 selling · uncertain");
+    }
+
+    private static void CheckSellerDock(Action<string,bool> check,DateTimeOffset now)
+    {
+        var bell=new SellerBellSession();
+        check("Seller 1019 manual opening away from bell",bell.ShowFloating(false,true));
+        bell.ListOpened(true);
+        check("Seller 1019 no flash before toolbar appears",!bell.ShowFloating(false,true));
+        bell.Dock();
+        check("Seller 1019 dock and floating window are exclusive",!bell.ShowFloating(true,true));
+        check("Seller 1019 hide immediately before first absent poll",!bell.ShowFloating(false,true));
+        check("Seller 1019 short visit waits without floating",
+            !bell.Observe(false,now,true,out var close) && !close && !bell.ShowFloating(false,true));
+        bell.ListOpened(true);
+        check("Seller 1019 changing retainers cancels exit",
+            !bell.Observe(false,now.AddSeconds(2),true,out close) && !close && !bell.ShowFloating(false,true));
+        check("Seller 1019 settled departure closes window",
+            bell.Observe(false,now.AddSeconds(3),true,out close) && close && bell.ShowFloating(false,true));
+        bell.ListOpened(true);
+        bell.Observe(false,now);
+        check("Seller 1019 keep-open preference waits for confirmed exit",
+            !bell.ShowFloating(false,true) && bell.Observe(false,now.AddSeconds(1),false,out close) &&
+            !close && bell.ShowFloating(false,true));
+        bell.ListOpened(false);
+        check("Seller 1019 standalone at bell without Organizer",bell.ShowFloating(false,false));
+        bell.OpenManually(true);
+        bell.Observe(false,now);
+        check("Seller 1019 manual at bell honors close preference",bell.Observe(false,now.AddSeconds(1),true,out close) && close);
+        bell.ListOpened(true);
+        bell.OpenManually(false);
+        bell.Observe(false,now);
+        check("Seller 1019 explicit reopen survives previous bell exit",
+            bell.ShowFloating(false,true) && bell.Observe(false,now.AddSeconds(1),true,out close) && !close);
+        bell.Dock();
+        check("Seller 1019 manually docked window stays hidden on exit",!bell.ShowFloating(false,true));
     }
 
     private sealed class MultiStackPort : ISellerPort
