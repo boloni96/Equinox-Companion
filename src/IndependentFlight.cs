@@ -357,7 +357,7 @@ public sealed partial class Plugin
             checkedFlightStart=self.Position;
             checkedFlightEnd=flightTarget;
             checkedFlightAt=now;
-            if(!TryMovementInput(ActivateFlightInput)){flightProgressAt=now;return;}
+            if(!TryMovementInput(ActivateFlightInput,flight:true)){flightProgressAt=now;return;}
             flightLease.Arm(DateTimeOffset.UtcNow);independentMoving=independentPositionChanged=true;
         }catch(CollisionGeometryLoadingException){
             flightLease.Revoke();independentMoving=false;flightProgressAt=now;

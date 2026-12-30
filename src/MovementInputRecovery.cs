@@ -1,39 +1,43 @@
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private DateTimeOffset movementRetryAt;
-    private bool movementRetryPending;
-    private const string MovementUnavailable = "Windows could not allocate movement input. Close unused applications and restart this game client if it persists.";
-    private bool TryMovementInput(Action activate)
+    private readonly MovementRetry groundMovementRetry=new(),flightMovementRetry=new();
+    private sealed class MovementInputUnavailable(Exception inner):InvalidOperationException(
+        "Movement input could not start after three attempts. Restart this game client if it persists.",inner) { }
+    private bool MovementInputWaiting(MovementRetry retry,DateTimeOffset now)
     {
-        var now=DateTimeOffset.UtcNow;
-        if(now<movementRetryAt){
-            if(movementRetryPending)return false;
-            throw new InvalidOperationException(MovementUnavailable);
-        }
+        int seconds=retry.WaitSeconds(now);
+        if(seconds==0)return false;
+        independentLease.Revoke();
+        flightLease.Revoke();
+        independentMoving=false;
+        if(retry==groundMovementRetry){
+            independentProgressAt=now;
+            independentEntranceForward?.Pause(now);
+        }else flightProgressAt=now;
+        independentInputBlock=independentWalkStatus=$"Movement input unavailable · retrying in {seconds}s";
+        return true;
+    }
+    private bool TryMovementInput(Action activate,bool flight=false)
+    {
+        var retry=flight?flightMovementRetry:groundMovementRetry;
+        if(MovementInputWaiting(retry,DateTimeOffset.UtcNow))return false;
         try{
             activate();
-            movementRetryPending=false;
-            movementRetryAt=default;
-            return true;
         }
-        catch(Exception e) when(e.ToString().Contains("MemoryBuffer",StringComparison.OrdinalIgnoreCase) ||
-                                e.ToString().Contains("VirtualAlloc2",StringComparison.OrdinalIgnoreCase)){
-            independentLease.Revoke();
-            flightLease.Revoke();
-            independentMoving=false;
+        catch(Exception e) when(MovementRetry.IsAllocationFailure(e)){
+            var now=DateTimeOffset.UtcNow;
+            bool again=retry.Failed(now);
+            MovementInputWaiting(retry,now);
             Log.Warning(e,"Movement input allocation failed");
-            errorJournal.Record("movement-allocation",MovementUnavailable,exceptionType:e.GetType().Name);
-            if(!movementRetryPending){
-                movementRetryPending=true;
-                movementRetryAt=now.AddMilliseconds(600);
-                independentWalkStatus="Waiting for movement input · retrying once";
-                return false;
-            }
-            movementRetryPending=false;
-            movementRetryAt=now.AddSeconds(30);
-            throw new InvalidOperationException(MovementUnavailable,e);
+            RecordTravelPrompt("Movement allocation failed",new{run=independentNavigationRun,flight,again,waitSeconds=retry.WaitSeconds(now),error=e.GetType().Name});
+            var failure=new MovementInputUnavailable(e);
+            errorJournal.Record("movement-allocation",again?independentWalkStatus:failure.Message,exceptionType:e.GetType().Name);
+            if(!again)throw failure;
+            return false;
         }
+        retry.Succeeded();
+        return true;
     }
     private void ActivateGroundInput()
     {

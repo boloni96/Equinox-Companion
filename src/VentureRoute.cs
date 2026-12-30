@@ -1005,7 +1005,9 @@ public sealed partial class Plugin
                 IndependentWalk(bell.Position,InteractionLimit(bell),now,allowFlight:false,interactionTarget:bell,useInteractionRegion:true);
             }
             else IndependentWalk(bell.Position,3,now,allowFlight:false,geometryOnly:true,objectRangeArrival:true);
-            ventureStatus=target.Name+" · walking to the Summoning Bell";return;
+            ventureStatus=target.Name+" · walking to the Summoning Bell";
+            if(groundMovementRetry.WaitSeconds(now)>0)ventureStatus+=" · "+independentWalkStatus;
+            return;
         }
         if(run.Walking){StopIndependentWalk("Bell reached");run.Walking=false;}
         if(!bell.IsTargetable)return;

@@ -261,6 +261,9 @@ public sealed partial class Plugin
             StopIndependentWalk("Saved route reached the entrance");
             trip.Door=door;trip.Stage=indoor?5:2;trip.Trail=null;return true;
         }
+        if(MovementInputWaiting(groundMovementRetry,now)){
+            trip.TrailProgress=now;estateTravelStatus=independentWalkStatus;return true;
+        }
         if(now-trip.TrailProgress>TimeSpan.FromSeconds(5))
             throw new InvalidOperationException("Saved house route blocked · check the furniture or record the route again.");
         while(trip.TrailIndex<steps.Length){

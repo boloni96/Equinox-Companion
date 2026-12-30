@@ -623,11 +623,13 @@ public sealed partial class Plugin
                 Vector3.DistanceSquared(Objects.LocalPlayer!.Position,independentGoal)>40*40)
                 throw new WalkingRouteException("Rescue path still pending · checking available flight");
             if(!GameWalkingCollision.Available()){independentWalkStatus="Waiting for collision geometry to load";return;}
-            if(IndependentMovementWindow()||FollowStopTextEntryActive()||Conditions[ConditionFlag.OccupiedInEvent]||Conditions[ConditionFlag.OccupiedInQuestEvent]||HelperInCutscene()||Conditions[ConditionFlag.Casting]){
+            if(GroundPauseReason() is {} pauseReason){
                 independentEntranceForward?.Pause(now);
-                independentWalkStatus="Paused · close the conversation or wait for the cast";independentInputBlock=independentWalkStatus;independentProgressAt=now;return;
+                independentWalkStatus=pauseReason;independentInputBlock=independentWalkStatus;independentProgressAt=now;return;
             }
             var self=Objects.LocalPlayer;if(self==null)return;
+            // No movement was issued. Don't age a forward step or count the wait as a blocked route.
+            if((independentPath!=null||independentEntranceForward!=null)&&MovementInputWaiting(groundMovementRetry,now))return;
             if(independentGameGateBlocked){
                 independentEntranceForward?.Pause(now);
                 if(independentGatePauseSince==default)independentGatePauseSince=now;
@@ -910,7 +912,7 @@ public sealed partial class Plugin
                 visit.BlockedSequence=independentSequence;
                 visit.BlockedWalk=independentNavigationRun;
             }
-            RememberStoppedRoute(reason);
+            if(e is not MovementInputUnavailable)RememberStoppedRoute(reason);
             StopIndependentWalk(reason);
             independentWalkFailure = independentLastWalkFailure = reason;
             Log.Warning(e, "Independent navigation stopped");
@@ -919,6 +921,18 @@ public sealed partial class Plugin
             independentCollision.EndLiveDecision();
             if(!renewed){independentPulseUntil=default;independentLease.Revoke();independentMoving=false;}
         }
+    }
+    private string? GroundPauseReason()
+    {
+        if(VisibleFollowAddon("SystemMenu"))return "Paused · close the system menu";
+        if(VisibleFollowAddon("SelectYesno"))return "Paused · waiting for the confirmation window";
+        if(QuestConversationVisible())return "Paused · close the conversation";
+        if(FollowStopTextEntryActive())return "Paused · waiting for chat or text entry";
+        if(HelperInCutscene())return "Paused · waiting for the cutscene";
+        if(Conditions[ConditionFlag.Casting])return "Paused · waiting for the cast";
+        if(Conditions[ConditionFlag.OccupiedInEvent]||Conditions[ConditionFlag.OccupiedInQuestEvent])
+            return "Paused · waiting for the current interaction";
+        return null;
     }
     private bool IndependentMovementWindow()=>QuestConversationVisible()||VisibleFollowAddon("SelectYesno")||VisibleFollowAddon("SystemMenu");
     private bool IndependentOtherTravelBusy(){try{return LifestreamBusy();}catch{return false;}}

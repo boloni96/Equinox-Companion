@@ -6,6 +6,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private readonly WorkshopSceneReturn workshopSceneReturn=new();
+    private WorkshopProductionScene? workshopProductionScene;
     private bool fleetSceneArmed;
     private bool workshopSceneArmed,workshopEscapeActive,workshopSkipConfirmed;
     private string workshopScene="";
@@ -15,6 +16,7 @@ public sealed partial class Plugin
     {
         if(workshopEscapeActive){workshopEscapeActive=false;EndHelperNativeEscape();}
         workshopSceneReturn.Reset();
+        workshopProductionScene=null;
         fleetSceneArmed=workshopSceneArmed=workshopSkipConfirmed=false;workshopScene="";workshopSkipPulses=0;workshopSkipLastPulse=default;
     }
     private bool FleetDepartureSceneOwned => fleetSceneArmed && fleetRun is { Step: FleetStep.Receipt } run &&
@@ -22,7 +24,17 @@ public sealed partial class Plugin
 
     // A voyage movie can run without a quest scene ID. The dispatch receipt
     // owns this interval until the movie returns or the recorded departure settles.
-    private string WorkshopSceneIdentity() => FleetDepartureSceneOwned ? "submarine departure" : HelperScene();
+    private string WorkshopSceneIdentity()
+    {
+        if(FleetDepartureSceneOwned)return "submarine departure";
+        if(!workshopRunning||!workshopQueueRun||!workshopSceneArmed||workshopStage!=WorkshopStage.MenuTransition||
+            workshopActive==null||!Player.IsLoaded||Player.ContentId!=workshopActive.Character||
+            Player.CurrentWorld.RowId!=workshopActive.World||Conditions[ConditionFlag.BetweenAreas]||
+            Conditions[ConditionFlag.BetweenAreas51])return "";
+        var native=HelperScene();
+        if(native.Length>0||!helperSceneHookFailed)return native;
+        return workshopProductionScene?.Identity(workshopActive,workshopBefore,Client.TerritoryType,DateTimeOffset.UtcNow)??"";
+    }
 
     private void SceneStatus(string message)
     {
@@ -30,7 +42,7 @@ public sealed partial class Plugin
         else workshopStatus = message;
     }
 
-    private bool WorkshopEscapeAllowed(int id)=>HelperNativeSkipPolicy.Escape(
+    private bool WorkshopEscapeAllowed(int id)=>id==3&&HelperNativeSkipPolicy.Escape(
         FleetDepartureSceneOwned || workshopRunning&&workshopQueueRun&&workshopSceneArmed&&workshopActive!=null&&Player.IsLoaded&&Player.ContentId==workshopActive.Character&&Player.CurrentWorld.RowId==workshopActive.World,
         workshopEscapeActive,HelperInCutscene(),workshopScene,WorkshopSceneIdentity(),id,DateTimeOffset.UtcNow,helperNativeEscapeUntil);
     private unsafe bool TickWorkshopCutscene(DateTimeOffset now)
@@ -45,7 +57,9 @@ public sealed partial class Plugin
             if(workshopEscapeActive){workshopEscapeActive=false;EndHelperNativeEscape();}
             if (departure) fleetRun!.Deadline = now.AddSeconds(45); else workshopDeadline=now.AddSeconds(45);
             if(!returned)return true;
-            RecordTravelPrompt(departure ? "Submarine departure scene returned" : "Workshop production scene returned",new{scene=workshopScene,skipped=workshopSkipConfirmed,project=workshopBefore?.ItemId});
+            RecordTravelPrompt(departure ? "Submarine departure scene returned" : "Workshop production scene returned",new{
+                scene=workshopScene,skipped=workshopSkipConfirmed,project=workshopBefore?.ItemId,
+                observerUnavailable=helperSceneHookFailed,attempts=workshopSkipPulses,lastReads=workshopSkipPulses==0?0:helperNativeEscapeReads});
             ResetWorkshopCutscene();
             if(!departure && workshopStage==WorkshopStage.MenuTransition){
                 workshopMenuBefore="";workshopInteraction=default;
@@ -57,7 +71,10 @@ public sealed partial class Plugin
         }
         if (departure) fleetRun!.Deadline = now.AddSeconds(45); else workshopDeadline=now.AddSeconds(45);
         var scene=WorkshopSceneIdentity();if(scene.Length==0)return true;
-        if(workshopScene.Length==0)workshopScene=scene;
+        if(workshopScene.Length==0){
+            workshopScene=scene;
+            if(!departure)RecordTravelPrompt("Workshop production scene detected",new{scene,observerUnavailable=helperSceneHookFailed,project=workshopBefore?.ItemId});
+        }
         if(scene!=workshopScene)return true;
         if(TryHelperSkipMenu(out var menu,out _,out _)){
             if(workshopSkipConfirmed)return true;
@@ -69,14 +86,19 @@ public sealed partial class Plugin
             SceneStatus(departure ? "Skipping submarine departure cutscene" : "Skipping workshop production cutscene");RecordTravelPrompt("Workshop cutscene skipped",new{scene,project=workshopBefore?.ItemId});return true;
         }
         if(workshopSkipConfirmed||!EventCutsceneRetry.Ready(workshopSkipPulses,now,workshopSkipLastPulse)||HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon)||WaitingOnTextEntry(now,ChatWait.WorkshopScene))return true;
+        workshopSkipPulses++;workshopSkipLastPulse=now;helperNativeEscapeReads=0;
         try{
             helperEscapeDownHook??=Interop.HookFromAddress<FollowInputRead>(InputData.MemberFunctionPointers.IsInputIdDown,ReadHelperEscapeDown);
             helperEscapePressedHook??=Interop.HookFromAddress<FollowInputRead>(InputData.MemberFunctionPointers.IsInputIdPressed,ReadHelperEscapePressed);
-            workshopEscapeActive=true;workshopSkipPulses++;workshopSkipLastPulse=now;helperNativeEscapeReads=0;helperNativeEscapeUntil=now.AddMilliseconds(250);
+            workshopEscapeActive=true;helperNativeEscapeUntil=now.AddMilliseconds(250);
             if(!helperEscapeDownHook.IsEnabled)helperEscapeDownHook.Enable();
             if(!helperEscapePressedHook.IsEnabled)helperEscapePressedHook.Enable();
             SceneStatus(departure ? "Opening departure cutscene skip prompt" : "Opening workshop cutscene skip prompt");
-        }catch(Exception e){workshopEscapeActive=false;EndHelperNativeEscape();SceneStatus("Waiting for the cutscene to finish");Log.Debug(e,"Workshop cutscene input");}
+        }catch(Exception e){
+            workshopEscapeActive=false;EndHelperNativeEscape();
+            RecordTravelPrompt("Workshop cutscene input unavailable",new{scene,attempt=workshopSkipPulses,error=e.GetType().Name,allocation=MovementRetry.IsAllocationFailure(e)});
+            SceneStatus("Waiting for the cutscene to finish");Log.Debug(e,"Workshop cutscene input");
+        }
         return true;
     }
 }

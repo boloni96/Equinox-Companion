@@ -8,6 +8,8 @@ public sealed partial class Plugin
     private unsafe delegate void HelperSceneDelegate(EventFramework* framework,NativeObject* obj,EventId eventId,short scene,ulong flags,uint* data,byte count);
     private Hook<HelperSceneDelegate>? helperSceneHook;
     private bool helperSceneHookFailed;
+    private DateTimeOffset retryWorkshopObserverAt;
+    private const string SceneObserverUnavailable="Quest scene observer unavailable; quest replay cannot be verified.";
     private readonly HelperSceneRecoveryGate helperSceneRecovery=new();
     private string helperNativeScene="";
     private readonly HashSet<string> helperNativeScenes=new();
@@ -16,8 +18,17 @@ public sealed partial class Plugin
     {
         var enabled=workshopRunning&&workshopSceneArmed||RecordingQuest||helperPermission.Active&&helperPermission.Quest&&!HelperPaused&&!helperPermission.QuestPaused;
         if(enabled&&helperSceneHook==null&&!helperSceneHookFailed){
-            try{helperSceneHook=Interop.HookFromAddress<HelperSceneDelegate>(EventFramework.MemberFunctionPointers.ProcessEventPlay,ObserveHelperScene);}
-            catch(Exception e){helperSceneHookFailed=true;helperError="Quest scene observer unavailable; quest replay cannot be verified.";Log.Error(e,helperError);}
+            try{
+                helperSceneHook=Interop.HookFromAddress<HelperSceneDelegate>(EventFramework.MemberFunctionPointers.ProcessEventPlay,ObserveHelperScene);
+                if(helperError==SceneObserverUnavailable)helperError="";
+            }
+            catch(Exception e){
+                helperSceneHookFailed=true;helperError=SceneObserverUnavailable;
+                bool allocation=MovementRetry.IsAllocationFailure(e);
+                if(allocation)retryWorkshopObserverAt=DateTimeOffset.UtcNow.AddSeconds(30);
+                RecordTravelPrompt("Scene observer unavailable",new{allocation,error=e.GetType().Name,workshopSceneArmed});
+                Log.Error(e,helperError);
+            }
         }
         if(helperSceneHook!=null){if(enabled&&!helperSceneHook.IsEnabled)helperSceneHook.Enable();else if(!enabled&&helperSceneHook.IsEnabled){helperSceneHook.Disable();ResetHelperNativeScene();}}
     }

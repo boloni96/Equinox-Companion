@@ -383,7 +383,14 @@ public sealed partial class Plugin
                 else workshopContributionRetry.Reset();
                 if(workshopStage!=WorkshopStage.CollectConfirm)WorkshopTransition(WorkshopStage.MenuTransition,"Workshop: "+choices[index],now);
                 if(choices[index].StartsWith("Advance to the next phase of production.",StringComparison.Ordinal)||choices[index].StartsWith("Complete the construction of the ",StringComparison.Ordinal)){
-                    ResetWorkshopCutscene();workshopSceneArmed=true;UpdateHelperSceneHook();
+                    ResetWorkshopCutscene();
+                    workshopProductionScene=WorkshopProductionScene.Arm(workshopActive,workshopBefore,Client.TerritoryType,choices[index],now);
+                    workshopSceneArmed=true;
+                    // Only retry a transient allocation failure before a new, verified station action.
+                    if(workshopProductionScene!=null&&retryWorkshopObserverAt!=default&&now>=retryWorkshopObserverAt){
+                        retryWorkshopObserverAt=default;helperSceneHookFailed=false;
+                    }
+                    UpdateHelperSceneHook();
                 }
                 SelectTravelChoice(menu,index);return;
             }

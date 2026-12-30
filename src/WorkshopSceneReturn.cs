@@ -1,4 +1,53 @@
 namespace EquinoxCompanion;
+
+// When the quest scene observer could not start, a completed workshop phase and
+// the exact station option we just selected can identify this one movie.
+internal sealed class WorkshopProductionScene
+{
+    private readonly WorkshopQueueSave queue;
+    private readonly WorkshopPhase phase;
+    private readonly int completed;
+    private readonly uint territory,world;
+    private readonly ulong character;
+    private readonly string house,identity;
+    private readonly DateTimeOffset selected;
+
+    private WorkshopProductionScene(WorkshopQueueSave q,WorkshopPhase p,uint zone,DateTimeOffset now)
+    {
+        queue=q;phase=p;territory=zone;selected=now;completed=q.Completed;
+        character=q.Character;world=q.World;house=q.House;
+        identity=$"production {p.ItemId} phase {p.Phase+1} project {completed+1}";
+    }
+
+    internal static WorkshopProductionScene? Arm(WorkshopQueueSave q,WorkshopPhase? p,uint zone,string choice,DateTimeOffset now)
+    {
+        if(zone==0||q.Character==0||q.World==0||string.IsNullOrWhiteSpace(q.House)||q.Completed<0||
+           p==null||!WorkshopPolicy.Valid(p)||p.Rows.Any(r=>r.RemainingSets!=0)||
+           WorkshopPolicy.Next(q) is not {} next||next.ItemId!=p.ItemId)return null;
+        var action=p.Phase+1==p.TotalPhases ? $"Complete the construction of the {next.Name}." :
+            "Advance to the next phase of production.";
+        if(!choice.StartsWith(action,StringComparison.OrdinalIgnoreCase))return null;
+        var suffix=choice[action.Length..];
+        const string prefix=" (Quality: ",end="/100)";
+        if(suffix.Length!=0){
+            if(!suffix.StartsWith(prefix,StringComparison.Ordinal)||!suffix.EndsWith(end,StringComparison.Ordinal))return null;
+            var digits=suffix.AsSpan(prefix.Length,suffix.Length-prefix.Length-end.Length);
+            if(digits.Length is <1 or >3||!int.TryParse(digits,System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture,out int quality)||quality>100)return null;
+        }
+        return new(q,p,zone,now);
+    }
+
+    internal string Identity(WorkshopQueueSave? current,WorkshopPhase? before,uint zone,DateTimeOffset now)
+    {
+        if(now<selected||now-selected>TimeSpan.FromSeconds(10)||zone!=territory||
+           !ReferenceEquals(queue,current)||!ReferenceEquals(phase,before)||queue.Completed!=completed||
+           queue.Character!=character||queue.World!=world||queue.House!=house||
+           WorkshopPolicy.Next(queue)?.ItemId!=phase.ItemId)return "";
+        return identity;
+    }
+}
+
 // A production scene returning to gameplay is a transition receipt even when
 // the game closes every station window. A missing menu alone is not a receipt.
 internal sealed class WorkshopSceneReturn
