@@ -30,7 +30,10 @@ public sealed partial class Plugin
         SurveyFrames(j,WorkshopFrames.Bags,bags);
         int space=bags.Count(s=>s.Item==0);
         var demand=j.Demand;
-        var reserve=FrameSpareReserve(j.Company.ToString(),j.Queue.Character);
+        var automatic=!j.Recycle && j.Storage==null && workshopQueueRun &&
+            workshopCycle is {Stage:BatchStage.TurnIn,FollowUp:WorkshopBatchFollowUp.Artisan} run &&
+            run.Queue==j.Queue && run.Automatic && workshopBatchThrough==run.End;
+        var reserve=FrameSpareReserve(j.Company.ToString(),j.Queue.Character,automatic);
         if(j.Recycle){
             var available=WorkshopFrames.Spendable(j.Stock.ToArray(),reserve);
             demand=j.Demand.Select(d=>d with{Quantity=Math.Min(
@@ -54,9 +57,37 @@ public sealed partial class Plugin
         if(plan.Missing.Length>0){
             if(j.Recycle || j.ActiveProject)throw new InvalidOperationException("Provide the missing original for the active project · "+ExchangeItemName(plan.Missing[0].Recipe.Normal));
             var bases=plan.Missing.Select(m=>new RetrievalEntry(m.Recipe.Normal,retrievalCatalog!.Projects[m.Recipe.Normal].Name,m.Quantity)).ToArray();
+            Dictionary<uint,int>? coverage=null;
+            if(automatic)
+            {
+                var cycle=workshopCycle!;
+                if(j.Queue!=workshopActive || j.Queue!=WorkshopSaved() || j.World!=cycle.World ||
+                    cycle.Character!=Player.ContentId || cycle.Company!=0 && j.Company!=cycle.Company ||
+                    j.House!=j.Queue.House || cycle.Quality!=workshopWithdrawQuality || !config.WorkshopDepositParts ||
+                    j.Pending!=null || j.Sent || j.Parked.Count!=0 || j.UsingPort || ReadWorkshopPhase()!=null ||
+                    !WorkshopBatchPolicy.CanReplanFrames(j.Queue,cycle.FollowUp,cycle.Start,cycle.End,
+                        cycle.Remaining,WorkshopBatchPolicy.Window(j.Queue,WeeklyItem,null)))
+                    throw new InvalidOperationException("Workshop or frame order changed. Verify the batch before adding originals.");
+                coverage=WorkshopBatchPolicy.FrameCoverage(cycle.FrameCoverage,demand,plan.Missing);
+            }
             WorkshopFrames.InsertBases(j.Queue,bases);
+            // Moving an existing general project can change the order without
+            // changing the queue length. Invalidate the old range in both cases.
+            bool bounded=workshopBatchThrough!=null;
+            if(bounded)
+            {
+                workshopCycle=null;
+                j.Queue.BatchCheckpoint=null;
+                workshopPinnedCount=0;
+            }
             framesPreparedThrough=0;workshopPreparation=null;SaveConfiguration();
-            RecordTravelPrompt("Queued missing frame originals",new{bases});
+            RecordTravelPrompt("Queued missing frame originals",new{bases,automatic,
+                stock=j.Stock,local=reserve.Local,outbound=reserve.Outbound,demand});
+            if(coverage!=null)
+            {
+                ReplanFrameOriginals(j.Queue,coverage);
+                return;
+            }
             if(workshopBatchThrough!=null)
             {
                 StopWorkshop("Extra frame originals needed · review the updated Artisan batch. Modified parts remain queued.");
@@ -85,6 +116,26 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Free bag space for the selected originals and one frame, then resume.");
         RecordTravelPrompt("Workshop frame allocation",new{plan.Trades,plan.Pulls,plan.Park,j.BoundOnly,keepBoundPerNormal=1,reserve.Local,reserve.Outbound});
         FrameStage(j,FrameStep.PullBell,now);
+    }
+
+    private void ReplanFrameOriginals(WorkshopQueueSave queue,Dictionary<uint,int> coverage)
+    {
+        ReleaseWorkshopRun("Rechecking materials for frame originals");
+        ResetWorkshopMaterialPreviews();
+        workshopView=2;
+        var batch=ReadWorkshopBatch(queue.FrameBases);
+        if(batch.Window.Current!=WorkshopChapter.Originals || batch.Count>queue.FrameBases ||
+            batch.Window.Remaining.Take(batch.Count).Any(e=>e.Purpose!=WorkshopPurpose.FrameOriginal))
+            throw new InvalidOperationException("Frame original order changed. Check the remaining projects.");
+        SelectWorkshopBatch(batch);
+        // Fresh floors leave the already-crafted modified turn-ins in bags.
+        // Review allocates complete HQ/NQ sets and only requests the balance.
+        BeginWorkshopCycle(batch,frameCoverage:coverage);
+        RememberWorkshopBatch();
+        workshopStatus=$"Replanned · {batch.Count} frame originals · checking existing materials";
+        RecordTravelPrompt("Workshop frame batch replanned",new{queue.Completed,queue.FrameBases,
+            batch.Count,batch.Space.Free,withdraw=batch.Materials.Plan.Withdraw.Length,
+            crafts=batch.Materials.Plan.Steps.Sum(s=>(long)s.Crafts)});
     }
     private static bool FrameStable(FrameJob j,ChestStack[] slots)
     {

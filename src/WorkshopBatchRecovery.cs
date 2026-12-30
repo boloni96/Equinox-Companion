@@ -27,6 +27,7 @@ public sealed partial class Plugin
             var saved=WorkshopBatchCheckpoint.Capture(q,cycle.World,cycle.Company,cycle.Start,cycle.End,
                 cycle.Quality,workshopBatchReserve,cycle.Stage.ToString(),cycle.Remaining,cycle.FollowUp);
             saved.MaterialFloors=cycle.MaterialFloors;
+            saved.FrameCoverage=new(cycle.FrameCoverage);
             saved.Lists=cycle.Lists;
             saved.LastCrafts=cycle.LastCrafts;
             if(cycle.Stage==BatchStage.Crafting)
@@ -250,7 +251,8 @@ public sealed partial class Plugin
             saved.Remaining.Length!=q.Items.Sum(e=>e.Quantity)-saved.Start)
             throw new InvalidOperationException("The character, FC, projects or batch settings changed. Review the queue.");
         var cycle=new WorkshopCycle(q,saved.Start,saved.End,saved.Remaining,world,company,saved.Quality)
-            {Lists=saved.Lists,LastCrafts=saved.LastCrafts,FollowUp=followUp,MaterialFloors=saved.MaterialFloors??[]};
+            {Lists=saved.Lists,LastCrafts=saved.LastCrafts,FollowUp=followUp,MaterialFloors=saved.MaterialFloors??[],
+                FrameCoverage=new(saved.FrameCoverage??[])};
         bool turnIn=saved.Stage==nameof(BatchStage.TurnIn);
         if(!turnIn)
         {

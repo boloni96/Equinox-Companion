@@ -178,6 +178,38 @@ internal static class WorkshopLivePolicy
 
 internal static class WorkshopBatchPolicy
 {
+    // Remember how many modified projects we have just supplied originals
+    // for. A different batch size may add demand, but never manufacture the
+    // same shortfall twice if a transfer or a stock read went wrong.
+    internal static Dictionary<uint,int> FrameCoverage(IReadOnlyDictionary<uint,int> previous,
+        FrameDemand[] demand,FrameCost[] missing)
+    {
+        var coverage=new Dictionary<uint,int>(previous);
+        foreach(var gap in missing)
+        {
+            uint modified=gap.Recipe.Modified;
+            int needed=demand.Single(d=>d.Recipe==gap.Recipe).Quantity;
+            if(gap.Quantity<=0 || gap.Quantity>needed-coverage.GetValueOrDefault(modified))
+                throw new InvalidOperationException("The same frame originals are still missing. Check stock and reservations before crafting more.");
+            coverage[modified]=needed;
+        }
+        return coverage;
+    }
+
+    internal static void FrameProjectCollected(Dictionary<uint,int> coverage,uint item)
+    {
+        if(!coverage.TryGetValue(item,out var count))return;
+        if(count<=1)coverage.Remove(item);
+        else coverage[item]=count-1;
+    }
+
+    internal static bool CanReplanFrames(WorkshopQueueSave q,WorkshopBatchFollowUp followUp,
+        int start,int end,RetrievalEntry[] remaining,WorkshopWindow current)=>
+        followUp==WorkshopBatchFollowUp.Artisan && q.AutoFrames && q.FrameBases==0 &&
+        WorkshopQueueBook.CanSwitch(q) && start>=0 && q.Completed>=start && q.Completed<end &&
+        current.Remaining.Length>0 && current.Current==WorkshopChapter.Modified &&
+        end-q.Completed<=current.Length && current.Remaining.SequenceEqual(remaining.Skip(q.Completed-start));
+
     internal static WorkshopBatchAction NextAction(WorkshopArtisanBatch batch,bool automatic)
     {
         var plan=batch.Materials.Plan;

@@ -134,6 +134,7 @@ public sealed class WorkshopBatchCheckpoint
     public int[] Counts {get;set;}=[];
     public RetrievalEntry[] Outputs {get;set;}=[];
     public WorkshopMaterialFloor[] MaterialFloors {get;set;}=[];
+    public Dictionary<uint,int> FrameCoverage {get;set;}=[];
     public long LastCrafts {get;set;}=long.MaxValue;
 
     internal static WorkshopBatchCheckpoint Capture(WorkshopQueueSave queue,uint world,ulong company,

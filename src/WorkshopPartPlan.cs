@@ -12,6 +12,11 @@ internal sealed class WorkshopPartPlan
     internal int Count(uint item,Use purpose)=>pending.GetValueOrDefault((item,purpose));
     internal int Finished(uint item,Use purpose)=>completed.GetValueOrDefault((item,purpose));
 
+    // A scheduled normal upgrade will supply its own copy. Only the balance
+    // is owed from stock. Never release an already completed upgrade.
+    internal int UpgradeStockToProtect(uint item,int planned)=>
+        Math.Max(Finished(item,Use.Upgrade),planned-Count(item,Use.Upgrade));
+
     // Completed registration parts remain reserved while their receipts are
     // in the queue. Unfinished kits must never lock up today's frame stock.
     internal int OutsideKits(uint item,int stock)=>Math.Max(0,stock-Finished(item,Use.Registration));

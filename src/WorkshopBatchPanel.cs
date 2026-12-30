@@ -176,6 +176,7 @@ public sealed partial class Plugin
         // Close the old run before taking a new bag/stock snapshot. A manual
         // stop, failed deposit or changed queue can never reach the withdrawal.
         var advance=workshopAdvance;
+        var coverage=workshopCycle?.FrameCoverage;
         bool repeat=workshopCycle is {Stage:BatchStage.TurnIn,FollowUp:WorkshopBatchFollowUp.Artisan};
         bool complete=WorkshopPolicy.Next(q)==null;
         StopWorkshop(complete?"Queue complete.":"Batch complete · plan the next Artisan batch in Materials.");
@@ -193,7 +194,7 @@ public sealed partial class Plugin
                 throw new InvalidOperationException(batch.Space.Crystal!=""?batch.Space.Crystal:
                     $"Free {batch.Space.Slots-batch.Space.Free} more slots for the next project.");
             if(atBell)RecordTravelPrompt("Workshop bags after entrusting",new{batch.Space.Free,batch.Space.ReserveSlots,batch.Count});
-            if(repeat)BeginWorkshopCycle(batch,atBell);
+            if(repeat)BeginWorkshopCycle(batch,atBell,coverage);
             else RunWorkshopBatch("withdraw");
         }
         catch(Exception ex){workshopStatus="Batch complete · "+ex.Message;}

@@ -78,13 +78,20 @@ public sealed partial class Plugin
             }
             PauseWorkshopArtisanList(cycle.ListId);
         }
+        var wasQueue=workshopQueueRun;
+        reason=ReleaseWorkshopRun(reason);
+        RecordTravelPrompt("Workshop stopped",new{reason,queue=wasQueue,completed=workshopActive?.Completed});
+    }
+    // A frame replan has already replaced the schedule. Release the station
+    // and storage state without saving a turn-in checkpoint for the old order.
+    private string ReleaseWorkshopRun(string reason)
+    {
         CancelWorkshopReturn(reason);
         workshopCycle=null;
         workshopContributionRetry.Reset();
         var journey = workshopJourney;
         workshopJourney = null;
         if (journey != null && estateTrip?.WorkshopRun == journey) StopEstateTravel(reason);
-        var wasQueue=workshopQueueRun;
         workshopBatchThrough=null;
         workshopAdvance=null;
         workshopQueueRun=false;
@@ -94,7 +101,7 @@ public sealed partial class Plugin
         ResetWorkshopCutscene();
         if(workshopCombinedStage!=0||workshopWithdrawalPending){if(workshopCombinedStage==5&&chestRunning)StopChest("Workshop stopped.");workshopCombinedStage=0;CancelWorkshopWithdrawal();StopIndependentWalk("Workshop stopped");}
         workshopRunning=false;workshopStatus=reason;PauseWorkshop(false);
-        RecordTravelPrompt("Workshop stopped",new{reason,queue=wasQueue,completed=workshopActive?.Completed});
+        return reason;
     }
     private void WorkshopTransition(WorkshopStage stage,string status,DateTimeOffset now)
     {
@@ -197,7 +204,10 @@ public sealed partial class Plugin
                 var q=workshopActive;
                 if(q.PendingCollection==0){StopWorkshop("Collection record is unavailable; review the queue.");return;}
                 if(RetrievalHeld(q.PendingCollection)>=q.CollectionBefore+1){
+                    var collected=q.PendingCollection;
                     var deposit = WorkshopPolicy.Collect(q,config.WorkshopDepositParts);
+                    if(workshopCycle is {Stage:BatchStage.TurnIn} active)
+                        WorkshopBatchPolicy.FrameProjectCollected(active.FrameCoverage,collected);
                     if(workshopCycle is {Stage:BatchStage.TurnIn})RememberWorkshopBatch();
                     else SaveConfiguration();
                     workshopBefore=null;

@@ -21,6 +21,7 @@ public sealed partial class Plugin
         internal int[] Counts=[];
         internal WorkshopBatchCheckpoint? Recovery;
         internal WorkshopMaterialFloor[] MaterialFloors=[];
+        internal Dictionary<uint,int> FrameCoverage=[];
         internal WorkshopBatchFollowUp FollowUp=WorkshopBatchFollowUp.Artisan;
         internal BatchStage Stage;
         internal int ListId,Lists,Withdrawals;
@@ -37,7 +38,7 @@ public sealed partial class Plugin
     }
     private WorkshopCycle? workshopCycle;
 
-    private void BeginWorkshopCycle(WorkshopArtisanBatch b,bool atBell=false)
+    private void BeginWorkshopCycle(WorkshopArtisanBatch b,bool atBell=false,Dictionary<uint,int>? frameCoverage=null)
     {
         var q=WorkshopSaved();
         if(q.BatchCheckpoint!=null)
@@ -52,7 +53,8 @@ public sealed partial class Plugin
         if(WorkshopBatchPolicy.NextAction(b,q.AutoFrames)==WorkshopBatchAction.Blocked)
             throw new InvalidOperationException(WorkshopBatchBlock(b,q.AutoFrames));
         var cycle=new WorkshopCycle(q,q.Completed,checked(q.Completed+b.Count),b.Window.Remaining,
-            Player.CurrentWorld.RowId,FrameCompany(),workshopWithdrawQuality){ReusedBell=atBell};
+            Player.CurrentWorld.RowId,FrameCompany(),workshopWithdrawQuality)
+            {ReusedBell=atBell,FrameCoverage=frameCoverage??[]};
         TrackWorkshopMaterials(cycle,b.Materials,false);
         if(WorkshopHouse().Length==0)
         {

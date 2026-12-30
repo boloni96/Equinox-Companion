@@ -28,7 +28,7 @@ public sealed partial class Plugin
         SaveConfiguration();
     }
 
-    private FrameReserve FrameSpareReserve(string fc,ulong owner)
+    private FrameReserve FrameSpareReserve(string fc,ulong owner,bool automaticBatch=false)
     {
         var shipments=config.OutboundVoyageSpares.GetValueOrDefault(owner);
         var outbound=(shipments?.Values.SelectMany(v=>v)??Enumerable.Empty<uint>())
@@ -44,19 +44,21 @@ public sealed partial class Plugin
         foreach(var (part,count) in WorkshopPartPlan.InactiveReservations(config.SavedWorkshopQueues,owner,WeeklyItem))
             outbound[part]=outbound.GetValueOrDefault(part)+count;
         var queue=config.WorkshopQueues.FirstOrDefault(q=>q.Character==owner);
-        if(queue!=null && queue.Completed>0){
-            var plan=WorkshopPartPlan.Read(queue,WeeklyItem);
+        if(queue==null)return new(local,outbound);
+        var plan=WorkshopPartPlan.Read(queue,WeeklyItem);
+        if(queue.Completed>0){
             foreach(var id in SubmarineKits.Items){
                 int kits=plan.Finished(id,WorkshopPurpose.Registration);
                 if(kits>0)outbound[id]=outbound.GetValueOrDefault(id)+kits;
             }
         }
-        if(queue!=null && queue.UpgradeBatches.Length>0 && WorkshopPolicy.Next(queue)!=null){
-            // Finished normal kits and their frame originals may share a recipe.
-            // Protect every planned leveling copy while processing this queue.
-            foreach(var id in WeeklySparePlan.Changes(WeeklySparePlan.Latest(queue.UpgradeBatches)).Where(id=>id<=20)){
-                var item=WeeklyItem(id);
-                outbound[item]=outbound.GetValueOrDefault(item)+1;
+        if(queue.UpgradeBatches.Length>0 && WorkshopPolicy.Next(queue)!=null){
+            // The automatic run will also craft pending, explicitly assigned
+            // upgrades. A standalone exchange does not make that commitment.
+            var changes=WeeklySparePlan.Changes(WeeklySparePlan.Latest(queue.UpgradeBatches));
+            foreach(var group in changes.Where(id=>id<=20).GroupBy(WeeklyItem)){
+                int count=automaticBatch?plan.UpgradeStockToProtect(group.Key,group.Count()):group.Count();
+                if(count>0)outbound[group.Key]=outbound.GetValueOrDefault(group.Key)+count;
             }
         }
         return new(local,outbound);
