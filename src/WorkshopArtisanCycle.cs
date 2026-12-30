@@ -20,9 +20,11 @@ public sealed partial class Plugin
         internal uint[] RecipeIds=[];
         internal int[] Counts=[];
         internal WorkshopBatchCheckpoint? Recovery;
+        internal WorkshopMaterialFloor[] MaterialFloors=[];
         internal WorkshopBatchFollowUp FollowUp=WorkshopBatchFollowUp.Artisan;
         internal BatchStage Stage;
         internal int ListId,Lists,Withdrawals;
+        internal bool ReusedBell;
         internal object? Created;
         internal long LastCrafts=long.MaxValue;
         internal DateTimeOffset Until,ReadyAt;
@@ -35,7 +37,7 @@ public sealed partial class Plugin
     }
     private WorkshopCycle? workshopCycle;
 
-    private void BeginWorkshopCycle(WorkshopArtisanBatch b)
+    private void BeginWorkshopCycle(WorkshopArtisanBatch b,bool atBell=false)
     {
         var q=WorkshopSaved();
         if(q.BatchCheckpoint!=null)
@@ -50,7 +52,8 @@ public sealed partial class Plugin
         if(WorkshopBatchPolicy.NextAction(b,q.AutoFrames)==WorkshopBatchAction.Blocked)
             throw new InvalidOperationException(WorkshopBatchBlock(b,q.AutoFrames));
         var cycle=new WorkshopCycle(q,q.Completed,checked(q.Completed+b.Count),b.Window.Remaining,
-            Player.CurrentWorld.RowId,FrameCompany(),workshopWithdrawQuality);
+            Player.CurrentWorld.RowId,FrameCompany(),workshopWithdrawQuality){ReusedBell=atBell};
+        TrackWorkshopMaterials(cycle,b.Materials,false);
         if(WorkshopHouse().Length==0)
         {
             cycle.Stage=BatchStage.Travel;
@@ -65,6 +68,24 @@ public sealed partial class Plugin
         workshopPinnedCount=b.Count;
         config.WorkshopBatchTracked=true;
         workshopCycle=cycle;
+        // A just-verified open bell is still ours. Start the withdrawal from
+        // this fresh plan before the normal review closes retainer windows.
+        if(atBell && cycle.Stage==BatchStage.Review && b.Materials.Plan.Withdraw.Length>0)
+        {
+            try{WithdrawWorkshopCycle(cycle,b.Materials);}
+            catch(Exception ex){StopWorkshop(ex.Message);}
+        }
+    }
+
+    private void WithdrawWorkshopCycle(WorkshopCycle cycle,WorkshopAmounts materials)
+    {
+        if(++cycle.Withdrawals>4)
+            throw new InvalidOperationException("Material requests did not settle. Check recorded stock.");
+        cycle.Stage=BatchStage.Storage;
+        BeginWorkshopPreparationWithdrawal(true,true,materials);
+        if(workshopCycle==cycle && !workshopWithdrawOnly)
+            throw new InvalidOperationException("No withdrawal started. Check stock and crystal space.");
+        cycle.Recovery=null;
     }
 
     private static string WorkshopBatchBlock(WorkshopArtisanBatch b,bool frames)
@@ -142,7 +163,7 @@ public sealed partial class Plugin
             return;
         }
         if(!OwnFleetWorkshop())throw new InvalidOperationException("Return to your FC workshop to continue the batch.");
-        if(cycle.Withdrawals>0)
+        if(cycle.Withdrawals>0 || cycle.ReusedBell)
         {
             if(VisibleFollowAddon("FreeCompanyChest")){CloseSellerAddon("FreeCompanyChest");return;}
             if(VisibleFollowAddon("RetainerList")){CloseSellerAddon("RetainerList");return;}
@@ -154,18 +175,14 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Projects or free space changed. Replan the batch.");
         SelectWorkshopBatch(b);
         var plan=b.Materials.Plan;
-        switch(WorkshopBatchPolicy.NextAction(b,cycle.Automatic))
+        var action=WorkshopBatchPolicy.NextAction(b,cycle.Automatic);
+        TrackWorkshopMaterials(cycle,b.Materials,action==WorkshopBatchAction.TurnIn);
+        switch(action)
         {
             case WorkshopBatchAction.Blocked:
                 throw new InvalidOperationException(WorkshopBatchBlock(b,cycle.Automatic));
             case WorkshopBatchAction.Withdraw:
-                if(++cycle.Withdrawals>4)
-                    throw new InvalidOperationException("Material requests did not settle. Check recorded stock.");
-                cycle.Stage=BatchStage.Storage;
-                BeginWorkshopPreparationWithdrawal(true,true,b.Materials);
-                if(workshopCycle==cycle && !workshopWithdrawOnly)
-                    throw new InvalidOperationException("No withdrawal started. Check stock and crystal space.");
-                cycle.Recovery=null;
+                WithdrawWorkshopCycle(cycle,b.Materials);
                 return;
             case WorkshopBatchAction.Craft:
                 long crafts=plan.Steps.Sum(s=>(long)s.Crafts);

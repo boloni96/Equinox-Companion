@@ -78,6 +78,7 @@ public sealed partial class Plugin
             }
             PauseWorkshopArtisanList(cycle.ListId);
         }
+        CancelWorkshopReturn(reason);
         workshopCycle=null;
         workshopContributionRetry.Reset();
         var journey = workshopJourney;
@@ -158,6 +159,7 @@ public sealed partial class Plugin
     {
         if(now<workshopNext)return;workshopNext=now.AddMilliseconds(250);
         try{
+            if(workshopReturn is {} returning){TickWorkshopReturn(returning,now);return;}
             if(workshopJourney is {} journey){TickWorkshopJourney(journey,now);return;}
             if(workshopCycle is {Stage:BatchStage.Review or BatchStage.Crafting} cycle)
             {
@@ -170,7 +172,9 @@ public sealed partial class Plugin
             }
             if(frameRun!=null){TickFrameRun(frameRun,now);return;}
             TickWorkshopWithdrawal();
-            TickWorkshopCombined(now);if(workshopCombinedStage!=0)return;
+            TickWorkshopCombined(now);
+            if(workshopCombinedStage!=0 || workshopReturn!=null ||
+                workshopCycle is {Stage:BatchStage.Review or BatchStage.Crafting})return;
             if(!VisibleFollowAddon("Request"))workshopManualRequestSeen=false;
             if(!workshopRunning){ObserveManualWorkshopDelivery(now);if(!workshopRunning)return;}
             if(workshopSingleDelivery&&!config.WorkshopManualDelivery){StopWorkshop("Manual turn-in assistance disabled.");return;}

@@ -86,7 +86,7 @@ public sealed partial class Plugin
             StartStorageRouting([new(StorageRouting.Bags,retrievalSendTo,[],amounts.Keys.ToArray(),Quality:retrievalQuality,Amounts:amounts)],true);
         });
     }
-    private bool organizerHasRun;
+    private bool organizerHasRun,organizerFinished;
     private int organizerUnassigned;
     private unsafe void StartStorageRouting(StorageRoute[] rules,bool bagsOnly,bool temporarySelection=false,int temporaryTradeFilter=0)
     {
@@ -110,7 +110,7 @@ public sealed partial class Plugin
             organizerTransferIssues.Clear();organizerDeferredItems.Clear();organizerDeferred=0;organizerSubmission=null;organizerLastTransfer=null;organizeCarry=0;organizeTransferred=0;organizeSourceIndex=0;organizePending=null;organizeMoveIndex=0;organizeMoves=[];organizeRoutingTask=null;organizeInventories.Clear();foreach(var row in recorded)organizeInventories[row.Key]=row.Value;
             organizeSources=organizeSources.Where(id=>!recorded.ContainsKey(id)).ToArray();
             organizerVisitCache.Clear();organizerReplans.Clear();organizerEntrusted.Clear();organizerProtectedBagSlots.Clear();foreach(var slot in OrganizerInventory(false,false).Concat(OrganizerInventory(false,true)).Where(x=>x.Item>0&&x.Quantity>0))organizerProtectedBagSlots.Add((slot.Container,slot.Slot));
-            organizerHasRun=true;organizerUnassigned=0;organizeRunning=true;OrganizeStage(0);
+            organizerHasRun=true;organizerFinished=false;organizerUnassigned=0;organizeRunning=true;OrganizeStage(0);
         });
     }
     private unsafe ChestStack[] OrganizerInventory(bool retainer,bool crystals)=>

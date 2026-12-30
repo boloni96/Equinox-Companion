@@ -17,7 +17,7 @@ public sealed partial class Plugin
         {
             var q=cycle.Queue;
             if(cycle.Stage==BatchStage.TurnIn &&
-                (!WorkshopBatchCheckpoint.WaitingForTurnIn(q,cycle.End) ||
+                (workshopReturn==null && !WorkshopBatchCheckpoint.WaitingForTurnIn(q,cycle.End) ||
                  cycle.Remaining.Length!=q.Items.Sum(e=>e.Quantity)-cycle.Start))
             {
                 // A newly inserted frame prerequisite also invalidates this schedule.
@@ -26,6 +26,7 @@ public sealed partial class Plugin
             }
             var saved=WorkshopBatchCheckpoint.Capture(q,cycle.World,cycle.Company,cycle.Start,cycle.End,
                 cycle.Quality,workshopBatchReserve,cycle.Stage.ToString(),cycle.Remaining,cycle.FollowUp);
+            saved.MaterialFloors=cycle.MaterialFloors;
             saved.Lists=cycle.Lists;
             saved.LastCrafts=cycle.LastCrafts;
             if(cycle.Stage==BatchStage.Crafting)
@@ -192,13 +193,16 @@ public sealed partial class Plugin
         finally{ImGui.EndPopup();}
     }
 
-    private void StartBoundedTurnIn(WorkshopQueueSave q,RetrievalEntry[] remaining,int end,WorkshopBatchFollowUp followUp)
+    private void StartBoundedTurnIn(WorkshopQueueSave q,RetrievalEntry[] remaining,int end,WorkshopBatchFollowUp followUp,
+        WorkshopAmounts? materials=null)
     {
         if(q.BatchCheckpoint!=null || end<q.Completed || end>q.Completed+remaining.Length ||
             end==q.Completed && !WorkshopPolicy.CanDeposit(q,config.WorkshopDepositParts))
             throw new InvalidOperationException("Check the batch limit or resume the saved batch.");
         var saved=WorkshopBatchCheckpoint.Capture(q,Player.CurrentWorld.RowId,FrameCompany(),q.Completed,end,
             workshopWithdrawQuality,workshopBatchReserve,nameof(BatchStage.TurnIn),remaining,followUp);
+        if(config.WorkshopEntrustLeftovers && followUp==WorkshopBatchFollowUp.Withdraw && materials!=null)
+            saved.MaterialFloors=WorkshopMaterialReturn.Reserve([],WorkshopReturnBags(),materials,true);
         ResumeWorkshopBatch(q,saved,null);
     }
 
@@ -246,7 +250,7 @@ public sealed partial class Plugin
             saved.Remaining.Length!=q.Items.Sum(e=>e.Quantity)-saved.Start)
             throw new InvalidOperationException("The character, FC, projects or batch settings changed. Review the queue.");
         var cycle=new WorkshopCycle(q,saved.Start,saved.End,saved.Remaining,world,company,saved.Quality)
-            {Lists=saved.Lists,LastCrafts=saved.LastCrafts,FollowUp=followUp};
+            {Lists=saved.Lists,LastCrafts=saved.LastCrafts,FollowUp=followUp,MaterialFloors=saved.MaterialFloors??[]};
         bool turnIn=saved.Stage==nameof(BatchStage.TurnIn);
         if(!turnIn)
         {

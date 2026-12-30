@@ -90,6 +90,13 @@ public sealed partial class Plugin
             SaveConfiguration();
         }
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Workshop setting for all queues. Off keeps finished parts in bags and cancels unsent deposits. Material withdrawals are separate.");
+        var leftovers=config.WorkshopEntrustLeftovers;
+        if(ImGui.Checkbox("Entrust unused batch materials to retainers",ref leftovers))
+        {
+            config.WorkshopEntrustLeftovers=leftovers;
+            SaveConfiguration();
+        }
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Return spare NQ and HQ materials using your Organizer assignments when enabled. Recount bag space and withdraw the next batch at the same bell. Applies to automatic batches including the last one, and Turn in + store + withdraw next.");
         return changed;
     }
     private void DrawWorkshop()
@@ -181,7 +188,7 @@ public sealed partial class Plugin
             if(ImGui.Combo("First FC tab",ref tab,"Tab 1\0Tab 2\0Tab 3\0Tab 4\0Tab 5\0")){config.WorkshopChestTab=tab+1;SaveConfiguration();}
             var overflow=config.WorkshopRetainerOverflow;
             if(ImGui.Checkbox("Use retainers when FC tabs are full",ref overflow)){config.WorkshopRetainerOverflow=overflow;SaveConfiguration();}
-            ImGui.TextWrapped("Finished submarine parts try your first tab, then every other tab with deposit and withdrawal rights. Overflow uses your own retainers. Materials stay in bags until needed.");
+            ImGui.TextWrapped("Finished submarine parts try your first tab, then every other tab with deposit and withdrawal rights. Overflow uses your own retainers.");
             ImGui.TextWrapped("Run full queue puts new submarine kits first. Automatic frames checks originals and exchanges them at the supplier before modified projects. Keep completed rows until delivery.");
             ImGui.EndDisabled();
             if(q.DepositInFlight>0 && q.PendingDeposit!=0 && !WorkshopUiBusy){

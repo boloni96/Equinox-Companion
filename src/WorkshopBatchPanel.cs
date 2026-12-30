@@ -163,7 +163,7 @@ public sealed partial class Plugin
                     if(action=="next" && (!config.WorkshopDepositParts || b.Count>=b.Window.Remaining.Length))
                         throw new InvalidOperationException("Enable finished part storage and check the remaining queue first.");
                     StartBoundedTurnIn(WorkshopSaved(),b.Window.Remaining,checked(workshopBatchStart+b.Count),
-                        action=="next"?WorkshopBatchFollowUp.Withdraw:WorkshopBatchFollowUp.Stop);
+                        action=="next"?WorkshopBatchFollowUp.Withdraw:WorkshopBatchFollowUp.Stop,a);
                     workshopBatchMessage=workshopStatus;
                     break;
             }
@@ -171,7 +171,7 @@ public sealed partial class Plugin
         catch(Exception ex){workshopBatchMessage=workshopStatus=ex.Message;}
     }
 
-    private void FinishWorkshopBatch(WorkshopQueueSave q)
+    private void AdvanceWorkshopBatch(WorkshopQueueSave q,bool atBell=false)
     {
         // Close the old run before taking a new bag/stock snapshot. A manual
         // stop, failed deposit or changed queue can never reach the withdrawal.
@@ -192,7 +192,8 @@ public sealed partial class Plugin
             if(!batch.Space.Fits)
                 throw new InvalidOperationException(batch.Space.Crystal!=""?batch.Space.Crystal:
                     $"Free {batch.Space.Slots-batch.Space.Free} more slots for the next project.");
-            if(repeat)BeginWorkshopCycle(batch);
+            if(atBell)RecordTravelPrompt("Workshop bags after entrusting",new{batch.Space.Free,batch.Space.ReserveSlots,batch.Count});
+            if(repeat)BeginWorkshopCycle(batch,atBell);
             else RunWorkshopBatch("withdraw");
         }
         catch(Exception ex){workshopStatus="Batch complete · "+ex.Message;}
@@ -302,7 +303,7 @@ public sealed partial class Plugin
             ImGui.EndDisabled();
             if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(
                 "Enable Artisan, workshop automation and finished part storage. Runs the remaining queue.\n"+
-                "Withdraw, create and start an exact Artisan list, recheck NQ/HQ sets, turn in, store and repeat.\n"+
+                "Withdraw, start an exact Artisan list, recheck NQ/HQ sets, turn in, store parts and return spare materials if enabled.\n"+
                 "Artisan removes completed crafts and deletes empty automatic lists. Teleport fees may apply.");
             ImGui.Separator();
             ImGui.Checkbox("Artisan skips owned stock",ref workshopArtisanSkipsStock);

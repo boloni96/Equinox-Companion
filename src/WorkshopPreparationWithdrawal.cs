@@ -35,7 +35,7 @@ public sealed partial class Plugin
     {
         var position=Objects.LocalPlayer?.Position??Vector3.Zero;
         float Distance(string name)=>Objects.Where(o=>o.IsTargetable&&o.Name.TextValue==name).Select(o=>Vector3.DistanceSquared(position,o.Position)).DefaultIfEmpty(float.PositiveInfinity).Min();
-        var batches=WorkshopBulkPolicy.Preparation(nq,hq,turnIns,extras,stock,Distance("Company Chest")<Distance("Summoning Bell"),id=>RetrievalHeld(id),out workshopDeferredCrystals);
+        var batches=WorkshopBulkPolicy.Preparation(nq,hq,turnIns,extras,stock,!AtSummoningBell && Distance("Company Chest")<Distance("Summoning Bell"),id=>RetrievalHeld(id),out workshopDeferredCrystals);
         if(batches.Length==0){
             workshopStatus=workshopDeferredCrystals>0?WorkshopWithdrawalSummary()
                 :ingredients&&!turnIns?"No crafting ingredients to withdraw from recorded storage after reserving turn-ins."

@@ -46,6 +46,13 @@ public sealed partial class Plugin
             if(workshopActive.Items.Length==0 && workshopActive.ReadyToCollect==0 && workshopActive.PendingCollection==0)
                 WorkshopPolicy.Clear(workshopActive,0,"");
             SaveConfiguration();
+            if(WorkshopBatchStored(workshopActive))
+            {
+                CloseSellerAddon("FreeCompanyChest");
+                workshopCombinedStage=0;
+                FinishWorkshopBatch(workshopActive);
+                return;
+            }
             if(WorkshopPolicy.Next(workshopActive)==null){CloseSellerAddon("FreeCompanyChest");StopWorkshop("Queue complete · all finished parts entrusted to FC chest.");return;}
             workshopCombinedStage=3;workshopCombinedDeadline=now.AddMinutes(2);return;
         }

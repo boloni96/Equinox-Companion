@@ -60,6 +60,7 @@
 <ItemGroup><Compile Include="../src/WorkshopEstimate.cs" /><Compile Include="../src/RoutineEstimate.cs" /><Compile Include="../src/HouseRouteWarnings.cs" /><Compile Include="../src/HouseRouteReportReader.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureRewardPolicy.cs" /><Compile Include="../src/QuestMovementPause.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/WorkshopArtisanBatch.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../src/WorkshopMaterialReturn.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/BagStoragePicker.cs" /></ItemGroup>
  <ItemGroup>
   <Compile Include="../src/CollectionPolicy.cs" />

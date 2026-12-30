@@ -155,12 +155,17 @@ public sealed partial class Plugin
         if(!WorkshopPolicy.CanDeposit(j.Queue,config.WorkshopDepositParts) ||
             storage.Goals.Count!=1 || storage.Goals.GetValueOrDefault(j.Queue.PendingDeposit)!=1)
             throw new InvalidOperationException("Finished part deposit changed. Review the queue before resuming.");
+        return WorkshopStationClear(j.StationExit,now,"Storing workshop part");
+    }
+
+    private unsafe bool WorkshopStationClear(WorkshopStationExit exit,DateTimeOffset now,string activity)
+    {
         var menu=SellerAddon("SelectString");
         var book=SellerAddon("CompanyCraftRecipeNoteBook");
         var parts=SellerAddon("SubmarinePartsMenu");
         bool occupied=menu!=null || book!=null || parts!=null;
-        if(j.StationExit.Ready(now,occupied))return true;
-        workshopStatus="Storing workshop part · leaving the Fabrication Station";
+        if(exit.Ready(now,occupied))return true;
+        workshopStatus=activity+" · leaving the Fabrication Station";
         if(!occupied)return false;
         if(workshopWalking){workshopWalking=false;StopIndependentWalk("Closing the Fabrication Station");}
         if(menu!=null){
@@ -168,11 +173,11 @@ public sealed partial class Plugin
             var choices=TransportChoices(menu);
             if(choices.Count==0)return false;
             int quit=WorkshopStationExit.ExitIndex(choices);
-            if(quit<0)throw new InvalidOperationException("Close the unrelated conversation before storing the finished part.");
-            if(j.StationExit.TryClose(now))SelectTravelChoice(menu,quit);
+            if(quit<0)throw new InvalidOperationException("Close the unrelated conversation before continuing.");
+            if(exit.TryClose(now))SelectTravelChoice(menu,quit);
         }else if(book!=null){
-            if(book->IsReady && j.StationExit.TryClose(now))CloseSellerAddon("CompanyCraftRecipeNoteBook");
-        }else if(parts!=null && parts->IsReady && j.StationExit.TryClose(now))CloseSellerAddon("SubmarinePartsMenu");
+            if(book->IsReady && exit.TryClose(now))CloseSellerAddon("CompanyCraftRecipeNoteBook");
+        }else if(parts!=null && parts->IsReady && exit.TryClose(now))CloseSellerAddon("SubmarinePartsMenu");
         return false;
     }
     private unsafe void TickFrameRun(FrameJob j,DateTimeOffset now)

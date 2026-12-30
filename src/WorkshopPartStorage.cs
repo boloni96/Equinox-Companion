@@ -97,6 +97,7 @@ public sealed partial class Plugin
         }
         if(!work.Done || j.Queue.PendingDeposit!=0)
             throw new InvalidOperationException("No free space in accessible FC tabs or enabled retainers. The part is still in bags. Free space and resume.");
+        if(WorkshopBatchStored(j.Queue)){FinishWorkshopBatch(j.Queue);return;}
         if(WorkshopPolicy.Next(j.Queue)==null){StopWorkshop("Queue complete · last part stored on "+work.Last);return;}
         StartWorkshop(true,resumePrepared:true);
     }

@@ -7,6 +7,13 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
+    private Dalamud.Game.ClientState.Objects.Types.IGameObject WorkshopSummoningBell(Vector3 position)=>
+        Objects.Where(o=>o.IsTargetable && o.ObjectKind is ObjectKind.EventObj or ObjectKind.EventNpc &&
+            string.Equals(DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>(Dalamud.Game.ClientLanguage.English)
+                .GetRowOrDefault(o.BaseId)?.Singular.ToString(),"summoning bell",StringComparison.OrdinalIgnoreCase))
+            .OrderBy(o=>Vector3.DistanceSquared(position,o.Position)).FirstOrDefault()
+            ??throw new InvalidOperationException("The workshop summoning bell is unavailable.");
+
     private ChestStack[] FrameBags()=>Enumerable.Range(0,4).SelectMany(i=>ReadChestContainer((uint)i)).ToArray();
 
     private static void SurveyFrames(FrameJob j,ulong holder,ChestStack[] slots)
@@ -149,11 +156,7 @@ public sealed partial class Plugin
         if(!j.StageStarted){
             if(SellerAddon("RetainerList")==null){
                 if(now<j.ActionAt || Conditions[ConditionFlag.OccupiedSummoningBell] || Objects.LocalPlayer is not {} self)return;
-                var bell=Objects.Where(o=>o.IsTargetable && o.ObjectKind is ObjectKind.EventObj or ObjectKind.EventNpc &&
-                    string.Equals(DataManager.GetExcelSheet<Lumina.Excel.Sheets.EObjName>(Dalamud.Game.ClientLanguage.English)
-                        .GetRowOrDefault(o.BaseId)?.Singular.ToString(),"summoning bell",StringComparison.OrdinalIgnoreCase))
-                    .OrderBy(o=>Vector3.DistanceSquared(self.Position,o.Position)).FirstOrDefault()
-                    ??throw new InvalidOperationException("The workshop summoning bell is unavailable.");
+                var bell=WorkshopSummoningBell(self.Position);
                 if(ApproachWorkshopTarget(bell,4,now) && HousingInteract(bell))j.ActionAt=now.AddSeconds(3);
                 return;
             }

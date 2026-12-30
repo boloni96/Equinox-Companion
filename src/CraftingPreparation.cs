@@ -133,6 +133,7 @@ public sealed class WorkshopBatchCheckpoint
     public uint[] RecipeIds {get;set;}=[];
     public int[] Counts {get;set;}=[];
     public RetrievalEntry[] Outputs {get;set;}=[];
+    public WorkshopMaterialFloor[] MaterialFloors {get;set;}=[];
     public long LastCrafts {get;set;}=long.MaxValue;
 
     internal static WorkshopBatchCheckpoint Capture(WorkshopQueueSave queue,uint world,ulong company,

@@ -117,6 +117,7 @@ public sealed partial class Plugin
         if(gearRouting)return new("Gear storage",gearStatus,"",()=>StopGearStorage(IndicatorStopReason));
         if(armoireRunning)return new("Armoire",armoireStatus,"",()=>StopArmoireOrganizer(IndicatorStopReason));
         if(craftingWithdrawalPending)return new("Preparing withdrawal",retrievalError,"",()=>CancelCraftingWithdrawal(IndicatorStopReason));
+        if(workshopReturn!=null)return new("Workshop",workshopStatus,IndicatorWalkingCount(),()=>StopWorkshop(IndicatorStopReason));
         if(organizeRunning)return new("Organizer",organizeStatus,"",()=>StopOrganize(IndicatorStopReason));
         if(WorkshopInProgress)return new("Workshop",workshopStatus,"",()=>StopWorkshop(IndicatorStopReason));
         if(retrievalRun.Running)return new("Transfer",retrievalRun.Status,"",()=>retrievalRun.Stop(IndicatorStopReason));

@@ -28,7 +28,7 @@ public sealed partial class Plugin
     }
     private void FinishOrganize(string reason)
     {
-        if(!organizeSortEnabled||organizeCarry>0||organizeSortRetainers.Length==0){StopOrganize(reason);return;}
+        if(!organizeSortEnabled||organizeCarry>0||organizeSortRetainers.Length==0){StopOrganize(reason);organizerFinished=true;return;}
         organizeFinishReason=reason;organizeSortIndex=organizeSorted=organizeSortEmpty=0;organizeSortItem=null;organizeSortMenu=null;
         organizeActiveRetainer=organizeSortRetainers[0];OrganizeStage(10);
     }
