@@ -51,19 +51,34 @@ public sealed partial class Plugin
         const string waiting="Watching paired return timers";
         string cid=c.Id;
         var cfg=SupplyFor(cid);
-        if(!cfg.Enabled || VSnapshot(cid) is not {} roster ||
-            !Forecast(cid,roster).Recovery(cfg,VS.Recovering.Contains(cid)))return waiting;
+        if(!cfg.Enabled || VSnapshot(cid) is not {} roster)return waiting;
+        var forecast=Forecast(cid,roster);
+        if(!forecast.Recovery(cfg,VS.Recovering.Contains(cid)) && forecast.DispatchGap(cfg)==0)return waiting;
         if(VS.Review.Contains(cid))return "Recovery on hold · check Preparation";
-        if(!cfg.Buy || !cfg.Deliver)return "Recovery needs purchase and delivery permissions";
+        if(!cfg.Buy)return "Venture purchases disabled";
         if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)return "Recovery needs the home world";
         var funds=SupplyFunds();
-        if(funds.Rank<6)return "Check Grand Company rank for Expert Delivery";
         if(SupplyToday(cid)>=cfg.Daily)return "Daily Venture purchase limit reached";
+        if(funds.Balance>=cfg.KeepSeals+200)return waiting;
+        if(!cfg.Deliver)return "Expert Delivery disabled · need more Company Seals";
+        if(funds.Rank<6)return "Check Grand Company rank for Expert Delivery";
         if(rewardRead?.Cid==cid)return "Checking recent venture gear in bags and Armoury Chest";
         if(supplyRetry.GetValueOrDefault(cid)>now && !supplyEmpty.Contains(cid))
             return "Supply checks resume after "+supplyRetry[cid].ToLocalTime().ToString("HH:mm");
-        if(funds.Balance>=cfg.KeepSeals+200)return waiting;
         return DeliveryWaitReason(cid,funds.Balance,cfg);
+    }
+
+    private bool VentureVisitCleanup(string cid,SupplySettings cfg,SupplyForecast forecast,int free,DateTimeOffset now)
+    {
+        if(VentureRewardPolicy.Due(cfg,forecast,free))return true;
+        // Allow the usual appearance and price checks for a dispatch gap
+        // only if seals are short. A direct purchase needs no gear cleanup.
+        if(forecast.DispatchGap(cfg)==0 || !cfg.Enabled || !cfg.Deliver || !cfg.Buy ||
+            VS.Review.Contains(cid) || supplyRetry.GetValueOrDefault(cid)>now ||
+            Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)return false;
+        var funds=SupplyFunds();
+        return funds.Company>0 && funds.Rank>=6 && funds.Max>0 &&
+            forecast.NeedsDeliveryForRestock(cfg,funds.Balance,SupplyToday(cid),VS.Recovering.Contains(cid));
     }
 
     private object? SupplyDiagnostic()
@@ -115,7 +130,8 @@ public sealed partial class Plugin
         VS.Timings.GetValueOrDefault(key) is {} m && m.Task==task.Id && m.Level==row.Level?m.Minutes:task.Duration(row.Level);
     private SupplyForecast Forecast(string cid,VentureRoster data)
     {
-        int active=0,unknown=0;
+        int active=0,unknown=0,due=0;
+        long now=SupplyNow;
         double rate=0;
         foreach(var row in data.Rows)
         {
@@ -134,6 +150,7 @@ public sealed partial class Plugin
             if(info.Block(row)!="")continue;
             int minutes=SupplyMinutes(key,row,info);
             if(minutes<=0){unknown++;continue;}
+            due+=SupplyForecast.CostDue(row,info.Cost,now);
             if(order.Mode==VentureMode.Plan && VPlan(order.Plan) is {} plan && plan.Steps.Length>0)
             {
                 double normal=VentureSupplyPolicy.PlanRate(plan,VenturePolicy.Index(plan,order,VProgress(key)),1440,
@@ -143,7 +160,7 @@ public sealed partial class Plugin
             else rate+=VentureSupplyPolicy.Rate(info.Cost,minutes);
             active++;
         }
-        return new(rate,data.Tokens,active,unknown);
+        return new(rate,data.Tokens,active,unknown){DispatchCost=due};
     }
     private bool AtOwnerCap(string key,VentureRetainer row)
     {
@@ -206,9 +223,14 @@ public sealed partial class Plugin
         run.Original=regular;
         return quick;
     }
-    private string SupplyBlock(VRun run,int tokens,int cost)
+    private string SupplyBlock(VRun run,int tokens,int cost,VentureRetainer? candidate=null)
     {
-        return VenturePlanReport.SpendingBlock(tokens,cost,run.Forecast,SupplyFor(run.Target.Id));
+        var cfg=SupplyFor(run.Target.Id);
+        var reason=VenturePlanReport.SpendingBlock(tokens,cost,run.Forecast,cfg);
+        if(candidate!=null && reason.Length>0 && cfg.Enabled && cfg.Buy && tokens>=0 &&
+            run.Forecast is {Known:true} forecast && !(forecast with{Tokens=tokens}).CanSpend(cfg,cost))
+            run.FundingHolds.Add(candidate.Id);
+        return reason;
     }
     private void SupplyDispatch(VRun run,VentureInfo task,long timer,long now)
     {

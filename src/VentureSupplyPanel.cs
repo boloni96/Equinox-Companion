@@ -49,13 +49,14 @@ public sealed partial class Plugin
     {
         var f=DisplayForecast(cid,data);var s=SupplyFor(cid);
         bool recovering=f.Recovery(s,VS.Recovering.Contains(cid));
-        string mode=!f.Known?"":f.Tokens<=f.For(s.Reserve)?"Reserve":recovering?"Recovery":
-            f.Below(s.Restock)?"Restock":"Healthy";
+        string mode=!f.Known?"":f.DispatchGap(s)>0?$"Need {f.DispatchGap(s)} more to dispatch":
+            f.Tokens<=f.For(s.Reserve)?"Reserve":recovering?"Recovery":f.Below(s.Restock)?"Restock":"Healthy";
         ImGui.TextColored(!f.Known?SupplyBlue:mode=="Reserve"?SupplyRed:recovering?SupplyOrange:
-            f.Below(s.Restock)?SupplyYellow:SupplyGreen,$"{data.Tokens} Ventures · {f.Time}"+(mode==""?"":" · "+mode));
+            f.NeedsRestock(s)?SupplyYellow:SupplyGreen,$"{data.Tokens} Ventures · {f.Time}"+(mode==""?"":" · "+mode));
         if(ImGui.IsItemHovered())ImGui.SetTooltip($"Last recorded balance · {f.Active} enabled assignments · {f.Rate:0.##} Ventures/h\n"+
             "Normal work · mixed plans weighted over 24 hours. Verified timers take precedence.\n"+
-            $"Buy below {s.Restock}h ({f.For(s.Restock)}) up to {s.Target}h ({f.For(s.Target)}) · protected {f.For(s.Reserve)}\n"+
+            $"Ready orders cost {f.DispatchCost} · protected {f.For(s.Reserve)}\n"+
+            $"Buy below {s.Restock}h or when ready orders need more · target {f.TargetTokens(s)} Ventures\n"+
             $"Assist below {s.Recover}h · resume at {s.Resume}h ({f.For(s.Resume)})\n"+
             (s.Enabled?"Adaptive management enabled":"Estimate only · Adaptive management off"));
     }
@@ -150,6 +151,8 @@ public sealed partial class Plugin
                 var f=DisplayForecast(c.Id,data);
                 var s=SupplyFor(c.Id);
                 var owner=VS.Owners.GetValueOrDefault(c.Id);
+                if(f.DispatchGap(s)>0)
+                    ImGui.TextColored(SupplyOrange,$"Need {f.DispatchGap(s)} more Ventures · {f.DispatchCost} for ready orders · {f.For(s.Reserve)} protected");
                 if(owner!=null)
                 {
                     int n=f.Buy(s,owner.Seals,SupplyToday(c.Id));
@@ -919,7 +922,7 @@ public sealed partial class Plugin
                     "Keep first copy is off. Eligible first copies can be sold or delivered.\n")+
                 "Check home prices and compare uncertain or valuable gear at a retainer. Manual cleanup can post with auto-post off. "+GearSaleHelp+"\n"+
                 GearCleanupHelp+" Deliveries are permanent.\n"+
-                (cfg.Enabled && cfg.Buy?$"If a hand-in needs seal space, spend all available seals on Ventures. Keep {cfg.KeepSeals:N0} seals and respect batch and daily limits. Ordinary restocks buy below {cfg.Restock}h toward {cfg.Target}h.":"Venture purchases are disabled."));
+                (cfg.Enabled && cfg.Buy?$"If a hand-in needs seal space, spend all available seals on Ventures. Keep {cfg.KeepSeals:N0} seals and respect batch and daily limits. Restock below {cfg.Restock}h or when dispatch would use the reserve. Aim for {cfg.Target}h or enough for ready orders plus the reserve.":"Venture purchases are disabled."));
             if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
         }
         ImGui.BeginDisabled(VentureBusy || VS.Review.Contains(c.Id) || !cfg.Enabled || !cfg.Buy || funds.Company==0);

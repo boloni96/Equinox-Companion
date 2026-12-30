@@ -37,6 +37,10 @@ internal static class VenturePlanReport
         if(task==null)return Result(stop,order.Mode switch{
             VentureMode.Repeat=>"No previous venture",VentureMode.Level=>"No eligible level-up venture",_=>"Verify task at bell"});
         string block=task.Requirement!=""?task.Requirement:SpendingBlock(tokens,task.Cost,forecast,settings);
+        if(profile.State(now)!=VentureState.Away && task.Requirement=="" && settings.Enabled && settings.Buy &&
+            forecast is {} f && f.DispatchGap(settings)>0)
+            return Result("Check seals and restock → "+task.Name,
+                $"Ready orders need {f.DispatchGap(settings)} more Ventures to keep the reserve",task);
         if(block!="")return Result(stop+" · assignment on hold",block,task);
         return Result(prefix+(collect?"Collect → ":"Send → ")+task.Name,"",task);
     }

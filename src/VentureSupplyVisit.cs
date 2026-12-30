@@ -79,7 +79,7 @@ public sealed partial class Plugin
         var roster=VSnapshot(cid);
         var f=roster==null?default:Forecast(cid,roster with{Tokens=VentureTokens()});
         bool shop=mode==SupplyAction.Shop;
-        bool low=f.Below(cfg.Restock);
+        bool low=f.NeedsRestock(cfg);
         bool tight=auto && (VentureRewardPolicy.LowSpace(VentureSpace()) || run.CleanupSpace);
         int today=SupplyToday(cid);
         bool canBuy=f.Buy(cfg,balance,today)>0;
@@ -92,6 +92,12 @@ public sealed partial class Plugin
         if(auto && !low && !tight && !referencesOnly)return false;
         bool mayDeliver=cfg.Deliver && rank>=6 && max>0 && balance>=0 && balance<=max && (mode==SupplyAction.Delivery || cleanup ||
             tight || needsSeals || referencesOnly);
+        if(needsSeals && mayDeliver && f.DispatchGap(cfg)>0 && run.PriceCheck==null &&
+            (!RewardInventoryReady(now) || !VentureInventorySettled() || SupplySlots()==null))
+        {
+            ventureStatus=run.Target.Name+" · checking venture rewards before restocking";
+            return true;
+        }
         // Run this before filtering by Automatic. Only a verified price for
         // this drop in the current run can satisfy the price check.
         // Price the manual batch even if this character can only sell. The
@@ -139,7 +145,7 @@ public sealed partial class Plugin
         if(!shop)
         {
             // A ready retainer may supply the missing gear. Leave the post-bell check available.
-            if(auto && !deliver && !canBuy && !after && (f.Tokens>f.For(cfg.Reserve) ||
+            if(auto && !deliver && !canBuy && !after && (f.DispatchGap(cfg)==0 && f.Tokens>f.For(cfg.Reserve) ||
                 roster?.Rows.Any(r=>r.Task>0 && r.Return<=SupplyNow && VOrder(VK(cid,r)).Enabled)==true))return false;
             if(gc==0 || rank==0 || max<=0)return Skip("Grand Company balance unavailable");
             if(!deliver && cleanup && f.RestockBatch(cfg,balance,today)==0)
@@ -155,6 +161,9 @@ public sealed partial class Plugin
             if(needed.Any(x=>x.Missing>starterQuote.GetValueOrDefault(x.Item)))return Skip("Starter list changed. Review the new cost.");
         }
         supplyEmpty.Remove(cid);
+        if(auto && f.DispatchGap(cfg)>0)
+            VentureNote(run.Target.Name,$"Ready assignments cost {f.DispatchCost} Ventures · {f.Tokens} in bags · {f.For(cfg.Reserve)} protected · "+
+                (deliver?"checking Expert Delivery":"buying with existing seals"));
         if(auto && deliver && canBuy && !tight)
             VentureNote(run.Target.Name,$"Recovery · checking {approved.Length} verified venture rewards before restocking · {balance:N0} seals, {cfg.KeepSeals:N0} protected");
         run.Supplied=true;
@@ -181,10 +190,40 @@ public sealed partial class Plugin
             return;
         }
         supplyRetry[cid]=now.AddMinutes(20);
-        CaptureVentures(run.Target,now);
+        var fresh=CaptureVentures(run.Target,now);
         if(v.Forecast.Known && VentureTokens()>=v.Forecast.For(SupplyFor(cid).Resume) && VS.Recovering.Remove(cid))
             VentureNote(run.Target.Name,"Recovery complete · saved assignments restored");
         VentureNote(run.Target.Name,reason);
+        // A collection may have provided the first eligible hand-in. Retry
+        // only withheld orders, once, and only after a verified purchase.
+        if(run.Request.Action==SupplyAction.Normal && v.After && v.RestockStarted &&
+            !run.RetriedAfterRestock && run.FundingHolds.Count>0 && fresh!=null &&
+            !VS.Review.Contains(cid) && !FleetPriority(now,false))
+        {
+            var cfg=SupplyFor(cid);
+            var forecast=Forecast(cid,fresh);
+            bool retry=false;
+            foreach(var row in fresh.Rows)
+            {
+                if(!run.FundingHolds.Contains(row.Id) || row.Task!=0)continue;
+                var key=VK(cid,row);
+                var next=NextVenture(key,row,VOrder(key));
+                if(next==null || next.Block(row)!="" || !forecast.CanRetryDispatch(cfg,next.Cost))continue;
+                run.Done.Remove(row.Id);
+                retry=true;
+            }
+            if(retry)
+            {
+                run.RetriedAfterRestock=true;
+                run.Forecast=null;
+                run.Helpers.Clear();
+                run.Location=0;run.Bell=0;run.PublicBell=false;
+                run.BellComplete=false;
+                VentureNote(run.Target.Name,"Purchase verified · returning to the bell for held assignments");
+                run.Go(VStage.Prepare,now,120);
+                return;
+            }
+        }
         if(run.Request.Action==SupplyAction.Cleanup && !v.After){run.Go(VStage.Prepare,now,120);return;}
         if(v.After || run.Request.Action!=SupplyAction.Normal || FleetPriority(now,false))run.Go(VStage.Leave,now,40);
         else run.Go(VStage.Prepare,now,120);

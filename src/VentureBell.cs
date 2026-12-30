@@ -293,7 +293,7 @@ public sealed partial class Plugin
                         continue;
                     }
                     var reason=next.Block(row);
-                    if(reason=="")reason=SupplyBlock(run,data.Tokens,next.Cost);
+                    if(reason=="")reason=SupplyBlock(run,data.Tokens,next.Cost,row);
                     if(reason!=""){VentureSkippedOrder(run,row,reason);continue;}
                 }
                 work.Add(candidate);
@@ -315,7 +315,7 @@ public sealed partial class Plugin
             {
                 var cfg=SupplyFor(cid);
                 run.CleanupSpace|=cfg.Enabled && VentureRewardPolicy.LowSpace(data.Free);
-                run.CleanupDue|=VentureRewardPolicy.Due(cfg,Forecast(cid,data),data.Free);
+                run.CleanupDue|=VentureVisitCleanup(cid,cfg,Forecast(cid,data),data.Free,now);
                 // The last collection can be the one that causes bag pressure.
                 // Check newly arrived appearances before trying to sell or pack.
                 if(run.CleanupDue && !run.Request.AtBell && run.PendingDelivery && config.EnableRetriever &&
@@ -433,7 +433,7 @@ public sealed partial class Plugin
             if(run.Task is {} next)
             {
                 string reason=next.Block(row);
-                if(reason=="")reason=SupplyBlock(run,VentureTokens(),next.Cost);
+                if(reason=="")reason=SupplyBlock(run,VentureTokens(),next.Cost,row);
                 if(reason!="")
                 {
                     VentureSkippedOrder(run,row,reason);run.Task=null;
@@ -529,6 +529,11 @@ public sealed partial class Plugin
                 if(active->VentureId!=task.Id || active->VentureComplete<=stamp || active->VentureComplete==run.Row.Return)return;
                 if(run.Row.Task!=0 && !RecordVentureLoot(run,now))return;
                 SupplyDispatch(run,task,active->VentureComplete,stamp);
+                if(run.FundingHolds.Remove(run.Row.Id) && run.SkippedOrders.Remove(run.Id))
+                {
+                    run.Skipped--;
+                    if(run.Skipped==0)run.LastSkip="";
+                }
                 if(run.Original==null && run.Order==VOrder(run.Id) && (run.Plan==null || VPlan(run.Order.Plan)?.Version==run.Plan.Version))
                 {
                     var progress=run.Plan==null?new VentureProgress("",0,task.Id,active->VentureComplete):

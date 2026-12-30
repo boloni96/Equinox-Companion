@@ -91,6 +91,8 @@ public sealed partial class Plugin
         public uint Territory;
         public RetrieverPort? Port;
         public readonly HashSet<string> Done=[];
+        public readonly HashSet<string> FundingHolds=[];
+        public bool RetriedAfterRestock;
         public VentureRetainer Row=null!;
         public VentureOrder Order=null!;
         public VenturePlan? Plan;
@@ -186,8 +188,11 @@ public sealed partial class Plugin
         var times=new List<long>();
         var cfg=SupplyFor(cid);
         var forecast=cfg.Enabled?Forecast(cid,data):default;
-        bool canSupply=cfg.Enabled && cfg.Buy && forecast.Below(cfg.Restock) && !VS.Review.Contains(cid)
-            && supplyRetry.GetValueOrDefault(cid)<=now;
+        bool canSupply=cfg.Enabled && cfg.Buy && forecast.NeedsRestock(cfg) && !VS.Review.Contains(cid)
+            && supplyRetry.GetValueOrDefault(cid)<=now && SupplyToday(cid)<cfg.Daily;
+        // A workshop's joint bell visit cannot travel to the GC. Let the
+        // normal route take this character with permission to restock.
+        if(joint && canSupply && forecast.DispatchGap(cfg)>0)return false;
         if(canSupply && data.Tokens<=forecast.For(cfg.Reserve) && forecast.Active>0)return true;
         if(!joint && !group && cfg.Enabled && !VS.Review.Contains(cid) && Player.IsLoaded &&
             CurrentSharedCharacter()?.Id==cid && Player.HomeWorld.RowId==Player.CurrentWorld.RowId &&
@@ -730,7 +735,7 @@ public sealed partial class Plugin
                 false : FleetPriorityState(now,false);
             bool checkSupply=current.Id==target.Id && !run.Request.Joint && !run.Request.AtBell &&
                 (run.Request.Action==SupplyAction.Cleanup && run.SupplyAfterPost ||
-                 run.Request.Action==SupplyAction.Normal && (run.Done.Count>0 || run.BellPrices.Count>0) &&
+                 run.Request.Action==SupplyAction.Normal && (run.Done.Count>0 || run.BellPrices.Count>0 || run.FundingHolds.Count>0) &&
                  (!run.Supplied || run.PendingDelivery));
             var remaining=VentureBellPolicy.AfterBell(run.Stops.Count,run.RecheckGear);
             var next=VentureBellPolicy.NextCharacter(remaining,priority);
@@ -756,7 +761,10 @@ public sealed partial class Plugin
                     run.BellTotal=0;
                 }
                 if(run.Request.Action==SupplyAction.Normal)
-                    run.Visits.LeftBell(target.Id,run.BellCheckedAt>0?run.BellCheckedAt:now.ToUnixTimeSeconds(),run.BellInterrupted);
+                    run.Visits.LeftBell(target.Id,run.BellCheckedAt>0?run.BellCheckedAt:now.ToUnixTimeSeconds(),
+                        run.BellInterrupted || run.FundingHolds.Count>0 && (run.Request.Joint || priority==true));
+                run.FundingHolds.Clear();
+                run.RetriedAfterRestock=false;
                 run.BellCheckedAt=0;
                 run.BellInterrupted=false;
                 run.Stops.Dequeue();
@@ -848,7 +856,7 @@ public sealed partial class Plugin
             {
                 var cfg=SupplyFor(target.Id);
                 run.CleanupSpace|=cfg.Enabled && VentureRewardPolicy.LowSpace(VentureSpace());
-                run.CleanupDue|=VentureRewardPolicy.Due(cfg,Forecast(target.Id,snapshot with{Tokens=VentureTokens()}),VentureSpace());
+                run.CleanupDue|=VentureVisitCleanup(target.Id,cfg,Forecast(target.Id,snapshot with{Tokens=VentureTokens()}),VentureSpace(),now);
             }
             if(!run.Returning && !run.Supplied && !run.Gear.Started && CanCheckPurchase(target) &&
                 CheckPendingPurchase(target,now))

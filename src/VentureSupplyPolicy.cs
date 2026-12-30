@@ -394,39 +394,50 @@ public sealed class VentureSupplies
 
 internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active,int Unknown)
 {
+    // Hourly consumption smooths an 18-hour trip over the whole day, but
+    // the bell charges the full amount at dispatch. Count each ready job once.
+    public int DispatchCost {get;init;}
+    public static int CostDue(VentureRetainer row,int cost,long now)=>
+        row.Job>0 && cost>0 && (row.Task==0 || row.Return>0 && row.Return<=now)?cost:0;
+    public int DispatchGap(SupplySettings s)=>Known && DispatchCost>0?
+        Math.Max(0,DispatchCost+For(s.Reserve)-Tokens):0;
+    public bool NeedsRestock(SupplySettings s)=>Below(s.Restock) || DispatchGap(s)>0;
+    public int TargetTokens(SupplySettings s)=>Known?
+        Math.Min(65000,Math.Max(For(s.Target),DispatchCost+For(s.Reserve))):0;
     public bool Known=>Rate>0 && Tokens>=0 && Unknown==0;
     public double Hours=>Known?Tokens/Rate:0;
     public int For(int hours)=>Known ? Math.Clamp((int)Math.Ceiling(hours*Rate-1e-8),0,65000) : 0;
     public string Time=>Known ? $"{(int)Hours:N0}h {(int)Math.Floor(Hours*60+1e-7)%60:00}m" :
         Unknown>0 ? "Verify assignments" : "No active spend";
     public bool Below(int hours)=>Known && Tokens<For(hours);
-    // Start only below the trigger. Once started, subsequent verified batches
-    // can continue to the configured target using Buy's live spending limits.
-    public int RestockBatch(SupplySettings s,int seals,int today)=>Below(s.Restock)?Buy(s,seals,today):0;
+    public int RestockBatch(SupplySettings s,int seals,int today)=>NeedsRestock(s)?Buy(s,seals,today):0;
     public string RestockHold(SupplySettings s,int seals,int today)=>
         !s.Enabled || !s.Buy?"Venture purchases disabled":
         !s.Valid()?"Check Venture purchase settings":
         !Known?"Restock on hold · Venture balance or assignment rate unavailable":
-        !Below(s.Restock)?$"No restock needed · {Time} remaining · buy below {s.Restock}h":
+        !NeedsRestock(s)?$"No restock needed · {Time} remaining · buy below {s.Restock}h":
         today<0?"Restock on hold · daily total unavailable":
         today>=s.Daily?"Daily Venture limit reached":
         seals<s.KeepSeals+200?$"Need 200 spendable seals · {s.KeepSeals:N0} protected":"Venture target reached";
     public bool Recovery(SupplySettings s,bool prior)=>s.Enabled && s.Assist && Below(prior?s.Resume:s.Recover);
     public bool CanSpend(SupplySettings s,int cost)=>Tokens>=cost && (!s.Enabled || !Known || Tokens-cost>=For(s.Reserve));
+    public bool CanRetryDispatch(SupplySettings s,int cost)=>s.Enabled && s.Buy && s.Valid() && Known &&
+        cost>0 && CanSpend(s,cost);
     public bool NeedsDeliveryForRestock(SupplySettings s,int seals,int today,bool recovering)
     {
-        if(!s.Enabled || !s.Deliver || !s.Buy || !s.Valid() || !Below(s.Restock) ||
+        if(!s.Enabled || !s.Deliver || !s.Buy || !s.Valid() || !NeedsRestock(s) ||
            seals<0 || today<0 || today>=s.Daily)return false;
         // One shop visit can buy several batches. Only a shortage of spendable
         // seals can be fixed by turning in gear, never a batch or daily limit.
         int affordable=Math.Max(0,seals-s.KeepSeals)/200;
         if(affordable==0)return true;
-        return Recovery(s,recovering) && affordable<Math.Min(For(s.Resume)-Tokens,s.Daily-today);
+        int needed=Math.Max(DispatchGap(s),Recovery(s,recovering)?For(s.Resume)-Tokens:0);
+        return affordable<Math.Min(needed,s.Daily-today);
     }
     public int Buy(SupplySettings s,int seals,int today)
     {
         if(!Known || !s.Valid() || !s.Buy || !s.Enabled || seals<=s.KeepSeals || today<0)return 0;
-        return Math.Max(0,Math.Min(Math.Min(For(s.Target)-Tokens,s.Batch),Math.Min(s.Daily-today,(seals-s.KeepSeals)/200)));
+        return Math.Max(0,Math.Min(Math.Min(TargetTokens(s)-Tokens,s.Batch),Math.Min(s.Daily-today,(seals-s.KeepSeals)/200)));
     }
 }
 
