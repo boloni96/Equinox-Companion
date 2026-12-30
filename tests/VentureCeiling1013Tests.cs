@@ -62,7 +62,7 @@ internal static class VentureCeiling1013Tests
             "the final editor guard applies a strict positive ceiling");
         var thin=live with{History=live.History[..2]};
         Check(Plan(thin)==Use.Information && Plan(thin,false)==Use.None && Proof(thin)==null,
-            "insufficient NQ sales cannot authorize a home delivery");
+            "insufficient total sales cannot authorize a home delivery");
         var foreign=new MarketListing("Europe",30,"Other",false,19000,1,"",now.ToUnixTimeSeconds());
         var pair=new MarketResult([foreign,foreign with{Hq=true,Price=15000}],[],now){PlainItem=item};
         Check(!Policy.ReferencePrice(item,home,limit,pair,opened,rules,now,out var proofNq).CanApply &&

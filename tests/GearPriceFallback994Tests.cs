@@ -58,7 +58,7 @@ internal static class GearPriceFallback994Tests
         Check(Proof(low)?.Quote is { Asking: null, HqAsking: 18000 } &&
             Proof(low with { Offers = [normal with { Price = 18000 }] }) != null &&
             Proof(low with { History = history }) == null,
-            "a low HQ ask can substitute for an NQ ask, but HQ sales cannot substitute for NQ history");
+            "a low HQ listing cannot override an expensive HQ sales median");
         var listed = new MarketStock(2, item, "Gear", false, 1, 40000, now, Materia: "");
         bool Confirm(MarketStock row) => Policy.ListingConfirmed([], [row], [row], reward, listed.Price,
             new Dictionary<(int, int), uint> { [(0, 3)] = 0 });

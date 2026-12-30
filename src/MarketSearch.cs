@@ -171,14 +171,18 @@ internal sealed class MarketSearch : IDisposable
         // Only populated for a single world. A regional sample cannot measure local demand.
         internal long? WeeklyUnits { get; init; }
         internal bool Capped { get; init; }
-        // Preserve both raw asks. Only the price reference changes, never
-        // the quality of the reward or the sales counted for its median.
+        // A verified reward can use HQ asks and sales independently.
+        internal int HqSales { get; init; }
+        internal string SaleMix=>HqSales==0?$"{Sales} NQ":HqSales==Sales?$"{Sales} HQ":$"{Sales-HqSales} NQ + {HqSales} HQ";
+        internal LootPrices NqOnly()=>HqSales>0
+            ?this with{Sales=Sales-HqSales,HqSales=0,Median=0,HqAsking=null}
+            :HqAsking==null?this:this with{HqAsking=null};
         internal long? HqAsking { get; init; }
         internal bool CheaperHq=>HqAsking is >0 and <=SellerPricing.MaxPrice && (Asking==null || HqAsking<Asking);
         internal long? EffectiveAsk=>CheaperHq?HqAsking:Asking;
     }
     internal sealed record LootBatch(LootPrices[] Prices,string[] Missing,TimeSpan Delay);
-    private sealed record LootSample(uint Item,List<long> Sales,long? Asking,string World,long? Units,bool Capped,long? HqAsking);
+    private sealed record LootSample(uint Item,List<long> Sales,long? Asking,string World,long? Units,bool Capped);
 
     private static long? HomeHqAsk(JsonElement row,uint item,DateTimeOffset now)
     {
@@ -207,6 +211,7 @@ internal sealed class MarketSearch : IDisposable
         if (entries is <1 or >100 || ids.Length is 0 or > 40 || scopes.Length is 0 or > 4) throw new ArgumentException("Invalid loot market request.");
         var now = DateTimeOffset.UtcNow;
         var samples = new List<LootSample>();
+        var homePrices = new List<LootPrices>();
         var missing = new List<string>();
         var delay = TimeSpan.FromSeconds(2);
         foreach (var scope in scopes)
@@ -241,18 +246,28 @@ internal sealed class MarketSearch : IDisposable
                         history.EnumerateArray().Any(s=>!MatchesWorld(s)) ||
                         listings.EnumerateArray().Any(l=>!MatchesWorld(l)))){incomplete=true;continue;}
                     var sales = new List<long>();
+                    List<SellerSale>? homeSales=verifyHomeWorld?new():null;
                     long? units=0;
                     int within=0;
                     foreach (var sale in history.EnumerateArray())
                     {
-                        // This home quote can authorize a permanent GC turn-in.
-                        if(verifyHomeWorld && (!sale.TryGetProperty("hq",out var hq) || hq.ValueKind!=JsonValueKind.False))continue;
+                        bool highQuality=false;
+                        if(verifyHomeWorld)
+                        {
+                            if(!sale.TryGetProperty("hq",out var hq) || hq.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+                                sale.TryGetProperty("itemID",out var saleItem) && (!saleItem.TryGetUInt32(out var saleId) || saleId!=id) ||
+                                sale.TryGetProperty("quantity",out var amount) && (!amount.TryGetUInt32(out var quantity) || quantity==0) ||
+                                sale.TryGetProperty("onMannequin",out var dummy) && dummy.ValueKind!=JsonValueKind.False)continue;
+                            highQuality=hq.GetBoolean();
+                        }
                         if(!sale.TryGetProperty("timestamp",out var ts) || !ts.TryGetInt64(out var at) ||
                             at<now.AddDays(-7).ToUnixTimeSeconds() || at>now.ToUnixTimeSeconds())continue;
                         within++;
                         if (sale.TryGetProperty("onMannequin",out var m) && m.ValueKind==JsonValueKind.True) continue;
                         if(!sale.TryGetProperty("pricePerUnit",out var px) || !px.TryGetInt64(out var price) || price<=0)continue;
-                        sales.Add(price);
+                        if(homeSales!=null)
+                            homeSales.Add(new(price,highQuality,1,DateTimeOffset.FromUnixTimeSeconds(at)));
+                        else sales.Add(price);
                         if(sale.TryGetProperty("quantity",out var qty) && qty.TryGetInt32(out int count) && count>0)units+=count;
                         else units=null;
                     }
@@ -273,7 +288,13 @@ internal sealed class MarketSearch : IDisposable
                         world = row.TryGetProperty("worldName",out var w) ? w.GetString()??"" :
                             entry.TryGetProperty("worldName",out var ew) ? ew.GetString()??"" : scope;
                     }
-                    samples.Add(new(id,sales,ask,world,units,within>=entries,hqAsk));
+                    if(homeSales!=null)
+                    {
+                        var selected=VentureMarket.DeliverySales(homeSales,now);
+                        homePrices.Add(new(id,selected.Median,selected.Count,ask,world,now){
+                            HqAsking=hqAsk,HqSales=selected.HqSales,WeeklyUnits=units,Capped=within>=entries});
+                    }
+                    else samples.Add(new(id,sales,ask,world,units,within>=entries));
                 }
                 if (incomplete) missing.Add(scope);
             }
@@ -281,16 +302,15 @@ internal sealed class MarketSearch : IDisposable
             catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException or FormatException or OverflowException or OperationCanceledException)
             { missing.Add(scope); }
         }
+        if(verifyHomeWorld)return new(homePrices.DistinctBy(x=>x.Item).ToArray(),missing.Distinct().ToArray(),delay);
         var prices = samples.GroupBy(x=>x.Item).Select(group=>{
             var sales = group.SelectMany(x=>x.Sales).Order().ToArray();
             int n=sales.Length;
             var cheapest = group.Where(x=>x.Asking.HasValue).MinBy(x=>x.Asking);
             var median = n==0 ? 0 : sales[(n-1)/2]+(sales[n/2]-sales[(n-1)/2])/2;
-            // Half a gil above the ceiling must not round down into an eligible delivery.
-            if(verifyHomeWorld && n>0)median+=(sales[n/2]-sales[(n-1)/2])%2;
             var first=group.First();
             return new LootPrices(group.Key,median,n,cheapest?.Asking,cheapest?.World??"",now){
-                WeeklyUnits=singleWorld?first.Units:null,Capped=singleWorld && first.Capped,HqAsking=first.HqAsking};
+                WeeklyUnits=singleWorld?first.Units:null,Capped=singleWorld && first.Capped};
         }).ToArray();
         return new(prices,missing.Distinct().ToArray(),delay);
     }

@@ -108,7 +108,7 @@ public sealed partial class Plugin
                 BagGear=Toggle("Allow manual delivery of other inventory gear",s.BagGear),
                 ManualArmoury=Toggle("Allow manual delivery of other Armoury Chest gear",s.ManualArmoury),
                 SaleLimit=Input("Marketable gear ceiling (gil)",s.SaleLimit,99999999)};
-            MarketHelp(GearSaleHelp+"\n"+GearCleanupHelp+"\nHome checks use the listing price and the median of at least three recent NQ sales. "+
+            MarketHelp(GearSaleHelp+"\n"+GearCleanupHelp+"\nFor verified venture gear, the home listing and median must both be at or below the ceiling. Use NQ sales from the last 7 days. With fewer than 3 NQ sales, include HQ sales too. At least 3 sales are required. "+
                 "If home data is missing, Where Is Cheap checks listings reviewed in the last hour.");
             if(next.ListRewards && (!next.Enabled || PostingBlock(next)!=""))
                 ImGui.TextColored(SupplyOrange,!next.Enabled?"Enable Adaptive Venture management":PostingBlock(next));
@@ -1032,10 +1032,10 @@ public sealed partial class Plugin
             MarketHelp((p.Bag>3?"Armoury Chest":$"Bag {p.Bag+1}")+$" · slot {p.Slot+1} · item {p.Id}"+
                 (price==null?"":$" · checked {price.Checked.ToLocalTime():HH:mm}"));
             if(p.Market && price!=null && (!other || p.PriceCandidate)){
-                bool useHq=p.Verified && price.CheaperHq;
-                string ask=(useHq?price.HqAsking:price.Asking) is long gil?$"{gil:N0}":"—";
+                if(!p.Verified || config.Seller.ExcludedItems.Contains(p.Id))price=price.NqOnly();
+                string ask=price.EffectiveAsk is long gil?$"{gil:N0}":"—";
                 string median=price.Sales>0 && price.Median>0?$"{price.Median:N0}":"—";
-                ImGui.TextDisabled($"Home market · NQ median {median} · {(useHq?"HQ reference":"lowest NQ")} {ask} gil · {price.Sales} sales");
+                ImGui.TextDisabled($"Home market · median {median} · {(price.CheaperHq?"HQ reference":"lowest NQ")} {ask} gil · {price.SaleMix} sales");
             }
             if(other)
             {

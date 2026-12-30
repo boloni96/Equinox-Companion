@@ -89,10 +89,10 @@ internal static class VentureMarket924Tests
             !Live(Gear(106)).Automatic,"wrong item, world, insufficient sales, half-gil excess and missing quote");
         var hqOnly=Live(Gear(107));
         var cfg=new SupplySettings(Enabled:true,Deliver:true,SaleLimit:limit){ListRewards=true};
-        Test(market.Get(home,107) is {Sales:0,Asking:null} && !hqOnly.Automatic &&
+        Test(market.Get(home,107) is {Sales:3,HqSales:3,Asking:null,HqAsking:null} && !hqOnly.Automatic &&
             VentureMarket.Approve([hqOnly],null,partial,owner,home).Length==0 &&
             VentureRewardPolicy.CanInspect(hqOnly,Gear(107),cfg,market,partial,owner,home,now),
-            "HQ-only home quotes leave NQ gear for retainer comparison without GC approval");
+            "HQ history alone cannot replace an unverified listing");
         var normal=new{pricePerUnit=4900,hq=false,quantity=1,materia=Array.Empty<int>(),onMannequin=false,lastReviewTime=time};
         var high=normal with{pricePerUnit=4000,hq=true};
         object Mixed(uint item,params object[] listings)=>new{itemID=item,listings,
@@ -112,7 +112,7 @@ internal static class VentureMarket924Tests
         var eligible=Live(Gear(111));
         Test(mixed.Done && server.Paths.Count==issued+1 && !server.Queries.Last().Contains("hq=") &&
             server.Queries.Last().Contains("listings=10") &&
-            market.Get(home,111) is {Asking:4900,HqAsking:4000,Sales:3,Median:4500},
+            market.Get(home,111) is {Asking:4900,HqAsking:4000,Sales:3,HqSales:0,Median:4500},
             "one mixed home page keeps the lowest HQ single separate from NQ asks and sales");
         Test(eligible.Automatic && market.Within(home,111,limit,now) &&
             !market.Above(home,111,limit,now) && VentureMarket.Approve([eligible],null,mixed,owner,home).Length==1 &&
@@ -127,6 +127,37 @@ internal static class VentureMarket924Tests
             "three real NQ sales plus a low HQ price qualify missing and more expensive NQ cases");
         Test(!Live(Gear(115) with{Receipt=null}).CanDeliver && !Live(Gear(116) with{Receipt=null}).CanDeliver,
             "a different manual copy does not inherit the verified HQ price substitution");
+        var nqSale=new{timestamp=time,pricePerUnit=4900,hq=false,quantity=1,onMannequin=false};
+        var hqSale=nqSale with{hq=true,pricePerUnit=5000};
+        object History(uint id,object listing,params object[] recentHistory)=>new{itemID=id,listings=new[]{listing},recentHistory};
+        server.Reply=_=>Json(new{worldID=home,items=new Dictionary<uint,object>{
+            [121]=History(121,normal,nqSale,nqSale with{pricePerUnit=5100},hqSale),
+            [122]=History(122,high,hqSale,hqSale,hqSale),
+            [123]=History(123,normal,nqSale,hqSale,hqSale with{pricePerUnit=5001},hqSale with{pricePerUnit=5100}),
+            [124]=History(124,normal,nqSale,nqSale with{pricePerUnit=5100},nqSale with{pricePerUnit=5200},
+                hqSale,hqSale,hqSale,hqSale),
+            [125]=History(125,normal,nqSale,hqSale,hqSale with{timestamp=time-8*86400},hqSale with{timestamp=time+3600},
+                hqSale with{quantity=0},hqSale with{pricePerUnit=0},hqSale with{onMannequin=true},
+                new{timestamp=time,pricePerUnit=100},new{itemID=999, timestamp=time,pricePerUnit=100,hq=true}),
+            [126]=History(126,high with{pricePerUnit=5001},hqSale,hqSale,hqSale)}});
+        issued=server.Paths.Count;
+        var history=market.Begin(owner,home,Enumerable.Range(121,6).Select(i=>Gear((uint)i)).ToArray(),now)!;
+        Poll(now);
+        now=now.AddSeconds(3);
+        Test(history.Done && server.Paths.Count==issued+1 &&
+            market.Get(home,121) is {Sales:3,HqSales:1,Median:5000,Asking:4900} && Live(Gear(121)).Automatic &&
+            !Live(Gear(121) with{Receipt=null}).CanDeliver,
+            "two NQ sales plus one HQ sale meet the ceiling for the verified reward only");
+        Test(market.Get(home,122) is {Sales:3,HqSales:3,Median:5000,Asking:null,HqAsking:4000} &&
+            VentureMarket.Approve([Live(Gear(122))],null,history,owner,home).Length==1 &&
+            !market.Within(home,122,4999,now) && !Live(Gear(126)).Automatic,
+            "HQ-only history needs sufficient sales and an eligible ask under the same ceiling");
+        Test(market.Get(home,123) is {Sales:4,HqSales:3,Median:5001} && !Live(Gear(123)).Automatic,
+            "the mixed median uses all valid sales and rounds a half-gil excess up");
+        Test(market.Get(home,124) is {Sales:3,HqSales:0,Median:5100} && !Live(Gear(124)).Automatic,
+            "three NQ sales take priority even when adding HQ would lower the median enough for GC");
+        Test(market.Get(home,125) is {Sales:2,HqSales:1} && !Live(Gear(125)).Automatic,
+            "invalid, stale, future, mannequin, unidentified and unrelated sales cannot fill a history gap");
         server.Reply=ids=>Json(new{worldID=home,items=ids.ToDictionary(id=>id,id=>Quote(id))});
         var pieces=Enumerable.Range(201,41).Select(i=>Gear((uint)i)).ToArray();
         var many=market.Begin(owner,home,pieces,now)!;

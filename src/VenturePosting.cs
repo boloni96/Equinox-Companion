@@ -407,7 +407,7 @@ public sealed partial class Plugin
                     run.PendingDelivery=true;
                     var source=proof.Reference is {} otherPrice
                         ?$"Where Is Cheap · {otherPrice.Listing.World} · {otherPrice.Listing.Price:N0} gil"
-                        :$"live NQ median {proof.Quote!.Median:N0}, {(proof.Quote.CheaperHq?"HQ reference":"NQ listing")} {proof.Quote.EffectiveAsk:N0} gil";
+                        :$"live median {proof.Quote!.Median:N0} ({proof.Quote.SaleMix}), {(proof.Quote.CheaperHq?"HQ reference":"NQ listing")} {proof.Quote.EffectiveAsk:N0} gil";
                     LogResult($"Check at GC · {SearchItemName(kept.Id)} · {source}");
                 }
                 else run.BellPrices.Remove(kept.Receipt!);

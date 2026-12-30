@@ -85,9 +85,9 @@ internal static class VentureHq1012Tests
         Check(!Price(bothLow).CanApply && Proof(bothLow)!=null,
             "a lower HQ ask does not divert eligible NQ gear from delivery");
         Check(Proof(lowOnly with{HistoryComplete=false})==null && Proof(lowOnly with{History=lowOnly.History[..2]})==null &&
-            Proof(lowOnly with{History=Enumerable.Repeat(new SellerSale(17500,true,1,now),3).ToArray()})==null &&
+            Proof(lowOnly with{History=Enumerable.Repeat(new SellerSale(17500,true,1,now),3).ToArray()})?.Quote is {Sales:3,HqSales:3,Median:17500} &&
             Proof(lowOnly with{History=Enumerable.Repeat(new SellerSale(25001,false,1,now),3).ToArray()})==null,
-            "the HQ ask cannot replace complete, sufficient and inexpensive NQ sales history");
+            "the HQ ask needs complete and sufficient low sales history, including HQ when NQ is missing");
         foreach(int value in new[]{15000,limit-1,limit})
         {
             var cheapHq=hq with{Price=value};
