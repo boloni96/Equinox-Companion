@@ -89,7 +89,7 @@ public sealed partial class Plugin
         var funds=SupplyFunds();
         var preview=SupplyPreview(cid,delivery:ventureRun);
         return new{character=c.Name,custom=VS.Custom.ContainsKey(cid),permissions=cfg,
-            seals=funds.Balance,rank=funds.Rank,tokens=VentureTokens(),today=SupplyToday(cid),
+            seals=funds.Balance,rank=funds.Rank,tokens=VentureTokens(),today=SupplyToday(cid),materialSealsToday=MaterialSealsToday(cid),
             quickHelperSample7Days=VS.QuickSample(cid,SupplyNow),
             gearChecks=VS.GearReports.OrderByDescending(pair=>pair.Value.At).Take(12).Select(pair=>new{
                 character=config.SharedRoster?.People.SelectMany(p=>p.Characters).FirstOrDefault(x=>x.Id==pair.Key)?.Name,
@@ -121,7 +121,8 @@ public sealed partial class Plugin
         var old=rows.LastOrDefault();
         if(old?.At==hour)
             rows[^1]=new(hour,old.Spent+record.Spent,old.Bought+record.Bought,old.Seals+record.Seals,
-                old.Quick+record.Quick,old.FromQuick+record.FromQuick,old.Gear+record.Gear);
+                old.Quick+record.Quick,old.FromQuick+record.FromQuick,old.Gear+record.Gear)
+                {MaterialSeals=old.MaterialSeals+record.MaterialSeals};
         else rows.Add(record with{At=hour});
         ventureDirty=true;
     }

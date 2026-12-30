@@ -78,6 +78,7 @@ public sealed partial class Plugin
                 ImGui.EndDisabled();
                 if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(
                     "Reconnect to this queue’s active Artisan list, or replan from current stock if Artisan is idle.\n"+
+                    "Releases a pending Artisan list stop only for this verified running list.\n"+
                     "Craft missing items, turn in, store finished parts and continue through the remaining batches.");
             }
             if(!WorkshopUiBusy && (q.Completed>0 || !WorkshopQueueBook.CanSwitch(q)) &&
@@ -114,7 +115,8 @@ public sealed partial class Plugin
             }
             if(ImGui.IsItemHovered())ImGui.SetTooltip(saved==null?
                 "Confirm this is your previous automatic list on the original character. Uses the current quality and slot settings.":
-                "Honor the saved batch limit and verify pending receipts before continuing.");
+                "Honor the saved batch limit and verify pending receipts before continuing."+
+                (automatic?"\nReleases a pending Artisan list stop only for this verified running list.":""));
             if(saved is {Stage:"TurnIn",FollowUp:not WorkshopBatchFollowUp.Stop} && ImGui.SmallButton("This batch only"))
             {
                 try{ResumeWorkshopBatch(q,saved,null,stopAtEnd:true);}
@@ -252,8 +254,9 @@ public sealed partial class Plugin
         if(q.DepositInFlight!=0)
             throw new InvalidOperationException("Verify the previous part transfer in Workshop options first.");
         var state=ArtisanInstalled()?ReadArtisan():default;
-        if(state.Repeat || state.StopRequested)
-            throw new InvalidOperationException("Another Artisan task or stop request is active.");
+        if(state.Repeat)throw new InvalidOperationException("Turn off Artisan repeat crafting before resuming a workshop list.");
+        if(state.StopRequested && (!state.List || followUp!=WorkshopBatchFollowUp.Artisan))
+            throw new InvalidOperationException("Artisan has a stop request without a matching automatic list. Release that stop before resuming.");
         if(saved==null)
         {
             if(recoverAll)
@@ -377,7 +380,8 @@ public sealed partial class Plugin
         bool Accept(uint[] actual)=>full==null?
             WorkshopResumePolicy.SameRecipes(saved.RecipeIds,saved.Counts,actual):
             WorkshopResumePolicy.PossibleRecipes(full.Plan.Steps,actual);
-        var (list,expanded)=ReconnectWorkshopList(saved.ListId,name,saved.Quick,saved.ListPosition,Accept);
+        var (list,expanded)=ReconnectWorkshopList(saved.ListId,name,saved.Quick,saved.ListPosition,Accept,
+            resumeAll:cycle.FollowUp==WorkshopBatchFollowUp.Artisan);
         cycle.Stage=BatchStage.Crafting;
         cycle.Created=list;
         cycle.ListId=saved.ListId;

@@ -88,7 +88,8 @@ public sealed partial class Plugin
         return 0;
     }
 
-    private static (object List,uint[] Expanded) ReconnectWorkshopList(int id,string name,bool quick,int position,Func<uint[],bool> accept,bool verifyPauseOnly=false)
+    private static (object List,uint[] Expanded) ReconnectWorkshopList(int id,string name,bool quick,int position,Func<uint[],bool> accept,
+        bool verifyPauseOnly=false,bool resumeAll=false)
     {
         if(id<=0 || !WorkshopArtisanAvailable() || ArtisanSource() is not {} source)
             throw new InvalidOperationException("Cannot verify the active Artisan list.");
@@ -130,12 +131,30 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Artisan recipes no longer match this workshop batch.");
 
         var state=ReadArtisan();
-        if(!state.List || state.Repeat || state.StopRequested || !ReferenceEquals(list,selected?.GetValue(null)) ||
+        if(!state.List || state.Repeat || !ReferenceEquals(list,selected?.GetValue(null)) ||
             ui.GetField("IsStoppingAfterCraft",ArtisanBridgeStatic)?.GetValue(null) is not false)
             throw new InvalidOperationException("Artisan stopped or another task took control of the list.");
         if(verifyPauseOnly){
-            if(!state.Paused)throw new InvalidOperationException("The workshop list is no longer paused.");
+            if(!state.Paused && !state.StopRequested)throw new InvalidOperationException("The workshop list is no longer paused.");
             return (list,expanded);
+        }
+        if(state.StopRequested)
+        {
+            // A local Resume in Artisan leaves its IPC stop set. Never release
+            // it during discovery or from a timer, even for a matching name.
+            var mode=source.GetType("Artisan.IPC.IPC")?.GetField("CurrentMode",ArtisanBridgeStatic)?.GetValue(null)?.ToString();
+            bool verified=ReferenceEquals(list,selected?.GetValue(null)) &&
+                Equals(functions.GetField("CurrentIndex",ArtisanBridgeStatic)?.GetValue(null),index);
+            if(!state.CanReleaseWorkshopStop(resumeAll,verified,mode,
+                Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.InDutyQueue]) ||
+                !Pi.GetIpcSubscriber<bool,object>("Artisan.SetStopRequest").HasAction)
+                throw new InvalidOperationException("Cannot release this Artisan stop. Check the other task or duty queue first.");
+            ArtisanStop(false);
+            state=ReadArtisan();
+            if(state.StopRequested || state.Repeat || !state.List || state.Paused ||
+                !ReferenceEquals(list,selected?.GetValue(null)) ||
+                !Equals(functions.GetField("CurrentIndex",ArtisanBridgeStatic)?.GetValue(null),index))
+                throw new InvalidOperationException("Artisan did not confirm the same list and position. No new list started.");
         }
         workshopArtisanList=new(list);
         if(state.Paused)

@@ -16,6 +16,9 @@ public sealed partial class Plugin
         public readonly bool After=after;
         public bool Delivery=delivery,Teleported,Shard,Tab,Rank,Category,Asked,FilterRequested,FilterVerified;
         public bool RestockStarted;
+        public VentureMaterialQuote? Material;
+        public bool MaterialRank,MaterialCategory,PreferMaterials;
+        public readonly HashSet<uint> UnavailableMaterials=[];
         public SupplyForecast Forecast=forecast;
         public bool DailyStarted,DailyVerified;
         public int Before,Seals,Amount,Delivered;
@@ -141,15 +144,17 @@ public sealed partial class Plugin
             }
         }
         bool deliver=approved.Length>0;
+        VentureMaterialQuote? material=null;
         if(!shop)
         {
             // A ready retainer may supply the missing gear. Leave the post-bell check available.
             if(auto && !deliver && !canBuy && !after && (f.DispatchGap(cfg)==0 && f.Tokens>f.For(cfg.Reserve) ||
                 roster?.Rows.Any(r=>r.Task>0 && r.Return<=SupplyNow && VOrder(VK(cid,r)).Enabled)==true))return false;
             if(gc==0 || rank==0 || max<=0)return Skip("Grand Company balance unavailable");
-            if(!deliver && cleanup && f.RestockBatch(cfg,balance,today)==0)
+            if(!deliver && cleanup && f.RestockBatch(cfg,balance,today)==0 &&
+                (material=NextVentureMaterial(run,balance,[],true))==null)
                 return Skip("No eligible turn-ins · "+f.RestockHold(cfg,balance,today));
-            if(!deliver && (mode==SupplyAction.Delivery || !canBuy || auto && !low))
+            if(!deliver && material==null && (mode==SupplyAction.Delivery || !canBuy || auto && !low))
                 return Skip(auto && low && mayDeliver?DeliveryWaitReason(cid,balance,cfg):
                     "No eligible delivery or purchase within limits",auto && low && mayDeliver);
         }
@@ -167,11 +172,11 @@ public sealed partial class Plugin
             VentureNote(run.Target.Name,$"Recovery · checking {approved.Length} verified venture rewards before restocking · {balance:N0} seals, {cfg.KeepSeals:N0} protected");
         run.Supplied=true;
         if(after)run.SupplyAfterPost=false;
-        run.Visit=new(gc,after,deliver,f);
+        run.Visit=new(gc,after,deliver,f){Material=material,PreferMaterials=material!=null,Seals=balance};
         if(deliver)run.Visit.Approved=approved;
         run.Visit.To(SupplyPhase.Reach,now);
         run.Go(VStage.Supplies,now,300);
-        ventureStatus=run.Target.Name+" · "+(shop?"Starter equipment":deliver?"Expert Delivery":"Restocking Ventures");
+        ventureStatus=run.Target.Name+" · "+(shop?"Starter equipment":deliver?"Expert Delivery":material!=null?"GC materials":"Restocking Ventures");
         return true;
     }
     private void EndSupply(VRun run,DateTimeOffset now,string reason)
@@ -335,7 +340,7 @@ public sealed partial class Plugin
                 if(v.Delivery)
                 {
                     v.SwitchOfficer(false,now);
-                    ventureStatus="Making seal space · buying Ventures";
+                    ventureStatus=v.Material!=null?"Making seal space · buying materials":"Making seal space · buying Ventures";
                     return;
                 }
                 if(funds.Max-funds.Balance<VentureRewardPolicy.SealRoom(blocked.Seals))
@@ -343,7 +348,7 @@ public sealed partial class Plugin
                     EndSupply(run,now,"No seal space within purchase limits · remaining gear kept");return;
                 }
                 v.RoomFor=null;
-                v.RoomRemaining=0;v.RoomStarted=false;
+                v.RoomRemaining=0;v.RoomStarted=false;v.PreferMaterials=false;
                 v.SwitchOfficer(true,now);
                 VentureNote(run.Target.Name,"Seal space verified · resuming Expert Delivery");
                 return;
@@ -355,6 +360,10 @@ public sealed partial class Plugin
                 v.Forecast=v.Forecast with{Tokens=tokens};
                 int today=SupplyToday(cid);
                 int batch=v.Forecast.RestockBatch(cfg,funds.Balance,today);
+                if(batch==0 && PlanVentureMaterial(run,v,funds.Balance))
+                {
+                    v.SwitchOfficer(false,now);return;
+                }
                 if(batch>0 && !VS.Review.Contains(cid))
                 {
                     VentureNote(run.Target.Name,$"Restocking · {tokens} Ventures · {funds.Balance:N0} seals after delivery · next batch {batch}");
@@ -484,10 +493,13 @@ public sealed partial class Plugin
                     if(tokens<0)return;
                     var blocked=offers.MinBy(p=>p.Seals)!;
                     int amount=VentureRewardPolicy.RoomBudget(cfg,tokens,seals,max,today,blocked.Seals);
-                    if(amount>0 && !VS.Review.Contains(cid))
+                    bool material=PlanVentureMaterial(run,v,seals);
+                    if(v.PreferMaterials)amount=VentureMaterialPolicy.RoomMinimum(amount,seals,max,blocked.Seals);
+                    if((material || amount>0) && !VS.Review.Contains(cid))
                     {
                         v.RoomFor=blocked;v.RoomRemaining=amount;v.RoomStarted=false;
-                        VentureNote(run.Target.Name,$"Making room for {SearchItemName(blocked.Id)} · {seals:N0}/{max:N0} seals · up to {amount:N0} Ventures this visit · {cfg.Batch} per exchange");
+                        VentureNote(run.Target.Name,$"Making room for {SearchItemName(blocked.Id)} · {seals:N0}/{max:N0} seals · "+
+                            (material?"crafting materials first":$"up to {amount:N0} Ventures this visit · {cfg.Batch} per exchange"));
                         v.To(SupplyPhase.Exit,now);return;
                     }
                     foreach(var offer in offers)v.Scan.Reasons[offer.Id]="Not enough room for seals";
@@ -569,6 +581,7 @@ public sealed partial class Plugin
     }
     private unsafe void SupplyBuyTick(VRun run,SupplyVisit v,DateTimeOffset now,int seals)
     {
+        if(v.Material!=null){TickMaterialExchange(run,v,now,seals);return;}
         var cid=run.Target.Id;
         var cfg=SupplyFor(cid);
         int tokens=VentureTokens();
@@ -605,6 +618,21 @@ public sealed partial class Plugin
         else if(run.Request.Action is SupplyAction.Cleanup or SupplyAction.Normal)
             allowed=forecast.RestockBatch(cfg,seals,SupplyToday(cid),v.RestockStarted);
         else allowed=forecast.Buy(cfg,seals,SupplyToday(cid));
+        if(!v.PreferMaterials && run.Request.Action is (SupplyAction.Normal or SupplyAction.Cleanup) &&
+            VentureMaterialPolicy.CanPlan(cfg,forecast,VS.Recovering.Contains(cid)))
+        {
+            allowed=VentureMaterialPolicy.LimitVentures(cfg,forecast,false,allowed);
+            if(v.Phase==SupplyPhase.Shop && dialog==null && now-v.Changed>=TimeSpan.FromMilliseconds(700) &&
+                VentureMaterialPolicy.Covered(cfg,forecast,false))
+            {
+                // Recheck between verified receipts at the same counter. Never
+                // switch the type of purchase while a dialog is outstanding.
+                if(!VentureInventorySettled())return;
+                if(PlanVentureMaterial(run,v,seals)){v.To(SupplyPhase.Shop,now);return;}
+                if(v.PreferMaterials && v.RoomFor!=null){ContinueMaterialVisit(run,v,now);return;}
+                v.To(SupplyPhase.Exit,now);return;
+            }
+        }
         var row=VentureExchangeIndex(shop);
         if(v.Phase==SupplyPhase.Shop)
         {

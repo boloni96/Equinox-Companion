@@ -1,0 +1,95 @@
+using System.Globalization;
+
+namespace EquinoxCompanion;
+
+// Before counts NQ copies of this item in the four inventory bags.
+internal sealed record VentureMaterialQuote(uint Item,string Name,int Price,int Amount,int Before);
+
+internal static class VentureMaterialPolicy
+{
+    // Second Lieutenant, Materials. Require the same live price and rank at the counter.
+    private static readonly (uint Item,int Price)[] Items=[
+        (5530,200),(5532,200),(5119,200),(5501,200),(7596,1500),(7597,1500)];
+
+    internal static IEnumerable<(uint Item,int Price,int Shortage)> Offers(
+        IReadOnlyDictionary<uint,int> workshop,IReadOnlyDictionary<uint,int> stock)
+    {
+        // Recompute after each receipt. A purchase for the workshop also
+        // counts towards the stock target, including a target for resale.
+        foreach(var needs in new[]{workshop,stock})
+            foreach(var (id,cost) in Items)
+                if(needs.GetValueOrDefault(id)>0)yield return (id,cost,needs[id]);
+    }
+
+    internal static int RoomMinimum(int available,int seals,int max,int reward)
+    {
+        if(available<=0 || seals<0 || max<seals || reward is <=0 or >10000)return 0;
+        int needed=Math.Max(0,VentureRewardPolicy.SealRoom(reward)-(max-seals));
+        int amount=(needed+199)/200;
+        return available>=amount?amount:0;
+    }
+
+    // Permission to buy materials is independent of permission to buy Ventures.
+    private static bool Enabled(SupplySettings cfg)=>
+        cfg.Enabled && cfg.BuyMaterials && cfg.Valid() && cfg.MaterialHours is >=1 and <=720 &&
+        cfg.MaterialDailySeals is >0 and <=1000000 && cfg.MaterialTargets!=null;
+
+    internal static bool CanPlan(SupplySettings cfg,SupplyForecast forecast,bool recovering)=>
+        Enabled(cfg) && !recovering && forecast.Known && double.IsFinite(forecast.Rate) &&
+        forecast.DispatchCost>=0;
+
+    internal static int Target(SupplySettings cfg,SupplyForecast forecast)=>
+        Math.Max(forecast.TargetTokens(cfg),forecast.For(cfg.MaterialHours));
+
+    internal static bool Covered(SupplySettings cfg,SupplyForecast forecast,bool recovering)=>
+        CanPlan(cfg,forecast,recovering) && forecast.DispatchCost<=forecast.Tokens && !forecast.NeedsRestock(cfg) &&
+        forecast.Tokens>=Target(cfg,forecast);
+
+    // Only automatic trips and cleanup use this split. Explicit Venture
+    // restocks, recovery and purchases to make the last bit of room are separate.
+    internal static int LimitVentures(SupplySettings cfg,SupplyForecast forecast,bool recovering,int allowed)=>
+        CanPlan(cfg,forecast,recovering) ? Math.Min(allowed,Math.Max(0,Target(cfg,forecast)-forecast.Tokens)) : allowed;
+
+    internal static int Quantity(SupplySettings cfg,int seals,int spent,int price,int shortage,int capacity)
+    {
+        if(!Enabled(cfg) || seals<=cfg.KeepSeals || spent<0 || spent>=cfg.MaterialDailySeals ||
+            price<=0 || shortage<=0 || capacity<=0)return 0;
+        int budget=Math.Min(seals-cfg.KeepSeals,cfg.MaterialDailySeals-spent);
+        return Math.Min(Math.Min(shortage,capacity),Math.Min(cfg.Batch,budget/price));
+    }
+
+    private static bool Valid(VentureMaterialQuote quote)=>
+        quote is {Item:>0 and not 21072,Price:>0,Amount:>=1 and <=999,Before:>=0} &&
+        !string.IsNullOrWhiteSpace(quote.Name) && (long)quote.Price*quote.Amount<=int.MaxValue;
+
+    internal static bool MatchReceipt(VentureMaterialQuote quote,int beforeSeals,int afterSeals,int afterBags)=>
+        Valid(quote) && afterSeals>=0 && afterBags>=0 &&
+        (long)beforeSeals-afterSeals==(long)quote.Price*quote.Amount && afterBags-quote.Before==quote.Amount;
+
+    internal static bool ExchangePrompt(string prompt,VentureMaterialQuote quote,string singular="",string plural="")
+    {
+        if(!Valid(quote) || string.IsNullOrWhiteSpace(prompt))return false;
+        // Ignore game icons and wrapping. Never strip digits, arbitrary commas
+        // or words from the confirmation or match only part of an item name.
+        static string Clean(string value)=>string.Join(" ",string.Concat(value.Where(c=>c<'\uE000'||c>'\uF8FF'))
+            .Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));
+        var text=Clean(prompt);
+        var total=quote.Amount*quote.Price;
+        var grouped=total.ToString("N0",CultureInfo.InvariantCulture);
+        var count=quote.Amount.ToString(CultureInfo.InvariantCulture);
+        bool Matches(string noun)
+        {
+            if(string.IsNullOrWhiteSpace(noun))return false;
+            var item=Clean(noun);
+            if(item.Length==0)return false;
+            bool Cost(string cost)
+            {
+                bool Exact(string what)=>string.Equals(text,$"Exchange {cost} seals for {what}?",StringComparison.OrdinalIgnoreCase);
+                return Exact($"{count} {item}") || quote.Amount==1 && (Exact(item) || Exact("a "+item) || Exact("an "+item));
+            }
+            return Cost(grouped) || total>=1000 &&
+                (Cost(total.ToString(CultureInfo.InvariantCulture)) || Cost(grouped.Replace(',',' ')));
+        }
+        return Matches(quote.Name) || Matches(quote.Amount==1?singular:plural);
+    }
+}

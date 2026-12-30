@@ -2,6 +2,7 @@ namespace EquinoxCompanion;
 
 internal enum ArtisanTask { None, List, Repeat }
 internal enum ArtisanStep { Continue, Wait, Request, Resume, KeepPaused, ReleaseStoppedList }
+internal enum ArtisanRecipeExit { Ignore, Wait, LeaveCraft, CloseLog }
 
 // A busy signal by itself includes a list which is already paused.
 // Only the pause requested by this client belongs to the current workflow.
@@ -25,6 +26,27 @@ internal readonly record struct ArtisanActivity(bool List,bool Paused,bool Repea
     // game batch, but is never permission to take over a global stop request.
     internal bool PausedWorkshop=>List && Paused && !Repeat && !StopRequested;
     internal bool CanFinishOwnedQuick(bool handoff)=>handoff && List && Paused && !Repeat && StopRequested;
+
+    // Finishing the current operation never grants permission to release a
+    // stop owned by another workflow, or to restart a manually paused list.
+    internal bool CanFinishWorkshop(bool handoff,bool owned)=>
+        handoff && !owned && List && !Repeat && (Paused || StopRequested);
+
+    // SetStopRequest(false) dispatches to Artisan's last IPC mode. Only
+    // Lists clears the pause without enabling a separate repeat craft.
+    internal bool CanReleaseWorkshopStop(bool resumeAll,bool verified,string? mode,bool inQueue)=>
+        resumeAll && verified && List && StopRequested && !Repeat && mode=="Lists" && !inQueue;
+
+    internal ArtisanRecipeExit RecipeExit(bool sameHandoff,bool verifiedWorkshop,string? state,bool crafting)
+    {
+        if(!List || !Paused || Repeat || !(sameHandoff && StopRequested || verifiedWorkshop))
+            return ArtisanRecipeExit.Ignore;
+        return state switch{
+            "IdleBetween"=>ArtisanRecipeExit.LeaveCraft,
+            "IdleNormal" when !crafting=>ArtisanRecipeExit.CloseLog,
+            _=>ArtisanRecipeExit.Wait
+        };
+    }
 
     internal ArtisanStep After(ulong original,ulong current,bool workPending,bool safe,ArtisanTask owned,
         bool unchanged,bool crossedLogin,bool stoppedList=false)

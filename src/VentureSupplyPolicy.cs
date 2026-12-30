@@ -1,5 +1,11 @@
 namespace EquinoxCompanion;
 
+public sealed record VentureMaterialTargets(int Coke=0,int Sap=0,int Ore=0,int Potash=0,int Log=0,int Scheelite=0)
+{
+    internal Dictionary<uint,int> Desired()=>new()
+        {[5530]=Coke,[5532]=Sap,[5119]=Ore,[5501]=Potash,[7596]=Log,[7597]=Scheelite};
+}
+
 // Local to a pairing and a machine. A remote plan change never grants spending or turn-in permission.
 public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Deliver=false,
     bool Assist=true, int Target=24, int Restock=8, int Recover=4, int Resume=8, int Reserve=1,
@@ -9,6 +15,11 @@ public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Del
     // Applies to ordinary restocks only. Existing saved settings keep their
     // permissions, seal floor and purchase limits when this field is absent.
     public bool BuyMaximum {get;init;}=true;
+    public bool BuyMaterials {get;init;}
+    public int MaterialHours {get;init;}=120;
+    public int MaterialDailySeals {get;init;}=90000;
+    public bool WorkshopMaterials {get;init;}=true;
+    public VentureMaterialTargets MaterialTargets {get;init;}=new();
     public bool ManualArmoury {get;init;}
     public bool ListRewards {get;init;}
     public bool StoreRewards {get;init;}
@@ -24,7 +35,10 @@ public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Del
         return Math.Min((seals-KeepSeals)/200,Math.Min(Daily-today,65000-tokens));
     }
 }
-public sealed record SupplyRecord(long At,int Spent=0,int Bought=0,int Seals=0,int Quick=0,int FromQuick=0,int Gear=0);
+public sealed record SupplyRecord(long At,int Spent=0,int Bought=0,int Seals=0,int Quick=0,int FromQuick=0,int Gear=0)
+{
+    public int MaterialSeals {get;init;}
+}
 // Separate from cash flow. Null gear means unknown, zero means confirmed non-equipment.
 public sealed record QuickReturn(long At,string Retainer,long Timer,uint? Gear,int Offer=0)
 {

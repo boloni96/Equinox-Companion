@@ -42,6 +42,7 @@ public sealed partial class Plugin
         public WardrobeVisit? Wardrobe;
         public bool WardrobeChecked;
         public DateTimeOffset SteeringSince;
+        public DateTimeOffset CraftWaitSince;
         public RouteContext? SteeringRoute;
         public string? WalkRun;
         public bool CleanupWalk=>Stage==VStage.Wardrobe && Wardrobe is {OwnsStorage:false,Door:0,Shard:false} ||
@@ -123,7 +124,7 @@ public sealed partial class Plugin
         public void Go(VStage stage,DateTimeOffset now,int seconds=30)
         {
             PriceCheck=null;
-            SteeringSince=default;SteeringRoute=null;WalkRun=null;
+            SteeringSince=default;SteeringRoute=null;WalkRun=null;CraftWaitSince=default;
             Stage=stage;Started=now;Deadline=now.AddSeconds(seconds);Next=now.AddMilliseconds(350);
             TutorialPages.Clear();
             if(stage is VStage.Walk or VStage.Gear or VStage.Supplies)
@@ -381,6 +382,7 @@ public sealed partial class Plugin
         else if(request.Joint && fleetTour!=null)ventureRun.Visits=fleetTour.Visits;
         foreach(var (cid,pending) in checks)ventureRun.Verify[cid]=pending;
         ventureRun.Go(VStage.Prepare,now,180);
+        if(request.Action==SupplyAction.Cleanup)ventureRun.Next=now;
         VentureNote(current.Name,ventureRun.Title+$" · {stops.Length} character(s)"+VentureSupplyPolicy.ReviewSummary(holds));
     }
     private void NotePreparationHold(SharedCharacter c) =>
@@ -658,6 +660,38 @@ public sealed partial class Plugin
         // The quest runner owns its dialogs, combat handoff and per-step timeouts.
         if(run.Stage==VStage.Unlock){TickVentureUnlock(run,now);return;}
         if(YieldVentureWalk(run,now))return;
+        // A list can enter Quick Synthesis between the preparation check
+        // and the walk. Only hold a safe approach, never a transaction.
+        if((run.Request.Action==SupplyAction.Cleanup || run.CleanupDue) &&
+            (run.CleanupWalk || run.Stage==VStage.Locate) && Player.IsLoaded && run.Owner==Player.ContentId &&
+            !Conditions[ConditionFlag.BetweenAreas] && !Conditions[ConditionFlag.BetweenAreas51] &&
+            !Conditions[ConditionFlag.LoggingOut] && !WorkflowTravelActive())
+        {
+            if(ArtisanDepartureWait(now) is {} wait)
+            {
+                if(run.CraftWaitSince==default)
+                {
+                    run.CraftWaitSince=now;
+                    if(run.Walking && RouteBeingNavigated && independentCharacter==run.Owner &&
+                        Client.TerritoryType==independentTerritory && independentWalkFailure.Length==0)
+                    {
+                        StopIndependentWalk("Waiting for Artisan before gear cleanup");
+                        run.Walking=false;
+                        run.MarketApproach=null;
+                    }
+                }
+                run.TimingHold="Artisan";
+                ventureStatus=wait;
+                return;
+            }
+            if(run.CraftWaitSince!=default)
+            {
+                var paused=now-run.CraftWaitSince;
+                run.Deadline+=paused;
+                run.Started+=paused;
+                run.CraftWaitSince=default;
+            }
+        }
         if(now>run.Deadline)
         {
             if(run.Equipment is {} visit)

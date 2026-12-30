@@ -52,6 +52,14 @@ public sealed partial class Plugin
 
         internal bool QuitSent=>quickFinish!=null;
         internal bool RememberWorkshop(int id)=>Remember() && mark?.Id==id;
+        internal bool SamePausedCraft()
+        {
+            if(Task!=ArtisanTask.List || CrossedLogin || Owner!=Player.ContentId || Source!=ArtisanSource() ||
+                list==null || mark==null)return false;
+            var current=ReadList();
+            return ReferenceEquals(list,current.List) &&
+                (mark.Matches(current.Mark) || quickFinish?.Matches(current.Mark)==true);
+        }
         internal bool TryQuitQuick(bool recheck=false)
         {
             if(QuitSent||CrossedLogin||Owner==0||Player.ContentId!=Owner)return false;
@@ -164,16 +172,17 @@ public sealed partial class Plugin
         bool quick=VisibleFollowAddon("SynthesisSimple");
         if(VisibleFollowAddon("Synthesis"))
             return artisanWait="Waiting for the current craft to finish";
+        if(!quick && ArtisanFleetOrVenture && VisibleFollowAddon("RecipeNote") && WaitForPausedRecipe(now))
+            return artisanWait="Closing the paused Artisan crafting log";
         // ExecutingCraftingAction can stay set after Quick Synthesis has closed.
         if(!quick && Conditions[ConditionFlag.ExecutingCraftingAction]){
-            if(crafting && artisanPause==null && ArtisanFleetOrVenture && VisibleFollowAddon("RecipeNote"))
-                TryExitPausedWorkshop(now);
             return artisanWait="Waiting for the current craft to finish";
         }
         if(quick && (artisanPause?.QuitSent==true || !ArtisanFleetOrVenture || !SafeWorkshopQuickInput()))
             return artisanWait=artisanPause==null?"Waiting for Quick Synthesis":"Waiting for Quick Synthesis to close after the current craft";
         // Never carry an idle result into the window or a pending Quit past it.
-        if(artisanSampleOwner==Player.ContentId && quick==artisanSampleQuick && now<artisanNext && (quick || !crafting))
+        if(artisanSampleOwner==Player.ContentId && quick==artisanSampleQuick && now<artisanNext && (quick || !crafting) &&
+            (artisanWait!=null || !VentureBusy))
             return artisanWait;
         artisanSampleOwner=Player.ContentId;
         artisanSampleQuick=quick;
@@ -186,10 +195,8 @@ public sealed partial class Plugin
             if(!ArtisanInstalled())return crafting?"Waiting for crafting to finish":null;
             if(artisanPause==null && !crafting && !ArtisanRead("IsBusy"))return null;
             var current=ReadArtisan();
-            if(crafting && artisanPause==null && current.PausedWorkshop && ArtisanFleetOrVenture){
-                if(quick && VerifiedPausedWorkshopList() is int id)return FinishPausedWorkshopInput(id,now);
-                if(!quick && VisibleFollowAddon("RecipeNote"))TryExitPausedWorkshop(now);
-            }
+            if(quick && current.CanFinishWorkshop(ArtisanFleetOrVenture,artisanPause!=null) &&
+                VerifiedPausedWorkshopList() is int id)return FinishPausedWorkshopInput(id,now);
             if(quick && !current.CanQuitQuick(ArtisanFleetOrVenture,artisanPause!=null)){
                 if(artisanPause is {Task:ArtisanTask.List,CrossedLogin:false,QuitSent:false} pending &&
                     current.CanFinishOwnedQuick(ArtisanFleetOrVenture) && pending.Owner==Player.ContentId &&
@@ -198,7 +205,9 @@ public sealed partial class Plugin
                     ArtisanNotice("Quick Synthesis · Quit pressed on the paused list.");
                     return "Quit pressed · finishing the current craft";
                 }
-                return "Waiting for Quick Synthesis to finish";
+                if(current.StopRequested)return "Waiting for Quick Synthesis · another Artisan stop is active";
+                if(current.Paused)return "Waiting for Quick Synthesis · paused list could not be verified";
+                return "Waiting for Quick Synthesis · no matching active Artisan task";
             }
             var step=current.Before(false,crafting,artisanPause!=null);
             if(step==ArtisanStep.Request){

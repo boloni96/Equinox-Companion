@@ -88,10 +88,12 @@ public sealed partial class Plugin
             BuyMaximum=Toggle("Buy maximum above seal reserve",s.BuyMaximum),
             Deliver=Toggle("Allow native Expert Delivery",s.Deliver),
             Assist=Toggle("Borrow unlocked retainers for Quick Exploration",s.Assist)};
-        ImGui.TextWrapped(next.BuyMaximum?
+        ImGui.TextWrapped(next.BuyMaterials?
+            "Automatic visits switch to materials once the Venture supply is covered. Manual Venture purchases keep your usual limits.":
+            next.BuyMaximum?
             "Once a restock starts, buy as many Ventures as possible at 200 seals each. Keep Company Seals is the minimum balance. Each purchase is verified before the next one.":
             "Restock to the hourly target or enough for ready orders and the Venture reserve. A blocked Expert Delivery can still use all spendable seals to make room.");
-        ImGui.TextWrapped("The seal reserve, maximum per purchase and daily limit apply to every exchange.");
+        ImGui.TextWrapped("The seal reserve and maximum per purchase apply to every exchange. Materials have a separate daily seal limit.");
         ImGui.TextWrapped("Automatic recovery needs all four options and Sergeant Second Class. The bell shortcut never leaves the bell. Settings apply on this client.");
         next=next with{
             Target=next.BuyMaximum?s.Target:Input("Purchase target (hours)",s.Target,168),
@@ -104,6 +106,23 @@ public sealed partial class Plugin
             Batch=Input("Maximum per purchase",s.Batch,999),
             Daily=Input("Maximum per day (UTC)",s.Daily,65000)};
         if(next.BuyMaximum)next=next with{Target=Math.Max(next.Target,Math.Max(next.Resume,next.Restock))};
+        if(ImGui.TreeNode("Crafting materials with spare seals"))
+        {
+            next=next with{BuyMaterials=Toggle("Buy crafting materials when Ventures are covered",s.BuyMaterials)};
+            ImGui.TextWrapped("During gear cleanup and automatic Expert Delivery, cover the Venture target and ready orders first. Buy only missing materials. If a hand-in still needs space, buy only enough Ventures to fit it.");
+            next=next with{
+                MaterialHours=24*Math.Max(1,Input("Minimum Venture supply (days)",s.MaterialHours/24,30)),
+                MaterialDailySeals=Input("Material seals per day (UTC)",s.MaterialDailySeals,1000000),
+                WorkshopMaterials=Toggle("Use active FC workshop shortages and buffer",s.WorkshopMaterials)};
+            var amounts=s.MaterialTargets??new();
+            ImGui.TextWrapped("Workshop first, then optional stock for crafting or resale. Targets include bags and recorded storage on each character. Zero adds no extra demand. Purchases stay in bags.");
+            next=next with{MaterialTargets=new(Input("Coke",amounts.Coke,99999),Input("Hardened Sap",amounts.Sap,99999),
+                Input("Peacock Ore",amounts.Ore,99999),Input("Potash",amounts.Potash,99999),
+                Input("Petrified Log",amounts.Log,99999),Input("Scheelite",amounts.Scheelite,99999))};
+            ImGui.TextWrapped("Second Lieutenant required. Coke, Hardened Sap, Peacock Ore and Potash cost 200 seals each. Petrified Log and Scheelite cost 1,500 each.");
+            if(cid!=null)ImGui.TextDisabled($"{MaterialSealsToday(cid):N0} seals spent on materials today");
+            ImGui.TreePop();
+        }
         if(ImGui.TreeNode("Delivery permissions"))
         {
             ImGui.TextWrapped("Automatic cleanup uses verified venture rewards. Tracking follows a confirmed move between inventory and the Armoury Chest. Saved gear sets stay protected.");
@@ -924,7 +943,10 @@ public sealed partial class Plugin
                 VSnapshot(c.Id) is {} roster && (DisplayForecast(c.Id,roster) with{Tokens=VentureTokens()})
                     .RestockBatch(cfg,funds.Balance,SupplyToday(c.Id))>0;
             var action=buyOnly?"Restock Ventures":VentureRewardPolicy.CleanupLabel(cfg,config.Seller.Enabled);
-            ImGui.BeginDisabled(VentureBusy || rewards.Length==0 && !buyOnly || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
+            bool materials=cfg.BuyMaterials && cfg.Enabled && funds.Rank>=9 &&
+                VSnapshot(c.Id) is {} stock && VentureMaterialPolicy.Covered(cfg,DisplayForecast(c.Id,stock) with{Tokens=VentureTokens()},VS.Recovering.Contains(c.Id));
+            if(materials && rewards.Length==0 && !buyOnly)action="Check GC materials";
+            ImGui.BeginDisabled(VentureBusy || rewards.Length==0 && !buyOnly && !materials || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
             if(ImGui.Button($"{action} · {rewards.Length} verified###ventureCleanup"))
                 RequestVentures(person,[c],action:SupplyAction.Cleanup,batch:rewards);
             ImGui.EndDisabled();
@@ -936,6 +958,14 @@ public sealed partial class Plugin
                 (cfg.Enabled && cfg.Buy?$"Restock below {cfg.Restock}h or when dispatch would use the reserve. "+
                     (cfg.BuyMaximum?"Buy the maximum available. ":$"Aim for {cfg.Target}h or enough for ready orders plus the reserve. A blocked hand-in can buy more to make room. ")+
                     $"Keep at least {cfg.KeepSeals:N0} seals and respect batch and daily limits.":"Venture purchases are disabled."));
+            if(cfg.Enabled && cfg.BuyMaterials)
+            {
+                var rate=VSnapshot(c.Id) is {} data?DisplayForecast(c.Id,data):default;
+                var threshold=rate.Known?$"{VentureMaterialPolicy.Target(cfg,rate):N0} Ventures":"unknown rate";
+                ImGui.TextWrapped($"GC materials · {cfg.MaterialHours/24} days · {threshold} · "+
+                    (materials?"check workshop, then stock targets":funds.Rank<9?"requires Second Lieutenant":"Ventures first")+
+                    $" · {MaterialSealsToday(c.Id):N0}/{cfg.MaterialDailySeals:N0} seals spent today");
+            }
             if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
         }
         ImGui.BeginDisabled(VentureBusy || VS.Review.Contains(c.Id) || !cfg.Enabled || !cfg.Buy || funds.Company==0);
