@@ -194,18 +194,26 @@ internal static class WorkshopBatchPolicy
     internal static bool OutputsPresent(IEnumerable<RetrievalEntry> outputs,IReadOnlyDictionary<uint,int> held)=>
         outputs.Where(r=>!WorkshopFrames.IsFrame(r.ItemId)).All(r=>held.GetValueOrDefault(r.ItemId)>=r.Quantity);
 
-    // Project the same ordering as Start / resume on a private queue. Viewing
+    // Project the same ordering as Run full queue on a private queue. Viewing
     // or exporting a batch never rearranges a project, receipt or old upgrade.
     internal static WorkshopWindow Window(WorkshopQueueSave q,Func<ushort,uint> item,WorkshopPhase? live)
     {
         if(q.PendingDeposit!=0 || q.DepositInFlight!=0 || q.PendingCollection!=0 || q.ReadyToCollect!=0)
             throw new InvalidOperationException("Resume the pending collection or deposit before planning the next batch.");
+        return TurnInWindow(q,item,live);
+    }
+
+    // Recovery may still owe a collection or deposit. Read the order without
+    // ever rescheduling a pending receipt or changing the actual queue.
+    internal static WorkshopWindow TurnInWindow(WorkshopQueueSave q,Func<ushort,uint> item,WorkshopPhase? live)
+    {
         var copy=new WorkshopQueueSave{Items=q.Items,Completed=q.Completed,UpgradeBatches=q.UpgradeBatches,
             AutoFrames=q.AutoFrames,FrameBases=q.FrameBases};
-        if(live==null)WorkshopPartPlan.Schedule(copy,item);
+        if(live==null && WorkshopQueueBook.CanSwitch(q))WorkshopPartPlan.Schedule(copy,item);
         var parts=WorkshopPartPlan.Assignments(copy);
         var remaining=copy.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity))
             .Select((e,i)=>e with{Quantity=1,Purpose=parts[i].Purpose}).Skip(copy.Completed).ToArray();
+        if(remaining.Length==0 && q.PendingDeposit!=0)return new([],[]);
         if(remaining.Length==0)throw new InvalidOperationException("No unfinished projects.");
         if(live!=null && live.ItemId!=remaining[0].ItemId)
             throw new InvalidOperationException("Resume the active workshop project before planning this queue.");
@@ -215,6 +223,33 @@ internal static class WorkshopBatchPolicy
             modified.Contains(e.ItemId)?WorkshopChapter.Modified:normal.Contains(e.ItemId)?WorkshopChapter.Originals:
             WorkshopChapter.Other).ToArray();
         return new(remaining,stages);
+    }
+
+    // Older saves have no batch end. Suggest only the consecutive projects
+    // covered by complete sets in bags. This is a preview, not consent to run.
+    internal static int PreparedProjects(IEnumerable<WorkshopSupply[]> projects,int quality,
+        IReadOnlyDictionary<uint,int> bags,IReadOnlyDictionary<uint,int> high)
+    {
+        var available=new Dictionary<uint,(int Nq,int Hq)>();
+        int count=0;
+        foreach(var project in projects)
+        {
+            foreach(var row in project)
+            {
+                if(!available.TryGetValue(row.ItemId,out var have))
+                {
+                    int hq=high.GetValueOrDefault(row.ItemId);
+                    have=(Math.Max(0,bags.GetValueOrDefault(row.ItemId)-hq),hq);
+                }
+                var allocation=WorkshopSetAllocator.Allocate([row],have.Nq,have.Hq,0,0,quality);
+                if(allocation.Missing!=0)return count;
+                foreach(var choice in allocation.Choices)
+                    if(choice.Hq)have.Hq-=choice.SetSize;else have.Nq-=choice.SetSize;
+                available[row.ItemId]=have;
+            }
+            count++;
+        }
+        return count;
     }
 
     internal static WorkshopAmounts Prepare(IEnumerable<WorkshopSupply> supplies,int quality,

@@ -16,6 +16,7 @@ public sealed partial class Plugin
     {
         if(!Player.IsLoaded)throw new InvalidOperationException("Log in to create this character’s queue.");
         var q=WorkshopSaved();
+        if(q.BatchCheckpoint!=null)throw new InvalidOperationException("Resume or forget the saved batch before adding projects.");
         if(entries.Any(e=>retrievalCatalog==null||!retrievalCatalog.Projects.ContainsKey(e.ItemId)))throw new InvalidOperationException("Queue requires finished workshop projects, not their ingredient list. Add projects below.");
         // Preserve completed prefix and ordering when appending more copies.
         if(q.Items.Sum(e=>e.Quantity)+entries.Sum(e=>e.Quantity)>999)throw new InvalidOperationException("Queue is limited to 999 projects.");
@@ -64,7 +65,7 @@ public sealed partial class Plugin
     private bool WorkshopUiBusy=>workshopCycle!=null||WorkshopInProgress||retrievalRun.Running||craftingWithdrawalPending||organizeRunning||chestRunning||gearRouting||armoireRunning;
     private void ClearCompletedWorkshopProjects(WorkshopQueueSave q,int? row=null)
     {
-        if(WorkshopUiBusy || !Player.IsLoaded || q.Character!=Player.ContentId)return;
+        if(WorkshopUiBusy || q.BatchCheckpoint!=null || !Player.IsLoaded || q.Character!=Player.ContentId)return;
         var removed=WorkshopPolicy.ClearCompleted(q,row);
         if(removed==0)return;
         ResetWorkshopMaterialPreviews();
@@ -111,16 +112,25 @@ public sealed partial class Plugin
     private void DrawSelectedWorkshop(WorkshopQueueSave q)
     {
         var total=q.Items.Sum(e=>e.Quantity);
-        ImGui.TextUnformatted($"{q.Completed}/{total} collected · {Math.Max(0,total-q.Completed)} remaining");
+        ImGui.TextUnformatted($"Queue · {q.Completed}/{total} collected · {Math.Max(0,total-q.Completed)} remaining");
+        if(workshopCycle is {Stage:BatchStage.TurnIn} run && run.Queue==q)
+        {
+            var after=run.FollowUp switch {
+                WorkshopBatchFollowUp.Stop=>"stop after storage",
+                WorkshopBatchFollowUp.Withdraw=>"withdraw next",
+                _=>"automatic batches"
+            };
+            ImGui.TextWrapped($"Batch · through #{run.End} · {Math.Max(0,run.End-q.Completed)} left · {after}");
+        }
         if(q.Completed>0){
             SameLineIfFits(ButtonWidth("Clear completed"));
-            ImGui.BeginDisabled(WorkshopUiBusy);
+            ImGui.BeginDisabled(WorkshopUiBusy || q.BatchCheckpoint!=null);
             if(ImGui.SmallButton("Clear completed")){
                 ClearCompletedWorkshopProjects(q);
                 total=q.Items.Sum(e=>e.Quantity);
             }
-            if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(WorkshopUiBusy?
-                "Finish the active workshop or storage task first.":
+            if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(WorkshopUiBusy || q.BatchCheckpoint!=null?
+                "Finish the active task or resolve the saved batch first.":
                 "Remove collected copies from this character's queue. Keep unfinished copies and pending transfers.");
             ImGui.EndDisabled();
         }
@@ -133,9 +143,10 @@ public sealed partial class Plugin
         if(ImGui.BeginTable("WorkshopToolbar", 2, ImGuiTableFlags.SizingStretchSame)){
             ImGui.TableNextColumn();
             if(workshopCycle!=null){
-                if(ImGui.Button("Stop Artisan batches",new Vector2(-1,0))){
+                bool turnIn=workshopCycle.Stage==BatchStage.TurnIn;
+                if(ImGui.Button(turnIn?"Stop batch":"Stop Artisan batches",new Vector2(-1,0))){
                     workshopCycle.Recovery=null;
-                    StopWorkshop("Batches stopped. Check Artisan before resuming.");
+                    StopWorkshop(turnIn?"Turn-ins stopped. Review the saved batch before resuming.":"Batches stopped. Check Artisan before resuming.");
                 }
             }
             else if(workshopCombinedStage!=0){if(ImGui.Button("Stop withdraw + turn in",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}
@@ -143,10 +154,10 @@ public sealed partial class Plugin
             else if(workshopRunning){if(ImGui.Button("Stop workshop",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}
             else {
                 ImGui.BeginDisabled(WorkshopUiBusy||q.BatchCheckpoint!=null||legacy!=null||!config.EnableWorkshop||total<=q.Completed&&q.PendingDeposit==0);
-                if(ImGui.Button("Start / resume",new Vector2(-1,0)))StartWorkshop(true);
+                if(ImGui.Button("Run full queue",new Vector2(-1,0)))StartWorkshop(true);
                 ImGui.EndDisabled();
                 if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(q.BatchCheckpoint!=null||legacy!=null
-                    ?"Resume or forget the previous Artisan batch above first.":!config.EnableWorkshop
+                    ?"Resume or forget the saved batch above first.":!config.EnableWorkshop
                     ?"Enable workshop automation in Workshop options."
                     :"Run this queue at the fabrication station. Walk into your FC workshop or use the FC teleport if needed. Teleport fees may apply.");
             }
@@ -171,7 +182,7 @@ public sealed partial class Plugin
             var overflow=config.WorkshopRetainerOverflow;
             if(ImGui.Checkbox("Use retainers when FC tabs are full",ref overflow)){config.WorkshopRetainerOverflow=overflow;SaveConfiguration();}
             ImGui.TextWrapped("Finished submarine parts try your first tab, then every other tab with deposit and withdrawal rights. Overflow uses your own retainers. Materials stay in bags until needed.");
-            ImGui.TextWrapped("Start / resume puts new submarine kits first. Automatic frames checks originals and exchanges them at the supplier before modified projects. Keep completed rows until delivery.");
+            ImGui.TextWrapped("Run full queue puts new submarine kits first. Automatic frames checks originals and exchanges them at the supplier before modified projects. Keep completed rows until delivery.");
             ImGui.EndDisabled();
             if(q.DepositInFlight>0 && q.PendingDeposit!=0 && !WorkshopUiBusy){
                 DrawItemLine(q.PendingDeposit,"Unconfirmed transfer · "+SearchItemName(q.PendingDeposit)+". Check bags and storage before choosing.");
@@ -204,7 +215,9 @@ public sealed partial class Plugin
             DrawLiveWorkshopMaterials(q,cycle);
         else
         {
-            ImGui.BeginDisabled(WorkshopUiBusy);
+            if(workshopView==0 && q.BatchCheckpoint!=null && !WorkshopUiBusy)
+                ImGui.TextWrapped("Resume or forget the saved batch before editing projects.");
+            ImGui.BeginDisabled(WorkshopUiBusy || workshopView==0 && q.BatchCheckpoint!=null);
             if(workshopView==0)DrawWorkshopQueue(q);
             else if(workshopView==1)DrawWorkshopDelivery();
             else DrawWorkshopMaterials();
@@ -300,6 +313,43 @@ public sealed partial class Plugin
         ImGui.SetClipboardText(text);workshopArtisanPreview=export;
         workshopArtisanNotice=$"Copied {export.Steps.Length} recipes · {export.Steps.Sum(s=>(long)s.Crafts):N0} crafts. "+
             (skipStock?"Inventory targets copied. Withdraw allocated turn-ins and ingredients before crafting. Use Companion for net shopping quantities.":"Exact craft counts copied for Artisan with stock skipping off.");
+    }
+    private void CopyWorkshopRaw()
+    {
+        PrepareWorkshopMaterials();
+        if(workshopPreparation is not {} current || retrievalCatalog==null)
+            throw new InvalidOperationException(workshopPreparationNotice);
+        var missing=WorkshopGatherList.WithBuffer(current,WorkshopSaved().MaterialBufferPercent).Missing;
+        if(missing.Length==0){workshopStatus="Raw materials covered. Clipboard unchanged.";return;}
+        ImGui.SetClipboardText(string.Join('\n',missing.Select(e=>$"{e.Quantity} x {e.Name}")));
+        workshopStatus=$"Copied {missing.Length} raw material types for this queue.";
+    }
+    private PreparationPlan? workshopSupplySource,workshopSupplyPreview;
+    private int workshopPreviewPercent;
+    private PreparationPlan? DrawWorkshopBuffer(PreparationPlan? plan)
+    {
+        var queue=WorkshopSaved();
+        int percent=Math.Clamp(queue.MaterialBufferPercent,0,100);
+        ImGui.SetNextItemWidth(100);
+        if(ImGui.InputInt("Buffer %",ref percent)){
+            percent=Math.Clamp(percent,0,100);
+            queue.MaterialBufferPercent=percent;
+            ResetWorkshopGatherPreview();
+            SaveConfiguration();
+        }
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Raw materials for the entire remaining queue, including later batches. Set 0 to disable the buffer.\n5% of 2,000 ore adds 100. Recorded surplus counts toward that target.\nThe table, withdrawals and Artisan recipes keep exact requirements.");
+        if(plan==null)return null;
+        if(!ReferenceEquals(workshopSupplySource,plan) || percent!=workshopPreviewPercent){
+            workshopSupplySource=plan;
+            workshopPreviewPercent=percent;
+            workshopSupplyPreview=WorkshopGatherList.WithBuffer(plan,percent);
+        }
+        if(workshopSupplyPreview is {} supply){
+            ImGui.TextDisabled($"To source · {supply.Missing.Length} types incl. buffer");
+            if(ImGui.IsItemHovered() && supply.Missing.Length>0)
+                ImGui.SetTooltip(string.Join('\n',supply.Missing.Select(e=>$"{e.Quantity:N0} × {e.Name}")));
+        }
+        return workshopSupplyPreview;
     }
     private PreparationRow[]? workshopSortSource;
     private PreparationRow[] workshopSortedRows=[];
@@ -404,10 +454,14 @@ public sealed partial class Plugin
                 if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(batchCopy?
                     "Copy only the selected batch. Replan to change the project count.":"Copies every recipe in the chosen export mode, ingredients before outputs. Check stock skipping after import.");
                 ImGui.BeginDisabled(!Pi.InstalledPlugins.Any(x=>x.InternalName=="Artisan"&&x.IsLoaded));if(ImGui.Button("Open Artisan",new Vector2(-1,0)))Commands.ProcessCommand("/artisan lists");ImGui.EndDisabled();
-                DrawWorkshopGatherButton(p);
-                if(ImGui.Button("Copy missing raw",new Vector2(-1,0)))ImGui.SetClipboardText(string.Join('\n',p!.Missing.Select(e=>$"{e.Quantity} x {e.Name}")));
                 ImGui.Separator();
-                DrawMaterialShoppingButtons(p, workshop:true);
+                var supply=DrawWorkshopBuffer(p);
+                DrawWorkshopGatherButton(supply);
+                ImGui.BeginDisabled(supply==null||supply.Missing.Length==0);
+                if(ImGui.Button("Copy missing raw",new Vector2(-1,0)))RetrievalTry(CopyWorkshopRaw);
+                ImGui.EndDisabled();
+                ImGui.Separator();
+                DrawMaterialShoppingButtons(supply, workshop:true);
                 ImGui.EndDisabled();
                 ImGui.EndPopup();
             }

@@ -63,7 +63,8 @@ public sealed partial class Plugin
     {
         // A failed trip or preflight hasn't handed the batch back to a
         // controller yet. Let the user retry without losing the saved range.
-        if(workshopCycle is {Recovery:{} retry} restoring && restoring.Queue.BatchCheckpoint==null)
+        if(workshopCycle is {Stage:BatchStage.TurnIn})RememberWorkshopBatch();
+        else if(workshopCycle is {Recovery:{} retry} restoring && restoring.Queue.BatchCheckpoint==null)
         {
             restoring.Queue.BatchCheckpoint=retry;
             SaveConfiguration();
@@ -111,6 +112,8 @@ public sealed partial class Plugin
             if(VisibleFollowAddon("Request")||VisibleFollowAddon("SelectYesno"))throw new InvalidOperationException("Close the existing request or confirmation before starting.");
             var saved=config.WorkshopQueues.FirstOrDefault(q=>q.Character==Player.ContentId);
             if(queue && saved!=null){
+                if(saved.BatchCheckpoint!=null && workshopCycle?.Queue!=saved)
+                    throw new InvalidOperationException("Resume or forget the saved batch before running the full queue.");
                 if(saved.DepositInFlight!=0)throw new InvalidOperationException("Verify the previous part transfer in Workshop options before resuming.");
                 if(WorkshopPolicy.ReleaseDisabledDeposit(saved,config.WorkshopDepositParts))SaveConfiguration();
             }
@@ -127,6 +130,13 @@ public sealed partial class Plugin
                 if(!resumePrepared && ReadWorkshopPhase()==null && WorkshopPartPlan.Schedule(saved!,WeeklyItem)){
                     ResetWorkshopGatherPreview();workshopArtisanPreview=null;workshopPreparation=null;
                     RecordTravelPrompt("Workshop · prioritized registration kits",new{saved!.Completed});
+                }
+                if(workshopCycle is {Stage:BatchStage.TurnIn} active)
+                {
+                    if(!ReferenceEquals(active.Queue,saved) || active.End<saved!.Completed ||
+                        active.End>saved.Items.Sum(e=>e.Quantity))
+                        throw new InvalidOperationException("The selected workshop batch changed. Check the queue.");
+                    if(!resumePrepared)RememberWorkshopBatch();
                 }
                 SaveConfiguration();
             }
@@ -184,7 +194,9 @@ public sealed partial class Plugin
                 if(q.PendingCollection==0){StopWorkshop("Collection record is unavailable; review the queue.");return;}
                 if(RetrievalHeld(q.PendingCollection)>=q.CollectionBefore+1){
                     var deposit = WorkshopPolicy.Collect(q,config.WorkshopDepositParts);
-                    SaveConfiguration();workshopBefore=null;
+                    if(workshopCycle is {Stage:BatchStage.TurnIn})RememberWorkshopBatch();
+                    else SaveConfiguration();
+                    workshopBefore=null;
                     WorkshopTransition(WorkshopStage.Browse,"Collected project · checking next queued part",now);
                     if(deposit)BeginWorkshopChest(now,deposit:true);
                 }

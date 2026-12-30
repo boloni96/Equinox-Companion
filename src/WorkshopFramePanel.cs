@@ -49,7 +49,7 @@ public sealed partial class Plugin
         DrawFrameProtection(q);
         var auto=q.AutoFrames;
         if(ImGui.Checkbox("Automatic frames · bound first",ref auto)){q.AutoFrames=auto;SaveConfiguration();}
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("On by default. This character keeps your choice across queues and updates.\nOn Start / resume the queue withdraws materials and existing frames, exchanges loose originals and makes missing originals. Protects weekly reservations and one bound copy of each normal part, preferably in the FC chest. Uses surplus bound copies before tradeable copies.");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("On by default. This character keeps your choice across queues and updates.\nRun full queue withdraws materials and existing frames, exchanges loose originals and makes missing originals. Protects weekly reservations and one bound copy of each normal part, preferably in the FC chest. Uses surplus bound copies before tradeable copies.");
         SameLineIfFits(ButtonWidth("Spare parts → frames…"));
         if(ImGui.Button("Spare parts → frames…")){
             spareBoundOnly=true;spareIncludeChest=false;ReadSparePreview();ImGui.OpenPopup("Spare parts → frames");

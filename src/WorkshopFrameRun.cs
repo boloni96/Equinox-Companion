@@ -42,6 +42,7 @@ public sealed partial class Plugin
         public bool Travelling,UsingShard;
         public FrameDemand[] Batch=[];
         public PartStorage? Storage;
+        public readonly WorkshopStationExit StationExit=new();
     }
 
     private FrameJob? frameRun;
@@ -149,6 +150,31 @@ public sealed partial class Plugin
         if(j.Received.Count!=0)reason+=" · "+j.Received.Values.Sum()+" frame(s) received.";
         return reason;
     }
+    private unsafe bool ReadyForPartDeposit(FrameJob j,PartStorage storage,DateTimeOffset now)
+    {
+        if(!WorkshopPolicy.CanDeposit(j.Queue,config.WorkshopDepositParts) ||
+            storage.Goals.Count!=1 || storage.Goals.GetValueOrDefault(j.Queue.PendingDeposit)!=1)
+            throw new InvalidOperationException("Finished part deposit changed. Review the queue before resuming.");
+        var menu=SellerAddon("SelectString");
+        var book=SellerAddon("CompanyCraftRecipeNoteBook");
+        var parts=SellerAddon("SubmarinePartsMenu");
+        bool occupied=menu!=null || book!=null || parts!=null;
+        if(j.StationExit.Ready(now,occupied))return true;
+        workshopStatus="Storing workshop part · leaving the Fabrication Station";
+        if(!occupied)return false;
+        if(workshopWalking){workshopWalking=false;StopIndependentWalk("Closing the Fabrication Station");}
+        if(menu!=null){
+            if(!menu->IsReady)return false;
+            var choices=TransportChoices(menu);
+            if(choices.Count==0)return false;
+            int quit=WorkshopStationExit.ExitIndex(choices);
+            if(quit<0)throw new InvalidOperationException("Close the unrelated conversation before storing the finished part.");
+            if(j.StationExit.TryClose(now))SelectTravelChoice(menu,quit);
+        }else if(book!=null){
+            if(book->IsReady && j.StationExit.TryClose(now))CloseSellerAddon("CompanyCraftRecipeNoteBook");
+        }else if(parts!=null && parts->IsReady && j.StationExit.TryClose(now))CloseSellerAddon("SubmarinePartsMenu");
+        return false;
+    }
     private unsafe void TickFrameRun(FrameJob j,DateTimeOffset now)
     {
         if(!config.EnableWorkshop || !config.EnableRetriever || !workshopRunning || (j.Storage==null && !j.Recycle && !j.Queue.AutoFrames) ||
@@ -170,15 +196,20 @@ public sealed partial class Plugin
         if(j.Step is not (FrameStep.Exchange or FrameStep.Return or FrameStep.Yard or FrameStep.Supplier) &&
             (VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("Request")))
             throw new InvalidOperationException("Close the unrelated prompt before resuming.");
+        if(j.Storage is {Deposit:true} storage && j.Step is (FrameStep.CloseCraft or FrameStep.SurveyChest) &&
+            !j.ChestOwned && !j.Opened && !j.Closing && j.Pending==null && SellerAddon("FreeCompanyChest")==null &&
+            !ReadyForPartDeposit(j,storage,now))return;
         switch(j.Step){
             case FrameStep.CloseCraft:
-                foreach(var name in new[]{"CompanyCraftRecipeNoteBook","SubmarinePartsMenu"})
-                    if(SellerAddon(name)!=null){CloseSellerAddon(name);return;}
-                var menu=SellerAddon("SelectString");
-                if(menu!=null){
-                    var quit=TransportChoices(menu).FindIndex(s=>s=="Nothing.");
-                    if(quit<0 || j.Recycle)throw new InvalidOperationException("Close the current conversation first.");
-                    SelectTravelChoice(menu,quit);return;
+                if(j.Storage is not {Deposit:true}){
+                    foreach(var name in new[]{"CompanyCraftRecipeNoteBook","SubmarinePartsMenu"})
+                        if(SellerAddon(name)!=null){CloseSellerAddon(name);return;}
+                    var menu=SellerAddon("SelectString");
+                    if(menu!=null){
+                        var quit=TransportChoices(menu).FindIndex(s=>s=="Nothing.");
+                        if(quit<0 || j.Recycle)throw new InvalidOperationException("Close the current conversation first.");
+                        SelectTravelChoice(menu,quit);return;
+                    }
                 }
                 j.Stock.Clear();j.Room.Clear();j.Pulls.Clear();j.Park.Clear();
                 // All requested bound originals are already isolated in bags.

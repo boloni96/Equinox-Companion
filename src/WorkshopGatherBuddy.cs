@@ -101,6 +101,7 @@ public sealed partial class Plugin
         if (workshopPreparation is not { } current || retrievalCatalog == null)
             throw new InvalidOperationException(workshopPreparationNotice);
         var plan = CraftingPreparation.ArtisanPlan(current, workshopPreparationOutputs, RetrievalRecipes(), workshopExportMissing);
+        plan = WorkshopGatherList.WithBuffer(plan, WorkshopSaved().MaterialBufferPercent);
         var loaded = GatherBuddyLoaded();
         var usedGameData = false;
         var canGather = WorkshopGatherCheck(loaded, () => usedGameData = true);
@@ -139,8 +140,8 @@ public sealed partial class Plugin
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             ImGui.SetTooltip("Copy a native GatherBuddy Reborn Auto-Gather list. Use the clipboard icon above GBR's lists.\n" +
                 (workshopExportMissing
-                    ? "Only missing raw materials after recorded stock, including the FC chest. Copy again if you move stock."
-                    : "Full raw requirements for the remaining queue. GBR checks its own inventory totals.") +
+                    ? "Includes your buffer and deducts recorded stock, including the FC chest. Copy again if you move stock."
+                    : "Full raw requirements plus your buffer. GBR checks its own inventory totals.") +
                 "\nNo Artisan import needed. Existing lists and Auto-Gather stay unchanged.");
     }
 

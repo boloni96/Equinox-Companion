@@ -7,6 +7,10 @@ internal sealed record PreparationRow(uint ItemId,string Name,int Required,int B
 {
     public PreparationUse[] DemandSources {get;init;}=[];
     public int RequestedQuantity {get;init;}
+    // Allocated Bags and Retainers are capped at demand. Shopping also needs
+    // to know when spare raw materials are already in storage.
+    internal bool IsRaw {get;init;}
+    internal long Available {get;init;}
     public string[] MissingIngredients {get;init;}=[];
     public bool MatchesView(int view)=>view switch{1=>RequestedQuantity>0,2=>Required>RequestedQuantity,_=>true};
 }
@@ -66,7 +70,8 @@ internal static class CraftingPreparation
                 crafts[id]=new(recipe.Id,id,e.Name,count,recipe.Yield);
                 foreach(var i in recipe.Ingredients){demand[i.ItemId]=checked(demand.GetValueOrDefault(i.ItemId)+count*i.Quantity);if(!used.TryGetValue(i.ItemId,out var parents))used[i.ItemId]=parents=[];parents[e.Name]=checked(parents.GetValueOrDefault(e.Name)+count*i.Quantity);}
             }
-            rows[id]=new(id,e.Name,need,bag,ret,made,recipe==null?remaining:0,complete,[],bag==need?PreparationCoverage.Bags:bag+ret==need?PreparationCoverage.Retainers:PreparationCoverage.Craftable);
+            rows[id]=new(id,e.Name,need,bag,ret,made,recipe==null?remaining:0,complete,[],bag==need?PreparationCoverage.Bags:bag+ret==need?PreparationCoverage.Retainers:PreparationCoverage.Craftable){
+                IsRaw=recipe==null,Available=(long)Math.Max(0,bags.GetValueOrDefault(id))+Math.Max(0,retainers.GetValueOrDefault(id))};
         }
         // Children precede parents: shortages propagate through every affected recipe.
         foreach(var id in order){if(!rows.TryGetValue(id,out var row))continue;
@@ -97,8 +102,11 @@ public sealed record WorkshopSpareSelection(string Fc,string Company,string Oper
 }
 public sealed record WorkshopUpgradeBatch(DateTimeOffset At,WorkshopFitSelection[] Fits,WorkshopSpareSelection[] Companies,
     RetrievalEntry[] Originals,RetrievalEntry[] Upgrades,RetrievalEntry[] Spares);
-// Saved on orderly plugin unload. Keep only durable facts, never a UI handle,
-// a pending native command, or a stale count of inventory materials to move.
+// Previously saved batches were always automatic. Keep that as the default
+// for existing checkpoints. Manual turn-ins never grant permission to craft.
+public enum WorkshopBatchFollowUp { Artisan, Stop, Withdraw }
+
+// Keep durable facts only. Re-read the current phase and inventory on resume.
 public sealed class WorkshopBatchCheckpoint
 {
     public ulong Character {get;set;}
@@ -107,6 +115,7 @@ public sealed class WorkshopBatchCheckpoint
     public string House {get;set;}="";
     public string Queue {get;set;}="";
     public string Stage {get;set;}="";
+    public WorkshopBatchFollowUp FollowUp {get;set;}
     public int Start {get;set;}
     public int End {get;set;}
     public int Completed {get;set;}
@@ -127,28 +136,36 @@ public sealed class WorkshopBatchCheckpoint
     public long LastCrafts {get;set;}=long.MaxValue;
 
     internal static WorkshopBatchCheckpoint Capture(WorkshopQueueSave queue,uint world,ulong company,
-        int start,int end,int quality,int reserve,string stage,RetrievalEntry[] remaining)=>new()
+        int start,int end,int quality,int reserve,string stage,RetrievalEntry[] remaining,
+        WorkshopBatchFollowUp followUp=WorkshopBatchFollowUp.Artisan)=>new()
     {
         Character=queue.Character,Company=company,World=world,House=queue.House,Queue=queue.Name,
-        Stage=stage,Start=start,End=end,Completed=queue.Completed,FrameBases=queue.FrameBases,
+        Stage=stage,FollowUp=followUp,Start=start,End=end,Completed=queue.Completed,FrameBases=queue.FrameBases,
         Automatic=queue.AutoFrames,Quick=queue.QuickSynthesisAll,Quality=quality,Reserve=reserve,
         Items=queue.Items.ToArray(),Remaining=remaining.ToArray()
     };
+
+    internal static bool WaitingForTurnIn(WorkshopQueueSave queue,int end)=>
+        queue.Completed<end || queue.Completed==end && !WorkshopQueueBook.CanSwitch(queue);
+
+    internal int Left=>Math.Max(0,End-Completed);
 
     internal bool Matches(WorkshopQueueSave queue,ulong character,uint world,ulong company)=>
         Character!=0 && Character==character && Character==queue.Character && World!=0 && World==world &&
         (queue.World==0 || queue.World==world) && (Company==0 || Company==company) &&
         House==queue.House && Queue==queue.Name && Completed==queue.Completed && FrameBases==queue.FrameBases &&
         Automatic==queue.AutoFrames && Quick==queue.QuickSynthesisAll && Items.SequenceEqual(queue.Items) &&
-        Quality is >=0 and <=2 && Reserve is >=0 and <=30 && Start>=0 && End>Start &&
+        Quality is >=0 and <=2 && Reserve is >=0 and <=30 && Start>=0 && Enum.IsDefined(FollowUp) &&
+        (End>Start || End==Start && Stage=="TurnIn" && FollowUp==WorkshopBatchFollowUp.Stop && queue.PendingCollection==0 && queue.ReadyToCollect==0) &&
         Completed>=Start && Completed<=End && End<=Items.Sum(e=>e.Quantity) &&
-        (Stage=="TurnIn" || Completed==Start && Stage is "Crafting" or "Review" or "Travel" or "Storage");
+        (Stage=="TurnIn" || FollowUp==WorkshopBatchFollowUp.Artisan && Completed==Start && Stage is "Crafting" or "Review" or "Travel" or "Storage");
 }
 public sealed class WorkshopQueueSave
 {
     public WorkshopBatchCheckpoint? BatchCheckpoint {get;set;}
     public string Name {get;set;}="Main";
     public bool QuickSynthesisAll {get;set;}
+    public int MaterialBufferPercent {get;set;}=5;
     public WorkshopUpgradeBatch[] UpgradeBatches {get;set;}=[];
     // Old queues wrote AutoFrames=false on every clear. Only an explicit
     // character opt-out can disable frames, including after a config reload.
@@ -198,6 +215,30 @@ internal sealed record WorkshopSupply(uint ItemId,string Name,int SetSize,int Se
 }
 internal sealed record WorkshopProject(uint Sequence,uint ItemId,string Name,WorkshopSupply[][] Phases,uint Category=0,uint CraftType=0);
 internal sealed record WorkshopPhase(uint ItemId,int Phase,int TotalPhases,WorkshopSupply[] Rows);
+// The empty fabrication station can reopen after the item receipt. Keep
+// checking during the approach in case it arrives after the initial delay.
+internal sealed class WorkshopStationExit
+{
+    private DateTimeOffset clearSince, nextClose;
+
+    internal static int ExitIndex(IReadOnlyList<string> choices) =>
+        choices is ["View company crafting log.", "Nothing."] ? 1 : -1;
+
+    internal bool Ready(DateTimeOffset now, bool occupied)
+    {
+        if (occupied) { clearSince=default; return false; }
+        if (clearSince==default) clearSince=now;
+        return now-clearSince >= TimeSpan.FromMilliseconds(1500);
+    }
+
+    internal bool TryClose(DateTimeOffset now)
+    {
+        if (now<nextClose) return false;
+        nextClose=now.AddMilliseconds(750);
+        return true;
+    }
+}
+
 internal static class WorkshopPolicy
 {
     // A queued deposit is only an intention. Once a transfer has been submitted

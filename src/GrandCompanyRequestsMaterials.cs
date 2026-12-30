@@ -35,7 +35,8 @@ public sealed partial class Plugin
         if(action=="withdraw")
         {
             if(WorkshopUiBusy || FrameConflict() || ArtisanWorkActive || GcRequestTurnInBusy || !config.EnableRetriever ||
-                config.WorkshopBatchTracked || VisibleFollowAddon("GrandCompanySupplyList"))
+                artisanPause!=null || ActiveSynthesis() || ArtisanInstalled() && ReadArtisan().Task!=ArtisanTask.None ||
+                VisibleFollowAddon("GrandCompanySupplyList"))
                 throw new InvalidOperationException("Finish active work and close the officer window before withdrawing.");
             if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)
                 throw new InvalidOperationException("Return to your home world to withdraw materials.");
@@ -53,7 +54,7 @@ public sealed partial class Plugin
         else if(action=="craft")
         {
             if(plan.Withdraw.Length!=0 || plan.Missing.Length!=0 || WorkshopUiBusy || FrameConflict() || GcRequestTurnInBusy ||
-                artisanPause!=null || config.WorkshopBatchTracked || VisibleFollowAddon("GrandCompanySupplyList") || ActiveSynthesis())
+                artisanPause!=null || ArtisanWorkActive || VisibleFollowAddon("GrandCompanySupplyList") || ActiveSynthesis())
                 throw new InvalidOperationException("Bring all ingredients into your bags and finish active work first.");
             int id=StartWorkshopArtisanList(title,plan.Steps,gcQuickSynthesis,out _);
             gcRequestsMessage=$"Started Artisan list {id} · {plan.Steps.Length} recipes.";

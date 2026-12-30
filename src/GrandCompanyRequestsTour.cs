@@ -127,7 +127,7 @@ public sealed partial class Plugin
         run.Visit=new(company,false,true,default);
         run.Visit.To(SupplyPhase.Reach,now);
         run.Go(VStage.Supplies,now,600);
-        ventureStatus=current.Name+" · travelling to the Personnel Officer";
+        ventureStatus=run.Target.Name+" · travelling to the Personnel Officer";
     }
 
     private void TickGcTourVisit(VRun run,SupplyVisit visit,DateTimeOffset now)

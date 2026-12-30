@@ -258,6 +258,7 @@ public sealed partial class Plugin
             var entries=partReview.All;
             if(WorkshopUiBusy || fleetRun!=null || StorageOperationsPending() || deliveryRun.Length!=0 ||
                 (entries.Length==0 && (add==4 || subs.Length==0) && WorkshopPolicy.Next(queue)==null))return;
+            if(queue.BatchCheckpoint!=null)throw new InvalidOperationException("Resume or forget the saved batch before changing the queue.");
             if(add==4)CheckFrameStart(queue,true);
             var receipt=subs.Length>0?UpgradeReceipt(partReview):null;
             if(add==5){

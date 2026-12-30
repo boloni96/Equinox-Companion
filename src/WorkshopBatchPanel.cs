@@ -162,8 +162,8 @@ public sealed partial class Plugin
                         throw new InvalidOperationException("Withdraw this batch or enable Withdraw + turn in first.");
                     if(action=="next" && (!config.WorkshopDepositParts || b.Count>=b.Window.Remaining.Length))
                         throw new InvalidOperationException("Enable finished part storage and check the remaining queue first.");
-                    workshopAdvance=action=="next"?new(WorkshopSaved(),b,Player.CurrentWorld.RowId,workshopWithdrawQuality):null;
-                    StartWorkshop(true,batchCount:b.Count);
+                    StartBoundedTurnIn(WorkshopSaved(),b.Window.Remaining,checked(workshopBatchStart+b.Count),
+                        action=="next"?WorkshopBatchFollowUp.Withdraw:WorkshopBatchFollowUp.Stop);
                     workshopBatchMessage=workshopStatus;
                     break;
             }
@@ -176,7 +176,7 @@ public sealed partial class Plugin
         // Close the old run before taking a new bag/stock snapshot. A manual
         // stop, failed deposit or changed queue can never reach the withdrawal.
         var advance=workshopAdvance;
-        bool repeat=workshopCycle is {Stage:BatchStage.TurnIn};
+        bool repeat=workshopCycle is {Stage:BatchStage.TurnIn,FollowUp:WorkshopBatchFollowUp.Artisan};
         bool complete=WorkshopPolicy.Next(q)==null;
         StopWorkshop(complete?"Queue complete.":"Batch complete · plan the next Artisan batch in Materials.");
         ResetWorkshopMaterialPreviews();

@@ -57,6 +57,13 @@ public sealed partial class Plugin
                     q.ReadyToCollect!=0?"Collect · "+SearchItemName(q.ReadyToCollect):
                     next==null?"Queue complete":"Next project · "+next.Name;
                 var lines=new List<string>{$"{q.Completed}/{total} · {action} · automatic frames {(q.AutoFrames?"on":"off")}"};
+                var checkpoint=q.BatchCheckpoint;
+                bool active=workshopCycle?.Queue==q;
+                var end=active?workshopCycle!.End:checkpoint?.End;
+                var stage=active?workshopCycle!.Stage.ToString():checkpoint?.Stage;
+                var followUp=active?workshopCycle!.FollowUp.ToString():checkpoint?.FollowUp.ToString();
+                if(end is {} limit)lines.Add($"Batch · {stage} · through #{limit} · {Math.Max(0,limit-q.Completed)} left · {followUp}");
+                else if(workshopQueueRun && workshopActive==q)lines.Add("Full queue · no batch limit");
                 if(q.UpgradeBatches.Length==0)lines.Add("No recorded fleet allocation. Review selected upgrades to verify swap coverage and delivery.");
                 foreach(var batch in q.UpgradeBatches){
                     lines.Add($"Review · {AutomationReport.At(batch.At.ToUnixTimeSeconds())} · {batch.Fits.Length} subs · added {batch.Originals.Sum(e=>e.Quantity)} originals + {batch.Upgrades.Sum(e=>e.Quantity)} upgrades + {batch.Spares.Sum(e=>e.Quantity)} spares");
@@ -66,7 +73,8 @@ public sealed partial class Plugin
                             (company.Estimate?" estimate":"")+" · "+string.Join(", ",company.Need.Select(i=>SearchItemName(i))));
                 }
                 return new(new{q.World,q.Completed,total,q.AutoFrames,q.FrameBases,action,q.ReadyToCollect,q.PendingCollection,
-                    q.PendingDeposit,items=q.Items.ToArray(),upgradeBatches=q.UpgradeBatches.ToArray()},lines.ToArray(),[]);
+                    q.PendingDeposit,q.DepositInFlight,q.MaterialBufferPercent,batchEnd=end,stage,followUp,
+                    items=q.Items.ToArray(),upgradeBatches=q.UpgradeBatches.ToArray()},lines.ToArray(),[]);
             });
         }
     }

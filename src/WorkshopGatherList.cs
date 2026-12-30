@@ -10,6 +10,24 @@ internal sealed record WorkshopGatherList(bool MissingOnly, WorkshopGatherList.M
     internal sealed record Material(RetrievalEntry Source, int Target, bool MultipleLoads);
     internal readonly record struct Have(int Bags, uint Retainers);
 
+    // Export only. The queue, complete-quality sets, withdrawals and recipes
+    // keep their exact quantities, even when the optional reserve is missing.
+    internal static PreparationPlan WithBuffer(PreparationPlan plan, int percent)
+    {
+        percent = Math.Clamp(percent, 0, 100);
+        var missing = new List<RetrievalEntry>();
+        foreach (var row in plan.Rows)
+        {
+            if (!row.IsRaw || WorkshopFrames.IsFrame(row.ItemId)) continue;
+            // Round once for the combined ingredient demand. Never let stock
+            // of the wrong quality hide an actual turn-in shortage.
+            long extra = (row.Required * (long)percent + 99) / 100;
+            long quantity = Math.Max(row.Missing, row.Required + extra - row.Available);
+            if (quantity > 0) missing.Add(new(row.ItemId, row.Name, checked((int)quantity)));
+        }
+        return plan with { Missing = missing.ToArray() };
+    }
+
     internal static WorkshopGatherList Build(IEnumerable<RetrievalEntry> raw, bool missingOnly,
         Func<uint, bool> canGather, Func<uint, Have> have)
     {

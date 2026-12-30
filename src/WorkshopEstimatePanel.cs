@@ -209,7 +209,7 @@ public sealed partial class Plugin
             bool wasLocal=workshopBagsOnly,wasSaved=workshopSavedTotals;
             if(kind=="Turn-ins"){
                 int total=workshopBatchThrough??queue!.Items.Sum(e=>e.Quantity);
-                sample=(total.ToString(),Math.Max(0,total-queue!.Completed));
+                sample=((workshopBatchThrough.HasValue?"batch/":"queue/")+total,Math.Max(0,total-queue!.Completed));
             }else if(kind=="Artisan"){
                 if(ArtisanRead("IsListPaused"))pause="Paused";
                 sample=ArtisanProgress();
@@ -248,12 +248,13 @@ public sealed partial class Plugin
         string eta=clock.Pause!=""?clock.Pause:remaining is {} seconds?
             seconds==0?"Finishing…":"~"+WorkshopEstimate.Duration(seconds,true)+" active":clock.Learning;
         string units=clock.Kind=="GBR"?"units":clock.Kind=="Artisan"?"crafts":"projects";
+        bool batch=clock.Kind=="Turn-ins" && clock.Key.StartsWith("batch/",StringComparison.Ordinal);
         string source=workshopSavedTotals?" · live bags + saved retainer pages":workshopBagsOnly?" · bags only":"";
         string tip=$"{clock.Kind} · {clock.Left:N0} {units} left{source} · {WorkshopEstimate.Duration(clock.Active)} working · {WorkshopEstimate.Duration(clock.Breaks)} paused";
         if(workshopOtherList)tip+="\nGatherBuddy fallback list";
         if(clock.PerHour is {} rate)tip+=$"\nPace · {rate:N0} {units} per active hour";
         if(remaining is >0){
-            tip+="\nWhole list · ~"+WorkshopEstimate.Duration(remaining.Value)+" of active work";
+            tip+=(batch?"\nCurrent batch · ~":"\nWhole list · ~")+WorkshopEstimate.Duration(remaining.Value)+" of active work";
             if(remaining<31536000 && clock.Pause=="")
                 tip+="\nWithout further pauses · "+DisplayTime.Local(DateTimeOffset.UtcNow.AddSeconds(remaining.Value));
             if(clock.WithPausesEta is {} projected && projected is >0 and <31536000)
@@ -263,7 +264,7 @@ public sealed partial class Plugin
             "\nLearning pace from three bag gains and two minutes of active gathering.":
             "\nTiming needs two decreases in the remaining count and 20 seconds of work.";
         tip+="\nThe icon excludes pauses. Timed nodes and different materials can change the pace.";
-        string name=workshopSavedTotals?"GBR saved":workshopBagsOnly?"GBR bags":clock.Kind;
+        string name=batch?"Batch":clock.Kind=="Turn-ins"?"Queue":workshopSavedTotals?"GBR saved":workshopBagsOnly?"GBR bags":clock.Kind;
         string extra="";
         if(clock.Kind=="GBR" && workshopCoverage is {} coverage){
             tip+=$"\nMatching stock · bags {coverage.Bags:N0} · retainers {coverage.Retainers:N0}"+

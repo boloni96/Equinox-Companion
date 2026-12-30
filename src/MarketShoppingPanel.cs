@@ -59,6 +59,7 @@ public sealed partial class Plugin
         else RefreshPreparation();
         var plan = workshop ? workshopPreparation : craftingPreparation;
         if (plan == null || retrievalCatalog == null) return;
+        if (workshop) plan = WorkshopGatherList.WithBuffer(plan, WorkshopSaved().MaterialBufferPercent);
         var missing = MarketShopping.MissingMaterials(plan,
             nonGatherableOnly ? WorkshopGatherCheck(GatherBuddyLoaded()) : null);
         if (missing.Length == 0)

@@ -20,6 +20,7 @@ public sealed partial class Plugin
         internal uint[] RecipeIds=[];
         internal int[] Counts=[];
         internal WorkshopBatchCheckpoint? Recovery;
+        internal WorkshopBatchFollowUp FollowUp=WorkshopBatchFollowUp.Artisan;
         internal BatchStage Stage;
         internal int ListId,Lists,Withdrawals;
         internal object? Created;

@@ -10,14 +10,22 @@ public sealed partial class Plugin
 
     private void RememberWorkshopBatch()
     {
-        // Dispose will stop the native controllers and pause our Artisan list.
-        // The original character may currently be away on a venture handoff.
+        // Also called on ordinary stops during the turn-in leg. Never convert
+        // a finished batch into a pending resume or repeat a verified deposit.
         if(workshopCycle is not {} cycle)return;
         try
         {
             var q=cycle.Queue;
+            if(cycle.Stage==BatchStage.TurnIn &&
+                (!WorkshopBatchCheckpoint.WaitingForTurnIn(q,cycle.End) ||
+                 cycle.Remaining.Length!=q.Items.Sum(e=>e.Quantity)-cycle.Start))
+            {
+                // A newly inserted frame prerequisite also invalidates this schedule.
+                if(q.BatchCheckpoint!=null){q.BatchCheckpoint=null;SaveConfiguration();}
+                return;
+            }
             var saved=WorkshopBatchCheckpoint.Capture(q,cycle.World,cycle.Company,cycle.Start,cycle.End,
-                cycle.Quality,workshopBatchReserve,cycle.Stage.ToString(),cycle.Remaining);
+                cycle.Quality,workshopBatchReserve,cycle.Stage.ToString(),cycle.Remaining,cycle.FollowUp);
             saved.Lists=cycle.Lists;
             saved.LastCrafts=cycle.LastCrafts;
             if(cycle.Stage==BatchStage.Crafting)
@@ -54,7 +62,14 @@ public sealed partial class Plugin
     private void DrawWorkshopRecovery(WorkshopQueueSave q,(int Id,string Name)? legacy)
     {
         var saved=q.BatchCheckpoint;
-        if(saved==null && legacy==null)return;
+        if(workshopCycle!=null)return;
+        if(saved==null && legacy==null)
+        {
+            if(!WorkshopUiBusy && (q.Completed>0 || !WorkshopQueueBook.CanSwitch(q)) &&
+                (q.PendingDeposit!=0 || WorkshopPolicy.Next(q)!=null))
+                DrawPreparedTurnIn(q);
+            return;
+        }
         ImGui.BeginDisabled(WorkshopUiBusy || VentureBusy);
         if(saved is {VerifyFrames:true})
         {
@@ -63,7 +78,19 @@ public sealed partial class Plugin
         }
         else
         {
-            string title=saved!=null?$"{saved.Start+1}–{saved.End} · {saved.Stage}":legacy!.Value.Name;
+            string title=saved switch
+            {
+                {Stage:"TurnIn",Left:0}=>"finish storage",
+                {Stage:"TurnIn"}=>$"{q.Completed+1}–{saved.End} · {saved.Left} left",
+                {}=>$"{saved.Start+1}–{saved.End} · {saved.Stage}",
+                _=>legacy!.Value.Name
+            };
+            if(saved is {Stage:"TurnIn"})
+                ImGui.TextWrapped(saved.FollowUp switch {
+                    WorkshopBatchFollowUp.Stop=>"This batch only",
+                    WorkshopBatchFollowUp.Withdraw=>"Store this batch and withdraw the next",
+                    _=>"Continue automatic Artisan batches"
+                });
             if(ImGui.Button("Resume batch · "+title))
             {
                 try{ResumeWorkshopBatch(q,saved,legacy);}
@@ -71,7 +98,12 @@ public sealed partial class Plugin
             }
             if(ImGui.IsItemHovered())ImGui.SetTooltip(saved==null?
                 "Confirm this is your previous automatic list on the original character. Uses the current quality and slot settings.":
-                "Continue this batch and the rest of this queue. Reconnect to active crafts or check progress first.");
+                "Honor the saved batch limit and verify pending receipts before continuing.");
+            if(saved is {Stage:"TurnIn",FollowUp:not WorkshopBatchFollowUp.Stop} && ImGui.SmallButton("This batch only"))
+            {
+                try{ResumeWorkshopBatch(q,saved,null,stopAtEnd:true);}
+                catch(Exception ex){workshopStatus="Resume · "+ex.Message;}
+            }
         }
         if(workshopCycle==null)
         {
@@ -88,7 +120,90 @@ public sealed partial class Plugin
         ImGui.EndDisabled();
     }
 
-    private void ResumeWorkshopBatch(WorkshopQueueSave q,WorkshopBatchCheckpoint? saved,(int Id,string Name)? legacy)
+    private int preparedTurnInEnd,preparedTurnInStart,preparedTurnInCount,preparedTurnInLimit;
+    private RetrievalEntry[] preparedTurnInOrder=[];
+
+    private void DrawPreparedTurnIn(WorkshopQueueSave q)
+    {
+        const string dialog="Finish prepared batch";
+        if(ImGui.Button("Finish prepared batch…"))
+        {
+            try
+            {
+                if(retrievalCatalog==null || !FleetBagsLoaded() || StorageOperationsPending())
+                    throw new InvalidOperationException("Wait for inventory and workshop recipes to load.");
+                if(q.DepositInFlight!=0)
+                    throw new InvalidOperationException("Verify the previous transfer in Workshop options first.");
+                var phase=ReadWorkshopPhase();
+                var window=WorkshopBatchPolicy.TurnInWindow(q,WeeklyItem,phase);
+                preparedTurnInOrder=window.Remaining;
+                preparedTurnInStart=q.Completed;
+                preparedTurnInLimit=q.Completed+window.Length;
+                int collecting=q.PendingCollection!=0 || q.ReadyToCollect!=0?1:0;
+                var hq=new Dictionary<uint,int>();
+                var bags=RetrievalBagTotals(hq);
+                var supplies=window.Length==0?[]:WorkshopLivePolicy.Supplies(window.Remaining,window.Length,
+                    retrievalCatalog.Projects,phase);
+                preparedTurnInCount=collecting+WorkshopBatchPolicy.PreparedProjects(supplies.Skip(collecting),
+                    workshopWithdrawQuality,bags,hq);
+                preparedTurnInEnd=q.Completed+preparedTurnInCount;
+                ImGui.OpenPopup(dialog);
+            }
+            catch(Exception ex){workshopStatus=ex.Message;}
+        }
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Recover a turn-in without a saved batch limit. Check the suggested end before starting.");
+        ImGui.SetNextWindowSizeConstraints(new(315,0),new(460,440));
+        if(!ImGui.BeginPopup(dialog))return;
+        try
+        {
+            ImGui.TextWrapped($"Queue · {q.Completed} collected. Complete sets in bags cover the next {preparedTurnInCount} projects.");
+            if(q.PendingDeposit!=0)
+                ImGui.TextWrapped("Store first · "+SearchItemName(q.PendingDeposit));
+            ImGui.TextWrapped("Check the end against your original batch. No later batch will start.");
+            if(preparedTurnInLimit>q.Completed)
+            {
+                ImGui.SetNextItemWidth(120);
+                ImGui.InputInt("Last project #",ref preparedTurnInEnd);
+                ImGui.TextDisabled($"This stage ends at #{preparedTurnInLimit}.");
+            }
+            bool depositOnly=preparedTurnInEnd==q.Completed && q.PendingDeposit!=0;
+            bool valid=preparedTurnInStart==q.Completed && (depositOnly ||
+                preparedTurnInEnd>q.Completed && preparedTurnInEnd<=preparedTurnInLimit);
+            if(preparedTurnInEnd>q.Completed+preparedTurnInCount)
+                ImGui.TextWrapped("Beyond the bag estimate. Normal material and withdrawal checks still apply.");
+            ImGui.BeginDisabled(!valid || VentureBusy);
+            bool start=ImGui.Button(depositOnly?"Store part only":valid?
+                $"This batch only · {q.Completed+1}–{preparedTurnInEnd}":"Choose a valid end");
+            ImGui.EndDisabled();
+            if(!depositOnly && q.PendingDeposit!=0 && !VentureBusy && ImGui.Button("Store part only"))
+            {
+                preparedTurnInEnd=q.Completed;
+                start=true;
+            }
+            if(start)
+            {
+                try{StartBoundedTurnIn(q,preparedTurnInOrder,preparedTurnInEnd,WorkshopBatchFollowUp.Stop);}
+                catch(Exception ex){workshopStatus=ex.Message;}
+                ImGui.CloseCurrentPopup();
+            }
+            SameLineIfFits(ButtonWidth("Cancel"));
+            if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
+        }
+        finally{ImGui.EndPopup();}
+    }
+
+    private void StartBoundedTurnIn(WorkshopQueueSave q,RetrievalEntry[] remaining,int end,WorkshopBatchFollowUp followUp)
+    {
+        if(q.BatchCheckpoint!=null || end<q.Completed || end>q.Completed+remaining.Length ||
+            end==q.Completed && !WorkshopPolicy.CanDeposit(q,config.WorkshopDepositParts))
+            throw new InvalidOperationException("Check the batch limit or resume the saved batch.");
+        var saved=WorkshopBatchCheckpoint.Capture(q,Player.CurrentWorld.RowId,FrameCompany(),q.Completed,end,
+            workshopWithdrawQuality,workshopBatchReserve,nameof(BatchStage.TurnIn),remaining,followUp);
+        ResumeWorkshopBatch(q,saved,null);
+    }
+
+    private void ResumeWorkshopBatch(WorkshopQueueSave q,WorkshopBatchCheckpoint? saved,(int Id,string Name)? legacy,
+        bool stopAtEnd=false)
     {
         if(!Player.IsLoaded || Player.ContentId==0 || Player.ContentId!=q.Character || !ReferenceEquals(WorkshopSaved(),q) ||
             retrievalCatalog==null || !FleetBagsLoaded() || StorageOperationsPending())
@@ -98,8 +213,13 @@ public sealed partial class Plugin
         if(world==0 || world!=Player.HomeWorld.RowId || company==0 || q.World!=0 && q.World!=world ||
             WorkshopHouse().Length!=0 && (!OwnFleetWorkshop() || q.House!="" && WorkshopHouse()!=q.House))
             throw new InvalidOperationException("Return to your own FC on the original home world.");
-        if(!config.EnableWorkshop || !config.EnableRetriever || !config.WorkshopDepositParts || !WorkshopArtisanAvailable())
-            throw new InvalidOperationException("Enable Organizer, workshop automation, finished part storage and Artisan.");
+        var followUp=stopAtEnd?WorkshopBatchFollowUp.Stop:saved?.FollowUp??WorkshopBatchFollowUp.Artisan;
+        if(!config.EnableWorkshop || !config.EnableRetriever)
+            throw new InvalidOperationException("Enable Organizer and workshop automation.");
+        if(!config.WorkshopDepositParts && (followUp!=WorkshopBatchFollowUp.Stop || q.PendingDeposit!=0))
+            throw new InvalidOperationException("Enable finished part storage before resuming.");
+        if(followUp==WorkshopBatchFollowUp.Artisan && !WorkshopArtisanAvailable())
+            throw new InvalidOperationException("Enable Artisan to resume automatic batches.");
         if(WorkshopUiBusy || FrameConflict() || ArtisanWorkActive || artisanPause!=null || assignedLogin!=null ||
             WorkflowTravelActive() || Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty] ||
             Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
@@ -108,7 +228,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Finish the current routine or close the open game dialog first.");
         if(q.DepositInFlight!=0)
             throw new InvalidOperationException("Verify the previous part transfer in Workshop options first.");
-        var state=ReadArtisan();
+        var state=ArtisanInstalled()?ReadArtisan():default;
         if(state.Repeat || state.StopRequested)
             throw new InvalidOperationException("Another Artisan task or stop request is active.");
         if(saved==null)
@@ -126,7 +246,7 @@ public sealed partial class Plugin
             saved.Remaining.Length!=q.Items.Sum(e=>e.Quantity)-saved.Start)
             throw new InvalidOperationException("The character, FC, projects or batch settings changed. Review the queue.");
         var cycle=new WorkshopCycle(q,saved.Start,saved.End,saved.Remaining,world,company,saved.Quality)
-            {Lists=saved.Lists,LastCrafts=saved.LastCrafts};
+            {Lists=saved.Lists,LastCrafts=saved.LastCrafts,FollowUp=followUp};
         bool turnIn=saved.Stage==nameof(BatchStage.TurnIn);
         if(!turnIn)
         {
@@ -134,7 +254,14 @@ public sealed partial class Plugin
             if(window.Length<cycle.Count || !window.Remaining.SequenceEqual(saved.Remaining))
                 throw new InvalidOperationException("The order of the workshop projects changed. Replan the batch.");
         }
-        if(state.List)
+        else if(q.Completed<cycle.End)
+        {
+            var window=WorkshopBatchPolicy.TurnInWindow(q,WeeklyItem,ReadWorkshopPhase());
+            if(!window.Remaining.SequenceEqual(saved.Remaining.Skip(q.Completed-saved.Start)))
+                throw new InvalidOperationException("Workshop order changed. Review the remaining projects.");
+        }
+        bool pausedManual=turnIn && followUp!=WorkshopBatchFollowUp.Artisan && state is {List:true,Paused:true};
+        if(state.List && !pausedManual)
         {
             if(saved.Stage!=nameof(BatchStage.Crafting) || saved.Lists is <1 or >3)
                 throw new InvalidOperationException("Finish the other Artisan list first.");
@@ -142,7 +269,7 @@ public sealed partial class Plugin
         }
         else
         {
-            if(ActiveSynthesis() || Conditions[ConditionFlag.Crafting] || ArtisanRead("IsBusy"))
+            if(ActiveSynthesis() || Conditions[ConditionFlag.Crafting] || !pausedManual && ArtisanInstalled() && ArtisanRead("IsBusy"))
                 throw new InvalidOperationException("Wait for Artisan and the current synthesis to finish.");
             // A completed automatic list can already be deleted. Review live
             // inventory and full quality sets before issuing any new work.
@@ -168,8 +295,11 @@ public sealed partial class Plugin
         if(turnIn)
         {
             var future=cycle.Remaining.Skip(cycle.Count).ToArray();
-            workshopAdvance=future.Length>0?new(q,cycle.End,future,world,cycle.Quality):null;
+            workshopAdvance=followUp!=WorkshopBatchFollowUp.Stop && future.Length>0
+                ?new(q,cycle.End,future,world,cycle.Quality):null;
+            workshopBatchThrough=cycle.End;
             if(workshopJourney==null)ContinueWorkshopTurnIn(cycle);
+            else RememberWorkshopBatch();
         }
         SaveConfiguration();
     }

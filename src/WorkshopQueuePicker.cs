@@ -31,6 +31,7 @@ public sealed partial class Plugin
         workshopRetryAt=workshopChestRefreshDue=default;
         workshopSeenStock=retrievalStock;
         workshopSeenRevision=Volatile.Read(ref workshopInventoryRevision);
+        workshopSupplySource=workshopSupplyPreview=null;
         workshopArtisanBatch=null;workshopBatchOwner=0;workshopBatchMessage="";
         workshopQueueSpace=null;workshopSpaceIssue=workshopFrameSources="";
         workshopPinnedCount=workshopSuggestedCount=0;workshopOpenBatch=false;
@@ -97,7 +98,7 @@ public sealed partial class Plugin
             }
             if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 ImGui.SetTooltip(locked.Length>0?locked:
-                    "Start / resume runs only this queue. Finished parts in other queues stay protected from frame exchange until you clear their completed rows.");
+                    "Run full queue processes only this queue. Finished parts in other queues stay protected from frame exchange until you clear their completed rows.");
             ImGui.TableNextColumn();create=ImGui.Button("New queue…");
             ImGui.TableNextColumn();manage=ImGui.Button("Manage…");
             ImGui.EndTable();
