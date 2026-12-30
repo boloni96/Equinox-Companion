@@ -6,6 +6,9 @@ public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Del
     int KeepSeals=10000, int Batch=99, int Daily=500, int Helpers=10, bool BagGear=false,
     int SaleLimit=0, bool ArmouryRewards=false)
 {
+    // Applies to ordinary restocks only. Existing saved settings keep their
+    // permissions, seal floor and purchase limits when this field is absent.
+    public bool BuyMaximum {get;init;}=true;
     public bool ManualArmoury {get;init;}
     public bool ListRewards {get;init;}
     public bool StoreRewards {get;init;}
@@ -13,6 +16,13 @@ public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Del
     public bool Valid() => Reserve>=0 && Reserve<Recover && Recover<=Restock && Recover<Resume
         && Math.Max(Restock,Resume)<=Target && Target<=168 && KeepSeals is >=0 and <=100000
         && Batch is >=1 and <=999 && Daily is >=1 and <=65000 && Helpers is >=1 and <=10 && SaleLimit>=0;
+
+    public int AffordableVentures(int tokens,int seals,int today)
+    {
+        if(!Enabled || !Buy || !Valid() || tokens is <0 or >=65000 || seals<=KeepSeals || today<0 || today>=Daily)
+            return 0;
+        return Math.Min((seals-KeepSeals)/200,Math.Min(Daily-today,65000-tokens));
+    }
 }
 public sealed record SupplyRecord(long At,int Spent=0,int Bought=0,int Seals=0,int Quick=0,int FromQuick=0,int Gear=0);
 // Separate from cash flow. Null gear means unknown, zero means confirmed non-equipment.
@@ -410,7 +420,10 @@ internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active
     public string Time=>Known ? $"{(int)Hours:N0}h {(int)Math.Floor(Hours*60+1e-7)%60:00}m" :
         Unknown>0 ? "Verify assignments" : "No active spend";
     public bool Below(int hours)=>Known && Tokens<For(hours);
-    public int RestockBatch(SupplySettings s,int seals,int today)=>NeedsRestock(s)?Buy(s,seals,today):0;
+    // Only the first exchange needs the low-stock or dispatch trigger.
+    // Continue at the same counter after each verified receipt.
+    public int RestockBatch(SupplySettings s,int seals,int today,bool started=false)=>
+        started || NeedsRestock(s)?Buy(s,seals,today):0;
     public string RestockHold(SupplySettings s,int seals,int today)=>
         !s.Enabled || !s.Buy?"Venture purchases disabled":
         !s.Valid()?"Check Venture purchase settings":
@@ -418,6 +431,7 @@ internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active
         !NeedsRestock(s)?$"No restock needed · {Time} remaining · buy below {s.Restock}h":
         today<0?"Restock on hold · daily total unavailable":
         today>=s.Daily?"Daily Venture limit reached":
+        Tokens>=65000?"Venture inventory limit reached":
         seals<s.KeepSeals+200?$"Need 200 spendable seals · {s.KeepSeals:N0} protected":"Venture target reached";
     public bool Recovery(SupplySettings s,bool prior)=>s.Enabled && s.Assist && Below(prior?s.Resume:s.Recover);
     public bool CanSpend(SupplySettings s,int cost)=>Tokens>=cost && (!s.Enabled || !Known || Tokens-cost>=For(s.Reserve));
@@ -434,11 +448,14 @@ internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active
         int needed=Math.Max(DispatchGap(s),Recovery(s,recovering)?For(s.Resume)-Tokens:0);
         return affordable<Math.Min(needed,s.Daily-today);
     }
-    public int Buy(SupplySettings s,int seals,int today)
+    public int PurchaseTotal(SupplySettings s,int seals,int today)
     {
-        if(!Known || !s.Valid() || !s.Buy || !s.Enabled || seals<=s.KeepSeals || today<0)return 0;
-        return Math.Max(0,Math.Min(Math.Min(TargetTokens(s)-Tokens,s.Batch),Math.Min(s.Daily-today,(seals-s.KeepSeals)/200)));
+        if(!Known)return 0;
+        int affordable=s.AffordableVentures(Tokens,seals,today);
+        return s.BuyMaximum?affordable:Math.Min(affordable,Math.Max(0,TargetTokens(s)-Tokens));
     }
+    public int Buy(SupplySettings s,int seals,int today)=>
+        Math.Max(0,Math.Min(s.Batch,PurchaseTotal(s,seals,today)));
 }
 
 // Storage destinations keep the existing preparation safeguards. Expert Delivery

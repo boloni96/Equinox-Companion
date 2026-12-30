@@ -23,7 +23,8 @@ internal static class VentureSupplyTests
         Test(!(f with{Tokens=16}).CanSpend(cfg,2) && (f with{Tokens=17}).CanSpend(cfg,2),"floor holds one hour");
         Test(f.Buy(cfg,10999,0)==4 && f.Buy(cfg,9999,0)==0 && f.Buy(cfg,90000,0)==99 &&
             f.Buy(cfg,90000,498)==2 && f.Buy(cfg,90000,501)==0,"reserve and spending limits");
-        Test((f with{Tokens=358}).Buy(cfg,90000,0)==2 && (f with{Tokens=361}).Buy(cfg,90000,0)==0 &&
+        var capped=cfg with{BuyMaximum=false};
+        Test((f with{Tokens=358}).Buy(capped,90000,0)==2 && (f with{Tokens=361}).Buy(capped,90000,0)==0 &&
             (f with{Tokens=0}).Buy(cfg,12000,0)==10 && (f with{Unknown=1}).Buy(cfg,90000,0)==0,"target and unknown");
         Test(f.Buy(new(),90000,0)==0 && !new SupplySettings(Recover:10).Valid(),"opt-in only");
         // A partial purchase used to suppress all deliveries for the entire visit.

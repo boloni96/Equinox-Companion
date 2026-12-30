@@ -61,8 +61,8 @@ internal static class VentureRewardPolicy
     internal static bool InRun(SupplyPiece piece,SupplyPiece[]? captured)=>
         piece.Verified && (captured==null || captured.Any(p=>p.Verified && p.SameDrop(piece)));
 
-    // Keep the same 50% margin as the final reward-dialog check. Buying
-    // space is permitted above the hourly target only for an actual GC offer.
+    // Keep the same 50% margin as the final reward-dialog check. A blocked
+    // GC offer has its own budget even when ordinary restocks use a target.
     internal static int SealRoom(int reward)=>checked((reward*3+1)/2);
     internal static int RoomBudget(SupplySettings cfg,int tokens,int seals,int max,int today,int reward,bool started=false)
     {
@@ -70,7 +70,7 @@ internal static class VentureRewardPolicy
             today<0 || today>=cfg.Daily || seals<0 || seals>max || max<=0 || reward is <=0 or >10000)return 0;
         int deficit=SealRoom(reward)-(max-seals);
         if(!started && deficit<=0)return 0;
-        int available=Math.Min(Math.Max(0,seals-cfg.KeepSeals)/200,Math.Min(cfg.Daily-today,65000-tokens));
+        int available=cfg.AffordableVentures(tokens,seals,today);
         // Don't start a trip that cannot fit even the blocked offer. Once
         // started, use all spendable seals on this visit, one receipt at a time.
         return available*200>=deficit?available:0;

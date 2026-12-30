@@ -58,7 +58,9 @@ internal static class Cleanup937Tests
             f.RestockBatch(cfg with{Enabled=false},85000,203)==0,
             "healthy, unknown and unauthorized purchases stay off");
         Check(f.RestockBatch(cfg,85000,203)==99 && (f with{Tokens=245}).Buy(cfg,65200,302)==99 &&
-            (f with{Tokens=480}).Buy(cfg,20000,537)==0,"a confirmed restock can reach the target over multiple batches");
+            (f with{Tokens=480}).Buy(cfg,20000,537)==99 &&
+            (f with{Tokens=480}).Buy(cfg with{BuyMaximum=false},20000,537)==0,
+            "confirmed restock continues past the hourly target only in maximum mode");
 
         var clock=new WorkshopEstimate(1,"GBR","materials",207675,start);
         clock.Sample(start,207675,bags:17145);

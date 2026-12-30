@@ -49,7 +49,7 @@ internal static class VentureSealRoom975Tests
             Policy.RoomBudget(cfg,280,90001,max,0,reward)==0,"no purchase for invalid or unblocked offers");
         var normal=new SupplyForecast(10,280,1,0);
         Check(normal.RestockBatch(cfg,89145,0)==0 && (normal with{Tokens=40}).RestockBatch(cfg,89145,0)==200,
-            "ordinary hourly restock still uses the configured target");
+            "ordinary restock still requires a trigger and respects the per-purchase limit");
         Console.WriteLine($"PASS 975 seal space · {checks} checks including one visit for 445 Ventures");
     }
 }

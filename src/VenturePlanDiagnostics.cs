@@ -63,7 +63,12 @@ public sealed partial class Plugin
         }
         if(forecast is {} f && settings.Enabled){
             lines.Add($"Supply · {f.Time} · reserve {f.For(settings.Reserve)} · recovery {(f.Recovery(settings,recovering)?"needed":"off")} · resume at {f.For(settings.Resume)}");
-            if(owner!=null)lines.Add($"GC seals {owner.Seals:N0} · keep {settings.KeepSeals:N0} · purchases today {today}/{settings.Daily} · next affordable batch {f.Buy(settings,owner.Seals,today)}");
+            if(owner!=null)
+            {
+                int total=f.PurchaseTotal(settings,owner.Seals,today);
+                lines.Add($"GC seals {owner.Seals:N0} · keep {settings.KeepSeals:N0} · purchases today {today}/{settings.Daily} · "+
+                    $"if restocking, buy {total} · first batch {f.Buy(settings,owner.Seals,today)} · {owner.Seals-200*total:N0} seals left");
+            }
             if(settings.ListRewards)lines.Add($"Venture sales · above {settings.SaleLimit:N0} gil · fewer than 5 bag slots or below {settings.Restock}h · Seller rules");
             if(settings.KeepAppearances)lines.Add("First copies reserved · "+(settings.StoreRewards?
                 "visit barracks when low on space or Ventures":"manual storage"));
@@ -125,6 +130,7 @@ public sealed partial class Plugin
                 recovering,recoveryProjected=forecast?.Recovery(settings,recovering),hours=forecast is {Known:true} known?known.Hours:(double?)null,
                 unknown=forecast?.Unknown,rate=forecast?.Rate,reserve=forecast?.For(settings.Reserve),resume=forecast?.For(settings.Resume),
                 affordableBatch=owner==null?null:forecast?.Buy(settings,owner.Seals,today),
+                affordableTotal=owner==null?null:forecast?.PurchaseTotal(settings,owner.Seals,today),
                 needsDelivery=owner==null?null:forecast?.NeedsDeliveryForRestock(settings,owner.Seals,today,recovering)}},
             lines.ToArray(),checks.ToArray());
     }

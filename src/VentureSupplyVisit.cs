@@ -603,8 +603,8 @@ public sealed partial class Plugin
             allowed=authorized?VentureRewardPolicy.RoomBatch(cfg,tokens,seals,funds.Max,SupplyToday(cid),offer.Seals,
                 v.RoomRemaining,v.RoomStarted):0;
         }
-        else if(run.Request.Action==SupplyAction.Cleanup && !v.RestockStarted)
-            allowed=forecast.RestockBatch(cfg,seals,SupplyToday(cid));
+        else if(run.Request.Action is SupplyAction.Cleanup or SupplyAction.Normal)
+            allowed=forecast.RestockBatch(cfg,seals,SupplyToday(cid),v.RestockStarted);
         else allowed=forecast.Buy(cfg,seals,SupplyToday(cid));
         var row=VentureExchangeIndex(shop);
         if(v.Phase==SupplyPhase.Shop)

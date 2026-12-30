@@ -56,7 +56,8 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered())ImGui.SetTooltip($"Last recorded balance · {f.Active} enabled assignments · {f.Rate:0.##} Ventures/h\n"+
             "Normal work · mixed plans weighted over 24 hours. Verified timers take precedence.\n"+
             $"Ready orders cost {f.DispatchCost} · protected {f.For(s.Reserve)}\n"+
-            $"Buy below {s.Restock}h or when ready orders need more · target {f.TargetTokens(s)} Ventures\n"+
+            $"Buy below {s.Restock}h or when ready orders need more · "+
+            (s.BuyMaximum?$"buy maximum · keep {s.KeepSeals:N0} seals\n":$"target {f.TargetTokens(s)} Ventures\n")+
             $"Assist below {s.Recover}h · resume at {s.Resume}h ({f.For(s.Resume)})\n"+
             (s.Enabled?"Adaptive management enabled":"Estimate only · Adaptive management off"));
     }
@@ -84,12 +85,16 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(VentureBusy);
         next=next with{Enabled=Toggle("Adaptive Venture management",s.Enabled),
             Buy=Toggle("Purchase Ventures with Company Seals",s.Buy),
+            BuyMaximum=Toggle("Buy maximum above seal reserve",s.BuyMaximum),
             Deliver=Toggle("Allow native Expert Delivery",s.Deliver),
             Assist=Toggle("Borrow unlocked retainers for Quick Exploration",s.Assist)};
-        ImGui.TextWrapped("When Expert Delivery runs out of seal space, Adaptive and purchase permission allow spending all seals above your reserve on Ventures, even above the hourly target. Purchases repeat at the same shop within your per-purchase and daily limits.");
+        ImGui.TextWrapped(next.BuyMaximum?
+            "Once a restock starts, buy as many Ventures as possible at 200 seals each. Keep Company Seals is the minimum balance. Each purchase is verified before the next one.":
+            "Restock to the hourly target or enough for ready orders and the Venture reserve. A blocked Expert Delivery can still use all spendable seals to make room.");
+        ImGui.TextWrapped("The seal reserve, maximum per purchase and daily limit apply to every exchange.");
         ImGui.TextWrapped("Automatic recovery needs all four options and Sergeant Second Class. The bell shortcut never leaves the bell. Settings apply on this client.");
         next=next with{
-            Target=Input("Purchase target (hours)",s.Target,168),
+            Target=next.BuyMaximum?s.Target:Input("Purchase target (hours)",s.Target,168),
             Restock=Input("Buy below (hours)",s.Restock,168),
             Recover=Input("Assist below (hours)",s.Recover,168),
             Resume=Input("Restore plans at (hours)",s.Resume,168),
@@ -98,6 +103,7 @@ public sealed partial class Plugin
             KeepSeals=Input("Keep Company Seals",s.KeepSeals,100000),
             Batch=Input("Maximum per purchase",s.Batch,999),
             Daily=Input("Maximum per day (UTC)",s.Daily,65000)};
+        if(next.BuyMaximum)next=next with{Target=Math.Max(next.Target,Math.Max(next.Resume,next.Restock))};
         if(ImGui.TreeNode("Delivery permissions"))
         {
             ImGui.TextWrapped("Automatic cleanup uses verified venture rewards. Tracking follows a confirmed move between inventory and the Armoury Chest. Saved gear sets stay protected.");
@@ -128,7 +134,9 @@ public sealed partial class Plugin
                 rewardPoll=default;
                 ventureDirty=true;previewRefresh=0;
             }
-            else ImGui.TextColored(SupplyRed,"Keep reserve < assist < resume ≤ target, assist ≤ restock ≤ target and nonzero limits.");
+            else ImGui.TextColored(SupplyRed,next.BuyMaximum?
+                "Keep reserve < assist < resume, assist ≤ restock and nonzero limits.":
+                "Keep reserve < assist < resume ≤ target, assist ≤ restock ≤ target and nonzero limits.");
         }
         ImGui.EndDisabled();
     }
@@ -155,8 +163,11 @@ public sealed partial class Plugin
                     ImGui.TextColored(SupplyOrange,$"Need {f.DispatchGap(s)} more Ventures · {f.DispatchCost} for ready orders · {f.For(s.Reserve)} protected");
                 if(owner!=null)
                 {
-                    int n=f.Buy(s,owner.Seals,SupplyToday(c.Id));
-                    ImGui.TextWrapped($"{owner.Seals:N0} seals · {s.KeepSeals:N0} protected · next batch if needed {n} Ventures for {n*200:N0} seals");
+                    int today=SupplyToday(c.Id);
+                    int total=f.PurchaseTotal(s,owner.Seals,today);
+                    int first=f.Buy(s,owner.Seals,today);
+                    ImGui.TextWrapped($"{owner.Seals:N0} seals · {s.KeepSeals:N0} protected · if restocking, buy {total:N0} Ventures"+
+                        (total>first?$" ({first:N0} first)":"")+$" · {owner.Seals-total*200:N0} seals left");
                 }
                 var history=(VS.Ledger.GetValueOrDefault(c.Id)??[]).Where(x=>x.At>=start).ToList();
                 var spent=history.Sum(x=>x.Spent);int seals=history.Sum(x=>x.Seals),bought=history.Sum(x=>x.Bought);
@@ -922,13 +933,15 @@ public sealed partial class Plugin
                     "Keep first copy is off. Eligible first copies can be sold or delivered.\n")+
                 "Check home prices and compare uncertain or valuable gear at a retainer. Manual cleanup can post with auto-post off. "+GearSaleHelp+"\n"+
                 GearCleanupHelp+" Deliveries are permanent.\n"+
-                (cfg.Enabled && cfg.Buy?$"If a hand-in needs seal space, spend all available seals on Ventures. Keep {cfg.KeepSeals:N0} seals and respect batch and daily limits. Restock below {cfg.Restock}h or when dispatch would use the reserve. Aim for {cfg.Target}h or enough for ready orders plus the reserve.":"Venture purchases are disabled."));
+                (cfg.Enabled && cfg.Buy?$"Restock below {cfg.Restock}h or when dispatch would use the reserve. "+
+                    (cfg.BuyMaximum?"Buy the maximum available. ":$"Aim for {cfg.Target}h or enough for ready orders plus the reserve. A blocked hand-in can buy more to make room. ")+
+                    $"Keep at least {cfg.KeepSeals:N0} seals and respect batch and daily limits.":"Venture purchases are disabled."));
             if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
         }
         ImGui.BeginDisabled(VentureBusy || VS.Review.Contains(c.Id) || !cfg.Enabled || !cfg.Buy || funds.Company==0);
-        if(ImGui.SmallButton("Restock to target"))RequestVentures(person,[c],action:SupplyAction.Restock);
+        if(ImGui.SmallButton(cfg.BuyMaximum?"Buy maximum Ventures":"Restock to target"))RequestVentures(person,[c],action:SupplyAction.Restock);
         ImGui.EndDisabled();
-        MarketHelp("Requires Adaptive and purchase permissions. Uses the configured daily limit and seal reserve.");
+        MarketHelp($"Start a restock now. Keep at least {cfg.KeepSeals:N0} seals. Buy up to {cfg.Batch:N0} per exchange and {cfg.Daily:N0} per day.");
         int count=view.Count(CanSelectDelivery);
         var partialGroups=other || supplySelection.Count==0?null:supplySelection.Where(p=>p.VerifiedLocations is {Length:>1})
             .GroupBy(p=>p.Id).Where(g=>g.Count()!=g.First().VerifiedLocations!.Length).Select(g=>g.Key).ToHashSet();

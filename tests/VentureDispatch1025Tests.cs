@@ -26,20 +26,20 @@ internal static class VentureDispatch1025Tests
         foreach(int seals in new[]{41772,9489})
         {
             Check(!f.NeedsDeliveryForRestock(cfg,seals,0,false),"existing seals first");
-            Check(f.RestockBatch(cfg,seals,0)==6,"buy six to reach eight");
+            Check(f.RestockBatch(cfg with{BuyMaximum=false},seals,0)==6,"optional hourly cap buys six to reach eight");
             Check(VentureSupplyPolicy.MatchReceipt(2,8,seals,seals-1200,6),"verified spend");
         }
         var pair=new SupplyForecast(2*2/18d,2,2,0);
         Check(!pair.NeedsRestock(cfg) && pair.RestockBatch(cfg,1829,0)==0,"no extra trip while both away");
         var two=pair with{DispatchCost=4};
-        Check(two.DispatchGap(cfg)==3 && two.RestockBatch(cfg,1829,0)==4,"buy four when both return");
+        Check(two.DispatchGap(cfg)==3 && two.RestockBatch(cfg,1829,0)==9,"buy nine when both return");
         Check(!two.NeedsDeliveryForRestock(cfg,1829,0,false),"two returning retainers already funded");
         Check((f with{Tokens=3}).DispatchGap(cfg)==0 && !(f with{Tokens=3}).NeedsRestock(cfg),
             "exact dispatch cost and protected balance");
         Check((f with{DispatchCost=6,Tokens=6}).DispatchGap(cfg)==1,"reserve covers the entire round");
         var one=new SupplyForecast(2/18d,2,1,0){DispatchCost=2};
         Check(one.RestockBatch(cfg,210,0)==1,"single long venture");
-        Check(one.RestockBatch(cfg with{Target=8},210,0)==1,"hourly target smaller than one dispatch plus reserve");
+        Check(one.RestockBatch(cfg with{Target=8,BuyMaximum=false},210,0)==1,"hourly target smaller than one dispatch plus reserve");
         Check(!f.NeedsDeliveryForRestock(cfg,210,0,false) && f.RestockBatch(cfg,210,0)==1,"exactly one affordable");
         Check(f.NeedsDeliveryForRestock(cfg,209,0,false) && f.RestockBatch(cfg,209,0)==0,"ten seals protected");
         Check(two.NeedsDeliveryForRestock(cfg,410,0,false) && !two.NeedsDeliveryForRestock(cfg,610,0,false),
