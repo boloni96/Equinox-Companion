@@ -10,7 +10,7 @@ public sealed partial class Plugin
 
     private void RememberWorkshopBatch()
     {
-        // Also called on ordinary stops during the turn-in leg. Never convert
+        // Also called on ordinary stops during crafting and turn-in. Never convert
         // a finished batch into a pending resume or repeat a verified deposit.
         if(workshopCycle is not {} cycle)return;
         try
@@ -67,6 +67,19 @@ public sealed partial class Plugin
         if(workshopCycle!=null)return;
         if(saved==null && legacy==null)
         {
+            if(!WorkshopUiBusy && WorkshopResumePolicy.CanRecoverAll(q))
+            {
+                ImGui.BeginDisabled(VentureBusy);
+                if(ImGui.Button($"Resume all batches · {q.Completed+1}–{q.Items.Sum(e=>e.Quantity)}"))
+                {
+                    try{ResumeWorkshopBatch(q,null,null,recoverAll:true);}
+                    catch(Exception ex){workshopStatus="Resume · "+ex.Message;}
+                }
+                ImGui.EndDisabled();
+                if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(
+                    "Reconnect to this queue’s active Artisan list, or replan from current stock if Artisan is idle.\n"+
+                    "Craft missing items, turn in, store finished parts and continue through the remaining batches.");
+            }
             if(!WorkshopUiBusy && (q.Completed>0 || !WorkshopQueueBook.CanSwitch(q)) &&
                 (q.PendingDeposit!=0 || WorkshopPolicy.Next(q)!=null))
                 DrawPreparedTurnIn(q);
@@ -93,7 +106,8 @@ public sealed partial class Plugin
                     WorkshopBatchFollowUp.Withdraw=>"Store this batch and withdraw the next",
                     _=>"Continue automatic Artisan batches"
                 });
-            if(ImGui.Button("Resume batch · "+title))
+            bool automatic=saved==null || saved.FollowUp==WorkshopBatchFollowUp.Artisan;
+            if(ImGui.Button((automatic?"Resume all batches · ":"Resume batch · ")+title))
             {
                 try{ResumeWorkshopBatch(q,saved,legacy);}
                 catch(Exception ex){workshopStatus="Resume · "+ex.Message;}
@@ -161,7 +175,9 @@ public sealed partial class Plugin
             ImGui.TextWrapped($"Queue · {q.Completed} collected. Complete sets in bags cover the next {preparedTurnInCount} projects.");
             if(q.PendingDeposit!=0)
                 ImGui.TextWrapped("Store first · "+SearchItemName(q.PendingDeposit));
-            ImGui.TextWrapped("Check the end against your original batch. No later batch will start.");
+            ImGui.TextWrapped("Turn-ins only. No later batch will start.");
+            if(WorkshopResumePolicy.CanRecoverAll(q))
+                ImGui.TextWrapped("For crafting and later batches, cancel and choose Resume all batches.");
             if(preparedTurnInLimit>q.Completed)
             {
                 ImGui.SetNextItemWidth(120);
@@ -208,7 +224,7 @@ public sealed partial class Plugin
     }
 
     private void ResumeWorkshopBatch(WorkshopQueueSave q,WorkshopBatchCheckpoint? saved,(int Id,string Name)? legacy,
-        bool stopAtEnd=false)
+        bool stopAtEnd=false,bool recoverAll=false)
     {
         if(!Player.IsLoaded || Player.ContentId==0 || Player.ContentId!=q.Character || !ReferenceEquals(WorkshopSaved(),q) ||
             retrievalCatalog==null || !FleetBagsLoaded() || StorageOperationsPending())
@@ -225,7 +241,9 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Enable finished part storage before resuming.");
         if(followUp==WorkshopBatchFollowUp.Artisan && !WorkshopArtisanAvailable())
             throw new InvalidOperationException("Enable Artisan to resume automatic batches.");
-        if(WorkshopUiBusy || FrameConflict() || ArtisanWorkActive || artisanPause!=null || assignedLogin!=null ||
+        if(artisanPause!=null)
+            throw new InvalidOperationException("Waiting for Companion to return control of Artisan to the original character.");
+        if(WorkshopUiBusy || FrameConflict() || ArtisanWorkActive || assignedLogin!=null ||
             WorkflowTravelActive() || Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty] ||
             Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
             Conditions[ConditionFlag.LoggingOut] || Conditions[ConditionFlag.OccupiedSummoningBell] ||
@@ -238,14 +256,27 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Another Artisan task or stop request is active.");
         if(saved==null)
         {
-            if(!state.List || legacy is not {} active || config.WorkshopBatchTracked ||
-                !WorkshopResumePolicy.TryRead(active.Name,q.Name,q.Completed,q.Items.Sum(e=>e.Quantity),out int end,out int topUp))
-                throw new InvalidOperationException("The previous automatic Artisan list is no longer active.");
+            if(recoverAll)
+            {
+                if(!WorkshopResumePolicy.CanRecoverAll(q))
+                    throw new InvalidOperationException("Check the unfinished queue and any pending collection or deposit.");
+                if(!state.List)
+                {
+                    // The old list may have finished and deleted itself. Plan
+                    // from actual bags and storage, never from the old list.
+                    if(ActiveSynthesis() || Conditions[ConditionFlag.Crafting] || ArtisanRead("IsBusy"))
+                        throw new InvalidOperationException("Wait for the current synthesis to finish.");
+                    var next=ReadWorkshopBatch(int.MaxValue);
+                    SelectWorkshopBatch(next);
+                    BeginWorkshopCycle(next);
+                    return;
+                }
+                legacy=ActiveWorkshopList();
+            }
+            if(!state.List || legacy is not {} active || config.WorkshopBatchTracked && !recoverAll)
+                throw new InvalidOperationException("Cannot verify the active Artisan list for this queue.");
             var window=WorkshopBatchPolicy.Window(q,WeeklyItem,ReadWorkshopPhase());
-            saved=WorkshopBatchCheckpoint.Capture(q,world,company,q.Completed,end,workshopWithdrawQuality,
-                workshopBatchReserve,nameof(BatchStage.Crafting),window.Remaining);
-            saved.ListId=active.Id;
-            saved.Lists=topUp+1;
+            saved=WorkshopResumePolicy.RecoverActive(q,window,active,world,company,workshopWithdrawQuality,workshopBatchReserve);
         }
         if(!saved.Matches(q,Player.ContentId,world,company) || saved.VerifyFrames ||
             saved.Remaining.Length!=q.Items.Sum(e=>e.Quantity)-saved.Start)
@@ -277,6 +308,14 @@ public sealed partial class Plugin
         {
             if(ActiveSynthesis() || Conditions[ConditionFlag.Crafting] || !pausedManual && ArtisanInstalled() && ArtisanRead("IsBusy"))
                 throw new InvalidOperationException("Wait for Artisan and the current synthesis to finish.");
+            // Explicit resume after a logout may find no running list and
+            // zero crafts made. Allow one fresh inventory plan. The normal
+            // progress and top-up limits still apply to the new run.
+            if(saved.Stage==nameof(BatchStage.Crafting))
+            {
+                cycle.Lists=0;
+                cycle.LastCrafts=long.MaxValue;
+            }
             // A completed automatic list can already be deleted. Review live
             // inventory and full quality sets before issuing any new work.
             cycle.Recovery=saved;

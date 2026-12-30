@@ -10,7 +10,6 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private readonly Dictionary<string,DateTimeOffset> supplyRetry=[];
-    private enum SupplyPhase { Reach, Open, List, Reward, Delivered, Shop, Amount, Exchange, Confirm, Purchased, Exit, StarterShop, StarterReceipt }
     private sealed class SupplyVisit(int company, bool after, bool delivery, SupplyForecast forecast)
     {
         public readonly int Company=company;
@@ -274,8 +273,8 @@ public sealed partial class Plugin
             if(target==null && Vector3.Distance(self.Position,point)<7){EndSupply(run,now,"Supply NPC unavailable");return;}
             run.Walking=true;
             if(shop && WalkVentureMarket(run,self.Position,target?.Position??point,now,npc))return;
-            if(target==null)IndependentWalk(point,4,now,allowFlight:false,geometryOnly:true);
-            else IndependentWalk(target.Position,InteractionLimit(target),now,allowFlight:false,interactionTarget:target,useInteractionRegion:true);
+            if(target==null)IndependentWalk(point,4,now,allowFlight:false,geometryOnly:true,ventureWalk:run);
+            else IndependentWalk(target.Position,InteractionLimit(target),now,allowFlight:false,interactionTarget:target,useInteractionRegion:true,ventureWalk:run);
             return;
         }
         if(run.Walking){StopIndependentWalk("At supply NPC");run.Walking=false;}

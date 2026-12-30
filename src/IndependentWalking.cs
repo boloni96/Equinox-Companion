@@ -194,8 +194,9 @@ public sealed partial class Plugin
     private readonly QuestMovementPause questMovementPause=new();
     private bool independentUserPaused,independentSupportPaused;
     private bool QuestOwnsMovement=>independentQuestId!=0||nativeEventActive||eventAccountActive;
+    private bool OwnsGuidedWalk(VRun run)=>OwnsVentureLeg(run.WalkRun,independentNavigationRun,run.Owner,independentCharacter);
     private bool AllowManualSteering=>QuestOwnsMovement || WatchingFleetMovement || GearWalking ||
-        ventureRun is {Walking:true,CleanupWalk:true};
+        ventureRun is {Walking:true,CanGuideWalk:true} run && (run.CleanupWalk || OwnsGuidedWalk(run));
     private bool QuestManualMovementHeld(DateTimeOffset now)=>questMovementPause.Observe(now,FollowMovementKeysHeld());
     private unsafe void IndependentGroundInput(nint controller,float* left,float* forward,float* turn,byte* strafe,byte* flags,byte additive)
     {
@@ -307,7 +308,7 @@ public sealed partial class Plugin
         questToolsStatus=$"Trying another route · same objective · attempt {recovery.Attempts+1}";
     }
 
-    private unsafe bool IndependentWalk(Vector3 destination,float range,DateTimeOffset now,bool allowFlight=true,bool preferFlight=false,bool directOnly=false,float directDistance=4,Dalamud.Game.ClientState.Objects.Types.IGameObject? interactionTarget=null,bool geometryOnly=false,bool useInteractionRegion=false,bool objectRangeArrival=false,bool escortWaypoint=false,bool keepMount=false,uint questTargetId=0)
+    private unsafe bool IndependentWalk(Vector3 destination,float range,DateTimeOffset now,bool allowFlight=true,bool preferFlight=false,bool directOnly=false,float directDistance=4,Dalamud.Game.ClientState.Objects.Types.IGameObject? interactionTarget=null,bool geometryOnly=false,bool useInteractionRegion=false,bool objectRangeArrival=false,bool escortWaypoint=false,bool keepMount=false,uint questTargetId=0,VRun? ventureWalk=null)
     {
         if(NavigationArrivalPending(now)){independentWalkStatus=ArrivalWaitStatus;return false;}
         if(Objects.LocalPlayer is not {} self)return false;
@@ -374,6 +375,7 @@ public sealed partial class Plugin
         independentRide=ride;independentQuestTargetId=questTargetId;
         independentGeometryOnly=geometryOnly;independentInteractionRegion=interactionRegion;independentObjectRangeArrival=objectRangeArrival;
         independentLastSearchDiagnostic=null;independentNavigationRun=Guid.NewGuid().ToString("N");independentInputReads=independentInputOverrides=0;
+        if(ventureWalk!=null)ventureWalk.WalkRun=independentNavigationRun;
         independentInputYield.Clear();independentInputPaused=false;
         independentForwardReads=independentExpiredReads=independentInactiveReads=0;independentNativeGateRejects=independentNativeManualReads=independentNativeExceptions=0;
         independentInputBlock=independentLastWalkFailure="";independentPositionChanged=false;independentLastRoutePoints=independentLastExpanded=0;independentPlanningSeconds=0;independentLease.Revoke();

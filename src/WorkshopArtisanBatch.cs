@@ -89,6 +89,26 @@ internal sealed class WorkshopBatchAdvance(WorkshopQueueSave queue,int end,Retri
 
 internal static class WorkshopResumePolicy
 {
+    internal static bool CanRecoverAll(WorkshopQueueSave q)=>
+        q.BatchCheckpoint==null && WorkshopQueueBook.CanSwitch(q) && q.Completed>0 && WorkshopPolicy.Next(q)!=null;
+
+    // A stop in older clients left only the running list. Its label selects a
+    // candidate, never permission to start a saved list. The bridge must still
+    // verify the selected object, options, recipe order and current position.
+    internal static WorkshopBatchCheckpoint RecoverActive(WorkshopQueueSave q,WorkshopWindow window,
+        (int Id,string Name) active,uint world,ulong company,int quality,int reserve)
+    {
+        if(q.BatchCheckpoint!=null || !WorkshopQueueBook.CanSwitch(q) || active.Id<=0 ||
+            !TryRead(active.Name,q.Name,q.Completed,q.Items.Sum(e=>e.Quantity),out int end,out int topUp) ||
+            end-q.Completed>window.Length)
+            throw new InvalidOperationException("The active Artisan list does not match the next batch in this queue.");
+        var saved=WorkshopBatchCheckpoint.Capture(q,world,company,q.Completed,end,quality,reserve,
+            "Crafting",window.Remaining);
+        saved.ListId=active.Id;
+        saved.Lists=topUp+1;
+        return saved;
+    }
+
     internal static bool CanSettlePausedList(WorkshopQueueSave q,ulong owner,uint world,ulong company)=>
         q.BatchCheckpoint is {Stage:"Crafting",ListId:>0,Lists:>=1 and <=3,VerifyFrames:false} saved &&
         saved.Matches(q,owner,world,company) && saved.RecipeIds.Length>0 &&
@@ -97,7 +117,7 @@ internal static class WorkshopResumePolicy
     internal static string Label(string queue,int start,int end,int topUp)=>
         $"Equinox · {queue} · {start+1}–{end}"+(topUp==0?"":$" · Top-up {topUp}");
 
-    // Pre-checkpoint releases only left the original generated name in Artisan.
+    // Older releases could leave only the original generated name in Artisan.
     // Match the whole queue name, even when it contains the separator.
     internal static bool TryRead(string name,string queue,int completed,int total,out int end,out int topUp)
     {

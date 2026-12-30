@@ -63,7 +63,7 @@ public sealed partial class Plugin
     {
         // A failed trip or preflight hasn't handed the batch back to a
         // controller yet. Let the user retry without losing the saved range.
-        if(workshopCycle is {Stage:BatchStage.TurnIn})RememberWorkshopBatch();
+        if(workshopCycle is {Stage:BatchStage.TurnIn or BatchStage.Crafting})RememberWorkshopBatch();
         else if(workshopCycle is {Recovery:{} retry} restoring && restoring.Queue.BatchCheckpoint==null)
         {
             restoring.Queue.BatchCheckpoint=retry;

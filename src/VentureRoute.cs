@@ -9,8 +9,6 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Posting, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock, WaitFleet, Wardrobe, ReadGcTimers }
-    private enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery, Post, Cleanup, StoreOther, GcRequests }
     private sealed record VRequest(long Revision,string Origin,string Person,string[] Characters,bool AtBell,bool Watch,bool Joint,
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
         bool RescueAttacks=false,bool RainOfDeath=false,Dictionary<string,VentureStarterReview>? StarterReviews=null,
@@ -45,9 +43,12 @@ public sealed partial class Plugin
         public bool WardrobeChecked;
         public DateTimeOffset SteeringSince;
         public RouteContext? SteeringRoute;
+        public string? WalkRun;
         public bool CleanupWalk=>Stage==VStage.Wardrobe && Wardrobe is {OwnsStorage:false,Door:0,Shard:false} ||
             (Request.Action is SupplyAction.Cleanup or SupplyAction.StoreOther || CleanupDue) &&
             (Stage==VStage.Walk || Stage==VStage.Supplies && Visit is {Phase:SupplyPhase.Reach,Shard:false});
+        public bool CanGuideWalk=>CleanupWalk || CanGuideVentureLeg(Stage,Request.Action,Visit?.Phase,
+            Visit?.Shard==true,Walking,SteeringSince!=default);
         public readonly HashSet<SupplyStamp> SaleHolds=new(VentureReceiptPolicy.SameReward);
         public readonly Dictionary<SupplyStamp,VentureMarket.BellPrice> BellPrices=[];
         public VentureMarket.Check? CleanupQuote;
@@ -122,7 +123,7 @@ public sealed partial class Plugin
         public void Go(VStage stage,DateTimeOffset now,int seconds=30)
         {
             PriceCheck=null;
-            SteeringSince=default;SteeringRoute=null;
+            SteeringSince=default;SteeringRoute=null;WalkRun=null;
             Stage=stage;Started=now;Deadline=now.AddSeconds(seconds);Next=now.AddMilliseconds(350);
             TutorialPages.Clear();
             if(stage is VStage.Walk or VStage.Gear or VStage.Supplies)
@@ -556,9 +557,25 @@ public sealed partial class Plugin
     }
     // Only the walk can be steered. Never extend a pending door confirmation,
     // item operation or vendor dialog, or take control of a separate trip.
-    private bool YieldCleanupWalk(VRun run,DateTimeOffset now)
+    private bool YieldVentureWalk(VRun run,DateTimeOffset now)
     {
-        if(!run.CleanupWalk || !Player.IsLoaded || run.Owner!=Player.ContentId)return false;
+        if(!run.CanGuideWalk || !Player.IsLoaded || run.Owner!=Player.ContentId)return false;
+        if(!run.CleanupWalk)
+        {
+            // A failed route must still report its error. Never release a
+            // different walk, even on the same character in the same area.
+            if(run.SteeringSince==default)
+            {
+                if(!RouteBeingNavigated || !OwnsGuidedWalk(run) || independentTerritory!=Client.TerritoryType ||
+                    independentWalkFailure.Length!=0)return false;
+            }
+            else if(run.SteeringRoute is not {} route || route.Run!=independentNavigationRun ||
+                route.Territory!=Client.TerritoryType || route.World!=Player.CurrentWorld.RowId || RouteBeingNavigated)
+            {
+                StopVentures("Route changed during manual guidance.");
+                return true;
+            }
+        }
         if(questMovementPause.Observe(now,!FollowStopTextEntryActive() && FollowMovementKeysHeld()))
         {
             if(run.SteeringSince==default)
@@ -566,7 +583,7 @@ public sealed partial class Plugin
                 run.SteeringSince=now;
                 if(run.Walking)
                 {
-                    const string reason="Manual guidance during gear cleanup";
+                    string reason="Manual guidance during "+run.Title;
                     // Release the route and its movement immediately, but let the
                     // existing recorder keep this exact destination during the pause.
                     if(RouteBeingNavigated && independentCharacter==run.Owner && independentTerritory==Client.TerritoryType)
@@ -577,9 +594,10 @@ public sealed partial class Plugin
                     StopIndependentWalk(reason);
                     run.Walking=false;
                 }
-                VentureNote(run.Target.Name,$"Gear cleanup · {run.Stage} paused for manual movement");
+                VentureNote(run.Target.Name,$"{run.Title} · {run.Stage} paused for manual movement");
             }
-            ventureStatus="Gear cleanup paused for your movement · release to continue";
+            run.TimingHold="Manual movement";
+            ventureStatus=run.Title+" paused for your movement · release to continue";
             return true;
         }
         if(run.SteeringSince==default)return false;
@@ -595,7 +613,8 @@ public sealed partial class Plugin
         run.Started+=pause;
         if(run.Wardrobe is {} wardrobe)wardrobe.Missing=default;
         run.MarketApproach=null;
-        VentureNote(run.Target.Name,$"Gear cleanup · resuming {run.Stage} from your position after {pause.TotalSeconds:F1}s");
+        ventureStatus=run.Title+" · resuming from your position";
+        VentureNote(run.Target.Name,$"{run.Title} · resuming {run.Stage} from your position after {pause.TotalSeconds:F1}s");
         return false;
     }
 
@@ -638,7 +657,7 @@ public sealed partial class Plugin
         if(run.Request.Joint && fleetTour==null){StopVentures("Fleet stopped.");return;}
         // The quest runner owns its dialogs, combat handoff and per-step timeouts.
         if(run.Stage==VStage.Unlock){TickVentureUnlock(run,now);return;}
-        if(YieldCleanupWalk(run,now))return;
+        if(YieldVentureWalk(run,now))return;
         if(now>run.Deadline)
         {
             if(run.Equipment is {} visit)
@@ -1034,9 +1053,9 @@ public sealed partial class Plugin
             if(run.Location==2)
             {
                 if(WalkVentureMarket(run,player.Position,bell.Position,now))return;
-                IndependentWalk(bell.Position,InteractionLimit(bell),now,allowFlight:false,interactionTarget:bell,useInteractionRegion:true);
+                IndependentWalk(bell.Position,InteractionLimit(bell),now,allowFlight:false,interactionTarget:bell,useInteractionRegion:true,ventureWalk:run);
             }
-            else IndependentWalk(bell.Position,3,now,allowFlight:false,geometryOnly:true,objectRangeArrival:true);
+            else IndependentWalk(bell.Position,3,now,allowFlight:false,geometryOnly:true,objectRangeArrival:true,ventureWalk:run);
             ventureStatus=target.Name+" · walking to the Summoning Bell";
             if(groundMovementRetry.WaitSeconds(now)>0)ventureStatus+=" · "+independentWalkStatus;
             return;
@@ -1085,7 +1104,7 @@ public sealed partial class Plugin
             run.ApproachIndex=steps.Length;
             return false;
         }
-        IndependentWalk(next,1.3f,now,allowFlight:false,geometryOnly:true);
+        IndependentWalk(next,1.3f,now,allowFlight:false,geometryOnly:true,ventureWalk:run);
         ventureStatus=$"{run.Target.Name} · Shaded Bower · {run.ApproachIndex+1}/{steps.Length}";
         return true;
     }

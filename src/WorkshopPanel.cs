@@ -152,8 +152,12 @@ public sealed partial class Plugin
             if(workshopCycle!=null){
                 bool turnIn=workshopCycle.Stage==BatchStage.TurnIn;
                 if(ImGui.Button(turnIn?"Stop batch":"Stop Artisan batches",new Vector2(-1,0))){
-                    workshopCycle.Recovery=null;
-                    StopWorkshop(turnIn?"Turn-ins stopped. Review the saved batch before resuming.":"Batches stopped. Check Artisan before resuming.");
+                    // A manual stop can happen while a different character is
+                    // logged in. Save the cycle's original queue, not the visible one.
+                    if(!turnIn && workshopCycle.Stage!=BatchStage.Crafting && workshopCycle.Recovery==null)
+                        RememberWorkshopBatch();
+                    StopWorkshop(turnIn?"Turn-ins stopped. Review the saved batch before resuming.":
+                        "Batches stopped. Resume on the original character in FC workshop.");
                 }
             }
             else if(workshopCombinedStage!=0){if(ImGui.Button("Stop withdraw + turn in",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}

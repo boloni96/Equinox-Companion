@@ -308,7 +308,9 @@ public sealed partial class Plugin
                 ArtisanStop(false);
                 if(current.List || repeat)localPause.InvokeAction(!repeat);
                 artisanPause=null;artisanNext=default;
-                ArtisanNotice(pause.StopReason+" Resume unfinished crafts manually in Artisan.");
+                var savedBatch=config.WorkshopQueues.FirstOrDefault(q=>q.Character==pause.Owner)?.BatchCheckpoint;
+                ArtisanNotice(pause.StopReason+(savedBatch is {Stage:"Crafting"}?
+                    " Choose Resume all batches in FC workshop.":" Resume unfinished crafts manually in Artisan."));
                 return;
             }
             if(pause.Return is {Origin:{} spot} route)

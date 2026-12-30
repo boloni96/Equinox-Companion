@@ -126,6 +126,9 @@ public sealed partial class Plugin
             if(workshopArtisanBatch is not {} selected || Player.ContentId!=workshopBatchOwner ||
                 WorkshopSaved().Completed!=workshopBatchStart || WorkshopSaved().AutoFrames!=workshopBatchAutoFrames)
                 throw new InvalidOperationException("Character, queue or frame settings changed. Refresh the batch.");
+            if(action=="auto" && WorkshopResumePolicy.CanRecoverAll(WorkshopSaved()) &&
+                ArtisanInstalled() && ReadArtisan().List)
+                throw new InvalidOperationException("Artisan already has a list. Use Resume all batches to reconnect to this queue.");
             if(ActiveSynthesis() || ArtisanInstalled() && ReadArtisan().Task!=ArtisanTask.None)
                 throw new InvalidOperationException("Wait for Artisan to finish or pause the list before changing materials.");
             var b=ReadWorkshopBatch(selected.Count);

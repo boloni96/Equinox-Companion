@@ -47,9 +47,18 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Enable workshop automation and Entrust finished parts to FC chest first.");
         if(!WorkshopArtisanAvailable())throw new InvalidOperationException("Update or enable Artisan to run batches.");
         var state=ReadArtisan();
-        if(state.List || state.Repeat || state.StopRequested || artisanPause!=null || ArtisanRead("IsBusy") ||
-            ActiveSynthesis() || WorkshopUiBusy || FrameConflict() || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)
-            throw new InvalidOperationException("Return home and finish the active routine or Artisan list first.");
+        if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)
+            throw new InvalidOperationException("Return to your home world to run workshop batches.");
+        if(artisanPause!=null)
+            throw new InvalidOperationException("Waiting for Companion to return control of Artisan to the original character.");
+        if(state.List)
+            throw new InvalidOperationException(WorkshopResumePolicy.CanRecoverAll(q)?
+                "Artisan already has a list. Use Resume all batches to reconnect to this queue.":
+                "Finish the active Artisan list before starting another batch.");
+        if(state.Repeat || state.StopRequested || ArtisanRead("IsBusy") || ActiveSynthesis())
+            throw new InvalidOperationException("Wait for Artisan to finish its current task or stop request.");
+        if(WorkshopUiBusy || FrameConflict())
+            throw new InvalidOperationException("Finish the other running routine before starting workshop batches.");
         if(WorkshopBatchPolicy.NextAction(b,q.AutoFrames)==WorkshopBatchAction.Blocked)
             throw new InvalidOperationException(WorkshopBatchBlock(b,q.AutoFrames));
         var cycle=new WorkshopCycle(q,q.Completed,checked(q.Completed+b.Count),b.Window.Remaining,
