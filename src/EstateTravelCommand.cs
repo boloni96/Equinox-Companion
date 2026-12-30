@@ -32,6 +32,8 @@ public sealed partial class Plugin
         public bool TryShortApproach, ForwardEntryBlocked, WalkingFromPlot;
         public ulong Door;
         public HouseStep[]? Trail;
+        public HouseRouteAttempt? Approach;
+        public bool TriedPath;
         public int TrailIndex;
         public bool YardChecked,InteriorChecked,SavedWorkshopEndpoint,WorkshopEndpointLogged;
         public DateTimeOffset TrailProgress,PushUntil;
@@ -211,6 +213,7 @@ public sealed partial class Plugin
         if(!independentDirectOnly || estateTrip is not { Stage:1, Trail:null, ForwardEntryBlocked:false, Entry:{} entry } trip ||
             !entry.MatchesForwardStep(independentGoal))return false;
         trip.ForwardEntryBlocked=true;
+        NoteHousePath(trip,"Forward entry blocked · tried another approach",true);
         StopIndependentWalk("Forward entry blocked · finding the estate entrance");
         estateTravelStatus="Checking the plot and estate entrance";
         RecordTravelPrompt("Estate forward entry blocked",new{trip.Destination.Plot,reason,goal=FollowTravelPosition.From(independentGoal)});
@@ -299,10 +302,12 @@ public sealed partial class Plugin
             }
             var indoors=manager->GetCurrentHousingTerritoryType()!=HousingTerritoryType.Outdoor&&SameEstate(inside,trip.Destination);
             if(EstateTravelCommand.InteriorArrived(trip.Mode,indoors,inside?.Workshop??false,inside?.Room??-1)&&trip.Mode==3){
+                ConfirmHousePath(trip,true);
                 trip.WorkshopRun?.ConfirmArrival();
                 StopEstateTravel("Arrived inside the FC workshop.");return;
             }
             if(indoors&&!inside!.Workshop&&inside.Room==0){
+                if(trip.Stage<5)ConfirmHousePath(trip,false);
                 if(trip.Mode==2){StopEstateTravel("Arrived "+trip.Label+".");return;}
                 if(trip.Mode==3&&trip.Stage<5){trip.Stage=5;trip.Trail=null;trip.Door=0;trip.DoorAttempt=0;trip.ActionAt=now;trip.DoorMissingSince=default;trip.Arrival.Reset();StopIndependentWalk("Loading FC interior");}
             }
@@ -349,6 +354,7 @@ public sealed partial class Plugin
                 trip.Stage=1;
                 estateTravelStatus="Walking 12 yalms forward into the plot";
             }
+            if(trip.Stage is 1 or 2 or 5)TrackHousePath(trip);
             if((trip.Stage is 1 or 2 or 5) && WaitForGroundDismount(now)){
                 estateTravelStatus=independentWalkStatus;return;
             }
@@ -391,6 +397,7 @@ public sealed partial class Plugin
                     StopIndependentWalk("Forward plot entry complete");trip.Forward=null;trip.Stage=2;
                     return;
                 }else{
+                    trip.TriedPath=true;
                     WalkOutdoorPlotEntry(trip.Entry,now);trip.EntrySteps=trip.Entry.Steps;
                     return;
                 }
@@ -490,6 +497,7 @@ public sealed partial class Plugin
                 RecordTravelPrompt("Saved workshop endpoint door check",new{door=door.GameObjectId,dataId=door.BaseId,name=door.Name.TextValue,distance=Vector3.Distance(self.Position,door.Position),limit=InteractionLimit(door),trip.DoorAttempt,useSavedEndpoint});
             }
             if(!useSavedEndpoint && !TargetWithinInteractionRange(door)){
+            if(workshop && ActiveRoutes()?.Read(TrailKey(trip.Destination,true)).Length==0)trip.TriedPath=true;
             if(trip.Stage==2 && trip.DoorApproachSide<3 && trip.DoorApproachSteps<6){
                 if(!SameEstate(outside,trip.Destination)){
                     if(trip.RecoveryStep!=null)StopIndependentWalk("Left the door approach plot");
@@ -508,6 +516,7 @@ public sealed partial class Plugin
                     }
                     if(trip.RecoveryStep is {} probe){
                         if(independentWalkFailure.StartsWith("Entrance forward step stopped:",StringComparison.Ordinal)){
+                            NoteHousePath(trip,"Door approach blocked · tried another angle",true);
                             StopIndependentWalk("Door approach blocked · trying a different angle");
                             trip.DoorApproachSide++;
                         }else{
@@ -545,6 +554,7 @@ public sealed partial class Plugin
             || ex.Message.StartsWith("No walkable ground beneath",StringComparison.Ordinal)
             || ex.Message.StartsWith("No clear standing point",StringComparison.Ordinal)
             || ex.Message.Contains("No connected walkable route",StringComparison.Ordinal))){
+            NoteHousePath(trip,HouseRouteBook.PathProblem(ex.Message)??"Walking route blocked · retried the approach",true);
             trip.MovementRetries++;trip.TryShortApproach=true;trip.RecoveryStep=null;
             StopIndependentWalk("Retrying the existing workshop approach");
             estateTravelStatus=$"Retrying the workshop entrance ({trip.MovementRetries}/3)";
@@ -552,6 +562,7 @@ public sealed partial class Plugin
             fleetRun?.Step==FleetStep.Workshop && SubmarineVoyagePolicy.InterruptedApproach(ex.Message)){
             PauseWatchedWorkshop(fleetRun!,now);
         }catch(Exception ex){
+            if(HouseRouteBook.PathProblem(ex.Message) is {} reason)NoteHousePath(trip,reason,false);
             var leg = trip.Stage switch { 1 => "plot entry", 2 => "FC house entrance", 5 => "workshop entrance", _ => "estate travel" };
             StopEstateTravel(fleetRun?.Step == FleetStep.Workshop ? $"{leg} · {ex.Message}" : ex.Message);
         }

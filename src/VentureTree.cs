@@ -45,7 +45,7 @@ public sealed partial class Plugin
     {
         public int Level => Warning.Length>0 ? 3 : State switch {
             VentureState.Idle=>2,VentureState.Away or VentureState.Complete=>1,_=>0 };
-        public string Mode => Order.Mode==VentureMode.Plan ? (Order.Plan==""?"Choose a plan":Order.Plan) : VentureModes[(int)Order.Mode];
+        public string Mode => Order is {Mode:VentureMode.Level,QuickAtTen:true}?"Level → Quick at 10":Order.Mode==VentureMode.Plan ? (Order.Plan==""?"Choose a plan":Order.Plan) : VentureModes[(int)Order.Mode];
     }
 
     private VentureLine VentureLineFor(SharedCharacter c,VentureProfile profile,long now)

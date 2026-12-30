@@ -57,7 +57,7 @@
 <ItemGroup><Compile Include="../src/HouseEntryPolicy.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/SubmarineJobOptimizer.cs" /><Compile Include="../src/SubmarineJobSpares.cs" /><Compile Include="../src/SubmarineCustomBuild.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/GatherStoragePolicy.cs" /></ItemGroup>
-<ItemGroup><Compile Include="../src/WorkshopEstimate.cs" /><Compile Include="../src/RoutineEstimate.cs" /></ItemGroup>
+<ItemGroup><Compile Include="../src/WorkshopEstimate.cs" /><Compile Include="../src/RoutineEstimate.cs" /><Compile Include="../src/HouseRouteWarnings.cs" /><Compile Include="../src/HouseRouteReportReader.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureRewardPolicy.cs" /><Compile Include="../src/QuestMovementPause.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/WorkshopArtisanBatch.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/BagStoragePicker.cs" /></ItemGroup>

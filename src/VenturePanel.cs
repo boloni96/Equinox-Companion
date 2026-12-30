@@ -270,26 +270,31 @@ public sealed partial class Plugin
                 EndVenturePopup();
             }
             var members=OrderedSharedCharacters(person).Where(c=>!ventureSelectedOnly || ventureSelected.Contains(c.Id)).ToArray();
-            var eligible=members.SelectMany(c=>directory.For(c.Id).Where(x=>x.CanConfigure).Select(x=>x.Row).Where(r=>ventureBulkJob==0||VJobGroup(r.Job)==ventureBulkJob)
-                .Select(r=>(key:VK(c.Id,r),row:r))).ToArray();
-            var compatible=eligible.Where(x=>ventureBulkMode!=2||VPlanFits(ventureBulkPlan,x.row.Job)).ToArray();
-            ImGui.TextDisabled($"{compatible.Length} compatible · {eligible.Length-compatible.Length} skipped");
-            string label=ventureSelectedOnly?"Apply to selected characters":"Set all "+(ventureBulkJob==0?"retainers":VentureJobs[ventureBulkJob]);
-            ImGui.BeginDisabled(compatible.Length==0||VentureBusy);
-            if(ImGui.Button(label))ImGui.OpenPopup("Apply venture settings");
-            ImGui.EndDisabled();
-            if(BeginVenturePopup("Apply venture settings"))
+            if(ventureBulkMode==(int)VentureMode.Quick)
+                DrawQuickActions(person,members,directory);
+            else
             {
-                ImGui.TextWrapped($"{person.Name} · Enable {compatible.Length} retainers for "+(ventureBulkMode==2?ventureBulkPlan:VentureModes[ventureBulkMode])+"?");
-                ImGui.BeginDisabled(compatible.Length==0 || VentureBusy);
-                if(ImGui.Button("Apply"))
-                {
-                    foreach(var x in compatible)SetVentureOrder(x.key,true,(VentureMode)ventureBulkMode,ventureBulkMode==2?ventureBulkPlan:"");
-                    ventureStatus=$"Updated {compatible.Length} retainers.";ImGui.CloseCurrentPopup();
-                }
+                var eligible=members.SelectMany(c=>directory.For(c.Id).Where(x=>x.CanConfigure).Select(x=>x.Row).Where(r=>ventureBulkJob==0||VJobGroup(r.Job)==ventureBulkJob)
+                    .Select(r=>(key:VK(c.Id,r),row:r))).ToArray();
+                var compatible=eligible.Where(x=>ventureBulkMode!=2||VPlanFits(ventureBulkPlan,x.row.Job)).ToArray();
+                ImGui.TextDisabled($"{compatible.Length} compatible · {eligible.Length-compatible.Length} skipped");
+                string label=ventureSelectedOnly?"Apply to selected characters":"Set all "+(ventureBulkJob==0?"retainers":VentureJobs[ventureBulkJob]);
+                ImGui.BeginDisabled(compatible.Length==0||VentureBusy);
+                if(ImGui.Button(label))ImGui.OpenPopup("Apply venture settings");
                 ImGui.EndDisabled();
-                SameLineIfFits(ButtonWidth("Cancel"));if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
-                EndVenturePopup();
+                if(BeginVenturePopup("Apply venture settings"))
+                {
+                    ImGui.TextWrapped($"{person.Name} · Enable {compatible.Length} retainers for "+(ventureBulkMode==2?ventureBulkPlan:VentureModes[ventureBulkMode])+"?");
+                    ImGui.BeginDisabled(compatible.Length==0 || VentureBusy);
+                    if(ImGui.Button("Apply"))
+                    {
+                        foreach(var x in compatible)SetVentureOrder(x.key,true,(VentureMode)ventureBulkMode,ventureBulkMode==2?ventureBulkPlan:"");
+                        ventureStatus=$"Updated {compatible.Length} retainers.";ImGui.CloseCurrentPopup();
+                    }
+                    ImGui.EndDisabled();
+                    SameLineIfFits(ButtonWidth("Cancel"));if(ImGui.Button("Cancel"))ImGui.CloseCurrentPopup();
+                    EndVenturePopup();
+                }
             }
             ImGui.TreePop();
         }
@@ -331,7 +336,20 @@ public sealed partial class Plugin
             int mode=(int)order.Mode;string plan=order.Plan;
             ImGui.BeginDisabled(VentureBusy);
             SupplyLock(key,row,order);
-            if(VentureCombo("##next",ref mode,VentureModes))SetVentureOrder(key,on,(VentureMode)mode,plan);
+            if(VentureCombo("##next",ref mode,VentureModes))
+            {
+                if(mode==(int)VentureMode.Quick)
+                {
+                    var choice=QuickFor(c,line.Profile);
+                    if(choice is VentureQuickChoice.Ready or VentureQuickChoice.Train)
+                    {
+                        VentureSet("o/"+key,VentureLevelPreparation.AssignQuick(order,on,choice));
+                        ventureStatus=row.Name+" · "+QuickLabel(choice,row.Job);
+                    }
+                    else ventureStatus=row.Name+" · "+QuickLabel(choice,row.Job)+" · assignment unchanged";
+                }
+                else SetVentureOrder(key,on,(VentureMode)mode,plan);
+            }
             else if(order.Mode==VentureMode.Level)
             {
                 bool quick=order.QuickAtTen;

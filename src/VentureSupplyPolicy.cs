@@ -163,8 +163,35 @@ public sealed record SupplyOwner(int Company,int Rank,int Seals,int Max,int[] Le
 // An enabled Level order only needs the switch. An off order also needs
 // explicit selection before it can be enabled in Preparation.
 internal enum LevelPreparation { Unchanged, Ready, OwnerCap, CheckBell, OnHold }
+internal enum VentureQuickChoice { Ready, Train, NoClass, CheckBell, OwnerCap, OnHold }
 internal static class VentureLevelPreparation
 {
+    // An explicit Quick choice applies independently to each retainer. A
+    // trainee still uses the regular leveling order until Quick is verified.
+    internal static VentureQuickChoice QuickChoice(VentureProfile profile,SupplyOwner? owner,bool held)
+    {
+        var row=profile.Row;
+        if(row.Job<=0)return VentureQuickChoice.NoClass;
+        if(held)return VentureQuickChoice.OnHold;
+        if(!profile.Recorded || profile.NeedsBell || row.Level<=0)return VentureQuickChoice.CheckBell;
+        int cap=VentureSupplyPolicy.Cap(owner,row.Job);
+        if(cap>0 && row.Level>cap)return VentureQuickChoice.CheckBell;
+        if(row.Level>=10)return VentureQuickChoice.Ready;
+        if(cap<=0)return VentureQuickChoice.CheckBell;
+        return cap<10?VentureQuickChoice.OwnerCap:VentureQuickChoice.Train;
+    }
+
+    internal static VentureOrder AssignQuick(VentureOrder current,bool enabled,VentureQuickChoice choice)
+    {
+        if(choice is not (VentureQuickChoice.Ready or VentureQuickChoice.Train))return current;
+        bool train=choice==VentureQuickChoice.Train;
+        var mode=train?VentureMode.Level:VentureMode.Quick;
+        if(mode==current.Mode)return current with{Enabled=enabled,QuickAtTen=train};
+        return new VentureOrder(enabled,mode,"",Guid.NewGuid().ToString("N")){QuickAtTen=train};
+    }
+
+    internal static bool ShowQuickOrder(VentureOrder order)=>order.Mode is VentureMode.Level or VentureMode.Quick;
+    internal static bool NeedsQuickTraining(VentureOrder order,int level)=>order.Mode==VentureMode.Quick && level is >0 and <10;
     internal static bool Candidate(VentureOrder order)=>order.Mode==VentureMode.Level && !(order.Enabled && order.QuickAtTen);
 
     internal static LevelPreparation Inspect(VentureProfile profile,VentureOrder order,SupplyOwner? owner,bool held)

@@ -281,7 +281,7 @@ public sealed record HouseStep(float X,float Y,float Z,float Heading,bool Jump=f
     public System.Numerics.Vector3 Position()=>new(X,Y,Z);
 }
 public sealed record HouseTrail(string Key,long Revision,HouseStep[] Points);
-public sealed class HouseRouteBook
+public sealed partial class HouseRouteBook
 {
     public long Cursor {get;set;}
     public Dictionary<string,HouseTrail> Cloud {get;set;}=new();
@@ -321,6 +321,7 @@ public sealed class HouseRouteBook
     public HouseStep[] Read(string key)=>Queue.GetValueOrDefault(key)?.Points??Cloud.GetValueOrDefault(key)?.Points??[];
     public void Edit(string key,HouseStep[] points)
     {
+        if(points.Length>0)ClearWarning(key);
         Queue[key]=new(key,Cloud.GetValueOrDefault(key)?.Revision??0,points);
         Conflicts.Remove(key);
     }
@@ -338,7 +339,10 @@ public sealed class HouseRouteBook
     {
         void Store(HouseTrail t){
             if(t.Revision<=0 || string.IsNullOrEmpty(t.Key) || !Valid(t.Points))throw new InvalidDataException("Invalid shared house route");
-            if(t.Revision>(Cloud.GetValueOrDefault(t.Key)?.Revision??0))Cloud[t.Key]=t;
+            if(t.Revision<=(Cloud.GetValueOrDefault(t.Key)?.Revision??0))return;
+            if(t.Points.Length>0 && !Queue.ContainsKey(t.Key) && !Read(t.Key).SequenceEqual(t.Points))
+                ClearWarning(t.Key);
+            Cloud[t.Key]=t;
         }
         foreach(var t in changes){Store(t);Cursor=Math.Max(Cursor,t.Revision);}
         if(sent==null)return;

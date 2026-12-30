@@ -27,6 +27,7 @@ public sealed partial class Plugin
     {
         var book=ActiveRoutes();
         if(book==null || config.SharedRoster is not {} roster){ImGui.TextWrapped("Pair with the Journal to manage house routes.");return;}
+        DrawRouteWarningFilter(book,roster);
         ImGui.TextWrapped(!VoyagesPaired?"Sync paused · saves queued":routeReadTask!=null?"Checking paired routes…":routeSyncStatus);
         ImGui.TextWrapped("GO SEE takes your current character outside. Start recording at the teleport landing and enter the house. For a full FC route, continue into the workshop.");
         if(HouseRouteTravelActive){
@@ -43,19 +44,20 @@ public sealed partial class Plugin
         var visitBusy=captureTrail!=null || NearbyTravelBusy() || LoginTravelBusy();
         foreach(var person in roster.People){
             if(!ImGui.BeginTabItem(person.Name+"###route-"+person.Id))continue;
+            bool shown=false;
             foreach(var account in person.Characters.GroupBy(SharedCharacterGrouping.AccountKey)){
+                if(routeWarningsOnly && !account.Any(c=>c.Houses.Any(h=>TrailAddress(h) is {} a && RouteFlag(book,a)!="")))continue;
+                shown=true;
                 if(!ImGui.TreeNode(account.First().Account+"###routes-"+account.Key))continue;
                 foreach(var linked in account.SelectMany(c=>c.Houses.Select(h=>(c,h)))
                     .Where(x=>x.h.Plot is >=1 and <=60 && x.h.Ward is >=1 and <=60)
                     .GroupBy(x=>(x.h.World,Territory:NativeHousingPolicy.District(x.h.District)?.Territory,x.h.Ward,x.h.Plot))
                     .OrderBy(x=>x.Key.World).ThenBy(x=>x.Key.Ward).ThenBy(x=>x.Key.Plot)){
                     var h=linked.First().h;
-                    if(linked.Key.Territory is not {} district)continue;
-                    if(!trailWorlds.TryGetValue(h.World,out var world))
-                        trailWorlds[h.World]=world=(ushort)DataManager.GetExcelSheet<Lumina.Excel.Sheets.World>().FirstOrDefault(w=>w.Name.ToString().Equals(h.World,StringComparison.OrdinalIgnoreCase)).RowId;
-                    if(world==0)continue;
-                    var address=new Address(h.GameHouseId,world,(ushort)district,h.Ward,h.Plot,0,false,false);
-                    bool fc=h.Type=="Free Company house";
+                    if(TrailAddress(h) is not {} address)continue;
+                    string flag=RouteFlag(book,address);
+                    if(routeWarningsOnly && flag=="")continue;
+                    bool fc=linked.Any(x=>x.h.Type=="Free Company house");
                     var kind=fc?"FC":linked.Any(x=>x.c.Name==h.OwnerName)?"Private":"Shared";
                     var full=book.Read(TrailKey(address,false)).Length>0 && (!fc || book.Read(TrailKey(address,true)).Length>0);
                     ImGui.BeginDisabled(visitBusy || captureTrail!=null);
@@ -71,19 +73,21 @@ public sealed partial class Plugin
                         ImGui.SetNextItemOpen(true,ImGuiCond.Always);
                     }
                     ImGui.SameLine();
-                    ImGui.PushStyleColor(ImGuiCol.Text,TrailColor(full));
-                    var open=ImGui.TreeNode($"{kind} · {h.World} · {h.District} W{h.Ward} P{h.Plot}###{TrailKey(address,false)}");
+                    ImGui.PushStyleColor(ImGuiCol.Text,flag!=""?RouteWarningColor:TrailColor(full));
+                    var open=ImGui.TreeNode($"{flag}{kind} · {h.World} · {h.District} W{h.Ward} P{h.Plot}###{TrailKey(address,false)}");
                     ImGui.PopStyleColor();
+                    if(flag!="" && ImGui.IsItemHovered())RouteWarningTip(book,address);
                     if(!open)continue;
                     ImGui.TextWrapped(h.Name+" · "+string.Join(", ",linked.Select(x=>x.c.Name).Distinct()));
                     if(fc && captureTrail==null && ImGui.Button("Start full FC route"))
                         BeginTrail(book,address,false,true);
                     DrawTrailLeg(book,address,false);
-                    if(fc)DrawTrailLeg(book,address,true);
+                    if(fc || book.Warnings.ContainsKey(TrailKey(address,true)))DrawTrailLeg(book,address,true);
                     ImGui.TreePop();
                 }
                 ImGui.TreePop();
             }
+            if(routeWarningsOnly && !shown)ImGui.TextDisabled("No route warnings for this person.");
             ImGui.EndTabItem();
         }
         ImGui.EndTabBar();
@@ -98,6 +102,7 @@ public sealed partial class Plugin
         var state=book.Queue.ContainsKey(key)?"Queued":saved?"Paired":"Missing";
         ImGui.TextColored(TrailColor(saved),(indoor?"Inside → Workshop":"Plot → Door")+" · "+state);
         if(saved && ImGui.IsItemHovered())ImGui.SetTooltip($"{points.Length} points · {points.Count(x=>x.Jump)} jumps");
+        DrawHousePathWarning(book,key,saved);
         if(book.Conflicts.TryGetValue(key,out var mine)){
             ImGui.TextWrapped("Another client changed this route.");
             if(ImGui.SmallButton(mine.Points.Length==0?"Retry removal":"Use my recording"))SaveHouseTrail(book,key,mine.Points);
@@ -209,6 +214,8 @@ public sealed partial class Plugin
     }
     private void StartHouseTrail(EstateTrip trip,HouseStep[] trail,int start,bool indoor,DateTimeOffset now)
     {
+        TrackHousePath(trip,selectingSaved:true);
+        trip.TriedPath=start==0;
         StopIndependentWalk("Following saved estate route");
         trip.Trail=trail;trip.TrailPairing=config.PairingKey;trip.TrailIndex=start;trip.PushUntil=default;trip.TrailProgress=now;
         estateTravelStatus=$"Joining saved {(indoor?"workshop":"door")} route · {start+1}/{trail.Length}";
@@ -227,6 +234,7 @@ public sealed partial class Plugin
             if(indoor)trip.InteriorChecked=true;else trip.YardChecked=true;
             if(trip.Door!=0 || ActiveRoutes()?.Read(TrailKey(trip.Destination,indoor)) is not {Length:>=2} trail)return false;
             if(!HouseRouteBook.Valid(trail))return false;
+            TrackHousePath(trip,selectingSaved:true);
             if(TrailEntrance(trip.Destination,indoor,pos) is {} ready){
                 trip.Door=ready;trip.Stage=indoor?5:2;return false;
             }
