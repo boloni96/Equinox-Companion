@@ -83,7 +83,9 @@ public sealed partial class Plugin
             reason = ArtisanDepartureWait(now) ?? PauseGatheringForFleet(watch,now) ?? WorkflowWait(now,leaveBell:true);
             if(reason==null)return true;
             watch.Status=$"{returned} returned · {reason}";
-            watch.NextCheck=now.AddMilliseconds(reason is NodeWait or SettleWait || reason.Contains("craft",StringComparison.OrdinalIgnoreCase)?250:2000);
+            var promptWait=reason.Contains("craft",StringComparison.OrdinalIgnoreCase) ||
+                reason.Contains("Quick Synthesis Quit button",StringComparison.Ordinal);
+            watch.NextCheck=now.AddMilliseconds(reason is NodeWait or SettleWait || promptWait?250:2000);
             return false;
         }
         watch.Warning.Reset();

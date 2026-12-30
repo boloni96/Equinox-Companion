@@ -21,6 +21,11 @@ internal readonly record struct ArtisanActivity(bool List,bool Paused,bool Repea
     internal bool CanQuitQuick(bool handoff,bool owned)=>handoff && !owned && !StopRequested &&
         !Paused && List!=Repeat;
 
+    // A local pause survives a Companion update. It can still have a live
+    // game batch, but is never permission to take over a global stop request.
+    internal bool PausedWorkshop=>List && Paused && !Repeat && !StopRequested;
+    internal bool CanFinishOwnedQuick(bool handoff)=>handoff && List && Paused && !Repeat && StopRequested;
+
     internal ArtisanStep After(ulong original,ulong current,bool workPending,bool safe,ArtisanTask owned,
         bool unchanged,bool crossedLogin,bool stoppedList=false)
     {
@@ -31,8 +36,42 @@ internal readonly record struct ArtisanActivity(bool List,bool Paused,bool Repea
     }
 }
 
+// Resolve the live Artisan recipe and its enabled Quit operation as a pair.
+// Artisan invalidates CanCancelQS after a successful click.
+internal static class ArtisanQuickButton
+{
+    private const System.Reflection.BindingFlags Static=System.Reflection.BindingFlags.Static |
+        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+
+    internal static bool Press(Type? craft,Type? operations,Func<uint,bool> matches)
+    {
+        var quit=operations?.GetMethod("CloseQuickSynthWindow",Static,Type.EmptyTypes);
+        if(quit?.ReturnType!=typeof(bool) || craft==null ||
+            craft.GetProperty("CurState",Static)?.GetValue(null)?.ToString()!="QuickCraft" ||
+            craft.GetField("CanCancelQS",Static)?.GetValue(null) is not true ||
+            craft.GetProperty("CurRecipe",Static)?.GetValue(null) is not {} active ||
+            active.GetType().GetProperty("RowId")?.GetValue(active) is not uint id ||
+            id==0 || !matches(id))return false;
+        return quit.Invoke(null,null) is true;
+    }
+}
+
 internal sealed record ArtisanListMark(int Id,int Index,uint[] Sequence,(uint Id,int Quantity)[] Recipes)
 {
+    // If the Quick window opens after our pause, Artisan can already have
+    // counted some of this run. Only accept that same contiguous recipe.
+    internal bool QuickProgressTo(ArtisanListMark live,uint recipe,bool removeCrafted)
+    {
+        if(Id!=live.Id||Index<0||live.Index<Index||live.Index>=Sequence.Length||
+            live.Index-Index>=99||recipe==0||Sequence[live.Index]!=recipe)return false;
+        var expected=this;
+        while(expected.Index<live.Index){
+            if(expected.AfterQuickCraft(recipe,removeCrafted) is not {} next)return false;
+            expected=next;
+        }
+        return expected.Matches(live);
+    }
+
     // Quit can finish the one item already in progress. Artisan leaves the
     // expanded run intact and optionally consumes the first matching recipe row.
     internal ArtisanListMark? AfterQuickCraft(uint recipe,bool removeCrafted)

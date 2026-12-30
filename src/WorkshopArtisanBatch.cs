@@ -89,6 +89,11 @@ internal sealed class WorkshopBatchAdvance(WorkshopQueueSave queue,int end,Retri
 
 internal static class WorkshopResumePolicy
 {
+    internal static bool CanSettlePausedList(WorkshopQueueSave q,ulong owner,uint world,ulong company)=>
+        q.BatchCheckpoint is {Stage:"Crafting",ListId:>0,Lists:>=1 and <=3,VerifyFrames:false} saved &&
+        saved.Matches(q,owner,world,company) && saved.RecipeIds.Length>0 &&
+        WorkshopQueueBook.CanSwitch(q);
+
     internal static string Label(string queue,int start,int end,int topUp)=>
         $"Equinox · {queue} · {start+1}–{end}"+(topUp==0?"":$" · Top-up {topUp}");
 

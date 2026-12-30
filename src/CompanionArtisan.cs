@@ -50,28 +50,31 @@ public sealed partial class Plugin
             return mark.Index>=0 && mark.Index<mark.Sequence.Length && mark.Recipes.Length>0;
         }
 
-        internal bool TryQuitQuick()
+        internal bool QuitSent=>quickFinish!=null;
+        internal bool RememberWorkshop(int id)=>Remember() && mark?.Id==id;
+        internal bool TryQuitQuick(bool recheck=false)
         {
-            // Use Artisan's own enabled Quit button on SynthesisSimple. A successful
-            // click clears CanCancelQS, so the following stop IPC cannot click twice.
-            var craft=Source.GetType("Artisan.GameInterop.Crafting");
-            var quit=Source.GetType("Artisan.GameInterop.Operations")?.GetMethod("CloseQuickSynthWindow",Static,Type.EmptyTypes);
-            if(quit?.ReturnType!=typeof(bool) || craft==null ||
-                craft.GetProperty("CurState",Static)?.GetValue(null)?.ToString()!="QuickCraft" ||
-                craft.GetField("CanCancelQS",Static)?.GetValue(null) is not true ||
-                craft.GetProperty("CurRecipe",Static)?.GetValue(null) is not {} active ||
-                active.GetType().GetProperty("RowId")?.GetValue(active) is not uint id || id==0)return false;
-            if(Task==ArtisanTask.List)
+            if(QuitSent||CrossedLogin||Owner==0||Player.ContentId!=Owner)return false;
+            ArtisanListMark? finish=null;
+            bool Matches(uint id)
             {
+                if(Task!=ArtisanTask.List)return Task==ArtisanTask.Repeat && recipe==id;
                 if(list==null || mark==null || Ui.GetField("IsStoppingAfterCraft",Static)?.GetValue(null) is not false ||
                     Ui.GetField("CurrentProcessedItem",Static)?.GetValue(null) is not uint item || item!=id ||
                     list.GetType().GetField("RemoveCraftedItems")?.GetValue(list) is not bool remove ||
                     list.GetType().GetProperty("IsPremade")?.GetValue(list) is not bool premade)return false;
-                quickFinish=mark.AfterQuickCraft(id,remove && !premade);
-                if(quickFinish==null)return false;
+                if(recheck){
+                    var live=ReadList();
+                    if(!ReferenceEquals(list,live.List)||!mark.QuickProgressTo(live.Mark,id,remove && !premade))return false;
+                    mark=live.Mark;
+                }
+                finish=mark.AfterQuickCraft(id,remove && !premade);
+                return finish!=null;
             }
-            else if(recipe!=id)return false;
-            return quit.Invoke(null,null) is true;
+            if(!ArtisanQuickButton.Press(Source.GetType("Artisan.GameInterop.Crafting"),
+                Source.GetType("Artisan.GameInterop.Operations"),Matches))return false;
+            quickFinish=finish;
+            return true;
         }
 
         // Accept the original mark or the single predicted result exactly once,
@@ -159,11 +162,15 @@ public sealed partial class Plugin
         if(!Player.IsLoaded || Player.ContentId==0)return null;
         bool crafting=Conditions[ConditionFlag.Crafting];
         bool quick=VisibleFollowAddon("SynthesisSimple");
-        if(VisibleFollowAddon("Synthesis") || !quick && Conditions[ConditionFlag.ExecutingCraftingAction])
+        if(VisibleFollowAddon("Synthesis"))
             return artisanWait="Waiting for the current craft to finish";
-        if(quick && (artisanPause!=null || !ArtisanFleetOrVenture || Conditions[ConditionFlag.BetweenAreas] ||
-            Conditions[ConditionFlag.BetweenAreas51] || Conditions[ConditionFlag.LoggingOut] ||
-            Conditions[ConditionFlag.InCombat] || VisibleFollowAddon("SelectYesno")))
+        // ExecutingCraftingAction can stay set after Quick Synthesis has closed.
+        if(!quick && Conditions[ConditionFlag.ExecutingCraftingAction]){
+            if(crafting && artisanPause==null && ArtisanFleetOrVenture && VisibleFollowAddon("RecipeNote"))
+                TryExitPausedWorkshop(now);
+            return artisanWait="Waiting for the current craft to finish";
+        }
+        if(quick && (artisanPause?.QuitSent==true || !ArtisanFleetOrVenture || !SafeWorkshopQuickInput()))
             return artisanWait=artisanPause==null?"Waiting for Quick Synthesis":"Waiting for Quick Synthesis to close after the current craft";
         // Never carry an idle result into the window or a pending Quit past it.
         if(artisanSampleOwner==Player.ContentId && quick==artisanSampleQuick && now<artisanNext && (quick || !crafting))
@@ -179,8 +186,20 @@ public sealed partial class Plugin
             if(!ArtisanInstalled())return crafting?"Waiting for crafting to finish":null;
             if(artisanPause==null && !crafting && !ArtisanRead("IsBusy"))return null;
             var current=ReadArtisan();
-            if(quick && !current.CanQuitQuick(ArtisanFleetOrVenture,artisanPause!=null))
+            if(crafting && artisanPause==null && current.PausedWorkshop && ArtisanFleetOrVenture){
+                if(quick && VerifiedPausedWorkshopList() is int id)return FinishPausedWorkshopInput(id,now);
+                if(!quick && VisibleFollowAddon("RecipeNote"))TryExitPausedWorkshop(now);
+            }
+            if(quick && !current.CanQuitQuick(ArtisanFleetOrVenture,artisanPause!=null)){
+                if(artisanPause is {Task:ArtisanTask.List,CrossedLogin:false,QuitSent:false} pending &&
+                    current.CanFinishOwnedQuick(ArtisanFleetOrVenture) && pending.Owner==Player.ContentId &&
+                    pending.Source==ArtisanSource()){
+                    if(!pending.TryQuitQuick(recheck:true))return "Waiting for Artisan's Quick Synthesis Quit button";
+                    ArtisanNotice("Quick Synthesis · Quit pressed on the paused list.");
+                    return "Quit pressed · finishing the current craft";
+                }
                 return "Waiting for Quick Synthesis to finish";
+            }
             var step=current.Before(false,crafting,artisanPause!=null);
             if(step==ArtisanStep.Request){
                 if(ArtisanSource() is not {} source)return "Waiting for a compatible Artisan instance";

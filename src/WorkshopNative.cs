@@ -77,6 +77,9 @@ public sealed partial class Plugin
                 EndArtisanMovement(pause,reason);
             }
             PauseWorkshopArtisanList(cycle.ListId);
+            // SetListPause stops scheduling, but the game can still be making a 99-item batch.
+            // During unload do not leave a global Artisan stop request behind.
+            if(cycle.Stage==BatchStage.Crafting)QuitWorkshopQuickOnStop(cycle);
         }
         var wasQueue=workshopQueueRun;
         reason=ReleaseWorkshopRun(reason);

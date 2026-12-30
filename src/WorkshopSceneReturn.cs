@@ -1,5 +1,31 @@
 namespace EquinoxCompanion;
 
+// Hook setup can take longer than the entire Escape pulse. Measure the pulse
+// from successful activation and bound failed setup separately for each movie.
+internal sealed class WorkshopEscapeRetry
+{
+    private DateTimeOffset next;
+    internal int Pulses { get; private set; }
+    internal int Failures { get; private set; }
+
+    internal bool Ready(DateTimeOffset now)=>Pulses<3 && Failures<3 && now>=next;
+
+    internal void Failed(DateTimeOffset now,bool transient)
+    {
+        Failures++;
+        next=transient && Failures<3 ? now.AddMilliseconds(500*Failures) : DateTimeOffset.MaxValue;
+    }
+
+    internal DateTimeOffset Armed(DateTimeOffset now)
+    {
+        Pulses++;
+        next=now.AddSeconds(2);
+        return now.AddMilliseconds(250);
+    }
+
+    internal void Reset(){Pulses=Failures=0;next=default;}
+}
+
 // When the quest scene observer could not start, a completed workshop phase and
 // the exact station option we just selected can identify this one movie.
 internal sealed class WorkshopProductionScene
