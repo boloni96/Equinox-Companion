@@ -178,7 +178,7 @@ public sealed partial class Plugin
             uint? gear=VentureSupplyPolicy.QuickGear(run.Rewards,id=>
                 DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(id) is {} item
                     ?item.EquipSlotCategory.RowId!=0:null);
-            VS.TrackQuick(cid,collected,run.Row.Name,run.Row.Return,gear);
+            VS.TrackQuick(cid,collected,run.Row.Name,run.Row.Return,gear,DeliveryCreditCompany(run.Owner));
             SupplyLog(cid,new(collected,Quick:1));
         }
         var before=run.BeforeLoot;

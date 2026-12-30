@@ -16,7 +16,13 @@ public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Del
 }
 public sealed record SupplyRecord(long At,int Spent=0,int Bought=0,int Seals=0,int Quick=0,int FromQuick=0,int Gear=0);
 // Separate from cash flow. Null gear means unknown, zero means confirmed non-equipment.
-public sealed record QuickReturn(long At,string Retainer,long Timer,uint? Gear,int Offer=0);
+public sealed record QuickReturn(long At,string Retainer,long Timer,uint? Gear,int Offer=0)
+{
+    // Null identifies old records with no FC attribution. An empty string
+    // is a newly observed return away from home or without a verified FC.
+    public string? Company {get;init;}
+    public int Credits {get;init;}
+}
 internal readonly record struct QuickPerformance(int Rated,int Value,int Unrated)
 {
     internal bool Trial=>Rated<8;
@@ -199,6 +205,7 @@ public sealed class VentureSupplies
     public Dictionary<string,SupplyDuration> Timings {get;set;}=[];
     public Dictionary<string,List<SupplyRecord>> Ledger {get;set;}=[];
     public Dictionary<string,List<QuickReturn>> QuickReturns {get;set;}=[];
+    public VentureCreditBook Credits {get;set;}=new();
     public Dictionary<string,List<SupplyStamp>> Loot {get;set;}=[];
     public Dictionary<string,long> RewardHistoryThrough {get;set;}=[];
     // Previous versions only checked the Armoury Chest. Keep its progress
@@ -223,6 +230,7 @@ public sealed class VentureSupplies
         ReviewedSingleClassDefaults=ReviewedSingleClassDefaults, HeldStarters=new(HeldStarters),
         Timings=new(Timings), Ledger=Ledger.ToDictionary(x=>x.Key,x=>new List<SupplyRecord>(x.Value)),
         QuickReturns=QuickReturns.ToDictionary(x=>x.Key,x=>new List<QuickReturn>(x.Value)),
+        Credits=Credits.Copy(),
         RewardHistoryThrough=new(RewardHistoryThrough), RewardBagHistoryThrough=new(RewardBagHistoryThrough),
         Loot=Loot.ToDictionary(x=>x.Key,x=>new List<SupplyStamp>(x.Value)), Review=new(Review),
         ReviewDetails=new(ReviewDetails), VendorReviews=new(VendorReviews), PendingFits=new(PendingFits),
@@ -233,13 +241,13 @@ public sealed class VentureSupplies
 
     // Legacy ledger totals cannot tell a failed delivery from a poor drop. Keep
     // them for accounting, but start the helper sample with observed results.
-    internal void TrackQuick(string cid,long at,string retainer,long timer,uint? gear)
+    internal void TrackQuick(string cid,long at,string retainer,long timer,uint? gear,string? company=null)
     {
         if(at<=0 || timer<=0 || string.IsNullOrWhiteSpace(retainer))return;
         if(!QuickReturns.TryGetValue(cid,out var rows))QuickReturns[cid]=rows=[];
         rows.RemoveAll(r=>r.At<at-7*86400);
         if(rows.Any(r=>r.Timer==timer && r.Retainer==retainer))return;
-        rows.Add(new(at,retainer,timer,gear));
+        rows.Add(new(at,retainer,timer,gear){Company=company});
     }
 
     // Price a return exactly once from a verified officer row. No credit to

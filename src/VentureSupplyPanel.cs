@@ -832,6 +832,8 @@ public sealed partial class Plugin
         var cfg=SupplyFor(c.Id);
         var funds=SupplyFunds();
         ImGui.TextWrapped($"{c.Name} · {funds.Balance:N0}/{funds.Max:N0} seals · keep {cfg.KeepSeals:N0} · bought today {SupplyToday(c.Id)}/{cfg.Daily}");
+        RefreshSupplyPreview(c);
+        DrawDeliveryCredits(c);
         if(ulong.TryParse(c.ContentId,out var dresserOwner))DrawDresserUsage(dresserOwner);
         if(funds.Rank<6)ImGui.TextColored(SupplyOrange,"Expert Delivery needs Sergeant Second Class.");
         ImGui.TextWrapped("Each verified venture drop has its own row, even if you get the same gear twice. Copies with uncertain origins stay out of automatic cleanup.");
@@ -849,7 +851,6 @@ public sealed partial class Plugin
         }
         ImGui.BeginDisabled(VentureBusy);
         DrawSupplyReview(c);
-        RefreshSupplyPreview(c);
         if(ImGui.TreeNode($"Protected relics and purple gear ({supplyRelics.Count})###relicProtection"))
         {
             ImGui.TextWrapped("Always excluded from Companion sales and GC turn-ins, including manual selections. Covers known upgrade stages, shields, armor, tools and all purple gear. Storage uses your normal settings.");

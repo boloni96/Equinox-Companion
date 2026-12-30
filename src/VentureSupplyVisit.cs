@@ -369,9 +369,12 @@ public sealed partial class Plugin
             if(sent.Verified && (loot==null || !VentureReceiptPolicy.Retire(loot,sent)))
             {StopVentures("Hand-in observed but the venture receipt changed. Check inventory before retrying.",true);return;}
             int delta=seals-v.Seals;
-            SupplyLog(cid,new(SupplyNow,Seals:delta,FromQuick:sent.Quick?delta:0,Gear:1));
+            long deliveredAt=SupplyNow;
+            SupplyLog(cid,new(deliveredAt,Seals:delta,FromQuick:sent.Quick?delta:0,Gear:1));
+            int credits=RecordDeliveryCredits(run.Owner,cid,sent,deliveredAt);
             SupplyVerified(cid);
-            VentureNote(run.Target.Name,$"Delivered {SearchItemName(sent.Id)} · +{delta:N0} seals");
+            VentureNote(run.Target.Name,$"Delivered {SearchItemName(sent.Id)} · +{delta:N0} seals"+
+                (credits>0?$" · ~{credits:N0} FC credits":""));
             v.Delivered++;run.TurnedIn++;v.Piece=null;
             v.Confirming=[];v.BeforeDelivery=null;
             v.Approved=v.Approved?.Where(x=>!x.SameDrop(sent)).ToArray();
