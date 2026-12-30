@@ -138,6 +138,28 @@ internal static class VentureStarterPolicy
 }
 
 public sealed record SupplyOwner(int Company,int Rank,int Seals,int Max,int[] Levels);
+
+// Preparation can turn on an existing Level order without changing a class,
+// replacing a saved plan, or treating an imported row as a bell observation.
+internal enum LevelPreparation { Unchanged, Ready, OwnerCap, CheckBell, OnHold }
+internal static class VentureLevelPreparation
+{
+    internal static LevelPreparation Inspect(VentureProfile profile,VentureOrder order,SupplyOwner? owner,bool held)
+    {
+        var row=profile.Row;
+        if(order.Enabled || order.Mode!=VentureMode.Level || row.Job<=0)return LevelPreparation.Unchanged;
+        if(held)return LevelPreparation.OnHold;
+        int cap=VentureSupplyPolicy.Cap(owner,row.Job);
+        if(!profile.Recorded || profile.NeedsBell || row.Level<=0 || cap<=0 || row.Level>cap)
+            return LevelPreparation.CheckBell;
+        return cap<10?LevelPreparation.OwnerCap:LevelPreparation.Ready;
+    }
+
+    internal static VentureOrder Enable(VentureProfile profile,VentureOrder order,SupplyOwner? owner,bool held)=>
+        Inspect(profile,order,owner,held)!=LevelPreparation.Ready?order:
+        profile.Row.Level>=10?order with{Enabled=true,Mode=VentureMode.Quick,QuickAtTen=false}:
+            order with{Enabled=true,QuickAtTen=true};
+}
 public sealed record SupplyOverride(uint Original,string Reset,long Timer);
 public sealed record SupplyStamp(uint Item,int Bag,int Slot,long At,bool Quick,string Retainer="",bool Retired=false)
 {

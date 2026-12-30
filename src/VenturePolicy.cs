@@ -27,7 +27,15 @@ public sealed record VenturePlan(VentureStep[] Steps, VentureEnd End, string Ver
         return 0;
     }
 }
-public sealed record VentureOrder(bool Enabled=false,VentureMode Mode=VentureMode.Repeat,string Plan="",string Reset="");
+public sealed record VentureOrder(bool Enabled=false,VentureMode Mode=VentureMode.Repeat,string Plan="",string Reset="")
+{
+    // Remain a standard Level order on the wire until the first verified Quick dispatch.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool QuickAtTen {get;init;}
+    public VentureMode EffectiveMode(int level)=>Mode==VentureMode.Level && QuickAtTen && level>=10?
+        VentureMode.Quick:Mode;
+    public bool RecheckAfterReward(int level)=>Enabled && Mode==VentureMode.Level && QuickAtTen && level<10;
+}
 public sealed record VentureProgress(string Version,int Assigned,uint Last,long Timer);
 public sealed record VentureRetainer(string Id,string Name,int Job,int Level,uint Task,long Return,int Gear=-1,int Gathering=-1,int Perception=-1);
 public sealed record VentureRoster(int Tokens,int Free,long Seen,VentureRetainer[] Rows,int Hired=0);

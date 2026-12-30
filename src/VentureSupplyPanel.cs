@@ -517,7 +517,8 @@ public sealed partial class Plugin
             (!supplyRegulars || SharedCharacterGrouping.Group(c)=="Regulars") &&
             (c.Name+" "+c.World).Contains(supplyFilter,StringComparison.OrdinalIgnoreCase) &&
             (!supplyMissingRetainers || Missing(c)>0) &&
-            (!supplyOnlyMissing || Missing(c)>0 || VS.Review.Contains(c.Id) || VS.VentureQuestNeeded.Contains(c.Id) || VSnapshot(c.Id) is not {} d || d.Rows.Length==0 || d.Rows.Any(r=>r.Job==0||r.Gear<0))).ToArray();
+            (!supplyOnlyMissing || Missing(c)>0 || VS.Review.Contains(c.Id) || VS.VentureQuestNeeded.Contains(c.Id) || VSnapshot(c.Id) is not {} d || d.Rows.Length==0 ||
+                d.Rows.Any(r=>r.Job==0||r.Gear<0||VOrder(VK(c.Id,r)) is {Enabled:false,Mode:VentureMode.Level}))).ToArray();
         int toHire=group.Sum(Missing);
         if(toHire>0){
             int characters=group.Count(c=>Missing(c)>0);
@@ -563,6 +564,7 @@ public sealed partial class Plugin
         var directory=VentureProfiles();
         var pairs=VentureSupplyPolicy.PairGatherers(VS,person.Characters.Select(c=>c.Id),VSnapshot);
         DrawPreparationBulk(person,own,group,selected.Length,directory,pairs);
+        DrawLevelToQuick(person,own,selected,directory);
         ImGui.TextWrapped("1. Scan every retainer on selected characters.  2. Review gear and choose classes.  3. Prepare selected. Auto Ventures maintains enabled retainers when automatic gear is on.");
         foreach(var c in group)
         {
@@ -573,7 +575,7 @@ public sealed partial class Plugin
             ImGui.BeginDisabled(!own||VentureBusy);
             if(ImGui.Checkbox("Select character",ref member)){if(member)prepMembers.Add(c.Id);else prepMembers.Remove(c.Id);}
             ImGui.EndDisabled();
-            MarketHelp("Include this character in Scan selected, Prepare selected and the Selected group in Bulk settings.");
+            MarketHelp("Include this character in Scan selected, Prepare selected, Level to 10 → Quick and the Selected group in Bulk settings.");
             SameLineIfFits(300);
             var rows=data?.Rows??[];
             var profiles=directory.For(c.Id);
@@ -676,9 +678,12 @@ public sealed partial class Plugin
             MarketHelp("Saved by "+profile.Source+". Auto Ventures visits the bell for enabled retainers and checks their current class, timer and balance.");
             ImGui.PopID();return;
         }
-        ImGui.TextColored(r.Job==0?SupplyOrange:cap>0 && r.Level>=cap?SupplyGreen:SupplyBlue,
-            r.Name+(r.Job==0?" · No class":$" · {VentureJob(r.Job)} {r.Level}/"+(cap>0?cap.ToString():"?")));
-        MarketHelp("Retainer / character level · recorded at a bell. Green means at the character’s current cap.");
+        bool cappedForQuick=r.Job>0 && cap is >0 and <10 && order.Mode==VentureMode.Level;
+        string training=cappedForQuick?$" · owner needs {VentureJob(r.Job)} 10":
+            order is {Mode:VentureMode.Level,QuickAtTen:true}?" · Quick at 10":"";
+        ImGui.TextColored(r.Job==0 || cappedForQuick?SupplyOrange:cap>0 && r.Level>=cap?SupplyGreen:SupplyBlue,
+            r.Name+(r.Job==0?" · No class":$" · {VentureJob(r.Job)} {r.Level}/"+(cap>0?cap.ToString():"?")+training));
+        MarketHelp("Retainer / character level recorded at a bell. Level the matching class on this character to raise the cap.");
         if(owner!=null && (r.Job==0 || r.Gear<0 && StarterJobs.Contains(r.Job)))
         {
             int chosen=VS.Prepare.GetValueOrDefault(id);

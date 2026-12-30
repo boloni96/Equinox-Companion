@@ -73,7 +73,7 @@ public sealed partial class Plugin
     private VentureInfo? NextVenture(string id,VentureRetainer row,VentureOrder order)
     {
         if(!order.Enabled)return null;
-        switch(order.Mode)
+        switch(order.EffectiveMode(row.Level))
         {
             case VentureMode.Quick:return VInfo(VenturePolicy.Quick);
             case VentureMode.Level:

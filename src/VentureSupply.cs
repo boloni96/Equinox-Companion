@@ -121,7 +121,7 @@ public sealed partial class Plugin
             var order=VOrder(key);
             if(!order.Enabled || row.Job==0 || order.Mode==VentureMode.Collect)continue;
             // Use normal work for the thresholds. Switching helpers must not move their own goalposts.
-            if(order.Mode==VentureMode.Level && AtOwnerCap(key,row))continue;
+            if(order.EffectiveMode(row.Level)==VentureMode.Level && AtOwnerCap(key,row))continue;
             var info=NextVenture(key,row,order);
             if(info==null)
             {

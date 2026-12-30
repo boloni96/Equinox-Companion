@@ -33,7 +33,7 @@ internal static class VenturePlanReport
         if(order.Mode==VentureMode.Collect)return Result(stop);
         if(order.Mode==VentureMode.Plan && plan==null)return Result(stop,"Choose a saved plan");
         if(plan!=null && plan.Next(assigned!.Value)==0)return Result(stop+" · plan finished");
-        if(order.Mode==VentureMode.Level && atCap)return Result(stop,"Character level cap reached");
+        if(order.EffectiveMode(row.Level)==VentureMode.Level && atCap)return Result(stop,"Character level cap reached");
         if(task==null)return Result(stop,order.Mode switch{
             VentureMode.Repeat=>"No previous venture",VentureMode.Level=>"No eligible level-up venture",_=>"Verify task at bell"});
         string block=task.Requirement!=""?task.Requirement:SpendingBlock(tokens,task.Cost,forecast,settings);

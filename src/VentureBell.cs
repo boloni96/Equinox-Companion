@@ -409,8 +409,13 @@ public sealed partial class Plugin
         {
             if(SellerAddon("SelectString")==null)return;
             if(!RetrieverActive(run.Retainer))return;
-            var row=CaptureVentures(run.Target,now)?.Rows.FirstOrDefault(x=>x.Id==run.Row.Id);
+            var roster=CaptureVentures(run.Target,now);
+            var row=roster?.Rows.FirstOrDefault(x=>x.Id==run.Row.Id);
             if(row==null||row.Task!=run.Row.Task||row.Return!=run.Row.Return)return;
+            // Quick Exploration has a different hourly token cost. Recalculate
+            // the normal reserve before spending on the first Quick venture.
+            if(run.Order.RecheckAfterReward(run.Row.Level) && row.Level>=10 && roster!=null)
+                run.Forecast=Forecast(run.Target.Id,roster);
             if(row.Task==0 && run.Gear.Jobs.ContainsKey(row.Id))
             {
                 if(!FitGear(run,row,now))return;
@@ -464,7 +469,10 @@ public sealed partial class Plugin
                 if(item!=0&&count>0)rewards.Add((item,count));
             }
             run.Rewards=rewards.ToArray();
-            bool same=run.Task!=null && run.Task.Id==run.Row.Task && VentureTokens()>=run.Task.Cost && !run.Gear.Jobs.ContainsKey(run.Row.Id);
+            // A result may grant several levels. Collect first, then let the menu
+            // read the retainer's new level before choosing the next venture.
+            bool same=!run.Order.RecheckAfterReward(run.Row.Level) && run.Task!=null && run.Task.Id==run.Row.Task &&
+                VentureTokens()>=run.Task.Cost && !run.Gear.Jobs.ContainsKey(run.Row.Id);
             if(!VentureClick(&result->AtkUnitBase,same?result->ReassignButton:result->ConfirmButton))return;
             run.Go(same?VStage.Ask:VStage.Category,now);return;
         }
@@ -479,7 +487,8 @@ public sealed partial class Plugin
                 VentureSet("r/"+run.Id,new VentureProgress("",0,run.Row.Task,run.Row.Return));
             }
             run.Row=run.Row with{Task=0,Return=0};
-            if(run.Task==null && !run.Gear.Jobs.ContainsKey(run.Row.Id)){run.Go(VStage.Close,now);return;}
+            if(run.Task==null && !run.Order.RecheckAfterReward(run.Row.Level) && !run.Gear.Jobs.ContainsKey(run.Row.Id))
+            {run.Go(VStage.Close,now);return;}
             run.Go(VStage.Menu,now);return;
         }
         if(run.Task is not {} task)throw new InvalidOperationException("Missing assignment.");
@@ -520,6 +529,8 @@ public sealed partial class Plugin
                     var progress=run.Plan==null?new VentureProgress("",0,task.Id,active->VentureComplete):
                         VenturePolicy.Advance(run.Plan,run.Order,VProgress(run.Id),task.Id,active->VentureComplete);
                     VentureSet("r/"+run.Id,progress);
+                    if(run.Order is {Mode:VentureMode.Level,QuickAtTen:true} && task.Id==VenturePolicy.Quick && run.Row.Level>=10)
+                        VentureSet("o/"+run.Id,run.Order with{Mode=VentureMode.Quick,QuickAtTen=false});
                 }
                 run.Sent++;
                 VentureNote(run.Target.Name,run.Row.Name+(run.Original==null?" · sent for ":" · temporary recovery instead of "+run.Original.Name+" · ")+task.Name+" · "+VoyageTimer(active->VentureComplete));

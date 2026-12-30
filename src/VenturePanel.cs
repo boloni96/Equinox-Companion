@@ -332,6 +332,13 @@ public sealed partial class Plugin
             ImGui.BeginDisabled(VentureBusy);
             SupplyLock(key,row,order);
             if(VentureCombo("##next",ref mode,VentureModes))SetVentureOrder(key,on,(VentureMode)mode,plan);
+            else if(order.Mode==VentureMode.Level)
+            {
+                bool quick=order.QuickAtTen;
+                if(ImGui.Checkbox("Switch to Quick Exploration at level 10",ref quick))
+                    VentureSet("o/"+key,order with{QuickAtTen=quick});
+                MarketHelp("Requires the character to have level 10 in the matching class. After the first Quick dispatch this assignment becomes Quick Exploration.");
+            }
             if(mode==2)
             {
                 if(PickVenturePlan("##plan",ref plan))SetVentureOrder(key,on,VentureMode.Plan,plan);
