@@ -150,6 +150,26 @@ public sealed partial class Plugin
         return new(list,list && ArtisanRead("IsListPaused"),ArtisanRead("GetEnduranceStatus"),ArtisanRead("GetStopRequest"));
     }
     private static void ArtisanStop(bool stop)=>Pi.GetIpcSubscriber<bool,object>("Artisan.SetStopRequest").InvokeAction(stop);
+    // Copy simple values on the game thread. The report writer must never
+    // retain a live Artisan object or invoke IPC on its worker thread.
+    private object ArtisanHandoffSnapshot()
+    {
+        bool installed=ArtisanInstalled();
+        var state=installed?ReadArtisan():default;
+        var active=state.List?ActiveWorkshopList():null;
+        var source=installed?ArtisanSource():null;
+        var mode=source?.GetType("Artisan.IPC.IPC")?.GetField("CurrentMode",ArtisanBridgeStatic)?.GetValue(null)?.ToString();
+        var crafting=source?.GetType("Artisan.GameInterop.Crafting");
+        int? index=active!=null && source?.GetType("Artisan.CraftingLists.CraftingListFunctions")
+            ?.GetField("CurrentIndex",ArtisanBridgeStatic)?.GetValue(null) is int position ? position : null;
+        return new{installed,state.List,state.Paused,state.Repeat,state.StopRequested,mode,listId=active?.Id,
+            listName=active?.Name,index,attached=active is {} list && SameWorkshopArtisanList(list.Id),
+            craftState=crafting?.GetProperty("CurState",ArtisanBridgeStatic)?.GetValue(null)?.ToString(),
+            canQuit=crafting?.GetField("CanCancelQS",ArtisanBridgeStatic)?.GetValue(null) is true,
+            quick=VisibleFollowAddon("SynthesisSimple"),synthesis=VisibleFollowAddon("Synthesis"),
+            recipeLog=VisibleFollowAddon("RecipeNote"),quitSent=artisanPause?.QuitSent==true,
+            handoff=artisanPause!=null,wait=ArtisanFleetOrVenture?artisanWait:null};
+    }
     private bool ActiveSynthesis()=>Conditions[ConditionFlag.ExecutingCraftingAction] ||
         VisibleFollowAddon("Synthesis") || VisibleFollowAddon("SynthesisSimple");
     private bool ArtisanFleetOrVenture=>fleetTour!=null || fleetRun!=null || fleetWatch?.Preparing==true ||

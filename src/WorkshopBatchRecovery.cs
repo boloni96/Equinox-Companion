@@ -225,8 +225,55 @@ public sealed partial class Plugin
         ResumeWorkshopBatch(q,saved,null);
     }
 
+    // Capture the cause at click time. A transient confirmation or travel
+    // operation will often be gone by the time the report is exported.
+    private string? WorkshopResumeBlocker()
+    {
+        if(VisibleFollowAddon("SelectYesno"))return "Answer the game's Yes/No confirmation, then retry.";
+        if(VisibleFollowAddon("Request"))return "Finish or close the item hand-in window, then retry.";
+        if(VisibleFollowAddon("FreeCompanyChest"))return "Close the company chest and retry.";
+        if(Conditions[ConditionFlag.OccupiedSummoningBell])return "Exit the summoning bell and retry.";
+        if(Conditions[ConditionFlag.LoggingOut])return "Logging out. Retry on the original character.";
+        if(Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51])return "Wait for the area to load.";
+        if(Conditions[ConditionFlag.InCombat])return "Wait for combat to end.";
+        if(Conditions[ConditionFlag.BoundByDuty])return "Leave the duty before resuming.";
+        if(assignedLogin!=null)return "Wait for the character switch to finish.";
+        if(WorkflowTravelActive())return "Wait for travel to finish, including Lifestream.";
+        if(VentureBusy)return "Wait for Auto Ventures or gear cleanup to finish.";
+        if(ArtisanFleetOrVenture)return "Wait for the submarine run or departure countdown to finish.";
+        if(TraderRunning)return "Finish the current trade.";
+        if(sellerRun.Running)return "Wait for the market operation to finish.";
+        if(retainerGilRunning)return "Finish the retainer gil transfer.";
+        if(deliveryRun.Length!=0 || deliveryReturning)return "Wait for Item Delivery to finish and return.";
+        if(gardenCareRun?.Running==true || gardenAutoPlantPlan!=null || gardenTendRoute!=null)
+            return "Wait for gardening to finish.";
+        if(retainerAdventure!=null)return "Finish the retainer route.";
+        if(eventAccountActive || questChainActive)return "Finish the quest or event route.";
+        if(workshopCycle!=null || WorkshopInProgress)return "Another FC workshop step is active.";
+        if(WorkshopUiBusy || localStorageRunning)return "Finish the Organizer or storage operation.";
+        if(FrameConflict() || ArtisanWorkActive)return "Another operation took control. Retry when it finishes.";
+        return null;
+    }
+
     private void ResumeWorkshopBatch(WorkshopQueueSave q,WorkshopBatchCheckpoint? saved,(int Id,string Name)? legacy,
         bool stopAtEnd=false,bool recoverAll=false)
+    {
+        try{ResumeCheckedWorkshopBatch(q,saved,legacy,stopAtEnd,recoverAll);}
+        catch(Exception ex)
+        {
+            try
+            {
+                RecordTravelPrompt("Workshop resume blocked",new{reason=ex.Message,q.Name,q.Completed,
+                    savedStage=saved?.Stage,recoverAll,stopAtEnd,
+                    artisan=CaptureDiagnosticState("Artisan handoff",ArtisanHandoffSnapshot)});
+            }
+            catch(Exception logError){Log.Debug(logError,"Workshop resume details unavailable");}
+            throw;
+        }
+    }
+
+    private void ResumeCheckedWorkshopBatch(WorkshopQueueSave q,WorkshopBatchCheckpoint? saved,(int Id,string Name)? legacy,
+        bool stopAtEnd,bool recoverAll)
     {
         if(!Player.IsLoaded || Player.ContentId==0 || Player.ContentId!=q.Character || !ReferenceEquals(WorkshopSaved(),q) ||
             retrievalCatalog==null || !FleetBagsLoaded() || StorageOperationsPending())
@@ -245,12 +292,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Enable Artisan to resume automatic batches.");
         if(artisanPause!=null)
             throw new InvalidOperationException("Waiting for Companion to return control of Artisan to the original character.");
-        if(WorkshopUiBusy || FrameConflict() || ArtisanWorkActive || assignedLogin!=null ||
-            WorkflowTravelActive() || Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty] ||
-            Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
-            Conditions[ConditionFlag.LoggingOut] || Conditions[ConditionFlag.OccupiedSummoningBell] ||
-            VisibleFollowAddon("Request") || VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("FreeCompanyChest"))
-            throw new InvalidOperationException("Finish the current routine or close the open game dialog first.");
+        if(WorkshopResumeBlocker() is {} blocked)throw new InvalidOperationException(blocked);
         if(q.DepositInFlight!=0)
             throw new InvalidOperationException("Verify the previous part transfer in Workshop options first.");
         var state=ArtisanInstalled()?ReadArtisan():default;
@@ -391,5 +433,7 @@ public sealed partial class Plugin
         cycle.RecipeIds=runs.Select(r=>r.Key).ToArray();
         cycle.Counts=runs.Select(r=>r.Count()).ToArray();
         workshopStatus="Reconnected · "+name;
+        RecordTravelPrompt("Workshop Artisan reconnected",new{cycle.ListId,name,cycle.Start,cycle.End,legacy,
+            position=WorkshopListPosition(cycle.ListId),total=expanded.Length});
     }
 }
