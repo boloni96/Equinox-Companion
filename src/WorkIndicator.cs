@@ -16,6 +16,7 @@ public sealed partial class Plugin
     private void StopIndicatorDelivery()=>StopLocalItemDelivery(IndicatorStopReason);
     private void StopLocalItemDelivery(string reason)
     {
+        gcCreating=null;gcConsent=null;gcAccepted=null;gcAfterTrade=null;
         ResetRoundApproach();roundAction="";
         if(nativeWorldTrip?.Owner=="delivery" ||
            (deliveryTrip.Length>0 && goSeeHomeTrip is {} home && nativeWorldTrip is { Owner:"estate" } trip &&

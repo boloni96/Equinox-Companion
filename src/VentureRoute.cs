@@ -414,6 +414,8 @@ public sealed partial class Plugin
             if(gcHandIn?.Route!=null)CancelGcRequestTurnIn();
             if(nativeWorldTrip?.Owner=="gc-requests")StopNativeWorldTravel("GC turn-ins stopped.");
             gcTourMessage=message;
+            if(ventureRun?.Request.Daily is {Service.Length:>0} || ventureRequest?.Daily is {Service.Length:>0})
+                deliveryNotice=message;
         }
         if(recoveringBell)EndBellExit();
         if(disable)ventureWatcher="";
@@ -457,7 +459,11 @@ public sealed partial class Plugin
             if(!Player.IsLoaded || character!=Player.ContentId || Conditions[ConditionFlag.LoggingOut])
                 rewardWatch.Reset();
             TickOtherPrices(now);
+            bool startingDeliveryTour=ventureRequest?.Daily is {Service.Length:>0};
             using(TimeStage("Ventures: sharing"))TickVentureSharing(now);
+            if(startingDeliveryTour && !GcTourActive)
+                deliveryNotice=gcTourMessage="GC turn-ins could not start · "+ventureStatus;
+            TickGcAfterTrade(now);
             if(ventureMarket.Pending is {} query){
                 if(!VoyagesPaired || !Player.IsLoaded || ventureRun!=null && ventureRun.PriceCheck!=query){
                     ventureMarket.Cancel();previewRefresh=0;
@@ -489,7 +495,7 @@ public sealed partial class Plugin
                 if(CurrentSharedCharacter() is {} idle && receiptRetry.GetValueOrDefault(idle.Id)<=now)
                     CheckPendingPurchase(idle,now);
             }
-            if(gatherStorageTrip!=null || ventureWatcher.Length==0 || ventureRequest!=null || now<ventureCheck)return;
+            if(gcAfterTrade!=null || gatherStorageTrip!=null || ventureWatcher.Length==0 || ventureRequest!=null || now<ventureCheck)return;
             using var scheduleTiming=TimeStage("Ventures: Always ON");
             ventureCheck=now.AddSeconds(10);
             if(!ventureSynced){ventureWaiting="Waiting for Journal sync";return;}
@@ -766,7 +772,9 @@ public sealed partial class Plugin
 
                 if(run.Request.Action==SupplyAction.Prepare)
                     summary+=$" · {run.Starters} starters verified · {run.Equipped} pieces equipped · {run.GearSpent:N0} gil spent on gear";
-                StopVentures(summary+VentureBellPolicy.UnlockSummary(run.UnlockNeeded)+(run.LastSkip==""?"":" · "+run.LastSkip));return;
+                StopVentures(summary+VentureBellPolicy.UnlockSummary(run.UnlockNeeded)+(run.LastSkip==""?"":" · "+run.LastSkip));
+                if(run.Request.Daily is {Service.Length:>0} finished)ResumeGcGarden(finished.ResumeGarden);
+                return;
             }
             if(PauseGatheringForFleet(null,now) is {} wait){ventureStatus=wait;return;}
             SetYesAlreadyPause(ref ventureDialoguePause,"EquinoxCompanion.Ventures",true);
@@ -777,7 +785,7 @@ public sealed partial class Plugin
             {
                 if(run.Request.AtBell || run.Request.Joint){StopVentures("Character changed.");return;}
                 if(!HasRecentWorldStatus(now)){ventureStatus=WorldStatusWait(now);return;}
-                if(!StartAssignedCharacterSwitch(target,allowLinkedAccounts:true)){SkipVentureStop(run,now,characterTravelStatus);return;}
+                if(!StartAssignedCharacterSwitch(target,allowLinkedAccounts:run.Request.Daily is not {Service.Length:>0})){SkipVentureStop(run,now,characterTravelStatus);return;}
                 ventureStatus=(run.Returning?"Returning to ":"Switching to ")+target.Name;
                 run.Go(VStage.Switch,now,360);return;
             }

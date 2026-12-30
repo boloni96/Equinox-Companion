@@ -666,6 +666,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped($"{DeliveryCharacter(s.Plan.Source)?.Name} → {DeliveryCharacter(s.Plan.SecondCarrier)?.Name} · {stage} · {RoundAccountName(s.Plan.AccountKeys[0])} → {RoundAccountName(s.Plan.AccountKeys[1])} → {RoundAccountName(s.Plan.AccountKeys[0])}");
         }else ImGui.TextWrapped($"{DeliveryCharacter(s.Plan.Source)?.Name} · {RoundAccountName(s.Plan.AccountKeys[0])} → {RoundAccountName(s.Plan.AccountKeys[1])}");
         ImGui.TextUnformatted($"{s.Index}/{s.Plan.Legs.Length} done · " + (s.Members.Count < 2 && !s.Stopped ? "Waiting for second client" : s.Status));
+        DrawGcAfterOption(s);
         DrawDeliveryRecovery(s);
         RefreshRoundStock();
         var active=s.Plan.Legs.ElementAtOrDefault(s.Index);
@@ -790,7 +791,11 @@ public sealed partial class Plugin
 
     private void RoundReply(DeliveryReply reply)
     {
+        if(reply.Sessions!=null)ObserveGcRounds(reply.Sessions);
         if(roundAction.Length==0)return;
+        bool joining=roundAction=="menuJoin";
+        var gcLaunch=roundAction is "create" or "createRelay"?gcCreating:null;
+        gcCreating=null;
         if(roundAction=="menuJoin"){
             roundAction="";
             if(menuDelivery is not {} intent)return;
@@ -851,5 +856,6 @@ public sealed partial class Plugin
         deliveryActionDeadline=DateTimeOffset.UtcNow.AddMinutes(15);
         if(gardenTendRoute!=null){deliveryResumeGarden=gardenTendBoard;StopTendAdventure("Paused for item delivery.");}
         deliveryNotice="Waiting for both clients.";
+        BindGcDelivery(s,member,gcLaunch,joining);
     }
 }

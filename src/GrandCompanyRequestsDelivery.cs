@@ -12,7 +12,7 @@ public sealed partial class Plugin
     private sealed record GcRoundDraft(string Pairing,long Reset,D.Contact Sender,GcStop[] Stops)
     {
         internal string Account="",Relay="";
-        internal bool Suggested,PreferHq=true;
+        internal bool Suggested,PreferHq=true,AutoTurnIn,TurnInHq;
     }
     private GcRoundDraft? gcRoundDraft;
 
@@ -120,6 +120,24 @@ public sealed partial class Plugin
         }
         ImGui.Checkbox("Prefer HQ for crafted supplies",ref draft.PreferHq);
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Falls back to the other quality when needed. Allow HQ at the Personnel Officer to hand in HQ items.");
+        string receiving=relay?.Account??draft.Account;
+        var visits=draft.Stops.Where(s=>s.Member.SamePerson(source) &&
+            (s.Member.Account==source.Account || s.Member.Account==receiving)).ToArray();
+        ImGui.BeginDisabled(visits.Length==0);
+        ImGui.Checkbox("Auto turn-in after delivery",ref draft.AutoTurnIn);
+        ImGui.EndDisabled();
+        MarketHelp("After the final stop, each client visits its own selected characters. Other people's accounts run separately. Teleports may cost gil.");
+        if(visits.Length==0)ImGui.TextDisabled("Only your own characters can start automatically.");
+        else if(draft.AutoTurnIn)
+        {
+            ImGui.Checkbox("Use HQ first for turn-ins",ref draft.TurnInHq);
+            MarketHelp("Off uses NQ only. Delivery's quality preference is separate.");
+            ImGui.TextWrapped($"{visits.Length} characters · {visits.Sum(s=>s.Rows.Length)} requests · missing or protected items stay pending.");
+            if(visits.Any(s=>s.Member.Account!=source.Account))
+                ImGui.TextWrapped("Use updated Companion on both clients. Check the GC turn-ins shown when joining on the receiving client.");
+            if(draft.PreferHq && !draft.TurnInHq)
+                ImGui.TextColored(SupplyOrange,"HQ supplies can be delivered but will stay in bags.");
+        }
         ImGui.TextWrapped("Only available tradable items are allocated. Each recipient checks their bags before trading.");
         var plan=BuildGcRequestRoute(source,draft.Stops,outbound,back,relay,draft.PreferHq,true);
         if(plan.Returns.Length==0)
@@ -132,8 +150,11 @@ public sealed partial class Plugin
                 throw new InvalidOperationException("Carrier changed. Review the delivery again.");
             var fresh=BuildGcRequestRoute(source,draft.Stops,outbound,back,relay,draft.PreferHq,false);
             if(!fresh.Matches(plan))throw new InvalidOperationException("Bag quantities changed. Review the refreshed route.");
+            if(draft.AutoTurnIn && visits.Length>0)CheckGcDeliveryStart(draft,visits,receiving);
             return fresh;
         });
+        if(roundAction is "create" or "createRelay" && draft.AutoTurnIn && visits.Length>0)
+            gcCreating=new(draft.Pairing,draft.Reset,draft.TurnInHq,source,visits);
     }
 
     private DeliveryRelayPlan BuildGcRequestRoute(D.Contact source,GcStop[] all,GcStop[] outbound,GcStop[] back,

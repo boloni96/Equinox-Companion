@@ -71,6 +71,8 @@ public sealed partial class Plugin
     {
         if(!config.SyncEnabled||config.PairingKey.Length!=64){ImGui.TextWrapped("Pair both clients with the same Journal first.");return;}
         DrawDeliveryFriendOption();
+        if(gcAfterTrade!=null && ImGui.SmallButton("Cancel pending GC turn-ins"))
+            CancelGcAfterTrade("GC turn-ins cancelled.");
         if(itemTrade.DeliveryOwned)DrawDeliveryTradeStatus();
         if(deliveryRun.Length==0 && (menuDelivery!=null || spareDraft==null && kitDraft==null) &&
            !itemTrade.DeliveryOwned && deliveryNotice.Length>0)
@@ -209,7 +211,7 @@ public sealed partial class Plugin
         }
         if(deliveryRun!=deliveryRevisionRefresh || config.PairingKey!=deliveryPairing)deliveryRevisionRefresh="";
         if(deliveryReconcile?.Session!=deliveryRun || config.PairingKey!=deliveryPairing)deliveryReconcile=null;
-        if(deliveryRun.Length>0&&config.PairingKey!=deliveryPairing){HoldDeliveryWork("Pairing changed.");CancelDeliveryLogin("Pairing changed.");deliveryRun="";deliveryNotice="Delivery stopped: pairing changed.";return;}
+        if(deliveryRun.Length>0&&config.PairingKey!=deliveryPairing){HoldDeliveryWork("Pairing changed.");CancelDeliveryLogin("Pairing changed.");gcAccepted=null;deliveryRun="";deliveryNotice="Delivery stopped: pairing changed.";return;}
         if(DeliveryDisconnected(now)){
             collectionSpaceFailure=null;
             HoldDeliveryWork("Delivery connection lost.");
@@ -232,7 +234,7 @@ public sealed partial class Plugin
         if(session!=null&&!session.Members.ContainsKey(deliveryClientId)){
             StopCollectionWork();ResetRoundApproach();CancelDeliveryLogin("Delivery client reservation is no longer active.");if(itemTrade.Running && itemTrade.DeliveryOwned)StopItemTrade("Delivery client reservation is no longer active.");
             if(deliveryTrip.Length>0){if(session.Plan.Collection==null)try{Pi.GetIpcSubscriber<object>("Lifestream.Abort").InvokeAction();}catch{}goSeeHomeTrip=null;StopNativeHousing("Delivery travel stopped.");}
-            deliveryRun=deliveryTrip=deliveryTrade="";deliveryNotice="Join this delivery again to verify this client's account.";return;
+            gcAccepted=null;deliveryRun=deliveryTrip=deliveryTrade="";deliveryNotice="Join this delivery again to verify this client's account.";return;
         }
         if(session!=null&&session.Members.TryGetValue(deliveryClientId,out var member)){
             if(session.Status is "stopped" or "complete"){StopCollectionWork();ResetRoundApproach();CancelDeliveryLogin("Delivery ended.");
@@ -252,6 +254,7 @@ public sealed partial class Plugin
                 }
                 if(deliveryReturning&&(nativeWorldTrip!=null||LifestreamBusy()))return;
                 deliveryReturning=false;RequestStorageRefresh();deliveryRun=deliveryTrip=deliveryTrade="";
+                if(QueueGcAfterTrade(session,member,now))return;
                 if(session.Status=="complete"&&deliveryResumeGarden.Length>0){var board=adventureBoards.FirstOrDefault(b=>b.Id==deliveryResumeGarden);deliveryResumeGarden="";if(board!=null)StartTendAdventure(board);}return;
             }
 

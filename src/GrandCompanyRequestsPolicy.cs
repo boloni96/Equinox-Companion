@@ -3,6 +3,36 @@ namespace EquinoxCompanion;
 public sealed record GcRequest(int Job,uint Item,int Quantity,bool Done,bool Bonus,int Exp,int Seals,int Owned=0);
 public sealed record GcDailyList(long Captured,long Reset,bool Officer,GcRequest[] Rows);
 
+// Only the selected jobs travel with the carrier's paired observation. The
+// second client must independently match them to its own copy of today's list.
+public sealed record GcDeliveryOffer(string Session,string CarrierClient,long Reset,bool Hq,
+    string Account,Dictionary<string,string> Requests)
+{
+    internal static string Key(GcRequest r)=>FormattableString.Invariant($"{r.Job}/{r.Item}/{r.Quantity}");
+    internal static string Selection(IEnumerable<GcRequest> rows)=>
+        string.Join(",",rows.OrderBy(r=>r.Job).Select(Key));
+
+    internal GcRequest[]? Resolve(string content,GcDailyList? list,long now)
+    {
+        if(!GcRequestPolicy.Today(list,now) || list!.Reset!=Reset || Requests==null ||
+            !Requests.TryGetValue(content,out var jobs) || string.IsNullOrEmpty(jobs))return null;
+        var selected=jobs.Split(',');
+        var matching=list.Rows.Where(r=>selected.Contains(Key(r))).ToArray();
+        if(matching.Length==0 || Selection(matching)!=jobs)return null;
+        return matching.Where(r=>!r.Done).ToArray();
+    }
+
+    internal bool Matches(string session,string carrier,string account,long now)=>
+        Session==session && !string.IsNullOrEmpty(session) && CarrierClient==carrier && !string.IsNullOrEmpty(carrier) &&
+        Account==account && !string.IsNullOrEmpty(account) && Reset==GcRequestPolicy.NextReset(now) &&
+        Requests is {Count:>0} && Requests.All(x=>ulong.TryParse(x.Key,out var cid) && cid>0 &&
+            x.Value is {Length:>0 and <=180});
+
+    internal static bool Finished(string expected,string session,string status,int index,int legs,
+        bool stopped,bool paused)=>!string.IsNullOrEmpty(expected) && expected==session &&
+        status=="complete" && !stopped && !paused && legs>0 && index==legs;
+}
+
 internal static class GcRequestPolicy
 {
     // Supply and provisioning roll at 20:00 UTC, independently of roulettes.

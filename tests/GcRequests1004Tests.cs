@@ -32,7 +32,8 @@ internal static class GcRequests1004Tests
 
         var roster=new VentureRoster(17,42,reset-90,[new("11","Retainer",5,30,0,0)],1);
         string old=JsonSerializer.Serialize(roster);
-        Check(!old.Contains("GcRequests") && JsonSerializer.Deserialize<VentureRoster>(old)?.GcRequests==null,
+        Check(!old.Contains("GcRequests") && !old.Contains("GcAfterDelivery") &&
+            JsonSerializer.Deserialize<VentureRoster>(old) is {GcRequests:null,GcAfterDelivery:null},
             "legacy roster stays unchanged");
         var copy=JsonSerializer.Deserialize<VentureRoster>(JsonSerializer.Serialize(roster with{GcRequests=refreshed}))!;
         Check(copy.GcRequests is {} gc && gc.Rows.SequenceEqual(refreshed.Rows) && gc.Reset==reset &&
@@ -55,6 +56,45 @@ internal static class GcRequests1004Tests
             Gc.Pending([tool],[live with{Quantity=5}],reset,reset-1)==null &&
             Gc.Pending([tool],[live with{Item=202}],reset,reset-1)==null,
             "reject the entire stop on missing or mismatched requests");
+
+        var offer=new GcDeliveryOffer("round","carrier",reset,true,"sir/alt",new(){
+            ["101"]=GcDeliveryOffer.Selection([timer,tool]),
+            ["102"]=GcDeliveryOffer.Selection([shield])});
+        var paired=JsonSerializer.Deserialize<VentureRoster>(JsonSerializer.Serialize(copy with{GcAfterDelivery=offer}))!;
+        var received=paired.GcAfterDelivery!;
+        Check(received.Hq && received.Matches("round","carrier","sir/alt",reset-1) &&
+            paired.GcRequests!.Rows.SequenceEqual(refreshed.Rows) && paired.Rows.SequenceEqual(roster.Rows),
+            "the paired delivery selection and quality survive alongside the officer and retainer lists");
+        Check(!received.Matches("other","carrier","sir/alt",reset-1) &&
+            !received.Matches("round","partner","sir/alt",reset-1) &&
+            !received.Matches("round","carrier","sir/main",reset-1),
+            "reject another delivery, originating client or receiving account");
+        var latest=Gc.Save(null,reset-2,true,[ore,shield,live]);
+        Check(received.Resolve("101",latest,reset-1) is [var updated] && updated==live &&
+            received.Resolve("102",latest,reset-1) is [var second] && second==shield &&
+            received.Resolve("103",latest,reset-1)==null,
+            "each character gets only selected jobs, with fresh stock and completed jobs removed");
+        Check(received.Resolve("101",latest with{Rows=[ore,live with{Done=true}]},reset-1) is [],
+            "the last handoff can leave no outstanding jobs");
+        Check(received.Resolve("101",null,reset-1)==null &&
+            received.Resolve("101",latest with{Rows=[ore,live,live]},reset-1)==null &&
+            received.Resolve("101",latest with{Rows=[live]},reset-1)==null &&
+            received.Resolve("101",latest with{Rows=[ore,live with{Item=202}]},reset-1)==null &&
+            received.Resolve("101",latest with{Rows=[ore,live with{Quantity=5}]},reset-1)==null,
+            "a missing, invalid or changed daily list cannot authorize a partial selection");
+        Check(!received.Matches("round","carrier","sir/alt",reset) && received.Resolve("101",latest,reset)==null &&
+            received.Resolve("101",Gc.Save(null,reset,true,[ore,live]),reset)==null,
+            "a delivery cannot trigger tomorrow's turn-ins, even for identical requests");
+        Check(GcDeliveryOffer.Finished("round","round","complete",3,3,false,false) &&
+            !GcDeliveryOffer.Finished("round","round","complete",2,3,false,false) &&
+            !GcDeliveryOffer.Finished("round","round","complete",0,0,false,false) &&
+            !GcDeliveryOffer.Finished("round","other","complete",3,3,false,false),
+            "only the matching round's final return stop can start turn-ins");
+        Check(!GcDeliveryOffer.Finished("round","round","trading",3,3,false,false) &&
+            !GcDeliveryOffer.Finished("round","round","complete",3,3,true,false) &&
+            !GcDeliveryOffer.Finished("round","round","complete",3,3,false,true),
+            "waiting for confirmation, stopped and paused deliveries cannot start turn-ins");
+
         Check(Gc.Need([tool])[201]==2 && Gc.Need([other])[201]==1,"distinct recipient shortages for the same item");
         Check(Gc.Need([tool,tool,tool with{Job=10}])[201]==8,"two jobs share one bag count and a repeated row counts once");
         var totals=Gc.Combine("main",[("main",[main]),("one",[tool,ore]),("two",[other,shield]),("one",[tool])]);

@@ -3,7 +3,8 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private sealed record GcTourList(string Content,string Account,string World,GcRequest[] Rows);
-    private sealed record GcTour(string Pairing,long Reset,bool Hq,Dictionary<string,GcTourList> Lists);
+    private sealed record GcTour(string Pairing,long Reset,bool Hq,Dictionary<string,GcTourList> Lists,
+        string ResumeGarden="",string Service="");
     private string gcTourMessage="";
     private bool gcTourHq,gcTourRequested;
     private bool GcTourActive=>ventureRequest?.Daily!=null || ventureRun?.Request.Daily!=null;
@@ -11,7 +12,8 @@ public sealed partial class Plugin
     private bool GcTourValid(GcTour tour,DateTimeOffset now)=>tour.Pairing==ventureScope &&
         tour.Pairing==config.PairingKey && VoyagesPaired && GcRequestPolicy.NextReset(now.ToUnixTimeSeconds())==tour.Reset;
     private static bool GcTourMember(GcTour tour,SharedCharacter c)=>tour.Lists.TryGetValue(c.Id,out var entry) &&
-        !string.IsNullOrEmpty(entry.Content) && entry.Content==c.ContentId && c.AccountId==entry.Account && c.World==entry.World;
+        !string.IsNullOrEmpty(entry.Content) && entry.Content==c.ContentId && c.AccountId==entry.Account && c.World==entry.World &&
+        (tour.Service.Length==0 || c.GameAccountKey==tour.Service);
     private bool GcHandInContext(VRun? route,string characterId)
     {
         if(route==null)return !VentureBusy;

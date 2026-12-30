@@ -42,6 +42,8 @@ public sealed record VentureRoster(int Tokens,int Free,long Seen,VentureRetainer
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public GcDailyList? GcRequests {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public GcDeliveryOffer? GcAfterDelivery {get;init;}
 }
 public sealed record VentureLog(long At,string Character,string Message,uint Item=0,int Quantity=0);
 public sealed class VentureBook

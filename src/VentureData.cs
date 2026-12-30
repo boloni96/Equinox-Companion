@@ -176,8 +176,10 @@ public sealed partial class Plugin
             rows=fresh.ToArray();
         }
         else if(bell)return null;
+        var prior=VentureRead<VentureRoster>("c/"+character.Id);
         var data=new VentureRoster(tokens,free,now.ToUnixTimeSeconds(),rows,hired)
-            {GcRequests=VentureRead<VentureRoster>("c/"+character.Id)?.GcRequests};
+            {GcRequests=prior?.GcRequests,GcAfterDelivery=prior?.GcAfterDelivery is {} offer &&
+                offer.Reset>now.ToUnixTimeSeconds()?offer:null};
         // Sorted slots can be incomplete while the bell refreshes. Retry the
         // reading before replacing the last good snapshot or acting on it.
         if(!VentureSyncPolicy.ValidRoster(data))return null;
