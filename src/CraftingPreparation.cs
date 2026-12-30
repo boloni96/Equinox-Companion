@@ -341,11 +341,19 @@ internal static class WorkshopPolicy
         queue.World=world;queue.House=house;
     }
     internal static string NormalizePrompt(string text)=>string.Join(" ",text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));
-    internal static bool ContributionPrompt(string prompt,int quantity,string name,string plural)
+    internal static bool ContributionPrompt(string prompt,int quantity,string name,string plural,string singular="")
     {
-        prompt=NormalizePrompt(prompt);name=NormalizePrompt(name);plural=NormalizePrompt(plural);
-        return prompt.StartsWith("Contribute "+quantity+" ",StringComparison.Ordinal)&&prompt.EndsWith(" to the company project?",StringComparison.Ordinal)&&
-            (name.Length>0&&prompt.Contains(name,StringComparison.OrdinalIgnoreCase)||plural.Length>0&&prompt.Contains(plural,StringComparison.OrdinalIgnoreCase));
+        if(quantity<=0)return false;
+        prompt=NormalizePrompt(prompt);
+        bool Matches(string amount,string item)=>item.Length>0&&string.Equals(prompt,
+            $"Contribute {amount} {item} to the company project?",StringComparison.OrdinalIgnoreCase);
+        // The game uses an article for one frame, and can include a unit in the sheet noun.
+        // Match the complete noun so a hull can never stand in for its frame or vice versa.
+        bool Single(string item)=>Matches("a",item)||Matches("an",item)||Matches("1",item);
+        name=NormalizePrompt(name);
+        if(quantity==1)return Single(name)||Single(NormalizePrompt(singular));
+        var count=quantity.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Matches(count,name)||Matches(count,NormalizePrompt(plural));
     }
     internal static (bool Hq,int Quantity)? Restock(WorkshopSupply row,int nq,int hq,int rn,int rh,int filter)
     {

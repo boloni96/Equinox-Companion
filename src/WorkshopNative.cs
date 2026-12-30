@@ -222,17 +222,19 @@ public sealed partial class Plugin
                 if(prompt==workshopAcceptedPrompt)return;
                 var expected=workshopQueueRun?WorkshopPolicy.Next(workshopActive):null;
                 var allowed=false;
+                var hqWarning=false;
                 if(workshopStage==WorkshopStage.ProjectConfirm&&expected!=null)allowed=string.Equals(prompt,$"Craft a {expected.Name.ToLowerInvariant()}?",StringComparison.OrdinalIgnoreCase)||string.Equals(prompt,$"Craft an {expected.Name.ToLowerInvariant()}?",StringComparison.OrdinalIgnoreCase);
                 else if(workshopStage==WorkshopStage.CollectConfirm&&expected!=null)allowed=string.Equals(prompt,$"Retrieve the {expected.Name.ToLowerInvariant()} from the company workshop?",StringComparison.OrdinalIgnoreCase);
                 else if(workshopStage==WorkshopStage.DeliveryConfirm&&workshopSupply!=null){
-                    if(prompt=="Do you really want to trade a high-quality item?"&&workshopHq&&!workshopHqConfirmed){workshopHqConfirmed=true;allowed=true;}
-                    else if(WorkshopContributionPrompt(prompt,workshopSupply)&&(!workshopHq||workshopHqConfirmed)){
-                        allowed=true;WorkshopTransition(WorkshopStage.Receipt,"Waiting for the delivered-set counter",now);
-                    }
+                    hqWarning=workshopHq&&!workshopHqConfirmed;
+                    allowed=hqWarning?prompt=="Do you really want to trade a high-quality item?":WorkshopContributionPrompt(prompt,workshopSupply);
                 }
                 if(!allowed){StopWorkshop("Stopped at an unexpected confirmation: "+prompt);return;}
                 if(!NativeEventButton((AtkUnitBase*)yes,yes->YesButton))return;
                 workshopAcceptedPrompt=prompt;
+                // A visible Yes button may still be disabled. Only advance after the click succeeds.
+                if(hqWarning)workshopHqConfirmed=true;
+                else if(workshopStage==WorkshopStage.DeliveryConfirm)WorkshopTransition(WorkshopStage.Receipt,"Waiting for the delivered-set counter",now);
                 if(workshopStage==WorkshopStage.ProjectConfirm)WorkshopTransition(WorkshopStage.MenuTransition,"Project selected",now);
                 else if(workshopStage==WorkshopStage.CollectConfirm)WorkshopTransition(WorkshopStage.CollectionReceipt,"Waiting for the finished item",now);
                 return;
@@ -398,7 +400,7 @@ public sealed partial class Plugin
     private bool WorkshopContributionPrompt(string prompt,WorkshopSupply supply)
     {
         var item=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(supply.ItemId);
-        return WorkshopPolicy.ContributionPrompt(prompt,supply.SetSize,supply.Name,item?.Plural.ToString()??"");
+        return WorkshopPolicy.ContributionPrompt(prompt,supply.SetSize,supply.Name,item?.Plural.ToString()??"",item?.Singular.ToString()??"");
     }
     private unsafe void TickWorkshopRequest(DateTimeOffset now)
     {
