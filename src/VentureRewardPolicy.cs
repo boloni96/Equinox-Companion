@@ -127,7 +127,7 @@ internal static class VentureRewardPolicy
             result.FetchedAt<requested || now-result.FetchedAt>TimeSpan.FromMinutes(1) ||
             OtherAsk(result,piece.Id,home,piece.OtherHq,worlds,now) is not {} ask)
             return Keep("No fresh matching home or data center listing");
-        if(ask.Hq && !piece.OtherHq)return MatchHqPrice(piece.Id,ask.Price,rules,"Home data center · "+ask.World);
+        if(ask.Hq && !piece.OtherHq)return MatchHqPrice(piece.Id,ask.Price,limit,rules,"Home data center · "+ask.World);
         string detail=$"{ask.World} · {ask.Price:N0} gil";
         int price=SellerPricing.Adjust(ask.Price,rules,rules.MinimumPrices.GetValueOrDefault(piece.Id,1));
         if(!piece.OtherHq && price>ask.Price &&
@@ -159,11 +159,14 @@ internal static class VentureRewardPolicy
         offers.Where(x=>x.Hq && !x.Mannequin && x.Materia=="" && x.Quantity==1 &&
             x.Price is >0 and <=SellerPricing.MaxPrice).MinBy(x=>x.Price);
 
-    internal static bool UseHqAsk(IEnumerable<SellerOffer> offers,bool hq)=>
+    internal static long? HqReference(IEnumerable<SellerOffer> offers,bool hq)=>
         !hq && PlainHq(offers) is {} high && !offers.Any(x=>!x.Hq && !x.Mannequin &&
-            (!SellerMateria.Known(x.Materia) || x.Materia=="" && (x.Quantity!=1 || x.Price<=high.Price)));
+            (!SellerMateria.Known(x.Materia) || x.Materia=="" && (x.Quantity!=1 || x.Price<=high.Price)))
+            ?high.Price:null;
 
-    private static SellerDecision MatchHqPrice(uint item,long price,SellerSettings rules,string source)
+    internal static bool CanSubmitPrice(int price,int ceiling)=>ceiling>0 && price>ceiling && price<=SellerPricing.MaxPrice;
+
+    private static SellerDecision MatchHqPrice(uint item,long price,int ceiling,SellerSettings rules,string source)
     {
         // This is an exact match. Neither rounding nor an undercut should move
         // the listing, and a conflicting minimum means we keep the piece.
@@ -171,6 +174,8 @@ internal static class VentureRewardPolicy
         if(!rules.Enabled || rules.ExcludedItems.Contains(item) || price is <=0 or >SellerPricing.MaxPrice ||
             rules.MinimumPrices.GetValueOrDefault(item,1)>price)
             return new(SellerStatus.Skipped,null,"Seller rules prevent matching the HQ price",source);
+        if(!CanSubmitPrice((int)price,ceiling))
+            return new(SellerStatus.Skipped,null,$"{source} · {price:N0} gil at or below the ceiling",source);
         return new(SellerStatus.Update,(int)price,$"{source} · {price:N0} gil",source);
     }
 
@@ -189,20 +194,24 @@ internal static class VentureRewardPolicy
         calculated=null;
         if(!rules.Enabled || ceiling<=0 || !CurrentComparison(item,world,comparison,now))
             return new(SellerStatus.Skipped,null,"Seller disabled or comparison unavailable","Live listings");
-        var high=hq?null:PlainHq(comparison.Offers);
-        if(high!=null && UseHqAsk(comparison.Offers,hq))
+        if(rules.ExcludedItems.Contains(item))
+            return new(SellerStatus.Skipped,null,"Excluded by your item rule.","Live listings");
+        if(HqReference(comparison.Offers,hq) is {} match)
         {
-            var sale=MatchHqPrice(item,high.Price,rules,"Live listings");
-            calculated=sale.Price;
-            return sale;
+            // Retain the raw ask for the independent delivery check, even
+            // when the sale is blocked. Never send it to the editor directly.
+            calculated=(int)match;
+            return MatchHqPrice(item,match,ceiling,rules,"Live listings");
         }
-        if(other)
+        var high=hq?null:PlainHq(comparison.Offers);
+        var ask=comparison.Offers.Where(x=>x.Hq==hq && !x.Mannequin && x.Materia=="").MinBy(x=>x.Price);
+        if(other && ask==null)
+            return new(SellerStatus.Skipped,null,"No matching home listing","Live listings");
+        // A minimum, rounding or outlier adjustment cannot promote a low ask.
+        if(ask!=null && ask.Price<=ceiling)
         {
-            // Match the manual preview and DC fallback. A Seller minimum must
-            // not promote a low ask. No matching listing triggers a DC check.
-            var ask=comparison.Offers.Where(x=>x.Hq==hq && !x.Mannequin && x.Materia=="").MinBy(x=>x.Price);
-            if(ask==null || ask.Price<=ceiling)
-                return new(SellerStatus.Skipped,null,ask==null?"No matching home listing":"Home price at or below the ceiling","Live listings");
+            calculated=(int)ask.Price;
+            return new(SellerStatus.Skipped,null,"Home price at or below the ceiling","Live listings");
         }
         // A new offer has no previous sale price. Never use the editor's
         // initial vendor value as an existing listing or an increase limit.
@@ -253,8 +262,17 @@ internal static class VentureRewardPolicy
         else if(result==null || result.At<opened || !CurrentComparison(item,home,result,now))return ReferenceUse.None;
         else
         {
-            if(UseHqAsk(result.Offers,hq))
+            if(HqReference(result.Offers,hq) is {} match)
             {
+                if(match<=ceiling)
+                {
+                    // A low ask can never be replaced with a higher sale. When
+                    // home history is thin, only seek corroborating NQ data.
+                    if(other || !checkForDelivery || !result.HistoryComplete || rules.MinimumPrices.ContainsKey(item))
+                        return ReferenceUse.None;
+                    var history=VentureMarket.RecentSales(result,now);
+                    return history.Count<3 && history.Median<=ceiling ? ReferenceUse.Information:ReferenceUse.None;
+                }
                 // With only a home HQ offer, look for a cheaper NQ reference
                 // before posting. Manual Other Gear stays home-first.
                 return !other && !result.Offers.Any(x=>!x.Hq && !x.Mannequin && x.Materia=="")
@@ -280,7 +298,7 @@ internal static class VentureRewardPolicy
         // NQ sale without disqualifying an exact HQ match.
         var fresh=quote!=null && quote.Item==item && quote.Checked<=now && now-quote.Checked<=TimeSpan.FromMinutes(15)
             ?quote:null;
-        if(fresh?.Asking is >0 && fresh.Asking<=ceiling)return ReferenceUse.Information;
+        if(fresh?.EffectiveAsk is >0 && fresh.EffectiveAsk<=ceiling)return ReferenceUse.Information;
         if(calculated!=null || fresh is {Sales:>=3,Median:>0} && fresh.Median<=ceiling)
             return hq || other || fresh?.Asking is >0 ? ReferenceUse.Information : ReferenceUse.HqOrDelivery;
         return ReferenceUse.Listing;
@@ -309,9 +327,9 @@ internal static class VentureRewardPolicy
         if(liveHq!=null)
         {
             if(!CurrentComparison(item,home,liveHq,now) || liveHq.At>requested ||
-                !UseHqAsk(liveHq.Offers,false) || liveHq.Offers.Any(x=>!x.Hq && !x.Mannequin && x.Materia==""))
+                HqReference(liveHq.Offers,false) is not {} livePrice || liveHq.Offers.Any(x=>!x.Hq && !x.Mannequin && x.Materia==""))
                 return Keep("home HQ comparison changed");
-            cap=PlainHq(liveHq.Offers)!.Price;
+            cap=livePrice;
             hqSource="Live listings";
         }
         else if(result.RecentSingles(true,now).MinBy(x=>x.Price) is {} high)
@@ -319,10 +337,12 @@ internal static class VentureRewardPolicy
             cap=high.Price;
             hqSource+=" · "+high.World;
         }
-        if(cap is {} match && !recent.Any(x=>x.Price<=match))
-            return MatchHqPrice(item,match,rules,hqSource);
         var local=recent.Where(x=>x.WorldId==home).MinBy(x=>x.Price);
         var cheapest=recent.Where(x=>x.WorldId!=home).MinBy(x=>x.Price);
+        // A cheap HQ cap must neither bypass the ceiling nor hide a valid
+        // independent NQ listing that qualifies for Expert Delivery.
+        if(cap is {} match && !recent.Any(x=>x.Price<=match) && !(cheapest?.Price<ceiling))
+            return MatchHqPrice(item,match,ceiling,rules,hqSource);
         if(cheapest==null)return Keep("no recent matching listings on other worlds");
         string detail=$"{cheapest.World} · {cheapest.Price:N0} gil";
         if(cheapest.Price<ceiling)

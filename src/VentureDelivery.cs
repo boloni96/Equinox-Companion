@@ -290,7 +290,7 @@ public sealed partial class Plugin
             if(reason=="" && !item.IsUntradable && !listedCategory)reason="Missing market category · kept";
             if(reason=="" && market && !(stamp!=null && evidence!=null && evidence.TryGetValue(stamp,out var proof) &&
                 ventureMarket.AllowsReference(proof,Player.ContentId,Player.HomeWorld.RowId,stamp,cfg,config.Seller,time)))
-                reason=ventureMarket.Block(Player.HomeWorld.RowId,id,cfg.SaleLimit,time);
+                reason=ventureMarket.Block(Player.HomeWorld.RowId,id,cfg.SaleLimit,time,verified:stamp!=null && !config.Seller.ExcludedItems.Contains(id));
             if(reason=="" && config.Seller.MinimumPrices.ContainsKey(id))reason="Seller minimum price";
             bool relink=stamp==null && !relic && common=="" && PlainPiece(slot) && slot->Condition>=30000;
             pieces.Add(new(id,bag,index,reason,stamp,listedCategory){Rarity=item.Rarity,PriceCandidate=market,StoreReward=store,OtherStorage=other,OtherHq=hq,OtherPostable=postable,

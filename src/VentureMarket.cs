@@ -44,7 +44,7 @@ internal sealed class VentureMarket
     }
 
     // A complete live comparison may replace missing public data for this
-    // reward. Raw NQ asking price and sales, never the undercut, gate a hand-in.
+    // reward. A cheaper HQ ask can cap the price but cannot replace NQ sales.
     internal static BellPrice? FromBell(ulong owner,uint home,SupplyPiece piece,int limit,
         SellerComparison result,DateTimeOffset opened,DateTimeOffset now)
     {
@@ -53,10 +53,11 @@ internal sealed class VentureMarket
            result.ItemId!=piece.Id || result.At<opened || result.At>now || now-result.At>TimeSpan.FromMinutes(5) ||
            result.Offers.Any(o=>o.Quantity==0 || o.Price is <=0 or >SellerPricing.MaxPrice))return null;
         var ask=result.Offers.Where(o=>!o.Hq && !o.Mannequin && o.Materia=="").Select(o=>(long?)o.Price).Min();
-        if(ask==null || ask>limit || VentureRewardPolicy.UseHqAsk(result.Offers,false))return null;
         var (median,n)=RecentSales(result,now);
-        if(!VentureSupplyPolicy.PriceAllowed(limit,median,ask,n,now-result.At))return null;
-        return new(owner,home,piece.Receipt!,new(piece.Id,median,n,ask,home.ToString(),result.At));
+        var quote=new MarketSearch.LootPrices(piece.Id,median,n,ask,home.ToString(),result.At)
+            {HqAsking=VentureRewardPolicy.HqReference(result.Offers,false)};
+        if(!VentureSupplyPolicy.PriceAllowed(limit,median,quote.EffectiveAsk,n,now-result.At))return null;
+        return new(owner,home,piece.Receipt!,quote);
     }
 
     internal static (long Median,int Count) RecentSales(SellerComparison result,DateTimeOffset now)
@@ -72,8 +73,8 @@ internal sealed class VentureMarket
     {
         if(!price.Matches(owner,home,piece,now) || Above(home,piece.Id,limit,now))return false;
         if(price.Reference is {} other)return other.Limit==limit && piece.Rarity is 2 or 3;
-        if(price.Quote is not {} q || q.CheaperHq ||
-            !VentureSupplyPolicy.PriceAllowed(limit,q.Median,q.Asking,q.Sales,now-q.Checked))return false;
+        if(price.Quote is not {} q ||
+            !VentureSupplyPolicy.PriceAllowed(limit,q.Median,q.EffectiveAsk,q.Sales,now-q.Checked))return false;
         prices[(home,piece.Id)]=q;
         retry.Remove((home,piece.Id));
         return true;
@@ -99,26 +100,28 @@ internal sealed class VentureMarket
         (Get(world,piece.Id) is not {} price || price.Checked>now || now-price.Checked>TimeSpan.FromMinutes(15));
 
     internal bool Within(uint world,uint item,int limit,DateTimeOffset now)=>
-        Get(world,item) is {CheaperHq:false} q && VentureSupplyPolicy.PriceAllowed(limit,q.Median,q.Asking,q.Sales,now-q.Checked);
+        Get(world,item) is {} q && VentureSupplyPolicy.PriceAllowed(limit,q.Median,q.EffectiveAsk,q.Sales,now-q.Checked);
 
     internal bool Above(uint world,uint item,int limit,DateTimeOffset now)=>
         limit>0 && Get(world,item) is {} q && q.Checked<=now && now-q.Checked<=TimeSpan.FromMinutes(15)
-        && (q.Median>limit || q.Asking>limit);
+        && (q.Median>limit || q.EffectiveAsk>limit);
 
-    internal string Block(uint world,uint item,int limit,DateTimeOffset now)
+    internal string Block(uint world,uint item,int limit,DateTimeOffset now,bool verified=false)
     {
         if(limit<=0)return "Marketable · protected";
         if(Get(world,item) is not {} quote || quote.Checked>now || now-quote.Checked>TimeSpan.FromMinutes(15))
             return "Home market price unverified";
-        if(VentureSupplyPolicy.PriceAllowed(limit,quote.Median,quote.Asking,quote.Sales,now-quote.Checked))
-            return quote.CheaperHq?$"Home HQ cheaper than NQ · {quote.HqAsking:N0} gil · compare at bell":"";
-        if(Above(world,item,limit,now))return "Above market ceiling";
+        // Only a verified NQ reward may use the HQ price for delivery.
+        // An unrelated manual piece with the same ID still needs its own NQ ask.
+        if(!verified && quote.HqAsking!=null)quote=quote with{HqAsking=null};
+        if(VentureSupplyPolicy.PriceAllowed(limit,quote.Median,quote.EffectiveAsk,quote.Sales,now-quote.Checked))return "";
+        if(quote.Median>limit || quote.EffectiveAsk>limit)return "Above market ceiling";
         return MissingQuote(quote);
     }
 
     internal static string MissingQuote(MarketSearch.LootPrices quote)
     {
-        bool missingAsk=quote.Asking is not >0;
+        bool missingAsk=quote.EffectiveAsk is not >0;
         if(quote.Sales<3)return $"Home market · {quote.Sales}/3 NQ sales"+(missingAsk?" · no NQ listing":"");
         return missingAsk?"Home market · no NQ listing":"Home market · no verified median";
     }

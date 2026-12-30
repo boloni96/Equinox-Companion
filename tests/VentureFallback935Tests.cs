@@ -74,7 +74,7 @@ internal static class VentureFallback935Tests
             Proof(cheap with{Offers=[new(8,25001,false,1)]})==null,"final price boundary never permits mistaken delivery");
         Check(Proof(cheap with{History=[]})==null && Proof(cheap with{HistoryComplete=false})==null &&
             Proof(cheap with{History=[Sale(25000),Sale(25000),Sale(25001),Sale(30000)]})==null &&
-            Proof(cheap with{Offers=[new(8,4,true,1)]})==null && Proof(cheap with{Offers=[]})==null &&
+            Proof(cheap with{Offers=[new(8,4,true,2)]})==null && Proof(cheap with{Offers=[]})==null &&
             Proof(cheap with{At=opened.AddMinutes(-1)})==null && Proof(cheap with{WorldId=55})==null &&
             Proof(cheap with{ItemId=201})==null,"incomplete, stale, different or expensive comparison held");
         var proof=Proof(cheap)!;

@@ -4,8 +4,9 @@ using System.Numerics;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private const string GearHqMatchHelp="NQ gear matches the current HQ price exactly if NQ costs more or has no listing, even at or below the ceiling. If your minimum is higher, you keep the gear.";
-    private const string GearSaleHelp="A zero ceiling protects all marketable gear. Seller normally posts above the ceiling. "+GearHqMatchHelp+" HQ prices never authorize GC delivery.";
+    private const string GearHqMatchHelp="NQ gear uses the HQ price when HQ is cheaper or no NQ listing exists. A Seller minimum cannot override the ceiling.";
+    private const string GearSaleHelp="Zero protects all marketable gear. Seller posts only when both the market price and the final price exceed the ceiling. "+GearHqMatchHelp;
+    private const string GearCleanupHelp="At or below the ceiling, cleanup checks normal GC eligibility if Expert Delivery is enabled. Ineligible gear stays with you.";
     private static readonly Vector4 SupplyBlue=new(.4f,.78f,1,1), SupplyGreen=new(.38f,.91f,.57f,1),
         SupplyRed=new(1,.42f,.42f,1), SupplyOrange=new(1,.64f,.3f,1), SupplyYellow=new(1,.86f,.38f,1);
     private readonly Dictionary<string,(long Revision,long Until,SupplyForecast Value)> supplyDisplay=[];
@@ -101,14 +102,14 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Automatic cleanup uses verified venture rewards. Tracking follows a confirmed move between inventory and the Armoury Chest. Saved gear sets stay protected.");
             next=next with{KeepAppearances=Toggle("Keep first copy for Armoire or Glamour Dresser",s.KeepAppearances),
                 StoreRewards=Toggle("Visit barracks for first copies during automatic cleanup",s.StoreRewards),
-                ListRewards=Toggle("Auto-post venture gear with Seller",s.ListRewards)};
-            MarketHelp("Adaptive management only · fewer than 5 free bag slots or below the Venture restock threshold. Uses a free sale slot on any of this character’s retainers. Needs Market & Seller and a positive ceiling.\n"+GearSaleHelp);
+                ListRewards=Toggle("Auto-post above ceiling with Seller",s.ListRewards)};
+            MarketHelp("Adaptive management only · fewer than 5 free bag slots or below the Venture restock threshold. Needs Market & Seller and a free sale slot on one of this character’s retainers.\n"+GearSaleHelp+"\n"+GearCleanupHelp);
             next=next with{ArmouryRewards=Toggle("Include verified venture gear in Armoury Chest",s.ArmouryRewards),
                 BagGear=Toggle("Allow manual delivery of other inventory gear",s.BagGear),
                 ManualArmoury=Toggle("Allow manual delivery of other Armoury Chest gear",s.ManualArmoury),
                 SaleLimit=Input("Marketable gear ceiling (gil)",s.SaleLimit,99999999)};
-            MarketHelp(GearSaleHelp+"\nFor GC delivery, the lowest home NQ listing and the median of at least three recent NQ sales must both be at or below the ceiling.\n"+
-                "If home data is missing, Where Is Cheap checks listings reviewed in the last hour. A plain NQ listing below the ceiling can qualify for delivery.");
+            MarketHelp(GearSaleHelp+"\n"+GearCleanupHelp+"\nHome checks use the listing price and the median of at least three recent NQ sales. "+
+                "If home data is missing, Where Is Cheap checks listings reviewed in the last hour.");
             if(next.ListRewards && (!next.Enabled || PostingBlock(next)!=""))
                 ImGui.TextColored(SupplyOrange,!next.Enabled?"Enable Adaptive Venture management":PostingBlock(next));
             ImGui.TreePop();
@@ -849,7 +850,7 @@ public sealed partial class Plugin
             return $"Check at GC this run · {reference.Listing.World} · {reference.Listing.Price:N0} gil";
         if(price.Quote is {} quote && ReferenceEquals(quote,ventureMarket.Get(home,piece.Id)) &&
             ventureMarket.Within(home,piece.Id,cfg.SaleLimit,now))
-            return $"Check at GC this run · home listing {quote.Asking:N0} gil";
+            return $"Check at GC this run · home {(quote.CheaperHq?"HQ reference":"NQ listing")} {quote.EffectiveAsk:N0} gil";
         return null;
     }
 
@@ -916,7 +917,7 @@ public sealed partial class Plugin
                 (cfg.KeepAppearances?"Store first copies in the Armoire or Glamour Dresser. May use travel and glamour prisms. Missing appearances stay protected.\n":
                     "Keep first copy is off. Eligible first copies can be sold or delivered.\n")+
                 "Check home prices and compare uncertain or valuable gear at a retainer. Manual cleanup can post with auto-post off. "+GearSaleHelp+"\n"+
-                "With delivery enabled, turn in eligible gear. If home data is insufficient, a matching NQ listing below the ceiling on Where Is Cheap can qualify. Deliveries are permanent.\n"+
+                GearCleanupHelp+" Deliveries are permanent.\n"+
                 (cfg.Enabled && cfg.Buy?$"If a hand-in needs seal space, spend all available seals on Ventures. Keep {cfg.KeepSeals:N0} seals and respect batch and daily limits. Ordinary restocks buy below {cfg.Restock}h toward {cfg.Target}h.":"Venture purchases are disabled."));
             if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
         }
@@ -971,7 +972,7 @@ public sealed partial class Plugin
             var now=DateTimeOffset.UtcNow;
             if(cfg.SaleLimit==0)ImGui.TextWrapped("Marketable gear protected · set a positive ceiling in Delivery permissions for automatic checks.");
             else ImGui.TextWrapped(other?$"GC eligibility · home median and lowest listing up to {cfg.SaleLimit:N0} gil":
-                $"GC eligibility · home NQ up to {cfg.SaleLimit:N0} gil · cleanup fallback below {cfg.SaleLimit:N0} gil");
+                $"GC checks up to {cfg.SaleLimit:N0} gil · Seller only above {cfg.SaleLimit:N0} gil");
             if(!VentureBusy && (cfg.Deliver || config.Seller.Enabled) && cfg.SaleLimit>0 && ventureMarket.Pending==null && now>=ventureMarket.Next){
                 var missing=market.Where(p=>ventureMarket.Due(home,p,now)).ToArray();
                 if(missing.Length>0)ventureMarket.Begin(Player.ContentId,home,missing,now);
@@ -1031,9 +1032,10 @@ public sealed partial class Plugin
             MarketHelp((p.Bag>3?"Armoury Chest":$"Bag {p.Bag+1}")+$" · slot {p.Slot+1} · item {p.Id}"+
                 (price==null?"":$" · checked {price.Checked.ToLocalTime():HH:mm}"));
             if(p.Market && price!=null && (!other || p.PriceCandidate)){
-                string ask=price.Asking is long gil?$"{gil:N0}":"—";
+                bool useHq=p.Verified && price.CheaperHq;
+                string ask=(useHq?price.HqAsking:price.Asking) is long gil?$"{gil:N0}":"—";
                 string median=price.Sales>0 && price.Median>0?$"{price.Median:N0}":"—";
-                ImGui.TextDisabled($"Home market · NQ median {median} · lowest {ask} gil · {price.Sales} sales");
+                ImGui.TextDisabled($"Home market · NQ median {median} · {(useHq?"HQ reference":"lowest NQ")} {ask} gil · {price.Sales} sales");
             }
             if(other)
             {
@@ -1173,7 +1175,7 @@ public sealed partial class Plugin
             string state=cfg.ListRewards && cfg.Enabled?"auto when low on space or Ventures":"manual";
             var block=PostingBlock(cfg);
             ImGui.TextWrapped($"Seller · {count} above ceiling · {checks.Length-count} need a live check · "+(block==""?state:block));
-            MarketHelp("Compare at a retainer first. If home data is insufficient, cleanup checks Where Is Cheap. A matching NQ listing below the ceiling can qualify for Expert Delivery. Check & post alone never turns in gear.\n"+GearSaleHelp);
+            MarketHelp("Compare at a retainer first, then Where Is Cheap if needed. Check & post never turns in gear.\n"+GearSaleHelp+"\n"+GearCleanupHelp);
         }
         var keep=view.Where(p=>p.Verified && p.StoreReward && p.VerifiedLocations is not {Length:>1}).ToArray();
         if(keep.Length==0)return;

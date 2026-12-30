@@ -99,7 +99,9 @@ internal static class ExpertDelivery954Tests
         var result=new MarketResult([listing,listing with{Price=30000},listing with{Price=100,Hq=true},
             listing with{Price=500,Reviewed=now.AddHours(-2).ToUnixTimeSeconds()}],[],now){PlainItem=ring};
         SellerDecision Price(MarketResult r)=>Policy.ReferencePrice(ring,home,limit,r,opened,rules,now);
-        Check(Price(result).Price==100,"cheaper HQ price wins without an undercut");
+        Check(!Price(result).CanApply,"a cheap HQ offer blocks posting even with more expensive NQ listings");
+        Check(Price(result with{Listings=[listing,listing with{Price=25001,Hq=true}]}).Price==25001,
+            "a cheaper HQ offer one gil above the ceiling is matched without an undercut");
         Check(Price(result with{Listings=result.Listings.Where(x=>!x.Hq).ToArray()}).Price==29700,
             "cheapest matching recent NQ listing with the one percent adjustment");
         Check(!Price(result with{Listings=[listing with{Price=25100}]}).CanApply &&

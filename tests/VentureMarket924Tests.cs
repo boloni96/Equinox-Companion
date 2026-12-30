@@ -65,7 +65,7 @@ internal static class VentureMarket924Tests
         var now=started.AddSeconds(3);
         Test(check.Done && server.Paths.Single()=="/api/v2/53/101,102" && market.Get(home,105)==null,
             "only the requested home and exact distinct item IDs");
-        SupplyPiece Live(SupplyPiece p)=>p with{Block=market.Block(home,p.Id,limit,now)};
+        SupplyPiece Live(SupplyPiece p)=>p with{Block=market.Block(home,p.Id,limit,now,p.Verified)};
         var ready=Live(first);
         Test(ready.Automatic && !Live(second).Automatic && market.Block(home,101,0,now)!="" &&
             market.Block(home,101,4999,now)!="" && market.Block(54,101,limit,now)!="" &&
@@ -109,21 +109,24 @@ internal static class VentureMarket924Tests
         var mixed=market.Begin(owner,home,Enumerable.Range(111,6).Select(i=>Gear((uint)i)).ToArray(),now)!;
         Poll(now);
         now=now.AddSeconds(3);
-        var held=Live(Gear(111));
+        var eligible=Live(Gear(111));
         Test(mixed.Done && server.Paths.Count==issued+1 && !server.Queries.Last().Contains("hq=") &&
             server.Queries.Last().Contains("listings=10") &&
             market.Get(home,111) is {Asking:4900,HqAsking:4000,Sales:3,Median:4500},
             "one mixed home page keeps the lowest HQ single separate from NQ asks and sales");
-        Test(!held.Automatic && held.Block.Contains("HQ cheaper") && !market.Within(home,111,limit,now) &&
-            !market.Above(home,111,limit,now) && VentureMarket.Approve([held],null,mixed,owner,home).Length==0 &&
-            VentureRewardPolicy.CanInspect(held,Gear(111),cfg,market,mixed,owner,home,now),
-            "cheaper HQ vetoes an otherwise eligible delivery and sends the drop to the bell");
+        Test(eligible.Automatic && market.Within(home,111,limit,now) &&
+            !market.Above(home,111,limit,now) && VentureMarket.Approve([eligible],null,mixed,owner,home).Length==1 &&
+            !VentureRewardPolicy.CanInspect(eligible,Gear(111),cfg,market,mixed,owner,home,now),
+            "cheaper HQ preserves an eligible NQ delivery and skips the sale editor");
         Test(market.Get(home,112) is {HqAsking:5100} && market.Get(home,113) is {HqAsking:null} &&
             Live(Gear(112)).Automatic && Live(Gear(113)).Automatic && Live(Gear(114)).Automatic,
             "higher, stale, future, non-plain, invalid and tied HQ asks cannot veto NQ delivery");
-        Test(market.Get(home,115) is {Asking:null,HqAsking:4000,Sales:3} && !Live(Gear(115)).Automatic &&
-            market.Above(home,116,limit,now) && !Live(Gear(116)).Automatic,
-            "HQ never replaces a missing NQ listing or lowers an above-ceiling NQ quote");
+        Test(market.Get(home,115) is {Asking:null,HqAsking:4000,EffectiveAsk:4000,Sales:3} && Live(Gear(115)).Automatic &&
+            !market.Above(home,116,limit,now) && Live(Gear(116)).Automatic &&
+            market.Get(home,116) is {Asking:5100,EffectiveAsk:4000} && !market.Within(home,115,3999,now),
+            "three real NQ sales plus a low HQ price qualify missing and more expensive NQ cases");
+        Test(!Live(Gear(115) with{Receipt=null}).CanDeliver && !Live(Gear(116) with{Receipt=null}).CanDeliver,
+            "a different manual copy does not inherit the verified HQ price substitution");
         server.Reply=ids=>Json(new{worldID=home,items=ids.ToDictionary(id=>id,id=>Quote(id))});
         var pieces=Enumerable.Range(201,41).Select(i=>Gear((uint)i)).ToArray();
         var many=market.Begin(owner,home,pieces,now)!;

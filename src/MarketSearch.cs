@@ -171,9 +171,11 @@ internal sealed class MarketSearch : IDisposable
         // Only populated for a single world. A regional sample cannot measure local demand.
         internal long? WeeklyUnits { get; init; }
         internal bool Capped { get; init; }
-        // A plain home HQ single may veto delivery, never supply the NQ quote.
+        // Preserve both raw asks. Only the price reference changes, never
+        // the quality of the reward or the sales counted for its median.
         internal long? HqAsking { get; init; }
-        internal bool CheaperHq=>HqAsking is >0 and <=SellerPricing.MaxPrice && HqAsking<Asking;
+        internal bool CheaperHq=>HqAsking is >0 and <=SellerPricing.MaxPrice && (Asking==null || HqAsking<Asking);
+        internal long? EffectiveAsk=>CheaperHq?HqAsking:Asking;
     }
     internal sealed record LootBatch(LootPrices[] Prices,string[] Missing,TimeSpan Delay);
     private sealed record LootSample(uint Item,List<long> Sales,long? Asking,string World,long? Units,bool Capped,long? HqAsking);

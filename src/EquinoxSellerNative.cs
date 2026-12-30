@@ -368,10 +368,10 @@ public sealed partial class Plugin
         }
         bool venture=ventureCeiling>0;
         bool low=venture && rows.Any(x=>x.Hq==capture.Hq && !x.Mannequin && x.Materia=="" && x.Price<=ventureCeiling);
-        bool hqReference=venture && VentureRewardPolicy.UseHqAsk(rows,capture.Hq);
-        bool need=!hqReference && SellerPricing.NeedsHistory(rows,capture.Hq,capture.Materia,KnownSellerRetainers(),config.Seller,
+        var hqReference=venture?VentureRewardPolicy.HqReference(rows,capture.Hq):null;
+        bool need=hqReference==null && SellerPricing.NeedsHistory(rows,capture.Hq,capture.Materia,KnownSellerRetainers(),config.Seller,
             IsSellerLevelOneOutfit(capture.Item));
-        bool wantHistory=low && !hqReference || need || (!venture && (sellerRun.Running?config.Seller.OpenHistory:manualShowHistory));
+        bool wantHistory=low || hqReference<=ventureCeiling || need || (!venture && (sellerRun.Running?config.Seller.OpenHistory:manualShowHistory));
         if(wantHistory&&!capture.HistoryRequested)capture.HistoryRequested=SellerButton((AtkUnitBase*)result,result->History,23);
         // The listing packets must always be complete. A missing optional history
         // cannot authorize a delivery, or prevent checking other worlds on an empty market.

@@ -55,8 +55,10 @@ internal static class GearPriceFallback994Tests
         var low = live with { Offers = [high with { Price = 18000 }],
             History = Enumerable.Repeat(new SellerSale(18000, false, 1, now.AddDays(-1)), 5).ToArray() };
         VentureMarket.BellPrice? Proof(SellerComparison quote) => VentureMarket.FromBell(123, home, reward, limit, quote, opened, now);
-        Check(Proof(low) == null && Proof(low with { Offers = [normal with { Price = 18000 }] }) != null,
-            "only an actual low NQ offer can corroborate a GC hand-in");
+        Check(Proof(low)?.Quote is { Asking: null, HqAsking: 18000 } &&
+            Proof(low with { Offers = [normal with { Price = 18000 }] }) != null &&
+            Proof(low with { History = history }) == null,
+            "a low HQ ask can substitute for an NQ ask, but HQ sales cannot substitute for NQ history");
         var listed = new MarketStock(2, item, "Gear", false, 1, 40000, now, Materia: "");
         bool Confirm(MarketStock row) => Policy.ListingConfirmed([], [row], [row], reward, listed.Price,
             new Dictionary<(int, int), uint> { [(0, 3)] = 0 });
@@ -74,13 +76,21 @@ internal static class GearPriceFallback994Tests
         Check(Ask(Data(dcHigh, dc)) == dcHigh && Other(Data(dcHigh, dc)).Price == 30000 &&
             Other(Data(dcHigh)).Price == 30000, "DC matches the lower or only HQ ask");
         Check(Ask(Data(dc), true) == null && !Other(Data(dc), true).CanApply, "HQ gear cannot use DC NQ");
-        foreach (int price in new[] { 18000, limit, 25100, 30000 })
+        foreach (int price in new[] { 15000, limit - 1, limit, limit + 1, 25100, 30000 })
         {
-            var sale = Policy.ReferencePrice(item, home, limit, Data(dcHigh with { Price = price }), opened,
-                rules, now, out var handIn);
-            Check(handIn == null && sale.Price == price && sale.CanApply,
-                "another world's HQ price can authorize a sale but never a GC hand-in");
+            var offer = dcHigh with { Price = price };
+            var sale = Policy.ReferencePrice(item, home, limit, Data(offer), opened, rules, now, out var handIn);
+            bool Expected(SellerDecision result) => price > limit ? result.CanApply && result.Price == price : !result.CanApply;
+            Check(handIn == null && Expected(sale),
+                "an isolated foreign HQ offer must exceed the ceiling to post and cannot alone authorize GC");
+            Check(Expected(Other(Data(offer))) && Expected(Other(Data(offer, dc))) &&
+                Expected(Other(Data(local with { Price = price }, dc))),
+                "Other Gear applies the same ceiling at home and on the DC");
         }
+        rules.MinimumPrices[item] = 35000;
+        Check(!Other(Data(dcHigh with { Price = limit })).CanApply &&
+            !Other(Data(local with { Price = 15000 }, dc)).CanApply,
+            "a minimum above the ceiling cannot promote a low HQ reference in Other Gear");
         Console.WriteLine("PASS 994 gear price fallback · live offers, DC priority, exact quality and GC protection");
     }
 }

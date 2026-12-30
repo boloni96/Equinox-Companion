@@ -407,7 +407,7 @@ public sealed partial class Plugin
                     run.PendingDelivery=true;
                     var source=proof.Reference is {} otherPrice
                         ?$"Where Is Cheap · {otherPrice.Listing.World} · {otherPrice.Listing.Price:N0} gil"
-                        :$"live median {proof.Quote!.Median:N0}, lowest {proof.Quote.Asking:N0} gil";
+                        :$"live NQ median {proof.Quote!.Median:N0}, {(proof.Quote.CheaperHq?"HQ reference":"NQ listing")} {proof.Quote.EffectiveAsk:N0} gil";
                     LogResult($"Check at GC · {SearchItemName(kept.Id)} · {source}");
                 }
                 else run.BellPrices.Remove(kept.Receipt!);
@@ -596,7 +596,7 @@ public sealed partial class Plugin
                 if(OtherGearScope(home) is not {} scope){Keep("Home data center unavailable");return;}
                 v.Search=ReadOtherReference(scope.Dc,scope.Worlds,piece,v.Stop.Token);
             }
-            else v.Search=use==VentureRewardPolicy.ReferenceUse.CheckNq
+            else v.Search=use is VentureRewardPolicy.ReferenceUse.CheckNq or VentureRewardPolicy.ReferenceUse.Information
                 ?marketSearch.VentureNqListings(piece.Id,v.Stop.Token)
                 :marketSearch.VentureListings(piece.Id,v.Stop.Token);
             string why=use==VentureRewardPolicy.ReferenceUse.CheckNq?"checking NQ against the home HQ price":
@@ -629,10 +629,13 @@ public sealed partial class Plugin
         }
         if(!decision.CanApply || decision.Price is not int price)
         {
-            if(!other && calculated is >0 && calculated<=cfg.SaleLimit && v.Phase==PostPhase.Compare && v.Comparison is {} verified)
+            if(!other && checkForDelivery && calculated is >0 && calculated<=cfg.SaleLimit &&
+                v.Phase==PostPhase.Compare && v.Comparison is {} verified)
                 v.DeliveryPrice=VentureMarket.FromBell(run.Owner,home,piece,cfg.SaleLimit,verified,v.Opened,now);
             Keep(decision.Reason);return;
         }
+        if(!VentureRewardPolicy.CanSubmitPrice(price,cfg.SaleLimit))
+        {Keep("Price does not exceed the market ceiling");return;}
         if(v.Phase is PostPhase.Compare or PostPhase.Reference)
         {
             v.Source=v.Reference==null?decision.Source:decision.Reason;
