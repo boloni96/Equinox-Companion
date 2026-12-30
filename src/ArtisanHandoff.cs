@@ -17,6 +17,10 @@ internal readonly record struct ArtisanActivity(bool List,bool Paused,bool Repea
         return crafting?ArtisanStep.Wait:ArtisanStep.Continue;
     }
 
+    // Manual quick synthesis and existing pauses belong to the player.
+    internal bool CanQuitQuick(bool handoff,bool owned)=>handoff && !owned && !StopRequested &&
+        !Paused && List!=Repeat;
+
     internal ArtisanStep After(ulong original,ulong current,bool workPending,bool safe,ArtisanTask owned,
         bool unchanged,bool crossedLogin,bool stoppedList=false)
     {
@@ -29,6 +33,22 @@ internal readonly record struct ArtisanActivity(bool List,bool Paused,bool Repea
 
 internal sealed record ArtisanListMark(int Id,int Index,uint[] Sequence,(uint Id,int Quantity)[] Recipes)
 {
+    // Quit can finish the one item already in progress. Artisan leaves the
+    // expanded run intact and optionally consumes the first matching recipe row.
+    internal ArtisanListMark? AfterQuickCraft(uint recipe,bool removeCrafted)
+    {
+        if(recipe==0 || Index<0 || Index>=Sequence.Length || Sequence[Index]!=recipe)return null;
+        int row=Array.FindIndex(Recipes,x=>x.Id==recipe && x.Quantity>0);
+        if(row<0)return null;
+        if(!removeCrafted)return this with{Index=Index+1};
+        var remaining=Recipes.ToList();
+        if(Recipes[row].Quantity==1)remaining.RemoveAt(row);
+        else remaining[row]=(recipe,Recipes[row].Quantity-1);
+        return this with{Index=Index+1,Recipes=remaining.ToArray()};
+    }
+
+    // The final index lets Artisan finish cleaning up an exhausted list.
     internal bool Matches(ArtisanListMark other)=>Id==other.Id && Index==other.Index &&
-        Index>=0 && Index<Sequence.Length && Sequence.SequenceEqual(other.Sequence) && Recipes.SequenceEqual(other.Recipes);
+        Index>=0 && Index<=Sequence.Length && Sequence.Length>0 &&
+        Sequence.SequenceEqual(other.Sequence) && Recipes.SequenceEqual(other.Recipes);
 }

@@ -21,6 +21,7 @@ public sealed partial class Plugin
         internal string StopReason="Workshop batches stopped.";
         private object? list;
         private ArtisanListMark? mark;
+        private ArtisanListMark? quickFinish;
         private int recipe;
         private const BindingFlags Static=BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
         private Type Ui=>Source.GetType("Artisan.CraftingLists.CraftingListUI",true)!;
@@ -47,6 +48,51 @@ public sealed partial class Plugin
             if(Task==ArtisanTask.Repeat)return (recipe=RepeatRecipe)>0;
             (list,mark)=ReadList();
             return mark.Index>=0 && mark.Index<mark.Sequence.Length && mark.Recipes.Length>0;
+        }
+
+        internal bool TryQuitQuick()
+        {
+            // Use Artisan's own enabled Quit button on SynthesisSimple. A successful
+            // click clears CanCancelQS, so the following stop IPC cannot click twice.
+            var craft=Source.GetType("Artisan.GameInterop.Crafting");
+            var quit=Source.GetType("Artisan.GameInterop.Operations")?.GetMethod("CloseQuickSynthWindow",Static,Type.EmptyTypes);
+            if(quit?.ReturnType!=typeof(bool) || craft==null ||
+                craft.GetProperty("CurState",Static)?.GetValue(null)?.ToString()!="QuickCraft" ||
+                craft.GetField("CanCancelQS",Static)?.GetValue(null) is not true ||
+                craft.GetProperty("CurRecipe",Static)?.GetValue(null) is not {} active ||
+                active.GetType().GetProperty("RowId")?.GetValue(active) is not uint id || id==0)return false;
+            if(Task==ArtisanTask.List)
+            {
+                if(list==null || mark==null || Ui.GetField("IsStoppingAfterCraft",Static)?.GetValue(null) is not false ||
+                    Ui.GetField("CurrentProcessedItem",Static)?.GetValue(null) is not uint item || item!=id ||
+                    list.GetType().GetField("RemoveCraftedItems")?.GetValue(list) is not bool remove ||
+                    list.GetType().GetProperty("IsPremade")?.GetValue(list) is not bool premade)return false;
+                quickFinish=mark.AfterQuickCraft(id,remove && !premade);
+                if(quickFinish==null)return false;
+            }
+            else if(recipe!=id)return false;
+            return quit.Invoke(null,null) is true;
+        }
+
+        // Accept the original mark or the single predicted result exactly once,
+        // before leaving this character. Never infer progress after logging back in.
+        internal void SettleQuick(ArtisanActivity current)
+        {
+            if(quickFinish==null)return;
+            var expected=quickFinish;
+            quickFinish=null;
+            if(CrossedLogin || Player.ContentId!=Owner || !current.StopRequested ||
+                !current.List || !current.Paused || current.Repeat || ArtisanSource()!=Source)
+            {
+                mark=null;
+                return;
+            }
+            var original=mark;
+            mark=null;
+            var actual=ReadList();
+            if(!ReferenceEquals(list,actual.List))return;
+            if(expected.Matches(actual.Mark))mark=expected;
+            else if(original?.Matches(actual.Mark)==true)mark=original;
         }
 
         internal bool Unchanged()
@@ -81,6 +127,7 @@ public sealed partial class Plugin
     private string artisanStatus="";
     private DateTimeOffset artisanNext,artisanRestoreAt;
     private ulong artisanSampleOwner;
+    private bool artisanSampleQuick;
     private string? artisanWait;
     private static bool ArtisanInstalled()=>Pi.InstalledPlugins.Any(p=>p.IsLoaded && p.InternalName=="Artisan");
     private static Assembly? ArtisanSource()=>AppDomain.CurrentDomain.GetAssemblies()
@@ -111,23 +158,42 @@ public sealed partial class Plugin
     {
         if(!Player.IsLoaded || Player.ContentId==0)return null;
         bool crafting=Conditions[ConditionFlag.Crafting];
-        if(ActiveSynthesis())return artisanWait="Waiting for the current craft or quick synthesis to finish";
-        if(artisanSampleOwner==Player.ContentId && now<artisanNext && !crafting)return artisanWait;
+        bool quick=VisibleFollowAddon("SynthesisSimple");
+        if(VisibleFollowAddon("Synthesis") || !quick && Conditions[ConditionFlag.ExecutingCraftingAction])
+            return artisanWait="Waiting for the current craft to finish";
+        if(quick && (artisanPause!=null || !ArtisanFleetOrVenture || Conditions[ConditionFlag.BetweenAreas] ||
+            Conditions[ConditionFlag.BetweenAreas51] || Conditions[ConditionFlag.LoggingOut] ||
+            Conditions[ConditionFlag.InCombat] || VisibleFollowAddon("SelectYesno")))
+            return artisanWait=artisanPause==null?"Waiting for Quick Synthesis":"Waiting for Quick Synthesis to close after the current craft";
+        // Never carry an idle result into the window or a pending Quit past it.
+        if(artisanSampleOwner==Player.ContentId && quick==artisanSampleQuick && now<artisanNext && (quick || !crafting))
+            return artisanWait;
         artisanSampleOwner=Player.ContentId;
+        artisanSampleQuick=quick;
         artisanNext=now.AddMilliseconds(300);
-        return artisanWait=CheckArtisan(now,crafting);
+        return artisanWait=CheckArtisan(now,crafting || quick,quick);
     }
-    private string? CheckArtisan(DateTimeOffset now,bool crafting)
+    private string? CheckArtisan(DateTimeOffset now,bool crafting,bool quick)
     {
         try{
             if(!ArtisanInstalled())return crafting?"Waiting for crafting to finish":null;
             if(artisanPause==null && !crafting && !ArtisanRead("IsBusy"))return null;
             var current=ReadArtisan();
+            if(quick && !current.CanQuitQuick(ArtisanFleetOrVenture,artisanPause!=null))
+                return "Waiting for Quick Synthesis to finish";
             var step=current.Before(false,crafting,artisanPause!=null);
             if(step==ArtisanStep.Request){
                 if(ArtisanSource() is not {} source)return "Waiting for a compatible Artisan instance";
                 var pause=new ArtisanPause(Player.ContentId,current.Task,source,now);
                 if(!pause.Remember())return "Waiting for the current Artisan recipe";
+                if(quick)
+                {
+                    if(!Pi.GetIpcSubscriber<bool,object>("Artisan.SetStopRequest").HasAction || !pause.TryQuitQuick())
+                        return "Waiting for Artisan's Quick Synthesis Quit button";
+                    // Fixed-count repeats only credit the last item while enabled.
+                    // Take their normal pause as soon as SynthesisSimple closes.
+                    if(current.Task==ArtisanTask.Repeat)return "Quit pressed · finishing the current repeat craft";
+                }
                 if(ArtisanFleetOrVenture)
                 {
                     ArtisanOrigin? origin=null;
@@ -138,8 +204,9 @@ public sealed partial class Plugin
                 ArtisanStop(true);
                 artisanPause=pause;
                 artisanRestoreAt=now.AddSeconds(1);
-                ArtisanNotice("Pausing Artisan · waiting for crafting to finish.");
-                return "Confirming the Artisan pause";
+                ArtisanNotice(quick?"Quick Synthesis · Quit pressed. Waiting for the current craft to finish.":
+                    "Pausing Artisan · waiting for crafting to finish.");
+                return quick?"Quit pressed · finishing the current craft":"Confirming the Artisan pause";
             }
             if(artisanPause!=null){
                 if(!current.StopRequested){
@@ -150,7 +217,11 @@ public sealed partial class Plugin
                 }
                 if(current.Task!=ArtisanTask.None)return "Waiting for Artisan to pause";
                 if(now-artisanPause.Requested<TimeSpan.FromSeconds(1))return "Waiting for Artisan to finish closing the crafting window";
-                artisanStatus="Artisan paused for Companion";
+                if(!crafting)
+                {
+                    artisanPause.SettleQuick(current);
+                    artisanStatus="Artisan paused for Companion";
+                }
             }
             return step==ArtisanStep.Wait?"Waiting for Artisan or the current craft to finish":null;
         }catch(Exception e){
@@ -196,6 +267,7 @@ public sealed partial class Plugin
                 artisanPause=null;ArtisanNotice("Artisan changed or unloaded. Check your craft before resuming.");return;
             }
             var current=ReadArtisan();
+            pause.SettleQuick(current);
             var step=current.After(pause.Owner,Player.ContentId,!shutdown && ArtisanWorkActive,true,
                 pause.Task,pause.Unchanged(),pause.CrossedLogin,pause.KeepPaused);
             if(step==ArtisanStep.Wait)return;

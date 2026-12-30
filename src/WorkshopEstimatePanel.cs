@@ -211,7 +211,8 @@ public sealed partial class Plugin
                 int total=workshopBatchThrough??queue!.Items.Sum(e=>e.Quantity);
                 sample=((workshopBatchThrough.HasValue?"batch/":"queue/")+total,Math.Max(0,total-queue!.Completed));
             }else if(kind=="Artisan"){
-                if(ArtisanRead("IsListPaused"))pause="Paused";
+                // A waiting venture or fleet does not itself pause a running list.
+                pause=ArtisanRead("IsListPaused")?"Paused":"";
                 sample=ArtisanProgress();
             }else{
                 sample=GatherTimerSample();
