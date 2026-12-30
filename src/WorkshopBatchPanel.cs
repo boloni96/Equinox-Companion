@@ -211,7 +211,7 @@ public sealed partial class Plugin
                 s.Fits?"Fits in one pass":workshopSuggestedCount>0?$"Next batch · {workshopSuggestedCount} projects":"Check batch";
             ImGui.TextWrapped($"Bags · {s.Free} free · ~{s.Slots} needed · {action}");
             if(ImGui.IsItemHovered())ImGui.SetTooltip(WorkshopSpaceDetails(s)+"\nAllow for NQ and HQ stacks and all intermediate crafts.\nNo credit for slots that crafting might free.");
-            if(s.Crystal!="")ImGui.TextWrapped(s.Crystal);
+            if(s.Crystal!="")ImGui.TextWrapped("Full queue · "+s.Crystal+" · plan in batches");
             if(workshopFrameSources!="" && ImGui.TreeNode("Frame stock")){
                 ImGui.TextWrapped(workshopFrameSources);
                 ImGui.TreePop();

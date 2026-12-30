@@ -38,6 +38,8 @@ public sealed partial class Plugin
         public uint RequestId;
         public int HandInStep;
         public Task<Vector3[]>? Locations;
+        public Vector3? SupplierApproach;
+        public DateTimeOffset SupplierWaitSince;
         public string Shop="";
         public bool Travelling,UsingShard;
         public FrameDemand[] Batch=[];

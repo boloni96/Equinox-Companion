@@ -3,6 +3,36 @@ using System.Text.RegularExpressions;
 namespace EquinoxCompanion;
 public sealed record NativeHousingDistrict(uint Territory,uint LandSet,uint Gateway,string Name);
 
+// Residential vendors offering SpecialShop 1769994 (Submersible Frames).
+// Level supplies both positions in the three original districts. For 641
+// and 979 use the approximate main map positions of ENpcs 1019101 and
+// 1039487 (maps 364 and 679) only as approach points if layout data is absent.
+internal sealed record HousingFrameSupplier(uint BaseId,Vector3 Landmark)
+{
+    internal static HousingFrameSupplier? ForPlot(uint territory,int plot)
+    {
+        if(plot is <1 or >60)return null;
+        HousingFrameSupplier? main=territory switch
+        {
+            339=>new(1005633,new(-10.3723f,6.49953f,7.38385f)),
+            340=>new(1005647,new(34.3029f,66.455f,-146.051f)),
+            341=>new(1005640,new(-14.1904f,-7.54962f,-114.338f)),
+            641=>new(1019101,new(-37,20,49)),
+            979=>new(1039487,new(-51.5f,-21,49)),
+            _=>null
+        };
+        if(main==null || plot<=30)return main;
+        // Subdivision placements rotate in world space. The two map
+        // images can have different offsets, notably in Empyreum.
+        var p=main.Landmark;
+        return main with{Landmark=new(-704-p.Z,p.Y,p.X-704)};
+    }
+
+    internal Vector3 Approach(IEnumerable<Vector3> points)=>points
+        .Where(p=>p!=Vector3.Zero && NativeHousingPolicy.Position(p) && Vector3.DistanceSquared(p,Landmark)<100*100)
+        .OrderBy(p=>Vector3.DistanceSquared(p,Landmark)).FirstOrDefault(Landmark);
+}
+
 // A successful GO SEE can finish just outside the plot boundary. Keep the
 // original position, never the most recent sample, so this cannot drift.
 internal readonly record struct VerifiedEstateLanding(ulong Character,uint World,uint Territory,int Ward,int Plot,Vector3 Position)

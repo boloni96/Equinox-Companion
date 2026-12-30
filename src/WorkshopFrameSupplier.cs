@@ -7,6 +7,8 @@ using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
+using Lumina.Data.Files;
+using Lumina.Data.Parsing.Layer;
 
 namespace EquinoxCompanion;
 
@@ -15,14 +17,33 @@ public sealed partial class Plugin
     private bool FrameSupplierNpc(uint id)=>string.Equals(DataManager.GetExcelSheet<ENpcResident>(Dalamud.Game.ClientLanguage.English)
         .GetRowOrDefault(id)?.Singular.ToString(),"Material Supplier",StringComparison.OrdinalIgnoreCase);
 
-    private Vector3[] FrameSupplierLocations(uint territory)
+    private Vector3[] FrameSupplierLocations(uint territory,uint supplier)
     {
+        // These residential NPCs are placed in the event layout even in
+        // districts with no corresponding Level rows. Read on the worker,
+        // using the ENpc base ID rather than the layout instance ID.
+        var bg=DataManager.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>().GetRow(territory).Bg.ToString();
+        var root="bg/"+bg[..(bg.LastIndexOf('/')+1)];
+        var points=new HashSet<Vector3>();
+        foreach(var file in new[]{"planevent.lgb","planlive.lgb","planmap.lgb"}){
+            var layout=DataManager.GetFile<LgbFile>(root+file);
+            if(layout==null)continue;
+            foreach(var layer in layout.Layers)foreach(var obj in layer.InstanceObjects){
+                if(obj.Object is not LayerCommon.ENPCInstanceObject npc ||
+                    npc.ParentData.ParentData.BaseId!=supplier)continue;
+                var p=obj.Transform.Translation;
+                points.Add(new(p.X,p.Y,p.Z));
+            }
+            if(points.Count>=2)break;
+        }
+        if(points.Count>=2)return points.ToArray();
         // Depending on the Lumina sheet version, Level.Object can be a
         // polymorphic row reference or the underlying numeric row.
         static uint Row(object value)=>Convert.ToUInt32(value.GetType().GetProperty("RowId")?.GetValue(value)??value);
-        return DataManager.GetExcelSheet<Lumina.Excel.Sheets.Level>()
-            .Where(x=>x.Territory.RowId==territory && x.Type==8 && FrameSupplierNpc(Row(x.Object)))
-            .Select(x=>new Vector3(x.X,x.Y,x.Z)).Where(NativeHousingPolicy.Position).Distinct().ToArray();
+        foreach(var x in DataManager.GetExcelSheet<Lumina.Excel.Sheets.Level>())
+            if(x.Territory.RowId==territory && x.Type==8 && Row(x.Object)==supplier)
+                points.Add(new(x.X,x.Y,x.Z));
+        return points.ToArray();
     }
     private unsafe void TickFrameSupplier(FrameJob j,DateTimeOffset now)
     {
@@ -52,20 +73,35 @@ public sealed partial class Plugin
         if(housing==null || address==null || address.WorldId!=j.World || address.TerritoryTypeId!=Client.TerritoryType ||
             housing->GetCurrentHousingTerritoryType()!=HousingTerritoryType.Outdoor || housing->GetCurrentWard()!=address.Ward-1)
             throw new InvalidOperationException("Verify the FC residential ward before continuing · "+estateTravelStatus);
+        var territory=(uint)Client.TerritoryType;
+        var supplier=HousingFrameSupplier.ForPlot(territory,address.Plot)
+            ??throw new InvalidOperationException("Verify your FC district and plot before exchanging frames.");
         if(j.Step==FrameStep.Supplier){
             if(VisibleFollowAddon("Request") || VisibleFollowAddon("SelectYesno") || PurchaseShop().Length>0 || QuestConversationVisible())
                 throw new InvalidOperationException("Close the unrelated shop or conversation before exchanging.");
-            var npc=Objects.Where(o=>o.ObjectKind==ObjectKind.EventNpc && o.IsTargetable && FrameSupplierNpc(o.BaseId))
+            var npc=Objects.Where(o=>o.ObjectKind==ObjectKind.EventNpc && o.IsTargetable &&
+                    o.BaseId==supplier.BaseId && FrameSupplierNpc(o.BaseId))
                 .OrderBy(o=>Vector3.DistanceSquared(self.Position,o.Position)).FirstOrDefault();
             var point=npc?.Position;
             if(point==null){
-                var territory=(uint)Client.TerritoryType;
-                j.Locations??=Task.Run(()=>FrameSupplierLocations(territory));
-                if(!j.Locations.IsCompleted)return;
-                var choices=j.Locations.GetAwaiter().GetResult();
-                if(choices.Length==0)throw new InvalidOperationException("No Material Supplier location found in this residential district.");
-                point=choices.MinBy(p=>Vector3.DistanceSquared(p,self.Position));
+                if(j.SupplierWaitSince!=default){
+                    if(now-j.SupplierWaitSince>TimeSpan.FromSeconds(8))
+                        throw new InvalidOperationException("Material Supplier did not appear at the market. Check the district and resume the batch.");
+                    workshopStatus="Frames · waiting for the Material Supplier to appear";
+                    return;
+                }
+                if(j.SupplierApproach==null){
+                    j.Locations??=Task.Run(()=>FrameSupplierLocations(territory,supplier.BaseId));
+                    if(!j.Locations.IsCompleted)return;
+                    var choices=j.Locations.IsCompletedSuccessfully?j.Locations.Result:Array.Empty<Vector3>();
+                    j.SupplierApproach=supplier.Approach(choices);
+                    RecordTravelPrompt("Frame supplier approach",new{territory,address.Ward,address.Plot,
+                        supplier.BaseId,locations=choices.Length,position=FollowTravelPosition.From(j.SupplierApproach.Value),
+                        fallback=!choices.Contains(j.SupplierApproach.Value),error=j.Locations.Exception?.GetBaseException().Message});
+                }
+                point=j.SupplierApproach.Value;
             }
+            else j.SupplierWaitSince=default;
             var district=NativeHousingPolicy.District(DistrictName(address.TerritoryTypeId)??"");
             if(!j.ShardTried && !j.Walking && district!=null && Vector3.Distance(self.Position,point.Value)>100){
                 var task=LoadHousingGeometry(district);
@@ -84,7 +120,7 @@ public sealed partial class Plugin
                 bool reached=IndependentWalk(point.Value,npc==null?4f:InteractionLimit(npc),now,allowFlight:false,
                     interactionTarget:npc,useInteractionRegion:npc!=null);
                 workshopStatus="Frames · Material Supplier · "+independentWalkStatus;
-                if(reached && npc==null)throw new InvalidOperationException("The Material Supplier was not visible at the recorded location.");
+                if(reached && npc==null)j.SupplierWaitSince=now;
                 return;
             }
             if(j.Walking){StopIndependentWalk("Reached the Material Supplier");j.Walking=false;}
@@ -110,7 +146,8 @@ public sealed partial class Plugin
             }
             j.Supplier=0;j.Shop="";FrameStage(j,FrameStep.Return,now);return;
         }
-        if(Targets.Target is not {} target || target.GameObjectId!=j.Supplier || !FrameSupplierNpc(target.BaseId))
+        if(Targets.Target is not {} target || target.GameObjectId!=j.Supplier ||
+            target.BaseId!=supplier.BaseId || !FrameSupplierNpc(target.BaseId))
             throw new InvalidOperationException("The selected Material Supplier changed.");
         if(shop.Length==0 && !j.Sent){
             if(VisibleFollowAddon("Talk")){ClickVisibleTalk();j.ActionAt=now.AddSeconds(1);return;}
