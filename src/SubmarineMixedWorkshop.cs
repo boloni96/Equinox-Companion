@@ -115,7 +115,9 @@ public sealed partial class Plugin
             }
             ImGui.EndDisabled();
             if(!ready && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(check!=null?SupplyTip(fc,check):mixedStatus.GetValueOrDefault(fc)??
+                ImGui.SetTooltip(check!=null?SupplyTip(fc,check)+"\n2+2 · "+
+                    string.Join(" · ",crew.Select(ship=>P.Code(mixedChecks[fc].Refits[fc][ship.Key])))+
+                    "\nFitted parts may still be at sea. Refits wait for their return.":mixedStatus.GetValueOrDefault(fc)??
                     "Check four enabled slots, registrations, equipped builds and rank cap.");
         }
         ImGui.EndChild();
@@ -125,7 +127,7 @@ public sealed partial class Plugin
     private string MixedStamp(RosterSub[] subs,long now)=>string.Join("|",subs.OrderBy(s=>s.Key).Select(s=>
         string.Join("/",s.Key,s.Boat.Slot,s.Boat.Registration,s.Row.Rank,s.Boat.Mode,P.Code(s.Parts),
             Handoff(s.Row.Fc),Handoff(s.Row.Fc)?.WeekIndex(now),LevelSetting(s.Row.Fc),
-            string.Join(",",P.GilKit().Select(id=>Math.Min(2,upgradeCompanyStock[s.Row.Fc].Bags[id]+upgradeCompanyStock[s.Row.Fc].Chest[id]))),string.Join(",",s.Sectors.Order()))));
+            string.Join(",",upgradeCompanyStock[s.Row.Fc].Loose().Select(n=>Math.Min(4,n))),string.Join(",",s.Sectors.Order()))));
 
     private void BeginMixedKits(SpareReview review,RosterSub[] subs)
     {

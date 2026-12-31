@@ -11,13 +11,14 @@ public sealed partial class Plugin
         internal readonly uint World=world;
         internal readonly bool Automatic=automatic;
         internal RetrievalEntry[] Source=queue.Items;
-        internal int Done=queue.Completed;
+        internal int Done=queue.Completed,Total=queue.Items.Sum(e=>e.Quantity);
         internal string Group=WorkshopPolicy.Next(queue)?.WorkshopGroup??"";
         internal bool Gathering,Preparing,Waiting,StopAfter,Returning,Gathered;
         internal int Waves,WaveLimit=int.MaxValue,TurnLimit=int.MaxValue;
         internal long PriorCrafts=long.MaxValue;
         internal DateTimeOffset Ready;
         internal Dictionary<uint,int> Coverage=[];
+        internal WorkshopMaterialFloor[] BeforeGather=[];
         internal bool Matches(WorkshopQueueSave current,ulong owner,ulong fc,uint home)=>
             ReferenceEquals(Queue,current) && ReferenceEquals(Source,current.Items) &&
             current.Character==owner && Done==current.Completed && (Company==0 || fc==Company) && World==home &&
@@ -46,6 +47,29 @@ public sealed partial class Plugin
         var wave=WorkshopSplitPolicy.Fit(window,all,recipes,bags,a=>
             MeasureWorkshopSpace(a,slots,stock,q,1,id=>OrganizerStackLimit(id)),maxCrafts,q.MaterialBufferPercent);
         return new(window,all,wave);
+    }
+
+    private string SplitProgress(SplitWorkshopRun split)
+    {
+        string phase=split.Gathering?$"Gathering load {split.Waves+1}":
+            workshopJourney!=null?"Returning to workshop":split.Returning?"Storing crafted materials":
+            split.Waiting?"Rechecking stock":workshopCycle?.Stage==BatchStage.TurnIn?"Turning in":
+            workshopCycle?.Stage==BatchStage.Storage?"Withdrawing":split.Preparing?$"Crafting load {Math.Max(1,split.Waves)}":"Workshop";
+        return split.Group+" · "+phase;
+    }
+
+    private void StopSplitRun()
+    {
+        if(workshopSplit is not {} split)return;
+        try{
+            if(split.Gathering)StopSplitGather();
+            if(workshopCycle is {} cycle && cycle.Stage is not (BatchStage.TurnIn or BatchStage.Crafting) &&
+                cycle.Recovery==null && !split.Returning)RememberWorkshopBatch();
+            if(workshopCycle!=null || workshopJourney is {SplitReturn:true})StopWorkshop("Split batches stopped. Queue preserved.");
+            else workshopStatus="Split batches stopped. Queue preserved.";
+        }
+        catch(Exception ex){workshopStatus=ex.Message;}
+        finally{workshopSplit=null;}
     }
 
     private void StartSavedSplit(WorkshopQueueSave q)
@@ -83,14 +107,22 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Crafting is complete. Use the group turn-in button.");
         // Gathering and withdrawals must never expand a load just because
         // an inventory stack was merged or an unrelated bag slot opened.
-        var batch=read.Wave??ReadWorkshopBatch(run.TurnLimit);
+        var batch=read.Wave??ReadWorkshopBatch(q.FrameBases>0?Math.Min(q.FrameBases,run.TurnLimit):run.TurnLimit);
         if(!batch.Space.Fits)throw new InvalidOperationException(WorkshopBatchBlock(batch,q.AutoFrames));
         var plan=batch.Materials.Plan;
         if(read.Wave!=null)run.WaveLimit=plan.Steps.Sum(s=>s.Crafts);
         else run.TurnLimit=batch.Count;
         if(allowGather){
             var can=WorkshopGatherCheck(GatherBuddyLoaded());
-            if(WorkshopGatherList.WithBuffer(plan,q.MaterialBufferPercent).Missing.Any(e=>can(e.ItemId))){
+            var request=WorkshopGatherList.WithBuffer(plan,q.MaterialBufferPercent).Missing.Where(e=>can(e.ItemId)).ToArray();
+            if(request.Length>0){
+                // Capture only this order's raw materials before GBR fills
+                // the bags. Preserve all pre-existing stock and other lists.
+                if(run.Automatic && !config.KeepEnabledGatherLists){
+                    var ids=request.Select(e=>e.ItemId).ToHashSet();
+                    run.BeforeGather=WorkshopMaterialReturn.Reserve([],WorkshopReturnBags(),batch.Materials,false)
+                        .Where(f=>ids.Contains(f.Item)).ToArray();
+                }
                 StartSplitGather(plan,$"Workshop · {run.Group} · load {run.Waves+1}",q.MaterialBufferPercent);
                 run.Gathering=true;run.Gathered=true;
                 workshopStatus="Gathering · "+run.Group;
@@ -125,12 +157,11 @@ public sealed partial class Plugin
     private void StoreSplitWave(WorkshopCycle cycle)
     {
         var run=workshopSplit!;
-        if(!WorkshopBatchPolicy.OutputsPresent(cycle.Outputs,RetrievalBagTotals()))
+        if(cycle.Recovery is not {SplitReturning:true} &&
+            !WorkshopBatchPolicy.OutputsPresent(cycle.Outputs,RetrievalBagTotals()))
             throw new InvalidOperationException("Missing Artisan outputs. Verify the group before resuming.");
         run.Returning=true;
         cycle.Stage=BatchStage.Review;
-        cycle.Queue.BatchCheckpoint=null;
-        SaveConfiguration();
         FinishWorkshopBatch(cycle.Queue);
     }
 
@@ -140,6 +171,7 @@ public sealed partial class Plugin
         if(workshopSplit is not {} run || !ReferenceEquals(run.Queue,q))return false;
         run.WaveLimit=run.TurnLimit=int.MaxValue;
         run.Gathered=false;
+        run.BeforeGather=[];
         if(run.Returning){
             run.Returning=false;
             if(!run.Automatic){workshopSplit=null;return true;}

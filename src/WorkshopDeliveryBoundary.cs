@@ -51,13 +51,23 @@ internal sealed class WorkshopDeliveryBoundary
         // Rebuild from the saved receipts. A label alone is not proof of an
         // FC assignment, and compressed rows still count as individual copies.
         int kits=Math.Max(1,WorkshopPartPlan.GroupLength(q.Items,0)/4);
-        var plan=WorkshopGroupedPlan.Build(new(){Items=q.Items,UpgradeBatches=q.UpgradeBatches},item,kits);
-        var actual=q.Items.SelectMany(e=>Enumerable.Repeat(e with{Quantity=1},e.Quantity));
-        if(!actual.SequenceEqual(plan.Items) || !plan.Groups.Any(g=>g.End==q.Completed))
+        // A frame discovered missing during a live exchange adds work to
+        // the count, never to the original shipping receipt.
+        var entries=q.Items.SelectMany(e=>Enumerable.Repeat(e with{Quantity=1},e.Quantity)).ToArray();
+        var actual=entries.Where(e=>!e.ExtraFrameOriginal).ToArray();
+        int prepared=entries.Take(q.Completed).Count(e=>!e.ExtraFrameOriginal);
+        var plan=WorkshopGroupedPlan.Build(new(){Items=actual,UpgradeBatches=q.UpgradeBatches},item,kits);
+        foreach(var extra in entries.Where(e=>e.ExtraFrameOriginal)){
+            if(extra.Purpose!=Use.FrameOriginal || !Enumerable.Range(1,20).Any(n=>item((ushort)n)==extra.ItemId &&
+                actual.Any(p=>p.WorkshopGroup==extra.WorkshopGroup && p.Purpose==Use.Upgrade &&
+                    p.ItemId==item((ushort)(n+20)))))
+                throw new InvalidOperationException("Invalid extra frame original in this group.");
+        }
+        if(!actual.SequenceEqual(plan.Items) || !plan.Groups.Any(g=>g.End==prepared))
             throw new InvalidOperationException("Wait for a complete group with unchanged workshop receipts.");
         var result=new WorkshopDeliveryBoundary(q);
         foreach(var group in plan.Groups){
-            if(group.End>q.Completed){
+            if(group.End>prepared){
                 if(group.Fc.Length>0)result.unfinished.Add(group.Fc);
                 continue;
             }

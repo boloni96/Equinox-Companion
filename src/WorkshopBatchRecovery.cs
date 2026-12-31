@@ -16,6 +16,9 @@ public sealed partial class Plugin
         try
         {
             var q=cycle.Queue;
+            // A storage checkpoint owns the per-quality receipts until the
+            // whole load is verified, including while travelling back to it.
+            if(q.BatchCheckpoint is {SplitReturning:true})return;
             if(cycle.Stage==BatchStage.TurnIn &&
                 (workshopReturn==null && !WorkshopBatchCheckpoint.WaitingForTurnIn(q,cycle.End) ||
                  cycle.Remaining.Length!=q.Items.Sum(e=>e.Quantity)-cycle.Start))
@@ -35,6 +38,10 @@ public sealed partial class Plugin
                 if(split.Preparing && cycle.Outputs.Length>0){
                     saved.Outputs=cycle.Outputs;
                     if(cycle.Counts.Length>0)saved.SplitWaveLimit=Math.Min(split.WaveLimit,cycle.Counts.Sum());
+                    if(split.Returning){
+                        saved.SplitReturning=true;
+                        saved.SplitReturnStock=WorkshopMaterialReturn.Snapshot(cycle.MaterialFloors,WorkshopReturnBags());
+                    }
                 }
             }
             saved.MaterialFloors=cycle.MaterialFloors;
@@ -109,6 +116,7 @@ public sealed partial class Plugin
         {
             string title=saved switch
             {
+                {SplitReturning:true}=>"finish storing crafted materials",
                 {Stage:"TurnIn",Left:0}=>"finish storage",
                 {Stage:"TurnIn"}=>$"{q.Completed+1}–{saved.End} · {saved.Left} left",
                 {}=>$"{saved.Start+1}–{saved.End} · {saved.Stage}",
@@ -304,6 +312,8 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Enable Organizer and workshop automation.");
         if(!config.WorkshopDepositParts && (followUp!=WorkshopBatchFollowUp.Stop || q.PendingDeposit!=0))
             throw new InvalidOperationException("Enable finished part storage before resuming.");
+        if(saved is {SplitReturning:true} && !config.WorkshopEntrustLeftovers)
+            throw new InvalidOperationException("Enable leftover storage before resuming the crafted load.");
         if(followUp==WorkshopBatchFollowUp.Artisan && !WorkshopArtisanAvailable())
             throw new InvalidOperationException("Enable Artisan to resume automatic batches.");
         if(artisanPause!=null)
@@ -387,7 +397,13 @@ public sealed partial class Plugin
             // progress and top-up limits still apply to the new run.
             // Artisan may have finished and deleted a split list while the
             // client was away. Store its verified outputs before replanning.
-            if(saved.SplitPreparation && saved.Outputs is {Length:>0} && !turnIn &&
+            if(saved.SplitReturning){
+                // Never fall through to crafting if a receipt is missing.
+                WorkshopMaterialReturn.ResumeDeposits(saved,WorkshopReturnBags());
+                cycle.Lists=Math.Max(1,saved.Lists);
+                cycle.Outputs=saved.Outputs;
+            }
+            else if(saved.SplitPreparation && saved.Outputs is {Length:>0} && !turnIn &&
                 WorkshopBatchPolicy.OutputsPresent(saved.Outputs,RetrievalBagTotals()))
             {
                 cycle.Lists=Math.Max(1,saved.Lists);
@@ -424,7 +440,7 @@ public sealed partial class Plugin
         }
         workshopCycle=cycle;
         config.WorkshopBatchTracked=true;
-        q.BatchCheckpoint=null;
+        q.BatchCheckpoint=saved.SplitReturning?saved:null;
         if(turnIn)
         {
             var future=cycle.Remaining.Skip(cycle.Count).ToArray();

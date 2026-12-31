@@ -154,8 +154,7 @@ public sealed partial class Plugin
         }
         DrawWorkshopHelp(q);
         if(workshopSplit is {} split){
-            ImGui.TextWrapped($"Big split · {split.Group} · "+(split.Gathering?"GatherBuddy":workshopJourney!=null?"Returning to workshop":split.Returning?"Entrusting":
-                split.Preparing?$"Craft batch {split.Waves}":split.Waiting?"Rechecking":"Workshop"));
+            ImGui.TextWrapped(SplitProgress(split));
             if(split.Automatic)ImGui.Checkbox("Pause after this group for delivery",ref split.StopAfter);
         }
         var status=workshopStatus.Length>85?workshopStatus[..82]+"…":workshopStatus;
@@ -168,16 +167,8 @@ public sealed partial class Plugin
         // Full-width buttons need stretch columns. Auto-fit would size each cell from the button that fills it.
         if(ImGui.BeginTable("WorkshopToolbar", 2, ImGuiTableFlags.SizingStretchSame)){
             ImGui.TableNextColumn();
-            if(workshopSplit is {} pendingSplit && workshopCycle==null){
-                if(ImGui.Button("Stop split batches",new Vector2(-1,0))){
-                    try{
-                        if(pendingSplit.Gathering)StopSplitGather();
-                        if(workshopJourney is {SplitReturn:true})StopWorkshop("Workshop return cancelled.");
-                        workshopStatus="Split batches stopped. Queue preserved.";
-                    }
-                    catch(Exception ex){workshopStatus=ex.Message;}
-                    finally{workshopSplit=null;}
-                }
+            if(workshopSplit!=null){
+                if(ImGui.Button("Stop split batches",new Vector2(-1,0)))StopSplitRun();
             }
             else if(workshopCycle!=null){
                 bool turnIn=workshopCycle.Stage==BatchStage.TurnIn;

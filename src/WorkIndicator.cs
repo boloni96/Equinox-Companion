@@ -109,6 +109,10 @@ public sealed partial class Plugin
         if(nativeEventActive)return new("Event quest",questToolsStatus,"",()=>StopNativeEventQuest(IndicatorStopReason));
         if(independentQuestId!=0&&!independentUserPaused)return new("Quest",questToolsStatus,"",()=>StopIndependentQuest(IndicatorStopReason));
         if(bringTrip!=null)return new("Bring character",bringMessage,"",StopIndicatorBring);
+        if(workshopSplit is {} split && Player.IsLoaded && split.Queue.Character==Player.ContentId){
+            string detail=SplitProgress(split)+"\n"+workshopStatus;
+            return new("Workshop",detail,$"{split.Queue.Completed}/{split.Total}",StopSplitRun);
+        }
         if(workshopJourney!=null)return new("Workshop",workshopStatus,IndicatorWalkingCount(),()=>StopWorkshop(IndicatorStopReason));
         if(estateTrip!=null||estateHomeReturn!=null)return new("House travel",estateTravelStatus,IndicatorWalkingCount(),StopIndicatorTravel);
         if(loginMenuReturn.Active||titleLoginProbe.Active||assignedLogin!=null||characterSwitchTarget!=null&&DateTimeOffset.UtcNow<characterSwitchUntil)

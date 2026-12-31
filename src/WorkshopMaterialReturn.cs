@@ -14,6 +14,56 @@ internal static class WorkshopMaterialReturn
         return map;
     }
 
+    // Save only quantities. On retry the Organizer chooses live slots again.
+    internal static WorkshopMaterialFloor[] Snapshot(WorkshopMaterialFloor[] floors,ChestStack[] bags)
+    {
+        var counts=bags.Where(s=>s.Item!=0).GroupBy(s=>(s.Item,s.Hq))
+            .ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
+        return Index(floors).Keys.Select(id=>new WorkshopMaterialFloor(id,
+            counts.GetValueOrDefault((id,false)),counts.GetValueOrDefault((id,true)))).ToArray();
+    }
+
+    // Organizer reports a cumulative count for this one quality pass. Always
+    // start at the pass baseline so repeated ticks cannot credit a move twice.
+    internal static WorkshopMaterialFloor[] Receipts(WorkshopMaterialFloor[] before,bool high,
+        IReadOnlyDictionary<uint,int> requested,IReadOnlyDictionary<uint,int> confirmed)
+    {
+        var totals=Index(before);
+        foreach(var (id,n) in confirmed){
+            if(id==0 || n<=0 || n>requested.GetValueOrDefault(id))
+                throw new InvalidOperationException("Unexpected workshop deposit receipt. Check the last transfer.");
+            var prior=totals.GetValueOrDefault(id)??new WorkshopMaterialFloor(id,0,0);
+            totals[id]=high?prior with{Hq=checked(prior.Hq+n)}:prior with{Nq=checked(prior.Nq+n)};
+        }
+        return totals.Values.ToArray();
+    }
+
+    internal static Dictionary<uint,int> ResumeDeposits(WorkshopBatchCheckpoint saved,ChestStack[] bags)
+    {
+        if(!saved.SplitReturning || !saved.SplitPreparation || saved.Stage!="Review" ||
+            saved.FollowUp!=WorkshopBatchFollowUp.Artisan || saved.Outputs is not {Length:>0} ||
+            saved.MaterialFloors is not {Length:>0} || saved.SplitReturnStock is not {Length:>0} ||
+            saved.SplitDeposited==null)
+            throw new InvalidOperationException("Incomplete workshop storage record. Review this load.");
+        var floors=Index(saved.MaterialFloors);
+        var start=Index(saved.SplitReturnStock);
+        var moved=Index(saved.SplitDeposited);
+        if(start.Count!=floors.Count || moved.Keys.Any(id=>!floors.ContainsKey(id)) ||
+            saved.Outputs.Any(e=>e.Quantity<=0 || !start.TryGetValue(e.ItemId,out var stock) ||
+                (long)stock.Nq+stock.Hq<e.Quantity))
+            throw new InvalidOperationException("The original workshop outputs could not be verified.");
+        foreach(var live in Snapshot(saved.MaterialFloors,bags)){
+            var floor=floors[live.Item];
+            var receipt=moved.GetValueOrDefault(live.Item);
+            int nq=receipt?.Nq??0,hq=receipt?.Hq??0;
+            if(!start.TryGetValue(live.Item,out var first) ||
+                first.Nq-nq!=live.Nq || first.Hq-hq!=live.Hq ||
+                nq>0 && live.Nq<floor.Nq || hq>0 && live.Hq<floor.Hq)
+                throw new InvalidOperationException("Bags differ from confirmed workshop deposits. Verify the last transfer before resuming.");
+        }
+        return moved.ToDictionary(p=>p.Key,p=>checked(p.Value.Nq+p.Value.Hq));
+    }
+
     internal static WorkshopMaterialFloor[] Reserve(WorkshopMaterialFloor[] prior,ChestStack[] bags,
         WorkshopAmounts amounts,bool turnIn)
     {

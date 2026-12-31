@@ -170,7 +170,8 @@ internal static class WorkshopFrames
                 if(at>=0){pending.RemoveAt(at);available--;}
                 if(!grouped&&at<0)break;
                 if(!grouped)continue;
-                var moved=source with{Quantity=1,Purpose=WorkshopPurpose.FrameOriginal,WorkshopGroup=group};
+                var moved=source with{Quantity=1,Purpose=WorkshopPurpose.FrameOriginal,WorkshopGroup=group,
+                    ExtraFrameOriginal=at<0 || source.ExtraFrameOriginal};
                 if(originals.Count>0&&(originals[^1] with{Quantity=1})==moved)
                     originals[^1]=originals[^1] with{Quantity=originals[^1].Quantity+1};
                 else originals.Add(moved);

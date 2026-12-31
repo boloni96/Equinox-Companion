@@ -61,7 +61,8 @@ public sealed partial class Plugin
         if(now-session.StoppedAt<TimeSpan.FromSeconds(2))return false;
         ObserveGathering(now,true);
         var busy=Pi.GetIpcSubscriber<bool>(GatherBuddyIpc+"Automation.IsBusy");
-        if(gatherHandoff.Holding || busy.HasFunction && busy.InvokeFunc() || !FleetBagsLoaded() || StorageOperationsPending())
+        if(gatherHandoff.Signals!=GatheringSignals.None || busy.HasFunction && busy.InvokeFunc() ||
+            !FleetBagsLoaded() || StorageOperationsPending())
             return false;
         var count=GatherEstimateReader.LiveCounter(runtime.Assembly.GetType("GatherBuddy.AutoGather.Extensions.GatherableExtensions"));
         if(count==null){
@@ -71,6 +72,13 @@ public sealed partial class Plugin
         }
         bool complete=goals.Length>0 && goals.All(row=>count(row)>=row.Goal);
         if(AutoGatherEnabled())return false;
+        // A completed list can close the gathering window before consuming
+        // every swing. Never interrupt a live node or infer completion from idle.
+        if(complete && gatherHandoff.Holding){
+            if(now-session.StoppedAt>=TimeSpan.FromSeconds(5) && gatherHandoff.Owner==session.Owner)
+                gatherHandoff.FullInventoryStop(now);
+            return false;
+        }
         session.Run.DisableGenerated(SplitGatherManager(runtime));
         splitGatherSession=null;
         if(!complete)throw new InvalidOperationException("GatherBuddy stopped before the group targets were met. Check inventory space and remaining materials.");
@@ -83,11 +91,8 @@ public sealed partial class Plugin
         splitGatherSession=null;
         if(session==null)return;
         try{
-            if(!Player.IsLoaded || Player.ContentId!=session.Owner || !GatherBuddyLoaded() ||
-                GatherRuntime() is not {} runtime || TemporaryGatheringWork()!=null)
-                throw new InvalidOperationException("The original character or gathering task is unavailable.");
-            var manager=SplitGatherManager(runtime);
-            session.Run.Verify(manager);
+            // Cancel our pending handoff even if the fleet has switched
+            // characters. Mutating a list still requires its verified owner.
             if(gatherStorageTrip?.Owner==session.Owner)StopGatherStorage("Workshop gathering stopped.");
             if(config.FleetGatherResumeCharacter==session.Owner){
                 config.FleetGatherResumeCharacter=0;
@@ -95,6 +100,11 @@ public sealed partial class Plugin
                 gatherHandoff.Released();
                 SaveConfiguration();
             }
+            if(!Player.IsLoaded || Player.ContentId!=session.Owner || !GatherBuddyLoaded() ||
+                GatherRuntime() is not {} runtime || TemporaryGatheringWork()!=null)
+                throw new InvalidOperationException("The original character or gathering task is unavailable.");
+            var manager=SplitGatherManager(runtime);
+            session.Run.Verify(manager);
             if(AutoGatherEnabled())EnableAutoGather(false);
             if(AutoGatherEnabled())throw new InvalidOperationException("GatherBuddy has not confirmed its pause.");
             session.Run.DisableGenerated(SplitGatherManager(runtime));

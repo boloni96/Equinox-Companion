@@ -11,6 +11,68 @@ internal static partial class SubmarineJobOptimizer
     private sealed record LevelOption(Score Build,int Crafts,ulong SharedNormal,ulong UniqueModified,
         bool NeedsPartner,int Moves);
 
+    // A different unlock route can make a new bridge look faster even after
+    // delivery. Compare actual inventory first when two leveling kits exist.
+    // Fitted components count toward supply, never as permission to refit early.
+    private sealed record StockLevel(Score Score,ulong Unique,int Goal,int Changes);
+    private static WorkshopPair[]? OwnedWorkshop(Request[] jobs,int[] stock,WorkshopPair[] normal)
+    {
+        var farm=P.GilKit();
+        var pool=stock.ToArray();
+        foreach(var q in jobs)
+            foreach(var id in q.Gil.Parts.Concat(q.Level.Parts))pool[id]++;
+        foreach(var id in farm)if((pool[id]-=2)<0)return null;
+        // Both standard leveling options qualify, including their modified
+        // equivalents. Starter sets alone must not hide a real upgrade order.
+        var shortRange=SubmarineLevelKits.ReuseBridge();
+        var longRange=SubmarineLevelKits.Balanced();
+        int Available(int id)=>pool[id]+pool[id+20];
+        for(int i=0;i<4;i++)
+            if(Available(shortRange[i])+(shortRange[i]==longRange[i]?0:Available(longRange[i]))<2)return null;
+
+        StockLevel[] Options(Request q)
+        {
+            var sets=new List<Kit>();
+            var parts=new ushort[4];
+            void Visit(int slot)
+            {
+                if(slot==4){
+                    if(parts.SequenceEqual(farm) || Stats(q.Data,q.Gil.Rank,parts)==null)return;
+                    if(Stats(q.Data,q.Level.Rank,parts.ToArray()) is {Range:>0} kit)sets.Add(kit);
+                    return;
+                }
+                for(ushort id=X.Shark(slot);id<=40;id+=4){
+                    if(pool[id]<1)continue;
+                    parts[slot]=id;
+                    Visit(slot+1);
+                }
+            }
+            Visit(0);
+            var goals=q.Data.Sites.Where(s=>s.Goal>0).ToDictionary(s=>s.Id,s=>s.Goal);
+            // Only singly held parts can conflict across the two levelers.
+            // Retain the best score per conflict mask before matching pairs.
+            return Train(q,sets).Select(s=>new StockLevel(s,
+                s.Parts.Where(id=>pool[id]==1).Aggregate(0UL,(mask,id)=>mask|(1UL<<id)),
+                goals.GetValueOrDefault(s.Goal),P.Upgrades(q.Level.Parts,s.Parts).Count()))
+                .GroupBy(o=>o.Unique).Select(g=>g.OrderByDescending(o=>o.Goal)
+                    .ThenByDescending(o=>o.Score.Daily).ThenBy(o=>o.Changes).ThenBy(o=>o.Score.Seconds).First()).ToArray();
+        }
+        var left=Options(jobs[0]);
+        var right=Options(jobs[1]);
+        StockLevel? first=null,second=null;
+        foreach(var a in left)foreach(var b in right){
+            if((a.Unique&b.Unique)!=0)continue;
+            if(first!=null && second!=null){
+                int goal=(a.Goal+b.Goal).CompareTo(first.Goal+second.Goal);
+                int rate=(a.Score.Daily+b.Score.Daily).CompareTo(first.Score.Daily+second.Score.Daily);
+                if(goal<0 || goal==0 && (rate<0 || rate==0 && a.Changes+b.Changes>=first.Changes+second.Changes))continue;
+            }
+            first=a;second=b;
+        }
+        if(first==null || second==null)return null;
+        return [normal[0] with{Leveler=first.Score},normal[1] with{Leveler=second.Score}];
+    }
+
     internal static WorkshopPair[] WorkshopFleet(Request[] jobs,int[]? stock=null)
     {
         if(jobs.Length!=2 || !jobs.SelectMany(q=>new[]{q.Gil.Slot,q.Level.Slot}).Order()
@@ -18,6 +80,7 @@ internal static partial class SubmarineJobOptimizer
             throw new InvalidOperationException("Refresh all four 2+2 submarine builds.");
         var normal=jobs.Select(Workshop).ToArray();
         if(normal.Any(p=>p.Leveler==null))return normal;
+        if(stock is {Length:>=41} && OwnedWorkshop(jobs,stock,normal) is {} available)return available;
         var farm=P.GilKit();
         var loose=new int[41];
         foreach(var q in jobs)

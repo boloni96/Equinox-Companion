@@ -125,6 +125,9 @@ public sealed class WorkshopBatchCheckpoint
     public bool VerifyFrames {get;set;}
     public bool SplitRun {get;set;}
     public bool SplitPreparation {get;set;}
+    public bool SplitReturning {get;set;}
+    public WorkshopMaterialFloor[] SplitReturnStock {get;set;}=[];
+    public WorkshopMaterialFloor[] SplitDeposited {get;set;}=[];
     public bool SplitStopAfter {get;set;}
     public int SplitWaveLimit {get;set;}=int.MaxValue;
     public int SplitTurnLimit {get;set;}=int.MaxValue;
@@ -163,6 +166,7 @@ public sealed class WorkshopBatchCheckpoint
         House==queue.House && Queue==queue.Name && Completed==queue.Completed && FrameBases==queue.FrameBases &&
         Automatic==queue.AutoFrames && Quick==queue.QuickSynthesisAll && Items.SequenceEqual(queue.Items) &&
         Quality is >=0 and <=2 && Reserve is >=0 and <=30 && Start>=0 && Enum.IsDefined(FollowUp) &&
+        (!SplitReturning || SplitPreparation && Stage=="Review" && ListId==0) &&
         (End>Start || End==Start && Stage=="TurnIn" && FollowUp==WorkshopBatchFollowUp.Stop && queue.PendingCollection==0 && queue.ReadyToCollect==0) &&
         Completed>=Start && Completed<=End && End<=Items.Sum(e=>e.Quantity) &&
         (Stage=="TurnIn" || FollowUp==WorkshopBatchFollowUp.Artisan && Completed==Start && Stage is "Crafting" or "Review" or "Travel" or "Storage");

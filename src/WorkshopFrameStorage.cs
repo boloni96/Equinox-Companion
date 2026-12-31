@@ -123,6 +123,21 @@ public sealed partial class Plugin
         ReleaseWorkshopRun("Rechecking materials for frame originals");
         ResetWorkshopMaterialPreviews();
         workshopView=2;
+        if(workshopSplit is {Automatic:true} split && ReferenceEquals(split.Queue,queue)){
+            var next=WorkshopBatchPolicy.Window(queue,WeeklyItem,null);
+            if(next.Current!=WorkshopChapter.Originals || next.Length<queue.FrameBases ||
+                next.Remaining.Take(queue.FrameBases).Any(p=>p.Purpose!=WorkshopPurpose.FrameOriginal ||
+                    p.WorkshopGroup!=split.Group))
+                throw new InvalidOperationException("The new originals do not match this group. Check the schedule.");
+            split.Source=queue.Items;split.Done=queue.Completed;split.Coverage=coverage;
+            split.Total=queue.Items.Sum(e=>e.Quantity);
+            split.WaveLimit=int.MaxValue;split.TurnLimit=queue.FrameBases;
+            split.PriorCrafts=long.MaxValue;split.Gathered=split.Preparing=false;
+            split.BeforeGather=[];
+            split.Waiting=true;split.Ready=DateTimeOffset.UtcNow.AddSeconds(2);
+            workshopStatus=$"Added {queue.FrameBases} frame originals · checking the next load";
+            return;
+        }
         var batch=ReadWorkshopBatch(queue.FrameBases);
         if(batch.Window.Current!=WorkshopChapter.Originals || batch.Count>queue.FrameBases ||
             batch.Window.Remaining.Take(batch.Count).Any(e=>e.Purpose!=WorkshopPurpose.FrameOriginal))

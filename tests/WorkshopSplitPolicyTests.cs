@@ -107,12 +107,12 @@ internal static class WorkshopSplitPolicyTests
         Check(wave.Materials.Plan.Steps is [{Crafts:3174}] &&
             Count(WorkshopGatherList.WithBuffer(wave.Materials.Plan,5).Missing,shard)==9999 &&
             Count(wave.Materials.Plan.Missing,shard)==9522,"only one buffered shard load exported out of 120,000");
-        var stocked=Batch.Prepare([new(gear,"Gear",40000,1)],0,new(){{shard,9999}},[],[],crystals,true);
-        var pinned=Split.Fit(window,stocked,crystals,new(){{shard,9999}},CrystalSpace,3174,5);
+        var stocked=Batch.Prepare([new(gear,"Gear",40000,1)],0,new Dictionary<uint,int>{{shard,9999}},[],[],crystals,true);
+        var pinned=Split.Fit(window,stocked,crystals,new Dictionary<uint,int>{{shard,9999}},CrystalSpace,3174,5);
         Check(pinned.Materials.Plan.Steps is [{Crafts:3174}] && pinned.Materials.Plan.Missing.Length==0 &&
             WorkshopGatherList.WithBuffer(pinned.Materials.Plan,5).Missing.Length==0,
             "gathering cannot expand the loaded prefix or add another buffer");
-        Check(Split.Fit(window,stocked,crystals,new(){{shard,9999}},CrystalSpace,10,5).Materials.Plan.Steps is [{Crafts:10}],
+        Check(Split.Fit(window,stocked,crystals,new Dictionary<uint,int>{{shard,9999}},CrystalSpace,10,5).Materials.Plan.Steps is [{Crafts:10}],
             "more space after withdrawal does not extend the scheduled recipe list");
         Check(Row(blocked,bar).Available==2 && Count(WorkshopGatherList.WithBuffer(blocked.Plan,5).Missing,bar)==2,
             "buffer cannot consume the four normal turn-ins");

@@ -64,6 +64,8 @@ public sealed partial class Plugin
         var cycle=new WorkshopCycle(q,q.Completed,checked(q.Completed+b.Count),b.Window.Remaining,
             Player.CurrentWorld.RowId,FrameCompany(),workshopWithdrawQuality)
             {ReusedBell=atBell,FrameCoverage=frameCoverage??[]};
+        if(workshopSplit is {} split && ReferenceEquals(q,split.Queue))
+            cycle.MaterialFloors=split.BeforeGather;
         TrackWorkshopMaterials(cycle,b.Materials,false);
         if(WorkshopHouse().Length==0)
         {

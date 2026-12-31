@@ -59,6 +59,13 @@ internal static class WorkshopDeliveryBoundaryTests
             "only completed FC receipts");
         Check(finished.Limit("a",cargo) is [{ItemId:24351,Quantity:1}],"no frame materials or duplicate parts");
         Check(q.Items.SequenceEqual(before) && q.Completed==10 && q.UpgradeBatches.Length==1,"keep all receipts");
+        q.Items=[..before[..9],before[8] with{ExtraFrameOriginal=true},..before[9..]];
+        q.Completed=11;
+        var replanned=B.Read(q,Item);
+        Check(replanned.Allows("a") && !replanned.Allows("b") &&
+            replanned.Limit("a",cargo) is [{ItemId:24351,Quantity:1}],"a recovered frame counts as work only");
+        q.Items[9]=q.Items[9] with{Purpose=Use.Upgrade};Block("an upgrade disguised as a frame");
+        q.Items=before;
         q.Completed=12;
         Check(!B.Split(q) && !finished.Matches(q),"standard delivery after last group");
         Console.WriteLine($"Workshop delivery boundaries · {checks} checks passed");

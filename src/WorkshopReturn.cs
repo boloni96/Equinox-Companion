@@ -6,7 +6,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     // Stay in the finished batch until the last deposit and both quality
-    // passes are confirmed. A saved checkpoint holds floors, never moves.
+    // passes are confirmed. Save per-quality receipts, never slot commands.
     private sealed class WorkshopReturn(WorkshopCycle cycle,HashSet<uint> excluded,DateTimeOffset now)
     {
         internal readonly WorkshopCycle Cycle=cycle;
@@ -18,6 +18,9 @@ public sealed partial class Plugin
         internal RetrieverPort? Port;
         internal Dictionary<uint,int> Requested=[];
         internal readonly Dictionary<uint,int> Confirmed=[];
+        internal WorkshopBatchCheckpoint? Saved;
+        internal WorkshopMaterialFloor[] BeforePass=[];
+        internal int PassReceipts;
     }
 
     private WorkshopReturn? workshopReturn;
@@ -54,21 +57,42 @@ public sealed partial class Plugin
             return;
         }
         if(!WorkshopBatchStored(q))throw new InvalidOperationException("Verify the last part before returning materials.");
-        // A recovered list is now verified and consumed. A normal storage
-        // finish must never restore its pre-craft checkpoint on StopWorkshop.
-        if(workshopSplit is {Returning:true})cycle.Recovery=null;
         var excluded=Enumerable.Range(1,40).Select(i=>WeeklyItem((ushort)i)).ToHashSet();
         excluded.Add(SubmarineKits.Credit);
         excluded.UnionWith(q.Items.Select(e=>e.ItemId));
-        workshopReturn=new(cycle,excluded,DateTimeOffset.UtcNow);
+        var job=new WorkshopReturn(cycle,excluded,DateTimeOffset.UtcNow);
+        if(workshopSplit is {Returning:true}){
+            RememberWorkshopBatch();
+            if(q.BatchCheckpoint is not {SplitReturning:true} saved)
+                throw new InvalidOperationException("Could not save the workshop storage record. Check this load.");
+            job.Saved=saved;
+            foreach(var (id,n) in WorkshopMaterialReturn.ResumeDeposits(saved,WorkshopReturnBags()))
+                job.Confirmed.Add(id,n);
+            // From here on, only verified deposits can complete this load.
+            cycle.Recovery=null;
+        }
+        workshopReturn=job;
         workshopStatus="Checking unused materials after storing the batch";
         if(workshopSplit is not {Returning:true})RememberWorkshopBatch();
+    }
+
+    private void SaveWorkshopDeposits(WorkshopReturn job)
+    {
+        if(job.Saved is not {} saved || job.Port==null || job.Port!=organizePort ||
+            !ReferenceEquals(job.Cycle.Queue.BatchCheckpoint,saved) || organizerEntrusted.Count==0)return;
+        int count=organizerEntrusted.Values.Sum();
+        if(count==job.PassReceipts)return;
+        saved.SplitDeposited=WorkshopMaterialReturn.Receipts(job.BeforePass,job.Pass==1,job.Requested,organizerEntrusted);
+        job.PassReceipts=count;
+        SaveConfiguration();
     }
 
     private void CancelWorkshopReturn(string reason)
     {
         var job=workshopReturn;
         if(job==null)return;
+        try{SaveWorkshopDeposits(job);}
+        catch(Exception e){Log.Warning("Check the interrupted workshop deposit · "+e.Message);}
         workshopReturn=null;
         if(job.Port!=null && job.Port==organizePort && organizeRunning)StopOrganize(reason);
         if((job.Opened || job.Attempts>0) && Player.IsLoaded && Player.ContentId==job.Cycle.Character &&
@@ -80,6 +104,7 @@ public sealed partial class Plugin
     {
         var cycle=job.Cycle;
         var q=cycle.Queue;
+        SaveWorkshopDeposits(job);
         if(now>job.Until)throw new InvalidOperationException("Returning batch materials timed out. Check storage before resuming.");
         if(!config.EnableWorkshop || !config.EnableRetriever || !config.WorkshopEntrustLeftovers ||
             !config.WorkshopDepositParts || !Player.IsLoaded || Player.ContentId!=cycle.Character ||
@@ -137,6 +162,7 @@ public sealed partial class Plugin
             return;
         }
         var slots=WorkshopReturnBags();
+        if(job.Saved is {} saved)WorkshopMaterialReturn.ResumeDeposits(saved,slots);
         while(job.Pass<2)
         {
             bool high=job.Pass==1;
@@ -181,6 +207,8 @@ public sealed partial class Plugin
                 throw new InvalidOperationException(retrievalError.Length>0?retrievalError:"Retainer storage could not start.");
             job.Port=organizePort;
             job.Requested=amounts;
+            job.BeforePass=job.Saved?.SplitDeposited??[];
+            job.PassReceipts=0;
             job.Until=now.AddMinutes(20);
             return;
         }
@@ -197,6 +225,12 @@ public sealed partial class Plugin
         if(workshopSplit is {Returning:true} && (job.Left!=0 ||
             !WorkshopMaterialReturn.OutputsStored(cycle.MaterialFloors,cycle.Outputs,slots,job.Confirmed)))
             throw new InvalidOperationException("Storage did not accept the whole batch. Check assignments and space, then refresh.");
+        if(job.Saved!=null){
+            if(!ReferenceEquals(q.BatchCheckpoint,job.Saved))
+                throw new InvalidOperationException("The workshop storage record changed. Verify the last load.");
+            q.BatchCheckpoint=null;
+            SaveConfiguration();
+        }
         workshopReturn=null;
         try
         {

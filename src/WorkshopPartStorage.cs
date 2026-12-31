@@ -57,7 +57,8 @@ public sealed partial class Plugin
         }
         if(holder==WorkshopFrames.Chest){
             liveChestRecords[(Player.ContentId,j.Company,j.World,slots[0].Container)]=(now,slots.Where(s=>s.Item!=0 && s.Quantity>0)
-                .Select(s=>new StorageStack(s.Item,s.Quantity,s.Hq,SearchItemName(s.Item))).ToArray());
+                .Select(s=>new StorageStack(s.Item,s.Quantity,s.Hq,SearchItemName(s.Item),
+                    [new StoragePosition(s.Slot+1,s.Quantity,!s.CanDeposit,s.CanDeposit)],!s.CanDeposit,s.CanDeposit)).ToArray());
         }
         if(work.Done)return true;
         var tradable=bags.Where(s=>s.Item==0 || s.CanDeposit && !s.Hq).ToArray();
