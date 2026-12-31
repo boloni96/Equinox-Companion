@@ -17,6 +17,7 @@ public sealed partial class Plugin
         internal bool RelaySuggested;
         internal bool Estate=estate;
         internal KitShipment? Pending;
+        internal PickupView? Pickup;
     }
     private SpareDelivery? spareDraft;
 
@@ -64,6 +65,11 @@ public sealed partial class Plugin
                 foreach(var line in load.Breakdown)ImGui.TextWrapped(line);
                 ImGui.TreePop();
             }
+            if(load.KeepChest.Count>0 && ImGui.TreeNode($"{load.KeepChest.Values.Sum()} reserved in your FC chest for local refits")){
+                foreach(var part in load.KeepChest)
+                    DrawItemLine(part.Key,$"{part.Value} × {SearchItemName(part.Key)}");
+                ImGui.TreePop();
+            }
             if(load.Notes.Length>0 && ImGui.TreeNode($"Local, covered or changed · {load.Notes.Length}")){
                 foreach(var note in load.Notes)ImGui.TextWrapped(note);
                 ImGui.TreePop();
@@ -89,19 +95,21 @@ public sealed partial class Plugin
         var groups=rows.GroupBy(r=>r.Member.Account)
             .OrderBy(g=>g.First().Member.SameService(source))
             .ThenByDescending(g=>g.First().Member.SamePerson(source)).ToArray();
-        if(!groups.Any(g=>g.Key==draft.Account)){draft.Account=groups.First().Key;draft.Relay="";draft.RelaySuggested=false;}
-        if(DrawReceivingAccount(groups.Select(g=>(g.Key,g.First().Member.AccountLabel+$" · {g.Count()} FCs")).ToArray(),
+        var choices=D.AccountRoutes(source,groups.Select(g=>(g.First().Member,g.Select(r=>r.Fc).Distinct().Count())).ToArray());
+        if(!choices.Any(c=>c.Key==draft.Account)){draft.Account=choices[0].Key;draft.Relay="";draft.RelaySuggested=false;}
+        if(DrawReceivingAccount(choices.Select(c=>(c.Key,c.Label)).ToArray(),
             ref draft.Account)){draft.Relay="";draft.RelaySuggested=false;deliveryNotice="";}
-        var current=groups.Single(g=>g.Key==draft.Account).ToArray();
-        bool same=current[0].Member.SameService(source);
-        var back=same?current:rows.Where(r=>r.Member.Account==source.Account).ToArray();
+        var selectedRoute=choices.Single(c=>c.Key==draft.Account);
+        bool same=selectedRoute.Outbound.Length==0;
+        var outward=rows.Where(r=>r.Member.Account==selectedRoute.Outbound).ToArray();
+        var back=rows.Where(r=>r.Member.Account==selectedRoute.Returning).ToArray();
         var remaining=back.Where(r=>r.Goal.Any(i=>(RoundOnHand(r.Member.Id,new(i.ItemId,i.Hq))??0)<i.Quantity)).ToArray();
-        bool requireRelay=same || draft.Upgrade!=null && remaining.Length>0;
+        bool requireRelay=remaining.Length>0;
         ImGui.TextWrapped($"Carrier · {source.Label} · Top up to the listed bag quantities.");
         ImGui.Checkbox("Skip floaters without FC estate teleport",ref draft.Estate);
         D.Contact? relay=null;
         if(remaining.Length>0){
-            var options=contacts.Where(c=>c.Synced && !c.SameService(source) && (same || c.Account==draft.Account) &&
+            var options=contacts.Where(c=>c.Synced && !c.SameService(source) && (same || c.Account==selectedRoute.Outbound) &&
                 ulong.TryParse(c.Character.ContentId,out var owner) && !HasSpareTransfer(owner)).ToArray();
             if(!draft.RelaySuggested && draft.Upgrade!=null){
                 draft.RelaySuggested=true;
@@ -114,15 +122,21 @@ public sealed partial class Plugin
             draft.Relay="";draft.RelaySuggested=false;
             if(same){ImGui.TextWrapped("All selected operators on this account are stocked.");return;}
         }
-        PartStop[] outward=same?[]:current;
-        PartStop[] returning=requireRelay || relay!=null?back:[];
+        PartStop[] returning=requireRelay?back:[];
+        if(returning.Length==0 && outward.All(r=>r.Goal.All(i=>
+            (RoundOnHand(r.Member.Id,new(i.ItemId,i.Hq))??0)>=i.Quantity))){
+            ImGui.TextWrapped("All selected recipients already have their requested parts.");
+            return;
+        }
+        if(relay!=null && outward.Length>0)
+            ImGui.TextWrapped($"One run · {source.Character.Name} delivers to {outward[0].Member.AccountLabel}, then hands the return cargo to {relay.Character.Name} for {source.AccountLabel}.");
         if(requireRelay && relay==null)ImGui.TextWrapped("Choose the second carrier for "+string.Join(", ",remaining.Select(r=>r.Member.Label))+
             (draft.Upgrade!=null?" or uncheck their FCs in Choose FCs.":"."));
         if(!same && back.Length>0 && remaining.Length==0)ImGui.TextWrapped("Your account's operators are already stocked.");
         var shown=outward.Concat(returning).ToArray();
-        int outside=rows.Length-shown.Length-(remaining.Length==0?back.Length:0);
-        if(outside>0 && ImGui.TreeNode($"{outside} operators outside this route · separate receiving accounts")){
-            foreach(var group in groups.Where(g=>g.Key!=draft.Account && g.Key!=source.Account)){
+        int outside=rows.Length-outward.Length-back.Length;
+        if(outside>0 && ImGui.TreeNode($"{outside} operators outside this selection")){
+            foreach(var group in groups.Where(g=>g.Key!=selectedRoute.Outbound && g.Key!=selectedRoute.Returning)){
                 ImGui.TextWrapped($"{group.First().Member.AccountLabel} · {group.Count()} operators");
                 foreach(var row in group)ImGui.TextWrapped($"  {row.Company} · {row.Member.Label}");
             }
@@ -130,8 +144,8 @@ public sealed partial class Plugin
         }
         foreach(var row in shown){
             var slots=row.Slots.Length==0?"":" · slots "+string.Join(", ",row.Slots);
-            DrawDeliveryLine(DeliverySummary($"{row.Member.Label} · {row.Company}"+slots+(row.Preview?$" · R{P.Start} estimate":row.Verified?"":" · verify")+
-                (returning.Contains(row)?" · return":""),row.Goal));
+            DrawDeliveryLine(DeliverySummary($"{row.Member.Label} · {row.Company}"+slots+(row.Preview?$" · R{P.Start} plan · can deliver now":row.Verified?"":" · verify")+
+                $" · {row.Member.AccountLabel}"+(returning.Contains(row)?" · return":""),row.Goal));
         }
         if((requireRelay || draft.Relay!="") && relay==null)return;
         if(WorkshopCargoBlocked()){
@@ -181,13 +195,15 @@ public sealed partial class Plugin
                 for(int i=0;i<stopsOut.Length;i++)
                     if(stopsOut[i].Recipient==relay.Id)
                         stopsOut[i]=stopsOut[i] with{Items=stopsOut[i].Items.UnionBy(second,p=>p.ItemId).ToArray()};
-                var stock=WorkshopRouteStock(source.Id,relay.Id);
+                var stock=WorkshopRouteStock(source.Id,preview,relay.Id);
                 var plan=stock.Relay(source.Id,relay.Id,stopsOut,Stops(returning),true,
                     key=>ManualCopies(relay.Id,key),reserve,second);
                 if(preview)DrawDeliverySkips(stock,pickup:true);
                 return plan;
             }
-            DrawRelayLaunch(Route(true),()=>{
+            var route=Route(true);
+            if(route.Stops.Length==0)return;
+            DrawRelayLaunch(route,()=>{
                 Recheck();
                 return Route(false);
             },direct=>draft.Pending=Shipment(direct.Stops));
@@ -195,7 +211,7 @@ public sealed partial class Plugin
         }
         DeliveryRoundStop[] Direct(bool preview)=>AvailableTopUps(source.Id,Stops(outward),reserve,preview,pickup:true);
         var stops=Direct(true);
-        if(stops.Length==0){ImGui.TextWrapped("No deliveries needed or no available stock.");return;}
+        if(stops.Length==0)return;
         DrawDeliveryTotals(stops.Select(s=>(s.Recipient,s.Items,true)),true,reserve);
         ImGui.BeginDisabled(WorkshopUiBusy || fleetRun!=null || !CanOpenKitDelivery);
         bool start=ImGui.Button($"Start carrier · {stops.Length} FCs",new System.Numerics.Vector2(-1,0));

@@ -98,6 +98,63 @@ internal sealed class WorkshopPartPlan
         Enumerable.Range(20000,5).Select(i=>(uint)i).Where(p=>access(p)==3)
             .OrderByDescending(p=>p==19999+Math.Clamp(preference,1,5)).ToArray();
 
+    // Recorded locations are hints for the pickup, never extra bag stock.
+    // A bound component can satisfy a local reservation on its own tab.
+    internal sealed class PickupRecords
+    {
+        private readonly Dictionary<uint,List<string>> locations=[];
+        private readonly Dictionary<uint,int> possible=[];
+
+        private void Add(uint id,string label,int count)
+        {
+            if(!locations.TryGetValue(id,out var notes))locations[id]=notes=[];
+            notes.Add(label);
+            possible[id]=possible.GetValueOrDefault(id)+count;
+        }
+
+        internal void Chest(WeeklySparePlan.Pages pages,string fc,int? mask,int preference,
+            Dictionary<uint,int> protect,DateTimeOffset now)
+        {
+            var kept=new Dictionary<uint,int>(protect);
+            foreach(uint tab in StorageTabs(preference,_=>3)){
+                var page=pages.Latest($"fc:{fc}:{tab}");
+                if(page.Stacks==null)continue;
+                int index=(int)tab-20000;
+                string issue=!WeeklySparePlan.Fresh(page.At,now)?"old record":
+                    mask==null?"check access":(mask.Value&(1<<index))==0?"no withdrawal access":"";
+                foreach(var group in page.Stacks.Where(s=>!s.Hq).GroupBy(s=>s.ItemId)){
+                    uint id=group.Key;
+                    int total=group.Sum(s=>s.Quantity);
+                    string label=$"FC tab {index+1} · {total} recorded";
+                    if(issue.Length!=0){Add(id,label+" · "+issue,0);continue;}
+                    int blocked=group.SelectMany(LocalStoragePolicy.Copies)
+                        .Where(s=>s.Bound==true || s.Tradable==false).Sum(s=>s.Quantity);
+                    int hold=Math.Min(total,kept.GetValueOrDefault(id));
+                    if(hold>0){
+                        kept[id]-=hold;
+                        label+=$" · {hold} kept here";
+                    }
+                    if(blocked>0)label+=$" · {blocked} cannot be traded";
+                    Add(id,label,Math.Max(0,total-Math.Max(hold,blocked)));
+                }
+            }
+        }
+
+        internal void Retainer(uint item,string holder,int count,bool recent)
+        {
+            if(count>0)Add(item,$"{holder} · {count} recorded"+(recent?"":" · check date"),recent?count:0);
+        }
+
+        internal int ToCheck(uint item,int needed)=>Math.Min(needed,possible.GetValueOrDefault(item));
+        internal string Describe(uint item,int needed)
+        {
+            if(!locations.TryGetValue(item,out var records))return "No recorded storage location";
+            int check=ToCheck(item,needed);
+            return string.Join(" · ",records)+(check>0?$" · check {check} on pickup":"")+
+                (needed>check?$" · {needed-check} without a confirmed source":"");
+        }
+    }
+
     // Inactive queues reserve collected parts until the owner clears their
     // receipts. Weekly spares already have character-wide FC reservations.
     internal static Dictionary<uint,int> InactiveReservations(IEnumerable<WorkshopQueueSave> saved,

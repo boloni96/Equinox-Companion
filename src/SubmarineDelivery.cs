@@ -23,6 +23,26 @@ internal static class SubmarineDelivery
     }
 
     internal sealed record Recipient(string Id,string ContentId,string Account,string Service,string World);
+
+    // Journal supports one external service per round. The second carrier
+    // on that service can then deliver to the source account in the same run.
+    internal sealed record AccountRoute(string Key,string Label,string Outbound,string Returning);
+    internal static AccountRoute[] AccountRoutes(Contact source,(Contact Member,int Count)[] accounts)
+    {
+        var result=new List<AccountRoute>();
+        string Label((Contact Member,int Count) a)=>$"{a.Member.AccountLabel} · {a.Count} {(a.Count==1?"FC":"FCs")}";
+        var home=accounts.FirstOrDefault(a=>a.Member.Account==source.Account);
+        if(home.Member!=null)
+            foreach(var other in accounts.Where(a=>!a.Member.SameService(source)))
+                result.Add(new("both:"+other.Member.Account,$"Both accounts · {Label(other)} + {Label(home)}",
+                    other.Member.Account,source.Account));
+        foreach(var a in accounts){
+            string key=a.Member.Account;
+            bool same=a.Member.SameService(source);
+            result.Add(new("only:"+key,Label(a)+(accounts.Length>1?" only":""),same?"":key,same?key:""));
+        }
+        return result.ToArray();
+    }
     internal static Dictionary<(string Fc,int Number),string> ResolveRecipients(
         IReadOnlyDictionary<(string Fc,int Number),Recipient> picks,Contact[] contacts)
     {

@@ -27,6 +27,36 @@ internal sealed record ManualDeliveryList(DeliveryDraftRow[] Rows)
 
 internal readonly record struct DeliveryCopies(int Total, int Tradable);
 
+// Preview evidence only. Capture each gap when it occurs, before another
+// stop consumes a protected copy or the return carrier adds its own stock.
+internal sealed class DeliveryItemEvidence(DeliveryCopies bags,int garden,int keep)
+{
+    internal readonly record struct Gap(string Recipient,int? Held,int Assigned,int Short,int Earlier,int Protected);
+    internal readonly List<Gap> Gaps=[];
+    internal int Relay;
+    internal void Record(string recipient,int? held,int grant,int missing,int available,int pending)
+    {
+        int earlier=Math.Max(0,bags.Tradable-garden-keep)+Relay-available;
+        Gaps.Add(new(recipient,held,grant,missing,earlier,Math.Min(available,pending)));
+    }
+
+    internal string Summary()
+    {
+        var facts=new List<string>{$"{bags.Total} in carrier bags"};
+        if(bags.Total>bags.Tradable)facts.Add($"{bags.Total-bags.Tradable} cannot be traded");
+        if(garden>0)facts.Add($"{garden} reserved for gardening");
+        if(keep>0)facts.Add($"{keep} reserved for the carrier");
+        if(Relay>0)facts.Add($"{Relay} available for return stops on the second carrier");
+        if(Gaps.Count>0){
+            int held=Gaps.Max(g=>g.Protected);
+            if(held>0)facts.Add($"{held} held for saved upgrades");
+            int used=Gaps.Max(g=>g.Earlier+g.Assigned);
+            if(used>0)facts.Add($"{used} allocated on this route");
+        }
+        return string.Join(" · ",facts);
+    }
+}
+
 // Journal only accepts a reduction before either client arms the trade.
 // The receiver checks the same reduced top-up against its own live counts.
 internal static class DeliveryAvailability
@@ -59,6 +89,7 @@ internal sealed class ManualDeliveryStock(
 {
     private readonly Dictionary<TradeItemKey,int> remaining = [];
     internal readonly Dictionary<TradeItemKey,int> Skipped = [];
+    internal Dictionary<TradeItemKey,DeliveryItemEvidence>? Evidence;
     private Dictionary<(string Recipient,TradeItemKey Key),int>? priority;
     private Dictionary<TradeItemKey,int>? pending;
 
@@ -81,7 +112,9 @@ internal sealed class ManualDeliveryStock(
         if (remaining.TryGetValue(key, out var count)) return count;
         if (source(key) is not {} stock) return null;
         var keep = protectedStock?.FirstOrDefault(i => i.ItemId == key.Item && i.Hq == key.Hq)?.Quantity ?? 0;
-        return remaining[key] = Math.Max(0, stock.Tradable - reserve(key.Item) - keep);
+        int garden=reserve(key.Item);
+        Evidence?.Add(key,new(stock,garden,keep));
+        return remaining[key] = Math.Max(0, stock.Tradable - garden - keep);
     }
 
     // Top-ups are bag targets. Charge only the gap, in visit order, once per key.
@@ -96,7 +129,8 @@ internal sealed class ManualDeliveryStock(
                     items.Add(item);
                     continue;
                 }
-                int held = topUp ? onHand(stop.Recipient, key) ?? 0 : 0;
+                int? observed = topUp ? onHand(stop.Recipient, key) : 0;
+                int held = observed ?? 0;
                 int need = Math.Max(0, item.Quantity - held);
                 int keep=0;
                 if(priority!=null && pending!=null){
@@ -108,6 +142,7 @@ internal sealed class ManualDeliveryStock(
                 if (grant == need) items.Add(item);
                 else {
                     Skipped[key] = checked(Skipped.GetValueOrDefault(key) + need - grant);
+                    Evidence?[key].Record(stop.Recipient,observed,grant,need-grant,available,keep);
                     // Preserve the Alt's personal copies even when the Main has
                     // nothing to add. They cannot fund the return deliveries.
                     if (grant > 0 || (held > 0 && stop.Recipient == second))
@@ -136,7 +171,9 @@ internal sealed class ManualDeliveryStock(
             foreach (var key in returning.SelectMany(s => s.Items).Select(i => new TradeItemKey(i.ItemId,i.Hq)).Distinct()) {
                 if (Available(key, sourceReserve) is not int left || secondStock(key) is not {} other) continue;
                 int keep = personal.FirstOrDefault(i => i.ItemId == key.Item && i.Hq == key.Hq)?.Quantity ?? 0;
-                remaining[key] = checked(left + Math.Max(0, other.Tradable - keep));
+                int extra=Math.Max(0,other.Tradable-keep);
+                if(Evidence!=null)Evidence[key].Relay=extra;
+                remaining[key] = checked(left + extra);
             }
         }
         var back = Allocate(returning, topUp, protectedStock: sourceReserve);

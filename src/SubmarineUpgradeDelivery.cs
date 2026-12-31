@@ -17,6 +17,7 @@ public sealed partial class Plugin
     {
         internal PartStop[] Prepared=[];
         internal Dictionary<uint,int> KeepChest=[];
+        internal W.Pages? PickupPages;
         internal string[] Breakdown=[];
         internal int SavedSubs;
     }
@@ -75,7 +76,6 @@ public sealed partial class Plugin
                     throw new InvalidOperationException(company+" · "+reason+" before using carrier stock.");
                 notes.Add(company+" · skipped · "+reason);continue;
             }
-            if(refits.Count>0)notes.Add(company+" · recalculated from current equipment · "+string.Join(", ",refits));
             bool redirected=record!=null && !string.IsNullOrEmpty(record.Recipient) && op.Id!=record.Recipient;
             if(redirected)notes.Add($"{company} · {op.Label} · {op.AccountLabel} · saved operator {record!.Operator}");
             var rights=DisplayFleetAccess(op.Character);
@@ -97,6 +97,8 @@ public sealed partial class Plugin
             if(fc==source.FcId)
                 foreach(var i in covered)keepChest[i.ItemId]=i.Quantity;
             int count=goal.Sum(i=>i.Quantity);
+            if(refits.Count>0 && count>0)
+                notes.Add($"{company} · {count} parts needed in bags · saved builds kept · equipment changed on "+string.Join(", ",refits));
             breakdown.Add($"{company} · {op.Label} · {currentFits.Length} subs · {covered.Sum(i=>i.Quantity)} in FC chest · {count} bag target");
             foreach(var f in currentFits)
                 breakdown.Add($"  #{f.Slot+1} {f.Name} · {P.Code(f.Fitted)} → {P.Code(f.Target)}");
@@ -138,7 +140,7 @@ public sealed partial class Plugin
             }
         }
         return new(batches,rows.ToArray(),notes.ToArray(),string.Join("/",stamp),combined,preferOwn){
-            Prepared=prepared,KeepChest=keepChest,Breakdown=breakdown.ToArray(),SavedSubs=fitsByFc.Sum(g=>g.Count())};
+            Prepared=prepared,KeepChest=keepChest,PickupPages=pages,Breakdown=breakdown.ToArray(),SavedSubs=fitsByFc.Sum(g=>g.Count())};
     }
 
     private void OpenPreparedDelivery(WorkshopUpgradeBatch[] batches,bool combined=false)

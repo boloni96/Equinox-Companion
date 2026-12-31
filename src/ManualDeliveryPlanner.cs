@@ -30,9 +30,10 @@ public sealed partial class Plugin
         return new(key => ManualCopies(owner,key), Reserve, Held);
     }
 
-    private ManualDeliveryStock WorkshopRouteStock(string owner,string second="")
+    private ManualDeliveryStock WorkshopRouteStock(string owner,bool preview,string second="")
     {
         var stock=ManualStock(owner,second);
+        if(preview)stock.Evidence=[];
         if(spareDraft?.Upgrade is {Combined:true} load)
             foreach(var row in load.Prepared.Where(r=>r.Member.Id!=owner))
                 stock.Prioritize(row.Member.Id,row.Goal);
@@ -47,14 +48,14 @@ public sealed partial class Plugin
     {
         if (stock.Skipped.Count == 0) return;
         var skipped = stock.Skipped.Select(p => new DeliveryItem(p.Key.Item,p.Key.Hq,p.Value)).ToArray();
-        DrawDeliveryLine(DeliverySummary("Left out this run · unavailable, reserved or untradable",skipped));
-        if (pickup) DrawPartPickup(skipped);
+        if(pickup && stock.Evidence is {} evidence)DrawPartPickup(skipped,evidence);
+        else DrawDeliveryLine(DeliverySummary("Left out this run · unavailable, reserved or untradable",skipped));
     }
 
     private DeliveryRoundStop[] AvailableTopUps(string source,DeliveryRoundStop[] targets,
         DeliveryItem[] reserve,bool preview,bool pickup=false)
     {
-        var stock=pickup?WorkshopRouteStock(source):ManualStock(source);
+        var stock=pickup?WorkshopRouteStock(source,preview):ManualStock(source);
         var allocated=stock.Allocate(targets,true,protectedStock:reserve);
         if(preview)DrawDeliverySkips(stock,pickup);
         return DeliveryRoundStop.Visits(allocated,true,RoundOnHand);

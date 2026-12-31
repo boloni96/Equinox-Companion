@@ -1,6 +1,7 @@
 using Dalamud.Bindings.ImGui;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using D=EquinoxCompanion.SubmarineDelivery;
+using W=EquinoxCompanion.WeeklySparePlan;
 
 namespace EquinoxCompanion;
 
@@ -92,6 +93,8 @@ public sealed partial class Plugin
         if(j.Pending!=null)throw new InvalidOperationException("A storage transfer is still pending.");
         frameRun=null;RequestStorageRefresh();
         if(!work.Deposit){
+            if(spareDraft!=null)spareDraft.Pickup=null;
+            roundStockRefresh=default;
             var bags=FrameBags().Where(s=>s.CanDeposit && !s.Hq).ToArray();
             var missing=work.Goals.Select(p=>(p.Key,Left:p.Value-bags.Where(s=>s.Item==p.Key).Sum(s=>s.Quantity)))
                 .Where(p=>p.Left>0).Select(p=>$"{p.Left} × {SearchItemName(p.Key)}").ToArray();
@@ -116,10 +119,46 @@ public sealed partial class Plugin
         return q.Items.SelectMany(e=>Enumerable.Repeat(e.ItemId,e.Quantity)).Skip(q.Completed).Any(parts.Contains);
     }
 
-    private void DrawPartPickup(DeliveryItem[] missing)
+    private sealed record PickupView(string Company,DateTimeOffset At,long Revision,object? Locations,
+        int RightsRevision,int FirstTab,RetrieverStock[]? Retainers,WorkshopPartPlan.PickupRecords Records);
+
+    private WorkshopPartPlan.PickupRecords PickupLocations(SpareDelivery draft,SharedCharacter source)
     {
-        if(missing.Length==0)return;
+        // Use the same owner and merged pages as the plan. Never walk the entire
+        // storage history per item or on every frame while the preview is open.
+        var now=DateTimeOffset.UtcNow;
+        var cache=draft.Pickup;
+        var retainers=retrievalPreviewOwner==Player.ContentId?retrievalStock:null;
+        var locations=config.SharedRoster?.ItemLocations;
+        if(cache!=null && cache.Company==source.FcId && now<cache.At.AddSeconds(2))return cache.Records;
+        long revision=DiscoveryReads().GatherStorageRevision;
+        if(cache!=null && cache.Company==source.FcId && cache.Revision==revision &&
+            cache.RightsRevision==fcAccessRevision && cache.FirstTab==config.WorkshopChestTab &&
+            ReferenceEquals(cache.Locations,locations) && cache.Retainers==retainers && now<cache.At.AddSeconds(30))
+            return cache.Records;
+        var records=new WorkshopPartPlan.PickupRecords();
+        var access=DisplayFleetAccess(source);
+        var load=draft.Upgrade;
+        var pages=load?.PickupPages??RecordedSparePages();
+        if(load!=null)load.PickupPages=null;
+        records.Chest(pages,source.FcId,W.Fresh(access.ChestAt,now)?access.ChestMask:null,
+            config.WorkshopChestTab,load?.KeepChest??[],now);
+        if(retainers!=null){
+            var wanted=draft.Rows.SelectMany(r=>r.Goal).Select(i=>i.ItemId).ToHashSet();
+            foreach(var r in retainers.Where(r=>!r.Hq && wanted.Contains(r.Item)))
+                records.Retainer(r.Item,"Retainer "+r.Holder,r.Quantity,W.Fresh(r.At,now));
+        }
+        draft.Pickup=new(source.FcId,now,revision,locations,fcAccessRevision,config.WorkshopChestTab,retainers,records);
+        return records;
+    }
+
+    private void DrawPartPickup(DeliveryItem[] missing,Dictionary<TradeItemKey,DeliveryItemEvidence> evidence)
+    {
+        if(missing.Length==0 || spareDraft is not {} draft || CurrentSharedCharacter() is not {} carrier)return;
         if(frameRun?.Storage!=null){ImGui.TextWrapped(workshopStatus);return;}
+        var records=PickupLocations(draft,carrier);
+        ImGui.Separator();
+        ImGui.TextWrapped($"Still needed for this route · {missing.Sum(i=>(long)i.Quantity)} · {carrier.Name} checks storage on pickup.");
         ImGui.BeginDisabled(WorkshopUiBusy || !CanOpenKitDelivery || !Player.IsLoaded);
         if(ImGui.Button("Collect missing cargo · FC tabs + retainers")){
             var queue=WorkshopSaved();
@@ -148,12 +187,22 @@ public sealed partial class Plugin
             StartPartStorage(queue,work,DateTimeOffset.UtcNow);
         }
         ImGui.EndDisabled();
-        if(ImGui.TreeNode("Recorded locations · verified again on pickup")){
-            foreach(var item in missing){
-                ImGui.TextWrapped($"{item.Quantity} × {SearchItemName(item.ItemId)}");
-                if(ImGui.IsItemHovered())ImGui.SetTooltip(WorkshopMaterialLocations(item.ItemId));
+        bool split=ImGui.CollapsingHeader("Quantities by recipient");
+        foreach(var item in missing){
+            var info=evidence[new(item.ItemId,item.Hq)];
+            string amount=info.Gaps.Any(g=>!g.Held.HasValue)?"Up to ":"";
+            DrawItemLine(item.ItemId,$"{amount}{item.Quantity} × {DeliveryItemLabel(item)} · {info.Summary()} · "+
+                records.Describe(item.ItemId,item.Quantity),item.Hq);
+            if(!split)continue;
+            ImGui.Indent();
+            foreach(var gap in info.Gaps){
+                var member=draft.Rows.FirstOrDefault(r=>r.Member.Id==gap.Recipient)?.Member.Label??"Recipient";
+                string held=gap.Held is int n?$"{n} held":"bags unverified";
+                ImGui.TextWrapped($"{member} · {held} · {gap.Assigned} allocated · {gap.Short} still needed"+
+                    (gap.Earlier>0?$" · {gap.Earlier} used by earlier stops":"")+
+                    (gap.Protected>0?$" · {gap.Protected} held for other upgrades":""));
             }
-            ImGui.TreePop();
+            ImGui.Unindent();
         }
     }
 }
