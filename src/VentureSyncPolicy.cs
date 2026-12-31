@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace EquinoxCompanion;
 
@@ -10,7 +11,45 @@ internal sealed class VentureSyncPolicy
     private sealed record Edit(string Id,string? Previous,string Value);
     private Dictionary<string,string> sent=[];
     private DateTimeOffset retryRosters;
+    private long nextGcSweep;
     private static bool RosterKey(string id)=>id.StartsWith("c/",StringComparison.Ordinal);
+
+    // Keep every other roster field, even those written by a newer client. A
+    // carrier's handoff and its own list can have different reset times.
+    private static string WithoutExpiredGc(string raw,long utc)
+    {
+        if(utc<=0 || string.IsNullOrEmpty(raw) ||
+            (!raw.Contains("\"GcRequests\"") && !raw.Contains("\"GcAfterDelivery\"")))return raw;
+        try
+        {
+            if(JsonNode.Parse(raw) is not JsonObject roster)return raw;
+            bool Expire(string key)=>roster[key] is JsonObject entry && entry["Reset"] is JsonValue reset &&
+                reset.TryGetValue<long>(out var end) && end>0 && end<=utc && roster.Remove(key);
+            bool changed=Expire(nameof(VentureRoster.GcRequests));
+            changed|=Expire(nameof(VentureRoster.GcAfterDelivery));
+            return changed?roster.ToJsonString():raw;
+        }
+        catch(JsonException){return raw;}
+        catch(ArgumentException){return raw;} // Duplicate properties in an unreadable cache entry.
+    }
+
+    // Once per paired book on activation and at the daily boundary. Baseline
+    // must keep Journal's exact value until the conditional edit is confirmed.
+    public bool ExpireGcLists(VentureBook book,long utc)
+    {
+        if(utc<nextGcSweep)return false;
+        nextGcSweep=GcRequestPolicy.NextReset(utc);
+        bool changed=false;
+        foreach(var (id,raw) in book.Local)
+        {
+            if(!RosterKey(id))continue;
+            var clean=WithoutExpiredGc(raw,utc);
+            if(clean==raw)continue;
+            book.Local[id]=clean;
+            changed=true;
+        }
+        return changed;
+    }
 
     // Match Journal's bell snapshot validation. A missing gear reading is -1.
     public static VentureRetainer CleanGear(VentureRetainer row)
@@ -31,7 +70,7 @@ internal sealed class VentureSyncPolicy
 
     // An earlier build could persist a partial bell read and retry it forever.
     // Recover optional stats first. Never guess which of two duplicate slots is real.
-    public static int RepairRosters(VentureBook book)
+    public static int RepairRosters(VentureBook book,long utc=0)
     {
         static VentureRoster? Read(string raw)
         {
@@ -45,6 +84,9 @@ internal sealed class VentureSyncPolicy
             var previous=book.Baseline.GetValueOrDefault(key);
             if(raw==previous)continue;
             var data=Read(raw);
+            // Restarted between expiry and confirmation. Keep a cleanup-only
+            // edit byte-for-byte, including fields this build doesn't know.
+            if(previous!=null && ValidRoster(data) && raw==WithoutExpiredGc(previous,utc))continue;
             if(data?.Rows!=null && data.Rows.All(x=>x!=null))
                 data=data with{Rows=data.Rows.Select(CleanGear).ToArray()};
             if(ValidRoster(data))
@@ -91,7 +133,7 @@ internal sealed class VentureSyncPolicy
         return true;
     }
 
-    public (bool Changed,bool Conflict) Merge(VentureBook book,Dictionary<string,string> remote)
+    public (bool Changed,bool Conflict) Merge(VentureBook book,Dictionary<string,string> remote,long utc=0)
     {
         bool changed=false,conflict=false;
         var next=new Dictionary<string,string>(remote);
@@ -101,6 +143,27 @@ internal sealed class VentureSyncPolicy
             var submitted=sent.TryGetValue(id,out var edit)?edit:previous;
             if(submitted==value)continue;
             var local=book.Local.GetValueOrDefault(id);
+            var incoming=value;
+            if(RosterKey(id) && utc>0)
+            {
+                // A late reply or an offline client can still send yesterday's
+                // data. Clean only the local copy so the next sync removes it.
+                incoming=WithoutExpiredGc(value,utc);
+                if(previous!=null)
+                {
+                    var cleanPrevious=WithoutExpiredGc(previous,utc);
+                    // A cleanup racing a fresh scan or bell observation isn't
+                    // a competing edit. Rebase real work on the cleaned value.
+                    if(value!=previous && incoming==cleanPrevious && local!=null && local!=previous)continue;
+                    if(local==cleanPrevious && (cleanPrevious!=previous ||
+                        submitted!=null && submitted!=local && WithoutExpiredGc(submitted,utc)==local))
+                    {
+                        book.Local[id]=incoming;
+                        changed=true;
+                        continue;
+                    }
+                }
+            }
             if(local!=submitted)
             {
                 // A deferred or concurrent edit must still compare against its original
@@ -113,7 +176,7 @@ internal sealed class VentureSyncPolicy
                 continue;
             }
             if(submitted!=previous)conflict=true;
-            book.Local[id]=value;
+            book.Local[id]=incoming;
             changed=true;
         }
         changed|=book.Baseline.Count!=next.Count || next.Any(x=>book.Baseline.GetValueOrDefault(x.Key)!=x.Value);

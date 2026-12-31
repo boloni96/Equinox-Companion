@@ -119,7 +119,7 @@ public sealed partial class Plugin
             rosterReadFailed?"Character refresh failed · retrying automatically":
             rosterTask!=null || clock>=nextRosterRead?"Checking characters…":"Journal synced";
         ImGui.TextWrapped($"{syncText} · {confirmed}/{allLists.Length} lists synced · reset in {(reset-now)/3600}h {(reset-now)/60%60:D2}m");
-        MarketHelp(ventureSyncStatus+" · "+rosterStatus);
+        MarketHelp("Completed jobs stay marked until the daily reset. Expired lists are removed from Journal on sync.\n"+ventureSyncStatus+" · "+rosterStatus);
         if(gcCaptureNotice!="")ImGui.TextWrapped(gcCaptureNotice);
         if(gcRequestsMessage!="")ImGui.TextWrapped(gcRequestsMessage);
         if(gcRequestTurnInStatus!="")ImGui.TextWrapped(gcRequestTurnInStatus);

@@ -122,7 +122,7 @@ public sealed partial class Plugin
             var hash=MarketHistorySharing.Hash(key);
             if(!config.VentureBooks.TryGetValue(hash,out var book))config.VentureBooks[hash]=book=new();
             ventureBook=book;
-            int repaired=VentureSyncPolicy.RepairRosters(book);
+            int repaired=VentureSyncPolicy.RepairRosters(book,now.ToUnixTimeSeconds());
             if(repaired>0)VentureNote("Journal",$"Recovered {repaired} cached roster(s). Bell visits refresh retainer details.");
             if(!VS.ReviewedSingleClassDefaults)
             {
@@ -135,6 +135,13 @@ public sealed partial class Plugin
             ScanVenturePlans();
         }
         if(key.Length==0)return;
+        if(ventureSync.ExpireGcLists(ventureBook,now.ToUnixTimeSeconds()))
+        {
+            ventureReadCache.Clear();
+            ventureDirty=true;
+            ventureRevision++;
+            venturePoll=default;
+        }
         TickFcBalance(now);
         if(ventureImport is { IsCompleted:true } import)
         {
@@ -181,7 +188,7 @@ public sealed partial class Plugin
                 if(ventureRequest!=null){ventureRequest=null;ventureStatus="Start skipped. Press Start to retry.";}
                 return;
             }
-            var (changed,conflict)=ventureSync.Merge(ventureBook,task.Result.Settings);
+            var (changed,conflict)=ventureSync.Merge(ventureBook,task.Result.Settings,now.ToUnixTimeSeconds());
             if(changed)
             {
                 ventureReadCache.Clear();

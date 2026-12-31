@@ -53,6 +53,8 @@ public sealed partial class Plugin
                 gcTourMessage="";
                 gcScanExcluded.Clear();
                 gcLists=new();
+                gcOutputs=[];gcGatherPreview=null;gcPlanError="";gcRecipeNeeded=0;
+                gcMaterialsKey=default;gcMaterialsRefresh=0;
             }
             gcTimerOpen=default;gcCopyPending=false;gcUseHq=false;
             gcCopiedTimer=gcCopiedOfficer=0;
