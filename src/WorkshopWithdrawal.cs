@@ -5,6 +5,7 @@ public sealed partial class Plugin
     private Dictionary<uint,int> workshopWithdrawalTargets=[];
     private RetrievalQuality workshopWithdrawalActiveQuality;
     private bool workshopWithdrawalPending;
+    private string workshopWithdrawalError="";
     private ulong workshopWithdrawalCharacter;private uint workshopWithdrawalWorld;
     private void BeginWorkshopWithdrawal()
     {
@@ -34,7 +35,11 @@ public sealed partial class Plugin
             items.Add(entry with{Quantity=quantity});
         }
         if(items.Count==0){StartNextWorkshopWithdrawal();return;}
-        try{WithdrawPreparation(items.ToArray(),next.Quality);}
+        workshopWithdrawalError="";
+        try{
+            WithdrawPreparation(items.ToArray(),next.Quality);
+            if(!craftingWithdrawalPending && !retrievalRun.Running)workshopWithdrawalError=retrievalError;
+        }
         catch(Exception e){workshopWithdrawals.Clear();workshopWithdrawalPending=false;StopWorkshop("Withdrawal stopped: "+e.Message);}
     }
     private void TickWorkshopWithdrawal()
@@ -42,6 +47,9 @@ public sealed partial class Plugin
         if(!workshopWithdrawalPending)return;
         if(!Player.IsLoaded||Player.ContentId!=workshopWithdrawalCharacter||Player.CurrentWorld.RowId!=workshopWithdrawalWorld){CancelWorkshopWithdrawal();workshopStatus="Withdrawal stopped: character or world changed.";return;}
         if(retrievalRun.Running||craftingWithdrawalPending)return;
+        if(workshopWithdrawalError.Length>0){
+            StopWorkshop("Withdrawal stopped. "+workshopWithdrawalError);return;
+        }
         if(retrievalRun.Status.StartsWith("Stopped",StringComparison.Ordinal)||!workshopWithdrawalTargets.All(e=>RetrievalHeld(e.Key,workshopWithdrawalActiveQuality)>=e.Value)){
             workshopWithdrawalPending=false;workshopWithdrawals.Clear();StopWorkshop("Withdrawal stopped before all allocated items arrived. "+retrievalRun.Status);return;
         }

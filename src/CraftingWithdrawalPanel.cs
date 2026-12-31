@@ -7,6 +7,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private Action? pendingStorageAtBell;
+    private CraftingWithdrawal.BellPlan? pendingBellPlan;
     private bool storageBellHandoff;
     private RetrievalPreset? craftingWithdrawalPrevious;
     private string? craftingWithdrawalPreviousEditing;
@@ -43,8 +44,11 @@ public sealed partial class Plugin
         QueueCraftingWithdrawal(false, true);
     }
 
-    private void QueueCraftingWithdrawal(bool selected, bool requireRecipe = false)
+    private static bool AtActiveRetainerBell() => Conditions[ConditionFlag.OccupiedSummoningBell] && RetainerToolsContext();
+
+    private void QueueCraftingWithdrawal(bool selected, bool requireRecipe = false, CraftingWithdrawal.BellPlan? plan = null)
     {
+        pendingBellPlan = plan;
         pendingStorageAtBell=null;craftingWithdrawalPending = true; craftingWithdrawalPrepared = false;
         craftingWithdrawalSelected = selected; craftingWithdrawalRequireRecipe = requireRecipe;
         craftingWithdrawalCharacter = Player.ContentId; craftingWithdrawalWorld = Player.CurrentWorld.RowId;
@@ -54,7 +58,9 @@ public sealed partial class Plugin
     private void CancelCraftingWithdrawal(string message)
     {
         if (!craftingWithdrawalPending) return;
-        craftingWithdrawalPending = false;pendingStorageAtBell=null;
+        craftingWithdrawalPending = false;pendingStorageAtBell=null;pendingBellPlan=null;
+        if (workshopWithdrawalPending)
+            workshopWithdrawalError = message.Length > 0 ? message : "The pending retainer transfer was cancelled.";
         retrievalPort.Release();
         if (message.Length > 0) { retrievalError = message; PrintEquinox(message); }
     }
@@ -64,8 +70,15 @@ public sealed partial class Plugin
         if (!craftingWithdrawalPending) return;
         try
         {
-            if (!config.EnableRetriever || !retrieverWindow.IsOpen || !Player.IsLoaded || Player.ContentId != craftingWithdrawalCharacter || Player.CurrentWorld.RowId != craftingWithdrawalWorld || Player.HomeWorld.RowId != craftingWithdrawalWorld || Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] || HelperInCutscene() || sellerRun.Running || TraderRunning || organizeRunning || chestRunning || retainerGilRunning)
-                throw new InvalidOperationException("Transfer cancelled: character, world or active operation changed. Use a bell on your home world.");
+            if (!config.EnableRetriever) throw new InvalidOperationException("Transfer cancelled. Organizer is disabled.");
+            if (!Player.IsLoaded) throw new InvalidOperationException("Transfer cancelled. The character is no longer loaded.");
+            string? conflict = sellerRun.Running ? "Seller" : TraderRunning ? "Gil & Item Trader" :
+                organizeRunning ? "Another Organizer operation" : chestRunning ? "A chest transfer" :
+                retainerGilRunning ? "A retainer gil transfer" : null;
+            var blocker = CraftingWithdrawal.BellBlocker(craftingWithdrawalCharacter, craftingWithdrawalWorld,
+                Player.ContentId, Player.CurrentWorld.RowId, Player.HomeWorld.RowId, Conditions[ConditionFlag.InCombat],
+                Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51], HelperInCutscene(), conflict);
+            if (blocker != null) throw new InvalidOperationException("Transfer cancelled. " + blocker);
             if (now >= craftingWithdrawalDeadline) throw new InvalidOperationException("Could not open the summoning bell in time. Move within reach and try the transfer again.");
             if (retrievalCatalogTask?.IsCompleted == true) { retrievalCatalog = retrievalCatalogTask.GetAwaiter().GetResult(); retrievalCatalogTask = null; }
             if (retrievalCatalog == null) return;
@@ -76,17 +89,29 @@ public sealed partial class Plugin
                 PreviewRetrieval(craftingWithdrawalSelected);
                 if (retrievalPlan.Length == 0) throw new InvalidOperationException("Choose at least one item.");
                 if (retrievalPreview.All(x => x.Need == 0)) { CancelCraftingWithdrawal("You already have the required materials in your bags."); return; }
+                pendingBellPlan ??= new(retrievalPlan, retrievalQuality, retrievalSubtract, retrievalTransferAll, RetrievalTradeFilter);
                 craftingWithdrawalPrepared = true;
             }
             if (!retrievalPort.Prepare()) return;
-            if (SellerAddon("RetainerList") != null && RetainerToolsContext())
+            if (SellerAddon("RetainerList") != null)
             {
-                if (ReadSellerRetainers().Length == 0) return;
+                // The native list and occupied flag can arrive on different frames.
+                if (craftingWithdrawalBellAt == default) craftingWithdrawalBellAt = now;
+                if (!AtActiveRetainerBell() || ReadSellerRetainers().Length == 0) return;
                 craftingWithdrawalPending = false;
+                var expected = pendingBellPlan;
+                pendingBellPlan = null;
                 if(pendingStorageAtBell is {} storage){
                     pendingStorageAtBell=null;storageBellHandoff=true;
                     try{storage();}finally{storageBellHandoff=false;if(!organizeRunning)retrievalPort.Release();}
-                }else{StartRetrieval(craftingWithdrawalSelected);if(!retrievalRun.Running)retrievalPort.Release();}
+                }else{
+                    StartCheckedRetrieval(craftingWithdrawalSelected, expected);
+                    if(!retrievalRun.Running){
+                        retrievalPort.Release();
+                        if(workshopWithdrawalPending && retrievalError.Length > 0)workshopWithdrawalError=retrievalError;
+                        else if(retrievalError.Length > 0)PrintEquinox("Transfer cancelled. "+retrievalError);
+                    }
+                }
                 return;
             }
             if (craftingWithdrawalBellAt != default) return; // Interact once; don't reopen after Cancel.

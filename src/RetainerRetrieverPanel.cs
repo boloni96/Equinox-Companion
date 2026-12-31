@@ -49,7 +49,7 @@ public sealed partial class Plugin
         public override void OnOpen()=>p.MeasureWindow(WindowName,OnOpenMeasured,"OnOpen");
         private void OnOpenMeasured(){Size??=new(720,500);SizeCondition=ImGuiCond.FirstUseEver;SizeConstraints=new(){MinimumSize=new(420,340),MaximumSize=new(float.MaxValue)};RespectCloseHotkey=false;AllowPinning=true;}
         public override void OnClose()=>p.MeasureWindow(WindowName,OnCloseMeasured,"OnClose");
-        private void OnCloseMeasured(){p.CancelCraftingWithdrawal("");p.FinishPlanEditor();p.retrievalPickItems=false;p.retrievalPickLast=0;}
+        private void OnCloseMeasured(){p.FinishPlanEditor();p.retrievalPickItems=false;p.retrievalPickLast=0;}
         public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent);
         private void DrawMeasuredContent()=>p.DrawOrganizerWindow();
         public override void PostDraw()=>p.MeasureWindow(WindowName,PostDrawMeasured,"PostDraw");
@@ -76,19 +76,36 @@ public sealed partial class Plugin
         retrievalPreview=RetainerRetrieval.Preview(retrievalPlan,bags,
             retrievalStock.Select(x=>(x.Item,x.Quantity,x.Hq)),retrievalQuality,retrievalStockComplete);
     }
-    private unsafe void StartRetrieval(bool selected){RetrievalTry(()=>{
+    private void StartRetrieval(bool selected)=>StartCheckedRetrieval(selected,null);
+    private unsafe void StartCheckedRetrieval(bool selected,CraftingWithdrawal.BellPlan? expected){RetrievalTry(()=>{
         if(retrievalEntrust!=null)retrievalEntrustWithdrawal=true;
         if(gearRouting||armoireRunning||organizeRunning||chestRunning||retainerGilRunning)throw new InvalidOperationException("Finish the chest operation first.");PreviewRetrieval(selected);if(retrievalPlan.Length==0)throw new InvalidOperationException("Choose at least one item.");
+        var requested=retrievalPlan;
+        if(expected!=null && !expected.Matches(requested,retrievalQuality,retrievalSubtract,retrievalTransferAll,RetrievalTradeFilter))
+            throw new InvalidOperationException("The requested items, quantities, quality or transfer settings changed while opening the bell.");
         if(RetrievalTradeFilter==1){retrievalPlan=retrievalPlan.Where(e=>RetrievalTradableItem(e.ItemId)).ToArray();if(retrievalPlan.Length==0)throw new InvalidOperationException("No tradable items in this selection.");}
         if(!Player.IsLoaded)throw new InvalidOperationException("Log in before withdrawing.");
-        if(!RetainerToolsContext()){QueueCraftingWithdrawal(selected);return;}
+        if(!AtActiveRetainerBell()){
+            QueueCraftingWithdrawal(selected,plan:new(requested,retrievalQuality,retrievalSubtract,retrievalTransferAll,RetrievalTradeFilter));
+            return;
+        }
         if(sellerRun.Running||TraderRunning)throw new InvalidOperationException("Finish Seller or Gil Trader before retrieval.");
         retrievalPort.TradeFilter=RetrievalTradeFilter;retrievalPort.Quality=retrievalQuality;retrievalPort.Character=Player.ContentId;retrievalPort.World=Player.CurrentWorld.RowId;
         var owned=ReadSellerRetainers().Select(x=>x.Id).ToArray();
         if(owned.Length==0)throw new InvalidOperationException("Retainer list is still loading. Try Withdraw again once it appears.");
         var held=RetrievalBagTotals(quality:retrievalQuality,tradeFilter:RetrievalTradeFilter);
         var order=WithdrawalRetainerOrder.Build(owned,retrievalStock.Select(s=>new WithdrawalStock(s.Retainer,s.Item,s.Quantity,s.Hq)),retrievalPlan,id=>held.GetValueOrDefault(id),retrievalSubtract&&!retrievalTransferAll,retrievalQuality,retrievalStockComplete);
-        if(order.Retainers.Length==0){retrievalPort.Release();PrintEquinox(retrievalPlan.All(e=>retrievalSubtract&&!retrievalTransferAll&&held.GetValueOrDefault(e.ItemId)>=e.Quantity)?"You already have the required items in your bags.":"No recorded retainer holds the requested items / quality. Refresh inventories if stock has changed.");return;}
+        if(order.Retainers.Length==0){
+            retrievalPort.Release();
+            if(retrievalPlan.All(e=>retrievalSubtract&&!retrievalTransferAll&&held.GetValueOrDefault(e.ItemId)>=e.Quantity))
+                PrintEquinox("You already have the required items in your bags.");
+            else {
+                const string missing="No recorded retainer holds the requested items / quality. Refresh inventories if stock has changed.";
+                if(workshopWithdrawalPending)retrievalError=missing;
+                PrintEquinox(missing);
+            }
+            return;
+        }
         retrievalRun.Start(order.Retainers,retrievalPlan,retrievalSubtract,DateTimeOffset.UtcNow,order.KnownHolders,allAvailable:retrievalTransferAll,slotLimit:workshopWithdrawOnly&&workshopCombinedStage==2?RemainingWorkshopRetainerStock:null);
     });}
     private void DrawRetriever()
