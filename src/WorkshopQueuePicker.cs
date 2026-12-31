@@ -25,7 +25,7 @@ public sealed partial class Plugin
     {
         ResetWorkshopGatherPreview();
         workshopPreparation=workshopArtisanPreview=null;
-        workshopPreparationOutputs=[];workshopMaterialSources=[];
+        workshopPreparationOutputs=[];workshopMaterialSources=null;
         workshopPreparedQualities=[];workshopNqWithdraw=[];workshopHqWithdraw=[];
         workshopPreparationNotice=workshopArtisanNotice="";
         workshopRetryAt=workshopChestRefreshDue=default;

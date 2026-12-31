@@ -7,6 +7,8 @@ public sealed partial class Plugin
 {
     private SharedRoster? operatorRoster;
     private int operatorRevision;
+    private ILookup<string,FcAccessSnapshot?>? operatorObservations;
+    private readonly Dictionary<string,FcAccessSnapshot?> operatorCompanyAccess=[];
     private readonly Dictionary<string,SubmarineOperatorRights> operatorRights = new();
     private SubmarineOperatorRights FleetOperator(SharedCharacter character)
     {
@@ -14,12 +16,19 @@ public sealed partial class Plugin
         if (!ReferenceEquals(operatorRoster, roster) || operatorRevision != fcAccessRevision)
         {
             operatorRights.Clear();
+            operatorObservations=null;
+            operatorCompanyAccess.Clear();
             operatorRoster = roster;
             operatorRevision = fcAccessRevision;
         }
         if (operatorRights.TryGetValue(character.Id, out var rights)) return rights;
-        var access = LatestFcAccess((roster?.People ?? []).SelectMany(p => p.Characters)
-            .Where(c => c.FcId == character.FcId && c.FcMember != false).Select(c => c.FcAccess), character.FcId);
+        // Merge observed FC ranks once per company and permission revision.
+        // Registration and launch permissions still belong to each character.
+        if(!operatorCompanyAccess.TryGetValue(character.FcId,out var access)){
+            operatorObservations??=(roster?.People??[]).SelectMany(p=>p.Characters)
+                .Where(c=>c.FcMember!=false).ToLookup(c=>c.FcId,c=>c.FcAccess);
+            operatorCompanyAccess[character.FcId]=access=LatestFcAccess(operatorObservations[character.FcId],character.FcId);
+        }
         rights = SubmarineOperatorRights.Resolve(SharedCharacterGrouping.Group(character) == "Floaters",
             FcTaskAccess(character, access, "Voyage deployment/recall", "Voyage finalization"),
             FcTaskAccess(character, access, "Registration & dismantling")) with {

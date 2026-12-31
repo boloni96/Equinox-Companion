@@ -45,6 +45,7 @@ public sealed partial class Plugin
     private BackgroundDisplayProjection<FleetView> submarineDisplayCache=new(keepVisibleDuringRefresh:true);
     private string submarineDisplayPairing="";
     private readonly UiProjectionCache<Dictionary<string,FleetAttention>> submarineAttentionCache=new(0);
+    private readonly UiProjectionCache<HashSet<string>> representedFleetCache=new(0);
     private readonly UiProjectionCache<IGrouping<string,SharedCharacter>[]> submarineAccountCache=new();
     private double submarineDrawLastMs,submarineDrawPeakMs,submarineIndexLastMs;
     private long submarineIndexBuilds;
@@ -213,11 +214,10 @@ public sealed partial class Plugin
                 fleet?.Slots??cache?.Data.Slots,now,config.SubmarineFuelReserve,config.SubmarineRepairReserve,config.SubmarineSpaceReserve,chest);
             return status.ForOperator(rights) with { Chest = chest };
         }
-        var attention=submarineAttentionCache.Get(index,$"{now}:{fcAccessRevision}:{config.SubmarineFuelReserve}:{config.SubmarineRepairReserve}:{config.SubmarineSpaceReserve}",Environment.TickCount64,
-            ()=>people.SelectMany(p=>p.Characters).GroupBy(c=>c.Id).ToDictionary(g=>g.Key,g=>Attention(g.First())));
-        var represented=new HashSet<string>();var shown=0;
+        var represented=representedFleetCache.Get(view,"",Environment.TickCount64,()=>
+            people.SelectMany(p=>p.Characters).Where(c=>c.FcMember!=false && direct.ContainsKey(c.FcId))
+                .Select(c=>c.FcId).ToHashSet());
         int PersonRank(SharedPerson p){var i=config.TabOrder.IndexOf("person:"+p.Id);return i<0?int.MaxValue:i;}
-        foreach(var c in people.SelectMany(p=>p.Characters).Where(c=>c.FcMember!=false&&direct.ContainsKey(c.FcId)))represented.Add(c.FcId);
         if(standalone && !people.Any() && direct.Count==0)
         {
             ImGui.TextWrapped("No fleets recorded yet. Open the voyage panel in your FC workshop to record a fleet.");
@@ -231,6 +231,12 @@ public sealed partial class Plugin
             if(!ImGui.BeginTabItem(person.Name.Replace("##","")+"###submarine-person-"+person.Id))continue;
             var accounts=submarineAccountCache.Get(index,$"{person.Id}:{Player.ContentId}:{config.HouseCharactersFirst}:{fcAccessRevision}",Environment.TickCount64,
                 ()=>OrderedSharedCharacters(person).Where(c=>SharedCharacterGrouping.Group(c)!="Floaters" || FleetOperator(c).Voyages).Where(c=>c.FcMember!=false&&(direct.ContainsKey(c.FcId)||index.CompanyCaches.ContainsKey(c.FcId))||caches.ContainsKey(c.Id)||supplies.ContainsKey(c.Id)).GroupBy(SharedCharacterGrouping.AccountKey).ToArray());
+            // Do not scan operator permissions, FC stock and repairs for
+            // hidden people while viewing the fleet-wide strategy or timer tabs.
+            var attention=submarineAttentionCache.Get(index,$"{person.Id}:{Player.ContentId}:{now}:{fcAccessRevision}:{config.SubmarineFuelReserve}:{config.SubmarineRepairReserve}:{config.SubmarineSpaceReserve}",Environment.TickCount64,()=>{
+                using var timing=TimeStage("Submarines: account readiness");
+                return accounts.SelectMany(a=>a).GroupBy(c=>c.Id).ToDictionary(g=>g.Key,g=>Attention(g.First()));
+            });
             var hasData=accounts.Length>0;
             DrawFleetTotals($"{accounts.Sum(a=>a.Count())} characters",personFleetTotals.Get(accounts,now.ToString(),Environment.TickCount64,
                 ()=>index.Summary(accounts.SelectMany(a=>a).Where(c=>c.FcMember!=false).Select(c=>c.FcId),now)),index,accounts.SelectMany(a=>a));
@@ -242,8 +248,6 @@ public sealed partial class Plugin
             {
                 var rows=account.Where(c=>c.FcMember!=false&&(direct.ContainsKey(c.FcId)||index.CompanyCaches.ContainsKey(c.FcId))||caches.ContainsKey(c.Id)||supplies.ContainsKey(c.Id)).OrderBy(c=>Array.IndexOf(new[]{"Regulars","Floaters","Empty","Pending sync"},SharedCharacterGrouping.Group(c))).ToArray();
                 if(rows.Length==0)continue;
-                foreach(var c in rows)if(c.FcMember!=false&&direct.ContainsKey(c.FcId))represented.Add(c.FcId);
-                shown+=rows.Length;
                 ImGui.SetNextItemOpen(false,ImGuiCond.Once);
                 if(!SubmarineBar($"{account.First().Account} · {rows.Length} characters###account-{account.Key}",SubmarineAttention.Combine(rows.Select(c=>attention[c.Id].Level)),rows.Any(c=>attention[c.Id].VoyageComplete)))continue;
                 ImGui.PushID(account.Key);
@@ -356,22 +360,21 @@ public sealed partial class Plugin
             ImGui.EndChild();ImGui.PopID();ImGui.EndTabItem();
         }
         if(ImGui.BeginTabItem("All Fleets###submarine-all-fleets")){
-            DrawAllFleetTimers(view,now);
+            using(TimeStage("Submarines: fleet timers"))DrawAllFleetTimers(view,now);
             ImGui.EndTabItem();
         }
         if(standalone && ImGui.BeginTabItem("All Submarines###submarine-all-vessels")){
-            DrawSubmarineRoster(view,now);
+            using(TimeStage("Submarines: roster table"))DrawSubmarineRoster(view,now);
             ImGui.EndTabItem();
         }
         if(standalone && ImGui.BeginTabItem("FC strategies###submarine-fc-strategies")){
-            DrawFcStrategies(view,now);
+            using(TimeStage("Submarines: FC strategies"))DrawFcStrategies(view,now);
             ImGui.EndTabItem();
         }
         if(direct.Values.Any(v=>!represented.Contains(v.FcId))&&ImGui.BeginTabItem("Other fleets###submarine-unassigned")){
         ImGui.BeginChild("UnassignedFleetsBody",System.Numerics.Vector2.Zero,false);
         foreach(var v in direct.Values.Where(v=>!represented.Contains(v.FcId)))
         {
-            shown++;
             var fleetStatus=SubmarineAttention.Evaluate(v.Submarines.Select(x=>x.ReturnTime).ToArray(),v.Submarines.Select(x=>x.NeedsRepair).ToArray(),null,v.Slots,now);
             if(!VoyageModeBar($"{v.FcName} · character assignment pending",$"unassigned-{v.FcId}",fleetStatus.Level,fleetStatus.VoyageComplete,v.FcId,v.Submarines.Select(s=>s.Name).ToArray(),out _))continue;
             ImGui.TextDisabled($"Workshop observed {DisplayTime.Local(v.At)}");

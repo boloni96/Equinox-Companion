@@ -4,6 +4,32 @@ internal static class VenturePlanReport
 {
     internal sealed record TaskInfo(uint Id,string Name,int Cost,int Minutes,string Requirement);
     internal sealed record Prediction(string Action,string Check,int? Assigned,int? Length,string? End,TaskInfo? Assignment);
+    internal sealed record ReturnFunding(long At,int Gap,string Action,string Check="");
+
+    internal static ReturnFunding? PreviewReturn(SupplyForecast? forecast,SupplySettings settings,
+        SupplyOwner? owner,int today,long now,bool review,long retryAfter)
+    {
+        if(!settings.Enabled || !settings.Buy || !settings.Valid() || forecast is not {} f ||
+           f.NextReturn.At<=now || f.ReturnGap(settings)==0)return null;
+        long at=f.NextReturn.At;
+        int gap=f.ReturnGap(settings);
+        ReturnFunding Held(string why)=>new(at,gap,"Check GC supplies",why);
+        if(review)return Held("Review the previous transaction before restocking");
+        if(retryAfter>at)return Held("Supply retry pending at return");
+        if(owner is not {Company:>0,Rank:>0,Max:>0} || owner.Seals<0 || owner.Seals>owner.Max)
+            return Held("Verify Company Seals on return");
+
+        // SupplyToday counts purchases by UTC day. Estimate one visit for all
+        // retainers due together, without crediting any unverified turn-ins.
+        int used=at/86400>now/86400?0:today;
+        var projected=f with{DispatchCost=f.NextReturn.Cost};
+        int total=projected.PurchaseTotal(settings,owner.Seals,used);
+        if(total>=gap)return new(at,gap,$"Check GC · restock up to {total} Venture"+(total==1?"":"s"));
+        if(used<0 || settings.Daily-used<gap)return Held("Check daily Venture purchase limit");
+        if(settings.Deliver && owner.Rank>=6)
+            return new(at,gap,"Check Expert Delivery",$"Need {gap-total} more Ventures after available seals");
+        return Held($"Spendable seals fall short by {gap-total} Ventures");
+    }
 
     internal static string SpendingBlock(int tokens,int cost,SupplyForecast? forecast,SupplySettings settings)
     {
@@ -16,7 +42,7 @@ internal static class VenturePlanReport
     // NextVenture and the bell supply policy provide the task. Never advance progress on export.
     internal static Prediction Predict(VentureProfile profile,long now,VentureOrder order,VenturePlan? plan,
         VentureProgress? progress,TaskInfo? task,bool atCap,bool questNeeded,int free,int tokens,
-        SupplyForecast? forecast,SupplySettings settings)
+        SupplyForecast? forecast,SupplySettings settings,ReturnFunding? funding=null)
     {
         var row=profile.Row;
         int? assigned=plan==null?null:VenturePolicy.Index(plan,order,progress);
@@ -37,6 +63,9 @@ internal static class VenturePlanReport
         if(task==null)return Result(stop,order.Mode switch{
             VentureMode.Repeat=>"No previous venture",VentureMode.Level=>"No eligible level-up venture",_=>"Verify task at bell"});
         string block=task.Requirement!=""?task.Requirement:SpendingBlock(tokens,task.Cost,forecast,settings);
+        if(profile.State(now)==VentureState.Away && task.Requirement=="" &&
+            funding!=null && funding.At==row.Return)
+            return Result(prefix+funding.Action+(funding.Check==""?" → "+task.Name:" · assignment pending"),funding.Check,task);
         if(profile.State(now)!=VentureState.Away && task.Requirement=="" && settings.Enabled && settings.Buy &&
             forecast is {} f && f.DispatchGap(settings)>0)
             return Result("Check seals and restock → "+task.Name,

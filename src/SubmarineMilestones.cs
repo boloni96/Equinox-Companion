@@ -333,7 +333,8 @@ internal static class SubmarineMilestones
                 // weeks still resolve the role and route on every departure.
                 if(stock!=null && week<=fitThrough && L.Automatic(data.Preference) &&
                     ships.All(s=>Enabled(s) || !P.Enabled(s.Boat)) &&
-                    (stock.Loose?P.JobShift(fleet,settings,cap,when):P.PartShift(fleet,settings,cap,when)) is {} shift){
+                    (stock.Loose?P.FittingShift(fleet,settings,cap,when,data.PrioritizeGil,
+                        slot=>At(slot).Parts,slot=>At(slot).Time):P.PartShift(fleet,settings,cap,when)) is {} shift){
                     int leader=ships.Where(s=>(shift.Mask&(1<<s.Boat.Slot))==0)
                         .OrderByDescending(s=>s.Boat.Rank).ThenBy(s=>s.Boat.Slot).FirstOrDefault()?.Boat.Slot??-1;
                     foreach(var (g,l) in shift.Pairs){
@@ -346,7 +347,7 @@ internal static class SubmarineMilestones
                         var request=new A.Request(Chart(seek?b.Boat.Rank:0),a.Vessel(data.Levels),b.Vessel(data.Levels),
                             stock,solo==null || P.Leveling(solo)?settings.BestGil:solo==P.Best,seek){
                             Home=(homeA?1<<g:0)|(homeB?1<<l:0),SoloOrder=solo,
-                            GilPriority=data.PrioritizeGil?shift.Mask:0,GilPairs=shift.Pairs,
+                            GilPriority=data.PrioritizeGil?shift.Mask:0,GilPairs=shift.Pairs,ProtectStarterKits=data.PrioritizeGil,
                             Fleet=ships.Where(Enabled).Select(s=>s.Vessel(data.Levels)).ToArray()};
                         var result=A.Live(request);
                         var change=result.Pick;

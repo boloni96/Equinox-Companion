@@ -42,6 +42,7 @@ internal static partial class SubmarineJobOptimizer
         internal int Home {get;init;}=15;
         internal Vessel[] Fleet {get;init;}=[];
         internal int GilPriority {get;init;}
+        internal bool ProtectStarterKits {get;init;}
         internal (int Receiver,int Donor)[] GilPairs {get;init;}=[];
         internal string? SoloOrder {get;init;}
         internal LootStop[]? Custom {get;init;}
@@ -323,6 +324,16 @@ internal static partial class SubmarineJobOptimizer
     internal static Result Find(Request q)
     {
         if(q.Custom is {} stops)return CustomVoyage(q,stops);
+        // A four-boat fleet may still be waiting for its second R77. The
+        // solo EXP search must not spend either delivered starter kit. The
+        // actual R77 upgrade path can still use them, as can a surplus copy.
+        if(q.ProtectStarterKits && q.SoloOrder!=null && !q.SoloGil && q.Items.Loose &&
+            q.Fleet.Length==4 && q.Fleet.Count(v=>v.Rank.Rank>=P.Start)<2){
+            int[] held=q.Items.HeldForGil?.ToArray()??new int[41];
+            foreach(var id in P.GilKit())
+                held[id]=Math.Max(held[id],2-q.Fleet.Count(v=>v.Parts.Contains(id)));
+            q=q with{Items=q.Items with{HeldForGil=held}};
+        }
         if(q.GilPriority!=0 && q.Items.HeldForGil==null)q=ProtectFarmers(q);
         if(q.SoloOrder!=null)return Solo(q);
         var farm=Farm(q,Kits(q,q.Gil,q.Level)).OrderByDescending(k=>k.Daily).ToArray();
@@ -369,7 +380,7 @@ internal static partial class SubmarineJobOptimizer
         Claim[] Choices(Vessel v){
             int other=v.Slot;
             foreach(var (receiver,donorSlot) in partners)if(receiver==v.Slot)other=donorSlot;
-            var donor=q.Fleet.FirstOrDefault(d=>d.Slot==other && d.Rank.Rank>=P.Start && !d.Fixed &&
+            var donor=q.Fleet.FirstOrDefault(d=>d.Slot==other && d.Rank.Rank>0 && !d.Fixed &&
                 (q.GilPriority&(1<<d.Slot))==0)??v;
             var f=q with{Gil=v,Level=donor};
             var scores=Farm(f,Kits(f,v,donor));

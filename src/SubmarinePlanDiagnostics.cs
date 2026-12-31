@@ -105,6 +105,7 @@ public sealed partial class Plugin
         string mode=saved==null?"Off":weekly?"2+2 weekly":"3+1";
         var preference=LevelPreference(fc);
         bool? gilPriority=weekly && settings.ShareParts && L.Automatic(preference)?PrioritizeGil(fc):null;
+        int forming=gilPriority==true && config.AutoFitSubmarineUpgrades?P.StartingFarmers(boats,settings,now):0;
         string partsMode=!weekly || !settings.ShareParts?"No sharing":preference==null?"Off · original swaps":
             L.Automatic(preference)?"Automatic · Best by job":preference.Length==0?"Keep normal sets":P.Code(preference);
         var sharing=WeeklyPreview(view,crew,now);
@@ -118,6 +119,7 @@ public sealed partial class Plugin
             lines.Add((settings.BestGil?"BEST gil/day":"Fixed OJ")+" · "+(settings.OneUnlocker?"One unlocker":"Saved unlock preference"));
             if(weekly)lines.Add(partsMode+" · Week "+(settings.WeekIndex(now)+1)+(plan.Swaps?" · Next shift "+AutomationReport.At(boundary):""));
             if(gilPriority is {} first)lines.Add(first?"Refits · gil/day first":"Refits · balance gil/day and EXP/day");
+            if(forming!=0)lines.Add("Pending gil targets · "+X.Labels(forming)+" · verify parts on return");
             if(readiness is {Attention:true})checks.Add(readiness.Detail.Length>0?readiness.Detail:readiness.Status);
         }
         var loans=Loans(fc).Select(l=>new{part=SearchItemName(l.Item),tab=l.Page-19999,state=l.State}).ToArray();
@@ -179,6 +181,7 @@ public sealed partial class Plugin
             plan.Participants,plan.Ready,plan.Capped,settings.BestGil,settings.OneUnlocker,settings.ShareParts,
             week=weekly?settings.WeekIndex(now)+1:0,nextBoundary=boundary,schedule=sharing?.Schedule,
             firstGilSlots=X.Indices(saved?.FirstPair??0).Select(slot=>slot+1).ToArray(),
+            pendingGilSlots=X.Indices(forming).Select(slot=>slot+1).ToArray(),
             nextShift=plan.Swaps,readiness=readiness?.Status,reason=readiness?.Detail,wait,note,
             spareLoans=loans,craftSpares=craftSpares.Select(id=>SearchItemName(WeeklyItem(id))).ToArray(),
             pending=ExchangeFacts(pending),recordedSectors=crew.FirstOrDefault()?.Sectors.Order().ToArray(),rows},

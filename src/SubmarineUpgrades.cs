@@ -66,6 +66,10 @@ public sealed partial class Plugin
             var settings=L.Anchor(weekly,boats,cap,pref,i=>crew[i].Parts,utc);
             var plan=P.PlanFleet(boats,settings,cap,utc);
             if(L.Automatic(pref)){
+                // A one-boat fit may spend the only loose copy needed by the
+                // other pair or by a verified handoff. Compare all four first.
+                if(assigned==null && PrioritizeGil(fc) && fleetRun is {Only:null,FromOpenRoute:false} &&
+                    P.StartingFarmers(boats,settings,utc)!=0)return null;
                 if(assigned==null && PrioritizeGil(fc) && plan.Active && plan.Ready>=2 &&
                     P.JobShift(boats,settings,cap,utc)?.InPair(b.Slot)==true)return null;
                 if(assigned==null && plan.Work?.InPair(b.Slot)==true && (plan.Ready>=2 || b.Fit))return null;

@@ -49,13 +49,16 @@ public sealed partial class Plugin
     {
         var f=DisplayForecast(cid,data);var s=SupplyFor(cid);
         bool recovering=f.Recovery(s,VS.Recovering.Contains(cid));
+        int gap=s.Enabled?f.ReturnGap(s):0;
         string mode=!f.Known?"":f.DispatchGap(s)>0?$"Need {f.DispatchGap(s)} more to dispatch":
+            gap>0?$"Need {gap} more on return":
             f.Tokens<=f.For(s.Reserve)?"Reserve":recovering?"Recovery":f.Below(s.Restock)?"Restock":"Healthy";
         ImGui.TextColored(!f.Known?SupplyBlue:mode=="Reserve"?SupplyRed:recovering?SupplyOrange:
-            f.NeedsRestock(s)?SupplyYellow:SupplyGreen,$"{data.Tokens} Ventures · {f.Time}"+(mode==""?"":" · "+mode));
+            f.NeedsRestock(s) || gap>0?SupplyYellow:SupplyGreen,$"{data.Tokens} Ventures · {f.Time}"+(mode==""?"":" · "+mode));
         if(ImGui.IsItemHovered())ImGui.SetTooltip($"Last recorded balance · {f.Active} enabled assignments · {f.Rate:0.##} Ventures/h\n"+
             "Normal work · mixed plans weighted over 24 hours. Verified timers take precedence.\n"+
             $"Ready orders cost {f.DispatchCost} · protected {f.For(s.Reserve)}\n"+
+            (gap>0?$"Next return costs {f.NextReturn.Cost} · {gap} more needed to keep the reserve\n":"")+
             $"Buy below {s.Restock}h or when ready orders need more · "+
             (s.BuyMaximum?$"buy maximum · keep {s.KeepSeals:N0} seals\n":$"target {f.TargetTokens(s)} Ventures\n")+
             $"Assist below {s.Recover}h · resume at {s.Resume}h ({f.For(s.Resume)})\n"+
@@ -179,14 +182,17 @@ public sealed partial class Plugin
                 var f=DisplayForecast(c.Id,data);
                 var s=SupplyFor(c.Id);
                 var owner=VS.Owners.GetValueOrDefault(c.Id);
+                int today=SupplyToday(c.Id);
                 if(f.DispatchGap(s)>0)
                     ImGui.TextColored(SupplyOrange,$"Need {f.DispatchGap(s)} more Ventures · {f.DispatchCost} for ready orders · {f.For(s.Reserve)} protected");
+                else if(VenturePlanReport.PreviewReturn(f,s,owner,today,SupplyNow,VS.Review.Contains(c.Id),
+                    supplyRetry.GetValueOrDefault(c.Id).ToUnixTimeSeconds()) is {} funding)
+                    ImGui.TextWrapped($"On return · {funding.Action}"+(funding.Check==""?"":" · "+funding.Check));
                 if(owner!=null)
                 {
-                    int today=SupplyToday(c.Id);
                     int total=f.PurchaseTotal(s,owner.Seals,today);
                     int first=f.Buy(s,owner.Seals,today);
-                    ImGui.TextWrapped($"{owner.Seals:N0} seals · {s.KeepSeals:N0} protected · if restocking, buy {total:N0} Ventures"+
+                    ImGui.TextWrapped($"{owner.Seals:N0} seals · {s.KeepSeals:N0} protected · if restocking now, buy {total:N0} Ventures"+
                         (total>first?$" ({first:N0} first)":"")+$" · {owner.Seals-total*200:N0} seals left");
                 }
                 var history=(VS.Ledger.GetValueOrDefault(c.Id)??[]).Where(x=>x.At>=start).ToList();

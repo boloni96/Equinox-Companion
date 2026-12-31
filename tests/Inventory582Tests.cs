@@ -39,6 +39,58 @@ internal static class Inventory582Tests
         using var bad=new CompanionSync(new Handler(_=>Json(new{snapshot="s",total=2,locations=new[]{Row("invalid",0)},next=0})));
         var invalid=await bad.ReadInventory("test",saved);
         Check("invalid continuation never applies partial data",invalid.Error!=null&&ReferenceEquals(invalid.ApplyTo(saved),saved));
+
+        // Reproduce a second client's upload after the first 2,500 of 3,488 rows.
+        var paged=saved with{ItemStoragePaging=2};
+        int Offset(HttpRequestMessage request)=>int.Parse(request.RequestUri!.Query.Split("inventoryPage=")[1].Split('&')[0]);
+        HttpResponseMessage Page(string snapshot,int offset,int total,int limit=500){
+            var end=Math.Min(offset+limit,total);
+            var locations=Enumerable.Range(offset,end-offset).Select(i=>Row(snapshot+"-"+i,0));
+            return Json(new{snapshot,total,locations,next=end<total?(int?)end:null});
+        }
+        var reads=new List<int>();var generation=0;
+        using var changing=new CompanionSync(new Handler(request=>{
+            var offset=Offset(request);
+            if(offset==0){generation++;reads.Clear();}
+            reads.Add(offset);
+            var snapshot="v"+generation;
+            if(offset!=0&&!request.RequestUri!.Query.Contains("snapshot="+snapshot))throw new Exception("Unpinned page");
+            if(generation==1&&offset==2500)return new(HttpStatusCode.Conflict);
+            return Page(snapshot,offset,3488);
+        }));
+        var recovered=await changing.ReadInventory("test",paged);
+        Check("retry prioritizes the interrupted page without requesting it twice",
+            generation==2&&reads.Count==7&&reads.IndexOf(2500) is >0 and <=3);
+        Check("only one complete ordered generation replaces stock",recovered.Complete&&recovered.Snapshot=="v2"&&
+            recovered.Locations!.Select(r=>r.Key).SequenceEqual(Enumerable.Range(0,3488).Select(i=>"v2-"+i)));
+
+        using var churn=new CompanionSync(new Handler(request=>{
+            var offset=Offset(request);
+            return offset==500?new(HttpStatusCode.Conflict):Page("busy",offset,1400);
+        }));
+        var partial=await churn.ReadInventory("test",paged);
+        var kept=partial.ApplyTo(paged);
+        Check("successful siblings survive repeated conflicts but never remove saved locations",
+            !partial.Complete&&kept.ItemLocationsTruncated&&kept.ItemLocations!.Any(r=>r.Key=="busy-1399")&&
+            kept.ItemLocations!.Any(r=>r.Key=="unread"));
+
+        using var shortened=new CompanionSync(new Handler(request=>{
+            var offset=Offset(request);
+            return Page("short",offset,1610,offset==500?300:500);
+        }));
+        var shortPage=await shortened.ReadInventory("test",paged);
+        Check("byte-limited pages use actual continuation without duplicates",shortPage.Complete&&
+            shortPage.Locations!.Select(r=>r.Key).SequenceEqual(Enumerable.Range(0,1610).Select(i=>"short-"+i)));
+        using var mixed=new CompanionSync(new Handler(request=>{
+            var offset=Offset(request);
+            return Page(offset==1000?"wrong":"expected",offset,1200);
+        }));
+        var rejected=await mixed.ReadInventory("test",paged);
+        Check("unannounced generation change never replaces stock",rejected.Error!=null&&ReferenceEquals(rejected.ApplyTo(paged),paged));
+        var older=new InventoryReadResult([Row("newer-local",1)],null);
+        var refreshed=older.ApplyTo(saved);
+        Check("complete read preserves a newer observation without mutating either input",
+            refreshed.ItemLocations!.Single().At==now.AddMinutes(5)&&older.Locations![0].At==now.AddMinutes(1)&&saved.ItemLocations!.Length==3);
     }
     private static HttpResponseMessage Json(object value)=>new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(value))};
     private sealed class Handler(Func<HttpRequestMessage,HttpResponseMessage> respond):HttpMessageHandler

@@ -72,7 +72,8 @@ public sealed partial class Plugin
             }
             requests.Add(new(new(defs,sites.ToArray(),voyages),farmer,leveler,stock,
                 solo==null || P.Leveling(solo)?choice.BestGil:solo==P.Best,seek){
-                SoloOrder=solo,Fleet=enabled,GilPriority=PrioritizeGil(fc)?target.Mask:0,GilPairs=target.Pairs});
+                SoloOrder=solo,Fleet=enabled,GilPriority=PrioritizeGil(fc)?target.Mask:0,GilPairs=target.Pairs,
+                ProtectStarterKits=PrioritizeGil(fc)});
         }
         return requests.ToArray();
     }
@@ -113,7 +114,7 @@ public sealed partial class Plugin
                 "Enable Fit completed upgrades before departure to use loose parts."));
         if(crew.Length!=4 || crew.FirstOrDefault()?.Rotation is not {Active:true,Work:not null} plan ||
             crew.Any(s=>!X.Valid(s.Parts))){
-            ImGui.TextWrapped("Individual comparisons work before a full rotation. Sharing needs four enabled subs and two R77+ partners below cap, including one gil-ready sub.");
+            ImGui.TextWrapped("This comparison uses fitted parts only. See Next refit for upgrades from bags and FC stock.");
             return;
         }
         var ships=crew.Select(s=>new ShiftSub(s.Row.Name,s.Boat,s.Parts,s.Row.Return)).ToArray();

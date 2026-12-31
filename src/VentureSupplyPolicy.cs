@@ -416,11 +416,27 @@ public sealed class VentureSupplies
     }
 }
 
+// Only the first confirmed return can be priced against today's unspent
+// balance. A later return may see different seals, gear and assignments.
+internal readonly record struct VentureReturnCost(long At,int Cost)
+{
+    internal VentureReturnCost Include(VentureRetainer row,int cost,long now)
+    {
+        if(row.Job<=0 || row.Task==0 || row.Return<=now || cost<=0)return this;
+        if(At==0 || row.Return<At)return new(row.Return,cost);
+        return row.Return==At?new(At,Cost+cost):this;
+    }
+}
+
 internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active,int Unknown)
 {
     // Hourly consumption smooths an 18-hour trip over the whole day, but
     // the bell charges the full amount at dispatch. Count each ready job once.
     public int DispatchCost {get;init;}
+    // Preview only. Never use a future job to trigger a supply trip.
+    internal VentureReturnCost NextReturn {get;init;}
+    internal int ReturnGap(SupplySettings s)=>DispatchCost==0 && NextReturn.At>0?
+        (this with{DispatchCost=NextReturn.Cost}).DispatchGap(s):0;
     public static int CostDue(VentureRetainer row,int cost,long now)=>
         row.Job>0 && cost>0 && (row.Task==0 || row.Return>0 && row.Return<=now)?cost:0;
     public int DispatchGap(SupplySettings s)=>Known && DispatchCost>0?

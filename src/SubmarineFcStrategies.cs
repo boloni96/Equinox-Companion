@@ -214,16 +214,27 @@ public sealed partial class Plugin
         if(options && current is {Weekly:true,ShareParts:true})DrawLevelKits(fc,crew);
         var report=current is {} choice?StrategyReadiness(choice,crew):null;
         var sharing=weeklyView?WeeklyPreview(view,crew,now):null;
+        int forming=0,following=0;
+        if(current is {Weekly:true,ShareParts:true} weeklyChoice && config.AutoFitSubmarineUpgrades &&
+            PrioritizeGil(fc) && Kits.Automatic(LevelPreference(fc)) && crew.Length==4){
+            var fleet=crew.Select(s=>s.Boat).ToArray();
+            forming=Policy.StartingFarmers(fleet,weeklyChoice,now);
+            if(forming!=0)following=Policy.StartingFarmers(fleet,weeklyChoice,now+Policy.Week);
+        }
         if(report!=null){
-            if(report.Attention)ImGui.TextColored(ImGuiColors.ParsedGold,report.Status);
+            if(forming!=0)ImGui.TextColored(ImGuiColors.ParsedGold,$"Gil refits first · {crew.Count(s=>Policy.Eligible(s.Boat))}/2 fitted");
+            else if(report.Attention)ImGui.TextColored(ImGuiColors.ParsedGold,report.Status);
             else ImGui.TextUnformatted(report.Status);
-            if(ImGui.IsItemHovered())ImGui.SetTooltip(report.Detail+(sharing==null?"":"\n"+sharing.Schedule));
+            if(ImGui.IsItemHovered())ImGui.SetTooltip(forming!=0?
+                "Weekly targets include pending refits. Fitted counts only boats ready for gil now.\n"+
+                "Saved voyages apply until a verified build can farm. Hover Next refit for parts and waits.":
+                report.Detail+(sharing==null?"":"\n"+sharing.Schedule));
             if(options && sharing!=null)ImGui.TextWrapped(sharing.Schedule);
             if(weeklyPartNotes.TryGetValue(fc,out var note) && current is {Weekly:true,ShareParts:true})
                 ImGui.TextWrapped(note);
         }
         var forecast=DrawRankSummary(view,fc,crew,current,now);
-        DrawFcSchedule(fc,crew,current,now,report,sharing,forecast);
+        DrawFcSchedule(fc,crew,current,now,report,sharing,forecast,forming,following);
         var upgrades=crew.Where(s=>s.NeedsUpgrade).ToArray();
         if(report!=null && upgrades.Length>0){
             if(ImGui.SmallButton($"Review upgrades in FC workshop ({upgrades.Length})")){
@@ -243,7 +254,7 @@ public sealed partial class Plugin
     }
 
     private void DrawFcSchedule(string fc,RosterSub[] crew,Policy.Choice? settings,long now,
-        Policy.StrategyReport? report,ExchangePreview? sharing,SubmarineMilestones.Row[]? forecast)
+        Policy.StrategyReport? report,ExchangePreview? sharing,SubmarineMilestones.Row[]? forecast,int forming,int following)
     {
         int cap=CurrentSubCap();
         Policy.Rotation? rotation=null,current=null,next=null;
@@ -257,8 +268,9 @@ public sealed partial class Plugin
             current=Policy.AfterSharing(boats,rotation);
             next=Policy.AfterSharing(boats,Policy.NextShift(boats,rotation,cap,now));
         }
-        static string Job(Policy.Rotation plan,Policy.Boat boat)=>
-            !Policy.Enabled(boat)?"Off":!plan.Applies(boat)?"Saved":plan.Farmers.Contains(boat.Slot)?"Gil":"EXP";
+        static string Job(Policy.Rotation plan,Policy.Boat boat,int target)=>
+            !Policy.Enabled(boat)?"Off":target!=0?((target&(1<<boat.Slot))!=0?"Gil":"EXP"):
+            !plan.Applies(boat)?"Saved":plan.Farmers.Contains(boat.Slot)?"Gil":"EXP";
 
         bool shifts=current!=null;
         if(ImGui.BeginTable(shifts?"weekly-dispatch":"saved-dispatch",shifts?5:4,
@@ -295,10 +307,10 @@ public sealed partial class Plugin
                 }
                 ImGui.TableNextColumn();
                 if(current!=null && next!=null){
-                    ImGui.TextUnformatted(Job(current,boat));
+                    ImGui.TextUnformatted(Job(current,boat,forming));
                     if(ImGui.IsItemHovered())ImGui.SetTooltip("Target after this week's refits. Check Next launch for the projected departure.");
                     ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(Job(next,boat));
+                    ImGui.TextUnformatted(Job(next,boat,following));
                     if(ImGui.IsItemHovered())ImGui.SetTooltip("Next week's target at today's ranks, after sharing parts.");
                 }else{
                     ImGui.TextUnformatted(Policy.Code(sub.Parts));
@@ -307,7 +319,7 @@ public sealed partial class Plugin
                 ImGui.TableNextColumn();
                 if(!Policy.Enabled(boat))ImGui.TextDisabled("Off");
                 else if(row?.First is {} trip){
-                    string target=current==null?"Saved":Job(current,boat);
+                    string target=current==null?"Saved":Job(current,boat,forming);
                     bool changedJob=target=="Gil" && Policy.Leveling(trip.Label) ||
                         target=="EXP" && Policy.Routes.Any(r=>r.Route==trip.Label);
                     if(changedJob)ImGui.PushStyleColor(ImGuiCol.Text,ImGuiColors.ParsedGold);
@@ -353,7 +365,7 @@ public sealed partial class Plugin
                     else if(savedPlan && WorkshopTarget(fc,boat)==null)
                         ImGui.TextDisabled(rankPreview.Work is {IsCompleted:false}?"Checking…":"Check plan");
                     else if(fit.Length>0)ImGui.TextUnformatted("Fit details");
-                    else ImGui.TextDisabled(sub.Rotation is {Active:true} plan?Job(plan,boat):"Saved");
+                    else ImGui.TextDisabled(sub.Rotation is {Active:true} plan?Job(plan,boat,0):"Saved");
                     if(ImGui.IsItemHovered()){
                         ImGui.BeginTooltip();
                         ImGui.TextUnformatted("Saved order · "+boat.Mode);
@@ -392,7 +404,7 @@ public sealed partial class Plugin
                     continue;
                 }
                 var step=report.Steps[i];
-                bool needsFit=current.Applies(boat) && current.Farmers.Contains(boat.Slot) && !boat.Fit;
+                bool needsFit=Job(current,boat,forming)=="Gil" && !boat.Fit;
                 var hint=sharing?.Hints.GetValueOrDefault(boat.Slot);
                 bool gap=needsFit && sub.Check.Length>0 && row?.Fits.Any(f=>!f.Next)!=true;
                 if(row!=null && row.Fits.Count>0)DrawWeeklyRefit(row,gap?sub.Check:"",
@@ -401,9 +413,15 @@ public sealed partial class Plugin
                     string detail=gap?sub.Check:step.Action && (!rotation.Active || !sub.Gear.NeedsParts || boat.Rank<Policy.Start)?
                         step.Text:hint??row?.Reason??"";
                     bool check=detail.Length>0 && (!detail.StartsWith("Keep equipped",StringComparison.Ordinal) || !rankPreview.Verified);
-                    ImGui.TextDisabled(check?"Check":"—");
+                    string label=!Policy.Enabled(boat)?"Off":
+                        row==null && rankPreview.Work is {IsCompleted:false}?"Checking…":
+                        boat.Rank is >0 and <Policy.Start?$"R77 in {Policy.Start-boat.Rank}":
+                        gap && sub.Gear.NeedsParts?"Needs parts":gap?"Check route":
+                        check && !rankPreview.Verified?"Check stock":check?"Review":"Keep";
+                    ImGui.TextDisabled(label);
                     if(ImGui.IsItemHovered())ImGui.SetTooltip("Fitted · "+Policy.Code(sub.Parts)+"\n"+
-                        (detail.Length>0?detail:"No refit projected.")+"\n"+rankPreview.Source);
+                        (detail.Length>0?detail:"No refit projected.")+"\n"+
+                        (row?.Reason is {Length:>0} reasonText && reasonText!=detail?reasonText+"\n":"")+rankPreview.Source);
                 }
             }
             ImGui.EndTable();

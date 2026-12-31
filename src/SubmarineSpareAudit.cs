@@ -39,17 +39,11 @@ public sealed partial class Plugin
         internal DateTimeOffset At;
     }
 
+    private readonly W.RecordedPages recordedSparePages=new();
     private W.Pages RecordedSparePages()
     {
-        var pages=new W.Pages();
-        foreach(var p in config.SharedRoster?.ItemLocations??[])pages.Observe(p.Key,p.At,p.Items,p.Stacks);
-        var reads=DiscoveryReads();
-        foreach(var e in reads.Kind("character.updated"))
-            if(e.Character is {FcMember:not false,FreeCompany:{} company} && company.WorldId==e.Actor.HomeWorldId)
-                pages.ObserveCompany(company,e.At);
-        foreach(var e in reads.Kind("company.observed"))pages.ObserveCompany(e.Company,e.At);
-        foreach(var e in reads.AllStorage())
-            if(e.Storage is {} p)pages.Observe(p.Key,e.At,p.Items,p.Stacks);
+        using var timing=TimeStage("Submarines: recorded FC stock");
+        var pages=recordedSparePages.Read(config.SharedRoster?.ItemLocations,DiscoveryReads());
         if(Player.IsLoaded)foreach(var (identity,p) in liveChestRecords)
             if(identity.Character==Player.ContentId && identity.World==Player.CurrentWorld.RowId)
                 pages.Observe($"fc:{identity.Company}:{identity.Page}",p.At,[],p.Stacks);
@@ -61,6 +55,7 @@ public sealed partial class Plugin
     private sealed record SpareSnapshot(DeliveryBagIndex History,string Actor,Dictionary<TradeItemKey,int>? Bags,W.Pages Chest);
     private SpareInput[] ReadSpareInputs(FleetView view,SpareReview review,SpareSnapshot? snapshot=null)
     {
+        using var timing=TimeStage("Submarines: spare review inputs");
         if(view.Roster==null || review.Owner!=Player.ContentId || review.Pairing!=config.PairingKey)
             throw new InvalidOperationException("Character or pairing changed. Open a new spare check.");
         if(snapshot==null){
@@ -73,7 +68,9 @@ public sealed partial class Plugin
         var pages=snapshot.Chest;
         var rosterContacts=D.Contacts(view.Roster);
         var source=rosterContacts.FirstOrDefault(c=>c.Character.ContentId==review.Owner.ToString());
-        var contacts=rosterContacts.Where(c=>c.Character.FcMember!=false && FleetOperator(c.Character).Voyages)
+        var contacts=rosterContacts.Where(c=>c.Character.FcMember!=false &&
+                (review.Refits.Count==0 || review.Refits.ContainsKey(c.Character.FcId)) &&
+                FleetOperator(c.Character).Voyages)
             .OrderByDescending(c=>FleetOperator(c.Character).VerifiedVoyages)
             .ThenByDescending(c=>c.Character.FcMaster || PairedMasterId(c.Character.FcId,c.Character.World)==c.Id)
             .ThenByDescending(c=>c.Synced).ThenBy(c=>c.Floater).ThenBy(c=>c.Label).ThenBy(c=>c.Id)

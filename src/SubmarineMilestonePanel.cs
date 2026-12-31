@@ -105,10 +105,14 @@ public sealed partial class Plugin
         }
         var lookup=Enumerable.Range(1,40).Select(i=>(Id:(ushort)i,Item:WeeklyItem((ushort)i)))
             .Where(p=>p.Item>0).ToDictionary(p=>p.Item,p=>p.Id);
-        var chest=pages!.Accessible(fc,mask,now);
+        // Rank limits the number of visible tabs. Never infer withdrawal
+        // rights from rank or discard a later observation of a new tab.
+        var scope=pages!.Scope(fc,op.World,mask,now);
+        mask=scope.Mask??mask;
+        var chest=pages.Accessible(fc,mask,now);
         var scan=pages.Read(fc,true,mask,lookup,now,true);
         int recent=scan.Count-System.Numerics.BitOperations.PopCount((uint)scan.OldTabs);
-        if(panel!=null)panel.Verified=verified && recent==scan.Expected;
+        if(panel!=null)panel.Verified=verified && scan.Expected>0 && recent==scan.Expected;
         label+=$" · saved FC tabs {recent}/{scan.Expected}";
         var offers=scan.Offers;
         uint local=bags.LocalSpares;

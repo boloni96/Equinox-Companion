@@ -97,6 +97,19 @@ internal sealed class DeliveryBagIndex
     private sealed record Page(DateTimeOffset At, StorageStack[]? Stacks);
     private readonly Dictionary<(string Owner, int Bag), Page> pages = [];
 
+    // Inventory snapshots carry both item IDs and quantified stacks. Check the
+    // same evidence for bags and FC tabs in one pass, even on large pages.
+    internal static bool CompleteStacks(uint[] items,StorageStack[] stacks)
+    {
+        HashSet<uint>? ids=items.Length==0?null:new(stacks.Length);
+        foreach(var stack in stacks){
+            if(stack.Quantity<=0)return false;
+            ids?.Add(stack.ItemId);
+        }
+        foreach(uint id in items)if(!ids!.Contains(id))return false;
+        return true;
+    }
+
     internal void Observe(string owner, string key, DateTimeOffset at, uint[] items, StorageStack[]? stacks)
     {
         int bag = key switch { "bag:0" => 0, "bag:1" => 1, "bag:2" => 2, "bag:3" => 3, "bag:2001" => 4, _ => -1 };
@@ -104,8 +117,7 @@ internal sealed class DeliveryBagIndex
         var id = (owner, bag);
         if (pages.TryGetValue(id, out var existing) && existing.At > at) return;
         // Old item-ID-only snapshots and incomplete pages do not establish quantities.
-        if (stacks != null && (stacks.Any(s => s.Quantity <= 0) ||
-            items.Any(item => !stacks.Any(s => s.ItemId == item)))) stacks = null;
+        if (stacks != null && !CompleteStacks(items,stacks)) stacks = null;
         if (existing?.At == at && stacks == null) return;
         pages[id] = new(at, stacks);
     }

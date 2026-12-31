@@ -33,10 +33,59 @@ internal static class WeeklySparePlan
         }
     }
 
+    // Stored evidence is shared by the forecast and workshop preview. Keep
+    // the live overlay, access checks, freshness and stock reservations outside
+    // this cache. A history rebuild advances GatherStorageRevision even if the
+    // replacement lists have exactly the same length.
+    internal sealed class RecordedPages
+    {
+        private WeakReference<SharedItemLocation[]>? shared;
+        private DiscoveryReadIndex? index;
+        private long revision;
+        private int members,companies;
+        private Pages? saved;
+
+        internal Pages Read(SharedItemLocation[]? locations,DiscoveryReadIndex reads)
+        {
+            var actors=reads.Kind("character.updated");
+            var profiles=reads.Kind("company.observed");
+            bool same=locations==null?shared==null:shared!=null &&
+                shared.TryGetTarget(out var source) && ReferenceEquals(source,locations);
+            if(saved!=null && same && ReferenceEquals(index,reads) &&
+                revision==reads.GatherStorageRevision && members==actors.Count && companies==profiles.Count)
+                return new(saved);
+
+            var pages=new Pages();
+            foreach(var p in locations??[])pages.Observe(p.Key,p.At,p.Items,p.Stacks);
+            foreach(var e in actors)
+                if(e.Character is {FcMember:not false,FreeCompany:{} company} && company.WorldId==e.Actor.HomeWorldId)
+                    pages.ObserveCompany(company,e.At);
+            foreach(var e in profiles)pages.ObserveCompany(e.Company,e.At);
+            foreach(var e in reads.AllStorage())
+                if(e.Storage is {} p)pages.Observe(p.Key,e.At,p.Items,p.Stacks);
+            shared=locations==null?null:new(locations);
+            index=reads;
+            revision=reads.GatherStorageRevision;
+            members=actors.Count;
+            companies=profiles.Count;
+            saved=pages;
+            return new(pages);
+        }
+    }
+
     internal sealed class Pages
     {
         private readonly Dictionary<string,(DateTimeOffset At,StorageStack[]? Stacks)> latest=[];
         private readonly Dictionary<string,(DateTimeOffset At,string World,int Rank)> profiles=[];
+        internal Pages() {}
+        // Published observations are immutable. A live overlay owns its maps
+        // so a newer tab on another character cannot leak back into the cache.
+        internal Pages(Pages source)
+        {
+            latest=new(source.latest);
+            profiles=new(source.profiles);
+        }
+
         internal void ObserveCompany(FreeCompanyDetails? company,DateTimeOffset at)
         {
             // Member counts can still be loading when the FC rank is known.
@@ -68,8 +117,7 @@ internal static class WeeklySparePlan
             if(!key.StartsWith("fc:",StringComparison.Ordinal) || at==default ||
                 latest.TryGetValue(key,out var prior) && prior.At>at)return;
             if(stacks==null && items.Length==0)stacks=[];
-            if(stacks!=null && (stacks.Any(s=>s.Quantity<=0) ||
-                items.Any(i=>!stacks.Any(s=>s.ItemId==i))))stacks=null;
+            if(stacks!=null && !DeliveryBagIndex.CompleteStacks(items,stacks))stacks=null;
             latest[key]=(at,stacks);
         }
 

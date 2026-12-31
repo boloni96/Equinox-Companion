@@ -9,7 +9,7 @@ public sealed partial class Plugin
     private string workshopHelpPreviewKey="";
     private RetrievalEntry[] workshopPreparationOutputs=[];
     private string workshopArtisanNotice="";
-    private Dictionary<uint,string> workshopMaterialSources=[];
+    private WorkshopSourceLabels? workshopMaterialSources;
     private Dictionary<(uint Item,int Set),Queue<bool>> workshopPreparedQualities=[];
     private RetrievalEntry[] workshopNqWithdraw=[],workshopHqWithdraw=[];
     private string workshopPreparationNotice="";
@@ -185,11 +185,13 @@ public sealed partial class Plugin
             ImGui.TableNextColumn();if(ImGui.Button("Workshop options…",new Vector2(-1,0)))workshopOptionsRequested=true;
             ImGui.EndTable();
         }
-        DrawWorkshopKits(q);
-        DrawSpareCheckButton(true);
-        DrawPartWorkshop(q);
-        DrawSpareFrames(q);
-        DrawSpareRequests(q);
+        using(TimeStage("Workshop: submarine kits"))DrawWorkshopKits(q);
+        using(TimeStage("Workshop: weekly spares"))DrawSpareCheckButton(true);
+        using(TimeStage("Workshop: upgrade review"))DrawPartWorkshop(q);
+        using(TimeStage("Workshop: frame and spare requests")){
+            DrawSpareFrames(q);
+            DrawSpareRequests(q);
+        }
         if(workshopOptionsRequested){ImGui.OpenPopup("Workshop options");workshopOptionsRequested=false;}
         if(ImGui.BeginPopup("Workshop options")){
             var enabled=config.EnableWorkshop;if(ImGui.Checkbox("Enable workshop automation",ref enabled)){config.EnableWorkshop=enabled;SaveConfiguration();if(!enabled)StopWorkshop("Workshop tool disabled.");}
@@ -239,9 +241,9 @@ public sealed partial class Plugin
             if(workshopView==0 && q.BatchCheckpoint!=null && !WorkshopUiBusy)
                 ImGui.TextWrapped("Resume or forget the saved batch before editing projects.");
             ImGui.BeginDisabled(WorkshopUiBusy || workshopView==0 && q.BatchCheckpoint!=null);
-            if(workshopView==0)DrawWorkshopQueue(q);
-            else if(workshopView==1)DrawWorkshopDelivery();
-            else DrawWorkshopMaterials();
+            if(workshopView==0){using(TimeStage("Workshop: project queue"))DrawWorkshopQueue(q);}
+            else if(workshopView==1){using(TimeStage("Workshop: delivery"))DrawWorkshopDelivery();}
+            else {using(TimeStage("Workshop: material view"))DrawWorkshopMaterials();}
             ImGui.EndDisabled();
         }
         ImGui.EndChild();
@@ -516,7 +518,7 @@ public sealed partial class Plugin
         DrawWorkshopMaterialRows(p.Rows,workshopMaterialSources,live:false);
     }
 
-    private void DrawWorkshopMaterialRows(PreparationRow[] rows,Dictionary<uint,string> sources,bool live)
+    private void DrawWorkshopMaterialRows(PreparationRow[] rows,WorkshopSourceLabels? sources,bool live)
     {
         if(ImGui.BeginTable("WorkshopMaterialRows", 6, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.Sortable | ImGuiTableFlags.SortTristate | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX, new Vector2(0,Math.Max(100,ImGui.GetContentRegionAvail().Y)))){
             ImGui.TableSetupColumn("Item");
@@ -533,7 +535,7 @@ public sealed partial class Plugin
                 }
                 else DrawOrganizerItemName(r.ItemId,r.Name);
                 if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(OrganizerMaterialDetails(r)+"\n\nRecorded storage:\n"+sources.GetValueOrDefault(r.ItemId,"No recorded storage location"));
+                    ImGui.SetTooltip(OrganizerMaterialDetails(r)+"\n\nRecorded storage:\n"+(sources?.For(r.ItemId)??"No recorded storage location"));
                 ImGui.TableNextColumn();ImGui.TextUnformatted(r.Required.ToString("N0"));
                 ImGui.TableNextColumn();ImGui.TextUnformatted(r.Bags.ToString("N0"));
                 ImGui.TableNextColumn();ImGui.TextUnformatted(r.Retainers.ToString("N0"));

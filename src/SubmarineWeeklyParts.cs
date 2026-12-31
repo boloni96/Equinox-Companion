@@ -163,7 +163,7 @@ public sealed partial class Plugin
             i=>crew[i].Parts,now.ToUnixTimeSeconds());
         if(anchored!=settings)SetHandoff(run.Fc,anchored);
         var boats=crew.Select(s=>s.Boat).ToArray();
-        var shift=auto && config.AutoFitSubmarineUpgrades?P.JobShift(boats,anchored,CurrentSubCap(),now.ToUnixTimeSeconds()):
+        var shift=auto && config.AutoFitSubmarineUpgrades?LiveFittingShift(run.Fc,crew,anchored,now.ToUnixTimeSeconds()):
             P.PartShift(boats,anchored,CurrentSubCap(),now.ToUnixTimeSeconds());
         if(shift==null)return false;
         if(!FleetBagsLoaded() || StorageOperationsPending())return true;

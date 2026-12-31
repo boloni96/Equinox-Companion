@@ -42,6 +42,10 @@ public sealed partial class Plugin
                 $"{s.Boat.Slot}/{s.Boat.Registration}/{s.Boat.Rank}/{s.Boat.Mode}/{P.Code(s.Parts)}/"+
                 config.VoyageOrders.GetValueOrDefault(X.TargetKey(fc,s.Boat)))));
 
+    private P.Shift? LiveFittingShift(string fc,ShiftSub[] crew,P.Choice settings,long utc)=>
+        P.FittingShift(crew.Select(s=>s.Boat).ToArray(),settings,CurrentSubCap(),utc,PrioritizeGil(fc),
+            slot=>crew.First(s=>s.Boat.Slot==slot).Parts,slot=>crew.First(s=>s.Boat.Slot==slot).Return);
+
     private bool SameJobs(string fc,string stamp)=>stamp.StartsWith(CustomStampPrefix,StringComparison.Ordinal)
         ?config.AutoFitSubmarineUpgrades && OwnFleetWorkshop() && CurrentSharedCharacter()?.FcId==fc &&
             stamp==CustomStamp(fc,WorkshopShift(fc))
@@ -54,7 +58,7 @@ public sealed partial class Plugin
         var fleet=crew.Select(s=>s.Boat).ToArray();
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var shift=L.Automatic(LevelPreference(fc)) && config.AutoFitSubmarineUpgrades?
-            P.JobShift(fleet,choice,CurrentSubCap(),now):P.PartShift(fleet,choice,CurrentSubCap(),now);
+            LiveFittingShift(fc,crew,choice,now):P.PartShift(fleet,choice,CurrentSubCap(),now);
         return shift!=null && stamp==JobStamp(fc,crew,choice,shift.Mask);
     }
 

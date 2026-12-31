@@ -48,6 +48,8 @@ public sealed partial class Plugin
         bool unlock=VS.VentureQuestNeeded.Contains(cid);
         var bell=VS.BellResults.GetValueOrDefault(cid);
         long stamp=now.ToUnixTimeSeconds();
+        var funding=VenturePlanReport.PreviewReturn(forecast,settings,owner,today,stamp,review!="",
+            supplyRetry.GetValueOrDefault(cid).ToUnixTimeSeconds());
         var lines=new List<string>();
         var checks=new List<string>();
         if(review!="")checks.Add(review);
@@ -96,7 +98,7 @@ public sealed partial class Plugin
             VenturePlanReport.TaskInfo? Info(VentureInfo? t)=>t==null?null:
                 new(t.Id,t.Name,t.Cost,SupplyMinutes(key,row,t),t.Block(row));
             var prediction=VenturePlanReport.Predict(profile,stamp,order,plan,progress,Info(expected),AtOwnerCap(key,row),unlock,
-                roster?.Free??-1,roster?.Tokens??-1,run?.Forecast??forecast,settings);
+                roster?.Free??-1,roster?.Tokens??-1,run?.Forecast??forecast,settings,funding);
             string job=row.Job>0?VentureJob(row.Job)+" "+row.Level:"No class";
             string saved=order.Mode==VentureMode.Plan?order.Plan+" "+prediction.Assigned+"/"+prediction.Length:order.Mode.ToString();
             string when=state==VentureState.Away?"Back "+AutomationReport.At(row.Return):state.ToString();
@@ -130,6 +132,7 @@ public sealed partial class Plugin
             supply=new{settings,custom=VS.Custom.ContainsKey(cid),seals=owner?.Seals,companyRank=owner?.Rank,boughtToday=today,
                 recovering,recoveryProjected=forecast?.Recovery(settings,recovering),hours=forecast is {Known:true} known?known.Hours:(double?)null,
                 unknown=forecast?.Unknown,rate=forecast?.Rate,reserve=forecast?.For(settings.Reserve),resume=forecast?.For(settings.Resume),
+                nextReturnFunding=funding,
                 affordableBatch=owner==null?null:forecast?.Buy(settings,owner.Seals,today),
                 affordableTotal=owner==null?null:forecast?.PurchaseTotal(settings,owner.Seals,today),
                 needsDelivery=owner==null?null:forecast?.NeedsDeliveryForRestock(settings,owner.Seals,today,recovering)}},

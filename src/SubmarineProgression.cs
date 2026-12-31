@@ -164,6 +164,42 @@ internal static class SubmarineProgression
         return new(targets.Sum(b=>1<<b.Slot),[(receiver.Slot,donor.Slot)]);
     }
 
+    // Fitting intent is independent of admission to a gil route. In particular,
+    // a new 2+2 fleet can have both kits delivered but no qualifying hull yet.
+    // Neither this nor the preview may turn an unverified kit into a launch.
+    internal static int StartingFarmers(IReadOnlyList<Boat> fleet,Choice choice,long now)
+    {
+        if(!choice.Weekly || !choice.ShareParts || fleet.Count!=4 ||
+            fleet.Any(b=>!KnownSlot(b) || !Enabled(b) || b.Rank<=0) ||
+            fleet.Select(b=>b.Slot).Distinct().Count()!=4 || fleet.Count(Eligible)>=2)return 0;
+        int preferred=choice.Target(now);
+        var targets=fleet.Where(b=>b.Rank>=Start)
+            .OrderByDescending(Eligible)
+            .ThenByDescending(b=>(preferred&(1<<b.Slot))!=0)
+            .ThenByDescending(b=>b.Rank).ThenByDescending(b=>b.Experience)
+            .ThenBy(b=>b.Slot).Take(2).ToArray();
+        return targets.Length==2?targets.Sum(b=>1<<b.Slot):0;
+    }
+
+    internal static Shift? FittingShift(IReadOnlyList<Boat> fleet,Choice choice,int cap,long now,
+        bool priority,Func<int,ushort[]> parts,Func<int,long> returns)
+    {
+        int mask=priority?StartingFarmers(fleet,choice,now):0;
+        if(mask==0)return JobShift(fleet,choice,cap,now);
+        // Use a loose kit for the earlier return when only the other pair has
+        // parts to lend. A younger boat can donate, never farm. The optimizer
+        // checks costs, ranks, fixed orders, temporary copies and both routes.
+        var kit=GilKit();
+        var farmers=fleet.Where(b=>(mask&(1<<b.Slot))!=0)
+            .OrderByDescending(Eligible).ThenBy(b=>returns(b.Slot)).ThenBy(b=>b.Slot).ToArray();
+        var others=fleet.Where(b=>(mask&(1<<b.Slot))==0).OrderBy(b=>b.Slot).ToArray();
+        int Useful(int g,int l)=>kit.Count(id=>parts(l).Contains(id) && !parts(g).Contains(id));
+        int a=farmers[0].Slot,b=farmers[1].Slot,c=others[0].Slot,d=others[1].Slot;
+        int straight=Useful(a,c)+Useful(b,d),cross=Useful(a,d)+Useful(b,c);
+        if(cross>straight || cross==straight && Useful(a,c)>Useful(a,d))(c,d)=(d,c);
+        return new(mask,[(a,c),(b,d)]);
+    }
+
     // Live refits also cover boats outside this week's exchanges. Self pairs
     // never borrow fitted components or change who has a gil assignment.
     internal static Shift? JobShift(IReadOnlyList<Boat> fleet,Choice settings,int cap,long now)

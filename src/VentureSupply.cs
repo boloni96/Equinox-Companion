@@ -141,6 +141,7 @@ public sealed partial class Plugin
     private SupplyForecast Forecast(string cid,VentureRoster data)
     {
         int active=0,unknown=0,due=0;
+        var next=default(VentureReturnCost);
         long now=SupplyNow;
         double rate=0;
         foreach(var row in data.Rows)
@@ -161,6 +162,7 @@ public sealed partial class Plugin
             int minutes=SupplyMinutes(key,row,info);
             if(minutes<=0){unknown++;continue;}
             due+=SupplyForecast.CostDue(row,info.Cost,now);
+            next=next.Include(row,info.Cost,now);
             if(order.Mode==VentureMode.Plan && VPlan(order.Plan) is {} plan && plan.Steps.Length>0)
             {
                 double normal=VentureSupplyPolicy.PlanRate(plan,VenturePolicy.Index(plan,order,VProgress(key)),1440,
@@ -170,7 +172,7 @@ public sealed partial class Plugin
             else rate+=VentureSupplyPolicy.Rate(info.Cost,minutes);
             active++;
         }
-        return new(rate,data.Tokens,active,unknown){DispatchCost=due};
+        return new(rate,data.Tokens,active,unknown){DispatchCost=due,NextReturn=next};
     }
     private bool AtOwnerCap(string key,VentureRetainer row)
     {

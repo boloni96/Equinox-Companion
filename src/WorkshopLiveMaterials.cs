@@ -13,8 +13,8 @@ public sealed partial class Plugin
         internal DateTimeOffset ReadAt,StockAt,ChestSignal;
         internal int Revision,Count,Filter=-1;
         internal RetrieverStock[]? Retainers;
-        internal WorkshopBulkStock[] Stock=[];
-        internal Dictionary<uint,string> Sources=[];
+        internal WorkshopBatchPolicy.StockTotals Stock=new([]);
+        internal WorkshopSourceLabels? Sources;
         internal PreparationPlan? Plan;
         internal PreparationRow[] Rows=[];
         internal string Summary="",Notes="",Error="";
@@ -23,17 +23,32 @@ public sealed partial class Plugin
     private bool workshopLiveQueue;
     private int workshopLiveFilter;
 
-    private (WorkshopBulkStock[] Stock,Dictionary<uint,string> Sources) ReadWorkshopMaterialStock(bool includeSources=true)
+    // Keep the exact stock snapshot used for the calculation. Only format
+    // the hovered material, and reuse its label until this snapshot changes.
+    private sealed class WorkshopSourceLabels(RetrieverStock[] retainers,
+        (uint Page,int Quantity,bool Hq,uint Item)[] chest)
     {
+        private readonly Dictionary<uint,string> labels=[];
+        internal string For(uint item)
+        {
+            if(labels.TryGetValue(item,out var text))return text;
+            var locations=retainers.Where(s=>s.Item==item)
+                .Select(s=>$"Retainer {s.Holder}: {s.Quantity} {(s.Hq?"HQ":"NQ")}")
+                .Concat(chest.Where(s=>s.Item==item)
+                    .Select(s=>$"FC chest {(s.Page==22001?"crystals":"tab "+(s.Page-19999))}: {s.Quantity} {(s.Hq?"HQ":"NQ")}"));
+            return labels[item]=string.Join("\n",locations.DefaultIfEmpty("No recorded storage location"));
+        }
+    }
+
+    private (WorkshopBulkStock[] Stock,WorkshopSourceLabels? Sources) ReadWorkshopMaterialStock(bool includeSources=true)
+    {
+        using var timing=TimeStage("Workshop: material stock");
         var chest=WorkshopRecordedChest(0,requireReady:true);
-        // GC planning needs counts only. Keep workshop tooltips on the full read.
-        var sources=!includeSources?new Dictionary<uint,string>():
-            retrievalStock.Select(s=>(s.Item,Text:$"Retainer {s.Holder}: {s.Quantity} {(s.Hq?"HQ":"NQ")}"))
-            .Concat(chest.Select(s=>(s.Item,Text:$"FC chest {(s.Page==22001?"crystals":"tab "+(s.Page-19999))}: {s.Quantity} {(s.Hq?"HQ":"NQ")}")))
-            .GroupBy(s=>s.Item).ToDictionary(g=>g.Key,g=>string.Join("\n",g.Select(s=>s.Text)));
-        var stock=retrievalStock.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,false))
-            .Concat(chest.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,true))).ToArray();
-        return (stock,sources);
+        var stock=new WorkshopBulkStock[retrievalStock.Length+chest.Length];
+        int index=0;
+        foreach(var s in retrievalStock)stock[index++]=new(s.Item,s.Quantity,s.Hq,false);
+        foreach(var s in chest)stock[index++]=new(s.Item,s.Quantity,s.Hq,true);
+        return (stock,includeSources?new WorkshopSourceLabels(retrievalStock,chest):null);
     }
 
     private void UpdateLiveWorkshopMaterials(WorkshopCycle cycle,WorkshopLiveView view,int count)
@@ -53,7 +68,9 @@ public sealed partial class Plugin
                 throw new InvalidOperationException("Waiting for bags and recipes to load.");
             if(storageChanged || now-view.StockAt>=TimeSpan.FromSeconds(30))
             {
-                (view.Stock,view.Sources)=ReadWorkshopMaterialStock();
+                var (stock,sources)=ReadWorkshopMaterialStock();
+                view.Stock=new(stock);
+                view.Sources=sources;
                 view.Retainers=retrievalStock;
                 view.ChestSignal=workshopChestRefreshDue;
                 view.StockAt=now;
@@ -61,7 +78,7 @@ public sealed partial class Plugin
             var supplies=WorkshopLivePolicy.Supplies(cycle.Remaining,count,retrievalCatalog.Projects,ReadWorkshopPhase());
             var hq=new Dictionary<uint,int>();
             var bags=RetrievalBagTotals(hq);
-            var amounts=WorkshopBatchPolicy.Prepare(supplies.SelectMany(s=>s),cycle.Quality,bags,hq,
+            var amounts=WorkshopBatchPolicy.PrepareIndexed(supplies.SelectMany(s=>s),cycle.Quality,bags,hq,
                 view.Stock,RetrievalRecipes(),retrievalStockComplete);
             var plan=amounts.Plan;
             view.Plan=plan;
