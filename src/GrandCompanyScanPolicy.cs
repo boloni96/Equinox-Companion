@@ -1,5 +1,34 @@
 namespace EquinoxCompanion;
 
+// The character directory and the daily lists use different Journal endpoints.
+// Refresh both on entry, including a quick tab switch or reopening Organizer.
+internal sealed class GcJournalRefresh
+{
+    private int lastFrame=-1;
+    private DateTimeOffset nextListRead,visibleUntil;
+
+    internal bool Visible(DateTimeOffset now)=>now<visibleUntil;
+
+    internal (bool Directory,bool Lists) Visit(int frame,DateTimeOffset now)
+    {
+        bool opened=lastFrame<0 || frame<lastFrame || frame>lastFrame+1;
+        lastFrame=frame;
+        visibleUntil=now.AddSeconds(1);
+        if(!opened && now<nextListRead)return (false,false);
+        nextListRead=now.AddSeconds(15);
+        // The existing directory reader handles its own periodic refresh.
+        return (opened,true);
+    }
+
+    // Baseline is the acknowledgement from Journal. A local save or a
+    // previously successful request cannot confirm a newer observation.
+    internal static bool Confirmed(VentureBook book,string characterId)
+    {
+        var key="c/"+characterId;
+        return book.Local.TryGetValue(key,out var raw) && raw==book.Baseline.GetValueOrDefault(key);
+    }
+}
+
 internal sealed record GcListFilter(string Person="",string Account="",string Search="")
 {
     internal bool Matches(SharedPerson person,SharedCharacter c)=>

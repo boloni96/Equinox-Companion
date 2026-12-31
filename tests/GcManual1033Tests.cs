@@ -60,7 +60,33 @@ internal static class GcManual1033Tests
         var officer=new VentureRoster(8,20,now,[]){GcRequests=Policy.Save(null,now,true,gather)};
         main.Local["c/home"]=JsonSerializer.Serialize(timer);
         partner.Local["c/partner"]=JsonSerializer.Serialize(officer);
+        Check(!GcJournalRefresh.Confirmed(partner,"partner"),"a local save has not reached Journal yet");
         Exchange(partner,partnerLink);
+        Check(GcJournalRefresh.Confirmed(partner,"partner"),"a confirmed upload survives logout");
+        // The scanning client is offline. Another paired installation opens
+        // the page later with no locally registered bell observations.
+        var later=new VentureBook();
+        var laterLink=new VentureSyncPolicy();
+        Exchange(later,laterLink);
+        var offline=JsonSerializer.Deserialize<VentureRoster>(later.Local["c/partner"])!.GcRequests;
+        Check(GcJournalRefresh.Confirmed(later,"partner") && Policy.Today(offline,now+1200) &&
+            offline!.Rows.SequenceEqual(gather) && !Policy.Today(offline,day),
+            "an independent later login reads the stored list up to the daily reset");
+        later.Local["c/partner"]=JsonSerializer.Serialize(timer);
+        Check(!GcJournalRefresh.Confirmed(later,"partner"),"a changed list needs its own acknowledgement");
+        var page=new GcJournalRefresh();
+        Check(!page.Visible(clock) && page.Visit(10,clock)==(true,true) && page.Visible(clock),
+            "opening the page also refreshes the character directory with background reads disabled");
+        Check(page.Visit(10,clock)==(false,false) && page.Visit(11,clock.AddMilliseconds(100))==(false,false),
+            "drawing the same tab does not queue more requests");
+        Check(page.Visit(14,clock.AddMilliseconds(200))==(true,true),
+            "a quick reopen refreshes both even inside the normal polling interval");
+        for(int i=1;i<150;i++)
+            if(page.Visit(14+i,clock.AddMilliseconds(200+i*100))!=(false,false))
+                throw new InvalidOperationException("Extra background request");
+        Check(page.Visit(164,clock.AddMilliseconds(15200))==(false,true),
+            "the open page checks again after 15 seconds with no button press");
+        Check(!page.Visible(clock.AddSeconds(17)),"closing the page releases the directory refresh");
         Exchange(main,mainLink);
         Exchange(partner,partnerLink);
         Check(main.Local["c/partner"]==partner.Local["c/partner"] && main.Local["c/home"]==partner.Local["c/home"],
@@ -89,6 +115,6 @@ internal static class GcManual1033Tests
         Check(excluded.SetEquals(["g"]) && skipped.SetEquals([("g",9)]),"select visible preserves hidden exclusions");
         GcListFilter.SelectVisible(["a"],excluded,skipped,false);
         Check(excluded.SetEquals(["g","a"]) && skipped.SetEquals([("g",9)]),"none changes only visible lists");
-        Console.WriteLine($"GC manual sharing 1033 · {checks} checks passed");
+        Console.WriteLine($"GC manual sharing and auto refresh 1034 · {checks} checks passed");
     }
 }

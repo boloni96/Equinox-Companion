@@ -4,7 +4,7 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private DateTimeOffset gcNextSharedCheck;
+    private readonly GcJournalRefresh gcJournal=new();
     private GcListFilter gcLists=new();
 
     private void DrawGcListFilters((SharedPerson Person,SharedCharacter Character,GcDailyList? List)[] all,
@@ -53,9 +53,21 @@ public sealed partial class Plugin
 
     private void DrawGcRequests()
     {
-        if(!VoyagesPaired || ventureScope!=config.PairingKey || config.SharedRoster is not {} roster)
+        if(!VoyagesPaired)
         {
             ImGui.TextWrapped("Pair with Journal to share daily requests.");
+            return;
+        }
+        var clock=DateTimeOffset.UtcNow;
+        var refresh=gcJournal.Visit(ImGui.GetFrameCount(),clock);
+        if(refresh.Directory && rosterTask==null && !rosterReadFailed)nextRosterRead=default;
+        // Reuse in-flight requests and keep the normal backoff after an error.
+        bool deferred=ventureSync.RostersWaiting(ventureBook,clock);
+        if(refresh.Lists && ventureScope==config.PairingKey && ventureSynced && ventureExchange==null && !deferred)
+            venturePoll=default;
+        if(ventureScope!=config.PairingKey || config.SharedRoster is not {} roster)
+        {
+            ImGui.TextWrapped(rosterReadFailed?rosterStatus:"Loading characters from Journal…");
             return;
         }
         var current=CurrentSharedCharacter();
@@ -63,15 +75,6 @@ public sealed partial class Plugin
         {
             ImGui.TextWrapped("Log in on a paired character.");
             return;
-        }
-        var clock=DateTimeOffset.UtcNow;
-        // Poll sooner while a paired owner is looking at the lists. Leave
-        // failed requests on their normal retry schedule.
-        if(clock>=gcNextSharedCheck && ventureSynced && ventureExchange==null && !VentureBusy &&
-            !ventureSync.RostersWaiting(ventureBook,clock))
-        {
-            gcNextSharedCheck=clock.AddSeconds(15);
-            venturePoll=default;
         }
         var now=clock.ToUnixTimeSeconds();
         long reset=GcRequestPolicy.NextReset(now);
@@ -104,10 +107,21 @@ public sealed partial class Plugin
         ImGui.EndDisabled();
         MarketHelp("Complete lists opened in Timers or at the Personnel Officer are saved automatically and shared through Journal. Use this button to request a refresh.");
         SameLineIfFits(92);
-        if(ImGui.SmallButton("Sync now"))venturePoll=default;
-        MarketHelp(ventureSyncStatus+" · Shared lists refresh while this page is open.");
-        SameLineIfFits(180);
-        ImGui.TextDisabled($"{allLists.Length} shared lists · reset in {(reset-now)/3600}h {(reset-now)/60%60:D2}m");
+        if(ImGui.SmallButton("Sync now"))
+        {
+            if(ventureExchange==null)venturePoll=default;
+            if(rosterTask==null)nextRosterRead=default;
+        }
+        MarketHelp("Automatic on opening and every 15 seconds while visible. Click for an extra check.");
+        int confirmed=allLists.Count(x=>GcJournalRefresh.Confirmed(ventureBook,x.Character.Id));
+        string syncText=deferred?"List upload delayed · retrying automatically":
+            ventureExchange!=null || clock>=venturePoll?"Checking Journal…":
+            !ventureSynced?"Journal unavailable · retrying automatically":
+            confirmed<allLists.Length?"Waiting for Journal confirmation":
+            rosterReadFailed?"Character refresh failed · retrying automatically":
+            rosterTask!=null || clock>=nextRosterRead?"Checking characters…":"Journal synced";
+        ImGui.TextWrapped($"{syncText} · {confirmed}/{allLists.Length} lists synced · reset in {(reset-now)/3600}h {(reset-now)/60%60:D2}m");
+        MarketHelp(ventureSyncStatus+" · "+rosterStatus);
         if(gcCaptureNotice!="")ImGui.TextWrapped(gcCaptureNotice);
         if(gcRequestsMessage!="")ImGui.TextWrapped(gcRequestsMessage);
         if(gcRequestTurnInStatus!="")ImGui.TextWrapped(gcRequestTurnInStatus);
