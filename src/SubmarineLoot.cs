@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Dalamud.Bindings.ImGui;
 using Lumina.Excel.Sheets;
+using A=EquinoxCompanion.SubmarineJobOptimizer;
 
 namespace EquinoxCompanion;
 
@@ -20,6 +21,44 @@ public sealed partial class Plugin
         }
     }
     private LootSector[]? fleetLoot;
+    private A.LootStop[]? RouteRewardGoals(uint[] points,Dictionary<uint,uint> targets)
+    {
+        LoadFleetLoot();
+        var wanted=A.RewardItems(points,targets);
+        var goals=new List<A.LootStop>();
+        foreach(var point in points){
+            var stop=fleetLoot!.FirstOrDefault(s=>s.Sector==point);
+            if(stop==null || stop.Breakpoints.Length!=5)return null;
+            var items=wanted.Where(id=>stop.Items.Contains(id) || targets.GetValueOrDefault(id)==point).ToArray();
+            var tiers=items.Select(stop.Tier).ToArray();
+            var goal=A.RewardGoals(point,stop.Breakpoints.ToArray(),items);
+            goals.Add(goal.Tiers.SequenceEqual(tiers)?goal:new A.LootStop(stop.Breakpoints.ToArray(),tiers));
+        }
+        return goals.ToArray();
+    }
+
+    // The planner has already selected the fastest legal stop order.
+    private A.RewardRate[] PlanRewardRates(uint[] points,Dictionary<uint,uint> targets,
+        int surveillance,int retrieval,int favor,int speed,int range)
+    {
+        if(speed<=0 || points.Length is <1 or >5 || RouteRewardGoals(points,targets) is not {} goals ||
+            !goals.Any(g=>g.Rewards.Length>0))return [];
+        var from=DataManager.GetExcelSheet<SubmarineExploration>()
+            .First(r=>r.StartingPoint && r.Map.RowId==Sector(points[0]).Map.RowId);
+        int seconds=43200;
+        foreach(var id in points){
+            var to=Sector(id);
+            var leg=FleetLeg(from,to,speed);
+            if((range-=leg.Distance)<0)return [];
+            seconds+=leg.Seconds+(int)(to.SurveyDurationmin*4200.0/speed);
+            from=to;
+        }
+        return A.DailyRewards(goals,surveillance,retrieval,favor,seconds);
+    }
+
+    private string RewardRateText(A.RewardRate[] rates)=>string.Join(" · ",
+        rates.Select(r=>$"{SearchItemName(r.Item)} {r.PerDay:0.00##}/day"));
+
     private (uint Id,string Name)[] lootItems = [];
     private readonly HashSet<uint> marketableLoot = [];
     private string lootSearch = "";

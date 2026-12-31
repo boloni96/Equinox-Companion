@@ -341,7 +341,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Stat colors use the highest breakpoint among selected sectors. White means unknown. Red is below minimum. Pink meets T2 or Normal. Green hits the final target exactly. Gold exceeds it. Parentheses show the target.");
             ImGui.TextWrapped("Best EXP compares base XP/day for routes of up to five sectors on this map, including the fixed 12 hours, travel and survey time. Bonus XP and bonus loot are variable.");
             ImGui.TextWrapped("Ship ranks part combinations by their fastest reachable order, then by repair cost.");
-            ImGui.TextWrapped("On return, custom plans prioritize the selected loot tiers, then haul size and favor. Without targets they aim for T2 at every stop. The preview shows the draft build. Active FC strategies and explicit workshop fits take priority.");
+            ImGui.TextWrapped("Custom plans compare estimated target items per day when data is available. A → B → G defaults to Pelagic Clay and Basaltic Clay if you leave the targets empty. The preview uses the draft build. Active FC strategies and explicit workshop fits take priority.");
             ImGui.TextWrapped("Leveling projects repeats of the draft route. Repair estimates start with four fully repaired parts.");
             ImGui.TextWrapped("Save plan shares the route and loot targets through Journal pairing. Save and assign also shares this vessel’s voyage choice. Planning parts and rank are local previews.");
             EndFleetTab();
@@ -362,11 +362,14 @@ public sealed partial class Plugin
         var bp=RouteBreakpoints();
         int Threshold(int n)=>bp.Length==5 ? bp[n] : 0;
         var route=planPoints.Count>0 ? OrderedDraft() : null;
-        DrawRuleNumber(VoyageStat.Surveillance, "Surv.",rank.SurveillanceBonus+parts.Sum(p=>(int)p.Surveillance),Threshold(0),Threshold(1));
+        int surveillance=rank.SurveillanceBonus+parts.Sum(p=>(int)p.Surveillance);
+        int retrieval=rank.RetrievalBonus+parts.Sum(p=>(int)p.Retrieval);
+        int favor=rank.FavorBonus+parts.Sum(p=>(int)p.Favor);
+        DrawRuleNumber(VoyageStat.Surveillance, "Surv.",surveillance,Threshold(0),Threshold(1));
         ImGui.SameLine();
-        DrawRuleNumber(VoyageStat.Retrieval, "Retr.",rank.RetrievalBonus+parts.Sum(p=>(int)p.Retrieval),Threshold(2),Threshold(3));
+        DrawRuleNumber(VoyageStat.Retrieval, "Retr.",retrieval,Threshold(2),Threshold(3));
         ImGui.SameLine();
-        DrawRuleNumber(VoyageStat.Favor, "Favor",rank.FavorBonus+parts.Sum(p=>(int)p.Favor),Threshold(4));
+        DrawRuleNumber(VoyageStat.Favor, "Favor",favor,Threshold(4));
         DrawRuleNumber(VoyageStat.Range, "Range",stats.Range,route?.Distance??0);
         ImGui.SameLine();
         ImGui.TextUnformatted($"{SubmarineProgression.Code(plannerParts)} · Speed {stats.Speed} · R.K {parts.Sum(p=>(int)p.RepairMaterials)} · Capacity {capacity}/{rank.Capacity}");
@@ -374,14 +377,17 @@ public sealed partial class Plugin
         {
             ImGui.TextWrapped(OrderedDraftLabel(route));
             HoverVoyageLoot(route.Order);
+            bool ratesShown=false;
             if(valid && stats.Range>=route.Minimum && plannerRank>=route.Rank)
             {
-                PlannerRouteOrder(stats.Speed,stats.Range);
+                var order=PlannerRouteOrder(stats.Speed,stats.Range);
                 ImGui.TextWrapped(plannerOrderSummary);
+                if(order.Length==planPoints.Count)
+                    ratesShown=DrawPlannerRewardRates(order,surveillance,retrieval,favor,stats.Speed,stats.Range);
             }
             DrawRouteWarning(route);
             ImGui.TextDisabled(!config.AutoFitSubmarineUpgrades?"Custom plan · Auto-fit off":
-                "Auto-fit on return · "+(lootTargets.Count==0?"T2, Normal, Favor":"Selected loot first")+
+                "Auto-fit on return · "+(ratesShown?"Target items/day":lootTargets.Count==0?"T2, Normal, Favor":"Selected loot first")+
                 (config.RestockSubmarinesFromChest?" · bags + saved FC parts":" · bags only"));
         }
         DrawPlannerPlanControls();
@@ -391,6 +397,35 @@ public sealed partial class Plugin
 
     private string plannerOrderKey = "", plannerOrderSummary = "";
     private uint[] plannerOrder = [];
+    private (int,int,int,int,int) plannerRewardStats;
+    private uint[] plannerRewardOrder=[];
+    private Dictionary<uint,uint> plannerRewardTargets=[];
+    private string plannerRewardSummary="";
+
+    private bool DrawPlannerRewardRates(uint[] order,int surveillance,int retrieval,int favor,int speed,int range)
+    {
+        var stats=(surveillance,retrieval,favor,speed,range);
+        bool same=plannerRewardStats==stats && order.AsSpan().SequenceEqual(plannerRewardOrder) &&
+            lootTargets.Count==plannerRewardTargets.Count;
+        if(same)foreach(var (item,sector) in lootTargets)
+            if(!plannerRewardTargets.TryGetValue(item,out var prior) || prior!=sector){same=false;break;}
+        if(!same){
+            var rates=PlanRewardRates(order,lootTargets,surveillance,retrieval,favor,speed,range);
+            var text=RewardRateText(rates);
+            plannerRewardSummary=text.Length==0?"":"Estimated · "+text;
+            plannerRewardStats=stats;
+            plannerRewardOrder=order.ToArray();
+            plannerRewardTargets=new(lootTargets);
+        }
+        if(plannerRewardSummary.Length==0)return false;
+        ImGui.TextWrapped(plannerRewardSummary);
+        if(ImGui.IsItemHovered())ImGui.SetTooltip(
+            "Estimated items per 24 hours for the previewed build, assuming immediate redeployment.\n"+
+            "Each stop uses its loot tier, retrieval and favor. Actual drops vary."+
+            (lootTargets.Count==0?"\nA → B → G uses Pelagic Clay and Basaltic Clay by default.":""));
+        return true;
+    }
+
     private uint[] PlannerRouteOrder(int speed,int range)
     {
         var key = $"{speed}/{range}/{string.Join(",",planPoints)}";

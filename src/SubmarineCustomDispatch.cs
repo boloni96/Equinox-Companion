@@ -69,12 +69,8 @@ public sealed partial class Plugin
             if(P.Leveling(b.Mode) || b.Mode is P.Best or P.OJ){orders[b.Slot]=b.Mode;continue;}
             var points=ResolveVoyagePlan(b.Mode);
             if(points.Length is <1 or >5 || !AvailableRoute(points,b.Rank))continue;
-            var targets=CustomTargets(b.Mode);
-            var stops=points.Select(id=>fleetLoot!.FirstOrDefault(row=>row.Sector==id)).ToArray();
-            if(stops.Any(row=>row==null || row.Breakpoints.Length!=5) ||
+            if(RouteRewardGoals(points,CustomTargets(b.Mode)) is not {} goals ||
                 !ranks.TryGetRow((uint)b.Rank,out var rank))continue;
-            var goals=stops.Select(row=>new A.LootStop(row!.Breakpoints.ToArray(),
-                targets.Where(t=>t.Value==row.Sector).Select(t=>row.Tier(t.Key)).ToArray())).ToArray();
             var level=new B.Level(b.Rank,rank.Capacity,rank.SpeedBonus,rank.RangeBonus,
                 rank.SurveillanceBonus,rank.RetrievalBonus,rank.FavorBonus);
             var vessel=new A.Vessel(b.Slot,level,s.Parts.ToArray());

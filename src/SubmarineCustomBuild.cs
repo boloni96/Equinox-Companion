@@ -6,13 +6,18 @@ namespace EquinoxCompanion;
 
 internal static partial class SubmarineJobOptimizer
 {
-    internal sealed record LootStop(int[] Limits,int[] Tiers);
+    internal sealed record LootStop(int[] Limits,int[] Tiers)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal RewardModel[] Rewards {get;init;}=[];
+        internal bool Comparable {get;init;}
+    }
     internal static int MinimumTier(int mask)=>mask is <1 or >7?0:(mask&1)!=0?1:(mask&2)!=0?2:3;
 
-    // Compare reachable rewards before speed. A saved item uses the lowest
-    // recorded pool for that sector. Unmarked stops aim for T2, Normal and
-    // the second haul. These are eligibility counts, not drop probabilities.
-    private static (int Targets,int Hauls,int Stops,int Normal,int Bonus) LootQuality(Kit k,LootStop[] goals)
+    // Keep the selected drops reachable. Among those builds, maximize
+    // the sum of estimated target units per day. Use the original gates
+    // for unmarked routes, missing evidence and ties.
+    private static (int Targets,double Daily,int Hauls,int Stops,int Normal,int Bonus) LootQuality(Kit k,LootStop[] goals,int seconds)
     {
         int targets=0,hauls=0,stops=0,normal=0,bonus=0;
         foreach(var goal in goals){
@@ -31,7 +36,7 @@ internal static partial class SubmarineJobOptimizer
             }
             if((tier>=2 || eligible>0) && k.Retrieval>=bp[3])bonus++;
         }
-        return (targets,hauls,stops,normal,bonus);
+        return (targets,RateForBuild(k,goals,seconds),hauls,stops,normal,bonus);
     }
 
     private static Result CustomVoyage(Request q,LootStop[] goals)
@@ -59,6 +64,8 @@ internal static partial class SubmarineJobOptimizer
         foreach(var c in choices.OrderByDescending(c=>c.Quality).ThenBy(c=>c.Route.Seconds)
             .ThenBy(c=>c.Take).ThenBy(c=>c.Fits)){
             if(c.Take>stock.Room)continue;
+            if(current.Kit!=null && current.Quality.Daily>0 && c.Quality.Targets==current.Quality.Targets &&
+                c.Quality.Daily<current.Quality.Daily*1.01)break;
             if(current.Kit!=null && c.Quality==current.Quality &&
                 (c.Route.Seconds*101L>=current.Route.Seconds*100L ||
                  (explicitCount>0?c.Quality.Targets==0:c.Quality.Stops==0)))break;
@@ -85,14 +92,14 @@ internal static partial class SubmarineJobOptimizer
         return q with{Items=stock with{Bags=bags,Chest=chest,Spares=null,LocalSpares=0}};
     }
 
-    private static List<(Kit Kit,B.Leg Route,(int Targets,int Hauls,int Stops,int Normal,int Bonus) Quality,int Take,int Fits)>
+    private static List<(Kit Kit,B.Leg Route,(int Targets,double Daily,int Hauls,int Stops,int Normal,int Bonus) Quality,int Take,int Fits)>
         CustomChoices(Request available,Vessel other,LootStop[] goals)
     {
         var boat=available.Level;
         var sites=available.Data.Sites;
         var bags=available.Items.Bags;
         var options=new Dictionary<int,B.Leg[]>();
-        var choices=new List<(Kit Kit,B.Leg Route,(int Targets,int Hauls,int Stops,int Normal,int Bonus) Quality,int Take,int Fits)>();
+        var choices=new List<(Kit Kit,B.Leg Route,(int Targets,double Daily,int Hauls,int Stops,int Normal,int Bonus) Quality,int Take,int Fits)>();
         foreach(var kit in Kits(available,boat,other)){
             if(!options.TryGetValue(kit.Speed,out var routes))
                 options[kit.Speed]=routes=B.Routes(goals.Length,(i,j)=>Leg(sites[i],sites[j],kit.Speed));
@@ -104,7 +111,7 @@ internal static partial class SubmarineJobOptimizer
                     fits++;
                     if(bags[kit.Parts[i]]==0)take++;
                 }
-                choices.Add((kit,route,LootQuality(kit,goals),take,fits));
+                choices.Add((kit,route,LootQuality(kit,goals,route.Seconds),take,fits));
                 break;
             }
         }
@@ -114,8 +121,9 @@ internal static partial class SubmarineJobOptimizer
     private static Score CustomScore(Kit kit,B.Leg leg,LootStop[] goals)
     {
         int count=goals.Sum(g=>g.Tiers.Length);
-        var quality=LootQuality(kit,goals);
+        var quality=LootQuality(kit,goals,leg.Seconds);
         string label=count>0?$"target pools {quality.Targets}/{count}":$"T2 stops {quality.Stops}/{goals.Length}";
+        if(quality.Daily>0)label+=$" · ~{quality.Daily:N2} target items/day";
         return new(kit.Parts,$"{label} · Surv {kit.Surv} · Retr {kit.Retrieval} · Favor {kit.Favor} · range {leg.Distance}/{kit.Range}",0,leg.Seconds);
     }
 
@@ -126,8 +134,10 @@ internal static partial class SubmarineJobOptimizer
     {
         if(q.Custom is not {} goals || next.Seconds<=0 || Stats(q.Data,q.Level.Rank,next.Parts) is not {} kit)return false;
         if(current.Seconds<=0 || Stats(q.Data,q.Level.Rank,current.Parts) is not {} fitted)return true;
-        var quality=LootQuality(kit,goals);
-        int delta=quality.CompareTo(LootQuality(fitted,goals));
+        var quality=LootQuality(kit,goals,next.Seconds);
+        var old=LootQuality(fitted,goals,current.Seconds);
+        if(old.Daily>0 && quality.Targets==old.Targets)return quality.Daily>=old.Daily*1.01;
+        int delta=quality.CompareTo(old);
         return delta>0 || delta==0 && next.Seconds*101L<current.Seconds*100L &&
             (goals.Any(g=>g.Tiers.Length!=0)?quality.Targets>0:quality.Stops>0);
     }
@@ -145,7 +155,7 @@ internal static partial class SubmarineJobOptimizer
             // A faster trip for one boat cannot take the last copy that opens
             // a target pool or an extra haul for another. Recompute after each
             // claim so a second job can select its best remaining alternative.
-            (int,int,int,int,int,int,int) best=default;
+            (int,double,int,int,int,int,int,int) best=default;
             Request? winner=null;
             Change? choice=null;
             foreach(var job in jobs){
@@ -156,10 +166,10 @@ internal static partial class SubmarineJobOptimizer
                     continue;
                 }
                 var goals=job.Custom!;
-                var after=LootQuality(Stats(job.Data,job.Level.Rank,fit.Level.Parts)!,goals);
-                (int Targets,int Hauls,int Stops,int Normal,int Bonus) before=fit.BeforeLevel.Seconds==0?default:
-                    LootQuality(Stats(job.Data,job.Level.Rank,fit.BeforeLevel.Parts)!,goals);
-                var gain=(after.Targets-before.Targets,after.Hauls-before.Hauls,
+                var after=LootQuality(Stats(job.Data,job.Level.Rank,fit.Level.Parts)!,goals,fit.Level.Seconds);
+                (int Targets,double Daily,int Hauls,int Stops,int Normal,int Bonus) before=fit.BeforeLevel.Seconds==0?default:
+                    LootQuality(Stats(job.Data,job.Level.Rank,fit.BeforeLevel.Parts)!,goals,fit.BeforeLevel.Seconds);
+                var gain=(after.Targets-before.Targets,after.Daily-before.Daily,after.Hauls-before.Hauls,
                     after.Stops-before.Stops,after.Normal-before.Normal,after.Bonus-before.Bonus,
                     fit.BeforeLevel.Seconds==0?1:0,fit.BeforeLevel.Seconds-fit.Level.Seconds);
                 if(winner==null || gain.CompareTo(best)>0){
@@ -240,8 +250,8 @@ internal static partial class SubmarineJobOptimizer
                 var solo=Find(peer);
                 if(solo.Level.Seconds<=0 || Stats(peer.Data,donor.Rank,donor.Parts) is not {} fitted)continue;
                 before=solo.Level;
-                var minimum=LootQuality(fitted,own);
-                options=CustomChoices(peer,q.Level,own).Where(c=>c.Quality.CompareTo(minimum)>=0 &&
+                var minimum=LootQuality(fitted,own,before.Seconds);
+                options=CustomChoices(peer,q.Level,own).Where(c=>c.Quality.CompareTo(minimum)>=0 && c.Quality.Daily>=minimum.Daily &&
                     c.Route.Seconds<=before.Seconds).OrderByDescending(c=>c.Quality).ThenBy(c=>c.Route.Seconds)
                     .ThenBy(c=>c.Fits).ThenBy(c=>c.Take)
                     .ThenBy(c=>Enumerable.Range(0,4).Count(i=>c.Kit.Parts[i]==q.Level.Parts[i] &&

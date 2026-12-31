@@ -26,11 +26,20 @@ public sealed partial class Plugin
         startingBuild=P.Code(plan.ReceiverParts),partnerBuild=P.Code(plan.DonorParts),moves=WeeklyPlanReport.Moves(plan.Moves)};
 
     private static AutomationReport.Row SavedRefitForecast(SubmarineMilestones.Input input,string[] names,
-        RankPreview preview,string source)
+        RankPreview preview,string source,Dictionary<uint,string> itemNames)
     {
         var lines=new List<string>{source,preview.StockSummary,preview.ChestCoverage,
             "Saved target rewards and extra hauls first, then gil, then EXP. Loot is not guaranteed."};
         var forecast=SubmarineMilestones.Project(input,previewUntil:input.Now+2*P.Week);
+        string ItemName(A.RewardRate r)=>itemNames.GetValueOrDefault(r.Item)??r.Item.ToString();
+        string FormatRates(A.RewardRate[] rates)=>string.Join(" · ",rates.Select(r=>$"{ItemName(r)} {r.PerDay:0.00##}/day"));
+        object[] Rates(A.RewardRate[] rates)=>rates.Select(r=>new{r.Item,name=ItemName(r),r.PerDay}).ToArray();
+        var totals=SubmarineMilestones.FleetRewards(forecast);
+        int estimatedSubs=forecast.Count(r=>r.FirstRewards.Length!=0);
+        if(totals.Length>0){
+            lines.Add($"Estimated FC yield · {estimatedSubs} with estimates · "+FormatRates(totals));
+            lines.Add("Next launch builds, immediate redeployment, observed drop rates and stack midpoints. Extra hauls assume the same average yield.");
+        }
         var rows=forecast.Select((r,i)=>{
             var b=r.Initial.Boat;
             var fit=r.Fits.FirstOrDefault();
@@ -39,6 +48,7 @@ public sealed partial class Plugin
             bool exp=P.Leveling(b.Mode);
             string reason=fit!=null && exp?JobSummary(fit.Original,fit.Selected,false):r.Reason;
             lines.Add($"#{b.Slot+1} {names[i]} R{b.Rank} · {b.Mode} · {fitted} → {launch}");
+            if(r.FirstRewards.Length>0)lines.Add("  Estimated · "+FormatRates(r.FirstRewards));
             if(reason!="")lines.Add("  "+reason);
             if(r.Problem!="")lines.Add("  "+r.Problem);
             return new{slot=b.Slot+1,name=names[i],b.Rank,b.Mode,fitted,launch,
@@ -46,9 +56,10 @@ public sealed partial class Plugin
                 waitFor=r.FirstWaitFor<0?(int?)null:r.FirstWaitFor+1,returnsAt=r.Initial.Return,
                 launchAt=r.First==null?(long?)null:r.FirstDeparture,
                 baseExpPerDay=exp && r.First is {Seconds:>0} trip?86400d*r.FirstXP/trip.Seconds:(double?)null,
-                targets=r.Initial.Loot,chest=fit?.Taken};
+                targets=r.Initial.Loot,estimatedItemsPerDay=Rates(r.FirstRewards),chest=fit?.Taken};
         }).ToArray();
-        return new(new{source,preview.Operator,preview.Verified,preview.ChestCoverage,preview.RecordedStock,rows},
+        return new(new{source,preview.Operator,preview.Verified,preview.ChestCoverage,preview.RecordedStock,
+            estimatedSubs,estimatedItemsPerDay=Rates(totals),rows},
             lines.Where(s=>s.Length>0).ToArray(),[]);
     }
 
@@ -93,7 +104,7 @@ public sealed partial class Plugin
             var crew=subs[fleet.Id].OrderBy(s=>s.Boat.Slot).ToArray();
             var label=$"{fleet.Company} · {fleet.World} · {fleet.Master} · {fleet.Person} / {fleet.Account}";
             report.Capture(group,label,()=>FleetPlanDetails(view,fleet,crew,now,recent.LastOrDefault(r=>r.Company==fleet.Id)));
-            if(crew.Any(s=>s.SavedTraining)){
+            if(Handoff(fleet.Id)==null && crew.Any(s=>s.Boat.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal))){
                 yield return null;
                 string savedSection=label+" · Saved rewards and EXP refits";
                 try{
@@ -103,7 +114,9 @@ public sealed partial class Plugin
                         preview.Selected=rankPreview.Selected;
                     var input=CaptureRanks(view,fleet.Id,crew,null,now,out string source,tables,preview);
                     var names=crew.Select(s=>s.Row.Name).ToArray();
-                    report.Forecast(group,savedSection,()=>SavedRefitForecast(input,names,preview,source));
+                    var itemNames=input.Crew.SelectMany(e=>e.Loot??[]).SelectMany(g=>g.Rewards)
+                        .Select(m=>m.Item).Distinct().ToDictionary(id=>id,id=>SearchItemName(id));
+                    report.Forecast(group,savedSection,()=>SavedRefitForecast(input,names,preview,source,itemNames));
                 }catch(Exception ex){
                     report.Add(group,savedSection,new(new{unavailable=ex.GetType().Name},[],
                         ["Check the saved routes, reward data and stock observations."]));

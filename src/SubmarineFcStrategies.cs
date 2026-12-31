@@ -269,6 +269,9 @@ public sealed partial class Plugin
             check && !verified?"Check stock":check?"Review":"Keep";
     }
 
+    private SubmarineMilestones.Row[]? rewardForecastCache;
+    private string rewardForecastText="";
+
     private void DrawFcSchedule(string fc,RosterSub[] crew,Policy.Choice? settings,long now,
         Policy.StrategyReport? report,ExchangePreview? sharing,SubmarineMilestones.Row[]? forecast,int forming,int following)
     {
@@ -285,6 +288,23 @@ public sealed partial class Plugin
             next=Policy.AfterSharing(boats,Policy.NextShift(boats,rotation,cap,now));
         }
         bool shifts=current!=null;
+        if(!shifts && forecast!=null && forecast.Length==crew.Length){
+            if(rewardForecastCache!=forecast){
+                var rates=SubmarineMilestones.FleetRewards(forecast);
+                int count=forecast.Count(r=>r.FirstRewards.Length!=0);
+                rewardForecastText=rates.Length==0?"":$"Estimated · {count} "+(count==1?"sub":"subs")+" · "+RewardRateText(rates);
+                rewardForecastCache=forecast;
+            }
+            bool matches=rewardForecastText.Length!=0;
+            for(int i=0;matches && i<crew.Length;i++){
+                var from=forecast[i].Initial;
+                matches=from.Boat==crew[i].Boat && from.Return==crew[i].Row.Return && from.Parts.SequenceEqual(crew[i].Parts);
+            }
+            if(matches){
+                ImGui.TextWrapped(rewardForecastText);
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Projected next builds with immediate relaunch. Only subs with item estimates are counted. Actual drops vary.");
+            }
+        }
         if(ImGui.BeginTable(shifts?"weekly-dispatch":"saved-dispatch",shifts?5:4,
             ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingStretchProp)){
             ImGui.TableSetupColumn("Submarine",ImGuiTableColumnFlags.WidthStretch,14);
@@ -384,6 +404,7 @@ public sealed partial class Plugin
                         if(readiness is {} stepInfo)ImGui.TextUnformatted(stepInfo.Text);
                         if(row is {SavedFit:true}){
                             ImGui.TextUnformatted(rankPreview.Source);
+                            if(row.FirstRewards.Length!=0)ImGui.TextUnformatted("Estimated · "+RewardRateText(row.FirstRewards));
                             if(row.SavedTraining)
                                 ImGui.TextUnformatted("EXP/day · loose parts remaining after saved loot and gil builds.");
                             if(!rankPreview.Verified)ImGui.TextUnformatted("Incomplete stock or access records. Dispatch checks live inventory.");

@@ -20,6 +20,8 @@
   <Compile Include="../src/MarketShoppingBook.cs" />
   <Compile Include="../src/ShoppingPairing.cs" />
   <Compile Include="../src/ShoppingConnection.cs" />
+  <Compile Include="../src/SubmarineRewardRates.cs" />
+  <EmbeddedResource Include="../src/submarine-yields.json" LogicalName="Equinox.submarine-yields.json" />
   <EmbeddedResource Include="../src/submarine-loot.json" LogicalName="Equinox.submarine-loot.json" />
  </ItemGroup>
  <ItemGroup><Compile Include="../src/ManualDelivery.cs" /></ItemGroup>

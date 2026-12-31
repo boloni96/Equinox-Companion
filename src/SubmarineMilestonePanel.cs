@@ -239,11 +239,7 @@ public sealed partial class Plugin
         A.LootStop[]? SavedLoot(string mode,uint[] points){
             if(panel==null || choice!=null || !config.AutoFitSubmarineUpgrades ||
                 !mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal) || points.Length is <1 or >5)return null;
-            var targets=CustomTargets(mode);
-            var stops=points.Select(id=>fleetLoot!.FirstOrDefault(row=>row.Sector==id)).ToArray();
-            if(stops.Any(row=>row==null || row.Breakpoints.Length!=5))return null;
-            return stops.Select(row=>new A.LootStop(row!.Breakpoints.ToArray(),
-                targets.Where(t=>t.Value==row.Sector).Select(t=>row.Tier(t.Key)).ToArray())).ToArray();
+            return RouteRewardGoals(points,CustomTargets(mode));
         }
         var entries=crew.Select(sub=>{
             var b=sub.Boat;

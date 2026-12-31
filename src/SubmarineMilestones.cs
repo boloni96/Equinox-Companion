@@ -77,6 +77,8 @@ internal static class SubmarineMilestones
         !verified?"Check stock · swap uncertain":"No swap projected";
 
     internal sealed record Trip(uint[] Points,int Seconds,string Label,uint Goal);
+    internal static A.RewardRate[] FleetRewards(Row[] rows)=>rows.SelectMany(r=>r.FirstRewards)
+        .GroupBy(r=>r.Item).OrderBy(g=>g.Key).Select(g=>new A.RewardRate(g.Key,g.Sum(r=>r.PerDay))).ToArray();
     internal sealed record Entry(P.Boat Boat,ushort[] Parts,long Return,uint[] Route,long? Experience,
         uint[] Saved,int FixedAt=0)
     {
@@ -104,6 +106,7 @@ internal static class SubmarineMilestones
         internal bool SavedFit=>CustomFit || SavedTraining;
         internal Transfer? Alternative;
         internal Trip? First;
+        internal A.RewardRate[] FirstRewards=[];
         internal ushort[] FirstParts=[];
         internal long FirstDeparture;
         internal int FirstWaitFor=-1;
@@ -480,6 +483,8 @@ internal static class SubmarineMilestones
                 if(row.First==null){
                     row.First=trip;row.FirstXP=Reward(trip.Points);
                     row.FirstParts=s.Parts.ToArray();row.FirstDeparture=when;
+                    if(row.Initial.Loot is {} goals && trip.Label==row.Initial.Boat.Mode)
+                        row.FirstRewards=A.LaunchRewards(data.Chart,s.Vessel(data.Levels),goals,trip.Seconds);
                 }
                 if(atCap){s.Time=long.MaxValue;continue;}
                 if(mode=="Level up + unlock")row.Unlocking++;
