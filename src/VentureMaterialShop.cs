@@ -94,6 +94,8 @@ public sealed partial class Plugin
         if(seals!=v.Seals || item is null || !VentureMaterialPolicy.ExchangePrompt(prompt,quote,
             item?.Singular.ToString()??"",item?.Plural.ToString()??""))
         {StopVentures("Check the material name, quantity and seal total. Nothing confirmed.",true);return;}
+        try{ReserveWorkshopPurchase(quote);}
+        catch(InvalidOperationException e){StopVentures(e.Message+" Nothing confirmed.",true);return;}
         SupplyPending(run.Target.Id,$"Exchange for {quote.Amount:N0} × {quote.Name} · {quote.Amount*quote.Price:N0} seals · {seals:N0} seals before exchange");
         v.To(SupplyPhase.Purchased,now);
         if(!VentureClick(&confirm->AtkUnitBase,confirm->YesButton))

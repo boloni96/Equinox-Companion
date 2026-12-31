@@ -3,7 +3,10 @@ using System.Globalization;
 namespace EquinoxCompanion;
 
 // Before counts NQ copies of this item in the four inventory bags.
-internal sealed record VentureMaterialQuote(uint Item,string Name,int Price,int Amount,int Before);
+internal sealed record VentureMaterialQuote(uint Item,string Name,int Price,int Amount,int Before)
+{
+    internal Guid Plan {get;init;}
+}
 
 internal static class VentureMaterialPolicy
 {

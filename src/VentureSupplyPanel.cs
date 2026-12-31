@@ -114,6 +114,7 @@ public sealed partial class Plugin
                 MaterialHours=24*Math.Max(1,Input("Minimum Venture supply (days)",s.MaterialHours/24,30)),
                 MaterialDailySeals=Input("Material seals per day (UTC)",s.MaterialDailySeals,1000000),
                 WorkshopMaterials=Toggle("Use active FC workshop shortages and buffer",s.WorkshopMaterials)};
+            DrawWorkshopHelpStatus(next);
             var amounts=s.MaterialTargets??new();
             ImGui.TextWrapped("Workshop first, then optional stock for crafting or resale. Targets include bags and recorded storage on each character. Zero adds no extra demand. Purchases stay in bags.");
             next=next with{MaterialTargets=new(Input("Coke",amounts.Coke,99999),Input("Hardened Sap",amounts.Sap,99999),

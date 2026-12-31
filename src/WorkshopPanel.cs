@@ -5,6 +5,8 @@ public sealed partial class Plugin
 {
     private string workshopSearch="";private int workshopAddQuantity=1;
     private PreparationPlan? workshopPreparation,workshopArtisanPreview;
+    private WorkshopHelpRow[] workshopHelpPreview=[];
+    private string workshopHelpPreviewKey="";
     private RetrievalEntry[] workshopPreparationOutputs=[];
     private string workshopArtisanNotice="";
     private Dictionary<uint,string> workshopMaterialSources=[];
@@ -27,6 +29,7 @@ public sealed partial class Plugin
     private void PrepareWorkshopMaterials(int maxProjects=int.MaxValue,bool currentPhaseOnly=false)
     {
         ResetWorkshopGatherPreview();
+        workshopHelpPreviewKey="";
         workshopArtisanPreview=null;workshopArtisanNotice="";workshopPreparationOutputs=[];workshopNqWithdraw=[];workshopHqWithdraw=[];
         try{
             if(retrievalCatalog==null)return;RefreshRetrievalStock();var q=WorkshopSaved();var live=ReadWorkshopPhase();
@@ -46,8 +49,11 @@ public sealed partial class Plugin
             var hqBags=new Dictionary<uint,int>();
             var allBags=RetrievalBagTotals(hqBags);
             var a=WorkshopBatchPolicy.Prepare(supplies,workshopWithdrawQuality,allBags,hqBags,stock,RetrievalRecipes(),retrievalStockComplete);
-            if(maxProjects==int.MaxValue && !currentPhaseOnly)
+            if(maxProjects==int.MaxValue && !currentPhaseOnly){
+                workshopHelpPreview=WorkshopHelpPlan.Needs(a,q.MaterialBufferPercent,allBags);
+                workshopHelpPreviewKey=WorkshopHelpPlan.Key(q);
                 PreviewWorkshopSpace(q,parts.Length,a,live,allBags,hqBags,stock);
+            }
             else {workshopQueueSpace=null;workshopSpaceIssue="";workshopSuggestedCount=0;}
             workshopPreparation=a.Plan;
             workshopPreparedQualities=a.Qualities;
@@ -141,6 +147,7 @@ public sealed partial class Plugin
                 "Remove collected copies from this character's queue. Keep unfinished copies and pending transfers.");
             ImGui.EndDisabled();
         }
+        DrawWorkshopHelp(q);
         var status=workshopStatus.Length>85?workshopStatus[..82]+"…":workshopStatus;
         ImGui.TextUnformatted(status);if(ImGui.IsItemHovered())ImGui.SetTooltip(workshopStatus);
         var legacy=LegacyWorkshopBatch(q,total);

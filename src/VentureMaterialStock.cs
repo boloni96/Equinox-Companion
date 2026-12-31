@@ -128,7 +128,7 @@ public sealed partial class Plugin
         return missing;
     }
 
-    private Dictionary<uint,int> WorkshopMaterialShortages()
+    private WorkshopHelpRow[] WorkshopMaterialNeeds(int? selectedQuality=null)
     {
         var q=config.WorkshopQueues.FirstOrDefault(q=>q.Character==Player.ContentId);
         if(q==null || q.Items.Length==0 || q.Completed==q.Items.Sum(x=>x.Quantity))return [];
@@ -148,10 +148,8 @@ public sealed partial class Plugin
         var stock=MaterialStorage();
         var high=new Dictionary<uint,int>();
         var bags=RetrievalBagTotals(high);
-        int quality=cycle?.Quality??q.BatchCheckpoint?.Quality??workshopWithdrawQuality;
+        int quality=cycle?.Quality??q.BatchCheckpoint?.Quality??selectedQuality??workshopWithdrawQuality;
         var amounts=WorkshopBatchPolicy.Prepare(supplies.SelectMany(p=>p),quality,bags,high,stock,RetrievalRecipes(),true);
-        return WorkshopGatherList.WithBuffer(amounts.Plan,q.MaterialBufferPercent).Missing
-            .Where(m=>m.Quantity>amounts.MissingHq.GetValueOrDefault(m.ItemId))
-            .ToDictionary(m=>m.ItemId,m=>m.Quantity-amounts.MissingHq.GetValueOrDefault(m.ItemId));
+        return WorkshopHelpPlan.Needs(amounts,q.MaterialBufferPercent,bags);
     }
 }

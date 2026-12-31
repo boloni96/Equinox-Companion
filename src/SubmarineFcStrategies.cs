@@ -123,9 +123,8 @@ public sealed partial class Plugin
         if(ImGui.SmallButton("Details"))ImGui.OpenPopup("strategy-details");
         var viewport=ImGui.GetMainViewport();
         var font=ImGui.GetFontSize();
-        bool weeklyDetails=current is {Weekly:true};
-        var bounds=VenturePopupPolicy.Bounds(viewport.WorkPos,viewport.WorkSize,font,weeklyDetails?40:57);
-        float height=weeklyDetails?MathF.Max(1,MathF.Min(font*27,viewport.WorkSize.Y*.70f)):bounds.MaxHeight;
+        var bounds=VenturePopupPolicy.Bounds(viewport.WorkPos,viewport.WorkSize,font,40);
+        float height=MathF.Max(1,MathF.Min(font*27,viewport.WorkSize.Y*.70f));
         ImGui.SetNextWindowSize(new System.Numerics.Vector2(bounds.Width,0),ImGuiCond.Always);
         ImGui.SetNextWindowSizeConstraints(new(bounds.Width,0),new(bounds.Width,height));
         if(ImGui.BeginPopup("strategy-details")){
@@ -176,7 +175,7 @@ public sealed partial class Plugin
             var next=Crew().FirstOrDefault()?.Rotation?.Swaps==true?" · Next shift "+StrategySwap(weekly,now):"";
             ImGui.TextWrapped($"2+2 · Week {weekly.WeekIndex(now)+1}{next}");
             options=ImGui.CollapsingHeader("2+2 settings");
-        }
+        }else if(current!=null)options=ImGui.CollapsingHeader("3+1 settings");
         if(current is {} settings && options){
             if(settings.Weekly){
                 var recorded=Crew();
@@ -214,50 +213,17 @@ public sealed partial class Plugin
         if(crew.Length==0){ImGui.TextWrapped("No subs recorded. Open the FC workshop voyage panel to refresh this fleet.");return;}
         if(options && current is {Weekly:true,ShareParts:true})DrawLevelKits(fc,crew);
         var report=current is {} choice?StrategyReadiness(choice,crew):null;
-        var sharing=WeeklyPreview(view,crew,now);
+        var sharing=weeklyView?WeeklyPreview(view,crew,now):null;
         if(report!=null){
             if(report.Attention)ImGui.TextColored(ImGuiColors.ParsedGold,report.Status);
             else ImGui.TextUnformatted(report.Status);
-            if(weeklyView){
-                if(ImGui.IsItemHovered())ImGui.SetTooltip(report.Detail+(sharing==null?"":"\n"+sharing.Schedule));
-                if(options && sharing!=null)ImGui.TextWrapped(sharing.Schedule);
-            }else if(report.Detail.Length>0)ImGui.TextWrapped(report.Detail);
+            if(ImGui.IsItemHovered())ImGui.SetTooltip(report.Detail+(sharing==null?"":"\n"+sharing.Schedule));
+            if(options && sharing!=null)ImGui.TextWrapped(sharing.Schedule);
             if(weeklyPartNotes.TryGetValue(fc,out var note) && current is {Weekly:true,ShareParts:true})
                 ImGui.TextWrapped(note);
         }
         var forecast=DrawRankSummary(view,fc,crew,current,now);
-        if(!weeklyView && forecast!=null)ImGui.TextDisabled("Estimated ranks and part changes · hover for timing, swaps and assumptions.");
-        if(current is {Weekly:true} weeklyChoice && report!=null)
-            DrawWeeklySchedule(fc,crew,weeklyChoice,now,report,sharing,forecast);
-        else if(ImGui.BeginTable("company-readiness",report==null?3:4,ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingStretchProp)){
-            ImGui.TableSetupColumn("Submarine",ImGuiTableColumnFlags.WidthStretch,11);
-            ImGui.TableSetupColumn("Saved voyage",ImGuiTableColumnFlags.WidthStretch,11);
-            ImGui.TableSetupColumn("Next dispatch",ImGuiTableColumnFlags.WidthStretch,9);
-            if(report!=null)ImGui.TableSetupColumn("Status / what to do",ImGuiTableColumnFlags.WidthStretch,16);
-            ImGui.TableHeadersRow();
-            for(int i=0;i<crew.Length;i++){
-                var sub=crew[i];
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
-                ImGui.TextWrapped((sub.Boat.Slot is <0 or >3?"#? · ":$"#{sub.Boat.Slot+1} · ")+sub.Row.Name);
-                ImGui.TextDisabled((sub.Row.Rank>0?$"R{sub.Row.Rank}":"R?")+" · "+Policy.Code(sub.Parts));
-                if(AutoFitStatus(sub) is {Length:>0} fit)ImGui.TextWrapped(fit);
-                DrawRankRow(forecast?[i],sub,now);
-                ImGui.TableNextColumn();
-                ImGui.SetNextItemWidth(-1);
-                DrawVoyageOrder(fc,sub.Row.Name,compact:true);
-                ImGui.TableNextColumn();ImGui.TextWrapped(sub.Effective==Policy.Best?"BEST · verify":sub.Effective.Replace("Preset · Fight Club · ",""));
-                if(report!=null){
-                    var step=report.Steps[i];
-                    ImGui.TableNextColumn();
-                    if(step.Action)ImGui.PushStyleColor(ImGuiCol.Text,ImGuiColors.ParsedGold);
-                    bool unlock=sub.Effective=="Level up + unlock" && sub.Rotation?.Active==true;
-                    ImGui.TextWrapped(unlock?"Leveling + unlock · "+step.Text:step.Text);
-                    if(step.Action)ImGui.PopStyleColor();
-                }
-            }
-            ImGui.EndTable();
-        }
+        DrawFcSchedule(fc,crew,current,now,report,sharing,forecast);
         var upgrades=crew.Where(s=>s.NeedsUpgrade).ToArray();
         if(report!=null && upgrades.Length>0){
             if(ImGui.SmallButton($"Review upgrades in FC workshop ({upgrades.Length})")){
@@ -268,7 +234,7 @@ public sealed partial class Plugin
         }
     }
 
-    private static string WeeklyLaunchLabel(string mode)
+    private static string FcLaunchLabel(string mode)
     {
         if(mode==Policy.Best)return "BEST · verify";
         if(Policy.Leveling(mode))return mode=="Level up + unlock"?"EXP + unlock":"EXP";
@@ -276,27 +242,34 @@ public sealed partial class Plugin
         return Policy.Routes.Any(r=>r.Route==route)?"Gil · "+route:route;
     }
 
-    private void DrawWeeklySchedule(string fc,RosterSub[] crew,Policy.Choice settings,long now,
-        Policy.StrategyReport report,ExchangePreview? sharing,SubmarineMilestones.Row[]? forecast)
+    private void DrawFcSchedule(string fc,RosterSub[] crew,Policy.Choice? settings,long now,
+        Policy.StrategyReport? report,ExchangePreview? sharing,SubmarineMilestones.Row[]? forecast)
     {
-        var boats=crew.Select(s=>s.Boat).ToArray();
         int cap=CurrentSubCap();
-        var anchored=Kits.Anchor(settings,boats,cap,LevelPreference(fc),
-            slot=>crew.First(s=>s.Boat.Slot==slot).Parts,now);
-        var rotation=Policy.PlanFleet(boats,anchored,cap,now);
-        // Schedule columns describe the intended jobs after sharing. Only the launch
-        // column uses projected inventory, returns and the builds actually available.
-        var current=Policy.AfterSharing(boats,rotation);
-        var next=Policy.AfterSharing(boats,Policy.NextShift(boats,rotation,cap,now));
+        Policy.Rotation? rotation=null,current=null,next=null;
+        if(settings is {Weekly:true} weekly){
+            var boats=crew.Select(s=>s.Boat).ToArray();
+            var anchored=Kits.Anchor(weekly,boats,cap,LevelPreference(fc),
+                slot=>crew.First(s=>s.Boat.Slot==slot).Parts,now);
+            rotation=Policy.PlanFleet(boats,anchored,cap,now);
+            // Only 2+2 has weekly targets. The launch estimate uses the actual
+            // voyage, current equipment and any projected fits on return.
+            current=Policy.AfterSharing(boats,rotation);
+            next=Policy.AfterSharing(boats,Policy.NextShift(boats,rotation,cap,now));
+        }
         static string Job(Policy.Rotation plan,Policy.Boat boat)=>
             !Policy.Enabled(boat)?"Off":!plan.Applies(boat)?"Saved":plan.Farmers.Contains(boat.Slot)?"Gil":"EXP";
 
-        if(ImGui.BeginTable("weekly-dispatch",5,ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingStretchProp)){
+        bool shifts=current!=null;
+        if(ImGui.BeginTable(shifts?"weekly-dispatch":"saved-dispatch",shifts?5:4,
+            ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingStretchProp)){
             ImGui.TableSetupColumn("Submarine",ImGuiTableColumnFlags.WidthStretch,14);
-            ImGui.TableSetupColumn("This week",ImGuiTableColumnFlags.WidthStretch,7);
-            ImGui.TableSetupColumn("Next week",ImGuiTableColumnFlags.WidthStretch,7);
-            ImGui.TableSetupColumn("Next launch",ImGuiTableColumnFlags.WidthStretch,10);
-            ImGui.TableSetupColumn("Next refit",ImGuiTableColumnFlags.WidthStretch,10);
+            if(shifts){
+                ImGui.TableSetupColumn("This week",ImGuiTableColumnFlags.WidthStretch,7);
+                ImGui.TableSetupColumn("Next week",ImGuiTableColumnFlags.WidthStretch,7);
+            }else ImGui.TableSetupColumn("Fitted",ImGuiTableColumnFlags.WidthStretch,8);
+            ImGui.TableSetupColumn("Next launch",ImGuiTableColumnFlags.WidthStretch,shifts?10:15);
+            ImGui.TableSetupColumn(shifts?"Next refit":"Status",ImGuiTableColumnFlags.WidthStretch,10);
             ImGui.TableHeadersRow();
             for(int i=0;i<crew.Length;i++){
                 var sub=crew[i];
@@ -306,29 +279,40 @@ public sealed partial class Plugin
                     !row.Initial.Parts.SequenceEqual(sub.Parts)))row=null;
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                ImGui.TextWrapped((boat.Slot is <0 or >3?"#? · ":$"#{boat.Slot+1} · ")+sub.Row.Name);
+                var name=(boat.Slot is <0 or >3?"#? · ":$"#{boat.Slot+1} · ")+sub.Row.Name;
+                if(shifts)ImGui.TextWrapped(name);else ImGui.TextUnformatted(name);
                 if(ImGui.IsItemHovered()){
                     ImGui.BeginTooltip();
                     ImGui.TextUnformatted($"{sub.Row.Name} · R{boat.Rank} · {Policy.Code(sub.Parts)}");
                     ImGui.TextUnformatted(boat.Experience is {} xp?$"{xp:N0} EXP":"EXP unavailable");
                     ImGui.TextUnformatted("Saved order · "+boat.Mode);
+                    if(boat.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal))
+                        foreach(var target in CustomTargets(boat.Mode))
+                            ImGui.TextUnformatted($"Loot · {SearchItemName(target.Key)} ({Sector(target.Value).Location})");
+                    if(AutoFitStatus(sub) is {Length:>0} status)ImGui.TextUnformatted(status);
                     if(row!=null)RankTimingDetails(row,sub,now,boat.Rank,cap);
                     ImGui.EndTooltip();
                 }
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(Job(current,boat));
-                if(ImGui.IsItemHovered())ImGui.SetTooltip("Target after this week's refits. Check Next launch for the projected departure.");
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(Job(next,boat));
-                if(ImGui.IsItemHovered())ImGui.SetTooltip("Next week's target at today's ranks, after sharing parts.");
+                if(current!=null && next!=null){
+                    ImGui.TextUnformatted(Job(current,boat));
+                    if(ImGui.IsItemHovered())ImGui.SetTooltip("Target after this week's refits. Check Next launch for the projected departure.");
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted(Job(next,boat));
+                    if(ImGui.IsItemHovered())ImGui.SetTooltip("Next week's target at today's ranks, after sharing parts.");
+                }else{
+                    ImGui.TextUnformatted(Policy.Code(sub.Parts));
+                    if(ImGui.IsItemHovered())ImGui.SetTooltip(string.Join("\n",sub.Parts.Select(FitPart)));
+                }
                 ImGui.TableNextColumn();
                 if(!Policy.Enabled(boat))ImGui.TextDisabled("Off");
                 else if(row?.First is {} trip){
-                    string target=Job(current,boat);
+                    string target=current==null?"Saved":Job(current,boat);
                     bool changedJob=target=="Gil" && Policy.Leveling(trip.Label) ||
                         target=="EXP" && Policy.Routes.Any(r=>r.Route==trip.Label);
                     if(changedJob)ImGui.PushStyleColor(ImGuiCol.Text,ImGuiColors.ParsedGold);
-                    ImGui.TextWrapped(WeeklyLaunchLabel(trip.Label));
+                    var launch=FcLaunchLabel(trip.Label);
+                    if(shifts)ImGui.TextWrapped(launch);else ImGui.TextUnformatted(launch);
                     if(changedJob)ImGui.PopStyleColor();
                     if(ImGui.IsItemHovered()){
                         ImGui.BeginTooltip();
@@ -340,12 +324,35 @@ public sealed partial class Plugin
                         if(!rankPreview.Verified)ImGui.TextUnformatted(rankPreview.Source);
                         ImGui.EndTooltip();
                     }
+                }else if(!shifts){
+                    ImGui.TextDisabled(FcLaunchLabel(sub.Effective));
+                    if(ImGui.IsItemHovered())ImGui.SetTooltip("Current order · "+sub.Effective+"\n"+
+                        (row?.Problem is {Length:>0} reason?reason:"Launch estimate pending · "+rankPreview.Source));
                 }else if(rankPreview.Work is {IsCompleted:false})ImGui.TextDisabled("Checking…");
                 else{
                     ImGui.TextDisabled("Check route");
                     if(ImGui.IsItemHovered())ImGui.SetTooltip(row?.Problem is {Length:>0} issue?issue:rankPreview.Source);
                 }
                 ImGui.TableNextColumn();
+                if(current==null || rotation==null || report==null){
+                    var readiness=report?.Steps[i];
+                    var fit=AutoFitStatus(sub);
+                    bool check=readiness?.Action==true || row?.Problem.Length>0 || sub.Effective==Policy.Best;
+                    if(!Policy.Enabled(boat))ImGui.TextDisabled("Off");
+                    else if(check)ImGui.TextColored(ImGuiColors.ParsedGold,"Check");
+                    else if(fit.Length>0)ImGui.TextUnformatted("Fit details");
+                    else ImGui.TextDisabled(sub.Rotation is {Active:true} plan?Job(plan,boat):"Saved");
+                    if(ImGui.IsItemHovered()){
+                        ImGui.BeginTooltip();
+                        ImGui.TextUnformatted("Saved order · "+boat.Mode);
+                        if(readiness is {} stepInfo)ImGui.TextUnformatted(stepInfo.Text);
+                        if(fit.Length>0)ImGui.TextUnformatted(fit);
+                        if(row?.Problem is {Length:>0} problem)ImGui.TextUnformatted(problem);
+                        if(sub.Effective==Policy.Best)ImGui.TextUnformatted("Verify gil build and unlocked routes.");
+                        ImGui.EndTooltip();
+                    }
+                    continue;
+                }
                 var step=report.Steps[i];
                 bool needsFit=current.Applies(boat) && current.Farmers.Contains(boat.Slot) && !boat.Fit;
                 var hint=sharing?.Hints.GetValueOrDefault(boat.Slot);
@@ -364,7 +371,8 @@ public sealed partial class Plugin
             ImGui.EndTable();
         }
         if(ImGui.CollapsingHeader("Saved voyages")){
-            ImGui.TextWrapped("Used when the strategy cannot run. Off disables a submarine.");
+            ImGui.TextWrapped(settings==null?"Each submarine follows its saved voyage. Off disables that submarine.":
+                "Used when the strategy cannot run. Off disables a submarine.");
             foreach(var sub in crew){
                 ImGui.TextUnformatted(sub.Row.Name);
                 ImGui.SameLine();

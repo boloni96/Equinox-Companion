@@ -26,18 +26,28 @@ public sealed partial class Plugin
         if(spent>=cfg.MaterialDailySeals)return null;
         try
         {
-            Dictionary<uint,int> workshop=cfg.WorkshopMaterials?WorkshopMaterialShortages():[];
-            var targets=cfg.MaterialTargets.Desired();
-            Dictionary<uint,int> stock=targets.Values.Any(n=>n>0)?VentureStockShortages(targets):[];
-            foreach(var (id,price,shortage) in VentureMaterialPolicy.Offers(workshop,stock))
+            VentureMaterialQuote? Offer(Dictionary<uint,int> needs,Guid plan)
             {
-                if(skipped.Contains(id))continue;
-                int count=VentureMaterialPolicy.Quantity(cfg,seals,spent,price,shortage,MaterialCapacity(id));
-                if(count==0)continue;
-                int before=MaterialBagCount(id);
-                if(before<0)return null;
-                return new(id,SearchItemName(id),price,count,before);
+                foreach(var (id,price,shortage) in VentureMaterialPolicy.Offers(needs,new Dictionary<uint,int>()))
+                {
+                    if(skipped.Contains(id))continue;
+                    int count=VentureMaterialPolicy.Quantity(cfg,seals,spent,price,shortage,MaterialCapacity(id));
+                    if(count==0)continue;
+                    int before=MaterialBagCount(id);
+                    if(before<0)throw new InvalidOperationException("Waiting for inventory.");
+                    return new(id,SearchItemName(id),price,count,before){Plan=plan};
+                }
+                return null;
             }
+            if(cfg.WorkshopMaterials)
+            {
+                var workshop=WorkshopPurchaseNeeds();
+                if(Offer(workshop.Missing,workshop.Id) is {} order)return order;
+            }
+            // A helper's own FC chest is unrelated to the main queue. Read it
+            // only if there is a separate personal crafting or resale target.
+            var targets=cfg.MaterialTargets.Desired();
+            if(targets.Values.Any(n=>n>0) && Offer(VentureStockShortages(targets),Guid.Empty) is {} stock)return stock;
             if(explain)VentureNote(run.Target.Name,"No eligible material shortages within the available seals and bag space");
         }
         catch(InvalidOperationException e)
@@ -75,6 +85,7 @@ public sealed partial class Plugin
         SupplyLog(cid,new(SupplyNow){MaterialSeals=paid});
         SupplyVerified(cid);
         SaveConfiguration();
+        RecordWorkshopPurchase(quote,now);
         VentureNote(run.Target.Name,$"Bought {quote.Amount:N0} × {quote.Name} · spent {paid:N0} seals",quote.Item,quote.Amount);
         run.Deadline=now.AddSeconds(300);
         ContinueMaterialVisit(run,v,now);

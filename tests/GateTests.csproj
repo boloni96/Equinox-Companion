@@ -4,6 +4,7 @@
  <ItemGroup><Compile Include="../src/AutoVisitHistory.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureWalkPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureMaterialPolicy.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../src/WorkshopHelpPlan.cs" /><Compile Include="../src/WorkshopHelpFile.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/MovementRetry.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureFuelPolicy.cs" /><Compile Include="../src/VentureCreditPolicy.cs" /><Compile Include="../src/FcBalanceMonitor.cs" /><Compile Include="../src/VentureEditorOpen.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/ArtisanOrigin.cs" /></ItemGroup>

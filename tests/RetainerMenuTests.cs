@@ -60,6 +60,11 @@ internal static class RetainerMenuTests
         bool Opening(string line,string? speaker=null,bool atBell=true)=>
             RetainerMenuPolicy.OpeningCompletion(atBell,speaker,line,pages,name=>name=="Shiny-emerald");
         Check("1047 · first completion before selecting a retainer",Opening(completed) && Opening(claim));
+        bool Simba(string line)=>RetainerMenuPolicy.OpeningCompletion(true,null,line,pages,
+            name=>name is "Emerald'" or "Goddess'emerald");
+        Check("1048 · Golem first report keeps trailing punctuation",Simba("Emerald' has completed a venture!") &&
+            Simba("To claim the fruits of your retainer's labor, select view venture report from\nthe retainer menu.") &&
+            !Simba("Emerald has completed a venture!") && !Simba(completed));
         Check("1047 · opening requires an exact owned name",!Opening("Other has completed a venture!") &&
             !Opening("Shiny-emerald has completed a venture! Continue?") && !Opening("has completed a venture!"));
         Check("1047 · opening requires the bell and no speaker",!Opening(completed,"Shiny-emerald") &&

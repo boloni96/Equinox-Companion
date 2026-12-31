@@ -360,6 +360,7 @@ public sealed partial class Plugin : IDalamudPlugin
         UpdateMaintenanceNotices(now);
         UpdateTeleportTicketPrompt(now);
         ObserveSafely("Shopping: lists and inventory", () => UpdateShoppingLists(now));
+        if(now>=workshopHelpDue)ObserveSafely("Workshop materials",()=>UpdateWorkshopHelp(now));
         if(UpdateLoginBackupReminder(now))return;
         MeasureWork("Quest tools: update",()=>UpdateQuestTools(now));
         UpdateTravelPromptRecorder(now);

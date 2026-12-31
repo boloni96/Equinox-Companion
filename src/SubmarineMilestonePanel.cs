@@ -19,6 +19,7 @@ public sealed partial class Plugin
     {
         internal string Company="",Stamp="",Source="";
         internal string Pairing="",Selected="";
+        internal P.Choice? Strategy;
         internal D.Contact[] Operators=[];
         internal string StockSummary="";
         internal string[] Locations=[];
@@ -221,8 +222,8 @@ public sealed partial class Plugin
         long ticks=Environment.TickCount64;
         bool changed=fc!=state.Company || state.Pairing!=config.PairingKey;
         if(changed){state.Selected="";state.Operators=[];state.Pairing=config.PairingKey;}
-        bool refresh=changed || ticks-state.Drawn>5000;
-        if(state.Operators.Length>1){
+        bool refresh=changed || state.Strategy!=choice || ticks-state.Drawn>5000;
+        if(choice is {Weekly:true,ShareParts:true} && state.Operators.Length>1){
             var selected=state.Operators.FirstOrDefault(c=>c.Id==state.Selected);
             ImGui.SetNextItemWidth(ImGui.GetFontSize()*15);
             if(ImGui.BeginCombo("Forecast operator",selected?.Label??"Automatic")){
@@ -236,6 +237,9 @@ public sealed partial class Plugin
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Forecast only. Uses one operator’s bags and FC chest access. Dispatch checks the character running the workshop.");
         }
         refresh|=ImGui.SmallButton("Refresh forecast");
+        ImGui.SameLine();
+        if(ImGui.SmallButton("Rank timers"))ImGui.OpenPopup("Fleet rank timers");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Show R77 and maximum rank countdowns for this fleet.");
         state.Drawn=ticks;
         var exchange=config.PendingVoyageExchanges.GetValueOrDefault(fc)??(fleetRun?.Fc==fc?fleetRun.ProposedExchange:null);
         if(refresh || ticks>=state.Check){
@@ -255,7 +259,7 @@ public sealed partial class Plugin
                 state.Cancel?.Cancel();
                 state.Cancel?.Dispose();
                 state.Cancel=new CancellationTokenSource();
-                state.Company=fc;state.Stamp=stamp;state.Work=null;state.Verified=false;state.Operators=[];
+                state.Company=fc;state.Strategy=choice;state.Stamp=stamp;state.Work=null;state.Verified=false;state.Operators=[];
                 state.Locations=[];state.StockSummary="";
                 var token=state.Cancel.Token;
                 try{
@@ -277,8 +281,38 @@ public sealed partial class Plugin
             ImGui.TextWrapped(MoveList(exchange.Moves));
             if(exchange.SpareChanges!=null)ImGui.TextWrapped(SpareList(exchange.SpareChanges));
         }
-        if(state.Work is not {IsCompletedSuccessfully:true} ready || ready.Result.Length!=crew.Length)return null;
-        return ready.Result;
+        var rows=state.Work is {IsCompletedSuccessfully:true} ready && ready.Result.Length==crew.Length?ready.Result:null;
+        if(ImGui.BeginPopup("Fleet rank timers")){
+            int cap=CurrentSubCap();
+            if(ImGui.BeginTable("rank-times",3,ImGuiTableFlags.RowBg|ImGuiTableFlags.SizingFixedFit)){
+                ImGui.TableSetupColumn("Submarine");
+                ImGui.TableSetupColumn($"R{P.Start}");
+                ImGui.TableSetupColumn($"R{cap}");
+                ImGui.TableHeadersRow();
+                for(int i=0;i<crew.Length;i++){
+                    var sub=crew[i];
+                    var row=rows?[i];
+                    if(row!=null && (row.Initial.Boat!=sub.Boat || row.Initial.Return!=sub.Row.Return ||
+                        !row.Initial.Parts.SequenceEqual(sub.Parts)))row=null;
+                    ImGui.TableNextRow();
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted($"{sub.Row.Name} · R{sub.Boat.Rank}");
+                    void Timer(int target,long? at){
+                        ImGui.TableNextColumn();
+                        ImGui.TextUnformatted(sub.Boat.Rank>=target?"Reached":at.HasValue?RankDuration(at.Value-now):
+                            state.Work is {IsCompleted:false}?"Checking…":"—");
+                        if(ImGui.IsItemHovered() && sub.Boat.Rank<target)
+                            ImGui.SetTooltip(at.HasValue?DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(at.Value)):
+                                row?.Problem is {Length:>0} reason?reason:"No projection · "+state.Source);
+                    }
+                    Timer(P.Start,row?.To77);
+                    Timer(cap,row?.ToCap);
+                }
+                ImGui.EndTable();
+            }
+            ImGui.EndPopup();
+        }
+        return rows;
     }
 
     private static string RankDuration(long seconds)
@@ -293,32 +327,6 @@ public sealed partial class Plugin
     private static string SpareList(Dictionary<ushort,ushort> spares)=>string.Join("\n",spares.Select(p=>
         $"Keep as spare · {FitPart(p.Value)} replaces {FitPart(p.Key)}"));
 
-    private void DrawRankRow(F.Row? row,RosterSub sub,long now)
-    {
-        if(row==null || row.Initial.Boat!=sub.Boat || row.Initial.Return!=sub.Row.Return ||
-            !row.Initial.Parts.SequenceEqual(sub.Parts))return;
-        int cap=CurrentSubCap();
-        int rank=sub.Boat.Rank;
-        if(rank>=cap)ImGui.TextDisabled($"R{cap} reached");
-        else DrawRankTimes(row,sub,now,rank,cap);
-        if(sub.Rotation?.Settings.Weekly!=true)DrawRankFits(row,rankPreview.Verified);
-    }
-
-    private static void DrawRankTimes(F.Row row,RosterSub sub,long now,int rank,int cap)
-    {
-        string Timer(int target,long? due)=>due is {} end?
-            end<=now?$"R{target} on collection":$"R{target} ~{RankDuration(end-now)}":$"R{target} —";
-        string when=rank<P.Start && cap>P.Start?Timer(P.Start,row.To77)+" · ":"";
-        when+=Timer(cap,row.ToCap);
-        ImGui.TextWrapped(when);
-        if(ImGui.IsItemHovered()){
-            ImGui.BeginTooltip();
-            RankTimingDetails(row,sub,now,rank,cap);
-            ImGui.EndTooltip();
-        }
-        if(row.Problem!="")ImGui.TextWrapped(row.Problem);
-    }
-
     private static void RankTimingDetails(F.Row row,RosterSub sub,long now,int rank,int cap)
     {
         ImGui.TextUnformatted("Estimated returns in local time");
@@ -326,7 +334,9 @@ public sealed partial class Plugin
             "Returns · "+DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(sub.Row.Return)));
         void Date(int target,long? at){
             if(rank>=target)ImGui.TextUnformatted($"R{target} reached");
-            else if(at.HasValue)ImGui.TextUnformatted($"R{target} · "+DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(at.Value)));
+            else if(at.HasValue)ImGui.TextUnformatted($"R{target} · "+DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(at.Value))+
+                " · "+RankDuration(at.Value-now));
+            else ImGui.TextUnformatted($"R{target} · no projection");
         }
         Date(P.Start,row.To77);
         if(cap!=P.Start)Date(cap,row.ToCap);
@@ -338,7 +348,9 @@ public sealed partial class Plugin
         if(row.Waiting>0)ImGui.TextUnformatted("Waiting for a partner · "+RankDuration(row.Waiting));
         ImGui.TextUnformatted("Rechecks jobs, rank bonuses and reachable routes on each return.");
         ImGui.TextUnformatted("Base EXP, prompt launches, up to one discovery per targeted trip.");
-        ImGui.TextUnformatted("Estimates use shortlisted leveling routes and the last projected fit after next week.");
+        ImGui.TextUnformatted(sub.Rotation?.Settings.Weekly==true?
+            "Estimates use shortlisted leveling routes and the last projected fit after next week.":
+            "Estimates use fitted parts and shortlisted leveling routes.");
         ImGui.TextUnformatted("Delays, failed unlocks and bonus EXP can change these times.");
         if(row.Problem!="")ImGui.TextUnformatted(row.Problem);
         if(row.Reason!="")ImGui.TextUnformatted(row.Reason);
@@ -368,33 +380,5 @@ public sealed partial class Plugin
             if(fit.Spares!=null)ImGui.TextUnformatted(SpareList(fit.Spares));
         }
         ImGui.EndTooltip();
-    }
-
-    private static void DrawRankFits(F.Row row,bool verified)
-    {
-        if(row.Fits.Count==0 && row.Reason.Length>0){
-            ImGui.TextDisabled(F.ForecastNote(row.Reason,verified));
-            if(ImGui.IsItemHovered())ImGui.SetTooltip((verified?"":"Stock or access is incomplete. ")+
-                row.Reason+" Dispatch rechecks live stock.");
-        }
-        foreach(var fit in row.Fits){
-            string name=fit.Next?"Next week":"On return";
-            if(fit.Partner>=0)name+=$" · with #{fit.Partner+1}";
-            ImGui.PushStyleColor(ImGuiCol.Text,ImGuiColors.ParsedGold);
-            ImGui.TextWrapped($"{name} · {P.Code(fit.Before)} → {P.Code(fit.After)}");
-            ImGui.PopStyleColor();
-            if(ImGui.IsItemHovered()){
-                ImGui.BeginTooltip();
-                ImGui.TextUnformatted("Projected · "+DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(fit.When)));
-                ImGui.TextUnformatted(JobSummary(fit.Original,fit.Selected,fit.Gil));
-                ImGui.TextUnformatted(MoveList(fit.Moves));
-                if(fit.Taken.Length>0)ImGui.TextUnformatted("Take from FC chest · "+string.Join(", ",fit.Taken.Select(FitPart)));
-                var borrowed=X.Temporary(fit.Moves);
-                if(borrowed.Length>0)ImGui.TextUnformatted("Temporary · "+string.Join(", ",borrowed.Select(FitPart)));
-                if(fit.Spares!=null)ImGui.TextUnformatted(SpareList(fit.Spares));
-                ImGui.TextUnformatted("Rechecked against actual jobs, parts and stock at dispatch.");
-                ImGui.EndTooltip();
-            }
-        }
     }
 }
