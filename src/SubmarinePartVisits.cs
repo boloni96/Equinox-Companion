@@ -126,13 +126,18 @@ internal static class SubmarinePartVisits
             if(id<=4 && paired && !present)local|=S.Flag(id);
             if(!present || bags.Bags[id]>0)offers[id]=1;
         }
-        return bags with{Chest=chest,Spares=offers,LocalSpares=local,Room=room};
+        return bags with{Chest=chest,Spares=offers,LocalSpares=local,Room=room,ConfirmedSpareStock=null};
     }
 
     internal static bool Needed(A.Request[] requests,int home,A.Stock supply)
     {
         if(!supply.Chest.Any(n=>n>0))return false;
-        if(A.Shopping(requests,home,supply).Length>0)return true;
+        var demand=new A.PickupDemand();
+        if(A.Shopping(requests,home,supply,demand).Length>0)return true;
+        // The upgrade may already be in bags, but using it would leave only
+        // the spare in the chest. Check that copy before releasing the bag one.
+        if(demand.Fitting.GroupBy(id=>id).Any(g=>(supply.LocalSpares&S.Flag(g.Key))!=0 &&
+            supply.Chest[g.Key]>0 && supply.Bags[g.Key]<=g.Count()))return true;
         // A temporary loan is never part of Shopping's permanent pickup list.
         // Check swaps with fitted sets and bags, just like the live second pass.
         if(supply.Spares==null || !supply.Spares.Any(n=>n>0))return false;

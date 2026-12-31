@@ -132,7 +132,9 @@ internal static class SubmarineMilestones
             Result.Initial.FixedAt>0 && Boat.Rank>=Result.Initial.FixedAt);
     }
 
-    internal static Row[] Project(Input data,CancellationToken token=default,Schedule? schedule=null)
+    // An exclusive preview horizon limits diagnostic work without switching
+    // to income rules (relaunch at the cap and extra midweek fit checks).
+    internal static Row[] Project(Input data,CancellationToken token=default,Schedule? schedule=null,long? previewUntil=null)
     {
         var cap=data.Levels.Length-1;
         var ships=data.Crew.Select((e,i)=>new Ship(e,data.Now,i,schedule?.Delay[i]??0)).ToArray();
@@ -245,7 +247,7 @@ internal static class SubmarineMilestones
                 s.Boat=s.Boat with{Fit=s.Boat.Rank>=P.Start && Select(s,P.OJ)!=null};
         }
         P.Boat[] Fleet()=>ships.Select(s=>s.Boat).ToArray();
-        long horizon=schedule!=null?schedule.Until-1:data.Now+5L*365*86400;
+        long horizon=schedule!=null?schedule.Until-1:previewUntil is {} end?end-1:data.Now+5L*365*86400;
         A.Request? SavedRequest(Ship s,A.Stock inventory)
         {
             var entry=s.Result.Initial;
@@ -419,7 +421,7 @@ internal static class SubmarineMilestones
             }
         }
         foreach(var s in ships.Where(s=>s.Time!=long.MaxValue)){
-            if(schedule==null)s.Stop("Beyond the five-year estimate");
+            if(schedule==null && previewUntil==null)s.Stop("Beyond the five-year estimate");
             else if(s.Time<=horizon)s.Stop("Simulation limit reached");
         }
         return ships.Select(s=>s.Result).ToArray();

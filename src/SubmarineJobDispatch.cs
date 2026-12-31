@@ -21,6 +21,7 @@ public sealed partial class Plugin
         public bool Scanned;
         public uint ChestSpares;
         public ChestStack[]? Available;
+        public DateTimeOffset? ConfirmedAt;
         public string Key="";
         public A.Request? Request;
         public Task<A.Result>? Search;
@@ -98,8 +99,26 @@ public sealed partial class Plugin
         }
         return reserve;
     }
-    private A.Stock JobBagStock(uint extraLocal=0)=>
-        JobInventory(FrameCompany().ToString(),Player.ContentId,WeeklyHeld,extraLocal);
+    private A.Stock JobBagStock(uint? extraLocal=null)
+    {
+        string fc=FrameCompany().ToString();
+        var bags=JobInventory(fc,Player.ContentId,WeeklyHeld,extraLocal??0);
+        // Only an uninterrupted, completed scan/pickup by this operator can
+        // back a fitting with a spare still in the chest. Never use a saved
+        // survey as a receipt, or reuse a checked-out temporary loan.
+        if(extraLocal==null || bags.LocalSpares==0 || !config.RestockSubmarinesFromChest ||
+            fleetRun is not {} run || run.Fc!=fc || run.Owner!=Player.ContentId ||
+            !run.Jobs.Scanned || run.Jobs.Available is not {} remaining ||
+            run.Jobs.ConfirmedAt is not {} at || DateTimeOffset.UtcNow-at>TimeSpan.FromMinutes(5) ||
+            CurrentSharedCharacter() is not {} member || member.FcId!=fc ||
+            DisplayFleetAccess(member).ChestMask is not int rights)return bags;
+        bool Verified(uint page)=>(rights & (1<<(int)(page-20000)))!=0 &&
+            config.FleetChestPages.GetValueOrDefault($"fc:{fc}:{page}") is {Parts:not null,PartsPending:null};
+        var loans=Loans(fc);
+        var counts=SubmarineJobSpares.Remaining(remaining.Where(s=>!loans.Any(l=>l.Item==s.Item &&
+            l.Page==s.Container && l.Slot==s.Slot)),fleetPartItems.Value,bags,Verified);
+        return bags with{ConfirmedSpareStock=counts};
+    }
 
     private A.Stock JobInventory(string fc,ulong owner,Func<ushort,int> quantity,uint extraLocal,ShiftSub[]? preview=null)
     {
@@ -358,6 +377,7 @@ public sealed partial class Plugin
     // after both partners are home and the exact exchange has been chosen.
     private void StartJobShopping(FleetRun run,UpgradeVisit visit,JobChest work,DateTimeOffset now)
     {
+        run.Jobs.ConfirmedAt=null;
         var bags=JobBagStock();
         if(!bags.SameBags(work.Requests[0].Items)){StopChest(work.Label+" · Stock or reservations changed.");return;}
         var chest=new int[41];
@@ -379,7 +399,7 @@ public sealed partial class Plugin
         run.Jobs.Available=available;
         if(!chest.Any(n=>n>0)){StopChest("FC chest checked · no additional permanent upgrades.");return;}
         int room=new uint[]{0,1,2,3}.SelectMany(ReadChestContainer).Count(s=>s.Item==0);
-        if(room==0){StopChest("No bag space for submarine upgrades.");return;}
+        if(room==0){run.Jobs.ConfirmedAt=now;StopChest("No bag space for submarine upgrades.");return;}
         chestPageIndex=0;
         var stock=bags with{Chest=chest,Room=room,Spares=JobSpareOffers(available,bags),
             LocalSpares=bags.LocalSpares|run.Jobs.ChestSpares};
@@ -401,7 +421,7 @@ public sealed partial class Plugin
         var required=work.Demand.Fitting.GroupBy(WeeklyItem).ToDictionary(g=>g.Key,g=>g.Count());
         SubmarinePartCopies.PreferBound(chestGoals,required,bags,run.Jobs.Available??[],
             bags.Count(s=>s.Item==0)-task.Result.Length-work.Demand.LoanSpace);
-        if(chestGoals.Count==0){StopChest(work.Label+" · No chest parts needed.");return;}
+        if(chestGoals.Count==0){run.Jobs.ConfirmedAt=now;StopChest(work.Label+" · No chest parts needed.");return;}
         run.RestockGoals=new(chestGoals);
         BeginPartWithdrawal(run,run.Jobs.Available??[],bags,now);
         chestStatus=work.Label+" · Collecting parts for the selected builds";

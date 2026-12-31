@@ -60,11 +60,26 @@ public sealed partial class Plugin
         if(view==null)yield break;
         yield return null;
         var subs=RosterSubs(view).ToLookup(s=>s.Row.Fc);
+        RankTables? tables=null;
         foreach(var fleet in fleets.OrderByDescending(f=>f.Report!=null)){
             yield return null;
             var crew=subs[fleet.Id].OrderBy(s=>s.Boat.Slot).ToArray();
             var label=$"{fleet.Company} · {fleet.World} · {fleet.Master} · {fleet.Person} / {fleet.Account}";
             report.Capture(group,label,()=>FleetPlanDetails(view,fleet,crew,now,recent.LastOrDefault(r=>r.Company==fleet.Id)));
+            // The fitted-only comparison below requires an active exchange. The
+            // schedule also covers startup FCs whose gil kits are still in bags.
+            if(crew.Length==4 && Handoff(fleet.Id) is {Weekly:true} weekly){
+                yield return null;
+                string section=label+" · Launch and refit forecast";
+                try{
+                    tables??=CaptureRankTables();
+                    var forecast=CaptureWeeklyForecast(view,fleet,crew,weekly,now,tables);
+                    report.Forecast(group,section,forecast.Render);
+                }catch(Exception ex){
+                    report.Add(group,section,new(new{unavailable=ex.GetType().Name},[],
+                        ["Check workshop and stock observations for the launch forecast."]));
+                }
+            }
             if(!L.Automatic(LevelPreference(fleet.Id)) || crew.Length!=4 ||
                 crew.FirstOrDefault()?.Rotation is not {Active:true,Work:not null} plan ||
                 crew.Any(s=>!X.Valid(s.Parts)))continue;
@@ -141,6 +156,7 @@ public sealed partial class Plugin
             var role=plan.Order(b);
             var order=sub.Effective;
             var points=ResolveVoyagePlan(order).ToArray();
+            var recordedRoute=sub.Row.Return>0?RecordedVoyagePath(sub):Array.Empty<uint>();
             var routes=b.Rank>=P.Start && X.Valid(sub.Parts) && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)b.Rank,out var rank)
                 ?RankGilPlans(rank,fc,sub.Parts):Array.Empty<GilPlan>();
             var comparisons=routes.Select(r=>new{route=r.Route.Route,r.Mode,r.Daily,seconds=r.Choice.Build?.Seconds,
@@ -153,10 +169,12 @@ public sealed partial class Plugin
                 sub.Row.Return<=now?"Due":"Back "+AutomationReport.At(sub.Row.Return);
             string pay=estimate==null?"":$" · {estimate.Daily:N0} gil/day";
             lines.Add($"#{(b.Slot<0?"?":(b.Slot+1).ToString())} {name} R{b.Rank} · {P.Code(sub.Parts)} · {timer}");
-            lines.Add($"  Saved {b.Mode} → Dispatch {order}{pay}"+(plan.Applies(b)?" · FC strategy":""));
+            if(recordedRoute.Length>0)lines.Add("  Recorded voyage sectors · "+string.Join(" → ",recordedRoute));
+            lines.Add($"  Saved {b.Mode} → With fitted parts {order}{pay}"+(plan.Applies(b)?" · FC strategy":""));
             if(hint!=null)lines.Add("  "+hint);
-            if(weekly)lines.Add("  Next week · "+(sub.AfterExchange!=""?sub.AfterExchange+" after swap · until then ":"")+sub.NextWeek);
-            if(fit.Length>0)lines.Add("  "+fit);
+            if(weekly)lines.Add("  Next week with fitted parts · "+(sub.AfterExchange!=""?sub.AfterExchange+" after swap · until then ":"")+sub.NextWeek);
+            if(fit.Length>0)lines.Add("  "+(forming!=0 && (forming&(1<<b.Slot))!=0?
+                "Pending gil refit · saved fallback · ":"")+fit);
             if(order==P.Best)checks.Add(name+" · BEST unresolved · "+(sub.Check!=""?sub.Check:"verify unlocked routes"));
             else if(order.StartsWith("Plan · ") && points.Length==0)checks.Add(name+" · saved plan unavailable");
             else if(!plan.Active && saved!=null && P.Enabled(b) && sub.Check!="")lines.Add("  "+sub.Check);
@@ -165,10 +183,11 @@ public sealed partial class Plugin
             if(different && ignored!.Rank!=b.Rank)lines.Add($"  Ignored R{ignored.Rank} from a different voyage.");
             rows.Add(new{slot=b.Slot<0?(int?)null:b.Slot+1,name,b.Rank,b.Experience,source=sub.CachedFirst?"Cache":"Workshop",
                 ignoredImport=different?new{rank=ignored!.Rank,returnsAt=ignored.ReturnTime}:null,
-                fitted=P.Code(sub.Parts),components=sub.Parts.ToArray(),returnsAt=sub.Row.Return,timer,
+                fitted=P.Code(sub.Parts),components=sub.Parts.ToArray(),returnsAt=sub.Row.Return,timer,recordedRoute,
                 saved=b.Mode,savedSectors=ResolveVoyagePlan(b.Mode).ToArray(),strategyApplies=plan.Applies(b),
                 role,dispatchWithFittedParts=order,points,nextWeekWithFittedParts=weekly?next.Order(b):null,
-                nextDispatchWithFittedParts=weekly?sub.NextWeek:null,nextWeekAfterSwap=weekly && sub.AfterExchange!=""?sub.AfterExchange:null,
+                nextDispatchWithFittedParts=order,nextWeekDispatchWithFittedParts=weekly?sub.NextWeek:null,
+                nextWeekAfterSwap=weekly && sub.AfterExchange!=""?sub.AfterExchange:null,
                 gilReady=P.Eligible(b),eligibility=sub.Check,sub.Advice,step,sub.Upgrade,fit,
                 pinned=pinned==null?null:new{pinned.Rank,parts=P.Code(pinned.Parts)},sharingHint=hint,
                 gilPerDay=estimate?.Daily,seconds=estimate?.seconds,comparisons});

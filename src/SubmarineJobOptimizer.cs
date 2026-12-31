@@ -17,6 +17,9 @@ internal static partial class SubmarineJobOptimizer
         // A loan can break a swap cycle, but it never expands the set of
         // permanent builds. Loose governs permanent fitting independently.
         internal int[]? Spares {get;init;}
+        // Only stock left behind by a verified pickup may cover a reserve.
+        // This is evidence of a spare, never supply for another fitting.
+        internal int[]? ConfirmedSpareStock {get;init;}
         internal uint LocalSpares {get;init;}
         internal int[]? Owed {get;init;}
         // The active workshop queue protects its completed parts. A verified
@@ -32,7 +35,8 @@ internal static partial class SubmarineJobOptimizer
         internal int Temporary(ushort id)=>Bags[id];
         internal bool SameBags(Stock other)=>LocalSpares==other.LocalSpares &&
             Bags.SequenceEqual(other.Bags) && (Owed??[]).SequenceEqual(other.Owed??[]) &&
-            (LocalDue??[]).SequenceEqual(other.LocalDue??[]) && (HardDue??[]).SequenceEqual(other.HardDue??[]);
+            (LocalDue??[]).SequenceEqual(other.LocalDue??[]) && (HardDue??[]).SequenceEqual(other.HardDue??[]) &&
+            (ConfirmedSpareStock??[]).SequenceEqual(other.ConfirmedSpareStock??[]);
         // Earmarked stock can still be borrowed as a temporary swap piece.
         internal int[]? HeldForGil {get;init;}
         internal int Free(ushort id)=>Loose?Math.Max(0,Bags[id]+Chest[id]-(HeldForGil?[id]??0)):0;
@@ -75,16 +79,31 @@ internal static partial class SubmarineJobOptimizer
         return new(parts,Math.Max(1,s),r,u,t,f);
     }
 
-    private static List<Kit> Kits(Request q,Vessel v,Vessel other)
+    private static List<Kit> Kits(Request q,Vessel v,Vessel other,bool training=false)
     {
         var result=new List<Kit>();
         var set=new ushort[4];
+        // A partial delivery can be worth zero gil today and still be needed
+        // for the second complete kit. Do not let a new EXP fit strand it.
+        // Count only loose copies and those already on the scheduled farmers.
+        // The joint search below also reserves their actual non-standard parts.
+        ushort[]? protectedParts=null;
+        if(training && q.ProtectStarterKits && q.GilPriority!=0 && q.Fleet.Length==4 && q.Items.Loose){
+            protectedParts=P.GilKit();
+            for(int slot=0;slot<4;slot++){
+                ushort id=protectedParts[slot];
+                int equipped=q.Fleet.Count(ship=>(q.GilPriority&(1<<ship.Slot))!=0 &&
+                    ship.Parts.Length==4 && ship.Parts[slot]==id);
+                if(q.Items.Bags[id]+q.Items.Chest[id]+equipped>2)protectedParts[slot]=0;
+            }
+        }
         void Visit(int i){
             if(i==4){
                 if(Stats(q.Data,v.Rank,set.ToArray()) is {} kit)result.Add(kit);
                 return;
             }
             for(ushort id=(ushort)((i+2)%4+1);id<=40;id+=4){
+                if(id!=v.Parts[i] && protectedParts?[i]==id)continue;
                 if(id!=v.Parts[i] && (v.Fixed || (q.Items.Free(id)==0 && (other.Fixed || id!=other.Parts[i]))))continue;
                 set[i]=id;
                 Visit(i+1);
@@ -299,7 +318,7 @@ internal static partial class SubmarineJobOptimizer
     private static Result Solo(Request q)
     {
         var v=q.Level;
-        var sets=Kits(q,v,v);
+        var sets=Kits(q,v,v,training:!q.SoloGil);
         var scores=q.SoloGil?Farm(q,sets):Train(q,sets);
         var before=scores.Find(s=>s.Parts.SequenceEqual(v.Parts))??new Score(v.Parts,"",0,0);
         Change? best=null;
@@ -337,7 +356,7 @@ internal static partial class SubmarineJobOptimizer
         if(q.GilPriority!=0 && q.Items.HeldForGil==null)q=ProtectFarmers(q);
         if(q.SoloOrder!=null)return Solo(q);
         var farm=Farm(q,Kits(q,q.Gil,q.Level)).OrderByDescending(k=>k.Daily).ToArray();
-        var train=Train(q,Kits(q,q.Level,q.Gil)).OrderByDescending(k=>k.Daily).ToArray();
+        var train=Train(q,Kits(q,q.Level,q.Gil,training:true)).OrderByDescending(k=>k.Daily).ToArray();
         Score Current(Score[] scores,Vessel v)=>Array.Find(scores,k=>k.Parts.SequenceEqual(v.Parts))??new(v.Parts,"",0,0);
         var a=Current(farm,q.Gil);var b=Current(train,q.Level);
         if(farm.Length==0 || train.Length==0)return new(a,b,null,farm.Length==0?
@@ -465,6 +484,20 @@ internal static partial class SubmarineJobOptimizer
     {
         if(survey==null || q.GilPriority==0 || q.Custom!=null)return Live(q);
         var planned=ProtectFarmers(q with{Items=survey});
+        // One physical copy can cover a gil reservation OR a retained spare.
+        // Recheck the candidate on real bags and never count a saved tab as
+        // evidence that a spare remained after the withdrawal.
+        Stock Carried(Score? waiting=null){
+            int[] held=planned.Items.HeldForGil?.ToArray()??new int[41];
+            if(waiting!=null)
+                foreach(var id in P.Upgrades(q.Gil.Parts,waiting.Parts))held[id]++;
+            var confirmed=q.Items.ConfirmedSpareStock?.ToArray();
+            for(int id=1;id<=40;id++){
+                if(confirmed!=null)confirmed[id]=Math.Max(0,Math.Min(confirmed[id],survey.Chest[id])-held[id]);
+                held[id]=Math.Max(0,held[id]-survey.Chest[id]);
+            }
+            return q.Items with{HeldForGil=held,ConfirmedSpareStock=confirmed};
+        }
         bool homeA=(q.Home&(1<<q.Gil.Slot))!=0;
         bool homeB=(q.Home&(1<<q.Level.Slot))!=0;
         if(homeA!=homeB && q.SoloOrder==null){
@@ -475,19 +508,13 @@ internal static partial class SubmarineJobOptimizer
                 // search could invent a wait or spend part of its future kit.
                 // Revalidate just the independent leveler move against real bags.
                 if(future.Pick is not {Linked:false} pick)return future with{Pick=null};
-                var fit=Arrange(q,future.Gil,future.Level,future.Gil,pick.Level);
+                var fit=Arrange(q with{Items=Carried(pick.Gil)},future.Gil,future.Level,future.Gil,pick.Level);
                 return future with{Pick=fit,Note=fit==null?"Keep equipped · no independent EXP upgrade in bags.":""};
             }
         }
         // Keep the other pair's bag components protected even if its upgrade
         // also needs pieces that are still recorded in the chest.
-        var hold=planned.Items.HeldForGil;
-        if(hold==null)return Live(q);
-        // A copy left in the chest covers a reservation before a carried
-        // duplicate does. Only the remainder must be protected in live bags.
-        for(int id=1;id<=40;id++)hold[id]=Math.Max(0,hold[id]-survey.Chest[id]);
-        var constrained=q.Items with{HeldForGil=hold};
-        return Live(q with{Items=constrained});
+        return Live(q with{Items=Carried()});
     }
 
     internal static Result Live(Request q)

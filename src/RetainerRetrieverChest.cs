@@ -296,8 +296,17 @@ public sealed partial class Plugin
                 }
                 if(fleetChestTransfer && fleetRun is {SpareTrip:{} receipt} holder)
                     ConfirmSpare(holder,receipt,pending,dst);
-                if(fleetChestTransfer && fleetRun is {Upgrades:{Jobs:not null}} buying && buying.Jobs.Available is {} stock)
-                    buying.Jobs.Available=stock.Where(s=>s.Container!=src.Container || s.Slot!=src.Slot).ToArray();
+                if(fleetChestTransfer && fleetRun is {Upgrades:{Jobs:not null}} buying && buying.Jobs.Available is {} stock){
+                    var remaining=stock.Where(s=>s.Container!=src.Container || s.Slot!=src.Slot).ToArray();
+                    buying.Jobs.Available=remaining;
+                    // Verify the OTHER copies too. A vanished duplicate cannot
+                    // stand in for a spare after the picked part reaches bags.
+                    if(remaining.Any(s=>s.Container==page && s.Item==pending.Source.Item && !chest.Contains(s))){
+                        buying.Jobs.Available=null;
+                        StopChest("FC chest spare changed during pickup. Recheck parts before fitting.");return;
+                    }
+                    if(buying.PartSources is {Length:0})buying.Jobs.ConfirmedAt=now;
+                }
                 if(fleetChestTransfer && fleetRun is {Depositing:true} owner)
                     ConsumeBagReward(owner,pending.Source.Item,pending.Source.Hq,pending.Quantity);
                 if(chestMode==4 && !(fleetChestTransfer && fleetRun?.SpareTrip!=null))chestGoals[pending.Source.Item]-=pending.Quantity;chestPending=null;chestMoves++;chestStatus=$"{chestMoves} transfers confirmed · waiting for the chest to settle";
@@ -366,6 +375,11 @@ public sealed partial class Plugin
             var withdrawSource=chest;
             if(fleetChestTransfer && chestMode==0 && fleetRun?.PartSources is {} selectedParts){
                 withdrawSource=selectedParts.Where(s=>s.Container==page).OrderBy(s=>s.CanDeposit).ToArray();
+                if(fleetRun.Upgrades?.Jobs!=null && fleetRun.Jobs.Available is {} available &&
+                    available.Any(s=>s.Container==page && withdrawSource.Any(w=>w.Item==s.Item) && !chest.Contains(s))){
+                    fleetRun.Jobs.Available=null;
+                    StopChest("An FC chest copy changed. Recheck stock before withdrawing.");return;
+                }
                 if(withdrawSource.Any(s=>!chest.Contains(s))){
                     StopChest("A selected FC chest slot changed. Recheck parts before fitting.");return;
                 }

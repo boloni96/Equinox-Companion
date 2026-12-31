@@ -9,6 +9,34 @@ internal static class SubmarineJobSpares
 {
     internal static uint Flag(ushort id) => id is >= 1 and <= 20 ? 1u << id : 0;
 
+    // A preview has accessible chest counts. A live comparison has bag
+    // counts and a receipt for the physical copies left behind. The receipt
+    // never expands the set of parts that can be fitted from bags.
+    private static bool Covered(A.Stock stock, ushort id, int delta, bool live, int farmer=0)
+    {
+        int extra = stock.ConfirmedSpareStock?[id] ?? (live ? 0 : stock.Chest[id]);
+        return stock.Bags[id] + delta + extra > (stock.HeldForGil?[id] ?? 0) + farmer;
+    }
+
+    // The source list is scoped to a single visit, with hard commitments
+    // excluded and each confirmed pickup removed by its physical slot.
+    internal static int[] Remaining(IEnumerable<ChestStack> stock, IReadOnlyDictionary<uint,ushort> ids,
+        A.Stock bags, Func<uint,bool> verified)
+    {
+        var counts = new int[41];
+        var seen = new HashSet<(uint,int)>();
+        foreach (var s in stock)
+        {
+            if (s.Container is <20000 or >20004 || !SubmarinePartCopies.Single(s) ||
+                !ids.TryGetValue(s.Item,out var id) || (bags.LocalSpares & Flag(id)) == 0 ||
+                !seen.Add((s.Container,s.Slot)) || !verified(s.Container)) continue;
+            counts[id]++;
+        }
+        for (ushort id=1; id<=20; id++)
+            counts[id]=Math.Max(0,counts[id]-(bags.Owed?[id]??0));
+        return counts;
+    }
+
     // Scoped to one operator's workshop run. A finished, empty parts search
     // can avoid another speculative visit. It never authorizes a withdrawal.
     internal sealed class PartCheck
@@ -96,9 +124,15 @@ internal static class SubmarineJobSpares
             delta[move.To]--;
         }
         Dictionary<ushort, ushort>? replacements = null;
+        int AwaitingGil(ushort part)
+        {
+            int slot=(part+1)%4;
+            return q.GilPriority!=0 && (home&(1<<q.Gil.Slot))==0 &&
+                q.Gil.Parts[slot]!=part && change.Gil.Parts[slot]==part ? 1 : 0;
+        }
         for (ushort id = 1; id <= 20; id++)
         {
-            if ((stock.LocalSpares & Flag(id)) == 0 || delta[id] >= 0 || stock.Bags[id] + delta[id] > 0) continue;
+            if ((stock.LocalSpares & Flag(id)) == 0 || delta[id] >= 0 || Covered(stock,id,delta[id],false,AwaitingGil(id))) continue;
             ushort chosen = 0;
             // Prefer the removed part. A spare already protected in bags for
             // this component type can also cover both local reservations.
@@ -106,7 +140,8 @@ internal static class SubmarineJobSpares
             for (ushort candidate = X.Shark((id + 1) % 4); candidate <= 20; candidate += 4)
             {
                 if (pass == 0 ? delta[candidate] <= 0 : (stock.LocalSpares & Flag(candidate)) == 0) continue;
-                if (stock.Bags[candidate] + delta[candidate] <= (stock.Owed?[candidate] ?? 0)) continue;
+                if (stock.Bags[candidate] + delta[candidate] <=
+                    (stock.Owed?[candidate] ?? 0) + (stock.HeldForGil?[candidate] ?? 0) + AwaitingGil(candidate)) continue;
                 if (!Compatible(q, change, candidate, home)) continue;
                 chosen = candidate;
                 break;
@@ -132,14 +167,15 @@ internal static class SubmarineJobSpares
         {
             if (delta[id] >= 0) continue;
             int left = stock.Bags[id] + delta[id];
-            if (left < 0) return false;
+            if (left < (stock.HeldForGil?[id] ?? 0)) return false;
             if (plan.SpareChanges == null || !plan.SpareChanges.TryGetValue(id, out var spare))
             {
-                if (left == 0 && (stock.LocalSpares & Flag(id)) != 0) return false;
+                if ((stock.LocalSpares & Flag(id)) != 0 && !Covered(stock,id,delta[id],true)) return false;
                 continue;
             }
             if (Flag(spare) == 0 || spare % 4 != id % 4 || spare == id ||
-                stock.Bags[spare] + delta[spare] <= (stock.Owed?[spare] ?? 0)) return false;
+                stock.Bags[spare] + delta[spare] <=
+                    (stock.Owed?[spare] ?? 0) + (stock.HeldForGil?[spare] ?? 0)) return false;
         }
         return true;
     }

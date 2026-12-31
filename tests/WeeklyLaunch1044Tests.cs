@@ -52,6 +52,23 @@ internal static class WeeklyLaunch1044Tests
         var empty=F.Project(data with{Stock=null});
         Check(empty[2].First!=null && P.Leveling(empty[2].First!.Label) && empty[2].FirstParts[0]==3,
             "no loose kit means no imaginary refit");
+        // The report uses the Details simulation, bounded to two weekly shifts.
+        // The export must retain the same launch and fit even if it skips the
+        // long projection to rank cap. A normal cutoff must not flag an error.
+        var bounded=F.Project(data,previewUntil:now+2*P.Week);
+        Check(rows.Zip(bounded).All(pair=>
+            pair.First.FirstDeparture==pair.Second.FirstDeparture &&
+            pair.First.First?.Label==pair.Second.First?.Label &&
+            pair.First.FirstParts.SequenceEqual(pair.Second.FirstParts) &&
+            pair.First.FirstWaitFor==pair.Second.FirstWaitFor &&
+            pair.First.Fits.Select(f=>(f.When,f.Partner,f.Next,P.Code(f.After))).SequenceEqual(
+                pair.Second.Fits.Select(f=>(f.When,f.Partner,f.Next,P.Code(f.After))))),
+            "bounded report matches the first launch, partner and both shifts in Details");
+        Check(bounded.All(r=>r.Problem=="" && r.ToCap==null && r.Fits.All(f=>f.When<now+2*P.Week)),
+            "report cutoff stops rank calculations without a launch error");
+        var cutoff=F.Project(data,previewUntil:crew[1].Return);
+        Check(cutoff[2].First!=null && cutoff[1].First==null && cutoff[1].Problem=="",
+            "a return on the exclusive cutoff is outside this forecast");
         Console.WriteLine($"Weekly launch 1044 · {checks} checks passed");
     }
 }

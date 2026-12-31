@@ -22,7 +22,9 @@ public sealed partial class Plugin
         internal P.Choice? Strategy;
         internal D.Contact[] Operators=[];
         internal string StockSummary="";
+        internal string Operator="",ChestCoverage="";
         internal string[] Locations=[];
+        internal List<object>? RecordedStock; // structured copies only for a diagnostic export
         internal bool Custom;
         internal F.Holder[] Holders=[];
         internal bool Verified;
@@ -72,6 +74,7 @@ public sealed partial class Plugin
         var held=new Dictionary<uint,int>();
         int room=0;
         label=op.Name;
+        if(panel!=null)panel.Operator=op.Name+" @ "+op.World;
         bool verified=true;
         if(live){
             foreach(var s in FrameBags()){
@@ -112,7 +115,10 @@ public sealed partial class Plugin
         var chest=pages.Accessible(fc,mask,now);
         var scan=pages.Read(fc,true,mask,lookup,now,true);
         int recent=scan.Count-System.Numerics.BitOperations.PopCount((uint)scan.OldTabs);
-        if(panel!=null)panel.Verified=verified && scan.Expected>0 && recent==scan.Expected;
+        if(panel!=null){
+            panel.Verified=verified && scan.Expected>0 && recent==scan.Expected;
+            panel.ChestCoverage=scope.Coverage(recent,scan.Expected);
+        }
         label+=$" · saved FC tabs {recent}/{scan.Expected}";
         var offers=scan.Offers;
         uint local=bags.LocalSpares;
@@ -133,32 +139,42 @@ public sealed partial class Plugin
         var records=deliveryStockCache.Read(roster,DiscoveryReads(),false).Bags;
         var parts=Enumerable.Range(1,40).Select(i=>WeeklyItem((ushort)i)).Where(id=>id>0).ToHashSet();
         var lines=new List<string>();
-        int Add(string name,IEnumerable<StorageStack> stocks,string info,bool showEmpty=false){
+        state.RecordedStock?.Clear();
+        int Add(string name,IEnumerable<StorageStack> stocks,string info,bool showEmpty=false,int? tab=null,
+            DateTimeOffset? observedAt=null){
             var rows=stocks.Where(s=>!s.Hq && s.Quantity>0 && parts.Contains(s.ItemId))
-                .GroupBy(s=>s.ItemId).Select(g=>(Item:g.Key,Count:g.Sum(s=>s.Quantity))).ToArray();
-            int count=rows.Sum(p=>p.Count);
-            if(count!=0 || showEmpty)lines.Add(name+" · "+info+(count>0?"\n"+string.Join(", ",
-                rows.Select(p=>$"{p.Count} × {SearchItemName(p.Item)}")):" · no parts recorded"));
+                .GroupBy(s=>s.ItemId).Select(g=>new{itemId=g.Key,name=SearchItemName(g.Key),quantity=g.Sum(s=>s.Quantity)}).ToArray();
+            int count=rows.Sum(p=>p.quantity);
+            if(count!=0 || showEmpty){
+                state.RecordedStock?.Add(new{location=name,tab,observedAt,info,parts=rows});
+                lines.Add(name+" · "+info+(count>0?"\n"+string.Join(", ",
+                    rows.Select(p=>$"{p.quantity} × {p.name}")):" · no parts recorded"));
+            }
             return count;
         }
-        string Age(DateTimeOffset? at)=>at==null?"incomplete":DisplayTime.Local(at.Value)+(W.Fresh(at,now)?"":" · stale");
+        string Age(DateTimeOffset? at)=>at==null?"incomplete":
+            (state.RecordedStock==null?DisplayTime.Local(at.Value):AutomationReport.At(at.Value.ToUnixTimeSeconds()))+
+            (W.Fresh(at,now)?"":" · stale");
         int bagCount=0,chestCount=0,others=0;
         if(op!=null){
             if(live)bagCount=Add(op.Name,held.Where(p=>parts.Contains(p.Key))
                 .Select(p=>new StorageStack(p.Key,p.Value,false,"")),"live bags",true);
             else{
                 var (oldest,known)=records.PartBags(op.Id);
-                bagCount=Add(op.Name,known,"saved bags · "+Age(oldest),true);
+                bagCount=Add(op.Name,known,"saved bags · "+Age(oldest),true,observedAt:oldest);
             }
         }
         var access=op==null?null:DisplayFleetAccess(op);
-        for(int tab=0;tab<5;tab++){
+        var scope=pages.Scope(fc,op?.World??"",access?.ChestMask,now);
+        int tabs=scope.Unlocked==0?5:scope.Unlocked;
+        state.ChestCoverage=!config.RestockSubmarinesFromChest?"FC chest restock off":"Check FC chest access";
+        for(int tab=0;tab<tabs;tab++){
             var (at,stacks)=pages.Latest($"fc:{fc}:{20000+tab}");
             string reason=!config.RestockSubmarinesFromChest?"restock off":
                 access?.ChestMask is not int rights || !W.Fresh(access.ChestAt,now)?"check access":
                 (rights&(1<<tab))==0?"no withdrawal access":"";
             string note=stacks==null?"scan needed":Age(at);
-            chestCount+=Add($"FC tab {tab+1}",stacks??[],note+(reason==""?"":" · "+reason),true);
+            chestCount+=Add($"FC tab {tab+1}",stacks??[],note+(reason==""?"":" · "+reason),true,tab+1,at==default?null:at);
         }
         var holders=new List<F.Holder>();
         var seen=new HashSet<ulong>();
@@ -167,7 +183,7 @@ public sealed partial class Plugin
             c.Character.Id!=op?.Id && (op==null || c.Character.ContentId!=op.ContentId))){
             var (oldest,known)=records.PartBags(member.Id);
             var name=member.Label+(member.Floater?" · floater":"");
-            if(Add(name,known,Age(oldest)+" · separate bags")==0)continue;
+            if(Add(name,known,Age(oldest)+" · separate bags",observedAt:oldest)==0)continue;
             others++;
             if(!state.Custom || op==null || !W.Fresh(oldest,now) ||
                 !ulong.TryParse(member.Character.ContentId,out var owner) || owner==0 || !seen.Add(owner))continue;
@@ -205,6 +221,17 @@ public sealed partial class Plugin
         return new(levels,costs,new(parts,sites,routes));
     }
 
+    // An old character cache can contain a different route for the same name.
+    private static uint[] RecordedVoyagePath(RosterSub sub)
+    {
+        var live=sub.Observed;
+        var path=live!=null && live.ReturnTime==sub.Row.Return && live.Rank==sub.Boat.Rank?
+            live.Route.Where(id=>id>0).Select(id=>(uint)id).ToArray():Array.Empty<uint>();
+        if(path.Length==0 && sub.Saved is {} cached && cached.ReturnTime==sub.Row.Return && cached.Rank==sub.Boat.Rank)
+            path=cached.Route.Where(id=>id>0).Select(id=>(uint)id).ToArray();
+        return path;
+    }
+
     private F.Input CaptureRanks(FleetView view,string fc,RosterSub[] crew,P.Choice? choice,long now,out string label,
         RankTables? shared=null,RankPreview? panel=null)
     {
@@ -220,11 +247,7 @@ public sealed partial class Plugin
         }
         var entries=crew.Select(sub=>{
             var b=sub.Boat;
-            var live=sub.Observed;
-            var path=live!=null && live.ReturnTime==sub.Row.Return && live.Rank==b.Rank?
-                live.Route.Where(id=>id>0).Select(id=>(uint)id).ToArray():Array.Empty<uint>();
-            if(path.Length==0 && sub.Saved is {} cached && cached.ReturnTime==sub.Row.Return && cached.Rank==b.Rank)
-                path=cached.Route.Where(id=>id>0).Select(id=>(uint)id).ToArray();
+            var path=RecordedVoyagePath(sub);
             var saved=ResolveVoyagePlan(b.Mode).ToArray();
             var pin=WorkshopTarget(fc,b);
             return new F.Entry(b,sub.Parts.ToArray(),sub.Row.Return,path,StartingExp(fc,b,sub.Row.Return,sub.Saved,tables.Costs.ElementAtOrDefault(b.Rank)),
@@ -297,6 +320,7 @@ public sealed partial class Plugin
                 state.Cancel=new CancellationTokenSource();
                 state.Company=fc;state.Strategy=choice;state.Stamp=stamp;state.Work=null;state.Verified=false;state.Operators=[];
                 state.Locations=[];state.StockSummary="";state.Custom=false;state.Holders=[];
+                state.Operator="";state.ChestCoverage="";
                 var token=state.Cancel.Token;
                 try{
                     var snapshot=CaptureRanks(view,fc,crew,choice,now,out state.Source,panel:state);
@@ -394,11 +418,20 @@ public sealed partial class Plugin
         if(row.Reason!="")ImGui.TextUnformatted(row.Reason);
     }
 
+    private static string WeeklyRefitLabel(F.Row row)
+    {
+        var first=row.Fits[0];
+        bool waiting=row.FirstWaitFor>=0 && first.When==row.FirstDeparture;
+        return (first.Next?"Next week · ":"")+(waiting?$"#{row.FirstWaitFor+1} → ":"")+P.Code(first.After);
+    }
+
     private static void DrawWeeklyRefit(F.Row row,string gap,Func<int,string> partnerName)
     {
         var first=row.Fits[0];
         bool waiting=row.FirstWaitFor>=0 && first.When==row.FirstDeparture;
-        ImGui.TextColored(ImGuiColors.ParsedGold,(waiting?$"#{row.FirstWaitFor+1} → ":first.Next?"Next · ":"")+P.Code(first.After));
+        ImGui.PushStyleColor(ImGuiCol.Text,ImGuiColors.ParsedGold);
+        ImGui.TextWrapped(WeeklyRefitLabel(row));
+        ImGui.PopStyleColor();
         if(!ImGui.IsItemHovered())return;
         ImGui.BeginTooltip();
         if(waiting)ImGui.TextUnformatted($"Wait for #{row.FirstWaitFor+1} {partnerName(row.FirstWaitFor)} · {DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(first.When))}");
