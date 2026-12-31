@@ -50,6 +50,8 @@ public sealed partial class Plugin
         public readonly HashSet<string> WeeklyNames=new(),WeeklyReports=new();
         public readonly HashSet<string> UpgradeChecked=new(),UpgradeScanned=new(),Upgraded=new();
         public UpgradeVisit? Upgrades;
+        public ChestStack[]? PartSources;
+        public PartProbe? Probe;
         public readonly JobRun Jobs=new();
         public readonly SubmarinePartReturns Removed=new();
         public SpareTransfer? SpareTrip;
@@ -722,7 +724,11 @@ public sealed partial class Plugin
                         int cost = 2 * names.Count + 1;
                         if (SubmarineVoyagePolicy.RegistrationOffer(registrationEntry, names.Count))
                         {
-                            if (CanSupplyUpgrade(cost) && FleetChoiceEnabled(menu,choices.IndexOf(registrationEntry))==true)
+                            bool bridge=CanSupplyUpgrade(cost) && FleetChoiceEnabled(menu,choices.IndexOf(registrationEntry))==true;
+                            if(!run.RegistrationChestChecks.Contains(cost) && (bridge || MissingRegistrationSupplies(cost)==null) &&
+                                CheckBoundParts(run,now,SharkRegistrationParts.Select(id=>bridge && id==SubmarineKits.Shark?SubmarineKits.Unkiu:id)) &&
+                                BeginRegistrationPickup(run,cost,now,out _))return;
+                            if (bridge)
                             {
                                 // Only a verified unlock and exact credit price can authorize this change.
                                 // Let the normal report collection finish before opening components.

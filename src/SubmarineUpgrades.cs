@@ -89,6 +89,41 @@ public sealed partial class Plugin
         return new(sub,build,moves,assigned!=null,leveling,FitSettings(fc,b));
     }
 
+    // Check the most recent survey first, including older records that
+    // predate binding observations. A first visit can establish missing data.
+    private bool CheckBoundParts(FleetRun run,DateTimeOffset now,IEnumerable<uint> items)
+    {
+        if(!config.RestockSubmarinesFromChest)return false;
+        SubmarinePartVisits.Survey? known=null;
+        WeeklySparePlan.Pages? partialPages=null;
+        bool Possible(uint item){
+            if(!fleetPartItems.Value.TryGetValue(item,out var id))return false;
+            if(run.Jobs.Available is {} live)
+                return live.Any(s=>s.Item==item && !s.CanDeposit && SubmarinePartCopies.Single(s));
+            known??=KnownUpgradeParts(run,now);
+            if(known!=null)return known.MayHaveBound(id);
+            if(CurrentSharedCharacter() is not {} actor || actor.FcId!=run.Fc)return false;
+            partialPages??=RecordedSparePages();
+            var access=DisplayFleetAccess(actor);
+            var scope=partialPages.Scope(run.Fc,actor.World,access.ChestMask,now,config.FleetChestPages);
+            int mask=scope.Mask??31;
+            bool unknown=false;
+            for(int tab=0;tab<5;tab++){
+                if((mask&(1<<tab))==0)continue;
+                string key=$"fc:{run.Fc}:{20000+tab}";
+                var (at,stacks)=partialPages.Latest(key);
+                var local=config.FleetChestPages.GetValueOrDefault(key);
+                if(local?.PartsPending is {} pending && at<=pending){unknown=true;continue;}
+                if(local?.Parts is {} parts && local.At>=at){
+                    if(parts.Contains(item) && local.BoundParts?.Contains(item)!=false)return true;
+                }else if(stacks==null)unknown=true;
+                else if(stacks.Any(s=>s.ItemId==item && !s.Hq && s.Bound!=false))return true;
+            }
+            return unknown && !run.Jobs.Parts.JustChecked(now);
+        }
+        return SubmarinePartCopies.PreferVisit(items,FrameBags(),Possible);
+    }
+
     private bool RecheckUpgrade(FleetRun run)
     {
         if(!config.AutoFitSubmarineUpgrades || run.UpgradeChecked.Contains(run.Vessel))return false;
@@ -126,7 +161,10 @@ public sealed partial class Plugin
         var ordered=needs.OrderByDescending(n=>n.Assigned)
             .ThenByDescending(n=>(shift & (1<<n.Sub.Boat.Slot))!=0)
             .ThenBy(n=>n.Moves.Length).ThenBy(n=>n.Sub.Boat.Slot).ToArray();
+        var scan=ordered.Where(n=>!run.UpgradeScanned.Contains(n.Sub.Name)).ToArray();
+        bool checkCopies=scan.Length>0 && CheckBoundParts(run,now,scan.SelectMany(n=>n.Items));
         foreach(var need in ordered){
+            if(checkCopies)break;
             var sub=need.Sub;
             var counts=need.Moves.SelectMany(m=>new[]{m.From,m.To}).Distinct().ToDictionary(id=>id,WeeklyHeld);
             if(need.Moves.Any(m=>counts[m.To]<1))continue;
@@ -138,7 +176,6 @@ public sealed partial class Plugin
             return true;
         }
         if(config.RestockSubmarinesFromChest){
-            var scan=ordered.Where(n=>!run.UpgradeScanned.Contains(n.Sub.Name)).ToArray();
             if(scan.Length>0){
                 var saved=KnownUpgradeParts(run,now);
                 if(saved==null ? run.Jobs.Parts.JustChecked(now) :
@@ -208,8 +245,15 @@ public sealed partial class Plugin
         if(chestGoals.Count==0){
             StopChest("No complete upgrade available with current bag space and chest access.");return;
         }
-        chestPages=chestPages.Where(p=>visit.Stock.Any(s=>s.Container==p && chestGoals.ContainsKey(s.Item))).ToArray();
-        if(chestPages.Length==0){StopChest("No accessible upgrade parts.");return;}
+        BeginPartWithdrawal(run,visit.Stock,bags,now);
+    }
+
+    private void BeginPartWithdrawal(FleetRun run,IEnumerable<ChestStack> stock,ChestStack[] bags,DateTimeOffset now)
+    {
+        var sources=SubmarinePartCopies.Sources(chestGoals,stock,bags);
+        run.PartSources=sources;
+        chestPages=sources.Select(s=>s.Container).Distinct().Order().ToArray();
+        if(chestPages.Length==0){StopChest("No accessible parts needed.");return;}
         chestPageIndex=0;
         BeginChestPage(now);
         chestStatus="Withdrawing missing submarine parts";

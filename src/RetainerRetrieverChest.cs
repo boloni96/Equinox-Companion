@@ -268,6 +268,12 @@ public sealed partial class Plugin
             if(chestPending is {} pending){
                 var all=chest.Concat(bags).Concat(destination).ToArray();var src=all.FirstOrDefault(s=>s.Container==pending.Source.Container&&s.Slot==pending.Source.Slot);var dst=all.FirstOrDefault(s=>s.Container==pending.Destination.Container&&s.Slot==pending.Destination.Slot);
                 if(src==null||dst==null||!ChestTransferPlanner.Confirmed(pending,src,dst)){if(now>chestDeadline)StopChest("Stopped: transfer was not confirmed. No automatic retry.");return;}
+                if(fleetChestTransfer && fleetRun?.PartSources!=null && pending.Source.Item!=SubmarineKits.Credit &&
+                    pending.Source.CanDeposit!=dst.CanDeposit){
+                    StopChest("Submarine part binding changed during withdrawal. Check the last transfer.");return;
+                }
+                if(fleetChestTransfer && fleetRun is {PartSources:{} awaiting} fitting)
+                    fitting.PartSources=awaiting.Where(s=>s.Container!=src.Container || s.Slot!=src.Slot).ToArray();
                 if(pending.Source.Item==SubmarineKits.Credit || fleetPartItems.Value.ContainsKey(pending.Source.Item))RememberTransferPage(page,chest,now);
                 if(fleetChestTransfer && fleetRun is {Removed.Pending:not null} sharing){
                     if(!sharing.Removed.Confirm(pending,src,dst)){
@@ -357,9 +363,13 @@ public sealed partial class Plugin
             }
             RefreshGearSetProtection();
             var depositBags=bags.Where(s=>!OrganizerGearProtected(s.Item)).ToArray();
-            var withdrawSource=fleetChestTransfer && fleetRun?.Upgrades?.Jobs is {} shopping
-                ?chest.Where(s=>!shopping.Reserved.Contains((s.Container,s.Slot)) &&
-                    (s.Item==0 || fleetRun.Jobs.Available?.Contains(s)==true)).OrderBy(s=>s.CanDeposit).ToArray():chest;
+            var withdrawSource=chest;
+            if(fleetChestTransfer && chestMode==0 && fleetRun?.PartSources is {} selectedParts){
+                withdrawSource=selectedParts.Where(s=>s.Container==page).OrderBy(s=>s.CanDeposit).ToArray();
+                if(withdrawSource.Any(s=>!chest.Contains(s))){
+                    StopChest("A selected FC chest slot changed. Recheck parts before fitting.");return;
+                }
+            }
             var next=chestMode switch{0=>ChestTransferPlanner.Withdraw(withdrawSource,bags,chestGoals,chestQuality),1=>ChestTransferPlanner.Duplicates(chest,depositBags,chestKeep,config.ChestDuplicatesIncludeCrystals,config.DuplicateDepositExclusions),3=>ChestTransferPlanner.Transfer(chest,destination,chestGoals.Keys.ToHashSet(),chestQuality),4=>ChestTransferPlanner.Send(depositBags,chest,chestGoals,chestQuality),_=>ChestTransferPlanner.Merge(chest)};
             if(next==null){
                 if(chestMode==3)chestUnmoved+=chest.Where(x=>chestGoals.ContainsKey(x.Item)&&RetainerRetrieval.AllowsQuality(x.Hq,chestQuality)).Sum(x=>x.Quantity);

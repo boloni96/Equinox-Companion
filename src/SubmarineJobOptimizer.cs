@@ -351,7 +351,12 @@ internal static partial class SubmarineJobOptimizer
             $"Free {needed.Length} bag slots for temporary parts."};
     }
 
-    internal static ushort[] Shopping(Request[] pairs,int home,Stock supply)
+    internal sealed class PickupDemand
+    {
+        internal readonly List<ushort> Fitting=[];
+        internal int LoanSpace;
+    }
+    internal static ushort[] Shopping(Request[] pairs,int home,Stock supply,PickupDemand? need=null)
     {
         if(!supply.Loose || supply.Room<=0)return [];
         var take=new List<ushort>();
@@ -361,6 +366,8 @@ internal static partial class SubmarineJobOptimizer
             if(!first && !second)continue;
             var q=current with{Items=stock,Home=home};
             if(Find(q).Pick is not {} pick || pick.Linked && (!first || !second))continue;
+            if(need!=null && pick.Linked)
+                need.LoanSpace=Math.Max(need.LoanSpace,X.Temporary(pick.Moves).Count(id=>stock.Temporary(id)==0));
             var demand=new int[41];
             foreach(var move in pick.Moves){
                 if((home&(1<<move.Slot))==0)continue;
@@ -368,6 +375,7 @@ internal static partial class SubmarineJobOptimizer
             }
             for(ushort id=1;id<=40;id++){
                 if(demand[id]<=0)continue;
+                if(need!=null)for(int n=0;n<demand[id];n++)need.Fitting.Add(id);
                 int reserved=q.Custom!=null && pick.Withdraw.Contains(id)?0:Math.Min(stock.Bags[id],demand[id]);
                 stock.Bags[id]-=reserved;
                 for(int n=reserved;n<demand[id];n++){

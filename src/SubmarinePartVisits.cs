@@ -11,6 +11,9 @@ internal static class SubmarinePartVisits
     internal sealed record Survey(int Mask,int[] Counts,DateTimeOffset Oldest)
     {
         internal int? DiveCredits {get;init;}
+        internal HashSet<ushort>? PossibleBound {get;init;}
+        internal bool MayHaveBound(ushort id)=>id is >=1 and <=40 && Counts[id]>0 &&
+            (PossibleBound==null || PossibleBound.Contains(id));
 
         // A negative result only suppresses a trip. A possible kit must still
         // pass the in-game offer, space, bridge and live slot checks.
@@ -73,6 +76,7 @@ internal static class SubmarinePartVisits
         int? credits=0;
         int covered=0;
         var counts=new int[41];
+        var possibleBound=new HashSet<ushort>();
         var oldest=now;
         for(int tab=0;tab<5;tab++){
             int bit=1<<tab;
@@ -94,6 +98,8 @@ internal static class SubmarinePartVisits
             foreach(var item in items){
                 if(!ids.TryGetValue(item,out var id))return null;
                 counts[id]++;
+                if(useLocal?page!.BoundParts?.Contains(item)!=false:
+                    stacks!.Any(s=>s.ItemId==item && s.Bound!=false))possibleBound.Add(id);
             }
             // Never use a previous credit count after a newer tab observation.
             int? tabCredits=useLocal?page!.DiveCredits:null;
@@ -103,7 +109,7 @@ internal static class SubmarinePartVisits
             covered|=bit;
             if(at<oldest)oldest=at;
         }
-        return covered==0?null:new(covered,counts,oldest){DiveCredits=credits};
+        return covered==0?null:new(covered,counts,oldest){DiveCredits=credits,PossibleBound=possibleBound};
     }
 
     // Mirror the live reservation rules, including Shark parts saved for new

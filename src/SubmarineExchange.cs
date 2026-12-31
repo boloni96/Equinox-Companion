@@ -13,9 +13,11 @@ public sealed record VoyageExchange(ulong Operator,int Receiver,int Donor,uint R
     public Dictionary<ushort,ushort>? SpareChanges {get;init;}
 }
 
-// Keep the source page with every receipt. The only automatic return is a
-// verified, single loose part of this type on this operator in the original FC.
-public sealed record VoyageLoan(ulong Operator,uint World,ushort Part,uint Item,uint Page,int Slot,bool Bound,string State);
+// Unbound copies already carried by this operator are never loan returns.
+public sealed record VoyageLoan(ulong Operator,uint World,ushort Part,uint Item,uint Page,int Slot,bool Bound,string State)
+{
+    public int TradableBefore {get;init;}
+}
 
 internal static class SubmarineExchange
 {
@@ -116,6 +118,7 @@ internal static class SubmarineExchange
                 free--;
             }
         }
+        SubmarinePartCopies.PreferBound(goals,reserved,bags,pages,free);
         return goals;
     }
 
@@ -141,18 +144,20 @@ internal static class SubmarineExchange
 
     internal static ChestMove? LoanMove(VoyageLoan loan,bool returning,uint page,ChestStack[] chest,ChestStack[] bags)
     {
-        if(page!=loan.Page || page is <20000 or >20004 || loan.Part is 0 or >20 || loan.Item==0 ||
+        if(page!=loan.Page || page is <20000 or >20004 || loan.Part is 0 or >40 ||
+            loan.Part>20 && loan.TradableBefore==0 || loan.Item==0 ||
             loan.State!=(returning?"held":"planned"))return null;
         var held=bags.Where(s=>s.Item==loan.Item && s.Quantity>0).ToArray();
+        if(loan.TradableBefore is <0 or >=140 || loan.TradableBefore>0 && !loan.Bound ||
+            held.Any(s=>s.Container>=4 || s.Hq || s.Quantity!=1))return null;
         ChestStack? src,dst;
         if(returning){
-            // This part was absent before the loan. Never take an ambiguous
-            // duplicate from the operator or touch a different FC's chest.
-            if(held.Length!=1 || loan.Bound && held[0].CanDeposit)return null;
-            src=held[0];
+            if(held.Length!=1+loan.TradableBefore ||
+                loan.Bound && held.Count(s=>!s.CanDeposit)!=1)return null;
+            src=loan.Bound?held.Single(s=>!s.CanDeposit):held[0];
             dst=chest.Where(x=>x.Container==page && x.Item==0).OrderByDescending(x=>x.Slot==loan.Slot).FirstOrDefault();
         }else{
-            if(held.Length!=0)return null;
+            if(held.Length!=loan.TradableBefore || held.Any(s=>!s.CanDeposit))return null;
             src=chest.FirstOrDefault(x=>x.Container==page && x.Slot==loan.Slot && x.Item==loan.Item && x.CanDeposit!=loan.Bound);
             dst=bags.FirstOrDefault(x=>x.Container<4 && x.Item==0);
         }

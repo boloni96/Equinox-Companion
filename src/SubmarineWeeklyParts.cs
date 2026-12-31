@@ -237,6 +237,12 @@ public sealed partial class Plugin
                     run.WeeklyReports.Add(sub.Name);
             }
             if(run.WeeklyReports.Count>0)return false;
+            if(!run.Jobs.Scanned && CheckBoundParts(run,now,X.Temporary(moves).Select(WeeklyItem))){
+                run.Jobs.Scanned=true;
+                run.Upgrades=new([]){SpareStamp=stamp};
+                run.RestockGoals=[];run.Step=FleetStep.Restock;run.Deadline=now.AddMinutes(5);
+                fleetMessage="2+2 · Checking for bound copies of temporary parts";return true;
+            }
             // Only start after both reports and rank gains have been processed.
             var inventory=moves.SelectMany(m=>new[]{m.From,m.To}).Distinct().ToDictionary(x=>x,Held);
             run.ProposedExchange=new(run.Owner,receiver,donor,a.Boat.Registration,b.Boat.Registration,

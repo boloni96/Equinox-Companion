@@ -43,6 +43,8 @@ public sealed record FleetChestPage(DateTimeOffset At, int Tanks, int Kits)
 {
     // One item ID per part. An empty array is observed empty, null is unknown.
     public uint[]? Parts {get;init;}
+    // Null on older surveys. Never infer that an unclassified part is tradable.
+    public uint[]? BoundParts {get;init;}
     public DateTimeOffset? PartsPending {get;init;}
     // Older local records tracked components only. Missing credits are unknown.
     public int? DiveCredits {get;init;}

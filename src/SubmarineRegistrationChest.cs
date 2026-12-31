@@ -77,8 +77,15 @@ public sealed partial class Plugin
         if(pickup.Read==0){StopChest("No accessible registration tabs finished loading");return;}
         var bags=FrameBags();
         var goals=K.RegistrationGoals(pickup.Cost);
-        if(!pickup.Stock.Any(s=>!s.Hq && s.Item==K.Shark) && CanReuseRegistrationBridge(run,pickup.Cost,now))
+        if(CanReuseRegistrationBridge(run,pickup.Cost,now) &&
+            (CanSupplyUpgrade(pickup.Cost) || !pickup.Stock.Any(s=>!s.Hq && s.Item==K.Shark))){
             goals=K.RegistrationGoals(pickup.Cost,true);
+            goals[K.Unkiu]=1;
+        }
+        int room=bags.Count(s=>s.Item==0);
+        int missingParts=goals.Keys.Count(id=>id!=K.Credit && !bags.Any(s=>s.Item==id && !s.Hq));
+        int creditSlot=bags.Where(s=>s.Item==K.Credit && !s.Hq).Sum(s=>s.Limit)<pickup.Cost?1:0;
+        SubmarinePartCopies.PreferBound(goals,goals,bags,pickup.Stock,room-missingParts-creditSlot);
         if(!K.CanCollect(goals,pickup.Stock,bags,out var pages,out var missing)){
             StopChest(missing.Count==0?"Not enough bag space for the full registration kit":
                 "Short in bags and accessible FC tabs · "+string.Join(", ",missing.Select(pair=>
@@ -88,8 +95,7 @@ public sealed partial class Plugin
         if(pages.Length==0){StopChest("Registration supplies already in bags");return;}
         pickup.Scanning=false;
         chestGoals=new(goals);run.RestockGoals=new(goals);
-        chestPages=pages;chestPageIndex=0;
-        BeginChestPage(now);
+        BeginPartWithdrawal(run,pickup.Stock,bags,now);
     }
 
     private void FinishRegistrationPickup(FleetRun run,RegistrationPickup pickup,DateTimeOffset now,string reason)

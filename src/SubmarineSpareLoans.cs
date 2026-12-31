@@ -56,8 +56,11 @@ public sealed partial class Plugin
     private bool BorrowForExchange(FleetRun run,DateTimeOffset now,string stamp,int mask)
     {
         var plan=run.ProposedExchange!;
-        var needed=X.Temporary(plan.Moves).Where(id=>plan.Stock[id]==0).ToArray();
-        if(needed.Length==0)return false;
+        var temporary=X.Temporary(plan.Moves);
+        if(temporary.Length==0)return false;
+        var needed=temporary.Where(id=>plan.Stock[id]==0).ToArray();
+        var bags=FrameBags();
+        int room=bags.Count(s=>s.Item==0);
         var sources=new List<VoyageLoan>();
         foreach(var id in needed){
             if(id>20 || !config.RestockSubmarinesFromChest || Loans(run.Fc).Count>0 || WeeklyHeld(id)!=0)break;
@@ -66,12 +69,25 @@ public sealed partial class Plugin
             if(src==null)break;
             sources.Add(new(run.Owner,Player.HomeWorld.RowId,id,item,src.Container,src.Slot,!src.CanDeposit,"planned"));
         }
-        if(sources.Count!=needed.Length || FrameBags().Count(s=>s.Item==0)<sources.Count){
+        if(sources.Count!=needed.Length || room<sources.Count){
             run.ProposedExchange=null;run.SpareFailed|=mask;
             weeklyPartNotes[run.Fc]="2+2 · Check spare stock and free bag slots before the next rotation.";
             LogVoyage("",weeklyPartNotes[run.Fc]);return true;
         }
-        foreach(var id in needed)plan.Stock[id]=1;
+        // Reserve room for mandatory loans first. An optional loan may
+        // coexist only with a verified, unchanged set of tradable copies.
+        if(config.RestockSubmarinesFromChest && Loans(run.Fc).Count==0 && run.Jobs.Available is {} available)
+            foreach(var id in temporary.Where(id=>id<=40 && plan.Stock[id]>0)){
+                if(sources.Count>=room)break;
+                uint item=WeeklyItem(id);
+                var held=bags.Where(s=>s.Item==item).ToArray();
+                if(held.Length!=plan.Stock[id] || held.Any(s=>!s.CanDeposit || !SubmarinePartCopies.Single(s)))continue;
+                if(available.FirstOrDefault(s=>LoanSource(s,item) && !s.CanDeposit) is {} src)
+                    sources.Add(new(run.Owner,Player.HomeWorld.RowId,id,item,src.Container,src.Slot,true,"planned")
+                        {TradableBefore=held.Length});
+            }
+        if(sources.Count==0)return false;
+        foreach(var source in sources)plan.Stock[source.Part]++;
         StartSpareTrip(run,now,new(false,sources.ToArray(),mask,stamp));
         return true;
     }
@@ -84,7 +100,8 @@ public sealed partial class Plugin
         if(loans.Count==0)return false;
         if(!FleetBagsLoaded() || StorageOperationsPending())return true;
         if(loans.Any(l=>l.Operator!=run.Owner || l.World!=Player.HomeWorld.RowId || l.State!="held" ||
-            l.Part is 0 or >20 || l.Item!=WeeklyItem(l.Part) || WeeklyHeld(l.Part)!=1)){
+            l.Part is 0 or >40 || l.Part>20 && (l.TradableBefore<=0 || !l.Bound) ||
+            l.Item!=WeeklyItem(l.Part) || WeeklyHeld(l.Part)!=1+l.TradableBefore)){
             EndFleet("2+2 · Verify temporary parts and the original operator in FC strategies.");return true;
         }
         if(run.BorrowedForProposal && run.ProposedExchange is {} plan &&

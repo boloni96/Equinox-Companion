@@ -141,7 +141,13 @@ public sealed partial class Plugin
             if(!reportAccess&&liveChestIdentity==identity&&liveChestLastSlots!=null&&liveChestLastSlots.AsSpan().SequenceEqual(slots))return;
             liveChestIdentity=identity;liveChestLastSlots=slots;
             var stacks=slots.Where(s=>s.Item>0&&s.Quantity>0).GroupBy(s=>(s.Item,s.Hq))
-                .Select(g=>new StorageStack(g.Key.Item,g.Sum(s=>s.Quantity),g.Key.Hq,SearchItemName(g.Key.Item),g.Select(s=>new StoragePosition(s.Slot+1,s.Quantity)).ToArray())).ToArray();
+                .Select(g=>{
+                    bool part=fleetPartItems.Value.ContainsKey(g.Key.Item);
+                    bool? bound=part && g.All(s=>s.CanDeposit==g.First().CanDeposit)?!g.First().CanDeposit:null;
+                    return new StorageStack(g.Key.Item,g.Sum(s=>s.Quantity),g.Key.Hq,SearchItemName(g.Key.Item),
+                        g.Select(s=>part?new StoragePosition(s.Slot+1,s.Quantity,!s.CanDeposit,s.CanDeposit):
+                            new StoragePosition(s.Slot+1,s.Quantity)).ToArray(),bound,!bound);
+                }).ToArray();
             // Keep empty snapshots too: zero replaces the previous page, never merges with it.
             liveChestRecords[identity]=(now,stacks);
             if (page is >= 20000 and <= 20004)
@@ -150,10 +156,13 @@ public sealed partial class Plugin
                 kitChestPages?.Observe(key,now,[],stacks);
                 kitRefresh=default;
                 var reading = FleetChestPage.From(now, stacks) with{
-                    Parts=SubmarinePartVisits.Parts(stacks,fleetPartItems.Value)};
+                    Parts=SubmarinePartVisits.Parts(stacks,fleetPartItems.Value),
+                    BoundParts=slots.Where(s=>!s.CanDeposit && fleetPartItems.Value.ContainsKey(s.Item) &&
+                        SubmarinePartCopies.Single(s)).Select(s=>s.Item).Order().ToArray()};
                 if (!config.FleetChestPages.TryGetValue(key, out var old) || old.Tanks != reading.Tanks ||
                     old.Kits != reading.Kits || old.DiveCredits!=reading.DiveCredits || old.PartsPending!=null || old.Parts==null || reading.Parts==null ||
-                    !old.Parts.SequenceEqual(reading.Parts) || now - old.At >= TimeSpan.FromMinutes(5))
+                    !old.Parts.SequenceEqual(reading.Parts) || old.BoundParts==null ||
+                    !old.BoundParts.SequenceEqual(reading.BoundParts) || now - old.At >= TimeSpan.FromMinutes(5))
                 {
                     config.FleetChestPages[key] = reading;
                     voyageBudgetText.Clear();

@@ -1,5 +1,6 @@
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
 using Lumina.Text.ReadOnly;
@@ -195,22 +196,94 @@ public sealed partial class Plugin
         panel->FireCallback(6,args,true);
     }
 
+    private sealed record PartProbe(uint Menu,uint Item,int[] Rows,ChestStack[] Copies)
+    {
+        public int Cursor;
+        public bool Hovering;
+        public SubmarinePartCopies.Tip Before;
+    }
+
+    private unsafe SubmarinePartCopies.Tip PartTooltip(string expected)
+    {
+        var detail=AgentItemDetail.Instance();
+        if(detail==null)return default;
+        var window=SellerAddon("ItemDetail");
+        bool visible=window!=null && window->IsVisible && window->IsReady;
+        bool binding=false;
+        if(visible && detail->TypeOrId is not (>=48 and <=51)){
+            var labels=TravelNodeText(&window->UldManager).Select(t=>t.Trim()).ToArray();
+            binding=labels.Any(t=>t.Equals(expected,StringComparison.OrdinalIgnoreCase)) &&
+                labels.Any(t=>t.Equals("Binding",StringComparison.OrdinalIgnoreCase) ||
+                    t.Equals("Bound",StringComparison.OrdinalIgnoreCase));
+        }
+        return new(detail->ItemId,detail->TypeOrId,detail->Index,visible,binding);
+    }
+
+    // The component menu does not promise bag order. Only mixed copies need
+    // a probe. No callbacks that equip parts are sent while testing a row.
+    private unsafe int BoundPartRow(FleetRun run,AtkUnitBase* picker,uint part,string expected,int[] rows,ChestStack[] copies)
+    {
+        var list=((AddonContextIconMenu*)picker)->AtkComponentList240;
+        if(list==null || list->ListLength!=picker->AtkValues[4].UInt || !list->IsItemInteractionEnabled)return -1;
+        var probe=run.Probe;
+        if(probe==null)
+            run.Probe=probe=new(picker->Id,part,rows,copies);
+        int row=rows[probe.Cursor%rows.Length];
+        if(!probe.Hovering){
+            if(!list->IsItemVisible(row)){list->ScrollToItem((short)row);return -1;}
+            probe.Before=PartTooltip(expected);
+            list->DispatchItemEvent(row,AtkEventType.ListItemRollOver);
+            probe.Hovering=true;
+            fleetMessage=$"Checking binding · {expected} · row {row+1}";
+            return -1;
+        }
+        var tip=PartTooltip(expected);
+        bool verified=!list->GetItemDisabledState(row) &&
+            (list->HoveredItemIndex<0 || list->HoveredItemIndex==row) &&
+            SubmarinePartCopies.BoundTip(part,probe.Before,tip,copies);
+        list->DispatchItemEvent(row,AtkEventType.ListItemRollOut);
+        probe.Hovering=false;
+        if(verified){
+            LogVoyage(run.Vessel,$"Bound copy confirmed · {expected} · row {row+1}");
+            return row;
+        }
+        if(++probe.Cursor>=rows.Length*2){
+            RecordTravelPrompt("Unverified submarine part tooltip",new{part,rows,copies,probe.Before,tip});
+            EndFleet($"Couldn't verify the bound {expected}. Enable item tooltips and resume with the same operator and bag counts.");
+        }
+        return -1;
+    }
+
     private unsafe bool PickVesselPart(AtkUnitBase* picker,uint part)
     {
         if(!picker->IsReady || picker->AtkValues==null || picker->AtkValuesCount<5 ||
             picker->AtkValues[4].Type!=AtkValueType.UInt)return false;
         var expected=DataManager.GetExcelSheet<Item>().GetRow(part).Name.ExtractText();
-        if(string.IsNullOrWhiteSpace(expected))return false;
-        for(int i=0;i<picker->AtkValues[4].UInt && 13+8*i<picker->AtkValuesCount;i++){
-            if(!string.Equals(FleetText(picker,13+8*i),expected,StringComparison.OrdinalIgnoreCase))continue;
-            AtkValue* args=stackalloc AtkValue[5];
-            new Span<AtkValue>(args,5).Clear();
-            args[1].SetInt(i);
-            args[2].SetUInt(part);
-            picker->FireCallback(5,args,true);
-            return true;
+        if(string.IsNullOrWhiteSpace(expected) || fleetRun is not {} run ||
+            !FleetBagsLoaded() || StorageOperationsPending())return false;
+        uint count=picker->AtkValues[4].UInt;
+        if(count is 0 or >140 || 13+8*(count-1)>=picker->AtkValuesCount)return false;
+        var matches=new List<int>();
+        for(int i=0;i<count;i++)
+            if(string.Equals(FleetText(picker,13+8*i),expected,StringComparison.OrdinalIgnoreCase))matches.Add(i);
+        if(matches.Count==0)return false;
+        var copies=FrameBags().Where(s=>s.Item==part).ToArray();
+        if(run.Probe is {} active && (active.Menu!=picker->Id || active.Item!=part ||
+            !active.Rows.SequenceEqual(matches) || !active.Copies.SequenceEqual(copies))){
+            EndFleet($"Inventory or menu changed while checking {expected}. Verify both copies and resume.");
+            return false;
         }
-        return false;
+        if(copies.Length==0 || copies.Any(s=>!SubmarinePartCopies.Single(s)))return false;
+        int index=SubmarinePartCopies.Mixed(copies,part)?
+            BoundPartRow(run,picker,part,expected,matches.ToArray(),copies):matches[0];
+        if(index<0)return false;
+        run.Probe=null;
+        AtkValue* args=stackalloc AtkValue[5];
+        new Span<AtkValue>(args,5).Clear();
+        args[1].SetInt(index);
+        args[2].SetUInt(part);
+        picker->FireCallback(5,args,true);
+        return true;
     }
 
     private bool CanSupplyUpgrade(int cost)=>config.AutoUpgradeSharkBridge && cost>=3 &&

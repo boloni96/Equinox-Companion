@@ -133,7 +133,7 @@ internal static class WeeklySparePlan
                 }
                 foreach(var s in page.Stacks)
                     if(!s.Hq && parts.TryGetValue(s.ItemId,out var id) && id is >0 and <=20)
-                        offers[id]=Math.Max(offers[id],s.Bound==true?2:1);
+                        offers[id]=Math.Max(offers[id],s.Bound==true || s.Positions?.Any(p=>p.Bound==true)==true?2:1);
             }
             return (count,expected,oldest,offers,oldTabs);
         }

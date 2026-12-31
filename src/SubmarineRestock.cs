@@ -97,6 +97,12 @@ public sealed partial class Plugin
 
     private void FinishFleetRestock(FleetRun run, DateTimeOffset now, string reason)
     {
+        if(run.PartSources?.Any(s=>s.Item!=SubmarineKits.Credit && !s.CanDeposit)==true){
+            ReleaseFleetChest(run);
+            EndFleet("Bound part pickup unconfirmed. Check the FC chest before fitting. "+reason);
+            return;
+        }
+        run.PartSources=null;
         RefreshFleetBudget(now);
         if (workshopWalking) { StopIndependentWalk("FC chest restock ended"); workshopWalking = false; }
         if(run.RegistrationTrip is {} pickup){

@@ -121,7 +121,8 @@ internal static class SubmarineKits
     {
         pages=[];
         var bags=inventory.Where(s=>s.Container<4).ToArray();
-        var stock=tabs.Where(s=>s.Container is >=20000 and <=20004 && !s.Hq && s.Quantity>0 && goals.ContainsKey(s.Item)).ToArray();
+        var stock=tabs.Where(s=>s.Container is >=20000 and <=20004 && !s.Hq && s.Quantity>0 && goals.ContainsKey(s.Item))
+            .OrderBy(s=>s.CanDeposit).ToArray();
         int Held(uint id)=>bags.Where(s=>!s.Hq && s.Item==id).Sum(s=>s.Quantity);
         missing=goals.Where(g=>g.Value>0).ToDictionary(g=>g.Key,g=>Math.Max(0,
             g.Value-Held(g.Key)-stock.Where(s=>s.Item==g.Key).Sum(s=>s.Quantity)));
