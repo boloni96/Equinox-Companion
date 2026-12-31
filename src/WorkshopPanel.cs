@@ -484,6 +484,7 @@ public sealed partial class Plugin
                 WorkshopUiBusy?"Waiting for the current operation to finish before checking materials.":"Updating workshop materials…");
             return;
         }
+        DrawStartWorkshopGathering();
         DrawWorkshopBatchButton();
         DrawWorkshopGatherPreview();
         if(workshopArtisanNotice.Length>0)ImGui.TextWrapped(workshopArtisanNotice);

@@ -15,6 +15,7 @@ public sealed class Configuration : IPluginConfiguration
     public Dictionary<string,VentureBook> VentureBooks { get; set; } = [];
     public ulong FleetGatherResumeCharacter { get; set; }
     public Dictionary<ulong,GatherStorageSettings> GatherStorage {get;set;}=[];
+    public bool KeepEnabledGatherLists {get;set;}
     public Dictionary<string,HouseRouteBook> HouseRouteBooks { get; set; } = new();
     public bool DeliveryFriendRequests { get; set; }
     public NamedDeliveryPlan[] DeliveryPlans { get; set; } = [];

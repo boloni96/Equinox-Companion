@@ -95,6 +95,90 @@ public sealed partial class Plugin
         return inventory->GetInventoryItemCount(itemId, false, false, false, 0);
     }
 
+    private void DrawGatherListPreference()
+    {
+        bool keep=config.KeepEnabledGatherLists;
+        if(ImGui.Checkbox("Keep other enabled GBR lists active",ref keep)){
+            config.KeepEnabledGatherLists=keep;
+            SaveConfiguration();
+        }
+        if(ImGui.IsItemHovered())ImGui.SetTooltip(
+            "Off · Disable other lists, including fallbacks, without deleting them. Only the new list runs.\n"+
+            "On · Keep enabled lists and add only what their primary targets do not already cover.\n"+
+            "Applies to Start gathering missing in FC workshop and GC requests.");
+    }
+
+    private WorkshopGatherList StartMissingGatherList(PreparationPlan plan,string title,out string notice)
+    {
+        ulong owner=Player.ContentId;
+        if(!Player.IsLoaded || owner==0 || !VentureInventorySettled() || !FleetBagsLoaded())
+            throw new InvalidOperationException("Wait for your character and inventory to load.");
+        if(WorkshopResumeBlocker() is {} reason)throw new InvalidOperationException(reason);
+        ObserveGathering(DateTimeOffset.UtcNow,true);
+        if(GcRequestTurnInBusy || GcCapturePending || GcDeliveryActive || VisibleFollowAddon("GrandCompanySupplyList") ||
+            artisanPause!=null || ActiveSynthesis() || ArtisanInstalled() && ReadArtisan().Task!=ArtisanTask.None ||
+            gatherStorageTrip!=null || config.FleetGatherResumeCharacter!=0 || gatherHandoff.Holding)
+            throw new InvalidOperationException("Finish the active task or pending gathering return first.");
+        if(!GatherBuddyLoaded() || GatherRuntime() is not {} runtime ||
+            runtime.GetProperty("GatherListsManager") is not {} property || property.GetValue(null) is not {} manager ||
+            !Pi.GetIpcSubscriber<bool>(GatherBuddyIpc+"IsAutoGatherEnabled").HasFunction ||
+            !Pi.GetIpcSubscriber<bool,object>(GatherBuddyIpc+"SetAutoGatherEnabled").HasAction)
+            throw new InvalidOperationException("Enable or update GatherBuddy Reborn to start a list. Manual copy is still available.");
+        var busy=Pi.GetIpcSubscriber<bool>(GatherBuddyIpc+"Automation.IsBusy");
+        bool Ready()=>Player.IsLoaded && Player.ContentId==owner && ReferenceEquals(property.GetValue(null),manager) &&
+            (!busy.HasFunction || !busy.InvokeFunc()) && TemporaryGatheringWork()==null;
+        if(AutoGatherEnabled() || !Ready())
+            throw new InvalidOperationException("Finish the current GBR task before starting another list.");
+
+        bool fallback=false;
+        var check=WorkshopGatherCheck(true,()=>fallback=true);
+        var list=WorkshopGatherList.Build(plan.Missing,true,check,_=>default);
+        if(list.Materials.Length==0){
+            notice=$"No gatherable shortages · {list.Skipped.Length} outside GBR. Lists unchanged.";
+            return list;
+        }
+        var counter=GatherEstimateReader.LiveCounter(runtime.Assembly.GetType("GatherBuddy.AutoGather.Extensions.GatherableExtensions"));
+        if(counter!=null)list=GatherListStart.WithLiveCounts(manager,list,counter);
+        else{
+            var retainers=WorkshopGatherRetainers(true,out bool verified);
+            if(!verified)throw new InvalidOperationException("Could not verify GBR retainer counts. Check GBR and Allagan Tools, or use Copy GatherBuddy.");
+            list=WorkshopGatherList.Build(list.Materials.Select(m=>m.Source),true,_=>true,
+                id=>new(WorkshopGatherBagCount(id),retainers?.Invoke(id)??0)) with{Skipped=list.Skipped};
+        }
+        var name=GatherListStart.Start(manager,list,title,config.KeepEnabledGatherLists,Ready,AutoGatherEnabled,EnableAutoGather);
+        notice=name.Length==0?"Started GBR · existing lists cover all targets.":
+            $"Started GBR · {name} · "+(config.KeepEnabledGatherLists?"other enabled lists kept.":"only this list enabled.");
+        if(list.Skipped.Length>0)notice+=$" {list.Skipped.Length} outside GBR.";
+        if(fallback)notice+=" Item types checked using game data and GBR import.";
+        if(!retrievalStockComplete)notice+=" Retainer records incomplete.";
+        if(list.Materials.Any(m=>m.MultipleLoads))notice+=" Crystal targets above 9,999 need multiple loads.";
+        PrintEquinox(notice);
+        return list;
+    }
+
+    private void StartWorkshopGathering()
+    {
+        PrepareWorkshopMaterials();
+        if(workshopPreparation is not {} current || retrievalCatalog==null)
+            throw new InvalidOperationException(workshopPreparationNotice);
+        var queue=WorkshopSaved();
+        var plan=WorkshopGatherList.WithBuffer(current,queue.MaterialBufferPercent);
+        workshopGatherPreview=StartMissingGatherList(plan,"FC workshop · "+queue.Name,out workshopGatherNotice);
+    }
+
+    private void DrawStartWorkshopGathering()
+    {
+        ImGui.BeginDisabled(WorkshopUiBusy || GcRequestTurnInBusy || VentureBusy || GcDeliveryActive);
+        if(ImGui.Button("Start gathering missing"))RetrievalTry(StartWorkshopGathering);
+        ImGui.EndDisabled();
+        if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(
+            "Start a named GBR list for the remaining queue including your buffer.\n"+
+            "Deduct bags, recorded retainers and FC chest stock. Ignore the full export option.\n"+
+            "Use More… for manual clipboard export or shopping.");
+        SameLineIfFits(300);
+        DrawGatherListPreference();
+    }
+
     private void CopyWorkshopGatherList()
     {
         PrepareWorkshopMaterials();

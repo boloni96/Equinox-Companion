@@ -152,6 +152,12 @@ public sealed partial class Plugin
             gcWithdrawing=true;
             gcRequestsMessage="";
         }
+        else if(action=="start-gather")
+        {
+            gcGatherPreview=null;
+            gcRequestsMessage="";
+            gcGatherPreview=StartMissingGatherList(plan,title,out gcRequestsMessage);
+        }
         else if(action=="copy")
         {
             if(plan.Steps.Length==0)throw new InvalidOperationException("No remaining crafts.");
@@ -232,6 +238,9 @@ public sealed partial class Plugin
         MarketHelp("Withdraw the selected requests' finished items and raw ingredients from recorded stock. Your FC workshop queue stays separate.");
         SameLineIfFits(210);Button("Gather + shop missing","split",plan.Missing.Length==0);
         MarketHelp("Copy all gatherable shortages to a native GBR list and send only the rest to Where Is Cheap. Withdraw stored items first. Import the clipboard list in GBR before copying anything else.");
+        Button("Start gathering missing","start-gather",busy || plan.Missing.Length==0);
+        MarketHelp("Create and start a named GBR list for these selected requests. Only gatherable shortages are included.");
+        SameLineIfFits(300);DrawGatherListPreference();
         Button("Copy GatherBuddy","gather",plan.Missing.Length==0);
         MarketHelp("Copy only the gatherable shortages. Import and enable this list in GBR → Auto-Gather.");
         SameLineIfFits(162);Button("Buy non-gatherable","buy-other",plan.Missing.Length==0);

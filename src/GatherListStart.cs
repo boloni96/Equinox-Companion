@@ -1,0 +1,169 @@
+using System.Collections;
+using System.Reflection;
+
+namespace EquinoxCompanion;
+
+// Import through GBR's normal list manager. An IPC temporary run disappears on
+// pause, so it cannot survive a storage trip or a venture/submarine handoff.
+internal static class GatherListStart
+{
+    private static InvalidOperationException Unsupported()=>new(
+        "Cannot verify GatherBuddy Reborn's list controls. Update GBR or use Copy GatherBuddy.");
+
+    private static Dictionary<uint,uint> Read(object source,string property)
+    {
+        var rows=GatherEstimateReader.Targets(source,property)??throw Unsupported();
+        var result=new Dictionary<uint,uint>();
+        foreach(var r in rows)
+            if(!result.TryAdd(r.Id,r.Goal))throw Unsupported();
+        return result;
+    }
+
+    private static bool Same(Dictionary<uint,uint> actual,Dictionary<uint,uint> expected)=>
+        actual.Count==expected.Count && expected.All(p=>actual.GetValueOrDefault(p.Key)==p.Value);
+
+    private static object Import(Type type,WorkshopGatherList list,string name)
+    {
+        var cfg=type.GetNestedType("Config",BindingFlags.Public|BindingFlags.NonPublic)??throw Unsupported();
+        var read=cfg.GetMethod("FromBase64",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static,
+            null,[typeof(string),cfg.MakeByRefType()],null)??throw Unsupported();
+        var create=type.GetMethod("FromConfig",[cfg,type.MakeByRefType()])??throw Unsupported();
+        object?[] args=[list.ClipboardText(name,"Gather missing materials · Equinox Companion"),null];
+        if(read.Invoke(null,args) is not true || args[1]==null)throw Unsupported();
+        object?[] build=[args[1],null];
+        // FromConfig returns whether migration changed anything, not success.
+        create.Invoke(null,build);
+        var created=build[1]??throw Unsupported();
+        var targets=list.Materials.ToDictionary(m=>m.Source.ItemId,m=>(uint)m.Target);
+        if(!Equals(GatherEstimateReader.Member(created,"Name"),name) ||
+            GatherEstimateReader.Member(created,"Fallback") is not false ||
+            GatherEstimateReader.Member(created,"Enabled") is not false ||
+            !Same(Read(created,"Quantities"),targets))
+            throw new InvalidOperationException("GBR could not import every item and quantity. Check the list before gathering.");
+        return created;
+    }
+
+    // Resolve the exact item objects in memory before changing a single list.
+    // GBR's counter knows which bag qualities and retainer pages it will use.
+    internal static WorkshopGatherList WithLiveCounts(object manager,WorkshopGatherList shortages,
+        Func<GatherEstimateReader.Target,long> count)
+    {
+        if(shortages.Materials.Length==0)return shortages;
+        var type=AddMethod(manager.GetType()).GetParameters()[0].ParameterType;
+        var probe=Import(type,shortages,"Equinox");
+        var items=(GatherEstimateReader.Targets(probe,"Quantities")??throw Unsupported()).ToDictionary(t=>t.Id);
+        WorkshopGatherList.Have Have(uint id){
+            var item=items[id];
+            long bags=count(item with{Count=false}),total=count(item with{Count=true});
+            if(bags<0 || total<bags || total>int.MaxValue)
+                throw new InvalidOperationException("GatherBuddy inventory changed. Refresh materials and retry.");
+            return new((int)bags,(uint)(total-bags));
+        }
+        return WorkshopGatherList.Build(shortages.Materials.Select(m=>m.Source),true,_=>true,Have)
+            with{Skipped=shortages.Skipped};
+    }
+
+    private static MethodInfo AddMethod(Type api)=>api.GetMethods()
+        .SingleOrDefault(m=>m.Name=="AddList" && m.GetParameters().Length is 1 or 2)??throw Unsupported();
+
+    internal static string Start(object manager,WorkshopGatherList list,string title,bool keep,
+        Func<bool> ready,Func<bool> running,Action<bool> setEnabled)
+    {
+        void Idle(){
+            if(!ready() || running())throw new InvalidOperationException("Gathering or another operation is already active.");
+        }
+        Idle();
+        if(!list.MissingOnly || list.Materials.Length==0 ||
+            list.Materials.Any(m=>m.Source.ItemId==0 || m.Target is <1 or >999999))
+            throw new InvalidOperationException("No valid gatherable shortage to start.");
+
+        var api=manager.GetType();
+        var add=AddMethod(api);
+        var type=add.GetParameters()[0].ParameterType;
+        var toggle=api.GetMethod("ToggleList",[type])??throw Unsupported();
+        var delete=api.GetMethod("DeleteList",[type])??throw Unsupported();
+        var refresh=api.GetMethod("SetActiveItems",[typeof(bool)])??api.GetMethod("SetActiveItems",Type.EmptyTypes)??throw Unsupported();
+        var save=api.GetMethod("Save",Type.EmptyTypes)??throw Unsupported();
+        var enabled=type.GetProperty("Enabled");
+        if(enabled is not {CanRead:true,CanWrite:true} || enabled.PropertyType!=typeof(bool))throw Unsupported();
+        bool On(object entry)=>(bool)(enabled.GetValue(entry)??throw Unsupported());
+        object[] Lists()=>(GatherEstimateReader.Member(manager,"Lists") as IEnumerable)?.Cast<object>().ToArray()??throw Unsupported();
+        void Update(){
+            refresh.Invoke(manager,refresh.GetParameters().Length==0?null:[false]);
+            save.Invoke(manager,null);
+        }
+        var existing=Lists();
+        var flags=existing.ToDictionary(x=>x,On,ReferenceEqualityComparer.Instance);
+        var active=Read(manager,"ActiveItems");
+        var fallback=Read(manager,"FallbackItems");
+        var expected=keep?new Dictionary<uint,uint>(active):new Dictionary<uint,uint>();
+        var additions=new List<WorkshopGatherList.Material>();
+        foreach(var material in list.Materials){
+            uint id=material.Source.ItemId;
+            uint goal=(uint)material.Target,prior=expected.GetValueOrDefault(id);
+            // GBR sums targets across enabled primary lists. Fallback items
+            // do not contribute to primary gathering goals.
+            if(prior>=goal)continue;
+            additions.Add(material with{Target=(int)(goal-prior)});
+            expected[id]=goal;
+        }
+        var names=existing.Select(x=>GatherEstimateReader.Member(x,"Name") as string??throw Unsupported())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string root=new string(title.Where(c=>!char.IsControl(c) && c!='/' && c!='\\').Take(54).ToArray()).Trim();
+        if(root.Length==0)root="Equinox materials";
+        var name=root;
+        for(int i=2;names.Contains(name);i++)name=$"{root} ({i})";
+        var created=additions.Count==0?null:Import(type,list with{Materials=additions.ToArray()},name);
+        if(created!=null && flags.ContainsKey(created))throw Unsupported();
+        void Verify(){
+            var current=Lists();
+            if(current.Length!=existing.Length+(created==null?0:1) ||
+                current.Any(x=>ReferenceEquals(x,created)?!On(x):!flags.TryGetValue(x,out bool prior) || On(x)!=(keep && prior)) ||
+                !Same(Read(manager,"ActiveItems"),expected) ||
+                !Same(Read(manager,"FallbackItems"),keep?fallback:[]))
+                throw new InvalidOperationException("GBR did not confirm the requested active lists and quantities.");
+        }
+        Idle();
+        bool attempted=false;
+        try{
+            if(created!=null){
+                add.Invoke(manager,add.GetParameters().Length==1?[created]:[created,null]);
+                if(!Lists().Any(x=>ReferenceEquals(x,created)))throw Unsupported();
+                if(!keep)foreach(var entry in existing.Where(On))enabled.SetValue(entry,false);
+                // Toggle uses GBR's own validation for fishing bait and perception.
+                toggle.Invoke(manager,[created]);
+                if(!On(created))throw new InvalidOperationException("GBR declined the list. Check perception and fishing bait in GBR.");
+                Update();
+            }
+            Verify();
+            Idle();
+            attempted=true;
+            setEnabled(true);
+            if(!running())throw new InvalidOperationException("GBR did not start Auto-Gather. Check its status.");
+            Verify();
+            return created==null?"":name;
+        }
+        catch(Exception failure){
+            // Never delete by name. Only undo changes to the captured list
+            // instances and the exact new object from this start attempt.
+            try{
+                if(attempted && running()){
+                    setEnabled(false);
+                    if(running())throw Unsupported();
+                }
+                if(created!=null){
+                    var current=Lists();
+                    foreach(var entry in current)
+                        if(flags.TryGetValue(entry,out var prior) && prior!=On(entry))enabled.SetValue(entry,prior);
+                    if(current.Any(x=>ReferenceEquals(x,created)))delete.Invoke(manager,[created]);
+                    Update();
+                    if(!Same(Read(manager,"ActiveItems"),active) || !Same(Read(manager,"FallbackItems"),fallback) ||
+                        Lists().Length!=existing.Length || flags.Any(p=>On(p.Key)!=p.Value))throw Unsupported();
+                }
+            }catch(Exception){
+                throw new InvalidOperationException("Could not verify restoration of GBR lists. Check enabled lists before restarting.",failure);
+            }
+            throw new InvalidOperationException(failure.GetBaseException().Message,failure);
+        }
+    }
+}
