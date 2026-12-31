@@ -68,8 +68,66 @@ internal static class GatherListStart
 
     internal static Dictionary<uint,uint> PrimaryOrders(object manager)=>Read(manager,"ActiveItems");
 
+    // A split can run for hours. A name alone never authorizes pausing GBR
+    // or changing a list after a reload, a replacement, or a user edit.
+    internal sealed class OwnedRun
+    {
+        private readonly object manager;
+        private readonly object? created;
+        private readonly string name;
+        private readonly HashSet<object> enabled;
+        private readonly Dictionary<uint,uint> primary,otherOrders,fallback,own;
+        private readonly Dictionary<uint,bool> retainerSettings;
+
+        internal OwnedRun(object manager,object? created,string name,Dictionary<uint,uint> primary,
+            Dictionary<uint,uint> otherOrders,Dictionary<uint,uint> fallback)
+        {
+            this.manager=manager;this.created=created;this.name=name;
+            this.primary=primary;this.otherOrders=otherOrders;this.fallback=fallback;
+            enabled=EnabledLists();
+            own=created==null?[]:Read(created,"Quantities");
+            retainerSettings=(GatherEstimateReader.Targets(manager,"ActiveItems")??throw Unsupported())
+                .ToDictionary(t=>t.Id,t=>t.Count);
+        }
+
+        private HashSet<object> EnabledLists()=>
+            (GatherEstimateReader.Member(manager,"Lists") as IEnumerable??throw Unsupported()).Cast<object>()
+            .Where(x=>GatherEstimateReader.Member(x,"Enabled") is true).ToHashSet(ReferenceEqualityComparer.Instance);
+
+        internal GatherEstimateReader.Target[] Verify(object current)
+        {
+            var rows=ReferenceEquals(current,manager)?GatherEstimateReader.Targets(manager,"ActiveItems"):null;
+            if(rows==null || rows.Length!=primary.Count || rows.Any(t=>primary.GetValueOrDefault(t.Id)!=t.Goal ||
+                retainerSettings.GetValueOrDefault(t.Id)!=t.Count) || !enabled.SetEquals(EnabledLists()) ||
+                !Same(Read(manager,"FallbackItems"),fallback) || created!=null &&
+                (!enabled.Contains(created) || !Equals(GatherEstimateReader.Member(created,"Name"),name) ||
+                 GatherEstimateReader.Member(created,"Fallback") is not false || !Same(Read(created,"Quantities"),own)))
+                throw new InvalidOperationException("The active GatherBuddy lists changed. Review materials before resuming.");
+            return rows;
+        }
+
+        // Called only with Auto-Gather stopped. Leave all user lists exactly
+        // as the normal start operation left them. Never delete a list.
+        internal void DisableGenerated(object current)
+        {
+            Verify(current);
+            if(created==null)return;
+            var api=manager.GetType();
+            var refresh=api.GetMethod("SetActiveItems",[typeof(bool)])??api.GetMethod("SetActiveItems",Type.EmptyTypes)??throw Unsupported();
+            var save=api.GetMethod("Save",Type.EmptyTypes)??throw Unsupported();
+            var flag=created.GetType().GetProperty("Enabled")??throw Unsupported();
+            flag.SetValue(created,false);
+            refresh.Invoke(manager,refresh.GetParameters().Length==0?null:[false]);
+            save.Invoke(manager,null);
+            if(!EnabledLists().SetEquals(enabled.Where(x=>!ReferenceEquals(x,created))) ||
+                !Same(PrimaryOrders(manager),otherOrders) || !Same(Read(manager,"FallbackItems"),fallback))
+                throw new InvalidOperationException("Verify the enabled GatherBuddy lists before continuing.");
+        }
+    }
+
     internal static string Start(object manager,WorkshopGatherList list,string title,bool keep,
-        Func<bool> ready,Func<bool> running,Action<bool> setEnabled,Dictionary<uint,uint>? includedOrders=null)
+        Func<bool> ready,Func<bool> running,Action<bool> setEnabled,Dictionary<uint,uint>? includedOrders=null,
+        Action<OwnedRun>? capture=null)
     {
         void Idle(){
             if(!ready() || running())throw new InvalidOperationException("Gathering or another operation is already active.");
@@ -147,6 +205,7 @@ internal static class GatherListStart
             setEnabled(true);
             if(!running())throw new InvalidOperationException("GBR did not start Auto-Gather. Check its status.");
             Verify();
+            capture?.Invoke(new OwnedRun(manager,created,name,expected,keep?active:[],keep?fallback:[]));
             return created==null?"":name;
         }
         catch(Exception failure){

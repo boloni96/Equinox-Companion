@@ -127,7 +127,9 @@ public sealed partial class Plugin
     }
     private void DrawGilTradeDiagnostics()
     {
-        ImGui.TextWrapped("Items mode sends selected quantities in batches of five stacks; the receiver uses Items + Receive. Gil mode keeps its existing behavior. Both people can use /eqtrade. The receiver starts Receive; the sender selects Send and a total. Manual acceptance on the other client also works. Minimizing keeps this session running; Stop or closing with X ends it.");
+        ImGui.TextWrapped("Minimizing keeps the session running. Stop or close the window to end it.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Use /eqtrade on either client. Start Receive before Send, or accept the trade manually. For items, choose Items on both clients. Each trade holds up to five stacks. For gil, the sender enters the total.");
         if (ImGui.SmallButton("Export diagnostics##gil")) Export();
         DrawDiagnosticReportResult("trader");
         ImGui.SameLine(); if (ImGui.SmallButton("Open exports##gil")) OpenDiagnosticFolder(Path.Combine(Pi.GetPluginConfigDirectory(), "exports"));

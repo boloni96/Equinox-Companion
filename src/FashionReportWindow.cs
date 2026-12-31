@@ -75,7 +75,7 @@ public sealed partial class Plugin
                     picture?.Dispose();
                     (picture, title) = loading.Result;
                     lastLoaded = DateTimeOffset.UtcNow;
-                    status = "Scroll to zoom · Drag to move · Click to expand/shrink. · Kaiyoko Star / Fashion Report XIV";
+                    status = "Kaiyoko Star / Fashion Report XIV";
                 }
                 else
                 {

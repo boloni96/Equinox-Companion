@@ -199,11 +199,14 @@ public sealed partial class Plugin
     }
     private void DrawVentureInventory(SharedPerson person)
     {
-        ImGui.TextWrapped("Below 5 free slots, combine stacks and pack matching Saddlebag stacks first. If space is still low, visit one assigned retainer. Equipment and non-stackable items stay in bags.");
-        ImGui.TextWrapped("Protected quantities come from Keep in Bags, exclusions, the current crafting preview and the loaded garden supplies.");
+        ImGui.TextWrapped("Below 5 free slots, stack items and use the Saddlebag. Visit one assigned retainer if needed.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Only matching Saddlebag stacks are filled. Equipment and non-stackable items stay in bags. Keep in Bags, exclusions, the current crafting preview and loaded garden supplies protect reserved quantities.");
         DrawDuplicateExclusionsButton("Ventures");SameLineIfFits(145);
         if(ImGui.Button("Open Organizer"))OpenRetriever();
-        ImGui.TextWrapped("Travel · FC workshop, private house, then a bell already within reach. The bell shortcut stays on this character.");
+        ImGui.TextWrapped("Travel priority · FC workshop, private house, then a nearby bell");
+        SameLineIfFits(32);
+        WorkshopInfoHint("The bell shortcut uses a bell already within reach and stays on this character.");
         foreach(var c in person.Characters)
         {
             var data=VSnapshot(c.Id);

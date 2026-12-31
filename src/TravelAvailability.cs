@@ -94,7 +94,9 @@ public sealed partial class Plugin
     private void DrawTravelExclusions()
     {
         if(!ImGui.TreeNode("World and data center exclusions"))return;
-        ImGui.TextWrapped("Offline Worlds are skipped automatically. Check a region, data center or World to exclude it until you clear it.");
+        ImGui.TextWrapped("Checked destinations stay excluded until cleared.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Exclude a region, data center or individual World. Companion automatically skips offline Worlds.");
         EnsureBidWorlds();
         foreach(var region in bidWorlds!.GroupBy(w=>w.Region).OrderBy(g=>g.Key))
         {

@@ -26,6 +26,17 @@ public sealed partial class Plugin
             }
             var saved=WorkshopBatchCheckpoint.Capture(q,cycle.World,cycle.Company,cycle.Start,cycle.End,
                 cycle.Quality,workshopBatchReserve,cycle.Stage.ToString(),cycle.Remaining,cycle.FollowUp);
+            saved.SplitRun=workshopSplit is {Automatic:true};
+            saved.SplitPreparation=workshopSplit is {Preparing:true};
+            if(workshopSplit is {} split){
+                saved.SplitStopAfter=split.StopAfter;
+                saved.SplitWaveLimit=split.WaveLimit;
+                saved.SplitTurnLimit=split.TurnLimit;
+                if(split.Preparing && cycle.Outputs.Length>0){
+                    saved.Outputs=cycle.Outputs;
+                    if(cycle.Counts.Length>0)saved.SplitWaveLimit=Math.Min(split.WaveLimit,cycle.Counts.Sum());
+                }
+            }
             saved.MaterialFloors=cycle.MaterialFloors;
             saved.FrameCoverage=new(cycle.FrameCoverage);
             saved.Lists=cycle.Lists;
@@ -70,9 +81,10 @@ public sealed partial class Plugin
             if(!WorkshopUiBusy && WorkshopResumePolicy.CanRecoverAll(q))
             {
                 ImGui.BeginDisabled(VentureBusy);
-                if(ImGui.Button($"Resume all batches · {q.Completed+1}–{q.Items.Sum(e=>e.Quantity)}"))
+                bool grouped=WorkshopDeliveryBoundary.Split(q);
+                if(ImGui.Button((grouped?"Resume Big Split Batches":"Resume all batches")+$" · {q.Completed+1}–{q.Items.Sum(e=>e.Quantity)}"))
                 {
-                    try{ResumeWorkshopBatch(q,null,null,recoverAll:true);}
+                    try{if(grouped)StartSavedSplit(q);else ResumeWorkshopBatch(q,null,null,recoverAll:true);}
                     catch(Exception ex){workshopStatus="Resume · "+ex.Message;}
                 }
                 ImGui.EndDisabled();
@@ -109,7 +121,8 @@ public sealed partial class Plugin
                     _=>"Continue automatic Artisan batches"
                 });
             bool automatic=saved==null || saved.FollowUp==WorkshopBatchFollowUp.Artisan;
-            if(ImGui.Button((automatic?"Resume all batches · ":"Resume batch · ")+title))
+            if(ImGui.Button((saved is {SplitPreparation:true,SplitRun:false}?"Resume split load · ":
+                automatic?"Resume all batches · ":"Resume batch · ")+title))
             {
                 try{ResumeWorkshopBatch(q,saved,legacy);}
                 catch(Exception ex){workshopStatus="Resume · "+ex.Message;}
@@ -372,7 +385,15 @@ public sealed partial class Plugin
             // Explicit resume after a logout may find no running list and
             // zero crafts made. Allow one fresh inventory plan. The normal
             // progress and top-up limits still apply to the new run.
-            if(saved.Stage==nameof(BatchStage.Crafting))
+            // Artisan may have finished and deleted a split list while the
+            // client was away. Store its verified outputs before replanning.
+            if(saved.SplitPreparation && saved.Outputs is {Length:>0} && !turnIn &&
+                WorkshopBatchPolicy.OutputsPresent(saved.Outputs,RetrievalBagTotals()))
+            {
+                cycle.Lists=Math.Max(1,saved.Lists);
+                cycle.Outputs=saved.Outputs;
+            }
+            else if(saved.Stage==nameof(BatchStage.Crafting))
             {
                 cycle.Lists=0;
                 cycle.LastCrafts=long.MaxValue;
@@ -395,6 +416,12 @@ public sealed partial class Plugin
         workshopPinnedCount=cycle.Count;
         workshopWithdrawQuality=cycle.Quality;
         workshopBatchReserve=saved.Reserve;
+        if((saved.SplitRun || saved.SplitPreparation) && followUp==WorkshopBatchFollowUp.Artisan){
+            workshopSplit=new(q,company,world,saved.SplitRun){
+                Group=saved.Remaining.FirstOrDefault()?.WorkshopGroup??"",
+                StopAfter=saved.SplitStopAfter,WaveLimit=saved.SplitWaveLimit,TurnLimit=saved.SplitTurnLimit,
+                Preparing=saved.SplitPreparation && !turnIn,Gathered=true,Coverage=cycle.FrameCoverage};
+        }
         workshopCycle=cycle;
         config.WorkshopBatchTracked=true;
         q.BatchCheckpoint=null;

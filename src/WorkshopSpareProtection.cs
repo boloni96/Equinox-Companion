@@ -28,7 +28,7 @@ public sealed partial class Plugin
         SaveConfiguration();
     }
 
-    private FrameReserve FrameSpareReserve(string fc,ulong owner,bool automaticBatch=false)
+    private FrameReserve FrameSpareReserve(string fc,ulong owner,bool automaticBatch=false,bool dispatch=false)
     {
         var shipments=config.OutboundVoyageSpares.GetValueOrDefault(owner);
         var outbound=(shipments?.Values.SelectMany(v=>v)??Enumerable.Empty<uint>())
@@ -43,8 +43,12 @@ public sealed partial class Plugin
         }
         foreach(var (part,count) in WorkshopPartPlan.InactiveReservations(config.SavedWorkshopQueues,owner,WeeklyItem))
             outbound[part]=outbound.GetValueOrDefault(part)+count;
+        var reserve=new FrameReserve(local,outbound);
+        if(!dispatch && owner==Player.ContentId && fc==FrameCompany().ToString())
+            foreach(var (item,n) in WorkshopHomeReserve(fc))
+                reserve.Home[item]=n;
         var queue=config.WorkshopQueues.FirstOrDefault(q=>q.Character==owner);
-        if(queue==null)return new(local,outbound);
+        if(queue==null)return reserve;
         var plan=WorkshopPartPlan.Read(queue,WeeklyItem);
         if(queue.Completed>0){
             foreach(var id in SubmarineKits.Items){
@@ -52,7 +56,7 @@ public sealed partial class Plugin
                 if(kits>0)outbound[id]=outbound.GetValueOrDefault(id)+kits;
             }
         }
-        if(queue.UpgradeBatches.Length>0 && WorkshopPolicy.Next(queue)!=null){
+        if(!dispatch && queue.UpgradeBatches.Length>0 && WorkshopPolicy.Next(queue)!=null){
             // The automatic run will also craft pending, explicitly assigned
             // upgrades. A standalone exchange does not make that commitment.
             var changes=WeeklySparePlan.Changes(WeeklySparePlan.Latest(queue.UpgradeBatches));
@@ -61,7 +65,7 @@ public sealed partial class Plugin
                 if(count>0)outbound[group.Key]=outbound.GetValueOrDefault(group.Key)+count;
             }
         }
-        return new(local,outbound);
+        return reserve;
     }
 
     private void DrawFrameProtection(WorkshopQueueSave q)

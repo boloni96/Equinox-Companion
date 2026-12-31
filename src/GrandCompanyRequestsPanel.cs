@@ -127,8 +127,9 @@ public sealed partial class Plugin
         if(allLists.Length==0)
         {
             ImGui.TextWrapped($"No lists for today. Choose Scan daily requests to visit your characters and return to {current.Name}.");
-            ImGui.TextWrapped("You and your partner can also open the daily list in Timers or at the Personnel Officer. Companion saves each character’s requests automatically.");
-            ImGui.TextWrapped("After the scan, prepare the combined list with storage, GatherBuddy, Where Is Cheap and Artisan. Send one or more lists through Item Delivery.");
+            ImGui.TextWrapped("Opening daily requests in Timers or at the Personnel Officer also saves the list.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("You and your partner can both save requests this way. Prepare the combined list with storage, GatherBuddy, Where Is Cheap and Artisan. Send one or more lists through Item Delivery.");
             return;
         }
         if(!allLists.Any(x=>x.Character.Id==current.Id))

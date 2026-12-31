@@ -44,9 +44,9 @@ public sealed partial class Plugin
     private void DrawArmoireOrganizer()
     {
         DrawDresserUsage(Player.ContentId);
-        ImGui.TextWrapped("Move armoire-compatible gear out of the glamour dresser, including individual pieces in outfit sets.");
         ImGui.BeginDisabled(gearRouting||armoireRunning);
         if(ImGui.Button("Check eligible gear"))StartArmoireOrganizer(true);
+        WorkshopInfoHover("Check dresser gear against the game's armoire list, including individual outfit pieces. Already stored items and copies held in bags, equipment or the Armoury Chest are skipped.");
         ImGui.SameLine();if(ImGui.Button("Dresser → Armoire"))StartArmoireOrganizer();
         if(ImGui.CollapsingHeader("Armoire options")){
             ImGui.TextUnformatted("Dyed gear is always protected (both dye channels).");
@@ -54,8 +54,9 @@ public sealed partial class Plugin
             DrawArmoireSourcePicker();
             ImGui.Checkbox("Individual pieces",ref armoireSinglePieces);ImGui.SameLine();ImGui.Checkbox("Outfit set pieces",ref armoireOutfitPieces);
             if(ImGui.SmallButton("Clear saved item exclusions")){ArmoireExclusions().Clear();SaveConfiguration();}
-            ImGui.TextWrapped("Check eligible gear, then tick Keep beside any item you want left in the dresser. Exclusions are saved for this character.");
-            ImGui.TextWrapped("Uses the current game's armoire eligibility list. Already stored items and copies also held in inventory, equipment or armoury are skipped. Keep two bag slots free. Stop leaves any withdrawn piece in your inventory.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("After checking eligible gear, tick Keep to leave a piece in the dresser. Exclusions are saved for this character.");
+            ImGui.TextWrapped("Keep two bag slots free. Stopping leaves any withdrawn piece in your bags.");
         }
         ImGui.EndDisabled();
         if(armoireRunning&&ImGui.Button("Stop armoire transfer"))StopArmoireOrganizer("Stopped by you");

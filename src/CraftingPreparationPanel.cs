@@ -44,13 +44,15 @@ public sealed partial class Plugin
     private void DrawCraftingPreparation()
     {
         if(preparationRestore!=null&&!retrievalRun.Running&&!craftingWithdrawalPending&&ImGui.Button("Restore crafting source list")){SelectRetrievalPreset(preparationRestore);preparationRestore=null;craftingPreparationKey="";}
-        ImGui.TextWrapped("Choose a saved list above, or add any crafting-log items in Plans. Quantities include the list multiplier. Existing materials are allocated once across the whole list.");
+        if(retrievalItems.Length==0)ImGui.TextWrapped("Choose a saved list above or add crafting-log items in Plans.");
         var key=Player.ContentId+"|"+retrievalMultiplier+"|"+string.Join(';',retrievalItems.Select(e=>$"{e.ItemId}:{e.Quantity}:{e.RecipeId}"));
         if(key!=craftingPreparationKey){craftingPreparationKey=key;RefreshPreparation();}
         if(ImGui.Button("Refresh materials"))RefreshPreparation();
         ImGui.SameLine();var colors=config.CraftingColors;if(ImGui.Checkbox("Colours",ref colors)){config.CraftingColors=colors;SaveConfiguration();}
         ImGui.SameLine();ImGui.Checkbox("Missing first",ref craftingMissingFirst);ImGui.SameLine();ImGui.Checkbox("Hide covered",ref craftingHideCovered);
         ImGui.TextDisabled("Snapshot: "+craftingPreparationAt.ToLocalTime().ToString("HH:mm:ss")+" · NQ + HQ for crafting");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Quantities include the list multiplier. Existing materials are allocated once across the whole list.");
         ImGui.TextWrapped(retrievalStockNotice);
         if(craftingPreparationError.Length>0)ImGui.TextWrapped(craftingPreparationError);
         if(craftingPreparation is not {} p)return;

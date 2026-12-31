@@ -7,7 +7,8 @@ public sealed partial class Plugin
     private void DrawCofferAppearance()
     {
         if (!ImGui.CollapsingHeader("Coffer appearance")) return;
-        ImGui.TextWrapped("Choose your own style for both maps. Red = unopened; green = opened. This preference stays on this PC.");
+        ImGui.TextDisabled("Red · unopened    Green · opened  (?)");
+        WorkshopInfoHover("Your style applies to both maps on this PC.");
         for (var i=0;i<CofferStyles.Names.Length;i++)
         {
             ImGui.PushID(i);

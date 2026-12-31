@@ -109,7 +109,8 @@ public sealed partial class Plugin
             "Applies to Start gathering missing in FC workshop and GC requests.");
     }
 
-    private WorkshopGatherList StartMissingGatherList(PreparationPlan plan,string title,out string notice,int? workshopBuffer=null)
+    private WorkshopGatherList StartMissingGatherList(PreparationPlan plan,string title,out string notice,int? workshopBuffer=null,
+        Action<GatherListStart.OwnedRun>? capture=null)
     {
         ulong owner=Player.ContentId;
         if(!Player.IsLoaded || owner==0 || !VentureInventorySettled() || !FleetBagsLoaded())
@@ -150,7 +151,7 @@ public sealed partial class Plugin
             list=WorkshopGatherList.Build(list.Materials.Select(m=>m.Source),true,_=>true,
                 id=>new(WorkshopGatherBagCount(id),retainers?.Invoke(id)??0)) with{Skipped=list.Skipped};
         }
-        var name=GatherListStart.Start(manager,list,title,keep,Ready,AutoGatherEnabled,EnableAutoGather,otherOrders);
+        var name=GatherListStart.Start(manager,list,title,keep,Ready,AutoGatherEnabled,EnableAutoGather,otherOrders,capture);
         notice=name.Length==0?"Started GBR · existing lists cover all targets.":
             $"Started GBR · {name} · "+(keep?"other enabled lists included in totals.":"only this list enabled.");
         if(list.Skipped.Length>0)notice+=$" {list.Skipped.Length} outside GBR.";

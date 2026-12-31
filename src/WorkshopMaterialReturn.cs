@@ -23,7 +23,7 @@ internal static class WorkshopMaterialReturn
         // Reviews can add a new top-up ingredient or drop one already crafted.
         // Never overwrite an earlier count with the stock we just withdrew.
         foreach(var row in amounts.Plan.Rows)
-            if(row.Required>0 && row.ItemId!=0)
+            if((row.Required>0 || row.CraftQuantity>0 || row.RequestedQuantity>0) && row.ItemId!=0)
                 floors.TryAdd(row.ItemId,new(row.ItemId,held.GetValueOrDefault((row.ItemId,false)),
                     held.GetValueOrDefault((row.ItemId,true))));
 
@@ -63,6 +63,24 @@ internal static class WorkshopMaterialReturn
             if(surplus>0)result.Add(id,surplus);
         }
         return result;
+    }
+
+    // A skipped stack (bound, mixed, or excluded) generates no movement and
+    // no transfer error. A split load still owes its confirmed new outputs.
+    internal static bool OutputsStored(WorkshopMaterialFloor[] floors,RetrievalEntry[] outputs,
+        ChestStack[] bags,IReadOnlyDictionary<uint,int> moved)
+    {
+        if(outputs.Length==0)return false;
+        var reserved=Index(floors);
+        var held=bags.Where(s=>s.Item!=0).GroupBy(s=>(s.Item,s.Hq))
+            .ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
+        foreach(var output in outputs){
+            uint id=output.ItemId;
+            if(!reserved.TryGetValue(id,out var floor) ||
+                held.GetValueOrDefault((id,false))>floor.Nq || held.GetValueOrDefault((id,true))>floor.Hq ||
+                moved.GetValueOrDefault(id)<output.Quantity-floor.Nq-floor.Hq)return false;
+        }
+        return true;
     }
 
     internal static bool Confirmed(IReadOnlyDictionary<uint,int> requested,

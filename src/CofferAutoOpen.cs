@@ -82,7 +82,8 @@ public sealed partial class Plugin
     {
         MessageToggle("Auto-open nearby treasure coffers",config.AutoOpenCoffers,v=>{config.AutoOpenCoffers=v;ResetCofferAutoOpen();});
         if(!config.AutoOpenCoffers)return;
-        ImGui.TextWrapped("Opens ordinary treasure coffers within 2.5 yalms as a quick priority, including in combat when not casting or otherwise occupied. Restores your previous target after the click; confirmed opened coffers are never clicked again. Does not move you, click portals or confirm menus. Local to this PC; independent of FollowThem. QuickLoot handles rolls separately. Turning off Treasure Coffer markers also stops auto-open.");
+        ImGui.TextWrapped("Auto-open within 2.5 yalms, including in combat. Turning off coffer markers also stops it.  (?)");
+        WorkshopInfoHover("Opens ordinary coffers only while free and restores your previous target. Movement, portals and confirmations stay manual. QuickLoot controls rolls separately. This preference stays on this PC.");
         ImGui.TextWrapped(cofferAutoStatus);
         if(cofferAutoFault && ImGui.Button("Retry coffer auto-open"))ResetCofferAutoOpen();
     }

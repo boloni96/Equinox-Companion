@@ -34,6 +34,9 @@ public sealed partial class Plugin
  {
         if(!board.Stops.Any(s=>s.Tasks.Any(AdventurePolicy.IsGardenTask)))return;
         if(ImGui.CollapsingHeader("Automatic gardening")){
+            ImGui.TextWrapped("Pauses when no work is ready. Batches with mixed maturity and protected neighbours wait.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("The assigned gardener handles planting, harvesting and eligible care on the same plot. Care alone prefers the starting character. Switching stays within the starting person and verified Square Enix login.\nThe route uses house travel and a short approach, then rechecks all selected batches and finishes eligible work before leaving. Resume later if it pauses.");
             ImGui.BeginDisabled(gardenTendRoute!=null);
             var tend=gardenAdventureTend;var plant=gardenAdventurePlant;var harvest=gardenAdventureHarvest;var switchCharacters=gardenAdventureSwitch;
             var inspect=config.GardenAdventureInspect;var optionsChanged=false;
@@ -44,7 +47,8 @@ public sealed partial class Plugin
             optionsChanged|=ImGui.Checkbox("Switch assigned characters on this login",ref switchCharacters);
             if(optionsChanged){config.GardenAdventureInspect=inspect;config.GardenAdventureTend=tend;config.GardenAdventurePlant=plant;config.GardenAdventureHarvest=harvest;config.GardenAdventureSwitch=switchCharacters;SaveConfiguration();}
             var walk=config.GardenCareWalk;if(ImGui.Checkbox("Walk to mapped beds (Companion)",ref walk)){config.GardenCareWalk=walk;SaveConfiguration();}
-            ImGui.TextWrapped("Work is grouped by plot and gardener. When planting or harvesting is selected, that plot’s assigned gardener also handles eligible inspection and tending where travel permits. Care-only work prefers the starting character. Switching stays within the starting person and verified Square Enix login. The growing adventure pauses when no work is ready; resume it later. Planting uses its exact saved seed, soil and bed order; with Harvest full batches enabled, ready crops are harvested before the next route layout is applied. Mixed maturity and protected neighbours wait. After reaching a plot, the routine rechecks all selected batches and finishes eligible work there before leaving. Confirmed arrival is reused between actions and batches on that plot. New plot visits use house travel and the short entrance approach. Stop remains available during active work.");
+            ImGui.TextWrapped("With both options on, harvest comes first. Planting follows the saved bed order.");
+            WorkshopInfoHover("Planting uses the saved seeds and soil. The route reuses confirmed arrival between actions on the same plot. You can stop it at any time.");
             ImGui.BeginDisabled(!adventureFresh||gardenCareRun?.Running==true||!Player.IsLoaded||!(gardenAdventureTend||gardenAdventurePlant||gardenAdventureHarvest||config.GardenAdventureInspect));
             if(ImGui.Button("Resume automatic gardening"))StartTendAdventure(board);ImGui.EndDisabled();ImGui.EndDisabled();
         }

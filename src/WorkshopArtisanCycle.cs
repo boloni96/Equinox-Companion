@@ -162,6 +162,10 @@ public sealed partial class Plugin
                 throw new InvalidOperationException("Artisan stopped with unfinished outputs. Check the list and resume the batch.");
             cycle.ListId=0;
             cycle.Created=null;
+            if(workshopSplit is {Preparing:true} && OwnFleetWorkshop()){
+                StoreSplitWave(cycle);
+                return;
+            }
             if(WorkshopHouse().Length==0)
             {
                 BeginWorkshopJourney(q,cycle.Count);
@@ -172,7 +176,8 @@ public sealed partial class Plugin
             workshopStatus="Crafts received · checking complete NQ and HQ sets";
             return;
         }
-        if(!OwnFleetWorkshop())throw new InvalidOperationException("Return to your FC workshop to continue the batch.");
+        if(!OwnFleetWorkshop() || workshopSplit!=null && (WorkshopHouse().Length==0 || q.House.Length!=0 && q.House!=WorkshopHouse()))
+            throw new InvalidOperationException("Return to your original FC workshop to continue the batch.");
         if(cycle.Withdrawals>0 || cycle.ReusedBell)
         {
             if(VisibleFollowAddon("FreeCompanyChest")){CloseSellerAddon("FreeCompanyChest");return;}
@@ -180,7 +185,12 @@ public sealed partial class Plugin
         }
         if(Conditions[ConditionFlag.OccupiedSummoningBell] || VisibleFollowAddon("FreeCompanyChest") ||
             VisibleFollowAddon("Request") || VisibleFollowAddon("SelectYesno"))return;
-        var b=ReadWorkshopBatch(cycle.Count,cycleReview:true);
+        bool preparing=workshopSplit is {Preparing:true};
+        if(preparing && cycle.Lists>0 && cycle.Outputs.Length>0 && cycle.ListId==0){
+            StoreSplitWave(cycle);
+            return;
+        }
+        var b=preparing?CheckSplitWave(cycle):ReadWorkshopBatch(cycle.Count,cycleReview:true);
         if(b.Count!=cycle.Count || !b.Window.Remaining.SequenceEqual(cycle.Remaining))
             throw new InvalidOperationException("Projects or free space changed. Replan the batch.");
         SelectWorkshopBatch(b);
@@ -208,6 +218,7 @@ public sealed partial class Plugin
                 cycle.LastCrafts=crafts;
                 cycle.Stage=BatchStage.Crafting;
                 cycle.ReadyAt=default;
+                if(preparing)RememberWorkshopBatch();
                 workshopStatus=$"Started {label} · {crafts:N0} crafts";
                 RecordTravelPrompt("Workshop Artisan list",new{cycle.ListId,label,crafts});
                 return;

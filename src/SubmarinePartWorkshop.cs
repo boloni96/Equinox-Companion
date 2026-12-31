@@ -312,11 +312,9 @@ public sealed partial class Plugin
     private int FitTargetCount(RosterSub[] subs)=>partPreset==PartGoal.Leveling?
         subs.Select(s=>s.Row.Fc).Distinct().Count():subs.Length;
 
-    private void DrawPartWorkshop(WorkshopQueueSave queue)
+    private void DrawPartWorkshop(WorkshopQueueSave queue,bool open)
     {
-        if(ImGui.Button($"Submarine upgrades · R{Policy.Start}+ / R{Policy.MarketRank}…",new Vector2(-1,0))){
-            StartPartReview();showPartWorkshop=true;
-        }
+        if(open){StartPartReview();showPartWorkshop=true;}
         if(showPartWorkshop){showPartWorkshop=false;ImGui.OpenPopup("Submarine upgrades");}
         if(!ImGui.BeginPopup("Submarine upgrades"))return;
         float width=ImGui.GetFontSize()*35;
@@ -347,7 +345,8 @@ public sealed partial class Plugin
             }
             bool mixed=partPreset==PartGoal.Mixed;
             if(mixed){
-                ImGui.TextWrapped("Per FC · two W+S+U+C+ and two leveling builds. Reuse fitted or released modified parts for higher EXP/day. Only normal parts can be added for leveling. Lower ranks preview R77.");
+                ImGui.TextDisabled("Two gil kits first · remaining parts for EXP/day  (?)");
+                WorkshopInfoHover("Reuse fitted or released modified parts for leveling. Only normal parts are added for EXP. Lower ranks preview R77.");
                 stale|=DrawMixedFleets(all,width,queue);
             }else{
             var fixedKit=partPreset is PartGoal.GilKit or PartGoal.MarketKit or PartGoal.Leveling;
@@ -363,7 +362,7 @@ public sealed partial class Plugin
                     if(workshopLevelParts.SequenceEqual(SubmarineLevelKits.ReuseBridge()))
                         ImGui.TextWrapped("SSSU → CSUU keeps the Shark stern and Unkiu bridge. Add a Coelacanth hull and Unkiu bow per sub.");
                     ImGui.TextWrapped("Normal parts · "+string.Join(", ",workshopLevelParts.Select(id=>submarineArt.Value.Parts.First(p=>p.Id==id).Name)));
-                    ImGui.TextWrapped("Choose the two levelers for crafting. Assign once per FC to follow both leveling jobs. Compare EXP/day in FC strategies → Details.");
+                    WorkshopInfoHover("Choose two levelers for crafting. Assign once per FC to follow both jobs. Compare EXP/day under FC strategies → Details.");
                 }else{
                     ImGui.TextUnformatted(partPreset==PartGoal.GilKit
                         ?"All modified · Whale hull, Shark stern, Unkiu bow, Coelacanth bridge"
@@ -469,7 +468,7 @@ public sealed partial class Plugin
             if(review.All.Length==0)ImGui.TextWrapped("No additional projects in this review. Check any excluded estimates above.");
             ImGui.EndChild();
             ImGui.TextWrapped(UpgradeCount(review,"To queue"));
-            if(review.Frames>0)ImGui.TextWrapped("Frames use existing tokens first. Both exchange tools protect swap reservations and one bound copy per normal part. Binding is checked live.");
+            if(review.Frames>0)WorkshopInfoHover("Existing frames are used first. Both exchange tools protect swap reservations and one bound copy of each normal part. Binding is checked live.");
             if(mixed)ImGui.TextWrapped("Fit on return sets BEST and Keep leveling sets. A reused part must come off its current sub first. Queueing alone leaves duty unchanged.");
             else if(upgradeSpares!=null)ImGui.TextWrapped("Weekly FCs fit the selected kit once, then share it. Other FCs keep assigned builds.");
             ImGui.BeginDisabled(WorkshopUiBusy || stale);

@@ -112,7 +112,7 @@ public sealed partial class Plugin
         ImGui.SetNextItemWidth(-1);
         ImGui.Combo("##gil-mode",ref gilPartsMode,"Fastest qualifying build per route\0Selected Ship build\0Equipped parts\0");
         ushort[]? fixedParts=gilPartsMode switch{1=>plannerParts,2=>plannerEquipped,_=>null};
-        ImGui.TextWrapped($"R{rank.RowId} · "+(fixedParts==null?"Each route can use different parts":Policy.Code(fixedParts))+
+        ImGui.TextWrapped($"R{rank.RowId} · "+(fixedParts==null?"Fastest build per route":Policy.Code(fixedParts))+
             " · T3 / optimal / favor required");
         var rows=RankGilPlans(rank,plannerFc,fixedParts);
         var top=rows[0];
@@ -123,7 +123,9 @@ public sealed partial class Plugin
             if(!top.Known && ready!=null)ImGui.TextWrapped($"Best confirmed unlocks · {ready.Route.Route} · {ready.Daily:N0} gil/day");
         }
         else ImGui.TextWrapped("No full-rate route. Times are shown where reachable. Check the missing stats below.");
-        ImGui.TextWrapped("Gross estimates from R145 benchmarks, scaled by trip time. Immediate redeploy, before fuel and repairs. Select a route to preview.");
+        ImGui.TextWrapped("Gross gil/day · before fuel and repairs");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Estimates scale R145 benchmarks by trip time and assume immediate redeployment. Select a route to preview it.");
         if(!ImGui.BeginTable("fc-gil",7,ImGuiTableFlags.RowBg|ImGuiTableFlags.ScrollX|ImGuiTableFlags.SizingFixedFit,
             new System.Numerics.Vector2(0,ImGui.GetTextLineHeightWithSpacing()*11)))return;
         foreach(var column in new[]{"Route","Duration","Gil/day","Build / needs","Favor","Kits","FC access"})ImGui.TableSetupColumn(column);

@@ -26,12 +26,17 @@ public sealed partial class Plugin
         save|=ProfitInput("Market fee %",costs.Fee,0,100,v=>config.VoyageSaleFee=v);
         save|=ProfitInput("Share of world demand %",costs.Share,1,100,v=>config.VoyageMarketShare=v);
         if(save)SaveConfiguration();
-        ImGui.TextWrapped("Tank cost 0 excludes FC credits. Kit cost -1 uses the world's seven-day median. Set your own crafting cost if known. Wear uses observed intervals per vessel, build, route and part when available.");
+        ImGui.TextWrapped("Tank 0 excludes FC credits · Kit -1 uses the 7-day world median");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Enter your crafting cost if known. Recorded repair intervals for each vessel, build, route and part take priority over the fallback.");
         ImGui.Checkbox("Prefer my recorded returns",ref profitPersonal);
         ImGui.Checkbox("Allow below optimal retrieval",ref profitAllowLowRetrieval);
-        ImGui.TextWrapped("Requires confirmed FC unlocks, rank, range, T3 surveillance and favor. Lower retrieval makes yields less certain. Compares presets, saved routes, your draft and individual sectors.");
-        ImGui.TextWrapped("Community estimates assume one recorded reward per stop. Personal mode uses your recorded sector returns where available, including extra hauls. Both pool builds. BEST uses separate Fight Club benchmarks.");
-        ImGui.TextWrapped("Repeats immediately. Market estimates use the local median after fees, allowing seven days to clear existing stock. Other subs' forecast drops compete for the same demand. Remaining units go to NPCs. No orders are changed.");
+        ImGui.TextWrapped("Requires FC unlocks, rank, range, T3 surveillance and favor. Lower retrieval adds uncertainty.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Compares presets, saved routes, your draft and single sectors. Community estimates use one reward per stop. Personal estimates use recorded returns where available, including extra hauls. Both pool builds. BEST uses separate Fight Club benchmarks.");
+        ImGui.TextWrapped("7-day market demand · NPC fallback · orders unchanged");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Assumes immediate redeployment. Sales use the local median after fees. Existing stock and other submarines’ projected drops compete for seven days of demand. Remaining units sell to NPCs.");
         ImGui.TreePop();
     }
     private static string ProfitDaily(F.Return row)=>row.Net is double value?$"{value:N0} net/day":$"{row.Score:N0}/day before repairs";
@@ -98,7 +103,9 @@ public sealed partial class Plugin
     {
         var worlds=SaleWorlds(r);
         PriceControls($"Check all route prices · {worlds.Length} fleet worlds",RoutePriceItems(r,worlds));
-        ImGui.TextWrapped("Equipped parts and observed rank only. Each estimate changes one submarine against the existing fleet. Changing several at once can fill the same market.");
+        ImGui.TextWrapped("Equipped parts and recorded rank · changing several subs can saturate the same market.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Each recommendation changes one submarine while keeping the rest of your fleet unchanged.");
         ImGui.TextWrapped($"{r.Fleet.Length} known builds · {r.Supply.Covered} repeat routes included in supply. Missing prices use NPC values.");
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##profit-fleet","Submarine, world, FC or route…",ref profitFleetFilter,90);

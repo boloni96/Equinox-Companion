@@ -10,6 +10,7 @@ public sealed partial class Plugin
     {
         internal readonly SpareReview Review=review;
         internal readonly UpgradeLoad? Upgrade=upgrade;
+        internal UpgradeLoad? SpareHome;
         internal readonly PartStop[] Rows=upgrade?.Rows??rows.Select(r=>new PartStop(r.Input.Fleet.Id,r.Input.Fleet.Company,
             r.Input.Member!,r.Order.Goal,r.Preview,r.Verified)).ToArray();
         internal readonly HashSet<string> Skipped=[];
@@ -22,7 +23,18 @@ public sealed partial class Plugin
         private long revision;
         private D.Contact[] contacts=[];
         private Dictionary<string,D.Contact> byId=[];
+        private Dictionary<TradeItemKey,int>? checkedBags;
+        private string homeShortage="";
         internal readonly Dictionary<(PartStop Stop,bool Returning),DeliveryDisplayLine> Lines=[];
+
+        internal string HomeShortage(Dictionary<TradeItemKey,int> bags)
+        {
+            if(Upgrade==null || ReferenceEquals(checkedBags,bags))return homeShortage;
+            checkedBags=bags;Pickup=null;
+            int missing=Upgrade.KeepBags.Sum(i=>Math.Max(0,i.Quantity-bags.GetValueOrDefault(new(i.ItemId,false))));
+            return homeShortage=missing==0?"":
+                $"{Upgrade.Home} · short by {missing} · only surplus stock can leave.";
+        }
 
         internal D.Contact[] DisplayContacts(SharedRoster roster)
         {
@@ -62,11 +74,18 @@ public sealed partial class Plugin
         var contacts=draft.DisplayContacts(roster);
         var source=contacts.FirstOrDefault(c=>c.Id==roundLiveRecipient);
         if(source==null || !source.Synced || source.Character.ContentId!=Player.ContentId.ToString() ||
-            source.Id!=CurrentSharedCharacter()?.Id || roundStock==null){
+            source.Id!=CurrentSharedCharacter()?.Id || roundStock==null || roundLiveBags==null){
             ImGui.TextWrapped("Waiting for the paired carrier and loaded inventory.");return;
         }
         var rows=draft.Rows.Where(r=>r.Member.Id!=source.Id).ToArray();
         if(draft.Upgrade is {} load){
+            if(load.Boundary is {} boundary){
+                ImGui.TextWrapped($"Completed groups only · up to {boundary.Packs} kits and {boundary.Companies} FC upgrades. Review the proposed recipients. The remaining queue stays paused.");
+                if(WorkshopCargoBlocked(boundary)){
+                    ImGui.TextWrapped("Workshop or carrier changed. Reopen delivery after the group is stored.");
+                    return;
+                }
+            }
             bool prefer=load.PreferOwn,combined=load.Combined;
             bool update=ImGui.Checkbox("Prefer my FC operators for upgrades and spares",ref prefer);
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Use a synced voyage operator from your own accounts when possible, including an eligible floater. Turn off to follow saved assignments. Registration choices stay separate.");
@@ -74,7 +93,7 @@ public sealed partial class Plugin
                 update|=ImGui.Checkbox("Include new registrations and Dive Credits outside the saved upgrade plan",ref combined);
             if(update){
                 RefreshRoundStock(true);
-                var changed=PreparedParts(load.Batches,combined,prefer);
+                var changed=PreparedParts(load.Batches,combined,prefer,load.Boundary);
                 var next=new SpareDelivery(review,[],draft.Estate,changed){Account=draft.Account,Relay=draft.Relay,RelaySuggested=draft.RelaySuggested};
                 next.Skipped.UnionWith(draft.Skipped.Where(fc=>changed.Rows.Any(r=>r.Fc==fc && r.Member.Id!=source.Id)));
                 spareDraft=next;
@@ -86,11 +105,8 @@ public sealed partial class Plugin
                 foreach(var line in load.Breakdown)ImGui.TextWrapped(line);
                 ImGui.TreePop();
             }
-            if(load.KeepChest.Count>0 && ImGui.TreeNode($"{load.KeepChest.Values.Sum()} reserved in your FC chest for local refits")){
-                foreach(var part in load.KeepChest)
-                    DrawItemLine(part.Key,$"{part.Value} × {SearchItemName(part.Key)}");
-                ImGui.TreePop();
-            }
+            var shortage=draft.HomeShortage(roundLiveBags);
+            if(shortage.Length>0)ImGui.TextWrapped(shortage);
             if(load.Notes.Length>0 && ImGui.TreeNode($"Local, covered or changed · {load.Notes.Length}")){
                 foreach(var note in load.Notes)ImGui.TextWrapped(note);
                 ImGui.TreePop();
@@ -174,21 +190,28 @@ public sealed partial class Plugin
             DrawDeliveryLine(line);
         }
         if((requireRelay || draft.Relay!="") && relay==null)return;
-        if(WorkshopCargoBlocked()){
+        if(WorkshopCargoBlocked(draft.Upgrade?.Boundary)){
             ImGui.TextWrapped("Preview only · finish queued frame and modified work, including any pending deposit. Keep the completed rows and reopen delivery.");
             return;
         }
         DeliveryRoundStop[] Stops(PartStop[] list)=>list.Select(r=>new DeliveryRoundStop(
             r.Member.Id,r.Goal,draft.Estate && r.Member.Floater,r.Slots.Length==0?null:new DeliveryKitCheck(r.Fc,r.Slots))).ToArray();
         DeliveryItem[] Reserve(string owner){
-            if(draft.Upgrade==null)return SpareReserve(review,owner);
-            var own=draft.Rows.FirstOrDefault(r=>r.Member.Id==owner);
-            if(own==null)return [];
-            return own.Goal.Select(i=>{
+            if(draft.Upgrade==null){
+                var spare=SpareReserve(review,owner);
+                if(owner!=source.Id)return spare;
+                var home=draft.SpareHome??=PreparedParts([]);
+                return CarrierTradableHold(home.KeepBags).Concat(spare).GroupBy(i=>i.ItemId)
+                    .Select(g=>g.OrderByDescending(i=>i.Quantity).First()).OrderBy(i=>i.ItemId).ToArray();
+            }
+            // The carrier need not be a delivery stop. Only tradable copies
+            // count against the trade pool after local bound stock is used.
+            if(owner==source.Id)return CarrierTradableHold(draft.Upgrade.KeepBags);
+            var goals=draft.Rows.FirstOrDefault(r=>r.Member.Id==owner)?.Goal??[];
+            return goals.Select(i=>{
                 var key=new TradeItemKey(i.ItemId,false);
                 var held=RoundOnHand(owner,key)??0;
-                return i with{Quantity=owner==source.Id?
-                    Math.Max(0,i.Quantity-Math.Max(0,held-(roundStock?.GetValueOrDefault(key)??0))):Math.Min(i.Quantity,held)};
+                return i with{Quantity=Math.Min(i.Quantity,held)};
             }).Where(i=>i.Quantity>0).ToArray();
         }
         var reserve=Reserve(source.Id);
@@ -196,10 +219,15 @@ public sealed partial class Plugin
             if(draft.Upgrade is {} prepared){
                 RefreshRoundStock(true);
                 var queue=config.WorkshopQueues.FirstOrDefault(q=>q.Character==Player.ContentId);
-                if(HasSpareTransfer(Player.ContentId) || WorkshopCargoBlocked() ||
-                    PreparedParts(queue?.UpgradeBatches??[],prepared.Combined,prepared.PreferOwn).Stamp!=prepared.Stamp)
+                if(HasSpareTransfer(Player.ContentId) || WorkshopCargoBlocked(prepared.Boundary) ||
+                    PreparedParts(queue?.UpgradeBatches??[],prepared.Combined,prepared.PreferOwn,prepared.Boundary).Stamp!=prepared.Stamp)
                     throw new InvalidOperationException("Fleet or FC stock changed. Reopen prepared deliveries.");
-            }else ValidateSpareReview(review);
+            }else{
+                RefreshRoundStock(true);
+                ValidateSpareReview(review);
+                if(PreparedParts([]).Stamp!=draft.SpareHome?.Stamp)
+                    throw new InvalidOperationException("Home fleet or inventory changed. Refresh the spare review.");
+            }
             var latest=D.Contacts(config.SharedRoster!);
             draft.VerifyOperators(latest.ToDictionary(c=>c.Id));
             if(roundLiveRecipient!=source.Id || roundStock==null || !latest.Any(c=>c.Pick==source.Pick) ||

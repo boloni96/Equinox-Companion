@@ -12,6 +12,34 @@ public sealed partial class Plugin
     private bool workshopBatchAutoFrames;
     private WorkshopBatchAdvance? workshopAdvance;
     private WorkshopSpace? workshopQueueSpace;
+    private WorkshopCapacityAdvice? workshopAdvice;
+    private void ReviewWorkshopCapacity(WorkshopQueueSave q,WorkshopAmounts full,int count,
+        ChestStack[] slots,WorkshopBatchPolicy.StockTotals totals)
+    {
+        try{
+            var parts=q.Items.SelectMany(e=>Enumerable.Repeat(e with{Quantity=1},e.Quantity))
+                .Skip(q.Completed+(q.PendingCollection!=0?1:0)).Take(count).ToArray();
+            bool grouped=parts.FirstOrDefault()?.WorkshopGroup is {Length:>0};
+            bool canSplit=grouped;
+            if(!grouped && q.Completed==0 && q.BatchCheckpoint==null && q.FrameBases==0){
+                try{canSplit=WorkshopGroupedPlan.Build(q,WeeklyItem,splitKits).Groups.Length!=0;}
+                catch(InvalidOperationException){canSplit=false;}
+            }
+            var stock=ReadWorkshopCapacity();
+            var costs=WorkshopSplitPolicy.ForSpace(full,q.MaterialBufferPercent);
+            var limits=new Dictionary<uint,int>();
+            int Size(uint id){
+                if(!limits.TryGetValue(id,out var value))limits[id]=value=OrganizerStackLimit(id);
+                return value;
+            }
+            workshopAdvice=WorkshopCapacityPolicy.Recommend(stock,full,
+                MeasureWorkshopSpace(costs,slots,totals,q,count,Size),parts,Size,
+                config.WorkshopDepositParts,grouped,canSplit,q.MaterialBufferPercent);
+        }catch(Exception e){
+            workshopAdvice=new("Capacity · refresh storage",e.Message);
+        }
+    }
+
     private string workshopSpaceIssue="",workshopFrameSources="";
     private int workshopSuggestedCount,workshopPinnedCount;
     private bool workshopOpenBatch;
@@ -38,7 +66,7 @@ public sealed partial class Plugin
     private void PreviewWorkshopSpace(WorkshopQueueSave q,int count,WorkshopAmounts full,WorkshopPhase? phase,
         Dictionary<uint,int> bags,Dictionary<uint,int> hq,WorkshopBulkStock[] stock,WorkshopBatchPolicy.StockTotals totals)
     {
-        workshopQueueSpace=null;workshopSpaceIssue=workshopFrameSources="";workshopSuggestedCount=0;
+        workshopAdvice=null;workshopQueueSpace=null;workshopSpaceIssue=workshopFrameSources="";workshopSuggestedCount=0;
         if(count==0)return;
         try
         {
@@ -50,6 +78,7 @@ public sealed partial class Plugin
                 return $"{r.Name} · need {r.Required} · bags {r.Bags} · retainers {Stored(false)} · FC chest {Stored(true)} · missing {r.Missing}";
             }));
             workshopQueueSpace=MeasureWorkshopSpace(full,slots,totals,q,count,id=>OrganizerStackLimit(id));
+            if(!WorkshopUiBusy)ReviewWorkshopCapacity(q,full,count,slots,totals);
             if(workshopQueueSpace.Fits || WorkshopUiBusy)return;
             var b=FitWorkshopBatch(q,phase,int.MaxValue,slots,bags,hq,totals);
             if(b.Space.Fits)workshopSuggestedCount=b.Count;
@@ -163,7 +192,7 @@ public sealed partial class Plugin
                         throw new InvalidOperationException("Some turn-ins are missing. Refresh after crafting or gathering.");
                     if(a.Plan.Withdraw.Length!=0 && !config.WorkshopWithdrawAndDeliver && !workshopBatchAutoFrames)
                         throw new InvalidOperationException("Withdraw this batch or enable Withdraw + turn in first.");
-                    if(action=="next" && (!config.WorkshopDepositParts || b.Count>=b.Window.Remaining.Length))
+                    if(action=="next" && (!config.WorkshopDepositParts || b.Count>=b.Window.GroupLength))
                         throw new InvalidOperationException("Enable finished part storage and check the remaining queue first.");
                     StartBoundedTurnIn(WorkshopSaved(),b.Window.Remaining,checked(workshopBatchStart+b.Count),
                         action=="next"?WorkshopBatchFollowUp.Withdraw:WorkshopBatchFollowUp.Stop,a);
@@ -184,6 +213,7 @@ public sealed partial class Plugin
         bool complete=WorkshopPolicy.Next(q)==null;
         StopWorkshop(complete?"Queue complete.":"Batch complete · plan the next Artisan batch in Materials.");
         ResetWorkshopMaterialPreviews();
+        if(TryContinueWorkshopSplit(q,repeat,advance,coverage,atBell))return;
         if(advance==null || complete)return;
         workshopView=2;
         try
@@ -210,11 +240,13 @@ public sealed partial class Plugin
     {
         if(workshopQueueSpace is {} s)
         {
-            string action=WorkshopBatchPinned?$"Current batch · {workshopPinnedCount} projects":
-                s.Fits?"Fits in one pass":workshopSuggestedCount>0?$"Next batch · {workshopSuggestedCount} projects":"Check batch";
-            ImGui.TextWrapped($"Bags · {s.Free} free · ~{s.Slots} needed · {action}");
-            if(ImGui.IsItemHovered())ImGui.SetTooltip(WorkshopSpaceDetails(s)+"\nAllow for NQ and HQ stacks and all intermediate crafts.\nNo credit for slots that crafting might free.");
-            if(s.Crystal!="")ImGui.TextWrapped("Full queue · "+s.Crystal+" · plan in batches");
+            if(workshopAdvice is {} advice){
+                ImGui.TextUnformatted(advice.Label+"  (?)");
+                WorkshopInfoHover(advice.Detail);
+            }else{
+                ImGui.TextUnformatted($"Bags · {s.Free} free · ~{s.Slots} needed  (?)");
+                WorkshopInfoHover(WorkshopSpaceDetails(s)+(s.Crystal==""?"":"\n"+s.Crystal));
+            }
             if(workshopFrameSources!="" && ImGui.TreeNode("Frame stock")){
                 ImGui.TextWrapped(workshopFrameSources);
                 ImGui.TreePop();
@@ -239,13 +271,18 @@ public sealed partial class Plugin
     {
         ImGui.BeginDisabled(WorkshopUiBusy || VentureBusy);
         bool pinned=WorkshopBatchPinned;
-        if(ImGui.Button(pinned?$"Current Artisan batch · {workshopPinnedCount} projects…":"Plan next Artisan batch…",new Vector2(-1,0)) || workshopOpenBatch)
+        var width=Math.Max(1,(ImGui.GetContentRegionAvail().X-ImGui.GetStyle().ItemSpacing.X)*.4f);
+        if(ImGui.Button("Plan Next Batch",new Vector2(width,0)) || workshopOpenBatch)
         {
             workshopOpenBatch=false;
             PlanWorkshopBatch();
             ImGui.OpenPopup("Artisan batches");
         }
+        if(pinned&&ImGui.IsItemHovered())ImGui.SetTooltip($"Current Artisan batch · {workshopPinnedCount} projects");
+        ImGui.SameLine();
+        bool open=ImGui.Button("Plan Next Big Split Batch",new Vector2(-1,0));
         ImGui.EndDisabled();
+        DrawWorkshopSplitPopup(open);
         ImGui.SetNextWindowSizeConstraints(new(335,0),new(600,620));
         if(!ImGui.BeginPopup("Artisan batches"))return;
         bool busy=WorkshopUiBusy || VentureBusy;
@@ -276,8 +313,9 @@ public sealed partial class Plugin
             var window=b.Window;
             var plan=b.Materials.Plan;
             var space=b.Space;
-            int Count(WorkshopChapter c)=>window.Stages.Count(x=>x==c);
-            if(window.Stages.Any(x=>x!=WorkshopChapter.Other))
+            var groupLength=window.GroupLength;
+            int Count(WorkshopChapter c)=>window.Stages.Take(groupLength).Count(x=>x==c);
+            if(window.Stages.Take(groupLength).Any(x=>x!=WorkshopChapter.Other))
                 ImGui.TextWrapped($"Remaining · {Count(WorkshopChapter.Registration)} new sub parts · {Count(WorkshopChapter.Originals)} normal · {Count(WorkshopChapter.Modified)} modified");
             ImGui.Separator();
             ImGui.TextUnformatted(window.Label);
@@ -285,7 +323,7 @@ public sealed partial class Plugin
             foreach(var row in window.Remaining.Take(b.Count).GroupBy(p=>p.ItemId))
                 DrawItemLine(row.Key,$"{row.Count()} × {row.First().Name}");
             ImGui.TextWrapped($"Est. {space.Slots} slots incl. reserve · {space.Free} free · {plan.Steps.Sum(s=>(long)s.Crafts):N0} missing crafts");
-            ImGui.TextWrapped(WorkshopSpaceDetails(space));
+            WorkshopInfoHover(WorkshopSpaceDetails(space));
             if(!space.Fits)ImGui.TextWrapped(space.Crystal!=""?space.Crystal:
                 $"Free {space.Slots-space.Free} more bag slots for one project, or reduce the reserve.");
             if(!retrievalStockComplete)ImGui.TextWrapped("Incomplete retainer records. Refresh stock to avoid extra crafts.");
@@ -316,7 +354,7 @@ public sealed partial class Plugin
             if(ImGui.Button("Copy Artisan batch",new Vector2(-1,0)))RunWorkshopBatch("copy");
             ImGui.EndDisabled();
             if(ImGui.Button($"Turn in this batch ({b.Count})",new Vector2(-1,0)))RunWorkshopBatch("turn");
-            if(b.Count<window.Remaining.Length)
+            if(b.Count<groupLength)
             {
                 ImGui.BeginDisabled(!config.WorkshopDepositParts);
                 if(ImGui.Button("Turn in + store + withdraw next",new Vector2(-1,0)))RunWorkshopBatch("next");
@@ -326,7 +364,7 @@ public sealed partial class Plugin
                     "Enable Entrust finished parts to FC chest above to use this action.");
             }
             ImGui.EndDisabled();
-            ImGui.TextWrapped("Manual batches wait for you to start Artisan. Automatic frames runs during turn-in for modified parts.");
+            WorkshopInfoHover("Manual batches wait for you to start Artisan. Automatic frames runs during turn-in for modified parts.");
         }
         if(busy)ImGui.TextWrapped(workshopStatus);
         else if(workshopBatchMessage!="")ImGui.TextWrapped(workshopBatchMessage);

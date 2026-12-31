@@ -19,8 +19,9 @@ public sealed partial class Plugin
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding,new System.Numerics.Vector2(10,8));
         if(ImGui.Begin("Duplicate exclusions",ref duplicateExclusionsOpen) && !PauseWindowDraw("Duplicate exclusions")){
             ImGui.TextUnformatted("Duplicate exclusions");
-            ImGui.TextWrapped("Shared by all Add duplicates / Deposit duplicates buttons. Excludes both HQ and NQ copies. Manual Entrust and Withdraw are unchanged.");
-            ImGui.TextDisabled("Hover an item: Shift adds · Alt removes");
+            ImGui.TextWrapped("Exclusions cover HQ and NQ copies in all duplicate deposits. Manual transfers stay unchanged.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Hold Shift and hover an item to exclude it. Hold Alt and hover to remove the exclusion. These settings apply to all Add duplicates and Deposit duplicates buttons.");
             ImGui.Separator();
             if(retrievalCatalogTask?.IsCompleted==true){try{retrievalCatalog=retrievalCatalogTask.GetAwaiter().GetResult();}catch(Exception e){retrievalError=e.Message;}retrievalCatalogTask=null;}
             if(duplicateExclusionsOpen)TickRetrievalPicker();

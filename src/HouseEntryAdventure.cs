@@ -73,7 +73,9 @@ public sealed partial class Plugin
         }
         var plan = houseEntryPreview;
         ImGui.TextWrapped($"{plan.Stops.Length} ready · {plan.Recent} green · {plan.Skipped.Length} skipped");
-        ImGui.TextWrapped("Entries count for 7 days. Travel starts at yellow (8 days). Switches verified characters on this login and enters each selected house once.");
+        ImGui.TextWrapped("7-day entry record · travel from day 8 · switches verified characters on this login");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Green entries are recent. Travel starts at yellow. The route enters each selected house once.");
         ImGui.BeginDisabled(!Player.IsLoaded || !adventureFresh || AdventureSaving || board.Protocol < 2);
         if (ImGui.Button("Start house entries")) StartHouseEntries(board);
         ImGui.EndDisabled();

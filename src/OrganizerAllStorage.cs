@@ -61,7 +61,10 @@ public sealed partial class Plugin
                 foreach(var stack in VisibleStorageStacks(location).Where(s=>!OrganizerGearProtected(s.ItemId)))allStorageSelected.Set(location.Key,stack.ItemId,true);
         ImGui.SameLine();if(ImGui.SmallButton("Clear selection"))allStorageSelected.Clear(allStorageKey);
         ImGui.EndDisabled();
-        if(!editingPlanItems)ImGui.TextDisabled("Shift-hover selects · Alt-hover removes");
+        if(!editingPlanItems){
+            SameLineIfFits(32);
+            WorkshopInfoHint("Hold Shift and hover to select items. Hold Alt and hover to remove them from the selection.");
+        }
         DrawRecordedStorageActions(locations,chosen);
         if(localStorageRunning&&ImGui.Button("Stop storage transfer"))StopChest("Stopped by you; an already-sent move may still complete.");
         if(localStorageStatusShown)DrawChestTransferStatus();

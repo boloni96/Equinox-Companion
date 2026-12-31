@@ -46,8 +46,9 @@ public sealed partial class Plugin
         if(!config.UseRetainerAssignments.Contains(Player.ContentId))ImGui.TextDisabled("Assignments are currently disabled.");
         if(ImGui.TreeNode("Missing assignment details")){
             ImGui.BeginChild("assignmentMissingDetails",new System.Numerics.Vector2(0,ImGui.GetTextLineHeightWithSpacing()*9),true);
-            ImGui.TextWrapped("No assigned home · recorded retainer storage only. Counts ignore the current transfer plan and filters. HQ and NQ share one item type. Slots count each occupied stack.");
-            ImGui.TextWrapped("Specific items and saved-plan items count as assigned. Missing inventories are unknown.");
+            ImGui.TextWrapped("Recorded retainer stock · independent of the current transfer plan");
+            SameLineIfFits(32);
+            WorkshopInfoHint("The current transfer plan and filters don't limit this check. Specific items and saved-plan items still count as assigned. HQ and NQ share one item type. Each occupied stack counts as one slot. Missing inventories are unknown.");
             if(assignmentCoverageDetails.Length==0)ImGui.TextWrapped("No unassigned items in the checked records.");
             foreach(var (item,label) in assignmentCoverageDetails){
                 if(item==0){ImGui.Separator();ImGui.TextWrapped(label);}

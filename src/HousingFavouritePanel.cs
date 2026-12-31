@@ -91,10 +91,11 @@ public sealed partial class Plugin
   var a=currentAddress;var canSave=Player.IsLoaded&&a is not null&&a.WorldId==Player.CurrentWorld.RowId&&HousingLottery.District(a.DistrictName??"") is not null&&!a.Apartment&&a.Ward is >=1 and <=30&&a.Plot is >=1 and <=60&&!Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas]&&!Conditions[Dalamud.Game.ClientState.Conditions.ConditionFlag.BetweenAreas51];
   ImGui.BeginDisabled(!canSave);if(ImGui.SmallButton("Favourite current house")&&a is not null)ChooseFavouriteLocation(HousingLottery.District(a.DistrictName??"")!,a.Ward,a.Plot);ImGui.EndDisabled();
   if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("Use the detected estate address; choose any ward or specific wards before sharing.");
-  ImGui.TextWrapped("Favourite locations for your upgrade watches. Shared with the Journal and your paired plugins.");
+  ImGui.TextWrapped("Upgrade favourites · shared with the Journal and paired plugins");
+  SameLineIfFits(32);
+  WorkshopInfoHint("A pair such as 11 / 41 covers the matching main and subdivision plots. Any ward includes every ward.");
   if(favouriteStatus.Length>0)ImGui.TextDisabled(favouriteStatus);
   ImGui.BeginDisabled(favouriteRequest is not null);if(ImGui.SmallButton("Refresh favourites"))favouriteNext=default;ImGui.EndDisabled();ImGui.SameLine();if(ImGui.SmallButton("Set up upgrades in Journal"))OpenUpgradeJournal();
-  ImGui.TextDisabled("11 / 41 means the equivalent main and subdivision plots. Any ward includes every ward.");
   ImGui.BeginChild("FavouriteLocationList",new System.Numerics.Vector2(0,Math.Max(120,ImGui.GetContentRegionAvail().Y-8)),true);
   foreach(var f in upgradeFavourites){ImGui.PushID(f.Id);ImGui.Separator();
    var plot=f.BothDivisions?$"Plots {(f.Plot-1)%30+1} / {(f.Plot-1)%30+31}":$"Plot {f.Plot}";

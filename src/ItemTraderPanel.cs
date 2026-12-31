@@ -61,10 +61,10 @@ public sealed partial class Plugin
         MarketHelp("Select every item matching the current search, categories and Selected only filter, including rows below the scroll area. Existing selected quantities are preserved.");
         ImGui.SameLine();if(ImGui.SmallButton("Clear selection"))itemTradeSelection.Clear();
         ImGui.TextDisabled($"{itemTradeSelection.Count} selected · {itemTradeSelection.Values.Sum():N0} items");
-        ImGui.TextDisabled(duplicateExclusionsOpen ? "Bag shortcuts go to duplicate exclusions" :
-            OrganizerSelectionBusy ? "Bag shortcuts paused during transfers" :
-            "Inventory · Shift-hover adds · Alt-hover removes");
-        MarketHelp("Hover a bag item or a row here. Shift selects all tradable copies of that quality. Alt removes that selection. Existing quantities are preserved. Bag shortcuts ignore the search and filters. Each trade contains at most five stacks. Nothing moves until Send items.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Hold Shift and hover over a bag item or row to add all tradable copies of that quality. Hold Alt and hover to remove it. Existing amounts stay selected. Inventory shortcuts bypass filters. Send items transfers up to five stacks at a time.");
+        if(duplicateExclusionsOpen)ImGui.TextDisabled("Bag shortcuts go to duplicate exclusions");
+        else if(OrganizerSelectionBusy)ImGui.TextDisabled("Bag shortcuts paused during transfers");
         var height=Math.Max(90,Math.Min(260,ImGui.GetContentRegionAvail().Y-100));
         if(ImGui.BeginTable("TradeBagItems", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollX, new(0,height))){
             ImGui.TableSetupColumn("Item");ImGui.TableSetupColumn("Have");ImGui.TableSetupColumn("Send");ImGui.TableSetupScrollFreeze(0,1);ImGui.TableHeadersRow();

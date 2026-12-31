@@ -9,6 +9,7 @@ public sealed record RetrievalEntry(uint ItemId, string Name, int Quantity, uint
     // Old queues and ordinary retrieval lists have no workshop assignment.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public WorkshopPurpose Purpose {get;init;}
+    public string WorkshopGroup {get;init;}="";
 }
 public sealed record RetrievalPreset(string Name, RetrievalEntry[] Items, int Multiplier = 1, bool IncludesSubcrafts = false, bool ArtisanPreset = false, RetrievalMode Mode = RetrievalMode.CompletedItems, Dictionary<uint,uint>? RecipeChoices = null, RetrievalQuality Quality = RetrievalQuality.Any, ulong DestinationRetainer = 0, uint[]? SendCategories = null, EntrustSelection? Entrust = null, string PlanId = "", int CategoryWithdrawQuantity = 1, int CategoryKeepQuantity = 0, bool? FilterPlanCategories = null);
 internal sealed record RetrievalRecipe(uint Id,uint ItemId,int Yield,RetrievalEntry[] Ingredients,string Job);

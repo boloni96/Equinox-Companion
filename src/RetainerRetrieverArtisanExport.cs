@@ -34,7 +34,9 @@ public sealed partial class Plugin
         if(PauseWindowDraw("Prepare Artisan crafting list")){ImGui.EndPopup();return;}
         if(ImGui.Checkbox("Missing only (Companion subtracts owned stock)",ref retrievalExportMissing))BuildRetrievalArtisanExport();
         ImGui.TextWrapped(retrievalExportMissing?"Exact missing craft counts: after import, verify Artisan stock skipping is OFF. Artisan can replace imported settings with its defaults.":"Full requirements: after import, verify Artisan stock skipping is ON so stock is subtracted once.");
-        ImGui.TextWrapped("Review the crafting order below. Copy, then use Artisan → Lists → Import List From Clipboard (Artisan Export). No crafting starts automatically.");
+        ImGui.TextWrapped("Review the order before copying. Crafting starts manually.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("After copying, open Artisan → Lists → Import List From Clipboard (Artisan Export).");
         ImGui.BeginChild("CraftExportReview",new Vector2(0,Math.Max(100,ImGui.GetContentRegionAvail().Y-100)),false);
         foreach(var s in retrievalExportSteps){DrawRetrievalIcon(s.ItemId);ImGui.TextUnformatted($"{s.Name} · {s.Crafts} crafts → {s.Crafts*s.Yield} items");}
         if(ImGui.CollapsingHeader("Ingredients to gather / buy / withdraw"))foreach(var e in retrievalExportMaterials){DrawRetrievalIcon(e.ItemId);ImGui.TextUnformatted($"{e.Quantity} × {e.Name}");}

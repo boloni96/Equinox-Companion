@@ -30,9 +30,8 @@ public sealed partial class Plugin
         }
         if(retrievalNoRecipeEntries.Length==0)return;
         var open=ImGui.TreeNode($"{retrievalNoRecipeEntries.Length:N0} items without recipes · transferred as listed###TransferNoRecipes");
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("No recipe, workshop turn-in or outfit expansion was found for these items. They remain in the transfer list; this does not prevent transferring them.");
+        WorkshopInfoHover("These items have no recipe, workshop turn-in or outfit expansion. They stay in the transfer list. To transfer every item directly, choose Listed items themselves.");
         if(open){
-            ImGui.TextWrapped("These items stay unchanged. To transfer every item itself, choose Listed items themselves above.");
             ImGui.BeginChild("TransferNoRecipeNames",new Vector2(0,ImGui.GetTextLineHeightWithSpacing()*6),true);
             var clip=ImGui.ImGuiListClipper();clip.Begin(retrievalNoRecipeEntries.Length,ImGui.GetTextLineHeightWithSpacing());
             while(clip.Step())for(var i=clip.DisplayStart;i<clip.DisplayEnd;i++){
@@ -288,8 +287,13 @@ public sealed partial class Plugin
             while(previewClip.Step())for(var previewIndex=previewClip.DisplayStart;previewIndex<previewClip.DisplayEnd;previewIndex++){var r=retrievalPreview[previewIndex];ImGui.TableNextRow(ImGuiTableRowFlags.None,previewRowHeight);ImGui.TableNextColumn();DrawOrganizerItemName(r.ItemId,r.Name,retrievalQuality==RetrievalQuality.HqOnly);
                 if(ImGui.IsItemHovered())ImGui.SetTooltip(r.Name+"\n"+organizerPlanRows.HolderDetails(retrievalStock,retrievalQuality,r.ItemId));
                 foreach(var t in new[]{retrievalTransferAll?"All":r.Required.ToString(),r.Held.ToString(),retrievalTransferAll?"All available":r.Need.ToString(),r.Available?.ToString()??(r.RecordedAvailable>0?r.RecordedAvailable+"+":"Unknown"),retrievalTransferAll?"—":r.Missing?.ToString()??"Unknown"}){ImGui.TableNextColumn();ImGui.TextUnformatted(t);}}
-            previewClip.End();previewClip.Destroy();ImGui.EndTable();ImGui.TextDisabled("* Recorded stock · hover item for retainers · Preview refreshes counts");}
-        if(retrievalCraftSteps.Length>0&&ImGui.CollapsingHeader("Subcrafts and outputs · craft order")){
+            previewClip.End();previewClip.Destroy();ImGui.EndTable();ImGui.TextDisabled("* Recorded stock");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Hover an item to see its retainers. Use Preview to refresh counts.");}
+        bool showSteps=retrievalCraftSteps.Length>0&&ImGui.CollapsingHeader("Subcrafts and outputs · craft order");
+        if(retrievalCraftSteps.Length>0)
+            WorkshopInfoHover("The ingredients above produce these items. No extra withdrawals are needed.");
+        if(showSteps){
             var steps=ImGui.ImGuiListClipper();
             steps.Begin(retrievalCraftSteps.Length,ImGui.GetTextLineHeightWithSpacing()+4);
             while(steps.Step())for(var i=steps.DisplayStart;i<steps.DisplayEnd;i++){
@@ -302,7 +306,6 @@ public sealed partial class Plugin
                 }
             }
             steps.End();steps.Destroy();
-            ImGui.TextWrapped("These are made from the ingredients above, not additional items to withdraw.");
         }
         if(retrievalItems.Length==0)ImGui.TextWrapped("Choose Plans → Saved lists / import / export, or Plans → Add items to build your own.");
         if(ImGui.CollapsingHeader("Edit requested items / selection"))
@@ -464,7 +467,9 @@ public sealed partial class Plugin
         }else ImGui.InputTextMultiline("##PasteList",ref retrievalPaste,2_000_001,new Vector2(-1,130));
         if(ImGui.Button("Paste clipboard"))retrievalPaste=ImGui.GetClipboardText();ImGui.SameLine();if(ImGui.Button("Import as new plan"))RetrievalTry(ImportRetrievalAsNewPlan);ImGui.SameLine();if(ImGui.Button("Add to current list"))RetrievalTry(()=>{var list=RetainerRetrieval.Import(retrievalPaste,ResolveRetrievalItem,ReadAutoRetainerProtection);if(retrievalItems.Length==0)SelectRetrievalPreset(list);else{if(list.Entrust!=null||retrievalEntrust!=null)throw new ArgumentException("Clear the current list before importing an Entrust plan; Undo clear keeps your previous list.");if(list.IncludesSubcrafts!=retrievalIncludesSubcrafts)throw new ArgumentException("Start a new list before importing a preset with a different subcraft interpretation.");AddRetrieval(list.Items.Select(e=>e with{Quantity=checked(e.Quantity*list.Multiplier)}).ToArray());}});
         if(ImGui.Button("Export preset to clipboard"))RetrievalTry(()=>ImGui.SetClipboardText(RetainerRetrieval.Export(new(retrievalName,retrievalItems,retrievalMultiplier,retrievalIncludesSubcrafts,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality,DestinationRetainer:retrievalSendTo,SendCategories:retrievalSendCategories.ToArray(),CategoryWithdrawQuantity:retrievalCategoryWithdraw,CategoryKeepQuantity:retrievalCategoryKeep,FilterPlanCategories:retrievalFilterCategories,Entrust:retrievalEntrust))));ImGui.SameLine();if(ImGui.Button("Copy plain list"))ImGui.SetClipboardText(string.Join("\n",FilteredPlanItems().Select(e=>$"{e.Quantity}x {e.Name}")));
-        ImGui.TextDisabled("Paste an AutoRetainer plan, Equinox preset, or item/quantity list. Import as new plan saves your current work separately.");
+        ImGui.TextWrapped("Import as new plan saves your current work separately.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Paste an AutoRetainer plan, an Equinox preset or a list of items and quantities.");
             ImGui.EndChild();ImGui.EndTabItem();
         }
         ImGui.EndTabBar();

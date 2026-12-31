@@ -67,9 +67,10 @@ public sealed partial class Plugin
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Keep Goddess Blue and close this welcome without opening Companion. Both designs have the same features. Change the design in Settings → Appearance.");
             if(ImGui.CollapsingHeader("Quick guide"))
             {
-                ImGui.TextWrapped("Goddess blue applies to Companion, Adventure, Gardening, housing bids, Fashion Report and item tools. Click the arrow halfway down the menu divider to show icons only or icons with names. Your choice stays saved when resizing. Settings and other submenus keep their horizontal tabs, styled to match.");
-                ImGui.TextWrapped("House shortcuts stay on the right of character controls and stack vertically in narrow windows. Adventure keeps portraits left, details in the middle and steps below.");
-                ImGui.TextWrapped("Adventure shows overall activities done, with separate current-stop confirmation. Its world selector stays compact; Bring here and Cancel bring remain reachable. Window keybinds toggle open and closed.");
+                ImGui.TextUnformatted("Window layout  (?)");
+                WorkshopInfoHover("Use the menu divider arrow to switch between icons and names. House shortcuts stack in narrow windows. You can change the theme under Settings → Appearance.");
+                ImGui.TextUnformatted("Adventure progress  (?)");
+                WorkshopInfoHover("The activity total tracks the full route. Each stop has its own confirmation. Use Bring here or Cancel bring beside the world selector.");
                 ImGui.TextWrapped(plugin.config.PairingKey.Length==64?"Your saved pairing and settings are kept.":"Start in Settings → Connection: paste the pairing key from your Journal's Game connection.");
                 ImGui.TextWrapped("/equinox · /adventure · /gardening · /fashionr · /bid · /eqtests · /eqtrade. Esc minimises a focused window to its familiar icon. Commands reopen windows; shortcuts toggle them.");
             }

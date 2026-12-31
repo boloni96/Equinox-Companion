@@ -601,6 +601,8 @@ public sealed partial class Plugin
         var width=Math.Min(ImGui.GetFontSize()*49,ImGui.GetIO().DisplaySize.X*.89f);
         float column=width*.54f;
         ImGui.TextUnformatted($"Bulk actions · {pickedStrategies.Count} FCs");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Only matching strategies use these options. Existing weekly dates and saved orders stay in place. Each FC uses its saved voyages until it qualifies.");
         if(ImGui.SmallButton("2+2 + Automatic · Best by job"))
         {
             bulkStrategy=2;bulkBest=bulkUnlock=bulkSharing=bulkLevel=1;bulkFarmer=bulkFirstPair=0;
@@ -618,6 +620,7 @@ public sealed partial class Plugin
         bool three=bulkStrategy is 0 or 1;
         if(weekly){
             Field("Week 1 gil pair",ref bulkFirstPair,"Highest ranks · EXP breaks ties\0");
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("New 2+2 fleets start with the highest ranks.\nChoose Highest ranks to update existing pairs too.");
             Field("2+2 leveling parts",ref bulkLevel,"Automatic · Best by job\0Off · original swaps\0Keep leveling sets\0SSSU · reuse starter\0CSUU · reuse SSSU stern and bridge\0CSUW · balanced\0");
             Field("Share fitted parts",ref bulkSharing,"On · only when needed\0Off\0");
             showPriority=bulkSharing!=2 && bulkLevel is 0 or 1;
@@ -645,8 +648,6 @@ public sealed partial class Plugin
         }).ToArray();
         var changes=preview.Where(x=>x.After.Reason=="").ToArray();
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+width);
-        if(weekly)ImGui.TextWrapped("New 2+2 fleets start with the highest ranks. Choose Highest ranks to update existing pairs too.");
-        ImGui.TextWrapped("Only matching strategies use their own options. Existing weekly dates and saved sub orders stay in place. Unready FCs use saved voyages until they qualify.");
         if(weekly && bulkLevel>0 && bulkLevel!=2 && !config.AutoFitSubmarineUpgrades)
             ImGui.TextWrapped("Auto-fit is off. Enable Fit completed upgrades before departure in Options to use loose parts.");
         if(hidden>0){

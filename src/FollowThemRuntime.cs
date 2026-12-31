@@ -307,7 +307,9 @@ public sealed partial class Plugin
         var antiAfk=config.FollowAntiAfk;
         if(ImGui.Checkbox("Anti-AFK while following",ref antiAfk)){config.FollowAntiAfk=antiAfk;SaveConfiguration();}
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Keeps this client active while FollowThem is started, including waits. Stops when you stop following or disable Helper.");
-        ImGui.TextWrapped("Local settings. Uses simple game follow; obstacles still require your help. Mounted takeoff assistance is optional. Party teleports need an open English confirmation. Instance and gate travel requires Journal V7.11.80 on Cloudflare. Transport menus must match on both characters.");
+        ImGui.TextDisabled("Obstacles may need your help.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("FollowThem uses the game’s follow command. Settings apply on this client. Mounted takeoff assistance is optional. Instance and gate travel requires Journal V7.11.80 on Cloudflare. Transport menus must match on both characters.");
         var selected = config.FollowThem.TargetName.Length == 0 ? "Choose a party member or friend" : config.FollowThem.TargetName + " @ " + FollowWorldName(config.FollowThem.HomeWorld);
         if (ImGui.BeginCombo("Character", selected))
         {
@@ -337,15 +339,21 @@ public sealed partial class Plugin
         }
         if(ImGui.CollapsingHeader("Travel & shared destinations")){
         MessageToggle("Accept party teleport offers while FollowThem is started", config.FollowThem.AcceptPartyTeleports, v => config.FollowThem.AcceptPartyTeleports = v);
+        SameLineIfFits(32);
+        WorkshopInfoHint("Party teleports require an open English confirmation. This setting is separate from shared Teleport destinations.");
         MessageToggle("Share my travel with active paired followers", config.FollowThem.SharePortalTransitions, v => config.FollowThem.SharePortalTransitions = v);
+        SameLineIfFits(32);
+        WorkshopInfoHint("The leader enables sharing. The follower selects the leader, enables shared destinations or portals, then presses Start. Use the same pairing key and stand beside the same source. Each instruction expires after two minutes and stays out of Journal history.");
         MessageToggle("Follow shared Teleport / aethernet destinations (experimental)",config.FollowThem.UseSharedTeleports,v=>{config.FollowThem.UseSharedTeleports=v;relayGeneration++;});
         MessageToggle("Meet at shared Teleports even when the selected character is on another map",config.FollowThem.MeetAtTeleports,v=>config.FollowThem.MeetAtTeleports=v);
-        ImGui.TextWrapped("Ticket prompt: enabled uses a ticket; disabled pays gil. Applies only to teleports requested by Companion. Your gil limit still applies.");
+        ImGui.TextWrapped("Enable the ticket prompt to use a ticket. Otherwise you pay gil. Your gil limit applies to Companion teleports.");
         DrawCommittedInteger("Maximum gil per followed Teleport", config.FollowThem.TeleportGilLimit, 0, 10000, value => config.FollowThem.TeleportGilLimit = value);
-        ImGui.TextWrapped("Shared travel requires an active follow session. Teleport uses your own unlocked public destination and gil, within this limit. Ward entry, exact available estate teleports and matched transport menus are experimental. World/Data Center travel uses Companion native menus and the separate follow-travel options. Aethernet requires the same nearby crystal and a matching unlocked menu entry. Party offers use the separate option above.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Shared travel requires an active follow session and your own unlocked destinations. Both players need the same nearby crystal and matching aethernet menu entry. Ward entry, estate teleports and matched transport menus are experimental. World and Data Center travel use separate FollowThem options and native menus.");
         MessageToggle("Use my selected character's shared portal (experimental)", config.FollowThem.UseSharedPortals, v => { config.FollowThem.UseSharedPortals = v; receivedPortal=null; relayGeneration++; });
+        SameLineIfFits(32);
+        WorkshopInfoHint("Matching transport menus and confirmations can be replayed. Unsupported dialogs stay manual. Install Lifestream separately for its optional routes.");
         ImGui.TextWrapped(portalRelayStatus);
-        ImGui.TextWrapped("Leader: enable Share my travel; no need to start following anyone. Follower: select that character, enable shared destinations and/or portals, then Start. Both need the same pairing key. The instruction expires after two minutes and never enters Journal history. Be beside the same source. Matching transport menus and confirmations can be replayed; unsupported dialogs remain manual. Lifestream must be installed separately for its optional routes.");
         }
     }
     private readonly Dictionary<uint, int> integerEditDrafts = new();

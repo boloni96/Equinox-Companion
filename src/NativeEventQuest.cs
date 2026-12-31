@@ -166,7 +166,9 @@ public sealed partial class Plugin
         }catch(Exception e){StopNativeEventQuest("Stopped: "+e.Message);}
     }
     private void DrawNativeEventQuest(){
-        ImGui.TextWrapped("Keyward Bound runs in Companion. Companion uses live collision checks for local walking. Lifestream supplies aethernet/world travel; Questionable and vnavmesh are not required.");
+        ImGui.TextWrapped("Keyward Bound uses Lifestream for aethernet and World travel.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Companion handles local walking with live collision checks. Questionable and vnavmesh are not required.");
         ImGui.TextWrapped(nativeEventStatus);
         ImGui.TextWrapped(independentWalkStatus);
         if(nativeEventActive){if(ImGui.Button("Stop event quest")){if(nativeEventFromAccount)StopEventAccount("Stopped by you.");else StopNativeEventQuest("Stopped by you.");}}

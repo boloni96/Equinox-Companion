@@ -54,14 +54,18 @@ public sealed partial class Plugin
         ImGui.SetNextWindowSizeConstraints(new(280,0),new(450,600));
         if(!ImGui.BeginPopup("GearStorageOptions"))return;
         ImGui.BeginDisabled(gearRouting||armoireRunning);
-        ImGui.TextWrapped("Item filters are shown beside the item list. Storage options apply to each selected copy.");
         DrawDresserUsage(Player.ContentId);
         if(ImGui.Checkbox("Skip dyed gear",ref gearSkipDyed)){config.StorageGearSkipDyed=gearSkipDyed;SaveConfiguration();}
-        ImGui.TextWrapped("Armoire first when eligible; otherwise glamour dresser. Dyed gear never goes into the armoire. Turning this filter off permits individual dresser storage only; outfit conversion remains protected.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Turning this off allows dyed pieces in the dresser individually. They remain excluded from the armoire and outfit conversion.");
+        ImGui.TextWrapped("Armoire first, otherwise glamour dresser. Dyed gear can only enter the dresser individually.");
         ImGui.SetNextItemWidth(110);if(ImGui.SliderInt("Leave bag slots free",ref gearReserve,1,10)){config.StorageGearReserve=gearReserve;SaveConfiguration();}
-        ImGui.TextWrapped("Stores one missing copy per selected item using your quality and trade filters. Existing storage copies, equipped gear, materia, damaged gear and Keep exclusions stay protected. Navigator walks to the dresser. Retainer deliveries also need a summoning bell in the same room.");
-        ImGui.TextWrapped("Dresser storage confirms Store as Glamour for the selected copy. Removing it later binds it to you.");
-        ImGui.TextWrapped("If the game refuses an outfit, Companion tries the selected piece individually when a slot and a prism are available.");
+        ImGui.TextWrapped("Store one missing copy per selected item using your quality and trade filters.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Filters are beside the item list. Storage options apply to each selected copy. Existing storage copies, equipped gear, materia, damaged gear and Keep exclusions stay protected.");
+        ImGui.TextWrapped("Navigator walks to the dresser. Retainer deliveries need a bell in the same room.");
+        ImGui.TextWrapped("Dresser storage confirms Store as Glamour. Removing the item binds it to you.");
+        ImGui.TextWrapped("If an outfit fails, a single piece may use a slot and prism.");
         ImGui.EndDisabled();ImGui.EndPopup();
     }
     private unsafe void StartGearStorage(IEnumerable<uint> selected,bool fromRetainers,RetrievalQuality quality,int tradeFilter=0,bool respectPlan=false)

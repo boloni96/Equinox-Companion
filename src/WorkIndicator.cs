@@ -152,7 +152,8 @@ public sealed partial class Plugin
         var locked=config.WorkIndicatorLocked;if(ImGui.Checkbox("Lock position",ref locked)){config.WorkIndicatorLocked=locked;SaveConfiguration();}
         if(ImGui.Button(workIndicatorPreview?"Close preview":"Preview / move indicator"))workIndicatorPreview=!workIndicatorPreview;
         ImGui.SameLine();if(ImGui.Button("Reset position")){config.WorkIndicatorX=config.WorkIndicatorY=-1;SaveConfiguration();}
-        ImGui.TextWrapped("Active work shows a timer. Hover for active time, pauses and estimates when progress is measurable. Venture and submarine visits prefer up to nine matching visits from the last four weeks. Similar trips can help while learning. Drag to move. Right-click the icon to stop the routine shown. Confirmed progress is kept. An action already accepted by the game may finish.");
+        ImGui.TextWrapped("Drag to move. Right-click to stop the displayed routine. An accepted action may finish.  (?)");
+        WorkshopInfoHover("Hover over the indicator for elapsed time, pauses and estimates. Venture and submarine estimates use up to nine matching visits from the past four weeks. Confirmed progress is kept.");
     }
     private void DrawWorkIndicator()
     {

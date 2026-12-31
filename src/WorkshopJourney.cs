@@ -52,7 +52,7 @@ public sealed partial class Plugin
         ResumeWorkshopBatch(request.Queue,request.Saved,null,request.StopAtEnd,request.RecoverAll);
     }
 
-    private void BeginWorkshopJourney(WorkshopQueueSave queue, int batchCount)
+    private void BeginWorkshopJourney(WorkshopQueueSave queue, int batchCount, bool splitReturn=false)
     {
         var world = Player.CurrentWorld.RowId;
         if (world == 0 || world != Player.HomeWorld.RowId || queue.House.Length != 0 && queue.World != world)
@@ -62,7 +62,7 @@ public sealed partial class Plugin
             Conditions[ConditionFlag.OccupiedSummoningBell] || VisibleFollowAddon("FreeCompanyChest"))
             throw new InvalidOperationException("Finish the active routine or close the storage window first.");
 
-        workshopJourney = new(queue, world, FrameCompany(), batchCount);
+        workshopJourney = new(queue, world, FrameCompany(), batchCount){SplitReturn=splitReturn};
         workshopJourneyDeadline = DateTimeOffset.UtcNow.AddMinutes(6);
         workshopActive = queue;
         workshopSingleDelivery = false;
@@ -123,6 +123,17 @@ public sealed partial class Plugin
                 // and approaches the fabrication station. Never start a second trip here.
                 workshopJourney = null;
                 workshopRunning = false;
+                if(journey.SplitReturn)
+                {
+                    // A gathering trip is never permission to run the entire queue.
+                    ReleaseWorkshopRun("Inside the FC workshop · checking gathered materials");
+                    if(workshopSplit is {} split && ReferenceEquals(split.Queue,journey.Queue))
+                    {
+                        split.Waiting=true;
+                        split.Ready=now.AddSeconds(2);
+                    }
+                    return;
+                }
                 if(workshopCycle is {Stage:BatchStage.TurnIn} interrupted)
                 {
                     ContinueWorkshopTurnIn(interrupted);

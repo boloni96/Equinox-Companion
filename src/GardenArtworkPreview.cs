@@ -18,7 +18,9 @@ public sealed partial class Plugin
     private void DrawGardenArtworkPreview()
     {
         if(!ImGui.CollapsingHeader("Garden artwork preview"))return;
-        ImGui.TextWrapped("Preview only — these controls do not change plants, care times, observations or your shared journal. Some artwork still needs supported game observations before it can appear automatically.");
+        ImGui.TextWrapped("Preview only · no changes to gardens or the shared Journal");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Some artwork needs more in-game observations to appear automatically. Flower colours also need indoor flowerpot identification and syncing.");
         DrawGardenFlowerPreview();
         if(gardenPreviewPaths is null)
         {
@@ -64,14 +66,13 @@ public sealed partial class Plugin
         if(gardenFlowerPreviewStarted<0)gardenFlowerPreviewStarted=now;
         if(ImGui.Checkbox("Cycle colours every second",ref gardenFlowerPreviewRunning))gardenFlowerPreviewStarted=now;
         if(gardenFlowerPreviewRunning)gardenFlowerPreviewColour=FlowerColourPreview.At(now-gardenFlowerPreviewStarted);
-        ImGui.TextWrapped("Oldrose example · possible rare colours, not a confirmed flower. The normal colour can still be the result. Equal display time does not mean equal odds.");
+        ImGui.TextWrapped("Oldrose demo · normal colour still possible · display time does not indicate odds");
         var at=ImGui.GetCursorScreenPos();var size=Math.Min(128,ImGui.GetContentRegionAvail().X);
         GardenImage("assets/beds/soil-normal.png",at,new(size));
         GardenImage("assets/flower-colors/oldrose/"+gardenFlowerPreviewColour+".png",at,new(size));
         GardenImage("assets/beds/frame-wood.png",at,new(size));
         ImGui.Dummy(new Vector2(size));
         ImGui.TextUnformatted("Possible: "+gardenFlowerPreviewColour);
-        ImGui.TextWrapped("Automatic colour display still needs indoor flowerpot identification and syncing. This demo changes no garden records.");
         ImGui.TreePop();
     }
 }

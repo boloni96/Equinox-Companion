@@ -328,8 +328,10 @@ public sealed partial class Plugin
         ImGui.TextWrapped(state.Work is {IsCompleted:false}?"Estimating returns and swaps…":
             state.Work is {IsFaulted:true}?"Forecast unavailable · refresh workshop records":state.Source);
         if(state.Locations.Length>0 && ImGui.CollapsingHeader(state.StockSummary+"###forecast-stock")){
-            ImGui.TextWrapped("Counts include reserves and older records. Only the operator’s usable stock counts toward refits.");
-            if(state.Holders.Length>0)ImGui.TextWrapped("A star marks a better build that needs a handoff. Hover to see who has the parts.");
+            ImGui.TextWrapped("Includes reserves and older records"+(state.Holders.Length>0?" · * needs a handoff":""));
+            SameLineIfFits(32);
+            WorkshopInfoHint("Only stock the operator can use counts toward refits."+
+                (state.Holders.Length>0?" Hover over a starred build to see who has the parts for a better fit.":""));
             foreach(var line in state.Locations)ImGui.TextWrapped(line);
         }
         if(state.Work is {IsFaulted:true})_=state.Work.Exception;

@@ -60,7 +60,7 @@ public sealed partial class Plugin
         try{
             if(!Player.IsLoaded || spareOwner!=Player.ContentId){ImGui.CloseCurrentPopup();return;}
             ImGui.TextWrapped("Each exchange consumes one loose normal part. Mounted parts are excluded. The trip uses your FC estate teleport. Only confirmed exchanges can add a modified project.");
-            ImGui.TextWrapped("Keeps reserved swap and delivery parts plus one bound copy per normal part across checked storage. Binding is checked live. Mixed copies are separated on a retainer and returned.");
+            WorkshopInfoHover("Swap and delivery parts plus one bound copy per normal part are reserved. Binding is checked live. Mixed copies are separated on a retainer and returned.");
             if(ImGui.Checkbox("Bound only",ref spareBoundOnly))spareSelection.Clear();
             ImGui.SameLine();
             if(ImGui.Checkbox("Include FC chest",ref spareIncludeChest))spareSelection.Clear();

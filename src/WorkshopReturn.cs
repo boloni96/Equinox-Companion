@@ -17,6 +17,7 @@ public sealed partial class Plugin
         internal int Pass,Stored,Left,Attempts;
         internal RetrieverPort? Port;
         internal Dictionary<uint,int> Requested=[];
+        internal readonly Dictionary<uint,int> Confirmed=[];
     }
 
     private WorkshopReturn? workshopReturn;
@@ -34,11 +35,18 @@ public sealed partial class Plugin
             cycle.MaterialFloors=WorkshopMaterialReturn.Reserve(cycle.MaterialFloors,WorkshopReturnBags(),materials,turnIn);
     }
 
-    private bool WorkshopBatchStored(WorkshopQueueSave q)=>workshopCycle is {Stage:BatchStage.TurnIn} cycle &&
-        ReferenceEquals(q,cycle.Queue) && q.Completed==cycle.End && WorkshopQueueBook.CanSwitch(q);
+    private bool WorkshopBatchStored(WorkshopQueueSave q)=>workshopCycle is {} cycle &&
+        ReferenceEquals(q,cycle.Queue) && WorkshopQueueBook.CanSwitch(q) &&
+        (cycle.Stage==BatchStage.TurnIn && q.Completed==cycle.End ||
+            workshopSplit is {Returning:true} split && ReferenceEquals(split.Queue,q) &&
+            cycle.Stage==BatchStage.Review && q.Completed==cycle.Start && cycle.Remaining.Length>0 &&
+            q.Items==split.Source);
 
     private void FinishWorkshopBatch(WorkshopQueueSave q)
     {
+        if(workshopSplit is {Returning:true} && (!config.WorkshopEntrustLeftovers ||
+            workshopCycle is not {MaterialFloors.Length:>0,Outputs.Length:>0,FollowUp:WorkshopBatchFollowUp.Artisan}))
+            throw new InvalidOperationException("Unable to verify storage for this split load. Check the crafted outputs before resuming.");
         if(workshopCycle is not {} cycle || !config.WorkshopEntrustLeftovers ||
             cycle.FollowUp==WorkshopBatchFollowUp.Stop || cycle.MaterialFloors.Length==0)
         {
@@ -46,12 +54,15 @@ public sealed partial class Plugin
             return;
         }
         if(!WorkshopBatchStored(q))throw new InvalidOperationException("Verify the last part before returning materials.");
+        // A recovered list is now verified and consumed. A normal storage
+        // finish must never restore its pre-craft checkpoint on StopWorkshop.
+        if(workshopSplit is {Returning:true})cycle.Recovery=null;
         var excluded=Enumerable.Range(1,40).Select(i=>WeeklyItem((ushort)i)).ToHashSet();
         excluded.Add(SubmarineKits.Credit);
         excluded.UnionWith(q.Items.Select(e=>e.ItemId));
         workshopReturn=new(cycle,excluded,DateTimeOffset.UtcNow);
         workshopStatus="Checking unused materials after storing the batch";
-        RememberWorkshopBatch();
+        if(workshopSplit is not {Returning:true})RememberWorkshopBatch();
     }
 
     private void CancelWorkshopReturn(string reason)
@@ -77,7 +88,7 @@ public sealed partial class Plugin
             Conditions[ConditionFlag.LoggingOut] || Conditions[ConditionFlag.InCombat] ||
             workshopCycle!=cycle || !WorkshopBatchStored(q) || !ReferenceEquals(q,WorkshopSaved()) ||
             q.AutoFrames!=cycle.Automatic || workshopWithdrawQuality!=cycle.Quality ||
-            cycle.Company!=0 && FrameCompany()!=cycle.Company || !OwnFleetWorkshop() || WorkshopHouse()!=q.House)
+            cycle.Company!=0 && FrameCompany()!=cycle.Company || !OwnFleetWorkshop() || (q.House.Length!=0 || workshopSplit is not {Returning:true}) && WorkshopHouse()!=q.House)
             throw new InvalidOperationException("Workshop or queue changed. Check the finished batch before resuming.");
         if(job.Port!=null && job.Port!=organizePort || organizeRunning && job.Port==null ||
             sellerRun.Running || TraderRunning || gearRouting || armoireRunning || retrievalRun.Running ||
@@ -108,6 +119,8 @@ public sealed partial class Plugin
             var left=WorkshopMaterialReturn.Amounts(cycle.MaterialFloors,WorkshopReturnBags(),job.Pass==1,job.Excluded);
             if(!WorkshopMaterialReturn.Confirmed(job.Requested,organizerEntrusted,left))
                 throw new InvalidOperationException("Bag totals differ from the confirmed deposits. Check materials before resuming.");
+            foreach(var (id,quantity) in organizerEntrusted)
+                job.Confirmed[id]=checked(job.Confirmed.GetValueOrDefault(id)+quantity);
             job.Stored+=organizerEntrusted.Values.Sum();
             job.Left+=left.Values.Sum();
             job.Port=null;
@@ -181,6 +194,9 @@ public sealed partial class Plugin
         // Re-read all 140 slots and retainer stock in ReadWorkshopBatch.
         // Start the combined NQ/HQ withdrawal on this very list. No second
         // approach or interaction, even when a chest visit follows.
+        if(workshopSplit is {Returning:true} && (job.Left!=0 ||
+            !WorkshopMaterialReturn.OutputsStored(cycle.MaterialFloors,cycle.Outputs,slots,job.Confirmed)))
+            throw new InvalidOperationException("Storage did not accept the whole batch. Check assignments and space, then refresh.");
         workshopReturn=null;
         try
         {

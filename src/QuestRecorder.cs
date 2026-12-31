@@ -145,7 +145,9 @@ public sealed partial class Plugin
         }catch(Exception e){questRecorderStatus="Observation unavailable: "+e.GetType().Name;Log.Debug(e,"Quest recorder observation");}
     }
     private void DrawQuestRecorder(){
-        ImGui.TextWrapped("Records quest progress, NPC interactions, movement, window changes and numeric UI actions. Includes special event windows. No automatic clicking or replay.");
+        ImGui.TextWrapped("Exports include game dialogue and your character name. Chat, private windows and arbitrary typed input are excluded.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Records quest progress, NPC interactions, movement, window changes and numeric UI actions, including special events. The recorder observes only. A recording can help add support but cannot guarantee replay.");
         ImGui.BeginDisabled(questRecorderActive);ImGui.InputText("Label",ref questRecorderLabel,100);ImGui.EndDisabled();
         if(ImGui.Button(questRecorderActive?"Stop & export":"Start recording")){
             if(questRecorderActive)StopQuestRecording("Stopped by you.");else StartQuestRecording();
@@ -160,6 +162,5 @@ public sealed partial class Plugin
         ImGui.TextWrapped(questRecorderStatus);
         ImGui.TextDisabled($"{questRecorded.Count:N0} observations · automatic checkpoint every 30 seconds");
         if(questRecorderPath.Length>0)ImGui.TextWrapped("Latest export: "+Path.GetFileName(questRecorderPath));
-        ImGui.TextWrapped("Export includes game dialogue and your character name. Chat, private windows and arbitrary typed input are excluded. Recording is evidence for adding support, not a guarantee that every native interaction can be replayed.");
     }
 }

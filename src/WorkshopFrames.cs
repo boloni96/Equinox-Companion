@@ -7,7 +7,11 @@ internal sealed record FrameDemand(FrameRecipe Recipe,int Quantity);
 internal sealed record FrameStock(ulong Holder,uint Item,int Quantity,bool Bound=false);
 internal sealed record FramePull(ulong Holder,uint Item,int Quantity,bool Bound);
 internal sealed record FrameCost(FrameRecipe Recipe,int Quantity,bool Bound,int KeepBound=0,int KeepPlain=0);
-internal sealed record FrameReserve(HashSet<uint> Local,Dictionary<uint,int> Outbound);
+internal sealed record FrameReserve(HashSet<uint> Local,Dictionary<uint,int> Outbound)
+{
+    internal Dictionary<uint,int> Home {get;init;}=[];
+    internal int HomeCount(uint item)=>Math.Max(Local.Contains(item)?1:0,Home.GetValueOrDefault(item));
+}
 internal sealed record FrameAllocation(FramePull[] Pulls,FrameCost[] Trades,FrameCost[] Missing,
     Dictionary<uint,int> Park,bool AnotherPass);
 
@@ -30,20 +34,26 @@ internal static class WorkshopFrames
         foreach(var g in Enumerable.Range(0,stock.Length).Where(i=>stock[i].Bound && stock[i].Quantity>0)
             .GroupBy(i=>stock[i].Item)){
             int i=g.OrderBy(n=>stock[n].Holder==Chest?0:
-                (stock[n].Holder==Bags)==(reserve?.Local.Contains(g.Key)==true)?1:2).First();
+                (stock[n].Holder==Bags)==(reserve?.HomeCount(g.Key)>0)?1:2).First();
             stock[i]=stock[i] with{Quantity=stock[i].Quantity-1};
         }
         if(reserve==null)return stock;
         // A loose local bound copy can do both jobs. A bound retainer copy
         // cannot be borrowed at dispatch. Remote deliveries require tradables.
-        foreach(uint item in reserve.Local.Union(reserve.Outbound.Keys)){
-            var copies=Enumerable.Range(0,stock.Length).Where(i=>stock[i].Item==item && !stock[i].Bound && stock[i].Quantity>0).ToArray();
-            if(reserve.Local.Contains(item) && !surveyed.Any(s=>s.Item==item && s.Bound && s.Quantity>0 && s.Holder<=Chest)){
-                int slot=copies.Where(i=>stock[i].Holder<=Chest).OrderByDescending(i=>stock[i].Holder).FirstOrDefault(-1);
-                if(slot>=0)stock[slot]=stock[slot] with{Quantity=stock[slot].Quantity-1};
+        foreach(uint item in reserve.Local.Union(reserve.Home.Keys).Union(reserve.Outbound.Keys)){
+            var copies=Enumerable.Range(0,stock.Length).Where(i=>stock[i].Item==item && surveyed[i].Quantity>0).ToArray();
+            int home=reserve.HomeCount(item);
+            // Protect usable local copies before any stored fallback. The
+            // single bound copy already set aside above counts exactly once.
+            foreach(var i in copies.OrderBy(i=>stock[i].Holder>Chest).ThenByDescending(i=>stock[i].Bound)
+                .ThenByDescending(i=>stock[i].Holder==Chest).ThenBy(i=>stock[i].Quantity-surveyed[i].Quantity)){
+                if(home<=0 || stock[i].Holder>Chest && reserve.Home.GetValueOrDefault(item)==0)break;
+                int keep=Math.Min(home,surveyed[i].Quantity);
+                stock[i]=stock[i] with{Quantity=Math.Min(stock[i].Quantity,surveyed[i].Quantity-keep)};
+                home-=keep;
             }
             int left=reserve.Outbound.GetValueOrDefault(item);
-            foreach(var i in copies.OrderBy(i=>stock[i].Holder==Bags?0:stock[i].Holder==Chest?2:1)){
+            foreach(var i in copies.Where(i=>!stock[i].Bound).OrderBy(i=>stock[i].Holder==Bags?0:stock[i].Holder==Chest?2:1)){
                 if(left<=0)break;
                 int count=Math.Min(left,stock[i].Quantity);
                 stock[i]=stock[i] with{Quantity=stock[i].Quantity-count};
@@ -127,7 +137,8 @@ internal static class WorkshopFrames
     internal static FrameDemand[] Batch(WorkshopQueueSave q,IReadOnlyDictionary<uint,FrameRecipe> recipes,int limit)
     {
         var totals=new Dictionary<uint,int>();
-        foreach(var e in q.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity)).Skip(q.Completed).Take(limit)){
+        int count=Math.Min(limit,WorkshopPartPlan.GroupLength(q));
+        foreach(var e in q.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity)).Skip(q.Completed).Take(count)){
             if(!recipes.ContainsKey(e.ItemId))break;
             totals[e.ItemId]=totals.GetValueOrDefault(e.ItemId)+1;
         }
@@ -139,15 +150,32 @@ internal static class WorkshopFrames
     internal static void InsertBases(WorkshopQueueSave q,RetrievalEntry[] bases)
     {
         if(q.PendingCollection!=0 || q.ReadyToCollect!=0 || q.PendingDeposit!=0 || bases.Length==0 ||
-            bases.Any(e=>e.Quantity<=0 || e.ItemId==0))throw new InvalidOperationException("Finish the current project before inserting frame bases.");
+            bases.Any(e=>e.Quantity<=0 || e.ItemId==0) || bases.Sum(e=>(long)e.Quantity)>999)
+            throw new InvalidOperationException("Finish the current project and check frame quantities before inserting bases.");
         var assignments=WorkshopPartPlan.Assignments(q);
         var pending=q.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity))
             .Select((e,i)=>e with{Quantity=1,Purpose=assignments[i].Purpose}).Skip(q.Completed).ToList();
-        foreach(var e in bases)for(int i=0;i<e.Quantity;i++){
-            int at=pending.FindIndex(p=>p.ItemId==e.ItemId &&
-                p.Purpose is WorkshopPurpose.General or WorkshopPurpose.FrameOriginal);
-            if(at<0)break;
-            pending.RemoveAt(at);
+        var originals=new List<RetrievalEntry>();
+        int available=WorkshopPartPlan.GroupLength(q);
+        bool grouped=q.Items.Any(e=>!string.IsNullOrEmpty(e.WorkshopGroup));
+        if(grouped&&available==0)throw new InvalidOperationException("The current group has no projects left.");
+        string group=pending.FirstOrDefault()?.WorkshopGroup??"";
+        foreach(var e in bases){
+            if(grouped&&!string.IsNullOrEmpty(e.WorkshopGroup)&&e.WorkshopGroup!=group)
+                throw new InvalidOperationException("The frame original belongs to another workshop group.");
+            for(int i=0;i<e.Quantity;i++){
+                int at=pending.FindIndex(0,available,p=>p.ItemId==e.ItemId &&
+                    p.Purpose is WorkshopPurpose.General or WorkshopPurpose.FrameOriginal);
+                var source=at>=0&&grouped?pending[at]:e;
+                if(at>=0){pending.RemoveAt(at);available--;}
+                if(!grouped&&at<0)break;
+                if(!grouped)continue;
+                var moved=source with{Quantity=1,Purpose=WorkshopPurpose.FrameOriginal,WorkshopGroup=group};
+                if(originals.Count>0&&(originals[^1] with{Quantity=1})==moved)
+                    originals[^1]=originals[^1] with{Quantity=originals[^1].Quantity+1};
+                else originals.Add(moved);
+            }
+            if(!grouped)originals.Add(e with{Purpose=WorkshopPurpose.FrameOriginal});
         }
         var completed=new List<RetrievalEntry>();int left=q.Completed;
         foreach(var e in q.Items){
@@ -155,7 +183,7 @@ internal static class WorkshopFrames
             completed.Add(e with{Quantity=Math.Min(left,e.Quantity)});
             left-=completed[^1].Quantity;
         }
-        var items=completed.Concat(bases.Select(e=>e with{Purpose=WorkshopPurpose.FrameOriginal})).Concat(pending).ToArray();
+        var items=completed.Concat(originals).Concat(pending).ToArray();
         if(left!=0 || items.Sum(e=>e.Quantity)>999)throw new InvalidOperationException("There is no queue room for the required normal parts.");
         q.Items=items;
         q.FrameBases=bases.Sum(e=>e.Quantity);

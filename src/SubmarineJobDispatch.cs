@@ -69,7 +69,7 @@ public sealed partial class Plugin
     private static int JobPairMask(A.Request q)=>(1<<q.Gil.Slot)|(1<<q.Level.Slot);
     private FrameReserve JobReservations(string fc,ulong owner,Dictionary<uint,int>? hard=null)
     {
-        var reserve=FrameSpareReserve(fc,owner);
+        var reserve=FrameSpareReserve(fc,owner,dispatch:true);
         var counts=reserve.Outbound;
         // Only local weekly coverage is interchangeable. Orders, registrations,
         // crafting inputs and outstanding loans remain exact commitments.
@@ -80,12 +80,13 @@ public sealed partial class Plugin
         var queue=config.WorkshopQueues.FirstOrDefault(q=>q.Character==owner);
         if(queue!=null){
             var plan=WorkshopPartPlan.Read(queue,WeeklyItem);
+            bool remoteOnly=!queue.UpgradeBatches.Any(b=>b.Fits.Any(f=>f.Fc==fc));
             for(ushort id=1;id<=40;id++){
                 var item=WeeklyItem(id);
                 if(item==0)continue;
                 counts[item]=counts.GetValueOrDefault(item)+plan.Finished(item,WorkshopPurpose.FrameOriginal)+
                     plan.Finished(item,WorkshopPurpose.Upgrade);
-                if(hard!=null)hard[item]=hard.GetValueOrDefault(item)+plan.Finished(item,WorkshopPurpose.FrameOriginal);
+                if(hard!=null)hard[item]=hard.GetValueOrDefault(item)+plan.Finished(item,WorkshopPurpose.FrameOriginal)+(remoteOnly?plan.Finished(item,WorkshopPurpose.Upgrade):0);
             }
             foreach(var group in WeeklySparePlan.Changes(WeeklySparePlan.Latest(queue.UpgradeBatches))
                 .Select(WeeklyItem).GroupBy(id=>id))counts[group.Key]=Math.Max(counts.GetValueOrDefault(group.Key),group.Count());
@@ -171,6 +172,16 @@ public sealed partial class Plugin
                 op.ContentId==owner.ToString() && op.FcId==fc && op.FcMember!=false)
                 claims=WeeklySparePlan.LocalFittings(queue,fc,recipient,(preview??WorkshopShift(fc))
                     .Select(s=>(s.Boat.Slot,s.Boat.Registration,s.Parts)).ToArray());
+        }
+        if(config.AutoFitSubmarineUpgrades && deliveryRun.Length==0 && Handoff(fc) is {Weekly:true,ShareParts:true}
+            && L.Automatic(LevelPreference(fc)) && Player.IsLoaded && Player.ContentId==owner &&
+            FrameCompany().ToString()==fc && (preview!=null || OwnFleetWorkshop())){
+            var actual=(preview??WorkshopShift(fc)).Select(s=>s.Parts).ToArray();
+            if(actual.Length==4 && actual.All(SubmarineExchange.Valid)){
+                var due=WorkshopHomeStock.Reserve(actual,LevelPreference(fc));
+                claims??=new int[41];
+                for(int id=1;id<=40;id++)claims[id]=Math.Max(claims[id],due[id]);
+            }
         }
         Dictionary<uint,int>? hard=claims==null?null:new();
         int[]? protectedCounts=hard==null?null:new int[41];

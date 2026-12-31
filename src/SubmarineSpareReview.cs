@@ -11,9 +11,9 @@ public sealed partial class Plugin
 {
     private SpareReview? spareReview;
 
-    private void DrawSpareCheckButton(bool workshop)
+    private void DrawSpareCheckButton(bool workshop,bool requested=false)
     {
-        var clicked=workshop?ImGui.Button("Check weekly 2+2 spares…",new Vector2(-1,0)):
+        var clicked=workshop?requested:
             ImGui.SmallButton("Check weekly spares…");
         if(clicked){
             if(spareReview?.Work is not {IsCompleted:false} || spareReview.Owner!=Player.ContentId ||
@@ -78,7 +78,8 @@ public sealed partial class Plugin
         ImGui.TextWrapped($"{rows.Length} FCs · {rows.Count(r=>r.Input.Settings.Weekly)} weekly · "+
             $"{rows.Count(r=>r.Verified && r.Need.Length>0)} confirmed short · "+
             $"{rows.Count(r=>!r.Verified && r.Need.Length>0)} estimated short · {rows.Count(r=>r.CheckStock)} stock checks");
-        ImGui.TextWrapped("One spare per changed component per FC. A ready pair can share while the rest level.");
+        ImGui.TextDisabled("One spare per changed component per FC  (?)");
+        WorkshopInfoHover("A ready pair can share components while the other submarines level.");
         if(ImGui.Checkbox($"Preview all four at R{P.Start}+",ref review.AtRank)){review.Refresh=true;return;}
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Project lower ranks with today's parts and unlocks. FCs without an active pair already show this estimate.");
         if(rows.Any(r=>r.Input.OldTabs!=0) || review.RecentChest){

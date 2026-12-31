@@ -93,7 +93,7 @@ public sealed partial class Plugin
   windowStatus=bidTravelMessage.Length>0?bidTravelMessage:bidMessage;
   DrawGoSeeHomeStop();
   if(bidDirty){bidShown=BidSearch.Sort(bidPlots.Where(p=>bidFilters.Matches(p,now)&&(!bidLocationFavoritesOnly||IsFavouriteLocation(p.District,p.Ward,p.Plot))&&(!bidFavoritesOnly||bidFavoriteKeys.Contains(p.Key))),bidSort,bidDescending);bidDirty=false;}
-  ImGui.TextDisabled($"{bidShown.Length} matching plots · Hover paired bids for entry numbers. Reports can be outdated; confirm at the placard.");
+  ImGui.TextWrapped($"{bidShown.Length} matching plots · Reports may be outdated. Confirm at the placard.");
   if(ImGui.BeginTable("BidPlots", 12, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.ScrollY | ImGuiTableFlags.ScrollX | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH, new Vector2(0,0))){
    string[] headers=["District","Ward","Plot","Size","Price","Entries","Lottery Phase","Allowed Tenants","Last Updated","First Seen","Paired bids","Visit"];
    for(var i=0;i<headers.Length;i++)ImGui.TableSetupColumn(headers[i]);
@@ -104,6 +104,7 @@ public sealed partial class Plugin
     ImGui.TableNextColumn();ImGui.PushID(i);
     if(i is >=3 and <=6 or 8 or 9){if(ImGui.SmallButton(headers[i]+(bidSort==i?(bidDescending?" ▼":" ▲"):" ↕"))){(bidSort,bidDescending)=BidSearch.NextSort(bidSort,bidDescending,i);bidDirty=true;}}
     else ImGui.TextUnformatted(headers[i]);
+    if(i==10)WorkshopInfoHover("Hover over a paired bid to see its entry numbers.");
     switch(i){
      case 0:DrawBidColumnFilter(headers[i],bidFilters.Districts,BidSearch.HousingLotteryDistricts);break;
      case 1:DrawBidColumnFilter(headers[i],bidFilters.Wards,BidNumbers,1);break;

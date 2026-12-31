@@ -119,15 +119,15 @@ public sealed partial class Plugin
                 if(ImGui.Selectable("CSUW · balanced",set?.SequenceEqual(L.Balanced())==true))SetLevelKit(fc,L.Balanced());
                 ImGui.EndCombo();
             }
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("Keep moves the leveling set with its job, including modified parts reused from a workshop refit. A chosen kit also checks bags and eligible FC chest tabs. Gil orders and saved refits stay saved. Capped subs leave the leveling pair.");
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Keep moves leveling sets with their jobs, including modified parts from a refit.\nTemporary spares let the pairs exchange leveling and gil sets at each shift.\nGil orders and saved refits stay saved. Capped submarines leave the leveling pair.");
             if(L.Automatic(set)){
                 DrawGilPriority(fc);
                 DrawJobComparison(fc,crew);
             }
             else if(set!=null){
-                ImGui.TextWrapped(set.Length==0?"Keep equipped parts while leveling. On a shift, trade leveling and gil sets using temporary spares.":
-                    P.Code(set)+" follows the leveling jobs. "+(config.AutoFitSubmarineUpgrades?
-                    "Checks complete sets in bags"+(config.RestockSubmarinesFromChest?" and the FC chest.":"."):
+                ImGui.TextWrapped(set.Length==0?"Equipped leveling sets · swaps need temporary spares":
+                    P.Code(set)+" · "+(config.AutoFitSubmarineUpgrades?
+                    "Checks for full sets in bags"+(config.RestockSubmarinesFromChest?" and accessible FC tabs":""):
                     "Enable auto-fit for loose parts."));
             }
             if(!ImGui.TreeNode("Leveling upgrades · normal parts"))return;
@@ -180,8 +180,9 @@ public sealed partial class Plugin
                     var fitSummary=other.Build.Changes==0?"equipped":other.Build.Changes+(other.Build.Changes==1?" change":" changes");
                     ImGui.TextWrapped($"{P.Code(other.Build.Parts)} · {other.Daily:N0} XP/day · {other.Daily/best.Daily:P1} of best · {fitSummary}");
                 }
-                ImGui.TextWrapped("Up to five recorded stops. Unlocks and fuel can change the actual route. Selecting this set keeps it until you change it.");
+                ImGui.TextWrapped("Up to 5 stops · subject to unlocks and fuel");
                 if(ImGui.SmallButton("Use "+P.Code(kit)+" for both levelers"))SetLevelKit(fc,kit);
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Both leveling jobs will use this set until you change it.");
                 ImGui.SameLine();
                 if(ImGui.SmallButton("Review parts"))ReviewLevelParts(crew,kit);
             }finally{ImGui.TreePop();}

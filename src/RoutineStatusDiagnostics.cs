@@ -54,7 +54,8 @@ public sealed partial class Plugin
         visits=VisitHistory.Summary(config.VisitTimings??[],DateTimeOffset.UtcNow.ToUnixTimeSeconds())};
     private void DrawRoutineStatusHistory()
     {
-        ImGui.TextWrapped("Recent activity reasons remain here after the loading icon disappears. Included in diagnostic exports. Missing causes are shown explicitly; they are not guessed.");
+        ImGui.TextDisabled("Recent activity  (?)");
+        WorkshopInfoHover("The history stays here after the loading icon closes. Diagnostic exports include these entries and mark missing reasons.");
         var entries=routineStatusHistory.Entries;
         if(entries.Length==0){ImGui.TextDisabled("No activity recorded this session.");return;}
         if(ImGui.BeginChild("RoutineStatusHistory",new System.Numerics.Vector2(0,260),true)){

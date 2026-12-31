@@ -103,6 +103,7 @@ public sealed partial class Plugin
         var limit=live!=null?1:Math.Max(1,FrameBags().Count(s=>s.Item==0)-1);
         if(workshopBatchThrough is {} end)limit=Math.Min(limit,Math.Max(1,end-q.Completed));
         var batch=WorkshopFrames.Batch(q,recipes,limit);
+        if(batch.Length==0)throw new InvalidOperationException("The current frame group changed. Review the next project.");
         if(batch.All(d=>RetrievalHeld(d.Recipe.Frame)>=d.Quantity)){
             framesPreparedThrough=q.Completed+batch.Sum(d=>d.Quantity);return false;
         }

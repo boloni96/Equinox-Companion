@@ -375,8 +375,9 @@ public sealed partial class Plugin
             SameLineIfFits(ImGui.GetFontSize()*12);
             ImGui.TextDisabled("Read "+applied.LocalDateTime.ToString("g"));
         }
+        SameLineIfFits(32);
+        WorkshopInfoHint("Log in on each character and open missing FC tabs to update them. Hover over a location to see when each page was read.");
         if(report.Stock.Partial)ImGui.TextWrapped("The shared inventory is incomplete. Some locations may be missing.");
-        ImGui.TextWrapped("Log into each character and open missing FC tabs to update them. Hover a location for page times.");
         if(ImGui.TreeNode("How totals work")){
             ImGui.TextWrapped("Coverage follows the location filters. Item search and item type only affect the stock tables. Crystals are separate from numbered pages.");
             ImGui.TextWrapped("Only verified bag gains and tracked Companion chest transfers count. Old untracked stacks and unrelated purchases are excluded. A manual move or an unobserved sale and replacement can make counts incomplete. Mixed stacks show only the traceable portion.");

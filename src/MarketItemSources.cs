@@ -177,7 +177,9 @@ public sealed partial class Plugin
         {
             if(marketSources.TryGetValue(id, out var source))
                 foreach(var detail in source.Details) ImGui.TextWrapped(detail);
-            ImGui.TextWrapped("Sources use local game data. Hidden nodes, monster drops, rewards and some exchanges may be missing. Availability can depend on unlocks.");
+            ImGui.TextDisabled("Some sources may be missing.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("The local game index can omit hidden nodes, monster drops, rewards and some exchanges. Availability also depends on unlocks.");
             if(Pi.InstalledPlugins.Any(p => p.IsLoaded && p.InternalName == "ItemVendorLocation"))
             {
                 if(ImGui.Button("Show vendor locations"))

@@ -136,7 +136,9 @@ public sealed partial class Plugin
                     ImGui.EndDisabled();ImGui.SameLine();ImGui.TextUnformatted(setup.Name);ImGui.PopID();
                 }
             }
-            ImGui.TextWrapped("Saved per character, including categories, specific items, linked plan IDs and Use assignments. Linked plans keep following their current item lists.");
+            ImGui.TextWrapped("Saved per character · linked plans follow their current item lists");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Each setup saves categories, specific items, linked plan IDs and the Use assignments setting.");
             ImGui.TreePop();
         }
         if(assignmentSetupNotice.Length>0)ImGui.TextWrapped(assignmentSetupNotice);

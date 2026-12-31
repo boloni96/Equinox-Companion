@@ -28,7 +28,9 @@ public sealed partial class Plugin
     private void DrawGardenBatchMapping(SharedGardenPlan plan)
     {
         if(!ImGui.CollapsingHeader("Batch mapping · left to right"))return;
-        ImGui.TextWrapped((plan.Capacity==3?"Batch 1 = left · Batch 2 = middle · Batch 3 = right.":plan.Capacity==2?"Batch 1 = left · Batch 2 = right.":"This house has one batch.")+" Crops, timers, plans and history stay with their physical patch.");
+        ImGui.TextWrapped(plan.Capacity==3?"Batch 1 = left · 2 = middle · 3 = right":plan.Capacity==2?"Batch 1 = left · 2 = right":"This house has one batch.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Crops, timers, plans and history stay with their physical patch when you change the batch number.");
         var visitor=GardenBedSyncSession.IsVisitor(config.SharedRoster,Player.CharacterName,WorldName(Player.HomeWorld.RowId)??"",plan.HouseId);
         if(visitor){
             if(ImGui.Button("Reset batch mapping / resync")){
@@ -61,7 +63,9 @@ public sealed partial class Plugin
         ImGui.SetNextItemOpen(false,ImGuiCond.Once);
         if(!ImGui.CollapsingHeader("Saved plans###saved-garden-plans"))return;
         if(config.SharedRoster?.ProtocolVersion<12){ImGui.TextWrapped("Upload Journal V7.11.51 and refresh to sync favourites.");return;}
-        ImGui.TextWrapped("Apply a favourite, then use the garden centre → Auto plant saved plan. The saved seed, soil and planting order are used; existing crops stay recorded.");
+        ImGui.TextWrapped("Apply a favourite, then choose Auto plant saved plan in the garden centre.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Planting follows the saved seed, soil and bed order. Existing crops stay recorded.");
         var favourites=config.SharedRoster?.GardenFavourites??[];
         if(favourites.Length==0)ImGui.TextWrapped("Favourite crops and recipes on the website. They appear here after the Journal syncs.");
         foreach(var group in favourites.GroupBy(f=>f.PersonId))

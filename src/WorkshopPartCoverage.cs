@@ -64,6 +64,7 @@ public sealed partial class Plugin
         var pages=RecordedSparePages();
         var plan=WorkshopPartPlan.Read(queue,WeeklyItem);
         var inactive=WorkshopPartPlan.InactiveReservations(config.SavedWorkshopQueues,queue.Character,WeeklyItem);
+        var home=WorkshopHomeReserve(local);
         var outbound=new int[41];
         if(WorkshopPolicy.Next(queue)!=null && queue.UpgradeBatches.Length!=0){
             var prior=W.Latest(queue.UpgradeBatches).Where(f=>f.Fc!=local && X.Valid(f.Fitted) && X.Valid(f.Target)).ToArray();
@@ -103,7 +104,7 @@ public sealed partial class Plugin
                     pool.ReservedLocal[id]=Math.Min(reserved,pool.Chest[id]+pool.Bags[id]);
                     // The queue budget separately protects outstanding destinations.
                     // For the picker, reserve them here without borrowing member bags.
-                    int pledged=Math.Min(outbound[id],Math.Max(0,pool.Chest[id]+pool.Bags[id]-reserved));
+                    int pledged=Math.Min(outbound[id],Math.Max(0,pool.Chest[id]+pool.Bags[id]-reserved-home.GetValueOrDefault(item)));
                     reserved+=pledged;
                 }
                 int used=Math.Min(pool.Chest[id],reserved);
@@ -186,6 +187,15 @@ public sealed partial class Plugin
         List<uint> desired,List<string> lines,Dictionary<uint,int> stock)
     {
         bool mixed=partPreset==PartGoal.Mixed;
+        var local=FrameCompany().ToString();
+        var home=WorkshopHomeReserve(local);
+        var bound=RetrievalBagTotals(quality:RetrievalQuality.Any,tradeFilter:3);
+        var recorded=RecordedSparePages();
+        foreach(var page in Enumerable.Range(0,5)){
+            var (_,rows)=recorded.Latest($"fc:{local}:{20000+page}");
+            foreach(var r in rows??[])if(r.Bound==true && fleetPartItems.Value.ContainsKey(r.ItemId))
+                bound[r.ItemId]=bound.GetValueOrDefault(r.ItemId)+r.Quantity;
+        }
         foreach(var group in all.GroupBy(s=>s.Row.Fc)){
             var pool=upgradeCompanyStock[group.Key];
             var selected=fits.Where(f=>f.Fc==group.Key).ToArray();
@@ -197,9 +207,12 @@ public sealed partial class Plugin
                 if(coveredShips.TryGetValue(s.Key,out var claim))locks.Add(claim);
             var free=Supply.Remaining(pool.Bags,pool.Chest,pool.Members,locks);
             if(pool.Local)for(ushort id=1;id<=40;id++){
-                int held=free.Reserved[id]+pool.ReservedLocal[id];
-                if(held==0)continue;
                 var item=WeeklyItem(id);
+                int held=free.Reserved[id]+pool.ReservedLocal[id];
+                int applying=selected.Length==0?0:W.DeliveryChanges(selected,mixed).Count(i=>i==id);
+                int retain=Math.Max(0,Math.Max(home.GetValueOrDefault(item),bound.GetValueOrDefault(item))-applying);
+                held=Math.Max(held,retain);
+                if(held==0)continue;
                 stock[item]=Math.Max(0,stock.GetValueOrDefault(item)-held);
             }
             if(selected.Length==0)continue;

@@ -11,7 +11,11 @@ public sealed partial class Plugin
         ImGui.TextDisabled($"{rows.Length} sales · {totals.Net:N0} gil confirmed net");
         MarketHelp(marketSharedStatus+"\n"+marketHistoryStatus+"\nThe game supplies up to 20 recent entries per retainer; previously recorded sales stay saved. Net is revenue after fees, not profit. Imported/inferred records without confirmed net are excluded from this total.");
         if(rows.Length==0){ImGui.TextDisabled("No sales match these filters.");return;}
-        if(totals.Inferred)ImGui.TextDisabled("Gold gross values: last observed listing price · hover for evidence");
+        if(totals.Inferred){
+            ImGui.TextDisabled("Gold gross values are estimates.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Estimates use the last observed listing price. Hover a gross value for the evidence behind that sale.");
+        }
         MarketPaging(rows.Length);
         if(!BeginMarketRecords("marketSales",5))return;
         ImGui.TableSetupColumn("Item");

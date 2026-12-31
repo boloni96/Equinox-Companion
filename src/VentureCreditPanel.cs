@@ -159,7 +159,9 @@ public sealed partial class Plugin
                 if(b.Manual)b=b with{
                     Percent=CreditField("Gear delivered per 100 Quick returns",b.Percent,0,100),
                     ItemLevel=CreditField("Average item level (NQ)",b.ItemLevel,0,2000)};
-                ImGui.TextWrapped("These settings only model a scenario. Additional retainers assume the same results and FC. Assignments stay unchanged.");
+                ImGui.TextWrapped("Forecast only · assignments stay unchanged");
+                SameLineIfFits(32);
+                WorkshopInfoHint("The forecast assumes additional retainers belong to the same FC and achieve the same results.");
                 ImGui.TreePop();
             }
             if(b!=saved){book.Budgets[fc]=b;ventureDirty=true;}

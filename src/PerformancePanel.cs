@@ -45,11 +45,10 @@ public sealed partial class Plugin
             }
             ImGui.EndTable();
         }
-        ImGui.TextWrapped("Exports include these timings and up to 256 slow-stage samples from the last 10 minutes, with activity context. No recording needs to be started.");
         ImGui.BeginDisabled(DiagnosticExportBusy);
         if(ImGui.SmallButton("Export performance report"))ExportPerformanceReport();
         ImGui.EndDisabled();
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("Timings and activity only. Use Export diagnostics above for full plans and logs.");
+        WorkshopInfoHover("Includes timings and up to 256 slow samples from the last 10 minutes. For plans and logs, use Export diagnostics.");
         DrawDiagnosticReportResult("performance");
         ImGui.TextDisabled(configurationDirty||configurationWriter.Busy?"Local save pending…":"Local save complete.");
         if(configurationError.Length>0)ImGui.TextWrapped(configurationError);

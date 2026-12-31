@@ -19,17 +19,21 @@ public sealed partial class Plugin
     private void DrawQuestChainOptions(){
         ImGui.BeginDisabled(questChainActive);
         if(ImGui.Checkbox("Quest leveling",ref questLeveling)){config.QuestLeveling=questLeveling;SaveConfiguration();}
+        SameLineIfFits(32);
+        WorkshopInfoHint("Find supported XP quests, including ones you have yet to accept. Companion checks your job, level and prerequisites.");
         if(questLeveling){
             DrawLevelingGoal();
             if(ImGui.Checkbox("Include MSQ",ref questLevelingIncludeMsq)){config.QuestLevelingIncludeMsq=questLevelingIncludeMsq;SaveConfiguration();}
-            ImGui.TextWrapped("Finds supported XP quests, including ones not accepted yet. Checks current job, level and prerequisites. Combat, duties, leves and unverified special requirements stay manual.");
+            ImGui.TextWrapped("Combat, duties, leves and unverified requirements stay manual.");
         }
         ImGui.BeginDisabled(questLeveling);
         ImGui.Checkbox("Continue quest line",ref questContinueLine);
         ImGui.Checkbox("Then do other accepted quests",ref questNextAccepted);
         ImGui.EndDisabled();
         ImGui.EndDisabled();
-        ImGui.TextDisabled("Duty / solo-duty routes stay pending. No AutoDuty required.");
+        ImGui.TextDisabled("Duty and solo-duty routes stay pending.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("You can leave these quests pending without installing AutoDuty.");
         ImGui.BeginDisabled(nativeEventActive||questChainActive||eventAccountActive||independentQuestId!=0);
         if(ImGui.Button(questLeveling?"Start recommended quest leveling":"Work on accepted quests")){
             ResetDeferredCharacter();questChainVisited.Clear();var id=NextAcceptedQuest();

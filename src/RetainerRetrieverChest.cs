@@ -429,7 +429,11 @@ public sealed partial class Plugin
         if(chestRunning){ImGui.SameLine();if(ImGui.Button("Stop"))StopChest("Stopped by you. An already-sent transfer may still complete.");}
         ImGui.BeginChild("ChestStatus",new(0,Math.Max(60,ImGui.GetContentRegionAvail().Y-8)),false);
         DrawChestTransferStatus();if(retrievalError.Length>0)ImGui.TextWrapped(retrievalError);
-        if(chestCrystals)ImGui.TextWrapped("No saved plan needed. Select shards, crystals or clusters and an element above. FC permissions and storage caps still apply.");
+        if(chestCrystals){
+            ImGui.TextWrapped("FC permissions and storage caps apply.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Choose shards, crystals or clusters and an element above. No saved plan is needed.");
+        }
         ImGui.EndChild();
     }
 }

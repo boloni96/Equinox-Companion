@@ -67,9 +67,8 @@ public sealed partial class Plugin
     }
     private void DrawQuickLootCurrent()
     {
-        ImGui.TextWrapped("One-time buttons apply your rules to loot currently available. Later drops are not added to that one-time queue.");
         foreach(var r in new[]{QuickLootRoll.Need,QuickLootRoll.Greed,QuickLootRoll.Pass})
-        {if(ImGui.Button(r+" current loot"))QueueQuickLoot(r);ImGui.SameLine();}
+        {if(ImGui.Button(r+" current loot"))QueueQuickLoot(r);WorkshopInfoHover("Apply the current rules to this loot only. Later drops stay out of this roll.");ImGui.SameLine();}
         if(ImGui.Button("Stop")){CurrentQuickLoot.Automatic=false;StopQuickLoot("Rolling stopped.");quickLootUiChanged=true;}
         RefreshQuickLootPreview();
         if(quickLootPreviewOffers.Count==0)ImGui.TextWrapped("No eligible loot is waiting for a roll.");
@@ -187,7 +186,8 @@ public sealed partial class Plugin
         QCheck("Chat results",s.Chat,v=>s.Chat=v);QCheck("Normal toasts",s.NormalToast,v=>s.NormalToast=v);
         QCheck("Quest toasts",s.QuestToast,v=>s.QuestToast=v);QCheck("Error toasts",s.ErrorToast,v=>s.ErrorToast=v);
         QCheck("Record decision reasons in history",s.Diagnostics,v=>s.Diagnostics=v);
-        ImGui.TextWrapped("Test a notification without rolling or changing your settings:");
+        ImGui.TextDisabled("Notification tests  (?)");
+        WorkshopInfoHover("Preview a message without rolling or changing your settings.");
         if(ImGui.Button("Test normal toast"))QuickLootToasts.ShowNormal("QuickLoot · Normal notification test");
         if(ImGui.Button("Test quest toast"))QuickLootToasts.ShowQuest("QuickLoot · Quest notification test");
         if(ImGui.Button("Test error toast"))QuickLootToasts.ShowError("QuickLoot · Error notification test");

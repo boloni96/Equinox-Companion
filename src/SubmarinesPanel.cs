@@ -150,13 +150,15 @@ public sealed partial class Plugin
                 config.AutoUpgradeSharkBridge=upgrade;SaveConfiguration();
             }
             if(ImGui.IsItemHovered())ImGui.SetTooltip("With auto-registration on and no spare Shark bridge, install a carried Unkiu bridge on a returned, compatible rank 15+ all-Shark sub. Use the recovered bridge on the new vessel.");
-            ImGui.TextWrapped("Reserve reminders for recorded fleets");
-            ImGui.TextWrapped("Automatic repair estimates · learned per submarine, build and route");
-            if (ImGui.IsItemHovered()) ImGui.SetTooltip("Companion measures each part over the last 8 usable voyages on this client.\nWhile learning, the forecast allows one repair per unmeasured part per voyage.\nHover over Est. voyages for the planned routes. Actual repairs still wait for a broken part.");
+            ImGui.TextUnformatted("Reserve reminders");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Repair estimates use the last 8 usable voyages on this client for each submarine, build and route.\nThe forecast allows one repair per unmeasured part per voyage. Actual repairs wait for a broken part.\nHover over Est. voyages to see the planned routes.");
             DrawCommittedInteger("Ceruleum reserve",config.SubmarineFuelReserve,1,100000,v=>config.SubmarineFuelReserve=v);
             DrawCommittedInteger("Repair-kit reserve",config.SubmarineRepairReserve,1,100000,v=>config.SubmarineRepairReserve=v);
             DrawCommittedInteger("Free inventory slots reserve",config.SubmarineSpaceReserve,1,140,v=>config.SubmarineSpaceReserve=v);
-            ImGui.TextWrapped("Blue: voyage underway. Green: voyage complete. Yellow: dispatch or registration. Orange: repairs or low supplies. Grey: no fleet evidence.");
+            ImGui.TextDisabled("Fleet colors");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Blue · voyage underway\nGreen · voyage complete\nYellow · dispatch or registration\nOrange · repairs or low supplies\nGrey · no fleet evidence");
             ImGui.EndPopup();
         }
         if(!config.RestockSubmarinesFromChest)

@@ -93,6 +93,11 @@
 <ItemGroup><Compile Include="../src/ExpertDeliveryScan.cs" /></ItemGroup>
 <ItemGroup>
   <Compile Include="../src/WorkshopUpgradeSupply.cs" />
+  <Compile Include="../src/WorkshopGroupedPlan.cs" />
+  <Compile Include="../src/WorkshopHomeStock.cs" />
+  <Compile Include="../src/WorkshopSplitPolicy.cs" />
+  <Compile Include="../src/WorkshopCapacityPolicy.cs" />
+  <Compile Include="../src/WorkshopDeliveryBoundary.cs" />
   <Compile Include="../src/SubmarineKitSelection.cs" />
 </ItemGroup>
 </Project>

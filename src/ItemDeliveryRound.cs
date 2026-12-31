@@ -335,8 +335,9 @@ public sealed partial class Plugin
         if (recipients.Concat(returning).Any(c => SharedCharacterGrouping.Group(c) is not ("Regulars" or "Floaters")))
             DrawRoundItemPicker("Other characters",ref otherSupplies);
         ImGui.Checkbox("Top up to these bag quantities",ref roundTopUp);
+        WorkshopInfoHover("With top-up enabled, stocked recipients are skipped. Otherwise the carrier sends up to each amount. Both modes skip unavailable items and empty stops.");
         ImGui.Checkbox("Skip floaters without FC estate teleport",ref roundCheckEstate);
-        ImGui.TextWrapped(roundTopUp?"Top up in route order with available stock. Skip stocked recipients and empty stops.":"Send up to each amount in route order. Skip unavailable items and empty stops.");
+        ImGui.TextWrapped(roundTopUp?"Top up in route order with available stock.":"Send up to each amount in route order.");
         var targets = recipients.Where(c => roundRecipients.Contains(c.Id)).ToArray();
         if(targets.Length<roundRecipients.Count)ImGui.TextWrapped($"{roundRecipients.Count-targets.Length} selected recipients are unavailable on the receiving account.");
         try{

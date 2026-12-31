@@ -101,7 +101,9 @@ public sealed partial class Plugin
  private void DrawBidFavorites(bool expanded=false){
   if(!expanded&&!ImGui.CollapsingHeader($"Saved plots · {config.BidFavorites.Count} plots###BidFavorites"))return;
   EnsureBidWorlds();
-  ImGui.TextWrapped("Shared houses to revisit — available or occupied. Notes are shared with your paired Journal and Companion.");
+  ImGui.TextWrapped("Saved addresses and notes are shared with your paired Journal and Companion.");
+  SameLineIfFits(32);
+  WorkshopInfoHint("Save both available and occupied houses here to revisit them later.");
   if(ImGui.SmallButton("Add house address"))EditSavedPlot();
   ImGui.SameLine();
   var a=currentAddress;

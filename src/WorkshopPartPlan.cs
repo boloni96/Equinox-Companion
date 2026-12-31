@@ -69,6 +69,26 @@ internal sealed class WorkshopPartPlan
         return parts;
     }
 
+    // Count copies, not compressed rows. Never jump over an intervening
+    // group, even if a later block happens to have the same label.
+    internal static int GroupLength(WorkshopQueueSave queue)=>GroupLength(queue.Items,queue.Completed);
+    internal static int GroupLength(RetrievalEntry[] entries,int completed)
+    {
+        completed=Math.Max(0,completed);
+        int left=0;
+        string? group=null;
+        foreach(var entry in entries)
+        {
+            if(completed>=entry.Quantity){completed-=entry.Quantity;continue;}
+            string label=entry.WorkshopGroup??"";
+            group??=label;
+            if(label!=group)break;
+            left+=entry.Quantity-completed;
+            completed=0;
+        }
+        return left;
+    }
+
     // Only the unfinished suffix is movable. Keep recipe metadata and
     // materialize old batch receipts before separating any merged copies.
     internal static bool Schedule(WorkshopQueueSave queue,Func<ushort,uint> item)
@@ -76,13 +96,24 @@ internal sealed class WorkshopPartPlan
         if(queue.PendingDeposit!=0 || queue.PendingCollection!=0 || queue.ReadyToCollect!=0 ||
             queue.FrameBases!=0 || queue.Completed<0 || queue.Items.Length==0)return false;
         var parts=Assignments(queue);
-        if(!parts.Skip(queue.Completed).Any(p=>p.Purpose==Use.Registration))return false;
+        if(!parts.Skip(queue.Completed).Any(p=>p.Purpose==Use.Registration)&&
+            !queue.Items.Any(e=>!string.IsNullOrEmpty(e.WorkshopGroup)))return false;
         var modified=Enumerable.Range(21,20).Select(i=>item((ushort)i)).Where(i=>i!=0).ToHashSet();
         var copies=queue.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity))
             .Select((e,i)=>e with{Quantity=1,Purpose=parts[i].Purpose}).ToArray();
         int Stage(RetrievalEntry e)=>e.Purpose==Use.Registration?0:
             queue.AutoFrames && modified.Contains(e.ItemId)?2:1;
-        var ordered=copies.Take(queue.Completed).Concat(copies.Skip(queue.Completed).OrderBy(Stage)).ToArray();
+        // Keep the selected outer order. Within each block, originals still
+        // precede the modified projects that consume their frames.
+        var ordered=copies.ToArray();
+        for(int start=queue.Completed;start<copies.Length;){
+            int end=start+1;
+            while(end<copies.Length&&copies[end].WorkshopGroup==copies[start].WorkshopGroup)end++;
+            var block=copies[start..end];
+            if(!string.IsNullOrEmpty(block[0].WorkshopGroup)||block.Any(e=>e.Purpose==Use.Registration))
+                block.OrderBy(Stage).ToArray().CopyTo(ordered,start);
+            start=end;
+        }
         if(ordered.SequenceEqual(copies))return false;
         var rows=new List<RetrievalEntry>();
         foreach(var entry in ordered){

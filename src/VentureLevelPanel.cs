@@ -59,8 +59,9 @@ public sealed partial class Plugin
                 skipped.Add($"{c.Name} · {blocked} waiting for "+string.Join(", ",classes.Select(VentureJob))+" Lv 10");
             }
             int trainees=ready.Count(item=>item.Choice==VentureQuickChoice.Train);
-            ImGui.TextColored(SupplyBlue,$"{trainees} level first · {ready.Count-trainees} Quick next · {capped+checks+held+noClass} skipped");
-            ImGui.TextWrapped("Checked retainers below level 10 will train first. Active trips and skipped assignments stay unchanged.");
+            ImGui.TextColored(SupplyBlue,$"{trainees} train to Lv 10 · {ready.Count-trainees} Quick next · {capped+checks+held+noClass} skipped");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Checked retainers below level 10 train before Quick Exploration. Active trips and skipped assignments stay unchanged.");
             if(capped>0 && ImGui.TreeNode($"{capped} need a higher level on their owner###owner-cap"))
             {
                 foreach(var line in skipped)ImGui.TextWrapped(line);

@@ -34,8 +34,9 @@ public sealed partial class Plugin
             deliveryHeartbeat = default;
             SaveConfiguration();
         }
+        WorkshopInfoHover("If Player Search or approval fails, delivery uses its usual route.");
         if (!enabled) return;
-        ImGui.TextWrapped("Enable on both clients. Only the two characters in the current handoff can be added. If Player Search or approval fails, delivery uses its usual route.");
+        ImGui.TextWrapped("Enable on both clients. Only current handoff partners can be added.");
         if (deliveryFriendSession == deliveryRun && deliveryRun.Length > 0 && deliveryFriendMessage.Length > 0)
             ImGui.TextWrapped(deliveryFriendMessage);
     }

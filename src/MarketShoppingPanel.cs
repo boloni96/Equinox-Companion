@@ -194,11 +194,12 @@ public sealed partial class Plugin
         ImGui.SetNextWindowSize(new Vector2(580, 390), ImGuiCond.FirstUseEver);
         if(ImGui.BeginPopupModal("Import shopping list", ImGuiWindowFlags.AlwaysAutoResize))
         {
-            ImGui.TextWrapped("Artisan: Export Remaining Ingredients as Plain Text. Paste the list below, then import.");
+            ImGui.TextWrapped("Paste an Artisan list to create a new shopping list.");
             if(ImGui.Button("Paste clipboard")) marketImportText = ImGui.GetClipboardText() ?? "";
+            SameLineIfFits(32);
+            WorkshopInfoHint("In Artisan, choose Export Remaining Ingredients as Plain Text. For example, paste 3x Ashen Alumen on its own line. Import combines repeated item names.");
             ImGui.InputTextMultiline("##ArtisanList", ref marketImportText, 20001, new Vector2(550, 190));
-            ImGui.TextDisabled("Example: 3x Ashen Alumen · one item per line. Up to 100 items.");
-            ImGui.TextWrapped("Import creates a new list. Repeated item names within it are combined.");
+            ImGui.TextDisabled("One item per line · up to 100 items");
             if(marketImportError.Length > 0) ImGui.TextWrapped(marketImportError);
             if(ImGui.Button("Import list"))
             {
@@ -333,7 +334,9 @@ public sealed partial class Plugin
                     if(entry.Request.Quantity > 0 && entry.Result is {} result)
                     {
                         if(result.FailedRegions.Length > 0) ImGui.TextWrapped("Unavailable / possibly older: " + string.Join(", ", result.FailedRegions));
-                        ImGui.TextDisabled("Stock shown is limited to the returned 100 listings per queried region/world.");
+                        ImGui.TextDisabled("Up to 100 listings per region or world.");
+                        SameLineIfFits(32);
+                        WorkshopInfoHint("Stock totals reflect the listings returned by each search. A large market may have more available.");
                         DrawMarketShoppingPlans(entry);
                         if(ImGui.TreeNode("All returned listings")) { DrawMarketListings(result.Listings, entry.Request.Name, "ShoppingListings", entry.AllOrder, 240); ImGui.TreePop(); }
                     }

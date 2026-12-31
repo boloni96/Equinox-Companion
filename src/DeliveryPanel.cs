@@ -60,6 +60,8 @@ public sealed partial class Plugin
             if(peer.ReceivedAt is {} at)ImGui.TextUnformatted($"Last receipt: {DisplayTime.Local(at)} · through #{peer.ReceivedCursor}");
         }
         if(deliveryCheckedAt is {} checkedAt)ImGui.TextUnformatted("Status checked: "+DisplayTime.Local(checkedAt));
-        ImGui.TextUnformatted("Plugin IDs identify installations, not Persons. A receipt confirms the roster was accepted by that plugin; it does not confirm every record matched a character.");
+        ImGui.TextWrapped("Receipts confirm roster delivery only.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Each plugin ID identifies an installation. A receipt confirms that installation accepted the roster. Individual records can still be unmatched.");
     }
 }

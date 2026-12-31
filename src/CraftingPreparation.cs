@@ -123,6 +123,11 @@ public sealed class WorkshopBatchCheckpoint
     public bool Automatic {get;set;}
     public bool Quick {get;set;}
     public bool VerifyFrames {get;set;}
+    public bool SplitRun {get;set;}
+    public bool SplitPreparation {get;set;}
+    public bool SplitStopAfter {get;set;}
+    public int SplitWaveLimit {get;set;}=int.MaxValue;
+    public int SplitTurnLimit {get;set;}=int.MaxValue;
     public int Quality {get;set;}
     public int Reserve {get;set;}
     public RetrievalEntry[] Items {get;set;}=[];
@@ -193,6 +198,7 @@ internal sealed class WorkshopJourney(WorkshopQueueSave queue, uint world, ulong
 {
     internal WorkshopQueueSave Queue { get; } = queue;
     internal int BatchCount { get; } = batchCount;
+    internal bool SplitReturn { get; init; }
     private readonly ulong characterId = queue.Character, companyId = company;
     private readonly uint worldId = world;
     private readonly RetrievalEntry[] items = queue.Items;
@@ -384,11 +390,11 @@ internal static class WorkshopPolicy
         if(Next(queue)?.ItemId==item)return true;
         if(queue.PendingCollection!=0||queue.ReadyToCollect!=0)return false;
         var expanded=queue.Items.SelectMany(e=>Enumerable.Repeat(e with{Quantity=1},e.Quantity)).ToList();
-        var index=expanded.FindIndex(Math.Clamp(queue.Completed,0,expanded.Count),e=>e.ItemId==item);
+        var index=expanded.FindIndex(Math.Clamp(queue.Completed,0,expanded.Count),WorkshopPartPlan.GroupLength(queue),e=>e.ItemId==item);
         if(index<0)return false;
         var active=expanded[index];expanded.RemoveAt(index);expanded.Insert(queue.Completed,active);
         var packed=new List<RetrievalEntry>();
-        foreach(var e in expanded){if(packed.Count>0&&packed[^1].ItemId==e.ItemId&&packed[^1].RecipeId==e.RecipeId&&packed[^1].Purpose==e.Purpose)packed[^1]=packed[^1] with{Quantity=packed[^1].Quantity+1};else packed.Add(e);}
+        foreach(var e in expanded){if(packed.Count>0&&(packed[^1] with{Quantity=1})==e)packed[^1]=packed[^1] with{Quantity=packed[^1].Quantity+1};else packed.Add(e);}
         queue.Items=packed.ToArray();return true;
     }
     internal static int CompleteSets(int nq,int hq,int size)=>size>0?Math.Max(0,nq)/size+Math.Max(0,hq)/size:0;

@@ -19,8 +19,9 @@ public sealed partial class Plugin
     private string helperStopConfirm="";
     private void DrawHelperPanel()
     {
-        ImGui.TextWrapped("FollowThem, quest assistance and the quest library now have their own Helper window.");
         if(ImGui.Button("Open Helper / FollowThem"))companionHelperWindow.IsOpen=true;
+        SameLineIfFits(32);
+        WorkshopInfoHint("Open FollowThem, quest assistance and the quest library in their own window.");
         ImGui.TextDisabled("/eqhelper · /eqfollow · /eqquests");
     }
     private void DrawHelperWindowBody()
@@ -30,20 +31,27 @@ public sealed partial class Plugin
             if(ImGui.BeginTabItem("Quest Helper")){
                 ImGui.BeginChild("QuestHelperBody",Vector2.Zero,false);
                 if(ImGui.Button("Quest library"))OpenQuestLibrary();
-                SameLineIfFits(260);ImGui.TextDisabled("Class & job quests · Navigator · Map");
+                SameLineIfFits(32);
+                WorkshopInfoHint("Browse class and job quests, the Navigator and the map.");
                 ImGui.Separator();
-                SettingsHelp("Mirror only the followed character's quest conversations during an active session. Ordinary vendor dialogue and NPC chatter are ignored. Event purchases require the explicit Follower will buy the same button. Both characters need Journal V7.11.87 on Cloudflare and the same pairing key.",false);
                 MessageToggle("Share my NPC and dialogue actions with active followers",config.FollowThem.ShareQuestActions,v=>config.FollowThem.ShareQuestActions=v);
+                SameLineIfFits(32);
+                WorkshopInfoHint("Share quest conversations during an active session. Ordinary vendor dialogue and NPC chatter are ignored. Event purchases require the Follower will buy the same button. Both players need Journal V7.11.87 on Cloudflare and the same pairing key.");
                 MessageToggle("Enable Quest Helper for my next follow session",config.FollowThem.QuestHelper,v=>config.FollowThem.QuestHelper=v);
                 if(ImGui.IsItemHovered())ImGui.SetTooltip("Only the follower grants permission when pressing Start. Stop revokes it. Only the leader can pause/resume. Follower Stop ends permission; the leader cannot restart it.");
+                SameLineIfFits(32);
+                WorkshopInfoHint("Assistance starts disabled. Both players need matching NPCs, response text and quest progress. Quest acceptance, completion and FATE Level Sync follow the leader. Choose optional rewards and answer general Yes/No prompts manually. Journal V7.11.91 adds Ironworks hand token exchanges and matching solo quest battle prompts. Lifestream supports approaching from the right. Combat and obstacle navigation stay manual.");
                 MessageToggle("Mirror the leader's cutscene skips (next session)",config.FollowThem.VerifiedCutsceneSkip,v=>config.FollowThem.VerifiedCutsceneSkip=v);
-                SettingsHelp("Quest Helper starts disabled. Changes apply to your next session. Match NPC and response text; differing quest progress blocks assistance. Accepts the same quest only after the leader accepts it. Mirrors verified quest completion; optional reward choices and general Yes/No prompts remain manual. Journal V7.11.91 enables explicit Ironworks hand token exchanges and matching solo quest battle Proceed actions. Mirrors a new leader FATE Level Sync in the same FATE, with right-side direct approach when Lifestream is enabled. No combat automation or obstacle navigation.",false);
+                SameLineIfFits(32);
+                WorkshopInfoHint("Cutscene skipping is optional. Changes apply after Stop and Start. Matched dialogue advances without replaying the leader’s reading pauses.");
                 MessageToggle("Use TextAdvance instead of Companion (optional; next session)",config.FollowThem.UseTextAdvanceCutsceneSkip,v=>config.FollowThem.UseTextAdvanceCutsceneSkip=v);
+                SameLineIfFits(32);
+                WorkshopInfoHint(config.FollowThem.UseTextAdvanceCutsceneSkip
+                    ?"Companion requests matching skips and then releases control of TextAdvance."
+                    :"Built-in skipping needs no extra plugin. Companion presses Escape once for the matched scene and selects Yes only in the verified skip menu. It stops on a mismatch or timeout.");
                 ImGui.TextWrapped(config.FollowThem.UseTextAdvanceCutsceneSkip
-                    ?"TextAdvance must be installed and loaded. Companion requests only matching cutscene skips and releases control afterward. Stop other plugins controlling TextAdvance first."
-                    :"Companion built-in: no other plugin required. Requests the game's Escape input for the recorded scene, then selects Yes only in its verified skip menu. One attempt; stops on mismatch or timeout. In-game validation pending.");
-                ImGui.TextWrapped("Skipping remains opt-in. Provider changes apply after Stop/Start.");
-                ImGui.TextWrapped("Recorded dialogue advances quickly once its text and scene match; the leader's reading pauses are not replayed.");
+                    ?"Install and load TextAdvance. Stop other plugins controlling it first."
+                    :"Built-in cutscene skipping still needs in-game validation.");
                 if(ImGui.CollapsingHeader("Install optional TextAdvance")){
                     ImGui.TextWrapped("On the follower: /xlsettings > Experimental > Custom Plugin Repositories. Add the repository below and Save. If you already use the NightmareXIV repository for Lifestream, skip this step.");
                     if(ImGui.Button("Copy TextAdvance repository URL"))ImGui.SetClipboardText("https://github.com/NightmareXIV/MyDalamudPlugins/raw/main/pluginmaster.json");

@@ -37,6 +37,8 @@ public sealed partial class Plugin
             var q=WorkshopSaved();var live=ReadWorkshopPhase();
             var parts=q.Items.SelectMany(e=>Enumerable.Repeat(e with{Quantity=1},e.Quantity)).Skip(q.Completed).ToArray();
             if(q.PendingCollection!=0&&parts.Length>0)parts=parts.Skip(1).ToArray();
+            if(parts.Length!=0 && !string.IsNullOrEmpty(parts[0].WorkshopGroup))
+                parts=parts.Take(WorkshopPartPlan.GroupLength(parts,0)).ToArray();
             parts=parts.Take(Math.Max(1,maxProjects)).ToArray();
             var supplies=new List<WorkshopSupply>();
             for(var i=0;i<parts.Length;i++){
@@ -122,7 +124,7 @@ public sealed partial class Plugin
         // Different queues must not share active inputs or confirmations.
         ImGui.PushID(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(q));
         try{
-            if(!DrawWorkshopQueuePicker(q))DrawSelectedWorkshop(q);
+            if(workshopSplit!=null || !DrawWorkshopQueuePicker(q))DrawSelectedWorkshop(q);
         }finally{ImGui.PopID();}
     }
     private void DrawSelectedWorkshop(WorkshopQueueSave q)
@@ -138,7 +140,7 @@ public sealed partial class Plugin
             };
             ImGui.TextWrapped($"Batch · through #{run.End} · {Math.Max(0,run.End-q.Completed)} left · {after}");
         }
-        if(q.Completed>0){
+        if(q.Completed>0 && workshopSplit==null){
             SameLineIfFits(ButtonWidth("Clear completed"));
             ImGui.BeginDisabled(WorkshopUiBusy || q.BatchCheckpoint!=null);
             if(ImGui.SmallButton("Clear completed")){
@@ -151,28 +153,57 @@ public sealed partial class Plugin
             ImGui.EndDisabled();
         }
         DrawWorkshopHelp(q);
+        if(workshopSplit is {} split){
+            ImGui.TextWrapped($"Big split · {split.Group} · "+(split.Gathering?"GatherBuddy":workshopJourney!=null?"Returning to workshop":split.Returning?"Entrusting":
+                split.Preparing?$"Craft batch {split.Waves}":split.Waiting?"Rechecking":"Workshop"));
+            if(split.Automatic)ImGui.Checkbox("Pause after this group for delivery",ref split.StopAfter);
+        }
         var status=workshopStatus.Length>85?workshopStatus[..82]+"…":workshopStatus;
         ImGui.TextUnformatted(status);if(ImGui.IsItemHovered())ImGui.SetTooltip(workshopStatus);
         var legacy=LegacyWorkshopBatch(q,total);
-        DrawWorkshopRecovery(q,legacy);
+        bool resume=workshopSplit==null && !WorkshopUiBusy && (q.BatchCheckpoint!=null ||
+            legacy!=null || WorkshopResumePolicy.CanRecoverAll(q));
+        if(workshopSplit==null)DrawWorkshopRecovery(q,legacy);
         // Fixed controls stay outside the scrolling content and confirmation is rendered outside disabled scopes.
         // Full-width buttons need stretch columns. Auto-fit would size each cell from the button that fills it.
         if(ImGui.BeginTable("WorkshopToolbar", 2, ImGuiTableFlags.SizingStretchSame)){
             ImGui.TableNextColumn();
-            if(workshopCycle!=null){
+            if(workshopSplit is {} pendingSplit && workshopCycle==null){
+                if(ImGui.Button("Stop split batches",new Vector2(-1,0))){
+                    try{
+                        if(pendingSplit.Gathering)StopSplitGather();
+                        if(workshopJourney is {SplitReturn:true})StopWorkshop("Workshop return cancelled.");
+                        workshopStatus="Split batches stopped. Queue preserved.";
+                    }
+                    catch(Exception ex){workshopStatus=ex.Message;}
+                    finally{workshopSplit=null;}
+                }
+            }
+            else if(workshopCycle!=null){
                 bool turnIn=workshopCycle.Stage==BatchStage.TurnIn;
                 if(ImGui.Button(turnIn?"Stop batch":"Stop Artisan batches",new Vector2(-1,0))){
                     // A manual stop can happen while a different character is
                     // logged in. Save the cycle's original queue, not the visible one.
-                    if(!turnIn && workshopCycle.Stage!=BatchStage.Crafting && workshopCycle.Recovery==null)
+                    if(!turnIn && workshopCycle.Stage!=BatchStage.Crafting && workshopCycle.Recovery==null &&
+                        workshopSplit is not {Returning:true})
                         RememberWorkshopBatch();
                     StopWorkshop(turnIn?"Turn-ins stopped. Review the saved batch before resuming.":
                         "Batches stopped. Resume on the original character in FC workshop.");
+                    workshopSplit=null;
                 }
             }
             else if(workshopCombinedStage!=0){if(ImGui.Button("Stop withdraw + turn in",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}
             else if(workshopWithdrawalPending){if(ImGui.Button("Stop withdrawal",new Vector2(-1,0)))CancelWorkshopWithdrawal();}
             else if(workshopRunning){if(ImGui.Button("Stop workshop",new Vector2(-1,0)))StopWorkshop("Stopped by you. Queue preserved.");}
+            else if(resume){
+                ImGui.TextDisabled("Queue paused · progress saved");
+            }
+            else if(WorkshopDeliveryBoundary.Split(q) && WorkshopQueueBook.CanSwitch(q) && total>q.Completed){
+                ImGui.BeginDisabled(WorkshopUiBusy || VentureBusy);
+                if(ImGui.Button("Run Big Split Batches",new Vector2(-1,0)))RetrievalTry(()=>StartSavedSplit(q));
+                ImGui.EndDisabled();
+                WorkshopInfoHover("Gather for one load at a time with GBR, run Artisan and turn in the group. Open Plan Next Big Split Batch for manual controls.");
+            }
             else {
                 ImGui.BeginDisabled(WorkshopUiBusy||q.BatchCheckpoint!=null||legacy!=null||!config.EnableWorkshop||total<=q.Completed&&q.PendingDeposit==0);
                 if(ImGui.Button("Run full queue",new Vector2(-1,0)))StartWorkshop(true);
@@ -185,9 +216,39 @@ public sealed partial class Plugin
             ImGui.TableNextColumn();if(ImGui.Button("Workshop options…",new Vector2(-1,0)))workshopOptionsRequested=true;
             ImGui.EndTable();
         }
-        using(TimeStage("Workshop: submarine kits"))DrawWorkshopKits(q);
-        using(TimeStage("Workshop: weekly spares"))DrawSpareCheckButton(true);
-        using(TimeStage("Workshop: upgrade review"))DrawPartWorkshop(q);
+        if(workshopSplit!=null && workshopCycle==null)return;
+        bool projects=false,deliveries=false,missing=false,upgrades=false,spares=false;
+        if(ImGui.BeginTable("WorkshopActions",2,ImGuiTableFlags.SizingStretchSame)){
+            ImGui.TableNextColumn();
+            ImGui.BeginDisabled(WorkshopUiBusy || q.BatchCheckpoint!=null);
+            projects=ImGui.Button("Add projects…",new Vector2(-1,0));
+            WorkshopInfoHover("Missing submarines, upgrades and weekly 2+2 spares.");
+            ImGui.EndDisabled();
+            ImGui.TableNextColumn();
+            ImGui.BeginDisabled(WorkshopUiBusy);
+            deliveries=ImGui.Button("Deliveries…",new Vector2(-1,0));
+            WorkshopInfoHover("Send kits, credits, upgrades or spares to Item Delivery.");
+            ImGui.EndDisabled();
+            ImGui.EndTable();
+        }
+        if(projects)ImGui.OpenPopup("Workshop additions");
+        if(ImGui.BeginPopup("Workshop additions")){
+            missing=ImGui.MenuItem("Missing submarines…");
+            upgrades=ImGui.MenuItem($"Submarine upgrades · R{SubmarineProgression.Start}+ / R{SubmarineProgression.MarketRank}…");
+            spares=ImGui.MenuItem("Check weekly 2+2 spares…");
+            ImGui.EndPopup();
+        }
+        if(deliveries)ImGui.OpenPopup("Workshop deliveries");
+        if(ImGui.BeginPopup("Workshop deliveries")){
+            DrawPreparedDeliveryButton(q);
+            ImGui.BeginDisabled(!CanOpenKitDelivery || spareDraft!=null);
+            if(ImGui.MenuItem("New submarines · Item Delivery…"))OpenKitDelivery(true);
+            ImGui.EndDisabled();
+            ImGui.EndPopup();
+        }
+        using(TimeStage("Workshop: submarine kits"))DrawWorkshopKits(q,missing);
+        using(TimeStage("Workshop: weekly spares"))DrawSpareCheckButton(true,spares);
+        using(TimeStage("Workshop: upgrade review"))DrawPartWorkshop(q,upgrades);
         using(TimeStage("Workshop: frame and spare requests")){
             DrawSpareFrames(q);
             DrawSpareRequests(q);
@@ -204,8 +265,13 @@ public sealed partial class Plugin
             if(ImGui.Combo("First FC tab",ref tab,"Tab 1\0Tab 2\0Tab 3\0Tab 4\0Tab 5\0")){config.WorkshopChestTab=tab+1;SaveConfiguration();}
             var overflow=config.WorkshopRetainerOverflow;
             if(ImGui.Checkbox("Use retainers when FC tabs are full",ref overflow)){config.WorkshopRetainerOverflow=overflow;SaveConfiguration();}
-            ImGui.TextWrapped("Finished submarine parts try your first tab, then every other tab with deposit and withdrawal rights. Overflow uses your own retainers.");
-            ImGui.TextWrapped("Run full queue puts new submarine kits first. Automatic frames checks originals and exchanges them at the supplier before modified projects. Keep completed rows until delivery.");
+            WorkshopInfoHover("Finished submarine parts try your first tab, then every other tab with deposit and withdrawal rights. Overflow uses your own retainers.");
+            if(resume || WorkshopDeliveryBoundary.Split(q)){
+                ImGui.BeginDisabled(WorkshopUiBusy || legacy!=null || q.BatchCheckpoint!=null || !enabled || total<=q.Completed);
+                if(ImGui.MenuItem("Run full queue…"))StartWorkshop(true);
+                ImGui.EndDisabled();
+                WorkshopInfoHover("Run workshop turn-ins directly. Resume saved batches from the main controls first.");
+            }
             ImGui.EndDisabled();
             if(q.DepositInFlight>0 && q.PendingDeposit!=0 && !WorkshopUiBusy){
                 DrawItemLine(q.PendingDeposit,"Unconfirmed transfer · "+SearchItemName(q.PendingDeposit)+". Check bags and storage before choosing.");
@@ -214,7 +280,7 @@ public sealed partial class Plugin
             }
             var manual=config.WorkshopManualDelivery;
             if(ImGui.Checkbox("Complete turn-ins I click in game",ref manual)){config.WorkshopManualDelivery=manual;if(manual)config.EnableWorkshop=true;SaveConfiguration();if(!manual){if(workshopRunning&&workshopSingleDelivery)StopWorkshop("Manual assistance disabled.");else if(!workshopRunning)PauseWorkshop(false);}}
-            ImGui.TextWrapped("Click a material in the game to deliver one full NQ or HQ set, including its confirmations. No queue required.");
+            WorkshopInfoHover("Click a material in the game to deliver one full NQ or HQ set, including its confirmations. No queue required.");
             ImGui.BeginDisabled(WorkshopUiBusy||WorkshopQueueBook.Empty(q)||q.DepositInFlight!=0);
             if(ImGui.MenuItem("Clear queue…"))workshopClearRequested=true;
             ImGui.EndDisabled();
@@ -356,7 +422,7 @@ public sealed partial class Plugin
         ImGui.SetNextItemWidth(100);
         if(ImGui.InputInt("Buffer %",ref percent)){
             percent=Math.Clamp(percent,0,100);
-            queue.MaterialBufferPercent=percent;
+            queue.MaterialBufferPercent=percent;workshopChestRefreshDue=DateTimeOffset.UtcNow;
             ResetWorkshopGatherPreview();
             SaveConfiguration();
         }
@@ -515,7 +581,8 @@ public sealed partial class Plugin
         }
         if(workshopArtisanNotice.Length>0)ImGui.TextWrapped(workshopArtisanNotice);
         if(workshopArtisanPreview is {} exported&&ImGui.CollapsingHeader($"Copied Artisan recipes ({exported.Steps.Length})")){
-            ImGui.TextWrapped("Counts are crafts, not output items. Artisan applies its default settings on import. Avoid auto-adjusting subcraft quantities in an exact missing-only list; it can replace this calculation.");
+            ImGui.TextDisabled("Artisan · craft counts  (?)");
+            WorkshopInfoHover("Artisan applies its default settings on import. Keep the exported subcraft counts unchanged to avoid duplicates.");
             foreach(var step in exported.Steps){DrawOrganizerItemName(step.ItemId, step.Name);ImGui.SameLine();ImGui.TextUnformatted($"· {step.Crafts:N0} crafts → {(long)step.Crafts*step.Yield:N0} items");}
             ImGui.TextWrapped($"{exported.Missing.Length} raw/non-craftable ingredient types are not recipes. Use Materials for current shortages.");
         }

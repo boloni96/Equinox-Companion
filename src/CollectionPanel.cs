@@ -47,7 +47,9 @@ public sealed partial class Plugin
             var donors=roster.Where(x=>(x.Key==account || x.Key==altAccount) &&
                 x.Character.Id!=main.Id && x.Character.Id!=alt.Id).Select(x=>x.Character).ToArray();
             collectionDonors.IntersectWith(donors.Select(c=>c.Id));
-            ImGui.TextWrapped("Select regulars and floaters on either account. Carriers travel to them. Alt sends its own selection and all collected items to Main at the end.");
+            ImGui.TextWrapped("Alt sends its selected items and all collected items to Main.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Select regulars and floaters on either account. Carriers travel to them before the final handoff.");
             DrawSupplyRecipients(donors,collectionDonors,ref collectionGroup,ref collectionOwner,ref collectionSearch);
             ImGui.Separator();
             ImGui.TextUnformatted("Saved Organizer plans · select one or more");
@@ -62,7 +64,9 @@ public sealed partial class Plugin
                 DrawRetrievalPresetContents(p);
             }
             if(plans.Length==0)ImGui.TextWrapped("Save a plan in Organizer first.");
-            ImGui.TextWrapped("Plans choose which items to collect. Send every matching tradable copy above Keep, regardless of the plan quantity. Skip empty donors. Overlaps count once. Protected items and saved gear sets stay put.");
+            ImGui.TextWrapped("Send every matching tradable copy above Keep, regardless of plan quantity. Protected items and saved gear sets stay put.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Plans choose the items to collect. Overlapping items count once. Carriers skip empty donors.");
             ImGui.Separator();
             ImGui.TextUnformatted("Sources · applies to every donor and Alt");
             foreach(var (flag,label) in CollectionSources){

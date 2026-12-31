@@ -42,7 +42,8 @@ public sealed partial class Plugin
         if(questNavigationPoint!=null){ImGui.SameLine();ImGui.TextWrapped(questToolsStatus);}
         ImGui.TextWrapped(navigationDetail);
         ImGui.Separator();
-        ImGui.TextUnformatted("Ground and flight · collision-checked routes");
+        ImGui.TextUnformatted("Ground and flight · collision-checked routes  (?)");
+        WorkshopInfoHover("You control the camera. Companion checks the route again while moving and skips nearby points only after a live collision check.");
         if(independentNavigationRun.Length>0){
             ImGui.TextUnformatted($"Areas checked: {independentSearch?.Expanded??independentLastExpanded:N0}");
             ImGui.TextUnformatted($"Calculation: {independentPlanningSeconds:F1} seconds");
@@ -50,7 +51,6 @@ public sealed partial class Plugin
             ImGui.TextUnformatted($"Movement reads: {independentForwardReads:N0} · applied: {independentInputOverrides:N0}");
             ImGui.TextDisabled($"Territory {independentTerritory} · destination {independentGoal.X:F1}, {independentGoal.Y:F1}, {independentGoal.Z:F1}");
         }
-        ImGui.TextWrapped("The camera stays under your control. Nearby route points are skipped only after a live collision check. Planning caches are local to one search; walking checks the route again.");
         ImGui.BeginDisabled(questNavigationPoint==null&&!FlightActive&&independentSearch==null&&independentPath==null);
         if(ImGui.Button("Stop current navigation")){
             if(eventAccountActive)StopEventAccount("Navigation stopped by you.");

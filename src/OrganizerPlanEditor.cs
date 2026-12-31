@@ -46,9 +46,13 @@ public sealed partial class Plugin
         var hint = duplicateExclusionsOpen ? "Editing duplicate exclusions" :
             OrganizerSelectionBusy ? "Inventory shortcuts paused during transfers" :
             TradeInventoryPickerOpen ? "Bag shortcuts go to Gil & Item Trader" :
-            ImGui.GetIO().WantTextInput ? "Press Enter after typing to use inventory shortcuts" :
-            "Shift-hover adds · Alt-hover removes";
-        ImGui.TextWrapped($"{retrievalEditingPreset ?? "Unsaved list"} · {hint}");
+            ImGui.GetIO().WantTextInput ? "Press Enter after typing to use inventory shortcuts" : null;
+        var title = retrievalEditingPreset ?? "Unsaved list";
+        ImGui.TextWrapped(hint == null ? title : $"{title} · {hint}");
+        if (hint == null) {
+            SameLineIfFits(32);
+            WorkshopInfoHint("Hold Shift and hover to add inventory items to this plan. Hold Alt and hover to remove them.");
+        }
     }
 
     private void SavePlanItemChanges()

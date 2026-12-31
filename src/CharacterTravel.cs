@@ -170,13 +170,14 @@ public sealed partial class Plugin
    var current=CurrentSharedCharacter();var from=CurrentCharacterSwitchScope(mode);var to=CharacterSwitchScope(character.Id);
    var knownAccount=from.PersonId.Length>0&&from.AccountId.Length>0;
    ImGui.TextUnformatted("Is this character on the current Square Enix login?");
+   SameLineIfFits(32);
+   WorkshopInfoHint("Different service accounts can share one Square Enix login. After a character from each account signs in on this client, Equinox remembers the link for every character on those accounts.");
    if(characterSwitchConfirmFrom!=0)ImGui.TextUnformatted($"From: {current?.Name??"Unidentified character"} · {from.PersonName} / {from.AccountName}");
    else if(knownAccount)ImGui.TextUnformatted($"From: {from.PersonName} / {from.AccountName}");
    ImGui.TextUnformatted($"To: {character.Name} @ {character.World} · {to.PersonName} / {to.AccountName}");
    if(characterSwitchConfirmFrom!=0)ImGui.TextUnformatted("This logs out the current character.");
    else if(!knownAccount)ImGui.TextUnformatted("Current login is not verified yet. Open your character list or log in once to identify it.");
    ImGui.TextWrapped("No search or login for this character has started. Continue only if it belongs to the Square Enix login used to launch this client.");
-   ImGui.TextWrapped("Different service accounts can share one Square Enix login. Once a character from each account logs into this game client, Equinox remembers the link for every character in those accounts.");
    ImGui.TextWrapped("A different Square Enix login needs you to exit and sign in again, or use its already signed-in game client.");
    var unchanged=CharacterSwitchConsentCurrent(character,from,to);
    if(ImGui.Button("Cancel")){

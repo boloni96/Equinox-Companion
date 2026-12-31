@@ -109,11 +109,15 @@ public sealed partial class Plugin
         StartWorkshop(true,resumePrepared:true);
     }
 
-    private bool WorkshopCargoBlocked()
+    private bool WorkshopCargoBlocked(WorkshopDeliveryBoundary? boundary=null)
     {
         var q=config.WorkshopQueues.FirstOrDefault(x=>x.Character==Player.ContentId);
+        if(boundary!=null)return !boundary.Matches(q) || !Player.IsLoaded || !FleetBagsLoaded() ||
+            WorkshopUiBusy || workshopSplit!=null || workshopJourney!=null || workshopReturn!=null || frameRun!=null ||
+            fleetRun!=null || HasSpareTransfer(Player.ContentId) || StorageOperationsPending() ||
+            !CanOpenKitDelivery;
         if(q==null)return false;
-        if(q.PendingCollection!=0 || q.ReadyToCollect!=0 || q.PendingDeposit!=0 || q.FrameBases>0)return true;
+        if(!WorkshopQueueBook.CanSwitch(q) || q.FrameBases>0)return true;
         if(WorkshopPolicy.Next(q)==null)return false;
         var parts=Enumerable.Range(1,40).Select(i=>WeeklyItem((ushort)i)).ToHashSet();
         return q.Items.SelectMany(e=>Enumerable.Repeat(e.ItemId,e.Quantity)).Skip(q.Completed).Any(parts.Contains);
@@ -121,6 +125,20 @@ public sealed partial class Plugin
 
     private sealed record PickupView(string Company,DateTimeOffset At,long Revision,object? Locations,
         int RightsRevision,int FirstTab,RetrieverStock[]? Retainers,WorkshopPartPlan.PickupRecords Records);
+
+    // A freshly opened tab may contain more than the recorded stock. If the
+    // carrier is short at home, leave those additional copies in the FC as
+    // well. KeepBags already excludes every copy allocated to KeepChest.
+    private static Dictionary<uint,int> PickupHomeStock(UpgradeLoad? load,Func<uint,int> held)
+    {
+        if(load==null)return [];
+        var keep=new Dictionary<uint,int>(load.KeepChest);
+        foreach(var item in load.KeepBags){
+            int shortfall=item.Quantity-held(item.ItemId);
+            if(shortfall>0)keep[item.ItemId]=keep.GetValueOrDefault(item.ItemId)+shortfall;
+        }
+        return keep;
+    }
 
     private WorkshopPartPlan.PickupRecords PickupLocations(SpareDelivery draft,SharedCharacter source)
     {
@@ -138,11 +156,11 @@ public sealed partial class Plugin
             return cache.Records;
         var records=new WorkshopPartPlan.PickupRecords();
         var access=DisplayFleetAccess(source);
-        var load=draft.Upgrade;
+        var load=draft.Upgrade??draft.SpareHome;
         var pages=load?.PickupPages??RecordedSparePages();
         if(load!=null)load.PickupPages=null;
         records.Chest(pages,source.FcId,W.Fresh(access.ChestAt,now)?access.ChestMask:null,
-            config.WorkshopChestTab,load?.KeepChest??[],now);
+            config.WorkshopChestTab,PickupHomeStock(load,id=>RoundOnHand(source.Id,new(id,false))??0),now);
         if(retainers!=null){
             var wanted=draft.Rows.SelectMany(r=>r.Goal).Select(i=>i.ItemId).ToHashSet();
             foreach(var r in retainers.Where(r=>!r.Hq && wanted.Contains(r.Item)))
@@ -178,11 +196,17 @@ public sealed partial class Plugin
                 throw new InvalidOperationException($"Need {space} free bag slots. Free space or select fewer FCs for this round.");
             workshopQueueRun=false;
             var work=new PartStorage(false,goals);
-            if(spareDraft?.Upgrade is {} load){
-                var refreshed=PreparedParts(queue.UpgradeBatches,load.Combined,load.PreferOwn);
+            if((draft.Upgrade??draft.SpareHome) is {} load){
+                RefreshRoundStock(true);
+                if(roundLiveRecipient!=carrier.Id || roundLiveBags==null || roundStock==null ||
+                    FrameCompany().ToString()!=carrier.FcId || HasSpareTransfer(Player.ContentId))
+                    throw new InvalidOperationException("Check the carrier, home FC and active swaps before pickup.");
+                if(draft.Upgrade==null)ValidateSpareReview(draft.Review);
+                var refreshed=draft.Upgrade==null?PreparedParts([]):
+                    PreparedParts(queue.UpgradeBatches,load.Combined,load.PreferOwn,load.Boundary);
                 if(refreshed.Stamp!=load.Stamp)
                     throw new InvalidOperationException("Fleet or FC stock changed. Reopen prepared deliveries before pickup.");
-                work.KeepChest=new(refreshed.KeepChest);
+                work.KeepChest=PickupHomeStock(refreshed,id=>bags.Where(s=>s.Item==id && !s.Hq).Sum(s=>s.Quantity));
             }
             StartPartStorage(queue,work,DateTimeOffset.UtcNow);
         }

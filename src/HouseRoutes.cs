@@ -29,7 +29,9 @@ public sealed partial class Plugin
         if(book==null || config.SharedRoster is not {} roster){ImGui.TextWrapped("Pair with the Journal to manage house routes.");return;}
         DrawRouteWarningFilter(book,roster);
         ImGui.TextWrapped(!VoyagesPaired?"Sync paused · saves queued":routeReadTask!=null?"Checking paired routes…":routeSyncStatus);
-        ImGui.TextWrapped("GO SEE takes your current character outside. Start recording at the teleport landing and enter the house. For a full FC route, continue into the workshop.");
+        ImGui.TextWrapped("Record from the teleport landing to the interior. For an FC, continue to the workshop.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("GO SEE takes your current character outside the house.");
         if(HouseRouteTravelActive){
             ImGui.TextWrapped(bidTravelMessage);
             DrawGoSeeHomeStop();

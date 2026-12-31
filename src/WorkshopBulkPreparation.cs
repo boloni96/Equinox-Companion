@@ -18,7 +18,7 @@ public sealed partial class Plugin
         // projects must not block a normal part on a frame it is about to supply.
         var automatic=workshopActive?.AutoFrames==true;
         if(automatic && PrepareAutomaticFrames(now))return true;
-        var projects=(automatic||frameReceiptRun)?1:WorkshopSaved().Items.Sum(e=>e.Quantity)-WorkshopSaved().Completed;
+        var projects=(automatic||frameReceiptRun)?1:WorkshopPartPlan.GroupLength(WorkshopSaved());
         if(workshopBatchThrough is {} end)projects=Math.Min(projects,Math.Max(1,end-WorkshopSaved().Completed));
         PrepareWorkshopMaterials(projects);
         if(workshopPreparation==null){StopWorkshop(workshopPreparationNotice);return true;}

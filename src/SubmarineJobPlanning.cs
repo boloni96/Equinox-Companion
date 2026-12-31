@@ -114,7 +114,7 @@ public sealed partial class Plugin
                 "Enable Fit completed upgrades before departure to use loose parts."));
         if(crew.Length!=4 || crew.FirstOrDefault()?.Rotation is not {Active:true,Work:not null} plan ||
             crew.Any(s=>!X.Valid(s.Parts))){
-            ImGui.TextWrapped("This comparison uses fitted parts only. See Next refit for upgrades from bags and FC stock.");
+            ImGui.TextWrapped("Fitted parts only · see Next refit for loose parts.");
             return;
         }
         var ships=crew.Select(s=>new ShiftSub(s.Row.Name,s.Boat,s.Parts,s.Row.Return)).ToArray();
@@ -133,10 +133,12 @@ public sealed partial class Plugin
             jobPreview=Task.Run(()=>requests.Select(A.Find).ToArray());
         }
         ImGui.EndDisabled();
+        SameLineIfFits(32);
+        WorkshopInfoHint("Each shift starts with today's fitted parts and recorded sectors. The comparison assumes temporary spares. Dispatch checks actual stock and unlocks.");
         if(jobPreviewKey!=key || jobPreview==null)return;
         if(jobPreview.IsFaulted){_=jobPreview.Exception;ImGui.TextWrapped("Refresh workshop records and try again.");return;}
         if(!jobPreview.IsCompletedSuccessfully)return;
-        ImGui.TextWrapped("Each shift starts from today's fitted parts and recorded sectors. Assumes temporary spares. Live dispatch checks stock and actual unlocks.");
+        ImGui.TextDisabled("Assumes temporary spares");
         int index=0;
         foreach(var shift in new[]{current,next}){
             ImGui.Separator();

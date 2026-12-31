@@ -22,8 +22,7 @@ public sealed partial class Plugin
     private static void SettingsHelp(string text,bool inline=true)
     {
         if(inline)ImGui.SameLine();
-        ImGui.TextDisabled("(?)");
-        if(ImGui.IsItemHovered()){ImGui.BeginTooltip();ImGui.PushTextWrapPos(ImGui.GetFontSize()*28);ImGui.TextUnformatted(text);ImGui.PopTextWrapPos();ImGui.EndTooltip();}
+        WorkshopInfoHint(text);
     }
     private void SettingsSection(string title,Action draw)
     {

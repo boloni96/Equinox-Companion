@@ -40,7 +40,10 @@ internal static class WorkshopListOptions
 internal sealed record WorkshopWindow(RetrievalEntry[] Remaining,WorkshopChapter[] Stages)
 {
     internal WorkshopChapter Current=>Stages[0];
-    internal int Length=>Stages.TakeWhile(s=>s==Current).Count();
+    // Remaining is the full schedule used to validate a resume. Only the
+    // actionable prefix stops at a group or recipe chapter boundary.
+    internal int GroupLength=>WorkshopPartPlan.GroupLength(Remaining,0);
+    internal int Length=>Math.Min(GroupLength,Stages.TakeWhile(s=>s==Current).Count());
     internal string Label=>Current switch {
         WorkshopChapter.Registration=>"1 · Missing submarines",
         WorkshopChapter.Originals=>"2 · Normal parts and spares",
@@ -54,6 +57,9 @@ internal sealed record WorkshopAmounts(PreparationPlan Plan,RetrievalEntry[] Out
     // A turn-in can also be a raw ingredient. Only the unfilled HQ sets
     // require HQ purchases; the rest of that row can use normal materials.
     internal Dictionary<uint,int> MissingHq {get;init;}=[];
+    // A turn-in can also feed a later recipe. Keep its allocated copies in
+    // bags and its exact stored quality out of the split ingredient budget.
+    internal Dictionary<uint,(int ReservedBags,int FreeNq)> TurnInStock {get;init;}=[];
 }
 internal sealed record WorkshopSpace(int Slots,int Free,string Crystal)
 {
@@ -339,6 +345,7 @@ internal static class WorkshopBatchPolicy
         var hqWithdraw=new List<RetrievalEntry>();
         var choices=new Dictionary<(uint,int),Queue<bool>>();
         var reserved=new Dictionary<uint,PreparationStockAllocation>();
+        var turnInStock=new Dictionary<uint,(int ReservedBags,int FreeNq)>();
         var missingHq=new Dictionary<uint,int>();
         var notes=new List<string>();
         var recorded=stock.ByQuality;
@@ -351,6 +358,7 @@ internal static class WorkshopBatchPolicy
                 recorded.GetValueOrDefault((id,true)),quality);
             foreach(var sets in a.Choices.GroupBy(c=>c.SetSize))choices[(id,sets.Key)]=new(sets.Select(c=>c.Hq));
             reserved[id]=new(a.Bags,a.WithdrawNq+a.WithdrawHq);
+            turnInStock[id]=(a.Bags,Math.Max(0,recorded.GetValueOrDefault((id,false))-a.WithdrawNq));
             if(a.Required>0)outputs.Add(new(id,name,a.Required));
             if(a.WithdrawNq>0)nqWithdraw.Add(new(id,name,a.WithdrawNq));
             if(a.WithdrawHq>0)hqWithdraw.Add(new(id,name,a.WithdrawHq));
@@ -358,7 +366,8 @@ internal static class WorkshopBatchPolicy
             if(a.Missing>0)notes.Add($"{name} · prepare {a.Missing} {(quality==2?"HQ":"NQ")} to complete the planned sets. HQ remnants are kept separate.");
         }
         var plan=CraftingPreparation.Build(outputs,recipes,allBags,stock.All,complete,reserved);
-        return new(plan,outputs.ToArray(),nqWithdraw.ToArray(),hqWithdraw.ToArray(),choices,notes.ToArray()){MissingHq=missingHq};
+        return new(plan,outputs.ToArray(),nqWithdraw.ToArray(),hqWithdraw.ToArray(),choices,notes.ToArray()){
+            MissingHq=missingHq,TurnInStock=turnInStock};
     }
 
     // Include inputs and the full output of every intermediate craft together.

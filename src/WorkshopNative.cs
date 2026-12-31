@@ -81,6 +81,7 @@ public sealed partial class Plugin
             // During unload do not leave a global Artisan stop request behind.
             if(cycle.Stage==BatchStage.Crafting)QuitWorkshopQuickOnStop(cycle);
         }
+        if(workshopJourney is {SplitReturn:true})workshopSplit=null;
         var wasQueue=workshopQueueRun;
         reason=ReleaseWorkshopRun(reason);
         RecordTravelPrompt("Workshop stopped",new{reason,queue=wasQueue,completed=workshopActive?.Completed});
@@ -177,6 +178,7 @@ public sealed partial class Plugin
         if(now<workshopNext)return;workshopNext=now.AddMilliseconds(250);
         try{
             if(workshopHomeResume is {} home){TickWorkshopHome(home,now);return;}
+            TickSplitWorkshop(now);
             if(workshopReturn is {} returning){TickWorkshopReturn(returning,now);return;}
             if(workshopJourney is {} journey){TickWorkshopJourney(journey,now);return;}
             if(workshopCycle is {Stage:BatchStage.Review or BatchStage.Crafting} cycle)

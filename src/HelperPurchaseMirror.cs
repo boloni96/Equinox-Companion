@@ -31,7 +31,11 @@ public sealed partial class Plugin
             else DisablePurchaseMirror(follower.Id);
         }
         ImGui.EndDisabled();
-        if(enabled)ImGui.TextWrapped("Buy normally: new selections are sent after your purchase completes, with the same quantity and cost. Closing this shop turns this off. Turning it off stops new requests; Stop the follower session to cancel queued purchases. Both clients need Companion 0.5.1.104.");
+        if(enabled){
+            SameLineIfFits(32);
+            WorkshopInfoHint("Each purchase sends a request after it completes. Closing the shop turns mirroring off. Both clients need Companion 0.5.1.104.");
+            ImGui.TextWrapped("The follower buys the same quantity at the same cost. Turning mirroring off stops new requests. Stop the follower session to cancel queued purchases.");
+        }
     }
     private unsafe void CapturePurchaseMirror()
     {

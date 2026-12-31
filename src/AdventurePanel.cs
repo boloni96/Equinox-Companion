@@ -301,7 +301,9 @@ public sealed partial class Plugin
   var board=adventureBoards.FirstOrDefault(b=>b.Id==adventureSelected);
   if(board is null){
    ImGui.BeginChild("AdventureChoices",new Vector2(0,0),false);
-   ImGui.TextWrapped("Current adventures from your Journal. Build or resume a Character & Multi Adventure there to share it here. Each game client keeps its own current stop; task progress is shared. Saved adventures update from Companion while the browser is closed. A connection to the paired service is required to save progress.");
+   ImGui.TextWrapped("Shared Journal adventures · connection required to save progress");
+   SameLineIfFits(32);
+   WorkshopInfoHint("Build or resume a Character & Multi Adventure in the Journal. Your clients share task progress and each keeps its own current stop. Companion updates your adventure while the browser is closed.");
    if(!adventureBoards.Any(AdventureInScope))ImGui.TextWrapped("No shared adventures yet. Open Adventure in the updated Journal and start or resume a route.");
    foreach(var b in adventureBoards.Where(AdventureInScope).OrderBy(b=>b.Kind).ThenBy(b=>b.Title)){
     ImGui.PushID(b.Id);ImGui.Spacing();ImGui.Separator();DrawAdventureHeading(b.Kind=="garden"?"gardening":"adventure",b.Title);

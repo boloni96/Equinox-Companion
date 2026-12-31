@@ -99,7 +99,11 @@ public sealed partial class Plugin
                 ImGui.TextWrapped("Use This account if your other account is already logged in on another client.");
             VenturePopupCheck("gc-officer-fallback","Visit the Personnel Officer if Timers is incomplete",ref gcScanFallback);
             VenturePopupCheck("gc-return-fc","Return each character to their FC for delivery",ref gcParkAtFc);
-            if(gcParkAtFc)ImGui.TextWrapped("Stay in place at the character’s FC house, workshop or yard. Otherwise travel to the FC meeting point. Keep the list if travel fails.");
+            if(gcParkAtFc){
+                ImGui.TextWrapped("Stay at the FC house, workshop or yard. Otherwise travel to the FC meeting point.");
+                SameLineIfFits(32);
+                WorkshopInfoHint("The request list is kept even if travel fails.");
+            }
             if(gcScanFallback || gcParkAtFc)ImGui.TextDisabled("Travel may cost gil.");
             var now=DateTimeOffset.UtcNow;
             string? wait=GcScanBlocker(now);

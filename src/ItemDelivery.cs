@@ -106,7 +106,9 @@ public sealed partial class Plugin
             DrawSavedDeliveryPlans(false);
             DeliveryCharacterPicker("Supplier",ref deliverySource);DeliveryCharacterPicker("Recipient",ref deliveryRecipient);DeliveryCharacterPicker("Intermediary (same-account deliveries)",ref deliveryIntermediary);
             DeliveryHousePicker("Fallback meeting house",ref deliveryPreferred,false);DeliveryHousePicker("Materia fallback house",ref deliveryMateria,true);
-            ImGui.TextWrapped("House priority: supplier, intermediary, recipient, then fallback. Cross-region handoffs use Materia houses. The chosen address is shared by both clients.");
+            ImGui.TextWrapped("Cross-region handoffs use Materia houses.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Houses are checked in order from supplier to intermediary to recipient, then fallback. Both clients receive the same address.");
             DrawRoundItemPicker("Items",ref deliveryItemsText);
             ImGui.TextDisabled("Put the selected items in the supplier’s bags before departure.");
             DrawManualHandoff();
@@ -149,7 +151,9 @@ public sealed partial class Plugin
             StopLocalItemDelivery("Stopped by you.");
         }
         if(deliveryNotice.Length>0)ImGui.TextWrapped(deliveryNotice);
-        ImGui.TextWrapped("Both clients must activate. Lost contact pauses the handoff; reconciliation checks both inventories before any resend. Housing travel uses existing GO SEE routes; inaccessible or blocked movement stops for review.");
+        ImGui.TextWrapped("Activate both clients. Lost contact pauses the handoff.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Both inventories are checked before any resend. Housing travel uses existing GO SEE routes and stops for review if movement is blocked.");
     }
     private async Task<DeliveryReply> DeliveryRequest(object? body,string pairing)
     {

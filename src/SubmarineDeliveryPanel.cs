@@ -41,6 +41,7 @@ public sealed partial class Plugin
         internal Supply.Contact[] Contacts=[];
         internal Supply.Choice[] Choices=[];
         internal Supply.Target[] Rows=[];
+        internal UpgradeLoad? Home;
 
         internal override void SwitchAccount(string account)
         {
@@ -56,6 +57,7 @@ public sealed partial class Plugin
         internal void Refresh(List<Kits.Slot> slots,SharedRoster roster)
         {
             if(ReferenceEquals(Slots,slots))return;
+            Home=null;
             if(Only!=null)SubmarineKitSelection.UpdateExclusions(Excluded,slots,Only);
             Contacts=Supply.Contacts(roster);
             Rows=Supply.Targets(slots,Contacts,Excluded);
@@ -66,6 +68,16 @@ public sealed partial class Plugin
         }
     }
     private KitDeliveryDraft? kitDraft;
+
+    private DeliveryItem[] KitCarrierReserve(KitDeliveryDraft draft,Supply.Contact source)
+    {
+        if(roundStock==null || roundLiveBags==null || source.Id!=roundLiveRecipient ||
+            HasSpareTransfer(Player.ContentId))
+            throw new InvalidOperationException("Check the carrier's inventory and outstanding swaps first.");
+        var home=draft.Home??=PreparedParts([],registration:draft.Slots);
+        var own=draft.Rows.FirstOrDefault(t=>t.Receiver?.Id==source.Id)?.Goal??[];
+        return CarrierTradableHold(Supply.Sum(home.KeepBags.Concat(own)));
+    }
     private bool CanOpenKitDelivery=>deliveryRun.Length==0 && menuDelivery==null && !DeliveryWriting && roundAction.Length==0;
 
     private void OpenKitDelivery(bool fromWorkshop)=>OpenKitDelivery(fromWorkshop,null);
@@ -351,8 +363,11 @@ public sealed partial class Plugin
                 }
                 DeliveryRelayPlan Build(bool preview){
                     var stock=ManualStock(source.Id,relay.Id);
+                    var hold=KitCarrierReserve(draft,source);
+                    var protectedRows=draft.Rows.Where(r=>r.Receiver?.Id!=source.Id)
+                        .Append(new Supply.Target(source,"",source.Character.FcId,[],true,false,hold,[])).ToArray();
                     var plan=Supply.Relay(source,relay,same?[]:draft.Selected,
-                        same?draft.Selected:draft.Back.Selected,draft.Rows,draft.Estate,RoundOnHand,
+                        same?draft.Selected:draft.Back.Selected,protectedRows,draft.Estate,RoundOnHand,
                         stock,key=>ManualCopies(relay.Id,key));
                     if(preview)DrawDeliverySkips(stock);
                     return plan;
@@ -390,7 +405,7 @@ public sealed partial class Plugin
             }
             var targets=Supply.Plan(source,selected,null,draft.Rows,draft.Estate,RoundOnHand);
             if(targets.Length==0){ImGui.TextWrapped("Everyone selected is stocked.");return;}
-            var reserve=own?.Goal??[];
+            var reserve=KitCarrierReserve(draft,source);
             var stops=AvailableTopUps(source.Id,targets,reserve,preview:true);
             if(stops.Length==0){ImGui.TextWrapped("No available parts or credits to send.");return;}
             DrawDeliveryTotals(stops.Select(s=>(s.Recipient,s.Items,true)),true,reserve);
@@ -410,7 +425,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Paired fleets changed. Review the updated delivery.");
         draft.Refresh(KnownKits(view.Index,true,planning:true),view.Roster!);
         var fresh=draft.Selected;
-        var reserve=draft.Rows.FirstOrDefault(t=>t.Receiver?.Id==source.Id)?.Goal??[];
+        var reserve=KitCarrierReserve(draft,source);
         var targets=Supply.Plan(source,fresh,null,draft.Rows,draft.Estate,RoundOnHand);
         var stops=AvailableTopUps(source.Id,targets,reserve,preview:false);
         if(!CanOpenKitDelivery || WorkshopUiBusy || draft.Owner!=Player.ContentId || draft.Pairing!=config.PairingKey ||

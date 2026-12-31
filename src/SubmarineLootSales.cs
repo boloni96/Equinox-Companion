@@ -167,7 +167,9 @@ public sealed partial class Plugin
         ImGui.SetNextItemWidth(130);ImGui.InputInt("Minimum recent sales",ref lootMinSales);
         lootMinSales=Math.Clamp(lootMinSales,0,world==0 && lootSaleRegion==0 ? 80 : 20);
         ImGui.SetNextItemWidth(150);ImGui.Combo("Sort by",ref lootSort,"Sale price\0Sales count\0Target gil per reward\0");
-        ImGui.TextWrapped("Median sale price uses up to 20 recent transactions per selected market from the past 7 days. Ask shows the cheapest recorded listing and its world.");
+        ImGui.TextWrapped("7-day median · up to 20 sales per market");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Ask shows the cheapest recorded listing and its world.");
         if(!ImGui.BeginListBox("##LootSales",new System.Numerics.Vector2(-1,180)))return;
         var rows=lootSales.Values.Where(s=>s.Median>=lootMinPrice && s.Sales>=lootMinSales);
         double Score(MarketSearch.LootPrices s)=>lootSort switch {1=>s.Sales,2=>BestItemYield(s.Item)*s.Median,_=>s.Median};

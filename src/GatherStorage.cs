@@ -55,15 +55,18 @@ public sealed partial class Plugin
                 cfg=cfg with{Materials=Pick("Bags",cfg.Materials,false),Crystals=Pick("Crystals",cfg.Crystals,true)};
                 int room=cfg.FreeSlots,cap=cfg.CrystalLimit;
                 if(ImGui.SliderInt("Free bag slots",ref room,0,10))cfg=cfg with{FreeSlots=room};
+                WorkshopInfoHover("Set 0 to wait for full bags. A confirmed GBR inventory-full stop also triggers pickup. Manual stops stay off. Temporary gathering or crafting lists stay in control.");
                 if(ImGui.SliderInt("Shard / crystal / cluster",ref cap,9000,9999))cfg=cfg with{CrystalLimit=cap};
                 ImGui.EndDisabled();
                 if(cfg!=config.GatherStorage.GetValueOrDefault(id) && (cfg.Enabled || config.GatherStorage.ContainsKey(id) || cfg!=new GatherStorageSettings())){
                     config.GatherStorage[id]=cfg;gatherStorageBlocked=0;SaveConfiguration();
                     if(!cfg.Enabled && gatherStorageTrip!=null)StopGatherStorage("Disabled by you.");
                 }
-                ImGui.TextWrapped("Use 0 free slots to wait for full bags. A confirmed GBR inventory-full stop also triggers pickup. Manual stops stay off.");
-                ImGui.TextWrapped("Uses your FC workshop bell and this character’s retainers. Deposits matching gatherable items above Keep. Only capped types use the crystal plan. No gear, submarine parts, frames or Dive Credits.");
-                ImGui.TextWrapped("Requires a normal GBR list with retainer counting and Allagan Tools. Uses the plan destination or your usual retainer assignments. A temporary gathering or crafting list stays in control.");
+                ImGui.TextWrapped("Requires a normal GBR list with retainer counting and Allagan Tools.");
+                ImGui.TextWrapped("FC workshop bell · this character’s retainers · plan destination or usual assignments");
+                ImGui.TextWrapped("Deposit matching gatherables above Keep. Only capped types use the crystal plan.");
+                SameLineIfFits(32);
+                WorkshopInfoHint("Gear, submarine parts, frames and Dive Credits stay in bags.");
                 if(gatherStorageStatus!="")ImGui.TextWrapped(gatherStorageStatus);
                 if(gatherStorageTrip!=null && ImGui.Button("Stop storage · leave gathering paused"))StopGatherStorage("Stopped by you.");
                 if(gatherStorageBlocked==id && ImGui.Button("Check again when GBR is running")){gatherStorageBlocked=0;gatherStorageStatus="";}

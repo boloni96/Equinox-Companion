@@ -207,19 +207,8 @@ public sealed partial class Plugin
         if(ImGui.SmallButton("Reset filters"))filter.ResetFilters();
     }
 
-    private void DrawWorkshopKits(WorkshopQueueSave queue)
+    private void DrawWorkshopKits(WorkshopQueueSave queue,bool plan)
     {
-        bool plan=false;
-        if(ImGui.BeginTable("SubmarineKitActions",2,ImGuiTableFlags.SizingStretchSame)){
-            ImGui.TableNextColumn();
-            plan=ImGui.Button("Add missing submarines…",new Vector2(-1,0));
-            ImGui.TableNextColumn();
-            ImGui.BeginDisabled(!CanOpenKitDelivery || spareDraft!=null);
-            if(ImGui.Button("Add to Item Delivery…",new Vector2(-1,0)))OpenKitDelivery(true);
-            ImGui.EndDisabled();
-            ImGui.EndTable();
-        }
-        DrawPreparedDeliveryButton(queue);
         if(plan){
             kitRefresh=default;workshopExcludedSlots.Clear();workshopKitOwner=Player.ContentId;workshopKitPairing=config.PairingKey;
             workshopKitPreview=null;

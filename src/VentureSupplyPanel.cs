@@ -92,12 +92,16 @@ public sealed partial class Plugin
             Deliver=Toggle("Allow native Expert Delivery",s.Deliver),
             Assist=Toggle("Borrow unlocked retainers for Quick Exploration",s.Assist)};
         ImGui.TextWrapped(next.BuyMaterials?
-            "Automatic visits switch to materials once the Venture supply is covered. Manual Venture purchases keep your usual limits.":
+            "Automatic visits buy materials after covering Ventures. Manual purchase limits still apply.":
             next.BuyMaximum?
-            "Once a restock starts, buy as many Ventures as possible at 200 seals each. Keep Company Seals is the minimum balance. Each purchase is verified before the next one.":
-            "Restock to the hourly target or enough for ready orders and the Venture reserve. A blocked Expert Delivery can still use all spendable seals to make room.");
-        ImGui.TextWrapped("The seal reserve and maximum per purchase apply to every exchange. Materials have a separate daily seal limit.");
-        ImGui.TextWrapped("Automatic recovery needs all four options and Sergeant Second Class. The bell shortcut never leaves the bell. Settings apply on this client.");
+            "Buy the maximum at 200 seals each, keeping your seal reserve.":
+            "Restock to target or cover ready orders and Venture reserve. A blocked Expert Delivery may spend all seals above reserve.");
+        ImGui.TextWrapped("Seal reserve and per-purchase limits always apply. Materials have a separate daily cap.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Keep Company Seals sets the minimum balance. Each purchase is verified before the next one.");
+        ImGui.TextWrapped("Automatic recovery requires all four options and Sergeant Second Class.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Settings apply on this client. The bell shortcut stays at the bell.");
         next=next with{
             Target=next.BuyMaximum?s.Target:Input("Purchase target (hours)",s.Target,168),
             Restock=Input("Buy below (hours)",s.Restock,168),
@@ -112,14 +116,18 @@ public sealed partial class Plugin
         if(ImGui.TreeNode("Crafting materials with spare seals"))
         {
             next=next with{BuyMaterials=Toggle("Buy crafting materials when Ventures are covered",s.BuyMaterials)};
-            ImGui.TextWrapped("Auto Ventures can visit the quartermaster for a shared workshop shortage even without turn-ins. It covers ready orders and your Venture target first. Standalone trips only buy the shared shortage. If a hand-in still needs space, buy only enough Ventures to fit it.");
+            ImGui.TextWrapped("Auto Ventures can visit the quartermaster for shared workshop shortages without turn-ins.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Ready orders and your Venture target come first. Standalone trips buy only the shared shortage. To make room for a hand-in, Auto Ventures buys only as many Ventures as needed.");
             next=next with{
                 MaterialHours=24*Math.Max(1,Input("Minimum Venture supply (days)",s.MaterialHours/24,30)),
                 MaterialDailySeals=Input("Material seals per day (UTC)",s.MaterialDailySeals,1000000),
                 WorkshopMaterials=Toggle("Use active FC workshop shortages and buffer",s.WorkshopMaterials)};
             DrawWorkshopHelpStatus(next);
             var amounts=s.MaterialTargets??new();
-            ImGui.TextWrapped("Workshop first, then optional stock for crafting or resale. Targets include bags and recorded storage on each character. Zero adds no extra demand. Purchases stay in bags.");
+            ImGui.TextWrapped("Workshop first, then optional stock. Purchases stay in bags.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Targets count bags and recorded storage on each character. Set a target to zero to skip extra purchases for crafting or resale.");
             next=next with{MaterialTargets=new(Input("Coke",amounts.Coke,99999),Input("Hardened Sap",amounts.Sap,99999),
                 Input("Peacock Ore",amounts.Ore,99999),Input("Potash",amounts.Potash,99999),
                 Input("Petrified Log",amounts.Log,99999),Input("Scheelite",amounts.Scheelite,99999))};
@@ -129,7 +137,9 @@ public sealed partial class Plugin
         }
         if(ImGui.TreeNode("Delivery permissions"))
         {
-            ImGui.TextWrapped("Automatic cleanup uses verified venture rewards. Tracking follows a confirmed move between inventory and the Armoury Chest. Saved gear sets stay protected.");
+            ImGui.TextWrapped("Only verified venture rewards qualify for automatic cleanup. Saved gear sets stay protected.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Tracking follows confirmed moves between inventory and the Armoury Chest.");
             next=next with{KeepAppearances=Toggle("Keep first copy for Armoire or Glamour Dresser",s.KeepAppearances),
                 StoreRewards=Toggle("Visit barracks for first copies during automatic cleanup",s.StoreRewards),
                 ListRewards=Toggle("Auto-post above ceiling with Seller",s.ListRewards)};
@@ -165,7 +175,9 @@ public sealed partial class Plugin
     }
     private void DrawSustainability(SharedPerson person)
     {
-        ImGui.TextWrapped("Saved assignments determine the hourly estimate. Recovery pauses plan progress only for temporary helpers. Other retainers follow their assignments down to the emergency reserve.");
+        ImGui.TextWrapped("Hourly estimate from saved assignments");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Recovery pauses plan progress only for temporary helpers. Other retainers follow their assignments down to the emergency reserve.");
         var currentId=CurrentSharedCharacter()?.Id;
         if(ImGui.TreeNode("Settings · all characters on this client"))
         {DrawSupplySettings(null);ImGui.TreePop();}
@@ -446,8 +458,9 @@ public sealed partial class Plugin
         }
         VenturePopupCheck("recommend","Fill blank slots with the recommended classes",ref unlockRecommendations);
         MarketHelp(StarterHelp);
-        ImGui.TextWrapped("A blocked route keeps the same quest active. Navigator tries other paths and can use unlocked flight for a rescue. You can take over movement at any time.");
-        ImGui.TextWrapped("Only listed choices are added. Existing choices, gear settings and gil limits apply. Hover a character to review the retainers.");
+        ImGui.TextWrapped("Only listed choices are added. Existing choices, gear settings and gil limits apply.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Hover a character to review retainers. If a route is blocked, Navigator keeps the quest active and tries other paths, including unlocked flight for a rescue. You can take over movement at any time.");
         var pairs=VentureSupplyPolicy.PairGatherers(VS,person.Characters.Select(c=>c.Id),VSnapshot,true);
         var plans=eligible.ToDictionary(c=>c.Id,c=>CanCheckStarter(c)?Array.Empty<VentureClassChoice>():VentureSupplyPolicy.UnlockChoices(VS,c.Id,VSnapshot(c.Id)!.Rows,
             pairs.GetValueOrDefault(c.Id),unlockRecommendations));
@@ -533,8 +546,9 @@ public sealed partial class Plugin
         if(BeginVenturePopup("Retainer targets##hire",32))
         {
             ImGui.TextUnformatted("Expected retainers per character");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Targets are reminders. Hire new retainers at a Retainer Vocate.");
             ImGui.TextWrapped("Auto uses the largest known roster on this account, starting at 2.");
-            ImGui.TextWrapped("These counts are reminders. Hire new retainers at a Retainer Vocate.");
             ImGui.BeginDisabled(!own);
             foreach(var account in all.GroupBy(AccountKey))
             {
@@ -610,7 +624,9 @@ public sealed partial class Plugin
         var pairs=VentureSupplyPolicy.PairGatherers(VS,person.Characters.Select(c=>c.Id),VSnapshot);
         DrawPreparationBulk(person,own,group,selected.Length,directory,pairs);
         DrawLevelToQuick(person,own,selected,directory);
-        ImGui.TextWrapped("1. Scan every retainer on selected characters.  2. Review gear and choose classes.  3. Prepare selected. Auto Ventures maintains enabled retainers when automatic gear is on.");
+        ImGui.TextWrapped("Scan retainers → review gear and classes → Prepare selected");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Scan every retainer on the selected characters. With automatic gear enabled, Auto Ventures maintains enabled retainers.");
         foreach(var c in group)
         {
             ImGui.PushID(c.Id);
@@ -904,7 +920,9 @@ public sealed partial class Plugin
         DrawDeliveryCredits(c);
         if(ulong.TryParse(c.ContentId,out var dresserOwner))DrawDresserUsage(dresserOwner);
         if(funds.Rank<6)ImGui.TextColored(SupplyOrange,"Expert Delivery needs Sergeant Second Class.");
-        ImGui.TextWrapped("Each verified venture drop has its own row, even if you get the same gear twice. Copies with uncertain origins stay out of automatic cleanup.");
+        ImGui.TextWrapped("Only verified venture drops qualify for automatic cleanup.");
+        SameLineIfFits(32);
+        WorkshopInfoHint("Each verified copy has its own row, including duplicate gear.");
         ImGui.TextWrapped("Protect covers every copy of an item. Saved gear sets stay protected. Organizer destinations alone do not reserve gear.");
         if(!cfg.KeepAppearances)ImGui.TextWrapped("Keep first copy is off. Use Protect for any other keepsakes.");
         if(ImGui.TreeNode("Permissions for this character"))
@@ -921,7 +939,9 @@ public sealed partial class Plugin
         DrawSupplyReview(c);
         if(ImGui.TreeNode($"Protected relics and purple gear ({supplyRelics.Count})###relicProtection"))
         {
-            ImGui.TextWrapped("Always excluded from Companion sales and GC turn-ins, including manual selections. Covers known upgrade stages, shields, armor, tools and all purple gear. Storage uses your normal settings.");
+            ImGui.TextWrapped("Always excluded from Companion sales and GC turn-ins, including manual selections.");
+            SameLineIfFits(32);
+            WorkshopInfoHint("Protection covers known upgrade stages, shields, armor, tools and all purple gear. Storage uses your normal settings.");
             foreach(var (id,bag,slot) in supplyRelics)
                 DrawItemLine(id,$"{SearchItemName(id)} · {RelicGearPolicy.Series(id)??"Purple gear"} · {SupplyLocation(bag,slot)}");
             if(supplyRelics.Count==0)ImGui.TextDisabled("No matches in the current bag and Armoury Chest preview.");

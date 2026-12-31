@@ -66,6 +66,8 @@ public sealed partial class Plugin
         if(min>max)ImGui.TextDisabled($"Effective keystroke range: {max}–{min} ms");
         var repeat=config.KeyboundAutoRepeat;
         if(ImGui.Checkbox("Auto-repeat",ref repeat)){config.KeyboundAutoRepeat=repeat;SaveConfiguration();}
+        SameLineIfFits(32);
+        WorkshopInfoHint("Start near the registrar in Keybound Square. Auto-repeat registers for a match, accepts it and returns after results. Press Stop to end the loop.");
         var stopAtGoal=config.KeyboundStopAtRewardGoal;
         if(ImGui.Checkbox("Stop when enough MGC",ref stopAtGoal)){config.KeyboundStopAtRewardGoal=stopAtGoal;keyboundGoalCheckAt=default;SaveConfiguration();}
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Stop before the next round when you can afford the missing rewards. Turn off to keep farming, including for extra coffers.");

@@ -190,7 +190,9 @@ public sealed partial class Plugin
         var kept=plan.Beds.Where(b=>GardenCarePolicy.Protection(plan,b).Length>0).ToArray();
         if(kept.Length>0){ImGui.TextDisabled($"{kept.Length} beds protected");if(ImGui.IsItemHovered())ImGui.SetTooltip(string.Join("\n",kept.Select(b=>$"Bed {b.Bed}: {GardenCarePolicy.Protection(plan,b)}")));}
         if(ImGui.TreeNode("When can I harvest a neighbour?")){ImGui.TextWrapped(GardenCarePolicy.KeepGuide);ImGui.TreePop();}
-        ImGui.TextWrapped("Stand within reach. Actions verify the numbered bed and game confirmation. No travel. Fishmeal must be in bags. Unknown beds need inspection first.");
+        ImGui.TextWrapped("Stay within reach · inspect unknown beds first · keep fishmeal in bags");
+        SameLineIfFits(32);
+        WorkshopInfoHint("These actions stay at the current plot and verify each numbered bed and the game's confirmation.");
         if(ImGui.Button("Supplies / missing items")){PrepareGardenSupplies(plan);ImGui.CloseCurrentPopup();}
         ImGui.EndPopup();
     }

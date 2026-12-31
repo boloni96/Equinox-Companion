@@ -175,7 +175,8 @@ public sealed partial class Plugin
             double delta=year.LastWeek/7-week.Npc/result.Windows[0].Days;
             ImGui.TextWrapped($"Year-end pace vs next week · {delta:+#,0;-#,0;0} gil/day");
         }
-        ImGui.TextWrapped("NPC gil before costs · End shows the final 7 days’ average. Hover totals for dates and costs.");
+        ImGui.TextWrapped("NPC gil before costs · End = final 7-day average");
+        WorkshopInfoHover("Hover over a total for the forecast dates and costs.");
         if(ImGui.CollapsingHeader("How the fleet grows")){
             ImGui.TextWrapped($"Last 8 weeks · {result.Samples} matched hauls ({result.Older} older) · {result.Timed} confirmed pickup times across the fleet.");
             ImGui.TextWrapped("Each return adds route EXP before the next job. Saved orders, BEST, unlocks and FC rotations are checked again. Automatic refits use recorded stock for two shifts at the start, at R77, at cap and when a part reaches its required rank.");
