@@ -348,6 +348,47 @@ public sealed partial class Plugin
             }
         }
         ImGui.EndChild(); marketShoppingExpand = null;
+        if (marketShoppingEntries.Count > 0) windowFooter = DrawShoppingEstimate;
+    }
+    private void DrawShoppingEstimate()
+    {
+        // Re-read after edits or removals, even if rendering stopped partway
+        // through the list. No listing scans, sorting or market requests here.
+        ShoppingEstimate total = default;
+        foreach (var entry in marketShoppingEntries)
+            total = total.Include(entry.Request.Quantity, entry.Plans);
+        if (total.Needed == 0) { ImGui.Dummy(Vector2.Zero); return; }
+        var text = total.Label;
+        // Use the fixed footer alongside the window launcher, outside both
+        // scroll regions. Leave the full height of the shopping list intact.
+        float width = ImGui.GetContentRegionAvail().X - Math.Max(32, ImGui.GetFrameHeight()) - ImGui.GetStyle().ItemSpacing.X;
+        float offset = width - ImGui.CalcTextSize(text).X;
+        if (offset > 0) ImGui.SetCursorPosX(ImGui.GetCursorPosX() + offset);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(GoddessAppearance ? EquinoxAppearance.GoddessAccent : new Vector4(.53f, .88f, 1f, 1f), text);
+        if (!ImGui.IsItemHovered()) return;
+        ImGui.BeginTooltip();
+        ImGui.TextUnformatted(
+            "Cheapest complete estimate per remaining item across the selected worlds. Includes extra stack items.\n" +
+            "Excludes tax, travel and items without enough listed stock on one world.");
+        long count = 0, seals = 0;
+        foreach (var entry in marketShoppingEntries)
+        {
+            int price = VentureMaterialPolicy.UnitSeals(entry.ItemId);
+            int quantity = entry.Request.Quantity;
+            if (price == 0 || quantity <= 0) continue;
+            if (count == 0)
+            {
+                ImGui.Separator();
+                ImGui.TextUnformatted("GC alternative · Second Lieutenant · remaining quantities");
+            }
+            long cost = (long)quantity * price;
+            ImGui.TextUnformatted($"{quantity:N0} × {entry.Request.Name} · {cost:N0} seals");
+            count += quantity;
+            seals += cost;
+        }
+        if (count > 0) ImGui.TextUnformatted($"{count:N0} items · {seals:N0} seals before spending limits");
+        ImGui.EndTooltip();
     }
     private void DrawMarketShoppingPlans(ShoppingEntry entry)
     {

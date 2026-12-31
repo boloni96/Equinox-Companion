@@ -80,7 +80,10 @@ internal static class SubmarineMilestones
     internal sealed record Entry(P.Boat Boat,ushort[] Parts,long Return,uint[] Route,long? Experience,
         uint[] Saved,int FixedAt=0);
     internal sealed record Input(long Now,B.Level[] Levels,long[] Needed,A.Chart Chart,int[] Open,byte Milestone,
-        P.Choice? Strategy,ushort[]? Preference,Entry[] Crew,A.Stock? Stock);
+        P.Choice? Strategy,ushort[]? Preference,Entry[] Crew,A.Stock? Stock)
+    {
+        internal bool PrioritizeGil {get;init;}
+    }
     internal sealed record Fit(long When,bool Next,int Partner,ushort[] Before,ushort[] After,VoyageFit[] Moves,
         ushort[] Taken,Dictionary<ushort,ushort>? Spares,A.Score Original,A.Score Selected,bool Gil);
     internal sealed class Row(Entry initial)
@@ -260,8 +263,9 @@ internal static class SubmarineMilestones
                         var solo=shift.SoloOrders?.GetValueOrDefault(g);
                         bool seek=solo!=null?solo=="Level up + unlock":settings.OneUnlocker?l==leader:b.Boat.Mode=="Level up + unlock";
                         var request=new A.Request(Chart(seek?b.Boat.Rank:0),a.Vessel(data.Levels),b.Vessel(data.Levels),
-                            stock,solo==null?settings.BestGil:solo==P.Best,seek){
+                            stock,solo==null || P.Leveling(solo)?settings.BestGil:solo==P.Best,seek){
                             Home=(homeA?1<<g:0)|(homeB?1<<l:0),SoloOrder=solo,
+                            GilPriority=data.PrioritizeGil?shift.Mask:0,GilPairs=shift.Pairs,
                             Fleet=ships.Where(Enabled).Select(s=>s.Vessel(data.Levels)).ToArray()};
                         var result=A.Live(request);
                         var change=result.Pick;
@@ -269,9 +273,10 @@ internal static class SubmarineMilestones
                             var early=homeA?a:b;
                             var late=homeA?b:a;
                             if(late.Time>when && late.Time<=horizon && late.Checked!=week){
-                                if(early.Result.First==null)early.Result.FirstWaitFor=late.Boat.Slot;
-                                early.Result.Waiting+=late.Time-when;
-                                early.Time=late.Time;
+                                long until=Math.Min(late.Time,settings.WeeklyFrom+(week+1)*P.Week);
+                                if(early.Result.First==null && until==late.Time)early.Result.FirstWaitFor=late.Boat.Slot;
+                                early.Result.Waiting+=until-when;
+                                early.Time=until;
                                 continue;
                             }
                             change=null;

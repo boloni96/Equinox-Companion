@@ -72,6 +72,22 @@ internal static class RetainerMenuPolicy
         return false;
     }
 
+    // The first venture completion can be announced before the retainer list
+    // opens. No retainer has been selected yet, so verify the name against the
+    // current character's roster, never the previous visit's selection.
+    internal static bool OpeningCompletion(bool atBell,string? speaker,string? line,
+        IReadOnlyDictionary<string,string> labels,Func<string,bool> ownsRetainer)
+    {
+        if(!atBell || !string.IsNullOrWhiteSpace(speaker))return false;
+        string text=Plain(line);
+        if(text.Length==0)return false;
+        if(labels.TryGetValue("FIRST_COMPLETED_2",out var followUp) && text==Plain(followUp) ||
+            text=="To claim the fruits of your retainer's labor, select view venture report from the retainer menu.")return true;
+        const string suffix=" has completed a venture!";
+        return text.Length>suffix.Length && text.EndsWith(suffix,StringComparison.Ordinal) &&
+            ownsRetainer(text[..^suffix.Length]);
+    }
+
     // Keys identify individual, informational pages in the game's retainer dialogue sheet.
     // The localized text must match in full. No menu choice or confirmation is in this list.
     internal static bool Information(RetainerPage page,int job,int chosen,string name,string title,

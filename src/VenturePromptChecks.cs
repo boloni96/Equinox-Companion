@@ -76,7 +76,7 @@ public sealed partial class Plugin
         {
             run.PromptKey=key;run.PromptWindow=windows;run.PromptAt=now;
             RecordTravelPrompt("Venture window",new{phase,windows,blocked,detail=key,
-                retainer=run.Posting?.Retainer.Id ?? (run.ExitRetainer!=0?run.ExitRetainer:run.Retainer),
+                retainer=stage==VStage.Open?0UL:run.Posting?.Retainer.Id ?? (run.ExitRetainer!=0?run.ExitRetainer:run.Retainer),
                 item=run.Selection?.Receipt.Item,price=run.Selection?.Receipt.Price});
         }
         if(blocked.Length==0)return false;

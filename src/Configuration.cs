@@ -152,6 +152,9 @@ public sealed class Configuration : IPluginConfiguration
     public Dictionary<string,Dictionary<uint,VoyageBagReward>> VoyageBagRewards { get; set; } = new();
     public bool RestockSubmarinesFromChest { get; set; } = true;
     public bool AutoFitSubmarineUpgrades { get; set; } = true;
+    // Per-FC, local to this client. An empty set gives new and existing
+    // automatic 2+2 fleets gil priority without rewriting their paired orders.
+    public HashSet<string> BalancedWeeklyRefits { get; set; } = [];
     public bool EntrustReplacedSubmarineParts { get; set; } = true;
     public bool AutoRegisterSubmarines { get; set; }
     public Dictionary<string,DateTimeOffset> FirstSubmarineOffers { get; set; } = [];

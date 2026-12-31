@@ -37,7 +37,16 @@ public sealed partial class Plugin
         var notice=ReadBellNotice(message);
         if(notice!=VentureBellResult.Unknown)run.BellNotice=notice;
     }
-    private unsafe bool BellNoticeComplete(DateTimeOffset now,ref VentureBellResult notice,ref DateTimeOffset next)
+    private bool OwnsOpeningRetainer(string name)
+    {
+        var live=ReadSellerRetainers();
+        if(live.Length!=0)return live.Any(r=>r.Id!=0 && r.Name==name);
+        // The native roster may only become available after the tutorial.
+        return CurrentSharedCharacter() is {} owner && owner.ContentId==Player.ContentId.ToString() &&
+            VSnapshot(owner.Id)?.Rows.Any(r=>r.Name==name)==true;
+    }
+
+    private unsafe bool BellNoticeComplete(DateTimeOffset now,ref VentureBellResult notice,ref DateTimeOffset next,VRun? run=null)
     {
         if(VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString"))return false;
         var ok=(AddonSelectOk*)SellerAddon("SelectOk");
@@ -58,12 +67,27 @@ public sealed partial class Plugin
             var result=ReadBellNotice(text);
             if(result!=VentureBellResult.Unknown && ClickVisibleTalk())
             {notice=result;next=now.AddMilliseconds(750);}
-            else if(result==VentureBellResult.Unknown && talk->AtkValuesCount>=2 && RetainerMenuPolicy.Introduction(text,RetainerPageText()))
+            else if(result==VentureBellResult.Unknown)
             {
-                var speaker=talk->AtkValues[1];
-                int type=(int)speaker.Type&15;
-                if((type is 0 or 1 || type is 8 or 10 && string.IsNullOrWhiteSpace(TravelMenuText(speaker.String.Value))) &&
-                    ClickVisibleTalk())next=now.AddMilliseconds(900);
+                string? speaker=null;
+                if(talk->AtkValuesCount>=2)
+                {
+                    var value=talk->AtkValues[1];
+                    int type=(int)value.Type&15;
+                    if(type is not (0 or 1 or 8 or 10))return false;
+                    if(type is 8 or 10)speaker=TravelMenuText(value.String.Value);
+                }
+                var labels=RetainerPageText();
+                bool intro=talk->AtkValuesCount>=2 && string.IsNullOrWhiteSpace(speaker) &&
+                    RetainerMenuPolicy.Introduction(text,labels);
+                if(!intro && (!RetainerMenuPolicy.OpeningCompletion(AtSummoningBell,speaker,text,labels,OwnsOpeningRetainer) ||
+                    VentureWindows.Any(name=>name!="Talk" && VisibleFollowAddon(name)) || VisibleFollowAddon("Trade")))return false;
+                if(ClickVisibleTalk())
+                {
+                    next=now.AddMilliseconds(900);
+                    if(run!=null)run.Deadline=RetainerMenuPolicy.TutorialDeadline(run.Started,run.Deadline,now,run.TutorialPages,text);
+                    RecordTravelPrompt("Advanced opening bell dialogue",new{intro,text});
+                }
             }
             return false;
         }
@@ -72,7 +96,7 @@ public sealed partial class Plugin
 
     private void CheckVentureBellNotice(VRun run,DateTimeOffset now)
     {
-        if(!IsVentureBellVisit(run) || !BellNoticeComplete(now,ref run.BellNotice,ref run.Next))return;
+        if(!IsVentureBellVisit(run) || !BellNoticeComplete(now,ref run.BellNotice,ref run.Next,run))return;
         var cid=run.Target.Id;
         VS.BellResults[cid]=run.BellNotice;
         VS.GearReports.Remove(cid);

@@ -211,7 +211,8 @@ public sealed partial class Plugin
             else stock=RankPreviewStock(view,fc,DateTimeOffset.FromUnixTimeSeconds(now),out label,panel,crew);
         }
         if(crew[0].Sectors.Count==0)label+=" · starting sectors assumed";
-        return new(now,tables.Levels,tables.Costs,tables.Chart,open,target,choice,preference?.ToArray(),entries,stock);
+        return new(now,tables.Levels,tables.Costs,tables.Chart,open,target,choice,preference?.ToArray(),entries,stock)
+            {PrioritizeGil=PrioritizeGil(fc)};
     }
 
     private F.Row[]? DrawRankSummary(FleetView view,string fc,RosterSub[] crew,P.Choice? choice,long now)
@@ -343,17 +344,19 @@ public sealed partial class Plugin
         if(row.Reason!="")ImGui.TextUnformatted(row.Reason);
     }
 
-    private static void DrawWeeklyRefit(F.Row row,string gap)
+    private static void DrawWeeklyRefit(F.Row row,string gap,Func<int,string> partnerName)
     {
         var first=row.Fits[0];
-        ImGui.TextColored(ImGuiColors.ParsedGold,(first.Next?"Next · ":"")+P.Code(first.After));
+        bool waiting=row.FirstWaitFor>=0 && first.When==row.FirstDeparture;
+        ImGui.TextColored(ImGuiColors.ParsedGold,(waiting?$"#{row.FirstWaitFor+1} → ":first.Next?"Next · ":"")+P.Code(first.After));
         if(!ImGui.IsItemHovered())return;
         ImGui.BeginTooltip();
+        if(waiting)ImGui.TextUnformatted($"Wait for #{row.FirstWaitFor+1} {partnerName(row.FirstWaitFor)} · {DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(first.When))}");
         if(gap.Length>0)ImGui.TextUnformatted("Current build · "+gap);
         foreach(var fit in row.Fits){
             if(fit!=first)ImGui.Separator();
-            string time=fit.Next?"Next week":"On return";
-            string source=fit.Partner>=0?$"swap with #{fit.Partner+1}":"no partner required";
+            string time=fit==first && waiting?"After waiting":fit.Next?"Next week":"On return";
+            string source=fit.Partner>=0?$"swap with #{fit.Partner+1} {partnerName(fit.Partner)}":"no partner required";
             ImGui.TextUnformatted($"{time} · {DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(fit.When))} · {source}");
             ImGui.TextUnformatted(JobSummary(fit.Original,fit.Selected,fit.Gil));
             var kept=fit.After.Where((id,i)=>id>20 && id==fit.Before[i]).Select(FitPart).ToArray();

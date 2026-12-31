@@ -33,12 +33,16 @@ internal static partial class SubmarineJobOptimizer
         internal bool SameBags(Stock other)=>LocalSpares==other.LocalSpares &&
             Bags.SequenceEqual(other.Bags) && (Owed??[]).SequenceEqual(other.Owed??[]) &&
             (LocalDue??[]).SequenceEqual(other.LocalDue??[]) && (HardDue??[]).SequenceEqual(other.HardDue??[]);
-        internal int Free(ushort id)=>Loose?Bags[id]+Chest[id]:0;
+        // Earmarked stock can still be borrowed as a temporary swap piece.
+        internal int[]? HeldForGil {get;init;}
+        internal int Free(ushort id)=>Loose?Math.Max(0,Bags[id]+Chest[id]-(HeldForGil?[id]??0)):0;
     }
     internal sealed record Request(Chart Data,Vessel Gil,Vessel Level,Stock Items,bool Best,bool Unlock)
     {
         internal int Home {get;init;}=15;
         internal Vessel[] Fleet {get;init;}=[];
+        internal int GilPriority {get;init;}
+        internal (int Receiver,int Donor)[] GilPairs {get;init;}=[];
         internal string? SoloOrder {get;init;}
         internal LootStop[]? Custom {get;init;}
         internal bool SoloGil=>SoloOrder is P.Best or P.OJ;
@@ -298,7 +302,8 @@ internal static partial class SubmarineJobOptimizer
         Change? best=null;
         bool space=false;
         foreach(var s in scores.OrderByDescending(s=>s.Daily)){
-            if(s.Daily<(best?.Gil.Daily??before.Daily*1.01))break;
+            if(s.Daily<(best?.Gil.Daily??before.Daily*(q.GilPriority!=0 && q.SoloGil?1:1.01)))break;
+            if(q.GilPriority!=0 && q.SoloGil && s.Daily<=before.Daily)break;
             if(!KeepsGoal(q,before,s))continue;
             var moves=X.RefitMoves(v.Slot,v.Parts,s.Parts,p=>Stats(q.Data,v.Rank,p)!=null);
             if(moves.Length==0)continue;
@@ -316,6 +321,7 @@ internal static partial class SubmarineJobOptimizer
     internal static Result Find(Request q)
     {
         if(q.Custom is {} stops)return CustomVoyage(q,stops);
+        if(q.GilPriority!=0 && q.Items.HeldForGil==null)q=ProtectFarmers(q);
         if(q.SoloOrder!=null)return Solo(q);
         var farm=Farm(q,Kits(q,q.Gil,q.Level)).OrderByDescending(k=>k.Daily).ToArray();
         var train=Train(q,Kits(q,q.Level,q.Gil)).OrderByDescending(k=>k.Daily).ToArray();
@@ -323,6 +329,7 @@ internal static partial class SubmarineJobOptimizer
         var a=Current(farm,q.Gil);var b=Current(train,q.Level);
         if(farm.Length==0 || train.Length==0)return new(a,b,null,farm.Length==0?
             "No qualifying gil build for this pair. Check OJ, rank and available parts.":"No reachable leveling route recorded.");
+        if((q.GilPriority&(1<<q.Gil.Slot))!=0)return FirstGil(q,farm,train,a,b);
         Change? best=null;
         bool blocked=false;
         double minimum=a.Daily*b.Daily*1.01;
@@ -343,6 +350,131 @@ internal static partial class SubmarineJobOptimizer
         return new(a,b,best,best!=null?"":blocked?"Check bag space and temporary spares for the changed slots.":
             a.Daily==0?"No complete handoff with these parts. Keep the eligible farmer.":
             "Keep equipped · no safe gain of at least 1% across the pair."){Blocked=blocked && best==null};
+    }
+
+    // Choose the two farmers' targets together, before an early leveler or
+    // the first returning pair can consume the other farmer's only copy.
+    // A fitted donor can supply only its own exchange partner.
+    private sealed record Claim(double Rate,ushort[] Wants,ushort[] Required,int Changes);
+    private static Request ProtectFarmers(Request q)
+    {
+        if(!q.Items.Loose || q.Fleet.Length<2)return q;
+        var farmers=q.Fleet.Where(v=>(q.GilPriority&(1<<v.Slot))!=0 && v.Rank.Rank>=P.Start)
+            .OrderBy(v=>v.Slot).ToArray();
+        if(farmers.Length==0 || farmers.Length==1 && farmers[0].Slot==q.Gil.Slot)return q;
+        var partners=q.GilPairs.Length>0?q.GilPairs:X.Pairs(q.GilPriority).ToArray();
+        var empty=new Claim(0,[],[],0);
+        Claim[] Choices(Vessel v){
+            int other=v.Slot;
+            foreach(var (receiver,donorSlot) in partners)if(receiver==v.Slot)other=donorSlot;
+            var donor=q.Fleet.FirstOrDefault(d=>d.Slot==other && d.Rank.Rank>=P.Start && !d.Fixed &&
+                (q.GilPriority&(1<<d.Slot))==0)??v;
+            var f=q with{Gil=v,Level=donor};
+            var scores=Farm(f,Kits(f,v,donor));
+            if(scores.Count==0)return [empty];
+            var current=scores.FirstOrDefault(s=>s.Parts.SequenceEqual(v.Parts))?.Daily??0;
+            var claims=new List<Claim>();
+            if(current==0)claims.Add(empty);
+            foreach(var s in scores.Where(s=>s.Daily>=current)){
+                var wants=s.Parts.Where((id,i)=>id!=v.Parts[i]).ToArray();
+                var need=wants.Where(id=>donor.Parts[(id+1)%4]!=id).ToArray();
+                claims.Add(new(s.Daily,wants,need,wants.Length));
+            }
+            return claims.OrderByDescending(c=>c.Rate).ThenBy(c=>c.Changes).ToArray();
+        }
+        int[] held=new int[41];
+        void Reserve(Vessel v,Claim pick,Claim other,int otherSlot){
+            if(v.Slot==q.Gil.Slot)return;
+            foreach(var id in pick.Wants){
+                // A single loose copy goes to a boat with no fitted source.
+                // If both can borrow, use slot order to break the tie.
+                if(q.Items.Free(id)<=held[id])continue;
+                if(q.Items.Free(id)==1 && !pick.Required.Contains(id) &&
+                    (other.Required.Contains(id) || other.Wants.Contains(id) && otherSlot<v.Slot))continue;
+                held[id]++;
+            }
+        }
+        if(farmers.Length==2){
+            var left=Choices(farmers[0]);var right=Choices(farmers[1]);
+            var a=empty;var b=empty;
+            foreach(var x in left){
+                if(x.Rate+right[0].Rate<=a.Rate+b.Rate)break;
+                foreach(var y in right){
+                    if(x.Rate+y.Rate<=a.Rate+b.Rate)break;
+                    if(x.Required.Any(id=>q.Items.Free(id)<2 && y.Required.Contains(id)))continue;
+                    a=x;b=y;break;
+                }
+            }
+            Reserve(farmers[0],a,b,farmers[1].Slot);
+            Reserve(farmers[1],b,a,farmers[0].Slot);
+        }else{
+            // A capped fleet can have more than two gil orders.
+            foreach(var v in farmers)Reserve(v,Choices(v)[0],empty,-1);
+        }
+        return q with{Items=q.Items with{HeldForGil=held}};
+    }
+
+    private static Result FirstGil(Request q,Score[] farm,Score[] train,Score a,Score b)
+    {
+        // Compare gil first. Only trade away EXP for a real increase in gil.
+        // Keep an unlock route viable even when the leveler changes equipment.
+        bool together=(q.Home&(1<<q.Gil.Slot))!=0 && (q.Home&(1<<q.Level.Slot))!=0;
+        Change? best=null;
+        bool blocked=false;
+        foreach(var g in farm){
+            if(g.Daily<(best?.Gil.Daily??a.Daily))break;
+            bool gain=g.Daily>a.Daily;
+            foreach(var l in train){
+                if(!gain && (l.Daily<=b.Daily || l.Daily<b.Daily*1.01))break;
+                if(best!=null && (together || !best.Linked) && l.Daily<best.Level.Daily)break;
+                if(!KeepsGoal(q,b,l) || !Supply(q,g.Parts,l.Parts))continue;
+                var option=Arrange(q,a,b,g,l);
+                if(option==null){blocked=true;continue;}
+                if(!together && option.Linked && !gain)continue;
+                if(best!=null){
+                    // A loose duplicate avoids waiting for the same gil build.
+                    if(!together && option.Linked!=best.Linked){
+                        if(option.Linked)continue;
+                    }else if(l.Daily<best.Level.Daily || l.Daily==best.Level.Daily &&
+                        (option.Moves.Length>best.Moves.Length || option.Moves.Length==best.Moves.Length &&
+                         option.Withdraw.Length>=best.Withdraw.Length))continue;
+                }
+                best=option;
+            }
+        }
+        return new(a,b,best,best!=null?"":blocked?"Check bag space and temporary spares for the gil build.":
+            "Keep equipped · no better gil build or independent EXP gain."){Blocked=blocked && best==null};
+    }
+
+    // A saved chest can explain why the early boat should wait, but may never
+    // authorize an actual move. After both reports we re-read physical stock.
+    internal static Result Departure(Request q,Stock? survey)
+    {
+        if(survey==null || q.GilPriority==0 || q.Custom!=null)return Live(q);
+        var planned=ProtectFarmers(q with{Items=survey});
+        bool homeA=(q.Home&(1<<q.Gil.Slot))!=0;
+        bool homeB=(q.Home&(1<<q.Level.Slot))!=0;
+        if(homeA!=homeB && q.SoloOrder==null){
+            var future=Find(planned);
+            if(future.Pick is {Linked:true} wait && wait.Gil.Daily>future.Gil.Daily)return future;
+            if(homeB){
+                // The farmer can use a duplicate later. A second bags-only
+                // search could invent a wait or spend part of its future kit.
+                // Revalidate just the independent leveler move against real bags.
+                if(future.Pick is not {Linked:false} pick)return future with{Pick=null};
+                var fit=Arrange(q,future.Gil,future.Level,future.Gil,pick.Level);
+                return future with{Pick=fit,Note=fit==null?"Keep equipped · no independent EXP upgrade in bags.":""};
+            }
+        }
+        // Keep the other pair's bag components protected even if its upgrade
+        // also needs pieces that are still recorded in the chest.
+        var hold=planned.Items.HeldForGil;
+        if(hold==null)return Live(q);
+        // A copy left in the chest covers a reservation before a carried
+        // duplicate does. Only the remainder must be protected in live bags.
+        for(int id=1;id<=40;id++)hold[id]=Math.Max(0,hold[id]-survey.Chest[id]);
+        var constrained=q.Items with{HeldForGil=hold};
+        return Live(q with{Items=constrained});
     }
 
     internal static Result Live(Request q)
@@ -372,11 +504,18 @@ internal static partial class SubmarineJobOptimizer
         if(!supply.Loose || supply.Room<=0)return [];
         var take=new List<ushort>();
         var stock=supply with{Bags=supply.Bags.ToArray(),Chest=supply.Chest.ToArray()};
+        var allocated=new Dictionary<int,ushort[]>();
         foreach(var current in pairs){
             bool first=(home&(1<<current.Gil.Slot))!=0,second=(home&(1<<current.Level.Slot))!=0;
             if(!first && !second)continue;
             var q=current with{Items=stock,Home=home};
+            if(q.GilPriority!=0 && allocated.Count!=0)
+                q=q with{Fleet=q.Fleet.Select(v=>allocated.TryGetValue(v.Slot,out var parts)?v with{Parts=parts}:v).ToArray()};
             if(Find(q).Pick is not {} pick || pick.Linked && (!first || !second))continue;
+            if(q.GilPriority!=0){
+                if(first)allocated[q.Gil.Slot]=pick.Gil.Parts;
+                if(second)allocated[q.Level.Slot]=pick.Level.Parts;
+            }
             if(need!=null && pick.Linked)
                 need.LoanSpace=Math.Max(need.LoanSpace,X.Temporary(pick.Moves).Count(id=>stock.Temporary(id)==0));
             var demand=new int[41];

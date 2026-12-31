@@ -55,6 +55,20 @@ internal static class RetainerMenuTests
             RetainerMenuPolicy.PreparationPage(step),job,chosen,"Emerald'","archer",line,pages);
         Check("bell introduction only",RetainerMenuPolicy.Introduction("Introduction to ventures.",pages) &&
             !RetainerMenuPolicy.Introduction(combat,pages) && !RetainerMenuPolicy.Introduction("Reset this class?",pages));
+        const string completed="Shiny-emerald has completed a venture!";
+        const string claim="To claim the fruits of your retainer's labor, select view venture report from the retainer menu.";
+        bool Opening(string line,string? speaker=null,bool atBell=true)=>
+            RetainerMenuPolicy.OpeningCompletion(atBell,speaker,line,pages,name=>name=="Shiny-emerald");
+        Check("1047 · first completion before selecting a retainer",Opening(completed) && Opening(claim));
+        Check("1047 · opening requires an exact owned name",!Opening("Other has completed a venture!") &&
+            !Opening("Shiny-emerald has completed a venture! Continue?") && !Opening("has completed a venture!"));
+        Check("1047 · opening requires the bell and no speaker",!Opening(completed,"Shiny-emerald") &&
+            !Opening(claim,"Someone") && !Opening(completed,atBell:false) && !Opening(claim,atBell:false));
+        Check("1047 · opening never approves a menu or confirmation",!Opening("View venture report") &&
+            !Opening(claim+" Accept?") && !Opening(confirm) && !Opening("Reset this class?") && !Opening(reminder));
+        pages["FIRST_COMPLETED_2"]="Localized claim message.";
+        Check("1047 · opening matches the complete localized follow-up",Opening("Localized\nclaim message.") &&
+            !Opening("Localized claim message. Continue?") && !Opening(""));
         Check("Seller and Ventures accept the verified job reminder on an assigned retainer",
             Page(0,5,0,reminder) && !Page(0,0,0,reminder) && !Page(0,5,0,reminder+" Reset?"));
         Check("before and after Archer selection",

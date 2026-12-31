@@ -730,6 +730,19 @@ public sealed partial class Plugin
                 StopVentures(message+ventureStatus+" · inspect Seller and your items before retrying.",true,recoverBell:true);return;
             }
             if(run.Stage==VStage.Supplies){StopVentures("Supply timeout · "+ventureStatus+" · inspect the game window before restarting.",true);return;}
+            if(run.Stage==VStage.Open && Player.IsLoaded && run.Owner==Player.ContentId && run.Territory==Client.TerritoryType)
+            {
+                // The list may arrive on the timeout tick. A pending dialogue
+                // also proves we reached the bell. Never leave for another bell
+                // while waiting for a player to resolve an unfamiliar message.
+                if(VisibleFollowAddon("RetainerList")){run.Go(VStage.List,now);return;}
+                if(AtSummoningBell || VisibleFollowAddon("Talk") || VisibleFollowAddon("SelectOk"))
+                {
+                    StopVentures(run.Target.Name+" · bell reached · check the open window and retry · "+
+                        RetainerMenuPolicy.Plain(run.PromptKey),true);
+                    return;
+                }
+            }
             if(run.Stage is VStage.Walk or VStage.Open && run.Location<2 && !run.Request.AtBell){NextBell("Bell could not be reached");return;}
             if(run.Stage==VStage.Saddle){EndVenturePacking(run,now);return;}
             if(run.Stage is VStage.Prepare or VStage.Leave or VStage.Travel or VStage.Switch || run.Returning)

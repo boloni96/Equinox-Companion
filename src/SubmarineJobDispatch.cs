@@ -14,6 +14,7 @@ public sealed partial class Plugin
     private sealed class JobRun
     {
         public int Checked;
+        public readonly HashSet<string> Deferred = [];
         public readonly SubmarineJobSpares.PartCheck Parts=new();
         public SavedJobCheck? Preview;
         public bool Scanned;
@@ -35,7 +36,7 @@ public sealed partial class Plugin
         public readonly HashSet<(uint Page,int Slot)> Reserved=[];
     }
     private string JobStamp(string fc,ShiftSub[] crew,P.Choice settings,int mask)=>
-        string.Join("|",fc,P.Encode(settings),mask,LevelSetting(fc),config.AutoFitSubmarineUpgrades,
+        string.Join("|",fc,P.Encode(settings),mask,LevelSetting(fc),PrioritizeGil(fc),config.AutoFitSubmarineUpgrades,
             config.RestockSubmarinesFromChest,string.Join(";",crew.Select(s=>
                 $"{s.Boat.Slot}/{s.Boat.Registration}/{s.Boat.Rank}/{s.Boat.Mode}/{P.Code(s.Parts)}/"+
                 config.VoyageOrders.GetValueOrDefault(X.TargetKey(fc,s.Boat)))));
@@ -153,6 +154,28 @@ public sealed partial class Plugin
         foreach(var (g,l) in target.Pairs){
             int pair=(1<<g)|(1<<l);
             var members=crew.Where(s=>(pair&(1<<s.Boat.Slot))!=0).ToArray();
+            // The second report can arrive while a different pair is being
+            // serviced on this same visit. Re-open only our own deferred work.
+            foreach(var early in members){
+                var key=(run.Fc,early.Name);
+                bool recorded=weeklyReturns.TryGetValue(key,out var wait);
+                // The tour can prune a due timer before this visit finishes.
+                if(!recorded && !jobs.Deferred.Contains(early.Name))continue;
+                var other=members.FirstOrDefault(s=>s.Name==wait.Partner);
+                if(recorded && other!=null && other.Return==wait.Until && utc<wait.Until && early.Return==wait.Return &&
+                    wait.Anchor==settings.WeeklyFrom && wait.Mask==settings.WaitKey(utc) &&
+                    wait.Level==LevelSetting(run.Fc)){
+                    jobs.Deferred.Add(early.Name);
+                    run.Attempted.Add(early.Name);
+                    continue;
+                }
+                weeklyReturns.Remove(key);
+                jobs.Deferred.Remove(early.Name);
+                run.Attempted.Remove(early.Name);
+                jobs.Checked&=~pair;
+                jobs.Scanned=false;
+                jobs.Available=null;
+            }
             if((jobs.Checked&pair)!=0 || members.Any(s=>run.Attempted.Contains(s.Name)))continue;
             if(members.Any(s=>s.Return<0) || !members.Any(s=>s.Return<=utc && InFleetRound(run,s.Name,s.Return,now)))continue;
             foreach(var s in members.Where(s=>s.Return<=utc)){
@@ -232,7 +255,14 @@ public sealed partial class Plugin
             var request=pairs[0];
             var offers=config.RestockSubmarinesFromChest && jobs.Available!=null?JobSpareOffers(jobs.Available,stock):null;
             request=request with{Home=home,Items=stock with{Spares=offers,Room=room}};
-            jobs.Key=key;jobs.Request=request;jobs.Search=Task.Run(()=>A.Live(request));
+            A.Stock? survey=null;
+            if(request.GilPriority!=0 && config.RestockSubmarinesFromChest &&
+                KnownUpgradeParts(run,now) is {Empty:false} records){
+                uint held=0;
+                for(ushort id=1;id<=20;id++)if(WeeklyHeld(id)>0)held|=SubmarineJobSpares.Flag(id);
+                survey=Visits.Available(records,stock,room,request.SoloOrder==null,held);
+            }
+            jobs.Key=key;jobs.Request=request;jobs.Search=Task.Run(()=>A.Departure(request,survey));
             fleetMessage=label+" · Comparing available builds";return true;
         }
         var query=jobs.Request!;
@@ -259,7 +289,12 @@ public sealed partial class Plugin
         }
         if(change.Linked && (!homeA || !homeB)){
             var first=homeA?a:b;var later=homeA?b:a;
+            if(X.WaitUntil(first.Return,later.Return,utc,true)==0){
+                jobs.Checked&=~mask;
+                return true;
+            }
             run.Attempted.Add(first.Name);
+            jobs.Deferred.Add(first.Name);
             weeklyReturns[(run.Fc,first.Name)]=(first.Return,later.Return,later.Name,settings.WeeklyFrom,LevelSetting(run.Fc),settings.WaitKey(utc));
             var note=$"2+2 · {first.Name} waiting for {later.Name} until {DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(later.Return))} · shared parts";
             weeklyPartNotes[run.Fc]=note;LogVoyage(first.Name,note);return true;

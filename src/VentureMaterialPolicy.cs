@@ -11,6 +11,12 @@ internal static class VentureMaterialPolicy
     private static readonly (uint Item,int Price)[] Items=[
         (5530,200),(5532,200),(5119,200),(5501,200),(7596,1500),(7597,1500)];
 
+    internal static int UnitSeals(uint id)
+    {
+        foreach(var (item,cost) in Items)if(id==item)return cost;
+        return 0;
+    }
+
     internal static IEnumerable<(uint Item,int Price,int Shortage)> Offers(
         IReadOnlyDictionary<uint,int> workshop,IReadOnlyDictionary<uint,int> stock)
     {

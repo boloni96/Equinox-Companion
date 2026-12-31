@@ -70,7 +70,9 @@ public sealed partial class Plugin
                 sites.Add(new(s.RowId,s.Map.RowId,new(s.X,s.Y,s.Z),s.SurveyDistance,s.SurveyDurationmin,
                     s.RankReq,s.StartingPoint?0:s.ExpReward,priority));
             }
-            requests.Add(new(new(defs,sites.ToArray(),voyages),farmer,leveler,stock,solo==null?choice.BestGil:solo==P.Best,seek){SoloOrder=solo,Fleet=enabled});
+            requests.Add(new(new(defs,sites.ToArray(),voyages),farmer,leveler,stock,
+                solo==null || P.Leveling(solo)?choice.BestGil:solo==P.Best,seek){
+                SoloOrder=solo,Fleet=enabled,GilPriority=PrioritizeGil(fc)?target.Mask:0,GilPairs=target.Pairs});
         }
         return requests.ToArray();
     }
@@ -104,7 +106,8 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered())ImGui.SetTooltip(
             "Automatic compares normal and modified parts for both jobs.\n"+
             "On return, compare EXP/day and gil/day (R77+). Keep the unlock path.\n"+
-            "For a working pair, require a 1% combined gain without slowing either job.\n"+
+            (PrioritizeGil(fc)?"Reserve upgrades for gil duty first. An EXP boat can give up speed for a better gil route.\n":
+                "For a working pair, require a 1% combined gain without slowing either job.\n")+
             (config.AutoFitSubmarineUpgrades?
                 "Keep a compatible spare. Return borrowed parts to their original FC tab.":
                 "Enable Fit completed upgrades before departure to use loose parts."));

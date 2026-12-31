@@ -13,6 +13,35 @@ public sealed partial class Plugin
     private readonly List<L.Trial> normalTrials=[];
     private ushort[] workshopLevelParts=L.Balanced();
 
+    private bool PrioritizeGil(string fc)=>!config.BalancedWeeklyRefits.Contains(fc);
+
+    private void SetGilPriority(string fc,bool enabled)
+    {
+        if(enabled)config.BalancedWeeklyRefits.Remove(fc);
+        else config.BalancedWeeklyRefits.Add(fc);
+        foreach(var key in weeklyReturns.Keys.Where(k=>k.Fc==fc).ToArray())weeklyReturns.Remove(key);
+        weeklyPartNotes.Remove(fc);
+        config.MissingVoyageSpares.Remove(fc);
+        if(rankPreview.Company==fc){rankPreview.Stamp="";rankPreview.Check=0;}
+    }
+
+    private void DrawGilPriority(string fc)
+    {
+        bool busy=fleetRun?.Fc==fc || config.PendingVoyageExchanges.ContainsKey(fc) || Loans(fc).Count!=0;
+        bool priority=PrioritizeGil(fc);
+        ImGui.BeginDisabled(busy);
+        if(ImGui.Checkbox("Prioritize gil/day",ref priority)){
+            SetGilPriority(fc,priority);
+            SaveConfiguration();
+        }
+        ImGui.EndDisabled();
+        if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(
+            "On · Reserve the best available builds for gil duty first. Level with the remaining parts.\n"+
+            "Wait for a partner when a swap improves gil/day.\n"+
+            "Off · Balance gil/day and EXP/day across each pair.\n"+
+            "Saved for this FC on this client."+(busy?"\nFinish the fleet visit, swap or loan before changing priority.":""));
+    }
+
     private string LevelKitStatus(ushort[] set,ushort[] fitted)
     {
         if(L.Automatic(set))return "Auto · EXP/day · "+P.Code(fitted);
@@ -91,7 +120,10 @@ public sealed partial class Plugin
                 ImGui.EndCombo();
             }
             if(ImGui.IsItemHovered())ImGui.SetTooltip("Keep moves the leveling set with its job, including modified parts reused from a workshop refit. A chosen kit also checks bags and eligible FC chest tabs. Gil orders and saved refits stay saved. Capped subs leave the leveling pair.");
-            if(L.Automatic(set))DrawJobComparison(fc,crew);
+            if(L.Automatic(set)){
+                DrawGilPriority(fc);
+                DrawJobComparison(fc,crew);
+            }
             else if(set!=null){
                 ImGui.TextWrapped(set.Length==0?"Keep equipped parts while leveling. On a shift, trade leveling and gil sets using temporary spares.":
                     P.Code(set)+" follows the leveling jobs. "+(config.AutoFitSubmarineUpgrades?

@@ -51,6 +51,24 @@ internal static class FcStrategyBatchTests
             P.Decode(orders[P.Key("1")])==before.Choice && P.Decode(orders[P.Key("3")])==P.ThreePlusOne,
             "one edit per selected FC, saved voyages and untouched rows unchanged");
         Expect(B.Apply(orders,[("1",before),("2",ready)])==0,"second apply is a no-op");
+        string automatic=L.Encode(L.ByJob());
+        var balance=new B.Edit{GilPriority=B.Toggle.Off};
+        var local=B.Resolve(current,automatic,balance,now,crew,false);
+        Expect(local.Reason=="" && local.GilPriorityChange==false && local.Choice==current && local.Parts==automatic,
+            "priority-only edit keeps weekly date, paired strategy and leveling mode");
+        var snapshot=new Dictionary<string,string>{[P.Key("1")]=P.Encode(current),[L.Key("1")]=automatic};
+        Expect(B.Apply(snapshot,[("1",local)])==0 && snapshot.Count==2 &&
+            snapshot[P.Key("1")]==P.Encode(current) && snapshot[L.Key("1")]==automatic,"local priority leaves paired orders untouched");
+        Expect(B.Resolve(current,automatic,balance,now,crew,false,false).Reason!="" &&
+            B.Resolve(current,automatic,balance with{GilPriority=B.Toggle.On},now,crew,false,false).GilPriorityChange==true,
+            "balanced persists and gil priority can be restored");
+        Expect(B.Resolve(current,automatic,balance,now,crew,true).Reason!="" &&
+            B.Resolve(current with{ShareParts=false},automatic,balance,now,crew,false).Reason!="" &&
+            Resolve(current,balance).Reason!="" && Resolve(P.ThreePlusOne,balance).Reason!="",
+            "priority skips busy, non-sharing, manual and non-weekly fleets");
+        Expect(B.Resolve(null,"Off",auto with{GilPriority=B.Toggle.Off},now,crew,false).GilPriorityChange==false &&
+            B.Resolve(current,automatic,auto,now,crew,false,false).GilPriorityChange==null,
+            "bulk activation honors explicit choice and leaves existing opt-outs intact");
         Console.WriteLine($"PASS Companion · {checks} FC bulk action groups");
     }
 }

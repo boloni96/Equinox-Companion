@@ -104,6 +104,7 @@ public sealed partial class Plugin
         var next=weekly?P.PlanFleet(boats,settings,cap,boundary):plan;
         string mode=saved==null?"Off":weekly?"2+2 weekly":"3+1";
         var preference=LevelPreference(fc);
+        bool? gilPriority=weekly && settings.ShareParts && L.Automatic(preference)?PrioritizeGil(fc):null;
         string partsMode=!weekly || !settings.ShareParts?"No sharing":preference==null?"Off · original swaps":
             L.Automatic(preference)?"Automatic · Best by job":preference.Length==0?"Keep normal sets":P.Code(preference);
         var sharing=WeeklyPreview(view,crew,now);
@@ -116,6 +117,7 @@ public sealed partial class Plugin
         if(saved!=null){
             lines.Add((settings.BestGil?"BEST gil/day":"Fixed OJ")+" · "+(settings.OneUnlocker?"One unlocker":"Saved unlock preference"));
             if(weekly)lines.Add(partsMode+" · Week "+(settings.WeekIndex(now)+1)+(plan.Swaps?" · Next shift "+AutomationReport.At(boundary):""));
+            if(gilPriority is {} first)lines.Add(first?"Refits · gil/day first":"Refits · balance gil/day and EXP/day");
             if(readiness is {Attention:true})checks.Add(readiness.Detail.Length>0?readiness.Detail:readiness.Status);
         }
         var loans=Loans(fc).Select(l=>new{part=SearchItemName(l.Item),tab=l.Page-19999,state=l.State}).ToArray();
@@ -173,7 +175,7 @@ public sealed partial class Plugin
         if(crew.Length==0)lines.Add(registration.Slots>0?"First registration available · check Dive Credits and SSSS parts":"No confirmed workshop slots");
         return new(new{fc,fleet.Company,fleet.World,fleet.Master,fleet.Person,fleet.Account,
             workshopAt=view.Index.Direct.GetValueOrDefault(fc)?.At,cacheAt=view.Index.CompanyCaches.GetValueOrDefault(fc)?.ImportedAt,
-            slots=registration.Slots,registration.Registered,mode,partsMode,plan.Active,hold=plan.Reason.ToString(),
+            slots=registration.Slots,registration.Registered,mode,partsMode,gilPriority,plan.Active,hold=plan.Reason.ToString(),
             plan.Participants,plan.Ready,plan.Capped,settings.BestGil,settings.OneUnlocker,settings.ShareParts,
             week=weekly?settings.WeekIndex(now)+1:0,nextBoundary=boundary,schedule=sharing?.Schedule,
             firstGilSlots=X.Indices(saved?.FirstPair??0).Select(slot=>slot+1).ToArray(),

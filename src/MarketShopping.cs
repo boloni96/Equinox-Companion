@@ -10,6 +10,22 @@ internal sealed record MarketWorldPlan(uint WorldId, string World, string Region
     internal bool HasUnitPriceAlternative => !Purchases.SequenceEqual(UnitPricePurchases);
 }
 
+// Plans puts complete options first, ordered by whole-stack cost. Read the
+// same cached estimate as the collapsed row, independent of table sorting.
+internal readonly record struct ShoppingEstimate(int Needed, int Priced, decimal Gil)
+{
+    internal static MarketWorldPlan? Cheapest(MarketWorldPlan[] plans) =>
+        plans.Length > 0 && plans[0].Complete ? plans[0] : null;
+
+    internal ShoppingEstimate Include(int quantity, MarketWorldPlan[] plans) =>
+        quantity <= 0 ? this : Cheapest(plans) is {} plan
+            ? new(Needed + 1, Priced + 1, Gil + plan.Cost)
+            : new(Needed + 1, Priced, Gil);
+
+    internal string Label => Priced == 0 ? $"0/{Needed} priced · Estimate —" :
+        $"{Priced}/{Needed} priced · {(Priced == Needed ? "Total" : "Subtotal")} ~{Gil:N0} gil";
+}
+
 internal readonly record struct MarketTableSort(int Column, bool Descending = false)
 {
     internal IEnumerable<T> By<T, TKey>(IEnumerable<T> rows, Func<T, TKey> key, IComparer<TKey>? comparer = null) =>

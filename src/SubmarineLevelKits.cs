@@ -159,10 +159,15 @@ internal static class FcStrategyBatch
     internal readonly record struct Edit(Mode Strategy,Toggle Best,Toggle Unlock,Toggle Share,Set Parts,int Farmer)
     {
         internal bool ReorderWeekly {get;init;}
+        internal Toggle GilPriority {get;init;}
         internal static Edit Automatic=>new(Mode.Weekly,Toggle.On,Toggle.On,Toggle.On,Set.Automatic,0);
     }
-    internal sealed record Result(P.Choice? Choice,string Parts,string Reason);
-    internal static Result Resolve(P.Choice? current,string level,Edit edit,long now,IReadOnlyList<P.Boat> fleet,bool busy)
+    internal sealed record Result(P.Choice? Choice,string Parts,string Reason)
+    {
+        internal bool? GilPriorityChange {get;init;}
+    }
+    internal static Result Resolve(P.Choice? current,string level,Edit edit,long now,IReadOnlyList<P.Boat> fleet,bool busy,
+        bool prioritizeGil=true)
     {
         Result Skip(string reason)=>new(current,level,reason);
         if(busy)return Skip("Active fleet, exchange or spare loan");
@@ -208,8 +213,13 @@ internal static class FcStrategyBatch
                 next=next with{Slot=matches[0].Slot,Registration=matches[0].Registration};
             }
         }
-        if(next==current && target==level)return Skip("No change");
-        return new(next,target,"");
+        bool? priority=null;
+        if(edit.GilPriority!=Toggle.Keep && next.Weekly && next.ShareParts &&
+            SubmarineLevelKits.Automatic(SubmarineLevelKits.Decode(target)) &&
+            (edit.GilPriority==Toggle.On)!=prioritizeGil)
+            priority=edit.GilPriority==Toggle.On;
+        if(next==current && target==level && priority==null)return Skip("No change");
+        return new(next,target,""){GilPriorityChange=priority};
     }
 
     internal static int Apply(IDictionary<string,string> orders,IEnumerable<(string Id,Result Update)> changes)

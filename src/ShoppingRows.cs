@@ -67,7 +67,7 @@ public sealed partial class Plugin
 
         // Keep the full row width for details. On narrow windows the secondary
         // estimate yields its space to the name and remains available below.
-        var plan = entry.Plans.FirstOrDefault(x => x.Complete);
+        var plan = ShoppingEstimate.Cheapest(entry.Plans);
         if (item.Quantity > 0 && plan != null)
         {
             string price = $"~{plan.Cost:N0} gil";

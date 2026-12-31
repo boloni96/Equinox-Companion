@@ -296,7 +296,7 @@ public sealed partial class Plugin
             ImGui.TableSetupColumn("This week",ImGuiTableColumnFlags.WidthStretch,7);
             ImGui.TableSetupColumn("Next week",ImGuiTableColumnFlags.WidthStretch,7);
             ImGui.TableSetupColumn("Next launch",ImGuiTableColumnFlags.WidthStretch,10);
-            ImGui.TableSetupColumn("Refit",ImGuiTableColumnFlags.WidthStretch,10);
+            ImGui.TableSetupColumn("Next refit",ImGuiTableColumnFlags.WidthStretch,10);
             ImGui.TableHeadersRow();
             for(int i=0;i<crew.Length;i++){
                 var sub=crew[i];
@@ -350,7 +350,8 @@ public sealed partial class Plugin
                 bool needsFit=current.Applies(boat) && current.Farmers.Contains(boat.Slot) && !boat.Fit;
                 var hint=sharing?.Hints.GetValueOrDefault(boat.Slot);
                 bool gap=needsFit && sub.Check.Length>0 && row?.Fits.Any(f=>!f.Next)!=true;
-                if(row!=null && row.Fits.Count>0)DrawWeeklyRefit(row,gap?sub.Check:"");
+                if(row!=null && row.Fits.Count>0)DrawWeeklyRefit(row,gap?sub.Check:"",
+                    slot=>crew.FirstOrDefault(c=>c.Boat.Slot==slot)?.Row.Name??"");
                 else{
                     string detail=gap?sub.Check:step.Action && (!rotation.Active || !sub.Gear.NeedsParts || boat.Rank<Policy.Start)?
                         step.Text:hint??row?.Reason??"";
@@ -379,7 +380,7 @@ public sealed partial class Plugin
 {
     private readonly HashSet<string> pickedStrategies=new(StringComparer.Ordinal);
     private string bulkPairing="",bulkNotice="",bulkCharacterFilter="";
-    private int bulkStrategy,bulkLevel,bulkBest,bulkUnlock,bulkSharing,bulkFarmer,bulkFirstPair;
+    private int bulkStrategy,bulkLevel,bulkBest,bulkUnlock,bulkSharing,bulkFarmer,bulkFirstPair,bulkGilPriority;
 
     private void DrawStrategyPick(string fc)
     {
@@ -429,7 +430,7 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(pickedStrategies.Count==0);
         if(ImGui.SmallButton(label+"###edit-fleet-settings"))
         {
-            bulkStrategy=bulkLevel=bulkBest=bulkUnlock=bulkSharing=bulkFarmer=bulkFirstPair=0;
+            bulkStrategy=bulkLevel=bulkBest=bulkUnlock=bulkSharing=bulkFarmer=bulkFirstPair=bulkGilPriority=0;
             bulkNotice="";
             ImGui.OpenPopup("Bulk FC actions");
         }
@@ -485,14 +486,14 @@ public sealed partial class Plugin
         ImGui.EndChild();
     }
 
-    private static string BulkStrategyName(Policy.Choice? choice,string parts)
+    private static string BulkStrategyName(Policy.Choice? choice,string parts,bool gilPriority)
     {
         if(choice is not {} setting)return "Off";
         string job=setting.Weekly?"2+2":"3+1";
         if(setting.Weekly){
             var set=Kits.Decode(parts);
             if(setting.FirstPair!=0)job+=" · Week 1 gil "+SubmarineExchange.Labels(setting.FirstPair);
-            job+=!setting.ShareParts?" · sharing off":Kits.Automatic(set)?" · Auto":set==null?" · original":
+            job+=!setting.ShareParts?" · sharing off":Kits.Automatic(set)?(gilPriority?" · Auto · gil first":" · Auto · balanced"):set==null?" · original":
                 set.Length==0?" · keep leveling sets":" · "+Policy.Code(set);
         }else job+=setting.Registration==0?" · Auto":$" · #{setting.Slot+1}";
         return job+(setting.BestGil?" · BEST":" · OJ")+(setting.OneUnlocker?" · 1 unlocker":"");
@@ -508,7 +509,7 @@ public sealed partial class Plugin
             bulkStrategy=2;bulkBest=bulkUnlock=bulkSharing=bulkLevel=1;bulkFarmer=bulkFirstPair=0;
         }
         ImGui.SameLine();
-        if(ImGui.SmallButton("Reset fields"))bulkStrategy=bulkLevel=bulkBest=bulkUnlock=bulkSharing=bulkFarmer=bulkFirstPair=0;
+        if(ImGui.SmallButton("Reset fields"))bulkStrategy=bulkLevel=bulkBest=bulkUnlock=bulkSharing=bulkFarmer=bulkFirstPair=bulkGilPriority=0;
         void Field(string label,ref int value,string options)
         {
             ImGui.SetNextItemWidth(column);
@@ -516,11 +517,17 @@ public sealed partial class Plugin
         }
         Field("Strategy",ref bulkStrategy,"3+1\0"+"2+2 weekly\0Off\0");
         bool weekly=bulkStrategy is 0 or 2;
+        bool showPriority=false;
         bool three=bulkStrategy is 0 or 1;
         if(weekly){
             Field("Week 1 gil pair",ref bulkFirstPair,"Highest ranks · EXP breaks ties\0");
             Field("2+2 leveling parts",ref bulkLevel,"Automatic · Best by job\0Off · original swaps\0Keep leveling sets\0SSSU · reuse starter\0CSUU · reuse SSSU stern and bridge\0CSUW · balanced\0");
             Field("Share fitted parts",ref bulkSharing,"On · only when needed\0Off\0");
+            showPriority=bulkSharing!=2 && bulkLevel is 0 or 1;
+            if(showPriority){
+                Field("Prioritize gil/day",ref bulkGilPriority,"On · gil first\0Off · balanced\0");
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("This client only. Applies to automatic 2+2 fleets with part sharing enabled.");
+            }
         }
         if(three)Field("3+1 until #4 is ready",ref bulkFarmer,"Automatic\0Slot 1\0Slot 2\0Slot 3\0");
         if(bulkStrategy!=3){
@@ -529,14 +536,15 @@ public sealed partial class Plugin
         }
         var edit=new Batch.Edit((Batch.Mode)bulkStrategy,(Batch.Toggle)bulkBest,(Batch.Toggle)bulkUnlock,
             weekly?(Batch.Toggle)bulkSharing:Batch.Toggle.Keep,weekly?(Batch.Set)bulkLevel:Batch.Set.Keep,three?bulkFarmer:0)
-            {ReorderWeekly=weekly && bulkFirstPair==1};
+            {ReorderWeekly=weekly && bulkFirstPair==1,GilPriority=showPriority?(Batch.Toggle)bulkGilPriority:Batch.Toggle.Keep};
         var crews=RosterSubs(view).ToLookup(x=>x.Row.Fc,x=>x.Boat);
         var preview=fleets.Where(r=>pickedStrategies.Contains(r.Id)).Select(r=>{
             var before=Handoff(r.Id);
             var parts=LevelSetting(r.Id);
             bool busy=fleetRun?.Fc==r.Id || config.PendingVoyageExchanges.ContainsKey(r.Id) || Loans(r.Id).Count!=0;
-            var result=Batch.Resolve(before,parts,edit,now,crews[r.Id].ToArray(),busy);
-            return (Row:r,Before:BulkStrategyName(before,parts),After:result);
+            bool priority=PrioritizeGil(r.Id);
+            var result=Batch.Resolve(before,parts,edit,now,crews[r.Id].ToArray(),busy,priority);
+            return (Row:r,Before:BulkStrategyName(before,parts,priority),After:result);
         }).ToArray();
         var changes=preview.Where(x=>x.After.Reason=="").ToArray();
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+width);
@@ -557,19 +565,25 @@ public sealed partial class Plugin
             var f=x.Row;
             ImGui.TextUnformatted($"{f.Company} · {f.World} · {f.Master} · {f.Person} / {f.Account}");
             if(x.After.Reason!="")ImGui.TextDisabled(x.Before+" · "+x.After.Reason);
-            else ImGui.TextWrapped(x.Before+" → "+BulkStrategyName(x.After.Choice,x.After.Parts));
+            else ImGui.TextWrapped(x.Before+" → "+BulkStrategyName(x.After.Choice,x.After.Parts,
+                x.After.GilPriorityChange??PrioritizeGil(f.Id)));
         }
         ImGui.EndChild();
         ImGui.BeginDisabled(changes.Length==0);
         if(ImGui.Button($"Apply to {changes.Length} FCs###apply-fc"))
         {
-            int count=Batch.Apply(config.VoyageOrders,changes.Select(x=>(x.Row.Id,x.After)));
+            int paired=Batch.Apply(config.VoyageOrders,changes.Select(x=>(x.Row.Id,x.After)));
+            int count=changes.Length;
             foreach(var x in changes){
-                config.MissingVoyageSpares.Remove(x.Row.Id);
-                weeklyPartNotes.Remove(x.Row.Id);
+                if(x.After.GilPriorityChange is {} priority)SetGilPriority(x.Row.Id,priority);
+                else{
+                    config.MissingVoyageSpares.Remove(x.Row.Id);
+                    weeklyPartNotes.Remove(x.Row.Id);
+                }
                 pickedStrategies.Remove(x.Row.Id);
             }
-            if(count>0)VoyageEdited();
+            if(paired>0)VoyageEdited();
+            else if(count>0)SaveConfiguration();
             bulkNotice=$"{count} FCs updated · {preview.Length-count} unchanged or skipped. Saved sub voyages kept.";
             ImGui.CloseCurrentPopup();
         }
