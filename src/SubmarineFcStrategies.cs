@@ -269,7 +269,7 @@ public sealed partial class Plugin
                 ImGui.TableSetupColumn("Next week",ImGuiTableColumnFlags.WidthStretch,7);
             }else ImGui.TableSetupColumn("Fitted",ImGuiTableColumnFlags.WidthStretch,8);
             ImGui.TableSetupColumn("Next launch",ImGuiTableColumnFlags.WidthStretch,shifts?10:15);
-            ImGui.TableSetupColumn(shifts?"Next refit":"Status",ImGuiTableColumnFlags.WidthStretch,10);
+            ImGui.TableSetupColumn(shifts || rankPreview.Custom?"Next refit":"Status",ImGuiTableColumnFlags.WidthStretch,10);
             ImGui.TableHeadersRow();
             for(int i=0;i<crew.Length;i++){
                 var sub=crew[i];
@@ -337,16 +337,54 @@ public sealed partial class Plugin
                 if(current==null || rotation==null || report==null){
                     var readiness=report?.Steps[i];
                     var fit=AutoFitStatus(sub);
+                    bool savedPlan=settings==null && boat.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal);
                     bool check=readiness?.Action==true || row?.Problem.Length>0 || sub.Effective==Policy.Best;
                     if(!Policy.Enabled(boat))ImGui.TextDisabled("Off");
+                    else if(row is {CustomFit:true}){
+                        var refit=row.Fits.FirstOrDefault();
+                        string wait=row.FirstWaitFor>=0?$"#{row.FirstWaitFor+1} → ":"";
+                        string build=refit!=null?Policy.Code(refit.After):check?"Check":rankPreview.Verified?"Keep":"Check stock";
+                        string display=wait+build+(row.Alternative!=null?" *":"");
+                        if(refit!=null || row.Alternative!=null)ImGui.TextColored(ImGuiColors.ParsedGold,display);
+                        else ImGui.TextDisabled(display);
+                    }
+                    else if(savedPlan && !config.AutoFitSubmarineUpgrades)ImGui.TextDisabled("Auto-fit off");
                     else if(check)ImGui.TextColored(ImGuiColors.ParsedGold,"Check");
+                    else if(savedPlan && WorkshopTarget(fc,boat)==null)
+                        ImGui.TextDisabled(rankPreview.Work is {IsCompleted:false}?"Checking…":"Check plan");
                     else if(fit.Length>0)ImGui.TextUnformatted("Fit details");
                     else ImGui.TextDisabled(sub.Rotation is {Active:true} plan?Job(plan,boat):"Saved");
                     if(ImGui.IsItemHovered()){
                         ImGui.BeginTooltip();
                         ImGui.TextUnformatted("Saved order · "+boat.Mode);
                         if(readiness is {} stepInfo)ImGui.TextUnformatted(stepInfo.Text);
-                        if(fit.Length>0)ImGui.TextUnformatted(fit);
+                        if(row is {CustomFit:true}){
+                            ImGui.TextUnformatted(rankPreview.Source);
+                            if(!rankPreview.Verified)ImGui.TextUnformatted("Incomplete stock or access records. Dispatch checks live inventory.");
+                            if(row.FirstWaitFor>=0)ImGui.TextUnformatted($"Wait for #{row.FirstWaitFor+1} · {RankDuration(row.Waiting)}");
+                            if(row.Fits.FirstOrDefault() is {} change){
+                                ImGui.TextUnformatted(Policy.Code(change.Before)+" → "+Policy.Code(change.After));
+                                if(change.Partner>=0)ImGui.TextUnformatted($"Swap with #{change.Partner+1} "+
+                                    crew.FirstOrDefault(c=>c.Boat.Slot==change.Partner)?.Row.Name);
+                                if(row.Initial.Loot!=null)ImGui.TextUnformatted(change.Selected.Route);
+                                ImGui.TextUnformatted(MoveList(change.Moves));
+                                if(change.Taken.Length>0)ImGui.TextUnformatted("FC chest · "+string.Join(", ",change.Taken.Select(FitPart)));
+                            }else if(row.Reason.Length>0)ImGui.TextUnformatted(row.Reason);
+                            if(row.Alternative is {} other){
+                                ImGui.Separator();
+                                ImGui.TextUnformatted($"* Better after handoff · {Policy.Code(other.Parts)}");
+                                ImGui.TextUnformatted(other.Name+" · "+string.Join(", ",other.Needed.Select(FitPart)));
+                                ImGui.TextUnformatted(other.Reason);
+                                ImGui.TextUnformatted("Separate bags. Check transfer access. These parts are excluded from launch.");
+                            }
+                        }else{
+                            if(fit.Length>0)ImGui.TextUnformatted(fit);
+                            if(savedPlan){
+                                ImGui.TextUnformatted(rankPreview.Source);
+                                if(config.AutoFitSubmarineUpgrades && row?.Initial.Loot==null && WorkshopTarget(fc,boat)==null)
+                                    ImGui.TextUnformatted("Check the saved sectors, loot data and workshop record.");
+                            }
+                        }
                         if(row?.Problem is {Length:>0} problem)ImGui.TextUnformatted(problem);
                         if(sub.Effective==Policy.Best)ImGui.TextUnformatted("Verify gil build and unlocked routes.");
                         ImGui.EndTooltip();

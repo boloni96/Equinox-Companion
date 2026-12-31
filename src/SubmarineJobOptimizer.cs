@@ -45,6 +45,7 @@ internal static partial class SubmarineJobOptimizer
         internal (int Receiver,int Donor)[] GilPairs {get;init;}=[];
         internal string? SoloOrder {get;init;}
         internal LootStop[]? Custom {get;init;}
+        internal Request[] Partners {get;init;}=[];
         internal bool SoloGil=>SoloOrder is P.Best or P.OJ;
     }
     internal sealed record Score(ushort[] Parts,string Route,double Daily,int Seconds,uint Goal=0);
@@ -58,6 +59,7 @@ internal static partial class SubmarineJobOptimizer
     {
         internal ushort[] Missing {get;init;}=[];
         internal bool Blocked {get;init;}
+        internal int PartnerSlot {get;init;}=-1;
     }
     private sealed record Kit(ushort[] Parts,int Speed,int Range,int Surv,int Retrieval,int Favor);
     private static Kit? Stats(Chart chart,B.Level rank,ushort[] parts)
@@ -511,7 +513,11 @@ internal static partial class SubmarineJobOptimizer
             var q=current with{Items=stock,Home=home};
             if(q.GilPriority!=0 && allocated.Count!=0)
                 q=q with{Fleet=q.Fleet.Select(v=>allocated.TryGetValue(v.Slot,out var parts)?v with{Parts=parts}:v).ToArray()};
-            if(Find(q).Pick is not {} pick || pick.Linked && (!first || !second))continue;
+            if(q.Custom!=null && allocated.ContainsKey(q.Level.Slot))continue;
+            var comparison=q.Custom==null?Find(q):
+                CustomDeparture(q,q.Partners.Where(p=>!allocated.ContainsKey(p.Level.Slot)).ToArray(),home).Result;
+            if(comparison.Pick is not {} pick || pick.Linked && (!first || !second))continue;
+            if(q.Custom!=null)foreach(var m in pick.Moves)allocated[m.Slot]=[];
             if(q.GilPriority!=0){
                 if(first)allocated[q.Gil.Slot]=pick.Gil.Parts;
                 if(second)allocated[q.Level.Slot]=pick.Level.Parts;
@@ -520,7 +526,7 @@ internal static partial class SubmarineJobOptimizer
                 need.LoanSpace=Math.Max(need.LoanSpace,X.Temporary(pick.Moves).Count(id=>stock.Temporary(id)==0));
             var demand=new int[41];
             foreach(var move in pick.Moves){
-                if((home&(1<<move.Slot))==0)continue;
+                if((home&(1<<move.Slot))==0 && q.Custom==null)continue;
                 demand[move.To]++;demand[move.From]--;
             }
             for(ushort id=1;id<=40;id++){

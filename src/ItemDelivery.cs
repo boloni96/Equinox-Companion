@@ -9,7 +9,7 @@ public sealed partial class Plugin
     private sealed record DeliveryMeeting(string Id,string Name,string World,string District,int Ward,int Plot);
     private sealed record DeliveryLeg(string Id,string From,string To,string FromAccount,string ToAccount,DeliveryMeeting Meeting,DeliveryItem[] Items,Dictionary<string,JsonElement> Receipts,Dictionary<string,Dictionary<string,int>> Baseline,Dictionary<string,bool> Armed,bool Started=false,int Attempt=0,DeliveryItem[]? Requested=null,bool CheckEstate=false,bool TopUp=false,bool Checked=false,string Outcome="",
         string FromContentId="",string ToContentId="",DeliveryKitCheck? Kit=null,bool Overflow=false,DeliveryItem[]? Offered=null,DeliveryItem[]? Keep=null,bool Flushed=false,bool Estate=false,string Venue="",
-        bool StockChecked=false,Dictionary<string,int>? Limits=null,
+        bool StockChecked=false,Dictionary<string,int>? Limits=null,DeliveryItem[]? Tail=null,bool SpaceRetry=false,
         Dictionary<string,Dictionary<string,int>>? Reconciliation=null);
     private sealed record DeliveryPlan(string Source,string Recipient,string Intermediary,string[] AccountKeys,DeliveryLeg[] Legs,bool Round=false,bool Supply=false,
         string SecondCarrier="",int HandoffIndex=-1,DeliveryItem[]? SourceReserve=null,DeliveryItem[]? SecondReserve=null,CollectionPlan? Collection=null,bool LiveStock=false)
@@ -20,7 +20,7 @@ public sealed partial class Plugin
         internal DeliveryItem[]? Reserve(int index)=>Relay && index>HandoffIndex?SecondReserve:SourceReserve;
     }
     private sealed record CollectionLocation(string World,uint Zone,float X,float Y,float Z);
-    private sealed record DeliveryMember(string AccountKey,string CharacterId,string ContentId,DateTimeOffset Seen,string Fingerprint="",bool FriendRequests=false,CollectionLocation? Location=null);
+    private sealed record DeliveryMember(string AccountKey,string CharacterId,string ContentId,DateTimeOffset Seen,string Fingerprint="",bool FriendRequests=false,CollectionLocation? Location=null,int Recovery=0);
     private sealed record DeliverySession(string Id,DeliveryPlan Plan,int Index,Dictionary<string,DeliveryMember> Members,string Status,long Revision,bool Stopped=false,bool Paused=false,string Reason="",Dictionary<string,bool>? Resumed=null,
         DeliveryItem[]? MainCargo=null,DeliveryItem[]? AltCargo=null,int StoredSerial=0,DeliveryDetour? Detour=null);
     private sealed record DeliveryList(DeliverySession[] Sessions,int SupplyProtocol=1);
@@ -284,7 +284,7 @@ public sealed partial class Plugin
                 deliveryIdentityCheck=now.AddMilliseconds(750);
                 if(now>=deliveryHeartbeat || DeliveryLoginProof.PendingIdentity(member.CharacterId,member.ContentId,characterId,contentId)){
                     DeliveryPost(new{type="heartbeat",id=session.Id,revision=session.Revision,clientId=deliveryClientId,characterId,contentId,
-                        friendRequests=config.DeliveryFriendRequests,location=session.Plan.Collection!=null?CollectionPosition():null,
+                        recovery=1,friendRequests=config.DeliveryFriendRequests,location=session.Plan.Collection!=null?CollectionPosition():null,
                         detour=DeliveryDetourHeartbeat(session,member,now)});
                     deliveryHeartbeat=now.AddSeconds(4);
                     return;
@@ -475,7 +475,7 @@ public sealed partial class Plugin
                 fcTeleport=AtReceiverEstate(RecipientFcAddress());
                 if(fcTeleport==false)fcTeleport=RoundFcTeleport(now);
             }
-            if(!fcTeleport.HasValue){deliveryNotice="Waiting to verify FC estate teleport on the recipient’s home World.";deliveryActionDeadline=now.AddMinutes(15);return;}
+            if(!fcTeleport.HasValue){deliveryNotice="Waiting to verify FC estate teleport on the recipient’s home World.";return;}
             DeliveryPost(new{type="checkBags",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,fcTeleport,counts=DeliveryCounts(s,leg)});
             return;
         }
@@ -512,6 +512,15 @@ public sealed partial class Plugin
                 if(have-reserve<i.Quantity)throw new InvalidOperationException($"Put {i.Quantity+reserve} × {SearchItemName(i.ItemId)} in bags first ({reserve} reserved on this character).");
             }
         }
+        if(deliveryTrade!=trade && !leg.Started && s.Plan.Collection==null && !sending &&
+            !ItemTradePlan.CanReceiveManifest(leg.Items.Select(i=>new TradeItemAmount(i.ItemId,i.Hq,i.Quantity)).ToArray(),bags,
+                id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id)))
+        {
+            CheckDeliverySpace(s,leg,bags,now);
+            return;
+        }
+        if(s.Plan.Round && deliveryTrade!=trade && meeting!=DeliveryMeetingRoute.Nearby &&
+           CheckDeliveryProgress(s,leg,now))return;
         bool detour=deliveryTrade!=trade && s.Plan.Round && !leg.Started && leg.Armed.Count==0 &&
             (s.Detour?.Matches(leg.Id,leg.Attempt)==true || PendingRejection(s,leg)!=null);
         if(!detour && deliveryTrade!=trade && !leg.Started && WaitForDeliveryFriend(s,leg,sending,now,nearby))return;
@@ -538,6 +547,9 @@ public sealed partial class Plugin
         if(!sending&&deliveryTrade!=trade&&!ItemTradePlan.CanReceiveManifest(leg.Items.Select(i=>new TradeItemAmount(i.ItemId,i.Hq,i.Quantity)).ToArray(),bags,id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id)))throw new InvalidOperationException("Free enough inventory space for the complete delivery.");
         if(sending&&deliveryTrade!=trade){PrepareTradeItemShortcutLabels();if(tradeItemLabelsTask?.IsFaulted==true)throw new InvalidOperationException("Item trade actions could not be loaded.");if(tradeItemLabelsTask?.IsCompletedSuccessfully!=true)return;}
         if(!leg.Started){
+            if(sending && s.Plan.Collection==null && AdaptiveDelivery(s) && leg.Armed.Count==0){
+                deliveryNotice="In range · waiting for the receiver's bag check.";return;
+            }
             // The receiver must be listening before its readiness allows a sender to request trade.
             if(!sending&&deliveryTrade!=trade)StartDeliveryTrade(leg,false,trade);
             if(!leg.Armed.ContainsKey(deliveryClientId))DeliveryPost(new{type="arm",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,counts=DeliveryCounts(s,leg)});return;

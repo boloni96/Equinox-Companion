@@ -47,6 +47,31 @@ internal static partial class SubmarineJobOptimizer
 
         // Never repurpose a promised part or the last local swap spare. A
         // chest copy cannot bypass a commitment that is still short in bags.
+        var available=CustomStock(q);
+        var bags=available.Items.Bags;
+        var stock=q.Items;
+        var choices=CustomChoices(available,boat,goals);
+        int explicitCount=goals.Sum(g=>g.Tiers.Length);
+        var current=choices.Find(c=>c.Fits==0);
+        if(choices.Count==0)return new(empty,empty,null,"No available build can reach all saved stops.");
+        var before=current.Kit==null?empty:CustomScore(current.Kit,current.Route,goals);
+        foreach(var c in choices.OrderByDescending(c=>c.Quality).ThenBy(c=>c.Route.Seconds)
+            .ThenBy(c=>c.Take).ThenBy(c=>c.Fits)){
+            if(c.Take>stock.Room)continue;
+            if(current.Kit!=null && c.Quality==current.Quality &&
+                (c.Route.Seconds*101L>=current.Route.Seconds*100L ||
+                 (explicitCount>0?c.Quality.Targets==0:c.Quality.Stops==0)))break;
+            var moves=X.RefitMoves(boat.Slot,boat.Parts,c.Kit.Parts,p=>Stats(q.Data,boat.Rank,p)!=null);
+            if(moves.Length==0)continue;
+            var take=moves.Where(m=>bags[m.To]==0).Select(m=>m.To).ToArray();
+            var after=CustomScore(c.Kit,c.Route,goals);
+            return new(before,before,new(before,before,after,after,moves,take,false),after.Route);
+        }
+        return new(before,before,null,"Keeping fitted parts · "+before.Route);
+    }
+
+    private static Request CustomStock(Request q)
+    {
         var stock=q.Items;
         var bags=stock.Bags.ToArray();
         var chest=stock.Chest.ToArray();
@@ -56,10 +81,18 @@ internal static partial class SubmarineJobOptimizer
             if(bags[id]>0)bags[id]--;
             else chest[id]=0; // the first pickup would be reserved on arrival
         }
-        var available=q with{Items=stock with{Bags=bags,Chest=chest}};
+        return q with{Items=stock with{Bags=bags,Chest=chest,Spares=null,LocalSpares=0}};
+    }
+
+    private static List<(Kit Kit,B.Leg Route,(int Targets,int Hauls,int Stops,int Normal,int Bonus) Quality,int Take,int Fits)>
+        CustomChoices(Request available,Vessel other,LootStop[] goals)
+    {
+        var boat=available.Level;
+        var sites=available.Data.Sites;
+        var bags=available.Items.Bags;
         var options=new Dictionary<int,B.Leg[]>();
         var choices=new List<(Kit Kit,B.Leg Route,(int Targets,int Hauls,int Stops,int Normal,int Bonus) Quality,int Take,int Fits)>();
-        foreach(var kit in Kits(available,boat,boat)){
+        foreach(var kit in Kits(available,boat,other)){
             if(!options.TryGetValue(kit.Speed,out var routes))
                 options[kit.Speed]=routes=B.Routes(goals.Length,(i,j)=>Leg(sites[i],sites[j],kit.Speed));
             foreach(var route in routes){
@@ -70,30 +103,83 @@ internal static partial class SubmarineJobOptimizer
                     fits++;
                     if(bags[kit.Parts[i]]==0)take++;
                 }
-                if(take<=stock.Room)choices.Add((kit,route,LootQuality(kit,goals),take,fits));
+                choices.Add((kit,route,LootQuality(kit,goals),take,fits));
                 break;
             }
         }
-        int explicitCount=goals.Sum(g=>g.Tiers.Length);
-        var current=choices.Find(c=>c.Fits==0);
-        Score Summary(Kit kit,B.Leg leg){
-            var quality=LootQuality(kit,goals);
-            string label=explicitCount>0?$"target pools {quality.Targets}/{explicitCount}":$"T2 stops {quality.Stops}/{goals.Length}";
-            return new(kit.Parts,$"{label} · Surv {kit.Surv} · Retr {kit.Retrieval} · Favor {kit.Favor} · range {leg.Distance}/{kit.Range}",0,leg.Seconds);
+        return choices;
+    }
+
+    private static Score CustomScore(Kit kit,B.Leg leg,LootStop[] goals)
+    {
+        int count=goals.Sum(g=>g.Tiers.Length);
+        var quality=LootQuality(kit,goals);
+        string label=count>0?$"target pools {quality.Targets}/{count}":$"T2 stops {quality.Stops}/{goals.Length}";
+        return new(kit.Parts,$"{label} · Surv {kit.Surv} · Retr {kit.Retrieval} · Favor {kit.Favor} · range {leg.Distance}/{kit.Range}",0,leg.Seconds);
+    }
+
+    internal static bool BetterCustom(Request q,Result candidate,Result baseline)=>
+        BetterLoot(q,candidate.Pick?.Level??candidate.Level,baseline.Pick?.Level??baseline.Level);
+
+    private static bool BetterLoot(Request q,Score next,Score current)
+    {
+        if(q.Custom is not {} goals || next.Seconds<=0 || Stats(q.Data,q.Level.Rank,next.Parts) is not {} kit)return false;
+        if(current.Seconds<=0 || Stats(q.Data,q.Level.Rank,current.Parts) is not {} fitted)return true;
+        var quality=LootQuality(kit,goals);
+        int delta=quality.CompareTo(LootQuality(fitted,goals));
+        return delta>0 || delta==0 && next.Seconds*101L<current.Seconds*100L &&
+            (goals.Any(g=>g.Tiers.Length!=0)?quality.Targets>0:quality.Stops>0);
+    }
+
+    // The first comparison includes every accessible loose copy. Only a strict
+    // improvement requiring a real transfer may delay a saved voyage.
+    internal static (Result Result,int WaitSlot) CustomDeparture(Request subject,Request[] peers,int home)
+    {
+        var best=Find(subject);
+        if(subject.Custom is not {} goals || subject.Level.Fixed || !subject.Items.Loose ||
+            peers.Length==0 || best.Note.StartsWith("Check route",StringComparison.Ordinal))return(best,-1);
+        var q=CustomStock(subject);
+        foreach(var p in peers.OrderByDescending(p=>(home&(1<<p.Level.Slot))!=0)){
+            var donor=p.Level;
+            if(donor.Slot is <0 or >3 || donor.Slot==q.Level.Slot || donor.Fixed ||
+                !X.Valid(donor.Parts) || donor.Slot!=p.Gil.Slot || p.SoloOrder==null ||
+                p.Custom==null && !SubmarineProgression.Leveling(p.SoloOrder))continue;
+            var peer=p with{Items=q.Items};
+            bool NeedsPart(ushort[] parts)=>Enumerable.Range(0,4).Any(i=>parts[i]==donor.Parts[i] &&
+                parts[i]!=q.Level.Parts[i] && q.Items.Free(parts[i])==0);
+            if(!NeedsPart(donor.Parts))continue;
+            var upgrades=CustomChoices(q,donor,goals).Where(c=>NeedsPart(c.Kit.Parts))
+                .OrderByDescending(c=>c.Quality).ThenBy(c=>c.Route.Seconds).ThenBy(c=>c.Fits)
+                .Select(c=>CustomScore(c.Kit,c.Route,goals))
+                .TakeWhile(s=>BetterLoot(q,s,best.Pick?.Level??best.Level)).ToArray();
+            if(upgrades.Length==0)continue;
+            Score before;
+            Score[] options;
+            if(peer.Custom is {} own){
+                var solo=Find(peer);
+                if(solo.Level.Seconds<=0 || Stats(peer.Data,donor.Rank,donor.Parts) is not {} fitted)continue;
+                before=solo.Level;
+                var minimum=LootQuality(fitted,own);
+                options=CustomChoices(peer,q.Level,own).Where(c=>c.Quality.CompareTo(minimum)>=0 &&
+                    c.Route.Seconds<=before.Seconds).OrderByDescending(c=>c.Quality).ThenBy(c=>c.Route.Seconds)
+                    .ThenBy(c=>c.Fits).Select(c=>CustomScore(c.Kit,c.Route,own)).ToArray();
+            }else{
+                var rates=Train(peer,Kits(peer,donor,q.Level));
+                if(rates.FirstOrDefault(r=>r.Parts.SequenceEqual(donor.Parts)) is not {} starting)continue;
+                before=starting;
+                options=rates.Where(r=>r.Daily>=starting.Daily && KeepsGoal(peer,starting,r))
+                    .OrderByDescending(r=>r.Daily).ToArray();
+            }
+            var pair=q with{Gil=donor};
+            foreach(var next in upgrades){
+                var swap=options.Where(s=>Supply(pair,s.Parts,next.Parts))
+                    .Select(s=>Arrange(pair,before,best.Level,s,next)).FirstOrDefault(c=>c is {Linked:true});
+                if(swap==null)continue;
+                best=new(before,best.Level,swap,next.Route){PartnerSlot=donor.Slot};
+                break;
+            }
         }
-        if(choices.Count==0)return new(empty,empty,null,"No available build can reach all saved stops.");
-        var before=current.Kit==null?empty:Summary(current.Kit,current.Route);
-        foreach(var c in choices.OrderByDescending(c=>c.Quality).ThenBy(c=>c.Route.Seconds)
-            .ThenBy(c=>c.Take).ThenBy(c=>c.Fits)){
-            if(current.Kit!=null && c.Quality==current.Quality &&
-                (c.Route.Seconds*101L>=current.Route.Seconds*100L ||
-                 (explicitCount>0?c.Quality.Targets==0:c.Quality.Stops==0)))break;
-            var moves=X.RefitMoves(boat.Slot,boat.Parts,c.Kit.Parts,p=>Stats(q.Data,boat.Rank,p)!=null);
-            if(moves.Length==0)continue;
-            var take=moves.Where(m=>bags[m.To]==0).Select(m=>m.To).ToArray();
-            var after=Summary(c.Kit,c.Route);
-            return new(before,before,new(before,before,after,after,moves,take,false),after.Route);
-        }
-        return new(before,before,null,"Keeping fitted parts · "+before.Route);
+        int slot=best.PartnerSlot;
+        return(best,slot>=0 && (home&(1<<slot))==0?slot:-1);
     }
 }

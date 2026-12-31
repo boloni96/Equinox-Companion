@@ -20,7 +20,7 @@ public sealed partial class Plugin
         public DeliveryCarrierRoute? CarrierRoute;
         public bool VisitRejected,SelectingVisit;
         public NativeTravelStage Stage;public DateTimeOffset Next,StageAt;
-        public bool NoLogin;
+        public bool NoLogin,Arrived;
         public WorkflowLogoutGate LogoutGate=new();
         public bool PartyLeaveSent,PartyLeaveConfirmed,LogoutCommandSent,HomeReturnAcknowledged;public DateTimeOffset PartyLeaveAt;
         public bool ReturnHome,DcSelected,ContextSent,LoginSent,LoginConfirmed,GatewaySent,TransferCommitted;
@@ -67,6 +67,7 @@ public sealed partial class Plugin
     private void StopNativeWorldTravel(string reason,bool arrived=false)
     {
         if(nativeWorldTrip is not {} trip)return;
+        trip.Arrived=arrived;
         RecordTravelPrompt("Travel stopped",new{reason,trip.TransferCommitted});nativeWorldTrip=null;
         StopIndependentWalk("Travel: "+reason);nativeTravelStatus=reason+(trip.TransferCommitted&&!arrived?" An accepted game transfer may still finish.":"");
         if(!arrived && trip.Owner=="estate"){

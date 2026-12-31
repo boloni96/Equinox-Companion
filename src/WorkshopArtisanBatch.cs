@@ -203,6 +203,22 @@ internal static class WorkshopLivePolicy
 
 internal static class WorkshopBatchPolicy
 {
+    // A space search tries several batch sizes against exactly the same
+    // storage observation. Build both indexes once, not on each probe.
+    internal sealed class StockTotals
+    {
+        internal readonly Dictionary<(uint Item,bool Hq),int> ByQuality=[];
+        internal readonly Dictionary<uint,int> All=[];
+        internal StockTotals(WorkshopBulkStock[] rows)
+        {
+            foreach(var row in rows){
+                var key=(row.Item,row.Hq);
+                ByQuality[key]=checked(ByQuality.GetValueOrDefault(key)+row.Quantity);
+                All[row.Item]=checked(All.GetValueOrDefault(row.Item)+row.Quantity);
+            }
+        }
+    }
+
     // Remember how many modified projects we have just supplied originals
     // for. A different batch size may add demand, but never manufacture the
     // same shortfall twice if a transfer or a stock read went wrong.
@@ -311,6 +327,11 @@ internal static class WorkshopBatchPolicy
 
     internal static WorkshopAmounts Prepare(IEnumerable<WorkshopSupply> supplies,int quality,
         Dictionary<uint,int> allBags,Dictionary<uint,int> hqBags,WorkshopBulkStock[] stock,
+        IReadOnlyDictionary<uint,RetrievalRecipe[]> recipes,bool complete)=>
+        PrepareIndexed(supplies,quality,allBags,hqBags,new StockTotals(stock),recipes,complete);
+
+    internal static WorkshopAmounts PrepareIndexed(IEnumerable<WorkshopSupply> supplies,int quality,
+        Dictionary<uint,int> allBags,Dictionary<uint,int> hqBags,StockTotals stock,
         IReadOnlyDictionary<uint,RetrievalRecipe[]> recipes,bool complete)
     {
         var outputs=new List<RetrievalEntry>();
@@ -320,7 +341,7 @@ internal static class WorkshopBatchPolicy
         var reserved=new Dictionary<uint,PreparationStockAllocation>();
         var missingHq=new Dictionary<uint,int>();
         var notes=new List<string>();
-        var recorded=stock.GroupBy(s=>(s.Item,s.Hq)).ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
+        var recorded=stock.ByQuality;
         foreach(var group in supplies.GroupBy(r=>r.ItemId))
         {
             var id=group.Key;
@@ -336,8 +357,7 @@ internal static class WorkshopBatchPolicy
             if(quality==2 && a.Missing>0)missingHq.Add(id,a.Missing);
             if(a.Missing>0)notes.Add($"{name} · prepare {a.Missing} {(quality==2?"HQ":"NQ")} to complete the planned sets. HQ remnants are kept separate.");
         }
-        var allRet=stock.GroupBy(s=>s.Item).ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
-        var plan=CraftingPreparation.Build(outputs,recipes,allBags,allRet,complete,reserved);
+        var plan=CraftingPreparation.Build(outputs,recipes,allBags,stock.All,complete,reserved);
         return new(plan,outputs.ToArray(),nqWithdraw.ToArray(),hqWithdraw.ToArray(),choices,notes.ToArray()){MissingHq=missingHq};
     }
 
@@ -345,6 +365,10 @@ internal static class WorkshopBatchPolicy
     // Existing allocated ingredients may be used up later, but we never count
     // on their slots becoming free. Split NQ and HQ as separate stacks.
     internal static WorkshopSpace Space(WorkshopAmounts materials,ChestStack[] bags,WorkshopBulkStock[] stock,
+        Func<uint,int> limit,int finished,int reserve)=>
+        SpaceIndexed(materials,bags,new StockTotals(stock),limit,finished,reserve);
+
+    internal static WorkshopSpace SpaceIndexed(WorkshopAmounts materials,ChestStack[] bags,StockTotals stock,
         Func<uint,int> limit,int finished,int reserve)
     {
         var additions=new Dictionary<(uint Item,bool High),int>();
@@ -355,10 +379,9 @@ internal static class WorkshopBatchPolicy
         foreach(var e in materials.Nq)Add(e.ItemId,false,e.Quantity);
         foreach(var e in materials.Hq)Add(e.ItemId,true,e.Quantity);
         var ingredients=CraftingPreparation.IngredientWithdrawals(materials.Plan,materials.Nq.Concat(materials.Hq));
-        var normal=stock.Where(s=>!s.Hq).GroupBy(s=>s.Item).ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
         foreach(var e in ingredients)
         {
-            int nq=Math.Clamp(normal.GetValueOrDefault(e.ItemId)-additions.GetValueOrDefault((e.ItemId,false)),0,e.Quantity);
+            int nq=Math.Clamp(stock.ByQuality.GetValueOrDefault((e.ItemId,false))-additions.GetValueOrDefault((e.ItemId,false)),0,e.Quantity);
             Add(e.ItemId,false,nq);Add(e.ItemId,true,e.Quantity-nq);
         }
         finished=Math.Max(1,finished);

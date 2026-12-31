@@ -16,6 +16,7 @@ public sealed partial class Plugin
         public required DateTimeOffset Started;public DateTimeOffset Next,StageAt;
         public bool WardOnly;public ulong SourceObject;public uint ShardOnly;public int GreetingClicks;
         public ulong? ShardObject;public int ShardRetries;public DateTimeOffset ShardMissingSince;
+        public readonly HousingShardApproach Sources=new();
         public int Stage,Attempt,Selections;public bool WorldSent,TeleportSent,WardSelected,MenuOpened;
         public readonly GardenArrivalGate EntryArrival=new();public bool NearApproachSelected;public Vector3? Approach;public HousingShard? Shard;public Vector3 Source;
     }
@@ -58,13 +59,17 @@ public sealed partial class Plugin
         var housing=HousingManager.Instance();return housing!=null&&Client.TerritoryType==trip.District.Territory&&
             housing->GetCurrentHousingTerritoryType()==HousingTerritoryType.Outdoor&&housing->GetCurrentWard()==trip.Ward-1;
     }
-    private unsafe bool HousingApproach(NativeHousingTrip trip,IGameObject target,DateTimeOffset now)
+    private unsafe bool HousingApproach(NativeHousingTrip trip,IGameObject target,DateTimeOffset now,HousingShard? sourceShard=null)
     {
         if(TargetWithinInteractionRange(target)){StopIndependentWalk("Within reach of housing travel target");return true;}
         var self=Objects.LocalPlayer!;
         if(IndependentWalk(target.Position,InteractionLimit(target),now,allowFlight:false,interactionTarget:target,useInteractionRegion:true)){
             if(TargetWithinInteractionRange(target))return true;
-            if(trip.Attempt>=2)throw new InvalidOperationException("Reached the housing approach, but the target is still not within verified interaction reach. Export the travel report.");
+            if(trip.Attempt>=2)
+            {
+                if(sourceShard!=null && RetryHousingSource(trip,sourceShard,now,"Shard out of reach"))return false;
+                throw new InvalidOperationException("Reached the housing approach, but the target is still not within verified interaction reach. Export the travel report.");
+            }
             trip.Attempt++;trip.Approach=null;
             RecordTravelPrompt("Housing approach retry",new{target=target.BaseId,trip.Attempt,position=FollowTravelPosition.From(self.Position),targetPosition=FollowTravelPosition.From(target.Position),reason="Walking arrived without verified interaction reach"});
             StopIndependentWalk("Trying a closer housing interaction approach");
@@ -87,6 +92,21 @@ public sealed partial class Plugin
         if(obj.ObjectKind!=ObjectKind.EventObj)return false;
         var live=(FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)obj.Address;
         return near.Instance!=0 && live->LayoutId==near.Instance || live->EventId.Id==near.Id || ResidentialShardObject(obj);
+    }
+    private bool RetryHousingSource(NativeHousingTrip trip,HousingShard previous,DateTimeOffset now,string reason)
+    {
+        // Only change the source shard, never the requested destination, and
+        // never replay a submitted teleport or a user-selected interaction.
+        if(!trip.Sources.Reject(previous.Id,trip.ShardOnly!=0 && trip.SourceObject!=0,trip.Selections!=0))
+            return false;
+        StopIndependentWalk("Replanning the residential shard approach");
+        trip.ShardObject=null;
+        trip.ShardMissingSince=default;
+        trip.ShardRetries=trip.Attempt=0;
+        trip.Next=now.AddMilliseconds(500);
+        RecordTravelPrompt("Residential shard approach changed",new{previous.Id,previous.Name,reason});
+        HousingStage(trip,7,"Trying another residential shard · "+reason);
+        return true;
     }
     private unsafe void UpdateNativeHousing(DateTimeOffset now)
     {
@@ -250,7 +270,26 @@ public sealed partial class Plugin
             if(trip.Stage==7){
                 // Using the same shard cannot shorten this trip. Walk directly from
                 // the current street/plot instead of approaching it and cancelling.
-                var nearest=trip.Geometry.Result.Shards.MinBy(s=>Vector3.DistanceSquared(self.Position,s.Position))!;
+                var shards=trip.Geometry.Result.Shards;
+                var closest=shards.MinBy(s=>Vector3.DistanceSquared(self.Position,s.Position))!;
+                var sourceId=trip.Sources.Source;
+                var nearest=sourceId==null?closest:shards.First(s=>s.Id==sourceId);
+                if(trip.Sources.Tried(nearest.Id))
+                {
+                    // Only approach a source in the player's current division.
+                    // The main district and subdivision aren't connected by road.
+                    var half=shards.Length/2;
+                    var lower=Array.IndexOf(shards,closest)>=half;
+                    var alternative=shards.Where((s,i)=>(i>=half)==lower && !trip.Sources.Tried(s.Id) && s.Id!=shard.Id)
+                        .MinBy(s=>Vector3.DistanceSquared(self.Position,s.Position));
+                    if(alternative==null)
+                    {
+                        if(trip.ShardOnly==0 && (Array.IndexOf(shards,shard)>=half)==lower)
+                        {HousingStage(trip,10,"Walking directly to plot "+trip.Plot);return;}
+                        throw new InvalidOperationException("No accessible source shard in this division.");
+                    }
+                    nearest=alternative;
+                }
                 if(trip.ShardOnly!=0&&nearest.Id==shard.Id&&Vector3.Distance(self.Position,shard.Position)<12){StopNativeHousing("Already at "+shard.Name+".");return;}
                 var changeLevel=NavigationStreetCorridors.OnUpperTerrace(trip.District.Territory,self.Position,targetPlot) &&
                     NavigationStreetCorridors.LowerStreetShard(trip.District.Territory,trip.Plot,targetPlot,shard.Id,shard.Position);
@@ -259,12 +298,17 @@ public sealed partial class Plugin
                     Vector3.Distance(self.Position,shard.Position)<12)){HousingStage(trip,10,"Walking to plot "+trip.Plot);return;}
                 // A late or manually opened menu can make the object untargetable.
                 // Use the open list before attempting another approach or interaction.
-                if(SellerAddon("TelepotTown")!=null && Vector3.Distance(self.Position,nearest.Position)<12){
+                if(SellerAddon("TelepotTown")!=null && Vector3.Distance(self.Position,closest.Position)<12){
                     StopIndependentWalk("Residential aethernet is open");
                     trip.Source=self.Position;
                     HousingStage(trip,8,"Checking open residential aethernet for "+shard.Name);return;
                 }
                 var pinned=trip.ShardOnly==0?0UL:trip.SourceObject;
+                if(trip.Sources.Stalled(nearest.Id,Vector3.Distance(self.Position,nearest.Position),now))
+                {
+                    if(RetryHousingSource(trip,nearest,now,"No progress towards "+nearest.Name))return;
+                    throw new InvalidOperationException("No progress towards the residential shard "+nearest.Name+".");
+                }
                 var source=Objects.Where(x=>HousingShardSource(x,nearest,pinned)).MinBy(x=>Vector3.DistanceSquared(self.Position,x.Position));
                 if(source==null){
                     trip.ShardObject=null;
@@ -276,7 +320,10 @@ public sealed partial class Plugin
                                 NativeHousingPolicy.NearShard(o.Position,nearest.Position)).Take(8)
                                 .Select(o=>new{o.BaseId,o.IsTargetable,distance=Vector3.Distance(self.Position,o.Position)}).ToArray()});
                         }
-                        if(now-trip.ShardMissingSince>TimeSpan.FromSeconds(20))throw new InvalidOperationException(nearest.Name+" did not become targetable. Check the nearby shard.");
+                        if(now-trip.ShardMissingSince>TimeSpan.FromSeconds(20)){
+                            if(RetryHousingSource(trip,nearest,now,nearest.Name+" did not become targetable"))return;
+                            throw new InvalidOperationException(nearest.Name+" did not become targetable. Check the nearby shard.");
+                        }
                         nativeHousingStatus="Waiting for "+nearest.Name+" to become targetable · opening it manually also works";return;
                     }
                     trip.ShardMissingSince=default;
@@ -289,7 +336,7 @@ public sealed partial class Plugin
                     trip.ShardObject=source.GameObjectId;
                     RecordTravelPrompt("Residential shard found",new{nearest.Id,nearest.Name,source.BaseId,distance=Vector3.Distance(self.Position,source.Position)});
                 }
-                if(!HousingApproach(trip,source,now))return;
+                if(!HousingApproach(trip,source,now,nearest))return;
                 if(HousingInteract(source,shard:true)){trip.Source=self.Position;HousingStage(trip,8,"Opening "+nearest.Name+" for "+shard.Name);}return;
             }
             if(trip.Stage is 8 or 9&&Vector3.Distance(self.Position,shard.Position)<12&&Vector3.Distance(self.Position,trip.Source)>8){
@@ -303,8 +350,12 @@ public sealed partial class Plugin
                     case ShardMenuAction.AwaitArrival:HousingStage(trip,9,"Waiting for arrival at "+shard.Name);return;
                     case ShardMenuAction.MoveCloser:
                         trip.ShardRetries++;trip.Attempt=0;
+                        trip.Sources.RetryInteraction(now);
                         HousingStage(trip,7,"Shard did not open · moving closer and retrying");return;
-                    case ShardMenuAction.Stop:throw new InvalidOperationException("Residential shard did not open after two closer approaches.");
+                    case ShardMenuAction.Stop:
+                        if(trip.Sources.Source is {} failed && RetryHousingSource(trip,
+                            trip.Geometry.Result.Shards.First(s=>s.Id==failed),now,"Shard menu did not open"))return;
+                        throw new InvalidOperationException("Residential shard did not open after two closer approaches.");
                 }
                 var choices=AethernetChoices(town).Where(x=>x.Name.Trim()==shard.Name.Trim()).ToArray();
                 var agent=FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentTelepotTown.Instance();

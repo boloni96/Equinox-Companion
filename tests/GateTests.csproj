@@ -1,4 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
+ <ItemGroup>
+   <Compile Include="../src/WorkshopRecoveryPolicy.cs" />
+   <Compile Include="../src/FleetRecovery1049.cs" />
+   <Compile Include="../src/VentureRecoveryPolicy.cs" />
+   <Compile Include="../src/WorkflowRecovery.cs" />
+ </ItemGroup>
  <ItemGroup><Compile Include="../src/GrandCompanyScanPolicy.cs" /><Compile Include="../src/GrandCompanyMaterialsPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/WorkshopCrafterPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/AutoVisitHistory.cs" /></ItemGroup>

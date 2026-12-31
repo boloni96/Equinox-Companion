@@ -16,6 +16,8 @@ public sealed partial class Plugin
         internal readonly Assembly Source=assembly;
         internal readonly DateTimeOffset Requested=requested;
         internal bool CrossedLogin;
+        internal DateTimeOffset SourceMissingSince;
+        internal int ReturnRetries;
         internal bool KeepPaused;
         internal ArtisanReturn? Return;
         internal string StopReason="Workshop batches stopped.";
@@ -218,6 +220,9 @@ public sealed partial class Plugin
             if(!ArtisanInstalled())return crafting?"Waiting for crafting to finish":null;
             if(artisanPause==null && !crafting && !ArtisanRead("IsBusy"))return null;
             var current=ReadArtisan();
+            if(artisanPause is {} away && away.Owner!=Player.ContentId)
+                return crafting || current.Task!=ArtisanTask.None ?
+                    "Waiting for crafting on the visiting character":null;
             if(quick && current.CanFinishWorkshop(ArtisanFleetOrVenture,artisanPause!=null) &&
                 VerifiedPausedWorkshopList() is int id)return FinishPausedWorkshopInput(id,now);
             if(quick && !current.CanQuitQuick(ArtisanFleetOrVenture,artisanPause!=null)){
@@ -252,9 +257,11 @@ public sealed partial class Plugin
                     catch(Exception e){RecordTravelPrompt("Crafting spot unavailable",new{e.Message});}
                     pause.Return=new(origin);
                 }
-                ArtisanStop(true);
+                // Keep the exact recipe checkpoint even when the IPC reply
+                // fails after Artisan has accepted the stop request.
                 artisanPause=pause;
                 artisanRestoreAt=now.AddSeconds(1);
+                ArtisanStop(true);
                 ArtisanNotice(quick?"Quick Synthesis · Quit pressed. Waiting for the current craft to finish.":
                     "Pausing Artisan · waiting for crafting to finish.");
                 return quick?"Quit pressed · finishing the current craft":"Confirming the Artisan pause";
@@ -313,10 +320,19 @@ public sealed partial class Plugin
             Conditions[ConditionFlag.BetweenAreas51] || Conditions[ConditionFlag.Crafting] || ActiveSynthesis())return;
         artisanRestoreAt=now.AddSeconds(2);
         try{
-            if(!ArtisanInstalled() || ArtisanSource()!=pause.Source){
+            var source=ArtisanInstalled()?ArtisanSource():null;
+            if(source==null && !shutdown){
+                if(pause.SourceMissingSince==default)pause.SourceMissingSince=now;
+                if(now-pause.SourceMissingSince<TimeSpan.FromSeconds(45)){
+                    artisanStatus="Waiting for Artisan on the original character";
+                    return;
+                }
+            }
+            if(source!=pause.Source){
                 EndArtisanMovement(pause,"Artisan changed");
                 artisanPause=null;ArtisanNotice("Artisan changed or unloaded. Check your craft before resuming.");return;
             }
+            pause.SourceMissingSince=default;
             var current=ReadArtisan();
             pause.SettleQuick(current);
             var step=current.After(pause.Owner,Player.ContentId,!shutdown && ArtisanWorkActive,true,

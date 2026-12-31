@@ -3,6 +3,8 @@ public sealed partial class Plugin
 {
     private readonly Queue<(RetrievalEntry[] Items,RetrievalQuality Quality)> workshopWithdrawals=new();
     private Dictionary<uint,int> workshopWithdrawalTargets=[];
+    private RetrievalEntry[] workshopWithdrawalItems=[];
+    private WorkshopReceiptRecovery workshopReceipt=new(),workshopChestReceipt=new();
     private RetrievalQuality workshopWithdrawalActiveQuality;
     private bool workshopWithdrawalPending;
     private string workshopWithdrawalError="";
@@ -35,6 +37,8 @@ public sealed partial class Plugin
             items.Add(entry with{Quantity=quantity});
         }
         if(items.Count==0){StartNextWorkshopWithdrawal();return;}
+        workshopReceipt=new();
+        workshopWithdrawalItems=items.ToArray();
         workshopWithdrawalError="";
         try{
             WithdrawPreparation(items.ToArray(),next.Quality);
@@ -42,7 +46,15 @@ public sealed partial class Plugin
         }
         catch(Exception e){workshopWithdrawals.Clear();workshopWithdrawalPending=false;StopWorkshop("Withdrawal stopped: "+e.Message);}
     }
-    private void TickWorkshopWithdrawal()
+    private static unsafe bool WorkshopStockSettled(IEnumerable<uint> items)
+    {
+        if(!FleetBagsLoaded() || StorageOperationsPending())return false;
+        if(!items.Any(CrystalStorage.IsItem))return true;
+        var crystals=FFXIVClientStructs.FFXIV.Client.Game.InventoryManager.Instance()
+            ->GetInventoryContainer(FFXIVClientStructs.FFXIV.Client.Game.InventoryType.Crystals);
+        return crystals!=null && crystals->IsLoaded;
+    }
+    private void TickWorkshopWithdrawal(DateTimeOffset now)
     {
         if(!workshopWithdrawalPending)return;
         if(!Player.IsLoaded||Player.ContentId!=workshopWithdrawalCharacter||Player.CurrentWorld.RowId!=workshopWithdrawalWorld){CancelWorkshopWithdrawal();workshopStatus="Withdrawal stopped: character or world changed.";return;}
@@ -50,8 +62,30 @@ public sealed partial class Plugin
         if(workshopWithdrawalError.Length>0){
             StopWorkshop("Withdrawal stopped. "+workshopWithdrawalError);return;
         }
-        if(retrievalRun.Status.StartsWith("Stopped",StringComparison.Ordinal)||!workshopWithdrawalTargets.All(e=>RetrievalHeld(e.Key,workshopWithdrawalActiveQuality)>=e.Value)){
-            workshopWithdrawalPending=false;workshopWithdrawals.Clear();StopWorkshop("Withdrawal stopped before all allocated items arrived. "+retrievalRun.Status);return;
+        var ready=WorkshopStockSettled(workshopWithdrawalTargets.Keys);
+        var missing=WorkshopReceiptRecovery.Missing(workshopWithdrawalItems,workshopWithdrawalTargets,
+            id=>RetrievalHeld(id,workshopWithdrawalActiveQuality));
+        switch(workshopReceipt.Check(now,ready,missing,retrievalRun.Status)){
+            case WorkshopReceiptStep.Wait:
+                workshopStatus="Verifying workshop materials in bags";return;
+            case WorkshopReceiptStep.Review:
+                StopWorkshop("Check withdrawal · "+retrievalRun.Status+" "+
+                    string.Join(", ",missing.Select(e=>$"{e.Quantity} × {e.Name}")));return;
+            case WorkshopReceiptStep.TopUp:
+                if(!config.EnableRetriever || Player.HomeWorld.RowId!=workshopWithdrawalWorld ||
+                    workshopCombinedStage!=0 && (WorkshopHouse()!=workshopCombinedHouse || now>workshopCombinedDeadline) ||
+                    FrameConflict() || VisibleFollowAddon("Request") || VisibleFollowAddon("SelectYesno") ||
+                    VisibleFollowAddon("Talk") || VisibleFollowAddon("Trade") || VisibleFollowAddon("InputNumeric")){
+                    StopWorkshop("Workshop withdrawal context changed. Check the remaining items.");return;
+                }
+                workshopStatus=$"Rechecking retainers · {missing.Length} materials still short · retry {workshopReceipt.Retries}/2";
+                RecordTravelPrompt("Workshop withdrawal top-up",new{workshopReceipt.Retries,missing});
+                // StartCheckedRetrieval refreshes recorded stock and subtracts the live
+                // count again at the bell, even if a late receipt arrives on the walk.
+                WithdrawPreparation(missing.Select(e=>e with{Quantity=workshopWithdrawalTargets[e.ItemId]}).ToArray(),
+                    workshopWithdrawalActiveQuality,absoluteTargets:true);
+                if(!craftingWithdrawalPending && !retrievalRun.Running)workshopWithdrawalError=retrievalError;
+                return;
         }
         StartNextWorkshopWithdrawal();
     }

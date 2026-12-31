@@ -109,7 +109,7 @@ public sealed partial class Plugin
         if(ImGui.TreeNode("Crafting materials with spare seals"))
         {
             next=next with{BuyMaterials=Toggle("Buy crafting materials when Ventures are covered",s.BuyMaterials)};
-            ImGui.TextWrapped("During gear cleanup and automatic Expert Delivery, cover the Venture target and ready orders first. Buy only missing materials. If a hand-in still needs space, buy only enough Ventures to fit it.");
+            ImGui.TextWrapped("Auto Ventures can visit the quartermaster for a shared workshop shortage even without turn-ins. It covers ready orders and your Venture target first. Standalone trips only buy the shared shortage. If a hand-in still needs space, buy only enough Ventures to fit it.");
             next=next with{
                 MaterialHours=24*Math.Max(1,Input("Minimum Venture supply (days)",s.MaterialHours/24,30)),
                 MaterialDailySeals=Input("Material seals per day (UTC)",s.MaterialDailySeals,1000000),

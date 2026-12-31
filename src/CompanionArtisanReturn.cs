@@ -67,10 +67,23 @@ public sealed partial class Plugin
 
     private void SkipArtisanReturn(ArtisanPause pause,string reason,DateTimeOffset now)
     {
-        // Leave the owned Artisan pause and any workshop cycle intact. Check
-        // the owner, recipe and game state again after movement settles.
+        // Only retry a route we still own. A different walk or a player stop
+        // must not be taken over. The next poll rechecks the exact list/index.
+        var trip=pause.Return!;
+        bool displaced=trip.Walk.Length>0 && !trip.OwnsWalk(independentNavigationRun,independentGoal);
         EndArtisanMovement(pause,reason);
-        pause.Return!.ResumeInPlace();
+        if(trip.Origin is {} spot && Player.IsLoaded &&
+            FleetReturnRetry.CanRetryCraft(pause.ReturnRetries,pause.Owner,Player.ContentId,
+                spot.World,Player.CurrentWorld.RowId,pause.KeepPaused,displaced))
+        {
+            pause.ReturnRetries++;
+            pause.Return=new(spot);
+            artisanRestoreAt=now.AddSeconds(5);
+            artisanStatus="Rechecking the route to the crafting spot";
+            RecordTravelPrompt("Retrying Artisan return",new{reason});
+            return;
+        }
+        trip.ResumeInPlace();
         artisanRestoreAt=now.AddSeconds(1);
         artisanStatus="Waiting to resume Artisan here";
         RecordTravelPrompt("Artisan return skipped",new{reason});

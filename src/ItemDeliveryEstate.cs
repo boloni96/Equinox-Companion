@@ -152,13 +152,15 @@ public sealed partial class Plugin
             WalkToDeliveryPartner(position.Partner,DeliveryTradePosition.Reach,now);
             deliveryNotice=$"Approaching {gilPartnerName} · {Vector3.Distance(position.Self,position.Partner):0.0} yalms";
         }else{
-            deliveryActionDeadline=now.AddMinutes(15);
             deliveryNotice="Waiting for "+gilPartnerName+" to walk closer.";
         }
         return false;
     }
     private void ResetRoundApproach()
     {
+        workflowRecovery.Observe(DateTimeOffset.UtcNow,"Delivery meeting",false,"");
+        deliveryOfferRefresh=default;
+        deliveryUnavailableStops.Clear();
         rejectedDeliveryWorld=null;
         deliveryDetourOffer=null;
         deliveryPublicTeleport=null;
@@ -190,7 +192,7 @@ public sealed partial class Plugin
         if(session.Plan.Collection!=null && !sending && StartCollectionExit(session,now))return false;
         if(!sending && !ReceiverAtMeeting(now))return false;
         if(partner!=null)return DeliveryPartnerReady(partner,sending,now);
-        if(!sending){deliveryActionDeadline=now.AddMinutes(15);deliveryNotice="Waiting for the carrier at "+recipient.Name+"’s FC estate.";return false;}
+        if(!sending){deliveryNotice="Waiting for the carrier at "+recipient.Name+"’s FC estate.";return false;}
         StopDeliveryWalk("Trade partner moved out of sight.");
         if(nativeHousingTrip!=null || nativeWorldTrip!=null || goSeeFriendTrip!=null || LifestreamBusy())return false;
         if(now<roundEstateRetry)return false;
@@ -200,7 +202,14 @@ public sealed partial class Plugin
         {
             if(!HasRecentWorldStatus(now)){deliveryNotice=WorldStatusWait(now);return false;}
             roundCarrierArrival=null;
-            if(!StartNativeWorldTravel(world.Id,"delivery-round"))throw new InvalidOperationException(nativeTravelStatus);
+            if(!StartNativeWorldTravel(world.Id,"delivery-round")){
+                if(!leg.Started && leg.Armed.Count==0 && leg.Receipts.Count==0 && leg.Baseline.Count==0 &&
+                    !deliveryMustReconcile && !itemTrade.Running && deliveryTrade.Length==0 && !WorkflowTravelActive()){
+                    RetryMeeting(session,leg,recipient.World,now,"World travel unavailable · checking alternatives");
+                    return false;
+                }
+                throw new InvalidOperationException(nativeTravelStatus);
+            }
             if(nativeWorldTrip is {Owner:"delivery-round"} trip && trip.Service==roundServiceSlot &&
                (session.Plan.Collection!=null || leg.From==session.Plan.Carrier(session.Index)) && deliveryAccount==leg.FromAccount)
                 trip.CarrierRoute=new(session.Id,session.Index,trip.Service,trip.Character,trip.Home,trip.Destination);
@@ -218,7 +227,6 @@ public sealed partial class Plugin
         if(atHouse.Value)
         {
             deliveryNotice="At the FC estate · waiting for "+recipient.Name+" to be within sight.";
-            deliveryActionDeadline=now.AddMinutes(15);
             roundEstateRetry=now.AddSeconds(3);return false;
         }
         var candidates=roster.Where(c=>c.Id==recipient.Id||SameFc(c)||house!=null && c.Name==house.OwnerName && c.FcMember!=false && (c.FcId=="" || c.FcId==recipient.FcId))
@@ -228,7 +236,6 @@ public sealed partial class Plugin
         if(!started && house!=null)GoSeeAddress(world.Id,house.District,house.Ward,house.Plot);
         deliveryTrip=session.Id+":"+session.Index;
         deliveryNotice=house==null?"Checking FC friends · waiting for a verified FC address.":$"{recipient.World} · {house.District} W{house.Ward} P{house.Plot}";
-        if(house==null)deliveryActionDeadline=now.AddMinutes(15);
         roundEstateRetry=now.AddSeconds(45);
         return false;
     }

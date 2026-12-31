@@ -23,6 +23,8 @@ public sealed partial class Plugin
         internal D.Contact[] Operators=[];
         internal string StockSummary="";
         internal string[] Locations=[];
+        internal bool Custom;
+        internal F.Holder[] Holders=[];
         internal bool Verified;
         internal long Check,Drawn;
         internal Task<F.Row[]>? Work;
@@ -154,11 +156,26 @@ public sealed partial class Plugin
             string note=stacks==null?"scan needed":Age(at);
             chestCount+=Add($"FC tab {tab+1}",stacks??[],note+(reason==""?"":" · "+reason),true);
         }
+        var holders=new List<F.Holder>();
+        var seen=new HashSet<ulong>();
+        if(op!=null && ulong.TryParse(op.ContentId,out var operatorId))seen.Add(operatorId);
         foreach(var member in contacts.Where(c=>c.Character.FcId==fc && c.Character.FcMember!=false &&
             c.Character.Id!=op?.Id && (op==null || c.Character.ContentId!=op.ContentId))){
             var (oldest,known)=records.PartBags(member.Id);
-            if(Add(member.Label+(member.Floater?" · floater":""),known,Age(oldest)+" · separate bags")>0)others++;
+            var name=member.Label+(member.Floater?" · floater":"");
+            if(Add(name,known,Age(oldest)+" · separate bags")==0)continue;
+            others++;
+            if(!state.Custom || op==null || !W.Fresh(oldest,now) ||
+                !ulong.TryParse(member.Character.ContentId,out var owner) || owner==0 || !seen.Add(owner))continue;
+            var counts=known.Where(s=>!s.Hq && s.Quantity>0 && parts.Contains(s.ItemId))
+                .GroupBy(s=>s.ItemId).ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
+            var inventory=JobInventory(fc,owner,id=>counts.GetValueOrDefault(WeeklyItem(id)),0);
+            var available=inventory.Bags.ToArray();
+            for(ushort id=1;id<=20;id++)
+                if(available[id]>0 && (inventory.LocalSpares&SubmarineJobSpares.Flag(id))!=0)available[id]--;
+            if(available.Any(n=>n>0))holders.Add(new(name,available));
         }
+        state.Holders=holders.ToArray();
         state.StockSummary="Recorded parts · "+(op==null?"":$"{bagCount} in bags · ")+$"{chestCount} in FC chest"+
             (others>0?$" · {others} other holder"+(others==1?"":"s"):"");
         state.Locations=lines.ToArray();
@@ -188,6 +205,15 @@ public sealed partial class Plugin
         RankTables? shared=null,RankPreview? panel=null)
     {
         var tables=shared??CaptureRankTables();
+        A.LootStop[]? SavedLoot(string mode,uint[] points){
+            if(panel==null || choice!=null || !config.AutoFitSubmarineUpgrades ||
+                !mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal) || points.Length is <1 or >5)return null;
+            var targets=CustomTargets(mode);
+            var stops=points.Select(id=>fleetLoot!.FirstOrDefault(row=>row.Sector==id)).ToArray();
+            if(stops.Any(row=>row==null || row.Breakpoints.Length!=5))return null;
+            return stops.Select(row=>new A.LootStop(row!.Breakpoints.ToArray(),
+                targets.Where(t=>t.Value==row.Sector).Select(t=>row.Tier(t.Key)).ToArray())).ToArray();
+        }
         var entries=crew.Select(sub=>{
             var b=sub.Boat;
             var live=sub.Observed;
@@ -195,8 +221,10 @@ public sealed partial class Plugin
                 live.Route.Where(id=>id>0).Select(id=>(uint)id).ToArray():Array.Empty<uint>();
             if(path.Length==0 && sub.Saved is {} cached && cached.ReturnTime==sub.Row.Return && cached.Rank==b.Rank)
                 path=cached.Route.Where(id=>id>0).Select(id=>(uint)id).ToArray();
+            var saved=ResolveVoyagePlan(b.Mode).ToArray();
+            var pin=WorkshopTarget(fc,b);
             return new F.Entry(b,sub.Parts.ToArray(),sub.Row.Return,path,StartingExp(fc,b,sub.Row.Return,sub.Saved,tables.Costs.ElementAtOrDefault(b.Rank)),
-                ResolveVoyagePlan(b.Mode).ToArray(),WorkshopTarget(fc,b)?.Rank??0);
+                saved,pin?.Rank??0){Loot=pin==null?SavedLoot(b.Mode,saved):null};
         }).ToArray();
         var open=V.ForecastSectors([],crew[0].Sectors).Select(i=>(int)i).ToArray();
         int slots=view.Index.RegistrationSlots(fc).Slots;
@@ -204,7 +232,9 @@ public sealed partial class Plugin
         label="Fitted parts";
         var preference=LevelPreference(fc);
         A.Stock? stock=null;
-        if(choice is {Weekly:true,ShareParts:true} && L.Automatic(preference)){
+        bool custom=entries.Any(e=>e.Loot!=null);
+        if(panel!=null)panel.Custom=custom;
+        if(custom || choice is {Weekly:true,ShareParts:true} && L.Automatic(preference)){
             if(config.PendingVoyageExchanges.ContainsKey(fc) || Loans(fc).Count!=0 ||
                 fleetRun?.Fc==fc && fleetRun.ProposedExchange!=null)label="Exchange pending · recheck after fitting";
             else if(entries.Any(e=>e.Boat.Registration==0 || e.Boat.Slot is <0 or >3))
@@ -213,7 +243,7 @@ public sealed partial class Plugin
         }
         if(crew[0].Sectors.Count==0)label+=" · starting sectors assumed";
         return new(now,tables.Levels,tables.Costs,tables.Chart,open,target,choice,preference?.ToArray(),entries,stock)
-            {PrioritizeGil=PrioritizeGil(fc)};
+            {PrioritizeGil=PrioritizeGil(fc),Holders=panel?.Holders??[]};
     }
 
     private F.Row[]? DrawRankSummary(FleetView view,string fc,RosterSub[] crew,P.Choice? choice,long now)
@@ -223,7 +253,7 @@ public sealed partial class Plugin
         bool changed=fc!=state.Company || state.Pairing!=config.PairingKey;
         if(changed){state.Selected="";state.Operators=[];state.Pairing=config.PairingKey;}
         bool refresh=changed || state.Strategy!=choice || ticks-state.Drawn>5000;
-        if(choice is {Weekly:true,ShareParts:true} && state.Operators.Length>1){
+        if((choice is {Weekly:true,ShareParts:true} || choice==null && state.Custom) && state.Operators.Length>1){
             var selected=state.Operators.FirstOrDefault(c=>c.Id==state.Selected);
             ImGui.SetNextItemWidth(ImGui.GetFontSize()*15);
             if(ImGui.BeginCombo("Forecast operator",selected?.Label??"Automatic")){
@@ -251,6 +281,8 @@ public sealed partial class Plugin
                 rosterRevision,DiscoveryReads().GatherStorageRevision,DiscoveryReads().DeliveryRevision,
                 config.RestockSubmarinesFromChest,deliveryRun,state.Selected,fleetTour?.Operators.GetValueOrDefault(fc)?.Id,
                 JobStamp(fc,ships,choice??default,0),fcAccessRevision,exchange!=null,Loans(fc).Count,
+                choice==null && ships.Any(s=>s.Boat.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal))?
+                    CustomStamp(fc,ships):"",
                 string.Join(",",crew[0].Sectors.Order()),string.Join(";",crew.Select(s=>
                     $"{s.Row.Name}/{s.Row.Return}/{s.Row.Return<=now}/{s.Saved?.CurrentExp}/"+
                     config.FleetRankReadings.GetValueOrDefault(fc+"/"+s.Boat.Slot)+"/"+
@@ -260,7 +292,7 @@ public sealed partial class Plugin
                 state.Cancel?.Dispose();
                 state.Cancel=new CancellationTokenSource();
                 state.Company=fc;state.Strategy=choice;state.Stamp=stamp;state.Work=null;state.Verified=false;state.Operators=[];
-                state.Locations=[];state.StockSummary="";
+                state.Locations=[];state.StockSummary="";state.Custom=false;state.Holders=[];
                 var token=state.Cancel.Token;
                 try{
                     var snapshot=CaptureRanks(view,fc,crew,choice,now,out state.Source,panel:state);
@@ -273,6 +305,7 @@ public sealed partial class Plugin
             state.Work is {IsFaulted:true}?"Forecast unavailable · refresh workshop records":state.Source);
         if(state.Locations.Length>0 && ImGui.CollapsingHeader(state.StockSummary+"###forecast-stock")){
             ImGui.TextWrapped("Counts include reserves and older records. Only the operator’s usable stock counts toward refits.");
+            if(state.Holders.Length>0)ImGui.TextWrapped("A star marks a better build that needs a handoff. Hover to see who has the parts.");
             foreach(var line in state.Locations)ImGui.TextWrapped(line);
         }
         if(state.Work is {IsFaulted:true})_=state.Work.Exception;
@@ -350,6 +383,7 @@ public sealed partial class Plugin
         ImGui.TextUnformatted("Base EXP, prompt launches, up to one discovery per targeted trip.");
         ImGui.TextUnformatted(sub.Rotation?.Settings.Weekly==true?
             "Estimates use shortlisted leveling routes and the last projected fit after next week.":
+            row.CustomFit?"Estimates use the projected launch build for subsequent saved voyages.":
             "Estimates use fitted parts and shortlisted leveling routes.");
         ImGui.TextUnformatted("Delays, failed unlocks and bonus EXP can change these times.");
         if(row.Problem!="")ImGui.TextUnformatted(row.Problem);

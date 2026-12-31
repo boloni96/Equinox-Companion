@@ -3,12 +3,18 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private readonly RoutineStatusHistory routineStatusHistory=new();
+    private readonly WorkflowRecovery workflowRecovery=new();
     private DateTimeOffset routineStatusNext;
     private void CaptureRoutineStatus(DateTimeOffset now)
     {
         if(now<routineStatusNext)return;routineStatusNext=now.AddMilliseconds(250);
         ObserveSafely("Activity timers",()=>TickWorkflowTimers(now));
-        void Add(string name,bool active,string? detail)=>routineStatusHistory.Observe(now,name,active,detail);
+        void Add(string name,bool active,string? detail)
+        {
+            routineStatusHistory.Observe(now,name,active,detail);
+            workflowRecovery.Observe(now,name,active,active?WorkflowRecovery.Phase(detail):"",detail);
+        }
+        Add("Auto Submarines",fleetRun!=null || fleetTour!=null,fleetMessage);
         Add("World travel",nativeWorldTrip!=null,nativeTravelStatus);
         Add("Housing travel",nativeHousingTrip!=null,nativeHousingStatus);
         Add("Shopping travel",shoppingTravel!=null,marketTravelStatus);
@@ -42,7 +48,7 @@ public sealed partial class Plugin
     }
     private object RoutineStatusExport()=>new{capacity=200,dropped=routineStatusHistory.Dropped,
         coverage="Routine status changes sampled every 250 ms, including terminal status. Very short transitions may not be captured.",
-        records=routineStatusHistory.Entries,
+        records=routineStatusHistory.Entries,recovery=workflowRecovery.History,
         timers=workflowClocks.Select(p=>new{activity=p.Key,p.Value.Done,p.Value.Total,p.Value.Phase,p.Value.Pause,
             activeSeconds=(int)p.Value.Active,pausedSeconds=(int)p.Value.Breaks,estimatedSeconds=p.Value.Left}).ToArray(),
         visits=VisitHistory.Summary(config.VisitTimings??[],DateTimeOffset.UtcNow.ToUnixTimeSeconds())};

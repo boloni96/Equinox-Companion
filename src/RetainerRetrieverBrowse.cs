@@ -15,15 +15,44 @@ public sealed partial class Plugin
         else names.TryAdd(id,"Retainer "+id);
     }
     private static string RetainerDestinationLabel(ulong id,string name)=>RetainerNameKnown(id,name)?name:"Name unavailable · …"+(id>9999?id.ToString()[^4..]:id.ToString());
+    // Read-only refreshes spread optional IPC calls over UI updates. Publish
+    // only a complete pass for the same owner. An action cancels the display
+    // pass and always collects a fresh, synchronous snapshot on the game thread.
+    private IEnumerator<int>? retrievalDisplayPass;
+    private ulong retrievalDisplayOwner,retrievalStockOwner;
+    private long retrievalDisplayTick,retrievalStockAt;
+    private void CancelRetrievalDisplay()
+    {
+        retrievalDisplayPass?.Dispose();retrievalDisplayPass=null;
+    }
     private void RefreshRetrievalStock()
     {
-        var started=System.Diagnostics.Stopwatch.GetTimestamp();
-        try{RefreshRetrievalStockCore();}
-        finally{RecordPerformanceElapsed("Organizer: stock refresh",started);}
+        CancelRetrievalDisplay();
+        using var timing=TimeStage("Organizer: stock refresh");
+        foreach(var _ in ReadRetrievalStock(false)){}
     }
-    private void RefreshRetrievalStockCore()
+    private void StepRetrievalDisplay()
     {
-        if(!Player.IsLoaded)return;
+        using var timing=TimeStage("Organizer: stock refresh");
+        var now=Environment.TickCount64;
+        if(retrievalRefreshPending || retrievalDisplayPass==null || !Player.IsLoaded ||
+            retrievalDisplayOwner!=Player.ContentId || now-retrievalDisplayTick>5000){
+            CancelRetrievalDisplay();
+            retrievalRefreshPending=false;
+            if(!Player.IsLoaded)return;
+            retrievalDisplayOwner=Player.ContentId;
+            retrievalDisplayPass=ReadRetrievalStock(true).GetEnumerator();
+        }
+        retrievalDisplayTick=now;
+        try{if(!retrievalDisplayPass.MoveNext())CancelRetrievalDisplay();}
+        catch{CancelRetrievalDisplay();throw;}
+    }
+    private bool RecentRetrievalDisplay=>Player.IsLoaded && retrievalStockAt!=0 &&
+        retrievalStockOwner==Player.ContentId && Environment.TickCount64-retrievalStockAt<=2000 &&
+        retrievalDisplayPass==null && !retrievalRefreshPending;
+    private IEnumerable<int> ReadRetrievalStock(bool incremental)
+    {
+        if(!Player.IsLoaded)yield break;
         var owner=Player.ContentId;var ownerText=owner.ToString();var live=ReadSellerRetainers();
         if(!retrievalKnownRetainers.TryGetValue(owner,out var names))retrievalKnownRetainers[owner]=names=[];
         foreach(var r in marketLedger.Retainers.Where(r=>r.CharacterId==owner))RememberRetainerName(names,r.Id,r.Name);
@@ -48,24 +77,29 @@ public sealed partial class Plugin
                 &&StorageVisit.RecordedMatches(r.Slots,r.Slots.Count(x=>x.Container is >=10000 and <=10006&&x.Item>0)))
             .ToDictionary(r=>r.Retainer);
         var allagan=false;var notice="";var rawById=new Dictionary<ulong,HashSet<ulong[]>>();
+        ulong[] ids=[];
         try
         {
             allagan=Pi.InstalledPlugins.Any(x=>x.IsLoaded&&x.InternalName=="InventoryTools")&&Pi.GetIpcSubscriber<bool>("AllaganTools.IsInitialized").InvokeFunc()&&Pi.GetIpcSubscriber<ulong>("AllaganTools.CurrentCharacter").InvokeFunc()==owner;
             if(allagan)
             {
                 using var timing=TimeStage("Organizer: Allagan inventory");
-                var ids=Pi.GetIpcSubscriber<bool,HashSet<ulong>>("AllaganTools.GetCharactersOwnedByActive").InvokeFunc(false);
-                foreach(var id in ids.Union(names.Keys).ToArray())
-                {
-                    if(records.ContainsKey(id)&&names.ContainsKey(id))continue;
-                    try{var raw=Pi.GetIpcSubscriber<ulong,HashSet<ulong[]>>("AllaganTools.GetCharacterItems").InvokeFunc(id);
-                        if(raw.Any(x=>x.Length>3&&RetainerRetrieval.IsRetainerStorage(x[0]))){rawById[id]=raw;names.TryAdd(id,"Retainer "+id);}}
-                    catch{notice=" · some Allagan records unavailable; using saved data";}
-                }
+                var known=Pi.GetIpcSubscriber<bool,HashSet<ulong>>("AllaganTools.GetCharactersOwnedByActive").InvokeFunc(false);
+                ids=known.Union(names.Keys).Where(id=>!records.ContainsKey(id)||!names.ContainsKey(id)).ToArray();
             }
         }
         catch{allagan=false;notice=" · Allagan unavailable; using saved data";}
-        retrievalRawInventory=rawById;
+        foreach(var id in ids)
+        {
+            if(incremental)yield return 0;
+            using var timing=TimeStage("Organizer: Allagan inventory");
+            try{
+                var raw=Pi.GetIpcSubscriber<ulong,HashSet<ulong[]>>("AllaganTools.GetCharacterItems").InvokeFunc(id);
+                if(raw.Any(x=>x.Length>3&&RetainerRetrieval.IsRetainerStorage(x[0]))){rawById[id]=raw;names.TryAdd(id,"Retainer "+id);}
+            }
+            catch{notice=" · some Allagan records unavailable; using saved data";}
+        }
+        if(incremental)yield return 0;
         var stocks=new List<RetrieverStock>();var complete=live.Length>0;
         foreach(var (id,name) in names)
         {
@@ -94,7 +128,13 @@ public sealed partial class Plugin
                 if(rows.Length==0)stocks.AddRange(retrievalStock.Where(s=>s.Retainer==id&&retrievalPreviewOwner==owner));
             }
         }
-        retrievalStock=stocks.ToArray();retrievalBrowseBags=RetrievalBagTotals();retrievalStockComplete=complete;
+        var bags=RetrievalBagTotals();
+        if(!Player.IsLoaded || Player.ContentId!=owner)yield break;
+        retrievalRawInventory=rawById;
+        if(owner!=retrievalStockOwner || complete!=retrievalStockComplete || !retrievalStock.SequenceEqual(stocks))
+            retrievalStock=stocks.ToArray();
+        retrievalStockOwner=owner;retrievalStockAt=Environment.TickCount64;
+        retrievalBrowseBags=bags;retrievalStockComplete=complete;
         retrievalStockNotice=(allagan?"Allagan Tools + saved inventory":"Companion saved inventory")+" · "+names.Count+" known retainers · "+(complete?"recorded stock":"partial recorded stock")+notice;
         retrievalRefreshPending=false;retrievalPreviewDirty=true;
     }

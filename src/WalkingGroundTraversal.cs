@@ -137,15 +137,27 @@ internal static class WalkingSupportNormal
 internal static class WalkingSupportSeam
 {
     // A narrow raised edge can have a steep face between two level paving
-    // stones. Probe ACROSS the face, never along it. Both samples must be
+    // stones. Probe ACROSS the face, never along it. All samples must be
     // ordinary walkable hits, with no recursive seam or bevel recovery.
     internal static bool SmallBevel(Vector3 near,Vector3 hit,Vector3 normal,Func<Vector3,Vector3?> sample)
     {
         var direction=Vector3.Normalize(normal);
-        if(!(direction.Y>=.55f && direction.Y<.65f && MathF.Abs(near.Y-hit.Y)<=.2f))return false;
-        var offset=Vector3.Normalize(new Vector3(direction.X,0,direction.Z))*.15f;
-        return sample(hit-offset) is {} a && sample(hit+offset) is {} b &&
-            MathF.Abs(a.Y-b.Y)<=.08f && MathF.Abs(hit.Y-a.Y)<=.08f && MathF.Abs(hit.Y-b.Y)<=.08f;
+        if(!(direction.Y>=.5f && direction.Y<.65f && MathF.Abs(near.Y-hit.Y)<=.2f))return false;
+        var across=Vector3.Normalize(new Vector3(direction.X,0,direction.Z));
+        var offset=across*.15f;
+        if(sample(hit-offset) is not {} a || sample(hit+offset) is not {} b)return false;
+        if(direction.Y>=.55f && MathF.Abs(a.Y-b.Y)<=.08f &&
+            MathF.Abs(hit.Y-a.Y)<=.08f && MathF.Abs(hit.Y-b.Y)<=.08f)return true;
+
+        // A short raised deck joint can have a steeper face than a walkable
+        // ramp. Require stable ordinary floor on both sides of that face.
+        // Keep the actual hit for all subsequent step, body and wall checks.
+        float low=MathF.Min(a.Y,b.Y),high=MathF.Max(a.Y,b.Y);
+        if(!(high-low<=.15f && hit.Y>=low-.02f && hit.Y<=low+.15f))return false;
+        var outer=across*.24f;
+        return sample(hit-outer) is {} left && sample(hit+outer) is {} right &&
+            MathF.Abs(left.Y-a.Y)<=.04f && MathF.Abs(right.Y-b.Y)<=.04f &&
+            MathF.Abs(left.Y-right.Y)<=.15f;
     }
 
     // Bridge and stair meshes can meet between triangles. Only bridge a missed

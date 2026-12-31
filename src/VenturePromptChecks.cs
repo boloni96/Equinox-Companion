@@ -82,7 +82,8 @@ public sealed partial class Plugin
         if(blocked.Length==0)return false;
         ventureStatus=$"{run.Target.Name} · {phase} · waiting for you to resolve {blocked}"+
             (blockedText.Length==0?"":" · "+blockedText);
-        if(now>=run.Deadline || now-run.PromptAt>TimeSpan.FromSeconds(45))
+        if((now>=run.Deadline || now-run.PromptAt>TimeSpan.FromSeconds(45)) &&
+            !RecoverVentureTimeout(run,now,ventureStatus,blocked:true))
             StopVentures("Unverified game window · "+ventureStatus,true,recoverBell:true);
         return true;
     }

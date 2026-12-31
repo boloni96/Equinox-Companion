@@ -15,6 +15,10 @@ public sealed partial class Plugin
     private ulong craftingWithdrawalCharacter;
     private uint craftingWithdrawalWorld;
     private DateTimeOffset craftingWithdrawalDeadline, craftingWithdrawalBellAt;
+    private DateTimeOffset craftingBellNoticeNext;
+    private VentureBellResult craftingBellNotice;
+    private ulong craftingBellId;
+    private uint craftingBellTerritory;
 
     private void OpenCraftingWithdrawal(uint itemId, bool rawMaterials)
     {
@@ -53,6 +57,8 @@ public sealed partial class Plugin
         craftingWithdrawalSelected = selected; craftingWithdrawalRequireRecipe = requireRecipe;
         craftingWithdrawalCharacter = Player.ContentId; craftingWithdrawalWorld = Player.CurrentWorld.RowId;
         craftingWithdrawalDeadline = DateTimeOffset.UtcNow.AddSeconds(30); craftingWithdrawalBellAt = default;
+        craftingBellNoticeNext=default;craftingBellNotice=VentureBellResult.Unknown;
+        craftingBellId=0;craftingBellTerritory=Client.TerritoryType;
     }
 
     private void CancelCraftingWithdrawal(string message)
@@ -88,7 +94,14 @@ public sealed partial class Plugin
                     throw new InvalidOperationException("No crafting recipe is available for this item. Select the recipe result in the crafting log.");
                 PreviewRetrieval(craftingWithdrawalSelected);
                 if (retrievalPlan.Length == 0) throw new InvalidOperationException("Choose at least one item.");
-                if (retrievalPreview.All(x => x.Need == 0)) { CancelCraftingWithdrawal("You already have the required materials in your bags."); return; }
+                if (retrievalPreview.All(x => x.Need == 0))
+                {
+                    if(workshopWithdrawalPending && workshopReceipt.Retries>0 && retrievalSubtract &&
+                        workshopWithdrawalTargets.All(e=>RetrievalHeld(e.Key,workshopWithdrawalActiveQuality)>=e.Value)){
+                        craftingWithdrawalPending=false;pendingBellPlan=null;retrievalPort.Release();return;
+                    }
+                    CancelCraftingWithdrawal("You already have the required materials in your bags."); return;
+                }
                 pendingBellPlan ??= new(retrievalPlan, retrievalQuality, retrievalSubtract, retrievalTransferAll, RetrievalTradeFilter);
                 craftingWithdrawalPrepared = true;
             }
@@ -114,7 +127,17 @@ public sealed partial class Plugin
                 }
                 return;
             }
-            if (craftingWithdrawalBellAt != default) return; // Interact once; don't reopen after Cancel.
+            if (craftingWithdrawalBellAt != default)
+            {
+                // Only advance known, speakerless pages at the bell opened by this request.
+                // A manually closed list is never reopened.
+                if (now>=craftingBellNoticeNext && AtSummoningBell &&
+                    VentureBellPolicy.MatchesVisit(craftingWithdrawalCharacter,Player.ContentId,
+                        craftingBellTerritory,Client.TerritoryType,craftingBellId,true,false) &&
+                    BellNoticeComplete(now,ref craftingBellNotice,ref craftingBellNoticeNext))
+                    CancelCraftingWithdrawal(VentureBellPolicy.Label(craftingBellNotice));
+                return;
+            }
             var player = Objects.LocalPlayer;
             if (player == null) throw new InvalidOperationException("Your character is not ready.");
             var bell = Objects.Where(x => x.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.EventObj && x.IsTargetable && Vector3.Distance(x.Position, player.Position) <= 4.5f &&
@@ -122,6 +145,7 @@ public sealed partial class Plugin
                 .OrderBy(x => Vector3.DistanceSquared(x.Position, player.Position)).FirstOrDefault();
             if (bell == null) throw new InvalidOperationException("No summoning bell within reach. Move closer, then click Withdraw again.");
             CloseSellerAddon("RecipeNote");
+            craftingBellId=bell.GameObjectId;
             TargetSystem.Instance()->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)bell.Address, false);
             craftingWithdrawalBellAt = now;
         }

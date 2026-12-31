@@ -77,6 +77,7 @@ public sealed partial class Plugin
                 }
                 ImGui.EndDisabled();
                 if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(
+                    "Return to your home world and FC workshop if away. Teleport fees may apply.\n"+
                     "Reconnect to this queue’s active Artisan list, or replan from current stock if Artisan is idle.\n"+
                     "Releases a pending Artisan list stop only for this verified running list.\n"+
                     "Craft missing items, turn in, store finished parts and continue through the remaining batches.");
@@ -115,6 +116,7 @@ public sealed partial class Plugin
             }
             if(ImGui.IsItemHovered())ImGui.SetTooltip(saved==null?
                 "Confirm this is your previous automatic list on the original character. Uses the current quality and slot settings.":
+                "Return home and enter your FC workshop if away. Teleport fees may apply.\n"+
                 "Honor the saved batch limit and verify pending receipts before continuing."+
                 (automatic?"\nReleases a pending Artisan list stop only for this verified running list.":""));
             if(saved is {Stage:"TurnIn",FollowUp:not WorkshopBatchFollowUp.Stop} && ImGui.SmallButton("This batch only"))
@@ -218,7 +220,7 @@ public sealed partial class Plugin
         if(q.BatchCheckpoint!=null || end<q.Completed || end>q.Completed+remaining.Length ||
             end==q.Completed && !WorkshopPolicy.CanDeposit(q,config.WorkshopDepositParts))
             throw new InvalidOperationException("Check the batch limit or resume the saved batch.");
-        var saved=WorkshopBatchCheckpoint.Capture(q,Player.CurrentWorld.RowId,FrameCompany(),q.Completed,end,
+        var saved=WorkshopBatchCheckpoint.Capture(q,Player.HomeWorld.RowId,FrameCompany(),q.Completed,end,
             workshopWithdrawQuality,workshopBatchReserve,nameof(BatchStage.TurnIn),remaining,followUp);
         if(config.WorkshopEntrustLeftovers && followUp==WorkshopBatchFollowUp.Withdraw && materials!=null)
             saved.MaterialFloors=WorkshopMaterialReturn.Reserve([],WorkshopReturnBags(),materials,true);
@@ -280,8 +282,9 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Wait for the original character, inventory and recipes to load.");
         var world=Player.CurrentWorld.RowId;
         var company=FrameCompany();
-        if(world==0 || world!=Player.HomeWorld.RowId || company==0 || q.World!=0 && q.World!=world ||
-            WorkshopHouse().Length!=0 && (!OwnFleetWorkshop() || q.House!="" && WorkshopHouse()!=q.House))
+        var home=Player.HomeWorld.RowId;
+        if(world==0 || home==0 || q.World!=0 && q.World!=home || world==home &&
+            (company==0 || WorkshopHouse().Length!=0 && (!OwnFleetWorkshop() || q.House!="" && WorkshopHouse()!=q.House)))
             throw new InvalidOperationException("Return to your own FC on the original home world.");
         var followUp=stopAtEnd?WorkshopBatchFollowUp.Stop:saved?.FollowUp??WorkshopBatchFollowUp.Artisan;
         if(!config.EnableWorkshop || !config.EnableRetriever)
@@ -299,6 +302,19 @@ public sealed partial class Plugin
         if(state.Repeat)throw new InvalidOperationException("Turn off Artisan repeat crafting before resuming a workshop list.");
         if(state.StopRequested && (!state.List || followUp!=WorkshopBatchFollowUp.Artisan))
             throw new InvalidOperationException("Artisan has a stop request without a matching automatic list. Release that stop before resuming.");
+        if(world!=home)
+        {
+            // Never switch worlds while an unrelated list or synthesis owns this character.
+            if(state.List || ActiveSynthesis() || Conditions[ConditionFlag.Crafting] || ArtisanInstalled() && ArtisanRead("IsBusy"))
+                throw new InvalidOperationException("Finish crafting before travelling home to resume the workshop.");
+            if(saved==null && (!recoverAll || !WorkshopResumePolicy.CanRecoverAll(q)))
+                throw new InvalidOperationException("Check the active queue before travelling home.");
+            if(company==0 && CurrentSharedCharacter() is {FcMember:not false} actor &&
+               actor.ContentId==Player.ContentId.ToString())ulong.TryParse(actor.FcId,out company);
+            if(company==0 && saved is {Company:>0})company=saved.Company;
+            BeginWorkshopHome(q,saved,home,company,stopAtEnd,recoverAll);
+            return;
+        }
         if(saved==null)
         {
             if(recoverAll)

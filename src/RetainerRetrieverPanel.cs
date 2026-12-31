@@ -143,7 +143,13 @@ public sealed partial class Plugin
             else ImGui.TextUnformatted(retrievalRun.Status);
             if(ImGui.Button("Stop retrieval"))retrievalRun.Stop("Stopped by you.");ImGui.Separator();}
         if(retrievalCatalog==null){ImGui.TextWrapped(retrievalCatalogTask!=null?"Loading item and crafting catalogues…":"Item catalogue unavailable.");if(retrievalCatalogTask==null&&ImGui.Button("Retry"))LoadRetrievalCatalog();return;}
-        if(retrievalRefreshPending&&!retrievalRun.Running){retrievalRefreshPending=false;RetrievalTry(RefreshRetrievalStock);}
+        if((retrievalRefreshPending||retrievalDisplayPass!=null)&&!retrievalRun.Running){
+            RetrievalTry(StepRetrievalDisplay);
+            if(retrievalDisplayPass!=null){
+                ImGui.TextDisabled("Refreshing recorded retainer stock…");
+                if(!WorkshopUiBusy && !retainerGilRunning && (retrievalStockAt==0 || retrievalStockOwner!=Player.ContentId))return;
+            }
+        }
         using(TimeStage("Organizer: plan controls")){
             DrawCraftingWithdrawalRestore();
             ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);

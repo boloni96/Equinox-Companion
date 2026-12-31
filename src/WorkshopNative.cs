@@ -89,6 +89,11 @@ public sealed partial class Plugin
     // and storage state without saving a turn-in checkpoint for the old order.
     private string ReleaseWorkshopRun(string reason)
     {
+        if(workshopHomeResume is {} home)
+        {
+            workshopHomeResume=null;
+            if(nativeWorldTrip==home.Trip)StopNativeWorldTravel(reason);
+        }
         CancelWorkshopReturn(reason);
         workshopCycle=null;
         ResetWorkshopJob();
@@ -171,6 +176,7 @@ public sealed partial class Plugin
     {
         if(now<workshopNext)return;workshopNext=now.AddMilliseconds(250);
         try{
+            if(workshopHomeResume is {} home){TickWorkshopHome(home,now);return;}
             if(workshopReturn is {} returning){TickWorkshopReturn(returning,now);return;}
             if(workshopJourney is {} journey){TickWorkshopJourney(journey,now);return;}
             if(workshopCycle is {Stage:BatchStage.Review or BatchStage.Crafting} cycle)
@@ -183,7 +189,7 @@ public sealed partial class Plugin
                 workshopDeadline=now.AddSeconds(45);workshopStatus=craftWait;return;
             }
             if(frameRun!=null){TickFrameRun(frameRun,now);return;}
-            TickWorkshopWithdrawal();
+            TickWorkshopWithdrawal(now);
             TickWorkshopCombined(now);
             if(workshopCombinedStage!=0 || workshopReturn!=null ||
                 workshopCycle is {Stage:BatchStage.Review or BatchStage.Crafting})return;

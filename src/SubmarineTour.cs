@@ -46,6 +46,7 @@ public sealed partial class Plugin
         public SharedCharacter? BellOperator;
         public WorldAvailability? WorldStatus;
         public bool Returning;
+        public readonly FleetReturnRetry ReturnRetry = new();
         public int Total = stops.Length;
         public readonly HashSet<string> Retried = new();
         public string Switching = "";
@@ -254,6 +255,16 @@ public sealed partial class Plugin
                 if (Enabled(name) && !(index?.CompanyCaches.GetValueOrDefault(fc) is {} cache && cache.ImportedAt > live.At &&
                     timers.GetValueOrDefault(name) > Math.Max(now.ToUnixTimeSeconds(),time))) timers[name] = time;
         }
+        if(savedVoyageWaits.Count>0){
+            foreach(var name in timers.Keys.ToArray()){
+                if(!savedVoyageWaits.TryGetValue((fc,name),out var wait))continue;
+                if(!config.AutoFitSubmarineUpgrades || Handoff(fc)!=null || timers[name]!=wait.Return ||
+                    wait.Until<=now.ToUnixTimeSeconds() || Order(fc,name)!=wait.Order || Order(fc,wait.Partner)!=wait.Other ||
+                    !timers.TryGetValue(wait.Partner,out var partnerTime) || partnerTime!=wait.Until){
+                    if(prune && wait.Until>now.ToUnixTimeSeconds())savedVoyageWaits.Remove((fc,name));
+                }else timers[name]=wait.Until;
+            }
+        }
         if(weeklyReturns.Count>0){
             foreach(var name in timers.Keys.ToArray()){
                 if(!weeklyReturns.TryGetValue((fc,name),out var wait))continue;
@@ -354,7 +365,8 @@ public sealed partial class Plugin
         if(fleetTour!=null && (ventureRequest?.AfterFleet==fleetTour || ventureRequest?.Joint==true))ventureRequest=null;
         if (fleetWatch is {} watch && (watch.Run != null || watch.Preparing))
         {
-            LogVoyage("", "Always ON monitoring stopped.", true);
+            LogVoyage("", "Always ON monitoring stopped · "+
+                (watch.Pairing==config.PairingKey?"manual stop":"pairing changed"), true);
             fleetWatch = null;
         }
         voyageStart = null;
@@ -579,6 +591,7 @@ public sealed partial class Plugin
             if (tour.Starter == null || Player.IsLoaded && Player.ContentId.ToString() == tour.Starter.ContentId)
             { FinishTour(tour); return; }
             tour.Returning = true;
+            if(Player.IsLoaded)tour.ReturnRetry.RememberSource(Player.ContentId);
             tour.Switching = "";
             tour.Deadline = now.AddMinutes(6);
             fleetMessage = $"Returning to starting character {tour.Starter.Name} @ {tour.Starter.World}";
@@ -593,9 +606,23 @@ public sealed partial class Plugin
         }
         void Skip(string reason)
         {
-            LogVoyage("", $"Skipped {target.Name} @ {target.World} · {reason}");
             if (tour.Switching.Length > 0 && assignedLogin?.Target.Id == target.Id) CancelAssignedLogin(reason);
             if (tour.Switching == target.Id && titleLoginProbe.Target?.Id == target.Id) StopTitleLoginCheck(reason);
+            if (tour.Returning && fleetWatch is {} activeWatch && activeWatch.Run == tour)
+            {
+                // The successful work is complete. Only retry the final login.
+                // Retain ownership of the paused tasks and don't enqueue a new
+                // fleet from the last operator in the meantime.
+                tour.ReturnRetry.Defer(now);
+                tour.Switching = "";
+                tour.Deadline = tour.ReturnRetry.RetryAt.AddMinutes(6);
+                tour.WorldStatus = null;
+                fleetMessage = activeWatch.Status =
+                    $"Return to {target.Name} delayed · retry at {tour.ReturnRetry.RetryAt.ToLocalTime():HH:mm:ss} · {reason}";
+                LogVoyage("",fleetMessage);
+                return;
+            }
+            LogVoyage("", $"Skipped {target.Name} @ {target.World} · {reason}");
             if (tour.Returning)
             {
                 FinishTour(tour,$"Return to {target.Name} failed · {reason}");
@@ -604,6 +631,43 @@ public sealed partial class Plugin
             tour.Advance();
             tour.Switching = "";
             tour.Deadline = now.AddMinutes(6);
+        }
+        if(tour.Returning && fleetWatch?.Run==tour)
+        {
+            var roster=config.SharedRoster?.People.FirstOrDefault(p=>p.Id==tour.Person);
+            bool verified=ulong.TryParse(target.ContentId,out var id) && id!=0 &&
+                roster?.Characters.Any(c=>AutoVisitHistory.SameLogin(target,c))==true;
+            if(verified && Player.IsLoaded && Player.ContentId.ToString()==target.ContentId &&
+                CurrentSharedCharacter() is {} arrived && AutoVisitHistory.SameLogin(target,arrived) &&
+                assignedLogin==null && !titleLoginProbe.Active &&
+                !Conditions[ConditionFlag.BetweenAreas] && !Conditions[ConditionFlag.BetweenAreas51] &&
+                !Conditions[ConditionFlag.LoggingOut] && character==Player.ContentId && now>=characterReadyAt)
+            {
+                LogVoyage("", $"Returned to {target.Name} @ {target.World}.");
+                FinishTour(tour);
+                return;
+            }
+            if(!verified)
+            {
+                fleetMessage="Return pending · waiting for the original character and account to be verified";
+                return;
+            }
+            if(tour.ReturnRetry.Failures>0 && tour.Switching.Length==0)
+            {
+                if(now<tour.ReturnRetry.RetryAt)return;
+                var scope=CurrentCharacterSwitchScope(ReadCharacterLoginMode());
+                var busy=assignedLogin!=null || titleLoginProbe.Active || Conditions[ConditionFlag.LoggingOut] ||
+                    Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
+                    VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("SelectOk") || VisibleFollowAddon("Talk") ||
+                    WorkflowTravelActive() || TraderRunning;
+                if(!tour.ReturnRetry.Allowed(Player.IsLoaded?Player.ContentId:0,id,Player.IsLoaded,
+                    verified,scope.PersonId==tour.Person && !string.IsNullOrEmpty(scope.AccountId),busy,now))
+                {
+                    fleetMessage="Return pending · waiting for a verified login and clear game windows";
+                    tour.Deadline=now.AddMinutes(6);
+                    return;
+                }
+            }
         }
         if (now > tour.Deadline) { Skip("Character or workshop menu timed out"); return; }
         if (tour.Switching.Length > 0 && assignedLogin == null && assignedLoginError.Length > 0) { Skip(assignedLoginError); return; }

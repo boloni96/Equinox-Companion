@@ -17,6 +17,8 @@ public sealed partial class Plugin
         public bool Delivery=delivery,Teleported,Shard,Tab,Rank,Category,Asked,FilterRequested,FilterVerified;
         public bool RestockStarted;
         public VentureMaterialQuote? Material;
+        public Guid SharedPlan;
+        public VentureOfficerApproach Approach=new();
         public bool MaterialRank,MaterialCategory,PreferMaterials;
         public readonly HashSet<uint> UnavailableMaterials=[];
         public SupplyForecast Forecast=forecast;
@@ -32,6 +34,7 @@ public sealed partial class Plugin
         public void SwitchOfficer(bool delivery,DateTimeOffset now)
         {
             Delivery=delivery;
+            Approach=new();
             Tab=Rank=Category=Asked=FilterRequested=FilterVerified=false;
             Scan.Reset();Npc=0;Piece=null;Confirming=[];BeforeDelivery=null;
             To(SupplyPhase.Reach,now);
@@ -91,7 +94,16 @@ public sealed partial class Plugin
         // extend that exception to any other gear or wake an idle character.
         referencesOnly=auto && !tight && !needsSeals && run.PendingDelivery && CanUseWorldPrice(run,cfg) &&
             run.BellPrices.Count>0;
-        if(auto && !low && !tight && !referencesOnly)return false;
+        if(auto && !low && !tight && !referencesOnly)
+        {
+            // The bell may have brought back some of the shortage. Quote
+            // after the last reward, never before the first collection.
+            if(!after || gc==0 || balance>max || VentureSpace()<5 || !cfg.WorkshopMaterials ||
+                workshopHelp is not {Id:var id} || id==Guid.Empty ||
+                NextVentureMaterial(run,balance,[],false,id) is not {} shared)return false;
+            StartWorkshopShop(run,now,gc,balance,shared);
+            return true;
+        }
         bool mayDeliver=cfg.Deliver && rank>=6 && max>0 && balance>=0 && balance<=max && (mode==SupplyAction.Delivery || cleanup ||
             tight || needsSeals || referencesOnly);
         if(needsSeals && mayDeliver && f.DispatchGap(cfg)>0 && run.PriceCheck==null &&
@@ -194,6 +206,7 @@ public sealed partial class Plugin
             return;
         }
         supplyRetry[cid]=now.AddMinutes(20);
+        SupplyObserve(cid);
         var fresh=CaptureVentures(run.Target,now);
         if(v.Forecast.Known && VentureTokens()>=v.Forecast.For(SupplyFor(cid).Resume) && VS.Recovering.Remove(cid))
             VentureNote(run.Target.Name,"Recovery complete · saved assignments restored");
@@ -278,6 +291,27 @@ public sealed partial class Plugin
             if(target==null && Vector3.Distance(self.Position,point)<7){EndSupply(run,now,"Supply NPC unavailable");return;}
             run.Walking=true;
             if(shop && WalkVentureMarket(run,self.Position,target?.Position??point,now,npc))return;
+            if(!shop && zone==132)
+            {
+                var waypoint=v.Approach.Step(zone,npc,self.Position,now);
+                if(v.Approach.Blocked)
+                {
+                    const string reason="Gridania officer access blocked after trying the west ramp";
+                    if(!RecoverVentureTimeout(run,now,reason))EndSupply(run,now,reason);
+                    return;
+                }
+                if(v.Approach.Changed)
+                {
+                    StopIndependentWalk("Changing the Gridania officer approach");
+                    RecordTravelPrompt("Gridania officer approach",new{npc,step=waypoint?.ToString()??"officer"});
+                }
+                if(waypoint is {} step)
+                {
+                    ventureStatus=run.Target.Name+" · Gridania officer via the west ramp";
+                    IndependentWalk(step,1.1f,now,allowFlight:false,geometryOnly:true,ventureWalk:run);
+                    return;
+                }
+            }
             if(target==null)IndependentWalk(point,4,now,allowFlight:false,geometryOnly:true,ventureWalk:run);
             else IndependentWalk(target.Position,InteractionLimit(target),now,allowFlight:false,interactionTarget:target,useInteractionRegion:true,ventureWalk:run);
             return;
@@ -310,10 +344,11 @@ public sealed partial class Plugin
         {StopVentures("Unexpected prompt during supply visit. Nothing else confirmed.",true);return;}
         if(v.Phase!=SupplyPhase.Reach && now-v.Changed>TimeSpan.FromSeconds(20))
         {
-            StopVentures(v.DeliveryWait!=""?"Expert Delivery timed out · "+v.DeliveryWait:
+            var reason=v.DeliveryWait!=""?"Expert Delivery timed out · "+v.DeliveryWait:
                 v.Phase==SupplyPhase.StarterReceipt && run.Selection is {Wait.Length:>0} pending?
                 "Starter purchase unverified · "+pending.Wait+" · no repeat purchase.":
-                "Supply step unverified · "+v.Phase+" · check the current menu.",true);
+                "Supply step unverified · "+v.Phase+" · check the current menu.";
+            if(!RecoverVentureTimeout(run,now,reason))StopVentures(reason,true);
             return;
         }
         if(v.Phase==SupplyPhase.Reach){SupplyReach(run,v,now);return;}

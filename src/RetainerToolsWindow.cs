@@ -75,7 +75,8 @@ public sealed partial class Plugin
         if(!open){retainerToolsWindow.IsOpen=false;if(!retrieverWindow.IsOpen)retrievalPickItems=false;}
         retainerToolsWasOpen=open;
         if(retrievalCatalogTask?.IsCompleted==true){try{retrievalCatalog=retrievalCatalogTask.GetAwaiter().GetResult();}catch(Exception e){retrievalError=e.Message;}retrievalCatalogTask=null;retrievalPreviewDirty=true;}
-        if(open&&config.EnableRetriever&&retrievalRefreshPending&&(!retrieverWindow.IsOpen||!organizerResizeGate.Active)&&!organizeRunning&&!retrievalRun.Running&&!retainerGilRunning){retrievalRefreshPending=false;RetrievalTry(RefreshRetrievalStock);}
+        if(open&&config.EnableRetriever&&(retrievalRefreshPending||retrievalDisplayPass!=null)&&(!retrieverWindow.IsOpen||!organizerResizeGate.Active)&&!organizeRunning&&!retrievalRun.Running&&!retainerGilRunning)
+            RetrievalTry(StepRetrievalDisplay);
     }
     private bool retainerToolsMaterials=true;
     private int retainerMaterialRowsDrawn;

@@ -12,6 +12,73 @@ public sealed partial class Plugin
         DateTimeOffset At,string[] Worlds,Dictionary<string,uint> Stops);
     private PublicOffer? deliveryDetourOffer;
     private (uint World,uint Stop,DateTimeOffset At)? deliveryPublicTeleport;
+    private DateTimeOffset deliveryOfferRefresh;
+    private string deliverySpaceRequest="";
+    private DateTimeOffset deliverySpaceRetry;
+    private readonly Dictionary<string,DateTimeOffset> deliveryUnavailableStops=[];
+    private static bool AdaptiveDelivery(DeliverySession s)=>s.Members.Count==2 && s.Members.Values.All(x=>x.Recovery==1);
+
+    private void CheckDeliverySpace(DeliverySession s,DeliveryLeg leg,TradeBagSlot[] bags,DateTimeOffset now)
+    {
+        if(!AdaptiveDelivery(s)){
+            deliveryNotice="Waiting for bag space · automatic splits require Journal 7.11.348 and both clients on 0.5.1.1049 or later.";
+            return;
+        }
+        if(leg.Armed.Count!=0 || leg.Baseline.Count!=0 || leg.Receipts.Count!=0 || leg.Tail!=null ||
+           !s.Members.Values.Any(m=>m.AccountKey==leg.FromAccount && m.CharacterId==leg.From &&
+             m.ContentId==DeliveryCharacter(leg.From)?.ContentId && now-m.Seen<TimeSpan.FromSeconds(15))){
+            deliveryNotice="Checking space and both delivery participants.";return;
+        }
+        var fit=CollectionPolicy.Fit(leg.Items,bags,id=>OrganizerStackLimit(id));
+        bool later=s.Plan.Round && !leg.SpaceRetry && s.Index!=s.Plan.HandoffIndex &&
+            s.Plan.Legs.ElementAtOrDefault(s.Index+1)?.From==leg.From;
+        if(fit.Length==0 && !later){
+            deliveryNotice="No room yet · pending items saved. Free a bag slot or merge stacks to continue.";
+            // Capacity can change while the receiver sorts items. No trade has started.
+            deliveryActionDeadline=now.AddMinutes(15);return;
+        }
+        if(fit.SequenceEqual(leg.Items))return;
+        string key=s.Id+"/"+leg.Id+"/"+leg.Attempt;
+        if(key==deliverySpaceRequest && now<deliverySpaceRetry)return;
+        deliverySpaceRequest=key;deliverySpaceRetry=now.AddSeconds(3);
+        deliveryNotice=fit.Length==0?"Full bags · scheduling another visit.":"Splitting this shipment to fit the receiver's bags.";
+        workflowRecovery.Record(now,"Delivery",deliveryNotice);
+        DeliveryPost(new{type="fitDelivery",id=s.Id,revision=s.Revision,clientId=deliveryClientId,
+            legId=leg.Id,attempt=leg.Attempt,items=fit});
+    }
+
+    private bool CheckDeliveryProgress(DeliverySession s,DeliveryLeg leg,DateTimeOffset now)
+    {
+        if(!WorkflowRecovery.MayReroute(s.Status=="ready",leg.Started,leg.Armed.Count,leg.Baseline.Count,
+           leg.Receipts.Count,deliveryTrade.Length!=0||itemTrade.Running,WorkflowTravelActive()||LifestreamBusy()||
+           WorkflowTransitionBusy(now),s.Paused||deliveryMustReconcile) || PendingRejection(s,leg)!=null)return false;
+        if(!s.Members.Values.Any(m=>m.AccountKey==leg.FromAccount&&m.CharacterId==leg.From) ||
+           !s.Members.Values.Any(m=>m.AccountKey==leg.ToAccount&&m.CharacterId==leg.To))return false;
+        var route=s.Detour;
+        if(route!=null && (route.World==""||!route.Matches(leg.Id,leg.Attempt)))return false;
+        string target=route?.World??(s.Plan.Collection!=null && leg.Venue=="current"?
+            s.Members.Values.FirstOrDefault(m=>m.CharacterId==leg.From)?.Location?.World??leg.Meeting.World:leg.Meeting.World);
+        var age=workflowRecovery.Observe(now,"Delivery meeting",true,
+            $"{s.Id}/{leg.Id}/{leg.Attempt}/{target}/{route?.Blocked.Length}/{Player.CurrentWorld.RowId}/{Client.TerritoryType}",target);
+        if(!HasRecentWorldStatus(now))return false;
+        // A recipient waiting for the carrier cannot tell if the other client is
+        // queueing for DC travel. Let the moving client initiate a slow-route retry.
+        var moving=deliveryAccount==(s.Plan.Collection==null?leg.FromAccount:leg.ToAccount);
+        if(!moving || string.IsNullOrEmpty(target))return false;
+        if(WorldRestriction(target)==null && age.TotalSeconds<(route==null?90:180))return false;
+        RetryMeeting(s,leg,target,now,"Meeting unavailable · looking for a shared open World");
+        return true;
+    }
+
+    private void RetryMeeting(DeliverySession s,DeliveryLeg leg,string world,DateTimeOffset now,string reason)
+    {
+        StopDeliveryWalk(reason);
+        rejectedDeliveryWorld=new(s.Id,s.Index,leg.Id,leg.Attempt,world,now);
+        deliveryHeartbeat=default;deliveryDetourOffer=null;deliveryPublicTeleport=null;
+        deliveryActionDeadline=now.AddMinutes(15);
+        deliveryNotice=reason;
+        workflowRecovery.Record(now,"Delivery",reason+" · "+world);
+    }
 
     private void RejectDeliveryWorld(NativeWorldTrip trip,DateTimeOffset now)
     {
@@ -55,7 +122,8 @@ public sealed partial class Plugin
             if(DeliveryDetour.PublicStop(e.AetheryteId,place.PlaceName.Value.Name.ToString()) is {} stop)
                 stops[stop]=e.AetheryteId;
         }
-        if(stops.Count==0)return null;
+        foreach(var blocked in deliveryUnavailableStops)
+            if(blocked.Value>now && stops.Count>1)stops.Remove(blocked.Key);
         EnsureBidWorlds();
         var carrier=DeliveryCharacter(s.Plan.Collection==null?leg.From:leg.To);
         var basis=bidWorlds!.FirstOrDefault(w=>w.Name==carrier?.World);
@@ -80,17 +148,21 @@ public sealed partial class Plugin
            member.ContentId!=Player.ContentId.ToString() || now-options.At>=TimeSpan.FromSeconds(15) ||
            !HasRecentWorldStatus(now))return null;
         var blocked=PendingRejection(s,leg)?.World??"";
-        if(blocked.Length==0 && (s.Detour is not {World:"",Exhausted:false} d || !d.Matches(leg.Id,leg.Attempt)))return null;
-        return new{legId=leg.Id,attempt=leg.Attempt,blocked,worlds=options.Worlds,stops=options.Stops.Keys.ToArray()};
+        bool refresh=s.Detour is {Exhausted:true} retry && now.ToUnixTimeMilliseconds()>=retry.RetryAt;
+        if(blocked.Length==0 && !refresh && (s.Detour is not {World:"",Exhausted:false} d || !d.Matches(leg.Id,leg.Attempt)))return null;
+        return new{legId=leg.Id,attempt=leg.Attempt,blocked,refresh,worlds=options.Worlds,stops=options.Stops.Keys.ToArray()};
     }
 
     private bool DeliveryDetourReady(DeliverySession s,DeliveryLeg leg,IPlayerCharacter? partner,bool moving,DateTimeOffset now)
     {
         if(WorkflowTravelActive() || LifestreamBusy() || WorkflowTransitionBusy(now))return false;
-        var pending=PendingRejection(s,leg);
         var route=s.Detour;
-        if(route?.Exhausted==true){
-            deliveryNotice="No common World or aetheryte available. Meet in person to continue.";
+        if(rejectedDeliveryWorld is {} prior && route?.Blocked.Contains(prior.World)==true)rejectedDeliveryWorld=null;
+        var pending=PendingRejection(s,leg);
+        if(route is {Exhausted:true} && now.ToUnixTimeMilliseconds()<route.RetryAt){
+            deliveryNotice=$"No shared destination yet · checking again in {(route.RetryAt-now.ToUnixTimeMilliseconds()+999)/1000}s.";
+            if(now>=deliveryOfferRefresh){deliveryDetourOffer=null;nextAvailability=now;deliveryOfferRefresh=now.AddSeconds(45);}
+            deliveryActionDeadline=now.AddMinutes(15);
             return false;
         }
         if(!HasRecentWorldStatus(now)){deliveryNotice=WorldStatusWait(now);return false;}
@@ -99,13 +171,14 @@ public sealed partial class Plugin
         if(pending!=null || route==null || route.World==""){
             StopDeliveryWalk("Finding a shared delivery destination.");
             var world=pending?.World??route?.Blocked.LastOrDefault();
-            deliveryNotice=world+" congested · waiting for a shared meeting point.";
-            if(pending!=null && now-pending.At>TimeSpan.FromSeconds(25) || route?.World=="")
-                deliveryNotice+=" Requires Journal 7.11.347 and both clients on 0.5.1.1043 or later.";
+            deliveryNotice=world+" unavailable · checking shared Worlds and unlocked aetherytes.";
+            if(!AdaptiveDelivery(s) && pending!=null && now-pending.At>TimeSpan.FromSeconds(25))
+                deliveryNotice+=" Update Journal and both clients to retry automatically.";
             return false;
         }
         if(!route.Matches(leg.Id,leg.Attempt) || !route.ValidChoice(offer.Worlds,offer.Stops.Keys.ToArray())){
-            deliveryNotice="Shared meeting point no longer available. Check World status or meet in person.";
+            if(route.Matches(leg.Id,leg.Attempt))
+                RetryMeeting(s,leg,route.World,now,"Shared destination changed · checking another World");
             return false;
         }
         var destination=bidWorlds!.FirstOrDefault(w=>w.Name==route.World).Id;
@@ -126,11 +199,19 @@ public sealed partial class Plugin
             return false;
         }
         if(deliveryPublicTeleport is {} last && last.World==destination && last.Stop==stop){
-            if(now-last.At>TimeSpan.FromMinutes(2))throw new InvalidOperationException("Could not confirm arrival at "+label+".");
+            if(now-last.At>TimeSpan.FromMinutes(2)){
+                deliveryUnavailableStops[route.Stop]=now.AddMinutes(3);
+                RetryMeeting(s,leg,route.World,now,"Public teleport unconfirmed · looking for another meeting point");
+                return false;
+            }
             deliveryNotice="Waiting for arrival at "+label;
             return false;
         }
-        if(!RequestNativePublicTeleport(stop))throw new InvalidOperationException("Cannot teleport to "+label+".");
+        if(!RequestNativePublicTeleport(stop)){
+            deliveryUnavailableStops[route.Stop]=now.AddMinutes(3);
+            RetryMeeting(s,leg,route.World,now,"Teleport to "+label+" unavailable · checking alternatives");
+            return false;
+        }
         deliveryPublicTeleport=(destination,stop,now);
         deliveryNotice="Congestion fallback · teleporting to "+label;
         RecordTravelPrompt("Shared delivery meeting point",new{leg=s.Index,route.World,route.Stop,route.Blocked});

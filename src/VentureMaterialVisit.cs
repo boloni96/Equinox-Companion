@@ -16,7 +16,7 @@ public sealed partial class Plugin
         return VentureMaterialPolicy.Covered(cfg,forecast,VS.Recovering.Contains(cid));
     }
 
-    private VentureMaterialQuote? NextVentureMaterial(VRun run,int seals,HashSet<uint> skipped,bool explain=false)
+    private VentureMaterialQuote? NextVentureMaterial(VRun run,int seals,HashSet<uint> skipped,bool explain=false,Guid sharedPlan=default)
     {
         string cid=run.Target.Id;
         var cfg=SupplyFor(cid);
@@ -42,8 +42,10 @@ public sealed partial class Plugin
             if(cfg.WorkshopMaterials)
             {
                 var workshop=WorkshopPurchaseNeeds();
+                if(sharedPlan!=Guid.Empty && sharedPlan!=workshop.Id)return null;
                 if(Offer(workshop.Missing,workshop.Id) is {} order)return order;
             }
+            if(sharedPlan!=Guid.Empty)return null;
             // A helper's own FC chest is unrelated to the main queue. Read it
             // only if there is a separate personal crafting or resale target.
             var targets=cfg.MaterialTargets.Desired();
@@ -61,7 +63,7 @@ public sealed partial class Plugin
     {
         v.PreferMaterials=HasMaterialBudget(run,SupplyFor(run.Target.Id));
         if(!v.PreferMaterials)return false;
-        v.Material=NextVentureMaterial(run,seals,v.UnavailableMaterials,true);
+        v.Material=NextVentureMaterial(run,seals,v.UnavailableMaterials,true,v.SharedPlan);
         if(v.Material==null)return false;
         v.MaterialRank=v.MaterialCategory=false;
         v.Seals=seals;
@@ -74,7 +76,7 @@ public sealed partial class Plugin
         if(v.RoomFor is {} offer && (!offer.Verified || !SupplyFor(run.Target.Id).Deliver ||
             v.Approved?.Any(p=>p.Approves(offer))!=true || !SupplyPreview(run.Target.Id,delivery:run).Any(offer.Approves)))
             return false;
-        return v.Material==NextVentureMaterial(run,seals,v.UnavailableMaterials);
+        return v.Material==NextVentureMaterial(run,seals,v.UnavailableMaterials,sharedPlan:v.SharedPlan);
     }
 
     private void MaterialPurchased(VRun run,SupplyVisit v,DateTimeOffset now)

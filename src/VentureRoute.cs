@@ -13,7 +13,7 @@ public sealed partial class Plugin
         SupplyAction Action=SupplyAction.Normal,bool Unlock=false,Dictionary<string,VentureClassChoice[]>? ClassPlans=null,
         bool RescueAttacks=false,bool RainOfDeath=false,Dictionary<string,VentureStarterReview>? StarterReviews=null,
         Dictionary<string,int>? PriorStarters=null,DateTimeOffset? TimersUntil=null,SupplyPiece? PostOnly=null,SupplyPiece[]? Batch=null,int OtherLimit=0,
-        GcTour? Daily=null,FleetTour? AfterFleet=null);
+        GcTour? Daily=null,FleetTour? AfterFleet=null,VentureCheckpoint? Checkpoint=null);
     private sealed class VRun(VRequest request,SharedCharacter origin,SharedCharacter[] stops)
     {
         public readonly VRequest Request=request;
@@ -23,7 +23,9 @@ public sealed partial class Plugin
         public string TimingHold="";
         public readonly SharedCharacter Origin=origin;
         public readonly Queue<SharedCharacter> Stops=new(stops);
-        public int Count=stops.Length;
+        public int Count=stops.Length,HomeRetries;
+        public readonly Dictionary<string,Guid> MaterialStops=[];
+        public readonly Dictionary<string,SharedCharacter> Deferred=[];
         public AutoVisitHistory Visits=new();
         public long BellCheckedAt;
         public bool BellInterrupted,HomeSwitchStarted,FleetStartFailed;
@@ -184,7 +186,7 @@ public sealed partial class Plugin
         VentureSelection.VerifyAtBell(directory.For(cid),r=>VOrder(VK(cid,r)),
             r=>watch && ventureVerifyRetry.GetValueOrDefault(VK(cid,r))>now);
 
-    private bool VentureDue(string cid,DateTimeOffset now,bool group,bool automatic,bool verify,bool joint=false)
+    private bool VentureDue(string cid,DateTimeOffset now,bool group,bool automatic,bool verify,bool joint=false,Dictionary<string,Guid>? materialStops=null,bool includeMaterials=true)
     {
         if(VS.BellResults.ContainsKey(cid) || automatic && VS.VentureQuestNeeded.Contains(cid))return false;
         if(automatic && ventureRetry.GetValueOrDefault(cid)>now)return false;
@@ -232,7 +234,10 @@ public sealed partial class Plugin
             times.Add(row.Task==0?0:row.Return);
         }
         long stamp=now.ToUnixTimeSeconds();
-        return group?VenturePolicy.Ready(times.ToArray(),stamp):times.Any(t=>t<=stamp);
+        if(group?VenturePolicy.Ready(times.ToArray(),stamp):times.Any(t=>t<=stamp))return true;
+        if(!includeMaterials || joint || !SharedMaterialStop(cid,now,out var plan))return false;
+        if(materialStops!=null)materialStops[cid]=plan;
+        return true;
     }
     private string? VentureStartBlocker(bool atBell,bool joint,DateTimeOffset now,out bool timersBusy)
     {
@@ -310,6 +315,10 @@ public sealed partial class Plugin
         if(person==null || current==null || current.Id!=request.Origin || current.ContentId!=Player.ContentId.ToString() ||
             !person.Characters.Any(c=>c.Id==current.Id))
         {Block("The logged-in character or pairing changed");return;}
+        var resume=request.Checkpoint?.Verify(person);
+        if(request.Checkpoint is {} bookmark && (resume==null || bookmark!=ventureBook.Route ||
+            resume.Id!=current.Id && GardenServiceAccount(resume)<0))
+        {Block("Check the saved venture logins and pending receipts before resuming");return;}
         var parent=request.AfterFleet;
         if(request.Joint && (fleetTour is not {BellOperator:{} visited} tourAtBell ||
             tourAtBell.Pairing!=config.PairingKey || tourAtBell.Person!=person.Id || ventureWatcher!=person.Id ||
@@ -334,6 +343,8 @@ public sealed partial class Plugin
         }
         var directory=request.Action==SupplyAction.Normal?VentureProfiles():null;
         var planned=new List<SharedCharacter>();
+        var deferred=new List<SharedCharacter>();
+        var materialStops=new Dictionary<string,Guid>();
         var checks=new Dictionary<string,VentureRetainer[]>();
         int skipped=0;
         string lastSkip="";
@@ -357,13 +368,23 @@ public sealed partial class Plugin
         var holds=held.Select(c=>c.Name).ToList();
         foreach(var c in candidates)
         {
+            if(resume!=null && (VS.Review.Contains(c.Id) || ventureRetry.GetValueOrDefault(c.Id)>now))
+            {
+                skipped++;
+                deferred.Add(c);
+                lastSkip=c.Name+" · "+(VS.Review.Contains(c.Id)?"pending receipt":
+                    $"retry after {ventureRetry[c.Id].ToLocalTime():HH:mm:ss}");
+                VentureNote(c.Name,"Still deferred · "+lastSkip);
+                continue;
+            }
             VentureRetainer[] pending=directory==null?[]:VentureChecks(directory,c.Id,now,request.Watch);
             if(parent!=null && !CanRevisit(parent.Visits,c.Id,now))continue;
             if(directory!=null && !request.AtBell && !VentureDue(c.Id,now,parent!=null && c.Id!=current.Id,
-                request.Watch || c.Id!=current.Id,pending.Length>0,request.Joint))continue;
+                request.Watch || c.Id!=current.Id,pending.Length>0,request.Joint,materialStops))continue;
             if(c.Id!=current.Id && GardenServiceAccount(c)<0)
             {
                 skipped++;
+                if(resume!=null)deferred.Add(c);
                 lastSkip=c.Name+" · verify the service account before switching";
                 VentureNote(c.Name,"Skipped · verify the service account before switching");
                 continue;
@@ -371,10 +392,11 @@ public sealed partial class Plugin
             planned.Add(c);
             if(pending.Length>0)checks[c.Id]=pending;
         }
-        var home=parent?.Starter??current;
+        var home=resume??parent?.Starter??current;
         var stops=AutoVisitHistory.OrderStops(planned,current.Id,home.Id);
-        if(stops.Length==0)
+        if(stops.Length==0 && (resume==null || resume.Id==current.Id))
         {
+            if(resume!=null && skipped==0){ventureBook.Route=null;ventureDirty=true;}
             ventureStatus=held.Length>0?"Preparation"+VentureSupplyPolicy.ReviewSummary(holds)+" · verify items and balances on each character"+
                 (skipped>0?$" · {skipped} skipped · "+lastSkip:""):
                 skipped>0?$"{skipped} skipped · "+lastSkip:"No eligible retainers due on a verified character.";
@@ -388,7 +410,11 @@ public sealed partial class Plugin
             FinishTour(parent);
         }
         else if(request.Joint && fleetTour!=null)ventureRun.Visits=fleetTour.Visits;
+        foreach(var c in deferred)ventureRun.Deferred[c.Id]=c;
+        ventureRun.Returning=stops.Length==0;
+        SaveVentureProgress(ventureRun,now);
         foreach(var (cid,pending) in checks)ventureRun.Verify[cid]=pending;
+        foreach(var (cid,plan) in materialStops)ventureRun.MaterialStops[cid]=plan;
         ventureRun.Go(VStage.Prepare,now,180);
         if(request.Action==SupplyAction.Cleanup)ventureRun.Next=now;
         VentureNote(current.Name,ventureRun.Title+$" · {stops.Length} character(s)"+VentureSupplyPolicy.ReviewSummary(holds));
@@ -492,11 +518,17 @@ public sealed partial class Plugin
     }
     private void SkipVentureStop(VRun run,DateTimeOffset now,string reason)
     {
-        if(run.Returning){StopVentures("Return failed · "+reason,true);return;}
+        if(run.Returning)
+        {
+            if(AutoVentureTour(run.Request) && OwnsVentureRoute(run))RetryVentureHome(run,now,reason);
+            else StopVentures("Return failed · "+reason,true);
+            return;
+        }
         if(run.Request.Daily!=null)VentureNote(run.Target.Name,run.Title+" skipped · "+reason);
         else
         {
             ventureRetry[run.Target.Id]=now.AddMinutes(15);
+            if(AutoVentureTour(run.Request))run.Deferred[run.Target.Id]=run.Target;
             VentureNote(run.Target.Name,$"Skipped · {reason} · retry after {ventureRetry[run.Target.Id].ToLocalTime():HH:mm:ss}");
         }
         run.Skipped++;run.LastSkip=reason;
@@ -635,6 +667,7 @@ public sealed partial class Plugin
         run.Started+=pause;
         if(run.Wardrobe is {} wardrobe)wardrobe.Missing=default;
         run.MarketApproach=null;
+        if(run.Visit is {} visit)visit.Approach=new();
         ventureStatus=run.Title+" · resuming from your position";
         VentureNote(run.Target.Name,$"{run.Title} · resuming {run.Stage} from your position after {pause.TotalSeconds:F1}s");
         return false;
@@ -717,6 +750,30 @@ public sealed partial class Plugin
         {
             if(run.Stage==VStage.ParkGc)
             {FinishGcParking(run,now,"FC arrival not confirmed before timeout");return;}
+            if(run.Stage==VStage.Open && Player.IsLoaded && run.Owner==Player.ContentId &&
+                run.Territory==Client.TerritoryType && VisibleFollowAddon("RetainerList"))
+            {run.Go(VStage.List,now);return;}
+            // A failed bell location should use the other verified estates
+            // and then the public bell before deferring the character. Only
+            // interrupt an estate trip this run started, never external travel.
+            if(AutoVentureTour(run.Request) && run.Stage is VStage.Locate or VStage.Travel &&
+                run.Location<2 && OwnsVentureRoute(run) && !VentureDuty() &&
+                !AtSummoningBell && !VisibleFollowAddon("Talk") && !VisibleFollowAddon("SelectOk") &&
+                !VisibleFollowAddon("SelectYesno") && WorkflowWait(now)==null)
+            {
+                if(run.Stage==VStage.Travel && (estateTrip!=null || estateHomeReturn!=null))
+                    StopEstateTravel("Bell destination timed out");
+                if(!WorkflowTravelActive())
+                {
+                    VentureNote(run.Target.Name,"Bell "+run.Stage+" timed out · "+ventureStatus);
+                    NextBell("Bell destination timed out");
+                    return;
+                }
+            }
+            bool nextBell=run.Stage is VStage.Walk or VStage.Open && run.Location<2 && !run.Request.AtBell &&
+                !AtSummoningBell && !VisibleFollowAddon("Talk") && !VisibleFollowAddon("SelectOk");
+            if(!nextBell && run.Stage!=VStage.Saddle &&
+                RecoverVentureTimeout(run,now,"Timeout during "+run.Stage+" · "+ventureStatus))return;
             if(run.Equipment is {} visit)
             {
                 StopVentures(visit.Row.Name+" · gear check timed out during "+visit.Phase+" · "+ventureStatus,true);
@@ -863,7 +920,10 @@ public sealed partial class Plugin
                 run.RetriedAfterRestock=false;
                 run.BellCheckedAt=0;
                 run.BellInterrupted=false;
+                run.Retainer=0;
+                run.MaterialStops.Remove(target.Id);
                 run.Stops.Dequeue();
+                SaveVentureProgress(run,now);
                 run.UnlockVerified=run.AccessCounted=false;
                 run.SavedChoices=null;
             }
@@ -923,6 +983,7 @@ public sealed partial class Plugin
 
                 if(run.Request.Action==SupplyAction.Prepare)
                     summary+=$" · {run.Starters} starters verified · {run.Equipped} pieces equipped · {run.GearSpent:N0} gil spent on gear";
+                SaveVentureProgress(run,now,finished:true);
                 StopVentures(summary+VentureBellPolicy.UnlockSummary(run.UnlockNeeded)+(run.LastSkip==""?"":" · "+run.LastSkip));
                 if(run.Request.Daily is {Service.Length:>0} finished)ResumeGcGarden(finished.ResumeGarden);
                 return;
@@ -932,6 +993,25 @@ public sealed partial class Plugin
             if(WorkflowTravelActive()||OtherRetainerAdventureWork()||sellerRun.Running||localStorageRunning)return;
             bool open=VisibleFollowAddon("RetainerList") && current.Id==target.Id;
             if((!open || run.Request.Unlock && !run.UnlockVerified) && WorkflowWait(now,true) is {} busy){ventureStatus=busy;return;}
+            if(run.MaterialStops.TryGetValue(target.Id,out var sharedPlan))
+            {
+                // A retainer may have returned during the previous visit. Give
+                // it priority, then check the remaining demand after the bell.
+                if(VentureDue(target.Id,now,false,false,run.Verify.ContainsKey(target.Id),includeMaterials:false))
+                    run.MaterialStops.Remove(target.Id);
+                else if(current.Id==target.Id)
+                {
+                    if(open){CloseSellerAddon("RetainerList");return;}
+                    StartSharedMaterialStop(run,now,sharedPlan);
+                    return;
+                }
+                else if(!SharedMaterialStop(target.Id,now,out var latest) || latest!=sharedPlan)
+                {
+                    ventureStatus=target.Name+" · shared materials no longer needed";
+                    run.Go(VStage.Leave,now,40);
+                    return;
+                }
+            }
             if(current.Id!=target.Id)
             {
                 if(run.Request.AtBell || run.Request.Joint){StopVentures("Character changed.");return;}
@@ -1059,7 +1139,7 @@ public sealed partial class Plugin
             if(run.Location==2)
             {
                 bool returningWithGear=run.Gear.Started && run.Gear.Phase==VentureGearPhase.Return;
-                if(!home || run.Request.Joint || !(returningWithGear || run.Supplied || run.Verify.ContainsKey(target.Id) || run.Request.Action is SupplyAction.Scan or SupplyAction.Prepare or SupplyAction.Post or SupplyAction.Cleanup))
+                if(!home || run.Request.Joint || !(returningWithGear || run.Supplied || run.Verify.ContainsKey(target.Id) || run.Request.Action is SupplyAction.Normal or SupplyAction.Scan or SupplyAction.Prepare or SupplyAction.Post or SupplyAction.Cleanup))
                 {SkipVentureStop(run,now,"No workshop, private or nearby bell available");return;}
                 if((returningWithGear || run.Request.Action==SupplyAction.Cleanup) && VentureBell(player.Position,0) is {} marketBell && Vector3.Distance(player.Position,marketBell.Position)<=90)
                 {

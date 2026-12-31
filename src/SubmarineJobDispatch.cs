@@ -15,6 +15,7 @@ public sealed partial class Plugin
     {
         public int Checked;
         public readonly HashSet<string> Deferred = [];
+        public readonly HashSet<string> SavedDeferred = [], Recheck = [];
         public readonly SubmarineJobSpares.PartCheck Parts=new();
         public SavedJobCheck? Preview;
         public bool Scanned;
@@ -209,7 +210,7 @@ public sealed partial class Plugin
         if(jobs.Search==null || jobs.Key!=key || jobs.Request==null || !stock.SameBags(jobs.Request.Items)){
             var pairs=capture(stock);
             if(custom)foreach(var s in crew)
-                if((home&(1<<s.Boat.Slot))!=0 && !pairs.Any(q=>q.Level.Slot==s.Boat.Slot)){
+                if((home&(1<<s.Boat.Slot))!=0 && !P.Leveling(s.Boat.Mode) && !pairs.Any(q=>q.Level.Slot==s.Boat.Slot)){
                     run.UpgradeChecked.Add(s.Name);
                     LogVoyage(s.Name,"Custom plan · Missing rank or loot data. Keeping fitted parts.");
                 }
@@ -262,7 +263,8 @@ public sealed partial class Plugin
                 for(ushort id=1;id<=20;id++)if(WeeklyHeld(id)>0)held|=SubmarineJobSpares.Flag(id);
                 survey=Visits.Available(records,stock,room,request.SoloOrder==null,held);
             }
-            jobs.Key=key;jobs.Request=request;jobs.Search=Task.Run(()=>A.Departure(request,survey));
+            jobs.Key=key;jobs.Request=request;jobs.Search=Task.Run(()=>custom?
+                A.CustomDeparture(request,request.Partners,home).Result:A.Departure(request,survey));
             fleetMessage=label+" · Comparing available builds";return true;
         }
         var query=jobs.Request!;
@@ -276,9 +278,10 @@ public sealed partial class Plugin
             LogVoyage("",label+" · Could not compare builds. Keeping fitted parts.");return true;
         }
         var result=completed.Result;
-        var a=crew.First(s=>s.Boat.Slot==query.Gil.Slot);var b=crew.First(s=>s.Boat.Slot==query.Level.Slot);
+        var a=crew.First(s=>s.Boat.Slot==query.Gil.Slot);
+        var b=crew.First(s=>s.Boat.Slot==(custom && result.PartnerSlot>=0?result.PartnerSlot:query.Level.Slot));
         bool solo=query.SoloOrder!=null;
-        string pairName=solo?a.Name:a.Name+" + "+b.Name;
+        string pairName=solo && a==b?a.Name:a.Name+" + "+b.Name;
         bool homeA=(home&(1<<a.Boat.Slot))!=0,homeB=(home&(1<<b.Boat.Slot))!=0;
         if(!solo)ObserveJobDecision(run.Fc,now,a,b,homeA,homeB,result);
         if(!solo && query.Items.Spares!=null)SpareNeeds(run,mask,result.Missing);
@@ -289,6 +292,17 @@ public sealed partial class Plugin
         }
         if(change.Linked && (!homeA || !homeB)){
             var first=homeA?a:b;var later=homeA?b:a;
+            if(custom){
+                if(!homeA || b.Return<=utc || run.Jobs.Recheck.Contains(a.Name)){
+                    LogVoyage(a.Name,"Custom plan · Partner changed, rechecking available builds.");
+                    return true;
+                }
+                savedVoyageWaits[(run.Fc,a.Name)]=new(a.Return,b.Return,b.Name,a.Boat.Mode,b.Boat.Mode);
+                jobs.SavedDeferred.Add(a.Name);
+                run.Attempted.Add(a.Name);
+                LogVoyage(a.Name,$"Custom plan · Waiting for {b.Name} until {DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(b.Return))} · {P.Code(change.Level.Parts)} · {result.Note}");
+                return true;
+            }
             if(X.WaitUntil(first.Return,later.Return,utc,true)==0){
                 jobs.Checked&=~mask;
                 return true;

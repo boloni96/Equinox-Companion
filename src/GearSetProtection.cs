@@ -8,8 +8,32 @@ public sealed partial class Plugin
     private ulong gearProtectionDisplayOwner;
     private bool gearProtectionDisplayEnabled;
     private long gearProtectionDisplayUntil;
+    private List<SavedGearSet>? displayedGearSets;
+    private ulong displayedGearOwner;
+    private long refreshGearLabelsAt;
+    // The display polls frequently. Compare every equipped ID (including quality)
+    // without rebuilding names, groups and labels for unchanged sets. Only the
+    // display takes this shortcut. Storage operations always read the full module.
+    private unsafe bool GearDisplayCurrent(ulong owner,long now)
+    {
+        if(!protectedGearSetsReady || displayedGearSets==null || owner==0 ||
+           owner!=displayedGearOwner || now>=refreshGearLabelsAt)return false;
+        var module=RaptureGearsetModule.Instance();
+        if(module==null)return false;
+        int index=0;
+        for(int i=0;i<module->Entries.Length;i++){
+            ref var entry=ref module->Entries[i];
+            if((entry.Flags&RaptureGearsetModule.GearsetFlag.Exists)==0)continue;
+            if(index>=displayedGearSets.Count)return false;
+            var items=displayedGearSets[index++].Items;
+            if(items.Length!=entry.Items.Length)return false;
+            for(int n=0;n<items.Length;n++)if(items[n]!=entry.Items[n].ItemId)return false;
+        }
+        return index==displayedGearSets.Count;
+    }
     private unsafe void RefreshGearSetProtection()
     {
+        displayedGearSets=null;
         protectedGearSetsReady=false;protectedGearSets.Clear();
         if(!config.ProtectOrganizerGearSets && !CollectingDelivery)return;
         var module=RaptureGearsetModule.Instance();
@@ -25,6 +49,7 @@ public sealed partial class Plugin
             sets.Add(new(name,true,ids));
         }
         protectedGearSets=GearSetProtectionPolicy.Build(sets);protectedGearSetsReady=true;
+        displayedGearSets=sets;displayedGearOwner=Player.ContentId;refreshGearLabelsAt=Environment.TickCount64+10000;
     }
     private StorageRoute[] ProtectGearSetRoutes(StorageRoute[] rules,IReadOnlyDictionary<ulong,ChestStack[]> inventories)
     {
@@ -53,12 +78,13 @@ public sealed partial class Plugin
     }
     private void MaintainGearSetProtectionSelection()
     {
-        var enabled=config.ProtectOrganizerGearSets;
+        var enabled=config.ProtectOrganizerGearSets||CollectingDelivery;
         var owner=Player.IsLoaded?Player.ContentId:0;
         var now=Environment.TickCount64;
         if(owner!=gearProtectionDisplayOwner||enabled!=gearProtectionDisplayEnabled||now>=gearProtectionDisplayUntil){
             var started=System.Diagnostics.Stopwatch.GetTimestamp();
-            try{RefreshGearSetProtection();}
+            try{if(!enabled || !GearDisplayCurrent(owner,now))RefreshGearSetProtection();}
+            catch{protectedGearSetsReady=false;throw;}
             finally{RecordPerformanceElapsed("Organizer: gear-set display refresh",started);}
             gearProtectionDisplayOwner=owner;gearProtectionDisplayEnabled=enabled;gearProtectionDisplayUntil=now+250;
         }

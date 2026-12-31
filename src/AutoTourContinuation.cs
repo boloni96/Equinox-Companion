@@ -21,6 +21,7 @@ public sealed partial class Plugin
             !Player.IsLoaded || Player.ContentId!=run.Owner || CurrentSharedCharacter() is not {} current ||
             !AutoVisitHistory.CanHandOffRound(person,run.Origin,current,run.Owner,pause.ReturnId,
                 ventureWatcher,run.Returning,run.Stops.Count,run.Request.Watch?null:run.Request.Characters))return;
+        SaveVentureProgress(run,DateTimeOffset.UtcNow,finished:true);
         StopVentures(VentureCounts(run)+(run.Posted>0?$" · {run.Posted} listed":"")+
             VentureBellPolicy.UnlockSummary(run.UnlockNeeded)+(run.LastSkip==""?"":" · "+run.LastSkip)+
             " · continuing with submarines");
@@ -40,9 +41,10 @@ public sealed partial class Plugin
         foreach(var c in person.Characters)
         {
             if(!watch && !run!.Request.Characters.Contains(c.Id))continue;
+            if(run?.Deferred.ContainsKey(c.Id)==true && VS.Review.Contains(c.Id))continue;
             if(c.Id!=current.Id && GardenServiceAccount(c)<0 || !CanRevisit(visits,c.Id,now))continue;
             var pending=VentureChecks(directory,c.Id,now,watch);
-            if(!VentureDue(c.Id,now,watch && c.Id!=current.Id,true,pending.Length>0))continue;
+            if(!VentureDue(c.Id,now,watch && c.Id!=current.Id,true,pending.Length>0,materialStops:run?.MaterialStops))continue;
             ready.Add(c);
             if(run!=null && pending.Length>0)run.Verify[c.Id]=pending;
         }
@@ -80,6 +82,8 @@ public sealed partial class Plugin
         var added=NextVentureStops(person,current,run.Origin,run.Visits,now,run);
         if(added.Length==0)return false;
         foreach(var stop in added)run.Stops.Enqueue(stop);
+        foreach(var stop in added)run.Deferred.Remove(stop.Id);
+        SaveVentureProgress(run,now);
         run.Count+=added.Length;
         run.Returning=false;
         run.Go(VStage.Prepare,now,120);

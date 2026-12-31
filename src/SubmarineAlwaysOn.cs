@@ -40,14 +40,16 @@ public sealed partial class Plugin
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("Always ON Submarines visits configured fleets when voyages return. It waits for an active Auto Ventures round to finish. With Always ON Ventures enabled for the same person, it checks each operator’s ready retainers before switching characters. AutoRetainer stays paused until you turn this off. Artisan and GatherBuddy Reborn can work between voyages and resume on the original character.");
     }
 
-    private void StopFleetWatch()
+    private void StopFleetWatch()=>StopFleetWatch("manual stop");
+
+    private void StopFleetWatch(string reason)
     {
         var watch = fleetWatch;
         fleetWatch = null;
         if (watch == null) return;
         if (watch.Preparing) voyageStart = null;
         if (watch.Run != null && watch.Run == fleetTour) StopAllFleets();
-        LogVoyage("", "Always ON monitoring stopped.", true);
+        LogVoyage("", "Always ON monitoring stopped · "+reason, true);
         PrintEquinox("Always ON Submarines stopped.");
     }
 
@@ -89,6 +91,7 @@ public sealed partial class Plugin
             return false;
         }
         watch.Warning.Reset();
+        if(gatheringPausedFor==watch)gatheringPausedFor=null;
         watch.Status=$"{returned} returned · {reason}";
         watch.NextCheck=now.AddSeconds(2);
         return false;
@@ -121,10 +124,17 @@ public sealed partial class Plugin
         if(gatherStorageTrip!=null)return;
         RestoreFleetGathering(now);
         if (fleetWatch is not {} watch) return;
-        if (watch.Pairing != config.PairingKey) { StopFleetWatch(); return; }
+        if (watch.Pairing != config.PairingKey) { StopFleetWatch("pairing changed"); return; }
+        if (watch.Preparing && watch.Run==null && fleetTour==null && fleetRun==null &&
+            (voyageStart==null || now>=watch.NextCheck))
+        {
+            // Pairing can time out or reject a stale start callback after both
+            // tools have paused. Don't carry its ownership into another start.
+            voyageStart=null;
+            DeferWatchedStart(watch,now,"Voyage settings unavailable");
+            return;
+        }
         if (VentureBusy && !WaitingForVentureFleet || watch.Run != null || now < watch.NextCheck || fleetTour != null || fleetRun != null || voyageStart != null) return;
-        if(watch.Preparing) { watch.Warning.Reset(); gatheringPausedFor = null; RestoreFleetGathering(now); }
-        watch.Preparing = false;
         watch.NextCheck = now.AddSeconds(10);
         var current = CurrentSharedCharacter();
         var person = config.SharedRoster?.People.FirstOrDefault(p => p.Id == watch.PersonId);
@@ -159,9 +169,11 @@ public sealed partial class Plugin
         WithPairedVoyages(() =>
         {
             watch.Preparing = false;
-            if (fleetWatch != watch || CurrentSharedCharacter()?.Id != current.Id || GetFleetView()?.Index is not {} fresh || submarineDisplayCache.Busy) { if (gatheringPausedFor == watch) gatheringPausedFor = null; return; }
+            if (fleetWatch != watch)return;
+            if (CurrentSharedCharacter()?.Id != current.Id || GetFleetView()?.Index is not {} fresh || submarineDisplayCache.Busy)
+            {DeferWatchedStart(watch,DateTimeOffset.UtcNow,"Refreshing character and fleet records");return;}
             var latest = config.SharedRoster?.People.FirstOrDefault(p => p.Id == watch.PersonId);
-            if (latest == null) { gatheringPausedFor = null; return; }
+            if (latest == null) {DeferWatchedStart(watch,DateTimeOffset.UtcNow,"Waiting for shared roster");return;}
             var start = DateTimeOffset.UtcNow;
             var ready = WatchReturns(watch,latest,fresh,start,out _,out _);
             if (ready.Count == 0) { gatheringPausedFor = null; watch.Warning.Reset(); return; }
@@ -171,11 +183,7 @@ public sealed partial class Plugin
             StartFleetTour(latest,latest.Characters.Where(c => companies.Contains(c.FcId)),alwaysOn:true);
             if (fleetTour is not {} tour)
             {
-                gatheringPausedFor = null;
-                watch.Status = fleetMessage;
-                if(PausedAutoVentures is {} paused)paused.FleetStartFailed=true;
-                LogVoyage("", "Always ON could not start · " + fleetMessage, true);
-                watch.NextCheck = start.AddMinutes(1);
+                DeferWatchedStart(watch,start,fleetMessage);
                 return;
             }
             watch.Run = tour;
@@ -186,6 +194,17 @@ public sealed partial class Plugin
             CompleteWatchedRound(tour,latest);
             PrintEquinox("Always ON Submarines will start working now!");
         });
+    }
+
+    private void DeferWatchedStart(FleetWatch watch,DateTimeOffset now,string reason)
+    {
+        watch.Preparing=false;
+        watch.Warning.Reset();
+        if(gatheringPausedFor==watch)gatheringPausedFor=null;
+        if(PausedAutoVentures is {} paused)paused.FleetStartFailed=true;
+        watch.NextCheck=now.AddMinutes(1);
+        watch.Status=$"{reason} · retry at {watch.NextCheck.ToLocalTime():HH:mm:ss}";
+        LogVoyage("","Always ON start delayed · "+watch.Status,true);
     }
 
     private void FinishWatchedFleet(FleetTour tour, string returnStatus)
@@ -200,8 +219,9 @@ public sealed partial class Plugin
         foreach (var attempted in tour.Rechecked) watch.RetryAfter[attempted] = now.AddMinutes(10);
         if (returnStatus.Length > 0)
         {
-            fleetWatch = null;
-            PrintEquinox("Always ON Submarines stopped. " + returnStatus);
+            watch.Status=returnStatus;
+            watch.NextCheck=now.AddMinutes(1);
+            PrintEquinox("Always ON Submarines · " + returnStatus);
             return;
         }
         watch.NextCheck = default;

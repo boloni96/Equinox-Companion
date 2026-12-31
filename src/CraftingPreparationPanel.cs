@@ -29,7 +29,7 @@ public sealed partial class Plugin
         catch(Exception e){craftingPreparationError=e.Message;}
         craftingPreparationAt=DateTimeOffset.UtcNow;
     }
-    private void WithdrawPreparation(RetrievalEntry[] entries,RetrievalQuality quality=RetrievalQuality.Any)
+    private void WithdrawPreparation(RetrievalEntry[] entries,RetrievalQuality quality=RetrievalQuality.Any,bool absoluteTargets=false)
     {
         if(entries.Length==0)return;
         preparationRestore??=new(retrievalName,retrievalItems.ToArray(),retrievalMultiplier,retrievalIncludesSubcrafts,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality);
@@ -37,7 +37,7 @@ public sealed partial class Plugin
         ResetPlanEditor();
         retrievalEditingPreset=null;retrievalEntrust=null;retrievalEntrustWithdrawal=false;
         retrievalItems=RetainerRetrieval.Combine(entries);retrievalMultiplier=1;retrievalIncludesSubcrafts=false;
-        retrievalMode=RetrievalMode.CompletedItems;retrievalQuality=quality;retrievalSubtract=false;retrievalTransferAll=false;
+        retrievalMode=RetrievalMode.CompletedItems;retrievalQuality=quality;retrievalSubtract=absoluteTargets;retrievalTransferAll=false;
         retrievalFilterCategories=false;retrievalSendCategories.Clear();
         retrievalPreviewDirty=true;retrievalShowList=true;StartRetrieval(false);
     }

@@ -66,6 +66,14 @@ public sealed partial class Plugin
         }
 
         if(!VentureInventorySettled() || v.Phase==SupplyPhase.Confirm && !VisibleFollowAddon("SelectYesno"))return;
+        // Another helper may have covered this shortage during travel. No
+        // purchase callback has been sent in Shop, so re-plan from live data.
+        if(v.Phase==SupplyPhase.Shop && v.SharedPlan!=Guid.Empty && funds.Company==v.Company &&
+            (MaterialBagCount(quote.Item)!=quote.Before || !MaterialQuoteStillValid(run,v,seals)))
+        {
+            ContinueMaterialVisit(run,v,now);
+            return;
+        }
         if(row<0 || funds.Company!=v.Company || funds.Balance!=seals || quote.Item is 0 or 21072 ||
             quote.Price<=0 || quote.Amount is <1 or >999 || quote.Before<0 ||
             MaterialBagCount(quote.Item)!=quote.Before || VS.Review.Contains(run.Target.Id) ||

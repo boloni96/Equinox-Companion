@@ -223,6 +223,7 @@ public sealed partial class Plugin
         }
         else
         {
+            if(logged?.Id==person.Id && current!=null)DrawVentureProgress(person,current);
             ImGui.BeginDisabled(logged?.Id!=person.Id);
             if(ImGui.Button("Start Auto Ventures"))RequestVentures(person,person.Characters);
             ImGui.EndDisabled();

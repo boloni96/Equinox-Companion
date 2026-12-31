@@ -53,7 +53,9 @@ public sealed class VentureBook
     public List<VentureLog> History {get;set;}=[];
     public HashSet<string> Imports {get;set;}=[];
     public VentureSupplies Supplies {get;set;}=new();
-    public VentureBook Snapshot()=>new(){Supplies=Supplies.Copy(),Local=new(Local),Baseline=new(Baseline),History=new(History),Imports=new(Imports)};
+    // Local to this pairing. VentureSyncPolicy transmits only Local entries.
+    public VentureCheckpoint? Route {get;set;}
+    public VentureBook Snapshot()=>new(){Route=Route,Supplies=Supplies.Copy(),Local=new(Local),Baseline=new(Baseline),History=new(History),Imports=new(Imports)};
 }
 
 internal static class VenturePolicy

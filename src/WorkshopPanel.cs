@@ -26,13 +26,15 @@ public sealed partial class Plugin
         ResetWorkshopMaterialPreviews();
         workshopStatus=$"Added {entries.Sum(e=>e.Quantity)} projects to {q.Name}.";
     }
-    private void PrepareWorkshopMaterials(int maxProjects=int.MaxValue,bool currentPhaseOnly=false)
+    private void PrepareWorkshopMaterials(int maxProjects=int.MaxValue,bool currentPhaseOnly=false,bool displayOnly=false)
     {
         ResetWorkshopGatherPreview();
         workshopHelpPreviewKey="";
         workshopArtisanPreview=null;workshopArtisanNotice="";workshopPreparationOutputs=[];workshopNqWithdraw=[];workshopHqWithdraw=[];
         try{
-            if(retrievalCatalog==null)return;RefreshRetrievalStock();var q=WorkshopSaved();var live=ReadWorkshopPhase();
+            if(retrievalCatalog==null)return;
+            if(!displayOnly || !RecentRetrievalDisplay)RefreshRetrievalStock();
+            var q=WorkshopSaved();var live=ReadWorkshopPhase();
             var parts=q.Items.SelectMany(e=>Enumerable.Repeat(e with{Quantity=1},e.Quantity)).Skip(q.Completed).ToArray();
             if(q.PendingCollection!=0&&parts.Length>0)parts=parts.Skip(1).ToArray();
             parts=parts.Take(Math.Max(1,maxProjects)).ToArray();
@@ -48,11 +50,12 @@ public sealed partial class Plugin
             workshopMaterialSources=sources;
             var hqBags=new Dictionary<uint,int>();
             var allBags=RetrievalBagTotals(hqBags);
-            var a=WorkshopBatchPolicy.Prepare(supplies,workshopWithdrawQuality,allBags,hqBags,stock,RetrievalRecipes(),retrievalStockComplete);
+            var totals=new WorkshopBatchPolicy.StockTotals(stock);
+            var a=WorkshopBatchPolicy.PrepareIndexed(supplies,workshopWithdrawQuality,allBags,hqBags,totals,RetrievalRecipes(),retrievalStockComplete);
             if(maxProjects==int.MaxValue && !currentPhaseOnly){
                 workshopHelpPreview=WorkshopHelpPlan.Needs(a,q.MaterialBufferPercent,allBags);
                 workshopHelpPreviewKey=WorkshopHelpPlan.Key(q);
-                PreviewWorkshopSpace(q,parts.Length,a,live,allBags,hqBags,stock);
+                PreviewWorkshopSpace(q,parts.Length,a,live,allBags,hqBags,stock,totals);
             }
             else {workshopQueueSpace=null;workshopSpaceIssue="";workshopSuggestedCount=0;}
             workshopPreparation=a.Plan;
@@ -420,8 +423,13 @@ public sealed partial class Plugin
             workshopChestRefreshDue=now.AddMilliseconds(500);
         }
         if(!WorkshopUiBusy&&now>=workshopRetryAt&&(workshopChestRefreshDue==default?workshopPreparation==null:now>=workshopChestRefreshDue)){
+            if(!RecentRetrievalDisplay && Player.IsLoaded){
+                if(retrievalDisplayPass==null)RetrievalTry(StepRetrievalDisplay);
+                if(retrievalDisplayPass!=null)return;
+                if(!RecentRetrievalDisplay){workshopRetryAt=now.AddSeconds(5);return;}
+            }
             workshopChestRefreshDue=default;
-            PrepareWorkshopMaterials();
+            PrepareWorkshopMaterials(displayOnly:true);
             workshopSeenStock=retrievalStock;
             workshopRetryAt=workshopPreparation==null?now.AddSeconds(5):default;
         }

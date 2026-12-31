@@ -18,6 +18,29 @@ public sealed partial class Plugin
         internal bool Estate=estate;
         internal KitShipment? Pending;
         internal PickupView? Pickup;
+        private SharedPerson[]? people;
+        private long revision;
+        private D.Contact[] contacts=[];
+        private Dictionary<string,D.Contact> byId=[];
+        internal readonly Dictionary<(PartStop Stop,bool Returning),DeliveryDisplayLine> Lines=[];
+
+        internal D.Contact[] DisplayContacts(SharedRoster roster)
+        {
+            if(people!=roster.People || revision!=roster.Revision){
+                contacts=D.Contacts(roster);
+                byId=contacts.ToDictionary(c=>c.Id);
+                people=roster.People;revision=roster.Revision;
+            }
+            VerifyOperators(byId);
+            return contacts;
+        }
+        internal void VerifyOperators(Dictionary<string,D.Contact> current)
+        {
+            foreach(var row in Rows)
+                if(!current.TryGetValue(row.Member.Id,out var contact) || !contact.CanReceive(row.Fc) ||
+                    contact.Pick!=row.Member.Pick)
+                    throw new InvalidOperationException("An FC operator changed. Review the workshop plan again.");
+        }
     }
     private SpareDelivery? spareDraft;
 
@@ -36,14 +59,12 @@ public sealed partial class Plugin
         if(config.SharedRoster is not {} roster || review.Pairing!=config.PairingKey || review.Owner!=Player.ContentId)
             throw new InvalidOperationException("Carrier changed. Reopen the spare check on the intended character.");
         RefreshRoundStock();
-        var contacts=D.Contacts(roster);
+        var contacts=draft.DisplayContacts(roster);
         var source=contacts.FirstOrDefault(c=>c.Id==roundLiveRecipient);
         if(source==null || !source.Synced || source.Character.ContentId!=Player.ContentId.ToString() ||
             source.Id!=CurrentSharedCharacter()?.Id || roundStock==null){
             ImGui.TextWrapped("Waiting for the paired carrier and loaded inventory.");return;
         }
-        if(draft.Rows.Any(r=>!contacts.Any(c=>c.Pick==r.Member.Pick && c.CanReceive(r.Fc))))
-            throw new InvalidOperationException("An FC operator changed. Review the workshop plan again.");
         var rows=draft.Rows.Where(r=>r.Member.Id!=source.Id).ToArray();
         if(draft.Upgrade is {} load){
             bool prefer=load.PreferOwn,combined=load.Combined;
@@ -143,9 +164,14 @@ public sealed partial class Plugin
             ImGui.TreePop();
         }
         foreach(var row in shown){
-            var slots=row.Slots.Length==0?"":" · slots "+string.Join(", ",row.Slots);
-            DrawDeliveryLine(DeliverySummary($"{row.Member.Label} · {row.Company}"+slots+(row.Preview?$" · R{P.Start} plan · can deliver now":row.Verified?"":" · verify")+
-                $" · {row.Member.AccountLabel}"+(returning.Contains(row)?" · return":""),row.Goal));
+            bool inbound=row.Member.Account==selectedRoute.Returning;
+            if(!draft.Lines.TryGetValue((row,inbound),out var line)){
+                var slots=row.Slots.Length==0?"":" · slots "+string.Join(", ",row.Slots);
+                line=DeliverySummary($"{row.Member.Label} · {row.Company}"+slots+(row.Preview?$" · R{P.Start} plan · can deliver now":row.Verified?"":" · verify")+
+                    $" · {row.Member.AccountLabel}"+(inbound?" · return":""),row.Goal);
+                draft.Lines[(row,inbound)]=line;
+            }
+            DrawDeliveryLine(line);
         }
         if((requireRelay || draft.Relay!="") && relay==null)return;
         if(WorkshopCargoBlocked()){
@@ -175,6 +201,7 @@ public sealed partial class Plugin
                     throw new InvalidOperationException("Fleet or FC stock changed. Reopen prepared deliveries.");
             }else ValidateSpareReview(review);
             var latest=D.Contacts(config.SharedRoster!);
+            draft.VerifyOperators(latest.ToDictionary(c=>c.Id));
             if(roundLiveRecipient!=source.Id || roundStock==null || !latest.Any(c=>c.Pick==source.Pick) ||
                 relay!=null && !latest.Any(c=>c.Pick==relay.Pick) ||
                 !reserve.SequenceEqual(Reserve(source.Id)) || !CanOpenKitDelivery ||

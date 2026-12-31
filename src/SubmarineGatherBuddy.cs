@@ -170,12 +170,14 @@ public sealed partial class Plugin
             if(TemporaryGatheringWork() is {} temporary)return temporary;
             if (config.FleetGatherResumeCharacter != 0 && config.FleetGatherResumeCharacter != Player.ContentId)
                 return "Waiting for the original gathering character";
-            EnableAutoGather(false);
+            // A failed IPC response can still have changed the plugin state.
+            // Record the owner before sending, then confirm on the next poll.
             config.FleetGatherResumeCharacter = Player.ContentId;
             gatheringPausedFor = watch;
             gatherHandoff.Paused(now);
             TraceGathering("Pause requested");
             SaveConfiguration();
+            EnableAutoGather(false);
             if (AutoGatherEnabled()) return "Waiting for GatherBuddy Reborn to pause";
             PrintEquinox(watch==null?"GatherBuddy Reborn paused for Auto Ventures.":"GatherBuddy Reborn paused for Always ON Submarines.");
             return SettleWait;
@@ -190,9 +192,16 @@ public sealed partial class Plugin
                 AtSummoningBell || bellExit.Active || now<transitionMenuNext,VentureBusy,
                 gatheringPausedFor!=null && gatheringPausedFor==fleetWatch || fleetTour!=null || fleetRun!=null))return;
         gatherRestoreCheck = now.AddSeconds(3);
-        if (FollowTransitionBusy() || !GatherBuddyLoaded()) return;
+        if (FollowTransitionBusy() || !GatherBuddyLoaded() || character!=Player.ContentId ||
+            now<characterReadyAt || assignedLogin!=null || titleLoginProbe.Active || TraderRunning ||
+            WorkflowTravelActive() || ArtisanWorkActive || artisanPause!=null || ActiveSynthesis() ||
+            VisibleFollowAddon("SelectYesno") || VisibleFollowAddon("Talk") || VisibleFollowAddon("SelectOk") ||
+            Conditions[ConditionFlag.LoggingOut] || Conditions[ConditionFlag.BetweenAreas] ||
+            Conditions[ConditionFlag.BetweenAreas51] || Conditions[ConditionFlag.InCombat] ||
+            Conditions[ConditionFlag.BoundByDuty]) return;
         try
         {
+            if(TemporaryGatheringWork()!=null)return;
             if (!AutoGatherEnabled()) EnableAutoGather(true);
             if (!AutoGatherEnabled()) return;
             config.FleetGatherResumeCharacter = 0;

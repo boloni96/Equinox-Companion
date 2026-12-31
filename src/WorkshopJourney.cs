@@ -7,6 +7,51 @@ public sealed partial class Plugin
     private WorkshopJourney? workshopJourney;
     private DateTimeOffset workshopJourneyDeadline;
 
+    private sealed record WorkshopHomeResume(NativeWorldTrip Trip,WorkshopHomeGuard Guard,
+        WorkshopQueueSave Queue,WorkshopBatchCheckpoint? Saved,bool StopAtEnd,bool RecoverAll);
+    private WorkshopHomeResume? workshopHomeResume;
+
+    private void BeginWorkshopHome(WorkshopQueueSave queue,WorkshopBatchCheckpoint? saved,uint home,ulong company,
+        bool stopAtEnd,bool recoverAll)
+    {
+        var guard=new WorkshopHomeGuard(queue,home,company);
+        if(!guard.Matches(queue,Player.ContentId,home,company) ||
+            saved!=null && (!saved.Matches(queue,Player.ContentId,home,company) || saved.VerifyFrames))
+            throw new InvalidOperationException("Check the original FC, home world and saved workshop batch before travelling.");
+        if(!StartNativeWorldTravel(home,"workshop-resume") || nativeWorldTrip is not {} trip)
+            throw new InvalidOperationException("Workshop return · "+nativeTravelStatus);
+        workshopHomeResume=new(trip,guard,queue,saved,stopAtEnd,recoverAll);
+        workshopJourneyDeadline=default;
+        workshopActive=queue;workshopRunning=workshopQueueRun=true;
+        workshopStatus="Returning home to resume "+queue.Name;
+        RecordTravelPrompt("Workshop resume returning home",new{home,company,queue.Name,queue.Completed});
+    }
+
+    private void TickWorkshopHome(WorkshopHomeResume request,DateTimeOffset now)
+    {
+        var trip=request.Trip;
+        if(!config.EnableWorkshop || !config.EnableRetriever || nativeWorldTrip!=null && nativeWorldTrip!=trip)
+        {StopWorkshop("Workshop return cancelled. Queue preserved.");return;}
+        // Native travel owns loading, DC logout, character selection and its own timeout.
+        if(nativeWorldTrip==trip){workshopStatus="Workshop return · "+nativeTravelStatus;return;}
+        if(!trip.Arrived){StopWorkshop("Workshop return stopped · "+nativeTravelStatus);return;}
+        if(workshopJourneyDeadline==default)workshopJourneyDeadline=now.AddMinutes(2);
+        if(now>=workshopJourneyDeadline){StopWorkshop("Home FC or inventory not ready. Queue preserved.");return;}
+        workshopStatus="Home · verifying workshop owner, FC and inventory";
+        if(!Player.IsLoaded || Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51])return;
+        if(Player.ContentId!=trip.Character || Player.CurrentWorld.RowId!=trip.Home || Player.HomeWorld.RowId!=trip.Home)
+        {StopWorkshop("Workshop return character or world changed. Queue preserved.");return;}
+        var company=FrameCompany();
+        if(company==0 || !FleetBagsLoaded() || StorageOperationsPending() || retrievalCatalog==null ||
+            HelperInCutscene() || now<characterReadyAt)return;
+        var current=config.WorkshopQueues.FirstOrDefault(q=>q.Character==Player.ContentId);
+        if(!request.Guard.Matches(current,Player.ContentId,trip.Home,company))
+        {StopWorkshop("FC or queue changed on the way home. Check the saved batch.");return;}
+        // Run every normal preflight a second time against the live owner and queue.
+        workshopHomeResume=null;workshopRunning=workshopQueueRun=false;
+        ResumeWorkshopBatch(request.Queue,request.Saved,null,request.StopAtEnd,request.RecoverAll);
+    }
+
     private void BeginWorkshopJourney(WorkshopQueueSave queue, int batchCount)
     {
         var world = Player.CurrentWorld.RowId;
@@ -72,6 +117,8 @@ public sealed partial class Plugin
                 StopWorkshop("Workshop travel · " + estateTravelStatus);
                 return;
             case WorkshopJourneyStep.Resume:
+                if(journey.Queue.House.Length>0 && journey.Queue.House!=WorkshopHouse())
+                {StopWorkshop("This is not the saved FC workshop. Check the queue before resuming.");return;}
                 // The regular start path binds the exact workshop, checks pending receipts
                 // and approaches the fabrication station. Never start a second trip here.
                 workshopJourney = null;

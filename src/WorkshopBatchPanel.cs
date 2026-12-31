@@ -27,16 +27,16 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Wait for all four inventory bags.");
     }
 
-    private WorkshopSpace MeasureWorkshopSpace(WorkshopAmounts amounts,ChestStack[] slots,WorkshopBulkStock[] stock,
+    private WorkshopSpace MeasureWorkshopSpace(WorkshopAmounts amounts,ChestStack[] slots,WorkshopBatchPolicy.StockTotals stock,
         WorkshopQueueSave q,int count,Func<uint,int> size)=>
-        WorkshopBatchPolicy.Space(amounts,slots,stock,size,
+        WorkshopBatchPolicy.SpaceIndexed(amounts,slots,stock,size,
             config.WorkshopDepositParts && q.FrameBases==0?1:count,workshopBatchReserve);
 
     // Called on the existing materials refresh, never on each draw. The
     // full estimate spans every stage. Only the suggested batch stops at
     // a stage boundary so originals are available before modified parts.
     private void PreviewWorkshopSpace(WorkshopQueueSave q,int count,WorkshopAmounts full,WorkshopPhase? phase,
-        Dictionary<uint,int> bags,Dictionary<uint,int> hq,WorkshopBulkStock[] stock)
+        Dictionary<uint,int> bags,Dictionary<uint,int> hq,WorkshopBulkStock[] stock,WorkshopBatchPolicy.StockTotals totals)
     {
         workshopQueueSpace=null;workshopSpaceIssue=workshopFrameSources="";workshopSuggestedCount=0;
         if(count==0)return;
@@ -49,9 +49,9 @@ public sealed partial class Plugin
                 int Stored(bool chest)=>stock.Where(s=>s.Item==r.ItemId && s.Chest==chest).Sum(s=>s.Quantity);
                 return $"{r.Name} · need {r.Required} · bags {r.Bags} · retainers {Stored(false)} · FC chest {Stored(true)} · missing {r.Missing}";
             }));
-            workshopQueueSpace=MeasureWorkshopSpace(full,slots,stock,q,count,id=>OrganizerStackLimit(id));
+            workshopQueueSpace=MeasureWorkshopSpace(full,slots,totals,q,count,id=>OrganizerStackLimit(id));
             if(workshopQueueSpace.Fits || WorkshopUiBusy)return;
-            var b=FitWorkshopBatch(q,phase,int.MaxValue,slots,bags,hq,stock);
+            var b=FitWorkshopBatch(q,phase,int.MaxValue,slots,bags,hq,totals);
             if(b.Space.Fits)workshopSuggestedCount=b.Count;
             else workshopSpaceIssue=b.Space.Crystal!=""?b.Space.Crystal:
                 $"Free {b.Space.Slots-b.Space.Free} more slots for the first project, or lower the reserve.";
@@ -72,11 +72,11 @@ public sealed partial class Plugin
         var bags=RetrievalBagTotals(hq);
         var stock=retrievalStock.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,false))
             .Concat(WorkshopRecordedChest(0,requireReady:true).Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,true))).ToArray();
-        return FitWorkshopBatch(q,phase,max,slots,bags,hq,stock);
+        return FitWorkshopBatch(q,phase,max,slots,bags,hq,new WorkshopBatchPolicy.StockTotals(stock));
     }
 
     private WorkshopArtisanBatch FitWorkshopBatch(WorkshopQueueSave q,WorkshopPhase? phase,int max,ChestStack[] slots,
-        Dictionary<uint,int> bags,Dictionary<uint,int> hq,WorkshopBulkStock[] stock)
+        Dictionary<uint,int> bags,Dictionary<uint,int> hq,WorkshopBatchPolicy.StockTotals stock)
     {
         var window=WorkshopBatchPolicy.Window(q,WeeklyItem,phase);
         var supplies=WorkshopLivePolicy.Supplies(window.Remaining,Math.Min(max,window.Length),retrievalCatalog!.Projects,phase);
@@ -87,7 +87,7 @@ public sealed partial class Plugin
             if(!sizes.TryGetValue(id,out int size))sizes[id]=size=OrganizerStackLimit(id);
             return size;
         }
-        WorkshopAmounts Prepare(int n)=>WorkshopBatchPolicy.Prepare(supplies.Take(n).SelectMany(x=>x),
+        WorkshopAmounts Prepare(int n)=>WorkshopBatchPolicy.PrepareIndexed(supplies.Take(n).SelectMany(x=>x),
             workshopWithdrawQuality,bags,hq,stock,recipes,retrievalStockComplete);
         WorkshopSpace Space(WorkshopAmounts a,int n)=>MeasureWorkshopSpace(a,slots,stock,q,n,Size);
         return WorkshopBatchPolicy.Fit(window,max,Prepare,Space);

@@ -59,10 +59,11 @@ public sealed partial class Plugin
             held.Watch.Warning.Reset();
             run.FleetStartFailed=true;
             run.Pause=null;
-            run.Stops.Clear();
-            run.Returning=true;
-            run.LastSkip="Submarine handoff unavailable · remaining visits deferred";
-            VentureNote(owner.Name,run.LastSkip+" · returning to "+run.Origin.Name);
+            run.Returning=run.Stops.Count==0;
+            run.LastSkip="Submarine handoff unavailable";
+            SaveVentureProgress(run,now);
+            VentureNote(owner.Name,run.LastSkip+(run.Returning?" · returning to "+run.Origin.Name:
+                " · continuing with "+run.Target.Name));
             run.Go(VStage.Prepare,now,120);
             return;
         }

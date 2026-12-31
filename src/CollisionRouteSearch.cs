@@ -123,7 +123,7 @@ public sealed class CollisionRouteSearch
         reverseGoal=end.Point;committedRoadEnd=end with{Cost=0};closest=null;
         priorExpanded+=forward.Closed.Count+(backward?.Closed.Count??0);
         forward.Open.Clear();forward.Closed.Clear();forward.Pending=null;
-        forward.Open.Enqueue(committedRoadEnd,0);testedJoins.Clear();
+        forward.Open.Enqueue(committedRoadEnd,0);testedJoins.Clear();bend=null;
         if(backward!=null){
             backward.Open.Clear();backward.Closed.Clear();backward.Pending=null;
             foreach(var root in reverseRoots)backward.Open.Enqueue(new(Address(root),root,0,null),heuristicWeight*RemainingDistance(root,reverseGoal,0));
@@ -261,6 +261,12 @@ public sealed class CollisionRouteSearch
         try{
             while(edgeBudget-->0&&clock.Elapsed.TotalMilliseconds<milliseconds){
                 cancellation.ThrowIfCancellationRequested();
+                if(bend!=null)
+                {
+                    AdvanceBend(bend);
+                    if(Path!=null)return;
+                    continue;
+                }
                 if(streetApproach is {Finished:false} street){
                     street.Step();
                     roadSeedPoints=street.Count;
@@ -445,6 +451,7 @@ public sealed class CollisionRouteSearch
                         if(arrived||endpoint.HasValue){var path=Trail(current);if(endpoint is {} end)path.Add(end);Path=path.ToArray();return;}
                     }
                     side.Neighbor=0;
+                    if(bend!=null)continue;
                 }
                 ExpandEdge(side,current,Directions[side.Neighbor]);
                 if(++side.Neighbor==Directions.Length){side.Pending=null;active=side.Reverse?forward:backward??forward;}
@@ -496,12 +503,73 @@ public sealed class CollisionRouteSearch
             var clear=Vector3.DistanceSquared(a.Point,b.Point)<=.000001f||collision.Traverse(a.Point,b.Point);
             // Never remember an interrupted check as a failed connection.
             testedJoins.Add((a.Key,b.Key));
-            if(!clear)continue;
-            var path=Trail(a);for(var n=b;n!=null;n=n.Previous)if(Vector3.DistanceSquared(path[^1],n.Point)>.000001f)path.Add(n.Point);
-            Path=path.ToArray();return true;
+            if(!clear)
+            {
+                // A straight join can cut a rail where the bridge meets its
+                // ramp. Prefer every direct join before testing a short turn.
+                if(bend==null && bendCount<12 && Horizontal(a.Point,b.Point)>=.55f)
+                {
+                    bend=new(a,b);
+                    bendCount++;
+                }
+                continue;
+            }
+            CompleteJoin(a,b);return true;
         }
         return false;
     }
+    private void CompleteJoin(Node a,Node b,Vector3? middle=null)
+    {
+        bend=null;
+        var path=Trail(a);
+        if(middle is {} floor)path.Add(floor);
+        for(var n=b;n!=null;n=n.Previous)
+            if(Vector3.DistanceSquared(path[^1],n.Point)>.000001f)path.Add(n.Point);
+        Path=path.ToArray();
+    }
+
+    // Sample between grid lines, where a narrow turn can fit even if none of
+    // the lattice nodes do. A failed sample never becomes a walking waypoint.
+    // Split the ground and two forward-facing sweeps across frame budgets.
+    private sealed class BendProbe(Node from,Node to)
+    {
+        internal readonly Node From=from,To=to;
+        internal int Sample,Phase;
+        internal Vector3 Floor;
+    }
+    private BendProbe? bend;
+    private int bendCount;
+    private void AdvanceBend(BendProbe probe)
+    {
+        ReadOnlySpan<float> widths=[.375f,-.375f,.75f,-.75f];
+        var start=probe.From.Point;
+        var end=probe.To.Point;
+        if(probe.Phase==0)
+        {
+            var delta=end-start;
+            var side=Vector3.Normalize(new Vector3(-delta.Z,0,delta.X));
+            var target=(start+end)*.5f+side*widths[probe.Sample];
+            if(collision.Ground(target,out var floor) && Finite(floor) &&
+                MathF.Abs(floor.Y-target.Y)<=.45f && Horizontal(floor,target)<.1f)
+            {
+                probe.Floor=floor;
+                probe.Phase=1;
+                return;
+            }
+        }
+        else if(probe.Phase==1)
+        {
+            if(collision.Traverse(start,probe.Floor)){probe.Phase=2;return;}
+        }
+        else if(collision.Traverse(probe.Floor,end))
+        {
+            CompleteJoin(probe.From,probe.To,probe.Floor);
+            return;
+        }
+        probe.Phase=0;
+        if(++probe.Sample==widths.Length)bend=null;
+    }
+
     private void ExpandEdge(Frontier side,Node parent,(int X,int Z) direction)
     {
         // Both searches use the same horizontal lattice; retain each real floor height.

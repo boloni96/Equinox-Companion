@@ -260,7 +260,8 @@ public sealed partial class Plugin
         if(plan==null){
             step(FleetStep.Select,"Checking weekly roles");return;
         }
-        var label=plan.Refit?"Auto-fit":"2+2";
+        bool custom=plan.JobStamp?.StartsWith(CustomStampPrefix,StringComparison.Ordinal)==true;
+        var label=custom?"Custom plan":plan.Refit?"Auto-fit":"2+2";
         void Stop(string reason){
             weeklyPartNotes[run.Fc]=label+" · Part change paused · "+reason;
             EndFleet(weeklyPartNotes[run.Fc]);
@@ -268,7 +269,8 @@ public sealed partial class Plugin
         if(!OwnFleetWorkshop() || !IsVoyagePanel(Targets.Target) || CurrentSharedCharacter()?.FcId!=run.Fc ||
             run.Owner!=plan.Operator || (plan.Refit?
                 !config.AutoFitSubmarineUpgrades || run.Only!=null && run.Only!=plan.ReceiverName:
-                run.Only!=null || Handoff(run.Fc) is not {Weekly:true,ShareParts:true})){
+                run.Only!=null || (custom?!config.AutoFitSubmarineUpgrades || Handoff(run.Fc)!=null:
+                    Handoff(run.Fc) is not {Weekly:true,ShareParts:true}))){
             Stop("Resume with the original operator and settings.");return;
         }
         if(!FleetBagsLoaded() || StorageOperationsPending())return;
@@ -278,7 +280,7 @@ public sealed partial class Plugin
         bool Home(ShiftSub sub)=>sub.Return==0 || (sub.Return>0 && sub.Return<=now.ToUnixTimeSeconds() && run.Collected.Contains(sub.Name));
         if(a==null || a.Name!=plan.ReceiverName || a.Boat.Registration!=plan.ReceiverId || !P.Enabled(a.Boat) || !Home(a) ||
             (plan.Refit ? b!=null || a.Boat.Rank<(plan.JobStamp!=null?1:P.Start) :
-            crew.Length!=4 || crew.Any(s=>!P.Enabled(s.Boat)) || b==null || a==b ||
+            !custom && (crew.Length!=4 || crew.Any(s=>!P.Enabled(s.Boat))) || b==null || a==b || !P.Enabled(b.Boat) ||
             b.Name!=plan.DonorName || b.Boat.Registration!=plan.DonorId || !Home(b))){
             Stop("Check the registered sub, return time and enabled orders.");return;
         }
@@ -336,6 +338,11 @@ public sealed partial class Plugin
             run.WeeklyNames.Add(a.Name);run.Attempted.Remove(a.Name);
             if(b!=null){
                 run.WeeklyNames.Add(b.Name);run.Attempted.Remove(b.Name);
+                if(custom){
+                    run.UpgradeChecked.Add(a.Name);run.UpgradeChecked.Add(b.Name);
+                    run.Upgraded.Add(a.Name);run.Upgraded.Add(b.Name);
+                    LogVoyage(a.Name,$"Custom refit verified · {P.Code(a.Parts)} · {b.Name} {P.Code(b.Parts)}");
+                }
             }else{
                 run.UpgradeChecked.Add(a.Name);
                 run.Upgraded.Add(a.Name);
@@ -357,7 +364,9 @@ public sealed partial class Plugin
         }
         if(plan.JobStamp is {} stamp && index==0 && (!SameJobs(run.Fc,stamp) ||
             stamp.StartsWith(CustomStampPrefix,StringComparison.Ordinal) &&
-                (!CustomOrder(run.Fc,a) || !AvailableRoute(ResolveVoyagePlan(a.Boat.Mode),a.Boat.Rank)))){
+                (!CustomOrder(run.Fc,a) || !AvailableRoute(ResolveVoyagePlan(a.Boat.Mode),a.Boat.Rank) ||
+                    b!=null && (WorkshopTarget(run.Fc,b.Boat)!=null || !P.Leveling(b.Boat.Mode) &&
+                        (!CustomOrder(run.Fc,b) || !AvailableRoute(ResolveVoyagePlan(b.Boat.Mode),b.Boat.Rank)))))){
             if(config.PendingVoyageExchanges.Remove(run.Fc))SaveConfiguration();
             run.ProposedExchange=null;
             Stop("Automatic plan changed. Recheck rank, build and voyage settings.");return;

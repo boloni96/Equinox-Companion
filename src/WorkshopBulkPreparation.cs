@@ -102,12 +102,29 @@ public sealed partial class Plugin
             workshopBulkCurrent=batch=batch with{Items=items.ToArray()};
         }
         workshopBulkTargets=batch.Items.ToDictionary(e=>e.ItemId,e=>checked(RetrievalHeld(e.ItemId,batch.Quality)+e.Quantity));
-        if(batch.Chest)BeginWorkshopChest(now,deposit:false);
+        if(batch.Chest){workshopChestReceipt=new();BeginWorkshopChest(now,deposit:false);}
         else {workshopCombinedItems=batch.Items;workshopCombinedQuality=batch.Quality;workshopCombinedStage=1;workshopCombinedDeadline=now.AddMinutes(2);}
         workshopStatus=$"Preparing queue materials · {batch.Items.Length} items from "+(batch.Chest?"FC chest":"retainers");
     }
     private void FinishWorkshopBulkBatch(DateTimeOffset now)
     {
+        if(workshopBulkCurrent is {Chest:true} chest){
+            var missing=WorkshopReceiptRecovery.Missing(chest.Items,workshopBulkTargets,id=>RetrievalHeld(id,chest.Quality));
+            var settled=WorkshopStockSettled(workshopBulkTargets.Keys) && chestPending==null;
+            switch(workshopChestReceipt.Check(now,settled,missing,chestStatus,chest:true)){
+                case WorkshopReceiptStep.Wait:
+                    workshopStatus="Verifying FC chest materials in bags";return;
+                case WorkshopReceiptStep.TopUp:
+                    // Existing bag goals cap every transfer. Restrict the next
+                    // tab selection to items which are still outstanding.
+                    workshopBulkCurrent=chest with{Items=missing};
+                    RecordTravelPrompt("Workshop chest top-up",new{workshopChestReceipt.Retries,missing});
+                    BeginWorkshopChest(now,deposit:false);return;
+                case WorkshopReceiptStep.Review:
+                    StopWorkshop("Check FC chest withdrawal · "+chestStatus+" "+
+                        string.Join(", ",missing.Select(e=>$"{e.Quantity} × {e.Name}")));return;
+            }
+        }
         if(workshopBulkCurrent==null||workshopRetainerTargets.Any(e=>RetrievalHeld(e.Key.Item,e.Key.Hq?RetrievalQuality.HqOnly:RetrievalQuality.NqOnly)<e.Value)||!workshopBulkTargets.All(e=>RetrievalHeld(e.Key,workshopBulkCurrent.Quality)>=e.Value)){
             StopWorkshop("Queue preparation stopped: allocated materials did not all arrive. Check space / stock, then resume. No delivery was started.");return;
         }

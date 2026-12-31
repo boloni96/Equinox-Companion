@@ -78,11 +78,17 @@ internal static class SubmarineMilestones
 
     internal sealed record Trip(uint[] Points,int Seconds,string Label,uint Goal);
     internal sealed record Entry(P.Boat Boat,ushort[] Parts,long Return,uint[] Route,long? Experience,
-        uint[] Saved,int FixedAt=0);
+        uint[] Saved,int FixedAt=0)
+    {
+        internal A.LootStop[]? Loot {get;init;}
+    }
+    internal sealed record Holder(string Name,int[] Available);
+    internal sealed record Transfer(string Name,ushort[] Needed,ushort[] Parts,string Reason);
     internal sealed record Input(long Now,B.Level[] Levels,long[] Needed,A.Chart Chart,int[] Open,byte Milestone,
         P.Choice? Strategy,ushort[]? Preference,Entry[] Crew,A.Stock? Stock)
     {
         internal bool PrioritizeGil {get;init;}
+        internal Holder[] Holders {get;init;}=[];
     }
     internal sealed record Fit(long When,bool Next,int Partner,ushort[] Before,ushort[] After,VoyageFit[] Moves,
         ushort[] Taken,Dictionary<ushort,ushort>? Spares,A.Score Original,A.Score Selected,bool Gil);
@@ -94,6 +100,8 @@ internal static class SubmarineMilestones
         internal int Trips,Leveling,Unlocking,Farming,Other,Discoveries;
         internal long Waiting,Incoming;
         internal string Problem="",Reason="";
+        internal bool CustomFit;
+        internal Transfer? Alternative;
         internal Trip? First;
         internal ushort[] FirstParts=[];
         internal long FirstDeparture;
@@ -135,6 +143,8 @@ internal static class SubmarineMilestones
         byte milestone=data.Milestone;
         var strategy=data.Strategy;
         var stock=data.Stock;
+        bool custom=schedule==null && strategy==null && stock!=null && data.Crew.Any(e=>e.Loot!=null);
+        var holders=data.Holders.Select(h=>h with{Available=h.Available.ToArray()}).ToArray();
         long firstWeek=strategy?.WeekIndex(data.Now)??0;
         long fitThrough=firstWeek+1;
         bool slots=ships.All(s=>s.Boat.Slot is >=0 and <=3 && s.Boat.Registration!=0) &&
@@ -236,6 +246,77 @@ internal static class SubmarineMilestones
         }
         P.Boat[] Fleet()=>ships.Select(s=>s.Boat).ToArray();
         long horizon=schedule!=null?schedule.Until-1:data.Now+5L*365*86400;
+        A.Request? SavedRequest(Ship s,A.Stock inventory)
+        {
+            var entry=s.Result.Initial;
+            if(!Enabled(s) || s.Checked>=0 || s.Result.First!=null || s.Time>horizon || entry.FixedAt!=0)return null;
+            var vessel=s.Vessel(data.Levels);
+            if(entry.Loot is not {} goals){
+                if(!P.Leveling(s.Boat.Mode))return null;
+                bool seek=s.Boat.Mode=="Level up + unlock";
+                return new(Chart(seek?s.Boat.Rank:0),vessel,vessel,inventory,false,seek){SoloOrder=s.Boat.Mode};
+            }
+            var stops=entry.Saved;
+            if(stops.Length!=goals.Length || Reward(stops)==0 ||
+                stops.Any(id=>!known.Contains((int)id) || all[id].Rank>s.Boat.Rank))return null;
+            uint map=all[stops[0]].Map;
+            var port=data.Chart.Sites.FirstOrDefault(p=>p.XP==0 && p.Map==map);
+            if(port==null || stops.Any(id=>all[id].Map!=map))return null;
+            var sites=stops.Select(id=>all[id]).Prepend(port).ToArray();
+            return new(new(data.Chart.Parts,sites,[]),vessel,vessel,inventory,false,false)
+                {SoloOrder=s.Boat.Mode,Custom=goals};
+        }
+        void SavedFits(long when)
+        {
+            // Resolve each first departure in time order. A boat waiting for a
+            // partner goes first when both are home. Never credit its EXP twice.
+            foreach(var s in ships.Where(s=>s.Time==when && s.Result.Initial.Loot!=null && s.Result.First==null)
+                .OrderByDescending(s=>s.Result.FirstWaitFor>=0).ThenBy(s=>s.Boat.Slot)){
+                token.ThrowIfCancellationRequested();
+                if(stock==null || SavedRequest(s,stock) is not {} request)continue;
+                var row=s.Result;
+                var peers=ships.Where(p=>p!=s && p.Result.FirstWaitFor<0 &&
+                    (row.FirstWaitFor<0 || p.Time==when) &&
+                    !ships.Any(w=>w!=s && w.Result.First==null && w.Result.FirstWaitFor==p.Boat.Slot))
+                    .Select(p=>SavedRequest(p,stock)).OfType<A.Request>().ToArray();
+                int home=ships.Where(p=>p.Time==when).Aggregate(0,(mask,p)=>mask|(1<<p.Boat.Slot));
+                var (result,wait)=A.CustomDeparture(request,peers,home);
+                if(wait>=0 && At(wait).Time>when){
+                    row.FirstWaitFor=wait;
+                    row.Waiting+=At(wait).Time-when;
+                    s.Time=At(wait).Time;
+                    continue;
+                }
+                s.Checked=0;
+                row.CustomFit=true;
+                row.Reason=result.Note;
+                row.Alternative=CompareHolders(request,result,holders,token);
+                if(result.Pick is not {} change)continue;
+                if(!Apply(stock,change,change.Moves,out var updated,out var take,saved:true)){
+                    row.CustomFit=false;row.Reason="Recheck stock before fitting.";continue;
+                }
+                stock=updated;
+                int other=result.PartnerSlot;
+                void FitSaved(Ship target,int partner,A.Score before,A.Score after){
+                    target.Checked=0;
+                    target.Result.CustomFit=true;
+                    if(after.Parts.SequenceEqual(target.Parts))return;
+                    target.Result.Fits.Add(new(when,false,partner,target.Parts,after.Parts,change.Moves,take,
+                        change.Replacements,before,after,false));
+                    target.Parts=after.Parts;
+                }
+                FitSaved(s,other,change.BeforeLevel,change.Level);
+                if(other>=0){
+                    var donor=At(other);
+                    FitSaved(donor,s.Boat.Slot,change.BeforeGil,change.Gil);
+                    if(peers.FirstOrDefault(p=>p.Level.Slot==other) is {Custom:not null} partner){
+                        var fitted=donor.Vessel(data.Levels);
+                        var preview=partner with{Level=fitted,Gil=fitted,Items=stock};
+                        donor.Result.Alternative=CompareHolders(preview,new(change.Gil,change.Gil,null,""),holders,token);
+                    }
+                }
+            }
+        }
         for(int cycle=0;cycle<16000 && ships.Length>0;cycle++){
             token.ThrowIfCancellationRequested();
             long when=ships.Min(s=>s.Time);
@@ -307,11 +388,16 @@ internal static class SubmarineMilestones
                     Qualify();
                 }
             }
+            if(custom && slots){
+                SavedFits(when);
+                custom=ships.Any(s=>s.Time>when && s.Time<=horizon && s.Checked<0 &&
+                    s.Result.Initial.Loot!=null && s.Result.First==null);
+            }
             var rotation=P.PlanFleet(Fleet(),strategy,cap,when);
             foreach(var s in ships.Where(s=>s.Time==when)){
                 var row=s.Result;
                 bool atCap=schedule==null && s.Boat.Rank>=cap;
-                if(atCap && (row.First!=null || strategy is not {Weekly:true})){s.Time=long.MaxValue;continue;}
+                if(atCap && (row.First!=null || strategy is not {Weekly:true} && !row.CustomFit)){s.Time=long.MaxValue;continue;}
                 string mode=rotation.Order(s.Boat);
                 var trip=Select(s,mode);
                 if(trip==null || trip.Seconds<=0 || Reward(trip.Points)==0){
@@ -338,9 +424,36 @@ internal static class SubmarineMilestones
         return ships.Select(s=>s.Result).ToArray();
     }
 
+    // A handoff is only a suggestion. Test one member at a time, allow for the
+    // operator's free slots and consume each suggested copy at most once in the
+    // advisory ledger. The real forecast never gains access to another bag.
+    private static Transfer? CompareHolders(A.Request request,A.Result best,Holder[] holders,CancellationToken token)
+    {
+        var stock=request.Items;
+        if(stock.Room<=0)return null;
+        Holder? source=null;
+        Transfer? suggestion=null;
+        foreach(var other in holders){
+            token.ThrowIfCancellationRequested();
+            if(!other.Available.Any(n=>n>0))continue;
+            var extra=stock.Chest.ToArray();
+            for(int i=1;i<extra.Length;i++)extra[i]+=other.Available[i];
+            var candidate=A.Live(request with{Items=stock with{Chest=extra}});
+            if(candidate.Pick is not {} change || !A.BetterCustom(request,candidate,best))continue;
+            var needed=change.Withdraw.Where(id=>stock.Chest[id]==0 && other.Available[id]>0).ToArray();
+            if(needed.Length==0)continue;
+            source=other;best=candidate;
+            suggestion=new(other.Name,needed,change.Level.Parts,change.Level.Route);
+        }
+        if(source!=null && suggestion!=null)
+            foreach(var id in suggestion.Needed)source.Available[id]--;
+        return suggestion;
+    }
+
     // Reserve net quantities once per fleet. A borrowed placeholder is returned.
     // The previous equipment is available to later jobs only after its removal.
-    internal static bool Apply(A.Stock stock,A.Change change,VoyageFit[] moves,out A.Stock updated,out ushort[] take)
+    internal static bool Apply(A.Stock stock,A.Change change,VoyageFit[] moves,out A.Stock updated,out ushort[] take,
+        bool saved=false)
     {
         updated=stock;take=[];
         var bags=stock.Bags.ToArray();
@@ -349,6 +462,12 @@ internal static class SubmarineMilestones
         uint local=stock.LocalSpares;
         foreach(var m in moves){bags[m.From]++;bags[m.To]--;}
         var needed=new List<ushort>();
+        // A saved plan can insist on taking a second copy when the same part
+        // in bags is a protected local spare. Honor that pickup explicitly.
+        if(saved)foreach(var id in change.Withdraw){
+            if(chest[id]<=0 || needed.Count>=stock.Room)return false;
+            chest[id]--;bags[id]++;needed.Add(id);
+        }
         for(ushort id=1;id<=40;id++){
             while(bags[id]<0){
                 if(chest[id]<=0 || needed.Count>=stock.Room)return false;
