@@ -45,29 +45,39 @@ public sealed partial class Plugin
             throw new InvalidOperationException("An FC operator changed. Review the workshop plan again.");
         var rows=draft.Rows.Where(r=>r.Member.Id!=source.Id).ToArray();
         if(draft.Upgrade is {} load){
-            bool prefer=load.PreferOwn;
-            if(ImGui.Checkbox("Prefer my FC operators for upgrades and spares",ref prefer)){
+            bool prefer=load.PreferOwn,combined=load.Combined;
+            bool update=ImGui.Checkbox("Prefer my FC operators for upgrades and spares",ref prefer);
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("Use a synced voyage operator from your own accounts when possible, including an eligible floater. Turn off to follow saved assignments. Registration choices stay separate.");
+            if(load.SavedSubs>0)
+                update|=ImGui.Checkbox("Include new registrations and Dive Credits outside the saved upgrade plan",ref combined);
+            if(update){
                 RefreshRoundStock(true);
-                var changed=PreparedParts(load.Batches,load.Combined,prefer);
-                var next=new SpareDelivery(review,[],draft.Estate,changed);
+                var changed=PreparedParts(load.Batches,combined,prefer);
+                var next=new SpareDelivery(review,[],draft.Estate,changed){Account=draft.Account,Relay=draft.Relay,RelaySuggested=draft.RelaySuggested};
                 next.Skipped.UnionWith(draft.Skipped.Where(fc=>changed.Rows.Any(r=>r.Fc==fc && r.Member.Id!=source.Id)));
                 spareDraft=next;
                 return;
             }
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("Use a synced voyage operator from your own accounts when possible, including an eligible floater. Turn off to follow saved assignments. Registration choices stay separate.");
             if(load.Combined)ImGui.TextWrapped("Includes "+(workshopUpgradeKit?"SSSU / SSSS":"SSSS")+" kits and Dive Credits for selected open slots. Extra sets without a recipient stay here.");
             ImGui.TextWrapped("Upgrades and spares deduct fitted parts and accessible FC stock. Each operator gets one bag target. Frame materials stay here.");
+            if(load.SavedSubs>0 && ImGui.TreeNode($"Saved upgrade plan · {load.SavedSubs} submarines · current → target")){
+                foreach(var line in load.Breakdown)ImGui.TextWrapped(line);
+                ImGui.TreePop();
+            }
             if(load.Notes.Length>0 && ImGui.TreeNode($"Local, covered or changed · {load.Notes.Length}")){
                 foreach(var note in load.Notes)ImGui.TextWrapped(note);
                 ImGui.TreePop();
             }
-            if(ImGui.TreeNode($"Choose FCs · {rows.Length-draft.Skipped.Count}/{rows.Length}")){
+            var companies=rows.GroupBy(r=>r.Fc).ToArray();
+            if(ImGui.TreeNode($"Choose FCs · {companies.Count(g=>!draft.Skipped.Contains(g.Key))}/{companies.Length}")){
                 if(ImGui.SmallButton("Select all"))draft.Skipped.Clear();
                 ImGui.SameLine();
                 if(ImGui.SmallButton("Clear all"))draft.Skipped.UnionWith(rows.Select(r=>r.Fc));
-                foreach(var row in rows){
+                foreach(var company in companies){
+                    var row=company.First();
                     bool include=!draft.Skipped.Contains(row.Fc);
-                    if(ImGui.Checkbox($"{row.Company} · {row.Member.Label}##upgrade{row.Fc}/{row.Member.Id}",ref include)){
+                    var operators=string.Join(", ",company.Select(r=>r.Member.Label));
+                    if(ImGui.Checkbox($"{row.Company} · {operators}##upgrade{row.Fc}",ref include)){
                         if(include)draft.Skipped.Remove(row.Fc);else draft.Skipped.Add(row.Fc);
                     }
                 }
@@ -111,7 +121,13 @@ public sealed partial class Plugin
         if(!same && back.Length>0 && remaining.Length==0)ImGui.TextWrapped("Your account's operators are already stocked.");
         var shown=outward.Concat(returning).ToArray();
         int outside=rows.Length-shown.Length-(remaining.Length==0?back.Length:0);
-        if(outside>0)ImGui.TextWrapped($"{outside} operators on other accounts are outside this route.");
+        if(outside>0 && ImGui.TreeNode($"{outside} operators outside this route · separate receiving accounts")){
+            foreach(var group in groups.Where(g=>g.Key!=draft.Account && g.Key!=source.Account)){
+                ImGui.TextWrapped($"{group.First().Member.AccountLabel} · {group.Count()} operators");
+                foreach(var row in group)ImGui.TextWrapped($"  {row.Company} · {row.Member.Label}");
+            }
+            ImGui.TreePop();
+        }
         foreach(var row in shown){
             var slots=row.Slots.Length==0?"":" · slots "+string.Join(", ",row.Slots);
             DrawDeliveryLine(DeliverySummary($"{row.Member.Label} · {row.Company}"+slots+(row.Preview?$" · R{P.Start} estimate":row.Verified?"":" · verify")+
@@ -165,7 +181,7 @@ public sealed partial class Plugin
                 for(int i=0;i<stopsOut.Length;i++)
                     if(stopsOut[i].Recipient==relay.Id)
                         stopsOut[i]=stopsOut[i] with{Items=stopsOut[i].Items.UnionBy(second,p=>p.ItemId).ToArray()};
-                var stock=ManualStock(source.Id,relay.Id);
+                var stock=WorkshopRouteStock(source.Id,relay.Id);
                 var plan=stock.Relay(source.Id,relay.Id,stopsOut,Stops(returning),true,
                     key=>ManualCopies(relay.Id,key),reserve,second);
                 if(preview)DrawDeliverySkips(stock,pickup:true);

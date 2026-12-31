@@ -50,9 +50,7 @@ public sealed partial class Plugin
             bool assigned=false;
             foreach(var s in crew[fc]){
                 var pinned=WorkshopTarget(fc,s.Boat);
-                var recorded=saved.FirstOrDefault(f=>f.Fc==fc && f.Slot==s.Boat.Slot &&
-                    f.Registration==s.Boat.Registration && f.Registration!=0 && f.Name==s.Row.Name &&
-                    (f.Fitted.SequenceEqual(s.Parts) || f.Target.SequenceEqual(s.Parts)));
+                var recorded=saved.FirstOrDefault(f=>W.CurrentFit(f,fc,s.Boat.Slot,s.Boat.Registration,s.Parts)!=null);
                 if(pinned!=null){assigned=true;selected[s.Key]=pinned.Parts;}
                 else if(recorded!=null)selected[s.Key]=recorded.Target;
             }

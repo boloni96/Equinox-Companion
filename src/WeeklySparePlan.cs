@@ -281,6 +281,49 @@ internal static class WeeklySparePlan
     internal static WorkshopFitSelection[] Latest(IEnumerable<WorkshopUpgradeBatch> batches)=>
         batches.Reverse().SelectMany(b=>b.Fits).DistinctBy(f=>(f.Fc,f.Slot)).ToArray();
 
+    // A fit stays attached to a registration, not to whichever parts were
+    // equipped when the crafting queue was created. Never modify the receipt.
+    internal static WorkshopFitSelection? CurrentFit(WorkshopFitSelection saved, string fc, int slot,
+        uint registration, ushort[] parts)
+    {
+        if(saved.Fc!=fc || slot is <0 or >3 || saved.Slot!=slot || registration==0 ||
+            saved.Registration!=registration || !X.Valid(parts) || !X.Valid(saved.Target))return null;
+        return saved with{Fitted=parts.ToArray()};
+    }
+
+    // After a weekly rotation an entire saved build can be on the other boat.
+    // Count each equipped part once, only within a complete shared 2+2 fleet.
+    internal static ushort[] DeliveryChanges(WorkshopFitSelection[] fits,bool share)
+    {
+        if(!share || fits.Length!=4 || fits.Count(f=>f.Target.SequenceEqual(P.GilKit()))!=2)
+            return Changes(fits);
+        if(fits.Select(f=>f.Fc).Distinct().Count()!=1 ||
+            !fits.Select(f=>f.Slot).Order().SequenceEqual(new[]{0,1,2,3}) ||
+            fits.Any(f=>f.Registration==0 || !X.Valid(f.Target) || !X.Valid(f.Fitted)))
+            throw new InvalidOperationException("Refresh the four registered submarine builds.");
+        var available=fits.SelectMany(f=>f.Fitted).ToList();
+        return fits.SelectMany(f=>f.Target).Where(id=>!available.Remove(id)).ToArray();
+    }
+
+    // Keep local copies in the chest, preferring nontradable ones. Carry
+    // the outstanding reserve to the next tab only after this tab settles.
+    internal static ChestStack[] PickupSources(ChestStack[] page,Dictionary<uint,int> keep,
+        out Dictionary<uint,int> left)
+    {
+        left=new(keep);
+        var stock=new List<ChestStack>();
+        foreach(var s in page.Where(s=>s.Item!=0 && !s.Hq && s.Quantity>0).OrderBy(s=>s.CanDeposit)){
+            int count=left.GetValueOrDefault(s.Item);
+            if(count>0){
+                if(count<=s.Quantity)left.Remove(s.Item);
+                else left[s.Item]=count-s.Quantity;
+                continue;
+            }
+            if(s.CanDeposit)stock.Add(s);
+        }
+        return stock.ToArray();
+    }
+
     // Delivery honors the latest plan per slot. Use those same selections
     // even on old queues and after crafting finishes. A new registration
     // in a reused slot does not inherit the previous submarine's plan.
@@ -375,12 +418,12 @@ internal static class WeeklySparePlan
     // These are absolute bag targets. Only released parts in this fleet and
     // available chest copies reduce the targets. The receiver checks bags live.
     internal static DeliveryItem[] Cargo(WorkshopFitSelection[] fits,Func<ushort,uint> item,
-        IEnumerable<uint> spares,Dictionary<uint,int> chest)
+        IEnumerable<uint> spares,Dictionary<uint,int> chest,bool share=false)
     {
         if(fits.Select(f=>f.Fc).Distinct().Count()>1 ||
             fits.Select(f=>f.Slot).Distinct().Count()!=fits.Length)
             throw new InvalidOperationException("Review a single fleet and one build per registered slot.");
-        var required=Changes(fits).Select(item).Concat(spares.Distinct()).ToArray();
+        var required=DeliveryChanges(fits,share).Select(item).Concat(spares.Distinct()).ToArray();
         if(required.Contains(0u))throw new InvalidOperationException("Missing part data. Review the builds.");
         return required.GroupBy(id=>id).OrderBy(g=>g.Key)
             .Select(g=>new DeliveryItem(g.Key,false,g.Count()-chest.GetValueOrDefault(g.Key)))

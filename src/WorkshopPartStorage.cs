@@ -12,6 +12,7 @@ public sealed partial class Plugin
     {
         internal readonly bool Deposit=deposit;
         internal readonly Dictionary<uint,int> Goals=quantities;
+        internal Dictionary<uint,int> KeepChest=[];
         internal int Confirmed;
         internal bool Done;
         internal string Last="";
@@ -68,9 +69,12 @@ public sealed partial class Plugin
         if(!deposit && work.Goals.All(p=>tradable.Where(s=>s.Item==p.Key).Sum(s=>s.Quantity)>=p.Value)){
             work.Done=true;return true;
         }
+        var left=work.KeepChest;
+        var sources=!deposit && holder==WorkshopFrames.Chest && work.KeepChest.Count>0
+            ?WeeklySparePlan.PickupSources(slots,work.KeepChest,out left):slots;
         var move=deposit?ChestTransferPlanner.Send(tradable,slots,work.Goals,RetrievalQuality.NqOnly):
-            ChestTransferPlanner.Withdraw(slots.Where(s=>s.CanDeposit).ToArray(),tradable,work.Goals,RetrievalQuality.NqOnly);
-        if(move==null)return true;
+            ChestTransferPlanner.Withdraw(sources.Where(s=>s.CanDeposit).ToArray(),tradable,work.Goals,RetrievalQuality.NqOnly);
+        if(move==null){work.KeepChest=left;return true;}
         if(StorageOperationsPending())return false;
         EnsureChestMove();
         if(deposit){
@@ -134,7 +138,14 @@ public sealed partial class Plugin
             if(bags.Count(s=>s.Item==0)<space)
                 throw new InvalidOperationException($"Need {space} free bag slots. Free space or select fewer FCs for this round.");
             workshopQueueRun=false;
-            StartPartStorage(queue,new(false,goals),DateTimeOffset.UtcNow);
+            var work=new PartStorage(false,goals);
+            if(spareDraft?.Upgrade is {} load){
+                var refreshed=PreparedParts(queue.UpgradeBatches,load.Combined,load.PreferOwn);
+                if(refreshed.Stamp!=load.Stamp)
+                    throw new InvalidOperationException("Fleet or FC stock changed. Reopen prepared deliveries before pickup.");
+                work.KeepChest=new(refreshed.KeepChest);
+            }
+            StartPartStorage(queue,work,DateTimeOffset.UtcNow);
         }
         ImGui.EndDisabled();
         if(ImGui.TreeNode("Recorded locations · verified again on pickup")){

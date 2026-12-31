@@ -30,6 +30,15 @@ public sealed partial class Plugin
         return new(key => ManualCopies(owner,key), Reserve, Held);
     }
 
+    private ManualDeliveryStock WorkshopRouteStock(string owner,string second="")
+    {
+        var stock=ManualStock(owner,second);
+        if(spareDraft?.Upgrade is {Combined:true} load)
+            foreach(var row in load.Prepared.Where(r=>r.Member.Id!=owner))
+                stock.Prioritize(row.Member.Id,row.Goal);
+        return stock;
+    }
+
     // A carrier must be able to pass the stock on, unlike a final recipient.
     private int? RelayOnHand(string owner, TradeItemKey key) =>
         ManualCopies(owner,key) is {} copies ? copies.Tradable : RoundOnHand(owner,key);
@@ -45,7 +54,7 @@ public sealed partial class Plugin
     private DeliveryRoundStop[] AvailableTopUps(string source,DeliveryRoundStop[] targets,
         DeliveryItem[] reserve,bool preview,bool pickup=false)
     {
-        var stock=ManualStock(source);
+        var stock=pickup?WorkshopRouteStock(source):ManualStock(source);
         var allocated=stock.Allocate(targets,true,protectedStock:reserve);
         if(preview)DrawDeliverySkips(stock,pickup);
         return DeliveryRoundStop.Visits(allocated,true,RoundOnHand);

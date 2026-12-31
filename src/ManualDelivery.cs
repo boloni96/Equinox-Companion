@@ -59,6 +59,22 @@ internal sealed class ManualDeliveryStock(
 {
     private readonly Dictionary<TradeItemKey,int> remaining = [];
     internal readonly Dictionary<TradeItemKey,int> Skipped = [];
+    private Dictionary<(string Recipient,TradeItemKey Key),int>? priority;
+    private Dictionary<TradeItemKey,int>? pending;
+
+    // Combined submarine runs may visit new registrations on ALT before
+    // handing off the saved refits for MAIN. Protect the latter across legs.
+    internal void Prioritize(string recipient,DeliveryItem[] goals)
+    {
+        foreach(var item in goals){
+            var key=new TradeItemKey(item.ItemId,item.Hq);
+            int gap=item.Quantity-(onHand(recipient,key)??0);
+            if(gap<=0)continue;
+            priority??=new();pending??=new();
+            priority.Add((recipient,key),gap);
+            pending[key]=checked(pending.GetValueOrDefault(key)+gap);
+        }
+    }
 
     private int? Available(TradeItemKey key, DeliveryItem[]? protectedStock)
     {
@@ -82,7 +98,12 @@ internal sealed class ManualDeliveryStock(
                 }
                 int held = topUp ? onHand(stop.Recipient, key) ?? 0 : 0;
                 int need = Math.Max(0, item.Quantity - held);
-                int grant = Math.Min(available, need);
+                int keep=0;
+                if(priority!=null && pending!=null){
+                    if(priority.Remove((stop.Recipient,key),out int own))pending[key]-=own;
+                    keep=pending.GetValueOrDefault(key);
+                }
+                int grant = Math.Min(Math.Max(0,available-keep), need);
                 remaining[key] = available - grant;
                 if (grant == need) items.Add(item);
                 else {

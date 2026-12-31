@@ -13,7 +13,13 @@ public sealed partial class Plugin
         internal int[] Slots {get;init;}=[];
     }
     private sealed record UpgradeLoad(WorkshopUpgradeBatch[] Batches,PartStop[] Rows,string[] Notes,string Stamp,
-        bool Combined=false,bool PreferOwn=true);
+        bool Combined=false,bool PreferOwn=true)
+    {
+        internal PartStop[] Prepared=[];
+        internal Dictionary<uint,int> KeepChest=[];
+        internal string[] Breakdown=[];
+        internal int SavedSubs;
+    }
 
     // Resolve saved selections against live registrations and current equipment.
     // Frame ingredients, unassigned extra kits and loaned parts never become cargo.
@@ -30,6 +36,8 @@ public sealed partial class Plugin
         var now=DateTimeOffset.UtcNow;
         var rows=new List<PartStop>();
         var notes=new List<string>();
+        var breakdown=new List<string>();
+        var keepChest=new Dictionary<uint,int>();
         var stamp=new List<string>();
         var fitsByFc=W.Latest(batches).ToLookup(f=>f.Fc);
         var outgoing=combined?config.OutboundVoyageSpares.GetValueOrDefault(Player.ContentId):null;
@@ -43,22 +51,31 @@ public sealed partial class Plugin
                 .ThenBy(c=>c.Floater).ThenBy(c=>c.Label).ThenBy(c=>c.Id);
             var op=D.UpgradeOperator(carrier,fc,members,record?.Recipient,preferOwn);
             var fits=new List<WorkshopFitSelection>();
-            bool changed=Loans(fc).Count>0 || config.PendingVoyageExchanges.ContainsKey(fc);
+            string? reason=op==null?"refresh the synced FC operator":
+                Loans(fc).Count>0?"return the borrowed parts first":
+                config.PendingVoyageExchanges.ContainsKey(fc)?"finish the pending part swap first":null;
+            var refits=new List<string>();
             foreach(var fit in group){
-                var sub=crew[fc].SingleOrDefault(s=>s.Boat.Slot==fit.Slot);
-                if(sub==null || fit.Registration==0 || sub.Boat.Registration!=fit.Registration ||
-                    !X.Valid(sub.Parts) || !X.Valid(fit.Target) ||
-                    !sub.Parts.SequenceEqual(fit.Fitted) && !sub.Parts.SequenceEqual(fit.Target)){
-                    changed=true;break;
+                if(reason!=null)break;
+                var same=crew[fc].Where(s=>s.Boat.Slot==fit.Slot).ToArray();
+                if(same.Length!=1){reason=$"verify slot #{fit.Slot+1} · {fit.Name}";break;}
+                var sub=same[0];
+                var current=W.CurrentFit(fit,sub.Row.Fc,sub.Boat.Slot,sub.Boat.Registration,sub.Parts);
+                if(current==null){
+                    reason=$"#{fit.Slot+1} {fit.Name} · "+(fit.Registration==0 || fit.Registration!=sub.Boat.Registration?
+                        "registration changed or unknown":"incomplete current or planned build");
+                    break;
                 }
-                fits.Add(fit with{Fitted=sub.Parts.ToArray()});
+                fits.Add(current);
+                if(!sub.Parts.SequenceEqual(fit.Fitted) && !sub.Parts.SequenceEqual(fit.Target))
+                    refits.Add($"#{fit.Slot+1} {sub.Row.Name}");
             }
-            if(op==null || changed){
-                string reason=op==null?"refresh the synced FC operator":"review changed builds, slots or open swaps";
-                if(crew[fc].Any(s=>s.Row.Fc==source.FcId))
+            if(op==null || reason!=null){
+                if(fc==source.FcId)
                     throw new InvalidOperationException(company+" · "+reason+" before using carrier stock.");
                 notes.Add(company+" · skipped · "+reason);continue;
             }
+            if(refits.Count>0)notes.Add(company+" · recalculated from current equipment · "+string.Join(", ",refits));
             bool redirected=record!=null && !string.IsNullOrEmpty(record.Recipient) && op.Id!=record.Recipient;
             if(redirected)notes.Add($"{company} · {op.Label} · {op.AccountLabel} · saved operator {record!.Operator}");
             var rights=DisplayFleetAccess(op.Character);
@@ -68,18 +85,35 @@ public sealed partial class Plugin
             if(outgoing?.GetValueOrDefault(fc) is {} extras)spares=spares.Union(extras).ToArray();
             // Existing bag/chest spares are not another order. A normal refit
             // which consumes the same item must still leave the spare available.
-            var ids=W.Changes(fits.ToArray()).Select(WeeklyItem).ToHashSet();
+            var currentFits=fits.OrderBy(f=>f.Slot).ToArray();
+            bool share=Handoff(fc) is {Weekly:true,ShareParts:true};
+            var ids=W.DeliveryChanges(currentFits,share).Select(WeeklyItem).ToHashSet();
             var protect=(record?.Held??[]).Union(config.LocalVoyageSpares.GetValueOrDefault(fc)??[]);
-            var goal=W.Cargo(fits.ToArray(),WeeklyItem,spares.Union(protect.Where(id=>ids.Contains(id) ||
-                op.Id==source.Id)),chest);
-            stamp.Add(string.Join("|",fc,op.Pick,string.Join(",",fits.Select(f=>P.Code(f.Fitted))),
+            var extra=spares.Union(protect.Where(id=>ids.Contains(id) || op.Id==source.Id)).ToArray();
+            var required=W.Cargo(currentFits,WeeklyItem,extra,[],share);
+            var goal=W.Cargo(currentFits,WeeklyItem,extra,chest,share);
+            var covered=required.Select(i=>i with{Quantity=Math.Min(i.Quantity,chest.GetValueOrDefault(i.ItemId))})
+                .Where(i=>i.Quantity>0).ToArray();
+            if(fc==source.FcId)
+                foreach(var i in covered)keepChest[i.ItemId]=i.Quantity;
+            int count=goal.Sum(i=>i.Quantity);
+            breakdown.Add($"{company} · {op.Label} · {currentFits.Length} subs · {covered.Sum(i=>i.Quantity)} in FC chest · {count} bag target");
+            foreach(var f in currentFits)
+                breakdown.Add($"  #{f.Slot+1} {f.Name} · {P.Code(f.Fitted)} → {P.Code(f.Target)}");
+            if(covered.Length>0)breakdown.Add("  FC chest · "+RoundAmounts(covered));
+            if(count>0)breakdown.Add("  Before checking bags · "+RoundAmounts(goal));
+            stamp.Add(string.Join("|",fc,op.Pick,share,string.Join(",",currentFits.Select(f=>
+                $"{f.Slot}-{f.Registration}-{P.Code(f.Fitted)}-{P.Code(f.Target)}")),
+                string.Join(",",covered.Select(i=>i.ItemId+"x"+i.Quantity)),
                 string.Join(",",goal.Select(i=>i.ItemId+"x"+i.Quantity))));
             if(goal.Length==0){
-                notes.Add(company+" · covered by fitted parts, refits or FC chest");continue;
+                notes.Add(company+(covered.Length==0?" · covered by fitted parts and refits":
+                    $" · {covered.Sum(i=>i.Quantity)} kept in FC chest · no delivery needed"));continue;
             }
             if(op.Id==source.Id)notes.Add("Keep for "+company+" · "+RoundAmounts(goal));
             rows.Add(new(fc,company,op,goal,crew[fc].Any(s=>s.Row.Rank<P.Start),!redirected && record?.Estimate!=true));
         }
+        var prepared=rows.ToArray();
         if(combined){
             if(batches.Length==0)notes.Add("No upgrade receipts. Save the FC selections in Submarine upgrades to include them.");
             var excluded=workshopKitOwner==Player.ContentId && workshopKitPairing==config.PairingKey?
@@ -103,7 +137,8 @@ public sealed partial class Plugin
                 if(member.Id==source.Id)notes.Add("Keep for registration · "+kit.Company+" · "+RoundAmounts(kit.Goal));
             }
         }
-        return new(batches,rows.ToArray(),notes.ToArray(),string.Join("/",stamp),combined,preferOwn);
+        return new(batches,rows.ToArray(),notes.ToArray(),string.Join("/",stamp),combined,preferOwn){
+            Prepared=prepared,KeepChest=keepChest,Breakdown=breakdown.ToArray(),SavedSubs=fitsByFc.Sum(g=>g.Count())};
     }
 
     private void OpenPreparedDelivery(WorkshopUpgradeBatch[] batches,bool combined=false)
