@@ -93,12 +93,12 @@ internal static class GatherListStart1045Tests
         internal bool Restored()=>lists.SequenceEqual(new[]{Primary,Extra,Backup,Inactive}) &&
             Primary.Enabled && Extra.Enabled && Backup.Enabled && !Inactive.Enabled &&
             Goal(Ore)==230 && Goal(Other)==35 && Goal(Fish)==0 && FallbackItems.Single().Quantity==500;
-        internal string Start(WorkshopGatherList list,bool keep=false)=>
+        internal string Start(WorkshopGatherList list,bool keep=false,Dictionary<uint,uint>? orders=null)=>
             GatherListStart.Start(this,list,Title,keep,()=>Ready,()=>Running,on=>{
                 if(on)Starts++;
                 Running=on && !RefuseStart;
                 if(on && TargetChanged){WrongTarget=true;SetActiveItems();}
-            });
+            },orders);
     }
 
     [ModuleInitializer] internal static void Run()
@@ -135,17 +135,50 @@ internal static class GatherListStart1045Tests
 
         var mixed=new Manager();
         string mixedName=mixed.Start(plan,true);
-        var topUp=mixed.Lists.Single(l=>l.Name==mixedName);
+        var added=mixed.Lists.Single(l=>l.Name==mixedName);
         Check(mixed.Running && mixed.Primary.Enabled && mixed.Extra.Enabled && mixed.Backup.Enabled &&
-            !mixed.Inactive.Enabled && topUp.Enabled,"preserve existing enabled flags when requested");
-        Check(topUp.Quantities[new(Ore)]==270 && mixed.Goal(Ore)==500 && mixed.Goal(Fish)==9 &&
-            mixed.Goal(Other)==35 && mixed.FallbackItems.Single().Quantity==500,"top up overlapping primary targets only");
+            !mixed.Inactive.Enabled && added.Enabled,"preserve existing enabled flags when requested");
+        Check(added.Quantities[new(Ore)]==500 && mixed.Goal(Ore)==730 && mixed.Goal(Fish)==9 &&
+            mixed.Goal(Other)==35 && mixed.FallbackItems.Single().Quantity==500,"sum independent orders, leave fallback separate");
         Check(mixed.Primary.Quantities[new(Ore)]==150 && mixed.Extra.Quantities[new(Ore)]==80 &&
             plan.Materials.Single(m=>m.Source.ItemId==Ore).Target==500,"do not rewrite the prior lists or source plan");
         var covered=new Manager();
         var small=WorkshopGatherList.Build([new(Ore,"Ore",200)],true,_=>true,_=>default);
-        Check(covered.Start(small,true)=="" && covered.Running && covered.Starts==1 && covered.Restored(),
-            "existing higher goals start without an empty or duplicate list");
+        Check(covered.Start(small,true)!="" && covered.Goal(Ore)==430,
+            "a larger existing order cannot satisfy an independent smaller order");
+
+        // Two active primary orders total 500. Neither the disabled request
+        // nor the fallback contributes. Only workshop demand receives 5%.
+        void Combined(int bags,int retained,int chest,int buffer,int needed,int total){
+            var manager=new Manager();
+            manager.Primary.Quantities[new(Ore)]=420;
+            manager.SetActiveItems();
+            var prior=GatherListStart.PrimaryOrders(manager);
+            var source=CraftingPreparation.Build([new(Ore,"Ore",2000)],new Dictionary<uint,RetrievalRecipe[]>(),
+                new Dictionary<uint,int>{{Ore,bags}},new Dictionary<uint,int>{{Ore,retained+chest}},true);
+            var combined=WorkshopGatherList.WithBuffer(source,buffer,prior);
+            Check(combined.Missing.Sum(m=>m.Quantity)==needed,"shared stock deducted once");
+            if(needed==0)return;
+            var goals=WorkshopGatherList.Build(combined.Missing,true,_=>true,_=>new(bags,(uint)retained));
+            string name=manager.Start(goals,true,prior);
+            Check(manager.Goal(Ore)==total && manager.Primary.Quantities[new(Ore)]==420 &&
+                manager.Extra.Quantities[new(Ore)]==80 && manager.Backup.Enabled &&
+                (name==""?total==500:manager.Lists.Single(l=>l.Name==name).Quantities[new(Ore)]==total-500),
+                "enabled orders plus workshop or GC target");
+        }
+        Combined(0,0,0,5,2600,2600);
+        Combined(500,0,0,5,2100,2600);
+        Combined(1000,700,300,5,600,2300);
+        Combined(2100,0,0,5,500,2600);
+        Combined(2600,0,0,5,0,2600);
+        Combined(0,0,2100,5,500,500);
+        Combined(1000,0,0,0,1500,2500);
+        var stale=new Manager();
+        var staleOrders=GatherListStart.PrimaryOrders(stale);
+        staleOrders[Ore]++;
+        bool declined=false;
+        try{stale.Start(small,true,staleOrders);}catch(InvalidOperationException){declined=true;}
+        Check(declined && stale.Restored() && stale.Starts==0,"reject a changed list before mutation");
 
         void Reject(Manager m,string reason,bool attempted=false)
         {
@@ -164,6 +197,6 @@ internal static class GatherListStart1045Tests
         Reject(new(){OwnerChanged=true},"character change during activation stops before launch");
         Reject(new(){RefuseStart=true},"start refusal restores original flags and targets",true);
         Reject(new(){TargetChanged=true},"changed targets after launch stop gathering and restore lists",true);
-        Console.WriteLine($"GBR list start 1045 · {checks} checks passed");
+        Console.WriteLine($"GBR list start 1046 · {checks} checks passed");
     }
 }

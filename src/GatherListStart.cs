@@ -66,8 +66,10 @@ internal static class GatherListStart
     private static MethodInfo AddMethod(Type api)=>api.GetMethods()
         .SingleOrDefault(m=>m.Name=="AddList" && m.GetParameters().Length is 1 or 2)??throw Unsupported();
 
+    internal static Dictionary<uint,uint> PrimaryOrders(object manager)=>Read(manager,"ActiveItems");
+
     internal static string Start(object manager,WorkshopGatherList list,string title,bool keep,
-        Func<bool> ready,Func<bool> running,Action<bool> setEnabled)
+        Func<bool> ready,Func<bool> running,Action<bool> setEnabled,Dictionary<uint,uint>? includedOrders=null)
     {
         void Idle(){
             if(!ready() || running())throw new InvalidOperationException("Gathering or another operation is already active.");
@@ -94,18 +96,22 @@ internal static class GatherListStart
         }
         var existing=Lists();
         var flags=existing.ToDictionary(x=>x,On,ReferenceEqualityComparer.Instance);
-        var active=Read(manager,"ActiveItems");
+        var active=PrimaryOrders(manager);
+        if(includedOrders!=null && (!keep || !Same(active,includedOrders)))
+            throw new InvalidOperationException("Enabled GBR lists changed. Refresh materials and retry.");
         var fallback=Read(manager,"FallbackItems");
         var expected=keep?new Dictionary<uint,uint>(active):new Dictionary<uint,uint>();
         var additions=new List<WorkshopGatherList.Material>();
         foreach(var material in list.Materials){
             uint id=material.Source.ItemId;
-            uint goal=(uint)material.Target,prior=expected.GetValueOrDefault(id);
-            // GBR sums targets across enabled primary lists. Fallback items
-            // do not contribute to primary gathering goals.
-            if(prior>=goal)continue;
-            additions.Add(material with{Target=(int)(goal-prior)});
-            expected[id]=goal;
+            // A combined plan already included the other orders before
+            // allocating stock. Leave that part of the total on those lists.
+            // Independent lists always add their full target, even on overlap.
+            long included=includedOrders?.GetValueOrDefault(id)??0;
+            long addGoal=material.Target-included;
+            if(addGoal<=0)continue;
+            additions.Add(material with{Target=(int)addGoal});
+            expected[id]=checked(expected.GetValueOrDefault(id)+(uint)addGoal);
         }
         var names=existing.Select(x=>GatherEstimateReader.Member(x,"Name") as string??throw Unsupported())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);

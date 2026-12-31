@@ -12,7 +12,8 @@ internal sealed record WorkshopGatherList(bool MissingOnly, WorkshopGatherList.M
 
     // Export only. The queue, complete-quality sets, withdrawals and recipes
     // keep their exact quantities, even when the optional reserve is missing.
-    internal static PreparationPlan WithBuffer(PreparationPlan plan, int percent)
+    internal static PreparationPlan WithBuffer(PreparationPlan plan, int percent,
+        IReadOnlyDictionary<uint,uint>? otherOrders=null)
     {
         percent = Math.Clamp(percent, 0, 100);
         var missing = new List<RetrievalEntry>();
@@ -22,7 +23,10 @@ internal sealed record WorkshopGatherList(bool MissingOnly, WorkshopGatherList.M
             // Round once for the combined ingredient demand. Never let stock
             // of the wrong quality hide an actual turn-in shortage.
             long extra = (row.Required * (long)percent + 99) / 100;
-            long quantity = Math.Max(row.Missing, row.Required + extra - row.Available);
+            // Enabled primary GBR lists represent separate orders. Buffer the
+            // workshop alone and deduct physical stock once across both needs.
+            long other = otherOrders?.GetValueOrDefault(row.ItemId) ?? 0;
+            long quantity = Math.Max(row.Missing, row.Required + extra + other - row.Available);
             if (quantity > 0) missing.Add(new(row.ItemId, row.Name, checked((int)quantity)));
         }
         return plan with { Missing = missing.ToArray() };

@@ -104,11 +104,12 @@ public sealed partial class Plugin
         }
         if(ImGui.IsItemHovered())ImGui.SetTooltip(
             "Off · Disable other lists, including fallbacks, without deleting them. Only the new list runs.\n"+
-            "On · Keep enabled lists and add only what their primary targets do not already cover.\n"+
+            "On · Keep enabled lists. Add primary orders together and count stock once.\n"+
+            "Example · 500 ore on another list + 2,100 for the workshop = 2,600 total.\n"+
             "Applies to Start gathering missing in FC workshop and GC requests.");
     }
 
-    private WorkshopGatherList StartMissingGatherList(PreparationPlan plan,string title,out string notice)
+    private WorkshopGatherList StartMissingGatherList(PreparationPlan plan,string title,out string notice,int? workshopBuffer=null)
     {
         ulong owner=Player.ContentId;
         if(!Player.IsLoaded || owner==0 || !VentureInventorySettled() || !FleetBagsLoaded())
@@ -130,6 +131,10 @@ public sealed partial class Plugin
         if(AutoGatherEnabled() || !Ready())
             throw new InvalidOperationException("Finish the current GBR task before starting another list.");
 
+        bool keep=config.KeepEnabledGatherLists;
+        var otherOrders=keep?GatherListStart.PrimaryOrders(manager):null;
+        if(workshopBuffer.HasValue || keep)
+            plan=WorkshopGatherList.WithBuffer(plan,workshopBuffer??0,otherOrders);
         bool fallback=false;
         var check=WorkshopGatherCheck(true,()=>fallback=true);
         var list=WorkshopGatherList.Build(plan.Missing,true,check,_=>default);
@@ -145,9 +150,9 @@ public sealed partial class Plugin
             list=WorkshopGatherList.Build(list.Materials.Select(m=>m.Source),true,_=>true,
                 id=>new(WorkshopGatherBagCount(id),retainers?.Invoke(id)??0)) with{Skipped=list.Skipped};
         }
-        var name=GatherListStart.Start(manager,list,title,config.KeepEnabledGatherLists,Ready,AutoGatherEnabled,EnableAutoGather);
+        var name=GatherListStart.Start(manager,list,title,keep,Ready,AutoGatherEnabled,EnableAutoGather,otherOrders);
         notice=name.Length==0?"Started GBR · existing lists cover all targets.":
-            $"Started GBR · {name} · "+(config.KeepEnabledGatherLists?"other enabled lists kept.":"only this list enabled.");
+            $"Started GBR · {name} · "+(keep?"other enabled lists included in totals.":"only this list enabled.");
         if(list.Skipped.Length>0)notice+=$" {list.Skipped.Length} outside GBR.";
         if(fallback)notice+=" Item types checked using game data and GBR import.";
         if(!retrievalStockComplete)notice+=" Retainer records incomplete.";
@@ -162,8 +167,7 @@ public sealed partial class Plugin
         if(workshopPreparation is not {} current || retrievalCatalog==null)
             throw new InvalidOperationException(workshopPreparationNotice);
         var queue=WorkshopSaved();
-        var plan=WorkshopGatherList.WithBuffer(current,queue.MaterialBufferPercent);
-        workshopGatherPreview=StartMissingGatherList(plan,"FC workshop · "+queue.Name,out workshopGatherNotice);
+        workshopGatherPreview=StartMissingGatherList(current,"FC workshop · "+queue.Name,out workshopGatherNotice,queue.MaterialBufferPercent);
     }
 
     private void DrawStartWorkshopGathering()

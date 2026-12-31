@@ -238,7 +238,7 @@ public sealed partial class Plugin
         MarketHelp("Withdraw the selected requests' finished items and raw ingredients from recorded stock. Your FC workshop queue stays separate.");
         SameLineIfFits(210);Button("Gather + shop missing","split",plan.Missing.Length==0);
         MarketHelp("Copy all gatherable shortages to a native GBR list and send only the rest to Where Is Cheap. Withdraw stored items first. Import the clipboard list in GBR before copying anything else.");
-        Button("Start gathering missing","start-gather",busy || plan.Missing.Length==0);
+        Button("Start gathering missing","start-gather",busy || plan.Missing.Length==0 && !config.KeepEnabledGatherLists);
         MarketHelp("Create and start a named GBR list for these selected requests. Only gatherable shortages are included.");
         SameLineIfFits(300);DrawGatherListPreference();
         Button("Copy GatherBuddy","gather",plan.Missing.Length==0);
