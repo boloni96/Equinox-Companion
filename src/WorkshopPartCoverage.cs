@@ -21,7 +21,7 @@ public sealed partial class Plugin
             $"{check.FromBags.Length} in bags · {check.FromChest.Length} in chest · {check.Missing.Length} missing";
     }
 
-    private Dictionary<string,CompanyParts> workshopSupply=[];
+    private Dictionary<string,CompanyParts> upgradeCompanyStock=[];
     private long nextSupplyCheck;
     private readonly Dictionary<string,Supply.Result> coveredShips=[];
     private readonly Dictionary<string,Supply.Result> coveredCompanies=[];
@@ -31,14 +31,14 @@ public sealed partial class Plugin
 
     private void ResetPartCoverage()
     {
-        nextSupplyCheck=0;workshopSupply.Clear();coveredShips.Clear();coveredCompanies.Clear();
+        nextSupplyCheck=0;upgradeCompanyStock.Clear();coveredShips.Clear();coveredCompanies.Clear();
         mixedChecks.Clear();mixedStatus.Clear();mixedRead=0;workshopGoalCache.Clear();coverageKey="";
     }
 
     private void ReadUpgradeSupply(FleetView view,RosterSub[] all,WorkshopQueueSave queue,bool force)
     {
         long ticks=Environment.TickCount64;
-        if(!force && ticks<nextSupplyCheck && all.All(s=>workshopSupply.ContainsKey(s.Row.Fc)))return;
+        if(!force && ticks<nextSupplyCheck && all.All(s=>upgradeCompanyStock.ContainsKey(s.Row.Fc)))return;
         using var timing=TimeStage("Workshop: FC upgrade stock");
         var now=DateTimeOffset.UtcNow;
         var roster=config.SharedRoster??view.Roster;
@@ -114,7 +114,7 @@ public sealed partial class Plugin
                 pool.Bags[id]+=pool.Members[id];
             }
         }
-        workshopSupply=stock;nextSupplyCheck=ticks+2000;
+        upgradeCompanyStock=stock;nextSupplyCheck=ticks+2000;
         coverageKey="";mixedRead=0;
     }
 
@@ -148,7 +148,7 @@ public sealed partial class Plugin
         if(coverageKey==key)return;
         coverageKey=key;coveredShips.Clear();
         foreach(var group in all.GroupBy(s=>s.Row.Fc)){
-            var pool=workshopSupply[group.Key];
+            var pool=upgradeCompanyStock[group.Key];
             var subs=group.Where(s=>(partPreset!=PartGoal.SelectedShip || s.Key==customShipKey) &&
                     s.Boat.Slot is >=0 and <=3 && X.Valid(s.Parts) && s.Row.Rank>0)
                 .OrderByDescending(s=>partPreset==PartGoal.Leveling && SubmarineLevelKits.Training(s.Rotation,s.Boat,CurrentSubCap()))
@@ -174,7 +174,7 @@ public sealed partial class Plugin
 
     private string SupplyTip(string fc,Supply.Result check)
     {
-        var pool=workshopSupply[fc];
+        var pool=upgradeCompanyStock[fc];
         if(check.Needed.Length==0)return "All required parts are fitted in this FC.";
         return pool.Note(check)+"\n"+string.Join("\n",pool.Locations)+
             "\nRecorded stock avoids duplicate projects. Transfer parts to the operator if needed.";
@@ -187,7 +187,7 @@ public sealed partial class Plugin
     {
         bool mixed=partPreset==PartGoal.Mixed;
         foreach(var group in all.GroupBy(s=>s.Row.Fc)){
-            var pool=workshopSupply[group.Key];
+            var pool=upgradeCompanyStock[group.Key];
             var selected=fits.Where(f=>f.Fc==group.Key).ToArray();
             if(!pool.Local && selected.Length==0)continue;
             var locks=new List<Supply.Result>();

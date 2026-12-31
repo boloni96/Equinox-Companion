@@ -30,7 +30,7 @@ public sealed partial class Plugin
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach(var crew in companies.Where(MixedReady)){
             string fc=crew[0].Row.Fc;
-            var pool=workshopSupply[fc];
+            var pool=upgradeCompanyStock[fc];
             if(P.GilKit().Any(id=>pool.Bags[id]+pool.Chest[id]+crew.Count(s=>s.Parts.Contains(id))<2))continue;
             mixedStatus[fc]="Checking…";
             try{
@@ -125,7 +125,7 @@ public sealed partial class Plugin
     private string MixedStamp(RosterSub[] subs,long now)=>string.Join("|",subs.OrderBy(s=>s.Key).Select(s=>
         string.Join("/",s.Key,s.Boat.Slot,s.Boat.Registration,s.Row.Rank,s.Boat.Mode,P.Code(s.Parts),
             Handoff(s.Row.Fc),Handoff(s.Row.Fc)?.WeekIndex(now),LevelSetting(s.Row.Fc),
-            string.Join(",",P.GilKit().Select(id=>Math.Min(2,workshopSupply[s.Row.Fc].Bags[id]+workshopSupply[s.Row.Fc].Chest[id]))),string.Join(",",s.Sectors.Order()))));
+            string.Join(",",P.GilKit().Select(id=>Math.Min(2,upgradeCompanyStock[s.Row.Fc].Bags[id]+upgradeCompanyStock[s.Row.Fc].Chest[id]))),string.Join(",",s.Sectors.Order()))));
 
     private void BeginMixedKits(SpareReview review,RosterSub[] subs)
     {
@@ -143,7 +143,7 @@ public sealed partial class Plugin
             var requests=JobRequests(g.Key,ships,settings,shift,crew[0].Sectors.ToHashSet(),0,new(new int[41],new int[41],0,false),15);
             jobs.AddRange(requests.Select(q=>new MixedInput(g.Key,settings,q)));
         }
-        var stock=jobs.Select(j=>j.Fc).Distinct().ToDictionary(fc=>fc,fc=>workshopSupply[fc].Loose());
+        var stock=jobs.Select(j=>j.Fc).Distinct().ToDictionary(fc=>fc,fc=>upgradeCompanyStock[fc].Loose());
         review.Kits=Task.Run(()=>jobs.GroupBy(j=>j.Fc).SelectMany(group=>{
             var pair=group.ToArray();
             var builds=A.WorkshopFleet(pair.Select(j=>j.Request).ToArray(),stock[group.Key]);

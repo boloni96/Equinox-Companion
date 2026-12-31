@@ -214,7 +214,7 @@ public sealed partial class Plugin
         RefreshRetrievalStock();
         var stock=RetrievalBagTotals(new Dictionary<uint,int>()).ToDictionary(e=>e.Key,e=>e.Value);
         foreach(var s in retrievalStock)stock[s.Item]=stock.GetValueOrDefault(s.Item)+s.Quantity;
-        var local=workshopSupply.GetValueOrDefault(FrameCompany().ToString());
+        var local=upgradeCompanyStock.GetValueOrDefault(FrameCompany().ToString());
         foreach(var s in WorkshopRecordedChest(0,requireReady:true))
             if(local==null || !fleetPartItems.Value.ContainsKey(s.Item))stock[s.Item]=stock.GetValueOrDefault(s.Item)+s.Quantity;
         if(local!=null)foreach(var (item,id) in fleetPartItems.Value)
