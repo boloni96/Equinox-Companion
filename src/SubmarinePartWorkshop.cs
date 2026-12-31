@@ -14,6 +14,7 @@ public sealed partial class Plugin
     private string partQuery="",partPairing="",partReviewError="";
     private ulong partCrafter;
     private ushort[]? customShipParts;
+    private string customShipKey="";
     private enum PartGoal { GilKit, MarketKit, FastOJ, CapJORZ, BestGil, Leveling, Mixed, SelectedShip }
     private PartGoal partPreset;
     private int extraPartSets;
@@ -75,6 +76,7 @@ public sealed partial class Plugin
     private void StartPartReview()
     {
         partReview=null;upgradeSpares=null;partReviewError="";partQuery="";partTargets.Clear();
+        ResetPartCoverage();
         includePlannedSubs=false;upgradeIndex=null;
         partPairing=config.PairingKey;partCrafter=Player.ContentId;
         customShipParts=null;partPreset=PartGoal.GilKit;extraPartSets=0;workshopLevelParts=SubmarineLevelKits.Balanced();
@@ -85,7 +87,7 @@ public sealed partial class Plugin
         StartPartReview();
         partTargets.Add(key);
         includePlannedSubs=true; // Explicitly opened one submarine from its own row.
-        customShipParts=target;
+        customShipKey=key;customShipParts=target;
         if(target!=null)partPreset=PartGoal.SelectedShip;
         focusPartWorkshop=showPartWorkshop=true;
         OpenRetriever();
@@ -169,7 +171,6 @@ public sealed partial class Plugin
                     targets[SubmarineLevelKits.Key(sub.Row.Fc)]=SubmarineLevelKits.Encode(target);
             }else if(sub.Boat.Registration!=0 && sub.Boat.Slot is >=0 and <=3 && X.Valid(target))
                 targets[X.TargetKey(sub.Row.Fc,sub.Boat)]=X.Encode(new(minimum,target,SharedGilFit(sub.Row.Fc)));
-            desired.AddRange(swaps.Select(id=>ItemFor(id)));
             lines.Add($"{sub.Label} · {Policy.Code(sub.Parts)} → {Policy.Code(target)} · {purpose} · {swaps.Length} changes");
             if(swaps.Length>0){
                 string Names(IEnumerable<ushort> ids)=>string.Join(", ",ids.Select(id=>SearchItemName(ItemFor(id))));
@@ -192,12 +193,33 @@ public sealed partial class Plugin
         {
             if(rows.Sum(r=>r.Input.Fits.Length)!=fits.Count)
                 throw new InvalidOperationException("Refresh the four workshop builds before planning 2+2.");
-            foreach(var id in WeeklySparePlan.ReuseForTraining(fits.ToArray()))desired.Remove(ItemFor(id));
         }
+        var view=GetFleetView();
+        if(view==null || submarineDisplayCache.Busy || submarineDisplayCache.Error.Length>0)
+            throw new InvalidOperationException("Waiting for a current fleet snapshot. Review again after sync.");
+        var current=RosterSubs(view);
+        if(subs.Any(s=>!current.Any(c=>c.Key==s.Key && c.Boat.Registration==s.Boat.Registration &&
+            c.Boat.Slot==s.Boat.Slot && c.Parts.SequenceEqual(s.Parts) && c.Row.Rank==s.Row.Rank)))
+            throw new InvalidOperationException("Submarine records changed. Review the current builds again.");
+        ReadUpgradeSupply(view,current,queue,true);
+        if(partPreset==PartGoal.Mixed){
+            var fleets=MixedCompanies(current);
+            CheckMixedSupply(fleets);
+            if(upgradeSpares==null || upgradeSpares.Source!=MixedStamp(subs,DateTimeOffset.UtcNow.ToUnixTimeSeconds()) ||
+                subs.Any(s=>mixedStatus.ContainsKey(s.Row.Fc)))
+                throw new InvalidOperationException("Checking updated fleet stock. Review the FCs again.");
+        }else CheckFixedSupply(current);
+        DropCoveredTargets(current);
+        if(subs.Length!=partTargets.Count)throw new InvalidOperationException("Already supplied selections were removed. Review the remaining builds.");
         RefreshRetrievalStock();
         var stock=RetrievalBagTotals(new Dictionary<uint,int>()).ToDictionary(e=>e.Key,e=>e.Value);
         foreach(var s in retrievalStock)stock[s.Item]=stock.GetValueOrDefault(s.Item)+s.Quantity;
-        foreach(var s in WorkshopRecordedChest(0,requireReady:true))stock[s.Item]=stock.GetValueOrDefault(s.Item)+s.Quantity;
+        var local=workshopSupply.GetValueOrDefault(FrameCompany().ToString());
+        foreach(var s in WorkshopRecordedChest(0,requireReady:true))
+            if(local==null || !fleetPartItems.Value.ContainsKey(s.Item))stock[s.Item]=stock.GetValueOrDefault(s.Item)+s.Quantity;
+        if(local!=null)foreach(var (item,id) in fleetPartItems.Value)
+            stock[item]=stock.GetValueOrDefault(item)+local.TabCounts[id];
+        AccountForCompanyParts(current,fits.ToArray(),desired,lines,stock);
         foreach(var (part,count) in WorkshopPartPlan.InactiveReservations(config.SavedWorkshopQueues,queue.Character,WeeklyItem))
             if(stock.TryGetValue(part,out int held))stock[part]=Math.Max(0,held-count);
         var available=WeeklySparePlan.AvailableForReview(queue,fits.ToArray(),stock,WeeklyItem);
@@ -297,14 +319,18 @@ public sealed partial class Plugin
         }
         if(showPartWorkshop){showPartWorkshop=false;ImGui.OpenPopup("Submarine upgrades");}
         if(!ImGui.BeginPopup("Submarine upgrades"))return;
+        float width=ImGui.GetFontSize()*35;
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+width);
         try{
             if(partCrafter!=Player.ContentId || partPairing!=config.PairingKey){ImGui.CloseCurrentPopup();return;}
             var view=GetFleetView();
-            if(retrievalCatalog==null || view==null || submarineDisplayCache.Busy || submarineDisplayCache.Error.Length>0){
+            if(retrievalCatalog==null || view==null){
                 ImGui.TextWrapped(submarineDisplayCache.Error.Length>0?submarineDisplayCache.Error:"Loading workshop and fleets…");return;
             }
             var all=RosterSubs(view);
-            float width=ImGui.GetFontSize()*35;
+            bool stale=submarineDisplayCache.Busy || submarineDisplayCache.Error.Length>0;
+            try{ReadUpgradeSupply(view,all,queue,false);}
+            catch(Exception e){ImGui.TextWrapped("Cannot check FC stock. "+e.Message);return;}
             ImGui.SetNextItemWidth(width);
             int selected=(int)partPreset;
             if(ImGui.Combo("##upgrade-goal",ref selected,
@@ -313,15 +339,16 @@ public sealed partial class Plugin
                 $"Leveling · {Policy.Code(workshopLevelParts)} · normal parts · 2+2\0"+
                 "2+2 · Gil/day + EXP/day · 2 W+S+U+C+ + 2 leveling\0"+
                 (customShipParts==null?"":"Selected Ship build · "+Policy.Code(customShipParts)+"\0"))){
-                if(partPreset==PartGoal.Mixed || (PartGoal)selected==PartGoal.Mixed)partTargets.Clear();
+                if(partPreset==PartGoal.Mixed || (PartGoal)selected is PartGoal.Mixed or PartGoal.SelectedShip)partTargets.Clear();
                 includePlannedSubs=false;upgradePlanRoster=null;
+                coverageKey="";coveredShips.Clear();coveredCompanies.Clear();mixedRead=0;
                 upgradeSpares=null;partPreset=(PartGoal)selected;
                 extraPartSets=0;partReview=null;partReviewError="";
             }
             bool mixed=partPreset==PartGoal.Mixed;
             if(mixed){
                 ImGui.TextWrapped("Per FC · two W+S+U+C+ and two leveling builds. Reuse fitted or released modified parts for higher EXP/day. Only normal parts can be added for leveling. Lower ranks preview R77.");
-                DrawMixedFleets(all,width,queue);
+                stale|=DrawMixedFleets(all,width,queue);
             }else{
             var fixedKit=partPreset is PartGoal.GilKit or PartGoal.MarketKit or PartGoal.Leveling;
             if(fixedKit){
@@ -363,8 +390,10 @@ public sealed partial class Plugin
                 "T3 · optimal retrieval · favor · shortest voyage, then fewer repair kits");
             ImGui.SetNextItemWidth(width);
             ImGui.InputTextWithHint("##upgrade-query","Submarine, FC, world or person…",ref partQuery,100);
+            CheckFixedSupply(all);
+            DropCoveredTargets(all);
             var plans=UpgradePlans(queue);
-            var visible=DrawGilKitPlans(all,plans).Where(s=>
+            var visible=DrawGilKitPlans(all,plans).Where(s=>(partPreset!=PartGoal.SelectedShip || s.Key==customShipKey) &&
                 (s.Label+" "+s.Person+" "+s.Account).Contains(partQuery,StringComparison.OrdinalIgnoreCase)).ToArray();
             if(ImGui.SmallButton("Clear selection")){partTargets.Clear();partReview=null;partReviewError="";}
             if(partPreset!=PartGoal.SelectedShip){
@@ -378,10 +407,10 @@ public sealed partial class Plugin
                     partPreset==PartGoal.GilKit && !includePlannedSubs?$"Select remaining R{minimum}+":
                     minimum>0?$"Select visible R{minimum}+":"Select visible gil suggestions")){
                     partTargets.Clear();
-                    foreach(var s in visible.Where(s=>partPreset switch{
+                    foreach(var s in visible.Where(s=>!coveredShips.ContainsKey(s.Key) && (partPreset switch{
                         PartGoal.GilKit=>plans.SelectGilKit(s.Row.Fc,s.Boat,s.Parts,includePlannedSubs),
                         PartGoal.Leveling=>SubmarineLevelKits.Training(s.Rotation,s.Boat,CurrentSubCap()),
-                        _=>minimum>0?s.Row.Rank>=minimum:s.SelectedOJ||s.Effective==Policy.OJ}))
+                        _=>minimum>0?s.Row.Rank>=minimum:s.SelectedOJ||s.Effective==Policy.OJ})))
                         partTargets.Add(s.Key);
                     partReview=null;partReviewError="";
                 }
@@ -389,7 +418,7 @@ public sealed partial class Plugin
                     ImGui.SetTooltip("Select visible R77+ submarines that still need W+S+U+C+. Skips saved upgrade plans and already fitted W+S+U+C+ builds.");
             }
             ImGui.BeginChild("upgrade-subs",new Vector2(width,ImGui.GetTextLineHeightWithSpacing()*6),true);
-            foreach(var s in visible.OrderByDescending(s=>partTargets.Contains(s.Key))){
+            foreach(var s in visible){
                 bool include=partTargets.Contains(s.Key);
                 var assigned=WorkshopTarget(s.Row.Fc,s.Boat);
                 var suffix=assigned==null?"":$" · assigned {Policy.Code(assigned.Parts)} R{assigned.Rank}+"+(assigned.Once?" once":"");
@@ -397,27 +426,37 @@ public sealed partial class Plugin
                     suffix=$" · planned {Policy.Code(saved.Target)}"+suffix;
                 if(partPreset==PartGoal.Leveling && SubmarineLevelKits.Kept(s.Parts,workshopLevelParts) is {Length:>0} kept)
                     suffix=" · "+kept;
-                if(ImGui.Checkbox($"{s.Label} · {s.Person} · {Policy.Code(s.Parts)}{suffix}##{s.Key}",ref include)){
+                var supplied=coveredShips.GetValueOrDefault(s.Key);
+                string prefix=supplied==null?"":supplied.Needed.Length==0?"Fitted · ":"Supplied · ";
+                ImGui.BeginDisabled(supplied!=null);
+                if(ImGui.Checkbox($"{prefix}{s.Label} · {s.Person} · {Policy.Code(s.Parts)}{suffix}###upgrade-{s.Key}",ref include) && supplied==null){
                     if(include)partTargets.Add(s.Key);else partTargets.Remove(s.Key);
                     partReview=null;partReviewError="";
                 }
+                ImGui.EndDisabled();
+                if(supplied!=null && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui.SetTooltip(SupplyTip(s.Row.Fc,supplied));
             }
             ImGui.EndChild();
             }
             var subs=all.Where(s=>partTargets.Contains(s.Key)).ToArray();
             var assignedKeys=subs.Where(s=>WorkshopTarget(s.Row.Fc,s.Boat)!=null)
                 .Select(s=>X.TargetKey(s.Row.Fc,s.Boat)).ToArray();
-            if(partPreset!=PartGoal.Leveling && assignedKeys.Length>0 && ImGui.SmallButton($"Clear assigned builds ({assignedKeys.Length})")){
+            if(partPreset!=PartGoal.Leveling && assignedKeys.Length>0 && ImGui.SmallButton($"Clear assigned builds ({assignedKeys.Length})") && !stale){
                 foreach(var key in assignedKeys)config.VoyageOrders[key]="Off";
                 VoyageEdited();
                 partReview=null;
             }
             ImGui.BeginDisabled(WorkshopUiBusy || upgradeSpares?.Busy==true || (subs.Length==0 && extraPartSets==0));
             var label=mixed?$"Review {partTargets.Count/4} mixed FCs":$"Review {partTargets.Count} submarines"+(extraPartSets>0?$" + {extraPartSets} sets":"");
-            if(ImGui.Button(label))StartUpgradeReview(queue,view,subs);
+            if(ImGui.Button(label+"###upgrade-review-action")){
+                if(stale)partReviewError="Still refreshing. Try again once the FC records are ready.";
+                else StartUpgradeReview(queue,view,subs);
+            }
             ImGui.EndDisabled();
-            ImGui.SameLine();ImGui.TextDisabled("Uses this crafter’s bags, retainers, FC chest and queue.");
-            PollUpgradeReview(queue,subs);
+            ImGui.SameLine();ImGui.TextDisabled("FC stock first · then crafter and queue");
+            if(submarineDisplayCache.Error.Length>0)ImGui.TextWrapped(submarineDisplayCache.Error);
+            if(!stale)PollUpgradeReview(queue,subs);
             if(partReview!=null && upgradeSpares is {} spareCheck)DrawUpgradeSpares(queue,subs,spareCheck);
             if(partReviewError!="")ImGui.TextWrapped(partReviewError);
             if(partReview is not {} review)return;
@@ -433,7 +472,7 @@ public sealed partial class Plugin
             if(review.Frames>0)ImGui.TextWrapped("Frames use existing tokens first. Both exchange tools protect swap reservations and one bound copy per normal part. Binding is checked live.");
             if(mixed)ImGui.TextWrapped("Fit on return sets BEST and Keep leveling sets. A reused part must come off its current sub first. Queueing alone leaves duty unchanged.");
             else if(upgradeSpares!=null)ImGui.TextWrapped("Weekly FCs fit the selected kit once, then share it. Other FCs keep assigned builds.");
-            ImGui.BeginDisabled(WorkshopUiBusy);
+            ImGui.BeginDisabled(WorkshopUiBusy || stale);
             if(subs.Length>0){
                 if(review.Targets.Count!=FitTargetCount(subs))ImGui.TextWrapped(partPreset==PartGoal.Leveling?
                     "Choose 2+2 weekly with part sharing in each FC and finish any pending exchanges.":"Refresh missing workshop registrations to assign builds.");
@@ -479,6 +518,6 @@ public sealed partial class Plugin
             }
             ImGui.EndDisabled();
             ImGui.EndDisabled();
-        }finally{ImGui.EndPopup();}
+        }finally{ImGui.PopTextWrapPos();ImGui.EndPopup();}
     }
 }

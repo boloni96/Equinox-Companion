@@ -122,6 +122,17 @@ internal sealed class DeliveryBagIndex
         pages[id] = new(at, stacks);
     }
 
+    // Evidence of a specific owned part only requires that bag page.
+    // The delivery code still requires all pages before proving absence.
+    internal IEnumerable<StorageStack> RecentBagItems(string owner,DateTimeOffset now)
+    {
+        for(int i=0;i<4;i++){
+            if(!pages.TryGetValue((owner,i),out var page) || page.Stacks==null ||
+                page.At<now.AddDays(-7) || page.At>now.AddMinutes(5))continue;
+            foreach(var stack in page.Stacks)if(!stack.Hq && stack.Quantity>0)yield return stack;
+        }
+    }
+
     // Partial pages can prove an item is present. Only four complete pages
     // can prove it is missing. Crystal storage never holds vessel components.
     internal (DateTimeOffset? Oldest,StorageStack[] Known) PartBags(string owner)

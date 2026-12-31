@@ -31,6 +31,7 @@ public sealed partial class Plugin
         internal readonly ulong Owner=owner;
         internal readonly string Pairing=pairing;
         internal readonly HashSet<(string Fc,int Number)> Excluded=[];
+        internal HashSet<(string Fc,int Number)>? Only;
         internal readonly KitPickList Back=new(assignments);
         internal string Relay="";
         internal bool Estate=estate,Choosing;
@@ -55,6 +56,7 @@ public sealed partial class Plugin
         internal void Refresh(List<Kits.Slot> slots,SharedRoster roster)
         {
             if(ReferenceEquals(Slots,slots))return;
+            if(Only!=null)SubmarineKitSelection.UpdateExclusions(Excluded,slots,Only);
             Contacts=Supply.Contacts(roster);
             Rows=Supply.Targets(slots,Contacts,Excluded);
             Choices=Supply.Choices(slots,Contacts,Excluded,Owner.ToString());
@@ -66,10 +68,11 @@ public sealed partial class Plugin
     private KitDeliveryDraft? kitDraft;
     private bool CanOpenKitDelivery=>deliveryRun.Length==0 && menuDelivery==null && !DeliveryWriting && roundAction.Length==0;
 
-    private void OpenKitDelivery(bool fromWorkshop)
+    private void OpenKitDelivery(bool fromWorkshop)=>OpenKitDelivery(fromWorkshop,null);
+    private void OpenKitDelivery(bool fromWorkshop,HashSet<(string Fc,int Number)>? only)
     {
         if(!CanOpenKitDelivery || spareDraft!=null)return;
-        kitDraft=new(Player.ContentId,config.PairingKey,roundCheckEstate,kitRecipients);
+        kitDraft=new(Player.ContentId,config.PairingKey,roundCheckEstate,kitRecipients){Only=only};
         if(fromWorkshop && workshopKitOwner==Player.ContentId && workshopKitPairing==config.PairingKey)
             kitDraft.Excluded.UnionWith(workshopExcludedSlots);
         kitRefresh=default;
@@ -112,6 +115,7 @@ public sealed partial class Plugin
         foreach(var slot in slots){
             if(draft.FocusFc.Length!=0 && draft.FocusFc!=slot.Fc)continue;
             var key=(slot.Fc,slot.Number);
+            if(draft.Only!=null && !draft.Only.Contains(key))continue;
             bool assigned=kitRecipients.TryGetValue(key,out var picked);
             bool excluded=draft.Excluded.Contains(key);
             var current=draft.Contacts.FirstOrDefault(c=>c.Id==slot.Holder?.Owner && c.Character.FcId==slot.Fc);
@@ -216,20 +220,28 @@ public sealed partial class Plugin
         ImGui.TextUnformatted("Submarine kits");
         ImGui.SameLine();
         ImGui.BeginDisabled(DeliveryWriting);
-        if(ImGui.SmallButton("Back to deliveries")){
-            kitDraft=null;ImGui.EndDisabled();return;
-        }
+        bool back=ImGui.SmallButton("Back to deliveries");
+        ImGui.EndDisabled();
+        if(back){kitDraft=null;return;}
         if(draft.Owner!=Player.ContentId || draft.Pairing!=config.PairingKey){
-            ImGui.EndDisabled();ImGui.TextWrapped("Carrier changed. Open a new kit delivery on the intended character.");return;
+            ImGui.TextWrapped("Carrier changed. Open a new kit delivery on the intended character.");return;
         }
+        var view=GetFleetView();
+        bool stale=view==null || !KitViewReady(view);
+        ImGui.BeginDisabled(stale);
         try{
             if(DeliveryWriting){ImGui.TextDisabled("Creating the delivery…");return;}
-            var view=GetFleetView();
-            if(view?.Roster==null || submarineDisplayCache.Busy || submarineDisplayCache.Error.Length!=0){
+            if(view?.Roster==null || stale && draft.Slots==null){
                 ImGui.TextWrapped(submarineDisplayCache.Error.Length!=0?submarineDisplayCache.Error:"Checking paired fleets…");return;
             }
+            if(stale){
+                ImGui.SameLine();
+                ImGui.TextDisabled(submarineDisplayCache.Error.Length!=0?"Paired fleet data unavailable":"Refreshing…");
+                if(submarineDisplayCache.Error.Length!=0 && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui.SetTooltip(submarineDisplayCache.Error);
+            }
             var prepared=config.WorkshopQueues.FirstOrDefault(q=>q.Character==draft.Owner)?.UpgradeBatches;
-            if(ImGui.Button("All submarine supplies · combined round…",new System.Numerics.Vector2(-1,0))){
+            if(draft.Only==null && ImGui.Button("All submarine supplies · combined round…",new System.Numerics.Vector2(-1,0))){
                 OpenPreparedDelivery(prepared??[],true);return;
             }
             if(prepared is {Length:>0}){
@@ -242,13 +254,14 @@ public sealed partial class Plugin
             if(ImGui.RadioButton("SSSU · upgrade bridge",workshopUpgradeKit))workshopUpgradeKit=true;
             ImGui.SameLine();
             bool refresh=ImGui.SmallButton("Refresh");
-            if(draft.Excluded.Count>0){
-                ImGui.TextDisabled($"{draft.Excluded.Count} workshop slots excluded");
+            if(draft.Only!=null || draft.Excluded.Count>0){
+                ImGui.TextDisabled(draft.Only!=null?$"Workshop selection · {draft.Only.Count} slots":
+                    $"{draft.Excluded.Count} workshop slots excluded");
                 ImGui.SameLine();
-                if(ImGui.SmallButton("Include all slots")){draft.Excluded.Clear();draft.Slots=null;}
+                if(ImGui.SmallButton("Include all slots")){draft.Only=null;draft.Excluded.Clear();draft.Slots=null;}
             }
-            var slots=KnownKits(view.Index,refresh || draft.Slots==null,planning:true);
-            if(!draft.Choosing && DrawFirstKitOptions(view.Index,draft.Excluded)){
+            var slots=stale?draft.Slots!:KnownKits(view.Index,refresh || draft.Slots==null,planning:true);
+            if(!draft.Choosing && draft.Only==null && DrawFirstKitOptions(view.Index,draft.Excluded)){
                 slots=KnownKits(view.Index,planning:true);
             }
             draft.Refresh(slots,view.Roster);
@@ -257,7 +270,8 @@ public sealed partial class Plugin
                 CurrentSharedCharacter()?.Id!=source.Id || roundStock==null){
                 ImGui.TextWrapped("Waiting for the carrier's paired character, service account and loaded bags.");return;
             }
-            ImGui.TextWrapped($"Carrier · {source.Label} · {slots.Count} open · {slots.Count(s=>s.Supplied)} supplied");
+            var scoped=slots.Where(s=>!draft.Excluded.Contains((s.Fc,s.Number))).ToArray();
+            ImGui.TextWrapped($"Carrier · {source.Label} · {scoped.Length} open · {scoped.Count(s=>s.Supplied)} supplied");
             if(draft.Choosing){DrawKitRecipients(draft,slots,source);return;}
             var accounts=draft.Choices.GroupBy(o=>o.Member.Account)
                 .OrderBy(g=>g.First().Member.SameService(source))
@@ -344,6 +358,8 @@ public sealed partial class Plugin
                     return plan;
                 }
                 DrawRelayLaunch(Build(true),()=>{
+                    if(!ReferenceEquals(view,GetFleetView()) || !KitViewReady(view))
+                        throw new InvalidOperationException("Paired fleets changed. Review the updated delivery.");
                     draft.Refresh(KnownKits(view.Index,true,planning:true),view.Roster);
                     if(draft.Pairing!=config.PairingKey || draft.Owner!=Player.ContentId ||
                         !draft.Contacts.Any(c=>c.Pick==relay.Pick) || !draft.Contacts.Any(c=>c.Pick==source.Pick))
@@ -379,7 +395,7 @@ public sealed partial class Plugin
             if(stops.Length==0){ImGui.TextWrapped("No available parts or credits to send.");return;}
             DrawDeliveryTotals(stops.Select(s=>(s.Recipient,s.Items,true)),true,reserve);
             ImGui.BeginDisabled(WorkshopUiBusy || !CanOpenKitDelivery);
-            bool start=ImGui.Button($"Start carrier · {stops.Length} {(stops.Length==1?"recipient":"recipients")}",new Vector2(-1,0));
+            bool start=ImGui.Button($"Start carrier · {stops.Length} {(stops.Length==1?"recipient":"recipients")}###startKitCarrier",new Vector2(-1,0));
             ImGui.EndDisabled();
             if(start)StartKitDelivery(draft,view,source,selected,stops);
         }catch(InvalidOperationException e){deliveryNotice=e.Message;}
@@ -390,6 +406,8 @@ public sealed partial class Plugin
         Supply.Target[] selected,DeliveryRoundStop[] preview)
     {
         // Read both fresh stock and the slot assignments before creating the shared round.
+        if(!ReferenceEquals(view,GetFleetView()) || !KitViewReady(view))
+            throw new InvalidOperationException("Paired fleets changed. Review the updated delivery.");
         draft.Refresh(KnownKits(view.Index,true,planning:true),view.Roster!);
         var fresh=draft.Selected;
         var reserve=draft.Rows.FirstOrDefault(t=>t.Receiver?.Id==source.Id)?.Goal??[];

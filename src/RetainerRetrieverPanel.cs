@@ -49,7 +49,7 @@ public sealed partial class Plugin
         public override void OnOpen()=>p.MeasureWindow(WindowName,OnOpenMeasured,"OnOpen");
         private void OnOpenMeasured(){Size??=new(720,500);SizeCondition=ImGuiCond.FirstUseEver;SizeConstraints=new(){MinimumSize=new(420,340),MaximumSize=new(float.MaxValue)};RespectCloseHotkey=false;AllowPinning=true;}
         public override void OnClose()=>p.MeasureWindow(WindowName,OnCloseMeasured,"OnClose");
-        private void OnCloseMeasured(){p.FinishPlanEditor();p.retrievalPickItems=false;p.retrievalPickLast=0;}
+        private void OnCloseMeasured(){p.FinishPlanEditor();p.retrievalPickItems=false;p.retrievalPickLast=0;p.organizerTabWasVisible=false;}
         public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent);
         private void DrawMeasuredContent()=>p.DrawOrganizerWindow();
         public override void PostDraw()=>p.MeasureWindow(WindowName,PostDrawMeasured,"PostDraw");
@@ -144,10 +144,13 @@ public sealed partial class Plugin
             if(ImGui.Button("Stop retrieval"))retrievalRun.Stop("Stopped by you.");ImGui.Separator();}
         if(retrievalCatalog==null){ImGui.TextWrapped(retrievalCatalogTask!=null?"Loading item and crafting catalogues…":"Item catalogue unavailable.");if(retrievalCatalogTask==null&&ImGui.Button("Retry"))LoadRetrievalCatalog();return;}
         if((retrievalRefreshPending||retrievalDisplayPass!=null)&&!retrievalRun.Running){
-            RetrievalTry(StepRetrievalDisplay);
-            if(retrievalDisplayPass!=null){
-                ImGui.TextDisabled("Refreshing recorded retainer stock…");
-                if(!WorkshopUiBusy && !retainerGilRunning && (retrievalStockAt==0 || retrievalStockOwner!=Player.ContentId))return;
+            if(!organizerResizeGate.Active)RetrievalTry(StepRetrievalDisplay);
+            // On first load keep stock-dependent actions behind the original
+            // owner check. Later passes publish their rows together at the end.
+            if((retrievalRefreshPending||retrievalDisplayPass!=null)&&!WorkshopUiBusy&&!retainerGilRunning&&
+                (retrievalStockAt==0||retrievalStockOwner!=Player.ContentId)){
+                ImGui.TextDisabled("Loading recorded retainer stock…");
+                return;
             }
         }
         using(TimeStage("Organizer: plan controls")){
@@ -173,7 +176,8 @@ public sealed partial class Plugin
             DrawPlanHoverStatus();
         }
         using(TimeStage("Organizer: item picking"))TickRetrievalPicker();
-        if(retrievalError.Length>0)ImGui.TextWrapped(retrievalError);
+        var errorBeforeTabs=retrievalError;
+        if(errorBeforeTabs.Length>0)ImGui.TextWrapped(errorBeforeTabs);
         else if(organizerHasRun&&!organizeRunning)ImGui.TextWrapped(organizeStatus);
         if(ImGui.BeginTabBar("RetrieverTabs",ImGuiTabBarFlags.FittingPolicyScroll)){
             if(ImGui.BeginTabItem("Inventory",organizerSelectInventory?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage(retrievalInventoryView switch{
@@ -207,12 +211,18 @@ public sealed partial class Plugin
                 try{DrawGcRequests();}finally{ImGui.EndTabItem();}
             }
             if(ImGui.BeginTabItem("FC workshop",focusPartWorkshop?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: fc workshop");focusPartWorkshop=false;DrawWorkshop();ImGui.EndTabItem();}
-            if(ImGui.BeginTabItem("Organize###Organize retainers")){using var timing=TimeStage("Organizer: organize");if(!organizerTabWasVisible)InvalidateOrganizePreview();organizerTabWasVisible=true;DrawRetainerOrganizer();ImGui.EndTabItem();}else organizerTabWasVisible=false;
+            if(ImGui.BeginTabItem("Organize###Organize retainers")){using var timing=TimeStage("Organizer: organize");if(!organizerTabWasVisible)RefreshOrganizePreview();organizerTabWasVisible=true;DrawRetainerOrganizer();ImGui.EndTabItem();}else organizerTabWasVisible=false;
             if(ImGui.BeginTabItem("Armoire",organizerOpenArmoire?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: armoire");organizerOpenArmoire=false;DrawArmoireOrganizer();ImGui.EndTabItem();}
             if(ImGui.BeginTabItem("FC chest",organizerOpenChest?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: fc chest");organizerOpenChest=false;DrawRetrievalChest();ImGui.EndTabItem();}
             ImGui.EndTabBar();}
         
-        if(retrievalError.Length>0)ImGui.TextWrapped(retrievalError);
+        // A transient row above the tabs would shift every hit target twice per
+        // stock pass. Use the fixed footer and leave errors and operations visible.
+        if(retrievalError.Length>0){
+            if(retrievalError!=errorBeforeTabs)ImGui.TextWrapped(retrievalError);
+        }
+        else if(retrievalDisplayPass!=null&&!WorkshopUiBusy&&!retainerGilRunning)
+            windowStatus="Refreshing recorded stock…"+(windowStatus.Length>0?" · "+windowStatus:"");
     }
     private void ShopMissingTransferItems()
     {

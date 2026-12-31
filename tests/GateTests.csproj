@@ -91,6 +91,10 @@
 <ItemGroup><Compile Include="../src/SubmarinePartReturns.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/OrganizerPlanRows.cs" /></ItemGroup>
 <ItemGroup><Compile Include="../src/ExpertDeliveryScan.cs" /></ItemGroup>
+<ItemGroup>
+  <Compile Include="../src/WorkshopUpgradeSupply.cs" />
+  <Compile Include="../src/SubmarineKitSelection.cs" />
+</ItemGroup>
 </Project>
 
 

@@ -422,21 +422,27 @@ public sealed partial class Plugin
         }
         if(revision!=workshopSeenRevision||workshopSeenStock!=retrievalStock){
             workshopSeenRevision=revision;workshopSeenStock=retrievalStock;
-            workshopChestRefreshDue=now.AddMilliseconds(500);
+            if(workshopChestRefreshDue==default)workshopChestRefreshDue=now.AddMilliseconds(500);
         }
-        if(!WorkshopUiBusy&&now>=workshopRetryAt&&(workshopChestRefreshDue==default?workshopPreparation==null:now>=workshopChestRefreshDue)){
-            if(!RecentRetrievalDisplay && Player.IsLoaded){
-                if(retrievalDisplayPass==null)RetrievalTry(StepRetrievalDisplay);
-                if(retrievalDisplayPass!=null)return;
-                if(!RecentRetrievalDisplay){workshopRetryAt=now.AddSeconds(5);return;}
+        if(!WorkshopUiBusy&&!organizerResizeGate.Active&&now>=workshopRetryAt&&
+            (workshopChestRefreshDue==default?workshopPreparation==null:now>=workshopChestRefreshDue)){
+            if(!RecentRetrievalDisplay&&Player.IsLoaded&&retrievalDisplayPass==null)
+                RetrievalTry(StepRetrievalDisplay);
+            if(RecentRetrievalDisplay){
+                workshopChestRefreshDue=default;
+                PrepareWorkshopMaterials(displayOnly:true);
+                workshopSeenStock=retrievalStock;
+                workshopRetryAt=workshopPreparation==null?now.AddSeconds(5):default;
             }
-            workshopChestRefreshDue=default;
-            PrepareWorkshopMaterials(displayOnly:true);
-            workshopSeenStock=retrievalStock;
-            workshopRetryAt=workshopPreparation==null?now.AddSeconds(5):default;
+            else if(retrievalDisplayPass==null)workshopRetryAt=now.AddSeconds(5);
         }
+        // Draw the same queue while the incremental stock pass is running. Old
+        // totals are labelled and cannot be used for withdrawals or exports.
         var p=workshopPreparation;
+        var updating=p!=null&&(workshopChestRefreshDue!=default||retrievalDisplayPass!=null||
+            retrievalRefreshPending||now<workshopRetryAt);
         if(p!=null && !WorkshopUiBusy)DrawWorkshopSpace();
+        ImGui.BeginDisabled(updating);
         if(ImGui.BeginTable("WorkshopMaterialActions", 3, ImGuiTableFlags.SizingStretchSame)){
             ImGui.TableNextColumn();ImGui.BeginDisabled(p==null);
             bool split=WorkshopBatchPinned || workshopQueueSpace is {Fits:false} || workshopSpaceIssue!="";
@@ -495,22 +501,26 @@ public sealed partial class Plugin
             }
             ImGui.EndTable();
         }
+        if(p!=null){
+            DrawStartWorkshopGathering();
+            DrawWorkshopBatchButton();
+            DrawWorkshopGatherPreview();
+        }
+        ImGui.EndDisabled();
         if(p==null)
         {
             ImGui.TextWrapped(workshopPreparationNotice.Length>0?workshopPreparationNotice:
                 WorkshopUiBusy?"Waiting for the current operation to finish before checking materials.":"Updating workshop materials…");
             return;
         }
-        DrawStartWorkshopGathering();
-        DrawWorkshopBatchButton();
-        DrawWorkshopGatherPreview();
         if(workshopArtisanNotice.Length>0)ImGui.TextWrapped(workshopArtisanNotice);
         if(workshopArtisanPreview is {} exported&&ImGui.CollapsingHeader($"Copied Artisan recipes ({exported.Steps.Length})")){
             ImGui.TextWrapped("Counts are crafts, not output items. Artisan applies its default settings on import. Avoid auto-adjusting subcraft quantities in an exact missing-only list; it can replace this calculation.");
             foreach(var step in exported.Steps){DrawOrganizerItemName(step.ItemId, step.Name);ImGui.SameLine();ImGui.TextUnformatted($"· {step.Crafts:N0} crafts → {(long)step.Crafts*step.Yield:N0} items");}
             ImGui.TextWrapped($"{exported.Missing.Length} raw/non-craftable ingredient types are not recipes. Use Materials for current shortages.");
         }
-        ImGui.TextUnformatted($"{p.Steps.Length} recipes · {p.Missing.Length} raw shortage{(p.Missing.Length==1?"":"s")}");
+        var notice=!updating?"":now<workshopRetryAt?"Last count · retrying stock read · ":"Last count · refreshing · ";
+        ImGui.TextUnformatted($"{notice}{p.Steps.Length} recipes · {p.Missing.Length} raw shortage{(p.Missing.Length==1?"":"s")}");
         if(ImGui.IsItemHovered())ImGui.SetTooltip(workshopPreparationNotice+"\nIngredient names in the Missing column identify shortages shared across the queue.");
         if(ImGui.CollapsingHeader("Details / quality notes"))ImGui.TextWrapped(workshopPreparationNotice);
         ImGui.SetNextItemWidth(-1);ImGui.Combo("##WorkshopMaterialView",ref workshopMaterialView,"All materials (turn-ins + ingredients)\0Turn-ins only\0Ingredients only (subcrafts + raw)\0");

@@ -3,6 +3,14 @@ namespace EquinoxCompanion;
 internal enum PlanHoverAction { Ignore, SelectInventory, Add, Remove }
 internal sealed record RetrieverStock(ulong Retainer,string Holder,uint Item,string Name,int Quantity,DateTimeOffset? At,bool Hq=false);
 
+// Edits replace the plan array. A worker or previously displayed page belongs
+// to that exact plan, character and quality, even when the names match.
+internal readonly record struct OrganizerPreviewScope(ulong Character,RetrievalEntry[] Items,RetrievalQuality Quality)
+{
+    internal bool Matches(ulong owner,RetrievalEntry[] items,RetrievalQuality quality)=>
+        owner!=0&&owner==Character&&ReferenceEquals(items,Items)&&quality==Quality;
+}
+
 // View only. Transfers always resolve their own live scope via FilteredPlanItems.
 // The editor replaces the source array on edits, so scrolling needs no item lookups.
 internal sealed class OrganizerPlanRows

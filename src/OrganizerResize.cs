@@ -3,18 +3,13 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private readonly WindowResizeGate organizerResizeGate=new();
-    private readonly Dictionary<string,WindowResizeGate> windowResizeGates=new();
     private bool PauseWindowDraw(string name)
     {
-        if(name==retrieverWindow?.WindowName){
-            if(!IsResizingWindow(organizerResizeGate))return false;
-            DrawWindowWithLauncher(DrawOrganizerResizeNotice);
-            return true;
-        }
-        if(!windowResizeGates.TryGetValue(name,out var gate))windowResizeGates[name]=gate=new();
-        if(!IsResizingWindow(gate))return false;
-        ImGui.TextDisabled("Resizing…");
-        return true;
+        // Keep submitting the same child windows, tabs and open popups every
+        // frame. Throttle optional Organizer reads during a drag, never drawing.
+        if(name==retrieverWindow?.WindowName)IsResizingWindow(organizerResizeGate);
+        var size=ImGui.GetWindowSize();
+        return !WindowResizeGate.CanDraw(size.X,size.Y);
     }
     private static bool IsResizingWindow(WindowResizeGate gate)
     {
@@ -27,10 +22,5 @@ public sealed partial class Plugin
     private void DrawOrganizerWindow()
     {
         DrawWindowWithLauncher(DrawRetriever);
-    }
-    private void DrawOrganizerResizeNotice()
-    {
-        ImGui.TextDisabled("Resizing…");
-        windowStatus=organizeRunning?organizeStatus:retrievalRun.Running?retrievalRun.Status:chestRunning?chestStatus:"Release to show Organizer";
     }
 }

@@ -11,7 +11,7 @@ internal static partial class SubmarineJobOptimizer
     private sealed record LevelOption(Score Build,int Crafts,ulong SharedNormal,ulong UniqueModified,
         bool NeedsPartner,int Moves);
 
-    internal static WorkshopPair[] WorkshopFleet(Request[] jobs)
+    internal static WorkshopPair[] WorkshopFleet(Request[] jobs,int[]? stock=null)
     {
         if(jobs.Length!=2 || !jobs.SelectMany(q=>new[]{q.Gil.Slot,q.Level.Slot}).Order()
             .SequenceEqual(new[]{0,1,2,3}) || jobs.Any(q=>!X.Valid(q.Gil.Parts) || !X.Valid(q.Level.Parts)))
@@ -26,6 +26,13 @@ internal static partial class SubmarineJobOptimizer
         var owned=loose.ToArray();
         foreach(var q in jobs)
             foreach(var id in q.Level.Parts)if(id>20)owned[id]++;
+        // Even on a leveler, the first two copies of each gil component
+        // belong to the two farming builds. Only genuine surplus is reusable.
+        if(stock!=null)foreach(ushort id in farm){
+            int fitted=jobs.Sum(q=>(q.Gil.Parts.Contains(id)?1:0)+(q.Level.Parts.Contains(id)?1:0));
+            owned[id]=Math.Min(owned[id],Math.Max(0,fitted+stock[id]-2));
+            loose[id]=Math.Min(loose[id],owned[id]);
+        }
         if(!owned.Skip(21).Any(n=>n>0))return normal;
 
         LevelOption Cost(Request q,Score s)
