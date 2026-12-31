@@ -28,7 +28,7 @@ internal static class FcStrategyBatchTests
         Expect(before.Choice==(current with{BestGil=true,OneUnlocker=true}) &&
             before.Choice.Value.WeeklyFrom==current.WeeklyFrom,"keep weekly clock and original pair");
         var ready=Resolve(null,auto);
-        Expect(ready.Choice==P.TwoPlusTwo(now) && !P.PlanFleet(crew[..2],ready.Choice,145,now).Active &&
+        Expect(ready.Choice==(P.TwoPlusTwo(now) with{FirstPair=3}) && !P.PlanFleet(crew[..2],ready.Choice,145,now).Active &&
             P.PlanFleet(crew,ready.Choice,145,now).Active,"new strategy activates when ready");
         Expect(Resolve(null,levelOnly).Reason!="" && Resolve(P.ThreePlusOne,levelOnly).Reason!="" &&
             Resolve(current with{ShareParts=false},levelOnly).Reason!="" && Resolve(current,auto,true).Reason!="",

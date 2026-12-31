@@ -14,7 +14,10 @@ internal static class SubmarineProgression
     internal const long Week=7*24*60*60;
     internal const string OJ="Preset · Fight Club · OJ";
     internal static bool Leveling(string mode)=>mode is "Level up" or "Level up + unlock";
-    internal sealed record Boat(int Slot,uint Registration,int Rank,string Mode,bool Fit);
+    internal sealed record Boat(int Slot,uint Registration,int Rank,string Mode,bool Fit)
+    {
+        internal long? Experience {get;init;}
+    }
     internal readonly record struct Choice(int Slot,uint Registration,bool BestGil=true,bool OneUnlocker=false,long WeeklyFrom=0,
         int FirstPair=0,bool ShareParts=true)
     {
@@ -28,6 +31,17 @@ internal static class SubmarineProgression
     internal static Choice ThreePlusOne=>new(0,0);
     internal static Choice TwoPlusTwo(long start)=>new(0,0,true,true,start);
 
+    // Seed once, never re-sort a running rotation when one voyage earns EXP.
+    // A planned refit may make a high-ranked sub ready later. Fit and unlocks
+    // are still checked separately for every actual departure.
+    internal static int RankedPair(IReadOnlyList<Boat> fleet)
+    {
+        if(fleet.Count!=4 || fleet.Any(b=>!KnownSlot(b) || b.Rank<=0) ||
+            fleet.Select(b=>b.Slot).Distinct().Count()!=4)return 0;
+        return fleet.OrderByDescending(b=>b.Rank).ThenByDescending(b=>b.Experience)
+            .ThenBy(b=>b.Slot).Take(2).Sum(b=>1<<b.Slot);
+    }
+
     internal static bool HasCompany(string? id)=>!string.IsNullOrWhiteSpace(id) && id!="0";
     internal static IEnumerable<string> Companies(IEnumerable<string> observed,IEnumerable<string> cached)=>
         observed.Union(cached,StringComparer.Ordinal).Where(HasCompany);
@@ -35,13 +49,13 @@ internal static class SubmarineProgression
     // Selecting the current strategy through another character must keep the
     // weekly clock, the pinned slot, and both of the company's overrides.
     internal static int StrategyIndex(Choice? choice)=>choice==null?0:choice.Value.Weekly?2:1;
-    internal static Choice? SelectStrategy(Choice? current,int index,long now)
+    internal static Choice? SelectStrategy(Choice? current,int index,long now,IReadOnlyList<Boat>? fleet=null)
     {
         if(StrategyIndex(current)==index)return current;
         return index switch {
             0=>null,
             1=>ThreePlusOne,
-            2 when now>0=>TwoPlusTwo(now),
+            2 when now>0=>TwoPlusTwo(now) with{FirstPair=fleet==null?0:RankedPair(fleet)},
             _=>current
         };
     }
@@ -120,12 +134,23 @@ internal static class SubmarineProgression
         if(!settings.Weekly || !settings.ShareParts || fleet.Count!=4 ||
             fleet.Any(b=>!Enabled(b) || !KnownSlot(b) || b.Rank<=0 || b.Rank>=cap) ||
             fleet.Select(b=>b.Slot).Distinct().Count()!=4)return null;
-        var mature=fleet.Where(b=>b.Rank>=Start).OrderBy(b=>b.Slot).ToArray();
+        // Three mature boats use a three-week rotation. Start that cycle
+        // with the saved pair, then give everyone a turn without lending
+        // parts to a boat below the minimum rank.
+        var mature=fleet.Where(b=>b.Rank>=Start)
+            .OrderByDescending(b=>(settings.FirstPair&(1<<b.Slot))!=0).ThenBy(b=>b.Slot).ToArray();
         var ready=mature.Where(Eligible).ToArray();
         if(ready.Length==0 || mature.Length<2)return null;
         if(ready.Length>=2 && mature.Length==4){
             int mask=settings.Target(now);
-            return mask==0?null:new(mask,SubmarineExchange.Pairs(mask).ToArray());
+            if(mask==0)return null;
+            var pairs=SubmarineExchange.Pairs(mask).ToArray();
+            if(pairs.Length!=2)return null;
+            // When both usable kits are in one pair, cross the donors so
+            // the other target can actually receive a kit.
+            if(ready.Length==2 && pairs.Any(p=>!ready.Any(b=>b.Slot==p.Receiver || b.Slot==p.Donor)))
+                pairs=[(pairs[0].Receiver,pairs[1].Donor),(pairs[1].Receiver,pairs[0].Donor)];
+            return new(mask,pairs);
         }
         int jobs=Math.Min(2,ready.Length);
         if(mature.Length<=jobs)return null;
@@ -206,19 +231,22 @@ internal static class SubmarineProgression
             if(work is {Single:true}){
                 foreach(var b in remaining.Where(b=>(work.Mask&(1<<b.Slot))!=0))earning.Add(b.Slot);
                 foreach(var b in remaining)if(earning.Count<2)earning.Add(b.Slot);
-            }else if(settings.ShareParts && settings.FirstPair!=0 && capped==0){
+            }else if(work!=null){
                 // During a staggered handoff pick one qualified boat per pair.
                 // The other pair can continue independently while its partner is away.
-                foreach(var (target,partner) in SubmarineExchange.Pairs(settings.Target(now))){
+                foreach(var (target,partner) in work.Pairs){
                     var ready=remaining.FirstOrDefault(b=>b.Slot==target)??remaining.FirstOrDefault(b=>b.Slot==partner);
                     if(ready!=null)earning.Add(ready.Slot);
                 }
                 foreach(var b in remaining)if(earning.Count<2)earning.Add(b.Slot);
             }else if(remaining.Length==4){
-                foreach(var b in remaining.Where(b=>b.Slot%2!=week%2))earning.Add(b.Slot);
+                int mask=settings.FirstPair!=0?settings.Target(now):week%2==0?10:5;
+                foreach(var b in remaining.Where(b=>(mask&(1<<b.Slot))!=0))earning.Add(b.Slot);
             }else{
                 // With only two eligible subs the pair stays put. A third joins
                 // the weekly rotation as soon as its fitted build qualifies.
+                if(settings.FirstPair!=0 && vacancies>0 && remaining.Length>vacancies)
+                    remaining=remaining.OrderByDescending(b=>(settings.FirstPair&(1<<b.Slot))!=0).ToArray();
                 for(int i=0;i<vacancies;i++)
                     earning.Add(remaining[(int)((week*vacancies+i)%remaining.Length)].Slot);
             }
@@ -329,7 +357,7 @@ internal static class SubmarineProgression
             else if(plan.Settings.ShareParts && plan.Settings.FirstPair!=0 && plan.Capped==0)
                 notes.Add("The scheduled pair takes gil duty after collection. Eligible fitted builds stay in place.");
             else if(plan.Swaps && plan.Ready==4 && plan.Capped==0)
-                notes.Add("Pairs #2 + #4 and #1 + #3 alternate weekly on return. No part changes needed.");
+                notes.Add("The two gil crews alternate weekly on return. No part changes needed.");
             else if(plan.Swaps)notes.Add($"{plan.Ready}/4 qualify. Only eligible subs below cap swap jobs.");
             else if(plan.Capped<2)notes.Add("Only two qualify. The same pair farms until a third sub qualifies.");
         }else{

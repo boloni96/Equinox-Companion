@@ -114,10 +114,11 @@ public sealed partial class Plugin
         int strategy=Policy.StrategyIndex(current);
         ImGui.SetNextItemWidth(ImGui.GetFontSize()*8.5f);
         if(ImGui.Combo("##strategy",ref strategy,"Off\0"+"3+1\0"+"2+2 weekly\0")){
-            current=Policy.SelectStrategy(current,strategy,now);
+            var boats=strategy==2?RosterSubs(view).Where(s=>s.Row.Fc==fc).Select(s=>s.Boat).ToArray():null;
+            current=Policy.SelectStrategy(current,strategy,now,boats);
             SetHandoff(fc,current);
         }
-        if(ImGui.IsItemHovered())ImGui.SetTooltip($"{company} · {world}\n3+1 needs one gil-ready sub and prefers slot 4.\n2+2 needs four enabled subs. One gil build can rotate with an R{Policy.Start}+ partner when sharing is on.\nSaved voyages resume if the strategy is off or cannot run.");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip($"{company} · {world}\n3+1 needs one gil-ready sub and prefers slot 4.\n2+2 starts with the two highest ranks on gil duty. EXP breaks ties. Change the pair in Details.\n2+2 needs four enabled subs. One gil build can rotate with an R{Policy.Start}+ partner when sharing is on.\nSaved voyages resume if the strategy is off or cannot run.");
         ImGui.SameLine();
         if(ImGui.SmallButton("Details"))ImGui.OpenPopup("strategy-details");
         ImGui.SetNextWindowSize(new System.Numerics.Vector2(Math.Min(ImGui.GetFontSize()*57,ImGui.GetIO().DisplaySize.X*.96f),0),ImGuiCond.Always);
@@ -129,13 +130,47 @@ public sealed partial class Plugin
         ImGui.PopID();
     }
 
+    private Policy.Choice DrawWeeklyStartPair(string fc,RosterSub[] crew,Policy.Choice settings)
+    {
+        int ranked=Policy.RankedPair(crew.Select(s=>s.Boat).ToArray());
+        if(ranked==0){
+            ImGui.TextWrapped("Open the workshop voyage panel to check all four slots and ranks before choosing the starting pair.");
+            return settings;
+        }
+        // Crew is sorted by the four distinct workshop slots. Only the slot
+        // mask is paired, so later EXP or different local observations cannot
+        // silently change a saved selection on the other client.
+        string Names(int mask)=>string.Join(" + ",SubmarineExchange.Indices(mask).Select(slot=>
+            $"#{slot+1} {crew[slot].Row.Name} (R{crew[slot].Boat.Rank})"));
+        bool busy=fleetRun?.Fc==fc || config.PendingVoyageExchanges.ContainsKey(fc) || Loans(fc).Count>0;
+        int selected=settings.FirstPair;
+        ImGui.BeginDisabled(busy);
+        ImGui.SetNextItemWidth(ImGui.GetFontSize()*37);
+        if(ImGui.BeginCombo("Week 1 gil pair",selected==0?"Existing rotation":Names(selected))){
+            if(ImGui.Selectable("Highest ranks · "+Names(ranked)))selected=ranked;
+            ImGui.Separator();
+            for(int i=0;i<3;i++)for(int j=i+1;j<4;j++){
+                int pair=(1<<i)|(1<<j);
+                if(ImGui.Selectable(Names(pair),pair==selected))selected=pair;
+            }
+            ImGui.EndCombo();
+        }
+        ImGui.EndDisabled();
+        if(busy)ImGui.TextDisabled("Finish the fleet visit, swap or loan to change the pair.");
+        if(selected!=0)ImGui.TextWrapped("Week 1 EXP/day · "+Names(15^selected));
+        ImGui.TextWrapped($"Higher EXP breaks rank ties. Changing the pair keeps the weekly clock. Gil duty requires R{Policy.Start}+ and a qualifying build.");
+        return settings with{FirstPair=selected};
+    }
+
     private void DrawFcStrategyDetails(FleetView view,string fc,Policy.Choice? current,long now)
     {
         RosterSub[] Crew()=>RosterSubs(view).Where(s=>s.Row.Fc==fc).OrderBy(s=>s.Boat.Slot).ToArray();
         if(current is {} settings){
             if(settings.Weekly){
-                var next=Crew().FirstOrDefault()?.Rotation?.Swaps==true?" · Next shift "+StrategySwap(settings,now):"";
+                var recorded=Crew();
+                var next=recorded.FirstOrDefault()?.Rotation?.Swaps==true?" · Next shift "+StrategySwap(settings,now):"";
                 ImGui.TextWrapped($"2+2 · Week {settings.WeekIndex(now)+1}{next}");
+                settings=DrawWeeklyStartPair(fc,recorded,settings);
                 bool share=settings.ShareParts;
                 ImGui.BeginDisabled(config.PendingVoyageExchanges.ContainsKey(fc));
                 if(ImGui.Checkbox("Share fitted parts when needed",ref share))settings=settings with{ShareParts=share};
@@ -195,6 +230,7 @@ public sealed partial class Plugin
                 ImGui.TableNextColumn();
                 ImGui.TextWrapped((sub.Boat.Slot is <0 or >3?"#? · ":$"#{sub.Boat.Slot+1} · ")+sub.Row.Name);
                 ImGui.TextDisabled((sub.Row.Rank>0?$"R{sub.Row.Rank}":"R?")+" · "+Policy.Code(sub.Parts));
+                if(weeklyView)ImGui.TextDisabled(sub.Boat.Experience is {} xp?$"{xp:N0} EXP":"EXP unavailable");
                 if(AutoFitStatus(sub) is {Length:>0} fit)ImGui.TextWrapped(fit);
                 DrawRankRow(forecast?[i],sub,now);
                 ImGui.TableNextColumn();
@@ -246,7 +282,7 @@ public sealed partial class Plugin
 {
     private readonly HashSet<string> pickedStrategies=new(StringComparer.Ordinal);
     private string bulkPairing="",bulkNotice="",bulkCharacterFilter="";
-    private int bulkStrategy,bulkLevel,bulkBest,bulkUnlock,bulkSharing,bulkFarmer;
+    private int bulkStrategy,bulkLevel,bulkBest,bulkUnlock,bulkSharing,bulkFarmer,bulkFirstPair;
 
     private void DrawStrategyPick(string fc)
     {
@@ -296,7 +332,7 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(pickedStrategies.Count==0);
         if(ImGui.SmallButton(label+"###edit-fleet-settings"))
         {
-            bulkStrategy=bulkLevel=bulkBest=bulkUnlock=bulkSharing=bulkFarmer=0;
+            bulkStrategy=bulkLevel=bulkBest=bulkUnlock=bulkSharing=bulkFarmer=bulkFirstPair=0;
             bulkNotice="";
             ImGui.OpenPopup("Bulk FC actions");
         }
@@ -358,6 +394,7 @@ public sealed partial class Plugin
         string job=setting.Weekly?"2+2":"3+1";
         if(setting.Weekly){
             var set=Kits.Decode(parts);
+            if(setting.FirstPair!=0)job+=" · Week 1 gil "+SubmarineExchange.Labels(setting.FirstPair);
             job+=!setting.ShareParts?" · sharing off":Kits.Automatic(set)?" · Auto":set==null?" · original":
                 set.Length==0?" · keep leveling sets":" · "+Policy.Code(set);
         }else job+=setting.Registration==0?" · Auto":$" · #{setting.Slot+1}";
@@ -371,10 +408,10 @@ public sealed partial class Plugin
         ImGui.TextUnformatted($"Bulk actions · {pickedStrategies.Count} FCs");
         if(ImGui.SmallButton("2+2 + Automatic · Best by job"))
         {
-            bulkStrategy=2;bulkBest=bulkUnlock=bulkSharing=bulkLevel=1;bulkFarmer=0;
+            bulkStrategy=2;bulkBest=bulkUnlock=bulkSharing=bulkLevel=1;bulkFarmer=bulkFirstPair=0;
         }
         ImGui.SameLine();
-        if(ImGui.SmallButton("Reset fields"))bulkStrategy=bulkLevel=bulkBest=bulkUnlock=bulkSharing=bulkFarmer=0;
+        if(ImGui.SmallButton("Reset fields"))bulkStrategy=bulkLevel=bulkBest=bulkUnlock=bulkSharing=bulkFarmer=bulkFirstPair=0;
         void Field(string label,ref int value,string options)
         {
             ImGui.SetNextItemWidth(column);
@@ -384,6 +421,7 @@ public sealed partial class Plugin
         bool weekly=bulkStrategy is 0 or 2;
         bool three=bulkStrategy is 0 or 1;
         if(weekly){
+            Field("Week 1 gil pair",ref bulkFirstPair,"Highest ranks · EXP breaks ties\0");
             Field("2+2 leveling parts",ref bulkLevel,"Automatic · Best by job\0Off · original swaps\0Keep leveling sets\0SSSU · reuse starter\0CSUU · reuse SSSU stern and bridge\0CSUW · balanced\0");
             Field("Share fitted parts",ref bulkSharing,"On · only when needed\0Off\0");
         }
@@ -393,7 +431,8 @@ public sealed partial class Plugin
             Field("One unlocker per FC",ref bulkUnlock,"On\0Off\0");
         }
         var edit=new Batch.Edit((Batch.Mode)bulkStrategy,(Batch.Toggle)bulkBest,(Batch.Toggle)bulkUnlock,
-            weekly?(Batch.Toggle)bulkSharing:Batch.Toggle.Keep,weekly?(Batch.Set)bulkLevel:Batch.Set.Keep,three?bulkFarmer:0);
+            weekly?(Batch.Toggle)bulkSharing:Batch.Toggle.Keep,weekly?(Batch.Set)bulkLevel:Batch.Set.Keep,three?bulkFarmer:0)
+            {ReorderWeekly=weekly && bulkFirstPair==1};
         var crews=RosterSubs(view).ToLookup(x=>x.Row.Fc,x=>x.Boat);
         var preview=fleets.Where(r=>pickedStrategies.Contains(r.Id)).Select(r=>{
             var before=Handoff(r.Id);
@@ -404,6 +443,7 @@ public sealed partial class Plugin
         }).ToArray();
         var changes=preview.Where(x=>x.After.Reason=="").ToArray();
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+width);
+        if(weekly)ImGui.TextWrapped("New 2+2 fleets start with the highest ranks. Choose Highest ranks to update existing pairs too.");
         ImGui.TextWrapped("Only matching strategies use their own options. Existing weekly dates and saved sub orders stay in place. Unready FCs use saved voyages until they qualify.");
         if(weekly && bulkLevel>0 && bulkLevel!=2 && !config.AutoFitSubmarineUpgrades)
             ImGui.TextWrapped("Auto-fit is off. Enable Fit completed upgrades before departure in Options to use loose parts.");

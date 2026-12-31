@@ -25,13 +25,12 @@ public sealed partial class Plugin
 
     // Only read an EXP observation for this departure. Idle cached rows have
     // no registration ID, so they cannot identify a replacement vessel.
-    private long? StartingExp(RosterSub sub,long required)
+    private long? StartingExp(string fc,P.Boat b,long returns,CachedSubmarine? saved,long required)
     {
-        var b=sub.Boat;
-        if(config.FleetRankReadings.GetValueOrDefault(sub.Row.Fc+"/"+b.Slot) is {} live &&
-            live.Registration==b.Registration && live.Return==sub.Row.Return && live.Rank==b.Rank &&
+        if(config.FleetRankReadings.GetValueOrDefault(fc+"/"+b.Slot) is {} live &&
+            live.Registration==b.Registration && live.Return==returns && live.Rank==b.Rank &&
             live.Needed==required && live.Experience>=0 && live.Experience<required)return live.Experience;
-        if(sub.Saved is {} cache && sub.Row.Return>0 && cache.ReturnTime==sub.Row.Return &&
+        if(saved is {} cache && returns>0 && cache.ReturnTime==returns &&
             cache.Rank==b.Rank && cache.NextLevelExp==required && cache.CurrentExp<required)return cache.CurrentExp;
         return null;
     }
@@ -125,7 +124,7 @@ public sealed partial class Plugin
                 live.Route.Where(id=>id>0).Select(id=>(uint)id).ToArray():Array.Empty<uint>();
             if(path.Length==0 && sub.Saved is {} cached && cached.ReturnTime==sub.Row.Return && cached.Rank==b.Rank)
                 path=cached.Route.Where(id=>id>0).Select(id=>(uint)id).ToArray();
-            return new F.Entry(b,sub.Parts.ToArray(),sub.Row.Return,path,StartingExp(sub,tables.Costs.ElementAtOrDefault(b.Rank)),
+            return new F.Entry(b,sub.Parts.ToArray(),sub.Row.Return,path,StartingExp(fc,b,sub.Row.Return,sub.Saved,tables.Costs.ElementAtOrDefault(b.Rank)),
                 ResolveVoyagePlan(b.Mode).ToArray(),WorkshopTarget(fc,b)?.Rank??0);
         }).ToArray();
         var open=V.ForecastSectors([],crew[0].Sectors).Select(i=>(int)i).ToArray();

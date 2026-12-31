@@ -159,7 +159,7 @@ public sealed partial class Plugin
             var ignored=view.Index.CompanyCaches.GetValueOrDefault(fc)?.Data.Submarines.FirstOrDefault(v=>v.Name==name);
             bool different=ignored!=null && ignored.ReturnTime!=sub.Row.Return;
             if(different && ignored!.Rank!=b.Rank)lines.Add($"  Ignored R{ignored.Rank} from a different voyage.");
-            rows.Add(new{slot=b.Slot<0?(int?)null:b.Slot+1,name,b.Rank,source=sub.CachedFirst?"Cache":"Workshop",
+            rows.Add(new{slot=b.Slot<0?(int?)null:b.Slot+1,name,b.Rank,b.Experience,source=sub.CachedFirst?"Cache":"Workshop",
                 ignoredImport=different?new{rank=ignored!.Rank,returnsAt=ignored.ReturnTime}:null,
                 fitted=P.Code(sub.Parts),components=sub.Parts.ToArray(),returnsAt=sub.Row.Return,timer,
                 saved=b.Mode,savedSectors=ResolveVoyagePlan(b.Mode).ToArray(),strategyApplies=plan.Applies(b),
@@ -176,6 +176,7 @@ public sealed partial class Plugin
             slots=registration.Slots,registration.Registered,mode,partsMode,plan.Active,hold=plan.Reason.ToString(),
             plan.Participants,plan.Ready,plan.Capped,settings.BestGil,settings.OneUnlocker,settings.ShareParts,
             week=weekly?settings.WeekIndex(now)+1:0,nextBoundary=boundary,schedule=sharing?.Schedule,
+            firstGilSlots=X.Indices(saved?.FirstPair??0).Select(slot=>slot+1).ToArray(),
             nextShift=plan.Swaps,readiness=readiness?.Status,reason=readiness?.Detail,wait,note,
             spareLoans=loans,craftSpares=craftSpares.Select(id=>SearchItemName(WeeklyItem(id))).ToArray(),
             pending=ExchangeFacts(pending),recordedSectors=crew.FirstOrDefault()?.Sectors.Order().ToArray(),rows},

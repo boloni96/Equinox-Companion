@@ -63,6 +63,8 @@ public sealed partial class Plugin
                 if(check=="" && !unlocked)check="Verify O + J unlocks";
                 if(live==null || live.RegisterTime==0 || live.Slot is <0 or >3)check="Verify workshop slot";
                 var boat=new Policy.Boat(live?.Slot??-1,live?.RegisterTime??0,row.Rank,Order(fc,row.Name),check=="");
+                if(row.Rank>0 && DataManager.GetExcelSheet<SubmarineRank>().TryGetRow((uint)row.Rank,out var rankInfo))
+                    boat=boat with{Experience=StartingExp(fc,boat,row.Return,saved,rankInfo.ExpToNext)};
                 // A planned fit is never credited to a role before it is installed.
                 string upgrade="";
                 if(gear.NeedsParts && (WorkshopTarget(fc,boat) is not {} assigned || assigned.Parts.SequenceEqual(kit))){

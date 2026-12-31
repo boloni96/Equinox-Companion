@@ -11,6 +11,7 @@ public sealed partial class Plugin
     {
         if(!Policy.HasCompany(fc) || Handoff(fc)==choice)return;
         config.MissingVoyageSpares.Remove(fc);
+        weeklyPartNotes.Remove(fc);
         config.VoyageOrders[Policy.Key(fc)]=choice is {} pin ? Policy.Encode(pin) : "Off";
         VoyageEdited();
     }

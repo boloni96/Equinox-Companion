@@ -158,6 +158,7 @@ internal static class FcStrategyBatch
     internal enum Toggle { Keep, On, Off }
     internal readonly record struct Edit(Mode Strategy,Toggle Best,Toggle Unlock,Toggle Share,Set Parts,int Farmer)
     {
+        internal bool ReorderWeekly {get;init;}
         internal static Edit Automatic=>new(Mode.Weekly,Toggle.On,Toggle.On,Toggle.On,Set.Automatic,0);
     }
     internal sealed record Result(P.Choice? Choice,string Parts,string Reason);
@@ -167,7 +168,7 @@ internal static class FcStrategyBatch
         if(busy)return Skip("Active fleet, exchange or spare loan");
         if(edit==default)return Skip("Choose an action");
         if(edit.Strategy==Mode.Off)return current==null?Skip("Already off"):new(null,level,"");
-        var effective=edit.Strategy==Mode.Keep?current:P.SelectStrategy(current,(int)edit.Strategy,now);
+        var effective=edit.Strategy==Mode.Keep?current:P.SelectStrategy(current,(int)edit.Strategy,now,fleet);
         if(effective is not {} next)return Skip("Off · select a strategy first");
         bool Change(Toggle rule,bool? previous,bool fallback)=>rule==Toggle.Keep?previous??fallback:rule==Toggle.On;
         next=next with{
@@ -177,6 +178,11 @@ internal static class FcStrategyBatch
         string target=level;
         if(next.Weekly)
         {
+            if(edit.ReorderWeekly){
+                int pair=P.RankedPair(fleet);
+                if(pair==0)return Skip("Refresh all four slots and ranks first");
+                next=next with{FirstPair=pair};
+            }
             bool share=Change(edit.Share,null,next.ShareParts);
             if(edit.Parts!=Set.Keep)
             {
