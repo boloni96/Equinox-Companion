@@ -411,6 +411,7 @@ public sealed partial class Plugin
         ImGui.TextUnformatted("Base EXP, prompt launches, up to one discovery per targeted trip.");
         ImGui.TextUnformatted(sub.Rotation?.Settings.Weekly==true?
             "Estimates use shortlisted leveling routes and the last projected fit after next week.":
+            row.SavedTraining?"EXP refit uses spare stock after saved rewards. Subsequent voyages use the launch build.":
             row.CustomFit?"Estimates use the projected launch build for subsequent saved voyages.":
             "Estimates use fitted parts and shortlisted leveling routes.");
         ImGui.TextUnformatted("Delays, failed unlocks and bonus EXP can change these times.");

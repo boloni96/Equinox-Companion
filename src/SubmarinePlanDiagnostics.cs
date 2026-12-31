@@ -25,6 +25,33 @@ public sealed partial class Plugin
         plan.ReceiverName,plan.DonorName,plan.Refit,automatic=plan.JobStamp!=null,
         startingBuild=P.Code(plan.ReceiverParts),partnerBuild=P.Code(plan.DonorParts),moves=WeeklyPlanReport.Moves(plan.Moves)};
 
+    private static AutomationReport.Row SavedRefitForecast(SubmarineMilestones.Input input,string[] names,
+        RankPreview preview,string source)
+    {
+        var lines=new List<string>{source,preview.StockSummary,preview.ChestCoverage,
+            "Saved target rewards and extra hauls first, then gil, then EXP. Loot is not guaranteed."};
+        var forecast=SubmarineMilestones.Project(input,previewUntil:input.Now+2*P.Week);
+        var rows=forecast.Select((r,i)=>{
+            var b=r.Initial.Boat;
+            var fit=r.Fits.FirstOrDefault();
+            string fitted=P.Code(r.Initial.Parts);
+            string launch=r.First==null?"Check route":P.Code(r.FirstParts);
+            bool exp=P.Leveling(b.Mode);
+            string reason=fit!=null && exp?JobSummary(fit.Original,fit.Selected,false):r.Reason;
+            lines.Add($"#{b.Slot+1} {names[i]} R{b.Rank} · {b.Mode} · {fitted} → {launch}");
+            if(reason!="")lines.Add("  "+reason);
+            if(r.Problem!="")lines.Add("  "+r.Problem);
+            return new{slot=b.Slot+1,name=names[i],b.Rank,b.Mode,fitted,launch,
+                sectors=r.First?.Points,r.SavedTraining,r.CustomFit,reason,r.Problem,
+                waitFor=r.FirstWaitFor<0?(int?)null:r.FirstWaitFor+1,returnsAt=r.Initial.Return,
+                launchAt=r.First==null?(long?)null:r.FirstDeparture,
+                baseExpPerDay=exp && r.First is {Seconds:>0} trip?86400d*r.FirstXP/trip.Seconds:(double?)null,
+                targets=r.Initial.Loot,chest=fit?.Taken};
+        }).ToArray();
+        return new(new{source,preview.Operator,preview.Verified,preview.ChestCoverage,preview.RecordedStock,rows},
+            lines.Where(s=>s.Length>0).ToArray(),[]);
+    }
+
     private IEnumerable<object?> CaptureFleetPlans(AutomationReport report,long now)
     {
         const string group="Submarines";
@@ -66,6 +93,22 @@ public sealed partial class Plugin
             var crew=subs[fleet.Id].OrderBy(s=>s.Boat.Slot).ToArray();
             var label=$"{fleet.Company} · {fleet.World} · {fleet.Master} · {fleet.Person} / {fleet.Account}";
             report.Capture(group,label,()=>FleetPlanDetails(view,fleet,crew,now,recent.LastOrDefault(r=>r.Company==fleet.Id)));
+            if(crew.Any(s=>s.SavedTraining)){
+                yield return null;
+                string savedSection=label+" · Saved rewards and EXP refits";
+                try{
+                    tables??=CaptureRankTables();
+                    var preview=new RankPreview{RecordedStock=[]};
+                    if(rankPreview.Company==fleet.Id && rankPreview.Pairing==config.PairingKey)
+                        preview.Selected=rankPreview.Selected;
+                    var input=CaptureRanks(view,fleet.Id,crew,null,now,out string source,tables,preview);
+                    var names=crew.Select(s=>s.Row.Name).ToArray();
+                    report.Forecast(group,savedSection,()=>SavedRefitForecast(input,names,preview,source));
+                }catch(Exception ex){
+                    report.Add(group,savedSection,new(new{unavailable=ex.GetType().Name},[],
+                        ["Check the saved routes, reward data and stock observations."]));
+                }
+            }
             // The fitted-only comparison below requires an active exchange. The
             // schedule also covers startup FCs whose gil kits are still in bags.
             if(crew.Length==4 && Handoff(fleet.Id) is {Weekly:true} weekly){

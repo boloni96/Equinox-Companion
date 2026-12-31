@@ -22,6 +22,9 @@ public sealed partial class Plugin
         public uint ChestSpares;
         public ChestStack[]? Available;
         public DateTimeOffset? ConfirmedAt;
+        public A.Stock? TrainingBags;
+        public int[]? TrainingChest;
+        public bool TrainingVerified;
         public string Key="";
         public A.Request? Request;
         public Task<A.Result>? Search;
@@ -32,7 +35,7 @@ public sealed partial class Plugin
         public readonly string Stamp=stamp;
         public readonly A.Request[] Requests=requests;
         public readonly int Home=home;
-        public string Label=>Requests[0].Custom!=null?"Custom plan":"2+2";
+        public string Label=>Stamp.StartsWith(CustomStampPrefix,StringComparison.Ordinal)?"Saved voyages":"2+2";
         public Task<ushort[]>? Shopping;
         public readonly A.PickupDemand Demand=new();
         public readonly HashSet<(uint Page,int Slot)> Reserved=[];
@@ -118,6 +121,41 @@ public sealed partial class Plugin
         var counts=SubmarineJobSpares.Remaining(remaining.Where(s=>!loans.Any(l=>l.Item==s.Item &&
             l.Page==s.Container && l.Slot==s.Slot)),fleetPartItems.Value,bags,Verified);
         return bags with{ConfirmedSpareStock=counts};
+    }
+
+    // A saved page can increase a reservation, but cannot release a duplicate
+    // from bags. Match all available copies to the live visit after withdrawals.
+    private A.Stock? SavedFarmStock(FleetRun run,A.Stock bags,DateTimeOffset now,out bool verified)
+    {
+        verified=false;
+        if(!config.RestockSubmarinesFromChest || KnownUpgradeParts(run,now) is not {} pages)return null;
+        var stock=Visits.Available(pages,bags,bags.Room,false,0);
+        if(run.Jobs.Available is not {} left || run.Jobs.ConfirmedAt is not {} at ||
+            now<at || now-at>TimeSpan.FromMinutes(5) || run.Owner!=Player.ContentId ||
+            CurrentSharedCharacter() is not {} member || member.FcId!=run.Fc ||
+            DisplayFleetAccess(member).ChestMask is not int mask)return stock;
+        var counts=new int[41];
+        var seen=new HashSet<(uint,int)>();
+        foreach(var s in left){
+            if(!SubmarinePartCopies.Single(s) || s.Container is <20000 or >20004 ||
+                !fleetPartItems.Value.TryGetValue(s.Item,out var id) || !seen.Add((s.Container,s.Slot)))continue;
+            int bit=1<<(int)(s.Container-20000);
+            if((mask&pages.Mask&bit)==0 || config.FleetChestPages.GetValueOrDefault($"fc:{run.Fc}:{s.Container}")
+                is not {Parts:not null,PartsPending:null})continue;
+            counts[id]++;
+        }
+        verified=counts.SequenceEqual(stock.Chest);
+        return stock;
+    }
+
+    private bool SavedTrainingCurrent(FleetRun run,DateTimeOffset now)
+    {
+        if(run.Jobs.TrainingBags is not {} before)return false;
+        var bags=JobBagStock(run.Jobs.ChestSpares);
+        if(!bags.SameBags(before))return false;
+        var check=SavedFarmStock(run,bags,now,out bool verified);
+        return (!run.Jobs.TrainingVerified || verified) &&
+            (check?.Chest??[]).SequenceEqual(run.Jobs.TrainingChest??[]);
     }
 
     private A.Stock JobInventory(string fc,ulong owner,Func<ushort,int> quantity,uint extraLocal,ShiftSub[]? preview=null)
@@ -221,11 +259,11 @@ public sealed partial class Plugin
     {
         var jobs=run.Jobs;
         bool custom=weekly==null;
-        string label=custom?"Custom plan":"2+2";
+        string label=custom?"Saved voyages":"2+2";
         var settings=weekly.GetValueOrDefault();
         long utc=now.ToUnixTimeSeconds();
         if(jobs.Search is {IsCompleted:false} || jobs.Preview is {Work.IsCompleted:false}){
-            fleetMessage=custom?"Custom plan · Comparing loot and voyage time":"2+2 · Comparing gil/day and EXP/day";return true;
+            fleetMessage=custom?"Saved voyages · Comparing rewards and EXP/day":"2+2 · Comparing gil/day and EXP/day";return true;
         }
         var stock=JobBagStock(jobs.ChestSpares);
         int room=FrameBags().Count(r=>r.Item==0);
@@ -233,9 +271,10 @@ public sealed partial class Plugin
         if(jobs.Search==null || jobs.Key!=key || jobs.Request==null || !stock.SameBags(jobs.Request.Items)){
             var pairs=capture(stock);
             if(custom)foreach(var s in crew)
-                if((home&(1<<s.Boat.Slot))!=0 && !P.Leveling(s.Boat.Mode) && !pairs.Any(q=>q.Level.Slot==s.Boat.Slot)){
+                if((home&(1<<s.Boat.Slot))!=0 && !pairs.Any(q=>q.Level.Slot==s.Boat.Slot) &&
+                    (!P.Leveling(s.Boat.Mode) || SavedLevelOrder(run.Fc,s,crew))){
                     run.UpgradeChecked.Add(s.Name);
-                    LogVoyage(s.Name,"Custom plan · Missing rank or loot data. Keeping fitted parts.");
+                    LogVoyage(s.Name,"Saved voyages · Check rank, pinned builds or loot data. Keeping fitted parts.");
                 }
             if(pairs.Length==0)return false;
             if(!jobs.Scanned && config.RestockSubmarinesFromChest){
@@ -280,14 +319,20 @@ public sealed partial class Plugin
             var offers=config.RestockSubmarinesFromChest && jobs.Available!=null?JobSpareOffers(jobs.Available,stock):null;
             request=request with{Home=home,Items=stock with{Spares=offers,Room=room}};
             A.Stock? survey=null;
-            if(request.GilPriority!=0 && config.RestockSubmarinesFromChest &&
+            bool verified=false;
+            if(custom && request.Custom==null){
+                survey=SavedFarmStock(run,request.Items,now,out verified);
+                jobs.TrainingBags=request.Items;
+                jobs.TrainingChest=survey?.Chest;
+                jobs.TrainingVerified=verified;
+            }else if(request.GilPriority!=0 && config.RestockSubmarinesFromChest &&
                 KnownUpgradeParts(run,now) is {Empty:false} records){
                 uint held=0;
                 for(ushort id=1;id<=20;id++)if(WeeklyHeld(id)>0)held|=SubmarineJobSpares.Flag(id);
                 survey=Visits.Available(records,stock,room,request.SoloOrder==null,held);
             }
             jobs.Key=key;jobs.Request=request;jobs.Search=Task.Run(()=>custom?
-                A.CustomDeparture(request,request.Partners,home).Result:A.Departure(request,survey));
+                A.SavedDeparture(request,request.Partners,home,survey,verified).Result:A.Departure(request,survey));
             fleetMessage=label+" · Comparing available builds";return true;
         }
         var query=jobs.Request!;
@@ -359,7 +404,9 @@ public sealed partial class Plugin
         if(change.Replacements is {} swaps)
             foreach(var id in swaps.Values)inventory.TryAdd(id,WeeklyHeld(id));
         if(inventory.Keys.Any(id=>WeeklyItem(id)==0))return true;
-        if(custom)LogVoyage(a.Name,$"{query.SoloOrder} · {P.Code(a.Parts)} → {P.Code(change.Level.Parts)} · {result.Note}");
+        if(custom && query.Custom==null)
+            LogVoyage(a.Name,"Saved voyage · farming parts reserved · "+JobSummary(change.BeforeLevel,change.Level,false));
+        else if(custom)LogVoyage(a.Name,$"{query.SoloOrder} · {P.Code(a.Parts)} → {P.Code(change.Level.Parts)} · {result.Note}");
         else{
             if(homeA && (!solo || query.SoloGil))LogVoyage(a.Name,"2+2 · "+JobSummary(change.BeforeGil,change.Gil,true));
             if(homeB && (!solo || !query.SoloGil))LogVoyage(b.Name,"2+2 · "+JobSummary(change.BeforeLevel,change.Level,false));

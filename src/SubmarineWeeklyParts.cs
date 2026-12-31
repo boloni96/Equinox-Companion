@@ -366,10 +366,7 @@ public sealed partial class Plugin
             Stop("The next required component is unavailable.");return;
         }
         if(plan.JobStamp is {} stamp && index==0 && (!SameJobs(run.Fc,stamp) ||
-            stamp.StartsWith(CustomStampPrefix,StringComparison.Ordinal) &&
-                (!CustomOrder(run.Fc,a) || !AvailableRoute(ResolveVoyagePlan(a.Boat.Mode),a.Boat.Rank) ||
-                    b!=null && (WorkshopTarget(run.Fc,b.Boat)!=null || !P.Leveling(b.Boat.Mode) &&
-                        (!CustomOrder(run.Fc,b) || !AvailableRoute(ResolveVoyagePlan(b.Boat.Mode),b.Boat.Rank)))))){
+            stamp.StartsWith(CustomStampPrefix,StringComparison.Ordinal) && !SavedFitCurrent(run.Fc,a,b,crew))){
             if(config.PendingVoyageExchanges.Remove(run.Fc))SaveConfiguration();
             run.ProposedExchange=null;
             Stop("Automatic plan changed. Recheck rank, build and voyage settings.");return;
@@ -416,7 +413,9 @@ public sealed partial class Plugin
         if(!run.ExchangePicker && picker==null){
             RequestVesselPart(panel,move.Part);run.ExchangePicker=true;fleetNext=now.AddSeconds(1);
         }else if(run.ExchangePicker && picker!=null){
-            if(index==0 && plan.JobStamp!=null && !SubmarineJobSpares.CanStart(JobBagStock(run.Jobs.ChestSpares),plan)){
+            if(index==0 && plan.JobStamp!=null &&
+                (custom && P.Leveling(a.Boat.Mode) && !SavedTrainingCurrent(run,now) ||
+                !SubmarineJobSpares.CanStart(JobBagStock(run.Jobs.ChestSpares),plan))){
                 if(config.PendingVoyageExchanges.Remove(run.Fc))SaveConfiguration();
                 run.ProposedExchange=null;
                 Stop("Spare or committed stock changed. Recheck the automatic build.");return;

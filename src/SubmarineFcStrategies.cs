@@ -364,7 +364,7 @@ public sealed partial class Plugin
                     bool savedPlan=settings==null && boat.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal);
                     bool check=readiness?.Action==true || row?.Problem.Length>0 || sub.Effective==Policy.Best;
                     if(!Policy.Enabled(boat))ImGui.TextDisabled("Off");
-                    else if(row is {CustomFit:true}){
+                    else if(row is {SavedFit:true}){
                         var refit=row.Fits.FirstOrDefault();
                         string wait=row.FirstWaitFor>=0?$"#{row.FirstWaitFor+1} → ":"";
                         string build=refit!=null?Policy.Code(refit.After):check?"Check":rankPreview.Verified?"Keep":"Check stock";
@@ -382,8 +382,10 @@ public sealed partial class Plugin
                         ImGui.BeginTooltip();
                         ImGui.TextUnformatted("Saved order · "+boat.Mode);
                         if(readiness is {} stepInfo)ImGui.TextUnformatted(stepInfo.Text);
-                        if(row is {CustomFit:true}){
+                        if(row is {SavedFit:true}){
                             ImGui.TextUnformatted(rankPreview.Source);
+                            if(row.SavedTraining)
+                                ImGui.TextUnformatted("EXP/day · loose parts remaining after saved loot and gil builds.");
                             if(!rankPreview.Verified)ImGui.TextUnformatted("Incomplete stock or access records. Dispatch checks live inventory.");
                             if(row.FirstWaitFor>=0)ImGui.TextUnformatted($"Wait for #{row.FirstWaitFor+1} · {RankDuration(row.Waiting)}");
                             if(row.Fits.FirstOrDefault() is {} change){
@@ -391,6 +393,8 @@ public sealed partial class Plugin
                                 if(change.Partner>=0)ImGui.TextUnformatted($"Swap with #{change.Partner+1} "+
                                     crew.FirstOrDefault(c=>c.Boat.Slot==change.Partner)?.Row.Name);
                                 if(row.Initial.Loot!=null)ImGui.TextUnformatted(change.Selected.Route);
+                                else if(row.SavedTraining)ImGui.TextUnformatted(
+                                    $"{change.Original.Daily:N0} → {change.Selected.Daily:N0} base EXP/day");
                                 ImGui.TextUnformatted(MoveList(change.Moves));
                                 if(change.Taken.Length>0)ImGui.TextUnformatted("FC chest · "+string.Join(", ",change.Taken.Select(FitPart)));
                             }else if(row.Reason.Length>0)ImGui.TextUnformatted(row.Reason);

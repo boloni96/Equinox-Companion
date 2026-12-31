@@ -100,7 +100,8 @@ internal static class SubmarineMilestones
         internal int Trips,Leveling,Unlocking,Farming,Other,Discoveries;
         internal long Waiting,Incoming;
         internal string Problem="",Reason="";
-        internal bool CustomFit;
+        internal bool CustomFit,SavedTraining;
+        internal bool SavedFit=>CustomFit || SavedTraining;
         internal Transfer? Alternative;
         internal Trip? First;
         internal ushort[] FirstParts=[];
@@ -146,6 +147,11 @@ internal static class SubmarineMilestones
         var strategy=data.Strategy;
         var stock=data.Stock;
         bool custom=schedule==null && strategy==null && stock!=null && data.Crew.Any(e=>e.Loot!=null);
+        // A saved EXP order may use leftovers only in a fleet with a saved
+        // reward job. Keep independent training out of weekly and income runs.
+        bool training=custom && stock is {Loose:true} &&
+            data.Crew.Any(e=>P.Enabled(e.Boat) && e.Loot!=null) &&
+            data.Crew.Any(e=>P.Leveling(e.Boat.Mode) && e.FixedAt==0 && e.Boat.Rank<cap);
         var holders=data.Holders.Select(h=>h with{Available=h.Available.ToArray()}).ToArray();
         long firstWeek=strategy?.WeekIndex(data.Now)??0;
         long fitThrough=firstWeek+1;
@@ -248,11 +254,26 @@ internal static class SubmarineMilestones
         }
         P.Boat[] Fleet()=>ships.Select(s=>s.Boat).ToArray();
         long horizon=schedule!=null?schedule.Until-1:previewUntil is {} end?end-1:data.Now+5L*365*86400;
-        A.Request? SavedRequest(Ship s,A.Stock inventory)
+        A.Request? SavedRequest(Ship s,A.Stock inventory,bool reserve=false)
         {
             var entry=s.Result.Initial;
-            if(!Enabled(s) || s.Checked>=0 || s.Result.First!=null || s.Time>horizon || entry.FixedAt!=0)return null;
+            if(!Enabled(s) || entry.FixedAt!=0 ||
+                !reserve && (s.Checked>=0 || s.Result.First!=null || s.Time>horizon))return null;
             var vessel=s.Vessel(data.Levels);
+            if(reserve){
+                // A deployment beyond the preview horizon, or one already
+                // launched in this simulation, still owns its next reward fit.
+                if(entry.Return<0 || vessel.Rank.Rank!=s.Boat.Rank)return null;
+                if(s.Boat.Mode is P.Best or P.OJ){
+                    var chart=Chart(0);
+                    if(!chart.Routes.Any(r=>r.Pay.Route=="OJ" && r.Limits.Length==5 &&
+                        r.Points.Length is >=1 and <=5 && r.Points.All(id=>known.Contains((int)id) &&
+                            all.TryGetValue(id,out var site) && site.Rank<=s.Boat.Rank)))return null;
+                    return new(chart,vessel,vessel,inventory,s.Boat.Mode==P.Best,false){SoloOrder=s.Boat.Mode};
+                }
+                if(entry.Loot==null || entry.Loot.Any(g=>g.Limits.Length!=5 ||
+                    g.Tiers.Any(t=>t is <1 or >3)))return null;
+            }
             if(entry.Loot is not {} goals){
                 if(!P.Leveling(s.Boat.Mode))return null;
                 bool seek=s.Boat.Mode=="Level up + unlock";
@@ -282,7 +303,7 @@ internal static class SubmarineMilestones
                     !ships.Any(w=>w!=s && w.Result.First==null && w.Result.FirstWaitFor==p.Boat.Slot))
                     .Select(p=>SavedRequest(p,stock)).OfType<A.Request>().ToArray();
                 int home=ships.Where(p=>p.Time==when).Aggregate(0,(mask,p)=>mask|(1<<p.Boat.Slot));
-                var (result,wait)=A.CustomDeparture(request,peers,home);
+                var (result,wait)=A.SavedDeparture(request,peers,home);
                 if(wait>=0 && At(wait).Time>when){
                     row.FirstWaitFor=wait;
                     row.Waiting+=At(wait).Time-when;
@@ -317,6 +338,54 @@ internal static class SubmarineMilestones
                         donor.Result.Alternative=CompareHolders(preview,new(change.Gil,change.Gil,null,""),holders,token);
                     }
                 }
+            }
+        }
+        // Saved reward exchanges get first use of arrivals and of the stock
+        // ledger. An EXP boat can only take an independent fit after reserving
+        // remaining reward jobs, including donors and boats still at sea.
+        bool PendingTraining(Ship s)=>training && s.Checked<0 && s.Result.First==null &&
+            s.Result.Initial.FixedAt==0 && s.Boat.Rank<cap && P.Leveling(s.Boat.Mode);
+        void SavedTrainingFits(long when)
+        {
+            if(stock==null)return;
+            foreach(var s in ships.Where(s=>s.Time==when && PendingTraining(s)).OrderBy(s=>s.Boat.Slot)){
+                token.ThrowIfCancellationRequested();
+                if(SavedRequest(s,stock) is not {} request ||
+                    ships.Any(w=>w.Result.First==null && w.Result.FirstWaitFor==s.Boat.Slot))continue;
+                var row=s.Result;
+                s.Checked=0;
+                row.SavedTraining=true;
+                var peers=new List<A.Request>();
+                bool complete=true;
+                foreach(var other in ships){
+                    if(other==s || !P.Enabled(other.Boat))continue;
+                    bool customJob=other.Result.Initial.Loot!=null ||
+                        other.Boat.Mode.StartsWith("Plan · ",StringComparison.Ordinal);
+                    bool gilJob=other.Boat.Rank>=P.Start && (other.Boat.Mode is P.Best or P.OJ);
+                    if(!customJob && !gilJob)continue;
+                    if(SavedRequest(other,stock,reserve:true) is not {} peer){complete=false;break;}
+                    peers.Add(peer);
+                }
+                if(!complete || !peers.Any(p=>p.Custom!=null)){
+                    row.Reason="Keep fitted parts · verify saved reward routes and pinned builds.";
+                    continue;
+                }
+                int home=ships.Where(p=>p.Time==when).Aggregate(0,(mask,p)=>mask|(1<<p.Boat.Slot));
+                // Replacement spares must still be compatible across the FC.
+                if(stock.LocalSpares!=0)
+                    request=request with{Fleet=ships.Where(Enabled).Select(p=>p.Vessel(data.Levels)).ToArray()};
+                var (result,wait)=A.SavedDeparture(request,peers.ToArray(),home);
+                row.Reason=result.Note;
+                if(result.Pick is not {} change)continue;
+                if(wait>=0 || result.PartnerSlot>=0 || change.Linked || change.Moves.Any(m=>m.Slot!=s.Boat.Slot) ||
+                    !Apply(stock,change,change.Moves,out var updated,out var take,saved:true)){
+                    row.Reason="Keep fitted parts · recheck independent EXP stock.";
+                    continue;
+                }
+                stock=updated;
+                row.Fits.Add(new(when,false,-1,s.Parts,change.Level.Parts,change.Moves,take,
+                    change.Replacements,change.BeforeLevel,change.Level,false));
+                s.Parts=change.Level.Parts;
             }
         }
         for(int cycle=0;cycle<16000 && ships.Length>0;cycle++){
@@ -393,8 +462,9 @@ internal static class SubmarineMilestones
             }
             if(custom && slots){
                 SavedFits(when);
+                if(training)SavedTrainingFits(when);
                 custom=ships.Any(s=>s.Time>when && s.Time<=horizon && s.Checked<0 &&
-                    s.Result.Initial.Loot!=null && s.Result.First==null);
+                    s.Result.First==null && (s.Result.Initial.Loot!=null || PendingTraining(s)));
             }
             var rotation=P.PlanFleet(Fleet(),strategy,cap,when);
             foreach(var s in ships.Where(s=>s.Time==when)){

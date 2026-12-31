@@ -26,6 +26,8 @@ public sealed partial class Plugin
 
     private string AutoFitStatus(RosterSub sub)
     {
+        if(sub.SavedTraining)return !config.AutoFitSubmarineUpgrades?"EXP refit off":
+            "Auto · EXP/day after saved rewards and gil · "+(config.RestockSubmarinesFromChest?"bags + FC chest":"bags only");
         if(sub.Boat.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal) &&
             sub.Rotation?.Active!=true && WorkshopTarget(sub.Row.Fc,sub.Boat)==null)
             return !config.AutoFitSubmarineUpgrades?"Custom plan · Auto-fit off":
@@ -57,6 +59,10 @@ public sealed partial class Plugin
     {
         var b=sub.Boat;
         var assigned=WorkshopTarget(fc,b);
+        // R77 does not turn a saved leveling order in a mixed fleet into
+        // an automatic gil-kit request. The independent EXP pass owns it.
+        if(assigned==null && P.Leveling(b.Mode) && Handoff(fc)==null &&
+            SavedLevelOrder(fc,sub,WorkshopShift(fc)))return null;
         bool leveling=false;
         if(assigned is not {Once:true} && LevelPreference(fc) is {} pref && Handoff(fc) is {} weekly){
             var crew=WorkshopShift(fc);
@@ -133,9 +139,11 @@ public sealed partial class Plugin
     private bool RecheckUpgrade(FleetRun run)
     {
         if(!config.AutoFitSubmarineUpgrades || run.UpgradeChecked.Contains(run.Vessel))return false;
-        var sub=WorkshopShift(run.Fc).FirstOrDefault(s=>s.Name==run.Vessel && s.Boat.Slot==run.VesselSlot);
+        var crew=WorkshopShift(run.Fc);
+        var sub=crew.FirstOrDefault(s=>s.Name==run.Vessel && s.Boat.Slot==run.VesselSlot);
         return sub!=null && (NeededUpgrade(run.Fc,sub)!=null ||
-            OwnFleetWorkshop() && IsVoyagePanel(Targets.Target) && CurrentSharedCharacter()?.FcId==run.Fc && CustomOrder(run.Fc,sub));
+            OwnFleetWorkshop() && IsVoyagePanel(Targets.Target) && CurrentSharedCharacter()?.FcId==run.Fc &&
+            (CustomOrder(run.Fc,sub) || run.Only==null && SavedLevelOrder(run.Fc,sub,crew)));
     }
 
     // Called only from the live submersible list, after interrupted operations

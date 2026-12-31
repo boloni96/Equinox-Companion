@@ -37,7 +37,8 @@ internal static partial class SubmarineJobOptimizer
             Bags.SequenceEqual(other.Bags) && (Owed??[]).SequenceEqual(other.Owed??[]) &&
             (LocalDue??[]).SequenceEqual(other.LocalDue??[]) && (HardDue??[]).SequenceEqual(other.HardDue??[]) &&
             (ConfirmedSpareStock??[]).SequenceEqual(other.ConfirmedSpareStock??[]);
-        // Earmarked stock can still be borrowed as a temporary swap piece.
+        // Weekly gil claims or higher-priority saved farming claims. These
+        // copies may only serve as temporary swap pieces.
         internal int[]? HeldForGil {get;init;}
         internal int Free(ushort id)=>Loose?Math.Max(0,Bags[id]+Chest[id]-(HeldForGil?[id]??0)):0;
     }
@@ -538,6 +539,7 @@ internal static partial class SubmarineJobOptimizer
     {
         internal readonly List<ushort> Fitting=[];
         internal int LoanSpace;
+        internal bool VerifyReservedCopy;
     }
     internal static ushort[] Shopping(Request[] pairs,int home,Stock supply,PickupDemand? need=null)
     {
@@ -551,11 +553,12 @@ internal static partial class SubmarineJobOptimizer
             var q=current with{Items=stock,Home=home};
             if(q.GilPriority!=0 && allocated.Count!=0)
                 q=q with{Fleet=q.Fleet.Select(v=>allocated.TryGetValue(v.Slot,out var parts)?v with{Parts=parts}:v).ToArray()};
-            if(q.Custom!=null && allocated.ContainsKey(q.Level.Slot))continue;
-            var comparison=q.Custom==null?Find(q):
-                CustomDeparture(q,q.Partners.Where(p=>!allocated.ContainsKey(p.Level.Slot)).ToArray(),home).Result;
+            bool saved=q.Custom!=null || q.Partners.Any(p=>p.Custom!=null);
+            if(saved && allocated.ContainsKey(q.Level.Slot))continue;
+            var comparison=!saved?Find(q):
+                SavedDeparture(q,q.Partners.Where(p=>!allocated.ContainsKey(p.Level.Slot)).ToArray(),home,demand:need).Result;
             if(comparison.Pick is not {} pick || pick.Linked && (!first || !second))continue;
-            if(q.Custom!=null)foreach(var m in pick.Moves)allocated[m.Slot]=[];
+            if(saved)foreach(var m in pick.Moves)allocated[m.Slot]=[];
             if(q.GilPriority!=0){
                 if(first)allocated[q.Gil.Slot]=pick.Gil.Parts;
                 if(second)allocated[q.Level.Slot]=pick.Level.Parts;

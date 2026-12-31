@@ -1,4 +1,5 @@
 using B=EquinoxCompanion.SubmarineBuildSearch;
+using P=EquinoxCompanion.SubmarineProgression;
 using X=EquinoxCompanion.SubmarineExchange;
 
 namespace EquinoxCompanion;
@@ -129,6 +130,86 @@ internal static partial class SubmarineJobOptimizer
         int delta=quality.CompareTo(LootQuality(fitted,goals));
         return delta>0 || delta==0 && next.Seconds*101L<current.Seconds*100L &&
             (goals.Any(g=>g.Tiers.Length!=0)?quality.Targets>0:quality.Stops>0);
+    }
+
+    // Saved fleets have no weekly farmer mask. A leveler can return first.
+    // Evaluate other jobs with their own ranks, sectors and selected rewards,
+    // using the same choices as their actual departure. Only claim loose
+    // upgrades. Installed parts on the other vessels never enter the pool.
+    private static int[]? SavedClaims(Stock stock,Request[] peers)
+    {
+        var held=stock.HeldForGil?.ToArray()??new int[41];
+        var inventory=stock with{HeldForGil=held,Room=Math.Max(4,stock.Room)};
+        var jobs=peers.Where(p=>p.Custom!=null).DistinctBy(p=>p.Level.Slot).ToList();
+        while(jobs.Count>0){
+            // A faster trip for one boat cannot take the last copy that opens
+            // a target pool or an extra haul for another. Recompute after each
+            // claim so a second job can select its best remaining alternative.
+            (int,int,int,int,int,int,int) best=default;
+            Request? winner=null;
+            Change? choice=null;
+            foreach(var job in jobs){
+                if(job.Level.Fixed || job.Level.Slot!=job.Gil.Slot || !X.Valid(job.Level.Parts))return null;
+                var result=Find(job with{Items=inventory});
+                if(result.Pick is not {} fit){
+                    if(result.Level.Seconds==0)return null;
+                    continue;
+                }
+                var goals=job.Custom!;
+                var after=LootQuality(Stats(job.Data,job.Level.Rank,fit.Level.Parts)!,goals);
+                (int Targets,int Hauls,int Stops,int Normal,int Bonus) before=fit.BeforeLevel.Seconds==0?default:
+                    LootQuality(Stats(job.Data,job.Level.Rank,fit.BeforeLevel.Parts)!,goals);
+                var gain=(after.Targets-before.Targets,after.Hauls-before.Hauls,
+                    after.Stops-before.Stops,after.Normal-before.Normal,after.Bonus-before.Bonus,
+                    fit.BeforeLevel.Seconds==0?1:0,fit.BeforeLevel.Seconds-fit.Level.Seconds);
+                if(winner==null || gain.CompareTo(best)>0){
+                    best=gain;winner=job;choice=fit;
+                }
+            }
+            if(winner==null)break;
+            foreach(var move in choice!.Moves)held[move.To]++;
+            jobs.Remove(winner);
+        }
+        foreach(var job in peers.Where(p=>p.SoloGil && p.Level.Rank.Rank>=P.Start)
+            .DistinctBy(p=>p.Level.Slot)){
+            if(job.Level.Fixed || job.Level.Slot!=job.Gil.Slot || !X.Valid(job.Level.Parts))return null;
+            if(!job.Data.Routes.Any(r=>r.Pay.Route=="OJ" && r.Limits.Length==5 &&
+                r.Points.Length is >=1 and <=5 &&
+                r.Points.All(id=>job.Data.Sites.Any(s=>s.Id==id && s.Rank<=job.Level.Rank.Rank))))return null;
+            var gil=Find(job with{Items=inventory,GilPriority=1<<job.Level.Slot});
+            if(gil.Pick is {} fit)foreach(var move in fit.Moves)held[move.To]++;
+        }
+        return held;
+    }
+
+    // Custom subjects retain their existing loot-first swap policy. Independent
+    // EXP fits have no donor and must never create a wait or borrow a build.
+    internal static (Result Result,int WaitSlot) SavedDeparture(Request subject,Request[] peers,int home,
+        Stock? survey=null,bool verified=false,PickupDemand? demand=null)
+    {
+        if(subject.Custom!=null)return CustomDeparture(subject,peers,home);
+        if(subject.SoloOrder==null || !P.Leveling(subject.SoloOrder) ||
+            subject.Level.Slot!=subject.Gil.Slot)return (Find(subject),-1);
+        var items=subject.Items;
+        var held=SavedClaims(survey??items,peers);
+        if(survey!=null && held!=null){
+            // Saved counts can protect a bag component in a combination with
+            // chest gear. Only a completed live visit can release a duplicate.
+            var local=verified?held:SavedClaims(items,peers);
+            if(local==null)held=null;
+            else for(int id=1;id<=40;id++)held[id]=verified?
+                Math.Max(0,held[id]-survey.Chest[id]):Math.Max(held[id],local[id]);
+        }
+        if(held==null){
+            var check=new Score(subject.Level.Parts,"",0,0);
+            return(new(check,check,null,"Keep equipped · check saved farming routes and loot data."),-1);
+        }
+        var result=Find(subject with{Items=items with{HeldForGil=held},Home=home,
+            ProtectStarterKits=false,GilPriority=0});
+        if(demand!=null && result.Pick is {} change && change.Moves.Any(m=>
+            items.Bags[m.To]>0 && held[m.To]>=items.Bags[m.To] && items.Chest[m.To]>0))
+            demand.VerifyReservedCopy=true;
+        return(result,-1);
     }
 
     // The first comparison includes every accessible loose copy. Only a strict

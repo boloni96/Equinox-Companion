@@ -18,6 +18,22 @@ public sealed partial class Plugin
         sub.Boat.Registration!=0 && sub.Boat.Rank>0 && X.Valid(sub.Parts) &&
         WorkshopTarget(fc,sub.Boat)==null && LiveHandoff(fc,sub.Name,sub.Boat.Mode)==sub.Boat.Mode;
 
+    private static bool SavedFarmer(P.Boat b)=>b.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal) ||
+        b.Rank>=P.Start && b.Mode is P.Best or P.OJ;
+
+    private bool SavedLevelOrder(string fc,ShiftSub sub,ShiftSub[] crew)=>
+        P.Leveling(sub.Boat.Mode) && sub.Boat.Registration!=0 && sub.Boat.Rank>0 &&
+        sub.Boat.Rank<CurrentSubCap() && X.Valid(sub.Parts) && WorkshopTarget(fc,sub.Boat)==null &&
+        Handoff(fc)==null && crew.Any(s=>s.Boat.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal));
+
+    private bool SavedFitCurrent(string fc,ShiftSub a,ShiftSub? b,ShiftSub[] crew)
+    {
+        if(P.Leveling(a.Boat.Mode))return b==null && SavedLevelOrder(fc,a,crew);
+        bool Valid(ShiftSub boat)=>CustomOrder(fc,boat) &&
+            AvailableRoute(ResolveVoyagePlan(boat.Boat.Mode),boat.Boat.Rank);
+        return Valid(a) && (b==null || WorkshopTarget(fc,b.Boat)==null && (P.Leveling(b.Boat.Mode) || Valid(b)));
+    }
+
     private Dictionary<uint,uint> CustomTargets(string mode)=>
         config.VoyagePlanLootTargets.GetValueOrDefault(TargetKey(mode[CustomPlanPrefix.Length..]))??[];
 
@@ -42,10 +58,15 @@ public sealed partial class Plugin
         var ranks=DataManager.GetExcelSheet<SubmarineRank>();
         var sectors=DataManager.GetExcelSheet<SubmarineExploration>();
         var requests=new List<A.Request>();
-        var training=new Dictionary<int,string>();
-        foreach(var s in crew.Where(s=>(candidates&(1<<s.Boat.Slot))!=0).OrderBy(s=>s.Return)){
+        var orders=new Dictionary<int,string>();
+        bool training=share && crew.Any(s=>(home&(1<<s.Boat.Slot))!=0 && SavedLevelOrder(run.Fc,s,crew));
+        // Include ships at sea and those already serviced as reservation
+        // inputs only. Neither group becomes a new exchange candidate.
+        foreach(var s in crew.Where(s=>(candidates&(1<<s.Boat.Slot))!=0 ||
+            training && SavedFarmer(s.Boat)).OrderBy(s=>s.Return)){
             var b=s.Boat;
-            if(P.Leveling(b.Mode)){training[b.Slot]=b.Mode;continue;}
+            if(s.Return<0 || b.Registration==0 || b.Rank<=0 || !X.Valid(s.Parts) || WorkshopTarget(run.Fc,b)!=null)continue;
+            if(P.Leveling(b.Mode) || b.Mode is P.Best or P.OJ){orders[b.Slot]=b.Mode;continue;}
             var points=ResolveVoyagePlan(b.Mode);
             if(points.Length is <1 or >5 || !AvailableRoute(points,b.Rank))continue;
             var targets=CustomTargets(b.Mode);
@@ -63,16 +84,25 @@ public sealed partial class Plugin
                 new(p.X,p.Y,p.Z),p.SurveyDistance,p.SurveyDurationmin,p.RankReq,p.StartingPoint?0:p.ExpReward)).ToArray();
             requests.Add(new(new(defs,sites,[]),vessel,vessel,stock,false,false){SoloOrder=b.Mode,Custom=goals});
         }
-        if(training.Count>0){
-            var slots=training.Keys.Select(slot=>(slot,slot)).ToArray();
-            requests.AddRange(DispatchJobs(run,crew.Where(s=>training.ContainsKey(s.Boat.Slot)).ToArray(),
-                default,new P.Shift(0,slots){SoloOrders=training},stock));
+        if(orders.Count>0){
+            var slots=orders.Keys.Select(slot=>(slot,slot)).ToArray();
+            requests.AddRange(DispatchJobs(run,crew.Where(s=>orders.ContainsKey(s.Boat.Slot)).ToArray(),
+                default,new P.Shift(0,slots){SoloOrders=orders},stock));
         }
         bool Rechecking(A.Request q)=>run.Jobs.Recheck.Contains(crew.First(s=>s.Boat.Slot==q.Level.Slot).Name);
-        return requests.Where(q=>q.Custom!=null && (home&(1<<q.Level.Slot))!=0)
+        bool Candidate(A.Request q)=>(candidates&(1<<q.Level.Slot))!=0;
+        var primary=requests.Where(q=>Candidate(q) && q.Custom!=null && (home&(1<<q.Level.Slot))!=0)
             .OrderByDescending(Rechecking)
-            .Select(q=>q with{Partners=share?requests.Where(p=>p!=q &&
-                (!Rechecking(q) || (home&(1<<p.Level.Slot))!=0)).ToArray():[]}).ToArray();
+            .Select(q=>q with{Partners=share?requests.Where(p=>p!=q && Candidate(p) && !p.SoloGil &&
+                (!Rechecking(q) || (home&(1<<p.Level.Slot))!=0)).ToArray():[]}).ToList();
+        if(!training)return primary.ToArray();
+        var farms=requests.Where(r=>r.Custom!=null || r.SoloGil).ToArray();
+        if(farms.Length!=crew.Count(s=>SavedFarmer(s.Boat)))return primary.ToArray();
+        var vessels=requests.Select(r=>r.Level).ToArray();
+        foreach(var q in requests.Where(q=>q.Custom==null && !q.SoloGil && Candidate(q) &&
+            (home&(1<<q.Level.Slot))!=0 && q.Level.Rank.Rank<CurrentSubCap()))
+            primary.Add(q with{Partners=farms,Fleet=vessels,ProtectStarterKits=false});
+        return primary.ToArray();
     }
 
     private bool PrepareCustomParts(FleetRun run,DateTimeOffset now,IReadOnlyList<string> choices,Action<FleetStep,string> step)
@@ -108,12 +138,14 @@ public sealed partial class Plugin
         foreach(var s in crew){
             if(run.Only!=null && run.Only!=s.Name || s.Return<0 || s.Return>utc ||
                 run.Attempted.Contains(s.Name) || run.UpgradeChecked.Contains(s.Name) ||
-                !InFleetRound(run,s.Name,s.Return,now) || !CustomOrder(run.Fc,s) ||
+                !InFleetRound(run,s.Name,s.Return,now) ||
+                !(CustomOrder(run.Fc,s) || share && SavedLevelOrder(run.Fc,s,crew)) ||
                 !choices.Any(c=>V.IsVesselEntry(c,s.Name)))continue;
             if(V.PendingReport(s.Return,utc,run.Collected.Contains(s.Name))){
                 run.WeeklyReports.Add(s.Name);
                 continue;
             }
+            if(P.Leveling(s.Boat.Mode)){home|=1<<s.Boat.Slot;continue;}
             var stops=ResolveVoyagePlan(s.Boat.Mode);
             if(stops.Length is <1 or >5 || !AvailableRoute(stops,s.Boat.Rank)){
                 run.UpgradeChecked.Add(s.Name);

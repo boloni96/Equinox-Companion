@@ -13,6 +13,7 @@ public sealed partial class Plugin
         Policy.Rotation? Rotation=null,string NextWeek="",string AfterExchange="")
     {
         public string Key=>Row.Fc+"/"+Row.Name;
+        public bool SavedTraining {get;init;}
         public string Label=>Row.Name+" · R"+Row.Rank+" · "+Row.Company+" · "+Row.World;
         public bool NeedsUpgrade=>Upgrade.Length>0;
     }
@@ -86,8 +87,11 @@ public sealed partial class Plugin
             var rotation=Policy.PlanFleet(fleet,enabled,CurrentSubCap(),now);
             var next=Policy.NextShift(fleet,rotation,CurrentSubCap(),now);
             var after=Policy.AfterSharing(fleet,next);
+            bool mixed=enabled==null && fleet.Any(b=>b.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal));
             foreach(var s in crew){
                 var b=s.Boat;
+                bool savedTraining=mixed && Policy.Leveling(b.Mode) && b.Rank>0 && b.Rank<CurrentSubCap() &&
+                    WorkshopTarget(fc,b)==null;
                 var role=rotation.Order(b);
                 bool chosen=rotation.Applies(b) && rotation.Farmers.Contains(b.Slot);
                 var nextRole=next.Order(b);
@@ -99,7 +103,8 @@ public sealed partial class Plugin
                 var effective=role==Policy.Best?best:role;
                 string farm=effective==Policy.Best?"BEST · verify access":effective.Replace("Preset · Fight Club · ","");
                 var leveling=training!=null && SubmarineLevelKits.Training(rotation,b,CurrentSubCap());
-                string advice=leveling?LevelKitStatus(training!,s.Parts):s.NeedsUpgrade ? "Upgrade build" :
+                string advice=savedTraining?"EXP after farming reservations":
+                    leveling?LevelKitStatus(training!,s.Parts):s.NeedsUpgrade ? "Upgrade build" :
                     chosen ? farm+(enabled?.Weekly==true ?
                         (b.Rank>=CurrentSubCap()?" · cap":" · weekly") : b.Slot==3 ? " · #4" : " · temporary") :
                     role==Policy.Best?BestOrderLabel(effective) :
@@ -112,7 +117,7 @@ public sealed partial class Plugin
                     effective=="Level up + unlock" ? "Level + unlock" :
                     "Level → R"+CurrentSubCap();
                 list.Add(s with{Advice=advice,SelectedOJ=chosen || role==Policy.Best,Effective=effective,Rotation=rotation,NextWeek=nextRole==Policy.Best?best:nextRole,AfterExchange=afterRole!=nextRole?afterRole:"",
-                    Upgrade=leveling?"":s.Upgrade});
+                    SavedTraining=savedTraining,Upgrade=leveling || savedTraining?"":s.Upgrade});
             }
         }
         return list.OrderByDescending(s=>s.Row.Rank).ThenBy(s=>s.Row.Company).ThenBy(s=>s.Boat.Slot).ToArray();

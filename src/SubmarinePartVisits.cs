@@ -133,7 +133,7 @@ internal static class SubmarinePartVisits
     {
         if(!supply.Chest.Any(n=>n>0))return false;
         var demand=new A.PickupDemand();
-        if(A.Shopping(requests,home,supply,demand).Length>0)return true;
+        if(A.Shopping(requests,home,supply,demand).Length>0 || demand.VerifyReservedCopy)return true;
         // The upgrade may already be in bags, but using it would leave only
         // the spare in the chest. Check that copy before releasing the bag one.
         if(demand.Fitting.GroupBy(id=>id).Any(g=>(supply.LocalSpares&S.Flag(g.Key))!=0 &&
