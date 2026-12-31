@@ -107,6 +107,9 @@ internal static class WorkshopSplitPolicyTests
         Check(wave.Materials.Plan.Steps is [{Crafts:3174}] &&
             Count(WorkshopGatherList.WithBuffer(wave.Materials.Plan,5).Missing,shard)==9999 &&
             Count(wave.Materials.Plan.Missing,shard)==9522,"only one buffered shard load exported out of 120,000");
+        var sharing=Split.Fit(window,dry,crystals,empty,CrystalSpace,other:new Dictionary<uint,uint>{{shard,99}});
+        Check(sharing.Materials.Plan.Steps is [{Crafts:3300}] && Row(sharing.Materials,shard).Required==9900,
+            "leave 99 shard positions for the other enabled order");
         var stocked=Batch.Prepare([new(gear,"Gear",40000,1)],0,new Dictionary<uint,int>{{shard,9999}},[],[],crystals,true);
         var pinned=Split.Fit(window,stocked,crystals,new Dictionary<uint,int>{{shard,9999}},CrystalSpace,3174,5);
         Check(pinned.Materials.Plan.Steps is [{Crafts:3174}] && pinned.Materials.Plan.Missing.Length==0 &&

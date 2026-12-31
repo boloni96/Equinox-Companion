@@ -97,7 +97,7 @@ public sealed partial class Plugin
                     ImGui.TreePop();
                 }
                 if(wave!=null && ImGui.TreeNode("Next load · missing materials with buffer")){
-                    var missing=WorkshopGatherList.WithBuffer(wave.Materials.Plan,q.MaterialBufferPercent).Missing;
+                    var missing=WorkshopGatherList.WithBuffer(wave.Materials.Plan,q.MaterialBufferPercent,read.Other).Missing;
                     if(missing.Length==0)ImGui.TextUnformatted("Raw materials covered.");
                     foreach(var item in missing)DrawItemLine(item.ItemId,$"{item.Quantity:N0} × {item.Name}");
                     ImGui.TreePop();

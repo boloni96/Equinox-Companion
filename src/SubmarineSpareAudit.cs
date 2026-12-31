@@ -144,17 +144,17 @@ public sealed partial class Plugin
                 if(live){
                     foreach(var (item,id) in ids)bags[id]=snapshot.Bags!.GetValueOrDefault(new(item,false));
                 }else foreach(var s in known)
-                    if(ids.TryGetValue(s.ItemId,out var id))bags[id]=1;
-                returned.RemoveWhere(id=>bags[id]>0);
-                foreach(var id in returned)bags[id]=1;
+                    if(ids.TryGetValue(s.ItemId,out var id))bags[id]+=s.Quantity;
                 bool restock=config.RestockSubmarinesFromChest;
                 var access=DisplayFleetAccess(op.Character);
                 var scope=pages.Scope(fc,op.Character.World,access.ChestMask,now);
                 chestMask=restock?scope.Mask:null;
-                var chest=pages.Read(fc,restock,chestMask,ids,now,review.RecentChest);
+                var quantities=new int[41];
+                var chest=pages.Read(fc,restock,chestMask,ids,now,review.RecentChest,quantities);
                 tabs=pages.Locations(fc,chestMask,restock,now,review.RecentChest);
                 oldTabs=chest.OldTabs;
                 offers=chest.Offers;
+                if(fits.Count!=0)W.ProjectSpareStock(fits.ToArray(),mixed,bags,quantities,offers,returned);
                 bool bagOk=live || Fresh(oldest);
                 bool chestOk=!restock || scope.Verified(chest.Count,chest.Expected,oldTabs,access.ChestAt,now);
                 verified=bagOk && chestOk;

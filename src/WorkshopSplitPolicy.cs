@@ -64,10 +64,11 @@ internal static class WorkshopSplitPolicy
 
     // Size the optional shopping reserve as well as the exact withdrawals.
     // Do not pass the buffered projection into the actual recipe or GBR call.
-    internal static WorkshopAmounts ForSpace(WorkshopAmounts part,int percent)
+    internal static WorkshopAmounts ForSpace(WorkshopAmounts part,int percent,
+        IReadOnlyDictionary<uint,uint>? other=null)
     {
-        if(percent<=0)return part;
-        var missing=WorkshopGatherList.WithBuffer(part.Plan,percent).Missing.ToDictionary(e=>e.ItemId,e=>e.Quantity);
+        if(percent<=0 && (other==null || other.Count==0))return part;
+        var missing=WorkshopGatherList.WithBuffer(part.Plan,percent,other).Missing.ToDictionary(e=>e.ItemId,e=>e.Quantity);
         var rows=part.Plan.Rows.Select(r=>{
             int extra=Math.Max(0,missing.GetValueOrDefault(r.ItemId)-r.Missing);
             return extra==0?r:r with{Missing=checked(r.Missing+extra),Required=checked(r.Required+extra)};
@@ -77,14 +78,15 @@ internal static class WorkshopSplitPolicy
 
     internal static WorkshopArtisanBatch Fit(WorkshopWindow window,WorkshopAmounts all,
         IReadOnlyDictionary<uint,RetrievalRecipe[]> recipes,IReadOnlyDictionary<uint,int> bags,
-        Func<WorkshopAmounts,WorkshopSpace> measure,int maxCrafts=int.MaxValue,int buffer=0)
+        Func<WorkshopAmounts,WorkshopSpace> measure,int maxCrafts=int.MaxValue,int buffer=0,
+        IReadOnlyDictionary<uint,uint>? other=null)
     {
         int low=1,high=Math.Min(maxCrafts,all.Plan.Steps.Sum(s=>s.Crafts));
         WorkshopArtisanBatch? best=null;
         while(low<=high){
             int n=low+(high-low)/2;
             var part=Slice(all,recipes,bags,n);
-            var space=measure(ForSpace(part,buffer));
+            var space=measure(ForSpace(part,buffer,other));
             if(space.Fits || n==1)best=new(window,window.Length,part,space);
             if(space.Fits)low=n+1;
             else high=n-1;

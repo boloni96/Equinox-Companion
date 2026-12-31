@@ -13,6 +13,10 @@ public sealed partial class Plugin
     private DateTimeOffset gatherRestoreCheck;
     private readonly GatheringHandoff gatherHandoff=new();
     private DateTimeOffset nextGatherSample,nextFinishNode;
+    private readonly GatheringApproach gatherApproach=new();
+    private DateTimeOffset nextApproachCheck;
+    private ulong approachOwner;
+    private string? approachWait;
     private const string NodeWait="Waiting for the current gathering node to disappear";
     private const string SettleWait="Checking that gathering has finished";
 
@@ -22,7 +26,7 @@ public sealed partial class Plugin
         Pi.GetIpcSubscriber<bool,object>(GatherBuddyIpc+"SetAutoGatherEnabled").InvokeAction(enabled);
 
     private void TraceGathering(string action)=>RecordTravelPrompt("Gathering handoff",new {
-        action,owner=gatherHandoff.Owner,point=gatherHandoff.Point,signals=gatherHandoff.Signals.ToString(),
+        action,owner=gatherHandoff.Owner,point=gatherHandoff.Point,signals=gatherHandoff.Signals.ToString(),approach=gatherApproach.Reason,gbrStatus=gatherApproach.Status,
         resume=config.FleetGatherResumeCharacter,needsPause=gatherHandoff.NeedsPause
     });
 
@@ -32,7 +36,7 @@ public sealed partial class Plugin
         try{if(GatherBuddyLoaded())enabled=AutoGatherEnabled();}
         catch(Exception){ /* The IPC may be unavailable during plugin reload. */ }
         return new {autoGather=enabled,owner=gatherHandoff.Owner,node=gatherHandoff.Point,
-            signals=gatherHandoff.Signals.ToString(),holding=gatherHandoff.Holding,
+            signals=gatherHandoff.Signals.ToString(),approach=gatherApproach.Reason,gbrStatus=gatherApproach.Status,holding=gatherHandoff.Holding,
             finishing=gatherHandoff.NeedsPause,confirming=gatherHandoff.ConfirmPause,
             resume=config.FleetGatherResumeCharacter,fleet=fleetWatch?.Status,
             timer=new{kind=workshopClockKind,hint=workshopClockHint,owner=workshopClockOwner,
@@ -93,6 +97,7 @@ public sealed partial class Plugin
             NearbyPoint(Objects.SearchById(prior));
         ulong point=!present && signals!=GatheringSignals.None?EngagedPoint(signals):0;
         gatherHandoff.Observe(Player.ContentId,Client.TerritoryType,now,signals,point,present);
+        if(gatherHandoff.Working)gatherApproach.Interaction(Player.ContentId,now);
         if((wasActive!=gatherHandoff.Active || prior!=gatherHandoff.Point) &&
             (gatheringPausedFor!=null || ventureRun!=null || assignedLogin!=null || fleetWatch?.Warning.Started==true))
             TraceGathering(gatherHandoff.Active?"Node active":"Node cleared");
@@ -138,9 +143,37 @@ public sealed partial class Plugin
         return null;
     }
 
+    // Only inspect GBR during a requested handoff. No polling its target
+    // collection in the normal draw, list-estimate or frame-update loops.
+    private string? ApproachWait(DateTimeOffset now,bool confirm=false)
+    {
+        if(!Player.IsLoaded || Player.ContentId==0 || Objects.LocalPlayer is not {} self)return null;
+        if(gatherHandoff.Active){
+            gatherApproach.Engaged(Player.ContentId,now);
+            nextApproachCheck=default;
+            return NodeWait;
+        }
+        if(!confirm && approachOwner==Player.ContentId && now<nextApproachCheck)return approachWait;
+        nextApproachCheck=now.AddMilliseconds(350);approachOwner=Player.ContentId;
+        try{
+            if(!GatherBuddyLoaded() || !AutoGatherEnabled()){
+                gatherApproach.Clear();
+                return approachWait=null;
+            }
+            var engine=GatherRuntime()?.GetProperty("AutoGather")?.GetValue(null);
+            if(engine==null)return approachWait="Waiting for GatherBuddy Reborn status";
+            var prior=gatherApproach.Reason;
+            var sample=GatheringApproach.Read(engine);
+            approachWait=gatherApproach.Wait(Player.ContentId,Client.TerritoryType,self.Position,now,sample);
+            if(prior!=gatherApproach.Reason)TraceGathering(approachWait??"Approach released");
+            return approachWait;
+        }catch(Exception){return approachWait="Waiting for GatherBuddy Reborn status";}
+    }
+
     private string? GatheringDepartureWait(DateTimeOffset now)
     {
         ObserveGathering(now,true);
+        if(ApproachWait(now) is {} approach)return approach;
         if(gatherHandoff.Holding)return gatherHandoff.Active?NodeWait:SettleWait;
         if((gatherHandoff.NeedsPause || gatherHandoff.ConfirmPause) && config.FleetGatherResumeCharacter==Player.ContentId)
             return PauseGatheringForFleet(gatheringPausedFor,now);
@@ -150,6 +183,7 @@ public sealed partial class Plugin
     private string? PauseGatheringForFleet(FleetWatch? watch,DateTimeOffset now)
     {
         ObserveGathering(now,true);
+        if(ApproachWait(now) is {} approach)return approach;
         if(gatherHandoff.Holding)return gatherHandoff.Active?NodeWait:SettleWait;
         if(gatherHandoff.Owner==0)return "Waiting for the gathering character";
         if (!GatherBuddyLoaded()) return null;
@@ -170,6 +204,7 @@ public sealed partial class Plugin
             if(TemporaryGatheringWork() is {} temporary)return temporary;
             if (config.FleetGatherResumeCharacter != 0 && config.FleetGatherResumeCharacter != Player.ContentId)
                 return "Waiting for the original gathering character";
+            if(ApproachWait(now,true) is {} lastCheck)return lastCheck;
             // A failed IPC response can still have changed the plugin state.
             // Record the owner before sending, then confirm on the next poll.
             config.FleetGatherResumeCharacter = Player.ContentId;
@@ -178,6 +213,7 @@ public sealed partial class Plugin
             TraceGathering("Pause requested");
             SaveConfiguration();
             EnableAutoGather(false);
+            gatherApproach.Clear();nextApproachCheck=default;
             if (AutoGatherEnabled()) return "Waiting for GatherBuddy Reborn to pause";
             PrintEquinox(watch==null?"GatherBuddy Reborn paused for Auto Ventures.":"GatherBuddy Reborn paused for Always ON Submarines.");
             return SettleWait;

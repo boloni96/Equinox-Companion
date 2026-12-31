@@ -247,7 +247,7 @@ public sealed partial class Plugin
         if(gearRouting || armoireRunning)return "Finish gear storage first";
         if(RetainerWorkBlocker() is {} busy)return busy;
         if(joint)return fleetTour==null?"The submarine tour ended":null;
-        if(CurrentIndicatorWork(false) is {} work)
+        if(CurrentIndicatorWork(false,allowGatherHandoff:true) is {} work)
             return string.IsNullOrEmpty(work.Detail)?work.Label:work.Label+" · "+work.Detail;
         var priority=FleetPriorityState(now,false);
         timersBusy=priority==null;
@@ -589,7 +589,7 @@ public sealed partial class Plugin
             var fleet=FleetPriorityState(now,true);
             if(fleet!=false){Waiting(fleet==true?"Submarines first":"Checking submarine timers");return;}
             if(RetainerWorkBlocker() is {} blocker){Waiting(blocker);return;}
-            if(CurrentIndicatorWork(false) is {} work){Waiting("Waiting for "+work.Label);return;}
+            if(CurrentIndicatorWork(false,allowGatherHandoff:true) is {} work){Waiting("Waiting for "+work.Label);return;}
             if(VentureDuty(preparing:true)||WorkflowTravelActive()||VisibleFollowAddon("SelectYesno"))
             {Waiting(VisibleFollowAddon("SelectYesno")?"Close the open confirmation":WorkflowTravelActive()?"Waiting for travel":"Waiting for the current game activity");return;}
             var directory=VentureProfiles();
@@ -988,7 +988,11 @@ public sealed partial class Plugin
                 if(run.Request.Daily is {Service.Length:>0} finished)ResumeGcGarden(finished.ResumeGarden);
                 return;
             }
-            if(PauseGatheringForFleet(null,now) is {} wait){ventureStatus=wait;return;}
+            if(PauseGatheringForFleet(null,now) is {} wait){
+                run.Deadline=now.AddSeconds(180);
+                run.TimingHold="Current task";
+                ventureStatus=wait;return;
+            }
             SetYesAlreadyPause(ref ventureDialoguePause,"EquinoxCompanion.Ventures",true);
             if(WorkflowTravelActive()||OtherRetainerAdventureWork()||sellerRun.Running||localStorageRunning)return;
             bool open=VisibleFollowAddon("RetainerList") && current.Id==target.Id;

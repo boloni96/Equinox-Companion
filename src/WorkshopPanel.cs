@@ -155,7 +155,13 @@ public sealed partial class Plugin
         DrawWorkshopHelp(q);
         if(workshopSplit is {} split){
             ImGui.TextWrapped(SplitProgress(split));
-            if(split.Automatic)ImGui.Checkbox("Pause after this group for delivery",ref split.StopAfter);
+            if(split.Automatic && ImGui.Checkbox("Pause after this group for delivery",ref split.StopAfter)){
+                splitPause=split.StopAfter;
+                if(split.Queue.BatchCheckpoint is {} checkpoint){
+                    checkpoint.SplitStopAfter=split.StopAfter;
+                    SaveConfiguration();
+                }
+            }
         }
         var status=workshopStatus.Length>85?workshopStatus[..82]+"…":workshopStatus;
         ImGui.TextUnformatted(status);if(ImGui.IsItemHovered())ImGui.SetTooltip(workshopStatus);

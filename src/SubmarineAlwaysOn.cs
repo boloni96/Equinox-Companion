@@ -67,7 +67,7 @@ public sealed partial class Plugin
             if(AtSummoningBell)ObserveBellExit(now);
             reason=AtSummoningBell?bellExitStatus:"Waiting for you to resolve the open confirmation";
         }
-        else if(CurrentIndicatorWork(includeWaitingFleet:false) is {} work)
+        else if(CurrentIndicatorWork(includeWaitingFleet:false,allowGatherHandoff:true) is {} work)
             reason="Waiting for "+work.Label;
         else if(localStorageRunning || WorkflowTravelActive())
             reason="Waiting for storage or travel to finish";
@@ -87,7 +87,7 @@ public sealed partial class Plugin
             watch.Status=$"{returned} returned · {reason}";
             var promptWait=reason.Contains("craft",StringComparison.OrdinalIgnoreCase) ||
                 reason.Contains("Quick Synthesis Quit button",StringComparison.Ordinal);
-            watch.NextCheck=now.AddMilliseconds(reason is NodeWait or SettleWait || promptWait?250:2000);
+            watch.NextCheck=now.AddMilliseconds(reason is NodeWait or SettleWait || reason.StartsWith("GatherBuddy ·") || promptWait?250:2000);
             return false;
         }
         watch.Warning.Reset();

@@ -23,6 +23,7 @@ public sealed partial class Plugin
 
     private Dictionary<string,CompanyParts> upgradeCompanyStock=[];
     private long nextSupplyCheck;
+    private bool supplyCheckedMixed;
     private readonly Dictionary<string,Supply.Result> coveredShips=[];
     private readonly Dictionary<string,Supply.Result> coveredCompanies=[];
     private readonly Dictionary<string,SpareReview> mixedChecks=[];
@@ -38,7 +39,8 @@ public sealed partial class Plugin
     private void ReadUpgradeSupply(FleetView view,RosterSub[] all,WorkshopQueueSave queue,bool force)
     {
         long ticks=Environment.TickCount64;
-        if(!force && ticks<nextSupplyCheck && all.All(s=>upgradeCompanyStock.ContainsKey(s.Row.Fc)))return;
+        if(!force && ticks<nextSupplyCheck && supplyCheckedMixed==(partPreset==PartGoal.Mixed) &&
+            all.All(s=>upgradeCompanyStock.ContainsKey(s.Row.Fc)))return;
         using var timing=TimeStage("Workshop: FC upgrade stock");
         var now=DateTimeOffset.UtcNow;
         var roster=config.SharedRoster??view.Roster;
@@ -62,6 +64,16 @@ public sealed partial class Plugin
             if(count>0)pool.Locations.Add($"{c.Label} · {count} in bags");
         }
         var pages=RecordedSparePages();
+        var reserves=new Dictionary<string,HashSet<uint>>();
+        if(partPreset==PartGoal.Mixed)
+            foreach(var group in all.GroupBy(s=>s.Row.Fc)){
+                if(group.Key==local || config.LocalVoyageSpares.GetValueOrDefault(group.Key) is not {Length:>=2})continue;
+                var equipped=group.Select(s=>s.Parts).ToArray();
+                foreach(var member in members.Where(m=>m.Character.FcId==group.Key)){
+                    var aliases=ProjectedSpareAliases(group.Key,member,history,pages,now,equipped);
+                    if(aliases.Count!=0){reserves[group.Key]=aliases;break;}
+                }
+            }
         var plan=WorkshopPartPlan.Read(queue,WeeklyItem);
         var inactive=WorkshopPartPlan.InactiveReservations(config.SavedWorkshopQueues,queue.Character,WeeklyItem);
         var home=WorkshopHomeReserve(local);
@@ -98,7 +110,8 @@ public sealed partial class Plugin
                     pool.Bags[id]=Math.Min(pool.Bags[id],free);
                     pool.Chest[id]=free-pool.Bags[id];
                 }
-                int reserved=(config.LocalVoyageSpares.GetValueOrDefault(fc)?.Contains(item)==true?1:0)+
+                int reserved=(config.LocalVoyageSpares.GetValueOrDefault(fc)?.Contains(item)==true &&
+                    reserves.GetValueOrDefault(fc)?.Contains(item)!=true?1:0)+
                     Loans(fc).Count(l=>l.Item==item);
                 if(pool.Local){
                     pool.ReservedLocal[id]=Math.Min(reserved,pool.Chest[id]+pool.Bags[id]);
@@ -115,7 +128,7 @@ public sealed partial class Plugin
                 pool.Bags[id]+=pool.Members[id];
             }
         }
-        upgradeCompanyStock=stock;nextSupplyCheck=ticks+2000;
+        upgradeCompanyStock=stock;nextSupplyCheck=ticks+2000;supplyCheckedMixed=partPreset==PartGoal.Mixed;
         coverageKey="";mixedRead=0;
     }
 

@@ -75,7 +75,7 @@ public sealed partial class Plugin
     // previous search's point count. This is route progress, not whole-trip progress.
     private string IndicatorWalkingCount()=>independentPath is {Length:>1}
         ?$"{Math.Clamp(independentWaypoint,0,independentPath.Length-1)}/{independentPath.Length-1}":"";
-    private IndicatorWork? CurrentIndicatorWork(bool includeWaitingFleet=true)
+    private IndicatorWork? CurrentIndicatorWork(bool includeWaitingFleet=true,bool allowGatherHandoff=false)
     {
         if(houseEntryRun is {} houses)return new("House entries",houseEntryStatus,houses.Progress,()=>StopHouseEntries(IndicatorStopReason));
         if(ventureRun is {} vr && vr.Stage!=VStage.WaitFleet)return new(vr.Title,VentureLiveStatus,vr.Progress,()=>StopVentures(IndicatorStopReason,true),vr.Clock);
@@ -109,7 +109,8 @@ public sealed partial class Plugin
         if(nativeEventActive)return new("Event quest",questToolsStatus,"",()=>StopNativeEventQuest(IndicatorStopReason));
         if(independentQuestId!=0&&!independentUserPaused)return new("Quest",questToolsStatus,"",()=>StopIndependentQuest(IndicatorStopReason));
         if(bringTrip!=null)return new("Bring character",bringMessage,"",StopIndicatorBring);
-        if(workshopSplit is {} split && Player.IsLoaded && split.Queue.Character==Player.ContentId){
+        if(workshopSplit is {} split && Player.IsLoaded && split.Queue.Character==Player.ContentId &&
+            !(allowGatherHandoff && (split.Gathering || workshopCycle is {Stage:BatchStage.Crafting}))){
             string detail=SplitProgress(split)+"\n"+workshopStatus;
             return new("Workshop",detail,$"{split.Queue.Completed}/{split.Total}",StopSplitRun);
         }

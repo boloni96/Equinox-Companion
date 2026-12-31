@@ -154,8 +154,15 @@ public sealed partial class Plugin
             // which consumes the same item must still leave the spare available.
             var currentFits=fits.OrderBy(f=>f.Slot).ToArray();
             bool share=Handoff(fc) is {Weekly:true,ShareParts:true};
-            var ids=W.DeliveryChanges(currentFits,share).Select(WeeklyItem).ToHashSet();
+            var changes=W.DeliveryChanges(currentFits,share);
+            var ids=changes.Select(WeeklyItem).ToHashSet();
             var protect=(record?.Held??[]).Union(config.LocalVoyageSpares.GetValueOrDefault(fc)??[]);
+            if(share && fc!=home && currentFits.Length==4 && currentFits.Count(f=>f.Target.SequenceEqual(P.GilKit()))==2 &&
+               !redirected && protect.Any(ids.Contains)){
+                var history=deliveryStockCache.Read(view.Roster,DiscoveryReads(),false).Bags;
+                var aliases=ProjectedSpareAliases(fc,op,history,pages,now,currentFits.Select(f=>f.Fitted).ToArray(),record,changes);
+                protect=protect.Except(aliases);
+            }
             var extra=spares.Union(protect.Where(id=>ids.Contains(id) || op.Id==source.Id)).ToArray();
             var required=W.Cargo(currentFits,WeeklyItem,extra,[],share);
             var chest=op.Id==source.Id?required.ToDictionary(i=>i.ItemId,i=>HomeTabCount(i.ItemId,i.Quantity)):

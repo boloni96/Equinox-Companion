@@ -154,6 +154,9 @@ public sealed partial class Plugin
                     EnableAutoGather(true);j.Paused=false;j.Step=GatherStop.Node;
                     gatherHandoff.FinishingNode();return;
                 }
+                if(!j.Paused && !j.FullStop && ApproachWait(now) is {} approach){
+                    j.Deadline=now.AddMinutes(10);gatherStorageStatus=approach;return;
+                }
                 if(!gatherHandoff.CanPause(now) || VisibleFollowAddon("SelectYesno"))return;
                 if(TemporaryGatheringWork()!=null || config.FleetGatherResumeCharacter!=0 || ArtisanWorkActive ||
                     artisanPause!=null || WorkflowTravelActive())throw new InvalidOperationException("Another routine has control.");
@@ -166,7 +169,11 @@ public sealed partial class Plugin
                     if(GatherRoutes(j.Settings).Length==0){gatherStorageTrip=null;return;}
                     if(!OwnFleetWorkshop() && AddressOf(EstateDestinationHouse(0)) is not {Apartment:false})
                         throw new InvalidOperationException("No verified FC workshop destination.");
-                    if(!j.FullStop)EnableAutoGather(false);
+                    if(!j.FullStop){
+                        if(ApproachWait(now,true) is {} finalCheck){gatherStorageStatus=finalCheck;return;}
+                        EnableAutoGather(false);
+                    }
+                    gatherApproach.Clear();nextApproachCheck=default;
                     j.Paused=true;gatherHandoff.Paused(now);j.Step=GatherStop.Pause;
                     gatherSawOwner=0;gatherActiveKey="";
                     gatherStorageStatus="Confirming Auto-Gather pause";return;

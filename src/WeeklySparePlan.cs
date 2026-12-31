@@ -164,7 +164,7 @@ internal static class WeeklySparePlan
 
         internal (int Count,int Expected,DateTimeOffset? Oldest,int[] Offers,int OldTabs) Read(
             string fc,bool enabled,int? mask,IReadOnlyDictionary<uint,ushort> parts,
-            DateTimeOffset? now=null,bool recentOnly=false)
+            DateTimeOffset? now=null,bool recentOnly=false,int[]? quantities=null)
         {
             int count=0,expected=0,oldTabs=0;
             var offers=new int[41];
@@ -180,8 +180,10 @@ internal static class WeeklySparePlan
                     if(recentOnly)continue;
                 }
                 foreach(var s in page.Stacks)
-                    if(!s.Hq && parts.TryGetValue(s.ItemId,out var id) && id is >0 and <=20)
+                    if(!s.Hq && parts.TryGetValue(s.ItemId,out var id) && id is >0 and <=20){
+                        if(quantities!=null)quantities[id]+=s.Quantity;
                         offers[id]=Math.Max(offers[id],s.Bound==true || s.Positions?.Any(p=>p.Bound==true)==true?2:1);
+                    }
             }
             return (count,expected,oldest,offers,oldTabs);
         }
@@ -324,6 +326,44 @@ internal static class WeeklySparePlan
         var remaining=fits.SelectMany(f=>Released(f.Fitted,f.Target)).ToList();
         foreach(var id in ReuseForTraining(fits))remaining.Remove(id);
         return remaining.ToArray();
+    }
+
+    // A projected fit consumes loose components before a second shift can
+    // borrow them. Offers are priority flags, never quantities. Preserve a
+    // real surplus (including a bound tab copy) and mark releases separately.
+    internal static void ProjectSpareStock(WorkshopFitSelection[] fits,bool mixed,int[] bags,
+        int[] tabs,int[] offers,HashSet<ushort> released)
+    {
+        foreach(var id in DeliveryChanges(fits,mixed)){
+            if(bags[id]>0)bags[id]--;
+            else if(tabs[id]>0 && --tabs[id]==0)offers[id]=0;
+        }
+        released.RemoveWhere(id=>bags[id]>0);
+        foreach(var id in released)bags[id]=1;
+    }
+
+    // Old mixed reviews could flag the still-bagged gil kits as temporary
+    // spares. Ignore only the exact copies consumed by both incoming kits.
+    // A separate count, an explicit order or incomplete evidence wins.
+    internal static bool LegacyKitOverlap(ushort id,bool estimated,ushort[] held,ushort[] demand,
+        int[] tradable,bool requested)
+    {
+        if(requested || !estimated || !held.Contains(id) || !P.GilKit().Contains(id))return false;
+        bool Exact(ushort part)=>demand.Count(x=>x==part)==2 && tradable[part]==2;
+        return P.GilKit().All(Exact) && held.Distinct().Count(part=>P.GilKit().Contains(part))>=2;
+    }
+
+    // An old projected spare can duplicate a real, bound spare in the same
+    // component position. Only that FC's own complete mixed fit may use it.
+    internal static bool DuplicateLevelReserve(ushort id,ushort[] local,int[] tradable,
+        HashSet<ushort> bound,ushort[][] fitted,bool requested,ushort[]? demand=null)
+    {
+        if(requested || id is <=4 or >20 || !local.Contains(id) || tradable[id]!=1 ||
+           bound.Contains(id) || fitted.Length!=4 || !fitted.All(X.Valid) ||
+           !SubmarineLevelKits.ReuseBridge().Contains(id) ||
+           fitted.Count(set=>set.Contains(id))!=1 || P.GilKit().Any(p=>tradable[p]!=2))return false;
+        return local.Any(other=>other>0 && other<id && other%4==id%4 && bound.Contains(other) &&
+            demand?.Contains(other)!=true);
     }
 
     internal static WorkshopFitSelection[] Latest(IEnumerable<WorkshopUpgradeBatch> batches)=>

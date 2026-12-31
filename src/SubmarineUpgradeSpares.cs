@@ -6,6 +6,56 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
+    // The old review used the pre-fit inventory for both fitted sets and
+    // swap spares. Resolve aliases only for this operator's own FC. Never
+    // delete a saved reserve or offer a reserved component for export.
+    private HashSet<uint> ProjectedSpareAliases(string fc,SubmarineDelivery.Contact member,
+        DeliveryBagIndex history,W.Pages pages,DateTimeOffset now,ushort[][] fitted,
+        WorkshopSpareSelection? receipt=null,ushort[]? demand=null)
+    {
+        HashSet<uint> ignored=[];
+        if(!member.CanReceive(fc) || Handoff(fc) is not {Weekly:true,ShareParts:true} ||
+            !SubmarineLevelKits.Automatic(LevelPreference(fc)) || Loans(fc).Count!=0 ||
+            config.PendingVoyageExchanges.ContainsKey(fc))return ignored;
+        var local=config.LocalVoyageSpares.GetValueOrDefault(fc)??[];
+        if(local.Length<2 && receipt is not {Estimate:true,Held.Length:>=2})return ignored;
+        var (oldest,known)=history.PartBags(member.Id);
+        if(!W.Fresh(oldest,now))return ignored;
+        var ids=fleetPartItems.Value;
+        ushort Part(uint item)=>ids.GetValueOrDefault(item);
+        var tradable=new int[41];
+        var bound=new HashSet<ushort>();
+        foreach(var stack in known){
+            ushort id=Part(stack.ItemId);
+            if(id==0)continue;
+            if(stack.Bound==false && stack.Tradable==true &&
+               stack.Positions?.Any(p=>p.Bound==true || p.Tradable==false)!=true)tradable[id]+=stack.Quantity;
+            else if(stack.Bound==true)bound.Add(id);
+            else return ignored; // Unknown binding cannot prove an interchangeable spare.
+        }
+        var rights=DisplayFleetAccess(member.Character);
+        if(config.RestockSubmarinesFromChest && W.Fresh(rights.ChestAt,now) && rights.ChestMask is int mask)
+            for(int i=0;i<5;i++){
+                if((mask&(1<<i))==0)continue;
+                var (at,stacks)=pages.Latest($"fc:{fc}:{20000+i}");
+                if(!W.Fresh(at,now))continue;
+                foreach(var s in stacks??[])if(!s.Hq && s.Bound==true)bound.Add(Part(s.ItemId));
+            }
+        bool Requested(uint item)=>config.MissingVoyageSpares.GetValueOrDefault(fc)?.Contains(Part(item))==true ||
+            config.OutboundVoyageSpares.Values.Any(m=>m.GetValueOrDefault(fc)?.Contains(item)==true) ||
+            receipt?.Need.Contains(item)==true;
+        var reserved=local.Select(Part).ToArray();
+        foreach(var item in local)
+            if(W.DuplicateLevelReserve(Part(item),reserved,tradable,bound,fitted,Requested(item),demand))ignored.Add(item);
+        if(receipt is {Estimate:true} && receipt.Recipient==member.Id && demand!=null){
+            var held=receipt.Held.Select(Part).ToArray();
+            foreach(var item in receipt.Held)
+                if(!bound.Contains(Part(item)) && !local.Contains(item) &&
+                   W.LegacyKitOverlap(Part(item),true,held,demand,tradable,Requested(item)))ignored.Add(item);
+        }
+        return ignored;
+    }
+
     private bool includeUpgradeSpares=true;
     private SpareReview? upgradeSpares;
     private string upgradeSpareKey="";

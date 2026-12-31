@@ -43,6 +43,7 @@
  <ItemGroup><Compile Include="../src/SubmarineKits.cs" /><Compile Include="../src/SubmarineDelivery.cs" /><Compile Include="../src/ArtisanHandoff.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureSyncPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/GatheringHandoff.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../src/GatheringApproach.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureBellPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureReceiptPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VentureRewardMoves.cs" /><Compile Include="../src/VentureRewardCopies.cs" /></ItemGroup>

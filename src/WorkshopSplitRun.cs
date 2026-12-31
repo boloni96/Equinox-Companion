@@ -25,7 +25,7 @@ public sealed partial class Plugin
             WorkshopPolicy.Next(current)?.WorkshopGroup==Group;
     }
     private SplitWorkshopRun? workshopSplit;
-    private sealed record SplitRead(WorkshopWindow Window,WorkshopAmounts All,WorkshopArtisanBatch? Wave);
+    private sealed record SplitRead(WorkshopWindow Window,WorkshopAmounts All,WorkshopArtisanBatch? Wave,Dictionary<uint,uint>? Other);
     private SplitRead ReadSplitGroup(WorkshopQueueSave q,int maxCrafts=int.MaxValue)
     {
         if(retrievalCatalog==null || !Player.IsLoaded || Player.ContentId!=q.Character)
@@ -43,10 +43,12 @@ public sealed partial class Plugin
         var recipes=RetrievalRecipes();
         var all=WorkshopBatchPolicy.PrepareIndexed(supplies.SelectMany(s=>s),workshopWithdrawQuality,
             bags,hq,stock,recipes,retrievalStockComplete);
-        if(all.Plan.Steps.Length==0)return new(window,all,null);
+        var other=config.KeepEnabledGatherLists && GatherRuntime() is {} runtime?
+            GatherListStart.PrimaryOrders(SplitGatherManager(runtime)):null;
+        if(all.Plan.Steps.Length==0)return new(window,all,null,other);
         var wave=WorkshopSplitPolicy.Fit(window,all,recipes,bags,a=>
-            MeasureWorkshopSpace(a,slots,stock,q,1,id=>OrganizerStackLimit(id)),maxCrafts,q.MaterialBufferPercent);
-        return new(window,all,wave);
+            MeasureWorkshopSpace(a,slots,stock,q,1,id=>OrganizerStackLimit(id)),maxCrafts,q.MaterialBufferPercent,other);
+        return new(window,all,wave,other);
     }
 
     private string SplitProgress(SplitWorkshopRun split)
@@ -75,7 +77,6 @@ public sealed partial class Plugin
     private void StartSavedSplit(WorkshopQueueSave q)
     {
         BeginSplitGroup(q,true);
-        if(workshopSplit is {} run)run.StopAfter=splitPause;
     }
 
     private void BeginSplitGroup(WorkshopQueueSave q,bool automatic,bool gatherOnly=false)
@@ -89,7 +90,7 @@ public sealed partial class Plugin
             !config.WorkshopEntrustLeftovers || !WorkshopArtisanAvailable()))
             throw new InvalidOperationException("Enable workshop, Organizer, both storage options and Artisan for automatic groups.");
         if(WorkshopResumeBlocker() is {} reason)throw new InvalidOperationException(reason);
-        var run=new SplitWorkshopRun(q,FrameCompany(),Player.HomeWorld.RowId,automatic);
+        var run=new SplitWorkshopRun(q,FrameCompany(),Player.HomeWorld.RowId,automatic){StopAfter=automatic && splitPause};
         workshopSplit=run;
         try{PlanSplitStage(run,automatic||gatherOnly,gatherOnly);}
         catch{workshopSplit=null;throw;}
@@ -114,7 +115,7 @@ public sealed partial class Plugin
         else run.TurnLimit=batch.Count;
         if(allowGather){
             var can=WorkshopGatherCheck(GatherBuddyLoaded());
-            var request=WorkshopGatherList.WithBuffer(plan,q.MaterialBufferPercent).Missing.Where(e=>can(e.ItemId)).ToArray();
+            var request=WorkshopGatherList.WithBuffer(plan,q.MaterialBufferPercent,read.Other).Missing.Where(e=>can(e.ItemId)).ToArray();
             if(request.Length>0){
                 // Capture only this order's raw materials before GBR fills
                 // the bags. Preserve all pre-existing stock and other lists.
