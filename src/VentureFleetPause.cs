@@ -33,7 +33,7 @@ public sealed partial class Plugin
         SetYesAlreadyPause(ref ventureDialoguePause,"EquinoxCompanion.Ventures",false);
         run.Go(VStage.WaitFleet,now,180);
         watch.NextCheck=default;
-        ventureStatus=run.Returning?"Submarines first · rechecking ventures before returning to "+run.Origin.Name:
+        ventureStatus=run.Returning?"Venture round complete · checking submarines before returning to "+run.Origin.Name:
             $"Paused for submarines · resuming on {run.Target.Name} · {run.Stops.Count} remaining";
         VentureNote(current.Name,ventureStatus);
     }

@@ -166,7 +166,11 @@ public sealed partial class Plugin
     private bool VentureDuty(bool preparing=false)=>Conditions[ConditionFlag.InCombat]||Conditions[ConditionFlag.InDutyQueue]||
         Conditions[ConditionFlag.BoundByDuty]||(Conditions[ConditionFlag.Crafting] && !(preparing && ArtisanInstalled()))||Conditions[ConditionFlag.Unconscious]||
         Conditions[ConditionFlag.TradeOpen]||HelperInCutscene();
-    private bool FleetPriority(DateTimeOffset now,bool nearby)=>FleetPriorityState(now,nearby)!=false;
+    // A Normal round already owns the login. Only consult the fleet again
+    // in ContinueBeforeHome, after all its stops and transactions have ended.
+    private bool? VisitFleetPriority(VRun run,DateTimeOffset now)=>
+        AutoVisitHistory.CanYieldToFleet(run.Request.Action,run.Request.AtBell,run.Request.Joint)
+            ? FleetPriorityState(now,false) : false;
     private bool? FleetPriorityState(DateTimeOffset now,bool nearby)
     {
         if(fleetRun!=null||fleetTour!=null||voyageStart!=null||fleetWatch?.Preparing==true)return true;
@@ -307,6 +311,10 @@ public sealed partial class Plugin
             !person.Characters.Any(c=>c.Id==current.Id))
         {Block("The logged-in character or pairing changed");return;}
         var parent=request.AfterFleet;
+        if(request.Joint && (fleetTour is not {BellOperator:{} visited} tourAtBell ||
+            tourAtBell.Pairing!=config.PairingKey || tourAtBell.Person!=person.Id || ventureWatcher!=person.Id ||
+            !AutoVisitHistory.CanShareBell(visited,current,Player.ContentId) || !CanRevisit(tourAtBell.Visits,current.Id,now)))
+        {Block("Workshop operator or venture settings changed");return;}
         if(parent!=null && (parent!=fleetTour || parent.Pairing!=config.PairingKey || parent.Person!=person.Id ||
             ventureWatcher!=person.Id || parent.Starter==null || !AutoVisitHistory.CanContinue(person,parent.Starter,current,Player.ContentId)))
         {Block("Submarine tour, character or pairing changed");return;}
@@ -411,15 +419,21 @@ public sealed partial class Plugin
         run.Go(VStage.Leave,now,40);
         return true;
     }
-    private bool TryJointVentures(DateTimeOffset now)
+    private bool TryJointVentures(FleetTour tour,SharedCharacter visited,DateTimeOffset now)
     {
-        if(WaitingForVentureFleet)return false;
-        if(ventureWatcher.Length==0 || ventureWatcher!=fleetTour?.Person || CurrentSharedCharacter() is not {} current ||
+        if(VentureBusy || tour!=fleetTour || tour.Pairing!=config.PairingKey || !Player.IsLoaded ||
+            ventureWatcher.Length==0 || ventureWatcher!=tour.Person || CurrentSharedCharacter() is not {} current ||
+            !AutoVisitHistory.CanShareBell(visited,current,Player.ContentId) ||
             config.SharedRoster?.People.FirstOrDefault(x=>x.Id==ventureWatcher) is not {} person ||
-            !CanRevisit(fleetTour.Visits,current.Id,now) ||
+            !CanRevisit(tour.Visits,current.Id,now) ||
             !VentureDue(current.Id,now,false,true,VentureChecks(VentureProfiles(),current.Id,now,true).Length>0,joint:true))return false;
         RequestVentures(person,[current],watch:true,joint:true);
-        return VentureWithFleet;
+        if(ventureRequest?.Joint!=true)return false;
+        tour.BellOperator=visited;
+        tour.Deadline=now.AddSeconds(40);
+        fleetMessage=current.Name+" · checking ready retainers before leaving";
+        LogVoyage("",fleetMessage);
+        return true;
     }
     private void ReleaseVentureWork(VRun run)
     {
@@ -438,6 +452,8 @@ public sealed partial class Plugin
         }
         if(run.OpenedSaddle){CloseSellerAddon("InventoryBuddy");CloseSellerAddon("InventoryBuddy2");run.OpenedSaddle=false;}
     }
+    private static string VentureCounts(VRun run)=>
+        $"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped";
     private void StopVentures(string message,bool disable=false,bool recoverBell=false)
     {
         if(GcTourActive)
@@ -784,8 +800,7 @@ public sealed partial class Plugin
             run.ExitRetainer=0;
             // A manual cleanup is one character's single trip. Closing the
             // bell is a transition to the officer, not a character boundary.
-            var priority=run.Request.Joint || run.Request.AtBell || run.Request.Action is SupplyAction.Cleanup or SupplyAction.StoreOther ?
-                false : FleetPriorityState(now,false);
+            var priority=VisitFleetPriority(run,now);
             bool checkSupply=current.Id==target.Id && !run.Request.Joint && !run.Request.AtBell &&
                 (run.Request.Action==SupplyAction.Cleanup && run.SupplyAfterPost ||
                  run.Request.Action==SupplyAction.Normal && (run.Done.Count>0 || run.BellPrices.Count>0 || run.FundingHolds.Count>0) &&
@@ -835,7 +850,7 @@ public sealed partial class Plugin
             run.Location=0;run.Bell=0;run.SpaceTried=run.Reopened=run.EntrustTried=false;run.Done.Clear();
             if(next==VentureContinuation.Submarines)
             {
-                if(MayPauseForFleet(run) || CanDeferAutoVentures(run))
+                if(MayPauseForFleet(run))
                 {
                     PauseVenturesForFleet(run,current,now);
                     return;
@@ -873,7 +888,7 @@ public sealed partial class Plugin
                         run.CheckedCharacters,run.Skipped-run.SkippedOrders.Count,run.SkippedOrders.Count,run.ReviewHolds.Count),
                     SupplyAction.Prepare=>VentureSupplyPolicy.PreparationSummary(total,run.CheckedCharacters,run.NoneHired,run.HiringLocked,
                         run.Skipped-run.SkippedOrders.Count,run.SkippedOrders.Count,run.ReviewHolds),
-                    _=>$"Finished · {run.Collected} collected · {run.Sent} dispatched · {run.Skipped} skipped"
+                    _=>VentureCounts(run)
                 };
                 if(run.Posted>0 && run.Request.Action is not (SupplyAction.Post or SupplyAction.Cleanup))summary+=$" · {run.Posted} listed";
                 if(run.Request.Unlock)summary+=$" · {run.GuildsUnlocked} classes unlocked";
@@ -984,6 +999,7 @@ public sealed partial class Plugin
         bool Arrived()
         {
             if(!home)return false;
+            if(run.Request.Joint && OwnFleetWorkshop())return true;
             var estate=AddressOf(EstateDestinationHouse(dest.Property));
             var inside=ReadEstateInterior(HousingManager.Instance());
             return estate!=null && inside!=null && EstateTravelCommand.InteriorArrived(dest.Mode,SameEstate(inside,estate),inside.Workshop,inside.Room);

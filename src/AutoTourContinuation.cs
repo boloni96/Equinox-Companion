@@ -11,6 +11,21 @@ public sealed partial class Plugin
     private VRun? PausedAutoVentures=>WaitingForVentureFleet && ventureRun is {} run &&
         CanDeferAutoVentures(run)?run:null;
 
+    // Only after a real tour owns the original login and visit history can we
+    // free the route for that tour's single-character bell visits. A failed
+    // start still needs its old route to get home. Keep scoped runs parked.
+    private void CompleteWatchedRound(FleetTour tour,SharedPerson person)
+    {
+        if(PausedAutoVentures is not {} run || run.Pause is not {} pause ||
+            pause.Watch.Run!=tour || run.Visits!=tour.Visits || run.Origin!=tour.Starter ||
+            !Player.IsLoaded || Player.ContentId!=run.Owner || CurrentSharedCharacter() is not {} current ||
+            !AutoVisitHistory.CanHandOffRound(person,run.Origin,current,run.Owner,pause.ReturnId,
+                ventureWatcher,run.Returning,run.Stops.Count,run.Request.Watch?null:run.Request.Characters))return;
+        StopVentures(VentureCounts(run)+(run.Posted>0?$" · {run.Posted} listed":"")+
+            VentureBellPolicy.UnlockSummary(run.UnlockNeeded)+(run.LastSkip==""?"":" · "+run.LastSkip)+
+            " · continuing with submarines");
+    }
+
     private bool CanRevisit(AutoVisitHistory visits,string id,DateTimeOffset now)=>
         visits.CanVisit(id,VSnapshot(id),now.ToUnixTimeSeconds(),r=>VOrder(VK(id,r)).Enabled);
 

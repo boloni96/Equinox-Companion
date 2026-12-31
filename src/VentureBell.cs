@@ -300,8 +300,8 @@ public sealed partial class Plugin
             }
             if(run.Clock is {} clock)run.BellTotal=clock.Confirmed+work.Count;
             if(work.Count==0 && run.Done.Count>0)ventureRetry.Remove(cid);
-            var priority=run.Request.Joint || run.Request.AtBell || run.Done.Count==0 || work.Count==0?
-                false:FleetPriorityState(now,false);
+            var priority=run.Done.Count==0 || work.Count==0?
+                false:VisitFleetPriority(run,now);
             var continuation=VentureBellPolicy.NextCharacter(work.Count,priority);
             if(continuation==VentureContinuation.Wait && now-run.Started<TimeSpan.FromSeconds(15))
             {
@@ -311,7 +311,7 @@ public sealed partial class Plugin
             if(continuation==VentureContinuation.Wait)
                 VentureNote(run.Target.Name,"Submarine timers unavailable · remaining retainers deferred");
             if(!run.Request.Joint && (work.Count==0 || VentureRewardPolicy.LowSpace(data.Free)) &&
-                (work.Count==0 || continuation==VentureContinuation.Continue) && FleetPriorityState(now,false)==false)
+                (work.Count==0 || continuation==VentureContinuation.Continue) && VisitFleetPriority(run,now)==false)
             {
                 var cfg=SupplyFor(cid);
                 run.CleanupSpace|=cfg.Enabled && VentureRewardPolicy.LowSpace(data.Free);

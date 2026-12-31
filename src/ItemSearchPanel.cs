@@ -150,7 +150,8 @@ public sealed partial class Plugin
             itemActivePerson=person.Id;if(itemRestorePerson==person.Id)itemRestorePerson="";
             ImGui.PushID(person.Id);
             var chars=person.Characters.Where(c=>itemCurrentOnly?c.Id==loggedCharacter?.Id:(itemAccount==""||string.Equals(c.Account,itemAccount,StringComparison.OrdinalIgnoreCase))&&(itemCharacter==""||c.Id==itemCharacter)).Where(c=>itemWorld==""||c.World==itemWorld).ToArray();
-            var scopeOwners=chars.Select(c=>c.Id).Concat(chars.Where(c=>c.FcMember!=false).Select(c=>"fc:"+c.FcId)).ToHashSet();
+            var fcMembers=ItemSearchIndex.ChestMembers(chars,current?.Id);
+            var scopeOwners=chars.Select(c=>c.Id).Concat(fcMembers.Keys).ToHashSet();
             var charIds=chars.Select(c=>c.Id).ToHashSet();
             var stamp=$"{person.Id}/{itemAccount}/{itemCharacter}/{itemWorld}/{itemCurrentOnly}/{loggedCharacter?.Id}/{itemLocationFilter}/{itemQualityFilter}/{itemFreshnessFilter}/{config.SharedRoster?.Revision}";
             var allRows=itemSearchFiltered.Get(itemSearchMatches,stamp,Environment.TickCount64,()=>itemSearchMatches.Where(x=>(scopeOwners.Contains(x.Location.OwnerId)||(x.Location.CharacterIds??[]).Any(charIds.Contains))&&(itemLocationFilter==0||ItemLocationKind(x.Location.Key)==itemLocationFilter)&&(itemQualityFilter==0||(x.Location.Stacks is null?3:x.Stack.Hq?2:1)==itemQualityFilter)&&(itemFreshnessFilter==0||DateTimeOffset.UtcNow-x.Location.At<=TimeSpan.FromDays(new[]{0,1,7,30}[itemFreshnessFilter]))).ToArray());
@@ -179,20 +180,25 @@ public sealed partial class Plugin
                 if(!ImGui.CollapsingHeader(account.First().Account+"###account-"+account.Key))continue;
                 foreach(var c in relevant){var owned=rows.Where(x=>x.Location.OwnerId==c.Id).ToArray();ImGui.SetNextItemOpen(expand??(c.Id==current?.Id||count<=8),expand.HasValue?ImGuiCond.Always:ImGuiCond.Once);if(ImGui.TreeNodeEx(c.Name+" @ "+c.World+(c.Id==current?.Id?" · Logged in":"")+"###char-"+c.Id,ImGuiTreeNodeFlags.SpanAvailWidth)){foreach(var row in owned)DrawItemLocation(row.Location,row.Stack);ImGui.TreePop();}}
             }
-            var fcIds=chars.Where(c=>c.FcMember!=false).Select(c=>"fc:"+c.FcId).ToHashSet();
-            var chests=rows.Where(x=>fcIds.Contains(x.Location.OwnerId)).ToArray();
-            if(chests.Length>0){ImGui.SetNextItemOpen(expand??true,expand.HasValue?ImGuiCond.Always:ImGuiCond.Once);if(ImGui.CollapsingHeader("Shared FC chests"))foreach(var row in chests)DrawItemLocation(row.Location,row.Stack);}
+            var chests=rows.Where(x=>fcMembers.ContainsKey(x.Location.OwnerId)).ToArray();
+            if(chests.Length>0)
+            {
+                ImGui.SetNextItemOpen(expand??true,expand.HasValue?ImGuiCond.Always:ImGuiCond.Once);
+                if(ImGui.CollapsingHeader("Shared FC chests"))
+                    foreach(var row in chests)
+                        DrawItemLocation(row.Location,row.Stack,ItemSearchIndex.ChestLabel(row.Location,fcMembers[row.Location.OwnerId]));
+            }
             if(housingRows.Length>0){ImGui.SetNextItemOpen(expand??true,expand.HasValue?ImGuiCond.Always:ImGuiCond.Once);if(ImGui.CollapsingHeader("Housing · placed & stored"))foreach(var row in housingRows)DrawItemLocation(row.Location,row.Stack);}
             if(count==0)ImGui.TextWrapped(itemSearchQuery.Length==0?"Search for an item by name.":"No matching recorded items in this view. Try clearing filters; unscanned locations may be missing.");
             ImGui.EndChild();ImGui.PopID();ImGui.EndTabItem();
         }
         ImGui.EndTabBar();
     }
-    private void DrawItemLocation(SharedItemLocation location,StorageStack stack)
+    private void DrawItemLocation(SharedItemLocation location,StorageStack stack,string? company=null)
     {
         ImGui.Separator();DrawItemLine(stack.ItemId,stack.Name+(location.Stacks is null?" · quality unknown":stack.Hq?" · HQ":" · NQ"),location.Stacks!=null&&stack.Hq);
         ItemRightClick(stack.ItemId);
-        ImGui.TextWrapped(location.Name);
+        ImGui.TextWrapped(company==null?location.Name:company+" · "+location.Name);
         ImGui.TextWrapped(stack.Positions is {Length:>0}?string.Join(" · ",stack.Positions.Select(p=>$"Slot {p.Slot} × {p.Quantity}")):"Slot not recorded");
         ImGui.TextDisabled((location.Stacks is null?"Quantity not recorded":stack.Quantity+" recorded")+$" · Checked {DisplayTime.Local(location.At)}");
     }

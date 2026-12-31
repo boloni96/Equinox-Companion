@@ -239,6 +239,7 @@ public sealed partial class Plugin
             else ventureWatcher="";
         }
         ImGui.EndDisabled();
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Finish the current Auto Ventures round before starting a submarine tour. During a tour, check each operator’s ready retainers at the workshop before leaving.");
     }
     private readonly Dictionary<uint,string> venturePersonTabs=[];
     private void DrawVenturePeople(SharedPerson person,bool own,string current)

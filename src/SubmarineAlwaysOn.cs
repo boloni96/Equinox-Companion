@@ -37,7 +37,7 @@ public sealed partial class Plugin
             else fleetMessage = "Log in to a paired character to start Always ON Submarines.";
         }
         ImGui.EndDisabled();
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Always ON Submarines checks recorded timers in the background and visits configured fleets for the logged-in person when voyages return. AutoRetainer stays paused until you turn it off. Artisan and GatherBuddy Reborn can work between voyages. Companion waits for the current craft or node, then resumes work on the original character.");
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Always ON Submarines visits configured fleets when voyages return. It waits for an active Auto Ventures round to finish. With Always ON Ventures enabled for the same person, it checks each operator’s ready retainers before switching characters. AutoRetainer stays paused until you turn this off. Artisan and GatherBuddy Reborn can work between voyages and resume on the original character.");
     }
 
     private void StopFleetWatch()
@@ -183,6 +183,7 @@ public sealed partial class Plugin
             tour.StartedAt = ready.Min(r => r.Return);
             foreach (var pair in watch.WorkshopTimers) tour.WorkshopTimers[pair.Key] = pair.Value;
             foreach (var returned in ready) tour.Rechecked.Add(returned);
+            CompleteWatchedRound(tour,latest);
             PrintEquinox("Always ON Submarines will start working now!");
         });
     }

@@ -423,7 +423,7 @@ public sealed partial class Plugin
         }
         if(v.Phase==PostPhase.Stock)
         {
-            if(v.Queue.Count==0 || !manual && FleetPriorityState(now,false)==true)
+            if(v.Queue.Count==0 || !manual && VisitFleetPriority(run,now)==true)
             {
                 if(v.Queue.Count>0){LogResult("Submarines first · remaining rewards kept");v.Queue.Clear();}
                 Step(PostPhase.Close);return;

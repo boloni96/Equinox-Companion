@@ -6,10 +6,13 @@ internal sealed class AutoVisitHistory
 {
     private readonly Dictionary<string,long> checkedThrough=[];
 
+    internal static bool CanYieldToFleet(Plugin.SupplyAction action,bool atBell,bool joint)=>
+        !atBell && !joint && action is not (Plugin.SupplyAction.Normal or Plugin.SupplyAction.Cleanup or Plugin.SupplyAction.StoreOther);
+
     internal void LeftBell(string character,long through,bool interrupted)
     {
-        // A submarine interrupted an unfinished bell. Its remaining orders
-        // must still be eligible even if their timers have not changed.
+        // An unfinished bell (e.g. a dispatch waiting on a restock)
+        // must still be eligible even if its timers have not changed.
         if(!interrupted)checkedThrough[character]=through;
     }
 
@@ -29,6 +32,16 @@ internal sealed class AutoVisitHistory
     internal static bool CanContinue(SharedPerson person,SharedCharacter home,SharedCharacter current,ulong owner)=>
         owner!=0 && current.ContentId==owner.ToString() &&
         person.Characters.Any(c=>SameLogin(home,c)) && person.Characters.Any(c=>SameLogin(current,c));
+
+    internal static bool CanHandOffRound(SharedPerson person,SharedCharacter home,SharedCharacter current,
+        ulong owner,string expectedId,string watcher,bool returning,int remaining,string[]? manualSelection=null)=>
+        returning && remaining==0 && watcher.Length>0 && watcher==person.Id && current.Id==expectedId &&
+        (manualSelection==null || person.Characters.All(c=>manualSelection.Contains(c.Id))) &&
+        CanContinue(person,home,current,owner);
+
+    internal static bool CanShareBell(SharedCharacter visited,SharedCharacter current,ulong owner)=>
+        owner!=0 && current.ContentId==owner.ToString() && SameLogin(visited,current) &&
+        current.FcMember!=false && current.FcId.Length>0 && current.FcId!="0" && current.FcId==visited.FcId;
 
     internal static bool CanReturnAfterFailedStart(SharedPerson person,SharedCharacter home,
         SharedCharacter current,ulong owner,string expectedId,bool active,bool failed)=>

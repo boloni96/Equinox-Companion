@@ -43,6 +43,7 @@ public sealed partial class Plugin
         public readonly SharedCharacter? Starter = starter;
         public AutoVisitHistory Visits=new();
         public bool VenturesRequested;
+        public SharedCharacter? BellOperator;
         public WorldAvailability? WorldStatus;
         public bool Returning;
         public int Total = stops.Length;
@@ -273,10 +274,13 @@ public sealed partial class Plugin
     private static void QueueFleetReturn(FleetTour tour, SharedCharacter target)
     {
         tour.Stops.Enqueue(target);
+        tour.Total++;
+        // A workshop retry must leave the active operator at the head until
+        // Advance has consumed that visit and checked that character's bell.
+        if(tour.RunningFleet)return;
         var ordered = tour.Stops.OrderBy(SubmarineVoyagePolicy.RoleOrder).ToArray();
         tour.Stops.Clear();
         foreach (var c in ordered) tour.Stops.Enqueue(c);
-        tour.Total++;
     }
 
     private void StartFleetTour(SharedPerson person, IEnumerable<SharedCharacter> members, bool alwaysOn = false)
@@ -347,7 +351,7 @@ public sealed partial class Plugin
 
     private void StopAllFleets()
     {
-        if(fleetTour!=null && ventureRequest?.AfterFleet==fleetTour)ventureRequest=null;
+        if(fleetTour!=null && (ventureRequest?.AfterFleet==fleetTour || ventureRequest?.Joint==true))ventureRequest=null;
         if (fleetWatch is {} watch && (watch.Run != null || watch.Preparing))
         {
             LogVoyage("", "Always ON monitoring stopped.", true);
@@ -462,12 +466,18 @@ public sealed partial class Plugin
     {
         TickVoyageSharing(now);
         if (fleetTour is not {} tour || now < fleetTourNext) return;
-        if(ventureRequest?.AfterFleet==tour && now>=tour.Deadline)
+        if((ventureRequest?.AfterFleet==tour || ventureRequest?.Joint==true) && now>=tour.Deadline)
         {
             ventureRequest=null;
-            LogVoyage("","Venture settings timed out · returning to the starting character");
+            LogVoyage("","Venture settings timed out · continuing the submarine tour");
+            tour.Deadline=now.AddMinutes(6);
         }
-        if(VentureWithFleet){if(ventureRequest?.AfterFleet!=tour)tour.Deadline=now.AddMinutes(6);return;}
+        if(VentureWithFleet){if(ventureRun?.Request.Joint==true)tour.Deadline=now.AddMinutes(6);return;}
+        if(tour.BellOperator!=null)
+        {
+            tour.BellOperator=null;
+            tour.Deadline=now.AddMinutes(6);
+        }
         fleetTourNext = now.AddMilliseconds(500);
         tour.TimingHold="";
         if (tour.Pairing != config.PairingKey)
@@ -498,10 +508,11 @@ public sealed partial class Plugin
         PauseFleetDialogue(true);
         if (tour.RunningFleet)
         {
+            var visited=tour.Stops.Peek();
             tour.Advance();
             tour.RunningFleet = false;
             tour.Deadline = now.AddMinutes(6);
-            if(TryJointVentures(now))return;
+            if(TryJointVentures(tour,visited,now))return;
         }
         if (tour.Stops.Count == 0 && !tour.Returning)
         {
@@ -632,8 +643,10 @@ public sealed partial class Plugin
             if (tour.CatchingUp && (!TourTimers(tour,view?.Index,target.FcId,now).Values.Any(
                 t => SubmarineVoyagePolicy.ReturnedDuringRound(tour.StartedAt,now.ToUnixTimeSeconds(),t))))
             {
+                bool arrived=tour.Switching==target.Id && current?.Id==target.Id;
                 tour.Advance();
                 tour.Switching = "";
+                if(arrived)TryJointVentures(tour,target,now);
                 return;
             }
             var rights = FleetOperator(target);
@@ -652,9 +665,11 @@ public sealed partial class Plugin
             if (!tour.CatchingUp && registrationCost == null && (earliest == null || earliest > now.ToUnixTimeSeconds()))
             {
                 if (earliest == null) LogVoyage("", $"{target.Name} @ {target.World} · No recorded timer for an enabled submarine");
+                bool arrived=tour.Switching==target.Id && current?.Id==target.Id;
                 tour.Advance();
                 tour.Switching = "";
                 tour.Deadline = now.AddMinutes(6);
+                if(arrived)TryJointVentures(tour,target,now);
                 return;
             }
         }

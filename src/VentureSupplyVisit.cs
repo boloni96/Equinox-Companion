@@ -202,7 +202,7 @@ public sealed partial class Plugin
         // only withheld orders, once, and only after a verified purchase.
         if(run.Request.Action==SupplyAction.Normal && v.After && v.RestockStarted &&
             !run.RetriedAfterRestock && run.FundingHolds.Count>0 && fresh!=null &&
-            !VS.Review.Contains(cid) && !FleetPriority(now,false))
+            !VS.Review.Contains(cid))
         {
             var cfg=SupplyFor(cid);
             var forecast=Forecast(cid,fresh);
@@ -229,7 +229,7 @@ public sealed partial class Plugin
             }
         }
         if(run.Request.Action==SupplyAction.Cleanup && !v.After){run.Go(VStage.Prepare,now,120);return;}
-        if(v.After || run.Request.Action!=SupplyAction.Normal || FleetPriority(now,false))run.Go(VStage.Leave,now,40);
+        if(v.After || run.Request.Action!=SupplyAction.Normal)run.Go(VStage.Leave,now,40);
         else run.Go(VStage.Prepare,now,120);
     }
     private static unsafe bool SupplyRadio(AtkUnitBase* addon,uint id)

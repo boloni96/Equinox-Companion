@@ -322,7 +322,7 @@ public sealed partial class Plugin
         var cid=run.Target.Id;
         var inv=InventoryManager.Instance();
         if(inv==null)return;
-        var ready=VentureGearPolicy.Ready(live.Free,b.Buy.Count,FleetPriorityState(now,false),now-b.Changed);
+        var ready=VentureGearPolicy.Ready(live.Free,b.Buy.Count,VisitFleetPriority(run,now),now-b.Changed);
         if(ready==GearReadiness.Wait)
         {
             ventureStatus=$"{run.Target.Name} · checking submarine timers · {b.Buy.Count} pieces reserved for shopping";
