@@ -109,7 +109,7 @@ public sealed partial class Plugin
         {
             if(forecast.Seconds is >0 and <31536000 && clock.Pause=="")
                 tip+="\nEstimated end of visits · "+DisplayTime.Local(now.AddSeconds(forecast.Seconds.Value))+" (before the trip home)";
-            tip+=$"\nRecent history matches {forecast.Matched}/{pending.Count} visits. Other visits use this run’s pace.";
+            tip+=$"\nRecent history matches {forecast.Matched}/{pending.Count} visits directly and {clock.ComparableVisits} by trip type and workload. Other visits use this run’s pace.";
             if(pending.Count>0 && pending[0].Units>0)
                 tip+=$"\nCurrent visit · {forecast.Samples} matching samples. The median applies from {VisitHistory.Minimum} onward.";
         }

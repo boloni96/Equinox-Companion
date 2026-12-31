@@ -205,6 +205,8 @@ internal sealed class RetrievalRun(IRetrievalPort port)
     internal enum Phase{Idle,Prepare,Select,Open,Read,Withdraw,Confirm,Close}
     internal Phase State{get;private set;}
     internal bool Running=>State!=Phase.Idle;
+    internal int Visited=>index;
+    internal int HolderCount=>retainers.Length;
     internal RetrievalSlot? ActiveSlot=>State is Phase.Withdraw or Phase.Confirm?slot:null;
     internal string Status{get;private set;}="Ready";
     private Func<RetrievalSlot,int>? slotLimit;

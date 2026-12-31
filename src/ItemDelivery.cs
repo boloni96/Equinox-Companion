@@ -71,6 +71,7 @@ public sealed partial class Plugin
     {
         if(!config.SyncEnabled||config.PairingKey.Length!=64){ImGui.TextWrapped("Pair both clients with the same Journal first.");return;}
         DrawDeliveryFriendOption();
+        if(WorkflowTime("Delivery")?.Reading is {} timing)ImGui.TextWrapped(timing.Detail);
         if(gcAfterTrade!=null && ImGui.SmallButton("Cancel pending GC turn-ins"))
             CancelGcAfterTrade("GC turn-ins cancelled.");
         if(itemTrade.DeliveryOwned)DrawDeliveryTradeStatus();

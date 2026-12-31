@@ -7,6 +7,7 @@ public sealed partial class Plugin
     private void CaptureRoutineStatus(DateTimeOffset now)
     {
         if(now<routineStatusNext)return;routineStatusNext=now.AddMilliseconds(250);
+        ObserveSafely("Activity timers",()=>TickWorkflowTimers(now));
         void Add(string name,bool active,string? detail)=>routineStatusHistory.Observe(now,name,active,detail);
         Add("World travel",nativeWorldTrip!=null,nativeTravelStatus);
         Add("Housing travel",nativeHousingTrip!=null,nativeHousingStatus);
@@ -39,7 +40,12 @@ public sealed partial class Plugin
         Add("Following",nativeFollowRequested&&followSession.Armed,followStatus);
         Add("Delivery",menuDelivery!=null||roundAction.Length>0||deliveryRun.Length>0||deliveryReturning,deliveryNotice);
     }
-    private object RoutineStatusExport()=>new{capacity=200,dropped=routineStatusHistory.Dropped,coverage="Routine status changes sampled every 250 ms, including terminal status; very short transitions may not be captured. Missing causes are explicitly marked.",records=routineStatusHistory.Entries};
+    private object RoutineStatusExport()=>new{capacity=200,dropped=routineStatusHistory.Dropped,
+        coverage="Routine status changes sampled every 250 ms, including terminal status. Very short transitions may not be captured.",
+        records=routineStatusHistory.Entries,
+        timers=workflowClocks.Select(p=>new{activity=p.Key,p.Value.Done,p.Value.Total,p.Value.Phase,p.Value.Pause,
+            activeSeconds=(int)p.Value.Active,pausedSeconds=(int)p.Value.Breaks,estimatedSeconds=p.Value.Left}).ToArray(),
+        visits=VisitHistory.Summary(config.VisitTimings??[],DateTimeOffset.UtcNow.ToUnixTimeSeconds())};
     private void DrawRoutineStatusHistory()
     {
         ImGui.TextWrapped("Recent activity reasons remain here after the loading icon disappears. Included in diagnostic exports. Missing causes are shown explicitly; they are not guessed.");

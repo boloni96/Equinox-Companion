@@ -152,16 +152,20 @@ public sealed partial class Plugin
         var locked=config.WorkIndicatorLocked;if(ImGui.Checkbox("Lock position",ref locked)){config.WorkIndicatorLocked=locked;SaveConfiguration();}
         if(ImGui.Button(workIndicatorPreview?"Close preview":"Preview / move indicator"))workIndicatorPreview=!workIndicatorPreview;
         ImGui.SameLine();if(ImGui.Button("Reset position")){config.WorkIndicatorX=config.WorkIndicatorY=-1;SaveConfiguration();}
-        ImGui.TextWrapped("Auto Ventures, Auto Submarines, GatherBuddy, Artisan and workshop timers appear below the icon. Venture and submarine visits learn from up to nine matching local visits in the last four weeks. Hover for activity details. Drag the icon with the left mouse button. Right-click stops the routine shown. Confirmed progress is kept; an action already accepted by the game may finish. The indicator disappears when work ends. Preview is only for positioning and can be closed with right-click.");
+        ImGui.TextWrapped("Active work shows a timer. Hover for active time, pauses and estimates when progress is measurable. Venture and submarine visits prefer up to nine matching visits from the last four weeks. Similar trips can help while learning. Drag to move. Right-click the icon to stop the routine shown. Confirmed progress is kept. An action already accepted by the game may finish.");
     }
     private void DrawWorkIndicator()
     {
         var work=CurrentIndicatorWork();
         if(!workIndicatorPreview&&!config.WorkIndicatorEnabled){workIndicatorDragging=false;return;}
         var background=WorkshopIndicator();
-        var timer=work?.Timer?.Reading??background;
+        var workflow=IndicatorTimer(work);
+        var delivery=workflow!=null && workflow==WorkflowTime("Delivery");
+        bool showWorkshop=work?.Label=="Workshop" && background!=null;
+        var foreground=work?.Timer?.Reading??(showWorkshop?null:workflow?.Reading);
+        var timer=foreground??background;
         if(!workIndicatorPreview&&work==null&&timer==null){workIndicatorDragging=false;return;}
-        var preview=work==null&&workIndicatorPreview;
+        var preview=work==null&&workIndicatorPreview&&!delivery;
         if(preview && timer==null)timer=("GBR · 124 left","~4d 10h active","Example gathering estimate","After stock · 56 left");
         var viewport=ImGui.GetMainViewport();var size=Math.Clamp(config.WorkIndicatorSize,80,220);
         float line=ImGui.GetTextLineHeight()+2;
@@ -206,7 +210,7 @@ public sealed partial class Plugin
             }
             var time=(float)ImGui.GetTime();
             uint C(float r,float g,float b,float a)=>ImGui.ColorConvertFloat4ToU32(new(r,g,b,a));
-            var count=preview?"3/8":work?.Count??"";
+            var count=preview?"3/8":delivery && workflow!.Total>0?$"{workflow.Done}/{workflow.Total}":work?.Count??"";
             if(count.Length>0)draw.AddCircleFilled(center,radius*.72f,C(.02f,.05f,.12f,.8f),48);
             if(style!=0)draw.AddCircle(center,radius,C(.15f,.5f,1,.35f),64,2);
             var angle=time*2.7f;var pulse=.75f+.25f*MathF.Sin(time*3);
@@ -226,7 +230,7 @@ public sealed partial class Plugin
                 draw.AddText(font,fontSize,center-countSize/2,C(.9f,.98f,1,1),count);
             }
             // All activities share one compact caption; full status belongs in the tooltip.
-            var label=preview?"Preview":work?.Label??(workshopClockKind=="GBR"?"Gathering":workshopClockKind);
+            var label=preview?"Preview":delivery?"Delivery":work?.Label??(workshopClockKind=="GBR"?"Gathering":workshopClockKind);
             var caption=label;
             while(caption.Length>1&&ImGui.CalcTextSize(caption).X>size-4)caption=caption[..^2]+"…";
             var labelSize=ImGui.CalcTextSize(caption);
@@ -255,9 +259,10 @@ public sealed partial class Plugin
                 ImGui.TextUnformatted(preview?"Position preview":label);
                 if(!preview&&!string.IsNullOrWhiteSpace(work?.Detail))ImGui.TextUnformatted(work!.Detail);
                 if(timer is {} info)ImGui.TextUnformatted(info.Detail);
-                if(work?.Timer?.Reading!=null && background is {} held)ImGui.TextUnformatted(held.Detail);
+                if(foreground!=null && background is {} held)ImGui.TextUnformatted(held.Detail);
+                if(showWorkshop && workflow?.Reading is {} whole)ImGui.TextUnformatted(whole.Detail);
                 if(preview)ImGui.TextUnformatted("Right-click the icon to close preview");
-                else if(work!=null)ImGui.TextUnformatted("Right-click the icon to stop "+label);
+                else if(work!=null)ImGui.TextUnformatted("Right-click the icon to stop "+work.Label);
                 if(!config.WorkIndicatorLocked)ImGui.TextUnformatted("Left-drag: move");
                 ImGui.PopTextWrapPos();ImGui.EndTooltip();
             }
