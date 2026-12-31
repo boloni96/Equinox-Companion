@@ -20,7 +20,8 @@ public sealed partial class Plugin
         internal string Company="",Stamp="",Source="";
         internal string Pairing="",Selected="";
         internal D.Contact[] Operators=[];
-        internal string[] OtherBags=[];
+        internal string StockSummary="";
+        internal string[] Locations=[];
         internal bool Verified;
         internal long Check,Drawn;
         internal Task<F.Row[]>? Work;
@@ -61,23 +62,10 @@ public sealed partial class Plugin
         var tour=fleetTour?.Pairing==config.PairingKey?fleetTour.Operators.GetValueOrDefault(fc)?.Id:null;
         var op=F.ForecastOperator(fc,candidates,viewer,tour,saved,panel?.Selected)?.Character;
         if(op==null || !ulong.TryParse(op.ContentId,out ulong owner) || owner==0){
+            if(panel!=null)CapturePartLocations(panel,fc,contacts,null,[],false,now,roster,RecordedSparePages());
             label="Fitted parts only · check FC operator";return null;
         }
         bool live=Player.IsLoaded && Player.ContentId==owner && FrameCompany().ToString()==fc && FleetBagsLoaded();
-        if(panel!=null){
-            var records=deliveryStockCache.Read(roster,DiscoveryReads(),false).Bags;
-            var parts=Enumerable.Range(1,40).Select(i=>WeeklyItem((ushort)i)).Where(id=>id>0).ToHashSet();
-            var lines=new List<string>();
-            foreach(var other in contacts.Where(c=>c.Character.FcId==fc && c.Character.FcMember!=false &&
-                c.Character.ContentId!=op.ContentId)){
-                var (oldest,known)=records.PartBags(other.Id);
-                var copies=known.Where(s=>parts.Contains(s.ItemId)).GroupBy(s=>s.ItemId)
-                    .Select(g=>$"{g.Sum(s=>s.Quantity)} × {SearchItemName(g.Key)}").ToArray();
-                if(copies.Length>0)lines.Add(other.Label+(other.Floater?" · floater":"")+
-                    (W.Fresh(oldest,now)?"":" · check bags")+"\n"+string.Join(", ",copies));
-            }
-            panel.OtherBags=lines.ToArray();
-        }
         var held=new Dictionary<uint,int>();
         int room=0;
         label=op.Name;
@@ -99,6 +87,8 @@ public sealed partial class Plugin
                 room=Math.Max(0,supply.Data.InventorySpace);
             else if(config.RestockSubmarinesFromChest){label+=" · space unknown";verified=false;}
         }
+        var pages=panel!=null || config.RestockSubmarinesFromChest?RecordedSparePages():null;
+        if(panel!=null)CapturePartLocations(panel,fc,contacts,op,held,live,now,roster,pages!);
         var bags=JobInventory(fc,owner,id=>held.GetValueOrDefault(WeeklyItem(id)),0,
             crew.Select(s=>new ShiftSub(s.Row.Name,s.Boat,s.Parts,s.Row.Return)).ToArray());
         if(!config.RestockSubmarinesFromChest){
@@ -110,10 +100,9 @@ public sealed partial class Plugin
             label+=" · check FC chest access";
             return bags with{Room=room};
         }
-        var pages=RecordedSparePages();
         var lookup=Enumerable.Range(1,40).Select(i=>(Id:(ushort)i,Item:WeeklyItem((ushort)i)))
             .Where(p=>p.Item>0).ToDictionary(p=>p.Item,p=>p.Id);
-        var chest=pages.Accessible(fc,mask,now);
+        var chest=pages!.Accessible(fc,mask,now);
         var scan=pages.Read(fc,true,mask,lookup,now,true);
         int recent=scan.Count-System.Numerics.BitOperations.PopCount((uint)scan.OldTabs);
         if(panel!=null)panel.Verified=verified && recent==scan.Expected;
@@ -127,6 +116,51 @@ public sealed partial class Plugin
             if(id<=4 && available>0 && !held.ContainsKey(item))local|=SubmarineJobSpares.Flag(id);
         }
         return bags with{Room=room,Spares=offers,LocalSpares=local};
+    }
+
+    // Physical observations are useful even if this operator cannot withdraw
+    // them. These display counts never flow back into the fitting inventory.
+    private void CapturePartLocations(RankPreview state,string fc,D.Contact[] contacts,SharedCharacter? op,
+        Dictionary<uint,int> held,bool live,DateTimeOffset now,SharedRoster roster,W.Pages pages)
+    {
+        var records=deliveryStockCache.Read(roster,DiscoveryReads(),false).Bags;
+        var parts=Enumerable.Range(1,40).Select(i=>WeeklyItem((ushort)i)).Where(id=>id>0).ToHashSet();
+        var lines=new List<string>();
+        int Add(string name,IEnumerable<StorageStack> stocks,string info,bool showEmpty=false){
+            var rows=stocks.Where(s=>!s.Hq && s.Quantity>0 && parts.Contains(s.ItemId))
+                .GroupBy(s=>s.ItemId).Select(g=>(Item:g.Key,Count:g.Sum(s=>s.Quantity))).ToArray();
+            int count=rows.Sum(p=>p.Count);
+            if(count!=0 || showEmpty)lines.Add(name+" · "+info+(count>0?"\n"+string.Join(", ",
+                rows.Select(p=>$"{p.Count} × {SearchItemName(p.Item)}")):" · no parts recorded"));
+            return count;
+        }
+        string Age(DateTimeOffset? at)=>at==null?"incomplete":DisplayTime.Local(at.Value)+(W.Fresh(at,now)?"":" · stale");
+        int bagCount=0,chestCount=0,others=0;
+        if(op!=null){
+            if(live)bagCount=Add(op.Name,held.Where(p=>parts.Contains(p.Key))
+                .Select(p=>new StorageStack(p.Key,p.Value,false,"")),"live bags",true);
+            else{
+                var (oldest,known)=records.PartBags(op.Id);
+                bagCount=Add(op.Name,known,"saved bags · "+Age(oldest),true);
+            }
+        }
+        var access=op==null?null:DisplayFleetAccess(op);
+        for(int tab=0;tab<5;tab++){
+            var (at,stacks)=pages.Latest($"fc:{fc}:{20000+tab}");
+            string reason=!config.RestockSubmarinesFromChest?"restock off":
+                access?.ChestMask is not int rights || !W.Fresh(access.ChestAt,now)?"check access":
+                (rights&(1<<tab))==0?"no withdrawal access":"";
+            string note=stacks==null?"scan needed":Age(at);
+            chestCount+=Add($"FC tab {tab+1}",stacks??[],note+(reason==""?"":" · "+reason),true);
+        }
+        foreach(var member in contacts.Where(c=>c.Character.FcId==fc && c.Character.FcMember!=false &&
+            c.Character.Id!=op?.Id && (op==null || c.Character.ContentId!=op.ContentId))){
+            var (oldest,known)=records.PartBags(member.Id);
+            if(Add(member.Label+(member.Floater?" · floater":""),known,Age(oldest)+" · separate bags")>0)others++;
+        }
+        state.StockSummary="Recorded parts · "+(op==null?"":$"{bagCount} in bags · ")+$"{chestCount} in FC chest"+
+            (others>0?$" · {others} other holder"+(others==1?"":"s"):"");
+        state.Locations=lines.ToArray();
     }
 
     private sealed record RankTables(B.Level[] Levels,long[] Costs,A.Chart Chart);
@@ -206,7 +240,9 @@ public sealed partial class Plugin
         if(refresh || ticks>=state.Check){
             state.Check=ticks+2000;
             var ships=crew.Select(s=>new ShiftSub(s.Row.Name,s.Boat,s.Parts,s.Row.Return)).ToArray();
+            var queue=config.WorkshopQueues.FirstOrDefault(q=>q.Character==Player.ContentId);
             string stamp=string.Join("|",config.PairingKey,Player.ContentId,choice,choice?.WeekIndex(now),
+                queue?.Name,queue?.Completed,queue?.Items.Length,queue?.UpgradeBatches.Length,
                 rosterRevision,DiscoveryReads().GatherStorageRevision,DiscoveryReads().DeliveryRevision,
                 config.RestockSubmarinesFromChest,deliveryRun,state.Selected,fleetTour?.Operators.GetValueOrDefault(fc)?.Id,
                 JobStamp(fc,ships,choice??default,0),fcAccessRevision,exchange!=null,Loans(fc).Count,
@@ -218,7 +254,8 @@ public sealed partial class Plugin
                 state.Cancel?.Cancel();
                 state.Cancel?.Dispose();
                 state.Cancel=new CancellationTokenSource();
-                state.Company=fc;state.Stamp=stamp;state.Work=null;state.Verified=false;state.Operators=[];state.OtherBags=[];
+                state.Company=fc;state.Stamp=stamp;state.Work=null;state.Verified=false;state.Operators=[];
+                state.Locations=[];state.StockSummary="";
                 var token=state.Cancel.Token;
                 try{
                     var snapshot=CaptureRanks(view,fc,crew,choice,now,out state.Source,panel:state);
@@ -229,10 +266,9 @@ public sealed partial class Plugin
         ImGui.SameLine();
         ImGui.TextWrapped(state.Work is {IsCompleted:false}?"Estimating returns and swaps…":
             state.Work is {IsFaulted:true}?"Forecast unavailable · refresh workshop records":state.Source);
-        if(state.OtherBags.Length>0 && ImGui.TreeNode($"Parts on other characters ({state.OtherBags.Length})")){
-            ImGui.TextWrapped("Only the selected operator’s bags and accessible FC chest tabs count.");
-            foreach(var line in state.OtherBags)ImGui.TextWrapped(line);
-            ImGui.TreePop();
+        if(state.Locations.Length>0 && ImGui.CollapsingHeader(state.StockSummary+"###forecast-stock")){
+            ImGui.TextWrapped("Counts include reserves and older records. Only the operator’s usable stock counts toward refits.");
+            foreach(var line in state.Locations)ImGui.TextWrapped(line);
         }
         if(state.Work is {IsFaulted:true})_=state.Work.Exception;
         if(exchange!=null){
@@ -276,28 +312,59 @@ public sealed partial class Plugin
         ImGui.TextWrapped(when);
         if(ImGui.IsItemHovered()){
             ImGui.BeginTooltip();
-            ImGui.TextUnformatted(sub.Row.Name+" · estimated returns in local time");
-            void Date(int target,long? at){
-                if(rank>=target)ImGui.TextUnformatted($"R{target} reached");
-                else if(at.HasValue)ImGui.TextUnformatted($"R{target} · "+DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(at.Value)));
-            }
-            Date(P.Start,row.To77);
-            if(cap!=P.Start)Date(cap,row.ToCap);
-            ImGui.TextUnformatted(row.Initial.Experience is {} exp?$"Recorded EXP · {exp:N0} in R{rank}":"No matching EXP bar · assumes 0 EXP in this rank");
-            if(row.Incoming>0)ImGui.TextUnformatted($"Returning voyage · {row.Incoming:N0} base EXP");
-            if(row.UnknownReturn)ImGui.TextUnformatted("Returning route unknown · no EXP credited for it");
-            if(row.First is {} trip)ImGui.TextUnformatted($"Next · {trip.Label} · {row.FirstXP:N0} EXP · {RankDuration(trip.Seconds)}");
-            ImGui.TextUnformatted($"Projected departures · {row.Leveling} leveling · {row.Unlocking} unlock · {row.Farming} gil · {row.Other} saved");
-            if(row.Waiting>0)ImGui.TextUnformatted("Waiting for a partner · "+RankDuration(row.Waiting));
-            ImGui.TextUnformatted("Rechecks jobs, rank bonuses and reachable routes on each return.");
-            ImGui.TextUnformatted("Base EXP, prompt launches, up to one discovery per targeted trip.");
-            ImGui.TextUnformatted("Estimates use shortlisted leveling routes and the last projected fit after next week.");
-            ImGui.TextUnformatted("Delays, failed unlocks and bonus EXP can change these times.");
-            if(row.Problem!="")ImGui.TextUnformatted(row.Problem);
-            if(row.Reason!="")ImGui.TextUnformatted(row.Reason);
+            RankTimingDetails(row,sub,now,rank,cap);
             ImGui.EndTooltip();
         }
         if(row.Problem!="")ImGui.TextWrapped(row.Problem);
+    }
+
+    private static void RankTimingDetails(F.Row row,RosterSub sub,long now,int rank,int cap)
+    {
+        ImGui.TextUnformatted("Estimated returns in local time");
+        if(sub.Row.Return>0)ImGui.TextUnformatted(sub.Row.Return<=now?"Returned · ready to collect":
+            "Returns · "+DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(sub.Row.Return)));
+        void Date(int target,long? at){
+            if(rank>=target)ImGui.TextUnformatted($"R{target} reached");
+            else if(at.HasValue)ImGui.TextUnformatted($"R{target} · "+DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(at.Value)));
+        }
+        Date(P.Start,row.To77);
+        if(cap!=P.Start)Date(cap,row.ToCap);
+        ImGui.TextUnformatted(row.Initial.Experience is {} exp?$"Recorded EXP · {exp:N0} in R{rank}":"No matching EXP bar · assumes 0 EXP in this rank");
+        if(row.Incoming>0)ImGui.TextUnformatted($"Returning voyage · {row.Incoming:N0} base EXP");
+        if(row.UnknownReturn)ImGui.TextUnformatted("Returning route unknown · no EXP credited for it");
+        if(row.First is {} trip)ImGui.TextUnformatted($"Next · {trip.Label} · {row.FirstXP:N0} EXP · {RankDuration(trip.Seconds)}");
+        ImGui.TextUnformatted($"Projected departures · {row.Leveling} leveling · {row.Unlocking} unlock · {row.Farming} gil · {row.Other} saved");
+        if(row.Waiting>0)ImGui.TextUnformatted("Waiting for a partner · "+RankDuration(row.Waiting));
+        ImGui.TextUnformatted("Rechecks jobs, rank bonuses and reachable routes on each return.");
+        ImGui.TextUnformatted("Base EXP, prompt launches, up to one discovery per targeted trip.");
+        ImGui.TextUnformatted("Estimates use shortlisted leveling routes and the last projected fit after next week.");
+        ImGui.TextUnformatted("Delays, failed unlocks and bonus EXP can change these times.");
+        if(row.Problem!="")ImGui.TextUnformatted(row.Problem);
+        if(row.Reason!="")ImGui.TextUnformatted(row.Reason);
+    }
+
+    private static void DrawWeeklyRefit(F.Row row,string gap)
+    {
+        var first=row.Fits[0];
+        ImGui.TextColored(ImGuiColors.ParsedGold,(first.Next?"Next · ":"")+P.Code(first.After));
+        if(!ImGui.IsItemHovered())return;
+        ImGui.BeginTooltip();
+        if(gap.Length>0)ImGui.TextUnformatted("Current build · "+gap);
+        foreach(var fit in row.Fits){
+            if(fit!=first)ImGui.Separator();
+            string time=fit.Next?"Next week":"On return";
+            string source=fit.Partner>=0?$"swap with #{fit.Partner+1}":"no partner required";
+            ImGui.TextUnformatted($"{time} · {DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(fit.When))} · {source}");
+            ImGui.TextUnformatted(JobSummary(fit.Original,fit.Selected,fit.Gil));
+            var kept=fit.After.Where((id,i)=>id>20 && id==fit.Before[i]).Select(FitPart).ToArray();
+            if(kept.Length>0)ImGui.TextUnformatted("Keep · "+string.Join(", ",kept));
+            ImGui.TextUnformatted(MoveList(fit.Moves));
+            if(fit.Taken.Length>0)ImGui.TextUnformatted("FC chest · "+string.Join(", ",fit.Taken.Select(FitPart)));
+            var borrowed=X.Temporary(fit.Moves);
+            if(borrowed.Length>0)ImGui.TextUnformatted("Temporary · "+string.Join(", ",borrowed.Select(FitPart)));
+            if(fit.Spares!=null)ImGui.TextUnformatted(SpareList(fit.Spares));
+        }
+        ImGui.EndTooltip();
     }
 
     private static void DrawRankFits(F.Row row,bool verified)

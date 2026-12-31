@@ -78,6 +78,8 @@ internal static class SubmarineMilestones947Tests
             Chart=chart with{Routes=[chart.Routes[0] with{Limits=[0,60,0,0,0]}]},
             Crew=[Sub(0,100),Sub(1,100) with{Parts=[3,8,1,2]},strong,Sub(3,100)]};
         var pair=F.Project(handoff);
+        Check(pair[0].FirstWaitFor==2 && pair[0].FirstDeparture==now+3600 &&
+            pair[0].FirstParts[1]==8,"first launch records its partner and actual build before the next shift");
         Check(pair[0].Waiting>=3600 && pair[0].Fits.First().When==now+3600 &&
             pair[0].Fits.First().Partner==2 && pair[0].Fits.First().After[1]==8 &&
             pair[2].Fits.First().After[1]==4 && pair[0].First?.Label=="OJ" &&

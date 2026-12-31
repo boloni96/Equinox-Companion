@@ -102,6 +102,7 @@ public sealed partial class Plugin
         ImGui.TextWrapped(!config.AutoFitSubmarineUpgrades?"Equipped parts only · auto-fit off":
             config.RestockSubmarinesFromChest?"Equipped parts, bags and accessible FC chest tabs":"Equipped parts and bags");
         if(ImGui.IsItemHovered())ImGui.SetTooltip(
+            "Automatic compares normal and modified parts for both jobs.\n"+
             "On return, compare EXP/day and gil/day (R77+). Keep the unlock path.\n"+
             "For a working pair, require a 1% combined gain without slowing either job.\n"+
             (config.AutoFitSubmarineUpgrades?
@@ -122,7 +123,7 @@ public sealed partial class Plugin
         string key=JobStamp(fc,ships,plan.Settings,current.Mask)+"|"+string.Join(",",sectors.Order());
         bool busy=jobPreview is {IsCompleted:false};
         ImGui.BeginDisabled(busy);
-        if(ImGui.SmallButton(busy?"Comparing shifts…":"Compare both shifts")){
+        if(ImGui.SmallButton(busy?"Comparing shifts…":"Compare shifts · fitted parts only")){
             var requests=JobPreviewRequests(fc,ships,plan.Settings,now,sectors);
             jobPreviewKey=key;
             jobPreview=Task.Run(()=>requests.Select(A.Find).ToArray());

@@ -92,6 +92,9 @@ internal static class SubmarineMilestones
         internal long Waiting,Incoming;
         internal string Problem="",Reason="";
         internal Trip? First;
+        internal ushort[] FirstParts=[];
+        internal long FirstDeparture;
+        internal int FirstWaitFor=-1;
         internal long FirstXP;
         internal bool UnknownReturn;
     }
@@ -266,6 +269,7 @@ internal static class SubmarineMilestones
                             var early=homeA?a:b;
                             var late=homeA?b:a;
                             if(late.Time>when && late.Time<=horizon && late.Checked!=week){
+                                if(early.Result.First==null)early.Result.FirstWaitFor=late.Boat.Slot;
                                 early.Result.Waiting+=late.Time-when;
                                 early.Time=late.Time;
                                 continue;
@@ -301,14 +305,19 @@ internal static class SubmarineMilestones
             var rotation=P.PlanFleet(Fleet(),strategy,cap,when);
             foreach(var s in ships.Where(s=>s.Time==when)){
                 var row=s.Result;
-                if(schedule==null && s.Boat.Rank>=cap){s.Time=long.MaxValue;continue;}
+                bool atCap=schedule==null && s.Boat.Rank>=cap;
+                if(atCap && (row.First!=null || strategy is not {Weekly:true})){s.Time=long.MaxValue;continue;}
                 string mode=rotation.Order(s.Boat);
                 var trip=Select(s,mode);
                 if(trip==null || trip.Seconds<=0 || Reward(trip.Points)==0){
                     s.Stop("No reachable route recorded for "+mode);
                     continue;
                 }
-                if(row.First==null){row.First=trip;row.FirstXP=Reward(trip.Points);}
+                if(row.First==null){
+                    row.First=trip;row.FirstXP=Reward(trip.Points);
+                    row.FirstParts=s.Parts.ToArray();row.FirstDeparture=when;
+                }
+                if(atCap){s.Time=long.MaxValue;continue;}
                 if(mode=="Level up + unlock")row.Unlocking++;
                 else if(P.Leveling(mode))row.Leveling++;
                 else if(mode is P.OJ or P.Best)row.Farming++;
