@@ -26,7 +26,14 @@ public sealed partial class Plugin
             Player.IsLoaded && Player.ContentId==run.Owner)
             post.Opening.Reject(message,DateTimeOffset.UtcNow);
         if (workshopRunning && workshopQueueRun && workshopStage == WorkshopStage.MenuTransition)
+        {
             workshopContributionRetry.Observe(message, DateTimeOffset.UtcNow);
+            if(workshopSceneArmed && !workshopSceneReturn.Seen && workshopProductionScene is {} production &&
+               workshopActive!=null && Player.IsLoaded && Player.ContentId==workshopActive.Character &&
+               Player.CurrentWorld.RowId==workshopActive.World &&
+               production.Matches(workshopActive,workshopBefore,Client.TerritoryType))
+                production.ObserveJobError(message,DateTimeOffset.UtcNow);
+        }
         if (fleetRun is { RepairWindowOwned: true, Step: FleetStep.Repair or FleetStep.RepairPrompt or FleetStep.RepairReceipt } repair
             && Player.IsLoaded && Player.ContentId == repair.Owner && SubmarineVoyagePolicy.RepairMaterialsRejected(message))
             repair.RepairRejected = true;

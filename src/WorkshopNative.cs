@@ -91,6 +91,7 @@ public sealed partial class Plugin
     {
         CancelWorkshopReturn(reason);
         workshopCycle=null;
+        ResetWorkshopJob();
         workshopContributionRetry.Reset();
         var journey = workshopJourney;
         workshopJourney = null;
@@ -114,6 +115,7 @@ public sealed partial class Plugin
     private void StartWorkshop(bool queue,bool resumePrepared=false,int batchCount=0)
     {
         try{
+            ResetWorkshopJob();
             workshopContributionRetry.Reset();
             if(!resumePrepared){framesPreparedThrough=0;workshopBatchThrough=null;}
             if(!config.EnableWorkshop)throw new InvalidOperationException("Enable workshop automation in Workshop options.");
@@ -266,6 +268,7 @@ public sealed partial class Plugin
                 return;
             }
             var menu=SellerAddon("SelectString");
+            if(WaitForWorkshopJob(phase,menu,now))return;
             if (workshopContributionRetry.Pending || workshopContributionRetry.Retries > 0)
             {
                 var project = workshopContributionRetry.Project;
@@ -367,7 +370,14 @@ public sealed partial class Plugin
                     StopWorkshop("The contribution option changed during the retry. Queue preserved.");
                     return;
                 }
-                if(workshopBefore!=null){
+                if(workshopJobReturn is {} resume){
+                    if(!menu->IsReady || choices.Count==0)return;
+                    index=WorkshopCrafterPolicy.UniqueOption(choices,resume.Choice);
+                    if(index<0){
+                        StopWorkshop("The production option changed during the job switch. Check the active phase.");return;
+                    }
+                }
+                else if(workshopBefore!=null){
                     index=choices.FindIndex(s=>s.StartsWith("Contribute materials.",StringComparison.Ordinal));
                     if(index<0&&workshopBefore.Rows.All(r=>r.RemainingSets==0))index=choices.FindIndex(s=>s.StartsWith("Advance to the next phase of production.",StringComparison.Ordinal)||s.StartsWith("Complete the construction of the "+next.Name.ToLowerInvariant()+".",StringComparison.OrdinalIgnoreCase));
                 }
@@ -380,14 +390,40 @@ public sealed partial class Plugin
                 if(index<0)index=choices.FindIndex(s=>s.StartsWith("Contribute materials.",StringComparison.Ordinal));
                 if(index<0&&choices.Contains("View company crafting log.")&&!choices.Any(s=>s.StartsWith("Discontinue project.",StringComparison.Ordinal)))index=choices.IndexOf("View company crafting log.");
                 if(index<0){StopWorkshop("Unrecognized workshop menu; queue preserved.");return;}
+                bool production=choices[index].StartsWith("Advance to the next phase of production.",StringComparison.Ordinal) ||
+                    choices[index].StartsWith("Complete the construction of the ",StringComparison.OrdinalIgnoreCase);
+                var scene=production?WorkshopProductionScene.Arm(workshopActive,workshopBefore,Client.TerritoryType,
+                    choices[index],now,workshopJobReturn?.JobRejected==true):null;
+                if(production)
+                {
+                    uint job=WorkshopCurrentJob();
+                    if(job==0){workshopStatus="Waiting for the current job";return;}
+                    if(!WorkshopCrafterPolicy.Crafting(job))
+                    {
+                        // The player can open the menu before starting the queue
+                        // or change jobs during a visit. Leave only this verified
+                        // production menu, then use the normal station approach.
+                        int leave=WorkshopCrafterPolicy.UniqueOption(choices,"Nothing.");
+                        if(scene==null || leave<0 || workshopLeftForGear){
+                            StopWorkshop("Equip a crafting job and resume this phase. Queue preserved.");return;
+                        }
+                        workshopJobReturn??=scene;
+                        workshopLeavingStation=workshopLeftForGear=true;
+                        workshopInteraction=default;
+                        WorkshopTransition(WorkshopStage.Browse,"Leaving the station to equip a crafting job",now);
+                        SelectTravelChoice(menu,leave);
+                        return;
+                    }
+                }
                 workshopMenuBefore=string.Join('|',choices);
                 if (choices[index].StartsWith("Contribute materials.", StringComparison.Ordinal))
                     workshopContributionRetry.Arm(next.ItemId, now);
                 else workshopContributionRetry.Reset();
                 if(workshopStage!=WorkshopStage.CollectConfirm)WorkshopTransition(WorkshopStage.MenuTransition,"Workshop: "+choices[index],now);
-                if(choices[index].StartsWith("Advance to the next phase of production.",StringComparison.Ordinal)||choices[index].StartsWith("Complete the construction of the ",StringComparison.Ordinal)){
+                if(production){
                     ResetWorkshopCutscene();
-                    workshopProductionScene=WorkshopProductionScene.Arm(workshopActive,workshopBefore,Client.TerritoryType,choices[index],now);
+                    workshopProductionScene=scene;
+                    ResetWorkshopJob();
                     workshopSceneArmed=true;
                     // Only retry a transient allocation failure before a new, verified station action.
                     if(workshopProductionScene!=null&&retryWorkshopObserverAt!=default&&now>=retryWorkshopObserverAt){
@@ -402,6 +438,7 @@ public sealed partial class Plugin
                 (o.BaseId==2007821||string.Equals(o.Name.TextValue,"Fabrication Station",StringComparison.OrdinalIgnoreCase)));
             if(target==null){workshopStatus="Waiting for the fabrication station to load.";return;}
             if(!ApproachWorkshopTarget(target,4f,now))return;
+            if((workshopActive.ReadyToCollect==0 || workshopJobReturn!=null) && !ReadyForWorkshopStation(next.ItemId,now))return;
             // The station's own geometry can fail the walking line-of-sight test.
             // Attempt native interaction at close range; only a loaded menu advances the workflow.
             if(HousingInteract(target)){workshopInteraction=now.AddSeconds(3);workshopStatus="Opening the fabrication station · waiting for its menu";}

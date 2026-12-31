@@ -37,15 +37,19 @@ internal sealed class WorkshopProductionScene
     private readonly ulong character;
     private readonly string house,identity;
     private readonly DateTimeOffset selected;
+    internal string Choice {get;}
+    internal bool JobRejected {get;private set;}
+    internal bool Retried {get;}
 
-    private WorkshopProductionScene(WorkshopQueueSave q,WorkshopPhase p,uint zone,DateTimeOffset now)
+    private WorkshopProductionScene(WorkshopQueueSave q,WorkshopPhase p,uint zone,DateTimeOffset now,string choice,bool retried)
     {
+        Choice=choice;Retried=retried;
         queue=q;phase=p;territory=zone;selected=now;completed=q.Completed;
         character=q.Character;world=q.World;house=q.House;
         identity=$"production {p.ItemId} phase {p.Phase+1} project {completed+1}";
     }
 
-    internal static WorkshopProductionScene? Arm(WorkshopQueueSave q,WorkshopPhase? p,uint zone,string choice,DateTimeOffset now)
+    internal static WorkshopProductionScene? Arm(WorkshopQueueSave q,WorkshopPhase? p,uint zone,string choice,DateTimeOffset now,bool retried=false)
     {
         if(zone==0||q.Character==0||q.World==0||string.IsNullOrWhiteSpace(q.House)||q.Completed<0||
            p==null||!WorkshopPolicy.Valid(p)||p.Rows.Any(r=>r.RemainingSets!=0)||
@@ -61,17 +65,25 @@ internal sealed class WorkshopProductionScene
             if(digits.Length is <1 or >3||!int.TryParse(digits,System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture,out int quality)||quality>100)return null;
         }
-        return new(q,p,zone,now);
+        return new(q,p,zone,now,choice,retried);
     }
 
-    internal string Identity(WorkshopQueueSave? current,WorkshopPhase? before,uint zone,DateTimeOffset now)
+    internal bool Matches(WorkshopQueueSave? current,WorkshopPhase? before,uint zone)=>
+        zone==territory && ReferenceEquals(queue,current) && ReferenceEquals(phase,before) &&
+        queue.Completed==completed && queue.Character==character && queue.World==world && queue.House==house &&
+        WorkshopPolicy.Next(queue)?.ItemId==phase.ItemId;
+
+    // Only an explicit refusal of our phase command allows a replay. A closed
+    // menu, a slow movie, or a gearset warning do not authorize another click.
+    internal bool ObserveJobError(string message,DateTimeOffset now)
     {
-        if(now<selected||now-selected>TimeSpan.FromSeconds(10)||zone!=territory||
-           !ReferenceEquals(queue,current)||!ReferenceEquals(phase,before)||queue.Completed!=completed||
-           queue.Character!=character||queue.World!=world||queue.House!=house||
-           WorkshopPolicy.Next(queue)?.ItemId!=phase.ItemId)return "";
-        return identity;
+        if(JobRejected || now<selected || now-selected>TimeSpan.FromSeconds(5) ||
+           message.Trim()!="Unable to execute command. You must be a Disciple of the Hand.")return false;
+        return JobRejected=true;
     }
+
+    internal string Identity(WorkshopQueueSave? current,WorkshopPhase? before,uint zone,DateTimeOffset now)=>
+        now>=selected && now-selected<=TimeSpan.FromSeconds(10) && Matches(current,before,zone)?identity:"";
 }
 
 // A production scene returning to gameplay is a transition receipt even when
