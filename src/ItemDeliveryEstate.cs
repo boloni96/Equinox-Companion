@@ -159,6 +159,9 @@ public sealed partial class Plugin
     }
     private void ResetRoundApproach()
     {
+        rejectedDeliveryWorld=null;
+        deliveryDetourOffer=null;
+        deliveryPublicTeleport=null;
         StopCollectionExit();
         if(roundMeetingTrip!=null && nativeHousingTrip==roundMeetingTrip)StopNativeHousing("Delivery meeting ended.");
         if(collectionMarketTrip && nativeAethernetTrip!=null)StopNativeAethernet("Collection route ended.");

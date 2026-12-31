@@ -281,6 +281,34 @@ internal static class WeeklySparePlan
     internal static WorkshopFitSelection[] Latest(IEnumerable<WorkshopUpgradeBatch> batches)=>
         batches.Reverse().SelectMany(b=>b.Fits).DistinctBy(f=>(f.Fc,f.Slot)).ToArray();
 
+    // The pickup planner leaves this FC's changes in its own chest. Its
+    // completed receipts still exist when the operator returns for a refit.
+    internal static int[]? LocalFittings(WorkshopQueueSave queue,string fc,string owner,
+        (int Slot,uint Registration,ushort[] Parts)[] crew)
+    {
+        if(queue.Completed<=0 || queue.Completed!=queue.Items.Sum(e=>e.Quantity) ||
+           queue.FrameBases!=0 || !WorkshopQueueBook.CanSwitch(queue) || crew.Length!=4 ||
+           crew.Select(c=>c.Slot).Distinct().Count()!=4 || string.IsNullOrEmpty(owner) ||
+           queue.UpgradeBatches.Reverse().SelectMany(b=>b.Companies).FirstOrDefault(c=>c.Fc==fc)?.Recipient!=owner)
+            return null;
+        var original=Latest(queue.UpgradeBatches).Where(f=>f.Fc==fc).ToArray();
+        if(original.Length!=4 || original.Count(f=>f.Target.SequenceEqual(P.GilKit()))!=2 ||
+           original.Any(f=>!X.Valid(f.Fitted)))return null;
+        var current=new List<WorkshopFitSelection>();
+        foreach(var fit in original){
+            var ship=crew.FirstOrDefault(c=>c.Slot==fit.Slot);
+            if(ship.Registration==0 || CurrentFit(fit,fc,ship.Slot,ship.Registration,ship.Parts) is not {} verified)return null;
+            current.Add(verified);
+        }
+        // Never grant a new allocation for a changed build. Count only the
+        // original share still needed, including parts reused across the four.
+        var limits=DeliveryChanges(original,true).ToList();
+        var result=new int[41];
+        foreach(ushort id in DeliveryChanges(current.ToArray(),true))
+            if(id is >0 and <=40 && limits.Remove(id))result[id]++;
+        return result;
+    }
+
     // A fit stays attached to a registration, not to whichever parts were
     // equipped when the crafting queue was created. Never modify the receipt.
     internal static WorkshopFitSelection? CurrentFit(WorkshopFitSelection saved, string fc, int slot,

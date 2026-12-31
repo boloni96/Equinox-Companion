@@ -1,5 +1,6 @@
 using A=EquinoxCompanion.SubmarineJobOptimizer;
 using B=EquinoxCompanion.SubmarineBuildSearch;
+using D=EquinoxCompanion.SubmarineDelivery;
 using L=EquinoxCompanion.SubmarineLevelKits;
 using P=EquinoxCompanion.SubmarineProgression;
 using V=EquinoxCompanion.SubmarineVoyagePolicy;
@@ -58,6 +59,23 @@ internal static partial class SubmarineJobOptimizer
 // resolving the fleet's next jobs. Never alter observations or dispatch settings.
 internal static class SubmarineMilestones
 {
+    // Candidates are voyage operators in permission order. The optional manual
+    // selection changes only the preview, never the tour or delivery assignment.
+    internal static D.Contact? ForecastOperator(string fc,D.Contact[] candidates,D.Contact? viewer,
+        string? tour,string? saved,string? selected)
+    {
+        var eligible=candidates.Where(c=>c.Character.FcId==fc && c.Character.FcMember!=false &&
+            ulong.TryParse(c.Character.ContentId,out var id) && id!=0).ToArray();
+        D.Contact? Find(string? id)=>string.IsNullOrEmpty(id)?null:eligible.FirstOrDefault(c=>c.Id==id);
+        return Find(selected)??Find(viewer?.Id)??Find(tour)??
+            D.UpgradeOperator(viewer,fc,eligible,saved)??D.UpgradeOperator(viewer,fc,eligible,null)??
+            eligible.FirstOrDefault();
+    }
+
+    internal static string ForecastNote(string reason,bool verified)=>
+        !reason.StartsWith("Keep equipped",StringComparison.Ordinal)?"Check parts or route":
+        !verified?"Check stock · swap uncertain":"No swap projected";
+
     internal sealed record Trip(uint[] Points,int Seconds,string Label,uint Goal);
     internal sealed record Entry(P.Boat Boat,ushort[] Parts,long Return,uint[] Route,long? Experience,
         uint[] Saved,int FixedAt=0);

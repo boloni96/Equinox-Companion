@@ -82,6 +82,9 @@ public sealed partial class Plugin
             session is {Paused:true} or {Status:"paused"}?session.Reason.Length>0?session.Reason:"Delivery paused":
             menuDelivery!=null || deliveryRun.Length==0?"":session==null?"Waiting for session":
             session.Members.Count<2?"Waiting for second client":
+            session.Status=="ready" && session.Plan.Legs.ElementAtOrDefault(session.Index) is {Started:false} currentLeg &&
+                currentLeg.Armed.Count==0 && (PendingRejection(session,currentLeg)!=null || session.Detour is {World:""})?
+                "Finding a shared meeting point":
             session.Status is "ready" or "trading"?"":"Waiting for partner";
         string stage=deliveryReturning?"Returning home":menuDelivery!=null?"Joining":
             session==null?"Preparing":session.Plan.Collection!=null?"Collection":

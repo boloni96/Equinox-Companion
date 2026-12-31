@@ -32,16 +32,27 @@ internal static class SubmarineJobSpares
             now >= at && now - at < TimeSpan.FromSeconds(60);
     }
 
-    internal static A.Stock Inventory(int[] held, int[] committed, uint local, bool loose)
+    internal static A.Stock Inventory(int[] held, int[] committed, uint local, bool loose,
+        int[]? claims=null,int[]? protectedCounts=null)
     {
         var free = new int[41];
         var owed = new int[41];
+        int[]? due=null,hard=null;
+        if(loose && claims!=null && protectedCounts!=null){due=new int[41];hard=new int[41];}
         for (int id = 1; id <= 40; id++)
         {
             free[id] = Math.Max(0, held[id] - committed[id]);
             owed[id] = Math.Max(0, committed[id] - held[id]);
+            if(due==null || claims![id]<=0)continue;
+            int keep=protectedCounts![id];
+            free[id]=Math.Max(free[id],Math.Min(claims[id],Math.Max(0,held[id]-keep)));
+            due[id]=Math.Max(0,claims[id]-free[id]);
+            hard![id]=Math.Max(0,keep-held[id]);
+            // Copies released from a bag commitment must not be released a
+            // second time when the FC chest is inspected.
+            owed[id]=Math.Max(0,committed[id]-held[id]+free[id]);
         }
-        return new(free, new int[41], 0, loose) { LocalSpares = local, Owed = owed };
+        return new(free, new int[41], 0, loose) { LocalSpares = local, Owed = owed,LocalDue=due,HardDue=hard };
     }
 
     // A candidate must still fit as a temporary component with the OTHER

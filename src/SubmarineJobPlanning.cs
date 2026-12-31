@@ -99,12 +99,14 @@ public sealed partial class Plugin
     }
     private void DrawJobComparison(string fc,RosterSub[] crew)
     {
-        ImGui.TextWrapped("Automatic · Compare EXP/day from R1 and gil/day for farmers from R77 on return. Keep the unlock path. Require a 1% gain without slowing either job.");
-        ImGui.TextWrapped(config.AutoFitSubmarineUpgrades?
-            "Uses equipped parts and bags"+(config.RestockSubmarinesFromChest?" plus accessible FC chest tabs.":"."):
-            "Equipped parts only. Enable Fit completed upgrades before departure to include loose parts.");
-        if(config.AutoFitSubmarineUpgrades)
-            ImGui.TextWrapped("A local spare can be fitted if another compatible spare remains. Borrowed parts go back to their original FC tab.");
+        ImGui.TextWrapped(!config.AutoFitSubmarineUpgrades?"Equipped parts only · auto-fit off":
+            config.RestockSubmarinesFromChest?"Equipped parts, bags and accessible FC chest tabs":"Equipped parts and bags");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip(
+            "On return, compare EXP/day and gil/day (R77+). Keep the unlock path.\n"+
+            "For a working pair, require a 1% combined gain without slowing either job.\n"+
+            (config.AutoFitSubmarineUpgrades?
+                "Keep a compatible spare. Return borrowed parts to their original FC tab.":
+                "Enable Fit completed upgrades before departure to use loose parts."));
         if(crew.Length!=4 || crew.FirstOrDefault()?.Rotation is not {Active:true,Work:not null} plan ||
             crew.Any(s=>!X.Valid(s.Parts))){
             ImGui.TextWrapped("Individual comparisons work before a full rotation. Sharing needs four enabled subs and two R77+ partners below cap, including one gil-ready sub.");

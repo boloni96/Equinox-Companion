@@ -17,6 +17,9 @@ public sealed partial class Plugin
     private void ObserveWorkflowError(string message,string source)
     {
         itemTrade.ObserveRangeError(message,DateTimeOffset.UtcNow);
+        if(nativeWorldTrip is {Owner:"delivery-round",CarrierRoute:not null} visit &&
+           DeliveryDetour.Rejected(visit.Stage,visit.SelectingVisit,visit.TransferCommitted,message))
+            visit.VisitRejected=true;
         if(itemTrade.DeliveryOwned && itemTrade.Owner is {} trade && CollectingDelivery &&
            itemTrade.Stage is (ItemTradeStage.Locking or ItemTradeStage.Confirming or ItemTradeStage.Settling) &&
            itemTrade.Offer.Length>0 && CollectionPolicy.SpaceMessage(message.Trim(),itemTrade.Sending))

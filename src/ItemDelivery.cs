@@ -22,7 +22,7 @@ public sealed partial class Plugin
     private sealed record CollectionLocation(string World,uint Zone,float X,float Y,float Z);
     private sealed record DeliveryMember(string AccountKey,string CharacterId,string ContentId,DateTimeOffset Seen,string Fingerprint="",bool FriendRequests=false,CollectionLocation? Location=null);
     private sealed record DeliverySession(string Id,DeliveryPlan Plan,int Index,Dictionary<string,DeliveryMember> Members,string Status,long Revision,bool Stopped=false,bool Paused=false,string Reason="",Dictionary<string,bool>? Resumed=null,
-        DeliveryItem[]? MainCargo=null,DeliveryItem[]? AltCargo=null,int StoredSerial=0);
+        DeliveryItem[]? MainCargo=null,DeliveryItem[]? AltCargo=null,int StoredSerial=0,DeliveryDetour? Detour=null);
     private sealed record DeliveryList(DeliverySession[] Sessions,int SupplyProtocol=1);
     private sealed record DeliveryReply(DeliverySession[]? Sessions,DeliverySession? Session,string Error,int SupplyProtocol=1);
     private int deliverySupplyProtocol;
@@ -284,7 +284,8 @@ public sealed partial class Plugin
                 deliveryIdentityCheck=now.AddMilliseconds(750);
                 if(now>=deliveryHeartbeat || DeliveryLoginProof.PendingIdentity(member.CharacterId,member.ContentId,characterId,contentId)){
                     DeliveryPost(new{type="heartbeat",id=session.Id,revision=session.Revision,clientId=deliveryClientId,characterId,contentId,
-                        friendRequests=config.DeliveryFriendRequests,location=session.Plan.Collection!=null?CollectionPosition():null});
+                        friendRequests=config.DeliveryFriendRequests,location=session.Plan.Collection!=null?CollectionPosition():null,
+                        detour=DeliveryDetourHeartbeat(session,member,now)});
                     deliveryHeartbeat=now.AddSeconds(4);
                     return;
                 }
@@ -324,8 +325,15 @@ public sealed partial class Plugin
                    roundCarrierArrival?.Matches(s.Id,s.Index,slot,Player.ContentId,Player.HomeWorld.RowId,Player.CurrentWorld.RowId)!=true)
                     return false;
                 RecordTravelPrompt("Verified carrier after delivery travel",new{leg=s.Index,slot,world=Player.CurrentWorld.RowId});
-            }else if(!deliverySwitchRequested || assignedLogin!=null || assignedLoginError.Length>0 ||
-               roundLoginProof?.Matches(s.Id,s.Index,slot,sending,leg.To,loaded.Id,loaded.ContentId)!=true)return false;
+            }else{
+                var verifiedSwitch=deliverySwitchRequested && assignedLogin==null && assignedLoginError.Length==0 &&
+                    roundLoginProof?.Matches(s.Id,s.Index,slot,sending,leg.To,loaded.Id,loaded.ContentId)==true;
+                var verifiedVisit=loaded.Id==leg.To && !leg.Started && leg.Armed.Count==0 &&
+                    s.Detour?.Matches(leg.Id,leg.Attempt)==true &&
+                    s.Detour.World==WorldName(Player.CurrentWorld.RowId) &&
+                    roundCarrierArrival?.Matches(s.Id,s.Index,slot,Player.ContentId,Player.HomeWorld.RowId,Player.CurrentWorld.RowId)==true;
+                if(!verifiedSwitch && !verifiedVisit)return false;
+            }
             roundObservedFingerprint=fingerprint;
         }
         roundCarrierArrival=null;
@@ -504,12 +512,16 @@ public sealed partial class Plugin
                 if(have-reserve<i.Quantity)throw new InvalidOperationException($"Put {i.Quantity+reserve} × {SearchItemName(i.ItemId)} in bags first ({reserve} reserved on this character).");
             }
         }
-        if(deliveryTrade!=trade && !leg.Started && WaitForDeliveryFriend(s,leg,sending,now,nearby))return;
+        bool detour=deliveryTrade!=trade && s.Plan.Round && !leg.Started && leg.Armed.Count==0 &&
+            (s.Detour?.Matches(leg.Id,leg.Attempt)==true || PendingRejection(s,leg)!=null);
+        if(!detour && deliveryTrade!=trade && !leg.Started && WaitForDeliveryFriend(s,leg,sending,now,nearby))return;
         var moving=s.Plan.Collection==null?sending:!sending;
         // Once armed, the item trader alone owns movement before a request.
         // Never chase a player or restart travel during an offer or receipt.
         if(meeting==DeliveryMeetingRoute.Nearby){
             if(!DeliveryPartnerReady(nearby,moving,now))return;
+        }else if(detour){
+            if(!DeliveryDetourReady(s,leg,nearby,moving,now))return;
         }else if(deliveryTrade!=trade && s.Plan.Round){
             var route=s.Plan.Collection==null?leg:leg with{From=leg.To,To=leg.From,FromAccount=leg.ToAccount,ToAccount=leg.FromAccount};
             if(!RoundPartnersReady(s,route,nearby,moving,now))return;

@@ -120,7 +120,7 @@ internal static class SubmarinePartVisits
         var offers=new int[41];
         uint local=bags.LocalSpares;
         for(ushort id=1;id<=40;id++){
-            chest[id]=Math.Max(0,survey.Counts[id]-(bags.Owed?[id]??0));
+            chest[id]=bags.AvailableChest(id,survey.Counts[id]);
             if(chest[id]==0 || id>20)continue;
             bool present=(held&S.Flag(id))!=0;
             if(id<=4 && paired && !present)local|=S.Flag(id);

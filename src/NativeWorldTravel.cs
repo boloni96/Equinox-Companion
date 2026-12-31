@@ -18,6 +18,7 @@ public sealed partial class Plugin
         public DateTimeOffset Deadline=>Started.AddMinutes(30);
         public WorldAvailability? VerifiedWorldStatus;
         public DeliveryCarrierRoute? CarrierRoute;
+        public bool VisitRejected,SelectingVisit;
         public NativeTravelStage Stage;public DateTimeOffset Next,StageAt;
         public bool NoLogin;
         public WorkflowLogoutGate LogoutGate=new();
@@ -151,6 +152,18 @@ public sealed partial class Plugin
     private unsafe void UpdateNativeSameDc(NativeWorldTrip trip,DateTimeOffset now)
     {
         if(Conditions[ConditionFlag.InCombat])throw new InvalidOperationException("Combat interrupted world travel.");
+        if(trip.VisitRejected && !trip.TransferCommitted && trip.Stage==NativeTravelStage.WorldConfirm){
+            if(SellerAddon("SelectYesno")!=null){
+                nativeTravelStatus="World Visit rejected · check the open confirmation.";
+                return;
+            }
+            if(!Player.IsLoaded || Player.CurrentWorld.RowId!=trip.Source)return;
+            RejectDeliveryWorld(trip,now);
+            var listWindow=SellerAddon("WorldTravelSelect");
+            if(listWindow!=null)listWindow->Close(true);
+            StopNativeWorldTravel(WorldName(trip.Leg)+" is congested · checking a shared meeting point.");
+            return;
+        }
         if(trip.Stage is NativeTravelStage.Gateway or NativeTravelStage.WorldList or NativeTravelStage.WorldConfirm)
             if(!NativeTravelPartyReady(trip,now,false))return;
         if(trip.Stage==NativeTravelStage.Gateway){
@@ -216,9 +229,15 @@ public sealed partial class Plugin
             var menu=SellerAddon("WorldTravelSelect");if(menu==null)return;
             // The visible destination row is stronger evidence than a stale dropdown selection index.
             // It also handles the native return-home row while visiting another data center.
-            if(TrySelectWorldVisitWorld(menu,WorldName(trip.Leg)??"",trip.Leg)){
+            // The game may report a rejection inside the row callback.
+            trip.SelectingVisit=true;
+            bool selected;
+            try{selected=TrySelectWorldVisitWorld(menu,WorldName(trip.Leg)??"",trip.Leg);}
+            finally{trip.SelectingVisit=false;}
+            if(selected){
                 SetNativeTravelStage(trip,NativeTravelStage.WorldConfirm,"Confirming destination "+WorldName(trip.Leg));return;
             }
+            trip.VisitRejected=false;
             if(!SelectWorldVisitDc(menu,trip,now))return;
             nativeTravelStatus="Waiting for an enabled "+WorldName(trip.Leg)+" row in "+TravelDcName(trip.Leg)+" · you can select it manually";return;
         }

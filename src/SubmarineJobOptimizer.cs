@@ -19,9 +19,20 @@ internal static partial class SubmarineJobOptimizer
         internal int[]? Spares {get;init;}
         internal uint LocalSpares {get;init;}
         internal int[]? Owed {get;init;}
+        // The active workshop queue protects its completed parts. A verified
+        // local allocation can use its own share before other FCs' receipts.
+        internal int[]? LocalDue {get;init;}
+        internal int[]? HardDue {get;init;}
+        internal int AvailableChest(int id,int count)
+        {
+            int free=Math.Max(0,count-(Owed?[id]??0));
+            int local=Math.Min(LocalDue?[id]??0,Math.Max(0,count-(HardDue?[id]??0)));
+            return Math.Max(free,local);
+        }
         internal int Temporary(ushort id)=>Bags[id];
         internal bool SameBags(Stock other)=>LocalSpares==other.LocalSpares &&
-            Bags.SequenceEqual(other.Bags) && (Owed??[]).SequenceEqual(other.Owed??[]);
+            Bags.SequenceEqual(other.Bags) && (Owed??[]).SequenceEqual(other.Owed??[]) &&
+            (LocalDue??[]).SequenceEqual(other.LocalDue??[]) && (HardDue??[]).SequenceEqual(other.HardDue??[]);
         internal int Free(ushort id)=>Loose?Bags[id]+Chest[id]:0;
     }
     internal sealed record Request(Chart Data,Vessel Gil,Vessel Level,Stock Items,bool Best,bool Unlock)

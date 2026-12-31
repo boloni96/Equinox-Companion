@@ -57,7 +57,7 @@ public sealed partial class Plugin
     }
 
     private static int JobPairMask(A.Request q)=>(1<<q.Gil.Slot)|(1<<q.Level.Slot);
-    private FrameReserve JobReservations(string fc,ulong owner)
+    private FrameReserve JobReservations(string fc,ulong owner,Dictionary<uint,int>? hard=null)
     {
         var reserve=FrameSpareReserve(fc,owner);
         var counts=reserve.Outbound;
@@ -66,6 +66,7 @@ public sealed partial class Plugin
         foreach(var ledger in config.VoyageSpareLoans.Values)
             foreach(var loan in ledger.Where(l=>l.Operator==owner))
                 counts[loan.Item]=counts.GetValueOrDefault(loan.Item)+1;
+        if(hard!=null)foreach(var entry in counts)hard[entry.Key]=entry.Value;
         var queue=config.WorkshopQueues.FirstOrDefault(q=>q.Character==owner);
         if(queue!=null){
             var plan=WorkshopPartPlan.Read(queue,WeeklyItem);
@@ -74,6 +75,7 @@ public sealed partial class Plugin
                 if(item==0)continue;
                 counts[item]=counts.GetValueOrDefault(item)+plan.Finished(item,WorkshopPurpose.FrameOriginal)+
                     plan.Finished(item,WorkshopPurpose.Upgrade);
+                if(hard!=null)hard[item]=hard.GetValueOrDefault(item)+plan.Finished(item,WorkshopPurpose.FrameOriginal);
             }
             foreach(var group in WeeklySparePlan.Changes(WeeklySparePlan.Latest(queue.UpgradeBatches))
                 .Select(WeeklyItem).GroupBy(id=>id))counts[group.Key]=Math.Max(counts.GetValueOrDefault(group.Key),group.Count());
@@ -82,17 +84,34 @@ public sealed partial class Plugin
             var (registered,unlocked)=index.RegistrationSlots(fc);
             int pending=Math.Max(0,Math.Min(4,(int)unlocked)-(int)registered);
             if(pending>0){
-                foreach(var item in SubmarineKits.Items.Where(i=>i!=SubmarineKits.Credit))
+                foreach(var item in SubmarineKits.Items.Where(i=>i!=SubmarineKits.Credit)){
                     counts[item]=Math.Max(counts.GetValueOrDefault(item),pending);
+                    if(hard!=null)hard[item]=Math.Max(hard.GetValueOrDefault(item),pending);
+                }
             }
         }
         return reserve;
     }
     private A.Stock JobBagStock(uint extraLocal=0)=>
-        JobInventory(JobReservations(FrameCompany().ToString(),Player.ContentId),WeeklyHeld,extraLocal);
+        JobInventory(FrameCompany().ToString(),Player.ContentId,WeeklyHeld,extraLocal);
 
-    private A.Stock JobInventory(FrameReserve reserved,Func<ushort,int> quantity,uint extraLocal)
+    private A.Stock JobInventory(string fc,ulong owner,Func<ushort,int> quantity,uint extraLocal,ShiftSub[]? preview=null)
     {
+        int[]? claims=null;
+        if(config.AutoFitSubmarineUpgrades && deliveryRun.Length==0 &&
+            Handoff(fc) is {Weekly:true,ShareParts:true} && L.Automatic(LevelPreference(fc)) &&
+            config.WorkshopQueues.FirstOrDefault(q=>q.Character==owner) is {UpgradeBatches.Length:>0} queue &&
+            (preview!=null || Player.IsLoaded && Player.ContentId==owner && OwnFleetWorkshop() &&
+                FrameCompany().ToString()==fc)){
+            var recipient=queue.UpgradeBatches.Reverse().SelectMany(b=>b.Companies).FirstOrDefault(c=>c.Fc==fc)?.Recipient;
+            if(!string.IsNullOrEmpty(recipient) && DeliveryCharacter(recipient) is {} op &&
+                op.ContentId==owner.ToString() && op.FcId==fc && op.FcMember!=false)
+                claims=WeeklySparePlan.LocalFittings(queue,fc,recipient,(preview??WorkshopShift(fc))
+                    .Select(s=>(s.Boat.Slot,s.Boat.Registration,s.Parts)).ToArray());
+        }
+        Dictionary<uint,int>? hard=claims==null?null:new();
+        int[]? protectedCounts=hard==null?null:new int[41];
+        var reserved=JobReservations(fc,owner,hard);
         var held=new int[41];
         var committed=new int[41];
         for(ushort id=1;id<=40;id++){
@@ -100,11 +119,15 @@ public sealed partial class Plugin
             if(item==0)continue;
             held[id]=quantity(id);
             committed[id]=reserved.Outbound.GetValueOrDefault(item);
+            if(hard!=null)protectedCounts![id]=hard.GetValueOrDefault(item);
             if(!reserved.Local.Contains(item))continue;
             if(id<=20)extraLocal|=SubmarineJobSpares.Flag(id);
-            else committed[id]++;
+            else{
+                committed[id]++;
+                if(protectedCounts!=null)protectedCounts[id]++;
+            }
         }
-        return SubmarineJobSpares.Inventory(held,committed,extraLocal,config.AutoFitSubmarineUpgrades);
+        return SubmarineJobSpares.Inventory(held,committed,extraLocal,config.AutoFitSubmarineUpgrades,claims,protectedCounts);
     }
     private int[] JobSpareOffers(ChestStack[] available,A.Stock bags)
     {
@@ -290,7 +313,7 @@ public sealed partial class Plugin
             uint item=WeeklyItem(id);
             if(item==0)continue;
             chest[id]=visit.Stock.Where(s=>s.Item==item).Sum(s=>s.Quantity);
-            int keep=bags.Owed![id];
+            int keep=chest[id]-bags.AvailableChest(id,chest[id]);
             if(id<=4 && paired && chest[id]>keep && WeeklyHeld(id)==0)
                 run.Jobs.ChestSpares|=SubmarineJobSpares.Flag(id);
             foreach(var s in visit.Stock.Where(s=>s.Item==item).OrderByDescending(s=>s.CanDeposit)){
