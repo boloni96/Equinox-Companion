@@ -30,7 +30,10 @@ public sealed partial class Plugin
     }
     private void UpdateRetriever(DateTimeOffset now)
     {
-        TickWorkshop(now);TickGearStorage(now);TickArmoireOrganizer(now);TickStorageRefresh(now);TickRetainerTools(now);TickRetainerGil(now);TickChest(now);TickOrganize(now);
+        using(TimeStage("Organizer: workshop update"))TickWorkshop(now);
+        using(TimeStage("Organizer: storage update")){TickGearStorage(now);TickArmoireOrganizer(now);TickStorageRefresh(now);}
+        using(TimeStage("Organizer: bell update")){TickRetainerTools(now);TickRetainerGil(now);}
+        using(TimeStage("Organizer: chest and transfer")){TickChest(now);TickOrganize(now);}
         if(retrievalPort.Pause.RestorePending)retrievalPort.Pause.Release(now);
         if(!config.EnableRetriever){CancelCraftingWithdrawal("");if(retrievalRun.Running)retrievalRun.Stop("Retriever disabled.");retrieverWindow.IsOpen=false;ForgetOptionalLauncher("Equinox Organizer");return;}
         if(retrievalRun.Running&&retrievalRun.State!=RetrievalRun.Phase.Prepare&&retrievalPort.Pause.Held){var pause=retrievalPort.Pause.Check(now);if(!pause.Ready){retrievalRun.Stop(pause.Error.Length>0?pause.Error:"Another AutoRetainer task started; retrieval stopped.");return;}}

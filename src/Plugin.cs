@@ -197,7 +197,8 @@ public sealed partial class Plugin : IDalamudPlugin
         }
         catch (Exception ex) { errorJournal.Record("plugin", "Garden integer callback observer unavailable", exceptionType:ex.GetType().Name); Log.Error(ex, "Garden integer callback observer unavailable"); }
         config = ConfigurationFile.Load(Pi.ConfigFile.FullName) ?? Pi.GetPluginConfig() as Configuration ?? new();
-        configurationWriter = new(snapshot => ConfigurationFile.Save(Pi.ConfigFile.FullName,snapshot),retainFailedSnapshot:false);
+        var configurationPath=Pi.ConfigFile.FullName;
+        configurationWriter = new(snapshot => WriteConfiguration(configurationPath,snapshot),retainFailedSnapshot:false);
         BeginConfigurationWarmup();
         if(WorkshopQueueBook.ReleaseDisabledDeposits(config))SaveConfiguration();
         if(SubmarineLedger.Import(config,DateTimeOffset.UtcNow))SaveConfiguration();
@@ -800,7 +801,14 @@ public sealed partial class Plugin : IDalamudPlugin
         if (!SyncValidation.CanSend(e, DateTimeOffset.UtcNow)) return;
         RefreshObservationIndex();
         var last = observations.LastDiscovery(e);
-        if (!force && last is not null && !GardenTargetMap.CanRepeatObservation(e.Kind, e.At - last.At) && !(e.GardenTarget is not null && e.At-last.At > TimeSpan.FromDays(30)) && !(e.Kind is "garden.ready" or "garden.observed" or "garden.status" or "garden.empty" or "garden.dead" && observations.PlantedAfter(e,last.At)) && JsonSerializer.Serialize(new { last.Actor, last.Address, last.House, last.Character, last.Crop, last.Collection, last.Fashion, last.Voyage, last.GardenTarget, last.Storage, last.Company, last.CachedVoyage, last.Supplies, last.Lottery, last.LotteryResult, last.SharedEstates }) == JsonSerializer.Serialize(new { e.Actor, e.Address, e.House, e.Character, e.Crop, e.Collection, e.Fashion, e.Voyage, e.GardenTarget, e.Storage, e.Company, e.CachedVoyage, e.Supplies, e.Lottery, e.LotteryResult, e.SharedEstates })) return;
+        if (!force && last is not null && !GardenTargetMap.CanRepeatObservation(e.Kind, e.At - last.At) &&
+            !(e.GardenTarget is not null && e.At-last.At > TimeSpan.FromDays(30)) &&
+            !(e.Kind is "garden.ready" or "garden.observed" or "garden.status" or "garden.empty" or "garden.dead" && observations.PlantedAfter(e,last.At)))
+        {
+            if (DiscoveryReadIndex.SameProfile(last,e)) return;
+            if (JsonSerializer.Serialize(new { last.Actor, last.Address, last.House, last.Character, last.Crop, last.Collection, last.Fashion, last.Voyage, last.GardenTarget, last.Storage, last.Company, last.CachedVoyage, last.Supplies, last.Lottery, last.LotteryResult, last.SharedEstates }) ==
+                JsonSerializer.Serialize(new { e.Actor, e.Address, e.House, e.Character, e.Crop, e.Collection, e.Fashion, e.Voyage, e.GardenTarget, e.Storage, e.Company, e.CachedVoyage, e.Supplies, e.Lottery, e.LotteryResult, e.SharedEstates })) return;
+        }
         config.Discoveries.Add(e);
         if(e.Kind is "fashion.observed" or "collection.observed" or "storage.observed")RequestCelebrationCheck(e.Kind);
         WakeObservationSync();
@@ -840,14 +848,25 @@ public sealed partial class Plugin : IDalamudPlugin
                 placardFc = new(proxy->Id.ToString(CultureInfo.InvariantCulture), proxy->NameString, sign.FcTag, proxy->HomeWorldId, proxy->MasterString);
             if (isFc && observedCompany is { } viewed && now - observedCompanyAt < TimeSpan.FromSeconds(10) && CompanyProfileIdentity.MatchesPlacard(viewed, sign)) placardFc = viewed;
             KeepDiscovery(new(Guid.NewGuid().ToString("N"), "house.placard", now, actor, sign.Address,
-                House: new(isFc ? "Free Company house" : "Private house", sign.Size, "observed-placard", placardFc, sign.Name, sign.OwnerName)), force: !config.Discoveries.Any(e=>e.Kind=="house.placard"&&e.Actor.ContentId==actor.ContentId&&e.Address?.HouseId==sign.Address.HouseId&&e.At>=sign.At));
+                House: new(isFc ? "Free Company house" : "Private house", sign.Size, "observed-placard", placardFc, sign.Name, sign.OwnerName)), force: !DiscoveryReads().SawPlacard(actor.ContentId,sign.Address.HouseId,sign.At));
         }
-        var jobs = DataManager.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>(Dalamud.Game.ClientLanguage.English)
-            .Where(j => j.RowId > 0 && j.ExpArrayIndex >= 0 && !string.IsNullOrWhiteSpace(j.Abbreviation.ToString()))
-            .Select(j => new JobDetails(j.RowId, j.Abbreviation.ToString(), Player.GetClassJobLevel(j))).Where(j => j.Level > 0).ToArray();
-        var jobName = DataManager.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>(Dalamud.Game.ClientLanguage.English).GetRowOrDefault(Player.ClassJob.RowId)?.Abbreviation.ToString() ?? "";
-        var info = new CharacterDetails(Player.ClassJob.RowId, jobName, Player.Level, jobs.Select(j => j.Level).DefaultIfEmpty(Player.Level).Max(),
-            Player.Race.Value.Masculine.ToString(), Player.Tribe.Value.Masculine.ToString(), (Player.Sex == 0 ? "Male" : "Female"), jobs, fc, jobs.Where(j => j.Id < 8 || j.Id > 18).Select(j => j.Level).DefaultIfEmpty(0).Max());
+        var jobSheet = DataManager.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>(Dalamud.Game.ClientLanguage.English);
+        var jobs = new List<JobDetails>(48);
+        int highest=0, highestBattle=0;
+        foreach(var job in jobSheet)
+        {
+            if(job.RowId==0 || job.ExpArrayIndex<0)continue;
+            var name=job.Abbreviation.ToString();
+            if(string.IsNullOrWhiteSpace(name))continue;
+            int level=Player.GetClassJobLevel(job);
+            if(level<=0)continue;
+            jobs.Add(new(job.RowId,name,level));
+            highest=Math.Max(highest,level);
+            if(job.RowId<8 || job.RowId>18)highestBattle=Math.Max(highestBattle,level);
+        }
+        var jobName = jobSheet.GetRowOrDefault(Player.ClassJob.RowId)?.Abbreviation.ToString() ?? "";
+        var info = new CharacterDetails(Player.ClassJob.RowId, jobName, Player.Level, jobs.Count==0?Player.Level:highest,
+            Player.Race.Value.Masculine.ToString(), Player.Tribe.Value.Masculine.ToString(), (Player.Sex == 0 ? "Male" : "Female"), jobs.ToArray(), fc, highestBattle);
         info = AddIdentityAndProgress(info);
         if (fc != null) info = info with { FcAccess = ReadFcAccess(fc.Id, proxy, members, now) };
         if (SyncValidation.CharacterReady(info))
@@ -872,20 +891,19 @@ public sealed partial class Plugin : IDalamudPlugin
                 var plot = manager->OutdoorTerritory->Plots[current.Plot - 1];
                 if (plot.State == PlotState.OwnedEstate) size = plot.Size switch { PlotSize.Small => "Small", PlotSize.Medium => "Medium", PlotSize.Large => "Large", _ => "" };
             }
-            if (size.Length == 0) size = config.Discoveries.LastOrDefault(x => x.Kind == "house.discovered" && x.Actor.ContentId == actor.ContentId && x.Address?.HouseId == current.HouseId)?.House?.Size ?? "";
+            var history=DiscoveryReads();
+            var recorded=history.Last("house.discovered",actor.ContentId,current.HouseId)?.House;
+            if (size.Length == 0) size = recorded?.Size ?? "";
             estateNames.TryGetValue(current.HouseId, out var sign);
             if (sign is not null && (sign.CharacterId != actor.ContentId || sign.EstateType != (byte)estate)) sign = null;
             if (sign is not null) size = sign.Size;
-            var estateName = sign?.Name ?? config.Discoveries.LastOrDefault(x => x.Kind == "house.discovered" && x.Actor.ContentId == actor.ContentId && x.Address?.HouseId == current.HouseId)?.House?.EstateName ?? "";
+            var estateName = sign?.Name ?? recorded?.EstateName ?? "";
             var house = new HouseDetails(estate == EstateType.FreeCompanyEstate ? "Free Company house" : "Private house", size, "owned-estate-id", estate == EstateType.FreeCompanyEstate ? fc : null, estateName);
             if (estate == EstateType.FreeCompanyEstate && fc is not null)
             {
                 // Repair only this actor's FC bid at the game-confirmed owned plot.
                 // The cloud links the resulting ownership event to the same round.
-                var bids = config.Discoveries.Where(e => e.Kind == "housing.lottery" && e.Actor.ContentId == actor.ContentId)
-                    .GroupBy(e => (e.Lottery?.CycleStart, e.Lottery?.District, e.Lottery?.Ward, e.Lottery?.Plot, e.Lottery?.Entry))
-                    .Select(g => g.MaxBy(e => e.At)!).ToArray();
-                foreach (var observation in bids)
+                foreach (var observation in history.LatestBids(actor.ContentId))
                     if (OwnedLotteryIdentity.Resolve(observation, actor, current, fc, now) is { } bid) RecordLottery(bid, now);
             }
             KeepDiscovery(new(Guid.NewGuid().ToString("N"), "house.discovered", now, actor, current, House: house));
@@ -1133,17 +1151,18 @@ public sealed partial class Plugin : IDalamudPlugin
     {
         if(DiagnosticExportBusy)return;
         diagnosticExportError="";exportPath=null;
+        // Capture only the identity here. The next update begins the report,
+        // so pressing Export never runs the entire capture in the draw loop.
+        exportCapture=new(config.PairingKey,Player.ContentId);
         exportReadyBy=Environment.TickCount64+2000;
-        PrepareDiagnosticExport();
     }
 
-    private void WriteDiagnosticExport()
+    private void WriteDiagnosticExport(AutomationReport plans,object supplySnapshot)
     {
         try
         {
             var dir = Path.Combine(Pi.GetPluginConfigDirectory(), "exports");
             var capturedAt=DateTimeOffset.UtcNow;
-            var plans=CaptureAutomationPlan(capturedAt);
             var reportId=Guid.NewGuid().ToString("N");
             var version=typeof(Plugin).Assembly.GetName().Version?.ToString();
             var path=Path.Combine(dir,$"equinox-test-{capturedAt:yyyyMMdd-HHmmss}Z-v{version}-{reportId}.zip");
@@ -1155,7 +1174,7 @@ public sealed partial class Plugin : IDalamudPlugin
                     returning=ventureRun?.Returning, stageStartedAt=ventureRun?.Started, deadline=ventureRun?.Deadline,
                     unlocksNeeded=ventureRun?.UnlockNeeded.ToArray(), awaitingReview=ventureRun?.ReviewHolds.ToArray(),
                     alwaysOn=ventureWatcher!="", waiting=VentureWaitStatus, task=ventureRun?.Task?.Name,
-                    supply=CaptureDiagnosticState("venture supply",()=>SupplyDiagnostic()??new{}), history=ventureBook.History.Take(100).ToArray() },
+                    supply=supplySnapshot, history=ventureBook.History.Take(100).ToArray() },
                 schemaVersion = 10, reportId, voyageHistory = config.VoyageHistory.TakeLast(200).ToArray(), routineStatus = RoutineStatusExport(), travelPrompts = TravelPromptExport(), shoppingJourney = new {active=shoppingTravel!=null,status=marketTravelStatus,trip=shoppingTravel}, fcAuthorization = CaptureDiagnosticState("FC authorization",CaptureFcAuthorizationDiagnostic), characterSync = CaptureDiagnosticState("character sync",ReadCharacterSyncStatus), characterLogin = CaptureDiagnosticState("login state",CaptureNativeLoginDiagnostic), followTravel = followTravelDiagnostics.ToArray(), pluginVersion = version, exportedAt = capturedAt,
                 syncDiagnostics = new { enabled = config.SyncEnabled, paired = config.PairingKey.Length == 64, endpoint = "https://equinoxjournal.pages.dev", status = syncStatus, pending = pendingSyncRecords, eligible = readySyncRecords, held = heldSyncRecords, historicalHeld = historicalHeldSyncRecords, unsupported = unsupportedSyncRecords, acknowledgedLocal = config.SentEvents.Count, sharedProfiles = new { status=rosterStatus, failed=rosterReadFailed, receivedAt=rosterReceivedAt, inventoryStatus=sharedInventoryStatus, inventoryError=sharedInventoryError }, lastSyncReceiptAt, lastSyncBatchSize, lastSyncBatchOldest, lastSyncBatchNewest, nextAttemptAt = nextSync, inFlight = syncTask is not null },
                 gardenPickerDetails=gardenPickerCaptures.ToArray(),

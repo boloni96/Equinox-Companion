@@ -134,8 +134,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Another task or pause took control of Artisan.");
         if(cycle.Stage==BatchStage.Crafting)
         {
-            bool empty=WorkshopArtisanEmpty(cycle.Created);
-            if(!SameWorkshopArtisanList(cycle.ListId) && (state.List || !empty))
+            if(!SameWorkshopArtisanList(cycle.ListId) && (state.List || !WorkshopArtisanEmpty(cycle.Created)))
                 throw new InvalidOperationException("Artisan list changed. Check the current batch.");
             if(state.List)
             {

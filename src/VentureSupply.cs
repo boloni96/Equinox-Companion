@@ -88,11 +88,20 @@ public sealed partial class Plugin
         var cfg=SupplyFor(cid);
         var funds=SupplyFunds();
         var preview=SupplyPreview(cid,delivery:ventureRun);
+        // One live inventory read. Index that exact preview, including duplicate
+        // receipt identities, without sharing the indexes with any real hand-in.
+        var reasons=new Dictionary<SupplyStamp,string>();
+        foreach(var piece in preview)
+            if(piece.Receipt is {} receipt)reasons.TryAdd(receipt,piece.Block);
+        var names=new Dictionary<string,string>();
+        foreach(var person in config.SharedRoster?.People??[])
+            foreach(var member in person.Characters)names.TryAdd(member.Id,member.Name);
+        long now=SupplyNow;
         return new{character=c.Name,custom=VS.Custom.ContainsKey(cid),permissions=cfg,
             seals=funds.Balance,rank=funds.Rank,tokens=VentureTokens(),today=SupplyToday(cid),materialSealsToday=MaterialSealsToday(cid),
-            quickHelperSample7Days=VS.QuickSample(cid,SupplyNow),
+            quickHelperSample7Days=VS.QuickSample(cid,now),
             gearChecks=VS.GearReports.OrderByDescending(pair=>pair.Value.At).Take(12).Select(pair=>new{
-                character=config.SharedRoster?.People.SelectMany(p=>p.Characters).FirstOrDefault(x=>x.Id==pair.Key)?.Name,
+                character=names.GetValueOrDefault(pair.Key),
                 pair.Value.At,pair.Value.Outcome,pair.Value.Price,lines=pair.Value.Lines.Take(48).ToArray()}).ToArray(),
             review=VS.ReviewMessage(cid),reviewAction=VS.ReviewDetails.GetValueOrDefault(cid),
             starterMove=VS.PendingStarters.GetValueOrDefault(cid),receipt=receiptReasons.GetValueOrDefault(cid),
@@ -104,11 +113,11 @@ public sealed partial class Plugin
             pendingRewards=VS.Loot.GetValueOrDefault(cid)?.Count(s=>!s.Retired)??0,
             bagHistoryThrough=VS.RewardBagHistoryThrough.GetValueOrDefault(cid),
             armouryHistoryThrough=VS.RewardHistoryThrough.GetValueOrDefault(cid),
-            rewards=(VS.Loot.GetValueOrDefault(cid)??[]).Where(s=>!s.Retired || s.At>=SupplyNow-VentureReceiptPolicy.RecoverySeconds)
+            rewards=(VS.Loot.GetValueOrDefault(cid)??[]).Where(s=>!s.Retired || s.At>=now-VentureReceiptPolicy.RecoverySeconds)
                 .Select(s=>new{s.Item,s.At,s.Bag,s.Slot,s.Quick,s.Retainer,s.Retired,s.Moves,
-                    reason=s.Retired?(string.IsNullOrEmpty(s.Ended)?"No longer tracked":s.Ended):preview.FirstOrDefault(p=>p.Receipt==s)?.Block??"Gear set or unavailable"}).ToArray(),
+                    reason=s.Retired?(string.IsNullOrEmpty(s.Ended)?"No longer tracked":s.Ended):reasons.GetValueOrDefault(s)??"Gear set or unavailable"}).ToArray(),
             otherReceiptChecks=receiptReasons.Take(30).Select(entry=>new{
-                character=config.SharedRoster?.People.SelectMany(p=>p.Characters).FirstOrDefault(x=>x.Id==entry.Key)?.Name,
+                character=names.GetValueOrDefault(entry.Key),
                 reason=entry.Value}).ToArray()};
     }
 

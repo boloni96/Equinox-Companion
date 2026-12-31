@@ -2,7 +2,7 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private void CaptureVenturePlans(AutomationReport report,DateTimeOffset now)
+    private IEnumerable<object?> CaptureVenturePlans(AutomationReport report,DateTimeOffset now)
     {
         var run=ventureRun;
         var request=run?.Request??ventureRequest;
@@ -24,10 +24,11 @@ public sealed partial class Plugin
              VentureLiveStatus,stops.Length>0?"Remaining stops · "+string.Join(" → ",stops):"Always ON · "+(ventureWatcher!=""?"on":"off"),
              "Per-retainer projections use the last recorded balances. The bell rechecks rewards, gear and funds before sending."],
             linked?[]:["A current paired roster is unavailable. Check sync before relying on assignments."]));
-        if(!linked || roster==null)return;
+        if(!linked || roster==null)yield break;
         var directory=VentureProfiles();
         foreach(var person in roster.People)
         foreach(var c in person.Characters){
+            yield return null;
             var label=$"{c.Name} · {c.World} · {person.Name} / {c.Account}";
             report.Capture(group,label,()=>VentureCharacterPlan(c,person.Name,directory.For(c.Id),now));
         }

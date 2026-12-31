@@ -3,6 +3,30 @@ using System.Text.Json;
 
 namespace EquinoxCompanion;
 
+// Game APIs are thread-affine. Cooperatively advance the report on framework
+// updates, yielding between characters/FCs. Never block waiting for a worker.
+internal sealed class DiagnosticSlices : IDisposable
+{
+    private readonly Queue<(string Label,IEnumerator<object?> Items)> work=new();
+    internal void Add(string label,IEnumerable<object?> items)=>work.Enqueue((label,items.GetEnumerator()));
+    internal void Once(string label,Action read)=>Add(label,Single(read));
+    private static IEnumerable<object?> Single(Action read){read();yield break;}
+
+    internal bool Advance(Func<string,Func<bool>,bool> measure,Action<string,Exception> failed,Func<bool> expired)
+    {
+        // The time budget is soft. Always do at least one unit, then check it.
+        for(int i=0;i<16 && work.TryPeek(out var part);i++){
+            bool more;
+            try{more=measure(part.Label,part.Items.MoveNext);}
+            catch(Exception e){failed(part.Label,e);more=false;}
+            if(!more)work.Dequeue().Items.Dispose();
+            if(expired())break;
+        }
+        return work.Count==0;
+    }
+    public void Dispose(){while(work.TryDequeue(out var part))part.Items.Dispose();}
+}
+
 // The game thread copies the inputs. Only pure forecasts over those copies may be deferred.
 // Neither an unreadable character nor a failed prediction should cost us the diagnostic ZIP.
 internal sealed class AutomationReport(DateTimeOffset capturedAt)

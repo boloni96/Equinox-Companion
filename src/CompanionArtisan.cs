@@ -141,8 +141,11 @@ public sealed partial class Plugin
     private bool artisanSampleQuick;
     private string? artisanWait;
     private static bool ArtisanInstalled()=>Pi.InstalledPlugins.Any(p=>p.IsLoaded && p.InternalName=="Artisan");
+    // Still verify the live assembly on every poll, including duplicate and
+    // reload checks. Avoid building an AssemblyName for every other plugin.
     private static Assembly? ArtisanSource()=>AppDomain.CurrentDomain.GetAssemblies()
-        .SingleOrDefault(a=>a.GetName().Name=="Artisan" && a.GetType("Artisan.IPC.IPC")!=null);
+        .SingleOrDefault(a=>(a.FullName is not {} name || name.StartsWith("Artisan",StringComparison.Ordinal)) &&
+            a.GetName().Name=="Artisan" && a.GetType("Artisan.IPC.IPC")!=null);
     private static bool ArtisanRead(string name)=>Pi.GetIpcSubscriber<bool>("Artisan."+name).InvokeFunc();
     private static ArtisanActivity ReadArtisan()
     {

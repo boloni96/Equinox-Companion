@@ -59,7 +59,7 @@ public sealed partial class Plugin
             gcCaptureNotice=gcRequestsMessage=gcRequestTurnInStatus="";
             gcNextReset=GcRequestPolicy.NextReset(utc);
             gcRequestsPair=ventureScope;gcRequestsOwner=Player.ContentId;gcPoll=0;
-            gcPlan=null;
+            gcPlan=null;gcDirectory=null;gcTableSource=null;gcTableRows=[];
         }
         if(gcQueuedScan!=null)TickQueuedGcScan(now);
         if(!VoyagesPaired || !Player.IsLoaded || ventureScope!=config.PairingKey)return;

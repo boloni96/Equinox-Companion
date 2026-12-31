@@ -7,10 +7,10 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     // Do not replace the stock or selections in an active Item Delivery draft.
-    private void CaptureSwapStock(AutomationReport report)
+    private IEnumerable<object?> CaptureSwapStock(AutomationReport report)
     {
         var view=GetFleetView();
-        if(view?.Roster==null)return;
+        if(view?.Roster==null)yield break;
         string actor="";
         Dictionary<TradeItemKey,int>? bags=null;
         if(Player.IsLoaded && FleetBagsLoaded() && !StorageOperationsPending() &&
@@ -19,9 +19,11 @@ public sealed partial class Plugin
             catch(InvalidOperationException){ }
         }
         var snapshot=new SpareSnapshot(RecordedOperatorBags(),actor,bags,RecordedSparePages());
+        yield return null;
         var review=new SpareReview(Player.ContentId,config.PairingKey);
         var live=ReadSpareInputs(view,review,snapshot).Where(r=>r.Settings is {Weekly:true,ShareParts:true}).ToArray();
-        if(live.Length==0)return;
+        if(live.Length==0)yield break;
+        yield return null;
         var projected=new SpareReview(Player.ContentId,config.PairingKey){AtRank=true};
         var names=Enumerable.Range(1,40).Select(i=>WeeklyItem((ushort)i)).Where(i=>i!=0).Distinct()
             .ToDictionary(i=>i,i=>SearchItemName(i));
@@ -34,6 +36,7 @@ public sealed partial class Plugin
         var captions=new Dictionary<string,string>();
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach(var input in live){
+            yield return null;
             var fc=input.Fleet.Id;
             string caption=input.Fleet.Company+" · "+input.Fleet.World+" · Swap spares";
             var held=(config.LocalVoyageSpares.GetValueOrDefault(fc)??[]).ToArray();
@@ -69,8 +72,10 @@ public sealed partial class Plugin
             }
             captions[fc]=caption+" · "+title;
         }
-        if(projected.Refits.Count==0)return;
+        if(projected.Refits.Count==0)yield break;
+        yield return null;
         foreach(var input in ReadSpareInputs(view,projected,snapshot)){
+            yield return null;
             var check=PrepareSpareCheck(input);
             var details=SpareReportDetails(input,true);
             report.Forecast("Submarines",captions[input.Fleet.Id],()=>check().Describe(details,parts,names,[],[],[]));

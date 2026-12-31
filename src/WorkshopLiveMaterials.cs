@@ -23,10 +23,12 @@ public sealed partial class Plugin
     private bool workshopLiveQueue;
     private int workshopLiveFilter;
 
-    private (WorkshopBulkStock[] Stock,Dictionary<uint,string> Sources) ReadWorkshopMaterialStock()
+    private (WorkshopBulkStock[] Stock,Dictionary<uint,string> Sources) ReadWorkshopMaterialStock(bool includeSources=true)
     {
         var chest=WorkshopRecordedChest(0,requireReady:true);
-        var sources=retrievalStock.Select(s=>(s.Item,Text:$"Retainer {s.Holder}: {s.Quantity} {(s.Hq?"HQ":"NQ")}"))
+        // GC planning needs counts only. Keep workshop tooltips on the full read.
+        var sources=!includeSources?new Dictionary<uint,string>():
+            retrievalStock.Select(s=>(s.Item,Text:$"Retainer {s.Holder}: {s.Quantity} {(s.Hq?"HQ":"NQ")}"))
             .Concat(chest.Select(s=>(s.Item,Text:$"FC chest {(s.Page==22001?"crystals":"tab "+(s.Page-19999))}: {s.Quantity} {(s.Hq?"HQ":"NQ")}")))
             .GroupBy(s=>s.Item).ToDictionary(g=>g.Key,g=>string.Join("\n",g.Select(s=>s.Text)));
         var stock=retrievalStock.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,false))

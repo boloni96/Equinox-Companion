@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace EquinoxCompanion;
 
 public sealed partial class Plugin
@@ -5,35 +7,61 @@ public sealed partial class Plugin
     // A report can be the first fleet reader after login. Let the normal index
     // finish on its worker without blocking a frame or requiring an open window.
     private long exportReadyBy;
+    private sealed class ExportCapture(string pairing,ulong owner)
+    {
+        internal readonly string Pairing=pairing;
+        internal readonly ulong Owner=owner;
+        internal readonly DiagnosticSlices Slices=new();
+        internal AutomationReport? Plans;
+        internal object Supply=new{};
+        internal bool Ready;
+    }
+    private ExportCapture? exportCapture;
     private void PrepareDiagnosticExport()
     {
+        var state=exportCapture;
+        if(state==null){exportReadyBy=0;return;}
         try{
-            var view=GetFleetView();
-            if((submarineDisplayCache.Busy || view==null && submarineDisplayCache.Error=="") &&
-                Environment.TickCount64<exportReadyBy)return;
-        }catch(Exception){/* The section below will report the unavailable view. */}
+            // Do not join diagnostics from different characters or pairings.
+            if(state.Pairing!=config.PairingKey || state.Owner!=Player.ContentId){
+                diagnosticExportError="Character or pairing changed during capture. Export again on the intended character.";
+            }else if(state.Plans==null){
+                try{
+                    var view=GetFleetView();
+                    if((submarineDisplayCache.Busy || view==null && submarineDisplayCache.Error=="") &&
+                        Environment.TickCount64<exportReadyBy)return;
+                }catch(Exception){/* The section below will report the unavailable view. */}
+                BeginPlanCapture(state,DateTimeOffset.UtcNow);
+                return;
+            }else if(!state.Ready){
+                var started=Stopwatch.GetTimestamp();
+                state.Ready=state.Slices.Advance(
+                    (label,read)=>CaptureDiagnosticState(label,read),
+                    (label,ex)=>state.Plans.Add(label,label,new(new{unavailable=ex.GetType().Name},[],
+                        ["Unable to read this section. Check the latest sync."])),
+                    ()=>Stopwatch.GetElapsedTime(started).TotalMilliseconds>=3);
+                return;
+            }else WriteDiagnosticExport(state.Plans,state.Supply);
+        }catch(Exception ex){
+            diagnosticExportError="Export failed ("+ex.GetType().Name+"). Try again or open the logs folder.";
+            Log.Error(ex,"Equinox diagnostic capture failed");
+        }
+        state.Slices.Dispose();
+        exportCapture=null;
         exportReadyBy=0;
-        WriteDiagnosticExport();
     }
 
-    private AutomationReport CaptureAutomationPlan(DateTimeOffset now)
+    private void BeginPlanCapture(ExportCapture state,DateTimeOffset now)
     {
-        var report=new AutomationReport(now);
-        void Include(string label,Action capture){
-            try{
-                CaptureDiagnosticState(label,()=>{capture();return true;});
-            }catch(Exception ex){
-                report.Add(label,label,new(new{unavailable=ex.GetType().Name},[],["Unable to read this section. Check the latest sync."]));
-            }
-        }
-        Include("Submarines",()=>CaptureFleetPlans(report,now.ToUnixTimeSeconds()));
-        Include("Submarines",()=>CaptureSwapStock(report));
-        Include("Auto Ventures",()=>CaptureVenturePlans(report,now));
-        Include("FC workshop",()=>CaptureWorkshopPlans(report));
-        report.Capture("Other activity","Organizer",OrganizerPlanDetails);
-        report.Capture("Other activity","Item Delivery",DeliveryPlanDetails);
-        report.Capture("Other activity","Adventure and house entries",()=>AdventurePlanDetails(now));
-        return report;
+        var report=state.Plans=new AutomationReport(now);
+        state.Slices.Add("Submarines",CaptureFleetPlans(report,now.ToUnixTimeSeconds()));
+        state.Slices.Add("Submarines",CaptureSwapStock(report));
+        state.Slices.Add("Auto Ventures",CaptureVenturePlans(report,now));
+        state.Slices.Once("FC workshop",()=>CaptureWorkshopPlans(report));
+        state.Slices.Once("Organizer",()=>report.Capture("Other activity","Organizer",OrganizerPlanDetails));
+        state.Slices.Once("Item Delivery",()=>report.Capture("Other activity","Item Delivery",DeliveryPlanDetails));
+        state.Slices.Once("Adventure",()=>report.Capture("Other activity","Adventure and house entries",()=>AdventurePlanDetails(now)));
+        state.Slices.Once("venture supply",()=>state.Supply=SupplyDiagnostic()??new{});
     }
 
     private void CaptureWorkshopPlans(AutomationReport report)

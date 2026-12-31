@@ -6,13 +6,13 @@ public sealed partial class Plugin
 {
     private readonly GcJournalRefresh gcJournal=new();
     private GcListFilter gcLists=new();
+    private GcDirectorySnapshot? gcDirectory;
 
-    private void DrawGcListFilters((SharedPerson Person,SharedCharacter Character,GcDailyList? List)[] all,
-        SharedCharacter current)
+    private void DrawGcListFilters(GcDirectorySnapshot directory)
     {
         float width=Math.Clamp((ImGui.GetContentRegionAvail().X-28)/3f,130f,230f);
-        var own=all.FirstOrDefault(x=>x.Character.Id==current.Id).Person ??
-            config.SharedRoster?.People.FirstOrDefault(p=>p.Characters.Any(c=>c.Id==current.Id));
+        var all=directory.Lists;
+        var own=directory.Owner;
         string Owner(SharedPerson p)=>p.Name+(p.Id==own?.Id?" (mine)":"");
         var selected=all.FirstOrDefault(x=>x.Person.Id==gcLists.Person).Person;
         ImGui.SetNextItemWidth(width);
@@ -25,18 +25,19 @@ public sealed partial class Plugin
                     gcLists=gcLists with{Person=group.Key,Account=""};
             ImGui.EndCombo();
         }
-        var accounts=all.Where(x=>gcLists.Person=="" || x.Person.Id==gcLists.Person)
-            .Where(x=>!string.IsNullOrEmpty(x.Character.AccountId))
-            .GroupBy(x=>(x.Person.Id,x.Character.AccountId)).ToArray();
-        var account=accounts.FirstOrDefault(g=>g.Key.Id==gcLists.Person && g.Key.AccountId==gcLists.Account);
+        var account=gcLists.Account==""?null:all.FirstOrDefault(x=>x.Person.Id==gcLists.Person &&
+            x.Character.AccountId==gcLists.Account).Character;
         SameLineIfFits(width);ImGui.SetNextItemWidth(width);
-        if(ImGui.BeginCombo("##gc-list-account",gcLists.Account==""?"All accounts":account?.First().Character.Account??"Account unavailable"))
+        if(ImGui.BeginCombo("##gc-list-account",gcLists.Account==""?"All accounts":account?.Account??"Account unavailable"))
         {
+            var accounts=all.Where(x=>gcLists.Person=="" || x.Person.Id==gcLists.Person)
+                .Where(x=>!string.IsNullOrEmpty(x.Character.AccountId))
+                .GroupBy(x=>(x.Person.Id,x.Character.AccountId)).ToArray();
             if(ImGui.Selectable("All accounts",gcLists.Account==""))gcLists=gcLists with{Account=""};
             foreach(var group in accounts)
             {
                 var row=group.First();
-                if(ImGui.Selectable($"{row.Person.Name} / {row.Character.Account} · {group.Count()}###gc-a-{group.Key.Id}-{group.Key.AccountId}",group==account))
+                if(ImGui.Selectable($"{row.Person.Name} / {row.Character.Account} · {group.Count()}###gc-a-{group.Key.Id}-{group.Key.AccountId}",ReferenceEquals(row.Character,account)))
                     gcLists=gcLists with{Person=group.Key.Id,Account=group.Key.AccountId};
             }
             ImGui.EndCombo();
@@ -46,10 +47,7 @@ public sealed partial class Plugin
         if(ImGui.InputTextWithHint("##gc-list-search","Character or world",ref search,80))
             gcLists=gcLists with{Search=search};
     }
-    private bool GcMatches(GcRequest row)=>gcFilter switch
-    {
-        1=>row.Job<16,2=>row.Job>=16,3=>row.Bonus,_=>true
-    };
+    private bool GcMatches(GcRequest row)=>GcListFilter.JobMatches(gcFilter,row);
 
     private void DrawGcRequests()
     {
@@ -78,10 +76,6 @@ public sealed partial class Plugin
         }
         var now=clock.ToUnixTimeSeconds();
         long reset=GcRequestPolicy.NextReset(now);
-        var allLists=roster.People.SelectMany(p=>p.Characters.Select(c=>(Person:p,Character:c,List:GcSnapshot(c.Id))))
-            .Where(x=>GcRequestPolicy.Today(x.List,now)).DistinctBy(x=>x.Character.Id)
-            .OrderByDescending(x=>x.Character.Id==current.Id).ThenBy(x=>x.Person.Name)
-            .ThenBy(x=>x.Character.Account).ThenBy(x=>x.Character.Name).ToArray();
         if(GcTourActive)
         {
             bool scanning=GcScanActive;
@@ -96,7 +90,11 @@ public sealed partial class Plugin
             if(gcTourMessage=="")gcTourMessage=ventureStatus;
         }
         if(gcTourMessage!="")ImGui.TextWrapped(gcTourMessage);
-        if(roster.People.FirstOrDefault(p=>p.Characters.Any(c=>c.Id==current.Id)) is {} person)
+        if(gcDirectory==null || !gcDirectory.Current(roster.People,current.Id,ventureRevision,now))
+            gcDirectory=new(roster.People,current.Id,ventureRevision,now,GcSnapshot,ventureBook);
+        var directory=gcDirectory;
+        var allLists=directory.Lists;
+        if(directory.Owner is {} person)
         {
             DrawGcScan(person,current,reset);
             if(GcTourActive || gcQueuedScan!=null)return;
@@ -113,7 +111,7 @@ public sealed partial class Plugin
             if(rosterTask==null)nextRosterRead=default;
         }
         MarketHelp("Automatic on opening and every 15 seconds while visible. Click for an extra check.");
-        int confirmed=allLists.Count(x=>GcJournalRefresh.Confirmed(ventureBook,x.Character.Id));
+        int confirmed=directory.Confirmed;
         string syncText=deferred?"List upload delayed · retrying automatically":
             ventureExchange!=null || clock>=venturePoll?"Checking Journal…":
             !ventureSynced?"Journal unavailable · retrying automatically":
@@ -135,33 +133,36 @@ public sealed partial class Plugin
         }
         if(!allLists.Any(x=>x.Character.Id==current.Id))
             ImGui.TextWrapped($"{current.Name} has no list yet. Open Next Mission Allowance in Timers or use Copy my list.");
-        DrawGcListFilters(allLists,current);
+        DrawGcListFilters(directory);
         if(ImGui.SmallButton("Clear filters")){gcLists=new();gcFilter=0;}
         SameLineIfFits(175);
-        var copies=allLists.Where(x=>gcLists.Matches(x.Person,x.Character)).ToArray();
+        var view=directory.Select(gcLists,gcFilter,gcExclude,gcSkipJobs);
+        var copies=view.Visible;
         ImGui.TextDisabled($"Showing {copies.Length}/{allLists.Length} lists · only visible lists are used");
         if(copies.Length==0)return;
         if(gcPage==1 && copies.Any(x=>gcExclude.Contains(x.Character.Id)))
             ImGui.TextWrapped($"{copies.Count(x=>gcExclude.Contains(x.Character.Id))} shared lists outside this selection · use Character lists to include them.");
         ImGui.SetNextItemWidth(150);
-        ImGui.Combo("##gc-filter",ref gcFilter,"All requests\0Supply · crafters\0Provisioning · gatherers\0Starred only\0");
+        bool jobFilterChanged=ImGui.Combo("##gc-filter",ref gcFilter,"All requests\0Supply · crafters\0Provisioning · gatherers\0Starred only\0");
         SameLineIfFits(200);
         ImGui.SetNextItemWidth(194);
         ImGui.Combo("##gc-page",ref gcPage,"Character lists\0Materials / Artisan / GBR\0");
         SameLineIfFits(105);
-        if(ImGui.SmallButton("Select visible"))
+        bool changed=ImGui.SmallButton("Select visible");
+        if(changed)
             GcListFilter.SelectVisible(copies.Select(x=>x.Character.Id),gcExclude,gcSkipJobs,true);
         MarketHelp("Select all unfinished jobs on these lists. The job filter still applies. Hidden characters keep their selection.");
         SameLineIfFits(60);
-        if(ImGui.SmallButton("None"))GcListFilter.SelectVisible(copies.Select(x=>x.Character.Id),gcExclude,gcSkipJobs,false);
-        var recipients=copies.Where(x=>!gcExclude.Contains(x.Character.Id)).Select(x=>(x.Character,
-            Rows:x.List!.Rows.Where(r=>!r.Done && GcMatches(r) && !gcSkipJobs.Contains((x.Character.Id,r.Job))).ToArray()))
-            .Where(m=>m.Rows.Length>0).ToArray();
-        var totals=GcRequestPolicy.Combine(current.Id,recipients.Select(x=>(x.Character.Id,x.Rows)));
-        var needs=recipients.Where(x=>x.Character.Id!=current.Id)
-            .ToDictionary(x=>x.Character.Id,x=>GcRequestPolicy.Need(x.Rows));
-        int stops=needs.Count(x=>x.Value.Count>0);
-        ImGui.TextWrapped($"{recipients.Length} lists selected · {recipients.Sum(x=>x.Rows.Length)} requests · {totals.Count} item types to prepare on {current.Name}");
+        if(ImGui.SmallButton("None"))
+        {
+            GcListFilter.SelectVisible(copies.Select(x=>x.Character.Id),gcExclude,gcSkipJobs,false);
+            changed=true;
+        }
+        if(changed || jobFilterChanged)view=directory.Select(gcLists,gcFilter,gcExclude,gcSkipJobs);
+        var recipients=view.Recipients;
+        var needs=view.Needs;
+        int stops=view.Stops;
+        ImGui.TextWrapped($"{recipients.Length} lists selected · {view.Requests} requests · {view.Items} item types to prepare on {current.Name}");
         void Review(string? only=null)
         {
             var selected=GcListSelection.ForDelivery(recipients,current.Id,only);
@@ -179,11 +180,11 @@ public sealed partial class Plugin
         else if(stops==0 && needs.Count>0)ImGui.TextDisabled("The other selected characters have their requested items.");
         if(gcPage==1)
         {
-            DrawGcMaterials(new GcMaterialSelection(current.Id,recipients.Select(x=>(x.Character.Id,x.Rows)).ToArray()));
+            DrawGcMaterials(view);
             return;
         }
         var mine=recipients.FirstOrDefault(x=>x.Character.Id==current.Id).Rows??[];
-        DrawGcTour(current,recipients,reset);
+        DrawGcTour(current,directory.Owner,view,reset);
         if(GcTourActive)return;
         if(mine.Length>0)
         {

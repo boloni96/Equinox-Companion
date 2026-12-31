@@ -15,11 +15,14 @@ public sealed partial class Plugin
         var module=RaptureGearsetModule.Instance();
         if(!Player.IsLoaded||module==null)return;
         var sets=new List<SavedGearSet>();
-        foreach(var entry in module->Entries){
+        for(int slot=0;slot<module->Entries.Length;slot++){
+            ref var entry=ref module->Entries[slot];
             if((entry.Flags&RaptureGearsetModule.GearsetFlag.Exists)==0)continue;
             var name=entry.NameString;
             if(string.IsNullOrWhiteSpace(name))name="Gear set "+(entry.Id+1);
-            sets.Add(new(name,true,entry.Items.ToArray().Select(i=>i.ItemId).ToArray()));
+            var ids=new uint[entry.Items.Length];
+            for(int i=0;i<ids.Length;i++)ids[i]=entry.Items[i].ItemId;
+            sets.Add(new(name,true,ids));
         }
         protectedGearSets=GearSetProtectionPolicy.Build(sets);protectedGearSetsReady=true;
     }
@@ -59,8 +62,9 @@ public sealed partial class Plugin
             finally{RecordPerformanceElapsed("Organizer: gear-set display refresh",started);}
             gearProtectionDisplayOwner=owner;gearProtectionDisplayEnabled=enabled;gearProtectionDisplayUntil=now+250;
         }
-        foreach(var id in myInventorySelected.Keys.Where(OrganizerGearProtected).ToArray())myInventorySelected.Remove(id);
-        browseSelected.RemoveWhere(OrganizerGearProtected);
+        if(myInventorySelected.Count!=0)
+            foreach(var id in myInventorySelected.Keys.Where(OrganizerGearProtected).ToArray())myInventorySelected.Remove(id);
+        if(browseSelected.Count!=0)browseSelected.RemoveWhere(OrganizerGearProtected);
     }
 
 }

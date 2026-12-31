@@ -27,11 +27,11 @@ public sealed partial class Plugin
     private bool GcDeliveryActive=>deliveryRun.Length!=0 || DeliveryWriting || roundAction.Length!=0 ||
         menuDelivery!=null || itemTrade.DeliveryOwned || TraderRunning;
 
-    private void DrawGcTour(SharedCharacter current,(SharedCharacter Character,GcRequest[] Rows)[] recipients,long reset)
+    private void DrawGcTour(SharedCharacter current,SharedPerson? person,GcPageSelection view,long reset)
     {
-        var person=config.SharedRoster?.People.FirstOrDefault(p=>p.Characters.Any(c=>c.Id==current.Id));
         if(person==null)return;
-        var targets=recipients.Where(c=>person.Characters.Any(t=>t.Id==c.Character.Id)).ToArray();
+        var targets=view.Own;
+        var recipients=view.Recipients;
         bool busy=VentureBusy || WorkshopUiBusy || GcCapturePending || GcRequestTurnInBusy || GcDeliveryActive;
         const string dialog="Auto turn-in selected";
         ImGui.BeginDisabled(busy || targets.Length==0);

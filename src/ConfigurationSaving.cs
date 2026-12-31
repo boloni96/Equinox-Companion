@@ -5,6 +5,17 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private LatestSnapshotWriter<Configuration> configurationWriter = null!;
+    private readonly ConfigurationFile.HistoryCache saveHistory=new();
+    private sealed record SaveMetrics(double ElapsedMs,long AllocatedBytes,int ReusedEvents,int CacheBytes);
+    private volatile SaveMetrics? lastSaveMetrics;
+    private void WriteConfiguration(string path,Configuration snapshot)
+    {
+        var started=Stopwatch.GetTimestamp();
+        long before=GC.GetAllocatedBytesForCurrentThread();
+        ConfigurationFile.Save(path,snapshot,saveHistory);
+        lastSaveMetrics=new SaveMetrics(Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+            GC.GetAllocatedBytesForCurrentThread()-before,saveHistory.Hits*ConfigurationFile.HistoryCache.BlockSize,saveHistory.Bytes);
+    }
     private bool configurationDirty;
     // Pure managed defaults only: prepare serializer metadata away from the game thread.
     private Task? configurationWarmup;

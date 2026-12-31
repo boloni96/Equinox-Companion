@@ -6,9 +6,13 @@ public sealed partial class Plugin
 {
     private PreparationPlan? gcPlan;
     private GcOutput[] gcOutputs=[];
-    private string gcMaterialsKey="",gcPlanError="";
+    private (ulong Character,long Reset,bool Chest,bool FinalOnly,string Key) gcMaterialsKey;
+    private string gcPlanError="";
     private long gcMaterialsRefresh;
     private int gcMaterialsView;
+    private PreparationRow[]? gcTableSource;
+    private PreparationRow[] gcTableRows=[];
+    private int gcTableFilter;
     private bool gcCountChest,gcQuickSynthesis,gcFinalOnly,gcWithdrawing;
     private WorkshopGatherList? gcGatherPreview;
     private uint gcRecipeNeeded;
@@ -20,7 +24,7 @@ public sealed partial class Plugin
         if(!Player.IsLoaded || !VentureInventorySettled() || VentureSpace()<0)
             throw new InvalidOperationException("Waiting for inventory.");
         RefreshRetrievalStock();
-        stock=gcCountChest?ReadWorkshopMaterialStock().Stock:
+        stock=gcCountChest?ReadWorkshopMaterialStock(includeSources:false).Stock:
             retrievalStock.Select(s=>new WorkshopBulkStock(s.Item,s.Quantity,s.Hq,false)).ToArray();
         var stored=stock.GroupBy(s=>s.Item).ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
         var storedHq=stock.Where(s=>s.Hq).GroupBy(s=>s.Item).ToDictionary(g=>g.Key,g=>g.Sum(s=>s.Quantity));
@@ -165,8 +169,9 @@ public sealed partial class Plugin
         else ExportGcShortages(action,plan,title);
     }
 
-    private void DrawGcMaterials(GcMaterialSelection targets)
+    private void DrawGcMaterials(GcPageSelection view)
     {
+        var targets=view.Materials;
         if(gcWithdrawing)
         {
             ImGui.TextWrapped(workshopStatus);
@@ -184,7 +189,7 @@ public sealed partial class Plugin
         SameLineIfFits(80);
         if(ImGui.SmallButton("Refresh"))gcMaterialsRefresh=0;
         if(gcRecipeChoices.Count>0 && ImGui.SmallButton("Reset GC recipe choices")){gcRecipeChoices.Clear();gcMaterialsRefresh=0;}
-        var key=$"{Player.ContentId}/{gcNextReset}/{gcCountChest}/{gcFinalOnly}/"+targets.Key;
+        var key=(Player.ContentId,gcNextReset,gcCountChest,gcFinalOnly,view.MaterialKey);
         long now=Environment.TickCount64;
         if(gcMaterialsKey!=key || now>=gcMaterialsRefresh || gcPlan==null && gcPlanError=="")
         {
@@ -248,10 +253,20 @@ public sealed partial class Plugin
         ImGui.TableSetupScrollFreeze(1,1);
         foreach(var label in new[]{"Item","Need","Bags","Stored","Craft","Missing"})ImGui.TableSetupColumn(label);
         ImGui.TableHeadersRow();
-        foreach(var r in plan.Rows)
+        if(gcTableSource!=plan.Rows || gcTableFilter!=gcMaterialsView)
         {
-            if(gcMaterialsView==3?r.Missing==0:!r.MatchesView(gcMaterialsView))continue;
-            ImGui.TableNextRow();ImGui.TableNextColumn();
+            gcTableSource=plan.Rows;
+            gcTableFilter=gcMaterialsView;
+            gcTableRows=gcMaterialsView==0?plan.Rows:
+                plan.Rows.Where(r=>gcMaterialsView==3?r.Missing!=0:r.MatchesView(gcMaterialsView)).ToArray();
+        }
+        var height=ImGui.GetTextLineHeight()+4+ImGui.GetStyle().CellPadding.Y*2;
+        var clip=ImGui.ImGuiListClipper();
+        clip.Begin(gcTableRows.Length,height);
+        while(clip.Step())for(int i=clip.DisplayStart;i<clip.DisplayEnd;i++)
+        {
+            var r=gcTableRows[i];
+            ImGui.TableNextRow(ImGuiTableRowFlags.None,height);ImGui.TableNextColumn();
             DrawItemRowIcon(r.ItemId,compact:true);ImGui.TextUnformatted(r.Name);
             if(ImGui.IsItemHovered())ImGui.SetTooltip(string.Join("\n",r.DemandSources.Select(s=>$"{s.Quantity} × {s.Name}")));
             foreach(int amount in new[]{r.Required,r.Bags,r.Retainers,r.CraftQuantity,r.Missing})
@@ -261,6 +276,6 @@ public sealed partial class Plugin
                 else ImGui.TextUnformatted(amount.ToString("N0"));
             }
         }
-        ImGui.EndTable();
+        clip.End();clip.Destroy();ImGui.EndTable();
     }
 }

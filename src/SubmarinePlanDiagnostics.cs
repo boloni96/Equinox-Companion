@@ -25,7 +25,7 @@ public sealed partial class Plugin
         plan.ReceiverName,plan.DonorName,plan.Refit,automatic=plan.JobStamp!=null,
         startingBuild=P.Code(plan.ReceiverParts),partnerBuild=P.Code(plan.DonorParts),moves=WeeklyPlanReport.Moves(plan.Moves)};
 
-    private void CaptureFleetPlans(AutomationReport report,long now)
+    private IEnumerable<object?> CaptureFleetPlans(AutomationReport report,long now)
     {
         const string group="Submarines";
         var view=GetFleetView();
@@ -57,9 +57,11 @@ public sealed partial class Plugin
              "Auto-fit · "+(config.AutoFitSubmarineUpgrades?"on":"off")+" · FC chest restock · "+(config.RestockSubmarinesFromChest?"on":"off"),
              stops.Length>0?"Remaining stops · "+string.Join(" → ",stops):fleetMessage,
              "Dispatch shows current equipment. A scheduled handoff depends on both returns, stock and launch checks."],missing));
-        if(view==null)return;
+        if(view==null)yield break;
+        yield return null;
         var subs=RosterSubs(view).ToLookup(s=>s.Row.Fc);
         foreach(var fleet in fleets.OrderByDescending(f=>f.Report!=null)){
+            yield return null;
             var crew=subs[fleet.Id].OrderBy(s=>s.Boat.Slot).ToArray();
             var label=$"{fleet.Company} · {fleet.World} · {fleet.Master} · {fleet.Person} / {fleet.Account}";
             report.Capture(group,label,()=>FleetPlanDetails(view,fleet,crew,now,recent.LastOrDefault(r=>r.Company==fleet.Id)));

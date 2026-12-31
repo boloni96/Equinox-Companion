@@ -7,6 +7,9 @@ public sealed partial class Plugin
     private readonly PerformanceHitchHistory frameworkHitches=new();
     private long performanceFrame,performanceContextFrame=-1;
     private double previousFrameworkClock;
+    private TimeSpan previousGcPause;
+    private int previousFullCollections;
+    private double frameUpdateMs,frameDrawMs;
     private object? performanceHitchContext;
     private string performanceContextStage="";
     private readonly DateTimeOffset performanceStartedAt=DateTimeOffset.UtcNow;
@@ -15,15 +18,29 @@ public sealed partial class Plugin
     {
         performanceFrame++;
         var clock=PerformanceClock;
+        var pause=GC.GetTotalPauseDuration();
+        var full=GC.CollectionCount(2);
         if(previousFrameworkClock>0){
             var elapsed=(clock-previousFrameworkClock)*1000;
             frameworkIntervals.Record("Whole-game framework interval",elapsed,clock);
-            frameworkHitches.Record(performanceFrame,"Whole-game framework interval",elapsed,clock,DateTimeOffset.UtcNow,null);
+            // A gap ends before this update begins. Preserve the work in the
+            // preceding frame even when no individual callback crossed 16 ms.
+            object? context=elapsed>=100?new {
+                previousFrame=performanceFrame-1,companionUpdateMs=frameUpdateMs,companionDrawMs=frameDrawMs,
+                processGcPauseMs=(pause-previousGcPause).TotalMilliseconds,
+                processGen2Collections=full-previousFullCollections,saveWorkerBusy=configurationWriter?.Busy==true
+            }:null;
+            frameworkHitches.Record(performanceFrame,"Whole-game framework interval",elapsed,clock,DateTimeOffset.UtcNow,context);
         }
         previousFrameworkClock=clock;
+        previousGcPause=pause;
+        previousFullCollections=full;
+        frameUpdateMs=frameDrawMs=0;
     }
     private void RecordPerformanceSample(string stage,double milliseconds)
     {
+        if(stage=="Update")frameUpdateMs+=milliseconds;
+        if(stage=="Draw")frameDrawMs+=milliseconds;
         var clock=PerformanceClock;rollingPerformance.Record(stage,milliseconds,clock);
         if(!double.IsFinite(milliseconds)||milliseconds<PerformanceHitchHistory.ThresholdMs)return;
         // The first slow stage holds the most specific window / operation.
@@ -72,7 +89,7 @@ public sealed partial class Plugin
             units="milliseconds",recentWindowSeconds=60,hitchThresholdMs=PerformanceHitchHistory.ThresholdMs,
             hitchCapacity=PerformanceHitchHistory.Capacity,hitchRetentionSeconds=PerformanceHitchHistory.RetentionSeconds,
             notes="Stage timings overlap: do not add nested stages. Frame IDs correlate samples from the same framework update/draw. Whole-game intervals include game work, other plugins, loading and frame limiting; they do not attribute blame to Companion. GC/memory counters are process-wide. Histories are bounded; exports contain no pairing key.",
-            maxDrawMs,maxUpdateMs,maxSnapshotMs,configurationError,
+            maxDrawMs,maxUpdateMs,maxSnapshotMs,configurationError,lastSaveMetrics,
             stages=performanceStages.ToDictionary(x=>x.Key,x=>x.Value),recent,
             worstStageHistory=performanceHitches.WorstSnapshot(clock),worstWholeGameIntervals=frameworkHitches.WorstSnapshot(clock),
             slowStageHistory=performanceHitches.Snapshot(clock),totalSlowStageSamples=performanceHitches.TotalRecorded,
