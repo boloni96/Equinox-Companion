@@ -7,9 +7,13 @@ public sealed partial class Plugin
 {
     // This session starts with identities only. No rows are ever approved for
     // submission. Track successful reads even when a snapshot hasn't changed.
-    private sealed class GcScanSession(bool officerFallback)
+    private sealed class GcScanSession(bool officerFallback,bool parkAtFc)
     {
         public readonly bool OfficerFallback=officerFallback;
+        public readonly bool ParkAtFc=parkAtFc;
+        public readonly HashSet<string> AtFc=[];
+        public readonly Dictionary<string,string> ParkingSkipped=[];
+        public NativeHousingTrip? ParkingTrip;
         public readonly Dictionary<string,GcDailyList> Saved=[];
         public string OfficerFor="";
         public GcScanWindows? Windows;
@@ -22,31 +26,33 @@ public sealed partial class Plugin
     }
     private bool GcScanActive=>ventureRequest?.Daily?.Scan!=null || ventureRun?.Request.Daily?.Scan!=null;
     private readonly HashSet<string> gcScanExcluded=[];
-    private bool gcScanFallback=true;
+    private bool gcScanFallback=true,gcParkAtFc=true;
     private string gcScanOwner="";
 
     private void DrawGcScan(SharedPerson person,SharedCharacter current,long reset)
     {
         const string dialog="Scan daily requests";
-        bool busy=VentureBusy || GcRequestTurnInBusy || GcCapturePending || GcDeliveryActive ||
-            WorkshopUiBusy || gcAfterTrade!=null || gcRoundDraft!=null;
-        ImGui.BeginDisabled(busy);
+        if(gcQueuedScan is {} queued)
+        {
+            ImGui.TextWrapped($"Daily scan queued · {queued.Targets.Length} characters · start and finish on {queued.Origin.Name}");
+            ImGui.TextWrapped(gcScanWait);
+            if(ImGui.SmallButton("Cancel queued scan")){gcQueuedScan=null;gcTourMessage="Daily scan cancelled.";}
+            return;
+        }
         if(ImGui.Button("Scan daily requests…"))
         {
             gcScanOwner=current.Id;
             ImGui.OpenPopup(dialog);
         }
-        ImGui.EndDisabled();
-        MarketHelp("Copy the selected characters' Supply and Provisioning requests, then return here to prepare the combined materials.");
-        if(!BeginVenturePopup(dialog,35))return;
+        MarketHelp("Choose characters to visit, copy their requests and return here with a combined materials list.");
+        if(!BeginVenturePopup(dialog,40))return;
         try
         {
             if(current.Id!=gcScanOwner){ImGui.CloseCurrentPopup();return;}
             var all=OrderedSharedCharacters(person).DistinctBy(c=>c.Id).OrderByDescending(c=>c.Id==current.Id).ToArray();
-            bool Available(SharedCharacter c)=>ulong.TryParse(c.ContentId,out var id) && id!=0 &&
-                !string.IsNullOrEmpty(c.AccountId) && (c.Id==current.Id || GardenServiceAccount(c)>=0);
-            ImGui.TextWrapped($"Scan {person.Name}'s characters and return to {current.Name} @ {current.World}. No items will be submitted.");
-            if(ImGui.SmallButton("All accounts"))gcScanExcluded.Clear();
+            bool Available(SharedCharacter c)=>GcScanAvailable(c,current);
+            ImGui.TextWrapped($"Scan {person.Name}’s characters and return to {current.Name} @ {current.World}. No items will be submitted.");
+            if(ImGui.SmallButton("Select all"))gcScanExcluded.Clear();
             SameLineIfFits(120);
             if(ImGui.SmallButton("This account"))
             {
@@ -55,6 +61,13 @@ public sealed partial class Plugin
             }
             SameLineIfFits(65);
             if(ImGui.SmallButton("None"))foreach(var c in all)gcScanExcluded.Add(c.Id);
+            SameLineIfFits(112);
+            if(ImGui.SmallButton("Missing lists"))
+            {
+                gcScanExcluded.Clear();
+                foreach(var c in all.Where(c=>GcRequestPolicy.Today(GcSnapshot(c.Id),DateTimeOffset.UtcNow.ToUnixTimeSeconds())))
+                    gcScanExcluded.Add(c.Id);
+            }
             if(ImGui.BeginChild("##gc-scan-list",new Vector2(0,ImGui.GetFrameHeightWithSpacing()*Math.Clamp(all.Length,2,9)+6)))
             {
                 foreach(var c in all)
@@ -75,21 +88,27 @@ public sealed partial class Plugin
             if(targets.Any(c=>c.AccountId!=current.AccountId))
                 ImGui.TextWrapped("Use This account if your other account is already logged in on another client.");
             VenturePopupCheck("gc-officer-fallback","Visit the Personnel Officer if Timers is incomplete",ref gcScanFallback);
-            if(gcScanFallback)ImGui.TextDisabled("Officer visits may use teleport fees.");
-            bool close=VisibleFollowAddon("GrandCompanySupplyList") || VisibleFollowAddon("ContentsInfo") ||
-                VisibleFollowAddon("ContentsInfoDetail") || VisibleFollowAddon("Request") || VisibleFollowAddon("GrandCompanySupplyReward");
+            VenturePopupCheck("gc-return-fc","Return each character to their FC for delivery",ref gcParkAtFc);
+            if(gcParkAtFc)ImGui.TextWrapped("After copying the list, go outside the character’s own FC house before switching. If it’s unavailable, keep the list and report the missed stop.");
+            if(gcScanFallback || gcParkAtFc)ImGui.TextDisabled("Travel may cost gil.");
+            var now=DateTimeOffset.UtcNow;
+            string? wait=GcScanBlocker(now);
             bool duplicates=targets.Select(c=>c.ContentId).Distinct().Count()!=targets.Length;
-            if(close)ImGui.TextWrapped("Close Timers and the Personnel Officer window first.");
+            if(wait!=null)ImGui.TextWrapped(wait);
+            if(wait!=null && gcRoundDraft==null)ImGui.TextWrapped($"Queue this scan to start when {current.Name} is free. It expires at the daily reset.");
             if(duplicates)ImGui.TextWrapped("Check duplicate characters in the paired roster.");
-            ImGui.BeginDisabled(close || busy || duplicates || targets.Length==0);
-            if(ImGui.Button($"Start scan ({targets.Length})"))
+            ImGui.BeginDisabled(gcRoundDraft!=null || duplicates || targets.Length==0);
+            if(ImGui.Button((wait==null?"Start scan":"Scan when free")+$" ({targets.Length})"))
             {
-                var lists=targets.ToDictionary(c=>c.Id,c=>new GcTourList(c.ContentId,c.AccountId,c.World,[]));
-                var tour=new GcTour(ventureScope,reset,false,lists,Scan:new GcScanSession(gcScanFallback));
-                gcTourMessage="";
-                gcTourRequested=true;
-                gcCopyPending=false;
-                RequestVentures(person,targets,action:SupplyAction.GcRequests,daily:tour);
+                var plan=new GcScanPlan(ventureScope,reset,person.Id,current,targets,gcScanFallback,gcParkAtFc);
+                if(wait==null)StartGcScan(plan,person,current,now);
+                else
+                {
+                    gcQueuedScan=plan;
+                    gcQueuedCheck=default;
+                    gcTourMessage="";
+                    gcScanWait=wait;
+                }
                 ImGui.CloseCurrentPopup();
             }
             ImGui.EndDisabled();
@@ -220,6 +239,7 @@ public sealed partial class Plugin
             return "Daily scan ended after the character or day changed. Scan the new requests before preparing materials.";
         var verified=scan.Saved.Where(s=>GcRequestPolicy.ConfirmedScan(s.Value,GcSnapshot(s.Key),now.ToUnixTimeSeconds()))
             .Select(s=>s.Key).ToHashSet();
+        gcLastCompletedScan=scan;
         gcExclude.Clear();
         foreach(var (_,c) in DeliveryCharacters())if(!verified.Contains(c.Id))gcExclude.Add(c.Id);
         gcSkipJobs.Clear();
@@ -232,6 +252,8 @@ public sealed partial class Plugin
         OpenRetriever();
         int missing=tour.Lists.Count-verified.Count;
         return $"Back on {run.Origin.Name} · {verified.Count}/{tour.Lists.Count} lists verified"+
+            (scan.ParkAtFc?$" · {verified.Count(scan.AtFc.Contains)} at their FC":"")+
+            (scan.ParkingSkipped.Count==0?"":$" · {scan.ParkingSkipped.Count} FC stops skipped · see character lists")+
             (missing==0?"":$" · {missing} excluded · see Auto Ventures → Activity");
     }
 }

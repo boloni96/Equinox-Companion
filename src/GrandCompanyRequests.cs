@@ -48,6 +48,9 @@ public sealed partial class Plugin
             if(gcRequestsPair!=ventureScope || gcNextReset<=utc)
             {
                 gcExclude.Clear();gcSkipJobs.Clear();gcRoundDraft=null;
+                gcLastCompletedScan=null;
+                gcTourMessage="";
+                gcScanExcluded.Clear();
             }
             gcTimerOpen=default;gcCopyPending=false;gcUseHq=false;
             gcCaptureNotice=gcRequestsMessage=gcRequestTurnInStatus="";
@@ -55,6 +58,7 @@ public sealed partial class Plugin
             gcRequestsPair=ventureScope;gcRequestsOwner=Player.ContentId;gcPoll=0;
             gcPlan=null;
         }
+        if(gcQueuedScan!=null)TickQueuedGcScan(now);
         if(!VoyagesPaired || !Player.IsLoaded || ventureScope!=config.PairingKey)return;
         ObserveGcPanels();
         if(GcScanActive)return; // The scan owns the read and records its result, even for unchanged lists.
@@ -74,8 +78,9 @@ public sealed partial class Plugin
             if(!saved || gcCopyPending || GcRequestTurnInBusy)return;
             // Stock can arrive by trade while the officer is closed. Refresh only
             // this character's bag observations, never infer completion from a loss.
-            var held=RetrievalBagTotals();
-            rows=old!.Rows.Select(r=>r with{Owned=held.GetValueOrDefault(r.Item)}).ToArray();
+            var high=new Dictionary<uint,int>();
+            var held=RetrievalBagTotals(high);
+            rows=old!.Rows.Select(r=>r with{Owned=held.GetValueOrDefault(r.Item),HqOwned=high.GetValueOrDefault(r.Item)}).ToArray();
             if(rows.SequenceEqual(old.Rows))return;
             GcSave(character,old with{Rows=rows});
             return;

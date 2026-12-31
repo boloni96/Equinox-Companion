@@ -44,7 +44,7 @@ public sealed partial class Plugin
         if(roster.People.FirstOrDefault(p=>p.Characters.Any(c=>c.Id==current.Id)) is {} person)
         {
             DrawGcScan(person,current,reset);
-            if(GcTourActive)return;
+            if(GcTourActive || gcQueuedScan!=null)return;
             SameLineIfFits(ButtonWidth("Copy my list"));
         }
         ImGui.BeginDisabled(GcRequestTurnInBusy || GcCapturePending || VentureBusy);
@@ -62,7 +62,8 @@ public sealed partial class Plugin
         if(GcRequestTurnInBusy && ImGui.Button("Stop turn-ins"))CancelGcRequestTurnIn();
         if(copies.Length==0)
         {
-            ImGui.TextWrapped("No lists for today. Start a daily scan on your crafter to collect requests and return here with a combined materials list.");
+            ImGui.TextWrapped($"No lists for today. Choose Scan daily requests to visit your characters and return to {current.Name}.");
+            ImGui.TextWrapped("After the scan, prepare the combined list with storage, GatherBuddy, Where Is Cheap and Artisan. Send one or more lists through Item Delivery.");
             return;
         }
         ImGui.SetNextItemWidth(150);
@@ -70,28 +71,37 @@ public sealed partial class Plugin
         SameLineIfFits(200);
         ImGui.SetNextItemWidth(194);
         ImGui.Combo("##gc-page",ref gcPage,"Character lists\0Materials / Artisan / GBR\0");
-        if(gcPage==0)
-        {
-            SameLineIfFits(104);
-            if(ImGui.SmallButton("Select all")){gcExclude.Clear();gcSkipJobs.Clear();}
-            SameLineIfFits(60);
-            if(ImGui.SmallButton("None"))foreach(var x in copies)gcExclude.Add(x.Character.Id);
-        }
+        SameLineIfFits(105);
+        if(ImGui.SmallButton("All lists")){gcExclude.Clear();gcSkipJobs.Clear();gcFilter=0;}
+        MarketHelp("Select every list for today and all unfinished jobs, including lists from earlier scans.");
+        SameLineIfFits(60);
+        if(ImGui.SmallButton("None"))foreach(var x in copies)gcExclude.Add(x.Character.Id);
         var recipients=copies.Where(x=>!gcExclude.Contains(x.Character.Id)).Select(x=>(x.Character,
             Rows:x.List!.Rows.Where(r=>!r.Done && GcMatches(r) && !gcSkipJobs.Contains((x.Character.Id,r.Job))).ToArray()))
             .Where(m=>m.Rows.Length>0).ToArray();
         var totals=GcRequestPolicy.Combine(current.Id,recipients.Select(x=>(x.Character.Id,x.Rows)));
-        ImGui.TextWrapped($"{recipients.Length} selected · {recipients.Sum(x=>x.Rows.Length)} requests · {totals.Count} item types to supply from {current.Name}");
-        if(gcPage==0 && ImGui.Button("Prepare materials"))gcPage=1;
+        var needs=recipients.Where(x=>x.Character.Id!=current.Id)
+            .ToDictionary(x=>x.Character.Id,x=>GcRequestPolicy.Need(x.Rows));
+        int stops=needs.Count(x=>x.Value.Count>0);
+        ImGui.TextWrapped($"{recipients.Length} lists selected · {recipients.Sum(x=>x.Rows.Length)} requests · {totals.Count} item types to prepare on {current.Name}");
+        void Review(string? only=null)
+        {
+            var selected=GcListSelection.ForDelivery(recipients,current.Id,only);
+            RetrievalTry(()=>gcRequestsMessage=PrepareGcRequestDelivery(current,selected));
+        }
+        bool deliveryBusy=GcRequestTurnInBusy || GcDeliveryActive || gcAfterTrade!=null || VentureBusy;
+        if(gcPage==0 && ImGui.Button("Prepare selected lists"))gcPage=1;
         if(gcPage==1 && ImGui.SmallButton("Character lists"))gcPage=0;
-        SameLineIfFits(175);
-        ImGui.BeginDisabled(!recipients.Any(x=>x.Character.Id!=current.Id) || GcRequestTurnInBusy);
-        if(ImGui.Button("Add to Item Delivery…"))RetrievalTry(()=>gcRequestsMessage=PrepareGcRequestDelivery(current,recipients));
+        SameLineIfFits(196);
+        ImGui.BeginDisabled(stops==0 || deliveryBusy);
+        if(ImGui.Button($"Deliver selected ({stops})…"))Review();
         ImGui.EndDisabled();
-        MarketHelp("Review recipients and the carrier. Quantities are bag targets per character. Select your own list too to reserve your turn-ins.");
+        MarketHelp("Review the route in Item Delivery. Each character gets their own outstanding items. Select your list to reserve your hand-ins.");
+        if(deliveryBusy && stops>0)ImGui.TextWrapped("Finish active work before starting Item Delivery.");
+        else if(stops==0 && needs.Count>0)ImGui.TextDisabled("The other selected characters have their requested items.");
         if(gcPage==1)
         {
-            DrawGcMaterials(totals);
+            DrawGcMaterials(new GcMaterialSelection(current.Id,recipients.Select(x=>(x.Character.Id,x.Rows)).ToArray()));
             return;
         }
         var mine=recipients.FirstOrDefault(x=>x.Character.Id==current.Id).Rows??[];
@@ -118,9 +128,27 @@ public sealed partial class Plugin
                 if(enabled)gcExclude.Remove(c.Id);else gcExclude.Add(c.Id);
             }
             ImGui.SameLine();
-            bool open=ImGui.TreeNode($"{c.Name} @ {c.World} · {x.Person.Name} / {c.Account} · {rows.Count(r=>r.Done)}/{rows.Length} done###gc-character");
+            var status="";
+            if(gcLastCompletedScan is {ParkAtFc:true} scan && scan.Saved.ContainsKey(c.Id))
+                status=scan.AtFc.Contains(c.Id)?" · FC confirmed at scan":scan.ParkingSkipped.ContainsKey(c.Id)?" · FC stop skipped":"";
+            bool open=ImGui.TreeNode($"{c.Name} @ {c.World} · {x.Person.Name} / {c.Account} · {rows.Count(r=>r.Done)}/{rows.Length} done{status}###gc-character");
             if(open)
             {
+                if(gcLastCompletedScan?.ParkingSkipped.TryGetValue(c.Id,out var reason)==true)
+                    ImGui.TextWrapped("FC stop skipped · "+reason);
+                if(c.Id!=current.Id && enabled && needs.TryGetValue(c.Id,out var missing))
+                {
+                    if(missing.Count==0)ImGui.TextDisabled("Already in bags at last check.");
+                    else
+                    {
+                        ImGui.BeginDisabled(deliveryBusy);
+                        if(ImGui.SmallButton("Deliver this list…"))Review(c.Id);
+                        ImGui.EndDisabled();
+                        MarketHelp("Review only this recipient in Item Delivery. Your own selected requests stay reserved.");
+                        SameLineIfFits(200);
+                        ImGui.TextDisabled($"{missing.Count} item types · {missing.Values.Sum():N0} units short");
+                    }
+                }
                 ImGui.TextDisabled($"{(x.List.Officer?"Personnel Officer":"Timers")} · copied {DateTimeOffset.FromUnixTimeSeconds(x.List.Captured):HH:mm} UTC · last known bags");
                 foreach(var row in rows.Where(GcMatches))
                 {
@@ -135,7 +163,8 @@ public sealed partial class Plugin
                     ImGui.EndDisabled();
                     ImGui.SameLine();
                     DrawItemRowIcon(row.Item,compact:true);
-                    string state=row.Done?"Done":$"{row.Owned:N0}/{row.Quantity:N0} in bags";
+                    string state=row.Done?"Done":row.HqOwned is int high && high>0?
+                        $"Need {row.Quantity:N0} · {row.Owned-high:N0} NQ · {high:N0} HQ":$"{row.Owned:N0}/{row.Quantity:N0} in bags";
                     ImGui.TextWrapped($"{VentureJob(row.Job)} · {(row.Bonus?"★ ":"")}{SearchItemName(row.Item)} · {state}");
                     if(row.Exp>0 && ImGui.IsItemHovered())ImGui.SetTooltip($"{row.Exp:N0} EXP · {row.Seals:N0} seals");
                     ImGui.PopID();

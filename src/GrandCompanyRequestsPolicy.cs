@@ -1,6 +1,8 @@
 namespace EquinoxCompanion;
 
-public sealed record GcRequest(int Job,uint Item,int Quantity,bool Done,bool Bonus,int Exp,int Seals,int Owned=0);
+public sealed record GcRequest(int Job,uint Item,int Quantity,bool Done,bool Bonus,int Exp,int Seals,int Owned=0,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? HqOwned=null);
 public sealed record GcDailyList(long Captured,long Reset,bool Officer,GcRequest[] Rows);
 
 // Only the selected jobs travel with the carrier's paired observation. The
@@ -40,7 +42,8 @@ internal static class GcRequestPolicy
 
     internal static bool Valid(GcRequest[]? rows)=>rows is {Length:>0 and <=11} &&
         rows.All(r=>r is {Job:>=8 and <=18,Item:>0 and <500000,Quantity:>0 and <=9999,
-            Owned:>=0 and <=1000000,Exp:>=0,Seals:>=0}) &&
+            Owned:>=0 and <=1000000,Exp:>=0,Seals:>=0} &&
+            (r.HqOwned is not int high || high>=0 && high<=r.Owned)) &&
         rows.Select(r=>r.Job).Distinct().Count()==rows.Length;
 
     internal static bool Today(GcDailyList? list,long now)=>list!=null && list.Reset==NextReset(now) &&
@@ -73,8 +76,58 @@ internal static class GcRequestPolicy
     // Counting the same bag snapshot once per job would understate a repeated request.
     internal static Dictionary<uint,int> Need(IEnumerable<GcRequest> rows,bool useOwned=true)=>
         rows.Where(r=>!r.Done).DistinctBy(r=>r.Job).GroupBy(r=>r.Item)
-            .Select(g=>(Item:g.Key,Count:g.Sum(r=>r.Quantity)-(useOwned?g.Max(r=>r.Owned):0)))
+            .Select(g=>(Item:g.Key,Count:useOwned?Missing(g):g.Sum(r=>r.Quantity)))
             .Where(x=>x.Count>0).ToDictionary(x=>x.Item,x=>x.Count);
+
+    private static int Missing(IEnumerable<GcRequest> jobs)
+    {
+        var first=jobs.First();
+        if(first.HqOwned is not int hq)return jobs.Sum(r=>r.Quantity)-jobs.Max(r=>r.Owned);
+        int nq=first.Owned-hq;
+        if(!jobs.Skip(1).Any())return first.Quantity-Math.Max(nq,hq);
+        var target=DeliveryTarget(jobs,nq,hq,0,0,false);
+        return Math.Max(0,target.Nq-nq)+Math.Max(0,target.Hq-hq);
+    }
+
+    // Prefer the quality counts from the request scan. Legacy scans may
+    // know an aggregate even when recorded bag pages are still incomplete.
+    internal static (int Nq,int Hq) DeliveryHeld(GcRequest[] jobs,int? nq,int? hq,bool relay=false)
+    {
+        if(jobs[0].HqOwned is int ownedHq)return (jobs[0].Owned-ownedHq,ownedHq);
+        int captured=relay?0:jobs.Max(r=>r.Owned);
+        int normal=nq??0,high=hq??0;
+        if(normal+high>=captured)return (normal,high);
+        return normal==0 && high>0?(0,captured):(captured-high,high);
+    }
+
+    // Each hand-in needs a complete stack of one quality. Multiple jobs
+    // asking for the same item can use different stacks. Prefer complete
+    // coverage, then the smallest top-up, then the preferred quality.
+    internal static (int Nq,int Hq) DeliveryTarget(IEnumerable<GcRequest> jobs,
+        int nq,int hq,int availableNq,int availableHq,bool preferHq)
+    {
+        (int Missing,int Transfer,int Preference) Cost(int normal,int high)
+        {
+            int lo=Math.Max(0,normal-nq),hi=Math.Max(0,high-hq);
+            return (Math.Max(0,lo-availableNq)+Math.Max(0,hi-availableHq),lo+hi,preferHq?-high:high);
+        }
+        // Route previews redraw each frame. Most items belong to one job.
+        if(jobs.TryGetNonEnumeratedCount(out int count) && count==1)
+        {
+            var row=jobs.First();
+            int amount=row.Done?0:row.Quantity;
+            return Cost(amount,0).CompareTo(Cost(0,amount))<=0?(amount,0):(0,amount);
+        }
+        int total=0;
+        var splits=new HashSet<int>{0};
+        foreach(var row in jobs.Where(r=>!r.Done).DistinctBy(r=>r.Job))
+        {
+            total+=row.Quantity;
+            foreach(int amount in splits.ToArray())splits.Add(amount+row.Quantity);
+        }
+        int chosen=splits.MinBy(x=>Cost(total-x,x));
+        return (total-chosen,chosen);
+    }
 
     // The main character's bags are allocated by CraftingPreparation, only once,
     // including when that character is one of today's recipients.
@@ -93,7 +146,7 @@ internal static class GcRequestPolicy
                 throw new InvalidOperationException("The requests changed. Reopen the GC list and check the daily reset.");
             for(int i=0;i<latest.Length;i++)
                 if(old.Rows.FirstOrDefault(r=>r.Job==latest[i].Job) is {} prior)
-                    latest[i]=(!officer && old.Officer?prior with{Owned=latest[i].Owned}:latest[i]) with
+                    latest[i]=(!officer && old.Officer?prior with{Owned=latest[i].Owned,HqOwned=latest[i].HqOwned}:latest[i]) with
                         {Done=prior.Done || latest[i].Done};
             officer|=old.Officer;
             if(old.Officer==officer && old.Rows.SequenceEqual(latest))return old;

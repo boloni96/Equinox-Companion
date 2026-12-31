@@ -169,7 +169,7 @@ public sealed partial class Plugin
     // A Normal round already owns the login. Only consult the fleet again
     // in ContinueBeforeHome, after all its stops and transactions have ended.
     private bool? VisitFleetPriority(VRun run,DateTimeOffset now)=>
-        AutoVisitHistory.CanYieldToFleet(run.Request.Action,run.Request.AtBell,run.Request.Joint)
+        run.Request.Daily?.Scan==null && AutoVisitHistory.CanYieldToFleet(run.Request.Action,run.Request.AtBell,run.Request.Joint)
             ? FleetPriorityState(now,false) : false;
     private bool? FleetPriorityState(DateTimeOffset now,bool nearby)
     {
@@ -437,7 +437,11 @@ public sealed partial class Plugin
     }
     private void ReleaseVentureWork(VRun run)
     {
-        if(run.Request.Daily?.Scan is {} scan)ReleaseGcTimers(scan);
+        if(run.Request.Daily?.Scan is {} scan)
+        {
+            ReleaseGcTimers(scan);
+            ReleaseGcParking(scan);
+        }
         if(run.Wardrobe!=null)ReleaseVentureWardrobe(run);
         if(run.Posting!=null)ReleaseVenturePosting(run);
         run.Port?.Release();run.Port=null;
@@ -643,8 +647,9 @@ public sealed partial class Plugin
         if(run.Stage==VStage.WaitFleet){TickVentureFleetPause(run,now);return;}
         if(run.Request.Daily is {} daily && !run.Returning && run.Stage!=VStage.Switch && !GcTourValid(daily,now))
         {StopVentures("GC day or pairing changed. Review the new requests.");return;}
-        if(run.Request.Daily!=null && run.Stage==VStage.Prepare && nativeWorldTrip?.Owner=="gc-requests")
+        if(run.Request.Daily!=null && run.Stage is (VStage.Prepare or VStage.ParkGc) && nativeWorldTrip?.Owner=="gc-requests")
         {
+            if(run.Stage==VStage.ParkGc)run.Started=now;
             run.Deadline=now.AddSeconds(120);
             ventureStatus=run.Target.Name+" · "+nativeTravelStatus;
             return;
@@ -710,6 +715,8 @@ public sealed partial class Plugin
         }
         if(now>run.Deadline)
         {
+            if(run.Stage==VStage.ParkGc)
+            {FinishGcParking(run,now,"FC arrival not confirmed before timeout");return;}
             if(run.Equipment is {} visit)
             {
                 StopVentures(visit.Row.Name+" · gear check timed out during "+visit.Phase+" · "+ventureStatus,true);
@@ -759,6 +766,11 @@ public sealed partial class Plugin
             return;
         }
         if(run.Owner!=Player.ContentId){StopVentures("Character changed outside the run.",true);return;}
+        if(run.Stage==VStage.ParkGc)
+        {
+            TickGcParking(run,current,now);
+            return;
+        }
         if(run.Stage==VStage.ReadGcTimers)
         {
             TickGcTimerScan(run,current,now);
@@ -798,6 +810,9 @@ public sealed partial class Plugin
                 return;
             }
             run.ExitRetainer=0;
+            // Both Timers and the officer end here after closing their windows.
+            // Keep this character at the front until its FC stop has resolved.
+            if(BeginGcParking(run,now))return;
             // A manual cleanup is one character's single trip. Closing the
             // bell is a transition to the officer, not a character boundary.
             var priority=VisitFleetPriority(run,now);

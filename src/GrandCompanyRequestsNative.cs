@@ -167,7 +167,7 @@ public sealed partial class Plugin
                 if(row.SealReward!=detail.SealReward && row.SealReward!=seals)return false;
             }
             result.Add(new(job,row.ItemId,quantity,!row.IsTurnInAvailable,row.IsBonusReward,
-                row.ExpReward,seals,RetrievalHeld(row.ItemId)));
+                row.ExpReward,seals,RetrievalHeld(row.ItemId),RetrievalHeld(row.ItemId,RetrievalQuality.HqOnly)));
         }
         if(result.Count==0 || !GcPanelCurrent(gcOfficerPanel,addon->Id))return false;
         requests=result.ToArray();
@@ -206,7 +206,8 @@ public sealed partial class Plugin
                     (group==0 ? job is <8 or >15 : job is <16 or >18) || (seen & (1<<job))!=0 ||
                     DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault((uint)item) is null)return false;
                 seen|=1<<job;
-                result.Add(new(job,(uint)item,quantity,false,bonus.Bool,0,0,RetrievalHeld((uint)item)));
+                result.Add(new(job,(uint)item,quantity,false,bonus.Bool,0,0,RetrievalHeld((uint)item),
+                    RetrievalHeld((uint)item,RetrievalQuality.HqOnly)));
             }
         }
         // A missing row is not proof of completion. Never replace a complete

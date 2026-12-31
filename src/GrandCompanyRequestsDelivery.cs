@@ -169,13 +169,10 @@ public sealed partial class Plugin
             if(own==null)return [];
             foreach(var request in own.Rows.GroupBy(r=>r.Item))
             {
-                int remaining=request.Sum(r=>r.Quantity);
-                foreach(bool hq in new[]{preferHq,!preferHq})
-                {
-                    int amount=Math.Min(remaining,RoundOnHand(id,new(request.Key,hq))??0);
-                    if(amount>0)keep.Add(new(request.Key,hq,amount));
-                    remaining-=amount;
-                }
+                int nq=RoundOnHand(id,new(request.Key,false))??0,hq=RoundOnHand(id,new(request.Key,true))??0;
+                var target=GcRequestPolicy.DeliveryTarget(request,nq,hq,0,0,preferHq && request.Any(r=>r.Job<16));
+                if(nq>0 && target.Nq>0)keep.Add(new(request.Key,false,Math.Min(nq,target.Nq)));
+                if(hq>0 && target.Hq>0)keep.Add(new(request.Key,true,Math.Min(hq,target.Hq)));
             }
             return keep.ToArray();
         }
@@ -188,7 +185,7 @@ public sealed partial class Plugin
         int? OnHand(string owner,TradeItemKey key)
         {
             if(owner==relay?.Id)return RelayOnHand(owner,key);
-            return RoundOnHand(owner,key)??(captured.TryGetValue((owner,key),out int count)?(int?)count:null);
+            return captured.TryGetValue((owner,key),out int count)?count:RoundOnHand(owner,key);
         }
         int Available(TradeItemKey key)
         {
@@ -203,23 +200,23 @@ public sealed partial class Plugin
             foreach(var (id,need) in stop.Need)
             {
                 if(need<=0)continue;
-                int target=stop.Rows.Where(r=>r.Item==id).Sum(r=>r.Quantity);
-                var hasNq=RoundOnHand(stop.Member.Id,new(id,false));
-                var hasHq=RoundOnHand(stop.Member.Id,new(id,true));
-                int nq=hasNq??0,hq=hasHq??0;
-                int gap=Math.Min(need,Math.Max(0,target-nq-hq));
-                if(gap==0)continue;
-                // The Journal expects a bag target per quality. Subtract
-                // the other quality once, then let the receiver check live.
-                bool high=preferHq && stop.Rows.Any(r=>r.Item==id && r.Job<16);
-                var first=new TradeItemKey(id,high);
-                var other=new TradeItemKey(id,!high);
-                var key=Available(first)<gap && Available(other)>Available(first)?other:first;
-                left[key]=Math.Max(0,Available(key)-gap);
-                int held=key.Hq?hq:nq;
-                if(hasNq==null && hasHq==null && !key.Hq && stop.Member.Id!=relay?.Id)
-                    captured[(stop.Member.Id,key)]=held=target-need;
-                items.Add(new(id,key.Hq,held+gap));
+                var jobs=stop.Rows.Where(r=>r.Item==id).ToArray();
+                var normal=new TradeItemKey(id,false);
+                var high=new TradeItemKey(id,true);
+                string owner=stop.Member.Id;
+                // Do not turn an aggregate count into assumed tradable relay stock.
+                var held=GcRequestPolicy.DeliveryHeld(jobs,RoundOnHand(owner,normal),RoundOnHand(owner,high),owner==relay?.Id);
+                var target=GcRequestPolicy.DeliveryTarget(jobs,held.Nq,held.Hq,
+                    Available(normal),Available(high),preferHq && jobs.Any(r=>r.Job<16));
+                void Add(TradeItemKey key,int have,int goal)
+                {
+                    if(goal<=have)return;
+                    if(owner!=relay?.Id)captured[(owner,key)]=have;
+                    left[key]=Math.Max(0,Available(key)-(goal-have));
+                    items.Add(new(id,key.Hq,goal));
+                }
+                Add(normal,held.Nq,target.Nq);
+                Add(high,held.Hq,target.Hq);
             }
             return new(stop.Member.Id,items.ToArray(),false);
         }

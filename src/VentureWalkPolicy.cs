@@ -2,9 +2,18 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    internal enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Posting, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock, WaitFleet, Wardrobe, ReadGcTimers }
+    internal enum VStage { Prepare, Switch, Locate, Travel, Walk, Open, List, Posting, Select, Menu, Report, Category, Supply, Explore, Ask, Verify, Close, Leave, Merge, Saddle, Pack, Entrust, Supplies, Gear, Unlock, WaitFleet, Wardrobe, ReadGcTimers, ParkGc }
     internal enum SupplyAction { Normal, Scan, Prepare, Shop, Restock, Delivery, Post, Cleanup, StoreOther, GcRequests }
     internal enum SupplyPhase { Reach, Open, List, Reward, Delivered, Shop, Amount, Exchange, Confirm, Purchased, Exit, StarterShop, StarterReceipt }
+
+    internal enum GcParkingStep { Wait, Arrived, Teleport, Unavailable }
+    // Unknown during a load is not permission to teleport. Once an attempt
+    // finishes, require a positive location check and never pay a second time.
+    internal static GcParkingStep GcParkingDecision(bool? atEstate,bool attempted,bool? available)=>
+        atEstate==true ? GcParkingStep.Arrived :
+        atEstate==null ? GcParkingStep.Wait :
+        attempted || available==false ? GcParkingStep.Unavailable :
+        available==true ? GcParkingStep.Teleport : GcParkingStep.Wait;
 
     // Navigation is released while steering. The same leg must still be
     // eligible on the tick that resumes it, even though Walking is now false.
