@@ -1,3 +1,5 @@
+using FFXIVClientStructs.FFXIV.Client.Game;
+
 namespace EquinoxCompanion;
 
 public sealed partial class Plugin
@@ -25,12 +27,12 @@ public sealed partial class Plugin
         ReleaseGcParking(scan);
         if(reason==null)scan.AtFc.Add(run.Target.Id);
         else scan.ParkingSkipped[run.Target.Id]=reason;
-        ventureStatus=reason==null?"At the FC delivery point":"FC stop skipped · "+reason;
+        ventureStatus=reason==null?"At the FC estate":"FC stop skipped · "+reason;
         VentureNote(run.Target.Name,ventureStatus);
         run.Go(VStage.Leave,now,40);
     }
 
-    private void TickGcParking(VRun run,SharedCharacter current,DateTimeOffset now)
+    private unsafe void TickGcParking(VRun run,SharedCharacter current,DateTimeOffset now)
     {
         var tour=run.Request.Daily!;
         var scan=tour.Scan!;
@@ -55,14 +57,27 @@ public sealed partial class Plugin
             return;
         }
 
-        // Use Item Delivery's own recipient check and arrival tracker. A
-        // successful teleport request alone does not confirm the right plot.
+        // A scan can leave a character inside their own FC. Item Delivery
+        // still uses its outdoor meeting point when the carrier arrives.
         var address=RecipientFcAddress();
-        if(address?.DistrictName is not {Length:>0} district || address.WorldId!=Player.HomeWorld.RowId || address.Apartment)
+        if(address==null || address.WorldId!=Player.HomeWorld.RowId || address.Apartment)
         {
             if(now-run.Started>TimeSpan.FromSeconds(10))FinishGcParking(run,now,"FC estate unavailable");
             return;
         }
+        var housing=HousingManager.Instance();
+        if(housing==null)return;
+        if(housing->CurrentTerritory!=null && !housing->CurrentTerritory->IsLoaded())return;
+        if(housing->CurrentTerritory!=null &&
+            housing->GetCurrentHousingTerritoryType() is (HousingTerritoryType.Indoor or HousingTerritoryType.Workshop))
+        {
+            var inside=GcAtFcInterior(address,ReadEstateInterior(housing),Player.CurrentWorld.RowId);
+            if(inside==null)return;
+            if(inside==true){FinishGcParking(run,now);return;}
+        }
+        if(address.DistrictName is not {Length:>0} district)
+        {FinishGcParking(run,now,"FC district unavailable");return;}
+        // Use the delivery check for the yard and verified street landing.
         bool? here;
         try{here=AtReceiverEstate(address);}
         catch(InvalidOperationException e){FinishGcParking(run,now,e.Message);return;}

@@ -7,7 +7,8 @@ public sealed partial class Plugin
 {
     private string gcRequestsMessage="",gcRequestsPair="";
     private bool gcOpenRequests,gcUseHq,gcCopyPending;
-    private long gcPoll,gcNextReset;
+    private long gcPoll,gcNextReset,gcManualPoll;
+    private uint gcCopiedTimer,gcCopiedOfficer;
     private ulong gcRequestsOwner;
     private readonly HashSet<string> gcExclude=[];
     private readonly HashSet<(string Id,int Job)> gcSkipJobs=[];
@@ -51,8 +52,10 @@ public sealed partial class Plugin
                 gcLastCompletedScan=null;
                 gcTourMessage="";
                 gcScanExcluded.Clear();
+                gcLists=new();
             }
             gcTimerOpen=default;gcCopyPending=false;gcUseHq=false;
+            gcCopiedTimer=gcCopiedOfficer=0;
             gcCaptureNotice=gcRequestsMessage=gcRequestTurnInStatus="";
             gcNextReset=GcRequestPolicy.NextReset(utc);
             gcRequestsPair=ventureScope;gcRequestsOwner=Player.ContentId;gcPoll=0;
@@ -63,17 +66,25 @@ public sealed partial class Plugin
         ObserveGcPanels();
         if(GcScanActive)return; // The scan owns the read and records its result, even for unchanged lists.
         if(gcHandIn is {Route:null})TickGcRequestTurnIn(now);
+        // Manually opened panels are read in place. No callbacks, changes
+        // to delivery selections or hand-in approval are needed to share them.
+        if(gcTimerPanel.Id==0)gcCopiedTimer=0;
+        if(gcOfficerPanel.Id==0)gcCopiedOfficer=0;
+        bool occupied=GcTourActive || GcRequestTurnInBusy || gcCopyPending;
+        bool manualTimers=GcRequestPolicy.ManualRead(gcTimerPanel,Player.ContentId,gcNextReset,occupied,gcCopiedTimer);
+        bool manualOfficer=GcRequestPolicy.ManualRead(gcOfficerPanel,Player.ContentId,gcNextReset,occupied,gcCopiedOfficer);
         long tick=Environment.TickCount64;
-        if(tick<gcPoll)return;
+        if(tick<gcPoll && (!(manualTimers || manualOfficer) || tick<gcManualPoll))return;
+        gcManualPoll=tick+250;
         gcPoll=tick+(gcCopyPending || GcRequestTurnInBusy?250:1500);
         if(!GcCapturePending)gcCopyPending=false;
         if(CurrentSharedCharacter() is not {} character || character.ContentId!=Player.ContentId.ToString())return;
         var old=GcSnapshot(character.Id);
         bool saved=GcRequestPolicy.Today(old,utc);
-        if(!gcCopyPending && !saved)return;
+        if(!gcCopyPending && !saved && !manualTimers && !manualOfficer)return;
         if(!GcRequestOwner(out _) || GcPanelDay()!=gcNextReset)return;
         bool officer=TryReadGcRequests(out var rows);
-        if(!officer && (!gcCopyPending || !TryReadGcTimers(out rows)))
+        if(!officer && (!(gcCopyPending || manualTimers) || !TryReadGcTimers(out rows)))
         {
             if(!saved || gcCopyPending || GcRequestTurnInBusy)return;
             // Stock can arrive by trade while the officer is closed. Refresh only
@@ -89,12 +100,15 @@ public sealed partial class Plugin
         {
             var list=GcRequestPolicy.Save(old,utc,officer,rows);
             if(!GcSave(character,list)){gcRequestsMessage="Waiting for verified character and inventory.";return;}
-            if(gcCopyPending)
+            if(officer)gcCopiedOfficer=gcOfficerPanel.Id;else gcCopiedTimer=gcTimerPanel.Id;
+            if(gcCopyPending || (officer?manualOfficer:manualTimers))
             {
-                gcRequestsMessage=$"Saved {list.Rows.Length} requests for {character.Name} · {list.Rows.Count(r=>!r.Done)} outstanding";
-                gcPage=0;
-                gcExclude.Remove(character.Id);
+                gcRequestsMessage=$"Saved {character.Name} @ {character.World} · {GcRequestPolicy.Sections(list.Rows)} · {list.Rows.Count(r=>!r.Done)} outstanding";
+                if(gcCopyPending || !saved)gcPage=0;
+                if(gcCopyPending)gcExclude.Remove(character.Id);
                 gcPlan=null;
+                gcMaterialsRefresh=0;
+                venturePoll=default;
             }
         }
         catch(Exception e){gcRequestsMessage=e.Message;}

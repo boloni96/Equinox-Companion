@@ -4,6 +4,48 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
+    private DateTimeOffset gcNextSharedCheck;
+    private GcListFilter gcLists=new();
+
+    private void DrawGcListFilters((SharedPerson Person,SharedCharacter Character,GcDailyList? List)[] all,
+        SharedCharacter current)
+    {
+        float width=Math.Clamp((ImGui.GetContentRegionAvail().X-28)/3f,130f,230f);
+        var own=all.FirstOrDefault(x=>x.Character.Id==current.Id).Person ??
+            config.SharedRoster?.People.FirstOrDefault(p=>p.Characters.Any(c=>c.Id==current.Id));
+        string Owner(SharedPerson p)=>p.Name+(p.Id==own?.Id?" (mine)":"");
+        var selected=all.FirstOrDefault(x=>x.Person.Id==gcLists.Person).Person;
+        ImGui.SetNextItemWidth(width);
+        if(ImGui.BeginCombo("##gc-list-owner",gcLists.Person==""?"All people":selected==null?"Person unavailable":Owner(selected)))
+        {
+            if(ImGui.Selectable($"All people · {all.Length}",gcLists.Person==""))
+                gcLists=gcLists with{Person="",Account=""};
+            foreach(var group in all.GroupBy(x=>x.Person.Id).OrderByDescending(g=>g.Key==own?.Id))
+                if(ImGui.Selectable($"{Owner(group.First().Person)} · {group.Count()}###gc-p-{group.Key}",gcLists.Person==group.Key))
+                    gcLists=gcLists with{Person=group.Key,Account=""};
+            ImGui.EndCombo();
+        }
+        var accounts=all.Where(x=>gcLists.Person=="" || x.Person.Id==gcLists.Person)
+            .Where(x=>!string.IsNullOrEmpty(x.Character.AccountId))
+            .GroupBy(x=>(x.Person.Id,x.Character.AccountId)).ToArray();
+        var account=accounts.FirstOrDefault(g=>g.Key.Id==gcLists.Person && g.Key.AccountId==gcLists.Account);
+        SameLineIfFits(width);ImGui.SetNextItemWidth(width);
+        if(ImGui.BeginCombo("##gc-list-account",gcLists.Account==""?"All accounts":account?.First().Character.Account??"Account unavailable"))
+        {
+            if(ImGui.Selectable("All accounts",gcLists.Account==""))gcLists=gcLists with{Account=""};
+            foreach(var group in accounts)
+            {
+                var row=group.First();
+                if(ImGui.Selectable($"{row.Person.Name} / {row.Character.Account} · {group.Count()}###gc-a-{group.Key.Id}-{group.Key.AccountId}",group==account))
+                    gcLists=gcLists with{Person=group.Key.Id,Account=group.Key.AccountId};
+            }
+            ImGui.EndCombo();
+        }
+        SameLineIfFits(width);ImGui.SetNextItemWidth(width);
+        var search=gcLists.Search;
+        if(ImGui.InputTextWithHint("##gc-list-search","Character or world",ref search,80))
+            gcLists=gcLists with{Search=search};
+    }
     private bool GcMatches(GcRequest row)=>gcFilter switch
     {
         1=>row.Job<16,2=>row.Job>=16,3=>row.Bonus,_=>true
@@ -22,11 +64,21 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Log in on a paired character.");
             return;
         }
-        var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var clock=DateTimeOffset.UtcNow;
+        // Poll sooner while a paired owner is looking at the lists. Leave
+        // failed requests on their normal retry schedule.
+        if(clock>=gcNextSharedCheck && ventureSynced && ventureExchange==null && !VentureBusy &&
+            !ventureSync.RostersWaiting(ventureBook,clock))
+        {
+            gcNextSharedCheck=clock.AddSeconds(15);
+            venturePoll=default;
+        }
+        var now=clock.ToUnixTimeSeconds();
         long reset=GcRequestPolicy.NextReset(now);
-        var copies=roster.People.SelectMany(p=>p.Characters.Select(c=>(Person:p,Character:c,List:GcSnapshot(c.Id))))
+        var allLists=roster.People.SelectMany(p=>p.Characters.Select(c=>(Person:p,Character:c,List:GcSnapshot(c.Id))))
             .Where(x=>GcRequestPolicy.Today(x.List,now)).DistinctBy(x=>x.Character.Id)
-            .OrderByDescending(x=>x.Character.Id==current.Id).ThenBy(x=>x.Person.Name).ThenBy(x=>x.Character.Name).ToArray();
+            .OrderByDescending(x=>x.Character.Id==current.Id).ThenBy(x=>x.Person.Name)
+            .ThenBy(x=>x.Character.Account).ThenBy(x=>x.Character.Name).ToArray();
         if(GcTourActive)
         {
             bool scanning=GcScanActive;
@@ -50,32 +102,44 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(GcRequestTurnInBusy || GcCapturePending || VentureBusy);
         if(ImGui.Button("Copy my list"))RequestGcCopy();
         ImGui.EndDisabled();
-        MarketHelp("Save the Personnel Officer's Supply and Provisioning tabs together. Away from the officer, Companion tries Timers → Next Mission Allowance.");
+        MarketHelp("Complete lists opened in Timers or at the Personnel Officer are saved automatically and shared through Journal. Use this button to request a refresh.");
         SameLineIfFits(92);
         if(ImGui.SmallButton("Sync now"))venturePoll=default;
-        MarketHelp(ventureSyncStatus);
+        MarketHelp(ventureSyncStatus+" · Shared lists refresh while this page is open.");
         SameLineIfFits(180);
-        ImGui.TextDisabled($"{copies.Length} lists · reset in {(reset-now)/3600}h {(reset-now)/60%60:D2}m");
+        ImGui.TextDisabled($"{allLists.Length} shared lists · reset in {(reset-now)/3600}h {(reset-now)/60%60:D2}m");
         if(gcCaptureNotice!="")ImGui.TextWrapped(gcCaptureNotice);
         if(gcRequestsMessage!="")ImGui.TextWrapped(gcRequestsMessage);
         if(gcRequestTurnInStatus!="")ImGui.TextWrapped(gcRequestTurnInStatus);
         if(GcRequestTurnInBusy && ImGui.Button("Stop turn-ins"))CancelGcRequestTurnIn();
-        if(copies.Length==0)
+        if(allLists.Length==0)
         {
             ImGui.TextWrapped($"No lists for today. Choose Scan daily requests to visit your characters and return to {current.Name}.");
+            ImGui.TextWrapped("You and your partner can also open the daily list in Timers or at the Personnel Officer. Companion saves each character’s requests automatically.");
             ImGui.TextWrapped("After the scan, prepare the combined list with storage, GatherBuddy, Where Is Cheap and Artisan. Send one or more lists through Item Delivery.");
             return;
         }
+        if(!allLists.Any(x=>x.Character.Id==current.Id))
+            ImGui.TextWrapped($"{current.Name} has no list yet. Open Next Mission Allowance in Timers or use Copy my list.");
+        DrawGcListFilters(allLists,current);
+        if(ImGui.SmallButton("Clear filters")){gcLists=new();gcFilter=0;}
+        SameLineIfFits(175);
+        var copies=allLists.Where(x=>gcLists.Matches(x.Person,x.Character)).ToArray();
+        ImGui.TextDisabled($"Showing {copies.Length}/{allLists.Length} lists · only visible lists are used");
+        if(copies.Length==0)return;
+        if(gcPage==1 && copies.Any(x=>gcExclude.Contains(x.Character.Id)))
+            ImGui.TextWrapped($"{copies.Count(x=>gcExclude.Contains(x.Character.Id))} shared lists outside this selection · use Character lists to include them.");
         ImGui.SetNextItemWidth(150);
         ImGui.Combo("##gc-filter",ref gcFilter,"All requests\0Supply · crafters\0Provisioning · gatherers\0Starred only\0");
         SameLineIfFits(200);
         ImGui.SetNextItemWidth(194);
         ImGui.Combo("##gc-page",ref gcPage,"Character lists\0Materials / Artisan / GBR\0");
         SameLineIfFits(105);
-        if(ImGui.SmallButton("All lists")){gcExclude.Clear();gcSkipJobs.Clear();gcFilter=0;}
-        MarketHelp("Select every list for today and all unfinished jobs, including lists from earlier scans.");
+        if(ImGui.SmallButton("Select visible"))
+            GcListFilter.SelectVisible(copies.Select(x=>x.Character.Id),gcExclude,gcSkipJobs,true);
+        MarketHelp("Select all unfinished jobs on these lists. The job filter still applies. Hidden characters keep their selection.");
         SameLineIfFits(60);
-        if(ImGui.SmallButton("None"))foreach(var x in copies)gcExclude.Add(x.Character.Id);
+        if(ImGui.SmallButton("None"))GcListFilter.SelectVisible(copies.Select(x=>x.Character.Id),gcExclude,gcSkipJobs,false);
         var recipients=copies.Where(x=>!gcExclude.Contains(x.Character.Id)).Select(x=>(x.Character,
             Rows:x.List!.Rows.Where(r=>!r.Done && GcMatches(r) && !gcSkipJobs.Contains((x.Character.Id,r.Job))).ToArray()))
             .Where(m=>m.Rows.Length>0).ToArray();
@@ -134,6 +198,9 @@ public sealed partial class Plugin
             bool open=ImGui.TreeNode($"{c.Name} @ {c.World} · {x.Person.Name} / {c.Account} · {rows.Count(r=>r.Done)}/{rows.Length} done{status}###gc-character");
             if(open)
             {
+                ImGui.TextWrapped(GcRequestPolicy.Sections(rows));
+                if(!rows.Any(r=>r.Job<16))ImGui.TextDisabled("No crafting jobs detected on this character at the last scan.");
+                if(!rows.Any(r=>r.Job>=16))ImGui.TextDisabled("No gathering jobs detected on this character at the last scan.");
                 if(gcLastCompletedScan?.ParkingSkipped.TryGetValue(c.Id,out var reason)==true)
                     ImGui.TextWrapped("FC stop skipped · "+reason);
                 if(c.Id!=current.Id && enabled && needs.TryGetValue(c.Id,out var missing))

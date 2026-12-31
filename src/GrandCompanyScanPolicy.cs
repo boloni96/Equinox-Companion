@@ -1,5 +1,47 @@
 namespace EquinoxCompanion;
 
+internal sealed record GcListFilter(string Person="",string Account="",string Search="")
+{
+    internal bool Matches(SharedPerson person,SharedCharacter c)=>
+        (Person.Length==0 || Person==person.Id) &&
+        (Account.Length==0 || Person==person.Id && Account==c.AccountId) &&
+        (Search.Length==0 || c.Name.Contains(Search,StringComparison.OrdinalIgnoreCase) ||
+            c.World.Contains(Search,StringComparison.OrdinalIgnoreCase));
+
+    internal static void SelectVisible(IEnumerable<string> visible,HashSet<string> excluded,
+        HashSet<(string Id,int Job)> skipped,bool select)
+    {
+        var ids=visible.ToHashSet();
+        if(!select){excluded.UnionWith(ids);return;}
+        excluded.ExceptWith(ids);
+        skipped.RemoveWhere(key=>ids.Contains(key.Id));
+    }
+}
+
+// Job levels can populate across several updates immediately after a login.
+// Never accept a smaller set from Timers or after travel to the officer.
+internal sealed class GcScanJobs
+{
+    private ulong owner;
+    private DateTimeOffset since;
+    internal int Expected {get;private set;}
+
+    internal bool Ready(ulong cid,int live,int[]? recorded,DateTimeOffset now)
+    {
+        if(owner!=cid)
+        {
+            owner=cid;
+            since=now;
+            Expected=0;
+            if(recorded!=null)
+                for(int job=8;job<=18 && job<recorded.Length;job++)
+                    if(recorded[job]>0)Expected|=1<<job;
+        }
+        if(live!=Expected){Expected|=live;since=now;return false;}
+        return owner!=0 && now-since>=TimeSpan.FromMilliseconds(live==0?3000:750);
+    }
+}
+
 // A queued scan is a snapshot of the approved logins, never a live "all" filter.
 internal sealed record GcScanPlan(string Pairing,long Reset,string Person,SharedCharacter Origin,
     SharedCharacter[] Targets,bool OfficerFallback,bool ParkAtFc)

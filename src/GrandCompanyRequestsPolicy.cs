@@ -58,6 +58,24 @@ internal static class GcRequestPolicy
 
     internal static bool CompleteTimers(int expected,int seen)=>expected!=0 && expected==seen;
 
+    internal static string Sections(IEnumerable<GcRequest> rows)
+    {
+        int supply=0,provisioning=0;
+        foreach(var row in rows)if(row.Job<16)supply++;else provisioning++;
+        return $"Supply {supply} · Provisioning {provisioning}";
+    }
+
+    internal static bool ManualRead((ulong Owner,long Day,uint Id) panel,ulong current,long day,
+        bool busy,uint copied)=>!busy && current!=0 && panel.Owner==current && day>0 && panel.Day==day &&
+        panel.Id!=0 && panel.Id!=copied;
+
+    internal static bool CoversJobs(int expected,GcRequest[] rows)
+    {
+        if(expected==0 || !Valid(rows))return false;
+        foreach(var row in rows)expected&=~(1<<row.Job);
+        return expected==0;
+    }
+
     // A character can complete jobs between planning the route and reaching
     // the officer. A changed request invalidates the stop, even if others match.
     internal static GcRequest[]? Pending(GcRequest[] selected,GcRequest[] today,long reset,long now)
