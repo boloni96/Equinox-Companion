@@ -116,7 +116,7 @@ public sealed partial class Plugin
             int available=bags.AvailableChest(id,chest.GetValueOrDefault(item));
             bags.Chest[id]=available;
             if(available==0 || bags.Bags[id]==0 && held.ContainsKey(item))offers[id]=0;
-            if(id<=4 && available>0 && !held.ContainsKey(item))local|=SubmarineJobSpares.Flag(id);
+            if(id<=4 && available>0 && !held.ContainsKey(item) && Handoff(fc)!=null)local|=SubmarineJobSpares.Flag(id);
         }
         return bags with{Room=room,Spares=offers,LocalSpares=local};
     }

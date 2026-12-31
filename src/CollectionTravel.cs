@@ -20,16 +20,22 @@ public sealed partial class Plugin
             new(world,Client.TerritoryType,p.X,p.Y,p.Z):null;
     }
 
-    private void CollectionWorld(uint world,DateTimeOffset now)
+    private bool CollectionWorld(uint world,DateTimeOffset now,bool allowRetry=false)
     {
         StopDeliveryWalk("Changing world for collection.");
         if(world==0)throw new InvalidOperationException("The collection world is unknown.");
-        if(!HasRecentWorldStatus(now)){deliveryNotice=WorldStatusWait(now);return;}
+        if(!HasRecentWorldStatus(now)){deliveryNotice=WorldStatusWait(now);return true;}
         roundCarrierArrival=null;
-        if(!StartNativeWorldTravel(world,"delivery-round"))throw new InvalidOperationException(nativeTravelStatus);
+        if(!StartNativeWorldTravel(world,"delivery-round")){
+            if(allowRetry && nativeWorldTrip==null && !WorkflowTravelActive() && !LifestreamBusy() &&
+                !WorkflowTransitionBusy(now) && !deliveryMustReconcile && deliveryTrade.Length==0 &&
+                !itemTrade.Running)return false;
+            throw new InvalidOperationException(nativeTravelStatus);
+        }
         if(nativeWorldTrip is {Owner:"delivery-round"} trip && trip.Service==roundServiceSlot)
             trip.CarrierRoute=new(deliveryRun,activeRoundLeg,trip.Service,trip.Character,trip.Home,trip.Destination);
         deliveryNotice="Travelling to "+WorldName(world);
+        return true;
     }
 
     private unsafe bool CollectionTeleport(uint zone,bool begin)
@@ -71,7 +77,10 @@ public sealed partial class Plugin
         var world=bidWorlds!.FirstOrDefault(w=>w.Name==destination).Id;
         if(Player.CurrentWorld.RowId!=world){
             if(route.Venue=="current" && !visitor)return true;
-            CollectionWorld(world,now);return true;
+            if(!CollectionWorld(world,now,!route.Started && route.Armed.Count==0 &&
+                route.Baseline.Count==0 && route.Receipts.Count==0))
+                RetryMeeting(s,route,destination,now,"Collection world unavailable · checking alternatives");
+            return true;
         }
         if(route.Venue=="estate")return false;
         if(route.Venue=="market" && Client.TerritoryType!=133 ||

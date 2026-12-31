@@ -532,7 +532,8 @@ internal static partial class SubmarineJobOptimizer
             for(ushort id=1;id<=40;id++){
                 if(demand[id]<=0)continue;
                 if(need!=null)for(int n=0;n<demand[id];n++)need.Fitting.Add(id);
-                int reserved=q.Custom!=null && pick.Withdraw.Contains(id)?0:Math.Min(stock.Bags[id],demand[id]);
+                int reserved=q.Custom!=null?Math.Clamp(demand[id]-pick.Withdraw.Count(x=>x==id),0,stock.Bags[id]):
+                    Math.Min(stock.Bags[id],demand[id]);
                 stock.Bags[id]-=reserved;
                 for(int n=reserved;n<demand[id];n++){
                     stock.Chest[id]--;take.Add(id);

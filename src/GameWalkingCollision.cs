@@ -29,6 +29,7 @@ internal sealed class GameWalkingCollision:IWalkingCollision
     private readonly Dictionary<(Vector3 Origin,Vector3 Direction,float Distance,int Mask),(bool Found,RaycastHit Hit)> rayCache=[];
     public long NativeQueries { get; private set; }
     public long CacheHits { get; private set; }
+    public int SupportedBevels { get; private set; }
     private readonly Queue<(Vector3 Origin,Vector3 Direction,float Distance,int Mask)> rayOrder=[];
     private long sliceDeadline;
     public void BeginSlice(double milliseconds){
@@ -128,9 +129,11 @@ internal sealed class GameWalkingCollision:IWalkingCollision
         if(missed){GroundFailure="No support ray hit";return false;}
         var normal=hit.Normal;
         if(normal.LengthSquared()<.1f)normal=Vector3.Cross(hit.V2-hit.V1,hit.V3-hit.V1);
-        if(!WalkingSupportNormal.Walkable(normal) &&
-            !(checkBevel && WalkingSupportSeam.SmallBevel(near,hit.Point,normal,Sample)))
-        {GroundFailure=$"Support normal rejected: {normal}";return false;}
+        if(!WalkingSupportNormal.Walkable(normal)){
+            if(!checkBevel || !WalkingSupportSeam.SmallBevel(near,hit.Point,normal,Sample))
+            {GroundFailure=$"Support normal rejected: {normal}";return false;}
+            SupportedBevels++;
+        }
         if(hit.Point.Y-near.Y>.65f||near.Y-hit.Point.Y>.7f){GroundFailure=$"Support height rejected: {hit.Point.Y-near.Y}";return false;}
         ground=hit.Point;return true;
     }

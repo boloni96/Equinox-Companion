@@ -11,7 +11,7 @@ public sealed partial class Plugin
 {
     private const string CustomStampPrefix="custom/";
     private const string CustomPlanPrefix="Plan · ";
-    private sealed record SavedWait(long Return,long Until,string Partner,string Order,string Other);
+    private sealed record SavedWait(long Return,long Until,string Partner,string Order,string Other,long Released=0);
     private readonly Dictionary<(string Fc,string Name),SavedWait> savedVoyageWaits=[];
 
     private bool CustomOrder(string fc,ShiftSub sub)=>sub.Boat.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal) &&
@@ -36,7 +36,7 @@ public sealed partial class Plugin
             })
         });
 
-    private A.Request[] CustomRequests(FleetRun run,ShiftSub[] crew,int home,int candidates,A.Stock stock)
+    private A.Request[] CustomRequests(FleetRun run,ShiftSub[] crew,int home,int candidates,A.Stock stock,bool share)
     {
         var defs=JobDefinitions().Parts;
         var ranks=DataManager.GetExcelSheet<SubmarineRank>();
@@ -68,23 +68,27 @@ public sealed partial class Plugin
             requests.AddRange(DispatchJobs(run,crew.Where(s=>training.ContainsKey(s.Boat.Slot)).ToArray(),
                 default,new P.Shift(0,slots){SoloOrders=training},stock));
         }
+        bool Rechecking(A.Request q)=>run.Jobs.Recheck.Contains(crew.First(s=>s.Boat.Slot==q.Level.Slot).Name);
         return requests.Where(q=>q.Custom!=null && (home&(1<<q.Level.Slot))!=0)
-            .OrderByDescending(q=>run.Jobs.Recheck.Contains(crew.First(s=>s.Boat.Slot==q.Level.Slot).Name))
-            .Select(q=>q with{Partners=requests.Where(p=>p!=q).ToArray()}).ToArray();
+            .OrderByDescending(Rechecking)
+            .Select(q=>q with{Partners=share?requests.Where(p=>p!=q &&
+                (!Rechecking(q) || (home&(1<<p.Level.Slot))!=0)).ToArray():[]}).ToArray();
     }
 
     private bool PrepareCustomParts(FleetRun run,DateTimeOffset now,IReadOnlyList<string> choices,Action<FleetStep,string> step)
     {
-        if(!config.AutoFitSubmarineUpgrades || !OwnFleetWorkshop() || !IsVoyagePanel(Targets.Target) ||
+        if((!config.AutoFitSubmarineUpgrades && savedVoyageWaits.Count==0 && run.Jobs.SavedDeferred.Count==0) ||
+            !OwnFleetWorkshop() || !IsVoyagePanel(Targets.Target) ||
             CurrentSharedCharacter()?.FcId!=run.Fc)return false;
         var crew=WorkshopShift(run.Fc);
         long utc=now.ToUnixTimeSeconds();
         int home=0;
-        bool share=run.Only==null && !run.FromOpenRoute && Handoff(run.Fc)==null;
+        bool share=config.AutoFitSubmarineUpgrades && run.Only==null && !run.FromOpenRoute && Handoff(run.Fc)==null;
         foreach(var early in crew){
+            if(run.Only!=null && run.Only!=early.Name)continue;
             var key=(run.Fc,early.Name);
             if(!savedVoyageWaits.TryGetValue(key,out var wait) && !run.Jobs.SavedDeferred.Contains(early.Name))continue;
-            if(share && wait!=null && early.Return==wait.Return && early.Boat.Mode==wait.Order &&
+            if(share && wait is {Released:0} && early.Return==wait.Return && early.Boat.Mode==wait.Order &&
                 CustomOrder(run.Fc,early) && wait.Until>utc &&
                 crew.Any(s=>s.Name==wait.Partner && s.Return==wait.Until && s.Boat.Mode==wait.Other &&
                     WorkshopTarget(run.Fc,s.Boat)==null)){
@@ -100,6 +104,7 @@ public sealed partial class Plugin
             run.Jobs.Scanned=false;
             run.Jobs.Available=null;
         }
+        if(!config.AutoFitSubmarineUpgrades)return false;
         foreach(var s in crew){
             if(run.Only!=null && run.Only!=s.Name || s.Return<0 || s.Return>utc ||
                 run.Attempted.Contains(s.Name) || run.UpgradeChecked.Contains(s.Name) ||
@@ -136,6 +141,6 @@ public sealed partial class Plugin
         }
         if(run.WeeklyReports.Count>0)return false;
         return CompareJobParts(run,now,crew,home,CustomStamp(run.Fc,crew),step,
-            stock=>CustomRequests(run,crew,home,candidates,stock),null);
+            stock=>CustomRequests(run,crew,home,candidates,stock,share),null);
     }
 }

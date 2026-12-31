@@ -379,6 +379,11 @@ public sealed partial class Plugin
                 leg.FromAccount==leg.ToAccount)
                 throw new InvalidOperationException("The carrier or recipient changed. Review the two-way delivery.");
         }
+        if(s.Plan.Round && activeRoundLeg!=s.Index && nativeWorldTrip is {Owner:"delivery-round",TransferCommitted:true}){
+            deliveryNotice="Finishing the accepted transfer before changing stops.";
+            deliveryActionDeadline=now.AddMinutes(15);
+            return;
+        }
         if(s.Plan.Round && activeRoundLeg!=s.Index){
             roundLoginProof=null;roundCarrierArrival=null;deliveryAccountMismatchSince=default;
             activeRoundLeg=s.Index;deliverySwitchRequested=false;deliveryTrip=deliveryTrade="";deliveryActionDeadline=now.AddMinutes(15);ResetRoundApproach();
@@ -547,7 +552,7 @@ public sealed partial class Plugin
         if(!sending&&deliveryTrade!=trade&&!ItemTradePlan.CanReceiveManifest(leg.Items.Select(i=>new TradeItemAmount(i.ItemId,i.Hq,i.Quantity)).ToArray(),bags,id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id)))throw new InvalidOperationException("Free enough inventory space for the complete delivery.");
         if(sending&&deliveryTrade!=trade){PrepareTradeItemShortcutLabels();if(tradeItemLabelsTask?.IsFaulted==true)throw new InvalidOperationException("Item trade actions could not be loaded.");if(tradeItemLabelsTask?.IsCompletedSuccessfully!=true)return;}
         if(!leg.Started){
-            if(sending && s.Plan.Collection==null && AdaptiveDelivery(s) && leg.Armed.Count==0){
+            if(sending && s.Plan.Collection==null && leg.Armed.Count==0){
                 deliveryNotice="In range · waiting for the receiver's bag check.";return;
             }
             // The receiver must be listening before its readiness allows a sender to request trade.

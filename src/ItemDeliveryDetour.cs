@@ -186,7 +186,10 @@ public sealed partial class Plugin
         var label=route.Stop+" @ "+route.World;
         if(Player.CurrentWorld.RowId!=destination){
             deliveryPublicTeleport=null;
-            CollectionWorld(destination,now);
+            if(!CollectionWorld(destination,now,true)){
+                RetryMeeting(s,leg,route.World,now,"Shared World unavailable · checking alternatives");
+                return false;
+            }
             deliveryNotice="Congestion fallback · travelling to "+label;
             return false;
         }

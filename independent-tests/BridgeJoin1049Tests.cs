@@ -51,6 +51,8 @@ internal static class BridgeJoin1049Tests
         {
             var bridge=new Bridge(width,interrupt:true);
             var search=Find(bridge);
+            if(search.DiagnosticSnapshot() is not {BendProbes:>0,CheckedBend:{X:7} trace} || trace.Z!=width)
+                throw new Exception("Missing verified bridge bend in navigation report");
             if(!bridge.Yielded || search.BudgetYields!=1 || search.Path is not {} path ||
                 !path.Contains(new Vector3(7,0,width)) || path[0]!=Vector3.Zero || path[^1]!=new Vector3(14,0,0) ||
                 !path.Zip(path.Skip(1)).All(pair=>bridge.Traverse(pair.First,pair.Second)))

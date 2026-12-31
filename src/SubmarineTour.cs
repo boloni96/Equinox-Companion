@@ -258,11 +258,19 @@ public sealed partial class Plugin
         if(savedVoyageWaits.Count>0){
             foreach(var name in timers.Keys.ToArray()){
                 if(!savedVoyageWaits.TryGetValue((fc,name),out var wait))continue;
-                if(!config.AutoFitSubmarineUpgrades || Handoff(fc)!=null || timers[name]!=wait.Return ||
-                    wait.Until<=now.ToUnixTimeSeconds() || Order(fc,name)!=wait.Order || Order(fc,wait.Partner)!=wait.Other ||
-                    !timers.TryGetValue(wait.Partner,out var partnerTime) || partnerTime!=wait.Until){
-                    if(prune && wait.Until>now.ToUnixTimeSeconds())savedVoyageWaits.Remove((fc,name));
-                }else timers[name]=wait.Until;
+                if(timers[name]!=wait.Return && timers[name]>0){
+                    if(prune)savedVoyageWaits.Remove((fc,name));
+                    continue;
+                }
+                // A collected vessel has no native timer. Keep one stable due
+                // time until a workshop visit releases it, including cancelled waits.
+                if(wait.Released==0 && (!config.AutoFitSubmarineUpgrades || Handoff(fc)!=null ||
+                    Order(fc,name)!=wait.Order || Order(fc,wait.Partner)!=wait.Other ||
+                    !timers.TryGetValue(wait.Partner,out var partnerTime) || partnerTime!=wait.Until)){
+                    wait=wait with{Released=Math.Min(wait.Until,now.ToUnixTimeSeconds())};
+                    if(prune)savedVoyageWaits[(fc,name)]=wait;
+                }
+                timers[name]=wait.Released>0?wait.Released:wait.Until;
             }
         }
         if(weeklyReturns.Count>0){

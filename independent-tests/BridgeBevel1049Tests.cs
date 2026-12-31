@@ -27,6 +27,7 @@ internal static class BridgeBevel1049Tests
             Check(!Supported(p=>Vector3.Distance(p,hit)>.2f?null:p with{Y=1.2f}),"short isolated lip");
             Check(!Supported(p=>p with{Y=p.X>hit.X?1.2f:-2.83f}),"floor under the bridge");
             Check(!Supported(p=>p with{Y=1.1f}),"raised obstacle");
+            Check(!Supported(p=>p with{Y=hit.Y-.14f}),"reject a high lip even between stable floors");
             Check(!Supported(p=>p with{Y=1.38f}),"deep groove");
             Check(!Supported(p=>p with{Y=Vector3.Distance(p,hit)>.2f?1.29f:1.2f}),"continuing incline");
         }

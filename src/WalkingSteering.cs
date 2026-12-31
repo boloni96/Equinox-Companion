@@ -239,6 +239,7 @@ internal sealed class AvoidStalledTargets(IWalkingCollision inner,Vector3[] bloc
 {
     public long NativeQueries=>inner.NativeQueries;
     public long CacheHits=>inner.CacheHits;
+    public int SupportedBevels=>inner.SupportedBevels;
     public void BeginSlice(double milliseconds)=>inner.BeginSlice(milliseconds);
     public void EndSlice()=>inner.EndSlice();
     public bool Ground(Vector3 near,out Vector3 ground)=>inner.Ground(near,out ground);

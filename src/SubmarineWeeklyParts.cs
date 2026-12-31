@@ -145,9 +145,12 @@ public sealed partial class Plugin
                 i=>initial[i].Parts,now.ToUnixTimeSeconds());
             if(pin!=choice)SetHandoff(run.Fc,pin);
         }
+        bool savedFirst=Handoff(run.Fc)==null && run.Only==null && !run.FromOpenRoute;
+        if(savedFirst && PrepareCustomParts(run,now,choices,step))return true;
+        if(run.WeeklyReports.Count>0)return false;
         if(PrepareUpgrades(run,now,choices,step))return true;
         if(run.WeeklyReports.Count>0)return false;
-        if(PrepareCustomParts(run,now,choices,step))return true;
+        if(!savedFirst && PrepareCustomParts(run,now,choices,step))return true;
         if(run.WeeklyReports.Count>0)return false;
         if(run.Only!=null || run.FromOpenRoute || Handoff(run.Fc) is not {Weekly:true,ShareParts:true} settings ||
             !OwnFleetWorkshop() || !IsVoyagePanel(Targets.Target) || CurrentSharedCharacter()?.FcId!=run.Fc)return false;
@@ -396,9 +399,10 @@ public sealed partial class Plugin
             int choice=vesselMenu?options.FindIndex(o=>o.Trim().TrimEnd('.').Equals("Change submersible components",StringComparison.OrdinalIgnoreCase)):
                 options.FindIndex(o=>SubmarineVoyagePolicy.IsVesselEntry(o,vessel.Name));
             if(choice<0 || FleetChoiceEnabled(menu,choice)==false){
-                if(plan.Refit && index==0 && vesselMenu && !config.PendingVoyageExchanges.ContainsKey(run.Fc)){
+                if((plan.Refit || custom) && index==0 && vesselMenu && !config.PendingVoyageExchanges.ContainsKey(run.Fc)){
                     run.ProposedExchange=null;
                     run.UpgradeChecked.Add(a.Name);
+                    if(b!=null)run.UpgradeChecked.Add(b.Name);
                     run.BackToRoster=true;
                     LogVoyage(a.Name,"Auto-fit deferred · check FC access to Change submersible components");
                     step(FleetStep.Select,"Continuing with the equipped build");return;

@@ -162,7 +162,10 @@ internal static partial class SubmarineJobOptimizer
                 var minimum=LootQuality(fitted,own);
                 options=CustomChoices(peer,q.Level,own).Where(c=>c.Quality.CompareTo(minimum)>=0 &&
                     c.Route.Seconds<=before.Seconds).OrderByDescending(c=>c.Quality).ThenBy(c=>c.Route.Seconds)
-                    .ThenBy(c=>c.Fits).Select(c=>CustomScore(c.Kit,c.Route,own)).ToArray();
+                    .ThenBy(c=>c.Fits).ThenBy(c=>c.Take)
+                    .ThenBy(c=>Enumerable.Range(0,4).Count(i=>c.Kit.Parts[i]==q.Level.Parts[i] &&
+                        c.Kit.Parts[i]!=donor.Parts[i]))
+                    .Select(c=>CustomScore(c.Kit,c.Route,own)).ToArray();
             }else{
                 var rates=Train(peer,Kits(peer,donor,q.Level));
                 if(rates.FirstOrDefault(r=>r.Parts.SequenceEqual(donor.Parts)) is not {} starting)continue;

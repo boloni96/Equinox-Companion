@@ -99,6 +99,19 @@ internal static class FleetRecovery1049Tests
             Loot=[new([0,1,10,20,30],[2])]};
         F.Row[] Pair(F.Entry partner)=>F.Project(plan with{Crew=[Custom(0),partner]});
         var ready=Pair(donor);
+        var vessel=new A.Vessel(0,levels[100],[3,4,1,2]);
+        var loan=new A.Vessel(1,levels[100],[3,12,1,2]);
+        var lend=new A.Request(chart,loan,loan,stock,false,false){SoloOrder="Plan · A",Custom=donor.Loot};
+        var seek=new A.Request(chart,vessel,vessel,stock,false,false){
+            SoloOrder="Plan · A",Custom=Custom(0).Loot,Partners=[lend]};
+        Check(A.Shopping([seek],1,stock).SequenceEqual(new ushort[]{8}),
+            "one chest replacement for the returning donor");
+        var held=new int[41];held[8]=1;
+        var bagStock=stock with{Bags=held,Chest=new int[41]};
+        var pairResult=A.CustomDeparture(seek with{Items=bagStock},[lend],3);
+        Check(pairResult.WaitSlot<0 && pairResult.Result.Pick is {Linked:true} change &&
+            change.Gil.Parts[1]==8 && change.Level.Parts[1]==12 && change.Withdraw.Length==0,
+            "recheck with the chest copy now in bags uses the same donor fit");
         Check(ready[0].FirstWaitFor==1 && ready[0].Waiting==120 && ready[0].FirstDeparture==1120 &&
             ready[0].FirstParts[1]==12 && ready[0].Alternative==null,
             "only a stronger shared build warrants waiting and an equal member copy is unnecessary");

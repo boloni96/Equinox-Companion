@@ -146,14 +146,14 @@ internal static class WalkingSupportSeam
         var across=Vector3.Normalize(new Vector3(direction.X,0,direction.Z));
         var offset=across*.15f;
         if(sample(hit-offset) is not {} a || sample(hit+offset) is not {} b)return false;
-        if(direction.Y>=.55f && MathF.Abs(a.Y-b.Y)<=.08f &&
-            MathF.Abs(hit.Y-a.Y)<=.08f && MathF.Abs(hit.Y-b.Y)<=.08f)return true;
+        if(direction.Y>=.55f)return MathF.Abs(a.Y-b.Y)<=.08f &&
+            MathF.Abs(hit.Y-a.Y)<=.08f && MathF.Abs(hit.Y-b.Y)<=.08f;
 
         // A short raised deck joint can have a steeper face than a walkable
         // ramp. Require stable ordinary floor on both sides of that face.
         // Keep the actual hit for all subsequent step, body and wall checks.
         float low=MathF.Min(a.Y,b.Y),high=MathF.Max(a.Y,b.Y);
-        if(!(high-low<=.15f && hit.Y>=low-.02f && hit.Y<=low+.15f))return false;
+        if(!(high-low<=.15f && hit.Y>=low-.02f && hit.Y<=low+.15f && hit.Y<=high+.12f))return false;
         var outer=across*.24f;
         return sample(hit-outer) is {} left && sample(hit+outer) is {} right &&
             MathF.Abs(left.Y-a.Y)<=.04f && MathF.Abs(right.Y-b.Y)<=.04f &&

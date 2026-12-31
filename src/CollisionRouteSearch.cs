@@ -8,13 +8,19 @@ public sealed record NavigationSearchPoint(float X,float Y,float Z)
     public static NavigationSearchPoint From(Vector3 p)=>new(p.X,p.Y,p.Z);
 }
 public sealed record NavigationRejectedConnection(NavigationSearchPoint From,NavigationSearchPoint To,string Reason);
-public sealed record NavigationSearchDiagnostic(NavigationSearchPoint Origin,NavigationSearchPoint Goal,int Expanded,int Frontier,int BudgetYields,int GroundRejected,int TraverseRejected,int AcceptedEdges,long NativeQueries,long CacheHits,NavigationSearchPoint[] Explored,NavigationSearchPoint[] Rejected,NavigationSearchPoint[] ClosestPath,int ReverseExpanded,NavigationSearchPoint[] ReverseExplored,bool RoadGuided,int RoadSeedPoints,string? RoadSeedStop,NavigationRejectedConnection[] RejectedConnections,int RoadDetours,int CompletedRoadDetours,NavigationSearchPoint[] RoadObstacles,int DirectPoints,string? DirectStopReason);
+public sealed record NavigationSearchDiagnostic(NavigationSearchPoint Origin,NavigationSearchPoint Goal,int Expanded,int Frontier,int BudgetYields,int GroundRejected,int TraverseRejected,int AcceptedEdges,long NativeQueries,long CacheHits,NavigationSearchPoint[] Explored,NavigationSearchPoint[] Rejected,NavigationSearchPoint[] ClosestPath,int ReverseExpanded,NavigationSearchPoint[] ReverseExplored,bool RoadGuided,int RoadSeedPoints,string? RoadSeedStop,NavigationRejectedConnection[] RejectedConnections,int RoadDetours,int CompletedRoadDetours,NavigationSearchPoint[] RoadObstacles,int DirectPoints,string? DirectStopReason)
+{
+    public int SupportedBevels {get;init;}
+    public int BendProbes {get;init;}
+    public NavigationSearchPoint? CheckedBend {get;init;}
+}
 
 public interface IWalkingCollision
 {
     string? TraversalFailure=>null;
     long NativeQueries=>0;
     long CacheHits=>0;
+    int SupportedBevels=>0;
     void BeginSlice(double milliseconds) { }
     void EndSlice() { }
     bool Ground(Vector3 near,out Vector3 ground);
@@ -148,7 +154,8 @@ public sealed class CollisionRouteSearch
         var reverseStride=Math.Max(1,(int)Math.Ceiling(reverseExplored.Count/512d));
         return new(NavigationSearchPoint.From(origin),NavigationSearchPoint.From(goal),Expanded,forward.Open.Count+(backward?.Open.Count??0),BudgetYields,groundRejected,traverseRejected,acceptedEdges,collision.NativeQueries,collision.CacheHits,
             explored.Where((_,i)=>i%stride==0).Select(NavigationSearchPoint.From).ToArray(),rejected.Select(NavigationSearchPoint.From).ToArray(),path.Take(256).Select(NavigationSearchPoint.From).ToArray(),
-            backward?.Closed.Count??0,reverseExplored.Where((_,i)=>i%reverseStride==0).Select(NavigationSearchPoint.From).ToArray(),roads!=null,roadSeedPoints,roadSeedStop,rejectedConnections.ToArray(),roadDetours,CompletedRoadDetours,roadObstacles.Select(NavigationSearchPoint.From).ToArray(),directApproach?.Points.Length??directPoints,directApproach?.Reason??directStopReason);
+            backward?.Closed.Count??0,reverseExplored.Where((_,i)=>i%reverseStride==0).Select(NavigationSearchPoint.From).ToArray(),roads!=null,roadSeedPoints,roadSeedStop,rejectedConnections.ToArray(),roadDetours,CompletedRoadDetours,roadObstacles.Select(NavigationSearchPoint.From).ToArray(),directApproach?.Points.Length??directPoints,directApproach?.Reason??directStopReason)
+            {SupportedBevels=collision.SupportedBevels,BendProbes=bendCount,CheckedBend=checkedBend};
     }
     private static List<Vector3> Trail(Node? node){var p=new List<Vector3>();for(var n=node;n!=null;n=n.Previous)p.Add(n.Point);p.Reverse();return p;}
     private void Rejected(Vector3 point){rejected.Enqueue(point);if(rejected.Count>128)rejected.Dequeue();}
@@ -522,7 +529,7 @@ public sealed class CollisionRouteSearch
     {
         bend=null;
         var path=Trail(a);
-        if(middle is {} floor)path.Add(floor);
+        if(middle is {} floor){path.Add(floor);checkedBend=NavigationSearchPoint.From(floor);}
         for(var n=b;n!=null;n=n.Previous)
             if(Vector3.DistanceSquared(path[^1],n.Point)>.000001f)path.Add(n.Point);
         Path=path.ToArray();
@@ -539,6 +546,7 @@ public sealed class CollisionRouteSearch
     }
     private BendProbe? bend;
     private int bendCount;
+    private NavigationSearchPoint? checkedBend;
     private void AdvanceBend(BendProbe probe)
     {
         ReadOnlySpan<float> widths=[.375f,-.375f,.75f,-.75f];
