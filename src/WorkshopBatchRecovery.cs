@@ -96,6 +96,7 @@ public sealed partial class Plugin
                 }
                 ImGui.EndDisabled();
                 if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(
+                    (grouped?"Recheck all non-gatherable purchases before starting a new load.\n":"")+
                     "Return to your home world and FC workshop if away. Teleport fees may apply.\n"+
                     "Reconnect to this queue’s active Artisan list, or replan from current stock if Artisan is idle.\n"+
                     "Releases a pending Artisan list stop only for this verified running list.\n"+
@@ -414,6 +415,11 @@ public sealed partial class Plugin
                 cycle.Lists=0;
                 cycle.LastCrafts=long.MaxValue;
             }
+            // Preserve any in-flight list, confirmed outputs and pending
+            // receipts. Recheck before starting fresh work from a checkpoint.
+            if((saved.SplitRun || saved.SplitPreparation) && !turnIn && !saved.SplitReturning &&
+                cycle.Outputs.Length==0 && followUp==WorkshopBatchFollowUp.Artisan &&
+                !SplitStockReady(q,ReadSplitPurchases(q,saved.Quality),open:true))return;
             // A completed automatic list can already be deleted. Review live
             // inventory and full quality sets before issuing any new work.
             cycle.Recovery=saved;

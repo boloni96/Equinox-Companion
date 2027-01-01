@@ -25,8 +25,8 @@ public sealed partial class Plugin
             WorkshopPolicy.Next(current)?.WorkshopGroup==Group;
     }
     private SplitWorkshopRun? workshopSplit;
-    private sealed record SplitRead(WorkshopWindow Window,WorkshopAmounts All,WorkshopArtisanBatch? Wave,Dictionary<uint,uint>? Other);
-    private SplitRead ReadSplitGroup(WorkshopQueueSave q,int maxCrafts=int.MaxValue)
+    private sealed record SplitRead(WorkshopWindow Window,WorkshopAmounts All,WorkshopArtisanBatch? Wave,Dictionary<uint,uint>? Other,WorkshopSplitPurchases? Purchases);
+    private SplitRead ReadSplitGroup(WorkshopQueueSave q,int maxCrafts=int.MaxValue,bool checkPurchases=false)
     {
         if(retrievalCatalog==null || !Player.IsLoaded || Player.ContentId!=q.Character)
             throw new InvalidOperationException("Wait for the original crafter and recipe catalogue.");
@@ -34,21 +34,31 @@ public sealed partial class Plugin
         var window=WorkshopBatchPolicy.Window(q,WeeklyItem,phase);
         if(string.IsNullOrEmpty(window.Remaining[0].WorkshopGroup))
             throw new InvalidOperationException("This project has no split group. Review the remaining queue.");
-        var supplies=WorkshopLivePolicy.Supplies(window.Remaining,window.GroupLength,retrievalCatalog.Projects,phase);
+        var length=window.GroupLength;
+        var supplies=WorkshopLivePolicy.Supplies(window.Remaining,checkPurchases?window.Remaining.Length:length,retrievalCatalog.Projects,phase);
         RefreshRetrievalStock();
         var slots=WorkshopReturnBags();
         var stock=new WorkshopBatchPolicy.StockTotals(ReadWorkshopMaterialStock(false).Stock);
         var hq=new Dictionary<uint,int>();
         var bags=RetrievalBagTotals(hq);
         var recipes=RetrievalRecipes();
-        var all=WorkshopBatchPolicy.PrepareIndexed(supplies.SelectMany(s=>s),workshopWithdrawQuality,
+        var all=WorkshopBatchPolicy.PrepareIndexed(supplies.Take(length).SelectMany(s=>s),workshopWithdrawQuality,
             bags,hq,stock,recipes,retrievalStockComplete);
+        WorkshopSplitPurchases? purchases=null;
+        if(checkPurchases)
+        {
+            // Price all unfinished groups against a single stock snapshot.
+            // The current group alone still owns the GBR and Artisan load.
+            var full=length==supplies.Length?all:WorkshopBatchPolicy.PrepareIndexed(
+                supplies.SelectMany(s=>s),workshopWithdrawQuality,bags,hq,stock,recipes,retrievalStockComplete);
+            purchases=ProjectSplitPurchases(q,window.Remaining.Length,workshopWithdrawQuality,full);
+        }
         var other=config.KeepEnabledGatherLists && GatherRuntime() is {} runtime?
             GatherListStart.PrimaryOrders(SplitGatherManager(runtime)):null;
-        if(all.Plan.Steps.Length==0)return new(window,all,null,other);
+        if(all.Plan.Steps.Length==0)return new(window,all,null,other,purchases);
         var wave=WorkshopSplitPolicy.Fit(window,all,recipes,bags,a=>
             MeasureWorkshopSpace(a,slots,stock,q,1,id=>OrganizerStackLimit(id)),maxCrafts,q.MaterialBufferPercent,other);
-        return new(window,all,wave,other);
+        return new(window,all,wave,other,purchases);
     }
 
     private string SplitProgress(SplitWorkshopRun split)
@@ -102,7 +112,16 @@ public sealed partial class Plugin
         if(!run.Matches(WorkshopSaved(),Player.ContentId,FrameCompany(),Player.CurrentWorld.RowId) ||
             q.BatchCheckpoint!=null || !WorkshopQueueBook.CanSwitch(q))
             throw new InvalidOperationException("Queue, FC or character changed. Reopen the big batch.");
-        var read=ReadSplitGroup(q,run.WaveLimit);
+        if(!FleetBagsLoaded() || StorageOperationsPending())
+            throw new InvalidOperationException("Wait for inventory and storage transfers to settle.");
+        var read=ReadSplitGroup(q,run.WaveLimit,checkPurchases:true);
+        if(!SplitStockReady(q,read.Purchases!,open:!run.Waiting))
+        {
+            // The saved queue owns all progress. No list or withdrawal has
+            // been started, so the next Run can recheck it from scratch.
+            workshopSplit=null;
+            return;
+        }
         run.Waiting=false;
         if(!run.Automatic && !gatherOnly && read.Wave==null)
             throw new InvalidOperationException("Crafting is complete. Use the group turn-in button.");

@@ -199,7 +199,7 @@ public sealed partial class Plugin
                 ImGui.BeginDisabled(WorkshopUiBusy || VentureBusy);
                 if(ImGui.Button("Run Big Split Batches",new Vector2(-1,0)))RetrievalTry(()=>StartSavedSplit(q));
                 ImGui.EndDisabled();
-                WorkshopInfoHover("Gather for one load at a time with GBR, run Artisan and turn in the group. Open Plan Next Big Split Batch for manual controls.");
+                WorkshopInfoHover("Check purchases for every remaining group first. Missing items open Where Is Cheap. Run again after shopping. GBR gathers one load at a time, then Artisan crafts inside the workshop.");
             }
             else {
                 ImGui.BeginDisabled(WorkshopUiBusy||q.BatchCheckpoint!=null||legacy!=null||!config.EnableWorkshop||total<=q.Completed&&q.PendingDeposit==0);

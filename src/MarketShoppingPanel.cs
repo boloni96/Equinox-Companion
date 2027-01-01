@@ -32,9 +32,12 @@ public sealed partial class Plugin
     {
         ImGui.TextUnformatted("Where Is Cheap");
         var empty = plan == null || !plan.Missing.Any(item => item.Quantity > 0 && !WorkshopFrames.IsFrame(item.ItemId));
+        bool split=workshop && WorkshopDeliveryBoundary.Split(WorkshopSaved());
         ImGui.BeginDisabled(empty);
         DrawChoice("All missing", false);
-        DrawChoice("Non-gatherable only", true);
+        ImGui.EndDisabled();
+        ImGui.BeginDisabled(empty && !split);
+        DrawChoice(split?"Non-gatherable · all groups":"Non-gatherable only", true);
         ImGui.EndDisabled();
 
         void DrawChoice(string label, bool nonGatherableOnly)
@@ -46,7 +49,8 @@ public sealed partial class Plugin
                 if (workshop) ImGui.CloseCurrentPopup();
             }
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(plan == null ? "Waiting for material data." :
+                ImGui.SetTooltip(split && nonGatherableOnly ? "Recheck all remaining groups together. Uses recorded storage and your buffer." :
+                    plan == null ? "Waiting for material data." :
                     empty ? (plan.Missing.Length == 0 ? "No raw materials are missing." : "Only submarine frames are missing. These stay in FC Workshop.") :
                     (nonGatherableOnly ? "Check missing materials GatherBuddy cannot gather. Uses game data when GatherBuddy is unavailable."
                         : "Check every raw material still missing, including gatherable items.") +
@@ -55,6 +59,11 @@ public sealed partial class Plugin
     }
     private void ShopMissingMaterials(bool workshop, bool nonGatherableOnly)
     {
+        if (workshop && nonGatherableOnly && WorkshopSaved() is {} queue && WorkshopDeliveryBoundary.Split(queue))
+        {
+            OpenSplitShopping(queue,ReadSplitPurchases(queue,queue.BatchCheckpoint?.Quality??workshopWithdrawQuality));
+            return;
+        }
         if (workshop) PrepareWorkshopMaterials();
         else RefreshPreparation();
         var plan = workshop ? workshopPreparation : craftingPreparation;

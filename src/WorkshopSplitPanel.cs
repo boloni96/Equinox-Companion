@@ -17,7 +17,7 @@ public sealed partial class Plugin
         splitPreview=null;splitProposal=null;splitNotice="";
         splitPreviewSource=q.Items;splitPreviewQueue=q;
         try{
-            if(WorkshopPolicy.Next(q)?.WorkshopGroup is {Length:>0})splitPreview=ReadSplitGroup(q);
+            if(WorkshopPolicy.Next(q)?.WorkshopGroup is {Length:>0})splitPreview=ReadSplitGroup(q,checkPurchases:true);
             else splitProposal=WorkshopGroupedPlan.Build(q,WeeklyItem,splitKits);
         }catch(Exception e){splitNotice=e.Message;}
     }
@@ -81,6 +81,7 @@ public sealed partial class Plugin
                 DrawWorkshopQuickSynthesis();
                 ImGui.Checkbox("Pause after this group for delivery",ref splitPause);
                 ImGui.EndDisabled();
+                if(read.Purchases is {} shopping)DrawSplitPurchases(q,shopping,width,busy);
                 var wave=read.Wave;
                 var planRows=read.All.Plan;
                 if(wave!=null){
@@ -120,11 +121,11 @@ public sealed partial class Plugin
                     ImGui.EndDisabled();
                 }
                 ImGui.Separator();
-                ActionButton("Run split batches with GBR + Artisan",()=>{
+                ActionButton(read.Purchases is {BlockingTypes:>0}?"Recheck purchases + run when ready":"Run split batches with GBR + Artisan",()=>{
                     StartSavedSplit(q);
                     ImGui.CloseCurrentPopup();
                 });
-                WorkshopInfoHover("Gather one load and return inside your FC workshop to craft and store it. Teleport fees may apply. Turn in the prepared group and continue. Buy any materials outside GBR first.");
+                WorkshopInfoHover("Gather one load and return inside your FC workshop to craft and store it. Teleport fees may apply. Turn in the prepared group and continue. Missing purchases open Where Is Cheap before gathering. Run again after shopping.");
                 ImGui.Separator();
                 if(q.Completed>0 && read.Window.Remaining.Length>0 && q.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity))
                     .ElementAt(q.Completed-1).WorkshopGroup!=label)
@@ -136,6 +137,8 @@ public sealed partial class Plugin
                 ActionButton("Start GatherBuddy for next load",()=>{BeginSplitGroup(q,false,true);ImGui.CloseCurrentPopup();});
                 WorkshopInfoHover("Gather this load and return inside your own FC workshop. Teleport fees may apply. Manual mode waits there.");
                 ActionButton("Withdraw next crafting batch",()=>{
+                    if(!SplitStockReady(q,ReadSplitPurchases(q,workshopWithdrawQuality),open:true))
+                    {ImGui.CloseCurrentPopup();return;}
                     var next=ReadSplitGroup(q).Wave??throw new InvalidOperationException("No crafts left. Refresh the group.");
                     if(!next.Space.Fits || next.Materials.Plan.Missing.Length!=0)
                         throw new InvalidOperationException("Check materials and free space first.");
