@@ -38,11 +38,12 @@ public sealed partial class Plugin
     private void DrawPlanHoverStatus()
     {
         if (!editingPlanItems) return;
-        if (ImGui.SmallButton("Done editing")) {
+        if (ImGui.SmallButton(linkedSelected != null ? "Done viewing" : "Done editing")) {
             FinishPlanEditor();
             return;
         }
         ImGui.SameLine();
+        if (linkedSelected != null) { ImGui.TextUnformatted(linkedSelected.Label + " · read only"); return; }
         var hint = duplicateExclusionsOpen ? "Editing duplicate exclusions" :
             OrganizerSelectionBusy ? "Inventory shortcuts paused during transfers" :
             TradeInventoryPickerOpen ? "Bag shortcuts go to Gil & Item Trader" :
@@ -72,6 +73,7 @@ public sealed partial class Plugin
 
     private void RemovePlanItem(uint id)
     {
+        if (linkedSelected != null || linkedPending != null) return;
         var removed = RemovedPlanItem.Remove(retrievalEditingPreset, retrievalItems, id,
             retrievalSelected, retrievalRecipeOverrides, retrievalEntrust);
         if (removed == null) return;
@@ -144,9 +146,9 @@ public sealed partial class Plugin
         }
         if (!editingPlanItems) return false;
         var rows = organizerPlanRows.Search(retrievalItems, planItemSearch);
-        var hint = retrievalEditingPreset == null ? "Unsaved list" : "Changes save automatically";
+        var hint = linkedSelected != null ? "Edit on the original client" : retrievalEditingPreset == null ? "Unsaved list" : "Changes save automatically";
         ImGui.TextDisabled($"{rows.Length:N0} / {retrievalItems.Length:N0} · All categories · {hint}");
-        if (retrievalItems.Length > 0 && DrawPlanAmountControls(rows))
+        if (linkedSelected == null && retrievalItems.Length > 0 && DrawPlanAmountControls(rows))
             rows = organizerPlanRows.Search(retrievalItems, planItemSearch);
         if (rows.Length == 0)
             ImGui.TextWrapped(retrievalItems.Length == 0 ? "Shift-hover an inventory item or add items in Plans." : "No matching items in this plan.");
@@ -228,7 +230,9 @@ public sealed partial class Plugin
             ImGui.TableNextColumn();
             var amount = plan != null ? plan.Keep.GetValueOrDefault(e.ItemId) : e.Quantity;
             ImGui.SetNextItemWidth(-1);
-            if (protect) {
+            if (linkedSelected != null) {
+                ImGui.TextDisabled(protect ? "Protected" : amount.ToString("N0"));
+            } else if (protect) {
                 ImGui.TextDisabled("Protected");
             } else if (ImGui.InputInt("##PlanAmount", ref amount)) {
                 if (plan != null) {
@@ -245,8 +249,10 @@ public sealed partial class Plugin
             else if (plan != null) MarketHelp("Leave this many in your bags when entrusting. With 100 in bags, 10 sends 90. Zero sends all eligible copies.");
             else if (editor) MarketHelp("Requested quantity before the plan multiplier. All available ignores this number.");
             ImGui.TableNextColumn();
-            if (ImGui.SmallButton("Remove")) RemovePlanItem(e.ItemId);
-            MarketHelp("Remove this item from the plan. Nothing moves in your inventory.");
+            if (linkedSelected == null) {
+                if (ImGui.SmallButton("Remove")) RemovePlanItem(e.ItemId);
+                MarketHelp("Remove this item from the plan. Nothing moves in your inventory.");
+            }
             ImGui.PopID();
         }
         clip.End();

@@ -10,7 +10,7 @@ public sealed partial class Plugin
         if(ImGui.Combo("##TransferAmount",ref mode,"Plan quantities\0All available listed items\0")){retrievalTransferAll=mode==1;retrievalPreviewDirty=true;retrievalPreview=[];}
         MarketHelp("All available transfers only the listed items matching plan categories and quality. No recipe expansion. Entrust keeps imported Keep amounts and protected items. This temporary option resets when loading a plan.");
     }
-    private bool NoOrganizerPlan=>retrievalEditingPreset==null&&retrievalItems.Length==0&&retrievalEntrust==null;
+    private bool NoOrganizerPlan=>linkedSelected==null&&linkedPending==null&&retrievalEditingPreset==null&&retrievalItems.Length==0&&retrievalEntrust==null;
     private StorageRoute[] WholeOrganizerRules()=>[new(StorageRouting.AllSources,StorageAutoRouting.AllRetainers,organizeCategories.ToArray(),[],AllItems:organizeCategories.Count==0,Quality:retrievalQuality)];
     private RetrievalEntry[] FilteredPlanItems()=>PlanItemScope.Filter(retrievalItems,retrievalFilterCategories,retrievalSendCategories,OrganizeCategory);
     private RetrievalEntry[] PlanEntrustEntries()

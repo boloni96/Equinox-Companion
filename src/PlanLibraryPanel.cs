@@ -26,7 +26,7 @@ public sealed partial class Plugin
 
     private void DrawPlanLibraryButton(string initial)
     {
-        if (ImGui.SmallButton("Shared lists…"))
+        if (ImGui.SmallButton(initial == "plan" ? "Sharing…" : "Shared lists…"))
         {
             ChangeLibraryKind(initial);
             libraryRetry = libraryPoll = default;
@@ -34,7 +34,7 @@ public sealed partial class Plugin
                 libraryLabel = CurrentSharedCharacter()?.Name ?? "";
             ImGui.OpenPopup("Shared lists");
         }
-        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Browse Organizer plans, FC queues and shopping lists from the same Journal.");
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Manage sharing and independent copies. Shared Organizer plans appear automatically in your normal plan lists.");
         ImGui.SetNextWindowSize(Vector2.Min(new Vector2(590,540),ImGui.GetMainViewport().WorkSize * 0.92f),ImGuiCond.Appearing);
         if (!ImGui.BeginPopup("Shared lists")) return;
         try
@@ -81,7 +81,7 @@ public sealed partial class Plugin
     {
         if (planPublisher?.Enabled != true)
         {
-            ImGui.TextWrapped("Everyone paired with this Journal can browse and copy shared lists.");
+            ImGui.TextWrapped("Shared plans appear in the normal Organizer lists for everyone paired to this Journal. Only the original client edits them.");
             ImGui.SetNextItemWidth(164);
             ImGui.InputTextWithHint("##Publisher","Your display name",ref libraryLabel,40);
             ImGui.SameLine();
@@ -99,7 +99,7 @@ public sealed partial class Plugin
             }
             ImGui.EndDisabled();
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip("Share this profile’s saved Organizer plans and non-empty FC queues with everyone paired to this Journal.\nFuture saves sync automatically. Others can preview and copy. Browsing alone is always available.");
+                ImGui.SetTooltip("Share this profile’s saved Organizer plans and non-empty FC queues with everyone paired to this Journal.\nFuture saves sync automatically. Others can use plans directly and make independent copies.");
         }
         else
         {

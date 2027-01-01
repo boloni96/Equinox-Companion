@@ -6,6 +6,8 @@ public sealed partial class Plugin
 {
     private string collectionAlt="",collectionMain="",collectionGroup="",collectionOwner="",collectionSearch="";
     private readonly HashSet<string> collectionDonors=[],collectionPlans=[];
+    private readonly HashSet<string> linkedCollectionPlans=[];
+    private readonly Dictionary<string,string> linkedCollectionLabels=[];
     private int collectionSources=CollectionPlan.Bags;
     private bool collectionMainStock;
     private sealed record CollectionCheck(DateTimeOffset At, string Main, string Alt, int Selected,
@@ -30,10 +32,10 @@ public sealed partial class Plugin
     }
 
     private CollectionCheck CaptureCollectionCheck(SharedCharacter main,SharedCharacter alt,
-        CollectionParticipants review,string result)=>new(DateTimeOffset.UtcNow,
+        CollectionParticipants review,string[] labels,string result)=>new(DateTimeOffset.UtcNow,
             $"{main.Name} @ {main.World}",$"{alt.Name} @ {alt.World}",collectionDonors.Count,
             review.Donors.Select(c=>$"{c.Name} @ {c.World}").ToArray(),review.Skipped,
-            collectionPlans.OrderBy(x=>x).ToArray(),collectionSources,result);
+            labels,collectionSources,result);
 
     private static readonly (int Flag,string Label)[] CollectionSources=[
         (CollectionPlan.Bags,"Inventory and crystals"),(CollectionPlan.Retainers,"Retainers"),
@@ -44,6 +46,68 @@ public sealed partial class Plugin
         ((int)CollectionStorageSource.Indoor,"Indoor storerooms"),
         ((int)CollectionStorageSource.Outdoor,"Outdoor storerooms")
     ];
+
+    private (string[] Labels,List<RetrievalPreset> Resolved,string Blocked) DrawCollectionPlans()
+    {
+        ShowLinkedPlanLists();
+        var rows=linkedPlans.Rows;
+        var local=config.RetrievalPresets.ToArray();
+        var resolved=new List<RetrievalPreset>();
+        var missingLocal=new HashSet<string>(collectionPlans);
+        var missingShared=new HashSet<string>(linkedCollectionPlans);
+        var blocked="";
+        ImGui.TextUnformatted("Saved Organizer plans · select up to 25");
+        foreach(var p in local){
+            bool use=collectionPlans.Contains(p.Name);
+            if(use)missingLocal.Remove(p.Name);
+            DrawPlanIcons(p);
+            if(ImGui.Checkbox($"{p.Name} · {p.Quality}##plan{p.PlanId}{p.Name}",ref use)){
+                if(use)collectionPlans.Add(p.Name);else collectionPlans.Remove(p.Name);
+            }
+            DrawRetrievalPresetContents(p);
+            if(use)resolved.Add(p);
+        }
+
+        // A refresh, deletion or rename must never quietly narrow a collection.
+        foreach(var name in missingLocal){
+            bool use=true;
+            if(ImGui.Checkbox($"{name} · missing local plan##missing{name}",ref use))collectionPlans.Remove(name);
+            else blocked=$"{name} is unavailable. Uncheck it or restore the plan before collecting.";
+        }
+        if(linkedCollectionPlans.Count==0)linkedCollectionLabels.Clear();
+        foreach(var row in rows){
+            bool use=linkedCollectionPlans.Contains(row.Key);
+            if(use)missingShared.Remove(row.Key);
+            var plan=row.Plan;
+            if(plan!=null)DrawPlanIcons(plan);
+            var quality=plan==null?"":" · "+plan.Quality;
+            if(ImGui.Checkbox($"{row.Label}{quality}###linked{row.Key}",ref use)){
+                if(use){linkedCollectionPlans.Add(row.Key);row.Error="";libraryRetry=default;}
+                else {linkedCollectionPlans.Remove(row.Key);linkedCollectionLabels.Remove(row.Key);}
+            }
+            if(plan!=null)DrawRetrievalPresetContents(plan);
+            if(!use)continue;
+            linkedCollectionLabels[row.Key]=row.Label;
+            if(row.Error.Length>0)blocked=$"{row.Label} · {row.Error}";
+            else if(plan==null){
+                if(blocked.Length==0)blocked=$"Waiting for the latest version of {row.Label}…";
+            }else resolved.Add(plan);
+        }
+        foreach(var key in missingShared){
+            bool use=true;
+            var label=linkedCollectionLabels.GetValueOrDefault(key,"Shared plan");
+            if(ImGui.Checkbox($"{label} · unavailable###missingLinked{key}",ref use)){
+                linkedCollectionPlans.Remove(key);
+                linkedCollectionLabels.Remove(key);
+            }else blocked=$"{label} is no longer listed. Wait for it to return or uncheck it before collecting.";
+        }
+        var labels=collectionPlans.Concat(linkedCollectionPlans.Select(key=>linkedCollectionLabels.GetValueOrDefault(key,"Shared plan")))
+            .OrderBy(x=>x).ToArray();
+        if(labels.Length>25)blocked=$"{labels.Length} plans selected. Choose up to 25 local and shared plans combined.";
+        if(local.Length==0 && rows.Length==0 && labels.Length==0)ImGui.TextWrapped("No saved Organizer plans available yet.");
+        if(blocked.Length>0)ImGui.TextWrapped(blocked);
+        return (labels,resolved,blocked);
+    }
 
     private void DrawCollectionPlanner()
     {
@@ -83,18 +147,7 @@ public sealed partial class Plugin
             WorkshopInfoHint("Select regulars and floaters on either account. Carriers travel to them before the final handoff.");
             DrawSupplyRecipients(donors,collectionDonors,ref collectionGroup,ref collectionOwner,ref collectionSearch);
             ImGui.Separator();
-            ImGui.TextUnformatted("Saved Organizer plans · select one or more");
-            var plans=config.RetrievalPresets.ToArray();
-            collectionPlans.IntersectWith(plans.Select(p=>p.Name));
-            foreach(var p in plans){
-                bool use=collectionPlans.Contains(p.Name);
-                DrawPlanIcons(p);
-                if(ImGui.Checkbox($"{p.Name} · {p.Quality}##plan{p.PlanId}{p.Name}",ref use)){
-                    if(use)collectionPlans.Add(p.Name);else collectionPlans.Remove(p.Name);
-                }
-                DrawRetrievalPresetContents(p);
-            }
-            if(plans.Length==0)ImGui.TextWrapped("Save a plan in Organizer first.");
+            var plans=DrawCollectionPlans();
             ImGui.TextWrapped("Send every matching tradable copy above Keep, regardless of plan quantity. Protected items and saved gear sets stay put.");
             SameLineIfFits(32);
             WorkshopInfoHint("Plans choose the items to collect. Overlapping items count once. Carriers skip empty donors.");
@@ -109,9 +162,11 @@ public sealed partial class Plugin
             ImGui.TextWrapped("When full, Alt delivers to Main. Main entrusts collected items using retainer assignments. Unassigned items stay in bags.");
             var review=ReviewCollection(main,alt);
             var chosen=review.Donors;
+            var result=review.Blocked.Length>0?review.Blocked:plans.Blocked.Length>0?plans.Blocked:"Ready";
             if(collectionReview==null || !ReferenceEquals(reportedParticipants,review) ||
-               collectionReview.Sources!=collectionSources || !collectionPlans.SetEquals(collectionReview.Plans))
-                collectionReview=CaptureCollectionCheck(main,alt,review,review.Blocked.Length>0?review.Blocked:"Ready");
+               collectionReview.Sources!=collectionSources || collectionReview.Result!=result ||
+               !plans.Labels.SequenceEqual(collectionReview.Plans))
+                collectionReview=CaptureCollectionCheck(main,alt,review,plans.Labels,result);
             reportedParticipants=review;
             if(review.Skipped.Length>0)
             {
@@ -133,16 +188,21 @@ public sealed partial class Plugin
                 ImGui.TextWrapped(deliverySupplyProtocol==0?"Checking Journal…":"Deploy Journal 7.11.341 or later and update Companion on both clients.");
                 return;
             }
-            if(collectionSources==0 || collectionPlans.Count==0)return;
+            if(collectionSources==0 || plans.Labels.Length==0 || plans.Blocked.Length>0)return;
             if(collectionAttempt?.Result is { Length:>0 } reasonText && reasonText!="Started" && reasonText!="Request sent")
                 ImGui.TextWrapped("Last collection · "+reasonText);
             string start=review.Skipped.Length>0 ? $"Start with {chosen.Length} ready donors" :
-                $"Start collection · {collectionPlans.Count} plans";
+                $"Start collection · {plans.Labels.Length} plans";
             if(ImGui.Button(start)){
-                collectionAttempt=CaptureCollectionCheck(main,alt,review,"Checking client");
+                collectionAttempt=CaptureCollectionCheck(main,alt,review,plans.Labels,"Checking client");
                 CheckRoundClient();
-                var rules=plans.Where(p=>collectionPlans.Contains(p.Name)).Select(p=>CollectionRule.Snapshot(p,OrganizeCategory)).ToArray();
-                if(rules.Length!=collectionPlans.Count || rules.Any(r=>r.Items.Length+r.Categories.Length==0))
+                // Snapshot already copies item and category rules. Detach the remaining
+                // protected IDs too, since the request body is serialized asynchronously.
+                var rules=plans.Resolved.Select(p=>{
+                    var rule=CollectionRule.Snapshot(p,OrganizeCategory);
+                    return rule with { Exclude=rule.Exclude.ToArray() };
+                }).ToArray();
+                if(rules.Length!=plans.Labels.Length || rules.Any(r=>r.Items.Length+r.Categories.Length==0))
                     throw new InvalidOperationException("Review duplicate or empty Organizer plans and their category filters.");
                 if(CurrentSharedCharacter()?.Id!=main.Id || main.ContentId!=Player.ContentId.ToString() ||
                    roundFingerprint!=main.GameAccountKey)

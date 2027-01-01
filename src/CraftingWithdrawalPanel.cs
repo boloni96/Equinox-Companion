@@ -36,7 +36,9 @@ public sealed partial class Plugin
                 retrievalMultiplier, retrievalIncludesSubcrafts, Mode: retrievalMode,
                 RecipeChoices: new(retrievalRecipeOverrides), Quality: retrievalQuality,
                 DestinationRetainer: retrievalSendTo, SendCategories: retrievalSendCategories.ToArray(),
-                Entrust: retrievalEntrust);
+                CategoryWithdrawQuantity: retrievalCategoryWithdraw, CategoryKeepQuantity: retrievalCategoryKeep,
+                FilterPlanCategories: retrievalFilterCategories, Entrust: retrievalEntrust);
+            linkedPrevious = linkedSelected;
             craftingWithdrawalPreviousEditing = retrievalEditingPreset;
         }
         SelectRetrievalPreset(CraftingWithdrawal.Create(itemId, SearchItemName(itemId), rawMaterials));
@@ -165,7 +167,8 @@ public sealed partial class Plugin
         ImGui.BeginDisabled(retrievalRun.Running||organizeRunning||chestRunning||retainerGilRunning);
         if (ImGui.SmallButton("Restore previous list"))
         {
-            SelectRetrievalPreset(craftingWithdrawalPrevious);
+            SelectRetrievalPreset(craftingWithdrawalPrevious, linkedPrevious);
+            linkedPrevious = null;
             retrievalEditingPreset = craftingWithdrawalPreviousEditing;
             craftingWithdrawalPrevious = null;
             craftingWithdrawalPreviousEditing = null;

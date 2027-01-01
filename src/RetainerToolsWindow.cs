@@ -49,6 +49,7 @@ public sealed partial class Plugin
     private static unsafe bool RetainerToolsContext(){var rm=RetainerManager.Instance();return SellerAddon("RetainerList")!=null||(rm!=null&&RetrieverActive(rm->LastSelectedRetainerId));}
     private void SaveRetrievalPreset()
     {
+        RequireEditablePlan();
         if(string.IsNullOrWhiteSpace(retrievalName))throw new ArgumentException("Name this plan first.");
         var at=config.RetrievalPresets.FindIndex(x=>x.Name==(retrievalEditingPreset??retrievalName));
         var p=new RetrievalPreset(retrievalName,RetainerRetrieval.Combine(retrievalItems),retrievalMultiplier,retrievalIncludesSubcrafts,ArtisanPreset:at>=0&&config.RetrievalPresets[at].ArtisanPreset,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality,DestinationRetainer:retrievalSendTo,SendCategories:retrievalSendCategories.ToArray(),CategoryWithdrawQuantity:retrievalCategoryWithdraw,CategoryKeepQuantity:retrievalCategoryKeep,FilterPlanCategories:retrievalFilterCategories,Entrust:retrievalEntrust,PlanId:at>=0?config.RetrievalPresets[at].PlanId:Guid.NewGuid().ToString("N"));
@@ -58,16 +59,28 @@ public sealed partial class Plugin
     }
     private void DrawRetrievalPlanSelector(bool compact=false)
     {
+        ShowLinkedPlanLists();
+        var title = linkedPending != null ? "Loading · " + (LinkedTarget?.Label ?? "shared plan")
+            : linkedSelected?.Label ?? (NoOrganizerPlan ? "No plan · all retainer items" : retrievalEditingPreset ?? retrievalName);
         ImGui.SetNextItemWidth(compact?200:220);
-        if(ImGui.BeginCombo(compact?"##ToolbarPlan":"Plan",NoOrganizerPlan?"No plan · all retainer items":retrievalEditingPreset??retrievalName)){
+        if(ImGui.BeginCombo(compact?"##ToolbarPlan":"Plan",title)){
             DrawSavedPlanSearch();
             if(string.IsNullOrWhiteSpace(planNameSearch)&&ImGui.Selectable("No plan · all retainer items",NoOrganizerPlan)&&!NoOrganizerPlan)RetrievalTry(()=>{if(retrievalEditingPreset!=null)SaveRetrievalPreset();ClearRetrievalList();InvalidateOrganizePreview();});
             var plans=MatchingSavedPlans();
             foreach(var plan in plans){DrawPlanIcons(plan);if(ImGui.Selectable(plan.Name,retrievalEditingPreset==plan.Name))OpenSavedPlan(plan,false);DrawRetrievalPresetContents(plan);}
-            if(plans.Length==0)ImGui.TextDisabled("No matching saved plans.");
+            var shared = DrawLinkedRows(planNameSearch, false);
+            if (libraryScope != "" && libraryError.Length > 0)
+            {
+                ImGui.TextWrapped(libraryError);
+                if (ImGui.SmallButton("Retry sync")) libraryRetry = libraryPoll = default;
+            }
+            else if (libraryScope != "" && libraryReceived == default) ImGui.TextDisabled("Checking Journal plans…");
+            else if (plans.Length == 0 && shared == 0) ImGui.TextDisabled("No matching saved plans.");
             ImGui.EndCombo();
         }
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("Choose No plan to organize all retainer items using movement filters, or select a saved plan to restrict eligible items. Choose Edit to add or remove items with Shift or Alt while hovering an inventory. HQ/NQ and crafting modes remain part of the plan.");
+        if (ImGui.IsItemHovered() && (linkedSelected != null || linkedPending != null))
+            ImGui.SetTooltip(title + "\nEdits saved on the original client sync automatically. Your transfer settings stay local.");
+        else if(ImGui.IsItemHovered())ImGui.SetTooltip("Choose No plan to organize all retainer items using movement filters, or select a saved plan to restrict eligible items. Choose Edit to add or remove items with Shift or Alt while hovering an inventory. HQ/NQ and crafting modes remain part of the plan.");
     }
     private unsafe void TickRetainerTools(DateTimeOffset now)
     {
@@ -89,7 +102,9 @@ public sealed partial class Plugin
         var busy=craftingWithdrawalPending||organizeRunning||retrievalRun.Running||chestRunning||retainerGilRunning;
         if(!config.EnableRetriever){DrawVentureBellButton(busy);return;}
         ImGui.BeginDisabled(busy);DrawRetrievalPlanSelector(true);ImGui.SameLine();
-        if(ImGui.SmallButton("Edit")){OpenRetriever();OpenPlanEditor();}
+        ImGui.BeginDisabled(linkedPending != null);
+        if(ImGui.SmallButton(linkedSelected == null ? "Edit" : "View")){OpenRetriever();OpenPlanEditor();}
+        ImGui.EndDisabled();
         MarketHelp("Search and edit the current plan in Equinox Organizer.");
         ImGui.EndDisabled();ImGui.SameLine();
         if(ImGui.SmallButton("...##RetainerOptions"))ImGui.OpenPopup("Retainer plan options");
@@ -97,8 +112,9 @@ public sealed partial class Plugin
         if(ImGui.SmallButton("×##HideRetainerTools")){retainerToolsWindow.IsOpen=false;retrievalPickItems=false;}
         MarketHelp("Hide this toolbar until the next summoning bell visit.");
         if(SellerAddon("RetainerList")!=null){ImGui.SameLine();DrawVentureBellButton(busy);}
+        DrawLinkedStatus();
         ImGui.BeginDisabled(VentureBusy);
-        ImGui.BeginDisabled(busy||retrievalCatalog==null);
+        ImGui.BeginDisabled(busy||retrievalCatalog==null||LinkedWaiting);
         if(ImGui.SmallButton("Withdraw")){if(retrievalEntrust!=null){retrievalEntrustWithdrawal=true;retrievalPreviewDirty=true;OpenRetriever();FinishPlanEditor();retrievalShowList=true;}else StartRetrieval(false);}MarketHelp("Withdraw the calculated materials below, respecting the plan's quality and bag subtraction settings.");ImGui.SameLine();
         if(ImGui.SmallButton("Entrust"))SendRetrievalList(false);MarketHelp("Entrust the calculated quantities from your bags to the plan's destination. Entrust categories, if selected, are additional.");ImGui.SameLine();
         if(ImGui.SmallButton("Gil"))StartRetainerGil();MarketHelp("Withdraw available gil from the open retainer, or all retainers from the retainer list. Checks your gil cap.");

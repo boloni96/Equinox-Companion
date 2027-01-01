@@ -18,6 +18,7 @@ public sealed partial class Plugin
     {
         if(craftingWithdrawalPrevious==null){
             craftingWithdrawalPrevious=new(retrievalName,retrievalItems.ToArray(),retrievalMultiplier,retrievalIncludesSubcrafts,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality,DestinationRetainer:retrievalSendTo,SendCategories:retrievalSendCategories.ToArray(),CategoryWithdrawQuantity:retrievalCategoryWithdraw,CategoryKeepQuantity:retrievalCategoryKeep,FilterPlanCategories:retrievalFilterCategories,Entrust:retrievalEntrust);
+            linkedPrevious=linkedSelected;
             craftingWithdrawalPreviousEditing=retrievalEditingPreset;
         }
         SelectRetrievalPreset(InventoryBrowseSelection.Plan(BrowseSelectedEntries(),entrust,retrievalQuality));

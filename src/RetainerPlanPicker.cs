@@ -21,6 +21,7 @@ public sealed partial class Plugin
     // nonzero return value may change the current view's temporary selection.
     private int RouteInventoryHover(uint item,int action)
     {
+        if (linkedPending != null || (linkedSelected != null && editingPlanItems)) return 0;
         var pick=organizerPlanRows.InventoryHover(editingPlanItems,retrievalItems,item,action);
         if(pick==PlanHoverAction.SelectInventory)return action;
         if(pick==PlanHoverAction.Ignore)return 0;
@@ -43,7 +44,7 @@ public sealed partial class Plugin
     private void PickOrganizerRow(uint item,string name,uint recipe=0)
     {
         if(!ImGui.IsItemHovered()||ImGui.GetIO().WantTextInput||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning)return;
-        if(duplicateExclusionsOpen)return;
+        if(duplicateExclusionsOpen||linkedSelected!=null||linkedPending!=null)return;
         var io=ImGui.GetIO();var exists=retrievalItems.Any(x=>x.ItemId==item);string message;
         if(io.KeyShift&&!io.KeyAlt&&!exists){AddRetrieval([new(item,name,retrievalQuantity,recipe)]);message="Added "+name;}
         else if(io.KeyAlt&&!io.KeyShift&&exists){RemovePlanItem(item);message="Removed "+name;}
@@ -52,6 +53,7 @@ public sealed partial class Plugin
     }
     private unsafe void DrawRetrievalPicker()
     {
+        if(linkedSelected != null || linkedPending != null){ImGui.TextDisabled("Shared plans update from their original client.");return;}
         if(TradeInventoryPickerOpen)ImGui.TextDisabled("Inventory shortcuts go to Gil & Item Trader");
         else if(retrieverWindow.IsOpen)ImGui.TextDisabled("Inventory shortcuts active · Shift add / Alt remove");
         else ImGui.Checkbox("Pick inventory items · Shift add / Alt remove",ref retrievalPickItems);

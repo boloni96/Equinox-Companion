@@ -27,6 +27,7 @@ public sealed partial class Plugin
 
     private void ResetPlanLibrary(string scope)
     {
+        ResetLinkedPlans(libraryScope != scope);
         libraryScope = scope;
         libraryShopping = null;
         libraryItems = [];
@@ -125,7 +126,7 @@ public sealed partial class Plugin
         libraryIndex = reply.Entries;
         libraryOwner = reply.Owner;
         libraryReceived = now;
-        libraryPoll = now.AddSeconds(15);
+        libraryPoll = now.AddSeconds(WatchingLinkedPlans(now) ? 8 : 15);
         libraryError = "";
         libraryCheckServer = false;
         if (request.Change is { } change && planPublisher is { } publisher)
@@ -135,6 +136,7 @@ public sealed partial class Plugin
             else publisher.Confirmed[slot] = reply.Entries.Single(e => e.Owner == reply.Owner && e.Slot == slot).Hash;
             SaveConfiguration();
         }
+        ReceiveLinkedPlans(request, reply);
         if (librarySelection is not { } selected) return;
         if (!libraryIndex.Any(e => PlanLibrary.Matches(selected,e)))
         {
@@ -160,6 +162,7 @@ public sealed partial class Plugin
     {
         var scope = config.SyncEnabled && shoppingScope != "local" ? shoppingScope : "";
         if (libraryScope != scope) ResetPlanLibrary(scope);
+        TickLinkedPlans();
         if (scope == "" || now < libraryRetry) return;
         var publisher = planPublisher;
         bool publishing = publisher?.Enabled == true;
@@ -181,7 +184,9 @@ public sealed partial class Plugin
             ReceiveLibrary(flight.Request,reply,now);
             return;
         }
-        if (!working && !LibraryVisible(now)) return;
+        // Prime only the metadata on pairing, so the ordinary pickers open populated.
+        var watching = WatchingLinkedPlans(now) || LibraryVisible(now);
+        if (!working && !watching && (libraryReceived != default || libraryError.Length > 0)) return;
         if (publishing && libraryBuild is { IsCompleted: true } build)
         {
             libraryBuild = null;
@@ -204,8 +209,9 @@ public sealed partial class Plugin
             libraryCheck = now.AddSeconds(10);
         }
         var read = LibraryVisible(now) ? libraryRequested : null;
+        if (!libraryCheckServer && watching) read ??= NextLinkedRead();
         LibraryChange? change = null;
-        bool refresh = libraryCheckServer || (LibraryVisible(now) && now >= libraryPoll);
+        bool refresh = libraryCheckServer || (watching && now >= libraryPoll);
         if (read == null && !refresh && working && (!publishing || libraryLocal != null && libraryBuild == null))
         {
             change = PlanLibrary.Next(publisher!, libraryLocal?.Sources ?? [], libraryLocal?.Retained ?? [],

@@ -14,7 +14,7 @@ public sealed partial class Plugin
     private void SaveNewRetrievalPlan(RetrievalPreset imported)
     {
         var current=new RetrievalPreset(retrievalName,retrievalItems.ToArray(),retrievalMultiplier,retrievalIncludesSubcrafts,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality,DestinationRetainer:retrievalSendTo,SendCategories:retrievalSendCategories.ToArray(),CategoryWithdrawQuantity:retrievalCategoryWithdraw,CategoryKeepQuantity:retrievalCategoryKeep,FilterPlanCategories:retrievalFilterCategories,Entrust:retrievalEntrust);
-        var updated=EntrustSelection.AddImportedPlan(config.RetrievalPresets,current,retrievalEditingPreset,imported);
+        var updated=EntrustSelection.AddImportedPlan(config.RetrievalPresets,linkedSelected == null ? current : new RetrievalPreset("",[]),retrievalEditingPreset,imported);
         config.RetrievalPresets=updated.ToList();SaveConfiguration();SelectRetrievalPreset(updated[^1]);
     }
 

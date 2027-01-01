@@ -3,6 +3,7 @@
    <Compile Include="../src/SharedWorkshopTemplate.cs" />
    <Compile Include="../src/OrganizerPlanTemplate.cs" />
    <Compile Include="../src/PlanLibrary.cs" />
+   <Compile Include="../src/LinkedPlanIndex.cs" />
  </ItemGroup>
  <ItemGroup>
    <Compile Include="../src/AutomationReconnectPolicy.cs" />

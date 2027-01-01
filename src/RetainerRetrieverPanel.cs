@@ -58,7 +58,7 @@ public sealed partial class Plugin
     private void DisposeRetriever(){StopWorkshop("Companion unloaded.");StopGearStorage("Companion unloaded.");StopArmoireOrganizer("Companion unloaded.");CancelCraftingWithdrawal("");Addons.UnregisterListener(ObserveRetainerBankInput);StopRetainerGil("Companion unloaded.");StopChest("Companion unloaded.");StopOrganize("Companion unloaded.");retrievalRun.Stop("Companion unloaded.");if(organizerCommand)Commands.RemoveHandler("/eqorganizer");if(retrieverCommand)Commands.RemoveHandler("/eqretrieve");}
     private void OpenRetriever(){if(!RequireOptionalTool("Equinox Organizer"))return;retrieverWindow.IsOpen=true;minimizedLaunchers.Remove("Equinox Organizer");retrievalRefreshPending=true;LoadRetrievalCatalog();retrievalArtisanRequested=retrievalArtisanTask!=null;}
     private void RetrievalTry(Action work){try{retrievalError="";work();}catch(RetrievalRecipeChoiceException e){retrievalRecipeChoice=e.ItemId;retrievalError=e.Message;}catch(Exception e){retrievalError=e.Message;}}
-    private void AddRetrieval(RetrievalEntry[] items){CancelCraftingWithdrawal("");retrievalItems=RetainerRetrieval.Combine(retrievalItems.Concat(items));foreach(var e in items)retrievalSelected.Add(e.ItemId);retrievalPreview=[];retrievalPreviewDirty=true;InvalidateOrganizePreview();if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}
+    private void AddRetrieval(RetrievalEntry[] items){RequireEditablePlan();CancelCraftingWithdrawal("");retrievalItems=RetainerRetrieval.Combine(retrievalItems.Concat(items));foreach(var e in items)retrievalSelected.Add(e.ItemId);retrievalPreview=[];retrievalPreviewDirty=true;InvalidateOrganizePreview();if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}
     private void PreviewRetrieval(bool selected=false,bool refreshStock=true,bool includeCategories=true)
     {
         using var timing=TimeStage("Organizer: build transfer preview");
@@ -156,8 +156,11 @@ public sealed partial class Plugin
             DrawCraftingWithdrawalRestore();
             ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);
             DrawRetrievalPlanSelector(true);ImGui.SameLine();
-            if(ImGui.SmallButton($"Edit plan · {retrievalItems.Length:N0}"))OpenPlanEditor();
-            MarketHelp("Search the whole plan. Shift-hover an inventory item to add it or Alt-hover to remove it. Saved plans update automatically.");
+            ImGui.BeginDisabled(linkedPending != null);
+            if(ImGui.SmallButton(linkedSelected != null ? $"View plan · {retrievalItems.Length:N0}" : $"Edit plan · {retrievalItems.Length:N0}"))OpenPlanEditor();
+            ImGui.EndDisabled();
+            if(linkedSelected != null) MarketHelp("Search this shared plan. Edit it on the original client, or use … to make an independent copy.");
+            else MarketHelp("Search the whole plan. Shift-hover an inventory item to add it or Alt-hover to remove it. Saved plans update automatically.");
             EnsureMyInventoryCharacter();
             ImGui.SameLine();if(ImGui.SmallButton($"Temporary · {myInventorySelected.Count}")){FinishPlanEditor();organizerSelectInventory=true;retrievalInventoryView=0;}
             MarketHelp("Finish editing and open your temporary bag selection. Use the Inventory tab to keep editing the plan.");
@@ -165,14 +168,25 @@ public sealed partial class Plugin
             MarketHelp("Rename, save or clear the current list; inventory picking and chat messages.");
             if(ImGui.BeginPopup("Organizer options")){
                 if(ImGui.Button("Paste garden supply list")){PasteGardenSupplies();ImGui.CloseCurrentPopup();}
-                ImGui.SetNextItemWidth(220);ImGui.InputText("Name",ref retrievalName,100);
-                if(ImGui.Button("Save preset"))RetrievalTry(SaveRetrievalPreset);
+                if (linkedSelected != null)
+                {
+                    ImGui.BeginDisabled(LinkedWaiting || LinkedBusy);
+                    if (ImGui.Button("Edit independent copy")) RetrievalTry(() => { CopyLinkedPlan(); ImGui.CloseCurrentPopup(); });
+                    MarketHelp("Creates a local plan with its own gear protection. Future edits to the original stay on the linked plan.");
+                    ImGui.EndDisabled();
+                }
+                else
+                {
+                    ImGui.SetNextItemWidth(220);ImGui.InputText("Name",ref retrievalName,100);
+                    if(ImGui.Button("Save preset"))RetrievalTry(SaveRetrievalPreset);
+                }
             if(ImGui.SmallButton("Clear list"))ClearRetrievalList();
             if(retrievalCleared!=null){ImGui.SameLine();if(ImGui.SmallButton("Undo clear")){RetrievalTry(()=>UndoRetrievalClear());}}
                 DrawRetrievalPicker();DrawStorageChatOption();ImGui.Separator();DrawInventoryReviewExport();ImGui.EndPopup();
             }
             ImGui.EndDisabled();
             DrawPlanHoverStatus();
+            DrawLinkedStatus();
         }
         using(TimeStage("Organizer: item picking"))TickRetrievalPicker();
         var errorBeforeTabs=retrievalError;
@@ -192,18 +206,23 @@ public sealed partial class Plugin
             }
             if(ImGui.BeginTabItem("Plans")){using var timing=TimeStage("Organizer: plans");
                 ImGui.SetNextItemWidth(220);ImGui.Combo("##PlansView",ref retrievalPlansView,"Add items to plan\0Saved lists / import / export\0");
-                SameLineIfFits(ButtonWidth("Shared lists…"));DrawPlanLibraryButton("plan");
+                SameLineIfFits(ButtonWidth("Sharing…"));DrawPlanLibraryButton("plan");
                 ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);
-                if(retrievalPlansView==0)DrawRetrievalSources();else DrawRetrievalPresets();
+                if (retrievalPlansView == 0 && (linkedSelected != null || linkedPending != null))
+                {
+                    ImGui.TextWrapped("Choose a local plan to add items, or make an independent copy from … above.");
+                    if (ImGui.SmallButton("Show saved lists")) retrievalPlansView = 1;
+                }
+                else if(retrievalPlansView==0)DrawRetrievalSources();else DrawRetrievalPresets();
                 ImGui.EndDisabled();ImGui.EndTabItem();
             }
-            if(ImGui.BeginTabItem("Transfer",retrievalShowList?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: transfer");retrievalShowList=false;ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);if(!DrawPlanEditor()){
+            if(ImGui.BeginTabItem("Transfer",retrievalShowList?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: transfer");retrievalShowList=false;ImGui.BeginDisabled(LinkedWaiting||gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);if(!DrawPlanEditor()){
                     if(ImGui.CollapsingHeader("Gear storage filters")){DrawGearCategoryPicker("Equipment slots",gearCategories,false);DrawGearSourcePicker();}
                     DrawRetrievalList();
                 }
                 ImGui.EndDisabled();ImGui.EndTabItem();
             }
-            if(ImGui.BeginTabItem("Crafting")){using var timing=TimeStage("Organizer: crafting");DrawCraftingPreparation();ImGui.EndTabItem();}
+            if(ImGui.BeginTabItem("Crafting")){using var timing=TimeStage("Organizer: crafting");ImGui.BeginDisabled(LinkedWaiting);DrawCraftingPreparation();ImGui.EndDisabled();ImGui.EndTabItem();}
             if(ImGui.BeginTabItem("GC requests",gcOpenRequests?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))
             {
                 gcOpenRequests=false;
@@ -211,7 +230,7 @@ public sealed partial class Plugin
                 try{DrawGcRequests();}finally{ImGui.EndTabItem();}
             }
             if(ImGui.BeginTabItem("FC workshop",focusPartWorkshop?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: fc workshop");focusPartWorkshop=false;DrawWorkshop();ImGui.EndTabItem();}
-            if(ImGui.BeginTabItem("Organize###Organize retainers")){using var timing=TimeStage("Organizer: organize");if(!organizerTabWasVisible)RefreshOrganizePreview();organizerTabWasVisible=true;DrawRetainerOrganizer();ImGui.EndTabItem();}else organizerTabWasVisible=false;
+            if(ImGui.BeginTabItem("Organize###Organize retainers")){using var timing=TimeStage("Organizer: organize");if(!organizerTabWasVisible)RefreshOrganizePreview();organizerTabWasVisible=true;ImGui.BeginDisabled(LinkedWaiting&&!organizeRunning);DrawRetainerOrganizer();ImGui.EndDisabled();ImGui.EndTabItem();}else organizerTabWasVisible=false;
             if(ImGui.BeginTabItem("Armoire",organizerOpenArmoire?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: armoire");organizerOpenArmoire=false;DrawArmoireOrganizer();ImGui.EndTabItem();}
             if(ImGui.BeginTabItem("FC chest",organizerOpenChest?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None)){using var timing=TimeStage("Organizer: fc chest");organizerOpenChest=false;DrawRetrievalChest();ImGui.EndTabItem();}
             ImGui.EndTabBar();}
@@ -250,7 +269,7 @@ public sealed partial class Plugin
         ImGui.SetNextItemWidth(Math.Max(170,ImGui.GetContentRegionAvail().X-130));if(ImGui.Combo("##RetrievalMode",ref mode,"Recipe ingredients / workshop turn-ins\0All raw ingredients (expand subcrafts)\0Listed items themselves\0Workshop turn-ins / other items as listed\0")){retrievalMode=modes[mode];retrievalPreview=[];retrievalPreviewDirty=true;}
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Recipe ingredients: gear → its direct recipe materials; workshop parts → all phase turn-ins. All raw ingredients: expand subcrafts as well. Listed items themselves: withdraw exactly what you entered, e.g. 600 finished ingots. Non-craftable items remain listed; no ingredients are invented.");
         ImGui.SameLine();ImGui.SetNextItemWidth(90);if(ImGui.InputInt("×",ref retrievalMultiplier)){retrievalMultiplier=Math.Clamp(retrievalMultiplier,1,RetainerRetrieval.MaxQuantity);retrievalPreview=[];retrievalPreviewDirty=true;}
-        ImGui.EndDisabled();}else{ImGui.SetNextItemWidth(90);ImGui.InputInt("Quantity each",ref retrievalQuantity);retrievalQuantity=Math.Clamp(retrievalQuantity,1,RetainerRetrieval.MaxQuantity);ImGui.SameLine();if(ImGui.SmallButton("Apply to all")){var allowed=FilteredPlanItems().Select(e=>e.ItemId).ToHashSet();retrievalItems=retrievalItems.Select(x=>allowed.Contains(x.ItemId)?x with{Quantity=retrievalQuantity}:x).ToArray();retrievalPreviewDirty=true;}MarketHelp("Set withdrawal quantities for the listed items. Keep amounts are unchanged. Individual quantities can be edited below.");}
+        ImGui.EndDisabled();}else{ImGui.SetNextItemWidth(90);ImGui.InputInt("Quantity each",ref retrievalQuantity);retrievalQuantity=Math.Clamp(retrievalQuantity,1,RetainerRetrieval.MaxQuantity);ImGui.SameLine();if(linkedSelected == null && ImGui.SmallButton("Apply to all")){var allowed=FilteredPlanItems().Select(e=>e.ItemId).ToHashSet();retrievalItems=retrievalItems.Select(x=>allowed.Contains(x.ItemId)?x with{Quantity=retrievalQuantity}:x).ToArray();retrievalPreviewDirty=true;}MarketHelp("Set withdrawal quantities for the listed items. Keep amounts are unchanged. Individual quantities can be edited below.");}
         var quality=(int)retrievalQuality;ImGui.SetNextItemWidth(145);if(ImGui.Combo("##TransferQuality",ref quality,"Any quality (NQ + HQ)\0NQ only\0HQ only\0")){retrievalQuality=(RetrievalQuality)quality;retrievalPreviewDirty=true;}
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Filters bag counts, recorded retainer stock and actual withdrawals. HQ only never substitutes NQ, including items such as crystals that have no HQ version.");
         if(ImGui.GetContentRegionAvail().X>370)ImGui.SameLine();DrawWithdrawTradableOption();
@@ -316,8 +335,8 @@ public sealed partial class Plugin
             var editHeight=Math.Max(ImGui.GetFrameHeight(),ImGui.GetTextLineHeight()+4)+ImGui.GetStyle().CellPadding.Y*2;
             var editClip=ImGui.ImGuiListClipper();editClip.Begin(editRows.Length,editHeight);
             while(editClip.Step())for(var i=editClip.DisplayStart;i<editClip.DisplayEnd;++i){
-                var e=editRows[i];ImGui.PushID((int)e.ItemId);ImGui.TableNextRow(ImGuiTableRowFlags.None,editHeight);ImGui.TableNextColumn();var selected=retrievalSelected.Contains(e.ItemId);if(ImGui.Checkbox("##Selected",ref selected)){if(selected)retrievalSelected.Add(e.ItemId);else retrievalSelected.Remove(e.ItemId);if(retrievalPreviewSelected)retrievalPreviewDirty=true;}ImGui.SameLine();DrawOrganizerItemName(e.ItemId,e.Name,retrievalQuality==RetrievalQuality.HqOnly);ImGui.TableNextColumn();var q=e.Quantity;ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);if(ImGui.InputInt("##Qty",ref q)){retrievalItems=retrievalItems.Select(x=>x.ItemId==e.ItemId?x with{Quantity=Math.Clamp(q,1,RetainerRetrieval.MaxQuantity)}:x).ToArray();retrievalPreview=[];retrievalPreviewDirty=true;}
-                ImGui.TableNextColumn();if(retrievalCatalog!.Recipes.TryGetValue(e.ItemId,out var choices)&&ImGui.BeginCombo("##Recipe",e.RecipeId>0?e.RecipeId.ToString():"Auto")){foreach(var choice in choices)if(ImGui.Selectable(choice.Job+" · "+choice.Id+" · yield "+choice.Yield,e.RecipeId==choice.Id)){retrievalRecipeOverrides[e.ItemId]=choice.Id;retrievalItems=retrievalItems.Select(x=>x.ItemId==e.ItemId?x with{RecipeId=choice.Id}:x).ToArray();retrievalPreviewDirty=true;}ImGui.EndCombo();}else if(!retrievalCatalog.Recipes.ContainsKey(e.ItemId)){ImGui.TextDisabled("—");MarketHelp("No crafting recipe; transferred as listed.");}ImGui.TableNextColumn();if(ImGui.SmallButton("Remove"))RemovePlanItem(e.ItemId);ImGui.PopID();}
+                var e=editRows[i];ImGui.PushID((int)e.ItemId);ImGui.TableNextRow(ImGuiTableRowFlags.None,editHeight);ImGui.TableNextColumn();var selected=retrievalSelected.Contains(e.ItemId);if(ImGui.Checkbox("##Selected",ref selected)){if(selected)retrievalSelected.Add(e.ItemId);else retrievalSelected.Remove(e.ItemId);if(retrievalPreviewSelected)retrievalPreviewDirty=true;}ImGui.SameLine();DrawOrganizerItemName(e.ItemId,e.Name,retrievalQuality==RetrievalQuality.HqOnly);ImGui.TableNextColumn();ImGui.BeginDisabled(linkedSelected != null);var q=e.Quantity;ImGui.SetNextItemWidth(ImGui.GetFontSize()*7);if(ImGui.InputInt("##Qty",ref q)){retrievalItems=retrievalItems.Select(x=>x.ItemId==e.ItemId?x with{Quantity=Math.Clamp(q,1,RetainerRetrieval.MaxQuantity)}:x).ToArray();retrievalPreview=[];retrievalPreviewDirty=true;}
+                ImGui.TableNextColumn();if(retrievalCatalog!.Recipes.TryGetValue(e.ItemId,out var choices)&&ImGui.BeginCombo("##Recipe",e.RecipeId>0?e.RecipeId.ToString():"Auto")){foreach(var choice in choices)if(ImGui.Selectable(choice.Job+" · "+choice.Id+" · yield "+choice.Yield,e.RecipeId==choice.Id)){retrievalRecipeOverrides[e.ItemId]=choice.Id;retrievalItems=retrievalItems.Select(x=>x.ItemId==e.ItemId?x with{RecipeId=choice.Id}:x).ToArray();retrievalPreviewDirty=true;}ImGui.EndCombo();}else if(!retrievalCatalog.Recipes.ContainsKey(e.ItemId)){ImGui.TextDisabled("—");MarketHelp("No crafting recipe; transferred as listed.");}ImGui.TableNextColumn();if(ImGui.SmallButton("Remove"))RemovePlanItem(e.ItemId);ImGui.EndDisabled();ImGui.PopID();}
             editClip.End();editClip.Destroy();ImGui.EndTable();}
         ImGui.EndChild();
     }
@@ -327,14 +346,19 @@ public sealed partial class Plugin
         for(int i=0;i<Math.Min(3,plan.Items.Length);i++)
             DrawItemRowIcon(plan.Items[i].ItemId,plan.Quality==RetrievalQuality.HqOnly,compact:true);
     }
-    private void SelectRetrievalPreset(RetrievalPreset p)
+    private void SelectRetrievalPreset(RetrievalPreset p) => SelectRetrievalPreset(p, null);
+
+    private void SelectRetrievalPreset(RetrievalPreset p, LinkedPlanSelection? link)
     {
         ResetPlanEditor();
+        linkedPending = null;
+        linkedSelected = link;
+        retrievalExportSteps = [];
         retrievalTransferAll=false;retrievalFilterCategories=p.FilterPlanCategories??(p.SendCategories?.Length>0);InvalidateOrganizePreview();
         retrievalCategoryWithdraw=Math.Clamp(p.CategoryWithdrawQuantity,1,RetainerRetrieval.MaxQuantity);retrievalCategoryKeep=Math.Clamp(p.CategoryKeepQuantity,0,RetainerRetrieval.MaxQuantity);
         CancelCraftingWithdrawal("");
-        retrievalEditingPreset=config.RetrievalPresets.Any(x=>x.Name==p.Name)?p.Name:null;
-        retrievalEntrustWithdrawal=false;retrievalEntrust=p.Entrust is {} entrust?entrust with{Keep=new(entrust.Keep)}:null;retrievalItems=p.Items.ToArray();retrievalSelected.Clear();foreach(var e in retrievalItems)retrievalSelected.Add(e.ItemId);
+        retrievalEditingPreset=link == null && config.RetrievalPresets.Any(x=>x.Name==p.Name)?p.Name:null;
+        retrievalEntrustWithdrawal=false;retrievalEntrust=p.Entrust is {} entrust?new(new(entrust.Keep),new(entrust.CategoryKeep),[..entrust.Protected]):null;retrievalItems=p.Items.ToArray();retrievalSelected.Clear();foreach(var e in retrievalItems)retrievalSelected.Add(e.ItemId);
         retrievalRecipeOverrides.Clear();foreach(var pair in p.RecipeChoices??[])retrievalRecipeOverrides[pair.Key]=pair.Value;retrievalRecipeChoice=0;retrievalMode=p.Mode;retrievalQuality=p.Quality;retrievalPreviewSelected=false;retrievalPlan=[];retrievalCraftSteps=[];retrievalPickItems=false;retrievalPickLast=0;retrievalName=p.Name;retrievalSendTo=p.DestinationRetainer;retrievalSendCategories.Clear();foreach(var category in p.SendCategories??[])retrievalSendCategories.Add(category);retrievalMultiplier=p.Multiplier;retrievalIncludesSubcrafts=p.IncludesSubcrafts;retrievalPreview=[];retrievalPreviewDirty=true;retrievalShowList=true;
     }
     private void DrawRetrievalPresetContents(RetrievalPreset p)
@@ -348,6 +372,7 @@ public sealed partial class Plugin
     private bool retrievalFilteredClearSaved;
     private void ClearFilteredRetrievalSources()
     {
+        RequireEditablePlan();
         var ids=(retrievalSource switch {
             2=>retrievalSearchWorkshop.SelectMany(p=>p.Items).Select(e=>e.ItemId),
             1=>retrievalSearchRecipes.Select(e=>e.ItemId),
@@ -355,6 +380,7 @@ public sealed partial class Plugin
         }).ToHashSet();
         if(!retrievalItems.Any(e=>ids.Contains(e.ItemId)))return;
         retrievalCleared=new(retrievalName,retrievalItems.ToArray(),retrievalMultiplier,retrievalIncludesSubcrafts,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality,DestinationRetainer:retrievalSendTo,SendCategories:retrievalSendCategories.ToArray(),CategoryWithdrawQuantity:retrievalCategoryWithdraw,CategoryKeepQuantity:retrievalCategoryKeep,FilterPlanCategories:retrievalFilterCategories,Entrust:retrievalEntrust);
+        linkedCleared=null;
         retrievalFilteredClearSaved=retrievalEditingPreset!=null;
         retrievalItems=retrievalItems.Where(e=>!ids.Contains(e.ItemId)).ToArray();retrievalSelected.ExceptWith(ids);
         foreach(var id in ids)retrievalRecipeOverrides.Remove(id);
@@ -364,12 +390,15 @@ public sealed partial class Plugin
     private void UndoRetrievalClear(bool sources=false)
     {
         if(retrievalCleared==null)return;var save=retrievalFilteredClearSaved;
-        SelectRetrievalPreset(retrievalCleared);if(save)SaveRetrievalPreset();
+        SelectRetrievalPreset(retrievalCleared,linkedCleared);linkedCleared=null;if(save)SaveRetrievalPreset();
         retrievalCleared=null;retrievalFilteredClearSaved=false;if(sources)retrievalShowList=false;
     }
     private void ClearRetrievalList()
     {
         ResetPlanEditor();
+        linkedCleared = linkedSelected;
+        linkedSelected = null;
+        linkedPending = null;
         retrievalFilteredClearSaved=false;
         retrievalTransferAll=false;retrievalCleared=new(retrievalName,retrievalItems.ToArray(),retrievalMultiplier,retrievalIncludesSubcrafts,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality,DestinationRetainer:retrievalSendTo,SendCategories:retrievalSendCategories.ToArray(),CategoryWithdrawQuantity:retrievalCategoryWithdraw,CategoryKeepQuantity:retrievalCategoryKeep,FilterPlanCategories:retrievalFilterCategories,Entrust:retrievalEntrust);retrievalPickItems=false;retrievalPickLast=0;retrievalItems=[];retrievalPreviewSelected=false;retrievalSelected.Clear();retrievalPlan=[];retrievalPreview=[];retrievalCraftSteps=[];retrievalExportSteps=[];retrievalRecipeChoice=0;retrievalRecipeOverrides.Clear();retrievalError="";retrievalPreviewDirty=true;retrievalName="New list";retrievalEditingPreset=null;retrievalMultiplier=1;retrievalIncludesSubcrafts=false;retrievalMode=RetrievalMode.DirectIngredients;retrievalQuality=RetrievalQuality.Any;retrievalSendTo=0;retrievalSendCategories.Clear();retrievalFilterCategories=false;retrievalCategoryWithdraw=1;retrievalCategoryKeep=0;retrievalEntrust=null;retrievalEntrustWithdrawal=false;
         InvalidateOrganizePreview();
@@ -447,7 +476,11 @@ public sealed partial class Plugin
                 }ImGui.SameLine();
                 DrawPlanIcons(p);ImGui.TextUnformatted(p.Name);DrawRetrievalPresetContents(p);ImGui.PopID();
             }
-            if(config.RetrievalPresets.Count==0)ImGui.TextDisabled("No saved plans yet.");ImGui.EndChild();ImGui.EndTabItem();
+            var linked = DrawLinkedRows(retrievalListSearch, true);
+            if (libraryError.Length != 0) ImGui.TextWrapped(libraryError);
+            else if (config.RetrievalPresets.Count == 0 && linked == 0)
+                ImGui.TextDisabled(libraryScope != "" && libraryReceived == default ? "Checking Journal plans…" : "No matching saved plans.");
+            ImGui.EndChild();ImGui.EndTabItem();
         }
         if(ImGui.BeginTabItem("Artisan")){
             if(!retrievalArtisanRequested)LoadRetrievalArtisan();

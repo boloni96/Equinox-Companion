@@ -32,7 +32,13 @@ public sealed partial class Plugin
     private void WithdrawPreparation(RetrievalEntry[] entries,RetrievalQuality quality=RetrievalQuality.Any,bool absoluteTargets=false)
     {
         if(entries.Length==0)return;
-        preparationRestore??=new(retrievalName,retrievalItems.ToArray(),retrievalMultiplier,retrievalIncludesSubcrafts,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality);
+        if (preparationRestore == null) linkedPreparation = linkedSelected;
+        linkedSelected = null;
+        linkedPending = null;
+        preparationRestore??=new(retrievalName,retrievalItems.ToArray(),retrievalMultiplier,retrievalIncludesSubcrafts,Mode:retrievalMode,RecipeChoices:new(retrievalRecipeOverrides),Quality:retrievalQuality,
+            DestinationRetainer:retrievalSendTo, SendCategories:retrievalSendCategories.ToArray(),
+            CategoryWithdrawQuantity:retrievalCategoryWithdraw, CategoryKeepQuantity:retrievalCategoryKeep,
+            FilterPlanCategories:retrievalFilterCategories, Entrust:retrievalEntrust);
         // Work as a temporary list. Saved presets remain unchanged.
         ResetPlanEditor();
         retrievalEditingPreset=null;retrievalEntrust=null;retrievalEntrustWithdrawal=false;
@@ -43,7 +49,7 @@ public sealed partial class Plugin
     }
     private void DrawCraftingPreparation()
     {
-        if(preparationRestore!=null&&!retrievalRun.Running&&!craftingWithdrawalPending&&ImGui.Button("Restore crafting source list")){SelectRetrievalPreset(preparationRestore);preparationRestore=null;craftingPreparationKey="";}
+        if(preparationRestore!=null&&!retrievalRun.Running&&!craftingWithdrawalPending&&ImGui.Button("Restore crafting source list")){SelectRetrievalPreset(preparationRestore,linkedPreparation);linkedPreparation=null;preparationRestore=null;craftingPreparationKey="";}
         if(retrievalItems.Length==0)ImGui.TextWrapped("Choose a saved list above or add crafting-log items in Plans.");
         var key=Player.ContentId+"|"+retrievalMultiplier+"|"+string.Join(';',retrievalItems.Select(e=>$"{e.ItemId}:{e.Quantity}:{e.RecipeId}"));
         if(key!=craftingPreparationKey){craftingPreparationKey=key;RefreshPreparation();}
