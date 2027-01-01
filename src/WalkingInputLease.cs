@@ -16,6 +16,11 @@ internal sealed class WalkingInputLease
         if(!moving)requestedSince=default;
         else if(requestedSince==default)requestedSince=readyAt;
     }
+    internal void ArmRetreat(DateTimeOffset readyAt)
+    {
+        Arm(readyAt);
+        Until=readyAt.AddMilliseconds(75);
+    }
     public void Revoke(){Until=requestedSince=default;}
     public bool Stalled(DateTimeOffset now,DateTimeOffset progressAt,bool delivered)=>
         requestedSince!=default && now-(progressAt>requestedSince?progressAt:requestedSince)>

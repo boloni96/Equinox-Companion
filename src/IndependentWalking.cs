@@ -272,6 +272,7 @@ public sealed partial class Plugin
         if(independentSearch!=null||independentPath!=null||independentEntranceForward!=null)
             RecordTravelPrompt("Navigation ended",new{run=independentNavigationRun,reason,planning=independentSearch?.DiagnosticSnapshot()??independentLastSearchDiagnostic,goal=FollowTravelPosition.From(independentGoal),independentInputReads,independentInputOverrides,independentExpiredReads,independentInactiveReads,independentNativeGateRejects,independentNativeManualReads,independentReplans,independentPlanningSeconds,independentWalkStatus,controlMode=independentLegacyMode?"Legacy":"Standard",axes=new{x=independentAxes.X,y=independentAxes.Y},independentHeading,independentFacingOnly});
         if(independentSearch!=null||independentPath!=null||independentEntranceForward!=null)TraceKeyboundRun(independentNavigationRun,"navigation-stopped",reason,"companion-navigation",false);
+        walkingTrail.Reset();retreatLeavingContact=false;
         independentBacktracking=false;independentInteractionTarget=0;independentEntranceForward=null;independentGroundReadiness.Reset();independentSupportPaused=false;independentFacingAt=default;independentFacingOnly=false;
         StopIndependentFlight();
         ClearCrossing();
@@ -380,6 +381,7 @@ public sealed partial class Plugin
         independentForwardReads=independentExpiredReads=independentInactiveReads=0;independentNativeGateRejects=independentNativeManualReads=independentNativeExceptions=0;
         independentInputBlock=independentLastWalkFailure="";independentPositionChanged=false;independentLastRoutePoints=independentLastExpanded=0;independentPlanningSeconds=0;independentLease.Revoke();
         TraceKeyboundRun(independentNavigationRun,"navigation-started",$"Destination {destination}; range {range}",independentQuestId!=0?"quest:"+independentQuestRun:"event",false);
+        walkingTrail.Reset();retreatLeavingContact=false;progressInputCount=0;
         independentBacktracking=false;independentFullRoute=false;independentRetreats.Clear();independentBlockedTargets.Clear();independentBlockedTargets.AddRange(independentRecentBlocks.Get(Client.TerritoryType,Player.CurrentWorld.RowId,now));independentRecovery.Reset();independentWalkedPoints.Clear();independentWalkedPoints.Add(self.Position);independentPhaseTimer.Begin(now);
         if(FlameCounterApproach.AvoidEdge(Client.TerritoryType,interactionTarget?.BaseId??0,self.Position,destination))
         {
@@ -578,7 +580,10 @@ public sealed partial class Plugin
             if(independentUserPaused||independentInputPaused){
                 independentUserPaused=false;independentInputPaused=false;
                 if(Objects.LocalPlayer is {} moved&&Vector3.Distance(moved.Position,independentPrevious)>.5f){
-                    independentBacktracking=false;
+                    independentBacktracking=retreatLeavingContact=independentSupportPaused=false;
+                    walkingTrail.Reset();progressInputCount=independentInputOverrides;
+                    independentGroundReadiness.Reset();independentRetryAt=default;
+                    independentWalkedPoints.Clear();independentWalkedPoints.Add(moved.Position);
                     independentPath=independentPendingPath=null;independentWaypoint=0;independentCheckedWaypoint=-1;
                     independentLastProgress=independentPrevious=moved.Position;independentReplans=0;
                     independentProgressAt=independentPlanningSince=independentSince=now;independentPhaseTimer.Begin(now);
@@ -621,8 +626,9 @@ public sealed partial class Plugin
                         position=FollowTravelPosition.From(player.Position)});
                 }
                 independentRetryAt = default;
-                independentBacktracking = false;
-                independentRetreats.Clear();
+                independentBacktracking=retreatLeavingContact=false;
+                // A timed retry is still the same leg. Keep the attempted locations.
+                walkingTrail.Reset();progressInputCount=independentInputOverrides;
                 independentRecovery.Reset();
                 independentWalkedPoints.Clear();
                 independentWalkedPoints.Add(player.Position);
@@ -685,6 +691,11 @@ public sealed partial class Plugin
                 independentMoving=true;independentLease.Arm(DateTimeOffset.UtcNow);independentPulseUntil=independentLease.Until;renewed=true;
                 independentWalkStatus="Walking forward into the plot · watching actual progress";return;
             }
+            if(independentBacktracking)
+            {
+                renewed=TickTrailRetreat(self.Position,now);
+                return;
+            }
             // A transient stair/landing support miss must not poison route memory
             // or immediately start a search whose origin is known to be unreadable.
             if(!independentCollision.Ground(self.Position,out _)){
@@ -696,8 +707,10 @@ public sealed partial class Plugin
                 if(!independentGroundReadiness.MayWait(self.Position,independentTerritory,independentCharacter,now,2)){
                     // An unreadable point under the actor is not proof that
                     // the recorded road is broken. Keep recordings intact.
+                    var cause=independentCollision.GroundFailure;
+                    if(TryTrailRetreat(self.Position,self.Position,now,"lost footing",contact:true))return;
                     independentRecentBlocks.Add(independentTerritory,Player.CurrentWorld.RowId,self.Position,now);
-                    throw new WalkingRouteException("Ground support remained unavailable for 2 seconds: "+independentCollision.GroundFailure);
+                    throw new WalkingRouteException("Ground support remained unavailable for 2 seconds: "+cause);
                 }
                 independentWalkStatus="Rechecking ground support · movement paused";return;
             }
@@ -706,6 +719,8 @@ public sealed partial class Plugin
                 if(independentSearch?.Error=="No walkable ground beneath the character.")independentSearch=CreateIndependentSearch(self.Position,independentGoal,independentRange);
                 RecordTravelPrompt("Navigation support restored",new{run=independentNavigationRun,position=FollowTravelPosition.From(self.Position)});
             }
+            if(OrdinaryGroundLeg)walkingTrail.Observe(self.Position);
+            else walkingTrail.Reset();
             if (independentSearch != null && independentPath == null && shortTargetCandidate < ShortTargetApproach.CandidateCount)
             {
                 var route = ShortTargetApproach.Find(independentCollision,self.Position,independentGoal,
@@ -768,18 +783,6 @@ public sealed partial class Plugin
                 independentLastProgress=self.Position;independentProgressAt=DateTimeOffset.UtcNow;
                 }
             }
-            if(independentBacktracking){
-                if(independentPath!=null&&Vector3.Distance(self.Position,independentPath[^1])<=.45f){
-                    independentMoving=false;independentLease.Revoke();independentForwardHook?.Disable();independentBacktracking=false;
-                    independentPath=null;independentWalkedPoints.Clear();independentWalkedPoints.Add(self.Position);independentPlanningSince=now;independentPhaseTimer.SetPlanning(true,now);
-                    independentSearch=CreateIndependentSearch(self.Position,independentGoal,independentRange);
-                    RecordTravelPrompt("Navigation backtrack complete",new{run=independentNavigationRun,position=FollowTravelPosition.From(self.Position)});
-                    if ((independentInteractionRegion || independentObjectRangeArrival) && Vector3.DistanceSquared(self.Position,independentGoal)<=16*16)
-                        shortTargetCandidate=0;
-                    independentWalkStatus="Back on the travelled path · finding an alternative";return;
-                }
-                if(now>independentBacktrackUntil)throw new WalkingRouteException("Could not back away from the obstruction within 6 seconds; movement stopped.");
-            }
             if(nativeHousingTrip is {Stage:10,ShardOnly:0,Approach:{} approach} housing && approach==independentGoal &&
                 VisiblePlotApproach(self.Position,housing.Geometry.Result.Placards[housing.Plot-1],4.5f)){
                 StopIndependentWalk("Plot entrance in reach · waiting for housing confirmation");return;
@@ -827,7 +830,8 @@ public sealed partial class Plugin
             Vector3 target;
             using(TimeStage("Navigation: steering"))target=WalkingSteering.PursuitTarget(self.Position,independentPath,independentWaypoint,IndependentClearConnector,IndependentTraversableConnector);
             if(Vector3.Distance(self.Position,independentLastProgress)>.3f){independentPhaseTimer.Progress(now);independentProgressAt=now;independentLastProgress=self.Position;independentPositionChanged=true;
-                if(!independentBacktracking&&(independentWalkedPoints.Count==0||Vector3.Distance(independentWalkedPoints[^1],self.Position)>=.75f)){
+                progressInputCount=independentInputOverrides;
+                if(independentWalkedPoints.Count==0||Vector3.Distance(independentWalkedPoints[^1],self.Position)>=.75f){
                     independentWalkedPoints.Add(self.Position);
                     if(WalkingSteering.RepeatedPass(independentWalkedPoints)){
                         if(independentFullRoute)throw new WalkingRouteException("Repeated the same stretch on the replacement route; movement stopped.");
@@ -846,21 +850,25 @@ public sealed partial class Plugin
             if(checkCollision){
                 independentCollisionAt=now.AddMilliseconds(150);independentCheckedWaypoint=independentWaypoint;
             }
-            var stalled=independentLease.Stalled(now,independentProgressAt,independentInputOverrides>0);
+            bool delivered=independentInputOverrides>progressInputCount;
+            var stalled=independentLease.Stalled(now,independentProgressAt,delivered);
             var noConnector=Vector3.DistanceSquared(self.Position,target)<.0001f;
             if(noConnector||stalled||!AvoidStalledTargets.ClearOfBlocked(self.Position,target,independentBlockedTargets)||checkCollision&&!independentCollision.Traverse(self.Position,target)){
                 independentMoving=false;independentForwardHook?.Disable();
                 if(crossingApproach!=null && independentPath==crossingApproach)
                     throw new CrossingBlocked("The checked route to the ledge is obstructed");
-                if(independentInputOverrides==0 && stalled)throw new InvalidOperationException($"Movement not delivered · ground reads {independentForwardReads}, game blocked {independentNativeGateRejects}, other input {independentNativeManualReads}, expired {independentExpiredReads}. {independentInputBlock}");
-                if(independentBacktracking)throw new WalkingRouteException("The checked backtrack became blocked; movement stopped.");
+                if(!delivered && stalled)throw new InvalidOperationException($"Movement not delivered · ground reads {independentForwardReads}, game blocked {independentNativeGateRejects}, other input {independentNativeManualReads}, expired {independentExpiredReads}. {independentInputBlock}");
                 if(independentDirectOnly){
                     if(RecoverBlockedEstateEntry("Short path obstructed"))return;
                     throw new InvalidOperationException("The short plot-entry step became blocked; stopped without circling the plot.");
                 }
+                var blockedAt=noConnector?WalkingSteering.BoundedTarget(self.Position,independentPath[independentWaypoint]):stalled?Vector3.Lerp(self.Position,target,MathF.Min(1,.6f/MathF.Max(.01f,Vector3.Distance(self.Position,target)))):independentCollision.LastBlockedAt??target;
+                // Test the observed trail before cutting route memory, retrying
+                // another manual opening or discarding the current walk.
+                if(TryTrailRetreat(self.Position,blockedAt,now,
+                    stalled?"movement stalled":noConnector?"no forward step":"obstruction"))return;
                 independentReplans++;
                 if(!independentRecovery.Try(self.Position))throw new WalkingRouteException("Route remained blocked after four replans without sufficient progress; stopped.");
-                var blockedAt=noConnector?WalkingSteering.BoundedTarget(self.Position,independentPath[independentWaypoint]):stalled?Vector3.Lerp(self.Position,target,MathF.Min(1,.6f/MathF.Max(.01f,Vector3.Distance(self.Position,target)))):independentCollision.LastBlockedAt??target;
                 ForgetIndependentRoute(blockedAt);independentPendingPath=null;independentBlockedTargets.Add(blockedAt);
                 if(stalled || OnRecordedLeg)independentRecentBlocks.Add(Client.TerritoryType,Player.CurrentWorld.RowId,blockedAt,now);
                 RecordNavigationObstruction(self.Position,target,blockedAt,stalled);independentPhaseTimer.SetPlanning(true,now);independentPlanningSince=now;
@@ -871,19 +879,6 @@ public sealed partial class Plugin
                 bool blockedApproach=noConnector && (independentInteractionRegion || independentObjectRangeArrival) &&
                     Vector3.DistanceSquared(self.Position,independentGoal)<=16*16;
                 if(blockedApproach)shortTargetCandidate=0;
-                if((blockedApproach || stalled && independentReplans>1) && !independentRetreats.Any(p=>Vector3.DistanceSquared(p,self.Position)<=36)){
-                    // A checked edge can fail before any movement input stalls. Prefer the actual trail
-                    // out of a tight corner, with physical clearance checked in the reverse direction.
-                    var retreat=WalkingBacktrack.Build(self.Position,independentWalkedPoints,IndependentTraversableConnector);
-                    if(retreat.Length>1){
-                        independentRetreats.Add(self.Position);
-                        independentSearch=null;independentPath=retreat;independentWaypoint=1;independentCheckedWaypoint=-1;
-                        independentBacktracking=true;independentBacktrackUntil=now.AddSeconds(6);independentHeading=null;
-                        independentLastProgress=self.Position;independentProgressAt=now;independentPhaseTimer.SetPlanning(false,now);
-                        RecordTravelPrompt("Navigation backtrack started",new{run=independentNavigationRun,points=retreat.Select(FollowTravelPosition.From).ToArray()});
-                        independentWalkStatus="Backing away along the checked travelled path";return;
-                    }
-                }
                 independentWalkStatus="Path changed or blocked · finding another route";return;
             }
             var cameras=CameraManager.Instance();

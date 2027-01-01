@@ -144,6 +144,19 @@ internal sealed class GameWalkingCollision:IWalkingCollision
         if(hit.Point.Y-near.Y>.65f||near.Y-hit.Point.Y>.7f){GroundFailure=$"Support height rejected: {hit.Point.Y-near.Y}";return false;}
         ground=hit.Point;return true;
     }
+    internal bool CheckDeparture(Vector3 from,Vector3 to)
+    {
+        if(!liveDecision || groundCache!=null || Ground(from,out _))return false;
+        // Query the actual actor contact now. No guessed floor from memory,
+        // failed support ray, head obstruction or planner cache can authorize it.
+        Ready();
+        if(!Hit(from+Vector3.UnitY*.7f,-Vector3.UnitY,1.5f,out var hit) ||
+            !WalkingTrail.Finite(hit.Point) ||
+            Hit(hit.Point+Vector3.UnitY*.12f,Vector3.UnitY,Height-.12f,out _,WalkingCollisionFilter.Movement))return false;
+        var normal=hit.Normal;
+        if(normal.LengthSquared()<.1f)normal=Vector3.Cross(hit.V2-hit.V1,hit.V3-hit.V1);
+        return WalkingExit.Check(this,from,to,hit.Point,normal,Blocked);
+    }
     internal bool InteractionVisible(Vector3 floor,Vector3 marker)
     {
         Ready();

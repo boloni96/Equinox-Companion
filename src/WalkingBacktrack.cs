@@ -5,15 +5,25 @@ internal static class WalkingBacktrack
     // Only reverse the observed trail, checking every connector against current geometry.
     public static Vector3[] Build(Vector3 current,IReadOnlyList<Vector3> trail,Func<Vector3,Vector3,bool> clear)
     {
-        var result=new List<Vector3>{current};var travelled=0f;
-        for(var i=trail.Count-1;i>=0;i--){
-            var last=result[^1];var point=trail[i];var length=Vector3.Distance(last,point);
-            if(length<.3f)continue;
-            if(length>2.6f||!clear(last,point))break;
-            result.Add(point);travelled+=length;
-            if(travelled>=3||result.Count>=8)break;
+        if(!WalkingTrail.Finite(current) || trail.Count==0)return [];
+        var points=new List<Vector3>(8){current};
+        float travelled=0;
+        for(int i=trail.Count-1;i>=0;i--)
+        {
+            var from=points[^1];
+            var to=trail[i];
+            if(!WalkingTrail.Finite(to))break;
+            float length=CollisionRouteSearch.Horizontal(from,to);
+            if(length>1.3f || MathF.Abs(from.Y-to.Y)>.45f)break;
+            if(length<.46f && (i>0 || length<.22f))continue;
+            // Do not double back toward the trouble spot on a looping trail.
+            if(CollisionRouteSearch.Horizontal(current,to)<=CollisionRouteSearch.Horizontal(current,from) ||
+                travelled+length>3.001f || !clear(from,to))break;
+            points.Add(to);
+            travelled+=length;
+            if(travelled>=2.35f || points.Count>=8)break;
         }
-        return travelled>=.75f?result.ToArray():[];
+        return CollisionRouteSearch.Horizontal(current,points[^1])>=.8f?points.ToArray():[];
     }
 }
 internal static class FlameCounterApproach
