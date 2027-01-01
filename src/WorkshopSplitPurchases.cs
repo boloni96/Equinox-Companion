@@ -8,6 +8,18 @@ internal sealed record WorkshopSplitPurchases(int Projects,int Buffer,bool Compl
     internal string Scope {get;init;}="All remaining";
     internal bool AllGroups {get;init;}=true;
     internal bool ShoppingOnly {get;init;}
+    internal bool IncludeGatherables {get;init;}
+    internal bool MultipleCrystalLoads(IReadOnlyDictionary<uint,int> bags)=>
+        Lines.Any(r=>r.Buy>0 && CrystalStorage.IsItem(r.Item) && (long)bags.GetValueOrDefault(r.Item)+r.Buy>9999);
+
+    internal string ShoppingTitle(string queue)
+    {
+        var name=new string(queue.Where(c=>!char.IsControl(c)).Take(54).ToArray()).Replace("##"," ").Trim();
+        var title=(IncludeGatherables?"Big Split · Buy all · ":"Big Split · ")+name;
+        if(!AllGroups)title+=" · "+Scope;
+        // Reserve space for shopping pages and the book's duplicate suffix.
+        return title.Length<=80?title:title[..79]+"…";
+    }
     internal sealed record Line(uint Item,string Name,int Required,int WithBuffer,int Hq)
     {
         public int Incoming {get;init;}
@@ -29,7 +41,7 @@ internal sealed record WorkshopSplitPurchases(int Projects,int Buffer,bool Compl
     }
 
     internal static WorkshopSplitPurchases Build(int count,WorkshopAmounts amounts,int percent,
-        bool complete,Func<uint,bool> gatherable)
+        bool complete,Func<uint,bool> gatherable,bool includeGatherables=false)
     {
         percent=Math.Clamp(percent,0,100);
         var raw=WorkshopGatherList.WithBuffer(amounts.Plan,percent).Missing;
@@ -39,7 +51,7 @@ internal sealed record WorkshopSplitPurchases(int Projects,int Buffer,bool Compl
         {
             int required=missing.GetValueOrDefault(item.ItemId);
             int high=Math.Min(required,amounts.MissingHq.GetValueOrDefault(item.ItemId));
-            if(gatherable(item.ItemId))
+            if(!includeGatherables && gatherable(item.ItemId))
             {
                 // A normal gathering order cannot satisfy HQ-only sets.
                 if(high>0)lines.Add(new(item.ItemId,item.Name,high,high,high));
@@ -47,6 +59,7 @@ internal sealed record WorkshopSplitPurchases(int Projects,int Buffer,bool Compl
             }
             lines.Add(new(item.ItemId,item.Name,required,item.Quantity,high));
         }
-        return new(count,percent,complete,lines.OrderByDescending(r=>r.Required).ThenBy(r=>r.Item).ToArray());
+        return new(count,percent,complete,lines.OrderByDescending(r=>r.Required).ThenBy(r=>r.Item).ToArray())
+            {IncludeGatherables=includeGatherables};
     }
 }

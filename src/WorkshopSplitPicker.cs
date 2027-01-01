@@ -16,7 +16,7 @@ public sealed partial class Plugin
         internal readonly WorkshopSplitScope.Block[] Groups=groups;
         internal readonly int Ungrouped=window.Remaining.Length-groups.Sum(g=>g.Count);
         internal readonly HashSet<string> Selected=new(StringComparer.Ordinal);
-        internal bool Open=true,Pause,Stop;
+        internal bool Open=true,Pause,Stop,BuyAll;
         internal string LastGrouped=>Ungrouped>0?Groups[^1].Label:"";
         internal string Notice="";
         internal WorkshopSplitScope? Choice;
@@ -63,7 +63,12 @@ public sealed partial class Plugin
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+width);
         try
         {
-            ImGui.TextWrapped(q.Name+" · non-gatherable materials");
+            ImGui.TextWrapped(q.Name+" · Where Is Cheap");
+            if(ImGui.RadioButton("Non-gatherable only",!pick.BuyAll)){pick.BuyAll=false;pick.Notice="";}
+            WorkshopInfoHover("List materials GBR cannot gather and any required HQ shortages.");
+            SameLineIfFits(ButtonWidth("Buy all missing")+ImGui.GetFrameHeight());
+            if(ImGui.RadioButton("Buy all missing",pick.BuyAll)){pick.BuyAll=true;pick.Notice="";}
+            WorkshopInfoHover("Include gatherable ingredients, crystals and shards for the checked groups. Frames stay in the workshop. Opens a shopping list without spending gil or changing GBR.");
             if(pick.Ungrouped>0)ImGui.TextWrapped($"{pick.Ungrouped} ungrouped projects at the end are excluded.");
             if(ImGui.SmallButton("All remaining"))pick.First(pick.Groups.Length);
             ImGui.SameLine();
@@ -124,7 +129,8 @@ public sealed partial class Plugin
                     if(choice==null || stale || busy || !ReferenceEquals(q,WorkshopSaved()) ||
                         !pick.Window.Remaining.SequenceEqual(WorkshopBatchPolicy.Window(q,WeeklyItem,ReadWorkshopPhase()).Remaining))
                         throw new InvalidOperationException("Queue changed. Choose batches again.");
-                    var plan=shop?ReadSplitPurchases(q,pick.Saved?.Quality??workshopWithdrawQuality,pick.Selected):null;
+                    var plan=shop?ReadSplitPurchases(q,pick.Saved?.Quality??workshopWithdrawQuality,pick.Selected,
+                        includeGatherables:pick.BuyAll,shoppingOnly:!canSet):null;
                     if(canSet)
                     {
                         q.SplitThroughGroup=choice.RunEnd(pick.Stop,pick.LastGrouped);
@@ -139,7 +145,11 @@ public sealed partial class Plugin
                         workshopStatus=q.SplitThroughGroup.Length==0?"Big Split · continue through the queue":
                             "Big Split · stop after "+q.SplitThroughGroup;
                     }
-                    if(plan!=null)OpenSplitShopping(q,plan);
+                    if(plan!=null && !OpenSplitShopping(q,plan))
+                    {
+                        pick.Notice=workshopStatus;
+                        return;
+                    }
                     ImGui.CloseCurrentPopup();
                 }
                 catch(Exception ex){pick.Notice=ex.Message;}

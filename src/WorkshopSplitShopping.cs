@@ -17,7 +17,7 @@ public sealed partial class Plugin
             !config.WorkshopQueues.Any(q=>ReferenceEquals(q,last.Queue)))return null;
         bool inventoryChanged=last.InventoryRevision!=Volatile.Read(ref workshopInventoryRevision);
         return new{queue=last.Queue.Name,observed=last.At,inventoryChanged,completed=last.Done,quality=last.Quality,
-            last.Plan.Scope,last.Plan.Groups,last.Plan.AllGroups,last.Plan.ShoppingOnly,
+            last.Plan.Scope,last.Plan.Groups,last.Plan.AllGroups,last.Plan.ShoppingOnly,last.Plan.IncludeGatherables,
             note=inventoryChanged?"Inventory changed after this preview. Recheck shopping before buying. GC orders use live bags.":
                  "Recorded stock. Required excludes optional reserve.",
             last.Plan.Projects,last.Plan.Buffer,last.Plan.CompleteStock,last.Plan.BlockingTypes,
@@ -25,7 +25,8 @@ public sealed partial class Plugin
     }
 
     // Used on explicit review and before new work, never on every UI frame.
-    private WorkshopSplitPurchases ReadSplitPurchases(WorkshopQueueSave q,int quality,IReadOnlySet<string>? selected=null,bool currentOnly=false)
+    private WorkshopSplitPurchases ReadSplitPurchases(WorkshopQueueSave q,int quality,IReadOnlySet<string>? selected=null,
+        bool currentOnly=false,bool includeGatherables=false,bool shoppingOnly=false)
     {
         if(!Player.IsLoaded || Player.ContentId!=q.Character || retrievalCatalog==null ||
             !ReferenceEquals(q,WorkshopSaved()) || !FleetBagsLoaded() || StorageOperationsPending())
@@ -41,14 +42,17 @@ public sealed partial class Plugin
         var bags=RetrievalBagTotals(high);
         var amounts=WorkshopBatchPolicy.Prepare(supplies.SelectMany(s=>s),quality,bags,high,
             stock,RetrievalRecipes(),retrievalStockComplete);
-        return ProjectSplitPurchases(q,scope,quality,amounts);
+        return ProjectSplitPurchases(q,scope,quality,amounts,includeGatherables,shoppingOnly);
     }
 
-    private WorkshopSplitPurchases ProjectSplitPurchases(WorkshopQueueSave q,WorkshopSplitScope scope,int quality,WorkshopAmounts amounts)
+    private WorkshopSplitPurchases ProjectSplitPurchases(WorkshopQueueSave q,WorkshopSplitScope scope,int quality,WorkshopAmounts amounts,
+        bool includeGatherables=false,bool shoppingOnly=false)
     {
+        // Buy all is local to the picker. The production gate, gathering
+        // fallback and seal orders keep their ordinary purchase projection.
         var plan=WorkshopSplitPurchases.Build(scope.Parts.Length,amounts,q.MaterialBufferPercent,
-            retrievalStockComplete,WorkshopGatherCheck(GatherBuddyLoaded())) with{
-                Groups=scope.Labels,Scope=scope.Summary,AllGroups=scope.All,ShoppingOnly=!scope.Prefix};
+            retrievalStockComplete,WorkshopGatherCheck(GatherBuddyLoaded()),includeGatherables) with{
+                Groups=scope.Labels,Scope=scope.Summary,AllGroups=scope.All,ShoppingOnly=shoppingOnly || !scope.Prefix};
         var now=DateTimeOffset.UtcNow;
         if(workshopHelp is {} help && help.Owner==q.Character && help.Quality==quality &&
             help.Issue.Length==0 && help.Fresh(now) && CanShareWorkshopHelp() &&
@@ -58,28 +62,30 @@ public sealed partial class Plugin
         return plan;
     }
 
-    private void OpenSplitShopping(WorkshopQueueSave q,WorkshopSplitPurchases plan)
+    private bool OpenSplitShopping(WorkshopQueueSave q,WorkshopSplitPurchases plan)
     {
         if(plan.Lines.Length==0)
         {
-            workshopStatus=plan.Scope+" · non-gatherable materials covered.";
-            return;
+            workshopStatus=plan.Scope+(plan.IncludeGatherables?" · all materials covered.":" · non-gatherable materials covered.")+
+                (plan.CompleteStock?"":" Check incomplete retainer records.");
+            return false;
         }
         var shopping=plan.Shopping;
         if(shopping.Length==0)
         {
             workshopStatus="Collect helper materials and verify pending GC purchases, then recheck Big Split.";
-            return;
+            return false;
         }
-        string title="Big Split · "+new string(q.Name.Where(c=>!char.IsControl(c)).Take(54).ToArray()).Replace("##"," ").Trim();
-        if(!plan.AllGroups)
-        {
-            // Leave room for page numbers and the shopping book's duplicate suffix.
-            var text=title+" · "+plan.Scope;
-            title=text.Length<=80?text:text[..79]+"…";
-        }
-        OpenGcShopping(GcMaterialSplit.ShoppingPages(shopping),title);
+        bool loads=plan.IncludeGatherables && plan.MultipleCrystalLoads(RetrievalBagTotals());
+        OpenGcShopping(GcMaterialSplit.ShoppingPages(shopping),plan.ShoppingTitle(q.Name));
         workshopStatus=SplitPurchaseStatus(plan)+" · Where Is Cheap · recheck after shopping";
+        if(loads)
+        {
+            const string warning="Some crystals or shards exceed current bag space. Buy in loads up to the 9,999 limit.";
+            workshopStatus+=" · "+warning;
+            PrintEquinox(warning);
+        }
+        return true;
     }
 
     private static string SplitPurchaseStatus(WorkshopSplitPurchases plan)=>
