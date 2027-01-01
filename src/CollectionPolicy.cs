@@ -156,3 +156,64 @@ internal sealed class CollectionPolicy
         return result.ToArray();
     }
 }
+
+
+// The board and the game have different identifiers. Validate both before
+// asking Journal to reserve either client. Only donors can be omitted.
+internal sealed record CollectionParticipants(SharedCharacter[] Donors, string[] Skipped, string Blocked)
+{
+    internal static CollectionParticipants Review((SharedPerson Person,SharedCharacter Character)[] roster,
+        SharedCharacter main, SharedCharacter alt, IReadOnlySet<string> selected, IReadOnlySet<string> worlds)
+    {
+        var byId = roster.ToLookup(x => x.Character.Id);
+        var used = new HashSet<ulong>();
+        List<string> skipped = [];
+        List<SharedCharacter> eligible = [];
+        string Check(SharedCharacter c)
+        {
+            if (string.IsNullOrWhiteSpace(c.Id) || byId[c.Id].Count() != 1)
+                return "missing or duplicate Journal character. Refresh the roster.";
+            var saved = byId[c.Id].First().Character;
+            if (saved.AccountId != c.AccountId || saved.ContentId != c.ContentId ||
+                saved.World != c.World || saved.GameAccountKey != c.GameAccountKey)
+                return "roster changed. Refresh the synced characters.";
+            if (string.IsNullOrWhiteSpace(c.AccountId) || string.IsNullOrWhiteSpace(c.GameAccountKey))
+                return "missing service account link. Log in on this character with sync enabled.";
+            if (!ulong.TryParse(c.ContentId,out var id) || id == 0)
+                return "missing game character ID. Log in on this character with sync enabled.";
+            if (string.IsNullOrWhiteSpace(c.World) || !worlds.Contains(c.World))
+                return "unrecognized home world. Check the Journal profile.";
+            if (used.Contains(id)) return "same game character as an earlier selection.";
+            return "";
+        }
+        string Account(SharedCharacter c) => byId[c.Id].First().Person.Id + "/" + c.AccountId;
+        foreach (var (role,c) in new[] { ("Main",main), ("Alt",alt) })
+        {
+            var problem = Check(c);
+            if (problem.Length > 0) return new([],[], $"{role} · {c.Name} @ {c.World} · {problem}");
+            used.Add(ulong.Parse(c.ContentId));
+        }
+        string first = Account(main), second = Account(alt);
+        if (first == second || main.GameAccountKey == alt.GameAccountKey)
+            return new([],[], $"Choose an Alt on a different service account from {main.Name}.");
+        foreach (var c in roster.Select(x => x.Character).Where(c => selected.Contains(c.Id))
+                     .DistinctBy(c => c.Id).OrderBy(c => c.Name))
+        {
+            var problem = Check(c);
+            if (problem.Length == 0)
+            {
+                var key = Account(c);
+                var carrier = key == first ? main : key == second ? alt : null;
+                if (carrier == null || carrier.GameAccountKey != c.GameAccountKey)
+                    problem = "service account does not match either selected carrier. Check the Journal profile.";
+            }
+            if (problem.Length != 0) skipped.Add($"{c.Name} @ {c.World} · {problem}");
+            else { used.Add(ulong.Parse(c.ContentId)); eligible.Add(c); }
+        }
+        foreach (string id in selected)
+            if (!byId.Contains(id)) skipped.Add("A selected donor is missing from the Journal. Clear and reselect donors.");
+        var blocked = selected.Count > 0 && eligible.Count == 0
+            ? "No valid donors selected. Fix the selections or clear them for an Alt-only handoff." : "";
+        return new(eligible.ToArray(),skipped.ToArray(),blocked);
+    }
+}

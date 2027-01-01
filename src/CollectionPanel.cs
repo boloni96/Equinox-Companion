@@ -8,6 +8,32 @@ public sealed partial class Plugin
     private readonly HashSet<string> collectionDonors=[],collectionPlans=[];
     private int collectionSources=CollectionPlan.Bags;
     private bool collectionMainStock;
+    private sealed record CollectionCheck(DateTimeOffset At, string Main, string Alt, int Selected,
+        string[] Ready, string[] Skipped, string[] Plans, int Sources, string Result);
+    private CollectionCheck? collectionReview, collectionAttempt;
+    private HashSet<string>? collectionWorlds;
+    private (SharedPerson Person, SharedCharacter Character)[]? collectionRoster;
+    private readonly HashSet<string> reviewedDonors = [];
+    private SharedCharacter? reviewedMain, reviewedAlt;
+    private CollectionParticipants? reviewedCollection, reportedParticipants;
+    private CollectionParticipants ReviewCollection(SharedCharacter main, SharedCharacter alt)
+    {
+        var rows=DeliveryCharacters();
+        if(reviewedCollection!=null && ReferenceEquals(collectionRoster,rows) && reviewedMain==main &&
+            reviewedAlt==alt && reviewedDonors.SetEquals(collectionDonors))return reviewedCollection;
+        collectionWorlds??=DataManager.GetExcelSheet<Lumina.Excel.Sheets.World>()
+            .Select(x=>x.Name.ToString()).Where(x=>x.Length>0).ToHashSet(StringComparer.Ordinal);
+        var review=CollectionParticipants.Review(rows,main,alt,collectionDonors,collectionWorlds);
+        reviewedMain=main;reviewedAlt=alt;collectionRoster=rows;
+        reviewedDonors.Clear();reviewedDonors.UnionWith(collectionDonors);
+        return reviewedCollection=review;
+    }
+
+    private CollectionCheck CaptureCollectionCheck(SharedCharacter main,SharedCharacter alt,
+        CollectionParticipants review,string result)=>new(DateTimeOffset.UtcNow,
+            $"{main.Name} @ {main.World}",$"{alt.Name} @ {alt.World}",collectionDonors.Count,
+            review.Donors.Select(c=>$"{c.Name} @ {c.World}").ToArray(),review.Skipped,
+            collectionPlans.OrderBy(x=>x).ToArray(),collectionSources,result);
 
     private static readonly (int Flag,string Label)[] CollectionSources=[
         (CollectionPlan.Bags,"Inventory and crystals"),(CollectionPlan.Retainers,"Retainers"),
@@ -43,10 +69,15 @@ public sealed partial class Plugin
                 ImGui.EndCombo();
             }
             var altAccount=RoundAccount(collectionAlt);
-            if(altAccount.Length==0 || altAccount==account || DeliveryCharacter(collectionAlt) is not {} alt)return;
+            if(altAccount.Length==0 || altAccount==account || DeliveryCharacter(collectionAlt) is not {} alt)
+            {
+                if(collectionAlt.Length>0)ImGui.TextWrapped("The selected Alt is no longer linked to another synced account. Choose another Alt.");
+                return;
+            }
             var donors=roster.Where(x=>(x.Key==account || x.Key==altAccount) &&
                 x.Character.Id!=main.Id && x.Character.Id!=alt.Id).Select(x=>x.Character).ToArray();
-            collectionDonors.IntersectWith(donors.Select(c=>c.Id));
+            // Retain a missing selection until the user explicitly clears it.
+            // Dropping it here can accidentally turn this into an Alt-only handoff.
             ImGui.TextWrapped("Alt sends its selected items and all collected items to Main.");
             SameLineIfFits(32);
             WorkshopInfoHint("Select regulars and floaters on either account. Carriers travel to them before the final handoff.");
@@ -76,7 +107,26 @@ public sealed partial class Plugin
             if((collectionSources&56)!=0)ImGui.TextWrapped("Shared storage selected. Matching items can leave the FC chest or recorded storerooms where you have withdrawal rights. Placed furniture stays put.");
             ImGui.Checkbox("Include matching items already on Main when making space",ref collectionMainStock);
             ImGui.TextWrapped("When full, Alt delivers to Main. Main entrusts collected items using retainer assignments. Unassigned items stay in bags.");
-            var chosen=donors.Where(c=>collectionDonors.Contains(c.Id)).ToArray();
+            var review=ReviewCollection(main,alt);
+            var chosen=review.Donors;
+            if(collectionReview==null || !ReferenceEquals(reportedParticipants,review) ||
+               collectionReview.Sources!=collectionSources || !collectionPlans.SetEquals(collectionReview.Plans))
+                collectionReview=CaptureCollectionCheck(main,alt,review,review.Blocked.Length>0?review.Blocked:"Ready");
+            reportedParticipants=review;
+            if(review.Skipped.Length>0)
+            {
+                ImGui.TextWrapped($"Skipping {review.Skipped.Length} unavailable donors · {review.Skipped[0]}");
+                if(review.Skipped.Length>1 && ImGui.TreeNode("All skipped donors"))
+                {
+                    foreach(var reason in review.Skipped)ImGui.TextWrapped(reason);
+                    ImGui.TreePop();
+                }
+            }
+            if(review.Skipped.Length>0 || review.Blocked.Length>0)
+            {
+                if(ImGui.SmallButton("Refresh synced characters")){nextRosterRead=default;reviewedCollection=null;}
+                if(review.Blocked.Length>0){ImGui.TextWrapped(review.Blocked);return;}
+            }
             var first=chosen.Count(c=>RoundAccount(c.Id)==altAccount);
             ImGui.TextWrapped($"1. Alt account → {main.Name} · {first} selected\n2. Main account → {alt.Name} · {chosen.Length-first} selected\n3. {alt.Name} → {main.Name}");
             if(deliverySupplyProtocol<3){
@@ -84,20 +134,31 @@ public sealed partial class Plugin
                 return;
             }
             if(collectionSources==0 || collectionPlans.Count==0)return;
-            if(ImGui.Button($"Start collection · {collectionPlans.Count} plans")){
+            if(collectionAttempt?.Result is { Length:>0 } reasonText && reasonText!="Started" && reasonText!="Request sent")
+                ImGui.TextWrapped("Last collection · "+reasonText);
+            string start=review.Skipped.Length>0 ? $"Start with {chosen.Length} ready donors" :
+                $"Start collection · {collectionPlans.Count} plans";
+            if(ImGui.Button(start)){
+                collectionAttempt=CaptureCollectionCheck(main,alt,review,"Checking client");
                 CheckRoundClient();
                 var rules=plans.Where(p=>collectionPlans.Contains(p.Name)).Select(p=>CollectionRule.Snapshot(p,OrganizeCategory)).ToArray();
                 if(rules.Length!=collectionPlans.Count || rules.Any(r=>r.Items.Length+r.Categories.Length==0))
                     throw new InvalidOperationException("Review duplicate or empty Organizer plans and their category filters.");
-                if(chosen.Any(c=>c.ContentId.Length==0) || CurrentSharedCharacter()?.Id!=main.Id || main.ContentId!=Player.ContentId.ToString())
-                    throw new InvalidOperationException("Sync all selected characters first.");
+                if(CurrentSharedCharacter()?.Id!=main.Id || main.ContentId!=Player.ContentId.ToString() ||
+                   roundFingerprint!=main.GameAccountKey)
+                    throw new InvalidOperationException($"Main · {main.Name} @ {main.World} · sync this character and its service account first.");
                 rules=CollectionRule.ForDelivery(rules);
+                collectionAttempt=collectionAttempt with { Result="Request sent" };
                 roundAction="createCollection";
                 DeliveryPost(new{type="createCollection",supplyProtocol=3,
                     plan=new{source=main.Id,alt=alt.Id,donors=chosen.Select(c=>c.Id).ToArray(),rules,sources=collectionSources,mainStock=collectionMainStock},
                     accountKey=account,clientId=deliveryClientId,fingerprint=roundFingerprint,characterId=main.Id,contentId=main.ContentId});
             }
-        }catch(Exception e){deliveryNotice=e.Message;}
+        }catch(Exception e){
+            deliveryNotice=e.Message;
+            if(collectionAttempt is { Result:"Checking client" or "Request sent" })
+                collectionAttempt=collectionAttempt with { Result=e.Message };
+        }
         finally{ImGui.EndDisabled();ImGui.PopID();}
     }
     private void DrawCollectionSummary(DeliverySession s,CollectionPlan plan)

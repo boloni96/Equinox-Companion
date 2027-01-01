@@ -794,6 +794,13 @@ public sealed partial class Plugin
     {
         if(reply.Sessions!=null)ObserveGcRounds(reply.Sessions);
         if(roundAction.Length==0)return;
+        if(roundAction=="createCollection" && collectionAttempt!=null)
+        {
+            var result=reply.Session!=null ? "Started" :
+                reply.Error.Length>0 ? reply.Error : "Journal did not confirm the collection.";
+            collectionAttempt=collectionAttempt with { Result=result };
+            if(reply.Session==null){nextRosterRead=default;reviewedCollection=null;}
+        }
         bool joining=roundAction=="menuJoin";
         var gcLaunch=roundAction is "create" or "createRelay"?gcCreating:null;
         gcCreating=null;
