@@ -90,8 +90,16 @@ public sealed partial class Plugin
             }
         }
 
+        var missing=MaterialChestPages(actor,now,stock);
+        if(missing.Length>0)throw new InvalidOperationException($"Refresh FC chest tab {missing[0]-19999}.");
+        return stock.ToArray();
+    }
+
+    private unsafe uint[] MaterialChestPages(SharedCharacter actor,DateTimeOffset now,List<WorkshopBulkStock>? stock=null)
+    {
+        var owner=Player.ContentId;
         var company=FrameCompany();
-        if(company==0 && actor.FcMember==false && actor.FcId is "" or "0")return stock.ToArray();
+        if(company==0 && actor.FcMember==false && actor.FcId is "" or "0")return [];
         if(company==0 || actor.FcMember==false || actor.FcId!=company.ToString())
             throw new InvalidOperationException("Open Free Company to verify your FC.");
         var saved=RecordedSparePages();
@@ -99,18 +107,15 @@ public sealed partial class Plugin
         int tabs=proxy!=null && proxy->Id==company && proxy->HomeWorldId==Player.HomeWorld.RowId
             ? WeeklySparePlan.ChestTabs((int)proxy->Rank) : 0;
         if(tabs==0)tabs=saved.Scope(actor.FcId,actor.World,null,now,config.FleetChestPages).Unlocked;
-        if(tabs==0)tabs=5;
-        for(uint page=20000;page<20000+tabs;page++)
+        return MaterialChestPolicy.Missing(tabs,now,page=>
         {
             var latest=saved.Latest($"fc:{company}:{page}");
             if(liveChestRecords.TryGetValue((owner,company,Player.CurrentWorld.RowId,page),out var live) && live.At>=latest.At)
                 latest=live;
-            if(!WeeklySparePlan.Fresh(latest.At,now) || latest.Stacks==null ||
-                latest.Stacks.Any(s=>s.ItemId==0 || s.Quantity<=0))
-                throw new InvalidOperationException($"Refresh FC chest tab {page-19999}.");
-            stock.AddRange(latest.Stacks.Select(s=>new WorkshopBulkStock(s.ItemId,s.Quantity,s.Hq,true)));
-        }
-        return stock.ToArray();
+            if(stock!=null && latest.Stacks!=null)
+                stock.AddRange(latest.Stacks.Select(s=>new WorkshopBulkStock(s.ItemId,s.Quantity,s.Hq,true)));
+            return latest;
+        });
     }
 
     private Dictionary<uint,int> VentureStockShortages(IReadOnlyDictionary<uint,int> targets)

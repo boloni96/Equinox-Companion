@@ -39,6 +39,7 @@ public sealed partial class Plugin
             now>=ventureRetry.GetValueOrDefault(cid))
         {
             if(WaitForVentureAccess(run,now,false))return;
+            if(BeginMaterialChestCheck(run,now,expected))return;
             SupplyObserve(cid);
             var funds=SupplyFunds();
             if(funds.Company>0 && funds.Max>=funds.Balance &&

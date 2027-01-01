@@ -109,6 +109,10 @@ public sealed partial class Plugin
         public VentureInfo? Original;
         public Dictionary<(int Bag,int Slot),uint>? BeforeLoot;
         public SupplyVisit? Visit;
+        public readonly HashSet<ulong> CheckedMaterialChests=[];
+        public MaterialChestVisit? MaterialChest;
+        public Guid ChestPlan;
+        public string ChestQueue="";
         public bool GcHomeAttempted;
         public VentureMarket.Check? PriceCheck;
         public bool Supplied,PublicBell;
@@ -463,6 +467,11 @@ public sealed partial class Plugin
     }
     private void ReleaseVentureWork(VRun run)
     {
+        if(run.MaterialChest is {} chest)
+        {
+            run.MaterialChest=null;
+            CancelMaterialChestVisit(chest);
+        }
         if(run.Request.Daily?.Scan is {} scan)
         {
             ReleaseGcTimers(scan);
@@ -677,6 +686,11 @@ public sealed partial class Plugin
     {
         run.Next=now.AddMilliseconds(300);
         run.TimingHold="";
+        if(run.MaterialChest is {} chest)
+        {
+            TickVentureMaterialChest(run,chest,now);
+            return;
+        }
         if(run.Stage==VStage.WaitFleet){TickVentureFleetPause(run,now);return;}
         if(run.Request.Daily is {} daily && !run.Returning && run.Stage!=VStage.Switch && !GcTourValid(daily,now))
         {StopVentures("GC day or pairing changed. Review the new requests.");return;}

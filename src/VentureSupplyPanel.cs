@@ -117,7 +117,7 @@ public sealed partial class Plugin
         if(ImGui.TreeNode("Crafting materials with spare seals"))
         {
             next=next with{BuyMaterials=Toggle("Buy crafting materials when Ventures are covered",s.BuyMaterials)};
-            ImGui.TextWrapped("Auto Ventures can visit the quartermaster for shared workshop shortages without turn-ins.");
+            ImGui.TextWrapped("Material runs can refresh stale FC chest tabs before shopping. Travel fees may apply.");
             SameLineIfFits(32);
             WorkshopInfoHint("Ready orders and your Venture target come first. Standalone trips buy only the shared shortage. Once covered, extra Ventures are never bought to make room for a hand-in.");
             next=next with{
@@ -992,7 +992,7 @@ public sealed partial class Plugin
                 GearCleanupHelp+" Deliveries are permanent.\n"+
                 (materials?(cfg.WorkshopMaterials?"Buy only missing workshop materials in batch order. Personal targets apply only without a list. ":
                     "Workshop purchases are off. An active list holds personal purchases. ")+
-                    "Purchases require verified stock, bag space, rank and daily budget.\n":"")+
+                    "Stale FC tabs are rechecked at a company chest before shopping. Travel fees may apply. Purchases require verified stock, space, rank and budget.\n":"")+
                 (cfg.Enabled && cfg.Buy?$"Restock below {cfg.Restock}h or when dispatch would use the reserve. "+
                     (cfg.BuyMaterials?"Once covered, keep blocked gear if no material purchase is possible. ":
                      cfg.BuyMaximum?"Buy the maximum available. ":$"Aim for {cfg.Target}h or enough for ready orders plus the reserve. A blocked hand-in can buy more to make room. ")+
@@ -1007,7 +1007,7 @@ public sealed partial class Plugin
                 ImGui.BeginDisabled(VentureBusy || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
                 if(ImGui.SmallButton("Check GC stock"))PreviewGcStock(person,c);
                 ImGui.EndDisabled();
-                MarketHelp("Preview the next eligible exchange from current seals and recorded inventory. The quartermaster must confirm the offer. No purchases, listings or hand-ins.");
+                MarketHelp("Preview from recorded stock. Start cleanup to refresh stale FC tabs automatically. This check alone never travels, buys, lists or delivers gear.");
                 if(!cfg.WorkshopMaterials)
                 {
                     ImGui.SameLine();

@@ -95,7 +95,9 @@ public sealed partial class Plugin
         var tab=ChestPageButton(page);if(tab==null||!tab->IsEnabled||!tab->IsSelected)return false;
         var container=manager->GetInventoryContainer((InventoryType)page);
         if(container==null||!container->IsLoaded||container->Items==null||container->Size is <=0 or >200)return false;
-        company=owner;slots=ReadChestContainer(page);return true;
+        if(page!=22001 && (container->Size!=50 || ChestAccess(page)<=0))return false;
+        company=owner;slots=ReadChestContainer(page);
+        return page==22001 || !slots.Any(s=>s.Item!=0 && s.Quantity<=0);
     }
     private void UpdateLiveCompanyChest(DateTimeOffset now)
     {
@@ -138,7 +140,9 @@ public sealed partial class Plugin
                 lastFleetChestAccess = accessKey;
                 nextChestRightsReport=now.AddMinutes(5);
             }
-            if(!reportAccess&&liveChestIdentity==identity&&liveChestLastSlots!=null&&liveChestLastSlots.AsSpan().SequenceEqual(slots))return;
+            bool unchanged=liveChestIdentity==identity&&liveChestLastSlots!=null&&liveChestLastSlots.AsSpan().SequenceEqual(slots);
+            bool persist=liveChestGate.BeginRecord(config.SyncCollections,unchanged,reportAccess,now);
+            if(!reportAccess && unchanged && !persist)return;
             liveChestIdentity=identity;liveChestLastSlots=slots;
             var stacks=slots.Where(s=>s.Item>0&&s.Quantity>0).GroupBy(s=>(s.Item,s.Hq))
                 .Select(g=>{
@@ -169,11 +173,13 @@ public sealed partial class Plugin
                     SaveConfiguration();
                 }
             }
-            if(config.SyncCollections){
+            if(persist){
                 var actor=ReadActor();
                 if(SyncValidation.ActorReady(actor)){
                     var details=new StorageDetails($"fc:{company}:{page}",$"Available in FC Chest · {(page==22001?"Crystals":"Inventory "+(page-19999))}",stacks.Select(s=>s.ItemId).Distinct().Order().ToArray(),stacks,page is >=20000 and <=20004 && ChestAccess(page)>0 ? mask : null);
-                    KeepDiscovery(new(Guid.NewGuid().ToString("N"),"storage.observed",now,actor,null,Storage:details),force:reportAccess);
+                    var prior=DiscoveryReads().Last("storage.observed",actor.ContentId,storage:details.Key);
+                    bool force=liveChestGate.ForceRecord(details.Key,prior?.At,reportAccess,now);
+                    KeepDiscovery(new(Guid.NewGuid().ToString("N"),"storage.observed",now,actor,null,Storage:details),force:force);
                 }
             }
             if(workshopPreparation!=null||workshopView==2&&retrieverWindow.IsOpen)workshopChestRefreshDue=now.AddMilliseconds(500);

@@ -88,6 +88,10 @@ public sealed partial class Plugin
         bool shop=mode==SupplyAction.Shop;
         bool low=f.NeedsRestock(cfg);
         bool tight=auto && (VentureRewardPolicy.LowSpace(VentureSpace()) || run.CleanupSpace);
+        // No approved gear, price check, exchange or officer dialog is
+        // carried through an FC chest journey. Restart from live data.
+        if((cleanup || auto && (tight || run.PendingDelivery || after && workshopHelp!=null)) &&
+            BeginMaterialChestCheck(run,now))return true;
         int today=SupplyToday(cid);
         bool canBuy=f.Buy(cfg,balance,today)>0;
         bool needsSeals=auto && f.NeedsDeliveryForRestock(cfg,balance,today,VS.Recovering.Contains(cid));

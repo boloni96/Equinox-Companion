@@ -10,6 +10,8 @@ public sealed partial class Plugin
         internal VRun? Trip;
         internal bool Active=>Trip!=null;
         internal bool Released,OfficerTried;
+        internal string CheckedGroup="";
+        internal bool ReplanAfterChest;
         internal Guid Plan;
         internal DateTimeOffset Until;
         internal readonly Dictionary<uint,int> Goals=[];
@@ -112,6 +114,21 @@ public sealed partial class Plugin
         if(!HasMaterialBudget(trip,cfg))return false;
         try
         {
+            // The old shopping snapshot may include items already in that
+            // tab. Rebuild the group after the read before setting any goal.
+            if(gc.CheckedGroup!=run.Group && BeginMaterialChestCheck(trip,now,split:true))
+            {
+                gc.CheckedGroup=run.Group;
+                gc.Signature=WorkshopHelpPlan.Key(q);
+                gc.Trip=splitGcTrip=trip;
+                gc.Until=now.AddMinutes(8);
+                trip.Go(VStage.Supplies,now,420);
+                SetYesAlreadyPause(ref ventureDialoguePause,"EquinoxCompanion.Ventures",true);
+                ventureRun=trip;
+                run.Waiting=run.AwaitingPurchases=false;
+                workshopStatus=gc.Note=ventureStatus;
+                return true;
+            }
             var needs=WorkshopPurchaseNeeds(true);
             gc.Plan=needs.Id;
             gc.Signature=WorkshopHelpPlan.Key(q);
@@ -176,11 +193,17 @@ public sealed partial class Plugin
             VisibleFollowAddon("GrandCompanySupplyReward") || VisibleFollowAddon("ShopExchangeCurrencyDialog") ||
             VisibleFollowAddon("GrandCompanyExchange") || VisibleFollowAddon("GrandCompanySupplyList"))
             throw new InvalidOperationException("GC visit stopped · "+ventureStatus);
-        if(VentureBusy || !FleetBagsLoaded() || StorageOperationsPending() || WorkflowTravelActive())return true;
+        if(VentureBusy || VisibleFollowAddon("FreeCompanyChest") || !FleetBagsLoaded() || StorageOperationsPending() || WorkflowTravelActive())return true;
         if(!WorkshopGcOwner(run,trip))
             throw new InvalidOperationException("Check the original crafter and workshop queue.");
         gc.Trip=null;
         splitGcTrip=null;
+        if(gc.ReplanAfterChest)
+        {
+            gc.ReplanAfterChest=false;
+            gc.Attempted="";
+            gc.StoredGroup=run.Group;
+        }
         workshopStatus="Checking remaining materials after the GC visit";
         run.Waiting=true;
         run.Ready=now.AddSeconds(2);
