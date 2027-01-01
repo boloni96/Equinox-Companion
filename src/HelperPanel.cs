@@ -87,9 +87,10 @@ public sealed partial class Plugin
     private void DrawHelperControls()
     {
         if(!helperWindowOpen||!config.EnableFollowThem)return;
+        ImGui.SetNextWindowSizeConstraints(new(320,195),new(float.MaxValue));
         ImGui.SetNextWindowSize(new Vector2(450,300),ImGuiCond.FirstUseEver);
         // Native ImGui window settings preserve position and collapsed state.
-        if(ImGui.Begin("Helper Controls###EquinoxHelperControls",ref helperWindowOpen) && !PauseWindowDraw("Helper Controls")){
+        if(ImGui.Begin("Helper Controls###EquinoxHelperControls",ref helperWindowOpen,SizeLockFlag) && !PauseWindowDraw("Helper Controls")){
             if(followSession.Armed){DrawHelperStatusText(config.FollowThem.TargetName+" — "+(HelperPaused?"Paused by leader":HelperQuestBusy?helperQuestStatus:followStatus));DrawHelperFollowerControls();if(ImGui.Button("Stop my session"))StopFollowThem();ImGui.Separator();}
             if(helperFollowers.Length==0)DrawHelperStatusText("No active followers. A follower starts the session from their own Companion.",stopped:true);
             foreach(var f in helperFollowers){

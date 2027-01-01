@@ -183,10 +183,12 @@ public sealed partial class Plugin
                 string count=fleetErrorsOnly ? $"{entries.Length} errors & skips" : $"{entries.Length} entries · newest first";
                 SameLineIfFits(ImGui.CalcTextSize(count).X);
                 ImGui.TextDisabled(count);
-                ImGui.BeginChild($"fleet-entries-{fleetErrorsOnly}-{fleetAlwaysOnly}",System.Numerics.Vector2.Zero,false);
-                ImGui.Separator();
-                if (entries.Length == 0) ImGui.TextDisabled(fleetErrorsOnly ? "No recorded errors or skips." : "No recorded activity.");
-                foreach (var entry in entries) ImGui.TextWrapped(entry);
+                if(ImGui.BeginChild($"fleet-entries-{fleetErrorsOnly}-{fleetAlwaysOnly}",System.Numerics.Vector2.Zero,false))
+                {
+                    ImGui.Separator();
+                    if (entries.Length == 0) ImGui.TextDisabled(fleetErrorsOnly ? "No recorded errors or skips." : "No recorded activity.");
+                    foreach (var entry in entries) ImGui.TextWrapped(entry);
+                }
                 ImGui.EndChild();
                 EndFleetTab();
             }

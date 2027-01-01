@@ -33,6 +33,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool WorkIndicatorEnabled { get; set; } = true;
     public Dictionary<string,VisitSample[]> VisitTimings { get; set; } = new();
     public bool WorkIndicatorLocked { get; set; }
+    public int WindowSizeLock { get; set; }
     public int WorkIndicatorStyle { get; set; }
     public float WorkIndicatorSize { get; set; } = 130;
     public float WorkIndicatorX { get; set; } = -1;

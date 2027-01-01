@@ -199,7 +199,7 @@ public sealed partial class Plugin
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##fc-search","FC, world, character or account",ref coverageSearch,100);
         ImGui.Separator();
-        ImGui.BeginChild("fc-coverage-results",Vector2.Zero,false);
+        if(!ImGui.BeginChild("fc-coverage-results",Vector2.Zero,false)){ImGui.EndChild();return;}
         FcCoverage? filter=coverageFilter switch {0=>FcCoverage.Missing,1=>FcCoverage.Covered,
             2=>FcCoverage.NoJournalMaster,3=>FcCoverage.Unverified,4=>FcCoverage.Optional,_=>null};
         var actor=Player.IsLoaded?ReadActor():null;

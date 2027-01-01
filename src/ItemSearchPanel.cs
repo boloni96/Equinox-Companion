@@ -162,7 +162,7 @@ public sealed partial class Plugin
             ImGui.TextDisabled($"{count} matching records · {chars.Count(c=>matchingOwners.Contains(c.Id))} characters");
             ImGui.SameLine();bool? expand=null;if(ImGui.SmallButton("Expand results"))expand=true;ImGui.SameLine();if(ImGui.SmallButton("Collapse results"))expand=false;
             if(pageCount>1){ImGui.BeginDisabled(itemSearchPage==0);if(ImGui.SmallButton("Previous##items"))itemSearchPage--;ImGui.EndDisabled();ImGui.SameLine();ImGui.TextDisabled($"Page {itemSearchPage+1}/{pageCount}");ImGui.SameLine();ImGui.BeginDisabled(itemSearchPage+1>=pageCount);if(ImGui.SmallButton("Next##items"))itemSearchPage++;ImGui.EndDisabled();}
-            ImGui.BeginChild("item-results",Vector2.Zero);
+            if(!ImGui.BeginChild("item-results",Vector2.Zero)){ImGui.EndChild();ImGui.PopID();ImGui.EndTabItem();continue;}
             // Update stored child states before closing their parents: hidden children
             // are not drawn, so SetNextItemOpen inside an account cannot reach them.
             if(expand is {} openAll)

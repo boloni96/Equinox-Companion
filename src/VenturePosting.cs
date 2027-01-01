@@ -395,14 +395,14 @@ public sealed partial class Plugin
             // unchanged and the same reward is still present and eligible.
             if(!other && v.DeliveryPrice is {} proof && v.Piece is {} kept &&
                ReadSellerStock(id) is {} stock && VentureRewardPolicy.SameStock(v.Stock,stock) &&
-               SupplyPreview(cid).FirstOrDefault(x=>VentureRewardPolicy.SameCopies(kept,x)) is {} actual &&
+               SupplyPreview(cid,onlyItem:kept.Id).FirstOrDefault(x=>VentureRewardPolicy.SameCopies(kept,x)) is {} actual &&
                VentureRewardPolicy.CanInspect(actual,v.Queue.Peek(),cfg,ventureMarket,v.Quote,run.Owner,home,now) &&
                ventureMarket.Record(proof,run.Owner,home,actual,cfg.SaleLimit,now) &&
                cfg.Deliver && run.Request.Action!=SupplyAction.Post)
             {
                 previewRefresh=0;
                 run.BellPrices[kept.Receipt!]=proof;
-                if(SupplyPreview(cid,delivery:run).FirstOrDefault(kept.SameDrop)?.Automatic==true)
+                if(SupplyPreview(cid,delivery:run,onlyItem:kept.Id).FirstOrDefault(kept.SameDrop)?.Automatic==true)
                 {
                     run.SaleHolds.Remove(kept.Receipt!);
                     run.PendingDelivery=true;
@@ -433,7 +433,7 @@ public sealed partial class Plugin
             if(SellerAddon("RetainerSell")!=null || SellerAddon("ItemSearchResult")!=null || SellerAddon("ItemSearchHistory")!=null)
             {StopVentures("Another sale editor opened. Check the current item.",true);return;}
             var expected=v.Queue.Peek();
-            var next=SupplyPreview(cid).FirstOrDefault(expected.SameDrop);
+            var next=SupplyPreview(cid,onlyItem:expected.Id).FirstOrDefault(expected.SameDrop);
             if(next==null || !Inspect(next,expected))
             {Skip("reward, protection or price changed");return;}
             v.Stock=current;v.Piece=next;v.Editor=0;v.Comparison=null;
@@ -441,7 +441,7 @@ public sealed partial class Plugin
             v.DeliveryPrice=null;v.Reference=null;v.Source="";
         }
         var piece=v.Piece!;
-        bool StillEligible()=>ReadyToList(id) && SupplyPreview(cid).Any(x=>VentureRewardPolicy.SameCopies(piece,x) &&
+        bool StillEligible()=>ReadyToList(id) && SupplyPreview(cid,onlyItem:piece.Id).Any(x=>VentureRewardPolicy.SameCopies(piece,x) &&
             Inspect(x,v.Queue.Peek()));
         if(v.Phase==PostPhase.Stock)
         {

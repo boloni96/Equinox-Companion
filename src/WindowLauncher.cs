@@ -33,7 +33,7 @@ public sealed partial class Plugin
   ImGui.SetCursorPos(new Vector2(start.X,start.Y+contentHeight+ImGui.GetStyle().ItemSpacing.Y));
   if(windowFooter is {} footer){footer();ImGui.SameLine();}
   if(windowStatus.Length>0){
-   var remaining=ImGui.GetContentRegionAvail().X-height-ImGui.GetStyle().ItemSpacing.X;
+   var remaining=WindowSizePolicy.StatusWidth(ImGui.GetContentRegionAvail().X,height,ImGui.GetStyle().ItemSpacing.X,ImGui.GetFontSize());
    if(remaining>12){var shown=BoundedUiText.Fit(windowStatus,remaining,text=>ImGui.CalcTextSize(text).X);ImGui.TextUnformatted(shown);if(ImGui.IsItemHovered())ImGui.SetTooltip(BoundedUiText.Prefix(windowStatus,4096));ImGui.SameLine();}
   }
   DrawWindowLauncher();
@@ -41,7 +41,8 @@ public sealed partial class Plugin
  private void DrawWindowLauncher()
  {
   var width=Math.Max(32,ImGui.GetFrameHeight());
-  ImGui.SetCursorPosX(Math.Max(ImGui.GetCursorPosX(),ImGui.GetCursorPosX()+ImGui.GetContentRegionAvail().X-width));
+  var available=ImGui.GetContentRegionAvail().X;
+  ImGui.SetCursorPosX(ImGui.GetCursorPosX()+WindowSizePolicy.LauncherOffset(available,width,ImGui.GetFontSize()));
   var launcherAt=ImGui.GetCursorScreenPos();
   if(ImGui.InvisibleButton("Open windows##GoddessOptions",new Vector2(width)))ImGui.OpenPopup("EquinoxWindows");
   if(ImGui.IsItemHovered())ImGui.SetTooltip("Open windows · Adventure, market, items, housing and more");

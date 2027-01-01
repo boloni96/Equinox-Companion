@@ -3,7 +3,7 @@ using Dalamud.Bindings.ImGui;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private sealed record IndicatorWork(string Label,string Detail,string Count,Action Stop,RoutineEstimate? Timer=null);
+    private sealed record IndicatorWork(string Label,string Detail,string Count,Action Stop,RoutineEstimate? Timer=null,bool Waiting=false);
     private bool workIndicatorPreview,workIndicatorDragging;
     private Vector2 workIndicatorDragOffset;
     private const string IndicatorStopReason="Stopped by you from the Goddess indicator.";
@@ -139,13 +139,13 @@ public sealed partial class Plugin
             return new("Navigation",independentWalkStatus,IndicatorWalkingCount(),StopIndicatorTravel);
         if(nativeFollowRequested&&followSession.Armed)return new("Following",followStatus,"",()=>StopFollowThem(IndicatorStopReason));
         if(includeWaitingFleet && ventureRun is {Stage:VStage.WaitFleet} pausedBatch)
-            return new(pausedBatch.Title,VentureLiveStatus,pausedBatch.Progress,()=>StopVentures(IndicatorStopReason,true),pausedBatch.Clock);
+            return new(pausedBatch.Title,VentureLiveStatus,pausedBatch.Progress,()=>StopVentures(IndicatorStopReason,true),pausedBatch.Clock,Waiting:true);
         if(includeWaitingFleet && ventureWatcher.Length>0 && fleetWatch==null)
-            return new("Always ON Ventures",ventureWaiting,"",()=>StopVentures(IndicatorStopReason,true));
+            return new("Always ON Ventures",ventureWaiting,"",()=>StopVentures(IndicatorStopReason,true),Waiting:true);
         if(includeWaitingFleet && fleetWatch is {} watch)
         {
             var seconds=watch.Warning.Remaining(DateTimeOffset.UtcNow);
-            return new("Always ON Submarines",watch.Status,seconds>0 ? $"{seconds}s" : "",StopFleetWatch);
+            return new("Always ON Submarines",watch.Status,seconds>0 ? $"{seconds}s" : "",StopFleetWatch,Waiting:true);
         }
         return null;
     }
@@ -160,9 +160,8 @@ public sealed partial class Plugin
         ImGui.TextWrapped("Drag to move. Right-click to stop the displayed routine. An accepted action may finish.  (?)");
         WorkshopInfoHover("Hover over the indicator for elapsed time, pauses and estimates. Venture and submarine estimates use up to nine matching visits from the past four weeks. Confirmed progress is kept.");
     }
-    private void DrawWorkIndicator()
+    private void DrawWorkIndicator(IndicatorWork? work)
     {
-        var work=CurrentIndicatorWork();
         if(!workIndicatorPreview&&!config.WorkIndicatorEnabled){workIndicatorDragging=false;return;}
         var background=WorkshopIndicator();
         var workflow=IndicatorTimer(work);
@@ -237,8 +236,7 @@ public sealed partial class Plugin
             }
             // All activities share one compact caption; full status belongs in the tooltip.
             var label=preview?"Preview":delivery?"Delivery":work?.Label??(workshopClockKind=="GBR"?"Gathering":workshopClockKind);
-            var caption=label;
-            while(caption.Length>1&&ImGui.CalcTextSize(caption).X>size-4)caption=caption[..^2]+"…";
+            var caption=BoundedUiText.Fit(label,size-4,static value=>ImGui.CalcTextSize(value).X);
             var labelSize=ImGui.CalcTextSize(caption);
             var labelAt=top+new Vector2((size-labelSize.X)/2,size+3);
             draw.AddText(labelAt+Vector2.One,C(0,0,0,1),caption);draw.AddText(labelAt,C(.8f,.92f,1,1),caption);

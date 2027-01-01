@@ -23,6 +23,7 @@ public sealed partial class Plugin
     private static (uint,int,int,GearStorageDestination) StorageKey(SupplyPiece p)=>(p.Id,p.Bag,p.Slot,p.OtherStorage);
     private int supplySource;
     private List<SupplyPiece> supplyView=[];
+    private (SupplyPiece? Row,float Height)[] supplyRowHeights=[];
     private readonly List<(uint Id,int Bag,int Slot)> supplyRelics=[];
     private string supplyPageOwner="",supplyAccount="",supplyFilter="";
     private bool supplyRegulars=true,supplyOnlyMissing,supplyMissingRetainers;
@@ -883,7 +884,7 @@ public sealed partial class Plugin
             movedRewardOptions=movedRewardReview=null;
             previewRefresh=0;supplySelection.Clear();otherStorage.Clear();ResetOtherFilters();supplyPageOwner=cid;supplyView.Clear();supplyRelics.Clear();supplySource=0;
         }
-        if(VenturePostingActive || Environment.TickCount64<previewRefresh)return;
+        if(VenturePostingActive || ResizingContent || Environment.TickCount64<previewRefresh)return;
         supplyRelics.Clear();
         supplyView=SupplyPreview(cid,supplyRelics);
         RefreshMovedRewards(c);
@@ -1105,8 +1106,25 @@ public sealed partial class Plugin
             }
             ImGui.TreePop();
         }
-        foreach(var p in view)
+        // During automation these rows are disabled. Preserve each exact
+        // row's measured layout and avoid looking up icons, prices or history
+        // for clipped copies. Manual rows always submit their controls.
+        if(supplyRowHeights.Length!=view.Length)supplyRowHeights=new (SupplyPiece?,float)[view.Length];
+        var listTop=ImGui.GetWindowPos().Y;
+        var listBottom=listTop+ImGui.GetWindowSize().Y;
+        var margin=ImGui.GetTextLineHeightWithSpacing()*4;
+        var spacing=ImGui.GetStyle().ItemSpacing.Y;
+        for(int rowIndex=0;rowIndex<view.Length;rowIndex++)
         {
+            var p=view[rowIndex];
+            var previous=supplyRowHeights[rowIndex];
+            var rowY=ImGui.GetCursorScreenPos().Y;
+            if(VentureBusy && !other && ReferenceEquals(previous.Row,p) && previous.Height>spacing &&
+                WindowSizePolicy.SkipRow(rowY,previous.Height,listTop,listBottom,margin))
+            {
+                ImGui.Dummy(new(1,previous.Height-spacing));
+                continue;
+            }
             ImGui.PushID(p.Bag*100+p.Slot);
             // A sort can put another reward into this slot between press and release.
             ImGui.PushID(HashCode.Combine(p.Id,p.Receipt));
@@ -1190,6 +1208,7 @@ public sealed partial class Plugin
             }
             ImGui.PopID();
             ImGui.PopID();
+            supplyRowHeights[rowIndex]=(p,ImGui.GetCursorScreenPos().Y-rowY);
         }
         ImGui.EndDisabled();
     }

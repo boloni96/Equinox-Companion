@@ -65,7 +65,7 @@ public sealed partial class Plugin
     {
         private readonly Plugin p;
         internal NavigationSystemWindow(Plugin p):base("Navigation system · Equinox"){
-            this.p=p;Size=new Vector2(440,330);SizeCondition=ImGuiCond.FirstUseEver;RespectCloseHotkey=false;
+            this.p=p;Size=new Vector2(440,330);SizeConstraints=new(){MinimumSize=new(320,205),MaximumSize=new(float.MaxValue)};SizeCondition=ImGuiCond.FirstUseEver;RespectCloseHotkey=false;
         }
         public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent);
         private void DrawMeasuredContent()=>p.DrawNavigationSystem();

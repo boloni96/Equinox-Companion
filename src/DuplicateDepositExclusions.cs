@@ -15,9 +15,10 @@ public sealed partial class Plugin
     private void DrawDuplicateExclusionsWindow()
     {
         if(!duplicateExclusionsOpen)return;
+        ImGui.SetNextWindowSizeConstraints(new(315,205),new(float.MaxValue));
         ImGui.SetNextWindowSize(new(410,420),ImGuiCond.FirstUseEver);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding,new System.Numerics.Vector2(10,8));
-        if(ImGui.Begin("Duplicate exclusions",ref duplicateExclusionsOpen) && !PauseWindowDraw("Duplicate exclusions")){
+        if(ImGui.Begin("Duplicate exclusions",ref duplicateExclusionsOpen,SizeLockFlag) && !PauseWindowDraw("Duplicate exclusions")){
             ImGui.TextUnformatted("Duplicate exclusions");
             ImGui.TextWrapped("Exclusions cover HQ and NQ copies in all duplicate deposits. Manual transfers stay unchanged.");
             SameLineIfFits(32);

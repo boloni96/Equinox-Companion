@@ -88,7 +88,7 @@ public sealed partial class Plugin
         ImGui.EndPopup();}
         ImGui.EndDisabled();
         ImGui.SameLine();ImGui.TextDisabled($"{browseSelected.Count} / {browseMatchedRows.Length}");
-        ImGui.BeginChild("InventoryBrowserRows",new(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-8)),false);
+        if(!ImGui.BeginChild("InventoryBrowserRows",new(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-8)),false)){ImGui.EndChild();return;}
         if(browseMatchedRows.Length==0)ImGui.TextDisabled("No inventory items match these filters.");
         if(!config.OrganizerShowAllStorage){foreach(var holder in browseHolders)if(ImGui.CollapsingHeader(holder.Name+"##"+holder.Id))DrawInventoryBrowseRows(holder.Rows,holder.Id.ToString());}
         else DrawInventoryBrowseRows(browseMatchedRows,"all");

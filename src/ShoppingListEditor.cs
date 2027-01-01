@@ -19,9 +19,10 @@ public sealed partial class Plugin
         var limit = ImGui.GetMainViewport().Size * .93f;
         ImGui.SetNextWindowSizeConstraints(Vector2.Min(new(29 * em, 20 * em), limit), limit);
         ImGui.SetNextWindowSize(Vector2.Min(new(37 * em, 28 * em), limit), ImGuiCond.Appearing);
-        if (!ImGui.BeginPopupModal(title, ImGuiWindowFlags.NoSavedSettings)) return;
+        if (!ImGui.BeginPopupModal(title, ImGuiWindowFlags.NoSavedSettings|SizeLockFlag)) return;
         try
         {
+            if(PauseWindowDraw(title))return;
             ImGui.SetNextItemWidth(-1);
             ImGui.InputTextWithHint("##ListName", "List name", ref shoppingDraftName, 97);
             float quantityWidth = 9 * em;

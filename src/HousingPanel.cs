@@ -49,7 +49,7 @@ public sealed partial class Plugin
         SettingsHelp("Based on recorded eligible entries. Other players' visits and demolition suspensions may change the actual deadline. Name bar: left = Private, right = FC. Character order: Settings.");
         ImGui.SetNextItemWidth(-1);
         ImGui.InputTextWithHint("##EmpireCharacterSearch","Find character / world", ref housingSearch, 100);
-        ImGui.BeginChild("EmpireCharacters",Vector2.Zero,false);
+        if(!ImGui.BeginChild("EmpireCharacters",Vector2.Zero,false)){ImGui.EndChild();return;}
         var data=ReadLocalHousingProjection();
         if(data is null){ImGui.TextWrapped(housingHistoryProjection.Error.Length>0?housingHistoryProjection.Error:"Preparing house history…");ImGui.EndChild();return;}
         var actors=localHousingCache.Get(data,$"{configurationRevision}:{(Player.IsLoaded?Player.ContentId:0)}",Environment.TickCount64,()=>BuildLocalHousingRows(data));

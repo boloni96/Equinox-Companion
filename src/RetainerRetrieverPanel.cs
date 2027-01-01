@@ -276,8 +276,8 @@ public sealed partial class Plugin
         }
         DrawRetrievalArtisanExport();
         DrawRetrievalRecipeChoice();
-        if(retrievalPreviewDirty){retrievalPreviewDirty=false;RetrievalTry(()=>PreviewRetrieval(retrievalPreviewSelected,false));}
-        ImGui.BeginChild("RetrievalContents",new Vector2(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-8)),false);
+        if(retrievalPreviewDirty && !organizerResizeGate.Active){retrievalPreviewDirty=false;RetrievalTry(()=>PreviewRetrieval(retrievalPreviewSelected,false));}
+        if(!ImGui.BeginChild("RetrievalContents",new Vector2(0,Math.Max(80,ImGui.GetContentRegionAvail().Y-8)),false)){ImGui.EndChild();return;}
         if(retrievalError.Length>0)ImGui.TextWrapped(retrievalError);
         if(retrievalEntrust==null&&retrievalMode!=RetrievalMode.CompletedItems)DrawNonCraftableTransferNotice();
         ImGui.TextDisabled(retrievalPlan.Length+" items"+(retrievalPreviewSelected?" · selected only":""));

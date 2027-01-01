@@ -243,7 +243,7 @@ public sealed partial class Plugin
             DrawFleetTotals($"{accounts.Sum(a=>a.Count())} characters",personFleetTotals.Get(accounts,now.ToString(),Environment.TickCount64,
                 ()=>index.Summary(accounts.SelectMany(a=>a).Where(c=>c.FcMember!=false).Select(c=>c.FcId),now)),index,accounts.SelectMany(a=>a));
             ImGui.PushID(person.Id);
-            ImGui.BeginChild("submarine-person-scroll",System.Numerics.Vector2.Zero);
+            if(!ImGui.BeginChild("submarine-person-scroll",System.Numerics.Vector2.Zero)){ImGui.EndChild();ImGui.PopID();ImGui.EndTabItem();continue;}
             DrawFleetScope(person, null, index);
             if(!hasData)ImGui.TextWrapped("No submarine or supply records for this person yet.");
             foreach(var account in accounts)
@@ -374,7 +374,7 @@ public sealed partial class Plugin
             ImGui.EndTabItem();
         }
         if(direct.Values.Any(v=>!represented.Contains(v.FcId))&&ImGui.BeginTabItem("Other fleets###submarine-unassigned")){
-        ImGui.BeginChild("UnassignedFleetsBody",System.Numerics.Vector2.Zero,false);
+        if(ImGui.BeginChild("UnassignedFleetsBody",System.Numerics.Vector2.Zero,false))
         foreach(var v in direct.Values.Where(v=>!represented.Contains(v.FcId)))
         {
             var fleetStatus=SubmarineAttention.Evaluate(v.Submarines.Select(x=>x.ReturnTime).ToArray(),v.Submarines.Select(x=>x.NeedsRepair).ToArray(),null,v.Slots,now);

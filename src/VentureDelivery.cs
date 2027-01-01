@@ -212,7 +212,7 @@ public sealed partial class Plugin
         slot->Flags==(hq?InventoryItem.ItemFlags.HighQuality:InventoryItem.ItemFlags.None) && slot->GlamourId==0 && slot->SpiritbondOrCollectability==0 &&
         slot->GetMateriaCount()==0 && slot->GetStain(0)==0 && slot->GetStain(1)==0;
     private unsafe List<SupplyPiece> SupplyPreview(string cid,List<(uint Id,int Bag,int Slot)>? protectedGear=null,
-        VRun? delivery=null)
+        VRun? delivery=null,uint onlyItem=0)
     {
         var pieces=new List<SupplyPiece>();
         var time=DateTimeOffset.UtcNow;
@@ -235,7 +235,9 @@ public sealed partial class Plugin
         var copies=VentureReceiptPolicy.VerifiedGroups(rewards,ids,counts,now);
         foreach(var (location,id) in ids)
         {
-            if(id==0)continue;
+            // Single-reward checks still refresh every receipt and count all
+            // copies above. Only skip building rows for unrelated items.
+            if(id==0 || onlyItem!=0 && id!=onlyItem)continue;
             bool inSet=sets?.Contains(id)==true;
             if(inSet && protectedGear==null)continue;
             var (bag,index)=location;

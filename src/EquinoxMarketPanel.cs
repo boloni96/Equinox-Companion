@@ -283,6 +283,7 @@ public sealed partial class Plugin
     private unsafe void DrawSellerToolbar()
     {
         sellerToolbarFocused=false;
+        if(VenturePostingActive)return;
         // The bell panel is independent of the optional stack controls on RetainerSellList.
         if(DockBellSeller && sellerWindow.IsOpen && retainerToolbarFrame==ImGui.GetFrameCount())DrawBellSeller();
         if(!config.Seller.Enabled||!config.Seller.ShowToolbar||!Player.IsLoaded)return;

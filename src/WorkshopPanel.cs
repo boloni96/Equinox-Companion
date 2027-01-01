@@ -328,7 +328,7 @@ public sealed partial class Plugin
             ImGui.EndPopup();
         }
         ImGui.SetNextItemWidth(-1);ImGui.Combo("##WorkshopView",ref workshopView,"Project queue\0Current delivery\0Materials / Artisan / GatherBuddy\0");
-        ImGui.BeginChild("WorkshopContent",new Vector2(0,Math.Max(60,ImGui.GetContentRegionAvail().Y)),false);
+        if(!ImGui.BeginChild("WorkshopContent",new Vector2(0,Math.Max(60,ImGui.GetContentRegionAvail().Y)),false)){ImGui.EndChild();return;}
         if(workshopView==2 && workshopCycle is {Stage:BatchStage.Crafting} cycle)
             DrawLiveWorkshopMaterials(q,cycle);
         else

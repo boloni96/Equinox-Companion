@@ -8,12 +8,13 @@ public sealed partial class Plugin
     private readonly struct StageTimer : IDisposable
     {
         private readonly Plugin owner;
-        private readonly string stage;
+        private readonly string stage,previousStage;
         private readonly long start;
         internal StageTimer(Plugin plugin,string label){
+            previousStage=plugin.callbackStage;plugin.callbackStage=label;
             owner=plugin;stage=label;start=System.Diagnostics.Stopwatch.GetTimestamp();
         }
-        public void Dispose()=>owner.RecordPerformanceElapsed(stage,start);
+        public void Dispose(){owner.callbackStage=previousStage;owner.RecordPerformanceElapsed(stage,start);}
     }
     private StageTimer TimeStage(string label)=>new(this,label);
     private void MeasureWindow(string name,Action draw,string phase="Draw",bool resizable=true)

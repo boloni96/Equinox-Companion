@@ -225,8 +225,18 @@ public sealed partial class Plugin
         if (ImGui.Button("Reset position")) { o.X = slot.Home.X; o.Y = slot.Home.Y; changed = true; }
         if (changed) { o.Opacity = opacity; o.Blur = blur; o.Locked = locked; SaveConfiguration(); }
     }
+    private static readonly string[] sizeLockChoices=["During active runs","Always","Never"];
     private void DrawFloatingLauncherSettings()
     {
+        int mode=config.WindowSizeLock is >=0 and <=2 ? config.WindowSizeLock : WindowSizePolicy.DuringWork;
+        ImGui.SetNextItemWidth(Math.Min(220,Math.Max(100,ImGui.GetContentRegionAvail().X-130)));
+        if(ImGui.Combo("Lock window sizes",ref mode,sizeLockChoices,sizeLockChoices.Length))
+        {
+            config.WindowSizeLock=mode;
+            SaveConfiguration();
+        }
+        SettingsHelp("Prevents accidental edge and corner drags across Companion windows. Moving, scrolling, tabs and Stop remain available. Waiting for an Always ON timer leaves resizing available during idle time.");
+        ImGui.Separator();
         SettingsHelp("Use the native title-bar collapse triangle or double-click the title bar to minimize to an icon. Single-click reopens its window; double-click closes both. Esc minimizes the focused window to its icon. X closes without an icon. Commands reopen windows. Drag icons to move them.",false);
         foreach (var slot in FloatingLauncherSlot.All.Values)
         {

@@ -115,6 +115,15 @@ public sealed partial class Plugin : IDalamudPlugin
     private DateTimeOffset? lastSyncReceiptAt, lastSyncBatchOldest, lastSyncBatchNewest;
     private string SyncQueueStatus => $"Queue: {readySyncRecords} ready to upload · {SyncValidation.ActionableHeld(heldSyncRecords,historicalHeldSyncRecords)} held · {historicalHeldSyncRecords} historical held"+(unsupportedSyncRecords>0?$" · {unsupportedSyncRecords} need a server update":"")+$". Last receipt: {lastSyncReceiptAt?.ToLocalTime().ToString("HH:mm:ss") ?? "none this session"}.";
     private ErrorJournal errorJournal = null!;
+    private CallbackStallMonitor callbackMonitor=null!;
+    private string callbackStage="";
+    private string StallContext()
+    {
+        // Names here are fixed UI and timing labels. No game calls, item
+        // names, account data or vendor/transaction data on the timer thread.
+        string window=Volatile.Read(ref measuredWindow),stage=Volatile.Read(ref callbackStage);
+        return (window.Length==0?"":" · "+window)+(stage.Length==0?"":" · "+stage);
+    }
     private GardenMessageJournal gardenMessageJournal = null!;
 
     private readonly HashSet<string> reportedHeldRecords = [];
@@ -264,6 +273,8 @@ public sealed partial class Plugin : IDalamudPlugin
         plantingWindow = new PlantingGuideWindow(this); windows.AddWindow(plantingWindow);
         registrationWindow = new NewCharacterWindow(this); windows.AddWindow(registrationWindow);
         missingWindow = new MissingCharacterWindow(this); windows.AddWindow(missingWindow);
+        callbackMonitor=new CallbackStallMonitor(
+            kind=>errorJournal.Record("callback-stall","Callback still active after five seconds.",kind:kind),StallContext);
         Pi.UiBuilder.Draw += Draw;
         Pi.UiBuilder.OpenMainUi += Open;
         Pi.UiBuilder.OpenConfigUi += OpenSettings;
@@ -351,6 +362,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private int discoveryStage;
     private unsafe void UpdateCore(IFramework framework)
     {
+        using var updateWatch=callbackMonitor.Begin(false);
         if(exportReadyBy!=0)using(TimeStage("Export: prepare"))PrepareDiagnosticExport();
         var now = DateTimeOffset.UtcNow;
         using(TimeStage("Gathering: handoff"))UpdateGatheringHandoff(now);
@@ -1206,7 +1218,7 @@ public sealed partial class Plugin : IDalamudPlugin
                 keyboundBuyer = new { useAfterBuying=keyboundBuyAndUse, usingRewards=keyboundUsingRewards, useItem=keyboundUsePending?.Name, unlocked=keyboundUsed, skippedUse=keyboundUseSkipped, running=keyboundBuying, status=keyboundBuyStatus, shop=keyboundBuyShop, item=keyboundBuyItem?.Name, submitted=keyboundBuyIntent?.Submitted, equipmentAccepted=keyboundBuyIntent?.EquipmentAccepted, remaining=keyboundBuyRemaining.Count, missing=keyboundMissingPlan, held=keyboundHeldRewards.ToArray(), confirmation=keyboundConfirmationDiagnostic, requestedTab=keyboundRequestedTab, previousRows=keyboundPreviousRows, rows=keyboundRowFingerprint },
                 activityKeepAlive = new { status=activityStatus, lastPulse=activityLastPulse, pulses=activityPulseCount, followerOption=config.FollowAntiAfk, following=followSession.Armed, eventOption=keyboundAntiAfk, eventRunning=keyboundEnabled, territory=Client.TerritoryType },
                 keyboundTyping = new { enabled=keyboundEnabled, available=config.EnableKeyboundBrawler, status=keyboundStatus, word=keyboundWord, sent=keyboundSent, expected=keyboundExpected, awaiting=keyboundAwaiting, clearing=keyboundClearing, recalling=keyboundRecalling },
-                mode = "local-diagnostics", gardeningConfirmed = false, performance = CapturePerformanceReport(),
+                mode = "local-diagnostics", gardeningConfirmed = false, windowSizing=new {mode=config.WindowSizeLock,windowSizesLocked,resizeDrags,lastResizeWindow,lastResizeAt}, performance = CapturePerformanceReport(),
                 houseObservations = config.Houses.ToArray(), confirmedTending = config.Tending.ToArray(), confirmedPlanting = config.Planting.ToArray(), observedDetailsTotal=config.Discoveries.Count, observedDetails = config.Discoveries.TakeLast(1500).ToArray(),
                 sharedStorage=new { paging=config.SharedRoster?.ItemStoragePaging, partialInventory=config.SharedRoster?.ItemLocationsTruncated,
                     locations=config.SharedRoster?.ItemLocations?.Length, stock=config.SharedRoster?.FleetStock, lastInventoryApplied, config.SyncCollections }, diagnostics=diagnostics.ToArray()
@@ -1225,6 +1237,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
     private void DrawCore()
     {
+        using var drawWatch=callbackMonitor.Begin(true);
         var cutscene=HelperInCutscene();
         HideDisabledOptionalWindows();
         if(cutscene) PauseShortcuts(); else UpdateShortcuts();
@@ -1234,10 +1247,13 @@ public sealed partial class Plugin : IDalamudPlugin
         escapeRequested=!cutscene && escapeDown && !escapeWasDown;
         escapeWasDown=escapeDown;
         if(!cutscene) HandleSellerEscape();
+        var work=CurrentIndicatorWork();
+        windowSizesLocked=WindowSizePolicy.Locked(config.WindowSizeLock,
+            work is {Waiting:false} || workshopCycle!=null || ventureRequest!=null);
         var perf = System.Diagnostics.Stopwatch.GetTimestamp();
         using (new EquinoxAppearance(GoddessAppearance))
         {
-            windows.Draw();
+            DrawSizedWindows(windows);
             DrawEmoteBar();
             DrawLoginTravelPicker();
             DrawVoyageSide();
@@ -1251,7 +1267,7 @@ public sealed partial class Plugin : IDalamudPlugin
             MeasureWork("Overlay: item popup",DrawPluginItemPopup);
         }
         // The actual welcome always wears Goddess blue; other windows use the saved choice.
-        using (new EquinoxAppearance(true)) welcomeWindows.Draw();
+        using (new EquinoxAppearance(true)) DrawSizedWindows(welcomeWindows);
         TrackPerformance("window drawing", perf);
         perf = System.Diagnostics.Stopwatch.GetTimestamp();
         visible = mainWindow.IsOpen;
@@ -1271,7 +1287,7 @@ public sealed partial class Plugin : IDalamudPlugin
         DrawAccountCelebration();
         RecordPerformanceElapsed("Overlay: celebration", overlayStarted);
         overlayStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-        DrawWorkIndicator();
+        DrawWorkIndicator(work);
         RecordPerformanceElapsed("Overlay: loading icon", overlayStarted);
         TrackPerformance("overlays", perf);
         if (!visible) showSavedPairingKey = false;
@@ -1306,8 +1322,8 @@ public sealed partial class Plugin : IDalamudPlugin
         ImGui.SetCursorPosX(fashionX);ImGui.SetCursorPosY(secondRowY);DrawHeaderShortcut(false, shortcutSize);
         ImGui.EndTable();
         }
-            ImGui.BeginChild("CompanionContent",new Vector2(0,-(Math.Max(32,ImGui.GetFrameHeight())+ImGui.GetStyle().ItemSpacing.Y)),false);
-            DrawOrderedTabs();
+            if(ImGui.BeginChild("CompanionContent",new Vector2(0,-(Math.Max(32,ImGui.GetFrameHeight())+ImGui.GetStyle().ItemSpacing.Y)),false))
+                DrawOrderedTabs();
             ImGui.EndChild();
             DrawWindowLauncher();
     }
@@ -1420,6 +1436,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        callbackMonitor?.Dispose();
         RememberWorkshopBatch();
         StopCollectionWork();
         StopVentures("Companion closing.",true);

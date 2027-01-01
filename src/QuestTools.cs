@@ -90,6 +90,7 @@ public sealed partial class Plugin
         private readonly Plugin p;
         internal CompanionHelperWindow(Plugin p):base("Helper · Equinox###EquinoxStandaloneHelper"){
             this.p=p;Size=new(560,480);SizeCondition=ImGuiCond.FirstUseEver;RespectCloseHotkey=false;
+            SizeConstraints=new(){MinimumSize=new(360,245),MaximumSize=new(float.MaxValue)};
         }
         public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent);
         private void DrawMeasuredContent()=>p.DrawHelperWindowBody();
@@ -99,7 +100,7 @@ public sealed partial class Plugin
     private sealed class QuestToolsWindow:Window
     {
         private readonly Plugin p;
-        internal QuestToolsWindow(Plugin p):base("Quest tools · Equinox"){this.p=p;Size=new(560,480);SizeCondition=ImGuiCond.FirstUseEver;RespectCloseHotkey=false;}
+        internal QuestToolsWindow(Plugin p):base("Quest tools · Equinox"){this.p=p;Size=new(560,480);SizeCondition=ImGuiCond.FirstUseEver;RespectCloseHotkey=false;SizeConstraints=new(){MinimumSize=new(360,245),MaximumSize=new(float.MaxValue)};}
         public override void Draw()=>p.MeasureWindow(WindowName,DrawMeasuredContent);
         private void DrawMeasuredContent()=>p.DrawQuestTools();
     }
