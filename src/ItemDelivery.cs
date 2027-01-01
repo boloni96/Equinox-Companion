@@ -328,7 +328,16 @@ public sealed partial class Plugin
                 if(deliveryRequest!=null)return;
             }else if(session.Status is "ready" or "trading"){
                 deliveryRecovery=null;
-                try{if(now>=deliveryTick){deliveryTick=now.AddMilliseconds(500);TickItemDelivery(session,member,now);}}catch(Exception e){PauseItemDelivery(session,e.Message);}if(deliveryRequest!=null)return;
+                try{
+                    if(now>=deliveryTick){
+                        bool scanning=session.Plan.Collection!=null && !chestRunning &&
+                            collectionScan is {FastPage:true} scan && scan.Session==session.Id &&
+                            (scan.Trip==null || !ReferenceEquals(scan.Trip,estateTrip));
+                        deliveryTick=now.AddMilliseconds(scanning?200:500);
+                        TickItemDelivery(session,member,now);
+                    }
+                }catch(Exception e){PauseItemDelivery(session,e.Message);}
+                if(deliveryRequest!=null)return;
             }
         }
         if(now>=deliveryPoll&&(deliveryWindow?.IsOpen==true||deliveryRun.Length>0||menuDelivery!=null)){deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);deliveryPoll=now.AddSeconds(deliveryRun.Length>0?2:10);}

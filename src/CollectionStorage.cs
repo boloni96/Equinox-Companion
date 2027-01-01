@@ -41,6 +41,8 @@ public sealed partial class Plugin
         internal int Before;
         internal DateTimeOffset Next, OpenedAt, Deadline = now.AddMinutes(5);
         internal bool TravelAttempted, Opening, Closing, Walking, Full;
+        internal bool FastPage => Open != null && !Closing && !Walking &&
+            (Open.Source == CollectionStorageSource.FcChest || LocalStoragePolicy.Saddle(Open.Type));
         internal string Status = "Checking selected storage";
         internal readonly HashSet<string> Skipped = [];
 
@@ -277,6 +279,7 @@ public sealed partial class Plugin
             var action = scan.Saddlebag.Observe(visible, !visible && WorkflowTransitionBusy(now), now);
             if (action != SaddlebagAction.Read)
             {
+                scan.Gate.Reset();
                 scan.OpenedAt = default;
                 scan.Status = "Checking the donor's " + page.Label + " access";
                 if (action == SaddlebagAction.Open)
@@ -323,6 +326,7 @@ public sealed partial class Plugin
         var container = inv == null ? null : inv->GetInventoryContainer((InventoryType)page.Type);
         if (container == null || !container->IsLoaded || container->Items == null || container->Size is <= 0 or > 200)
         {
+            scan.Gate.Reset();
             if (now - scan.OpenedAt >= TimeSpan.FromSeconds(5))
             {
                 if (housing) scan.Status = "Open the recorded " + page.Label + " in Furnishings to continue";
@@ -378,7 +382,7 @@ public sealed partial class Plugin
                 explicitPages: [page.Type], explicitQuality: quality);
             if (!chestRunning)
                 throw new InvalidOperationException(retrievalError.Length > 0 ? retrievalError : "FC chest withdrawal unavailable.");
-            // This exact page just passed the scan's 750 ms stability check.
+            // This exact page just passed the scan's stability check.
             // TickChest still re-reads every slot and restarts settling on any difference.
             chestPageSample = slots;
         }
@@ -408,7 +412,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException($"Check the donor's bags before retrying. {chestStatus}");
         scan.Pending = null;
         scan.Deadline = now.AddMinutes(5);
-        scan.Gate.Reset();
+        scan.Gate.AfterWithdrawal(move);
         credited(key, held - scan.Before);
     }
 
@@ -485,7 +489,7 @@ public sealed partial class Plugin
         status = scan.Status;
         if (now > scan.Deadline) throw new InvalidOperationException("Collection timed out. " + status);
         if (now < scan.Next) return false;
-        scan.Next = now.AddMilliseconds(250);
+        scan.Next = now.AddMilliseconds(scan.FastPage ? 200 : 250);
         if (scan.Trip != null && ReferenceEquals(scan.Trip, estateTrip))
         {
             status = estateTravelStatus;
@@ -495,10 +499,9 @@ public sealed partial class Plugin
         {
             if (chestRunning) { status = chestStatus; return false; }
             ConfirmCollectionMove(scan, move, credited, now);
-            if (CollectionStoragePolicy.Source(move.Source.Container) != CollectionStorageSource.FcChest)
-                return false;
-            // Start observing the new page contents on this tick. The reset
-            // snapshot gate cannot authorize a second withdrawal yet.
+            if (CollectionStoragePolicy.Source(move.Source.Container) != CollectionStorageSource.FcChest &&
+                !LocalStoragePolicy.Saddle(move.Source.Container)) return false;
+            // First post-receipt sample only. A second matching read is mandatory.
         }
         if (chestRunning || organizeRunning || retrievalRun.Running || gearRouting || armoireRunning ||
             craftingWithdrawalPending || sellerRun.Running || TraderRunning || retainerGilRunning)
@@ -506,7 +509,7 @@ public sealed partial class Plugin
         if (Conditions[ConditionFlag.InCombat] || Conditions[ConditionFlag.BoundByDuty] || HelperInCutscene())
             throw new InvalidOperationException("Collection requires a donor outside combat, duties and cutscenes.");
         var manager = InventoryManager.Instance();
-        if (manager == null) return false;
+        if (manager == null) { scan.Gate.Reset(); return false; }
         foreach (var transaction in manager->PendingOperations)
         {
             if (transaction.IsEmpty) continue;

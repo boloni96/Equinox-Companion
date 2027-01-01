@@ -81,6 +81,11 @@ internal static class CollectionStoragePolicy
         (actual.Source.Container is >= 20000 and <= 20004 && actual.Destination.Container <= 3 ||
          actual.Source.Container == 22001 && actual.Destination.Container == 2001);
 
+    internal static bool ConfirmedSaddleStep(ChestMove? expected, ChestMove actual, int moves, int amount) =>
+        moves == 1 && expected == actual && amount > 0 && amount == actual.Quantity &&
+        actual.Quantity == actual.Source.Quantity && LocalStoragePolicy.Saddle(actual.Source.Container) &&
+        actual.Destination.Container <= 3;
+
     internal static int SkipClosedSaddlebags<T>(Queue<T> pages, Func<T,uint> type)
     {
         var before = pages.Count;

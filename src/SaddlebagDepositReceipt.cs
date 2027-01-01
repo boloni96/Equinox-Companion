@@ -29,6 +29,15 @@ internal sealed class SaddlebagDepositReceipt(long bagsBefore,long saddleBefore,
         return now-unchangedAt.Value>=TimeSpan.FromMilliseconds(500)?Result.Unchanged:Result.Waiting;
     }
 
+    // On a fast first poll the client may still be applying only part of
+    // a transfer. Only start counting early samples for a full withdrawal.
+    internal Result ObserveRemoval(long store,long inventory,DateTimeOffset now,DateTimeOffset submitted)
+    {
+        if(!stableAt.HasValue && now-submitted<TimeSpan.FromMilliseconds(750) &&
+            (bagsBefore-store!=maximum || inventory-saddleBefore!=maximum))return Result.Waiting;
+        return Observe(store,inventory,now);
+    }
+
     internal Result Observe(long bags,long saddle,DateTimeOffset now)
     {
         var removed=bagsBefore-bags;var added=saddle-saddleBefore;

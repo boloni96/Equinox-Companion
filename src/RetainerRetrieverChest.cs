@@ -313,9 +313,12 @@ public sealed partial class Plugin
                 if(!fleetChestTransfer && chestMode==0 &&
                    CollectionStoragePolicy.ConfirmedChestStep(collectionScan?.Pending,pending,chestMoves)){
                     StopChest("Collection withdrawal confirmed · checking bags.");
+                    deliveryTick=now;
                     return;
                 }
-                chestNext=now.AddMilliseconds(1000);return;
+                // The next tick still requires unlocked controls, idle inventory
+                // and a fresh read. Leave fleet moves and deposits unchanged.
+                chestNext=now.AddMilliseconds(!fleetChestTransfer && chestMode==0 ? 300 : 1000);return;
             }
             if(fleetChestTransfer && fleetRun is {SpareTrip:{} spare} borrower){
                 if(spare.Remaining.Count==0){StopChest("2+2 · All spare transfers verified.");return;}
@@ -392,7 +395,7 @@ public sealed partial class Plugin
             ValidateCollectionMove(next);
             InvalidatePartMove(next,now);
             chestPending=next;chestDeadline=now.AddSeconds(12);
-            chestNext=now.AddMilliseconds(500);
+            chestNext=now.AddMilliseconds(!fleetChestTransfer && chestMode==0 ? 250 : 500);
             chestMove!(manager,(InventoryType)next.Source.Container,(ushort)next.Source.Slot,(InventoryType)next.Destination.Container,(ushort)next.Destination.Slot,next.Quantity);
         }catch(Exception e){StopChest("Stopped: "+e.Message);}
     }

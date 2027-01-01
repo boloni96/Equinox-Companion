@@ -8,6 +8,7 @@ public sealed partial class Plugin
 {
     private SaddlebagDepositReceipt? saddleDepositReceipt;
     private bool saddleDepositSelected;
+    private DateTimeOffset saddleSelectedAt;
     private TradeItemMenuSelection? saddleDepositMenu;
     private static readonly HashSet<string> SaddleDepositLabels=new(StringComparer.Ordinal){"Add All to Saddlebag"};
     private static readonly HashSet<string> SaddleWithdrawLabels=new(StringComparer.Ordinal){"Remove All from Saddlebag"};
@@ -92,7 +93,10 @@ public sealed partial class Plugin
             if(!ReadSaddleDepositTarget(out var target)||saddleDepositMenu is not {} captured||!captured.Matches((nint)menu,target,label,Environment.TickCount64))
                 throw new InvalidOperationException("Could not verify the displayed saddlebag deposit action from menu setup.");
             var displayed=captured.Index;
-            saddleDepositSelected=true;chestDeadline=now.AddSeconds(15);chestNext=now.AddMilliseconds(750);
+            saddleDepositSelected=true;saddleSelectedAt=now;chestDeadline=now.AddSeconds(15);
+            // Poll sooner on removal. Both tier pages, bags and outstanding
+            // transactions must still agree across separate receipt reads.
+            chestNext=now.AddMilliseconds(withdrawing ? 350 : 750);
             TraceSaddleDeposit("deposit requested",new{withdrawing,source=move.Source,native,displayed,label});
             ((AddonContextMenu*)menu)->OnMenuSelected(displayed,0);
             chestStatus=$"{chestMoves} confirmed · Waiting for {SearchItemName(move.Source.Item)} to settle";return;
@@ -124,7 +128,8 @@ public sealed partial class Plugin
             if(result==SaddlebagDepositReceipt.Result.Unconfirmed)
                 throw new InvalidOperationException("Could not verify both sides of the saddlebag transfer. Check inventory before resuming.");
         }
-        else result=receipt.Observe(withdrawing?saddleTotal:bagTotal,withdrawing?bagTotal:saddleTotal,now);
+        else if(withdrawing)result=receipt.ObserveRemoval(saddleTotal,bagTotal,now,saddleSelectedAt);
+        else result=receipt.Observe(bagTotal,saddleTotal,now);
         if(result==SaddlebagDepositReceipt.Result.Reverted){TraceSaddleDeposit("transfer reverted",new{source=move.Source,bagTotal,saddleTotal});throw new InvalidOperationException("The saddlebag change reverted or another inventory change interfered; stopped without retrying.");}
         if(result!=SaddlebagDepositReceipt.Result.Settled)return;
         var amount=receipt.Quantity;
@@ -136,6 +141,13 @@ public sealed partial class Plugin
         }
         localStoragePending=null;saddleDepositReceipt=null;saddleDepositSelected=false;saddleDepositMenu=null;chestMoves++;
         ObserveStorage(now);myInventoryRefresh=default;RequestStorageRefresh();
-        chestStatus=$"{chestMoves} saddlebag transfers confirmed";chestDeadline=now.AddSeconds(15);chestNext=now.AddMilliseconds(750);
+        if(withdrawing && CollectionStoragePolicy.ConfirmedSaddleStep(collectionScan?.Pending,move,chestMoves,amount))
+        {
+            StopChest("Collection withdrawal confirmed · checking bags.");
+            deliveryTick=now;
+            return;
+        }
+        chestStatus=$"{chestMoves} saddlebag transfers confirmed";chestDeadline=now.AddSeconds(15);
+        chestNext=now.AddMilliseconds(withdrawing && amount==move.Quantity ? 200 : 750);
     }
 }
