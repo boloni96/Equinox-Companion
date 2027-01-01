@@ -134,7 +134,7 @@ public sealed partial class Plugin
             next=next with{BuyMaterials=Toggle("Buy crafting materials when Ventures are covered",s.BuyMaterials)};
             ImGui.TextWrapped("Material runs can refresh stale FC chest tabs before shopping. Travel fees may apply.");
             SameLineIfFits(32);
-            WorkshopInfoHint("Ready orders and your Venture target come first. Standalone trips buy only the shared shortage. Once covered, extra Ventures are never bought to make room for a hand-in.");
+            WorkshopInfoHint("Ready assignments and your Venture target come first. Advance shopping waits during gathering and crafting. Once the officer accepts gear or a hand-in needs seal space, Companion can spend available seals on eligible orders in batch order. It checks each receipt, your seal reserve and daily limit before buying more.");
             next=next with{
                 MaterialHours=24*Math.Max(1,Input("Minimum Venture supply (days)",s.MaterialHours/24,30)),
                 MaterialDailySeals=Input("Material seals per day (UTC)",s.MaterialDailySeals,1000000),

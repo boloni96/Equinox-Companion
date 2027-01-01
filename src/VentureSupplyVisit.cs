@@ -34,7 +34,6 @@ public sealed partial class Plugin
         public ulong Npc;
         public SupplyPiece? Piece,RoomFor;
         public int RoomRemaining;
-        public int? RoomRewardLimit;
         public bool RoomStarted;
         public void SwitchOfficer(bool delivery,DateTimeOffset now)
         {
@@ -431,7 +430,7 @@ public sealed partial class Plugin
                         "No seal space within purchase limits · remaining gear kept");return;
                 }
                 v.RoomFor=null;
-                v.RoomRemaining=0;v.RoomStarted=false;v.PreferMaterials=false;v.RoomRewardLimit=null;
+                v.RoomRemaining=0;v.RoomStarted=false;v.PreferMaterials=false;
                 v.SwitchOfficer(true,now);
                 VentureNote(run.Target.Name,"Seal space verified · resuming Expert Delivery");
                 return;
@@ -592,7 +591,7 @@ public sealed partial class Plugin
                     {
                         v.RoomFor=blocked;v.RoomRemaining=amount;v.RoomStarted=false;
                         VentureNote(run.Target.Name,$"Making room for {SearchItemName(blocked.Id)} · {seals:N0}/{max:N0} seals · "+
-                            (material?"crafting materials first":$"up to {amount:N0} Ventures this visit · {cfg.Batch} per exchange"));
+                            (material?"buying missing materials"+MaterialOrderLabel(v.Material!):$"up to {amount:N0} Ventures this visit · {cfg.Batch} per exchange"));
                         v.To(SupplyPhase.Exit,now);return;
                     }
                     // Continue scanning for smaller rewards that still fit.

@@ -57,17 +57,18 @@ internal static class VentureShopping1072Tests
         Check(Schedule(false),"same outstanding order can wake an idle buyer");
         order=order.Observe(3,new("Helper",now,new(){[5530]=99}));
         Check(!Schedule(false),"recheck stock after gathering instead of replaying the visit");
-        int Room(int? reward,int seals=89900,int price=200,int limit=99)=>
-            VentureRecoveryPolicy.RoomUnits(limit,price,seals,90000,reward);
-        Check(Room(null)==99,"idle, manual or dedicated split order");
-        Check(Room(1000)==7,"buy just enough for a blocked reward with 100 free seals");
-        Check(Room(1001)==8,"round a partial unit up");
-        Check(Room(1000,price:1500)==1,"use the actual exchange price");
-        Check(Room(1000,limit:3)==3,"preserve a smaller shortage or budget");
-        Check(Room(1000,89300)==4,"partially filled order only needs the difference");
-        Check(Room(1000,88500)==0 && Room(1000,88499)==0,"leave the shop once the turn-in fits");
-        Check(Room(0)==0 && Room(10001)==0 && Room(1000,90001)==0 && Room(1000,price:0)==0,
-            "reject invalid offer or balance");
+        // A confirmed visit can keep using the quartermaster, but the visit
+        // itself still needs proof. Advance shopping remains deferred.
+        bool AtOfficer(int count,int? offer=null,bool enabled=true)=>
+            VentureRecoveryPolicy.DeliveryShopping(enabled,count,offer);
+        Check(!AtOfficer(0),"no shopping from high seals alone");
+        Check(AtOfficer(0,1000),"the officer blocked an approved hand-in");
+        Check(AtOfficer(1),"spend verified turn-in proceeds");
+        Check(AtOfficer(4,500),"keep shopping after a partial delivery");
+        Check(!AtOfficer(0,0) && !AtOfficer(0,-1),"reject invalid rewards");
+        Check(!AtOfficer(0,10001) && AtOfficer(0,10000),"check reward bounds");
+        Check(!AtOfficer(0,500,false) && !AtOfficer(2,null,false),"respect disabled deliveries");
+        Check(!AtOfficer(0) && !Schedule(true),"no authorization carried to a new visit");
         Console.WriteLine($"Venture shopping 1072 · {checks} checks passed");
     }
 }

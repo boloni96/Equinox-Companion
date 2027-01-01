@@ -92,7 +92,6 @@ public sealed partial class Plugin
                     if((excluded&bit)!=0)continue;
                     int shortage=currentOnly?Math.Min(order.Units,WorkshopGcUnits(run,plan,id)):order.Units;
                     int count=skipped.Contains(id)?0:VentureMaterialPolicy.Quantity(cfg,seals,spent,price,shortage,MaterialCapacity(id));
-                    count=VentureRecoveryPolicy.RoomUnits(count,price,seals,funds.Max,run.Visit?.RoomRewardLimit);
                     if(count==0){excluded|=bit;continue;}
                     int before=MaterialBagCount(id);
                     if(before<0)throw new InvalidOperationException("Waiting for inventory.");
@@ -124,17 +123,14 @@ public sealed partial class Plugin
 
     private bool PlanVentureMaterial(VRun run,SupplyVisit v,int seals,int? blockedReward=null)
     {
-        v.PreferMaterials=HasMaterialBudget(run,SupplyFor(run.Target.Id));
+        var cfg=SupplyFor(run.Target.Id);
+        v.PreferMaterials=HasMaterialBudget(run,cfg);
         if(!v.PreferMaterials)return false;
-        // Decide only at a fresh quote or after a verified receipt. Keep
-        // the same ceiling through confirmation, including stock rechecks.
-        v.RoomRewardLimit=null;
-        if(!CanAddMaterialTrip(run))
-        {
-            v.RoomRewardLimit=blockedReward??v.RoomFor?.Seals;
-            if(v.RoomRewardLimit is not int reward || VentureRecoveryPolicy.RoomDeficit(seals,SupplyFunds().Max,reward)==0)
-                return false;
-        }
+        // A real hand-in can use the normal order budget even while production
+        // waits. RoomFor survives the counter switch until we resume deliveries.
+        // Requote after each receipt, with the same plan and all spending caps.
+        if(!VentureRecoveryPolicy.DeliveryShopping(cfg.Deliver,v.Delivered,blockedReward??v.RoomFor?.Seals) &&
+            !CanAddMaterialTrip(run))return false;
         v.Material=NextVentureMaterial(run,seals,v.UnavailableMaterials,true,v.SharedPlan);
         if(v.Material==null)return false;
         v.WorkshopKey=v.Material.WorkshopKey;

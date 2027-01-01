@@ -72,7 +72,7 @@ public sealed partial class Plugin
     private unsafe void TickMaterialExchange(VRun run,SupplyVisit v,DateTimeOffset now,int seals)
     {
         if(v.Material is not {} quote)return;
-        ventureStatus=$"{run.Target.Name} · {quote.Amount:N0} × {quote.Name} · {v.Phase}";
+        ventureStatus=$"{run.Target.Name} · {quote.Amount:N0} × {quote.Name}"+MaterialOrderLabel(quote)+$" · {v.Phase}";
         if(v.Phase==SupplyPhase.Purchased)
         {
             // No second click on a delayed receipt. The review saved before
