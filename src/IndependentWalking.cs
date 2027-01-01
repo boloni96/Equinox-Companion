@@ -381,6 +381,13 @@ public sealed partial class Plugin
         independentInputBlock=independentLastWalkFailure="";independentPositionChanged=false;independentLastRoutePoints=independentLastExpanded=0;independentPlanningSeconds=0;independentLease.Revoke();
         TraceKeyboundRun(independentNavigationRun,"navigation-started",$"Destination {destination}; range {range}",independentQuestId!=0?"quest:"+independentQuestRun:"event",false);
         independentBacktracking=false;independentFullRoute=false;independentRetreats.Clear();independentBlockedTargets.Clear();independentBlockedTargets.AddRange(independentRecentBlocks.Get(Client.TerritoryType,Player.CurrentWorld.RowId,now));independentRecovery.Reset();independentWalkedPoints.Clear();independentWalkedPoints.Add(self.Position);independentPhaseTimer.Begin(now);
+        if(FlameCounterApproach.AvoidEdge(Client.TerritoryType,interactionTarget?.BaseId??0,self.Position,destination))
+        {
+            var edge=FlameCounterApproach.LandingEdge;
+            if(!independentBlockedTargets.Contains(edge))independentBlockedTargets.Add(edge);
+            RecordTravelPrompt("Flame counter · avoiding landing edge",new{run=independentNavigationRun,
+                npc=interactionTarget?.BaseId,edge=FollowTravelPosition.From(edge)});
+        }
         independentNearbyApproach=!geometryOnly&&directDistance>4&&Vector3.Distance(self.Position,destination)<=16;
         independentInteractionTarget=interactionTarget?.GameObjectId??0;
         independentDirectOnly=directOnly;independentGoal=destination;independentRange=range;independentCharacter=Player.ContentId;independentTerritory=Client.TerritoryType;
@@ -593,6 +600,26 @@ public sealed partial class Plugin
             {
                 if (now < independentRetryAt || !GameWalkingCollision.Available() || Objects.LocalPlayer is not {} player)
                     return;
+                // A route solver cannot expand an unsupported origin. Keep
+                // the travelled trail and retry live footing before planning.
+                if(independentSupportPaused && !independentCollision.Ground(player.Position,out _))
+                {
+                    if(independentGroundReadiness.MayWait(player.Position,independentTerritory,independentCharacter,now,10))
+                    {
+                        independentRetryAt=now.AddMilliseconds(250);
+                        independentWalkStatus="Waiting for stable ground · saved walk preserved";
+                        return;
+                    }
+                    throw new InvalidOperationException("Ground support remained unavailable for 10 seconds · saved walk preserved · "+independentCollision.GroundFailure);
+                }
+                if(independentSupportPaused)
+                {
+                    var blocked=independentRecentBlocks.Get(independentTerritory,Player.CurrentWorld.RowId,now);
+                    foreach(var point in blocked)
+                        if(!independentBlockedTargets.Contains(point))independentBlockedTargets.Add(point);
+                    RecordTravelPrompt("Navigation support restored · replanning",new{run=independentNavigationRun,
+                        position=FollowTravelPosition.From(player.Position)});
+                }
                 independentRetryAt = default;
                 independentBacktracking = false;
                 independentRetreats.Clear();
@@ -667,7 +694,9 @@ public sealed partial class Plugin
                 }
                 independentProgressAt=now;
                 if(!independentGroundReadiness.MayWait(self.Position,independentTerritory,independentCharacter,now,2)){
-                    ForgetIndependentRoute(self.Position);
+                    // An unreadable point under the actor is not proof that
+                    // the recorded road is broken. Keep recordings intact.
+                    independentRecentBlocks.Add(independentTerritory,Player.CurrentWorld.RowId,self.Position,now);
                     throw new WalkingRouteException("Ground support remained unavailable for 2 seconds: "+independentCollision.GroundFailure);
                 }
                 independentWalkStatus="Rechecking ground support · movement paused";return;
@@ -914,7 +943,7 @@ public sealed partial class Plugin
                 visit.BlockedSequence=independentSequence;
                 visit.BlockedWalk=independentNavigationRun;
             }
-            if(e is not MovementInputUnavailable)RememberStoppedRoute(reason);
+            if(!independentSupportPaused && e is not MovementInputUnavailable)RememberStoppedRoute(reason);
             StopIndependentWalk(reason);
             independentWalkFailure = independentLastWalkFailure = reason;
             Log.Warning(e, "Independent navigation stopped");

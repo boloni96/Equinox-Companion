@@ -134,20 +134,48 @@ internal static class WalkingSupportNormal
     }
 }
 
+internal readonly record struct WalkingTreadSamples(float? InnerUp,float? InnerDown,float? OuterUp,float? OuterDown);
+
 internal static class WalkingSupportSeam
 {
     // A narrow raised edge can have a steep face between two level paving
     // stones. Probe ACROSS the face, never along it. All samples must be
     // ordinary walkable hits, with no recursive seam or bevel recovery.
-    internal static bool SmallBevel(Vector3 near,Vector3 hit,Vector3 normal,Func<Vector3,Vector3?> sample)
+    internal static bool SmallBevel(Vector3 near,Vector3 hit,Vector3 normal,Func<Vector3,Vector3?> sample)=>
+        SmallBevel(near,hit,normal,sample,out _);
+
+    internal static bool SmallBevel(Vector3 near,Vector3 hit,Vector3 normal,Func<Vector3,Vector3?> sample,
+        out WalkingTreadSamples samples)
     {
+        samples=default;
         var direction=Vector3.Normalize(normal);
         if(!(direction.Y>=.5f && direction.Y<.65f && MathF.Abs(near.Y-hit.Y)<=.2f))return false;
         var across=Vector3.Normalize(new Vector3(direction.X,0,direction.Z));
         var offset=across*.15f;
-        if(sample(hit-offset) is not {} a || sample(hit+offset) is not {} b)return false;
-        if(direction.Y>=.55f)return MathF.Abs(a.Y-b.Y)<=.08f &&
-            MathF.Abs(hit.Y-a.Y)<=.08f && MathF.Abs(hit.Y-b.Y)<=.08f;
+        var up=sample(hit-offset);
+        var down=sample(hit+offset);
+        samples=new(up?.Y,down?.Y,null,null);
+        if(up is not {} a || down is not {} b)return false;
+        if(direction.Y>=.55f)
+        {
+            if(MathF.Abs(a.Y-b.Y)<=.08f && MathF.Abs(hit.Y-a.Y)<=.08f && MathF.Abs(hit.Y-b.Y)<=.08f)
+                return true;
+
+            // A short step has a higher tread opposite the horizontal normal.
+            // Require two ordinary hits per side and the real contact between
+            // them. Neither a broad incline nor a ledge qualifies as a step.
+            const float maxRise=.2001f;
+            if(!(direction.Y>=.60f && a.Y>b.Y && a.Y-b.Y<=maxRise &&
+                hit.Y>=b.Y-.015f && hit.Y<=a.Y+.015f))return false;
+            var outside=across*.28f;
+            var upper=sample(hit-outside);
+            var lower=sample(hit+outside);
+            samples=new(a.Y,b.Y,upper?.Y,lower?.Y);
+            return upper is {} u && lower is {} l &&
+                MathF.Abs(u.Y-a.Y)<=.035f && MathF.Abs(l.Y-b.Y)<=.035f &&
+                u.Y>l.Y && MathF.Max(a.Y,u.Y)-MathF.Min(b.Y,l.Y)<=maxRise &&
+                hit.Y>=l.Y-.015f && hit.Y<=u.Y+.015f;
+        }
 
         // A short raised deck joint can have a steeper face than a walkable
         // ramp. Require stable ordinary floor on both sides of that face.

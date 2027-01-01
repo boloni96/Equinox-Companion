@@ -130,8 +130,15 @@ internal sealed class GameWalkingCollision:IWalkingCollision
         var normal=hit.Normal;
         if(normal.LengthSquared()<.1f)normal=Vector3.Cross(hit.V2-hit.V1,hit.V3-hit.V1);
         if(!WalkingSupportNormal.Walkable(normal)){
-            if(!checkBevel || !WalkingSupportSeam.SmallBevel(near,hit.Point,normal,Sample))
-            {GroundFailure=$"Support normal rejected: {normal}";return false;}
+            if(!checkBevel)return false;
+            if(!WalkingSupportSeam.SmallBevel(near,hit.Point,normal,Sample,out var samples))
+            {
+                GroundFailure=$"Support normal rejected: {normal}";
+                if(groundCache==null && !samplingLiveSweep)
+                    GroundFailure+=FormattableString.Invariant($" · hit {hit.Point} · material 0x{hit.Material:X} · {samples}");
+                return false;
+            }
+            GroundFailure="";
             SupportedBevels++;
         }
         if(hit.Point.Y-near.Y>.65f||near.Y-hit.Point.Y>.7f){GroundFailure=$"Support height rejected: {hit.Point.Y-near.Y}";return false;}

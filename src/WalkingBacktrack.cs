@@ -16,6 +16,18 @@ internal static class WalkingBacktrack
         return travelled>=.75f?result.ToArray():[];
     }
 }
+internal static class FlameCounterApproach
+{
+    // The earlier successful walk ends its last recorded section 1.65 yalms
+    // from this failed ground check. Keep the recording and avoid only the
+    // contact point. AvoidStalledTargets permits a checked exit from inside.
+    internal static readonly Vector3 LandingEdge=new(-115.81144f,3.8227055f,-105.7947f);
+    internal static bool AvoidEdge(uint territory,uint npc,Vector3 start,Vector3 goal)=>
+        territory==130 && npc is 1002390 or 1002391 &&
+        Vector3.DistanceSquared(goal,new(-143.45f,4.55f,-108.54f))<25 &&
+        CollisionRouteSearch.Horizontal(start,goal)>12;
+}
+
 internal sealed class RecentWalkingBlocks
 {
     private sealed record Block(uint Territory,uint World,Vector3 Point,DateTimeOffset At);
