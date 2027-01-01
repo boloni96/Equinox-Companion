@@ -119,6 +119,7 @@ public sealed partial class Plugin
     private unsafe void TickOrganize(DateTimeOffset now)
     {
         if(organizePort?.Pause.RestorePending==true&&!organizeRunning)organizePort.Pause.Release(now);
+        if(gatherStorageTrip is {Reopen:GatherStop.Entrust})return;
         if(!organizeRunning||now<organizeNext)return;organizeNext=now.AddMilliseconds(250);
         try{
             if(organizePort==null||!organizePort.ContextMatches||retainerGilRunning||chestRunning||retrievalRun.Running){StopOrganize("Stopped: character, bell or active task changed.");return;}
@@ -142,7 +143,15 @@ public sealed partial class Plugin
                     if(organizeMoves.Length==0){FinishOrganize(organizerUnassigned>0?$"No further eligible transfers; {organizerUnassigned} selected item types have no assigned retainer. Assign a home or choose an explicit destination.":plan.Remaining==0?"Nothing needs moving: check current stock, Keep amounts, quality and item protections.":$"No available route for {plan.Remaining} items. Check bag and retainer space.");return;}
                     organizeActiveRetainer=organizeMoves[0].Retainer;OrganizeStage(RetrieverActive(organizeActiveRetainer)?5:4);break;
                 case 4:if(organizePort.Select(organizeActiveRetainer))OrganizeStage(5);break;
-                case 5:if(organizePort.OpenInventory(organizeActiveRetainer)&&organizePort.Read(organizeActiveRetainer) is not null)BindOrganizerVisit();break;
+                case 5:
+                    if(organizePort.OpenInventory(organizeActiveRetainer)&&organizePort.Read(organizeActiveRetainer) is not null)
+                    {
+                        // A relog can interrupt a submission. Reopen the destination
+                        // and verify its original receipt before binding more work.
+                        if(organizePending!=null){organizerSubmittedAt=now;OrganizeStage(7);}
+                        else BindOrganizerVisit();
+                    }
+                    break;
                 case 6:
                     if(!RetrieverActive(organizeActiveRetainer)){StopOrganize("Stopped: selected retainer changed.");return;}
                     if(organizePort.Read(organizeActiveRetainer)==null)break;

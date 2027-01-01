@@ -168,7 +168,13 @@ public sealed partial class Plugin
         if(workshopPreparation is not {} current || retrievalCatalog==null)
             throw new InvalidOperationException(workshopPreparationNotice);
         var queue=WorkshopSaved();
-        workshopGatherPreview=StartMissingGatherList(current,"FC workshop · "+queue.Name,out workshopGatherNotice,queue.MaterialBufferPercent);
+        WorkshopGatherOwner? started=null;
+        workshopGatherPreview=StartMissingGatherList(current,"FC workshop · "+queue.Name,out workshopGatherNotice,
+            queue.MaterialBufferPercent,run=>{
+                var manager=SplitGatherManager(GatherRuntime()??throw new InvalidOperationException("GatherBuddy unavailable."));
+                started=new(queue,new(queue.Character,run,manager,run.Verify(manager)));
+            });
+        workshopGatherOwner=started;
     }
 
     private void DrawStartWorkshopGathering()

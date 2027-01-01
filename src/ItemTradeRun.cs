@@ -118,6 +118,18 @@ internal sealed class ItemTradeRun
     private ItemTradeAction Halt(string why){Stop(why);return ItemTradeAction.None;}
     private void Move(ItemTradeStage stage,DateTimeOffset now,string status){Stage=stage;stageAt=now;Status=status;}
     private bool DeltaMatches(TradeBagSlot[] bags,bool completed){var current=ItemTradePlan.BagCounts(bags);var expected=new Dictionary<TradeItemKey,int>(before);if(completed)foreach(var (key,qty) in ItemTradePlan.Counts(Offer))expected[key]=expected.GetValueOrDefault(key)+(Sending?-qty:qty);return expected.Keys.Union(current.Keys).All(k=>expected.GetValueOrDefault(k)==current.GetValueOrDefault(k));}
+    internal bool ResumeUnsent(ItemTradeFrame frame,DateTimeOffset now)
+    {
+        var context=frame.Context;
+        if(DeliveryOwned || !Running || confirmed || completion ||
+            Stage is not (ItemTradeStage.Waiting or ItemTradeStage.Between or ItemTradeStage.Opening or ItemTradeStage.Filling) ||
+            context.Character!=Character || context.PartnerEntity!=Partner || !context.Ready || !context.PartnerNearby ||
+            context.OtherDialog || context.TradeOpen || context.LocalState==6 || context.RemoteState==6 || RequestBusy(context) || context.Wallet!=wallet ||
+            !DeltaMatches(frame.Bags,false) || now-started>=TimeSpan.FromMinutes(30))return false;
+        Offer=[];batch=[];submitted=0;NextItem=null;ResetApproach();
+        Move(ItemTradeStage.Between,now,"Reconnected · original partner and bags verified");
+        return true;
+    }
     internal ItemTradeAction Step(ItemTradeFrame frame,DateTimeOffset now)
     {
         if(!Running)return ItemTradeAction.None;var f=frame.Context;

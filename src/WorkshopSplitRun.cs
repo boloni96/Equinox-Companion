@@ -95,6 +95,8 @@ public sealed partial class Plugin
     private void StopSplitRun()
     {
         if(workshopSplit is not {} split)return;
+        if(Reconnecting(split.Queue))CancelRoutineReconnect(split.Queue);
+        if(workshopRejoin?.Guard.Queue==split.Queue)workshopRejoin=null;
         try{
             StopSplitGcVisit(split);
             if(split.Gathering)StopSplitGather();

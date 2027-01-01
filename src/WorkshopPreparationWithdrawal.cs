@@ -42,6 +42,9 @@ public sealed partial class Plugin
                 :"No recorded stock to withdraw for this selection.";
             return;
         }
+        workshopPullTargets=workshopCycle==null?new(
+            WorkshopReconnectPolicy.Targets(batches,RetrievalQuality.NqOnly,id=>RetrievalHeld(id,RetrievalQuality.NqOnly)),
+            WorkshopReconnectPolicy.Targets(batches,RetrievalQuality.HqOnly,id=>RetrievalHeld(id,RetrievalQuality.HqOnly))):null;
         workshopBulkBatches.Clear();foreach(var batch in batches)workshopBulkBatches.Enqueue(batch);
         workshopActive=WorkshopSaved();workshopWithdrawOnly=true;workshopBulkRunning=true;workshopRunning=false;workshopChestDeposit=false;
         workshopWithdrawalCharacter=Player.ContentId;workshopWithdrawalWorld=Player.CurrentWorld.RowId;workshopCombinedHouse=WorkshopHouse();

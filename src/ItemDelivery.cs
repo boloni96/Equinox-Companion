@@ -182,7 +182,13 @@ public sealed partial class Plugin
     }
     private void UpdateItemDelivery(DateTimeOffset now)
     {
-        if(deliveryRequest?.IsCompleted==true){var reply=deliveryRequest.IsCompletedSuccessfully?deliveryRequest.Result:new DeliveryReply(null,null,"Delivery request failed.");bool wasReading=deliveryReading;deliveryRequest=null;deliveryReading=false;
+        if(deliveryRequest?.IsCompleted==true){var reply=deliveryRequest.IsCompletedSuccessfully?deliveryRequest.Result:new DeliveryReply(null,null,"Delivery request failed.");bool wasReading=deliveryReading;
+            if(deliveryRequest==deliveryReconnectRead)
+            {
+                deliveryReconnectRead=null;
+                deliveryReconnectRefresh="";
+            }
+            deliveryRequest=null;deliveryReading=false;
             if(reply.Sessions!=null)deliverySupplyProtocol=reply.SupplyProtocol;
             if(reply.Error.Length==0)deliveryLastContact=now;if(reply.Sessions!=null)deliverySessions=reply.Sessions;if(reply.Session!=null){deliverySessions=deliverySessions.Where(s=>s.Id!=reply.Session.Id).Append(reply.Session).ToArray();deliverySelected=reply.Session.Id;}if(reply.Error.Length>0)deliveryNotice=reply.Error;RoundReply(reply);
             if(!wasReading && reply.Error.Length>0 && deliveryRun.Length>0 && config.PairingKey==deliveryPairing){
@@ -217,6 +223,24 @@ public sealed partial class Plugin
         if(deliveryRun!=deliveryRevisionRefresh || config.PairingKey!=deliveryPairing)deliveryRevisionRefresh="";
         if(deliveryReconcile?.Session!=deliveryRun || config.PairingKey!=deliveryPairing)deliveryReconcile=null;
         if(deliveryRun.Length>0&&config.PairingKey!=deliveryPairing){HoldDeliveryWork("Pairing changed.");CancelDeliveryLogin("Pairing changed.");gcAccepted=null;deliveryRun="";deliveryNotice="Delivery stopped: pairing changed.";return;}
+        // Drain an in-flight request normally. Require one post-login GET
+        // before the next action, even if the old request returned a session.
+        if(deliveryReconnectRefresh.Length>0)
+        {
+            if(!ReferenceEquals(deliveryRun,deliveryReconnectRefresh) || now>=deliveryReconnectBy)
+                deliveryReconnectRefresh="";
+            else
+            {
+                if(deliveryRequest==null)
+                {
+                    deliveryRevisionRefresh=deliveryRun;
+                    deliveryReading=true;
+                    deliveryRequest=DeliveryRequest(null,config.PairingKey);
+                    deliveryReconnectRead=deliveryRequest;
+                }
+                return;
+            }
+        }
         if(DeliveryDisconnected(now)){
             collectionSpaceFailure=null;
             HoldDeliveryWork("Delivery connection lost.");

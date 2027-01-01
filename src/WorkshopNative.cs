@@ -12,7 +12,7 @@ public sealed partial class Plugin
     private bool workshopRunning,workshopQueueRun,workshopHq,workshopHqConfirmed;
     // While Artisan owns the craft, the fleet and venture schedulers must
     // reach ArtisanDepartureWait. Storage and turn-ins remain exclusive.
-    private bool WorkshopInProgress=>splitGatherStorage!=null || workshopCycle is {Stage:not BatchStage.Crafting} ||
+    private bool WorkshopInProgress=>workshopRejoin!=null || splitGatherStorage!=null || workshopCycle is {Stage:not BatchStage.Crafting} ||
         WorkshopPolicy.InProgress(workshopRunning,workshopCombinedStage,workshopWithdrawalPending,frameRun!=null);
     private WorkshopStage workshopStage;
     private readonly WorkshopContributionRetry workshopContributionRetry = new();
@@ -61,6 +61,16 @@ public sealed partial class Plugin
     }
     private void StopWorkshop(string reason)
     {
+        if(workshopRejoin is {} reconnect)
+        {
+            workshopRejoin=null;
+            workshopGatherOwner=null;
+            workshopSplit=null;
+            splitGatherSession=null;
+            CancelRoutineReconnect(reconnect.Guard.Queue);
+        }
+        if(workshopCycle?.Queue is {} active && Reconnecting(active))CancelRoutineReconnect(active);
+        if(workshopQueueRun && workshopActive!=null && Reconnecting(workshopActive))CancelRoutineReconnect(workshopActive);
         // A failed trip or preflight hasn't handed the batch back to a
         // controller yet. Let the user retry without losing the saved range.
         if(workshopCycle is {Stage:BatchStage.TurnIn or BatchStage.Crafting})RememberWorkshopBatch();
@@ -178,6 +188,8 @@ public sealed partial class Plugin
     {
         if(now<workshopNext)return;workshopNext=now.AddMilliseconds(250);
         try{
+            if(workshopRejoin is {} reconnect){TickWorkshopRejoin(reconnect,now);return;}
+            ObserveStandaloneWorkshopGathering(now);
             if(workshopHomeResume is {} home){TickWorkshopHome(home,now);return;}
             TickSplitWorkshop(now);
             if(splitGatherStorage!=null)return;

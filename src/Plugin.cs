@@ -359,23 +359,52 @@ public sealed partial class Plugin : IDalamudPlugin
             id.RoomNumber, id.IsApartment, id.IsWorkshop, WorldName(id.WorldId), DistrictName(id.TerritoryTypeId));
     }
 
+    private bool ObserveRoutineCharacter(DateTimeOffset now)
+    {
+        if (!Player.IsLoaded || Player.ContentId == 0)
+        {
+            suppliesCharacter=0;suppliesReadyAt=default;
+            gardenBedSync=null;sharedEstateGate.Reset();
+            companyCandidate = null; character = 0; currentAddress = null; gate.Reset(); snapshot = null; StopRecording();
+            status = "Waiting for your character."; return false;
+        }
+        if (character != Player.ContentId)
+        {
+            gardenBedSync=null;sharedEstateGate.Reset();
+            gate.Reset(); StopRecording(); character = Player.ContentId;
+            discoveryStage = 0; nextDiscovery = default; nextCharacterRefresh = default; characterReadyAt = now.AddSeconds(15);
+            fashionWindow.Tick(login: true);
+        }
+        return true;
+    }
+
     private int discoveryStage;
     private unsafe void UpdateCore(IFramework framework)
     {
         using var updateWatch=callbackMonitor.Begin(false);
         if(exportReadyBy!=0)using(TimeStage("Export: prepare"))PrepareDiagnosticExport();
         var now = DateTimeOffset.UtcNow;
-        using(TimeStage("Gathering: handoff"))UpdateGatheringHandoff(now);
-        using(TimeStage("Automation: pauses"))UpdateWorkflowPauses(now);
-        // Even when optional tools yield to a seller or garden operation, a
-        // cutscene pulse must expire. Give task-specific dialogue first turn.
-        if(helperNativeEscapeUntil!=default)ObserveHelperNativeEscape(now);
-        RestoreArtisan(now);
+        // Login and the disconnect watcher must run even while the owner
+        // is suspended. No task may consume a timeout or an empty inventory
+        // while the game is returning to the title screen.
         using(TimeStage("Travel: availability"))UpdateTravelAvailability(now);
-        // Keep looking while unloaded. The error window gains its body and
-        // button several frames after the last live character disappears.
-        if(now>=routineConnectionNext)
-            ObserveSafely("Automation reconnect",()=>TickRoutineReconnect(DateTimeOffset.UtcNow));
+        if(helperNativeEscapeUntil!=default)ObserveHelperNativeEscape(now);
+        if(now>=routineConnectionNext || routineConnection is {Step:ReconnectStep.Live} currentConnection && !Player.IsLoaded && now-currentConnection.Seen<TimeSpan.FromSeconds(8))
+            ObserveSafely("Automation reconnect",()=>TickRoutineReconnect(now));
+        using(TimeStage("Automation: pauses"))UpdateWorkflowPauses(now);
+        if(RoutineReconnectPaused)
+        {
+            UpdateTravelPromptRecorder(now);
+            using(TimeStage("Routine: status"))CaptureRoutineStatus(now);
+            if(routineConnection is {} pending && assignedLogin?.Network==pending.Network)
+                UpdateAssignedLogin(now);
+            MeasureWork("Login: account observation",()=>UpdateLoginAccount(now));
+            if(ObserveRoutineCharacter(now) && routineConnection is {Step:ReconnectStep.Return or ReconnectStep.Recheck} returning)
+                TickReconnectApproach(returning,now);
+            return;
+        }
+        using(TimeStage("Gathering: handoff"))UpdateGatheringHandoff(now);
+        RestoreArtisan(now);
         UpdateMaintenanceNotices(now);
         UpdateTeleportTicketPrompt(now);
         ObserveSafely("Shopping: lists and inventory", () => UpdateShoppingLists(now));
@@ -457,20 +486,7 @@ public sealed partial class Plugin : IDalamudPlugin
             ObserveSafely("Routine timers",()=>TickRoutineEstimates(now));
         TrackPerformance("submarine cache", perf);
 
-        if (!Player.IsLoaded || Player.ContentId == 0)
-        {
-            suppliesCharacter=0;suppliesReadyAt=default;
-            gardenBedSync=null;sharedEstateGate.Reset();
-            companyCandidate = null; character = 0; currentAddress = null; gate.Reset(); snapshot = null; StopRecording();
-            status = "Waiting for your character."; return;
-        }
-        if (character != Player.ContentId)
-        {
-            gardenBedSync=null;sharedEstateGate.Reset();
-            gate.Reset(); StopRecording(); character = Player.ContentId;
-            discoveryStage = 0; nextDiscovery = default; nextCharacterRefresh = default; characterReadyAt = now.AddSeconds(15);
-            fashionWindow.Tick(login: true);
-        }
+        if(!ObserveRoutineCharacter(now))return;
         fashionWindow.Tick();
         if (recording && now >= recordingUntil) StopRecording();
         if (Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51])

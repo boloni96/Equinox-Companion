@@ -13,6 +13,7 @@ public sealed partial class Plugin
     private unsafe void UpdateKeyboundRewards(IFramework framework)=>MeasureWork("Keybound: reward balance",()=>UpdateKeyboundRewardsMeasured(framework));
     private unsafe void UpdateKeyboundRewardsMeasured(IFramework framework)
     {
+        if(RoutineReconnectPaused)return;
         if(!config.EnableKeyboundBrawler||(!keyboundEnabled&&!keyboundWindow.IsOpen))return;
         var now=DateTimeOffset.UtcNow;if(now<keyboundMgcPollAt)return;keyboundMgcPollAt=now.AddSeconds(1);
         var character=Player.ContentId;

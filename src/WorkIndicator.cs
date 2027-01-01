@@ -77,6 +77,10 @@ public sealed partial class Plugin
         ?$"{Math.Clamp(independentWaypoint,0,independentPath.Length-1)}/{independentPath.Length-1}":"";
     private IndicatorWork? CurrentIndicatorWork(bool includeWaitingFleet=true,bool allowGatherHandoff=false)
     {
+        if(includeWaitingFleet && routineConnection is {Step:not ReconnectStep.Live} reconnect)
+            return new("Reconnect",reconnect.Status,reconnect.Network.Attempts>0?
+                $"{reconnect.Network.Attempts}/{LoginNetworkRecovery.Limit}":"",
+                ()=>StopRoutineReconnect(reconnect,IndicatorStopReason));
         if(houseEntryRun is {} houses)return new("House entries",houseEntryStatus,houses.Progress,()=>StopHouseEntries(IndicatorStopReason));
         if(ventureRun is {} vr && vr.Stage!=VStage.WaitFleet)return new(vr.Title,VentureLiveStatus,vr.Progress,()=>StopVentures(IndicatorStopReason,true),vr.Clock);
         if(recoveringBell)return new("Leaving summoning bell",bellExitStatus,"",EndBellExit);

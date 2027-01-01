@@ -163,6 +163,7 @@ public sealed partial class Plugin
     private unsafe void UpdateKeybound(IFramework framework)=>MeasureWork("Keybound: typing update",()=>UpdateKeyboundMeasured(framework));
     private unsafe void UpdateKeyboundMeasured(IFramework framework)
     {
+        if(RoutineReconnectPaused)return;
         if(!keyboundEnabled)return;
         if(!config.EnableKeyboundBrawler){StopKeybound("Stopped: tool disabled");return;}
         var now=DateTimeOffset.UtcNow;if(now<keyboundNext)return;keyboundNext=now.AddMilliseconds(10);

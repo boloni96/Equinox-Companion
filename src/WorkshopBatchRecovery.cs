@@ -8,7 +8,7 @@ public sealed partial class Plugin
     private DateTimeOffset workshopLegacyCheck;
     private (int Id,string Name)? workshopLegacyList;
 
-    private void RememberWorkshopBatch()
+    private void RememberWorkshopBatch(bool reconnect=false)
     {
         // Also called on ordinary stops during crafting and turn-in. Never convert
         // a finished batch into a pending resume or repeat a verified deposit.
@@ -20,7 +20,8 @@ public sealed partial class Plugin
             // whole load is verified, including while travelling back to it.
             if(q.BatchCheckpoint is {SplitReturning:true})return;
             if(cycle.Stage==BatchStage.TurnIn &&
-                (workshopReturn==null && !WorkshopBatchCheckpoint.WaitingForTurnIn(q,cycle.End) ||
+                (workshopReturn==null && !(reconnect && q.Completed==cycle.End) &&
+                    !WorkshopBatchCheckpoint.WaitingForTurnIn(q,cycle.End) ||
                  cycle.Remaining.Length!=q.Items.Sum(e=>e.Quantity)-cycle.Start))
             {
                 // A newly inserted frame prerequisite also invalidates this schedule.
@@ -51,7 +52,7 @@ public sealed partial class Plugin
             if(cycle.Stage==BatchStage.Crafting)
             {
                 saved.ListId=cycle.ListId;
-                saved.ListPosition=WorkshopListPosition(cycle.ListId);
+                saved.ListPosition=Math.Max(cycle.LastPosition,WorkshopListPosition(cycle.ListId));
                 saved.RecipeIds=cycle.RecipeIds;
                 saved.Counts=cycle.Counts;
                 saved.Outputs=cycle.Outputs;
@@ -511,6 +512,7 @@ public sealed partial class Plugin
         cycle.Stage=BatchStage.Crafting;
         cycle.Created=list;
         cycle.ListId=saved.ListId;
+        cycle.LastPosition=saved.ListPosition;
         cycle.Outputs=full?.Outputs??saved.Outputs;
         cycle.LastCrafts=expanded.Length;
         var runs=expanded.GroupBy(id=>id).ToArray();

@@ -35,6 +35,8 @@ public interface IGardenCarePort
     DateTimeOffset? MovementRecoveryUntil=>null;
     void Validate();
     string? BeforeOpen(DateTimeOffset now)=>null;
+    // True when a submitted action must wait for its receipt after login.
+    bool Reconnected(int bed,GardenCareAction action)=>true;
     bool Open(int bed);
     string? SkipReason(int bed,GardenCareAction action)=>null;
     bool Act(int bed,GardenCareAction action);
@@ -60,6 +62,17 @@ public sealed class GardenCareRun(IGardenCarePort port)
         waitSince=default;Running=beds.Length>0;deadline=now+GardenActionConfirmation.Window;Status=Running?$"{action} · 0/{Total}":"No eligible beds.";
     }
     public void Stop(string reason){Running=false;Status=reason;port.Release();}
+    internal void Reconnected(DateTimeOffset now)
+    {
+        if(!Running)return;
+        bool awaitReceipt=port.Reconnected(beds[index],Action);
+        // Pending UI belongs to the old client state. Reopen only steps that
+        // did not submit. Keep the receipt time and confirmed bed count.
+        if(phase<2 || phase==2 && !awaitReceipt)phase=0;
+        waitSince=default;
+        deadline=now+TimeSpan.FromSeconds(30)+GardenActionConfirmation.Window;
+        Status=$"Reconnected · checking {Action} · Bed {beds[index]}";
+    }
     public void Tick(DateTimeOffset now,bool pauseBeforeNextBed=false)
     {
         if(!Running)return;

@@ -1,4 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
+ <ItemGroup>
+   <Compile Include="../src/AutomationReconnectPolicy.cs" />
+   <Compile Include="../src/WorkshopReconnectPolicy.cs" />
+   <Compile Include="../src/TransferReconnectPolicy.cs" />
+ </ItemGroup>
  <ItemGroup><Compile Include="../src/RoutineStoryGate.cs" />
    <Compile Include="../src/RoutineReconnectPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/MaterialChestPolicy.cs" /></ItemGroup>

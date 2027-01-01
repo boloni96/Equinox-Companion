@@ -4,6 +4,7 @@ public sealed record SellerRetainerRef(ulong Id,string Name);
 public interface ISellerPort
 {
     SellerPreparation Prepare()=>new(true);
+    void ResetDisconnectedMenus() {}
     bool IsLevelOneOutfit(uint item)=>false;
     bool ProtectedGear(uint item)=>false;
     bool ContextMatches(ulong character,uint world);
@@ -39,6 +40,24 @@ public sealed class SellerRun(ISellerPort port)
     private SellerRetainerRef[] retainers=[];
     private MarketStock[] items=[];
     private SellerDecision? decision;
+    private bool retainListingPosition;
+    internal void ResumeSeller(DateTimeOffset now)
+    {
+        if(!Running || Paused || !port.ContextMatches(character,world))return;
+        port.ResetDisconnectedMenus();
+        // A Commit may already be accepted. Never resend it. Read fresh
+        // prices for the rest of the original list using its original IDs.
+        if(State==Phase.Commit && ItemIndex<items.Length)
+        {
+            port.Review(retainers[RetainerIndex],items[ItemIndex],
+                new(SellerStatus.Skipped,null,"Connection lost after price submission. Check this listing.","None"),false);
+            ItemIndex++;Skipped++;
+        }
+        retainListingPosition|=State is Phase.NextItem or Phase.OpenEditor or Phase.Compare or
+            Phase.ReadComparison or Phase.Commit or Phase.Close;
+        decision=null;
+        Move(Phase.Prepare,now);
+    }
     private SellerSettings settings=new();
     private HashSet<ulong> own=[];
     private ulong character;
@@ -50,7 +69,7 @@ public sealed class SellerRun(ISellerPort port)
         retainers=selected.DistinctBy(x=>x.Id).Take(10).ToArray();character=cid;world=worldId;Apply=apply;
         settings=System.Text.Json.JsonSerializer.Deserialize<SellerSettings>(System.Text.Json.JsonSerializer.Serialize(policy))!;
         own=ownIds.ToHashSet();foreach(var r in retainers)own.Add(r.Id);
-        RetainerIndex=0;ItemIndex=0;items=[];Updated=0;Skipped=0;Paused=false;Move(Phase.Prepare,now);
+        retainListingPosition=false;RetainerIndex=0;ItemIndex=0;items=[];Updated=0;Skipped=0;Paused=false;Move(Phase.Prepare,now);
     }
     public void Pause(DateTimeOffset now)
     {
@@ -112,7 +131,12 @@ public sealed class SellerRun(ISellerPort port)
             case Phase.OpenMarket:
                 if(port.OpenMarket(retainer.Id))Move(Phase.ReadStock,now);break;
             case Phase.ReadStock:
-                if(port.ReadStock(retainer.Id) is {} stock){items=stock;ItemIndex=0;Move(Phase.NextItem,now);}break;
+                if(port.ReadStock(retainer.Id) is {} stock)
+                {
+                    if(!retainListingPosition){items=stock;ItemIndex=0;}
+                    retainListingPosition=false;
+                    Move(Phase.NextItem,now);
+                }break;
             case Phase.NextItem:
                 if(item is null){Move(Phase.Close,now);break;}
                 var current=port.ReadStock(retainer.Id);

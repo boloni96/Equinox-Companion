@@ -189,6 +189,7 @@ public sealed partial class Plugin
     private unsafe void UpdateKeyboundBuying(IFramework framework)=>MeasureWork("Keybound: buying update",()=>UpdateKeyboundBuyingMeasured(framework));
     private unsafe void UpdateKeyboundBuyingMeasured(IFramework framework)
     {
+        if(RoutineReconnectPaused)return;
         var now=DateTimeOffset.UtcNow;
         if(!keyboundBuying){
             if(config.EnableKeyboundBrawler&&keyboundWindow.IsOpen&&now>=keyboundBuyRefresh){keyboundBuyRefresh=now.AddSeconds(2);RefreshKeyboundBuyPlan();}return;
@@ -208,6 +209,12 @@ public sealed partial class Plugin
                 keyboundPurchases!.Put(intent with {Confirmed=true});keyboundBuyRemaining.Remove(intent.Item);keyboundBought++;keyboundBuyItem=null;keyboundBuyIntent=null;keyboundBuySelected=keyboundBuyConfirmed=false;keyboundBuyDeadline=now.AddSeconds(45);RequestStorageRefresh();keyboundVisitedTabs.Clear();RefreshKeyboundBuyPlan();keyboundBuyStatus=$"Bought {keyboundBought} · {keyboundBuyRemaining.Count} remaining";return;
             }
             if(now>=keyboundBuyDeadline)throw new InvalidOperationException(keyboundBuyIntent==null?"Shop did not become ready. Buying stopped.":"Purchase was not confirmed. Check inventory; this item will not be retried automatically.");
+            if(keyboundBuyerObject==0)
+            {
+                if(keyboundBuyRemaining.Count==0)FinishKeyboundBuying();
+                else if(!keyboundBuyConfirmed)ReacquireRewardTrader();
+                return;
+            }
             var trader=Objects.FirstOrDefault(o=>o.GameObjectId==keyboundBuyerObject);var self=Objects.LocalPlayer;
             if(!KeyboundIsTrader(trader)||self==null||Vector3.Distance(self.Position,trader!.Position)>trader.HitboxRadius+4||Targets.Target?.GameObjectId!=keyboundBuyerObject)throw new InvalidOperationException("MGC trader changed or is out of reach.");
             if(keyboundBuySelected&&TryHandleKeyboundEquipmentWarning())return;

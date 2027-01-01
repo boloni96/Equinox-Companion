@@ -14,6 +14,10 @@ public sealed partial class Plugin
         internal readonly bool Deposit=deposit;
         internal readonly Dictionary<uint,int> Goals=quantities;
         internal Dictionary<uint,int> KeepChest=[];
+        // KeepChest counts down as pages are visited. A new survey must
+        // reserve the full home allocation starting at the first tab.
+        internal Dictionary<uint,int> HomeReserve=[];
+        internal SpareDelivery? Delivery;
         internal int Confirmed;
         internal bool Done;
         internal string Last="";
@@ -26,6 +30,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Return to your FC workshop and finish other storage work first.");
         if(work.Deposit && !WorkshopPolicy.CanDeposit(q,config.WorkshopDepositParts))
             throw new InvalidOperationException("Finished part deposit is disabled or awaiting verification.");
+        if(!work.Deposit){work.HomeReserve=new(work.KeepChest);work.Delivery=spareDraft;}
         var j=new FrameJob(q,FrameCompany(),WorkshopHouse(),[]){Storage=work};
         frameRun=j;workshopRunning=true;workshopActive=q;workshopSingleDelivery=false;
         PauseWorkshop(true);

@@ -196,7 +196,10 @@ public sealed partial class Plugin
         // Full-width buttons need stretch columns. Auto-fit would size each cell from the button that fills it.
         if(ImGui.BeginTable("WorkshopToolbar", 2, ImGuiTableFlags.SizingStretchSame)){
             ImGui.TableNextColumn();
-            if(workshopSplit!=null){
+            if(workshopRejoin is {} recovery){
+                if(ImGui.Button("Stop reconnect",new Vector2(-1,0)))StopDisconnectedWorkshop(recovery.Guard.Queue,"Workshop stopped · queue preserved");
+            }
+            else if(workshopSplit!=null){
                 if(ImGui.Button("Stop split batches",new Vector2(-1,0)))StopSplitRun();
             }
             else if(workshopCycle!=null){

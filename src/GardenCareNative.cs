@@ -232,6 +232,24 @@ public sealed partial class Plugin
                 (ExternalTendReceipt(openedBed)||DateTimeOffset.UtcNow-opened<TimeSpan.FromSeconds(2));
             if(!clearedDuringOpen&&!GardenCarePolicy.TargetAllowed(targetId,Targets.Target?.GameObjectId??0,menuSent&&(issuedAction switch { GardenCareAction.Plant=>confirmationSent, GardenCareAction.Fertilize=>itemSent, _=>true }),issuedAction,closing))throw new InvalidOperationException($"Selected garden target changed (bed {openedBed}, expected {targetId:X}, current {Targets.Target?.GameObjectId??0:X}, action {issuedAction}, closing {closing}).");
         }
+        private bool disconnectedReceipt;
+        public bool Reconnected(int bed,GardenCareAction action)
+        {
+            // A stale target, inventory slot, menu or Yes button never carries
+            // through login. Only the original receipt can settle a submission.
+            disconnectedReceipt|=openedBed==bed && issuedAction==action && (action switch
+            {
+                GardenCareAction.Tend=>menuSent,
+                GardenCareAction.Fertilize=>itemSent,
+                GardenCareAction.Inspect=>false,
+                _=>confirmationSent
+            });
+            origin=Objects.LocalPlayer?.Position??origin;
+            targetId=0;openedBed=walkedBed=0;walking=closing=false;next=default;
+            menuSent=itemOpened=itemSent=confirmationSent=false;
+            fertilizerId=plantSeed=plantSoil=0;fertilizerSlot=0;fertilizerBag=default;
+            return disconnectedReceipt;
+        }
         public bool Open(int bed)
         {
             var now=DateTimeOffset.UtcNow;
@@ -252,7 +270,7 @@ public sealed partial class Plugin
                     var destination=found[0].Position;
                     p.StartNativeGardenMove([destination],"bed",found[0]);walking=true;walkRecovery.Reset(Objects.LocalPlayer.Position,destination);walkProgress.Reset(Objects.LocalPlayer.Position,now);walkedBed=bed;return false;
                 }
-                externalTendConfirmed=false;externalTendCheck=default;openedBed=bed;targetId=found[0].GameObjectId;opened=now;menuSent=itemOpened=itemSent=confirmationSent=false;issuedAction=null;closing=false;actionAt=default;
+                disconnectedReceipt=false;externalTendConfirmed=false;externalTendCheck=default;openedBed=bed;targetId=found[0].GameObjectId;opened=now;menuSent=itemOpened=itemSent=confirmationSent=false;issuedAction=null;closing=false;actionAt=default;
                 Targets.Target=found[0];
                 // Preserve exact mapped identity before a synchronous menu/action can clear the target.
                 if(p.snapshot is {} context){
@@ -373,7 +391,7 @@ public sealed partial class Plugin
             if(action==GardenCareAction.Inspect)return (Menu(bed)!=null||mappedInspection&&InspectionObserved(bed))&&DateTimeOffset.UtcNow-opened>=TimeSpan.FromSeconds(1);
             var dialog=(AddonSelectYesno*)SellerAddon("SelectYesno");
             if(dialog!=null){
-                if(confirmationSent)return false;
+                if(confirmationSent || disconnectedReceipt)return false;
                 // The addon may exist before its prompt/button has finished opening.
                 if(dialog->PromptText==null||dialog->YesButton==null||!dialog->YesButton->IsEnabled)return false;
                 var prompt=GardenMenuText.Read(dialog->PromptText->NodeText.StringPtr);
@@ -389,6 +407,9 @@ public sealed partial class Plugin
         }
         public bool Close(int bed)
         {
+            // Login closed the previous session's menu. Do not dismiss a
+            // conversation or menu opened by another interaction since then.
+            if(openedBed==0 && targetId==0)return true;
             if(DateTimeOffset.UtcNow<next)return false;
             if(SellerAddon("Talk")!=null){p.ClickVisibleTalk();next=DateTimeOffset.UtcNow.AddMilliseconds(800);return false;}
             if(Menu(bed) is {} m){var quit=Array.IndexOf(m.Options,"Quit");if(quit<0)throw new InvalidOperationException("Could not close the garden menu.");closing=true;SelectTravelChoice((AtkUnitBase*)m.AddonAddress,quit);next=DateTimeOffset.UtcNow.AddMilliseconds(800);return false;}

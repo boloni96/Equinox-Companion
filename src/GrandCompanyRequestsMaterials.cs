@@ -156,7 +156,8 @@ public sealed partial class Plugin
         {
             gcGatherPreview=null;
             gcRequestsMessage="";
-            gcGatherPreview=StartMissingGatherList(plan,title,out gcRequestsMessage);
+            gcGatherPreview=StartMissingGatherList(plan,title,out gcRequestsMessage,
+                capture:run=>gcGatherRun=new(Player.ContentId,gcNextReset,run));
         }
         else if(action=="copy")
         {
@@ -169,7 +170,8 @@ public sealed partial class Plugin
             if(plan.Withdraw.Length!=0 || plan.Missing.Length!=0 || WorkshopUiBusy || FrameConflict() || GcRequestTurnInBusy ||
                 artisanPause!=null || ArtisanWorkActive || VisibleFollowAddon("GrandCompanySupplyList") || ActiveSynthesis())
                 throw new InvalidOperationException("Bring all ingredients into your bags and finish active work first.");
-            int id=StartWorkshopArtisanList(title,plan.Steps,gcQuickSynthesis,out _);
+            int id=StartWorkshopArtisanList(title,plan.Steps,gcQuickSynthesis,out var list);
+            gcCraftRun=new(Player.ContentId,gcNextReset,targets,title,id,list,gcQuickSynthesis,plan.Steps);
             gcRequestsMessage=$"Started Artisan list {id} · {plan.Steps.Length} recipes.";
         }
         else ExportGcShortages(action,plan,title);

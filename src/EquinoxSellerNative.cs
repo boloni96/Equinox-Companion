@@ -641,6 +641,12 @@ public sealed partial class Plugin
     private sealed class SellerPort(Plugin p):ISellerPort
     {
         public SellerPreparation Prepare()=>p.PrepareSellerAutomation();
+        public void ResetDisconnectedMenus()
+        {
+            requestedEditor=null;requestedMarket=0;historyVisit.Reset();
+            p.sellerComparison.Clear();p.sellerSelectRetry=default;p.sellerInventoryRetainer=0;
+            p.manualEditor=null;p.manualSuspendUntilClose=false;
+        }
         public bool IsLevelOneOutfit(uint item)=>p.IsSellerLevelOneOutfit(item);
         public bool ProtectedGear(uint item)=>SellerGearProtected(item);
         private (ulong Retainer,int Slot)? requestedEditor;

@@ -54,6 +54,18 @@ internal sealed class GilTradeRun
     }
     private void Move(GilTradeStage stage, DateTimeOffset now, string status) { Stage = stage; stageAt = now; Status = status; }
     private GilTradeAction Halt(string why) { Stop(why); return GilTradeAction.None; }
+    internal bool ResumeUnsent(GilTradeFrame f, DateTimeOffset now)
+    {
+        if (!Running || FinalConfirmationSent || completionEvidence || bothConfirming ||
+            Stage is not (GilTradeStage.Waiting or GilTradeStage.Between or GilTradeStage.Opening or GilTradeStage.Offering) ||
+            f.Character != Character || f.PartnerEntity != PartnerEntity || !f.Ready || !f.PartnerNearby ||
+            f.TradeOpen || f.Confirmation || f.OtherDialog || f.SyncPending || f.CompletionObserved ||
+            f.LocalState is >=2 and <=6 || f.RemoteState is >=2 and <=6 || f.Wallet != walletBefore ||
+            now-started>=TimeSpan.FromMinutes(30))return false;
+        ThisTrade=stableOffer=0;
+        Move(GilTradeStage.Between,now,"Reconnected · original partner and wallet verified");
+        return true;
+    }
     internal GilTradeAction Step(GilTradeFrame f, DateTimeOffset now)
     {
         if (!Running) return GilTradeAction.None;

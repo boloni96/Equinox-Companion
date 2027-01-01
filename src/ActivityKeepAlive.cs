@@ -13,6 +13,7 @@ public sealed partial class Plugin
     private unsafe void UpdateActivityKeepAlive(IFramework framework)=>MeasureWork("Activity keep-alive",()=>UpdateActivityKeepAliveMeasured(framework));
     private unsafe void UpdateActivityKeepAliveMeasured(IFramework framework)
     {
+        if(RoutineReconnectPaused)return;
         var now=DateTimeOffset.UtcNow;
         var eventRun=config.EnableKeyboundBrawler&&keyboundEnabled&&keyboundAntiAfk&&KeyboundPolicy.LoopTerritory(Client.TerritoryType);
         var followRun=config.EnableFollowThem&&config.FollowAntiAfk&&followSession.Armed;

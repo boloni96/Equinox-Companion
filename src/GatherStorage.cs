@@ -13,6 +13,7 @@ public sealed partial class Plugin
         internal readonly ulong Owner=owner;
         internal readonly GatherStorageSettings Settings=settings;
         internal GatherStop Step;
+        internal GatherStop? Reopen;
         internal DateTimeOffset Deadline=now.AddMinutes(10),Next;
         internal bool Paused,Opened,Walking,Travel;
         internal string ListKey="";
@@ -79,7 +80,7 @@ public sealed partial class Plugin
         var trip=gatherStorageTrip;
         if(trip==null)return;
         gatherStorageTrip=null;gatherStorageBlocked=trip.Owner;
-        if(trip.Step==GatherStop.Entrust && organizeRunning)StopOrganize("Stopped · "+reason);
+        if((trip.Step==GatherStop.Entrust || trip.Reopen==GatherStop.Entrust) && organizeRunning)StopOrganize("Stopped · "+reason);
         if(trip.Travel && (estateTrip!=null || estateHomeReturn!=null))StopEstateTravel(reason);
         if(trip.Walking && workshopWalking){workshopWalking=false;StopIndependentWalk(reason);}
         gatherStorageStatus=reason+(trip.Paused?" · GBR paused. Check stock before restarting.":"");
@@ -194,6 +195,13 @@ public sealed partial class Plugin
             if(!OwnFleetWorkshop() || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)
                 throw new InvalidOperationException("Did not reach your home FC workshop.");
             if(j.Step==GatherStop.Bell){
+                if(j.Reopen==GatherStop.Verify)
+                {
+                    j.Reopen=null;
+                    j.Step=GatherStop.Verify;
+                    j.Deadline=now.AddMinutes(2);
+                    return;
+                }
                 gatherStorageStatus="Opening the workshop summoning bell";
                 if(!VisibleFollowAddon("RetainerList")){
                     if(Conditions[ConditionFlag.OccupiedSummoningBell] || Objects.LocalPlayer is not {} self)return;
@@ -209,6 +217,14 @@ public sealed partial class Plugin
                     return;
                 }
                 if(!j.Opened || !RetainerToolsContext() || !ReadSellerRetainers().Any())return;
+                if(j.Reopen==GatherStop.Entrust)
+                {
+                    if(organizeRunning && !ResumeDisconnectedOrganizer(now))return;
+                    j.Reopen=null;
+                    j.Step=GatherStop.Entrust;
+                    j.Deadline=now.AddMinutes(20);
+                    return;
+                }
                 var counts=WorkshopGatherRetainers(true,out _)??throw new InvalidOperationException("Retainer counting unavailable.");
                 var rules=GatherRoutes(j.Settings);
                 if(rules.Length==0)throw new InvalidOperationException("Inventory changed. Review the saved plans.");

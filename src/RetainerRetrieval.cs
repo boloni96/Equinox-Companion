@@ -216,6 +216,25 @@ internal sealed class RetrievalRun(IRetrievalPort port)
     private HashSet<uint> optionalCategoryItems=[];private bool allAvailable;
     private ulong[] retainers=[];private int index,before,quantity,knownHolders;private RetrievalSlot? slot;private Dictionary<uint,int> targets=[];private DateTimeOffset deadline;
     internal void Start(ulong[] ids,RetrievalEntry[] plan,bool subtractHeld,DateTimeOffset now,int preferredCount=-1,IEnumerable<uint>? categoryItems=null,bool allAvailable=false,Func<RetrievalSlot,int>? slotLimit=null){if(Running)throw new InvalidOperationException("Retrieval already running.");if(ids.Length==0||plan.Length==0)throw new ArgumentException("Select items and open the retainer list first.");port.Begin(plan.Select(e=>e.ItemId));this.allAvailable=allAvailable;this.slotLimit=slotLimit;optionalCategoryItems=(categoryItems??[]).ToHashSet();retainers=ids;knownHolders=preferredCount<0?ids.Length:Math.Clamp(preferredCount,0,ids.Length);index=0;targets=plan.ToDictionary(e=>e.ItemId,e=>allAvailable?int.MaxValue:checked((subtractHeld?0:port.Held(e.ItemId))+e.Quantity));Transition(Phase.Prepare,now);}
+    // Retain absolute targets, including the pre-run bag count when "additional"
+    // was chosen. Only the menu, slot binding and deadline need rebuilding.
+    internal bool ResumeRetrieval(DateTimeOffset now)
+    {
+        if(!Running || !port.ContextMatches)return false;
+        if(State is Phase.Withdraw or Phase.Confirm && slot is {} pending)
+        {
+            int held=port.Held(pending.ItemId);
+            if(held==before+quantity)port.Confirmed(retainers[index],pending,quantity);
+            else if(State==Phase.Confirm || held!=before)
+            {
+                Stop("Stopped: interrupted withdrawal could not be verified. Check bags before resuming.");
+                return true;
+            }
+        }
+        slot=null;quantity=before=0;
+        Transition(Phase.Prepare,now);
+        return true;
+    }
     internal void Stop(string reason){State=Phase.Idle;Status=reason;port.Release();}
     private void Transition(Phase phase,DateTimeOffset now){State=phase;deadline=now.AddSeconds(20);Status=index<knownHolders?phase+" · known holder "+(index+1)+"/"+knownHolders:phase+" · checking missing stock "+(index-knownHolders+1)+"/"+(retainers.Length-knownHolders);}
     internal void Tick(DateTimeOffset now){if(!Running)return;try{

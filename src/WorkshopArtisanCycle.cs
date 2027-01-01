@@ -25,7 +25,8 @@ public sealed partial class Plugin
         internal WorkshopBatchFollowUp FollowUp=WorkshopBatchFollowUp.Artisan;
         internal BatchStage Stage;
         internal int ListId,Lists,Withdrawals;
-        internal bool ReusedBell;
+        internal bool ReusedBell,UserPaused;
+        internal int LastPosition;
         internal object? Created;
         internal long LastCrafts=long.MaxValue;
         internal DateTimeOffset Until,ReadyAt;
@@ -141,6 +142,8 @@ public sealed partial class Plugin
             if(state.List)
             {
                 cycle.ReadyAt=default;
+                cycle.UserPaused=state.Paused;
+                cycle.LastPosition=Math.Max(cycle.LastPosition,WorkshopListPosition(cycle.ListId));
                 workshopStatus=state.Paused?"Artisan paused · resume this list in Artisan or stop batches":
                     $"Artisan list {cycle.ListId} · projects {cycle.Start+1}–{cycle.End}";
                 return;
@@ -217,7 +220,7 @@ public sealed partial class Plugin
                 cycle.Counts=plan.Steps.Select(s=>s.Crafts).ToArray();
                 cycle.ListId=StartWorkshopArtisanList(label,plan.Steps,q.QuickSynthesisAll,out cycle.Created);
                 cycle.Recovery=null;
-                cycle.Lists++;
+                cycle.Lists++;cycle.LastPosition=0;cycle.UserPaused=false;
                 cycle.LastCrafts=crafts;
                 cycle.Stage=BatchStage.Crafting;
                 cycle.ReadyAt=default;
