@@ -64,11 +64,10 @@ public sealed partial class Plugin
         try
         {
             ImGui.TextWrapped(q.Name+" · Where Is Cheap");
-            if(ImGui.RadioButton("Non-gatherable only",!pick.BuyAll)){pick.BuyAll=false;pick.Notice="";}
-            WorkshopInfoHover("List materials GBR cannot gather and any required HQ shortages.");
-            SameLineIfFits(ButtonWidth("Buy all missing")+ImGui.GetFrameHeight());
-            if(ImGui.RadioButton("Buy all missing",pick.BuyAll)){pick.BuyAll=true;pick.Notice="";}
+            if(ImGui.RadioButton("Buy all MISSING",pick.BuyAll)){pick.BuyAll=true;pick.Notice="";}
             WorkshopInfoHover("Include gatherable ingredients, crystals and shards for the checked groups. Frames stay in the workshop. Opens a shopping list without spending gil or changing GBR.");
+            if(ImGui.RadioButton("Buy all Non Gatherable MISSING",!pick.BuyAll)){pick.BuyAll=false;pick.Notice="";}
+            WorkshopInfoHover("List materials GBR cannot gather and any required HQ shortages for the checked groups.");
             if(pick.Ungrouped>0)ImGui.TextWrapped($"{pick.Ungrouped} ungrouped projects at the end are excluded.");
             if(ImGui.SmallButton("All remaining"))pick.First(pick.Groups.Length);
             ImGui.SameLine();
