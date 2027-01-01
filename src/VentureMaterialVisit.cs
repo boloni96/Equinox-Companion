@@ -16,14 +16,51 @@ public sealed partial class Plugin
         return VentureMaterialPolicy.Covered(cfg,forecast,VS.Recovering.Contains(cid));
     }
 
-    private VentureMaterialQuote? NextVentureMaterial(VRun run,int seals,HashSet<uint> skipped,bool explain=false,Guid sharedPlan=default)
+    private (string Id,SupplySettings Settings,long Until,string Text)? lastGcStockCheck;
+
+    private void RememberGcStockCheck(string cid,SupplySettings cfg,string text)=>
+        lastGcStockCheck=(cid,cfg,Environment.TickCount64+120000,text);
+
+    // A preview only reads the next quote. No route, gear selection, shared
+    // hold, purchase or seller action is started by this button.
+    private void PreviewGcStock(SharedPerson person,SharedCharacter c)
+    {
+        var cfg=SupplyFor(c.Id);
+        void Show(string text)=>RememberGcStockCheck(c.Id,cfg,text);
+        if(VentureBusy || !Player.IsLoaded || c.ContentId!=Player.ContentId.ToString() ||
+            Player.CurrentWorld.RowId!=Player.HomeWorld.RowId)
+        {Show("Wait for the original character on the home world.");return;}
+        var request=new VRequest(ventureRevision,c.Id,person.Id,[c.Id],false,false,false,SupplyAction.Cleanup);
+        var preview=new VRun(request,c,[c]){Owner=Player.ContentId};
+        var quote=NextVentureMaterial(preview,SupplyFunds().Balance,[],preview:Show);
+        if(quote!=null)
+        {
+            string source=quote.Order>0?$"Workshop batch {quote.Order}":quote.Plan!=Guid.Empty?"Shared workshop":"Next exchange";
+            Show($"{source} · {quote.Amount:N0} × {quote.Name} · {quote.Amount*quote.Price:N0} seals");
+        }
+    }
+
+    private VentureMaterialQuote? NextVentureMaterial(VRun run,int seals,HashSet<uint> skipped,bool explain=false,
+        Guid sharedPlan=default,Action<string>? preview=null)
     {
         string cid=run.Target.Id;
         var cfg=SupplyFor(cid);
-        if(!HasMaterialBudget(run,cfg) || SupplyFunds().Rank<9 || seals<=cfg.KeepSeals ||
-            !VentureInventorySettled())return null;
+        VentureMaterialQuote? Hold(string message)
+        {
+            preview?.Invoke(message);
+            if(explain)
+            {
+                RememberGcStockCheck(cid,cfg,message);
+                VentureNote(run.Target.Name,"GC materials skipped · "+message);
+            }
+            return null;
+        }
+        if(!HasMaterialBudget(run,cfg))return Hold("Check Venture coverage, permissions and pending receipts.");
+        if(SupplyFunds().Rank<9)return Hold("Requires Second Lieutenant.");
+        if(seals<=cfg.KeepSeals)return Hold("No seals above your reserve.");
+        if(!VentureInventorySettled())return Hold("Wait for inventory to settle.");
         int spent=MaterialSealsToday(cid);
-        if(spent>=cfg.MaterialDailySeals)return null;
+        if(spent>=cfg.MaterialDailySeals)return Hold("Daily material seal limit reached.");
         try
         {
             bool currentOnly=IsWorkshopGcTrip(run);
@@ -57,13 +94,12 @@ public sealed partial class Plugin
             // only if there is a separate personal crafting or resale target.
             var targets=cfg.MaterialTargets.Desired();
             if(targets.Values.Any(n=>n>0) && Offer(VentureStockShortages(targets),Guid.Empty,[]) is {} stock)return stock;
-            if(explain)VentureNote(run.Target.Name,"No eligible material shortages within the available seals and bag space");
+            return Hold("No eligible shortages within the remaining seals, daily limit and bag space.");
         }
         catch(InvalidOperationException e)
         {
-            if(explain)VentureNote(run.Target.Name,"GC materials skipped · "+e.Message);
+            return Hold(e.Message);
         }
-        return null;
     }
 
     private bool PlanVentureMaterial(VRun run,SupplyVisit v,int seals)
@@ -72,6 +108,7 @@ public sealed partial class Plugin
         if(!v.PreferMaterials)return false;
         v.Material=NextVentureMaterial(run,seals,v.UnavailableMaterials,true,v.SharedPlan);
         if(v.Material==null)return false;
+        lastGcStockCheck=null;
         v.MaterialRank=v.MaterialCategory=false;
         v.Seals=seals;
         return true;
@@ -91,6 +128,7 @@ public sealed partial class Plugin
         var quote=v.Material!;
         string cid=run.Target.Id;
         int paid=checked(quote.Price*quote.Amount);
+        lastGcStockCheck=null;
         SupplyLog(cid,new(SupplyNow){MaterialSeals=paid});
         SupplyVerified(cid);
         SaveConfiguration();
@@ -118,21 +156,8 @@ public sealed partial class Plugin
             v.To(SupplyPhase.Shop,now);
             return;
         }
-        // Only a still-blocked, approved hand-in can require a fallback.
-        // Material quantities are not Venture units. Recalculate from seals.
-        if(v.RoomFor is {} blocked)
-        {
-            var cid=run.Target.Id;
-            int affordable=VentureRewardPolicy.RoomBudget(SupplyFor(cid),VentureTokens(),funds.Balance,
-                funds.Max,SupplyToday(cid),blocked.Seals);
-            v.RoomRemaining=VentureMaterialPolicy.RoomMinimum(affordable,funds.Balance,funds.Max,blocked.Seals);
-            if(v.RoomRemaining>0)
-            {
-                v.Rank=v.Category=false;
-                v.To(SupplyPhase.Shop,now);
-                return;
-            }
-        }
+        // A partial, exhausted or rejected material order cannot turn into
+        // a Venture purchase. Exit checks actual seal space before returning.
         v.To(SupplyPhase.Exit,now);
     }
 }

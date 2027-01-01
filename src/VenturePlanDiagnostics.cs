@@ -70,12 +70,20 @@ public sealed partial class Plugin
             {
                 int total=f.PurchaseTotal(settings,owner.Seals,today);
                 lines.Add($"GC seals {owner.Seals:N0} · keep {settings.KeepSeals:N0} · purchases today {today}/{settings.Daily} · "+
-                    $"if restocking, buy {total} · first batch {f.Buy(settings,owner.Seals,today)} · {owner.Seals-200*total:N0} seals left");
+                    $"manual Venture restock capacity {total} · first batch {f.Buy(settings,owner.Seals,today)} · {owner.Seals-200*total:N0} seals left");
             }
             if(settings.ListRewards)lines.Add($"Venture sales · above {settings.SaleLimit:N0} gil · fewer than 5 bag slots or below {settings.Restock}h · Seller rules");
             if(settings.KeepAppearances)lines.Add("First copies reserved · "+(settings.StoreRewards?
                 "visit barracks when low on space or Ventures":"manual storage"));
-            if(settings.Buy && settings.Deliver)lines.Add($"Make room for verified seal offers · buy up to {settings.Batch} Ventures per exchange within reserve and daily limit");
+            if(settings.BuyMaterials)
+            {
+                string target=f.Known?$"{VentureMaterialPolicy.Target(settings,f):N0} Ventures":"unknown target";
+                string source=settings.WorkshopMaterials?"workshop in queue order, then stock targets":"workshop off · personal stock only";
+                lines.Add($"GC materials · {source} · {target} · {MaterialSealsToday(cid):N0}/{settings.MaterialDailySeals:N0} seals today");
+                if(VentureMaterialPolicy.Covered(settings,f,recovering))
+                    lines.Add("Venture target covered · keep blocked gear if no material exchange is available");
+            }
+            else if(settings.Buy && settings.Deliver)lines.Add($"Make room for verified seal offers · buy up to {settings.Batch} Ventures per exchange within reserve and daily limit");
             if(f.Unknown>0)checks.Add("Verify unavailable assignments before spending Ventures");
         }
         var rows=new List<object>();

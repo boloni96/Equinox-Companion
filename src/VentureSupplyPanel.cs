@@ -30,6 +30,7 @@ public sealed partial class Plugin
     private long previewRefresh;
     private void ClearSupplyView()
     {
+        lastGcStockCheck=null;
         blockedCopyDeliveries.Clear();
         supplyDisplay.Clear();prepMembers.Clear();unlockMembers.Clear();prepDraft=new();supplySelection.Clear();otherStorage.Clear();ResetOtherFilters();supplyView.Clear();supplyRelics.Clear();
         movedRewardOptions=movedRewardReview=null;
@@ -92,7 +93,7 @@ public sealed partial class Plugin
             Deliver=Toggle("Allow native Expert Delivery",s.Deliver),
             Assist=Toggle("Borrow unlocked retainers for Quick Exploration",s.Assist)};
         ImGui.TextWrapped(next.BuyMaterials?
-            "Automatic visits buy materials after covering Ventures. Manual purchase limits still apply.":
+            "Once Ventures are covered, blocked deliveries wait if no material purchase is available.":
             next.BuyMaximum?
             "Buy the maximum at 200 seals each, keeping your seal reserve.":
             "Restock to target or cover ready orders and Venture reserve. A blocked Expert Delivery may spend all seals above reserve.");
@@ -118,14 +119,15 @@ public sealed partial class Plugin
             next=next with{BuyMaterials=Toggle("Buy crafting materials when Ventures are covered",s.BuyMaterials)};
             ImGui.TextWrapped("Auto Ventures can visit the quartermaster for shared workshop shortages without turn-ins.");
             SameLineIfFits(32);
-            WorkshopInfoHint("Ready orders and your Venture target come first. Standalone trips buy only the shared shortage. To make room for a hand-in, Auto Ventures buys only as many Ventures as needed.");
+            WorkshopInfoHint("Ready orders and your Venture target come first. Standalone trips buy only the shared shortage. Once covered, extra Ventures are never bought to make room for a hand-in.");
             next=next with{
                 MaterialHours=24*Math.Max(1,Input("Minimum Venture supply (days)",s.MaterialHours/24,30)),
                 MaterialDailySeals=Input("Material seals per day (UTC)",s.MaterialDailySeals,1000000),
                 WorkshopMaterials=Toggle("Use active FC workshop shortages and buffer",s.WorkshopMaterials)};
             DrawWorkshopHelpStatus(next);
             var amounts=s.MaterialTargets??new();
-            ImGui.TextWrapped("Workshop first, then optional stock. Purchases stay in bags.");
+            ImGui.TextWrapped(next.WorkshopMaterials?"Workshop first, then optional stock. Purchases stay in bags.":
+                "Workshop orders off. Only personal stock targets apply.");
             SameLineIfFits(32);
             WorkshopInfoHint("Targets count bags and recorded storage on each character. Set a target to zero to skip extra purchases for crafting or resale.");
             next=next with{MaterialTargets=new(Input("Coke",amounts.Coke,99999),Input("Hardened Sap",amounts.Sap,99999),
@@ -992,15 +994,29 @@ public sealed partial class Plugin
                     "Use eligible seals for your personal material targets. ")+
                     "Purchases require verified stock, bag space, rank and daily budget.\n":"")+
                 (cfg.Enabled && cfg.Buy?$"Restock below {cfg.Restock}h or when dispatch would use the reserve. "+
-                    (cfg.BuyMaximum?"Buy the maximum available. ":$"Aim for {cfg.Target}h or enough for ready orders plus the reserve. A blocked hand-in can buy more to make room. ")+
+                    (cfg.BuyMaterials?"Once covered, keep blocked gear if no material purchase is possible. ":
+                     cfg.BuyMaximum?"Buy the maximum available. ":$"Aim for {cfg.Target}h or enough for ready orders plus the reserve. A blocked hand-in can buy more to make room. ")+
                     $"Keep at least {cfg.KeepSeals:N0} seals and respect batch and daily limits.":"Venture purchases are disabled."));
             if(cfg.Enabled && cfg.BuyMaterials)
             {
                 var rate=VSnapshot(c.Id) is {} data?DisplayForecast(c.Id,data):default;
                 var threshold=rate.Known?$"{VentureMaterialPolicy.Target(cfg,rate):N0} Ventures":"unknown rate";
                 ImGui.TextWrapped($"GC materials · {cfg.MaterialHours/24} days · {threshold} · "+
-                    (materials?(cfg.WorkshopMaterials?"workshop in queue order, then stock targets":"stock targets"):funds.Rank<9?"requires Second Lieutenant":"Ventures first")+
+                    (materials?(cfg.WorkshopMaterials?"workshop in queue order, then stock targets":"personal stock only"):funds.Rank<9?"requires Second Lieutenant":"Ventures first")+
                     $" · {MaterialSealsToday(c.Id):N0}/{cfg.MaterialDailySeals:N0} seals spent today");
+                ImGui.BeginDisabled(VentureBusy || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
+                if(ImGui.SmallButton("Check GC stock"))PreviewGcStock(person,c);
+                ImGui.EndDisabled();
+                MarketHelp("Preview the next eligible exchange from current seals and recorded inventory. The quartermaster must confirm the offer. No purchases, listings or hand-ins.");
+                if(!cfg.WorkshopMaterials)
+                {
+                    ImGui.SameLine();
+                    ImGui.TextColored(SupplyOrange,"Workshop orders off");
+                    MarketHelp((VS.Custom.ContainsKey(c.Id)?"Permissions for this character":"Sustainability → Settings")+
+                        " → Crafting materials with spare seals → Use active FC workshop shortages and buffer.");
+                }
+                if(lastGcStockCheck is {} check && check.Id==c.Id && check.Settings==cfg && Environment.TickCount64<check.Until)
+                    ImGui.TextWrapped("Last GC check · "+check.Text);
             }
             if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
         }

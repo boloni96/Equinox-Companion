@@ -63,10 +63,20 @@ internal static class VentureMaterialPolicy
         CanPlan(cfg,forecast,recovering) && forecast.DispatchCost<=forecast.Tokens && !forecast.NeedsRestock(cfg) &&
         forecast.Tokens>=Target(cfg,forecast);
 
-    // Only automatic trips and cleanup use this split. Explicit Venture
-    // restocks, recovery and purchases to make the last bit of room are separate.
+    // Explicit Venture restocks remain separate from automatic purchases.
     internal static int LimitVentures(SupplySettings cfg,SupplyForecast forecast,bool recovering,int allowed)=>
         CanPlan(cfg,forecast,recovering) ? Math.Min(allowed,Math.Max(0,Target(cfg,forecast)-forecast.Tokens)) : allowed;
+
+    // Opening up space for an officer reward is not a restock request.
+    // An unavailable material quote never grants permission to buy Ventures.
+    // Apply the same cap when selecting a blocked offer and at confirmation.
+    internal static int ForSealRoom(SupplySettings cfg,SupplyForecast forecast,bool materialsChosen,int allowed)
+    {
+        if(materialsChosen || allowed<=0)return 0;
+        if(!cfg.BuyMaterials)return allowed;
+        if(!CanPlan(cfg,forecast,false))return 0;
+        return LimitVentures(cfg,forecast,false,allowed);
+    }
 
     internal static int Quantity(SupplySettings cfg,int seals,int spent,int price,int shortage,int capacity)
     {
