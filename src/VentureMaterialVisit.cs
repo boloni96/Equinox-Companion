@@ -26,30 +26,37 @@ public sealed partial class Plugin
         if(spent>=cfg.MaterialDailySeals)return null;
         try
         {
-            VentureMaterialQuote? Offer(Dictionary<uint,int> needs,Guid plan)
+            bool currentOnly=IsWorkshopGcTrip(run);
+            VentureMaterialQuote? Offer(Dictionary<uint,int> needs,Guid plan,WorkshopPurchaseOrder[] orders)
             {
-                foreach(var (id,price,shortage) in VentureMaterialPolicy.Offers(needs,new Dictionary<uint,int>()))
+                int excluded=0;
+                foreach(var order in WorkshopPurchaseOrders.Offers(needs,orders,currentOnly))
                 {
-                    if(skipped.Contains(id))continue;
-                    int count=VentureMaterialPolicy.Quantity(cfg,seals,spent,price,shortage,MaterialCapacity(id));
-                    if(count==0)continue;
+                    uint id=order.Item;
+                    int price=order.Price;
+                    int bit=VentureMaterialPolicy.MaterialBit(id);
+                    if((excluded&bit)!=0)continue;
+                    int shortage=currentOnly?Math.Min(order.Units,WorkshopGcUnits(run,plan,id)):order.Units;
+                    int count=skipped.Contains(id)?0:VentureMaterialPolicy.Quantity(cfg,seals,spent,price,shortage,MaterialCapacity(id));
+                    if(count==0){excluded|=bit;continue;}
                     int before=MaterialBagCount(id);
                     if(before<0)throw new InvalidOperationException("Waiting for inventory.");
-                    return new(id,SearchItemName(id),price,count,before){Plan=plan};
+                    return new(id,SearchItemName(id),price,count,before)
+                        {Plan=plan,Order=order.Group,Ineligible=order.Group>0?excluded:0,CurrentOnly=currentOnly};
                 }
                 return null;
             }
             if(cfg.WorkshopMaterials)
             {
-                var workshop=WorkshopPurchaseNeeds();
+                var workshop=WorkshopPurchaseNeeds(currentOnly);
                 if(sharedPlan!=Guid.Empty && sharedPlan!=workshop.Id)return null;
-                if(Offer(workshop.Missing,workshop.Id) is {} order)return order;
+                if(Offer(workshop.Missing,workshop.Id,workshop.Orders) is {} order)return order;
             }
-            if(sharedPlan!=Guid.Empty)return null;
+            if(currentOnly || sharedPlan!=Guid.Empty)return null;
             // A helper's own FC chest is unrelated to the main queue. Read it
             // only if there is a separate personal crafting or resale target.
             var targets=cfg.MaterialTargets.Desired();
-            if(targets.Values.Any(n=>n>0) && Offer(VentureStockShortages(targets),Guid.Empty) is {} stock)return stock;
+            if(targets.Values.Any(n=>n>0) && Offer(VentureStockShortages(targets),Guid.Empty,[]) is {} stock)return stock;
             if(explain)VentureNote(run.Target.Name,"No eligible material shortages within the available seals and bag space");
         }
         catch(InvalidOperationException e)

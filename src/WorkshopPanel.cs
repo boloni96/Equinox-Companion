@@ -113,6 +113,13 @@ public sealed partial class Plugin
     private void DrawWorkshop()
     {
         if(!Player.IsLoaded || Player.ContentId==0){ImGui.TextWrapped("Log in to view this character's queues.");return;}
+        if(workshopSplit is {} other && other.Queue.Character!=Player.ContentId)
+        {
+            ImGui.TextWrapped($"Big Split · {other.Group} · waiting for the original crafter");
+            ImGui.TextWrapped(workshopStatus);
+            if(ImGui.Button("Stop split batches"))StopSplitRun();
+            return;
+        }
         var q=WorkshopSaved();
         if(workshopDisplayedQueue!=q){
             if(workshopDisplayedQueue!=null && !WorkshopInProgress && workshopCycle==null){
@@ -162,13 +169,14 @@ public sealed partial class Plugin
                 try{ChooseSplitGroups(q);}catch(Exception ex){workshopStatus=ex.Message;}
             }
             ImGui.EndDisabled();
-            WorkshopInfoHover("Buy for a range and stop after its last group, or shop separately for later batches.");
+            WorkshopInfoHover("Choose which batches to shop for. An optional stop can limit the run.");
             ImGui.SameLine();
             ImGui.TextWrapped(string.IsNullOrEmpty(q.SplitThroughGroup)?"Big Split · all remaining":"Run through "+q.SplitThroughGroup);
+            DrawSplitGcSetting(q);
         }
         if(workshopSplit is {} split){
             ImGui.TextWrapped(SplitProgress(split));
-            DrawSplitPurchaseWait(split);
+            if(split.PurchaseNote.Length>0)ImGui.TextWrapped(split.PurchaseNote);
             if(split.Automatic && ImGui.Checkbox("Pause after this group for delivery",ref split.StopAfter)){
                 splitPause=split.StopAfter;
                 split.AheadRemaining=long.MaxValue;
@@ -225,10 +233,19 @@ public sealed partial class Plugin
                     ?"Enable workshop automation in Workshop options."
                     :"Run this queue at the fabrication station. Walk into your FC workshop or use the FC teleport if needed. Teleport fees may apply.");
             }
-            ImGui.TableNextColumn();if(ImGui.Button("Workshop options…",new Vector2(-1,0)))workshopOptionsRequested=true;
+            ImGui.TableNextColumn();
+            if(workshopSplit is {} currentRun)
+            {
+                if(ImGui.Button("Run settings…",new Vector2(-1,0)))currentRun.View.Options=true;
+            }
+            else if(ImGui.Button("Workshop options…",new Vector2(-1,0)))workshopOptionsRequested=true;
             ImGui.EndTable();
         }
-        if(workshopSplit!=null && workshopCycle==null)return;
+        if(workshopSplit is {} activeRun)
+        {
+            DrawSplitMonitor(activeRun);
+            return;
+        }
         bool projects=false,deliveries=false,missing=false,upgrades=false,spares=false;
         if(ImGui.BeginTable("WorkshopActions",2,ImGuiTableFlags.SizingStretchSame)){
             ImGui.TableNextColumn();

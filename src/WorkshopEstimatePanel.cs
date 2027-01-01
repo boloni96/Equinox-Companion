@@ -86,6 +86,7 @@ public sealed partial class Plugin
         internal readonly uint World=world;
         internal readonly bool AllowRetainers=allowRetainers;
         internal readonly GatherEstimateReader.Stock Stock=stock;
+        internal SplitGatherSession? Split {get;init;}
         internal readonly GatherEstimateReader.CountBatch Primary=new(primary);
         internal GatherEstimateReader.CountBatch? Fallback;
         internal GatherEstimateReader.CountBatch Batch=>Fallback??Primary;
@@ -117,8 +118,9 @@ public sealed partial class Plugin
         var auto=settings==null?null:GatherEstimateReader.Member(settings,"AutoGatherConfig");
         return auto==null||GatherEstimateReader.Member(auto,"CheckRetainers") is not false;
     }
-    private (string Key,long Left)? GatherTimerSample()
+    private (string Key,long Left)? GatherTimerSample(out TimerRead? completed)
     {
+        completed=null;
         using var sampleTiming=TimeStage("Workshop: GBR counts");
         if(!FleetBagsLoaded()){gatheringRead=null;workshopClockHint="Bags loading";return null;}
         var scan=gatheringRead;
@@ -128,7 +130,7 @@ public sealed partial class Plugin
             if(manager==null){workshopClockHint="List unavailable";return null;}
             var active=GatherEstimateReader.Targets(manager,"ActiveItems");
             scan=new TimerRead(runtime!,manager,Player.HomeWorld.RowId,GatherTimerStock(),active??[],
-                TimerRetainersEnabled(runtime!),WorkshopGatherRetainers(true,out _));
+                TimerRetainersEnabled(runtime!),WorkshopGatherRetainers(true,out _)){Split=splitGatherSession};
             gatheringRead=scan;
         }else if(scan.World!=Player.HomeWorld.RowId||
             !ReferenceEquals(scan.Manager,scan.Runtime.GetProperty("GatherListsManager")?.GetValue(null))){
@@ -152,6 +154,7 @@ public sealed partial class Plugin
         }
         workshopOtherList=scan.Fallback!=null;workshopSavedTotals=scan.Saved;workshopBagsOnly=scan.BagsOnly;
         workshopCoverage=GatherEstimateReader.Cover(scan.Batch.Rows,scan.Stock,scan.Bags,scan.Retained);
+        completed=scan;
         return workshopOtherList?("fallback/"+progress.Key,progress.Left):progress;
     }
 
@@ -206,6 +209,7 @@ public sealed partial class Plugin
             if(kind=="GBR" && now<workshopClockRead)return;
             workshopClockHint="";
             (string Key,long Left)? sample;
+            TimerRead? completed=null;
             bool wasLocal=workshopBagsOnly,wasSaved=workshopSavedTotals;
             if(kind=="Turn-ins"){
                 int total=workshopBatchThrough??queue!.Items.Sum(e=>e.Quantity);
@@ -215,7 +219,7 @@ public sealed partial class Plugin
                 pause=ArtisanRead("IsListPaused")?"Paused":"";
                 sample=ArtisanProgress();
             }else{
-                sample=GatherTimerSample();
+                sample=GatherTimerSample(out completed);
                 if(gatheringRead!=null)return;
                 workshopClockRead=now.AddSeconds(sample!=null?2:workshopClockHint=="List or storage changed"?1:8);
             }
@@ -227,6 +231,7 @@ public sealed partial class Plugin
             if(current==null || current.Owner!=owner || current.Kind!=kind || current.Key!=progress.Key || wasLocal!=workshopBagsOnly || wasSaved!=workshopSavedTotals)
                 workshopClock=current=new(owner,kind,progress.Key,progress.Left,now);
             current.Sample(now,progress.Left,pause,kind=="GBR"?workshopCoverage?.Bags:null);
+            if(completed?.Split!=null)PublishSplitLiveCounts(completed,current,now);
         }catch(Exception){
             gatheringRead=null;workshopClock=null;workshopClockHint="Counts unavailable";
             if(kind=="")workshopClockKind="";

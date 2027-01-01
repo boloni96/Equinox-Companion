@@ -24,15 +24,47 @@ public sealed partial class Plugin
         if(!config.EnableRetriever || !config.EnableWorkshop || !config.WorkshopDepositParts ||
             !config.WorkshopEntrustLeftovers || run.Deferred is {} prior && prior.Quality!=workshopWithdrawQuality)
             throw new InvalidOperationException("Check workshop storage, settings and quality before continuing.");
+        // A purchase may arrive while the last load is being deposited.
+        // Check its stock before either the regular or gather-ahead path can
+        // request it again. Once unblocked, only the current group matters.
+        var selected=purchases.BlockingTypes==0?read.All:read.Selected;
+        if(run.ExpectedStock.Count>0)
+        {
+            var unavailable=selected.Plan.Rows.FirstOrDefault(r=>r.Missing>0 &&
+                run.ExpectedStock.TryGetValue(r.ItemId,out long need) && r.Available<need);
+            if(unavailable!=null)
+            {
+                var now=DateTimeOffset.UtcNow;
+                if(now>=run.RecheckAt)
+                    throw new InvalidOperationException("Verify stored "+unavailable.Name+" on the retainer before resuming.");
+                run.PurchaseNote=purchases.BlockingTypes==0?"":SplitPurchaseStatus(purchases);
+                run.Waiting=true;
+                run.Ready=now.AddSeconds(10);
+                workshopStatus="Checking stored "+unavailable.Name+" again in 10s.";
+                return true;
+            }
+            run.ExpectedStock.Clear();
+        }
+        // A later group can already have all its gathered raw materials on
+        // retainers from an earlier trip. Do not require a redundant GBR list.
+        if(purchases.BlockingTypes>0 && !run.Gathered && q.SplitGcVisit)
+        {
+            if(run.Gc.StoredGroup!=run.Group && OwnFleetWorkshop() && WorkshopHouse().Length>0 &&
+                read.All.Plan.Missing.All(item=>q.AutoFrames && WorkshopFrames.IsFrame(item.ItemId) ||
+                    purchases.Lines.Any(line=>line.Item==item.ItemId && line.Required>=item.Quantity)))
+                run.Gc.StoredGroup=run.Group;
+            if(TrySplitGcVisit(run,read))return true;
+        }
         if(purchases.BlockingTypes==0)
         {
             run.AwaitingPurchases=false;
             run.PurchaseNote="";
             run.AheadRemaining=long.MaxValue;
-            run.ExpectedStock.Clear();
             if(run.Deferred is not {} saved)return false;
+            if(!run.Gathered && GatherDeferredSplit(run,saved,read))return true;
             workshopSplit=null;
             ResumeWorkshopBatch(q,saved,null);
+            if(workshopSplit is {} resumed && ReferenceEquals(resumed.Queue,q))resumed.Gc=run.Gc;
             return true;
         }
 
@@ -43,23 +75,8 @@ public sealed partial class Plugin
             return true;
         }
 
-        var selected=read.Selected;
         if(!WorkshopStockSettled(selected.Plan.Rows.Select(r=>r.ItemId)))
             throw new InvalidOperationException("Wait for workshop bags and crystal counts to settle.");
-
-        // Detect an unrefreshed retainer page even if different items made
-        // progress. A missing receipt must never trigger a duplicate trip.
-        if(run.ExpectedStock.Count>0)
-        {
-            var unavailable=selected.Plan.Rows.FirstOrDefault(r=>r.Missing>0 &&
-                run.ExpectedStock.TryGetValue(r.ItemId,out long need) && r.Available<need);
-            if(unavailable!=null)
-            {
-                HoldSplitPurchases(run,"Confirm stored "+unavailable.Name+" before gathering more.");
-                return true;
-            }
-            run.ExpectedStock.Clear();
-        }
         var can=WorkshopGatherCheck(GatherBuddyLoaded());
         var store=WorkshopCapacityRetainers(q.Character,DateTimeOffset.UtcNow,
             id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id),[]);
@@ -93,6 +110,39 @@ public sealed partial class Plugin
         return true;
     }
 
+    // The purchase gate can clear before the saved load has its raw inputs.
+    // Gather once for that exact load. Its return goes through the ordinary
+    // checkpoint review, including the original quality and output checks.
+    private bool GatherDeferredSplit(SplitWorkshopRun run,WorkshopBatchCheckpoint saved,SplitRead read)
+    {
+        var q=run.Queue;
+        if(!saved.Matches(q,Player.ContentId,Player.CurrentWorld.RowId,FrameCompany()) ||
+            saved.SplitThroughGroup!=q.SplitThroughGroup || !saved.Remaining.SequenceEqual(read.Window.Remaining))
+            throw new InvalidOperationException("Check the original saved batch before gathering.");
+        if(read.All.Plan.Missing.Length==0)return false;
+        var batch=saved.SplitPreparation
+            ? (saved.SplitWaveLimit<run.WaveLimit?ReadSplitGroup(q,saved.SplitWaveLimit).Wave:read.Wave)
+            : ReadWorkshopBatch(saved.End-saved.Start);
+        if(batch==null || batch.Count!=saved.End-saved.Start || !batch.Window.Remaining.SequenceEqual(saved.Remaining))
+            throw new InvalidOperationException("The saved load changed. Review the batch before gathering.");
+        var plan=batch.Materials.Plan;
+        var can=WorkshopGatherCheck(GatherBuddyLoaded());
+        if(!plan.Missing.Any(e=>can(e.ItemId) && !WorkshopFrames.IsFrame(e.ItemId)))return false;
+        if(!batch.Space.Fits)throw new InvalidOperationException(WorkshopBatchBlock(batch,q.AutoFrames));
+        if(!WorkshopStockSettled(plan.Rows.Select(r=>r.ItemId)))
+            throw new InvalidOperationException("Wait for workshop bags and crystal counts to settle.");
+        var request=WorkshopGatherList.WithBuffer(plan,q.MaterialBufferPercent,read.Other).Missing
+            .Where(e=>can(e.ItemId)).ToArray();
+        CaptureSplitGather(run,request,read.Other);
+        if(saved.SplitPreparation)
+            saved.SplitWaveLimit=Math.Min(saved.SplitWaveLimit,plan.Steps.Sum(s=>s.Crafts));
+        StartSplitGather(plan,$"Workshop · {run.Group} · saved load",q.MaterialBufferPercent);
+        run.Waiting=false;
+        run.Gathering=run.Gathered=true;
+        workshopStatus="Gathering remaining materials for the saved load · "+run.Group;
+        return true;
+    }
+
     private void StoreSplitGatheredLoad(SplitWorkshopRun run)
     {
         run.Waiting=false;
@@ -101,11 +151,14 @@ public sealed partial class Plugin
 
     private void SplitGatherStored(SplitWorkshopRun run,DateTimeOffset now)
     {
+        run.Gc.StoredGroup=run.Group;
         run.BeforeGather=[];
         run.LoadLimits.Clear();
         run.Ahead=run.Gathered=run.Preparing=false;
         run.Waiting=true;
         run.Ready=now.AddSeconds(3);
+        // No purchase polling runs during receipt verification.
+        if(run.ExpectedStock.Count>0)run.RecheckAt=now.AddMinutes(2);
         run.WaveLimit=run.TurnLimit=int.MaxValue;
         run.PriorCrafts=long.MaxValue;
         ResetWorkshopMaterialPreviews();
@@ -143,22 +196,5 @@ public sealed partial class Plugin
         run.Ready=DateTimeOffset.UtcNow.AddSeconds(1);
         workshopStatus="Crafting on hold · storing the gathered load";
         return true;
-    }
-
-    private void DrawSplitPurchaseWait(SplitWorkshopRun run)
-    {
-        if(run.PurchaseNote.Length==0)return;
-        ImGui.TextWrapped(run.PurchaseNote);
-        if(!Player.IsLoaded || Player.ContentId!=run.Queue.Character || splitGatherStorage!=null ||
-            workshopJourney!=null || !FleetBagsLoaded() || StorageOperationsPending())return;
-        if(ImGui.SmallButton("Where Is Cheap · missing purchases"))
-        {
-            try{OpenSplitShopping(run.Queue,ReadSplitPurchases(run.Queue,workshopWithdrawQuality,currentOnly:true));}
-            catch(Exception ex){workshopStatus=ex.Message;}
-        }
-        WorkshopInfoHover("Recheck purchases for the blocked group without interrupting gathering. No automatic spending.");
-        if(!run.AwaitingPurchases)return;
-        ImGui.SameLine();
-        if(ImGui.SmallButton("Recheck now"))run.RecheckAt=default;
     }
 }

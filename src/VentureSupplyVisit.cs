@@ -198,6 +198,18 @@ public sealed partial class Plugin
         if(v.Shard && nativeAethernetTrip!=null)StopNativeAethernet(reason);
         run.Visit=null;
         var cid=run.Target.Id;
+        if(IsWorkshopGcTrip(run))
+        {
+            SupplyObserve(cid);
+            string message="Workshop GC · "+reason;
+            if(workshopSplit is {} split && split.Gc.Trip==run)
+            {
+                split.Gc.Released=true;
+                split.Gc.Note=message;
+            }
+            StopVentures(message);
+            return;
+        }
         if(run.Request.Daily!=null)
         {
             if(!v.DailyVerified){run.Skipped++;run.LastSkip=reason;}
@@ -340,7 +352,8 @@ public sealed partial class Plugin
             TickGcTourVisit(run,v,now);
             return;
         }
-        if(VisibleFollowAddon("SelectYesno") && v.Phase is not (SupplyPhase.Confirm or SupplyPhase.StarterReceipt))
+        if(VisibleFollowAddon("SelectYesno") && v.Phase is not (SupplyPhase.Confirm or SupplyPhase.StarterReceipt) &&
+            !(IsWorkshopGcTrip(run) && v.Phase==SupplyPhase.Purchased && v.Material!=null))
         {StopVentures("Unexpected prompt during supply visit. Nothing else confirmed.",true);return;}
         if(v.Phase!=SupplyPhase.Reach && now-v.Changed>TimeSpan.FromSeconds(20))
         {
@@ -348,12 +361,17 @@ public sealed partial class Plugin
                 v.Phase==SupplyPhase.StarterReceipt && run.Selection is {Wait.Length:>0} pending?
                 "Starter purchase unverified · "+pending.Wait+" · no repeat purchase.":
                 "Supply step unverified · "+v.Phase+" · check the current menu.";
+            if(IsWorkshopGcTrip(run) && v.Phase==SupplyPhase.Open && !VisibleFollowAddon("SelectYesno") &&
+                !VisibleFollowAddon("GrandCompanySupplyList") && !VisibleFollowAddon("GrandCompanyExchange") &&
+                !VisibleFollowAddon("GrandCompanySupplyReward") && !VisibleFollowAddon("ShopExchangeCurrencyDialog"))
+            {EndSupply(run,now,reason);return;}
             if(!RecoverVentureTimeout(run,now,reason))StopVentures(reason,true);
             return;
         }
         if(v.Phase==SupplyPhase.Reach){SupplyReach(run,v,now);return;}
         if(WaitForVentureVendor(run,v.Npc,now))return;
-        ventureStatus=run.Target.Name+" · "+(run.Request.Daily!=null?run.Title:starter?"Starter gear":v.Delivery?"Expert Delivery":"Venture restock")+" · "+v.Phase;
+        ventureStatus=run.Target.Name+" · "+(run.Request.Daily!=null?run.Title:starter?"Starter gear":v.Delivery?"Expert Delivery":
+            IsWorkshopGcTrip(run)?"Workshop materials":"Venture restock")+" · "+v.Phase;
         var list=(AddonGrandCompanySupplyList*)SellerAddon("GrandCompanySupplyList");
         var shop=SellerAddon("GrandCompanyExchange");
         var menu=SellerAddon("SelectString");
@@ -370,6 +388,14 @@ public sealed partial class Plugin
             if(menu!=null && Targets.Target?.GameObjectId==v.Npc){CloseSellerAddon("SelectString");return;}
             if(WorkflowWait(now)!=null)return;
             if(run.Request.Daily!=null){EndSupply(run,now,gcRequestTurnInStatus);return;}
+            if(IsWorkshopGcTrip(run))
+            {
+                if(v.Delivery && PlanVentureMaterial(run,v,funds.Balance))
+                {v.SwitchOfficer(false,now);return;}
+                if(!v.Delivery && TryWorkshopGcOfficer(run,v,funds.Balance,now))return;
+                EndSupply(run,now,$"{v.Delivered} verified deliveries · {v.UnavailableMaterials.Count} unavailable offers · rechecking stock");
+                return;
+            }
             if(v.RoomFor is {} blocked)
             {
                 if(v.Delivery)
@@ -518,11 +544,16 @@ public sealed partial class Plugin
             var offers=candidates.Where(x=>v.Approved?.Any(p=>p.Approves(x))==true &&
                 (run.Request.Action==SupplyAction.Delivery || x.Automatic)).ToArray();
             var selected=offers.FirstOrDefault(x=>VentureRewardPolicy.SealRoom(x.Seals)<=max-seals);
+            if(selected!=null && IsWorkshopGcTrip(run) && !WorkshopGcNeedsSeals(run,seals))
+            {
+                v.To(SupplyPhase.Exit,now);
+                return;
+            }
             if(selected==null)
             {
                 // Only switch counters for a verified item that the officer
                 // is actually offering to take. Never buy for a guessed award.
-                if(offers.Length>0)
+                if(offers.Length>0 && !IsWorkshopGcTrip(run))
                 {
                     int today=SupplyToday(cid),tokens=VentureTokens();
                     if(tokens<0)return;
@@ -596,6 +627,8 @@ public sealed partial class Plugin
             {StopVentures("Matching pieces or approvals changed. Gear kept.",true);return;}
             v.BeforeDelivery=slots;
         }
+        if(IsWorkshopGcTrip(run) && !WorkshopGcNeedsSeals(run,seals))
+        {StopVentures("Workshop demand or budget changed · gear kept");return;}
         SupplyPending(cid,$"Expert Delivery · {SearchItemName(p.Id)} · {seals:N0} seals before delivery");
         v.To(SupplyPhase.Delivered,now);
         if(!VentureClick(&reward->AtkUnitBase,button))
@@ -617,6 +650,7 @@ public sealed partial class Plugin
     private unsafe void SupplyBuyTick(VRun run,SupplyVisit v,DateTimeOffset now,int seals)
     {
         if(v.Material!=null){TickMaterialExchange(run,v,now,seals);return;}
+        if(IsWorkshopGcTrip(run)){v.To(SupplyPhase.Exit,now);return;}
         var cid=run.Target.Id;
         var cfg=SupplyFor(cid);
         int tokens=VentureTokens();

@@ -8,6 +8,7 @@ public sealed partial class Plugin
     private sealed class SplitPicker(WorkshopQueueSave queue,WorkshopWindow window,WorkshopSplitScope.Block[] groups)
     {
         internal readonly WorkshopQueueSave Queue=queue;
+        internal SplitWorkshopRun? ShoppingDuring;
         internal readonly RetrievalEntry[] Source=queue.Items;
         internal readonly int Completed=queue.Completed;
         internal readonly WorkshopBatchCheckpoint? Saved=queue.BatchCheckpoint;
@@ -33,15 +34,15 @@ public sealed partial class Plugin
     }
     private SplitPicker? splitPicker;
 
-    private void ChooseSplitGroups(WorkshopQueueSave q)
+    private void ChooseSplitGroups(WorkshopQueueSave q,SplitWorkshopRun? active=null)
     {
         if(!Player.IsLoaded || q.Character!=Player.ContentId || !ReferenceEquals(q,WorkshopSaved()))
             throw new InvalidOperationException("Reopen Big Split on the original crafter.");
         var window=WorkshopBatchPolicy.Window(q,WeeklyItem,ReadWorkshopPhase());
         var groups=WorkshopSplitScope.Blocks(window.Remaining);
-        var pick=new SplitPicker(q,window,groups){Pause=q.BatchCheckpoint?.SplitStopAfter??splitPause};
+        var pick=new SplitPicker(q,window,groups){Pause=q.BatchCheckpoint?.SplitStopAfter??splitPause,ShoppingDuring=active};
         int end=Array.FindIndex(groups,g=>g.Label==q.SplitThroughGroup);
-        pick.First(end>=0?end+1:groups.Length);
+        pick.First(active!=null?1:end>=0?end+1:groups.Length);
         pick.Stop=end>=0;
         if(end<0 && !string.IsNullOrEmpty(q.SplitThroughGroup))
             pick.Notice="Your previous end group is no longer pending. Choose a new range.";
@@ -88,8 +89,9 @@ public sealed partial class Plugin
             var choice=pick.Choice;
             bool stale=!ReferenceEquals(pick.Source,q.Items) || pick.Completed!=q.Completed ||
                 !ReferenceEquals(pick.Saved,q.BatchCheckpoint) || !WorkshopQueueBook.CanSwitch(q);
-            bool busy=WorkshopUiBusy || workshopSplit!=null || VentureBusy;
-            bool canSet=choice?.Prefix==true && (pick.Saved==null || pick.Saved.SplitRun || pick.Saved.SplitPreparation);
+            bool reviewing=pick.ShoppingDuring!=null;
+            bool busy=reviewing?!CanInspectSplit(pick.ShoppingDuring!):WorkshopUiBusy || workshopSplit!=null || VentureBusy;
+            bool canSet=!reviewing && choice?.Prefix==true && (pick.Saved==null || pick.Saved.SplitRun || pick.Saved.SplitPreparation);
             if(choice==null)ImGui.TextWrapped("Select one or more groups.");
             else
             {
@@ -101,10 +103,11 @@ public sealed partial class Plugin
                     ImGui.TextWrapped(end.Length==0?"Buy for the selection. Continue through the queue.":$"Stop after storing {end}.");
                     if(pick.Groups.Length>1)ImGui.Checkbox("Pause between groups for delivery",ref pick.Pause);
                 }
-                else ImGui.TextWrapped("Shopping only. To run a range, select consecutive groups starting with the current one.");
+                else ImGui.TextWrapped(reviewing?"Shopping only. Your active batch and stop settings stay unchanged.":
+                    "Shopping only. To run a range, select consecutive groups starting with the current one.");
             }
             if(stale)ImGui.TextWrapped("The queue changed. Close and choose batches again.");
-            if(busy)ImGui.TextWrapped("Finish or stop the active task before changing batches.");
+            if(busy)ImGui.TextWrapped(reviewing?"Wait for the crafter and inventory to settle.":"Finish or stop the active task before changing batches.");
             ImGui.BeginDisabled(choice==null || stale || busy);
             if(ImGui.Button(canSet?"Save + open Where Is Cheap":"Open Where Is Cheap · shopping only",new Vector2(width,0)))
                 Apply(true);

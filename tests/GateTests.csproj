@@ -108,6 +108,9 @@
   <Compile Include="../src/WorkshopSplitFallbackPolicy.cs" />
   <Compile Include="../src/WorkshopSplitDeposit.cs" />
  </ItemGroup>
+ <ItemGroup><Compile Include="../src/WorkshopSplitProgress.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../src/WorkshopPurchaseOrders.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../src/WorkshopSplitGcPolicy.cs" /></ItemGroup>
 </Project>
 
 

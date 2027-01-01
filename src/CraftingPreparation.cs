@@ -180,6 +180,7 @@ public sealed class WorkshopQueueSave
     public int MaterialBufferPercent {get;set;}=5;
     // Inclusive terminal group. Older saves and unrestricted runs use all remaining groups.
     public string SplitThroughGroup {get;set;}="";
+    public bool SplitGcVisit {get;set;}
     public WorkshopUpgradeBatch[] UpgradeBatches {get;set;}=[];
     // Old queues wrote AutoFrames=false on every clear. Only an explicit
     // character opt-out can disable frames, including after a config reload.
@@ -349,7 +350,7 @@ internal static class WorkshopPolicy
     internal static void Clear(WorkshopQueueSave queue,uint world,string house)
     {
         queue.BatchCheckpoint=null;
-        queue.FrameBases=0;queue.UpgradeBatches=[];queue.SplitThroughGroup="";
+        queue.FrameBases=0;queue.UpgradeBatches=[];queue.SplitThroughGroup="";queue.SplitGcVisit=false;
         queue.Items=[];queue.Completed=0;queue.PendingCollection=0;queue.ReadyToCollect=0;queue.CollectionBefore=0;queue.PendingDeposit=0;queue.DepositInFlight=0;
         queue.World=world;queue.House=house;
     }

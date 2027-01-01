@@ -6,6 +6,9 @@ namespace EquinoxCompanion;
 internal sealed record VentureMaterialQuote(uint Item,string Name,int Price,int Amount,int Before)
 {
     internal Guid Plan {get;init;}
+    internal int Order {get;init;}
+    internal int Ineligible {get;init;}
+    internal bool CurrentOnly {get;init;}
 }
 
 internal static class VentureMaterialPolicy
@@ -17,6 +20,12 @@ internal static class VentureMaterialPolicy
     internal static int UnitSeals(uint id)
     {
         foreach(var (item,cost) in Items)if(id==item)return cost;
+        return 0;
+    }
+
+    internal static int MaterialBit(uint id)
+    {
+        for(int i=0;i<Items.Length;i++)if(Items[i].Item==id)return 1<<i;
         return 0;
     }
 

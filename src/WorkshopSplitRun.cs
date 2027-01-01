@@ -7,6 +7,8 @@ public sealed partial class Plugin
     private sealed class SplitWorkshopRun(WorkshopQueueSave queue,ulong company,uint world,bool automatic)
     {
         internal readonly WorkshopQueueSave Queue=queue;
+        internal readonly SplitMonitor View=new();
+        internal SplitGcState Gc=new();
         internal readonly ulong Company=company;
         internal readonly uint World=world;
         internal readonly bool Automatic=automatic;
@@ -78,12 +80,14 @@ public sealed partial class Plugin
 
     private string SplitProgress(SplitWorkshopRun split)
     {
-        string phase=splitGatherStorage!=null?"Storing gathered materials":
+        string phase=split.Gc.Active?"Grand Company · restocking":
+            splitGatherStorage!=null?"Storing gathered materials":
             split.AwaitingPurchases?"Waiting for purchases":
             split.Gathering && split.Ahead?$"Gathering ahead · load {split.AheadLoads}":
             split.Gathering?$"Gathering load {split.Waves+1}":
             workshopJourney!=null?"Returning to workshop":split.Returning?"Storing crafted materials":
-            split.Waiting?"Rechecking stock":workshopCycle?.Stage==BatchStage.TurnIn?"Turning in":
+            split.Waiting?"Rechecking stock":workshopReturn!=null?"Storing materials":
+            workshopCycle?.Stage==BatchStage.TurnIn?"Turning in":
             workshopCycle?.Stage==BatchStage.Storage?"Withdrawing":split.Preparing?$"Crafting load {Math.Max(1,split.Waves)}":"Workshop";
         return split.Group+" · "+phase+(split.Through.Length==0?"":" · through "+split.Through);
     }
@@ -92,6 +96,7 @@ public sealed partial class Plugin
     {
         if(workshopSplit is not {} split)return;
         try{
+            StopSplitGcVisit(split);
             if(split.Gathering)StopSplitGather();
             if(splitGatherStorage!=null)CancelSplitGatherStorage("Big Split stopped.");
             if(workshopCycle is {} cycle && cycle.Stage is not (BatchStage.TurnIn or BatchStage.Crafting) &&
@@ -134,6 +139,7 @@ public sealed partial class Plugin
         if(!FleetBagsLoaded() || StorageOperationsPending())
             throw new InvalidOperationException("Wait for inventory and storage transfers to settle.");
         var read=ReadSplitGroup(q,run.WaveLimit,checkPurchases:true,currentOnly:!run.Automatic || run.StopAfter,automatic:run.Automatic);
+        run.View.Observe(run,read);
         if(run.Automatic && HandleSplitPurchases(run,read))return;
         if(!run.Automatic && !SplitStockReady(q,read.Purchases!,open:!run.Waiting))
         {
@@ -150,6 +156,7 @@ public sealed partial class Plugin
         var batch=read.Wave??ReadWorkshopBatch(q.FrameBases>0?Math.Min(q.FrameBases,run.TurnLimit):run.TurnLimit);
         if(!batch.Space.Fits)throw new InvalidOperationException(WorkshopBatchBlock(batch,q.AutoFrames));
         var plan=batch.Materials.Plan;
+        run.View.Load=plan;
         if(read.Wave!=null)run.WaveLimit=plan.Steps.Sum(s=>s.Crafts);
         else run.TurnLimit=batch.Count;
         if(allowGather){
@@ -238,7 +245,13 @@ public sealed partial class Plugin
                 workshopStatus=run.Group+" completed · paused for optional delivery";
                 return true;
             }
-            if(label!=run.Group){run.PriorCrafts=long.MaxValue;run.Waves=0;run.Gathered=false;}
+            if(label!=run.Group)
+            {
+                run.PriorCrafts=long.MaxValue;
+                run.Waves=run.AheadLoads=0;
+                run.Gathered=false;
+                run.Gc.Note=run.Gc.StoredGroup="";
+            }
             run.Group=label;run.Source=q.Items;run.Done=q.Completed;
             run.Preparing=false;run.Coverage=coverage??[];
             run.Waiting=true;run.Ready=DateTimeOffset.UtcNow.AddSeconds(2);
@@ -251,6 +264,7 @@ public sealed partial class Plugin
     {
         if(workshopSplit is not {} run || workshopCycle!=null || workshopJourney!=null)return;
         try{
+            if(TickSplitGcVisit(run,now))return;
             if(splitGatherStorage!=null){
                 if(TickSplitGatherStorage(run,now))SplitGatherStored(run,now);
                 return;
@@ -295,6 +309,7 @@ public sealed partial class Plugin
             }
             PlanSplitStage(run,!run.Gathered);
         }catch(Exception ex){
+            if(run.Gc.Active)StopSplitGcVisit(run);
             if(run.Gathering)try{StopSplitGather();}catch(Exception cleanup){Log.Warning("Split gathering cleanup · "+cleanup.Message);}
             if(splitGatherStorage!=null)CancelSplitGatherStorage(ex.Message);
             workshopSplit=null;workshopStatus="Split batch paused · "+ex.Message;

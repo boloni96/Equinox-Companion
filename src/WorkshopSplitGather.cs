@@ -4,10 +4,17 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    private sealed class SplitGatherSession(ulong owner,GatherListStart.OwnedRun run)
+    private sealed class SplitGatherSession(ulong owner,GatherListStart.OwnedRun run,object manager,
+        GatherEstimateReader.Target[] targets)
     {
         internal readonly ulong Owner=owner;
         internal readonly GatherListStart.OwnedRun Run=run;
+        // Keep the verified request independent of the editable preview.
+        internal readonly object Manager=manager;
+        internal GatherEstimateReader.Target[] Targets=targets;
+        internal WorkshopGatherList? List;
+        internal Dictionary<uint,int> InitialBags=[];
+        internal SplitLiveSample? Live;
         internal DateTimeOffset NextCheck,StoppedAt;
     }
     private SplitGatherSession? splitGatherSession;
@@ -20,16 +27,19 @@ public sealed partial class Plugin
     {
         if(splitGatherSession!=null)throw new InvalidOperationException("Finish or stop the current workshop gathering list first.");
         var owner=Player.ContentId;
+        var initial=RetrievalBagTotals(quality:RetrievalQuality.NqOnly);
         var list=StartMissingGatherList(plan,title,out var notice,buffer,run=>{
             if(!Player.IsLoaded || owner==0 || Player.ContentId!=owner || GatherRuntime() is not {} runtime)
                 throw new InvalidOperationException("The character or GatherBuddy changed while starting the group.");
-            run.Verify(SplitGatherManager(runtime));
-            splitGatherSession=new(owner,run);
+            var manager=SplitGatherManager(runtime);
+            splitGatherSession=new(owner,run,manager,run.Verify(manager));
         });
         workshopGatherPreview=list;
         workshopGatherNotice=notice;
         if(list.Materials.Length==0 || splitGatherSession==null)
             throw new InvalidOperationException("No gatherable shortages for this group. Check missing materials outside GatherBuddy.");
+        splitGatherSession.List=list;
+        splitGatherSession.InitialBags=initial;
     }
 
     private bool SplitGatherReady()
@@ -40,6 +50,7 @@ public sealed partial class Plugin
         // Do not infer completion from an idle Auto-Gather flag during either.
         if(gatherStorageTrip?.Owner==session.Owner || config.FleetGatherResumeCharacter==session.Owner ||
             Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51]){
+            session.Live=null;
             session.StoppedAt=default;
             return false;
         }
@@ -51,6 +62,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException("GatherBuddy or its active task changed. Check the group before resuming.");
         var manager=SplitGatherManager(runtime);
         var goals=session.Run.Verify(manager);
+        session.Targets=goals;
         if(AutoGatherEnabled()){
             session.StoppedAt=default;
             return false;

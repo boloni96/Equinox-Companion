@@ -972,7 +972,13 @@ public sealed partial class Plugin
             var action=buyOnly?"Restock Ventures":VentureRewardPolicy.CleanupLabel(cfg,config.Seller.Enabled);
             bool materials=cfg.BuyMaterials && cfg.Enabled && funds.Rank>=9 &&
                 VSnapshot(c.Id) is {} stock && VentureMaterialPolicy.Covered(cfg,DisplayForecast(c.Id,stock) with{Tokens=VentureTokens()},VS.Recovering.Contains(c.Id));
-            if(materials && rewards.Length==0 && !buyOnly)action="Check GC materials";
+            if(materials && !buyOnly)
+            {
+                if(rewards.Length==0 || action is "Cleanup disabled" or "Restock")action="Check GC materials";
+                else if(action.EndsWith(" + restock",StringComparison.Ordinal))
+                    action=action[..^"restock".Length]+"GC materials";
+                else action+=" + GC materials";
+            }
             ImGui.BeginDisabled(VentureBusy || rewards.Length==0 && !buyOnly && !materials || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
             if(ImGui.Button($"{action} · {rewards.Length} verified###ventureCleanup"))
                 RequestVentures(person,[c],action:SupplyAction.Cleanup,batch:rewards);
@@ -982,6 +988,9 @@ public sealed partial class Plugin
                     "Keep first copy is off. Eligible first copies can be sold or delivered.\n")+
                 "Check home prices and compare uncertain or valuable gear at a retainer. Manual cleanup can post with auto-post off. "+GearSaleHelp+"\n"+
                 GearCleanupHelp+" Deliveries are permanent.\n"+
+                (materials?(cfg.WorkshopMaterials?"Use eligible seals for workshop batches in queue order, then personal material targets. ":
+                    "Use eligible seals for your personal material targets. ")+
+                    "Purchases require verified stock, bag space, rank and daily budget.\n":"")+
                 (cfg.Enabled && cfg.Buy?$"Restock below {cfg.Restock}h or when dispatch would use the reserve. "+
                     (cfg.BuyMaximum?"Buy the maximum available. ":$"Aim for {cfg.Target}h or enough for ready orders plus the reserve. A blocked hand-in can buy more to make room. ")+
                     $"Keep at least {cfg.KeepSeals:N0} seals and respect batch and daily limits.":"Venture purchases are disabled."));
@@ -990,7 +999,7 @@ public sealed partial class Plugin
                 var rate=VSnapshot(c.Id) is {} data?DisplayForecast(c.Id,data):default;
                 var threshold=rate.Known?$"{VentureMaterialPolicy.Target(cfg,rate):N0} Ventures":"unknown rate";
                 ImGui.TextWrapped($"GC materials · {cfg.MaterialHours/24} days · {threshold} · "+
-                    (materials?"check workshop, then stock targets":funds.Rank<9?"requires Second Lieutenant":"Ventures first")+
+                    (materials?(cfg.WorkshopMaterials?"workshop in queue order, then stock targets":"stock targets"):funds.Rank<9?"requires Second Lieutenant":"Ventures first")+
                     $" · {MaterialSealsToday(c.Id):N0}/{cfg.MaterialDailySeals:N0} seals spent today");
             }
             if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");

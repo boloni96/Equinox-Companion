@@ -128,10 +128,10 @@ public sealed partial class Plugin
         return missing;
     }
 
-    private WorkshopHelpRow[] WorkshopMaterialNeeds(int? selectedQuality=null)
+    private WorkshopPurchaseOrders WorkshopMaterialNeeds(int? selectedQuality=null)
     {
         var q=config.WorkshopQueues.FirstOrDefault(q=>q.Character==Player.ContentId);
-        if(q==null || q.Items.Length==0 || q.Completed==q.Items.Sum(x=>x.Quantity))return [];
+        if(q==null || q.Items.Length==0 || q.Completed==q.Items.Sum(x=>x.Quantity))return new([],[]);
         MaterialBags();
         if(retrievalCatalog==null)throw new InvalidOperationException("Wait for the workshop recipes.");
         var cycle=workshopCycle?.Character==q.Character?workshopCycle:null;
@@ -144,12 +144,13 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Check the active workshop queue on this character.");
         var phase=ReadWorkshopPhase();
         var window=WorkshopBatchPolicy.Window(q,WeeklyItem,phase);
-        var supplies=WorkshopLivePolicy.Supplies(window.Remaining,window.Remaining.Length,retrievalCatalog.Projects,phase);
+        int count=WorkshopPurchaseOrders.Count(window.Remaining,q.SplitThroughGroup);
+        var supplies=WorkshopLivePolicy.Supplies(window.Remaining,count,retrievalCatalog.Projects,phase);
         var stock=MaterialStorage();
         var high=new Dictionary<uint,int>();
         var bags=RetrievalBagTotals(high);
         int quality=cycle?.Quality??q.BatchCheckpoint?.Quality??selectedQuality??workshopWithdrawQuality;
-        var amounts=WorkshopBatchPolicy.Prepare(supplies.SelectMany(p=>p),quality,bags,high,stock,RetrievalRecipes(),true);
-        return WorkshopHelpPlan.Needs(amounts,q.MaterialBufferPercent,bags);
+        return WorkshopPurchaseOrders.Build(window.Remaining,supplies,quality,q.MaterialBufferPercent,
+            bags,high,stock,RetrievalRecipes()) with{Projects=count};
     }
 }

@@ -78,6 +78,7 @@ internal static class GatherListStart
         private readonly HashSet<object> enabled;
         private readonly Dictionary<uint,uint> primary,otherOrders,fallback,own;
         private readonly Dictionary<uint,bool> retainerSettings;
+        internal bool Combined=>otherOrders.Count!=0;
 
         internal OwnedRun(object manager,object? created,string name,Dictionary<uint,uint> primary,
             Dictionary<uint,uint> otherOrders,Dictionary<uint,uint> fallback)

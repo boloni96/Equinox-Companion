@@ -36,10 +36,10 @@ public sealed partial class Plugin
     {
         if(p==null || p.Owner==0)return null;
         if(p.Person!=s.Person.Id || !s.Owns(p.Owner) || p.Id==Guid.Empty ||
-            p.Rows==null || p.Helpers==null || p.Pending==null || p.Rows.Any(r=>r==null || r.Item==0 ||
+            p.Rows==null || p.Orders==null || p.Helpers==null || p.Pending==null || p.Rows.Any(r=>r==null || r.Item==0 ||
             r.Missing<0 || r.Bags<0 || r.Stored<0) || p.Rows.DistinctBy(r=>r.Item).Count()!=p.Rows.Length ||
             p.Helpers.Any(h=>h.Value?.Bags==null || h.Value.Bags.Values.Any(n=>n<0)) ||
-            p.Pending.Values.Any(h=>h==null || h.Amount is <1 or >999))
+            p.Pending.Values.Any(h=>h==null || h.Amount is <1 or >999) || !p.ValidOrders())
             throw new InvalidOperationException("Check the shared workshop owner and stock.");
         return p;
     }
@@ -71,11 +71,15 @@ public sealed partial class Plugin
         int filter=q.BatchCheckpoint?.Quality??prior?.Quality??workshopWithdrawQuality;
         string issue="";
         WorkshopHelpRow[] rows;
+        WorkshopPurchaseOrder[] orders=[];
         try
         {
             if(StorageOperationsPending() || WorkshopUiBusy)
                 throw new InvalidOperationException("Waiting for workshop work or transfers to finish.");
-            rows=WorkshopMaterialNeeds(filter);
+            var demand=WorkshopMaterialNeeds(filter);
+            rows=demand.Rows;
+            orders=demand.Orders;
+            left=demand.Projects;
         }
         catch(InvalidOperationException e)
         {
@@ -83,7 +87,7 @@ public sealed partial class Plugin
             rows=signature==workshopHelpPreviewKey?workshopHelpPreview:same?prior!.Rows:[];
         }
         return new(){Owner=s.Buyer,Person=s.Person.Id,Queue=q.Name,OwnerName=s.Actor.Name+" @ "+s.Actor.World,
-            Id=same?prior!.Id:Guid.NewGuid(),Signature=signature,Projects=left,At=now,Rows=rows,Issue=issue,Quality=filter};
+            Id=same?prior!.Id:Guid.NewGuid(),Signature=signature,Projects=left,At=now,Rows=rows,Orders=orders,Issue=issue,Quality=filter};
     }
 
     private void ShareWorkshopHelp(WorkshopQueueSave q)
@@ -181,7 +185,7 @@ public sealed partial class Plugin
                         if(update.Issue.Length==0 && p.Pending.TryGetValue(s.Buyer,out var held) &&
                             pending.GetValueOrDefault(s.Buyer)==held)pending.Remove(s.Buyer);
                         if(old.Id==update.Id && old.Pending.Count==pending.Count && old.Issue==update.Issue && old.Rows.SequenceEqual(update.Rows) &&
-                            old.At>now.AddHours(-1))return current;
+                            old.Orders.SequenceEqual(update.Orders) && old.At>now.AddHours(-1))return current;
                         return update with{Helpers=old.Helpers,Pending=pending};
                     }));
                 }else{
