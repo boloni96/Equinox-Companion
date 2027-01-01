@@ -116,7 +116,12 @@ public sealed partial class Plugin
     private void StartSavedSplit(WorkshopQueueSave q)
     {
         var saved=q.SplitPause;
-        BeginSplitGroup(q,saved?.Automatic??true,saved?.Automatic==false,saved,followRunning:true);
+        try{BeginSplitGroup(q,saved?.Automatic??true,saved?.Automatic==false,saved,followRunning:true);}
+        catch(Exception ex)
+        {
+            NoteWorkshopResumeFailure(q,q.BatchCheckpoint,ex.Message,"Big Split");
+            throw;
+        }
     }
 
     private void BeginSplitGroup(WorkshopQueueSave q,bool automatic,bool gatherOnly=false,WorkshopSplitPause? resume=null,
@@ -139,6 +144,14 @@ public sealed partial class Plugin
             return;
         }
         if(resume!=null)RestoreStoppedSplit(run,resume);
+        if(followRunning && automatic && !gatherOnly)
+        {
+            if(!run.Matches(WorkshopSaved(),Player.ContentId,FrameCompany(),Player.CurrentWorld.RowId))
+                throw new InvalidOperationException("Check the original crafter, FC and home world before resuming.");
+            var state=WorkshopStartArtisan(q,userStart:true);
+            if(state.List || state.Repeat)
+                throw new InvalidOperationException("Finish the current Artisan task before starting a new Big Split.");
+        }
         workshopSplit=run;
         try{PlanSplitStage(run,automatic||gatherOnly,gatherOnly);}
         catch{workshopSplit=null;throw;}

@@ -106,7 +106,7 @@ public sealed partial class Plugin
             "Off · Disable other lists, including fallbacks, without deleting them. Only the new list runs.\n"+
             "On · Keep enabled lists. Add primary orders together and count stock once.\n"+
             "Example · 500 ore on another list + 2,100 for the workshop = 2,600 total.\n"+
-            "Applies to Start gathering missing in FC workshop and GC requests.");
+            "Applies to Gather full queue in FC workshop and Start gathering missing in GC requests.");
     }
 
     private WorkshopGatherList StartMissingGatherList(PreparationPlan plan,string title,out string notice,int? workshopBuffer=null,
@@ -180,10 +180,10 @@ public sealed partial class Plugin
     private void DrawStartWorkshopGathering()
     {
         ImGui.BeginDisabled(WorkshopUiBusy || GcRequestTurnInBusy || VentureBusy || GcDeliveryActive);
-        if(ImGui.Button("Start gathering missing"))RetrievalTry(StartWorkshopGathering);
+        if(ImGui.Button("Gather full queue"))RetrievalTry(StartWorkshopGathering);
         ImGui.EndDisabled();
         if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(
-            "Start a named GBR list for the remaining queue including your buffer.\n"+
+            "Gather for every remaining project with your buffer. For smaller loads, use Start / resume Big Split.\n"+
             "Deduct bags, recorded retainers and FC chest stock. Ignore the full export option.\n"+
             "Use More… for manual clipboard export or shopping.");
         SameLineIfFits(300);

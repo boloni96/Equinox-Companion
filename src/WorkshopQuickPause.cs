@@ -55,7 +55,7 @@ public sealed partial class Plugin
             }
             else if(!WorkshopResumePolicy.CanSettlePausedList(q,Player.ContentId,world,company))return null;
             var name=WorkshopResumePolicy.Label(saved.Queue,saved.Start,saved.End,saved.Lists-1);
-            var (list,_)=ReconnectWorkshopList(saved.ListId,name,saved.Quick,saved.ListPosition,
+            var (list,_,_)=ReconnectWorkshopList(saved.ListId,name,saved.Quick,saved.ListPosition,
                 actual=>full==null?WorkshopResumePolicy.SameRecipes(saved.RecipeIds,saved.Counts,actual):
                     WorkshopResumePolicy.PossibleRecipes(full.Plan.Steps,actual),verifyPauseOnly:true);
             workshopArtisanList=new(list);

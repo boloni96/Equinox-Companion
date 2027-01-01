@@ -148,6 +148,40 @@ internal static class WorkshopResumePolicy
         return index==actual.Length;
     }
 
+    // Restarting a remove-crafted-items list rebuilds ExpandedList from
+    // remaining rows and resets its index. Only a previously observed prefix
+    // may disappear. The entire tail and its order must still agree.
+    internal static int? RestartPosition(uint[] ids,int[] counts,int saved,uint[] actual)
+    {
+        if(saved<=0 || actual.Length==0 || ids.Length==0 || ids.Length!=counts.Length)return null;
+        long total=counts.Sum(c=>(long)c);
+        long removed=total-actual.Length;
+        if(removed<=0 || removed>saved || total<saved)return null;
+        int skip=(int)removed,index=0;
+        for(int i=0;i<ids.Length;i++)
+        {
+            if(ids[i]==0 || counts[i]<=0)return null;
+            int taken=Math.Min(skip,counts[i]);
+            skip-=taken;
+            int kept=counts[i]-taken;
+            if(kept>actual.Length-index)return null;
+            for(int j=0;j<kept;j++)if(actual[index++]!=ids[i])return null;
+        }
+        return index==actual.Length?saved-(int)removed:null;
+    }
+
+    internal static (uint[] Ids,int[] Counts) RecipeRuns(uint[] expanded)
+    {
+        var ids=new List<uint>();
+        var counts=new List<int>();
+        foreach(uint id in expanded)
+        {
+            if(ids.Count>0 && ids[^1]==id)counts[^1]++;
+            else{ids.Add(id);counts.Add(1);}
+        }
+        return (ids.ToArray(),counts.ToArray());
+    }
+
     internal static bool ValidProgress(uint[] expanded,int saved,int current,IEnumerable<(uint Recipe,int Count)> remaining)
     {
         if(expanded.Length==0 || saved<0 || current<saved || current>expanded.Length)return false;

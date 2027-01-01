@@ -101,7 +101,7 @@ public sealed partial class Plugin
                     "through "+q.SplitThroughGroup:$"{q.Completed+1}–{q.Items.Sum(e=>e.Quantity)}";
                 if(ImGui.Button((grouped?"Resume Big Split Batches":"Resume all batches")+" · "+range))
                 {
-                    try{if(grouped)StartSavedSplit(q);else ResumeWorkshopBatch(q,null,null,recoverAll:true);}
+                    try{if(grouped)StartSavedSplit(q);else ResumeWorkshopBatch(q,null,null,recoverAll:true,userStart:true);}
                     catch(Exception ex){workshopStatus="Resume · "+ex.Message;}
                 }
                 ImGui.EndDisabled();
@@ -109,7 +109,7 @@ public sealed partial class Plugin
                     (grouped?"Recheck non-gatherable purchases through the selected end group.\n":"")+
                     "Return to your home world and FC workshop if away. Teleport fees may apply.\n"+
                     "Reconnect to this queue’s active Artisan list, or replan from current stock if Artisan is idle.\n"+
-                    "Releases a pending Artisan list stop only for this verified running list.\n"+
+                    "Can clear an idle Artisan list stop or resume a verified workshop list.\n"+
                     "Craft, turn in and store finished parts through the chosen batches.");
             }
             if(!WorkshopUiBusy && (q.Completed>0 || !WorkshopQueueBook.CanSwitch(q)) &&
@@ -150,14 +150,14 @@ public sealed partial class Plugin
             if(ImGui.Button((saved is {SplitPreparation:true,SplitRun:false}?"Resume split load · ":
                 saved is {SplitRun:true}?"Resume Big Split · ":automatic?"Resume all batches · ":"Resume batch · ")+title))
             {
-                try{ResumeWorkshopBatch(q,saved,legacy);}
+                try{ResumeWorkshopBatch(q,saved,legacy,userStart:true);}
                 catch(Exception ex){workshopStatus="Resume · "+ex.Message;}
             }
             if(ImGui.IsItemHovered())ImGui.SetTooltip(saved==null?
                 "Confirm this is your previous automatic list on the original character. Uses the current quality and slot settings.":
                 "Return home and enter your FC workshop if away. Teleport fees may apply.\n"+
                 "Honor the saved batch limit and verify pending receipts before continuing."+
-                (automatic?"\nReleases a pending Artisan list stop only for this verified running list.":""));
+                (automatic?"\nCan clear an idle Artisan list stop or resume a verified workshop list.":""));
             if(saved is {Stage:"TurnIn",FollowUp:not WorkshopBatchFollowUp.Stop} && ImGui.SmallButton("This batch only"))
             {
                 try{ResumeWorkshopBatch(q,saved,null,stopAtEnd:true);}
@@ -297,24 +297,18 @@ public sealed partial class Plugin
     }
 
     private void ResumeWorkshopBatch(WorkshopQueueSave q,WorkshopBatchCheckpoint? saved,(int Id,string Name)? legacy,
-        bool stopAtEnd=false,bool recoverAll=false)
+        bool stopAtEnd=false,bool recoverAll=false,bool userStart=false)
     {
-        try{ResumeCheckedWorkshopBatch(q,saved,legacy,stopAtEnd,recoverAll);}
+        try{ResumeCheckedWorkshopBatch(q,saved,legacy,stopAtEnd,recoverAll,userStart);}
         catch(Exception ex)
         {
-            try
-            {
-                RecordTravelPrompt("Workshop resume blocked",new{reason=ex.Message,q.Name,q.Completed,
-                    savedStage=saved?.Stage,recoverAll,stopAtEnd,
-                    artisan=CaptureDiagnosticState("Artisan handoff",ArtisanHandoffSnapshot)});
-            }
-            catch(Exception logError){Log.Debug(logError,"Workshop resume details unavailable");}
+            NoteWorkshopResumeFailure(q,saved,ex.Message,userStart?"Resume":"Recovery",recoverAll,stopAtEnd);
             throw;
         }
     }
 
     private void ResumeCheckedWorkshopBatch(WorkshopQueueSave q,WorkshopBatchCheckpoint? saved,(int Id,string Name)? legacy,
-        bool stopAtEnd,bool recoverAll)
+        bool stopAtEnd,bool recoverAll,bool userStart)
     {
         if(!Player.IsLoaded || Player.ContentId==0 || Player.ContentId!=q.Character || !ReferenceEquals(WorkshopSaved(),q) ||
             retrievalCatalog==null || !FleetBagsLoaded() || StorageOperationsPending())
@@ -337,12 +331,16 @@ public sealed partial class Plugin
         if(artisanPause!=null)
             throw new InvalidOperationException("Waiting for Companion to return control of Artisan to the original character.");
         if(WorkshopResumeBlocker() is {} blocked)throw new InvalidOperationException(blocked);
+        // A crafting or turn-in checkpoint has no gathering session to adopt.
+        // Matching active loads use StartSavedSplit and FollowSplitGather instead.
+        if(userStart && GatherBuddyLoaded() && AutoGatherEnabled())
+            throw new InvalidOperationException("GBR is still running. Pause it after the current node before resuming this crafting or turn-in batch.");
         if(q.DepositInFlight!=0)
             throw new InvalidOperationException("Verify the previous part transfer in Workshop options first.");
         var state=ArtisanInstalled()?ReadArtisan():default;
         if(state.Repeat)throw new InvalidOperationException("Turn off Artisan repeat crafting before resuming a workshop list.");
-        if(state.StopRequested && (!state.List || followUp!=WorkshopBatchFollowUp.Artisan))
-            throw new InvalidOperationException("Artisan has a stop request without a matching automatic list. Release that stop before resuming.");
+        if(state.StopRequested && (followUp!=WorkshopBatchFollowUp.Artisan || !state.List && (!userStart || world!=home)))
+            throw new InvalidOperationException("Artisan has a pending stop. Use Resume on the original crafter's home world when Artisan is idle.");
         if(world!=home)
         {
             // Never switch worlds while an unrelated list or synthesis owns this character.
@@ -369,6 +367,7 @@ public sealed partial class Plugin
                     if(ActiveSynthesis() || Conditions[ConditionFlag.Crafting] || ArtisanRead("IsBusy"))
                         throw new InvalidOperationException("Wait for the current synthesis to finish.");
                     var next=ReadWorkshopBatch(int.MaxValue);
+                    if(state.StopRequested)WorkshopStartArtisan(q,userStart);
                     SelectWorkshopBatch(next);
                     BeginWorkshopCycle(next);
                     return;
@@ -406,10 +405,11 @@ public sealed partial class Plugin
         {
             if(saved.Stage!=nameof(BatchStage.Crafting) || saved.Lists is <1 or >3)
                 throw new InvalidOperationException("Finish the other Artisan list first.");
-            AttachWorkshopCrafts(cycle,saved,legacy!=null);
+            AttachWorkshopCrafts(cycle,saved,legacy!=null,userStart);
         }
         else
         {
+            if(state.StopRequested)state=WorkshopStartArtisan(q,userStart);
             if(ActiveSynthesis() || Conditions[ConditionFlag.Crafting] || !pausedManual && ArtisanInstalled() && ArtisanRead("IsBusy"))
                 throw new InvalidOperationException("Wait for Artisan and the current synthesis to finish.");
             // Explicit resume after a logout may find no running list and
@@ -510,7 +510,7 @@ public sealed partial class Plugin
         cycle.Recovery=null;
     }
 
-    private void AttachWorkshopCrafts(WorkshopCycle cycle,WorkshopBatchCheckpoint saved,bool legacy)
+    private void AttachWorkshopCrafts(WorkshopCycle cycle,WorkshopBatchCheckpoint saved,bool legacy,bool userStart)
     {
         var name=WorkshopResumePolicy.Label(saved.Queue,cycle.Start,cycle.End,saved.Lists-1);
         WorkshopAmounts? full=null;
@@ -523,17 +523,16 @@ public sealed partial class Plugin
         bool Accept(uint[] actual)=>full==null?
             WorkshopResumePolicy.SameRecipes(saved.RecipeIds,saved.Counts,actual):
             WorkshopResumePolicy.PossibleRecipes(full.Plan.Steps,actual);
-        var (list,expanded)=ReconnectWorkshopList(saved.ListId,name,saved.Quick,saved.ListPosition,Accept,
-            resumeAll:cycle.FollowUp==WorkshopBatchFollowUp.Artisan);
+        var (list,expanded,index)=ReconnectWorkshopList(saved.ListId,name,saved.Quick,saved.ListPosition,Accept,
+            resumeAll:cycle.FollowUp==WorkshopBatchFollowUp.Artisan,
+            restart:userStart && !legacy && cycle.FollowUp==WorkshopBatchFollowUp.Artisan?saved:null);
         cycle.Stage=BatchStage.Crafting;
         cycle.Created=list;
         cycle.ListId=saved.ListId;
-        cycle.LastPosition=saved.ListPosition;
+        cycle.LastPosition=index;
         cycle.Outputs=full?.Outputs??saved.Outputs;
-        cycle.LastCrafts=expanded.Length;
-        var runs=expanded.GroupBy(id=>id).ToArray();
-        cycle.RecipeIds=runs.Select(r=>r.Key).ToArray();
-        cycle.Counts=runs.Select(r=>r.Count()).ToArray();
+        cycle.LastCrafts=legacy?expanded.Length:Math.Max(expanded.Length,saved.Counts.Sum(c=>(long)c));
+        (cycle.RecipeIds,cycle.Counts)=WorkshopResumePolicy.RecipeRuns(expanded);
         workshopStatus="Reconnected · "+name;
         RecordTravelPrompt("Workshop Artisan reconnected",new{cycle.ListId,name,cycle.Start,cycle.End,legacy,
             position=WorkshopListPosition(cycle.ListId),total=expanded.Length});

@@ -168,6 +168,7 @@ public sealed partial class Plugin
             switch(action)
             {
                 case "auto":
+                    if(WorkshopArtisanAvailable())WorkshopStartArtisan(WorkshopSaved(),userStart:true);
                     BeginWorkshopCycle(b);
                     workshopBatchMessage=workshopStatus;
                     return;

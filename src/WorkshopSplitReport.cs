@@ -3,6 +3,28 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private object? workshopPreparationScope;
+    private WorkshopQueueSave? lastWorkshopResumeQueue;
+    private object? lastWorkshopResumeFailure;
+
+    // Keep the click-time evidence even if the main status is replaced, a
+    // checkpoint is cleared, or the travel history rolls over before export.
+    private void NoteWorkshopResumeFailure(WorkshopQueueSave q,WorkshopBatchCheckpoint? saved,string reason,
+        string action,bool recoverAll=false,bool stopAtEnd=false)
+    {
+        try
+        {
+            var detail=new{at=DateTimeOffset.UtcNow,action,reason,q.Character,q.Name,q.Completed,
+                group=WorkshopPolicy.Next(q)?.WorkshopGroup,savedStage=saved?.Stage,recoverAll,stopAtEnd,
+                savedId=saved?.ListId,savedPosition=saved?.ListPosition,
+                savedCount=saved?.Counts?.Sum(x=>(long)x),
+                splitList=splitGatherSession?.Run.GeneratedName,queueList=workshopGatherOwner?.Session.Run.GeneratedName,
+                artisan=CaptureDiagnosticState("Artisan handoff",ArtisanHandoffSnapshot)};
+            lastWorkshopResumeFailure=detail;
+            lastWorkshopResumeQueue=q;
+            RecordTravelPrompt("Workshop resume blocked",detail);
+        }
+        catch(Exception error){Log.Debug(error,"Workshop resume details unavailable");}
+    }
 
     private object? WorkshopSealReport()
     {
@@ -38,16 +60,20 @@ public sealed partial class Plugin
         var run=workshopSplit;
         var pending=workshopRejoin;
         var q=run?.Queue ?? pending?.Guard.Queue;
+        q??=workshopGatherOwner?.Queue;
         if(q==null && config.FleetGatherResumeCharacter!=0)
             q=config.WorkshopQueues.FirstOrDefault(x=>x.Character==config.FleetGatherResumeCharacter);
         if(q==null)q=config.WorkshopQueues.FirstOrDefault(x=>x.Character==Player.ContentId &&
             (x.SplitPause!=null || x.BatchCheckpoint?.SplitRun==true));
+        q??=lastWorkshopResumeQueue;
         if(q==null)return null;
         var saved=q.BatchCheckpoint;
         var capture=splitGatherSession?.Owner==q.Character ? splitGatherSession : null;
         return new {
             q.Name,q.Character,q.World,q.Completed,total=q.Items.Sum(x=>(long)x.Quantity),
             q.SplitThroughGroup,q.SplitGcVisit,
+            lastResumeFailure=lastWorkshopResumeFailure,
+            wholeQueueList=workshopGatherOwner?.Session.Run.GeneratedName,
             active=run!=null, rejoining=pending!=null, paused=run==null?SplitPauseReport(q):null,
             gatherBookmark=q.SplitPause?.PendingList, following=capture?.Run.GeneratedName,
             handedOff=config.FleetGatherResumeCharacter==q.Character,

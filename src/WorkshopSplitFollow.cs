@@ -42,6 +42,8 @@ public sealed partial class Plugin
             !run.Matches(WorkshopSaved(),Player.ContentId,FrameCompany(),Player.CurrentWorld.RowId) ||
             saved!=null && (!saved.Gathering || !saved.Matches(q,Player.ContentId,run.World,run.Company)))
             throw new InvalidOperationException("Check the original crafter, FC, group and home world. GBR unchanged.");
+        if(running && workshopGatherOwner is {} standalone && ReferenceEquals(standalone.Queue,q))
+            throw new InvalidOperationException("GBR is gathering for the whole queue. Pause it after this node, then start Big Split for "+run.Group+".");
         if(splitGatherSession!=null || workshopGatherOwner!=null || gatherStorageTrip!=null ||
             gcGatherRun!=null || gcCraftRun!=null || config.FleetGatherResumeCharacter!=0 ||
             GcRequestTurnInBusy || GcCapturePending || GcDeliveryActive || artisanPause!=null ||
@@ -86,6 +88,8 @@ public sealed partial class Plugin
         owned.Verify(SplitGatherManager(runtime));
         if(AutoGatherEnabled()!=running || Player.ContentId!=q.Character || TemporaryGatheringWork()!=null)
             throw new InvalidOperationException("GBR or the character changed. Recheck the current load.");
+        if(run.Automatic && WorkshopStartArtisan(q,userStart:true) is {List:true} or {Repeat:true})
+            throw new InvalidOperationException("Finish the current Artisan task first. Leave the matching GBR list running.");
         // Only an explicitly resumed, idle saved list may need the on switch.
         // No pause, toggle, import or target rewrite when GBR is already on.
         if(!running && !complete){

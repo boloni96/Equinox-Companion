@@ -37,6 +37,16 @@ internal readonly record struct ArtisanActivity(bool List,bool Paused,bool Repea
     internal bool CanReleaseWorkshopStop(bool resumeAll,bool verified,string? mode,bool inQueue)=>
         resumeAll && verified && List && StopRequested && !Repeat && mode=="Lists" && !inQueue;
 
+    // A logout can clear Processing while leaving the Lists IPC stop set.
+    // Unlike an active-list resume, this may only clear a latch. It must
+    // never restart a recipe, an endurance session or a paused list.
+    internal bool CanReleaseIdleListStop(bool userStart,bool verifiedQueue,string? mode,string? craft,
+        bool inactive,bool busy,bool blocked)=>
+        userStart && verifiedQueue && !List && !Paused && !Repeat && StopRequested &&
+        mode=="Lists" && craft=="IdleNormal" && inactive && !busy && !blocked;
+
+    internal bool IdleAfterRelease=>!List && !Paused && !Repeat && !StopRequested;
+
     internal ArtisanRecipeExit RecipeExit(bool sameHandoff,bool verifiedWorkshop,string? state,bool crafting)
     {
         if(!List || !Paused || Repeat || !(sameHandoff && StopRequested || verifiedWorkshop))

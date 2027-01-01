@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Reflection;
+using Dalamud.Game.ClientState.Conditions;
 
 namespace EquinoxCompanion;
 
@@ -9,6 +10,40 @@ public sealed partial class Plugin
     // without holding Artisan or one of its lists alive across a reload.
     private static WeakReference<object>? workshopArtisanList;
     private const BindingFlags ArtisanBridgeStatic=BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
+
+    // Only an explicit workshop Start / Resume may release an idle Lists
+    // stop. Never invoke StartListById here. Stock planning decides what is left.
+    private ArtisanActivity WorkshopStartArtisan(WorkshopQueueSave q,bool userStart)
+    {
+        var state=ReadArtisan();
+        if(!userStart || !state.StopRequested || state.List || state.Repeat)return state;
+        var source=ArtisanSource();
+        var ui=source?.GetType("Artisan.CraftingLists.CraftingListUI");
+        bool Inactive()=>ui?.GetField("Processing",ArtisanBridgeStatic)?.GetValue(null) is false &&
+            ui?.GetField("IsStoppingAfterCraft",ArtisanBridgeStatic)?.GetValue(null) is false;
+        string? Mode()=>source?.GetType("Artisan.IPC.IPC")?.GetField("CurrentMode",ArtisanBridgeStatic)?.GetValue(null)?.ToString();
+        string? Craft()=>source?.GetType("Artisan.GameInterop.Crafting")?.GetProperty("CurState",ArtisanBridgeStatic)?.GetValue(null)?.ToString();
+        bool verified=Player.IsLoaded && q.Character!=0 && q.Character==Player.ContentId &&
+            ReferenceEquals(q,WorkshopSaved()) && Player.CurrentWorld.RowId!=0 && Player.CurrentWorld.RowId==Player.HomeWorld.RowId &&
+            (q.World==0 || q.World==Player.CurrentWorld.RowId) && FrameCompany()!=0 &&
+            (WorkshopHouse().Length==0 || OwnFleetWorkshop() && (q.House.Length==0 || q.House==WorkshopHouse())) &&
+            config.EnableWorkshop && config.EnableRetriever && config.WorkshopDepositParts &&
+            q.DepositInFlight==0 && q.BatchCheckpoint?.VerifyFrames!=true && FleetBagsLoaded() && !StorageOperationsPending();
+        bool blocked=artisanPause!=null || WorkshopResumeBlocker()!=null || Conditions[ConditionFlag.InDutyQueue] ||
+            Conditions[ConditionFlag.Crafting] || ActiveSynthesis() || VisibleFollowAddon("RecipeNote") ||
+            VisibleFollowAddon("SelectOk") || VisibleFollowAddon("Talk");
+        if(!state.CanReleaseIdleListStop(userStart,verified,Mode(),Craft(),Inactive(),ArtisanRead("IsBusy"),blocked) ||
+            !Pi.GetIpcSubscriber<bool,object>("Artisan.SetStopRequest").HasAction ||
+            source!=ArtisanSource() || ReadArtisan()!=state)
+            throw new InvalidOperationException("Artisan stop still active. Close the crafting log and finish other tasks or duty queues before resuming.");
+        ArtisanStop(false);
+        state=ReadArtisan();
+        if(!state.IdleAfterRelease || source!=ArtisanSource() || Mode()!="Lists" || Craft()!="IdleNormal" ||
+            !Inactive() || ArtisanRead("IsBusy") || ActiveSynthesis())
+            throw new InvalidOperationException("Artisan did not confirm an idle state. No workshop list started.");
+        RecordTravelPrompt("Workshop idle Artisan stop released",new{q.Name,q.Completed,stage=q.BatchCheckpoint?.Stage});
+        return state;
+    }
 
     private static bool WorkshopArtisanAvailable()
     {
@@ -88,8 +123,8 @@ public sealed partial class Plugin
         return 0;
     }
 
-    private static (object List,uint[] Expanded) ReconnectWorkshopList(int id,string name,bool quick,int position,Func<uint[],bool> accept,
-        bool verifyPauseOnly=false,bool resumeAll=false)
+    private static (object List,uint[] Expanded,int Index) ReconnectWorkshopList(int id,string name,bool quick,int position,Func<uint[],bool> accept,
+        bool verifyPauseOnly=false,bool resumeAll=false,WorkshopBatchCheckpoint? restart=null)
     {
         if(id<=0 || !WorkshopArtisanAvailable() || ArtisanSource() is not {} source)
             throw new InvalidOperationException("Cannot verify the active Artisan list.");
@@ -127,8 +162,14 @@ public sealed partial class Plugin
             remaining.Add((recipe,count));
         }
         // At the end Artisan still needs its local pause released to clean up.
-        if(!WorkshopResumePolicy.ValidProgress(expanded,position,index,remaining) || !accept(expanded))
-            throw new InvalidOperationException("Artisan recipes no longer match this workshop batch.");
+        int? minimum=accept(expanded)?position:
+            restart==null?null:WorkshopResumePolicy.RestartPosition(restart.RecipeIds,restart.Counts,position,expanded);
+        if(minimum==null || !WorkshopResumePolicy.ValidProgress(expanded,minimum.Value,index,remaining))
+        {
+            var issue=minimum==null?"recipe order or quantities changed":index<minimum.Value?
+                "recipe position went backwards":"remaining recipes disagree with the current position";
+            throw new InvalidOperationException($"Artisan {issue} · saved {position}, live {index}/{expanded.Length}, {remaining.Sum(r=>(long)r.Count)} remaining. Finish or stop this list in Artisan before resuming.");
+        }
 
         var state=ReadArtisan();
         if(!state.List || state.Repeat || !ReferenceEquals(list,selected?.GetValue(null)) ||
@@ -136,7 +177,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Artisan stopped or another task took control of the list.");
         if(verifyPauseOnly){
             if(!state.Paused && !state.StopRequested)throw new InvalidOperationException("The workshop list is no longer paused.");
-            return (list,expanded);
+            return (list,expanded,index);
         }
         if(state.StopRequested)
         {
@@ -173,7 +214,7 @@ public sealed partial class Plugin
                 throw;
             }
         }
-        return (list,expanded);
+        return (list,expanded,index);
     }
 
     private static int StartWorkshopArtisanList(string name,RetainerRetrieval.CraftStep[] steps,bool quick,out object created)
