@@ -144,9 +144,14 @@ internal static class GatherReuse1074Tests
         Check(Reject(()=>GatherListStart.AttachWorkshop(live,null,group,"Main",scope)),
             "ambiguous running copies are left untouched");
         two.Enabled=false;live.SetActiveItems();
-        var bookmark=new WorkshopSplitPause{Group=group,Gathering=true,Tracking=true};
+        var bookmark=new WorkshopSplitPause{Group=group,Gathering=true,Tracking=true,Automatic=true,
+            StopAfter=true,ExpectedStock=new(){[11]=3820}};
         GatherListStart.SaveWorkshopTargets(resumed.Run,live,bookmark);
         var saved=JsonSerializer.Deserialize<WorkshopSplitPause>(JsonSerializer.Serialize(bookmark))!;
+        Check(saved.StopAfter && saved.ExpectedAfterResume(true)[11]==3820 &&
+            saved.ExpectedAfterResume(false).Count==0,"keep pause and verify stock only for the rejoined load");
+        saved.ExpectedAfterResume(true).Clear();
+        Check(saved.ExpectedStock[11]==3820,"resumed deposit does not change the saved counts");
         var reloaded=Copy(" (4)");reloaded.Enabled=true;
         var back=new Manager(Copy(),reloaded){Running=true};
         back.SetActiveItems();

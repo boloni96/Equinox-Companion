@@ -37,6 +37,11 @@ public sealed class WorkshopSplitPause
     public WorkshopMaterialFloor[] Gains {get;set;}=[];
 
     internal int Load=>Ahead?Math.Max(1,AheadLoads):Waves+1;
+    // An attached load must still verify its deposit. A fresh stock-based
+    // replan must not wait for amounts from a list that was abandoned.
+    internal Dictionary<uint,long> ExpectedAfterResume(bool attaching)=>
+        Tracking && Gathering && !attaching?[]:new(ExpectedStock);
+
     internal static WorkshopSplitPause Capture(WorkshopQueueSave q,uint world,ulong company,
         string group,bool automatic,int quality,int reserve)=>new()
     {

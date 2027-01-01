@@ -181,10 +181,9 @@ public sealed partial class Plugin
             if(split.Automatic && ImGui.Checkbox("Pause after this group for delivery",ref split.StopAfter)){
                 splitPause=split.StopAfter;
                 split.AheadRemaining=long.MaxValue;
-                if(split.Queue.BatchCheckpoint is {} checkpoint){
-                    checkpoint.SplitStopAfter=split.StopAfter;
-                    SaveConfiguration();
-                }
+                if(split.Queue.BatchCheckpoint is {} checkpoint)checkpoint.SplitStopAfter=split.StopAfter;
+                if(split.Queue.SplitPause is {Tracking:true} activeGather)activeGather.StopAfter=split.StopAfter;
+                SaveConfiguration();
             }
         }
         var status=workshopStatus.Length>85?workshopStatus[..82]+"…":workshopStatus;

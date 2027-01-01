@@ -54,7 +54,7 @@ public sealed partial class Plugin
         pause.WaveLimit=run.WaveLimit;
         pause.TurnLimit=run.TurnLimit;
         pause.Coverage=new(run.Coverage);
-        if(!run.Gathering)pause.ExpectedStock=new(run.ExpectedStock);
+        if(tracking || !run.Gathering)pause.ExpectedStock=new(run.ExpectedStock);
         if(!pause.Matches(q,q.Character,run.World,run.Company))return;
         // A character switch, an unsettled transfer, or a closed bag may hide
         // stock. Replan from live inventory but claim no unverified gains.
@@ -106,7 +106,7 @@ public sealed partial class Plugin
         run.AheadLoads=saved.AheadLoads;
         run.Coverage=new(saved.Coverage);
         run.Deferred=saved.Deferred?q.BatchCheckpoint:null;
-        run.ExpectedStock=new(saved.ExpectedStock);
+        run.ExpectedStock=saved.ExpectedAfterResume(attaching);
         run.RecheckAt=DateTimeOffset.UtcNow.AddMinutes(2);
         run.Resuming=saved;
         if(attaching){
