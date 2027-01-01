@@ -37,7 +37,7 @@ public sealed partial class Plugin
         DrawChoice("All missing", false);
         ImGui.EndDisabled();
         ImGui.BeginDisabled(empty && !split);
-        DrawChoice(split?"Non-gatherable · all groups":"Non-gatherable only", true);
+        DrawChoice(split?"Non-gatherable · choose batches…":"Non-gatherable only", true);
         ImGui.EndDisabled();
 
         void DrawChoice(string label, bool nonGatherableOnly)
@@ -49,7 +49,7 @@ public sealed partial class Plugin
                 if (workshop) ImGui.CloseCurrentPopup();
             }
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(split && nonGatherableOnly ? "Recheck all remaining groups together. Uses recorded storage and your buffer." :
+                ImGui.SetTooltip(split && nonGatherableOnly ? "Choose which batches to buy for. Uses recorded storage and your buffer." :
                     plan == null ? "Waiting for material data." :
                     empty ? (plan.Missing.Length == 0 ? "No raw materials are missing." : "Only submarine frames are missing. These stay in FC Workshop.") :
                     (nonGatherableOnly ? "Check missing materials GatherBuddy cannot gather. Uses game data when GatherBuddy is unavailable."
@@ -61,7 +61,7 @@ public sealed partial class Plugin
     {
         if (workshop && nonGatherableOnly && WorkshopSaved() is {} queue && WorkshopDeliveryBoundary.Split(queue))
         {
-            OpenSplitShopping(queue,ReadSplitPurchases(queue,queue.BatchCheckpoint?.Quality??workshopWithdrawQuality));
+            ChooseSplitGroups(queue);
             return;
         }
         if (workshop) PrepareWorkshopMaterials();

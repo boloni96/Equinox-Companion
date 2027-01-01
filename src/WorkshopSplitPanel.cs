@@ -62,7 +62,7 @@ public sealed partial class Plugin
                         if(ReadWorkshopPhase()!=null)throw new InvalidOperationException("Finish the current workshop phase before regrouping.");
                         var fresh=WorkshopGroupedPlan.Build(q,WeeklyItem,splitKits);
                         if(!fresh.Items.SequenceEqual(plan.Items))throw new InvalidOperationException("Projects changed. Refresh the group.");
-                        q.Items=fresh.Items;workshopPinnedCount=0;workshopArtisanBatch=null;
+                        q.Items=fresh.Items;q.SplitThroughGroup="";workshopPinnedCount=0;workshopArtisanBatch=null;
                         ResetWorkshopMaterialPreviews();SaveConfiguration();
                         workshopStatus=$"Split into {fresh.Groups.Length} groups · {fresh.Items.Length} projects";
                         RefreshWorkshopSplit(q);
@@ -125,7 +125,7 @@ public sealed partial class Plugin
                     StartSavedSplit(q);
                     ImGui.CloseCurrentPopup();
                 });
-                WorkshopInfoHover("Gather one load and return inside your FC workshop to craft and store it. Teleport fees may apply. Turn in the prepared group and continue. Missing purchases open Where Is Cheap before gathering. Run again after shopping.");
+                WorkshopInfoHover("Gather one load and return inside your FC workshop to craft and store it. Teleport fees may apply. Turn in the prepared group and continue. Missing purchases open the batch picker before gathering. Run again after shopping.");
                 ImGui.Separator();
                 if(q.Completed>0 && read.Window.Remaining.Length>0 && q.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity))
                     .ElementAt(q.Completed-1).WorkshopGroup!=label)

@@ -1,0 +1,142 @@
+using Dalamud.Bindings.ImGui;
+using System.Numerics;
+
+namespace EquinoxCompanion;
+
+public sealed partial class Plugin
+{
+    private sealed class SplitPicker(WorkshopQueueSave queue,WorkshopWindow window,WorkshopSplitScope.Block[] groups)
+    {
+        internal readonly WorkshopQueueSave Queue=queue;
+        internal readonly RetrievalEntry[] Source=queue.Items;
+        internal readonly int Completed=queue.Completed;
+        internal readonly WorkshopBatchCheckpoint? Saved=queue.BatchCheckpoint;
+        internal readonly WorkshopWindow Window=window;
+        internal readonly WorkshopSplitScope.Block[] Groups=groups;
+        internal readonly int Ungrouped=window.Remaining.Length-groups.Sum(g=>g.Count);
+        internal readonly HashSet<string> Selected=new(StringComparer.Ordinal);
+        internal bool Open=true,Pause;
+        internal string Notice="";
+        internal WorkshopSplitScope? Choice;
+        internal void First(int count)
+        {
+            Selected.Clear();
+            foreach(var g in Groups.Take(count))Selected.Add(g.Label);
+            Changed();
+        }
+        internal void Changed()
+        {
+            Notice="";
+            Choice=Selected.Count==0?null:WorkshopSplitScope.Pick(Window.Remaining,Selected);
+        }
+    }
+    private SplitPicker? splitPicker;
+
+    private void ChooseSplitGroups(WorkshopQueueSave q)
+    {
+        if(!Player.IsLoaded || q.Character!=Player.ContentId || !ReferenceEquals(q,WorkshopSaved()))
+            throw new InvalidOperationException("Reopen Big Split on the original crafter.");
+        var window=WorkshopBatchPolicy.Window(q,WeeklyItem,ReadWorkshopPhase());
+        var groups=WorkshopSplitScope.Blocks(window.Remaining);
+        var pick=new SplitPicker(q,window,groups){Pause=q.BatchCheckpoint?.SplitStopAfter??splitPause};
+        int end=Array.FindIndex(groups,g=>g.Label==q.SplitThroughGroup);
+        pick.First(end>=0?end+1:groups.Length);
+        if(end<0 && !string.IsNullOrEmpty(q.SplitThroughGroup))
+            pick.Notice="Your previous end group is no longer pending. Choose a new range.";
+        splitPicker=pick;
+    }
+
+    // Open at the common workshop level, outside any More or batch popup.
+    private void DrawSplitPicker(WorkshopQueueSave q)
+    {
+        const string popup="Big Split · choose batches";
+        if(splitPicker is not {} pick)return;
+        if(!ReferenceEquals(q,pick.Queue) || Player.ContentId!=q.Character)
+        {splitPicker=null;return;}
+        if(pick.Open){ImGui.OpenPopup(popup);pick.Open=false;}
+        float width=ImGui.GetFontSize()*27;
+        ImGui.SetNextWindowSizeConstraints(new(340,0),new(650,650));
+        if(!ImGui.BeginPopup(popup)){splitPicker=null;return;}
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX()+width);
+        try
+        {
+            ImGui.TextWrapped(q.Name+" · non-gatherable materials");
+            if(pick.Ungrouped>0)ImGui.TextWrapped($"{pick.Ungrouped} ungrouped projects at the end are excluded.");
+            if(ImGui.SmallButton("All remaining"))pick.First(pick.Groups.Length);
+            ImGui.SameLine();
+            if(ImGui.SmallButton("Next group"))pick.First(1);
+            ImGui.SameLine();
+            if(ImGui.SmallButton("Next two"))pick.First(2);
+            ImGui.SameLine();
+            if(ImGui.SmallButton("Clear"))pick.First(0);
+            ImGui.BeginChild("purchase-groups",new Vector2(width,ImGui.GetTextLineHeightWithSpacing()*
+                Math.Clamp(pick.Groups.Length+1,3,8)),true);
+            foreach(var group in pick.Groups)
+            {
+                bool selected=pick.Selected.Contains(group.Label);
+                ImGui.PushID(group.Start);
+                if(ImGui.Checkbox($"{group.Label} · {group.Count} projects",ref selected))
+                {
+                    if(selected)pick.Selected.Add(group.Label);else pick.Selected.Remove(group.Label);
+                    pick.Changed();
+                }
+                ImGui.PopID();
+            }
+            ImGui.EndChild();
+            var choice=pick.Choice;
+            bool stale=!ReferenceEquals(pick.Source,q.Items) || pick.Completed!=q.Completed ||
+                !ReferenceEquals(pick.Saved,q.BatchCheckpoint) || !WorkshopQueueBook.CanSwitch(q);
+            bool busy=WorkshopUiBusy || workshopSplit!=null || VentureBusy;
+            bool canSet=choice?.Prefix==true && (pick.Saved==null || pick.Saved.SplitRun || pick.Saved.SplitPreparation);
+            if(choice==null)ImGui.TextWrapped("Select one or more groups.");
+            else
+            {
+                ImGui.TextWrapped($"{choice.Labels.Length} of {pick.Groups.Length} groups · {choice.Parts.Length} projects");
+                if(canSet)
+                {
+                    ImGui.TextWrapped(choice.All?"Run through the end of the queue.":$"Stop after storing {choice.Through}.");
+                    if(choice.Labels.Length>1)ImGui.Checkbox("Pause between groups for delivery",ref pick.Pause);
+                }
+                else ImGui.TextWrapped("Shopping only. To run a range, select consecutive groups starting with the current one.");
+            }
+            if(stale)ImGui.TextWrapped("The queue changed. Close and choose batches again.");
+            if(busy)ImGui.TextWrapped("Finish or stop the active task before changing batches.");
+            ImGui.BeginDisabled(choice==null || stale || busy);
+            if(ImGui.Button(canSet?"Save range + open Where Is Cheap":"Open Where Is Cheap · shopping only",new Vector2(width,0)))
+                Apply(true);
+            WorkshopInfoHover("Recheck this selection together against bags, stored materials and helper purchases. No automatic spending.");
+            if(canSet && ImGui.Button("Save run range only",new Vector2(width,0)))Apply(false);
+            ImGui.EndDisabled();
+            if(ImGui.SmallButton("Cancel"))ImGui.CloseCurrentPopup();
+            if(pick.Notice.Length!=0)ImGui.TextWrapped(pick.Notice);
+
+            void Apply(bool shop)
+            {
+                try
+                {
+                    if(choice==null || stale || busy || !ReferenceEquals(q,WorkshopSaved()) ||
+                        !pick.Window.Remaining.SequenceEqual(WorkshopBatchPolicy.Window(q,WeeklyItem,ReadWorkshopPhase()).Remaining))
+                        throw new InvalidOperationException("Queue changed. Choose batches again.");
+                    var plan=shop?ReadSplitPurchases(q,pick.Saved?.Quality??workshopWithdrawQuality,pick.Selected):null;
+                    if(canSet)
+                    {
+                        q.SplitThroughGroup=choice.Through;
+                        splitPause=pick.Pause;
+                        if(pick.Saved is {} saved)
+                        {
+                            saved.SplitThroughGroup=choice.Through;
+                            saved.SplitStopAfter=pick.Pause;
+                        }
+                        if(!shop)splitShopping=null;
+                        SaveConfiguration();
+                        workshopStatus=$"Big Split · {choice.Summary} · {choice.Parts.Length} projects · ready to recheck";
+                    }
+                    if(plan!=null)OpenSplitShopping(q,plan);
+                    ImGui.CloseCurrentPopup();
+                }
+                catch(Exception ex){pick.Notice=ex.Message;}
+            }
+        }
+        finally{ImGui.PopTextWrapPos();ImGui.EndPopup();}
+    }
+}

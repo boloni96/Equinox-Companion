@@ -10,6 +10,7 @@ public sealed partial class Plugin
         internal readonly ulong Company=company;
         internal readonly uint World=world;
         internal readonly bool Automatic=automatic;
+        internal readonly string Through=queue.SplitThroughGroup;
         internal RetrievalEntry[] Source=queue.Items;
         internal int Done=queue.Completed,Total=queue.Items.Sum(e=>e.Quantity);
         internal string Group=WorkshopPolicy.Next(queue)?.WorkshopGroup??"";
@@ -21,7 +22,7 @@ public sealed partial class Plugin
         internal WorkshopMaterialFloor[] BeforeGather=[];
         internal bool Matches(WorkshopQueueSave current,ulong owner,ulong fc,uint home)=>
             ReferenceEquals(Queue,current) && ReferenceEquals(Source,current.Items) &&
-            current.Character==owner && Done==current.Completed && (Company==0 || fc==Company) && World==home &&
+            current.Character==owner && Through==current.SplitThroughGroup && Done==current.Completed && (Company==0 || fc==Company) && World==home &&
             WorkshopPolicy.Next(current)?.WorkshopGroup==Group;
     }
     private SplitWorkshopRun? workshopSplit;
@@ -35,7 +36,8 @@ public sealed partial class Plugin
         if(string.IsNullOrEmpty(window.Remaining[0].WorkshopGroup))
             throw new InvalidOperationException("This project has no split group. Review the remaining queue.");
         var length=window.GroupLength;
-        var supplies=WorkshopLivePolicy.Supplies(window.Remaining,checkPurchases?window.Remaining.Length:length,retrievalCatalog.Projects,phase);
+        var scope=checkPurchases?WorkshopSplitScope.Run(window.Remaining,q.SplitThroughGroup):null;
+        var supplies=WorkshopLivePolicy.Supplies(window.Remaining,scope?.Parts.Length??length,retrievalCatalog.Projects,phase);
         RefreshRetrievalStock();
         var slots=WorkshopReturnBags();
         var stock=new WorkshopBatchPolicy.StockTotals(ReadWorkshopMaterialStock(false).Stock);
@@ -45,13 +47,13 @@ public sealed partial class Plugin
         var all=WorkshopBatchPolicy.PrepareIndexed(supplies.Take(length).SelectMany(s=>s),workshopWithdrawQuality,
             bags,hq,stock,recipes,retrievalStockComplete);
         WorkshopSplitPurchases? purchases=null;
-        if(checkPurchases)
+        if(scope!=null)
         {
-            // Price all unfinished groups against a single stock snapshot.
+            // Price only the selected groups against a single stock snapshot.
             // The current group alone still owns the GBR and Artisan load.
             var full=length==supplies.Length?all:WorkshopBatchPolicy.PrepareIndexed(
                 supplies.SelectMany(s=>s),workshopWithdrawQuality,bags,hq,stock,recipes,retrievalStockComplete);
-            purchases=ProjectSplitPurchases(q,window.Remaining.Length,workshopWithdrawQuality,full);
+            purchases=ProjectSplitPurchases(q,scope,workshopWithdrawQuality,full);
         }
         var other=config.KeepEnabledGatherLists && GatherRuntime() is {} runtime?
             GatherListStart.PrimaryOrders(SplitGatherManager(runtime)):null;
@@ -67,7 +69,7 @@ public sealed partial class Plugin
             workshopJourney!=null?"Returning to workshop":split.Returning?"Storing crafted materials":
             split.Waiting?"Rechecking stock":workshopCycle?.Stage==BatchStage.TurnIn?"Turning in":
             workshopCycle?.Stage==BatchStage.Storage?"Withdrawing":split.Preparing?$"Crafting load {Math.Max(1,split.Waves)}":"Workshop";
-        return split.Group+" · "+phase;
+        return split.Group+" · "+phase+(split.Through.Length==0?"":" · through "+split.Through);
     }
 
     private void StopSplitRun()
@@ -205,6 +207,17 @@ public sealed partial class Plugin
             if(!advance.Matches(q,Player.ContentId,Player.CurrentWorld.RowId,workshopWithdrawQuality,config.WorkshopDepositParts,next))
                 throw new InvalidOperationException("Queue or settings changed. Review the next group.");
             string label=next.Remaining[0].WorkshopGroup;
+            // Storage and pending receipts have finished. Consume the range
+            // once, leaving every subsequent project queued in place.
+            if(WorkshopSplitScope.Reached(run.Group,label,run.Through))
+            {
+                workshopSplit=null;
+                q.SplitThroughGroup="";
+                splitShopping=null;
+                SaveConfiguration();
+                workshopStatus=run.Group+" stored · range complete · next "+label;
+                return true;
+            }
             if(label!=run.Group && run.StopAfter){
                 workshopSplit=null;
                 workshopStatus=run.Group+" completed · paused for optional delivery";

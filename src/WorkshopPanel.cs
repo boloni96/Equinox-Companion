@@ -125,6 +125,7 @@ public sealed partial class Plugin
         ImGui.PushID(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(q));
         try{
             if(workshopSplit!=null || !DrawWorkshopQueuePicker(q))DrawSelectedWorkshop(q);
+            DrawSplitPicker(q);
         }finally{ImGui.PopID();}
     }
     private void DrawSelectedWorkshop(WorkshopQueueSave q)
@@ -153,6 +154,18 @@ public sealed partial class Plugin
             ImGui.EndDisabled();
         }
         DrawWorkshopHelp(q);
+        if(workshopSplit==null && workshopCycle==null && WorkshopDeliveryBoundary.Split(q))
+        {
+            ImGui.BeginDisabled(WorkshopUiBusy || VentureBusy || !WorkshopQueueBook.CanSwitch(q));
+            if(ImGui.SmallButton("Choose batches…"))
+            {
+                try{ChooseSplitGroups(q);}catch(Exception ex){workshopStatus=ex.Message;}
+            }
+            ImGui.EndDisabled();
+            WorkshopInfoHover("Buy for a range and stop after its last group, or shop separately for later batches.");
+            ImGui.SameLine();
+            ImGui.TextWrapped(string.IsNullOrEmpty(q.SplitThroughGroup)?"Big Split · all remaining":"Run through "+q.SplitThroughGroup);
+        }
         if(workshopSplit is {} split){
             ImGui.TextWrapped(SplitProgress(split));
             if(split.Automatic && ImGui.Checkbox("Pause after this group for delivery",ref split.StopAfter)){
@@ -199,7 +212,7 @@ public sealed partial class Plugin
                 ImGui.BeginDisabled(WorkshopUiBusy || VentureBusy);
                 if(ImGui.Button("Run Big Split Batches",new Vector2(-1,0)))RetrievalTry(()=>StartSavedSplit(q));
                 ImGui.EndDisabled();
-                WorkshopInfoHover("Check purchases for every remaining group first. Missing items open Where Is Cheap. Run again after shopping. GBR gathers one load at a time, then Artisan crafts inside the workshop.");
+                WorkshopInfoHover("Check purchases for the chosen groups first. Missing items open the batch picker. Run again after shopping. GBR gathers one load at a time, then Artisan crafts inside the workshop.");
             }
             else {
                 ImGui.BeginDisabled(WorkshopUiBusy||q.BatchCheckpoint!=null||legacy!=null||!config.EnableWorkshop||total<=q.Completed&&q.PendingDeposit==0);

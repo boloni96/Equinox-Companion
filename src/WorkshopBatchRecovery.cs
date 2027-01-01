@@ -96,11 +96,11 @@ public sealed partial class Plugin
                 }
                 ImGui.EndDisabled();
                 if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip(
-                    (grouped?"Recheck all non-gatherable purchases before starting a new load.\n":"")+
+                    (grouped?"Recheck non-gatherable purchases through the selected end group.\n":"")+
                     "Return to your home world and FC workshop if away. Teleport fees may apply.\n"+
                     "Reconnect to this queue’s active Artisan list, or replan from current stock if Artisan is idle.\n"+
                     "Releases a pending Artisan list stop only for this verified running list.\n"+
-                    "Craft missing items, turn in, store finished parts and continue through the remaining batches.");
+                    "Craft, turn in and store finished parts through the chosen batches.");
             }
             if(!WorkshopUiBusy && (q.Completed>0 || !WorkshopQueueBook.CanSwitch(q)) &&
                 (q.PendingDeposit!=0 || WorkshopPolicy.Next(q)!=null))
@@ -366,6 +366,8 @@ public sealed partial class Plugin
         if(!saved.Matches(q,Player.ContentId,world,company) || saved.VerifyFrames ||
             saved.Remaining.Length!=q.Items.Sum(e=>e.Quantity)-saved.Start)
             throw new InvalidOperationException("The character, FC, projects or batch settings changed. Review the queue.");
+        if((saved.SplitRun || saved.SplitPreparation) && saved.SplitThroughGroup!=q.SplitThroughGroup)
+            throw new InvalidOperationException("The saved Big Split range changed. Choose batches again.");
         var cycle=new WorkshopCycle(q,saved.Start,saved.End,saved.Remaining,world,company,saved.Quality)
             {Lists=saved.Lists,LastCrafts=saved.LastCrafts,FollowUp=followUp,MaterialFloors=saved.MaterialFloors??[],
                 FrameCoverage=new(saved.FrameCoverage??[])};

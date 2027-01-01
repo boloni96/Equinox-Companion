@@ -103,6 +103,7 @@
 </ItemGroup>
  <ItemGroup><Compile Include="../src/LoginNetworkRecovery.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/WorkshopSplitPurchases.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../src/WorkshopSplitScope.cs" /></ItemGroup>
 </Project>
 
 

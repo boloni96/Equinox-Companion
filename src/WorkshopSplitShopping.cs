@@ -16,33 +16,37 @@ public sealed partial class Plugin
             last.Queue.MaterialBufferPercent!=last.Plan.Buffer ||
             !config.WorkshopQueues.Any(q=>ReferenceEquals(q,last.Queue)))return null;
         return new{queue=last.Queue.Name,observed=last.At,completed=last.Done,quality=last.Quality,
-            scope="All remaining split projects, recorded stock. Required excludes optional reserve.",
+            last.Plan.Scope,last.Plan.Groups,last.Plan.AllGroups,last.Plan.ShoppingOnly,
+            note="Recorded stock. Required excludes optional reserve.",
             last.Plan.Projects,last.Plan.Buffer,last.Plan.CompleteStock,last.Plan.BlockingTypes,
             last.Plan.RequiredUnits,last.Plan.Lines};
     }
 
     // Used on explicit review and before new work, never on every UI frame.
-    private WorkshopSplitPurchases ReadSplitPurchases(WorkshopQueueSave q,int quality)
+    private WorkshopSplitPurchases ReadSplitPurchases(WorkshopQueueSave q,int quality,IReadOnlySet<string>? selected=null)
     {
         if(!Player.IsLoaded || Player.ContentId!=q.Character || retrievalCatalog==null ||
             !ReferenceEquals(q,WorkshopSaved()) || !FleetBagsLoaded() || StorageOperationsPending())
             throw new InvalidOperationException("Wait for the original crafter, inventory and workshop recipes.");
         var phase=ReadWorkshopPhase();
         var window=WorkshopBatchPolicy.Window(q,WeeklyItem,phase);
-        var supplies=WorkshopLivePolicy.Supplies(window.Remaining,window.Remaining.Length,retrievalCatalog.Projects,phase);
+        var scope=selected==null?WorkshopSplitScope.Run(window.Remaining,q.SplitThroughGroup):
+            WorkshopSplitScope.Pick(window.Remaining,selected);
+        var supplies=scope.Supplies(retrievalCatalog.Projects,phase,window.Remaining[0].WorkshopGroup);
         RefreshRetrievalStock();
         var stock=ReadWorkshopMaterialStock(false).Stock;
         var high=new Dictionary<uint,int>();
         var bags=RetrievalBagTotals(high);
         var amounts=WorkshopBatchPolicy.Prepare(supplies.SelectMany(s=>s),quality,bags,high,
             stock,RetrievalRecipes(),retrievalStockComplete);
-        return ProjectSplitPurchases(q,window.Remaining.Length,quality,amounts);
+        return ProjectSplitPurchases(q,scope,quality,amounts);
     }
 
-    private WorkshopSplitPurchases ProjectSplitPurchases(WorkshopQueueSave q,int count,int quality,WorkshopAmounts amounts)
+    private WorkshopSplitPurchases ProjectSplitPurchases(WorkshopQueueSave q,WorkshopSplitScope scope,int quality,WorkshopAmounts amounts)
     {
-        var plan=WorkshopSplitPurchases.Build(count,amounts,q.MaterialBufferPercent,
-            retrievalStockComplete,WorkshopGatherCheck(GatherBuddyLoaded()));
+        var plan=WorkshopSplitPurchases.Build(scope.Parts.Length,amounts,q.MaterialBufferPercent,
+            retrievalStockComplete,WorkshopGatherCheck(GatherBuddyLoaded())) with{
+                Groups=scope.Labels,Scope=scope.Summary,AllGroups=scope.All,ShoppingOnly=!scope.Prefix};
         var now=DateTimeOffset.UtcNow;
         if(workshopHelp is {} help && help.Owner==q.Character && help.Quality==quality &&
             help.Issue.Length==0 && help.Fresh(now) && CanShareWorkshopHelp() &&
@@ -56,7 +60,7 @@ public sealed partial class Plugin
     {
         if(plan.Lines.Length==0)
         {
-            workshopStatus="All remaining groups · non-gatherable materials covered.";
+            workshopStatus=plan.Scope+" · non-gatherable materials covered.";
             return;
         }
         var shopping=plan.Shopping;
@@ -66,6 +70,12 @@ public sealed partial class Plugin
             return;
         }
         string title="Big Split · "+new string(q.Name.Where(c=>!char.IsControl(c)).Take(54).ToArray()).Replace("##"," ").Trim();
+        if(!plan.AllGroups)
+        {
+            // Leave room for page numbers and the shopping book's duplicate suffix.
+            var text=title+" · "+plan.Scope;
+            title=text.Length<=80?text:text[..79]+"…";
+        }
         OpenGcShopping(GcMaterialSplit.ShoppingPages(shopping),title);
         workshopStatus=SplitPurchaseStatus(plan)+" · Where Is Cheap · recheck after shopping";
     }
@@ -80,17 +90,25 @@ public sealed partial class Plugin
     {
         if(plan.BlockingTypes==0)return true;
         workshopStatus=SplitPurchaseStatus(plan)+" · check Big Split shopping";
-        if(open)OpenSplitShopping(q,plan);
-        RecordTravelPrompt("Big Split waiting for purchases",new{q.Name,q.Completed,plan.Projects,
+        if(open)ChooseSplitGroups(q);
+        RecordTravelPrompt("Big Split waiting for purchases",new{q.Name,q.Completed,plan.Projects,plan.Groups,
             plan.BlockingTypes,plan.RequiredUnits,plan.CompleteStock});
         return false;
     }
 
     private void DrawSplitPurchases(WorkshopQueueSave q,WorkshopSplitPurchases plan,float width,bool busy)
     {
-        ImGui.TextWrapped($"{SplitPurchaseStatus(plan)} · {plan.Projects} projects");
-        WorkshopInfoHover("All remaining groups share one stock count. Includes bags, recorded retainers and FC chest. "+
+        ImGui.TextWrapped($"{plan.Scope} · {plan.Projects} projects · {SplitPurchaseStatus(plan)}");
+        WorkshopInfoHover("Selected groups share one stock count. Includes bags, recorded retainers and FC chest. "+
             "Bring purchases and helper stock to this crafter, then refresh or run again. Only required shortages block work.");
+        ImGui.BeginDisabled(busy || !ReferenceEquals(q.Items,splitPreviewSource));
+        if(ImGui.Button("Where Is Cheap · choose batches…",new Vector2(width,0)))
+        {
+            try{ChooseSplitGroups(q);ImGui.CloseCurrentPopup();}
+            catch(Exception ex){splitNotice=ex.Message;}
+        }
+        ImGui.EndDisabled();
+        WorkshopInfoHover("Pick the next groups for shopping and automation, or shop ahead for individual FCs.");
         if(plan.Lines.Length==0)return;
         if(ImGui.TreeNode($"Shopping details · {plan.Buffer}% buffer"))
         {
@@ -107,18 +125,5 @@ public sealed partial class Plugin
             ImGui.TreePop();
         }
         if(!plan.CompleteStock)ImGui.TextWrapped("Refresh missing retainer records before buying extras.");
-        ImGui.BeginDisabled(busy || !ReferenceEquals(q.Items,splitPreviewSource));
-        if(ImGui.Button("Where Is Cheap · all groups",new Vector2(width,0)))
-        {
-            try
-            {
-                var fresh=ReadSplitPurchases(q,q.BatchCheckpoint?.Quality??workshopWithdrawQuality);
-                OpenSplitShopping(q,fresh);
-                ImGui.CloseCurrentPopup();
-            }
-            catch(Exception ex){splitNotice=ex.Message;}
-        }
-        ImGui.EndDisabled();
-        WorkshopInfoHover("Recheck stock and open the remaining shopping list with your buffer. Verify HQ needs before buying. No gil is spent automatically.");
     }
 }

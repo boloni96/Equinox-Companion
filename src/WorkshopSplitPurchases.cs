@@ -4,6 +4,10 @@ namespace EquinoxCompanion;
 // could spend the same stored stack multiple times. No unrelated GBR orders.
 internal sealed record WorkshopSplitPurchases(int Projects,int Buffer,bool CompleteStock,WorkshopSplitPurchases.Line[] Lines)
 {
+    internal string[] Groups {get;init;}=[];
+    internal string Scope {get;init;}="All remaining";
+    internal bool AllGroups {get;init;}=true;
+    internal bool ShoppingOnly {get;init;}
     internal sealed record Line(uint Item,string Name,int Required,int WithBuffer,int Hq)
     {
         public int Incoming {get;init;}

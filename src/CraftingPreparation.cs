@@ -129,6 +129,7 @@ public sealed class WorkshopBatchCheckpoint
     public WorkshopMaterialFloor[] SplitReturnStock {get;set;}=[];
     public WorkshopMaterialFloor[] SplitDeposited {get;set;}=[];
     public bool SplitStopAfter {get;set;}
+    public string SplitThroughGroup {get;set;}="";
     public int SplitWaveLimit {get;set;}=int.MaxValue;
     public int SplitTurnLimit {get;set;}=int.MaxValue;
     public int Quality {get;set;}
@@ -152,7 +153,7 @@ public sealed class WorkshopBatchCheckpoint
         Character=queue.Character,Company=company,World=world,House=queue.House,Queue=queue.Name,
         Stage=stage,FollowUp=followUp,Start=start,End=end,Completed=queue.Completed,FrameBases=queue.FrameBases,
         Automatic=queue.AutoFrames,Quick=queue.QuickSynthesisAll,Quality=quality,Reserve=reserve,
-        Items=queue.Items.ToArray(),Remaining=remaining.ToArray()
+        SplitThroughGroup=queue.SplitThroughGroup,Items=queue.Items.ToArray(),Remaining=remaining.ToArray()
     };
 
     internal static bool WaitingForTurnIn(WorkshopQueueSave queue,int end)=>
@@ -177,6 +178,8 @@ public sealed class WorkshopQueueSave
     public string Name {get;set;}="Main";
     public bool QuickSynthesisAll {get;set;}
     public int MaterialBufferPercent {get;set;}=5;
+    // Inclusive terminal group. Older saves and unrestricted runs use all remaining groups.
+    public string SplitThroughGroup {get;set;}="";
     public WorkshopUpgradeBatch[] UpgradeBatches {get;set;}=[];
     // Old queues wrote AutoFrames=false on every clear. Only an explicit
     // character opt-out can disable frames, including after a config reload.
@@ -346,7 +349,7 @@ internal static class WorkshopPolicy
     internal static void Clear(WorkshopQueueSave queue,uint world,string house)
     {
         queue.BatchCheckpoint=null;
-        queue.FrameBases=0;queue.UpgradeBatches=[];
+        queue.FrameBases=0;queue.UpgradeBatches=[];queue.SplitThroughGroup="";
         queue.Items=[];queue.Completed=0;queue.PendingCollection=0;queue.ReadyToCollect=0;queue.CollectionBefore=0;queue.PendingDeposit=0;queue.DepositInFlight=0;
         queue.World=world;queue.House=house;
     }
