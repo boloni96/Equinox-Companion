@@ -16,10 +16,10 @@ public sealed partial class Plugin
         return VentureMaterialPolicy.Covered(cfg,forecast,VS.Recovering.Contains(cid));
     }
 
-    private (string Id,SupplySettings Settings,long Until,string Text)? lastGcStockCheck;
+    private (string Id,SupplySettings Settings,long Until,string Text,int Revision,int Balance)? lastGcStockCheck;
 
     private void RememberGcStockCheck(string cid,SupplySettings cfg,string text)=>
-        lastGcStockCheck=(cid,cfg,Environment.TickCount64+120000,text);
+        lastGcStockCheck=(cid,cfg,Environment.TickCount64+120000,text,Volatile.Read(ref workshopInventoryRevision),SupplyFunds().Balance);
 
     // A preview only reads the next quote. No route, gear selection, shared
     // hold, purchase or seller action is started by this button.
@@ -57,7 +57,8 @@ public sealed partial class Plugin
         }
         if(!HasMaterialBudget(run,cfg))return Hold("Check Venture coverage, permissions and pending receipts.");
         if(SupplyFunds().Rank<9)return Hold("Requires Second Lieutenant.");
-        if(seals<=cfg.KeepSeals)return Hold("No seals above your reserve.");
+        if(seals-cfg.KeepSeals<200)
+            return Hold($"Need at least {cfg.KeepSeals+200:N0} seals including your reserve · have {seals:N0}.");
         if(!VentureInventorySettled())return Hold("Wait for inventory to settle.");
         int spent=MaterialSealsToday(cid);
         if(spent>=cfg.MaterialDailySeals)return Hold("Daily material seal limit reached.");
@@ -96,6 +97,8 @@ public sealed partial class Plugin
             if(source==VentureMaterialPolicy.Demand.Workshop)
             {
                 if(Offer(workshop.Missing,workshop.Id,workshop.Orders) is {} order)return order;
+                if(skipped.Count>0 && run.Visit is {MaterialIssue.Length:>0} visit)
+                    return Hold(visit.MaterialIssue);
                 return Hold(workshop.Missing.Values.Any(n=>n>0)?
                     "No eligible workshop exchange within current limits. Personal targets on hold.":
                     "Workshop GC needs covered. Personal targets wait until the list is finished.");
@@ -120,7 +123,7 @@ public sealed partial class Plugin
         v.WorkshopKey=v.Material.WorkshopKey;
         v.SharedPlan=v.Material.Plan;
         lastGcStockCheck=null;
-        v.MaterialRank=v.MaterialCategory=false;
+        v.Page=new();
         v.Seals=seals;
         return true;
     }
@@ -140,6 +143,8 @@ public sealed partial class Plugin
         string cid=run.Target.Id;
         int paid=checked(quote.Price*quote.Amount);
         lastGcStockCheck=null;
+        run.MaterialUnits+=quote.Amount;
+        run.MaterialSpent+=paid;
         SupplyLog(cid,new(SupplyNow){MaterialSeals=paid});
         SupplyVerified(cid);
         SaveConfiguration();
@@ -153,7 +158,9 @@ public sealed partial class Plugin
     {
         var quote=v.Material!;
         v.UnavailableMaterials.Add(quote.Item);
-        VentureNote(run.Target.Name,$"Skipped {quote.Name} · {reason}");
+        v.MaterialIssue=$"Skipped {quote.Name} · {reason}";
+        run.MaterialIssue=v.MaterialIssue;
+        VentureNote(run.Target.Name,v.MaterialIssue);
         ContinueMaterialVisit(run,v,now);
     }
 

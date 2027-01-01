@@ -20,7 +20,9 @@ public sealed partial class Plugin
         public Guid SharedPlan;
         public string WorkshopKey="";
         public VentureOfficerApproach Approach=new();
-        public bool MaterialRank,MaterialCategory,PreferMaterials;
+        public bool PreferMaterials;
+        public GcMaterialPage Page=new();
+        public string MaterialIssue="";
         public string MaterialHold="";
         public readonly HashSet<uint> UnavailableMaterials=[];
         public SupplyForecast Forecast=forecast;
@@ -208,7 +210,7 @@ public sealed partial class Plugin
         if(IsWorkshopGcTrip(run))
         {
             SupplyObserve(cid);
-            string message="Workshop GC · "+reason;
+            string message="Workshop GC · "+reason+run.MaterialResult;
             if(workshopSplit is {} split && split.Gc.Trip==run)
             {
                 split.Gc.Released=true;
@@ -360,7 +362,7 @@ public sealed partial class Plugin
             return;
         }
         if(VisibleFollowAddon("SelectYesno") && v.Phase is not (SupplyPhase.Confirm or SupplyPhase.StarterReceipt) &&
-            !(IsWorkshopGcTrip(run) && v.Phase==SupplyPhase.Purchased && v.Material!=null))
+            !(v.Phase==SupplyPhase.Purchased && v.Material!=null))
         {StopVentures("Unexpected prompt during supply visit. Nothing else confirmed.",true);return;}
         if(v.Phase!=SupplyPhase.Reach && now-v.Changed>TimeSpan.FromSeconds(20))
         {
@@ -413,7 +415,8 @@ public sealed partial class Plugin
                 }
                 if(funds.Max-funds.Balance<VentureRewardPolicy.SealRoom(blocked.Seals))
                 {
-                    EndSupply(run,now,"No seal space within purchase limits · remaining gear kept");return;
+                    EndSupply(run,now,v.MaterialIssue.Length>0?"Gear kept · "+v.MaterialIssue:
+                        "No seal space within purchase limits · remaining gear kept");return;
                 }
                 v.RoomFor=null;
                 v.RoomRemaining=0;v.RoomStarted=false;v.PreferMaterials=false;

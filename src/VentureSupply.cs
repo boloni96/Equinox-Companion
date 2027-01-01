@@ -81,6 +81,23 @@ public sealed partial class Plugin
             forecast.NeedsDeliveryForRestock(cfg,funds.Balance,SupplyToday(cid),VS.Recovering.Contains(cid));
     }
 
+    // Snapshot only. Manual purchases count in bags but cannot be attributed
+    // to automatic spending from an inventory change alone.
+    private object MaterialBagDiagnostic()
+    {
+        try
+        {
+            var bags=MaterialBags();
+            var rows=VentureMaterialPolicy.SealItems.Select(id=>new{
+                item=id,name=SearchItemName(id),price=VentureMaterialPolicy.UnitSeals(id),
+                nq=bags.Where(s=>s.Item==id && !s.Hq).Sum(s=>s.Quantity),
+                hq=bags.Where(s=>s.Item==id && s.Hq).Sum(s=>s.Quantity)
+            }).ToArray();
+            return new{available=true,rows};
+        }
+        catch(InvalidOperationException e){return new{available=false,reason=e.Message};}
+    }
+
     private object? SupplyDiagnostic()
     {
         if(!Player.IsLoaded || CurrentSharedCharacter() is not {} c || c.ContentId!=Player.ContentId.ToString())return null;
@@ -99,6 +116,7 @@ public sealed partial class Plugin
         long now=SupplyNow;
         return new{character=c.Name,custom=VS.Custom.ContainsKey(cid),permissions=cfg,
             seals=funds.Balance,rank=funds.Rank,tokens=VentureTokens(),today=SupplyToday(cid),materialSealsToday=MaterialSealsToday(cid),
+            materialBags=MaterialBagDiagnostic(),materialSealsScope="Companion-confirmed exchanges only",
             quickHelperSample7Days=VS.QuickSample(cid,now),
             gearChecks=VS.GearReports.OrderByDescending(pair=>pair.Value.At).Take(12).Select(pair=>new{
                 character=names.GetValueOrDefault(pair.Key),

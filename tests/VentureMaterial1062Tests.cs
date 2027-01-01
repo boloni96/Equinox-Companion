@@ -45,7 +45,7 @@ internal static class VentureMaterial1062Tests
         Check(ForSealRoom(cfg with{BuyMaterials=false},full,false,200)==200,"legacy room policy");
         Check(ForSealRoom(cfg with{BuyMaterials=false},full,true,200)==0,"no conversion if permissions change");
         Check(full.Buy(cfg,88937,36)==200 && full.RestockBatch(cfg,88937,36)==0,"explicit restock remains separate");
-        Check(Quantity(cfg,88937,0,200,1093,999)==200,"first eligible material exchange");
+        Check(Quantity(cfg,88937,0,200,1093,999)==99,"first eligible material exchange");
         Check(Quantity(cfg,88937,1000000,200,1093,999)==0 &&
             ForSealRoom(cfg,full,true,200)==0,"daily cap cannot authorize a substitute");
         Check(Quantity(cfg,88937,0,200,1093,0)==0 && ForSealRoom(cfg,full,true,200)==0,"full bags");

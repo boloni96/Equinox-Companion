@@ -5,26 +5,68 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
-    // The quartermaster's High / Materials rows are ordinary stack purchases.
-    // A Venture instead opens ShopExchangeCurrencyDialog and uses its own flow.
-    private static unsafe int MaterialExchangeRow(AtkUnitBase* shop,VentureMaterialQuote quote,int rank)
+    private static unsafe GcRowFlag MaterialFlag(AtkUnitBase* shop,int index)
     {
-        if(shop==null || !shop->IsReady || shop->AtkValues==null ||
-            !ShopUInt(shop,2,out var tab) || tab!=2 || !ShopUInt(shop,1,out var count) || count is <1 or >50)
-            return -1;
-        int row=-1;
+        if(index>=shop->AtkValuesCount)return GcRowFlag.Unknown;
+        var value=shop->AtkValues[index];
+        if(value.Type is AtkValueType.Undefined or AtkValueType.Null)return GcRowFlag.Unset;
+        if(value.Type==AtkValueType.Bool)return value.Bool?GcRowFlag.Yes:GcRowFlag.No;
+        if((value.Type is AtkValueType.Int or AtkValueType.UInt) && value.UInt<=1)
+            return value.UInt==1?GcRowFlag.Yes:GcRowFlag.No;
+        return GcRowFlag.Unknown;
+    }
+
+    private unsafe GcMaterialRow? MaterialExchangeRow(AtkUnitBase* shop,VentureMaterialQuote quote,int rank,
+        out GcPageStep need,out string reason)
+    {
+        need=GcPageStep.Wait;
+        reason="Waiting for the quartermaster";
+        if(shop==null || !shop->IsVisible || !shop->IsReady || shop->AtkValues==null)return null;
+        bool readable=ShopUInt(shop,2,out var tab);
+        var node=shop->GetNodeById(39);
+        var radio=node==null?null:node->GetAsAtkComponentRadioButton();
+        if(readable?tab!=2:radio==null || !radio->IsSelected)
+        {
+            need=GcPageStep.High;
+            reason=readable?$"Rank tab {tab} · expected High (2)":"Rank tab unavailable";
+            return null;
+        }
+        need=GcPageStep.Materials;
+        if(!ShopUInt(shop,1,out var count) || count is <1 or >50)
+        {reason=$"High · waiting for rows ({count})";return null;}
+        int row=-1,read=0;
         for(int i=0;i<count;i++)
         {
-            if(!ShopUInt(shop,317+i,out var id) || id!=quote.Item)continue;
-            if(row>=0 || !ShopUInt(shop,67+i,out var price) || price!=quote.Price ||
-                !ShopUInt(shop,417+i,out var required) || required<9 || required>rank ||
-                shop->AtkValuesCount<=467+i ||
-                shop->AtkValues[267+i].Type!=AtkValueType.Bool || !shop->AtkValues[267+i].Bool ||
-                shop->AtkValues[467+i].Type!=AtkValueType.Bool || shop->AtkValues[467+i].Bool)
-                return -1;
+            if(!ShopUInt(shop,317+i,out var id))continue;
+            read++;
+            if(id!=quote.Item)continue;
+            if(row>=0){need=GcPageStep.Wait;reason=$"Duplicate item {id} on High";return null;}
             row=i;
         }
-        return row;
+        if(row<0){reason=$"High · item {quote.Item} missing · read {read}/{count} rows";return null;}
+        need=GcPageStep.Wait;
+        if(!ShopUInt(shop,67+row,out var price) || !ShopUInt(shop,417+row,out var required) ||
+           shop->AtkValuesCount<=467+row)
+        {reason=$"Incomplete row {row+1} · {shop->AtkValuesCount} values";return null;}
+        var offer=new GcMaterialRow(row,quote.Item,price,required,MaterialFlag(shop,267+row),MaterialFlag(shop,467+row));
+        reason=offer.Reject(quote,rank,OrganizerStackLimit(quote.Item));
+        if(reason.Length==0)return offer;
+        reason+=$" · flags {shop->AtkValues[267+row].Type}/{shop->AtkValues[467+row].Type}";
+        return null;
+    }
+
+    // The two navigation callbacks use tier index 2 and subcategory ID 4.
+    // They cannot place orders (action 0). Re-read the live rows after each.
+    private static unsafe void SelectGcMaterialTab(AtkUnitBase* shop,GcPageStep step)
+    {
+        if(shop==null || !shop->IsReady || !shop->IsVisible ||
+            step is not (GcPageStep.High or GcPageStep.Materials))return;
+        bool high=step==GcPageStep.High;
+        var args=stackalloc AtkValue[9];
+        for(int i=0;i<9;i++)args[i]=default;
+        args[0]=new(){Type=AtkValueType.Int,Int=high?1:2};
+        args[1]=new(){Type=AtkValueType.Int,Int=high?2:4};
+        shop->FireCallback(9,args,false);
     }
 
     private unsafe void TickMaterialExchange(VRun run,SupplyVisit v,DateTimeOffset now,int seals)
@@ -45,47 +87,55 @@ public sealed partial class Plugin
 
         var shop=SellerAddon("GrandCompanyExchange");
         var funds=SupplyFunds();
-        int row=MaterialExchangeRow(shop,quote,funds.Rank);
+        var offer=MaterialExchangeRow(shop,quote,funds.Rank,out var need,out var reason);
         if(v.Phase==SupplyPhase.Shop)
         {
-            var elapsed=now-v.Changed;
-            if(elapsed<TimeSpan.FromMilliseconds(700))return;
-            if(row<0)
+            var step=v.Page.Observe(now,v.Changed,need,offer);
+            if(step==GcPageStep.Skip)
             {
-                if(elapsed>=TimeSpan.FromSeconds(4))
-                {SkipMaterialExchange(run,v,now,"No verified offer at the expected price and rank");return;}
-                if(shop==null || !shop->IsReady || !ShopUInt(shop,2,out var tab))return;
-                if(tab!=2)
-                {
-                    if(!v.MaterialRank)v.MaterialRank=SupplyRadio(shop,39);
-                }
-                else if(!v.MaterialCategory)v.MaterialCategory=SupplyRadio(shop,47);
-                run.Next=now.AddMilliseconds(500);
+                SkipMaterialExchange(run,v,now,(reason.Length>0?reason:"Offer did not settle")+" · "+v.Page.Attempts);
+                return;
+            }
+            if(step!=GcPageStep.Ready)
+            {
+                if(reason.Length>0)ventureStatus+=" · "+reason;
+                if(step is GcPageStep.High or GcPageStep.Materials)
+                    SelectGcMaterialTab(shop,step);
+                run.Next=now.AddMilliseconds(400);
                 return;
             }
         }
-
-        if(!VentureInventorySettled() || v.Phase==SupplyPhase.Confirm && !VisibleFollowAddon("SelectYesno"))return;
-        // Another helper may have covered this shortage during travel. No
-        // purchase callback has been sent in Shop, so re-plan from live data.
-        if(v.Phase==SupplyPhase.Shop && v.SharedPlan!=Guid.Empty && funds.Company==v.Company &&
-            (MaterialBagCount(quote.Item)!=quote.Before || !MaterialQuoteStillValid(run,v,seals)))
+        if(offer is not {} live || v.Page.Candidate!=live || quote.Amount is <1 or >99)
         {
-            ContinueMaterialVisit(run,v,now);
+            StopVentures("GC material offer changed · "+(reason.Length>0?reason:quote.Name)+" · nothing confirmed.",true);
             return;
         }
-        if(row<0 || funds.Company!=v.Company || funds.Balance!=seals || quote.Item is 0 or 21072 ||
-            quote.Price<=0 || quote.Amount is <1 or >999 || quote.Before<0 ||
-            MaterialBagCount(quote.Item)!=quote.Before || VS.Review.Contains(run.Target.Id) ||
-            !MaterialQuoteStillValid(run,v,seals))
-        {StopVentures("Material offer, stock or spending limit changed. Nothing confirmed.",true);return;}
+
+        if(!VentureInventorySettled() || v.Phase==SupplyPhase.Confirm && !VisibleFollowAddon("SelectYesno"))return;
+        if(funds.Company!=v.Company || funds.Balance!=seals || quote.Item is 0 or 21072 ||
+            quote.Price<=0 || quote.Before<0 || VS.Review.Contains(run.Target.Id))
+        {StopVentures("GC company, seals or review status changed. Nothing confirmed.",true);return;}
+        // Rebuild the workshop allocation once per decision, including manual
+        // purchases or another helper covering the shortage during travel.
+        int held=MaterialBagCount(quote.Item);
+        if(held<0)return;
+        if(held!=quote.Before || !MaterialQuoteStillValid(run,v,seals))
+        {
+            if(v.Phase==SupplyPhase.Shop && (held!=quote.Before || seals!=v.Seals || v.SharedPlan!=Guid.Empty))
+            {
+                ContinueMaterialVisit(run,v,now);
+                return;
+            }
+            StopVentures("Material stock or spending limit changed. Nothing confirmed.",true);
+            return;
+        }
         if(v.Phase==SupplyPhase.Shop)
         {
             v.Seals=seals;
             var args=stackalloc AtkValue[9];
             for(int i=0;i<9;i++)args[i]=default;
             args[0].Type=AtkValueType.Int;
-            args[1]=new(){Type=AtkValueType.Int,Int=row};
+            args[1]=new(){Type=AtkValueType.Int,Int=live.Index};
             args[2]=new(){Type=AtkValueType.UInt,UInt=(uint)quote.Amount};
             args[4].SetBool(true);
             args[5].SetBool(false);

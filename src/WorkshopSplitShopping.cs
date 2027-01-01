@@ -6,7 +6,7 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private sealed record SplitShoppingSnapshot(WorkshopQueueSave Queue,RetrievalEntry[] Source,
-        int Done,int Quality,DateTimeOffset At,WorkshopSplitPurchases Plan);
+        int Done,int Quality,DateTimeOffset At,WorkshopSplitPurchases Plan,int InventoryRevision);
     private SplitShoppingSnapshot? splitShopping;
 
     private object? SplitShoppingReport()
@@ -15,9 +15,11 @@ public sealed partial class Plugin
             !ReferenceEquals(last.Queue.Items,last.Source) || last.Done!=last.Queue.Completed ||
             last.Queue.MaterialBufferPercent!=last.Plan.Buffer ||
             !config.WorkshopQueues.Any(q=>ReferenceEquals(q,last.Queue)))return null;
-        return new{queue=last.Queue.Name,observed=last.At,completed=last.Done,quality=last.Quality,
+        bool inventoryChanged=last.InventoryRevision!=Volatile.Read(ref workshopInventoryRevision);
+        return new{queue=last.Queue.Name,observed=last.At,inventoryChanged,completed=last.Done,quality=last.Quality,
             last.Plan.Scope,last.Plan.Groups,last.Plan.AllGroups,last.Plan.ShoppingOnly,
-            note="Recorded stock. Required excludes optional reserve.",
+            note=inventoryChanged?"Inventory changed after this preview. Recheck shopping before buying. GC orders use live bags.":
+                 "Recorded stock. Required excludes optional reserve.",
             last.Plan.Projects,last.Plan.Buffer,last.Plan.CompleteStock,last.Plan.BlockingTypes,
             last.Plan.RequiredUnits,last.Plan.Lines};
     }
@@ -52,7 +54,7 @@ public sealed partial class Plugin
             help.Issue.Length==0 && help.Fresh(now) && CanShareWorkshopHelp() &&
             help.Signature==WorkshopHelpPlan.Key(q))
             plan=plan.WithHelpers(help);
-        splitShopping=new(q,q.Items,q.Completed,quality,now,plan);
+        splitShopping=new(q,q.Items,q.Completed,quality,now,plan,Volatile.Read(ref workshopInventoryRevision));
         return plan;
     }
 

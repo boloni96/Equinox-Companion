@@ -61,7 +61,7 @@ internal static class VentureMaterial1028Tests
 
         Check(Quantity(cfg,410,0,200,100,100)==2 && Quantity(cfg,409,0,200,100,100)==1 &&
             Quantity(cfg,209,0,200,100,100)==0,"respect reserve down to the last seal");
-        Check(Quantity(cfg,90000,0,200,500,500)==200,"per-exchange cap");
+        Check(Quantity(cfg,90000,0,200,500,500)==99,"per-exchange cap");
         Check(Quantity(cfg,90000,89550,200,500,500)==2 && Quantity(cfg,90000,90000,200,500,500)==0,
             "daily material budget in seals");
         Check(Quantity(cfg,90000,0,200,3,9)==3 && Quantity(cfg,90000,0,200,9,3)==3,

@@ -28,6 +28,7 @@ public sealed partial class Plugin
             "SelectYesno"=>stage==VStage.Wardrobe && run.Wardrobe is {Door:>0} or {OwnsStorage:true} ||
                 gear && run.Gear.Phase==VentureGearPhase.Receipt ||
                 supplies && run.Visit?.Phase is SupplyPhase.Confirm or SupplyPhase.StarterReceipt ||
+                supplies && run.Visit is {Phase:SupplyPhase.Purchased,Material:not null} ||
                 stage==VStage.Menu && run.Request.Action==SupplyAction.Prepare && run.PrepStage is 2 or 3,
             "JournalAccept" or "JournalResult" or "Request" or "DifficultySelectYesNo" or "CutSceneSelectString" or "ShopExchangeItemDialog"=>false,
             "GrandCompanySupplyReward"=>supplies && run.Visit?.Delivery==true,

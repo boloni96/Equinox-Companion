@@ -41,6 +41,10 @@ public sealed partial class Plugin
         public DateTimeOffset Next,Deadline,Started;
         public int Location,Sent,Collected,Skipped;
         public int Equipped,Starters,Posted,TurnedIn,TokensBought,Stored;
+        public int MaterialUnits,MaterialSpent;
+        public string MaterialIssue="";
+        public string MaterialResult=>(MaterialUnits>0?$" · {MaterialUnits:N0} materials for {MaterialSpent:N0} seals":"")+
+            (MaterialIssue.Length>0?" · "+MaterialIssue:"");
         public WardrobeVisit? Wardrobe;
         public bool WardrobeChecked;
         public DateTimeOffset SteeringSince;
@@ -981,7 +985,7 @@ public sealed partial class Plugin
                     SupplyAction.Delivery=>ExpertDeliveryScan.Summary(run.Request.Batch?.Length??0,run.TurnedIn),
                     SupplyAction.StoreOther=>$"Gear · {run.Stored} stored · {Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored)} kept · see Activity",
                     SupplyAction.Cleanup=>$"Gear · {run.Stored} stored · {run.Posted} listed · {run.TurnedIn} delivered · "+
-                        $"{Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored-run.TurnedIn-run.Posted)} kept · {run.TokensBought} Ventures bought",
+                        $"{Math.Max(0,(run.Request.Batch?.Length??0)-run.Stored-run.TurnedIn-run.Posted)} kept · {run.TokensBought} Ventures bought"+run.MaterialResult,
                     SupplyAction.Post when run.OtherPost=>$"Selected gear · {run.Posted}/{run.Request.Batch!.Length} listed · "+
                         (VS.Review.Contains(target.Id)?"check the last listing in Expert Delivery":"see Activity for items kept"),
                     SupplyAction.Post=>run.PostResult.Length>0?run.PostResult:"No reward posted · see Activity",

@@ -135,7 +135,7 @@ public sealed partial class Plugin
                 Input("Peacock Ore",amounts.Ore,99999),Input("Potash",amounts.Potash,99999),
                 Input("Petrified Log",amounts.Log,99999),Input("Scheelite",amounts.Scheelite,99999))};
             ImGui.TextWrapped("Second Lieutenant required. Coke, Hardened Sap, Peacock Ore and Potash cost 200 seals each. Petrified Log and Scheelite cost 1,500 each.");
-            if(cid!=null)ImGui.TextDisabled($"{MaterialSealsToday(cid):N0} seals spent on materials today");
+            if(cid!=null)ImGui.TextDisabled($"{MaterialSealsToday(cid):N0} seals spent automatically on materials today");
             ImGui.TreePop();
         }
         if(ImGui.TreeNode("Delivery permissions"))
@@ -993,6 +993,7 @@ public sealed partial class Plugin
                 GearCleanupHelp+" Deliveries are permanent.\n"+
                 (materials?(cfg.WorkshopMaterials?"Buy only missing workshop materials in batch order. Personal targets apply only without a list. ":
                     "Workshop purchases are off. An active list holds personal purchases. ")+
+                    "Up to 99 materials per exchange. Each receipt is checked before the next order. Manual purchases reduce demand from your bags. Only Companion purchases count toward its daily limit. "+
                     "Stale FC tabs are rechecked at a company chest before shopping. Travel fees may apply. Purchases require verified stock, space, rank and budget.\n":"")+
                 (cfg.Enabled && cfg.Buy?$"Restock below {cfg.Restock}h or when dispatch would use the reserve. "+
                     (cfg.BuyMaterials?"Once covered, keep blocked gear if no material purchase is possible. ":
@@ -1004,7 +1005,7 @@ public sealed partial class Plugin
                 var threshold=rate.Known?$"{VentureMaterialPolicy.Target(cfg,rate):N0} Ventures":"unknown rate";
                 ImGui.TextWrapped($"GC materials · {cfg.MaterialHours/24} days · {threshold} · "+
                     (materials?(cfg.WorkshopMaterials?"list only · personal targets when idle":"personal targets only without a list"):funds.Rank<9?"requires Second Lieutenant":"Ventures first")+
-                    $" · {MaterialSealsToday(c.Id):N0}/{cfg.MaterialDailySeals:N0} seals spent today");
+                    $" · {MaterialSealsToday(c.Id):N0}/{cfg.MaterialDailySeals:N0} seals spent by Companion today");
                 ImGui.BeginDisabled(VentureBusy || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
                 if(ImGui.SmallButton("Check GC stock"))PreviewGcStock(person,c);
                 ImGui.EndDisabled();
@@ -1029,7 +1030,8 @@ public sealed partial class Plugin
                     MarketHelp("Use character-specific settings for this character. Let GC material purchases cover active local or shared workshop lists and their buffer. Other characters keep their own settings.");
                 }
                 if(lastGcStockCheck is {} check && check.Id==c.Id && check.Settings==cfg && Environment.TickCount64<check.Until)
-                    ImGui.TextWrapped("Last GC check · "+check.Text);
+                    ImGui.TextWrapped(check.Revision==Volatile.Read(ref workshopInventoryRevision) && check.Balance==funds.Balance
+                        ?"Last GC check · "+check.Text:"Stock or seals changed · check GC stock again.");
             }
             if(view.Length==0)ImGui.TextWrapped("No verified venture gear to show. Gear set items stay hidden.");
         }

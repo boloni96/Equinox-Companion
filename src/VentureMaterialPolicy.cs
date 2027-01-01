@@ -30,6 +30,8 @@ internal static class VentureMaterialPolicy
     private static readonly (uint Item,int Price)[] Items=[
         (5530,200),(5532,200),(5119,200),(5501,200),(7596,1500),(7597,1500)];
 
+    internal static IEnumerable<uint> SealItems=>Items.Select(i=>i.Item);
+
     internal static int UnitSeals(uint id)
     {
         foreach(var (item,cost) in Items)if(id==item)return cost;
@@ -97,7 +99,9 @@ internal static class VentureMaterialPolicy
         if(!Enabled(cfg) || seals<=cfg.KeepSeals || spent<0 || spent>=cfg.MaterialDailySeals ||
             price<=0 || shortage<=0 || capacity<=0)return 0;
         int budget=Math.Min(seals-cfg.KeepSeals,cfg.MaterialDailySeals-spent);
-        return Math.Min(Math.Min(shortage,capacity),Math.Min(cfg.Batch,budget/price));
+        // The quartermaster accepts up to 99 ordinary items per exchange.
+        // Venture currency uses the separate, configurable dialog limit.
+        return Math.Min(Math.Min(shortage,capacity),Math.Min(Math.Min(cfg.Batch,99),budget/price));
     }
 
     private static bool Valid(VentureMaterialQuote quote)=>
