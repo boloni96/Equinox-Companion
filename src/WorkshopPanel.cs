@@ -168,8 +168,10 @@ public sealed partial class Plugin
         }
         if(workshopSplit is {} split){
             ImGui.TextWrapped(SplitProgress(split));
+            DrawSplitPurchaseWait(split);
             if(split.Automatic && ImGui.Checkbox("Pause after this group for delivery",ref split.StopAfter)){
                 splitPause=split.StopAfter;
+                split.AheadRemaining=long.MaxValue;
                 if(split.Queue.BatchCheckpoint is {} checkpoint){
                     checkpoint.SplitStopAfter=split.StopAfter;
                     SaveConfiguration();
@@ -212,7 +214,7 @@ public sealed partial class Plugin
                 ImGui.BeginDisabled(WorkshopUiBusy || VentureBusy);
                 if(ImGui.Button("Run Big Split Batches",new Vector2(-1,0)))RetrievalTry(()=>StartSavedSplit(q));
                 ImGui.EndDisabled();
-                WorkshopInfoHover("Check purchases for the chosen groups first. Missing items open the batch picker. Run again after shopping. GBR gathers one load at a time, then Artisan crafts inside the workshop.");
+                WorkshopInfoHover("Choose batches to shop first. Missing purchases keep crafting on hold while GBR gathers ahead. GBR gathers one load at a time, then Artisan crafts inside the workshop.");
             }
             else {
                 ImGui.BeginDisabled(WorkshopUiBusy||q.BatchCheckpoint!=null||legacy!=null||!config.EnableWorkshop||total<=q.Completed&&q.PendingDeposit==0);

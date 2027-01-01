@@ -12,7 +12,7 @@ public sealed partial class Plugin
     private bool workshopRunning,workshopQueueRun,workshopHq,workshopHqConfirmed;
     // While Artisan owns the craft, the fleet and venture schedulers must
     // reach ArtisanDepartureWait. Storage and turn-ins remain exclusive.
-    private bool WorkshopInProgress=>workshopCycle is {Stage:not BatchStage.Crafting} ||
+    private bool WorkshopInProgress=>splitGatherStorage!=null || workshopCycle is {Stage:not BatchStage.Crafting} ||
         WorkshopPolicy.InProgress(workshopRunning,workshopCombinedStage,workshopWithdrawalPending,frameRun!=null);
     private WorkshopStage workshopStage;
     private readonly WorkshopContributionRetry workshopContributionRetry = new();
@@ -81,6 +81,7 @@ public sealed partial class Plugin
             // During unload do not leave a global Artisan stop request behind.
             if(cycle.Stage==BatchStage.Crafting)QuitWorkshopQuickOnStop(cycle);
         }
+        if(splitGatherStorage!=null){CancelSplitGatherStorage(reason);workshopSplit=null;}
         if(workshopJourney is {SplitReturn:true})workshopSplit=null;
         var wasQueue=workshopQueueRun;
         reason=ReleaseWorkshopRun(reason);
@@ -179,6 +180,7 @@ public sealed partial class Plugin
         try{
             if(workshopHomeResume is {} home){TickWorkshopHome(home,now);return;}
             TickSplitWorkshop(now);
+            if(splitGatherStorage!=null)return;
             if(workshopReturn is {} returning){TickWorkshopReturn(returning,now);return;}
             if(workshopJourney is {} journey){TickWorkshopJourney(journey,now);return;}
             if(workshopCycle is {Stage:BatchStage.Review or BatchStage.Crafting} cycle)

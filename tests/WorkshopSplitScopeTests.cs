@@ -32,8 +32,11 @@ internal static class WorkshopSplitScopeTests
         Check(legacy.All && legacy.Parts.Length==220,"old saves default to all");
         var first=Scope.Pick(all,new HashSet<string>{names[0]});
         Check(first.Parts.Length==40 && first.Prefix && first.Through==names[0],"next only");
+        Check(first.RunEnd(false)=="" && first.RunEnd(true)==names[0],"shopping for one group need not stop the run");
+        Check(Scope.Run(all[40..],first.RunEnd(false)).Parts.Length==180,"continue to the second group after the first purchase");
         var twenty=Scope.Pick(all,new HashSet<string>{names[1],names[0]});
         Check(twenty.Parts.Length==80 && twenty.Prefix && twenty.Through==names[1],"next two ordered by queue");
+        Check(twenty.RunEnd(false)=="" && twenty.RunEnd(true)==names[1],"shop for twenty or explicitly stop at twenty");
         Check(twenty.Parts.SequenceEqual(all.Take(80)) && all.SequenceEqual(copy),"original queue unchanged");
         Check(Scope.Run(all,twenty.Through).Parts.SequenceEqual(twenty.Parts),"same range on start");
         Check(Scope.Run(all[13..],twenty.Through).Parts.Length==67,"partial current group");
@@ -51,11 +54,13 @@ internal static class WorkshopSplitScopeTests
         var later=Scope.Pick(all,new HashSet<string>{names[6],names[3]});
         Check(!later.Prefix && later.Parts.Length==38 && later.Labels[0]==names[3],"later FCs for shopping");
         Reject(()=>{_ = later.Through;},"skipping forward for execution");
+        Reject(()=>later.RunEnd(false),"changing the run from a shopping-only selection");
         var gap=Scope.Pick(all,new HashSet<string>{names[0],names[2]});
         Check(!gap.Prefix && gap.Parts.Length==80,"gap is shopping only");
         Check(Scope.Pick(all,names.ToHashSet()).Through=="","all restores legacy range");
         RetrievalEntry[] appended=[..all,new(hull,"Manual",1)];
         var grouped=Scope.Pick(appended,names.ToHashSet());
+        Check(first.RunEnd(false,names[^1])==names[^1],"exclude manual projects when continuing beyond shopping");
         Check(grouped.Through==names[^1] && Scope.Run(appended,grouped.Through).Parts.Length==220,
             "appending manual projects preserves group selection and sets a hard stop");
         Reject(()=>Scope.Run(appended,""),"unbounded run into ungrouped projects");
@@ -75,6 +80,8 @@ internal static class WorkshopSplitScopeTests
             return WorkshopSplitPurchases.Build(scope.Parts.Length,a,buffer,true,id=>false);
         }
         Check(Price(twenty,360,5).Lines.Single() is {Required:360,Buy:396},"one stock credit and one reserve");
+        Check(Price(first,360,5).BlockingTypes==0 && Price(twenty,360,5).BlockingTypes==1,
+            "later purchases cannot block a supplied first group");
         Check(Price(twenty,720,5).BlockingTypes==0 && Price(legacy,720,5).BlockingTypes==2,
             "later group deficits do not block selected groups");
         var active=new WorkshopPhase(hull,0,1,[new(bar,"Ingot",1,1,1)]);

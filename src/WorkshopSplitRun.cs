@@ -20,14 +20,23 @@ public sealed partial class Plugin
         internal DateTimeOffset Ready;
         internal Dictionary<uint,int> Coverage=[];
         internal WorkshopMaterialFloor[] BeforeGather=[];
+        internal Dictionary<uint,int> LoadLimits=[];
+        internal WorkshopBatchCheckpoint? Deferred;
+        internal int AheadLoads;
+        internal long AheadRemaining=long.MaxValue;
+        internal bool Ahead,AwaitingPurchases;
+        internal string PurchaseNote="";
+        internal DateTimeOffset RecheckAt;
+        internal Dictionary<uint,long> ExpectedStock=[];
         internal bool Matches(WorkshopQueueSave current,ulong owner,ulong fc,uint home)=>
             ReferenceEquals(Queue,current) && ReferenceEquals(Source,current.Items) &&
             current.Character==owner && Through==current.SplitThroughGroup && Done==current.Completed && (Company==0 || fc==Company) && World==home &&
             WorkshopPolicy.Next(current)?.WorkshopGroup==Group;
     }
     private SplitWorkshopRun? workshopSplit;
-    private sealed record SplitRead(WorkshopWindow Window,WorkshopAmounts All,WorkshopArtisanBatch? Wave,Dictionary<uint,uint>? Other,WorkshopSplitPurchases? Purchases);
-    private SplitRead ReadSplitGroup(WorkshopQueueSave q,int maxCrafts=int.MaxValue,bool checkPurchases=false)
+    private sealed record SplitRead(WorkshopWindow Window,WorkshopAmounts All,WorkshopArtisanBatch? Wave,Dictionary<uint,uint>? Other,WorkshopSplitPurchases? Purchases,WorkshopAmounts Selected);
+    private SplitRead ReadSplitGroup(WorkshopQueueSave q,int maxCrafts=int.MaxValue,bool checkPurchases=false,
+        bool currentOnly=false,bool automatic=false)
     {
         if(retrievalCatalog==null || !Player.IsLoaded || Player.ContentId!=q.Character)
             throw new InvalidOperationException("Wait for the original crafter and recipe catalogue.");
@@ -36,7 +45,7 @@ public sealed partial class Plugin
         if(string.IsNullOrEmpty(window.Remaining[0].WorkshopGroup))
             throw new InvalidOperationException("This project has no split group. Review the remaining queue.");
         var length=window.GroupLength;
-        var scope=checkPurchases?WorkshopSplitScope.Run(window.Remaining,q.SplitThroughGroup):null;
+        var scope=checkPurchases?WorkshopSplitScope.Run(window.Remaining,currentOnly?window.Remaining[0].WorkshopGroup:q.SplitThroughGroup):null;
         var supplies=WorkshopLivePolicy.Supplies(window.Remaining,scope?.Parts.Length??length,retrievalCatalog.Projects,phase);
         RefreshRetrievalStock();
         var slots=WorkshopReturnBags();
@@ -46,26 +55,33 @@ public sealed partial class Plugin
         var recipes=RetrievalRecipes();
         var all=WorkshopBatchPolicy.PrepareIndexed(supplies.Take(length).SelectMany(s=>s),workshopWithdrawQuality,
             bags,hq,stock,recipes,retrievalStockComplete);
+        var full=all;
         WorkshopSplitPurchases? purchases=null;
         if(scope!=null)
         {
-            // Price only the selected groups against a single stock snapshot.
-            // The current group alone still owns the GBR and Artisan load.
-            var full=length==supplies.Length?all:WorkshopBatchPolicy.PrepareIndexed(
-                supplies.SelectMany(s=>s),workshopWithdrawQuality,bags,hq,stock,recipes,retrievalStockComplete);
-            purchases=ProjectSplitPurchases(q,scope,workshopWithdrawQuality,full);
+            // Only the current group's purchases can hold up its crafts.
+            // Gather ahead across the run using a single shared stock count.
+            var current=WorkshopSplitScope.Run(window.Remaining,window.Remaining[0].WorkshopGroup);
+            purchases=ProjectSplitPurchases(q,current,workshopWithdrawQuality,all);
+            if(automatic && purchases.BlockingTypes>0 && length<supplies.Length)
+                full=WorkshopBatchPolicy.PrepareIndexed(supplies.SelectMany(s=>s),workshopWithdrawQuality,
+                    bags,hq,stock,recipes,retrievalStockComplete);
         }
         var other=config.KeepEnabledGatherLists && GatherRuntime() is {} runtime?
             GatherListStart.PrimaryOrders(SplitGatherManager(runtime)):null;
-        if(all.Plan.Steps.Length==0)return new(window,all,null,other,purchases);
+        if(all.Plan.Steps.Length==0 || automatic && purchases is {BlockingTypes:>0})
+            return new(window,all,null,other,purchases,full);
         var wave=WorkshopSplitPolicy.Fit(window,all,recipes,bags,a=>
             MeasureWorkshopSpace(a,slots,stock,q,1,id=>OrganizerStackLimit(id)),maxCrafts,q.MaterialBufferPercent,other);
-        return new(window,all,wave,other,purchases);
+        return new(window,all,wave,other,purchases,full);
     }
 
     private string SplitProgress(SplitWorkshopRun split)
     {
-        string phase=split.Gathering?$"Gathering load {split.Waves+1}":
+        string phase=splitGatherStorage!=null?"Storing gathered materials":
+            split.AwaitingPurchases?"Waiting for purchases":
+            split.Gathering && split.Ahead?$"Gathering ahead · load {split.AheadLoads}":
+            split.Gathering?$"Gathering load {split.Waves+1}":
             workshopJourney!=null?"Returning to workshop":split.Returning?"Storing crafted materials":
             split.Waiting?"Rechecking stock":workshopCycle?.Stage==BatchStage.TurnIn?"Turning in":
             workshopCycle?.Stage==BatchStage.Storage?"Withdrawing":split.Preparing?$"Crafting load {Math.Max(1,split.Waves)}":"Workshop";
@@ -77,6 +93,7 @@ public sealed partial class Plugin
         if(workshopSplit is not {} split)return;
         try{
             if(split.Gathering)StopSplitGather();
+            if(splitGatherStorage!=null)CancelSplitGatherStorage("Big Split stopped.");
             if(workshopCycle is {} cycle && cycle.Stage is not (BatchStage.TurnIn or BatchStage.Crafting) &&
                 cycle.Recovery==null && !split.Returning)RememberWorkshopBatch();
             if(workshopCycle!=null || workshopJourney is {SplitReturn:true})StopWorkshop("Split batches stopped. Queue preserved.");
@@ -112,12 +129,13 @@ public sealed partial class Plugin
     {
         var q=run.Queue;
         if(!run.Matches(WorkshopSaved(),Player.ContentId,FrameCompany(),Player.CurrentWorld.RowId) ||
-            q.BatchCheckpoint!=null || !WorkshopQueueBook.CanSwitch(q))
+            !ReferenceEquals(q.BatchCheckpoint,run.Deferred) || !WorkshopQueueBook.CanSwitch(q))
             throw new InvalidOperationException("Queue, FC or character changed. Reopen the big batch.");
         if(!FleetBagsLoaded() || StorageOperationsPending())
             throw new InvalidOperationException("Wait for inventory and storage transfers to settle.");
-        var read=ReadSplitGroup(q,run.WaveLimit,checkPurchases:true);
-        if(!SplitStockReady(q,read.Purchases!,open:!run.Waiting))
+        var read=ReadSplitGroup(q,run.WaveLimit,checkPurchases:true,currentOnly:!run.Automatic || run.StopAfter,automatic:run.Automatic);
+        if(run.Automatic && HandleSplitPurchases(run,read))return;
+        if(!run.Automatic && !SplitStockReady(q,read.Purchases!,open:!run.Waiting))
         {
             // The saved queue owns all progress. No list or withdrawal has
             // been started, so the next Run can recheck it from scratch.
@@ -140,11 +158,7 @@ public sealed partial class Plugin
             if(request.Length>0){
                 // Capture only this order's raw materials before GBR fills
                 // the bags. Preserve all pre-existing stock and other lists.
-                if(run.Automatic && !config.KeepEnabledGatherLists){
-                    var ids=request.Select(e=>e.ItemId).ToHashSet();
-                    run.BeforeGather=WorkshopMaterialReturn.Reserve([],WorkshopReturnBags(),batch.Materials,false)
-                        .Where(f=>ids.Contains(f.Item)).ToArray();
-                }
+                if(run.Automatic)CaptureSplitGather(run,request,read.Other);
                 StartSplitGather(plan,$"Workshop · {run.Group} · load {run.Waves+1}",q.MaterialBufferPercent);
                 run.Gathering=true;run.Gathered=true;
                 workshopStatus="Gathering · "+run.Group;
@@ -194,6 +208,7 @@ public sealed partial class Plugin
         run.WaveLimit=run.TurnLimit=int.MaxValue;
         run.Gathered=false;
         run.BeforeGather=[];
+        run.LoadLimits.Clear();
         if(run.Returning){
             run.Returning=false;
             if(!run.Automatic){workshopSplit=null;return true;}
@@ -236,6 +251,18 @@ public sealed partial class Plugin
     {
         if(workshopSplit is not {} run || workshopCycle!=null || workshopJourney!=null)return;
         try{
+            if(splitGatherStorage!=null){
+                if(TickSplitGatherStorage(run,now))SplitGatherStored(run,now);
+                return;
+            }
+            if(run.AwaitingPurchases){
+                if(now<run.RecheckAt || !Player.IsLoaded || Player.ContentId!=run.Queue.Character || WorkshopResumeBlocker()!=null ||
+                    assignedLogin!=null || fleetRun!=null || !FleetBagsLoaded() || StorageOperationsPending())return;
+                run.RecheckAt=now.AddSeconds(30);
+                if(!run.Matches(WorkshopSaved(),Player.ContentId,FrameCompany(),Player.CurrentWorld.RowId))
+                    throw new InvalidOperationException("Check the original queue and crafter before continuing.");
+                run.Ready=now;
+            }
             if(run.Gathering){
                 if(!SplitGatherReady())return;
                 run.Gathering=false;
@@ -262,9 +289,14 @@ public sealed partial class Plugin
                     return;
                 }
             }
+            if(run.Gathered && run.Ahead){
+                StoreSplitGatheredLoad(run);
+                return;
+            }
             PlanSplitStage(run,!run.Gathered);
         }catch(Exception ex){
             if(run.Gathering)try{StopSplitGather();}catch(Exception cleanup){Log.Warning("Split gathering cleanup · "+cleanup.Message);}
+            if(splitGatherStorage!=null)CancelSplitGatherStorage(ex.Message);
             workshopSplit=null;workshopStatus="Split batch paused · "+ex.Message;
         }
     }

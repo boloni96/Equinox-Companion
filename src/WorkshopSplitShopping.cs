@@ -23,14 +23,14 @@ public sealed partial class Plugin
     }
 
     // Used on explicit review and before new work, never on every UI frame.
-    private WorkshopSplitPurchases ReadSplitPurchases(WorkshopQueueSave q,int quality,IReadOnlySet<string>? selected=null)
+    private WorkshopSplitPurchases ReadSplitPurchases(WorkshopQueueSave q,int quality,IReadOnlySet<string>? selected=null,bool currentOnly=false)
     {
         if(!Player.IsLoaded || Player.ContentId!=q.Character || retrievalCatalog==null ||
             !ReferenceEquals(q,WorkshopSaved()) || !FleetBagsLoaded() || StorageOperationsPending())
             throw new InvalidOperationException("Wait for the original crafter, inventory and workshop recipes.");
         var phase=ReadWorkshopPhase();
         var window=WorkshopBatchPolicy.Window(q,WeeklyItem,phase);
-        var scope=selected==null?WorkshopSplitScope.Run(window.Remaining,q.SplitThroughGroup):
+        var scope=selected==null?WorkshopSplitScope.Run(window.Remaining,currentOnly?window.Remaining[0].WorkshopGroup:q.SplitThroughGroup):
             WorkshopSplitScope.Pick(window.Remaining,selected);
         var supplies=scope.Supplies(retrievalCatalog.Projects,phase,window.Remaining[0].WorkshopGroup);
         RefreshRetrievalStock();

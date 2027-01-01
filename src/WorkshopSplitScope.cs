@@ -7,6 +7,10 @@ internal sealed record WorkshopSplitScope(RetrievalEntry[] Parts,string[] Labels
     internal sealed record Block(string Label,int Start,int Count);
     internal string Through => !Prefix ? throw new InvalidOperationException("Only consecutive groups starting here can run.")
         : All ? "" : Labels[^1];
+    // A shopping selection need not limit production. An ungrouped tail
+    // still requires a hard stop after the last real group.
+    internal string RunEnd(bool stop,string lastGrouped="")=>
+        stop || !Prefix ? Through : lastGrouped;
     internal string Summary => All ? "All remaining" : Labels.Length switch
     {
         1 => Labels[0],

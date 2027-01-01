@@ -15,7 +15,8 @@ public sealed partial class Plugin
         internal readonly WorkshopSplitScope.Block[] Groups=groups;
         internal readonly int Ungrouped=window.Remaining.Length-groups.Sum(g=>g.Count);
         internal readonly HashSet<string> Selected=new(StringComparer.Ordinal);
-        internal bool Open=true,Pause;
+        internal bool Open=true,Pause,Stop;
+        internal string LastGrouped=>Ungrouped>0?Groups[^1].Label:"";
         internal string Notice="";
         internal WorkshopSplitScope? Choice;
         internal void First(int count)
@@ -41,6 +42,7 @@ public sealed partial class Plugin
         var pick=new SplitPicker(q,window,groups){Pause=q.BatchCheckpoint?.SplitStopAfter??splitPause};
         int end=Array.FindIndex(groups,g=>g.Label==q.SplitThroughGroup);
         pick.First(end>=0?end+1:groups.Length);
+        pick.Stop=end>=0;
         if(end<0 && !string.IsNullOrEmpty(q.SplitThroughGroup))
             pick.Notice="Your previous end group is no longer pending. Choose a new range.";
         splitPicker=pick;
@@ -94,18 +96,20 @@ public sealed partial class Plugin
                 ImGui.TextWrapped($"{choice.Labels.Length} of {pick.Groups.Length} groups · {choice.Parts.Length} projects");
                 if(canSet)
                 {
-                    ImGui.TextWrapped(choice.All?"Run through the end of the queue.":$"Stop after storing {choice.Through}.");
-                    if(choice.Labels.Length>1)ImGui.Checkbox("Pause between groups for delivery",ref pick.Pause);
+                    if(!choice.All)ImGui.Checkbox("Stop after the selected batches",ref pick.Stop);
+                    string end=choice.RunEnd(pick.Stop,pick.LastGrouped);
+                    ImGui.TextWrapped(end.Length==0?"Buy for the selection. Continue through the queue.":$"Stop after storing {end}.");
+                    if(pick.Groups.Length>1)ImGui.Checkbox("Pause between groups for delivery",ref pick.Pause);
                 }
                 else ImGui.TextWrapped("Shopping only. To run a range, select consecutive groups starting with the current one.");
             }
             if(stale)ImGui.TextWrapped("The queue changed. Close and choose batches again.");
             if(busy)ImGui.TextWrapped("Finish or stop the active task before changing batches.");
             ImGui.BeginDisabled(choice==null || stale || busy);
-            if(ImGui.Button(canSet?"Save range + open Where Is Cheap":"Open Where Is Cheap · shopping only",new Vector2(width,0)))
+            if(ImGui.Button(canSet?"Save + open Where Is Cheap":"Open Where Is Cheap · shopping only",new Vector2(width,0)))
                 Apply(true);
             WorkshopInfoHover("Recheck this selection together against bags, stored materials and helper purchases. No automatic spending.");
-            if(canSet && ImGui.Button("Save run range only",new Vector2(width,0)))Apply(false);
+            if(canSet && ImGui.Button("Save run settings only",new Vector2(width,0)))Apply(false);
             ImGui.EndDisabled();
             if(ImGui.SmallButton("Cancel"))ImGui.CloseCurrentPopup();
             if(pick.Notice.Length!=0)ImGui.TextWrapped(pick.Notice);
@@ -120,16 +124,17 @@ public sealed partial class Plugin
                     var plan=shop?ReadSplitPurchases(q,pick.Saved?.Quality??workshopWithdrawQuality,pick.Selected):null;
                     if(canSet)
                     {
-                        q.SplitThroughGroup=choice.Through;
+                        q.SplitThroughGroup=choice.RunEnd(pick.Stop,pick.LastGrouped);
                         splitPause=pick.Pause;
                         if(pick.Saved is {} saved)
                         {
-                            saved.SplitThroughGroup=choice.Through;
+                            saved.SplitThroughGroup=q.SplitThroughGroup;
                             saved.SplitStopAfter=pick.Pause;
                         }
                         if(!shop)splitShopping=null;
                         SaveConfiguration();
-                        workshopStatus=$"Big Split · {choice.Summary} · {choice.Parts.Length} projects · ready to recheck";
+                        workshopStatus=q.SplitThroughGroup.Length==0?"Big Split · continue through the queue":
+                            "Big Split · stop after "+q.SplitThroughGroup;
                     }
                     if(plan!=null)OpenSplitShopping(q,plan);
                     ImGui.CloseCurrentPopup();

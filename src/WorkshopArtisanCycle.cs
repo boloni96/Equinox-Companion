@@ -193,6 +193,7 @@ public sealed partial class Plugin
             return;
         }
         var b=preparing?CheckSplitWave(cycle):ReadWorkshopBatch(cycle.Count,cycleReview:true);
+        if(DeferSplitForPurchases(cycle,b))return;
         if(b.Count!=cycle.Count || !b.Window.Remaining.SequenceEqual(cycle.Remaining))
             throw new InvalidOperationException("Projects or free space changed. Replan the batch.");
         SelectWorkshopBatch(b);

@@ -121,11 +121,11 @@ public sealed partial class Plugin
                     ImGui.EndDisabled();
                 }
                 ImGui.Separator();
-                ActionButton(read.Purchases is {BlockingTypes:>0}?"Recheck purchases + run when ready":"Run split batches with GBR + Artisan",()=>{
+                ActionButton(read.Purchases is {BlockingTypes:>0}?"Gather ahead while purchases are missing":"Run split batches with GBR + Artisan",()=>{
                     StartSavedSplit(q);
                     ImGui.CloseCurrentPopup();
                 });
-                WorkshopInfoHover("Gather one load and return inside your FC workshop to craft and store it. Teleport fees may apply. Turn in the prepared group and continue. Missing purchases open the batch picker before gathering. Run again after shopping.");
+                WorkshopInfoHover("Gather one load and return inside your FC workshop to craft and store it. Teleport fees may apply. Turn in the prepared group and continue. Missing purchases keep crafting on hold. Gather eligible materials across the chosen groups and store each load while waiting.");
                 ImGui.Separator();
                 if(q.Completed>0 && read.Window.Remaining.Length>0 && q.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity))
                     .ElementAt(q.Completed-1).WorkshopGroup!=label)
@@ -137,7 +137,7 @@ public sealed partial class Plugin
                 ActionButton("Start GatherBuddy for next load",()=>{BeginSplitGroup(q,false,true);ImGui.CloseCurrentPopup();});
                 WorkshopInfoHover("Gather this load and return inside your own FC workshop. Teleport fees may apply. Manual mode waits there.");
                 ActionButton("Withdraw next crafting batch",()=>{
-                    if(!SplitStockReady(q,ReadSplitPurchases(q,workshopWithdrawQuality),open:true))
+                    if(!SplitStockReady(q,ReadSplitPurchases(q,workshopWithdrawQuality,currentOnly:true),open:true))
                     {ImGui.CloseCurrentPopup();return;}
                     var next=ReadSplitGroup(q).Wave??throw new InvalidOperationException("No crafts left. Refresh the group.");
                     if(!next.Space.Fits || next.Materials.Plan.Missing.Length!=0)

@@ -104,6 +104,10 @@
  <ItemGroup><Compile Include="../src/LoginNetworkRecovery.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/WorkshopSplitPurchases.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/WorkshopSplitScope.cs" /></ItemGroup>
+ <ItemGroup>
+  <Compile Include="../src/WorkshopSplitFallbackPolicy.cs" />
+  <Compile Include="../src/WorkshopSplitDeposit.cs" />
+ </ItemGroup>
 </Project>
 
 

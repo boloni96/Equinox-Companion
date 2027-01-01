@@ -89,7 +89,9 @@ public sealed partial class Plugin
             {
                 ImGui.BeginDisabled(VentureBusy);
                 bool grouped=WorkshopDeliveryBoundary.Split(q);
-                if(ImGui.Button((grouped?"Resume Big Split Batches":"Resume all batches")+$" · {q.Completed+1}–{q.Items.Sum(e=>e.Quantity)}"))
+                string range=grouped && !string.IsNullOrEmpty(q.SplitThroughGroup)?
+                    "through "+q.SplitThroughGroup:$"{q.Completed+1}–{q.Items.Sum(e=>e.Quantity)}";
+                if(ImGui.Button((grouped?"Resume Big Split Batches":"Resume all batches")+" · "+range))
                 {
                     try{if(grouped)StartSavedSplit(q);else ResumeWorkshopBatch(q,null,null,recoverAll:true);}
                     catch(Exception ex){workshopStatus="Resume · "+ex.Message;}
@@ -131,7 +133,7 @@ public sealed partial class Plugin
                 });
             bool automatic=saved==null || saved.FollowUp==WorkshopBatchFollowUp.Artisan;
             if(ImGui.Button((saved is {SplitPreparation:true,SplitRun:false}?"Resume split load · ":
-                automatic?"Resume all batches · ":"Resume batch · ")+title))
+                saved is {SplitRun:true}?"Resume Big Split · ":automatic?"Resume all batches · ":"Resume batch · ")+title))
             {
                 try{ResumeWorkshopBatch(q,saved,legacy);}
                 catch(Exception ex){workshopStatus="Resume · "+ex.Message;}
@@ -420,8 +422,23 @@ public sealed partial class Plugin
             // Preserve any in-flight list, confirmed outputs and pending
             // receipts. Recheck before starting fresh work from a checkpoint.
             if((saved.SplitRun || saved.SplitPreparation) && !turnIn && !saved.SplitReturning &&
-                cycle.Outputs.Length==0 && followUp==WorkshopBatchFollowUp.Artisan &&
-                !SplitStockReady(q,ReadSplitPurchases(q,saved.Quality),open:true))return;
+                cycle.Outputs.Length==0 && followUp==WorkshopBatchFollowUp.Artisan)
+            {
+                var check=ReadSplitPurchases(q,saved.Quality,currentOnly:true);
+                if(check.BlockingTypes>0 && saved.SplitRun && saved.ListId==0 && saved.Lists==0 &&
+                    saved.Outputs.Length==0 && !saved.VerifyFrames && config.WorkshopEntrustLeftovers &&
+                    ReferenceEquals(q.BatchCheckpoint,saved))
+                {
+                    // The checkpoint remains authoritative throughout gathering.
+                    // An existing list or a pending receipt never takes this path.
+                    workshopWithdrawQuality=saved.Quality;
+                    workshopBatchReserve=saved.Reserve;
+                    workshopSplit=new(q,company,world,true){Deferred=saved,StopAfter=saved.SplitStopAfter,
+                        Waiting=true,Ready=DateTimeOffset.UtcNow.AddSeconds(1)};
+                    return;
+                }
+                if(!SplitStockReady(q,check,open:true))return;
+            }
             // A completed automatic list can already be deleted. Review live
             // inventory and full quality sets before issuing any new work.
             cycle.Recovery=saved;
