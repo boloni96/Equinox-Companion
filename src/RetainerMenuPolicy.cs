@@ -29,6 +29,24 @@ internal static class RetainerMenuPolicy
             Match("TUTORIAL_SECOND_CLASS_2");
     }
 
+    // Quick Exploration unlocks while claiming a report. Its explanation can
+    // continue after the state machine has moved to Ask, Verify or Close.
+    internal static bool QuickTutorial(int job,int expected,string? line,IReadOnlyDictionary<string,string> labels)
+    {
+        if(job is not (>=1 and <=7 or >=16 and <=42) || expected!=0 && job!=expected)return false;
+        var text=Plain(line);
+        if(text.Length==0)return false;
+        for(int i=1;i<=4;i++)
+            if(labels.TryGetValue("ABOUT_FORTUNE_TASK_"+i,out var value) && text==Plain(value))return true;
+        return text is "Moreover, the experience your retainer receives for completing a quick exploration venture is determined by their level."
+            or "Moreover, the experience your retainer receives for completing a quick exploration venture is determined by the item procured."
+            or "Quick exploration ventures are brief assignments in which you dispatch your retainer without instruction."
+            or "The items your retainer procures on these ventures can range from worthless to priceless."
+            or "Although it is impossible to predict the results of these ventures, the potential benefits should not be underestimated."
+            or "Your retainer is now experienced enough to undertake quick exploration ventures."
+            or "Select assign venture from the retainer menu to proceed.";
+    }
+
     internal static RetainerPage PreparationPage(int step)=>step switch
     {
         1=>RetainerPage.ChooseClass,2=>RetainerPage.ExplainClass,
@@ -91,10 +109,12 @@ internal static class RetainerMenuPolicy
     // Keys identify individual, informational pages in the game's retainer dialogue sheet.
     // The localized text must match in full. No menu choice or confirmation is in this list.
     internal static bool Information(RetainerPage page,int job,int chosen,string name,string title,
-        string? line,IReadOnlyDictionary<string,string> labels)
+        string? line,IReadOnlyDictionary<string,string> labels,bool talk=true)
     {
         var text=Plain(line);
         if(text.Length==0 || string.IsNullOrWhiteSpace(name))return false;
+        if(talk && page is (RetainerPage.Menu or RetainerPage.VentureMenu or RetainerPage.VentureReturn or RetainerPage.VentureSent)
+            && QuickTutorial(job,chosen,text,labels))return true;
         bool Is(string key)=>labels.TryGetValue(key,out var value) && text==Plain(value);
         bool Series(string prefix,int start,int end)
         {
@@ -133,7 +153,7 @@ internal static class RetainerMenuPolicy
                 Series("TUTORIAL_FIRST_WEAPON_",2,3)),
             RetainerPage.VentureMenu=>(chosen==0 || job==chosen) && job is (>=1 and <=7 or >=16 and <=42) &&
                 (Series("ABOUT_VENTURES_",1,6) || ClassReminder() || ClassPage(job) ||
-                 Series("ABOUT_FORTUNE_TASK_",1,4) || Series("ABOUT_RETAINER_TIP_",1,3)),
+                 (!talk && Series("ABOUT_FORTUNE_TASK_",1,4)) || Series("ABOUT_RETAINER_TIP_",1,3)),
             RetainerPage.VentureSent=>text==$"You have assigned {name} a venture!" || Series("FIRST_VENTURE_",2,6),
             RetainerPage.VentureReturn=>text==$"{name} has gained experience for completing a venture!" ||
                 Series("TUTORIAL_FINISHED_",2,4) || Series("FORTUNE_TASK_UNLOCK_",1,2),

@@ -8,7 +8,7 @@ public sealed partial class Plugin
 {
     private sealed record AssignedLogin(SharedCharacter Target,ulong From,int ServiceAccount,string Pairing,string World,DateTimeOffset Deadline)
     {
-        internal LoginNetworkRecovery Network { get; } = new();
+        internal LoginNetworkRecovery Network { get; init; } = new();
         internal TravelLoginListGate ListGate { get; } = new();
         internal string DeliveryOwner { get; set; } = "";
         internal WorkflowLogoutGate? LogoutGate { get; init; }
@@ -70,13 +70,13 @@ public sealed partial class Plugin
         }catch(Exception){assignedLogin=null;characterTravelStatus="Native logout is unavailable; no automatic login was requested.";return false;}
     }
     private bool StartAssignedLoginFromList(SharedCharacter target)=>StartAssignedMenuLogin(target,CurrentLoginServiceAccount());
-    private bool StartAssignedMenuLogin(SharedCharacter target,int slot)
+    private bool StartAssignedMenuLogin(SharedCharacter target,int slot,LoginNetworkRecovery? network=null)
     {
         if(LoginRestriction(target) is {} blocked){characterTravelStatus=blocked;return false;}
         if(slot is <0 or >15||assignedLogin!=null)return false;
         var now=DateTimeOffset.UtcNow;
         assignedLogin=new(target,0,slot,config.PairingKey,LastLoginWorld(target),now.AddMinutes(5))
-            {VerifiedWorldStatus=availability?.IsFresh(now)==true?availability:null};
+            {Network=network??new(),VerifiedWorldStatus=availability?.IsFresh(now)==true?availability:null};
         assignedVisitingReturnFromDc=0;assignedDcSent=assignedServiceSent=assignedLoginSent=assignedLoginConfirmed=assignedLogoutConfirmed=assignedAccountReturnSent=false;
         assignedLoginNext=default;loginWorldChecked.Clear();loginWorldNext=default;loginWorldPending=loginWorldSample=0;assignedLoginError="";
         characterSwitchFrom=0;characterSwitchTarget=target;characterSwitchUntil=assignedLogin.Deadline;

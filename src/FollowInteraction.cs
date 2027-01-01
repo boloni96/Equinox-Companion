@@ -55,6 +55,7 @@ public sealed partial class Plugin
         // The recorded conversation, native scene, speaker and line are the identity checks here.
         return ClickVisibleTalk();
     }
+    private DateTimeOffset lastRoutineTalkClick;
     private unsafe bool ClickVisibleTalk()
     {
         if(VisibleFollowAddon("SelectString")||VisibleFollowAddon("SelectYesno")||VisibleFollowAddon("SelectIconString")||VisibleFollowAddon("CutSceneSelectString")||VisibleFollowAddon("JournalAccept")||VisibleFollowAddon("JournalResult"))return false;
@@ -62,6 +63,7 @@ public sealed partial class Plugin
         if(talk==null||!talk->IsVisible||!talk->IsReady||AtkStage.Instance()==null)return false;
         var evt=new AtkEvent{Listener=(AtkEventListener*)talk,Target=&AtkStage.Instance()->AtkEventTarget,State=new(){StateFlags=(AtkEventStateFlags)132}};
         var data=new AtkEventData();
+        lastRoutineTalkClick=DateTimeOffset.UtcNow;
         talk->ReceiveEvent(AtkEventType.MouseDown,0,&evt,&data);
         talk->ReceiveEvent(AtkEventType.MouseClick,0,&evt,&data);
         talk->ReceiveEvent(AtkEventType.MouseUp,0,&evt,&data);

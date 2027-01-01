@@ -14,6 +14,7 @@ public sealed partial class Plugin
         if(input!=(nint)UIInputData.Instance())return false;
         if(workshopEscapeActive)return WorkshopEscapeAllowed(id)&&!FollowStopTextEntryActive()&&!HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon);
         if(nativeEventEscapeScene.Length>0)return NativeEventEscapeAllowed(id)&&!FollowStopTextEntryActive()&&!HelperCutsceneReplayPolicy.BlockingAddons.Any(VisibleFollowAddon);
+        if(routineEscape)return id==3 && RoutineEscapeAllowed(DateTimeOffset.UtcNow);
         if(!helperIncoming.TryPeek(out var a))return false;
         var permitted=config.EnableFollowThem&&helperPermission.Active&&helperPermission.Quest&&helperPermission.Skip&&!helperSessionTextAdvance&&!HelperPaused&&!helperPermission.QuestPaused&&helperBlocked.Length==0&&Player.IsLoaded;
         if(!HelperNativeSkipPolicy.Escape(permitted,a.Kind=="skip"&&a.Id==helperNativeSkipAction,HelperInCutscene(),a.Scene,HelperScene(),id,DateTimeOffset.UtcNow,helperNativeEscapeUntil))return false;
@@ -45,6 +46,7 @@ public sealed partial class Plugin
     }
     private void EndHelperNativeEscape()
     {
+        routineEscape=false;
         helperEscapeDownHook?.Disable();helperEscapePressedHook?.Disable();
         if(helperNativeEscapeUntil!=default)RecordFollowTravel("Helper built-in Escape observed",new {reads=helperNativeEscapeReads});
         helperNativeEscapeUntil=default;
@@ -56,6 +58,7 @@ public sealed partial class Plugin
         if(nativeEventEscapeScene.Length>0){
             if(!NativeEventEscapeAllowed(3)){nativeEventEscapeScene="";EndHelperNativeEscape();}return;
         }
+        if(routineEscape){if(!RoutineEscapeAllowed(now))EndHelperNativeEscape();return;}
         if(now>=helperNativeEscapeUntil||!helperPermission.Active||!helperPermission.Skip||HelperPaused||helperPermission.QuestPaused||!HelperInCutscene())
             EndHelperNativeEscape();
     }

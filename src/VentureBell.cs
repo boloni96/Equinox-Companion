@@ -229,6 +229,23 @@ public sealed partial class Plugin
         if(run.Stage==VStage.List)
         {
             if(SellerAddon("RetainerList")==null||ReadSellerRetainers().Length==0||CaptureVentures(run.Target,now) is not {} data)return;
+            if(run.InterruptedAssignment.Length>0)
+            {
+                var interrupted=run.InterruptedAssignment;
+                run.InterruptedAssignment="";
+                if(interrupted==cid && run.Task is {} expectedTask && run.Row!=null)
+                {
+                    var live=data.Rows.FirstOrDefault(r=>r.Id==run.Row.Id);
+                    if(live!=null && RoutineReconnectPolicy.Assigned(expectedTask.Id,run.Row.Return,live.Task,live.Return,stamp))
+                        ConfirmVentureDispatch(run,expectedTask,live.Return,stamp,now);
+                    else
+                    {
+                        ventureVerifyRetry[run.Id]=now.AddHours(1);
+                        VentureSkippedOrder(run,run.Row,"Disconnected during Assign · timer unconfirmed, check before retrying");
+                    }
+                    run.Task=run.Original=null;
+                }
+            }
             if(run.Request.Action is SupplyAction.Post or SupplyAction.Cleanup)
             {
                 if(!BeginVenturePosting(run,now))
@@ -552,25 +569,30 @@ public sealed partial class Plugin
             case VStage.Verify:
                 if(active->VentureId!=task.Id || active->VentureComplete<=stamp || active->VentureComplete==run.Row.Return)return;
                 if(run.Row.Task!=0 && !RecordVentureLoot(run,now))return;
-                SupplyDispatch(run,task,active->VentureComplete,stamp);
-                if(run.FundingHolds.Remove(run.Row.Id) && run.SkippedOrders.Remove(run.Id))
-                {
-                    run.Skipped--;
-                    if(run.Skipped==0)run.LastSkip="";
-                }
-                if(run.Original==null && run.Order==VOrder(run.Id) && (run.Plan==null || VPlan(run.Order.Plan)?.Version==run.Plan.Version))
-                {
-                    var progress=run.Plan==null?new VentureProgress("",0,task.Id,active->VentureComplete):
-                        VenturePolicy.Advance(run.Plan,run.Order,VProgress(run.Id),task.Id,active->VentureComplete);
-                    VentureSet("r/"+run.Id,progress);
-                    if(run.Order is {Mode:VentureMode.Level,QuickAtTen:true} && task.Id==VenturePolicy.Quick && run.Row.Level>=10)
-                        VentureSet("o/"+run.Id,run.Order with{Mode=VentureMode.Quick,QuickAtTen=false});
-                }
-                run.Sent++;
-                run.Clock?.Confirm(run.Row.Id,now);
-                VentureNote(run.Target.Name,run.Row.Name+(run.Original==null?" · sent for ":" · temporary recovery instead of "+run.Original.Name+" · ")+task.Name+" · "+VoyageTimer(active->VentureComplete));
+                ConfirmVentureDispatch(run,task,active->VentureComplete,stamp,now);
                 CaptureVentures(run.Target,now);
                 run.Go(VStage.Close,now);break;
         }
+    }
+
+    private void ConfirmVentureDispatch(VRun run,VentureInfo task,long timer,long stamp,DateTimeOffset now)
+    {
+        SupplyDispatch(run,task,timer,stamp);
+        if(run.FundingHolds.Remove(run.Row.Id) && run.SkippedOrders.Remove(run.Id))
+        {
+            run.Skipped--;
+            if(run.Skipped==0)run.LastSkip="";
+        }
+        if(run.Original==null && run.Order==VOrder(run.Id) && (run.Plan==null || VPlan(run.Order.Plan)?.Version==run.Plan.Version))
+        {
+            var progress=run.Plan==null?new VentureProgress("",0,task.Id,timer):
+                VenturePolicy.Advance(run.Plan,run.Order,VProgress(run.Id),task.Id,timer);
+            VentureSet("r/"+run.Id,progress);
+            if(run.Order is {Mode:VentureMode.Level,QuickAtTen:true} && task.Id==VenturePolicy.Quick && run.Row.Level>=10)
+                VentureSet("o/"+run.Id,run.Order with{Mode=VentureMode.Quick,QuickAtTen=false});
+        }
+        run.Sent++;
+        run.Clock?.Confirm(run.Row.Id,now);
+        VentureNote(run.Target.Name,run.Row.Name+(run.Original==null?" · sent for ":" · temporary recovery instead of "+run.Original.Name+" · ")+task.Name+" · "+VoyageTimer(timer));
     }
 }

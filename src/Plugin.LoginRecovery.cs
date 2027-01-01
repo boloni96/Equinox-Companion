@@ -32,8 +32,9 @@ public sealed partial class Plugin
         AtkUnitBase* modal = null;
         AtkComponentButton* button = null;
         var prompt = "";
-        if (Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
-            Conditions[ConditionFlag.LoggingOut])
+        bool lost=dialogue!=null && select==null && LostServerDialogue(dialogue);
+        if (!lost && (Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51] ||
+            Conditions[ConditionFlag.LoggingOut]))
             screen = LoginSurface.Blocked;
         else if (dialogue != null || select != null)
         {
@@ -49,7 +50,8 @@ public sealed partial class Plugin
                     if (body != null && body->Type == NodeType.Text && body->IsVisible())
                         prompt = TravelMenuText(((AtkTextNode*)body)->NodeText.StringPtr) ?? "";
                 }
-                if (prompt.Length == 0) prompt = string.Join(" ", TravelNodeText(layout));
+                if(lost)prompt="Connection with the server was lost.";
+                else if (prompt.Length == 0) prompt = string.Join(" ", TravelNodeText(layout));
             }
             else if (select != null && dialogue == null)
             {

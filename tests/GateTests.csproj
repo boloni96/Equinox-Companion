@@ -1,4 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
+ <ItemGroup><Compile Include="../src/RoutineStoryGate.cs" />
+   <Compile Include="../src/RoutineReconnectPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/MaterialChestPolicy.cs" /></ItemGroup>
  <ItemGroup>
    <Compile Include="../src/WorkshopRecoveryPolicy.cs" />

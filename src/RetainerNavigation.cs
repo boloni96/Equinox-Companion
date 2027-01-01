@@ -9,9 +9,12 @@ public sealed partial class Plugin
     private void TraceRetainerNavigation(string state){var id=CurrentRetainerIdentity();if(retainerNavigation.LastOrDefault() is {} last&&last.Retainer==id&&last.State==state)return;retainerNavigation.Enqueue(new(DateTimeOffset.UtcNow,id,state));while(retainerNavigation.Count>60)retainerNavigation.Dequeue();}
     private static unsafe ulong CurrentRetainerIdentity(){var rm=RetainerManager.Instance();return rm==null?0:rm->LastSelectedRetainerId;}
     private Dictionary<string,string>? retainerPageText;
+    private DateTimeOffset retryRetainerPageText;
     private IReadOnlyDictionary<string,string> RetainerPageText()
     {
-        if(retainerPageText!=null)return retainerPageText;
+        var now=DateTimeOffset.UtcNow;
+        if(retainerPageText!=null && (retainerPageText.Count>0 || now<retryRetainerPageText))return retainerPageText;
+        retryRetainerPageText=now.AddSeconds(5);
         retainerPageText=new();
         const string prefix="TEXT_CMNDEFRETAINERCALL_00010_";
         try
@@ -23,7 +26,7 @@ public sealed partial class Plugin
                 if(key.StartsWith(prefix,StringComparison.Ordinal))retainerPageText[key[prefix.Length..]]=row.PlainText;
             }
         }
-        catch(Exception ex){Log.Debug(ex,"Retainer tutorial text unavailable");}
+        catch(Exception ex){retainerPageText.Clear();Log.Debug(ex,"Retainer tutorial text unavailable");}
         return retainerPageText;
     }
 
@@ -40,7 +43,7 @@ public sealed partial class Plugin
         var active=rm->GetActiveRetainer();
         bool bell=Conditions[ConditionFlag.OccupiedSummoningBell];
         bool blocked=VisibleFollowAddon("RetainerList") || VisibleFollowAddon("SelectYesno") ||
-            (ok!=null && talk!=null) || VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString") ||
+            (VisibleFollowAddon("Talk") && VisibleFollowAddon("SelectOk")) || VisibleFollowAddon("SelectString") || VisibleFollowAddon("SelectIconString") ||
             VisibleFollowAddon("RetainerSell") || VisibleFollowAddon("Bank") || VisibleFollowAddon("Shop") ||
             VisibleFollowAddon("RetainerTaskAsk") || VisibleFollowAddon("InputNumeric") ||
             VisibleFollowAddon("Request") || VisibleFollowAddon("Trade") || VisibleFollowAddon("ContextMenu");
@@ -90,7 +93,7 @@ public sealed partial class Plugin
                 DataManager.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>().GetRowOrDefault((uint)chosen)?.Name.ExtractText()??"":"";
             bool reminder=active->ClassJob!=0 &&
                 RetainerMenuPolicy.AdvancedJobNotice(id,rm->LastSelectedRetainerId,active->RetainerId,bell,blocked,who,text);
-            if(!reminder && !RetainerMenuPolicy.Information(page,active->ClassJob,chosen,name,title,text,RetainerPageText()))
+            if(!reminder && !RetainerMenuPolicy.Information(page,active->ClassJob,chosen,name,title,text,RetainerPageText(),talk:ok==null))
             {
                 TraceRetainerNavigation($"Waiting for unrecognized {(ok!=null?"SelectOk":"Talk")} · {page} · "+text[..Math.Min(180,text.Length)]);
                 return true;

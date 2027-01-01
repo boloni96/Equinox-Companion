@@ -487,6 +487,7 @@ public sealed partial class Plugin
     private void TickFleetTour(DateTimeOffset now)
     {
         TickVoyageSharing(now);
+        if(fleetRun!=null && Reconnecting(fleetRun))return;
         if (fleetTour is not {} tour || now < fleetTourNext) return;
         if((ventureRequest?.AfterFleet==tour || ventureRequest?.Joint==true) && now>=tour.Deadline)
         {

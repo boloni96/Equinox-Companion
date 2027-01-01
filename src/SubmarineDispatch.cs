@@ -458,6 +458,7 @@ public sealed partial class Plugin
 
     private void EndFleet(string message,bool completed=false)
     {
+        if(fleetRun!=null)CancelRoutineReconnect(fleetRun);
         if(completed && fleetRun is {HadSkippedVessel:false,RegistrationBlocked:false,Sent:>0} visit)
         {
             var clock=fleetTour?.Clock??visit.Clock;
@@ -498,6 +499,7 @@ public sealed partial class Plugin
 
     private unsafe void TickFleet(DateTimeOffset now)
     {
+        if(fleetRun!=null && Reconnecting(fleetRun))return;
         if (fleetRun is not { } run || now < fleetNext)
             return;
         fleetNext = now.AddMilliseconds(450);

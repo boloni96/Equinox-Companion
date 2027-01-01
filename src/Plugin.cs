@@ -367,8 +367,15 @@ public sealed partial class Plugin : IDalamudPlugin
         var now = DateTimeOffset.UtcNow;
         using(TimeStage("Gathering: handoff"))UpdateGatheringHandoff(now);
         using(TimeStage("Automation: pauses"))UpdateWorkflowPauses(now);
+        // Even when optional tools yield to a seller or garden operation, a
+        // cutscene pulse must expire. Give task-specific dialogue first turn.
+        if(helperNativeEscapeUntil!=default)ObserveHelperNativeEscape(now);
         RestoreArtisan(now);
         using(TimeStage("Travel: availability"))UpdateTravelAvailability(now);
+        // Keep looking while unloaded. The error window gains its body and
+        // button several frames after the last live character disappears.
+        if(now>=routineConnectionNext)
+            ObserveSafely("Automation reconnect",()=>TickRoutineReconnect(DateTimeOffset.UtcNow));
         UpdateMaintenanceNotices(now);
         UpdateTeleportTicketPrompt(now);
         ObserveSafely("Shopping: lists and inventory", () => UpdateShoppingLists(now));
@@ -444,6 +451,8 @@ public sealed partial class Plugin : IDalamudPlugin
         ObserveSafely("GC supply and provisioning",()=>TickGcRequests(now));
         using(TimeStage("Gathering: storage"))TickGatherStorage(now);
         using(TimeStage("Workshop: estimate"))TickWorkshopEstimate(now);
+        if(now>=nextRoutineStoryCheck || routineEscape)
+            ObserveSafely("Automation dialogue",()=>TickRoutineStory(DateTimeOffset.UtcNow));
         if(ventureRun?.Clock!=null || fleetRun!=null || fleetTour!=null)
             ObserveSafely("Routine timers",()=>TickRoutineEstimates(now));
         TrackPerformance("submarine cache", perf);

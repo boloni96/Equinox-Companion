@@ -105,6 +105,7 @@ public sealed partial class Plugin
         public VentureOrder Order=null!;
         public VenturePlan? Plan;
         public VentureInfo? Task;
+        public string InterruptedAssignment="";
         public string Id="";
         public (uint Id,int Count)[] Rewards=[];
         public ChestMove? Merge;
@@ -157,6 +158,7 @@ public sealed partial class Plugin
     {
         get
         {
+            if(ventureRun!=null && Reconnecting(ventureRun))return ventureStatus;
             if(recoveringBell || bellExit.Active && ventureRun is {Stage:VStage.Leave})return bellExitStatus;
             if(ventureRun is {PromptWindow.Length:>0} active && DateTimeOffset.UtcNow-active.PromptAt>TimeSpan.FromSeconds(2))
                 return active.HasRetainerDialogue?active.DialogueStatus:ventureStatus+" · checking "+active.PromptWindow;
@@ -512,6 +514,7 @@ public sealed partial class Plugin
         ventureRequest=null;
         if(ventureRun is {} run)
         {
+            CancelRoutineReconnect(run);
             if(recoverBell)RecoverTimedOutBell(run,DateTimeOffset.UtcNow);
             if(run.PriceCheck!=null)ventureMarket.Cancel();
             StopVentureUnlock(run,message);
@@ -581,7 +584,7 @@ public sealed partial class Plugin
             }
             if(ventureRun is {} run)
             {
-                if(now>=run.Next)using(TimeStage("Ventures: route"))TickVentureRoute(run,now);
+                if(!Reconnecting(run) && now>=run.Next)using(TimeStage("Ventures: route"))TickVentureRoute(run,now);
                 return;
             }
             if(available && !bell && ventureRequest==null && now>=rewardPoll)using(TimeStage("Ventures: reward history"))CheckRewardHistory(now);
