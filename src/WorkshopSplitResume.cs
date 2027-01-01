@@ -11,7 +11,7 @@ public sealed partial class Plugin
     {
         stoppedWorkshopLists.Remove(q);
         pause.PendingList="";
-        pause.OtherOrders.Clear();
+        if(pause.LiveGoals.Count==0)pause.OtherOrders.Clear();
         SaveConfiguration();
     }
 
@@ -35,7 +35,7 @@ public sealed partial class Plugin
 
     // Crafting, turn-ins and crafted-material storage already have stricter
     // receipts. Save an early load only when those controllers are idle.
-    private void RememberStoppedSplit(SplitWorkshopRun run)
+    private void RememberStoppedSplit(SplitWorkshopRun run,bool tracking=false)
     {
         var q=run.Queue;
         if(workshopCycle!=null || !WorkshopQueueBook.CanSwitch(q) || !ReferenceEquals(q.BatchCheckpoint,run.Deferred) ||
@@ -46,6 +46,8 @@ public sealed partial class Plugin
         pause.Deferred=run.Deferred!=null;
         pause.Ahead=run.Ahead;
         pause.Gathering=run.Gathering;
+        pause.Tracking=tracking;
+        pause.ReplanOnReturn=run.ReplanOnReturn;
         pause.StopAfter=run.StopAfter;
         pause.Waves=run.Waves;
         pause.AheadLoads=run.AheadLoads;
@@ -58,7 +60,7 @@ public sealed partial class Plugin
         // stock. Replan from live inventory but claim no unverified gains.
         try
         {
-            if(run.Automatic && run.LoadLimits.Count>0 && Player.IsLoaded && Player.ContentId==q.Character &&
+            if(!tracking && run.Automatic && run.LoadLimits.Count>0 && Player.IsLoaded && Player.ContentId==q.Character &&
                 Player.CurrentWorld.RowId==run.World && FrameCompany()==run.Company && FleetBagsLoaded() &&
                 !StorageOperationsPending() && organizePending==null)
             {
@@ -69,18 +71,19 @@ public sealed partial class Plugin
             }
         }
         catch(Exception e){Log.Debug(e,"Big Split stopped without a verified bag snapshot");}
-        if(run.Gathering && splitGatherSession is {} session && session.Owner==q.Character &&
-            session.Run.GeneratedName.Length>0)
+        if(run.Gathering && splitGatherSession is {} session && session.Owner==q.Character)
         {
             pause.PendingList=session.Run.GeneratedName;
             pause.OtherOrders=session.Run.PreviousOrders;
-            stoppedWorkshopLists[q]=session.Run;
+            if(!tracking && pause.PendingList.Length>0)stoppedWorkshopLists[q]=session.Run;
+            try{GatherListStart.SaveWorkshopTargets(session.Run,session.Manager,pause);}
+            catch(Exception e){Log.Debug(e,"Could not verify the active GBR targets for resume");}
         }
         q.SplitPause=pause;
         SaveConfiguration();
     }
 
-    private void RestoreStoppedSplit(SplitWorkshopRun run,WorkshopSplitPause saved)
+    private void RestoreStoppedSplit(SplitWorkshopRun run,WorkshopSplitPause saved,bool attaching=false)
     {
         var q=run.Queue;
         if(!ReferenceEquals(q.SplitPause,saved) || !saved.Matches(q,Player.ContentId,Player.CurrentWorld.RowId,FrameCompany()) ||
@@ -89,8 +92,8 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Check the original crafter, FC, queue and selected end group before resuming.");
         if(!FleetBagsLoaded() || StorageOperationsPending())
             throw new InvalidOperationException("Wait for inventory and storage to settle before resuming.");
-        CheckStoppedList(q,saved);
-        var other=config.KeepEnabledGatherLists && GatherRuntime() is {} runtime?
+        if(!attaching)CheckStoppedList(q,saved);
+        var other=attaching?saved.OtherOrders:config.KeepEnabledGatherLists && GatherRuntime() is {} runtime?
             GatherListStart.PrimaryOrders(SplitGatherManager(runtime)):null;
         if(saved.AtStop.Length>0)
             (run.BeforeGather,run.LoadLimits)=saved.RestoreGains(SplitGatherBags(),other);
@@ -106,6 +109,10 @@ public sealed partial class Plugin
         run.ExpectedStock=new(saved.ExpectedStock);
         run.RecheckAt=DateTimeOffset.UtcNow.AddMinutes(2);
         run.Resuming=saved;
+        if(attaching){
+            run.Ahead=saved.Ahead;
+            run.ReplanOnReturn=saved.ReplanOnReturn;
+        }
         ResetWorkshopMaterialPreviews();
     }
 
@@ -125,7 +132,7 @@ public sealed partial class Plugin
             catch(Exception ex){workshopStatus="Resume · "+ex.Message;if(popup)splitNotice=workshopStatus;}
         }
         WorkshopInfoHover(pause.Automatic?
-            "Recount bags, retainers and FC stock. Gather only remaining shortages, then return to the workshop for crafting and turn-ins. Teleport fees may apply.":
+            "Follow the matching running GBR list without stopping it. Recheck stock before crafting and turning in inside the workshop. Teleport fees may apply.":
             "Gather only the remaining materials and return to the workshop. Crafting and turn-ins stay manual.");
         if(ImGui.SmallButton("Forget paused load"))
         {

@@ -138,7 +138,7 @@ public sealed partial class Plugin
                     StartSavedSplit(q);
                     ImGui.CloseCurrentPopup();
                 });
-                WorkshopInfoHover("Recheck live stock and gather only what remains. Return inside your FC workshop to craft and store it. Teleport fees may apply. Turn in the prepared group and continue. Missing purchases keep crafting on hold. Gather eligible materials across the chosen groups and store each load while waiting.");
+                WorkshopInfoHover("Follow a matching active GBR list without restarting it, or gather the remaining shortages. Return to the workshop to craft, store and turn in. Teleport fees may apply. Missing purchases allow gathering ahead.");
                 ImGui.Separator();
                 if(q.Completed>0 && read.Window.Remaining.Length>0 && q.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity))
                     .ElementAt(q.Completed-1).WorkshopGroup!=label)

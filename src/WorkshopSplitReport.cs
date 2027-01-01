@@ -48,7 +48,8 @@ public sealed partial class Plugin
         return new {
             q.Name,q.Character,q.World,q.Completed,total=q.Items.Sum(x=>(long)x.Quantity),
             q.SplitThroughGroup,q.SplitGcVisit,
-            active=run!=null, rejoining=pending!=null, paused=SplitPauseReport(q),
+            active=run!=null, rejoining=pending!=null, paused=run==null?SplitPauseReport(q):null,
+            gatherBookmark=q.SplitPause?.PendingList, following=capture?.Run.GeneratedName,
             handedOff=config.FleetGatherResumeCharacter==q.Character,
             stage=run==null?null:SplitProgress(run), group=run?.Group,automatic=run?.Automatic,
             stopAfter=run?.StopAfter, waves=run?.Waves, aheadLoads=run?.AheadLoads,

@@ -12,6 +12,11 @@ public sealed class WorkshopSplitPause
     public string Stage {get;set;}="";
     public string PendingList {get;set;}="";
     public Dictionary<uint,uint> OtherOrders {get;set;}=[];
+    public Dictionary<uint,uint> LiveGoals {get;set;}=[];
+    public Dictionary<uint,uint> FallbackGoals {get;set;}=[];
+    public Dictionary<uint,bool> RetainerFlags {get;set;}=[];
+    public bool Tracking {get;set;}
+    public bool ReplanOnReturn {get;set;}
     public string Through {get;set;}="";
     public int Completed {get;set;}
     public RetrievalEntry[] Items {get;set;}=[];

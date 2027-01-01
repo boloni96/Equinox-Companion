@@ -40,6 +40,7 @@ public sealed partial class Plugin
             throw new InvalidOperationException("No gatherable shortages for this group. Check missing materials outside GatherBuddy.");
         splitGatherSession.List=list;
         splitGatherSession.InitialBags=initial;
+        if(workshopSplit is {} split)TrackSplitGather(split);
     }
 
     private bool SplitGatherReady()
@@ -93,6 +94,10 @@ public sealed partial class Plugin
         }
         session.Run.DisableGenerated(SplitGatherManager(runtime));
         splitGatherSession=null;
+        if(workshopSplit?.Queue is {} q && q.SplitPause?.Tracking==true){
+            q.SplitPause=null;
+            SaveConfiguration();
+        }
         if(!complete)throw new InvalidOperationException("GatherBuddy stopped before the group targets were met. Check inventory space and remaining materials.");
         return true;
     }

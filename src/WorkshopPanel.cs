@@ -226,7 +226,7 @@ public sealed partial class Plugin
                 ImGui.BeginDisabled(WorkshopUiBusy || VentureBusy);
                 if(ImGui.Button("Start / resume Big Split",new Vector2(-1,0)))RetrievalTry(()=>StartSavedSplit(q));
                 ImGui.EndDisabled();
-                WorkshopInfoHover("Recheck bags, retainers and FC stock, including earlier loads. Gather remaining shortages, then craft and turn in inside your workshop. Missing purchases allow gathering ahead.");
+                WorkshopInfoHover("Follow a matching running GBR list in place. Otherwise recheck stock and gather remaining shortages. Return to the workshop to craft and turn in.");
             }
             else {
                 ImGui.BeginDisabled(WorkshopUiBusy||q.BatchCheckpoint!=null||legacy!=null||!config.EnableWorkshop||total<=q.Completed&&q.PendingDeposit==0);
