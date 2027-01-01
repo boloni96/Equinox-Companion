@@ -280,6 +280,7 @@ public sealed partial class Plugin : IDalamudPlugin
         Pi.UiBuilder.OpenConfigUi += OpenSettings;
         WorkshopInventory.InventoryChangedRaw += WorkshopInventoryChanged;
         Framework.Update += Update;
+        Framework.Update += UpdateKeyboundBuying;
         Framework.Update += UpdateKeyboundRewards;
         Framework.Update += UpdateKeybound;
         Framework.Update += UpdateActivityKeepAlive;
@@ -389,15 +390,20 @@ public sealed partial class Plugin : IDalamudPlugin
         // while the game is returning to the title screen.
         using(TimeStage("Travel: availability"))UpdateTravelAvailability(now);
         if(helperNativeEscapeUntil!=default)ObserveHelperNativeEscape(now);
-        if(now>=routineConnectionNext || routineConnection is {Step:ReconnectStep.Live} currentConnection && !Player.IsLoaded && now-currentConnection.Seen<TimeSpan.FromSeconds(8))
+        if(now>=routineConnectionNext || routineConnection is {Step:ReconnectStep.Live} currentConnection && (!Player.IsLoaded || Player.ContentId==0) && now-currentConnection.Seen<TimeSpan.FromSeconds(8))
             ObserveSafely("Automation reconnect",()=>TickRoutineReconnect(now));
         using(TimeStage("Automation: pauses"))UpdateWorkflowPauses(now);
         if(RoutineReconnectPaused)
         {
             UpdateTravelPromptRecorder(now);
             using(TimeStage("Routine: status"))CaptureRoutineStatus(now);
-            if(routineConnection is {} pending && assignedLogin?.Network==pending.Network)
-                UpdateAssignedLogin(now);
+            // Stop in the original window can happen between the 250 ms
+            // disconnect checks. Do not submit another login or move for it.
+            if(routineConnection is {} pending)
+            {
+                if(!SameRoutineOwner(pending)){CancelRoutineReconnect(pending.Owner);return;}
+                if(assignedLogin?.Network==pending.Network)UpdateAssignedLogin(now);
+            }
             MeasureWork("Login: account observation",()=>UpdateLoginAccount(now));
             if(ObserveRoutineCharacter(now) && routineConnection is {Step:ReconnectStep.Return or ReconnectStep.Recheck} returning)
                 TickReconnectApproach(returning,now);
@@ -1217,9 +1223,9 @@ public sealed partial class Plugin : IDalamudPlugin
                 syncDiagnostics = new { enabled = config.SyncEnabled, paired = config.PairingKey.Length == 64, endpoint = "https://equinoxjournal.pages.dev", status = syncStatus, pending = pendingSyncRecords, eligible = readySyncRecords, held = heldSyncRecords, historicalHeld = historicalHeldSyncRecords, unsupported = unsupportedSyncRecords, acknowledgedLocal = config.SentEvents.Count, sharedProfiles = new { status=rosterStatus, failed=rosterReadFailed, receivedAt=rosterReceivedAt, inventoryStatus=sharedInventoryStatus, inventoryError=sharedInventoryError }, lastSyncReceiptAt, lastSyncBatchSize, lastSyncBatchOldest, lastSyncBatchNewest, nextAttemptAt = nextSync, inFlight = syncTask is not null },
                 gardenPickerDetails=gardenPickerCaptures.ToArray(),
                 artisanHandoff=CaptureDiagnosticState("Artisan handoff",ArtisanHandoffSnapshot),
-                workshopMaterials=new {status=workshopStatus,quality=workshopWithdrawQuality,splitShopping=SplitShoppingReport(),notice=workshopPreparationNotice,preparation=workshopPreparation,
-                    queue=config.WorkshopQueues.Where(q=>q.Character==Player.ContentId).Select(q=>new {q.Name,q.Character,q.World,q.House,q.MaterialBufferPercent,q.AutoFrames,items=q.Items.ToArray(),q.Completed,q.ReadyToCollect,q.PendingDeposit,q.DepositInFlight,q.PendingCollection}).ToArray(),
-                    inactive=config.SavedWorkshopQueues.Where(q=>q.Character==Player.ContentId).Select(q=>new {q.Name,q.Character,q.World,q.House,items=q.Items.ToArray(),q.Completed,q.UpgradeBatches}).ToArray()},
+                workshopMaterials=new {status=workshopStatus,quality=workshopWithdrawQuality,splitShopping=SplitShoppingReport(),split=CaptureDiagnosticState("Split group",SplitRecoveryReport),sealOrders=CaptureDiagnosticState("Workshop seal orders",WorkshopSealReport),notice=workshopPreparationNotice,preparation=workshopPreparation,
+                    queue=config.WorkshopQueues.Where(q=>q.Character==Player.ContentId).Select(q=>new {q.Name,q.Character,q.World,q.House,q.MaterialBufferPercent,q.AutoFrames,items=q.Items.ToArray(),q.Completed,q.ReadyToCollect,q.PendingDeposit,q.DepositInFlight,q.PendingCollection,splitPause=SplitPauseReport(q)}).ToArray(),
+                    inactive=config.SavedWorkshopQueues.Where(q=>q.Character==Player.ContentId).Select(q=>new {q.Name,q.Character,q.World,q.House,items=q.Items.ToArray(),q.Completed,q.UpgradeBatches,splitPause=SplitPauseReport(q)}).ToArray()},
                 organizerStorage=CaptureDiagnosticState("organizer state",GearStorageDiagnostics),
                 retainerRetriever=new { artisanConnection=retrievalArtisanConnection,artisanReadStatus=retrievalArtisanNotice,artisanReadableLists=retrievalArtisan.Length,enabled=config.EnableRetriever,state=retrievalRun.State.ToString(),status=retrievalRun.Status,mode=retrievalMode.ToString(),multiplier=retrievalMultiplier,subtractBags=retrievalSubtract,items=retrievalItems,preview=retrievalPreview,stockStatus=retrievalStockNotice, organizer=new { running=organizeRunning,stage=organizeStage,status=organizeStatus,sourceIndex=organizeSourceIndex,sourceCount=organizeSources.Length,cachedRetainers=organizeOwnerOrder.Length-organizeSources.Length,liveRefreshes=organizerReplans.ToArray(),useAssignments=config.UseRetainerAssignments.Contains(Player.ContentId),assignments=config.RetainerAssignments.GetValueOrDefault(Player.ContentId),lastTransfer=organizerLastTransfer,transfers=organizeMoves.Length,transferIndex=organizeMoveIndex,carry=organizeCarry,menu=organizePort?.InventoryStatus },inventoryCapture=retainerCaptureStatus,recordedInventories=config.OrganizerInventories.Where(x=>x.Character==Player.ContentId).Select(x=>new {retainer=x.Retainer,at=x.At,slots=x.Slots.Length}).ToArray(),inventoryMenu=retrievalPort.InventoryStatus,gil=new {running=retainerGilRunning,stage=retainerGilStage,status=retainerGilStatus,button=retainerGilButton},selectedPlan=retrievalEditingPreset,navigation=retainerNavigation.ToArray() },
                 marketSellerDiagnostics=CaptureDiagnosticState("seller state",ReadSellerDiagnosticExport),

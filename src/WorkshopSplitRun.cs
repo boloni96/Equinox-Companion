@@ -24,6 +24,7 @@ public sealed partial class Plugin
         internal WorkshopMaterialFloor[] BeforeGather=[];
         internal Dictionary<uint,int> LoadLimits=[];
         internal WorkshopBatchCheckpoint? Deferred;
+        internal WorkshopSplitPause? Resuming;
         internal int AheadLoads;
         internal long AheadRemaining=long.MaxValue;
         internal bool Ahead,AwaitingPurchases;
@@ -97,6 +98,8 @@ public sealed partial class Plugin
         if(workshopSplit is not {} split)return;
         if(Reconnecting(split.Queue))CancelRoutineReconnect(split.Queue);
         if(workshopRejoin?.Guard.Queue==split.Queue)workshopRejoin=null;
+        try{RememberStoppedSplit(split);}
+        catch(Exception e){Log.Warning("Could not save the paused Big Split load · "+e.Message);}
         try{
             StopSplitGcVisit(split);
             if(split.Gathering)StopSplitGather();
@@ -112,12 +115,14 @@ public sealed partial class Plugin
 
     private void StartSavedSplit(WorkshopQueueSave q)
     {
-        BeginSplitGroup(q,true);
+        if(q.SplitPause is {} saved)BeginSplitGroup(q,saved.Automatic,!saved.Automatic,saved);
+        else BeginSplitGroup(q,true);
     }
 
-    private void BeginSplitGroup(WorkshopQueueSave q,bool automatic,bool gatherOnly=false)
+    private void BeginSplitGroup(WorkshopQueueSave q,bool automatic,bool gatherOnly=false,WorkshopSplitPause? resume=null)
     {
-        if(workshopSplit!=null || WorkshopUiBusy || q.BatchCheckpoint!=null || !ReferenceEquals(q,WorkshopSaved()) ||
+        if(workshopSplit!=null || WorkshopUiBusy || !ReferenceEquals(q.SplitPause,resume) ||
+            q.BatchCheckpoint!=null && resume?.Deferred!=true || !ReferenceEquals(q,WorkshopSaved()) ||
             !WorkshopQueueBook.CanSwitch(q) || ActiveSynthesis() || GatherBuddyLoaded() && AutoGatherEnabled() || VentureBusy)
             throw new InvalidOperationException("Finish the current task or resume your saved batch first.");
         if(!config.EnableWorkshop || !config.EnableRetriever || FrameCompany()==0)
@@ -127,9 +132,15 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Enable workshop, Organizer, both storage options and Artisan for automatic groups.");
         if(WorkshopResumeBlocker() is {} reason)throw new InvalidOperationException(reason);
         var run=new SplitWorkshopRun(q,FrameCompany(),Player.HomeWorld.RowId,automatic){StopAfter=automatic && splitPause};
+        if(resume!=null)RestoreStoppedSplit(run,resume);
         workshopSplit=run;
         try{PlanSplitStage(run,automatic||gatherOnly,gatherOnly);}
         catch{workshopSplit=null;throw;}
+        if(resume!=null && workshopSplit!=null){
+            run.Resuming=null;
+            q.SplitPause=null;
+            SaveConfiguration();
+        }
     }
 
     private void PlanSplitStage(SplitWorkshopRun run,bool allowGather,bool gatherOnly=false)
@@ -173,6 +184,11 @@ public sealed partial class Plugin
                 workshopStatus="Gathering · "+run.Group;
                 return;
             }
+        }
+        if(gatherOnly && run.Resuming!=null){
+            run.Waiting=run.Gathered=true;run.Ready=DateTimeOffset.UtcNow.AddSeconds(1);
+            workshopStatus="Gathering covered · returning to the workshop";
+            return;
         }
         if(gatherOnly){workshopSplit=null;workshopStatus="No gatherable materials missing for this load.";return;}
         var shortfall=plan.Missing.Where(e=>!q.AutoFrames || !WorkshopFrames.IsFrame(e.ItemId)).ToArray();
@@ -311,6 +327,7 @@ public sealed partial class Plugin
             }
             PlanSplitStage(run,!run.Gathered);
         }catch(Exception ex){
+            try{RememberStoppedSplit(run);}catch(Exception e){Log.Debug(e,"Could not save the split load");}
             if(run.Gc.Active)StopSplitGcVisit(run);
             if(run.Gathering)try{StopSplitGather();}catch(Exception cleanup){Log.Warning("Split gathering cleanup · "+cleanup.Message);}
             if(splitGatherStorage!=null)CancelSplitGatherStorage(ex.Message);

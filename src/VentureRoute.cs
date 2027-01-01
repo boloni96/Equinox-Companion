@@ -100,7 +100,8 @@ public sealed partial class Plugin
         public RetrieverPort? Port;
         public readonly HashSet<string> Done=[];
         public readonly HashSet<string> FundingHolds=[];
-        public bool RetriedAfterRestock;
+        public bool RetriedAfterRestock,FundingChecked,UsedReserve,AssigningFromReserve;
+        public bool CheckFunding=>SupplyForecast.RecheckAfterBell(UsedReserve,FundingHolds.Count>0,FundingChecked,RetriedAfterRestock);
         public VentureRetainer Row=null!;
         public VentureOrder Order=null!;
         public VenturePlan? Plan;
@@ -239,7 +240,7 @@ public sealed partial class Plugin
             if(task==null && row.Task==0)continue;
             if(row.Task==0 && task?.Block(row)!="")continue;
             if(automatic && row.Task==0 && task!=null && !canSupply &&
-                (data.Tokens<task.Cost || cfg.Enabled && (forecast.Unknown>0 || !forecast.CanSpend(cfg,task.Cost))))continue;
+                (data.Tokens<task.Cost || cfg.Enabled && (forecast.Unknown>0 || !forecast.CanAssign(cfg,task.Cost,true))))continue;
             if(row.Task>0 && row.Return<=0)continue;
             times.Add(row.Task==0?0:row.Return);
         }
@@ -910,7 +911,7 @@ public sealed partial class Plugin
             bool checkSupply=current.Id==target.Id && !run.Request.Joint && !run.Request.AtBell &&
                 (run.Request.Action==SupplyAction.Cleanup && run.SupplyAfterPost ||
                  run.Request.Action==SupplyAction.Normal && (run.Done.Count>0 || run.BellPrices.Count>0 || run.FundingHolds.Count>0) &&
-                 (!run.Supplied || run.PendingDelivery));
+                 (!run.Supplied || run.PendingDelivery || run.CheckFunding));
             var remaining=VentureBellPolicy.AfterBell(run.Stops.Count,run.RecheckGear);
             var next=VentureBellPolicy.NextCharacter(remaining,priority);
             if(checkSupply && priority==null && now-run.Started<TimeSpan.FromSeconds(15))
@@ -938,7 +939,7 @@ public sealed partial class Plugin
                     run.Visits.LeftBell(target.Id,run.BellCheckedAt>0?run.BellCheckedAt:now.ToUnixTimeSeconds(),
                         run.BellInterrupted || run.FundingHolds.Count>0 && (run.Request.Joint || priority==true));
                 run.FundingHolds.Clear();
-                run.RetriedAfterRestock=false;
+                run.RetriedAfterRestock=run.FundingChecked=run.UsedReserve=run.AssigningFromReserve=false;
                 run.BellCheckedAt=0;
                 run.BellInterrupted=false;
                 run.Retainer=0;

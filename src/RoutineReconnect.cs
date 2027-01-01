@@ -129,8 +129,17 @@ public sealed partial class Plugin
 
     private void RememberRoutineLogin(DateTimeOffset now)
     {
-        if(!Client.IsLoggedIn || !VoyagesPaired || RoutineLoginBusy() || Conditions[ConditionFlag.LoggingOut])
+        if(!VoyagesPaired || RoutineLoginBusy() || Conditions[ConditionFlag.LoggingOut])
         {routineConnection=null;return;}
+        if(!Client.IsLoggedIn)
+        {
+            // Some clients clear the login flag just before unloading the
+            // player. Preserve an existing pin briefly without refreshing it.
+            if(routineConnection is {} pin && (!AutomationReconnectPolicy.KeepPin(
+                pin.Cid,Player.ContentId,pin.Pairing==config.PairingKey,now-pin.Seen) || !SameRoutineOwner(pin)))
+                CancelRoutineReconnect(pin.Owner);
+            return;
+        }
         CheckReconnectMaterials(now);
         var owner=ReconnectOwner(out var kind);
         if(owner==null){routineConnection=null;return;}
@@ -207,6 +216,10 @@ public sealed partial class Plugin
             c.Step=ReconnectStep.Grace;
             if(!NativeEventButton(dialog,dialog->GetComponentButtonById(4)))return;
             c.Step=ReconnectStep.Login;
+            // Object IDs from the abandoned session cannot prove that a
+            // visible gathering point still owns an unfinished swing.
+            gatherHandoff.Observe(0,0,now,GatheringSignals.None,0,false);
+            gatherApproach.Clear();
             c.Network.Acknowledged(now);
             c.Expires=now.AddMinutes(5);
             if(c.Owner is VRun visit)SaveVentureProgress(visit,now);

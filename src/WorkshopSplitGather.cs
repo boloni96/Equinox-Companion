@@ -120,6 +120,8 @@ public sealed partial class Plugin
             if(AutoGatherEnabled())EnableAutoGather(false);
             if(AutoGatherEnabled())throw new InvalidOperationException("GatherBuddy has not confirmed its pause.");
             session.Run.DisableGenerated(SplitGatherManager(runtime));
+            if(workshopSplit?.Queue is {} q && q.SplitPause is {} pause && stoppedWorkshopLists.GetValueOrDefault(q)==session.Run)
+                ClearStoppedList(q,pause);
         }
         catch(Exception ex){
             PrintEquinox("Check GatherBuddy and its enabled lists. "+ex.GetBaseException().Message);

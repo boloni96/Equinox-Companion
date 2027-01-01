@@ -61,6 +61,7 @@ public sealed partial class Plugin
             }
             else {workshopQueueSpace=null;workshopSpaceIssue="";workshopSuggestedCount=0;}
             workshopPreparation=a.Plan;
+            workshopPreparationScope=new { q.Character,q.Name,group=parts.FirstOrDefault()?.WorkshopGroup,count=parts.Length,q.Completed,at=DateTimeOffset.UtcNow };
             workshopPreparedQualities=a.Qualities;
             if(maxProjects==int.MaxValue&&!currentPhaseOnly)workshopSeenStock=retrievalStock;
             workshopPreparationOutputs=a.Outputs;
@@ -189,7 +190,7 @@ public sealed partial class Plugin
         var status=workshopStatus.Length>85?workshopStatus[..82]+"…":workshopStatus;
         ImGui.TextUnformatted(status);if(ImGui.IsItemHovered())ImGui.SetTooltip(workshopStatus);
         var legacy=LegacyWorkshopBatch(q,total);
-        bool resume=workshopSplit==null && !WorkshopUiBusy && (q.BatchCheckpoint!=null ||
+        bool resume=workshopSplit==null && !WorkshopUiBusy && (q.SplitPause!=null || q.BatchCheckpoint!=null ||
             legacy!=null || WorkshopResumePolicy.CanRecoverAll(q));
         if(workshopSplit==null)DrawWorkshopRecovery(q,legacy);
         // Fixed controls stay outside the scrolling content and confirmation is rendered outside disabled scopes.
@@ -223,9 +224,9 @@ public sealed partial class Plugin
             }
             else if(WorkshopDeliveryBoundary.Split(q) && WorkshopQueueBook.CanSwitch(q) && total>q.Completed){
                 ImGui.BeginDisabled(WorkshopUiBusy || VentureBusy);
-                if(ImGui.Button("Run Big Split Batches",new Vector2(-1,0)))RetrievalTry(()=>StartSavedSplit(q));
+                if(ImGui.Button("Start / resume Big Split",new Vector2(-1,0)))RetrievalTry(()=>StartSavedSplit(q));
                 ImGui.EndDisabled();
-                WorkshopInfoHover("Choose batches to shop first. Missing purchases keep crafting on hold while GBR gathers ahead. GBR gathers one load at a time, then Artisan crafts inside the workshop.");
+                WorkshopInfoHover("Recheck bags, retainers and FC stock, including earlier loads. Gather remaining shortages, then craft and turn in inside your workshop. Missing purchases allow gathering ahead.");
             }
             else {
                 ImGui.BeginDisabled(WorkshopUiBusy||q.BatchCheckpoint!=null||legacy!=null||!config.EnableWorkshop||total<=q.Completed&&q.PendingDeposit==0);

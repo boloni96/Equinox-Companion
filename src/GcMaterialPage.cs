@@ -12,7 +12,11 @@ internal readonly record struct GcMaterialRow(int Index,uint Item,uint Price,uin
         if(Index is <0 or >=50 || Item!=quote.Item || Item==0 || quote.Price<=0 ||
             VentureMaterialPolicy.UnitSeals(Item)!=quote.Price)return "Unknown material or offer";
         if(Price!=quote.Price)return $"Row {Index+1} · price {Price}, expected {quote.Price}";
-        if(Required!=9 || rank<Required)return $"Row {Index+1} · requires rank {Required}, current {rank}, expected 9";
+        // High / Materials returned 8 on the live Coke, Peacock Ore and
+        // Scheelite rows. The shop field and the player's rank are separate.
+        // Accept only recognized row values and keep the officer minimum.
+        if(Required is not (8 or 9))return $"Row {Index+1} · unexpected shop rank field {Required}";
+        if(rank<9)return $"Row {Index+1} · requires Second Lieutenant (9), current {rank}";
         if(quote.Amount is <1 or >99 || stackLimit<=1 || stackLimit<quote.Amount)
             return $"Row {Index+1} · invalid quantity {quote.Amount} or stack limit {stackLimit}";
         // Some pages omit a false currency flag. Never infer stackability

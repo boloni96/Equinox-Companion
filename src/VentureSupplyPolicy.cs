@@ -15,6 +15,9 @@ public sealed record SupplySettings(bool Enabled=false, bool Buy=false, bool Del
     // Applies to ordinary restocks only. Existing saved settings keep their
     // permissions, seal floor and purchase limits when this field is absent.
     public bool BuyMaximum {get;init;}=true;
+    // Applies to enabled orders and approved Quick recovery helpers.
+    // Seals keep their separate floor, including during recovery.
+    public bool UseReserveForAssignments {get;init;}=true;
     public bool BuyMaterials {get;init;}
     public int MaterialHours {get;init;}=120;
     public int MaterialDailySeals {get;init;}=90000;
@@ -465,6 +468,20 @@ internal readonly record struct SupplyForecast(double Rate,int Tokens,int Active
         seals<s.KeepSeals+200?$"Need 200 spendable seals · {s.KeepSeals:N0} protected":"Venture target reached";
     public bool Recovery(SupplySettings s,bool prior)=>s.Enabled && s.Assist && Below(prior?s.Resume:s.Recover);
     public bool CanSpend(SupplySettings s,int cost)=>Tokens>=cost && (!s.Enabled || !Known || Tokens-cost>=For(s.Reserve));
+    internal bool CanAssign(SupplySettings s,int cost,bool eligible)=>
+        cost>0 && Tokens>=cost && (!s.Enabled || Unknown==0 && (CanSpend(s,cost) ||
+            eligible && s.Valid() && s.UseReserveForAssignments && Known));
+    internal bool UsesReserve(SupplySettings s,int cost)=>Known && CanAssign(s,cost,true) && !CanSpend(s,cost);
+    internal static bool RecheckAfterBell(bool usedReserve,bool held,bool alreadyChecked,bool retried)=>
+        (usedReserve || held) && !alreadyChecked && !retried;
+    internal static bool RepriceReturn(VentureOrder order,VentureRetainer row,long now)=>
+        row.Job>0 && row.Task!=0 && row.Return>0 && row.Return<=now && order.RecheckAfterReward(row.Level);
+    internal int DispatchSealShortfall(SupplySettings s,int seals)
+    {
+        if(!Known || !s.Enabled || !s.Buy || !s.Valid() || seals<0)return 0;
+        int units=s.UseReserveForAssignments?Math.Max(0,DispatchCost-Tokens):DispatchGap(s);
+        return units==0?0:Math.Max(0,checked(units*200+s.KeepSeals)-seals);
+    }
     public bool CanRetryDispatch(SupplySettings s,int cost)=>s.Enabled && s.Buy && s.Valid() && Known &&
         cost>0 && CanSpend(s,cost);
     public bool NeedsDeliveryForRestock(SupplySettings s,int seals,int today,bool recovering)
@@ -722,11 +739,22 @@ internal static class VentureSupplyPolicy
         }
         return gear;
     }
+    // A helper takes the place of an existing order. Charge only its
+    // additional cost against the budget left after all due orders.
+    internal static bool FundHelper(int savedCost,int quickCost,ref int extra)
+    {
+        if(savedCost<=0 || quickCost!=2 || extra<0)return false;
+        int add=Math.Max(0,quickCost-savedCost);
+        if(add>extra)return false;
+        extra-=add;
+        return true;
+    }
     internal static int HelperCount(SupplySettings cfg,SupplyForecast forecast,int candidates,
         QuickPerformance sample,int existing,int underway)
     {
         // Count temporary helpers already away across separate bell visits.
-        int available=(forecast.Tokens-forecast.For(cfg.Reserve))/2;
+        int floor=cfg.UseReserveForAssignments && cfg.Buy && cfg.Deliver && cfg.Valid()?0:forecast.For(cfg.Reserve);
+        int available=Math.Max(0,forecast.Tokens-floor)/2;
         int limit=Math.Min(available,Math.Min(candidates,cfg.Helpers-underway));
         if(!forecast.Known || !cfg.Enabled || !cfg.Assist || limit<=0)return 0;
         int running=existing+underway;

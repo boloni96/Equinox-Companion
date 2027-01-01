@@ -141,7 +141,7 @@ internal static class VentureSupplyTests
             legacy.Ledger["a"].Single().Bought==15,"unpaired totals stay in history and do not suppress the trial");
         Check(Helpers(default,1)==1 && Helpers(default,2)==0 &&
             VentureSupplyPolicy.HelperCount(cfg with{Helpers=1},forecast,8,default,2,0)==1 &&
-            VentureSupplyPolicy.HelperCount(cfg,forecast with{Tokens=17},8,default,2,0)==0 &&
+            VentureSupplyPolicy.HelperCount(cfg with{UseReserveForAssignments=false},forecast with{Tokens=17},8,default,2,0)==0 &&
             VentureSupplyPolicy.HelperCount(cfg,forecast with{Tokens=64},8,default,2,0)==0 &&
             VentureSupplyPolicy.HelperCount(cfg,forecast,1,default,2,0)==1,"trial limits, existing Quick work, reserve and severity");
 

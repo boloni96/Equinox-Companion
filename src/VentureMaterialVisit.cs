@@ -5,13 +5,19 @@ public sealed partial class Plugin
     private int MaterialSealsToday(string cid)=>VS.Ledger.GetValueOrDefault(cid)
         ?.Where(x=>x.At>=SupplyNow/86400*86400).Sum(x=>x.MaterialSeals)??0;
 
+    private bool VentureReturnChangesRate(string cid,VentureRoster roster)
+    {
+        long now=SupplyNow;
+        return roster.Rows.Any(row=>SupplyForecast.RepriceReturn(VOrder(VK(cid,row)),row,now));
+    }
+
     private bool HasMaterialBudget(VRun run,SupplySettings cfg)
     {
         string cid=run.Target.Id;
         if(!cfg.BuyMaterials || run.Request.Action is not (SupplyAction.Normal or SupplyAction.Cleanup) ||
             run.Request.Joint || run.Request.AtBell || !Player.IsLoaded || run.Owner!=Player.ContentId ||
             Player.HomeWorld.RowId!=Player.CurrentWorld.RowId || VS.Review.Contains(cid) ||
-            VSnapshot(cid) is not {} roster)return false;
+            VSnapshot(cid) is not {} roster || VentureReturnChangesRate(cid,roster))return false;
         var forecast=Forecast(cid,roster with{Tokens=VentureTokens()});
         return VentureMaterialPolicy.Covered(cfg,forecast,VS.Recovering.Contains(cid));
     }
@@ -137,6 +143,9 @@ public sealed partial class Plugin
         return v.Material==NextVentureMaterial(run,seals,v.UnavailableMaterials,sharedPlan:v.SharedPlan);
     }
 
+    private static string MaterialOrderLabel(VentureMaterialQuote quote)=>
+        quote.Order>0?$" · workshop batch {quote.Order}":quote.WorkshopKey.Length>0?" · workshop":" · personal stock";
+
     private void MaterialPurchased(VRun run,SupplyVisit v,DateTimeOffset now)
     {
         var quote=v.Material!;
@@ -149,7 +158,7 @@ public sealed partial class Plugin
         SupplyVerified(cid);
         SaveConfiguration();
         RecordWorkshopPurchase(quote,now);
-        VentureNote(run.Target.Name,$"Bought {quote.Amount:N0} × {quote.Name} · spent {paid:N0} seals",quote.Item,quote.Amount);
+        VentureNote(run.Target.Name,$"Bought {quote.Amount:N0} × {quote.Name} · spent {paid:N0} seals"+MaterialOrderLabel(quote),quote.Item,quote.Amount);
         run.Deadline=now.AddSeconds(300);
         ContinueMaterialVisit(run,v,now);
     }
@@ -158,7 +167,7 @@ public sealed partial class Plugin
     {
         var quote=v.Material!;
         v.UnavailableMaterials.Add(quote.Item);
-        v.MaterialIssue=$"Skipped {quote.Name} · {reason}";
+        v.MaterialIssue=$"Skipped {quote.Name}"+MaterialOrderLabel(quote)+" · "+reason;
         run.MaterialIssue=v.MaterialIssue;
         VentureNote(run.Target.Name,v.MaterialIssue);
         ContinueMaterialVisit(run,v,now);

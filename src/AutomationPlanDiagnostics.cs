@@ -70,7 +70,7 @@ public sealed partial class Plugin
         var people=(config.SharedRoster?.People??[]).SelectMany(p=>p.Characters).ToLookup(c=>c.ContentId);
         var queues=config.WorkshopQueues.Where(q=>(q.Character==Player.ContentId || people.Contains(q.Character.ToString())) &&
             (q.Items.Length>0 || q.PendingDeposit!=0 || q.PendingCollection!=0 || q.ReadyToCollect!=0)).ToArray();
-        report.Add(group,"Workshop run",new(new{workshopStatus,running=WorkshopInProgress,stage=workshopStage.ToString(),
+        report.Add(group,"Workshop run",new(new{workshopStatus,running=WorkshopInProgress || workshopSplit!=null,stage=workshopSplit is {} split?SplitProgress(split):workshopStage.ToString(),
             config.WorkshopDepositParts,config.WorkshopChestTab,queues=queues.Length,frameStage=frameRun?.Step.ToString(),
             framesReceived=frameRun?.Received.ToArray(),remainingExchanges=frameRun?.Costs.Count,protectedParts=frameRun?.Parked.Count},
             [workshopStatus,$"{queues.Length} recorded queues"+(frameRun==null?"":" · Frames · "+frameRun.Step)],[]));
@@ -85,6 +85,10 @@ public sealed partial class Plugin
                     q.ReadyToCollect!=0?"Collect · "+SearchItemName(q.ReadyToCollect):
                     next==null?"Queue complete":"Next project · "+next.Name;
                 var lines=new List<string>{$"{q.Completed}/{total} · {action} · automatic frames {(q.AutoFrames?"on":"off")}"};
+                if(workshopSplit is {} current && current.Queue==q)
+                    lines.Add("Big Split · "+SplitProgress(current)+(config.FleetGatherResumeCharacter==q.Character?" · gathering paused for another routine":""));
+                else if(q.SplitPause is {} paused)
+                    lines.Add($"Resume Big Split · {paused.Group} · {paused.Stage} · load {paused.Load}");
                 var checkpoint=q.BatchCheckpoint;
                 bool active=workshopCycle?.Queue==q;
                 var end=active?workshopCycle!.End:checkpoint?.End;
@@ -101,7 +105,7 @@ public sealed partial class Plugin
                             (company.Estimate?" estimate":"")+" · "+string.Join(", ",company.Need.Select(i=>SearchItemName(i))));
                 }
                 return new(new{q.World,q.Completed,total,q.AutoFrames,q.FrameBases,action,q.ReadyToCollect,q.PendingCollection,
-                    q.PendingDeposit,q.DepositInFlight,q.MaterialBufferPercent,batchEnd=end,stage,followUp,
+                    q.PendingDeposit,q.DepositInFlight,q.MaterialBufferPercent,q.SplitThroughGroup,q.SplitGcVisit,splitPause=SplitPauseReport(q),batchEnd=end,stage,followUp,
                     items=q.Items.ToArray(),upgradeBatches=q.UpgradeBatches.ToArray()},lines.ToArray(),[]);
             });
         }

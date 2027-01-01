@@ -68,6 +68,14 @@ internal static class GatherListStart
 
     internal static Dictionary<uint,uint> PrimaryOrders(object manager)=>Read(manager,"ActiveItems");
 
+    // A previous list may have been stopped on another character. An
+    // unverified list is never switched off by name after a plugin reload.
+    internal static bool PreviousOrdersRestored(object manager,string name,Dictionary<uint,uint> expected)=>
+        Same(PrimaryOrders(manager),expected) &&
+        !(GatherEstimateReader.Member(manager,"Lists") as IEnumerable??throw Unsupported()).Cast<object>()
+            .Any(x=>GatherEstimateReader.Member(x,"Enabled") is true &&
+                Equals(GatherEstimateReader.Member(x,"Name"),name));
+
     // A split can run for hours. A name alone never authorizes pausing GBR
     // or changing a list after a reload, a replacement, or a user edit.
     internal sealed class OwnedRun
@@ -79,6 +87,8 @@ internal static class GatherListStart
         private readonly Dictionary<uint,uint> primary,otherOrders,fallback,own;
         private readonly Dictionary<uint,bool> retainerSettings;
         internal bool Combined=>otherOrders.Count!=0;
+        internal string GeneratedName=>created==null?"":name;
+        internal Dictionary<uint,uint> PreviousOrders=>new(otherOrders);
 
         internal OwnedRun(object manager,object? created,string name,Dictionary<uint,uint> primary,
             Dictionary<uint,uint> otherOrders,Dictionary<uint,uint> fallback)

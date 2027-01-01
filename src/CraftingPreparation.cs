@@ -130,6 +130,8 @@ public sealed class WorkshopBatchCheckpoint
     public WorkshopMaterialFloor[] SplitDeposited {get;set;}=[];
     public bool SplitStopAfter {get;set;}
     public string SplitThroughGroup {get;set;}="";
+    public int SplitWaves {get;set;}
+    public int SplitAheadLoads {get;set;}
     public int SplitWaveLimit {get;set;}=int.MaxValue;
     public int SplitTurnLimit {get;set;}=int.MaxValue;
     public int Quality {get;set;}
@@ -174,6 +176,7 @@ public sealed class WorkshopBatchCheckpoint
 }
 public sealed class WorkshopQueueSave
 {
+    public WorkshopSplitPause? SplitPause {get;set;}
     public WorkshopBatchCheckpoint? BatchCheckpoint {get;set;}
     public string Name {get;set;}="Main";
     public bool QuickSynthesisAll {get;set;}
@@ -276,6 +279,7 @@ internal static class WorkshopPolicy
         if (queue.DepositInFlight != 0 || deposit && queue.PendingDeposit != 0)
             throw new InvalidOperationException("Review the previous deposit in Workshop options before resuming.");
         ReleaseDisabledDeposit(queue, deposit);
+        queue.SplitPause=null;
         queue.Completed++;
         if (queue.FrameBases > 0) queue.FrameBases--;
         else if (deposit) queue.PendingDeposit = queue.PendingCollection;
@@ -349,7 +353,7 @@ internal static class WorkshopPolicy
     }
     internal static void Clear(WorkshopQueueSave queue,uint world,string house)
     {
-        queue.BatchCheckpoint=null;
+        queue.BatchCheckpoint=null;queue.SplitPause=null;
         queue.FrameBases=0;queue.UpgradeBatches=[];queue.SplitThroughGroup="";queue.SplitGcVisit=false;
         queue.Items=[];queue.Completed=0;queue.PendingCollection=0;queue.ReadyToCollect=0;queue.CollectionBefore=0;queue.PendingDeposit=0;queue.DepositInFlight=0;
         queue.World=world;queue.House=house;

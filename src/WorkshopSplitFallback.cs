@@ -9,10 +9,22 @@ public sealed partial class Plugin
     {
         // Unrelated primary orders can also gain stock while this list is
         // enabled. Only exclusive workshop gains are eligible for entrusting.
+        var carry=run.LoadLimits;
+        var prior=run.BeforeGather;
         run.LoadLimits=request.Where(e=>e.Quantity>0 && (other?.GetValueOrDefault(e.ItemId)??0)==0)
             .ToDictionary(e=>e.ItemId,e=>e.Quantity);
         run.BeforeGather=WorkshopMaterialReturn.Snapshot(
             run.LoadLimits.Keys.Select(id=>new WorkshopMaterialFloor(id,0,0)).ToArray(),SplitGatherBags());
+        if(run.Resuming!=null && carry.Count>0)
+        {
+            var floors=run.BeforeGather.ToDictionary(f=>f.Item);
+            foreach(var floor in prior)
+            {
+                floors[floor.Item]=floor;
+                run.LoadLimits[floor.Item]=checked(run.LoadLimits.GetValueOrDefault(floor.Item)+carry[floor.Item]);
+            }
+            run.BeforeGather=floors.Values.ToArray();
+        }
     }
 
     // No project, Artisan list or turn-in is created for a gathering load.
@@ -83,6 +95,15 @@ public sealed partial class Plugin
         var next=WorkshopSplitFallbackPolicy.Next(selected,WorkshopReturnBags(),RetrievalBagTotals(),
             id=>OrganizerStackLimit(id),workshopBatchReserve,can,q.MaterialBufferPercent,read.Other,run.AheadRemaining,
             store.Total>0 && store.Known==store.Total?store.Slots:null);
+        if(run.Resuming is {} paused && run.LoadLimits.Count>0 && (next==null || !paused.Gathering))
+        {
+            // Previously collected goods can fill the last slot. Reclaim
+            // space inside the workshop before looking for another load.
+            run.Waiting=run.Gathered=run.Ahead=true;
+            run.Ready=DateTimeOffset.UtcNow.AddSeconds(1);
+            workshopStatus="Returning with the remaining gathered materials · "+run.Group;
+            return true;
+        }
         if(next==null)
         {
             bool pending=selected.Plan.Rows.Any(r=>r.IsRaw && !WorkshopFrames.IsFrame(r.ItemId) &&
@@ -95,14 +116,15 @@ public sealed partial class Plugin
         CaptureSplitGather(run,plan.Missing,read.Other);
         // Ignore the optional buffer for progress purposes. Retainer counts
         // may be partial and we must see new stock for every required target.
+        var fresh=plan.Missing.ToDictionary(m=>m.ItemId,m=>m.Quantity);
         foreach(var row in selected.Plan.Rows)
-            if(run.LoadLimits.TryGetValue(row.ItemId,out int count))
+            if(fresh.TryGetValue(row.ItemId,out int count) && run.LoadLimits.ContainsKey(row.ItemId))
                 run.ExpectedStock[row.ItemId]=checked(row.Available+
                     Math.Min(count,Math.Max(0,row.Missing-selected.MissingHq.GetValueOrDefault(row.ItemId))));
         run.AwaitingPurchases=false;
         run.Waiting=false;
         run.Ahead=true;
-        run.AheadLoads++;
+        if(run.AheadLoads==0 || run.Resuming is not {Ahead:true,Gathering:true})run.AheadLoads++;
         run.AheadRemaining=next.Remaining;
         StartSplitGather(plan,$"Workshop · gather ahead {run.AheadLoads} · {q.Name}",0);
         run.Gathering=run.Gathered=true;

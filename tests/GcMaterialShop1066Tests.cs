@@ -43,7 +43,7 @@ internal static class GcMaterialShop1066Tests
         }
         bool Reject(GcMaterialRow offer)=>offer.Reject(quote,11,999).Length>0;
         Check(Reject(row with{Price=201}) && Reject(row with{Item=21072}),"wrong price or Venture");
-        Check(Reject(row with{Required=8}) && row.Reject(quote,8,999)!="","rank mismatch");
+        Check(Reject(row with{Required=10}) && row.Reject(quote,8,999)!="","rank mismatch");
         Check(Reject(row with{Currency=GcRowFlag.Yes}) && Reject(row with{Currency=GcRowFlag.Unknown}),
             "no currency dialog or malformed flag");
         Check(Reject(row with{Stackable=GcRowFlag.No}) && Reject(row with{Index=50}) &&

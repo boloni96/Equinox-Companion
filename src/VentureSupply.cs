@@ -43,6 +43,13 @@ public sealed partial class Plugin
         int needed=Math.Max(0,cfg.KeepSeals+200-seals);
         var blocked=preview.FirstOrDefault(p=>p.Verified);
         string why=blocked!=null?SearchItemName(blocked.Id)+" · "+blocked.Block:"No eligible venture gear";
+        if(VSnapshot(cid) is {} current)
+        {
+            var forecast=Forecast(cid,current with{Tokens=VentureTokens()});
+            int missing=forecast.DispatchSealShortfall(cfg,seals);
+            if(missing>0)return $"{why} · need {missing:N0} more seals for all ready orders"+
+                (cfg.UseReserveForAssignments?"":" plus reserve");
+        }
         return needed>0?$"{why} · need {needed:N0} more seals for 1 Venture":why;
     }
 
@@ -214,26 +221,31 @@ public sealed partial class Plugin
         }
         if(!recover || !cfg.Buy || !cfg.Deliver || VS.Review.Contains(cid) || run.Request.Joint)return;
         var funds=SupplyFunds();
-        if(funds.Rank<6 || SupplyToday(cid)>=cfg.Daily || f.Tokens<=f.For(cfg.Reserve))return;
+        if(funds.Rank<6 || SupplyToday(cid)>=cfg.Daily || f.Tokens<2 || !cfg.UseReserveForAssignments && f.Tokens<=f.For(cfg.Reserve))return;
         if(f.Buy(cfg,funds.Balance,SupplyToday(cid))>0)return;
         long now=SupplyNow;
         var sample=VS.QuickSample(cid,now);
-        var candidates=new List<VentureRetainer>();
+        var candidates=new List<(VentureRetainer Row,int Cost)>();
         int existing=0,underway=0;
         foreach(var r in data.Rows)
         {
             var key=VK(cid,r);var order=VOrder(key);
             if(r.Task==VenturePolicy.Quick && r.Return>now && VS.Overrides.GetValueOrDefault(key)?.Timer==r.Return)
             {underway++;continue;}
-            if(r.Job==0 || r.Level<10 || NextVenture(key,r,order) is not {} regular || regular.Block(r)!="")continue;
+            if(!order.Enabled || r.Job==0 || r.Level<10 || NextVenture(key,r,order) is not {} regular || regular.Block(r)!="")continue;
             if(regular.Id==VenturePolicy.Quick){existing++;continue;}
             if(VS.Locked.Contains(key) || order.Mode is not (VentureMode.Plan or VentureMode.Repeat) ||
                 r.Task!=0 && (r.Return<=0 || r.Return>now) || VInfo(VenturePolicy.Quick)?.Block(r)!="")continue;
-            candidates.Add(r);
+            candidates.Add((r,regular.Cost));
         }
         int count=VentureSupplyPolicy.HelperCount(cfg,f,candidates.Count,sample,existing,underway);
-        foreach(var r in candidates.OrderByDescending(x=>VJobGroup(x.Job)==4).ThenByDescending(x=>x.Level).Take(count))
-            run.Helpers.Add(r.Id);
+        int extra=Math.Max(0,f.Tokens-f.DispatchCost);
+        foreach(var candidate in candidates.OrderByDescending(x=>VJobGroup(x.Row.Job)==4).ThenByDescending(x=>x.Row.Level))
+        {
+            if(run.Helpers.Count>=count)break;
+            if(VentureSupplyPolicy.FundHelper(candidate.Cost,2,ref extra))run.Helpers.Add(candidate.Row.Id);
+        }
+        count=run.Helpers.Count;
         if(candidates.Count==0)return;
         if(!sample.Trial && !sample.CoversCost)
             VentureNote(run.Target.Name,$"No extra helpers · {sample.Rated} rated Quick results · {sample.Value:N0} seals offered vs {400L*sample.Rated:N0} cost · {sample.Unrated} unrated");
@@ -249,14 +261,19 @@ public sealed partial class Plugin
             VS.Locked.Contains(run.Id) || !SupplyFor(run.Target.Id).Enabled || regular.Block(row)!="")return regular;
         if(run.Forecast is {} f && VentureTokens()>=f.For(SupplyFor(run.Target.Id).Resume))return regular;
         var quick=VInfo(VenturePolicy.Quick);
-        if(quick==null || quick.Block(row)!="")return regular;
+        if(quick==null || quick.Cost!=2 || VentureTokens()<quick.Cost || quick.Block(row)!="")return regular;
         run.Original=regular;
         return quick;
     }
     private string SupplyBlock(VRun run,int tokens,int cost,VentureRetainer? candidate=null)
     {
         var cfg=SupplyFor(run.Target.Id);
-        var reason=VenturePlanReport.SpendingBlock(tokens,cost,run.Forecast,cfg);
+        bool eligible=run.Request.Action==SupplyAction.Normal &&
+            (run.Stage==VStage.List && candidate!=null ? VOrder(VK(run.Target.Id,candidate)).Enabled :
+                run.Order.Enabled && (run.Original==null ||
+                    run.Helpers.Contains(run.Row.Id) && cfg.Assist && cfg.Buy && cfg.Deliver &&
+                    !VS.Locked.Contains(run.Id) && run.Task?.Id==VenturePolicy.Quick));
+        var reason=VenturePlanReport.SpendingBlock(tokens,cost,run.Forecast,cfg,eligible);
         if(candidate!=null && reason.Length>0 && cfg.Enabled && cfg.Buy && tokens>=0 &&
             run.Forecast is {Known:true} forecast && !(forecast with{Tokens=tokens}).CanSpend(cfg,cost))
             run.FundingHolds.Add(candidate.Id);
@@ -264,6 +281,12 @@ public sealed partial class Plugin
     }
     private void SupplyDispatch(VRun run,VentureInfo task,long timer,long now)
     {
+        if(run.AssigningFromReserve)
+        {
+            run.AssigningFromReserve=false;
+            run.UsedReserve=true;
+            VentureNote(run.Target.Name,run.Row.Name+(run.Original==null?" · sent":" · Quick helper sent")+" using the Venture reserve");
+        }
         SupplyLog(run.Target.Id,new(now,Spent:task.Cost));
         int minutes=(int)Math.Round((timer-now)/60d);
         if(minutes is 40 or 50 or 60 or 1080 && run.Original==null)

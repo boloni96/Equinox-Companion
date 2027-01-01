@@ -48,6 +48,19 @@ public sealed partial class Plugin
                 }
             }
             ImGui.EndDisabled();
+            if(q.SplitPause is {} pause && (q.BatchCheckpoint==null || pause.Deferred))
+            {
+                DrawPausedSplit(q,pause,true);
+                if(splitNotice.Length!=0)ImGui.TextWrapped(splitNotice);
+                return;
+            }
+            if(q.BatchCheckpoint is {} saved && (saved.SplitRun || saved.SplitPreparation))
+            {
+                DrawWorkshopRecovery(q,null);
+                if(workshopSplit!=null || workshopCycle!=null)ImGui.CloseCurrentPopup();
+                else ImGui.TextWrapped(workshopStatus);
+                return;
+            }
             if(splitProposal is {} plan){
                 ImGui.TextWrapped($"{plan.Items.Length} projects · {plan.Groups.Length} groups · one FC per upgrade group");
                 ImGui.BeginChild("group-plan",new Vector2(width,ImGui.GetTextLineHeightWithSpacing()*8),true);
@@ -121,11 +134,11 @@ public sealed partial class Plugin
                     ImGui.EndDisabled();
                 }
                 ImGui.Separator();
-                ActionButton(read.Purchases is {BlockingTypes:>0}?"Gather ahead while purchases are missing":"Run split batches with GBR + Artisan",()=>{
+                ActionButton(q.Completed>0?"Resume Big Split Batches":"Start / resume Big Split",()=>{
                     StartSavedSplit(q);
                     ImGui.CloseCurrentPopup();
                 });
-                WorkshopInfoHover("Gather one load and return inside your FC workshop to craft and store it. Teleport fees may apply. Turn in the prepared group and continue. Missing purchases keep crafting on hold. Gather eligible materials across the chosen groups and store each load while waiting.");
+                WorkshopInfoHover("Recheck live stock and gather only what remains. Return inside your FC workshop to craft and store it. Teleport fees may apply. Turn in the prepared group and continue. Missing purchases keep crafting on hold. Gather eligible materials across the chosen groups and store each load while waiting.");
                 ImGui.Separator();
                 if(q.Completed>0 && read.Window.Remaining.Length>0 && q.Items.SelectMany(e=>Enumerable.Repeat(e,e.Quantity))
                     .ElementAt(q.Completed-1).WorkshopGroup!=label)

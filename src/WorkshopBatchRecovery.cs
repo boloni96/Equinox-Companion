@@ -34,6 +34,8 @@ public sealed partial class Plugin
             saved.SplitPreparation=workshopSplit is {Preparing:true};
             if(workshopSplit is {} split){
                 saved.SplitStopAfter=split.StopAfter;
+                saved.SplitWaves=split.Waves;
+                saved.SplitAheadLoads=split.AheadLoads;
                 saved.SplitWaveLimit=split.WaveLimit;
                 saved.SplitTurnLimit=split.TurnLimit;
                 if(split.Preparing && cycle.Outputs.Length>0){
@@ -68,7 +70,7 @@ public sealed partial class Plugin
     // automatic list, never a historical list found by searching saved names.
     private (int Id,string Name)? LegacyWorkshopBatch(WorkshopQueueSave q,int total)
     {
-        if(config.WorkshopBatchTracked || q.BatchCheckpoint!=null || WorkshopUiBusy ||
+        if(config.WorkshopBatchTracked || q.BatchCheckpoint!=null || q.SplitPause!=null || WorkshopUiBusy ||
             q.Completed>=total || !WorkshopQueueBook.CanSwitch(q))return null;
         var now=DateTimeOffset.UtcNow;
         if(now>=workshopLegacyCheck)
@@ -84,6 +86,11 @@ public sealed partial class Plugin
     {
         var saved=q.BatchCheckpoint;
         if(workshopCycle!=null)return;
+        if(q.SplitPause is {} pause && (saved==null || pause.Deferred))
+        {
+            DrawPausedSplit(q,pause,false);
+            return;
+        }
         if(saved==null && legacy==null)
         {
             if(!WorkshopUiBusy && WorkshopResumePolicy.CanRecoverAll(q))
@@ -132,6 +139,13 @@ public sealed partial class Plugin
                     WorkshopBatchFollowUp.Withdraw=>"Store this batch and withdraw the next",
                     _=>"Continue automatic Artisan batches"
                 });
+            if(saved is {} split && (split.SplitRun || split.SplitPreparation) &&
+                split.Remaining.FirstOrDefault()?.WorkshopGroup is {Length:>0} group)
+            {
+                var load=split.SplitPreparation && split.SplitWaves>0?$" · load {split.SplitWaves}":"";
+                var limit=split.SplitStopAfter?" · pause after group":split.SplitThroughGroup.Length>0?" · through "+split.SplitThroughGroup:"";
+                ImGui.TextWrapped(group+load+limit);
+            }
             bool automatic=saved==null || saved.FollowUp==WorkshopBatchFollowUp.Artisan;
             if(ImGui.Button((saved is {SplitPreparation:true,SplitRun:false}?"Resume split load · ":
                 saved is {SplitRun:true}?"Resume Big Split · ":automatic?"Resume all batches · ":"Resume batch · ")+title))
@@ -155,7 +169,7 @@ public sealed partial class Plugin
             SameLineIfFits(ButtonWidth("Forget batch"));
             if(ImGui.SmallButton("Forget batch"))
             {
-                q.BatchCheckpoint=null;
+                q.BatchCheckpoint=null;q.SplitPause=null;
                 config.WorkshopBatchTracked=true;
                 SaveConfiguration();
                 workshopStatus="Resume cleared. Queue, receipts and Artisan lists kept.";
@@ -435,6 +449,7 @@ public sealed partial class Plugin
                     workshopWithdrawQuality=saved.Quality;
                     workshopBatchReserve=saved.Reserve;
                     workshopSplit=new(q,company,world,true){Deferred=saved,StopAfter=saved.SplitStopAfter,
+                        Waves=saved.SplitWaves,AheadLoads=saved.SplitAheadLoads,
                         Waiting=true,Ready=DateTimeOffset.UtcNow.AddSeconds(1)};
                     return;
                 }
@@ -461,6 +476,7 @@ public sealed partial class Plugin
         if((saved.SplitRun || saved.SplitPreparation) && followUp==WorkshopBatchFollowUp.Artisan){
             workshopSplit=new(q,company,world,saved.SplitRun){
                 Group=saved.Remaining.FirstOrDefault()?.WorkshopGroup??"",
+                Waves=saved.SplitWaves,AheadLoads=saved.SplitAheadLoads,
                 StopAfter=saved.SplitStopAfter,WaveLimit=saved.SplitWaveLimit,TurnLimit=saved.SplitTurnLimit,
                 Preparing=saved.SplitPreparation && !turnIn,Gathered=true,Coverage=cycle.FrameCoverage};
         }

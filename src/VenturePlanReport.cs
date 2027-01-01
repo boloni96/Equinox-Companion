@@ -31,12 +31,12 @@ internal static class VenturePlanReport
         return Held($"Spendable seals fall short by {gap-total} Ventures");
     }
 
-    internal static string SpendingBlock(int tokens,int cost,SupplyForecast? forecast,SupplySettings settings)
+    internal static string SpendingBlock(int tokens,int cost,SupplyForecast? forecast,SupplySettings settings,bool eligible=false)
     {
         var reason=VenturePolicy.Funds(tokens,cost);
         if(reason!="" || forecast is not {} f)return reason;
         if(settings.Enabled && f.Unknown>0)return "Check unavailable plans before spending";
-        return (f with{Tokens=tokens}).CanSpend(settings,cost)?"":"Holding emergency Venture reserve";
+        return (f with{Tokens=tokens}).CanAssign(settings,cost,eligible)?"":"Holding emergency Venture reserve";
     }
 
     // NextVenture and the bell supply policy provide the task. Never advance progress on export.
@@ -62,14 +62,21 @@ internal static class VenturePlanReport
         if(order.EffectiveMode(row.Level)==VentureMode.Level && atCap)return Result(stop,"Character level cap reached");
         if(task==null)return Result(stop,order.Mode switch{
             VentureMode.Repeat=>"No previous venture",VentureMode.Level=>"No eligible level-up venture",_=>"Verify task at bell"});
-        string block=task.Requirement!=""?task.Requirement:SpendingBlock(tokens,task.Cost,forecast,settings);
+        string block=task.Requirement!=""?task.Requirement:SpendingBlock(tokens,task.Cost,forecast,settings,order.Enabled);
         if(profile.State(now)==VentureState.Away && task.Requirement=="" &&
             funding!=null && funding.At==row.Return)
             return Result(prefix+funding.Action+(funding.Check==""?" → "+task.Name:" · assignment pending"),funding.Check,task);
+        if(task.Requirement=="" && forecast is {} ready && tokens>=task.Cost &&
+            ((ready with{Tokens=tokens}).UsesReserve(settings,task.Cost) ||
+             (ready with{Tokens=tokens}).UsesReserve(settings,ready.DispatchCost)) &&
+            (profile.State(now)==VentureState.Away || ready.DispatchCost<=tokens))
+            return Result(prefix+(collect?"Collect → ":"Send → ")+task.Name+(settings.Buy?" → check restock":""),
+                settings.Buy?"Use Venture reserve if needed, then check seals and eligible rewards":"Uses Venture reserve · automatic purchases off",task);
         if(profile.State(now)!=VentureState.Away && task.Requirement=="" && settings.Enabled && settings.Buy &&
             forecast is {} f && f.DispatchGap(settings)>0)
             return Result("Check seals and restock → "+task.Name,
-                $"Ready orders need {f.DispatchGap(settings)} more Ventures to keep the reserve",task);
+                settings.UseReserveForAssignments?$"Ready orders need {Math.Max(0,f.DispatchCost-tokens)} more Ventures even with the reserve":
+                    $"Ready orders need {f.DispatchGap(settings)} more Ventures to keep the reserve",task);
         if(block!="")return Result(stop+" · assignment on hold",block,task);
         return Result(prefix+(collect?"Collect → ":"Send → ")+task.Name,"",task);
     }

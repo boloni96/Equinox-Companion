@@ -564,6 +564,8 @@ public sealed partial class Plugin
                 }
                 ventureStatus=$"{run.Row.Name} · waiting for Assign · {task.Name} · cost {task.Cost}, have {balance}";
                 if(!VentureClick(&ask->AtkUnitBase,ask->AssignButton))return;
+                run.AssigningFromReserve=run.Forecast is {} budget &&
+                    (budget with{Tokens=balance}).UsesReserve(SupplyFor(run.Target.Id),task.Cost);
                 ventureStatus=run.Row.Name+" · checking the return timer for "+task.Name;
                 run.Go(VStage.Verify,now);break;
             case VStage.Verify:

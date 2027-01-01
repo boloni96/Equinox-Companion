@@ -51,7 +51,7 @@ public sealed partial class Plugin
         var offer=new GcMaterialRow(row,quote.Item,price,required,MaterialFlag(shop,267+row),MaterialFlag(shop,467+row));
         reason=offer.Reject(quote,rank,OrganizerStackLimit(quote.Item));
         if(reason.Length==0)return offer;
-        reason+=$" · flags {shop->AtkValues[267+row].Type}/{shop->AtkValues[467+row].Type}";
+        reason+=$" · shop rank field {required} · stackable {offer.Stackable}, currency {offer.Currency}";
         return null;
     }
 

@@ -69,7 +69,7 @@ public sealed partial class Plugin
             (!cleanup || !after || VentureRewardPolicy.AfterListing(p,run.CleanupApproved,run.BellPrices)) &&
             (p.Receipt==null || !run.SaleHolds.Contains(p.Receipt)));
         if(run.Request.Joint || run.Request.AtBell || mode is SupplyAction.Scan or SupplyAction.Prepare or SupplyAction.Post ||
-            (auto && !run.PendingDelivery && supplyRetry.GetValueOrDefault(cid)>now))return false;
+            (auto && !run.PendingDelivery && !(after && run.CheckFunding) && supplyRetry.GetValueOrDefault(cid)>now))return false;
         var cfg=SupplyFor(cid);
         if(auto && !cfg.Enabled)return false;
         bool Skip(string reason,bool empty=false)
@@ -90,9 +90,13 @@ public sealed partial class Plugin
         bool shop=mode==SupplyAction.Shop;
         bool low=f.NeedsRestock(cfg);
         bool tight=auto && (VentureRewardPolicy.LowSpace(VentureSpace()) || run.CleanupSpace);
+        // Read the returned retainer's real level before pricing a switch
+        // from an 18-hour exploration to an hourly Quick Exploration.
+        if(auto && !after && !tight && !run.PendingDelivery && roster!=null &&
+            VentureSpace()>=5 && (VentureReturnChangesRate(cid,roster) || f.UsesReserve(cfg,f.DispatchCost)))return false;
         // No approved gear, price check, exchange or officer dialog is
         // carried through an FC chest journey. Restart from live data.
-        if((cleanup || auto && (tight || run.PendingDelivery || after && workshopHelp!=null)) &&
+        if((cleanup || auto && !low && (tight || run.PendingDelivery || after && workshopHelp!=null)) &&
             BeginMaterialChestCheck(run,now))return true;
         int today=SupplyToday(cid);
         bool canBuy=f.Buy(cfg,balance,today)>0;
@@ -186,12 +190,16 @@ public sealed partial class Plugin
         }
         supplyEmpty.Remove(cid);
         if(auto && f.DispatchGap(cfg)>0)
-            VentureNote(run.Target.Name,$"Ready assignments cost {f.DispatchCost} Ventures · {f.Tokens} in bags · {f.For(cfg.Reserve)} protected · "+
+            VentureNote(run.Target.Name,$"Ready assignments cost {f.DispatchCost} Ventures · {f.Tokens} in bags · reserve target {f.For(cfg.Reserve)} · "+
                 (deliver?"checking Expert Delivery":"buying with existing seals"));
         if(auto && deliver && canBuy && !tight)
             VentureNote(run.Target.Name,$"Recovery · checking {approved.Length} verified venture rewards before restocking · {balance:N0} seals, {cfg.KeepSeals:N0} protected");
         run.Supplied=true;
-        if(after)run.SupplyAfterPost=false;
+        if(after)
+        {
+            run.SupplyAfterPost=false;
+            if(auto)run.FundingChecked=true;
+        }
         run.Visit=new(gc,after,deliver,f){Material=material,PreferMaterials=material!=null,Seals=balance,
             SharedPlan=material?.Plan??Guid.Empty,WorkshopKey=material?.WorkshopKey??""};
         if(deliver)run.Visit.Approved=approved;
@@ -246,7 +254,8 @@ public sealed partial class Plugin
                 if(!run.FundingHolds.Contains(row.Id) || row.Task!=0)continue;
                 var key=VK(cid,row);
                 var next=NextVenture(key,row,VOrder(key));
-                if(next==null || next.Block(row)!="" || !forecast.CanRetryDispatch(cfg,next.Cost))continue;
+                if(next==null || next.Block(row)!="" || !VOrder(key).Enabled || !cfg.Enabled || !cfg.Buy ||
+                    !cfg.Valid() || !forecast.Known || !forecast.CanAssign(cfg,next.Cost,true))continue;
                 run.Done.Remove(row.Id);
                 retry=true;
             }

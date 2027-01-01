@@ -52,17 +52,25 @@ public sealed partial class Plugin
         var f=DisplayForecast(cid,data);var s=SupplyFor(cid);
         bool recovering=f.Recovery(s,VS.Recovering.Contains(cid));
         int gap=s.Enabled?f.ReturnGap(s):0;
-        string mode=!f.Known?"":f.DispatchGap(s)>0?$"Need {f.DispatchGap(s)} more to dispatch":
-            gap>0?$"Need {gap} more on return":
+        bool flexible=s.Enabled && s.UseReserveForAssignments;
+        int readyGap=s.Enabled?f.DispatchGap(s):0;
+        int shortNow=flexible?Math.Max(0,f.DispatchCost-f.Tokens):readyGap;
+        int shortLater=flexible?Math.Max(0,f.NextReturn.Cost-f.Tokens):gap;
+        string mode=!f.Known || !s.Enabled?"":shortNow>0?$"Need {shortNow} more for ready orders":
+            readyGap>0?"Ready · reserve available":
+            gap>0?(shortLater>0?$"Need {shortLater} more on return":"Reserve on return"):
             f.Tokens<=f.For(s.Reserve)?"Reserve":recovering?"Recovery":f.Below(s.Restock)?"Restock":"Healthy";
         ImGui.TextColored(!f.Known?SupplyBlue:mode=="Reserve"?SupplyRed:recovering?SupplyOrange:
             f.NeedsRestock(s) || gap>0?SupplyYellow:SupplyGreen,$"{data.Tokens} Ventures · {f.Time}"+(mode==""?"":" · "+mode));
         if(ImGui.IsItemHovered())ImGui.SetTooltip($"Last recorded balance · {f.Active} enabled assignments · {f.Rate:0.##} Ventures/h\n"+
             "Normal work · mixed plans weighted over 24 hours. Verified timers take precedence.\n"+
-            $"Ready orders cost {f.DispatchCost} · protected {f.For(s.Reserve)}\n"+
+            $"Ready orders cost {f.DispatchCost} · reserve target {f.For(s.Reserve)}\n"+
+            (flexible?"Enabled orders and eligible Quick helpers may use the reserve.\n":"")+
+            (readyGap>0 && flexible?$"{readyGap} more to cover ready orders and restore the reserve\n":"")+
             (gap>0?$"Next return costs {f.NextReturn.Cost} · {gap} more needed to keep the reserve\n":"")+
-            $"Buy below {s.Restock}h or when ready orders need more · "+
-            (s.BuyMaximum?$"buy maximum · keep {s.KeepSeals:N0} seals\n":$"target {f.TargetTokens(s)} Ventures\n")+
+            (s.Enabled && s.Buy?$"Buy below {s.Restock}h or when ready orders need more · "+
+                (s.BuyMaximum?$"buy maximum · keep {s.KeepSeals:N0} seals\n":$"target {f.TargetTokens(s)} Ventures\n"):
+                "Automatic Venture purchases off\n")+
             $"Assist below {s.Recover}h · resume at {s.Resume}h ({f.For(s.Resume)})\n"+
             (s.Enabled?"Adaptive management enabled":"Estimate only · Adaptive management off"));
     }
@@ -101,7 +109,7 @@ public sealed partial class Plugin
         ImGui.TextWrapped("Seal reserve and per-purchase limits always apply. Materials have a separate daily cap.");
         SameLineIfFits(32);
         WorkshopInfoHint("Keep Company Seals sets the minimum balance. Each purchase is verified before the next one.");
-        ImGui.TextWrapped("Automatic recovery requires all four options and Sergeant Second Class.");
+        ImGui.TextWrapped("Temporary helpers require purchasing and Expert Delivery at Sergeant Second Class or higher.");
         SameLineIfFits(32);
         WorkshopInfoHint("Settings apply on this client. The bell shortcut stays at the bell.");
         next=next with{
@@ -109,7 +117,13 @@ public sealed partial class Plugin
             Restock=Input("Buy below (hours)",s.Restock,168),
             Recover=Input("Assist below (hours)",s.Recover,168),
             Resume=Input("Restore plans at (hours)",s.Resume,168),
-            Reserve=Input("Emergency reserve (hours)",s.Reserve,168),
+            Reserve=Input("Emergency reserve (hours)",s.Reserve,168)};
+        ImGui.BeginDisabled(!next.Enabled);
+        next=next with{UseReserveForAssignments=Toggle("Use reserve for assignments and Quick helpers",s.UseReserveForAssignments)};
+        ImGui.EndDisabled();
+        SameLineIfFits(32);
+        WorkshopInfoHint("Enabled assignments and eligible Quick Exploration helpers can spend the Ventures you have. Companion then tries to restock if purchases are enabled. Your Company Seal minimum and delivery protections still apply.");
+        next=next with{
             Helpers=Input("Maximum helpers",s.Helpers,10),
             KeepSeals=Input("Keep Company Seals",s.KeepSeals,100000),
             Batch=Input("Maximum per purchase",s.Batch,999),
@@ -180,7 +194,7 @@ public sealed partial class Plugin
     {
         ImGui.TextWrapped("Hourly estimate from saved assignments");
         SameLineIfFits(32);
-        WorkshopInfoHint("Recovery pauses plan progress only for temporary helpers. Other retainers follow their assignments down to the emergency reserve.");
+        WorkshopInfoHint("Temporary Quick Exploration pauses plan progress. Eligible rewards can earn seals for Ventures through Expert Delivery. Locks and helper limits still apply.");
         var currentId=CurrentSharedCharacter()?.Id;
         if(ImGui.TreeNode("Settings · all characters on this client"))
         {DrawSupplySettings(null);ImGui.TreePop();}
@@ -198,12 +212,12 @@ public sealed partial class Plugin
                 var s=SupplyFor(c.Id);
                 var owner=VS.Owners.GetValueOrDefault(c.Id);
                 int today=SupplyToday(c.Id);
-                if(f.DispatchGap(s)>0)
-                    ImGui.TextColored(SupplyOrange,$"Need {f.DispatchGap(s)} more Ventures · {f.DispatchCost} for ready orders · {f.For(s.Reserve)} protected");
+                if(s.Enabled && f.DispatchGap(s)>0)
+                    ImGui.TextWrapped(ReadyVentureFunding(f,s,owner));
                 else if(VenturePlanReport.PreviewReturn(f,s,owner,today,SupplyNow,VS.Review.Contains(c.Id),
                     supplyRetry.GetValueOrDefault(c.Id).ToUnixTimeSeconds()) is {} funding)
                     ImGui.TextWrapped($"On return · {funding.Action}"+(funding.Check==""?"":" · "+funding.Check));
-                if(owner!=null)
+                if(s.Enabled && s.Buy && owner!=null)
                 {
                     int total=f.PurchaseTotal(s,owner.Seals,today);
                     int first=f.Buy(s,owner.Seals,today);
@@ -221,18 +235,21 @@ public sealed partial class Plugin
                 ImGui.TextWrapped("Quick helper estimate · 7 days · "+
                     (sample.Trial?$"trial {sample.Rated}/8 rated":$"{sample.Rated} rated")+
                     $" · {sample.Value:N0} seals offered · {sample.Unrated} unrated");
-                MarketHelp("Based on verified officer offers and confirmed non-gear returns. Unpriced gear and old totals stay out of this estimate. Only confirmed deliveries earn seals.\nDuring the trial, aim for up to four Quick assignments below the assist threshold and two otherwise in Recovery. Locks, helper limits and the Venture reserve still apply.");
+                MarketHelp("Based on verified officer offers and confirmed non-gear returns. Unpriced gear and old totals stay out of this estimate. Only confirmed deliveries earn seals.\nDuring the trial, aim for up to four Quick assignments below the assist threshold and two otherwise in Recovery. Each character’s reserve setting applies. Locked assignments are never borrowed.");
                 if(f.Recovery(s,VS.Recovering.Contains(c.Id)))
                 {
                     int gap=Math.Max(0,f.For(s.Resume)-data.Tokens);
-                    ImGui.TextColored(SupplyOrange,$"Resume at {s.Resume}h · need {gap} more Ventures");
+                    ImGui.TextColored(SupplyOrange,$"End recovery at {s.Resume}h · need {gap} more Ventures");
                     if(!s.Buy || !s.Deliver)ImGui.TextWrapped("Helpers need both purchasing and delivery permissions.");
                     else if(owner?.Rank<6)ImGui.TextWrapped("This character needs Sergeant Second Class for delivery.");
-                    else if(f.Tokens<=f.For(s.Reserve))ImGui.TextWrapped("Collecting only · need seals or eligible gear to restart.");
+                    else if(f.Tokens<=f.For(s.Reserve))
+                        ImGui.TextWrapped(!s.UseReserveForAssignments || f.Tokens==0?
+                            "Collecting only · need seals or eligible gear to restart.":
+                            "Orders and eligible Quick helpers can spend the remaining Ventures.");
                     if(owner!=null)
                     {
                         var shortfall=Math.Max(0,gap*200+s.KeepSeals-owner.Seals);
-                        ImGui.TextWrapped($"Additional seals to restore saved plans · {shortfall:N0}");
+                        if(s.Buy)ImGui.TextWrapped($"Additional seals to end recovery · {shortfall:N0}");
                         if(c.Id==currentId && s.Enabled && s.Deliver && s.Buy && owner.Rank>=6 && !VS.Review.Contains(c.Id))
                         {
                             int first=Math.Max(0,s.KeepSeals+200-owner.Seals);
@@ -996,6 +1013,7 @@ public sealed partial class Plugin
                     "Up to 99 materials per exchange. Each receipt is checked before the next order. Manual purchases reduce demand from your bags. Only Companion purchases count toward its daily limit. "+
                     "Stale FC tabs are rechecked at a company chest before shopping. Travel fees may apply. Purchases require verified stock, space, rank and budget.\n":"")+
                 (cfg.Enabled && cfg.Buy?$"Restock below {cfg.Restock}h or when dispatch would use the reserve. "+
+                    (cfg.UseReserveForAssignments?"Assignments and eligible Quick helpers may use the reserve first. ":"")+
                     (cfg.BuyMaterials?"Once covered, keep blocked gear if no material purchase is possible. ":
                      cfg.BuyMaximum?"Buy the maximum available. ":$"Aim for {cfg.Target}h or enough for ready orders plus the reserve. A blocked hand-in can buy more to make room. ")+
                     $"Keep at least {cfg.KeepSeals:N0} seals and respect batch and daily limits.":"Venture purchases are disabled."));

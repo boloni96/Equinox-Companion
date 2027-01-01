@@ -3,6 +3,41 @@ namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
     private readonly object standaloneEventReconnect=new();
+    private sealed record FollowReconnect(long Started,string Name,uint World);
+    private FollowReconnect? followReconnect;
+
+    // A live /follow has a specific leader. Merely enabling a helper,
+    // waiting for a party invite, or observing a leader is not active work.
+    private FollowReconnect? ActiveFollowReconnect()
+    {
+        var settings=config.FollowThem;
+        var pin=followReconnect;
+        if(!AutomationReconnectPolicy.Following(config.EnableFollowThem && followSession.Armed,
+            nativeFollowRequested && followSession.MovementRequested,HelperPaused || followFault ||
+            followStopPending || followStopUnconfirmed || followManualInputSeen,
+            HelperTravelBusy || purchasePending!=null || helperExchangePending!=null || helperDutyPending!=0,
+            followArmedAt,pin?.Started??followArmedAt,settings.TargetName,pin?.Name??settings.TargetName,
+            settings.HomeWorld,pin?.World??settings.HomeWorld))
+        {followReconnect=null;return null;}
+        return followReconnect??=new(followArmedAt,settings.TargetName,settings.HomeWorld);
+    }
+
+    private void ResumeActiveFollow(FollowReconnect pin,DateTimeOffset now)
+    {
+        if(followLogin!=Player.ContentId || !ReferenceEquals(ActiveFollowReconnect(),pin))
+            throw new InvalidOperationException("Follower or leader changed.");
+        // No cached interaction, offer or teleport belongs to a new login.
+        ClearHelperActions();
+        followArmedAt=now.ToUnixTimeMilliseconds();
+        relayGeneration++;
+        followReconnect=null;
+        followSession.Pause();
+        nativeFollowRequested=false;
+        followReady.Reset();followFlight.Reset();followStuck.Reset();followRecovery.Reset();
+        lastLeaderSeen=default;lastLeaderEntity="";mountAttempts=0;
+        followRetryAt=now.AddSeconds(1);
+        followStatus="Reconnected · looking for "+pin.Name+" nearby";
+    }
 
     // Cross-DC transfers own the lobby, including their final login. A normal
     // world visit begins in game and can be interrupted before reaching it.
@@ -30,7 +65,8 @@ public sealed partial class Plugin
         if(independentQuestId!=0)return independentQuestRun;
         if(keyboundBuying)return keyboundBuyerRun;
         if(KeyboundReconnectActive)return keyboundTypingRun;
-        if(followSession.Armed || helperPermission.Active || questRecorderActive)return null;
+        if(followSession.Armed)return ActiveFollowReconnect();
+        if(helperPermission.Active || questRecorderActive)return null;
         if(bringTrip!=null)return bringTrip;
         if(shoppingTravel!=null)return shoppingTravel;
         if(goSeeHomeTrip!=null)return goSeeHomeTrip;
@@ -49,6 +85,7 @@ public sealed partial class Plugin
     private void StopDisconnectedTravel(object owner,string reason)
     {
         if(!ReferenceEquals(owner,TravelReconnectOwner()))return;
+        if(owner is FollowReconnect){followReconnect=null;StopFollowThem(reason);return;}
         if(houseEntryRun!=null)StopHouseEntries(reason);
         else if(gardenTendRoute!=null)StopTendAdventure(reason);
         else if(gardenHouseHarvest!=null || gardenHousePlant!=null || gardenAutoPlantPlan!=null || gardenCareRun?.Running==true)
@@ -78,6 +115,7 @@ public sealed partial class Plugin
     private void ResumeDisconnectedTravel(object owner,DateTimeOffset now)
     {
         if(!ReferenceEquals(owner,TravelReconnectOwner()))throw new InvalidOperationException("Travel or Adventure changed while offline.");
+        if(owner is FollowReconnect follower){ResumeActiveFollow(follower,now);return;}
         var cid=Player.ContentId;
         if(houseEntryRun is {} houses && houses.Actor!=cid && houses.Phase!=HouseEntryPhase.Login ||
             nativeWorldTrip is {} world && world.Character!=cid ||

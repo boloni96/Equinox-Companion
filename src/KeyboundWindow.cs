@@ -14,7 +14,6 @@ public sealed partial class Plugin
         if(!config.KeyboundGoalDefaultsApplied){config.KeyboundUseJournalWishlist=true;config.KeyboundGoalDefaultsApplied=true;SaveConfiguration();}
         config.KeyboundRunInBackground=true;
         keyboundWindow=new KeyboundToolWindow(this);windows.AddWindow(keyboundWindow);
-        Framework.Update+=UpdateKeyboundBuying;
         eventCommandRegistered=Commands.AddHandler("/eqevents",new CommandInfo((_,_)=>OpenQuestEvents()){HelpMessage="Open active and upcoming events."});
         keyboundCommandRegistered=Commands.AddHandler("/eqkeybound",new CommandInfo((_,_)=>OpenKeybound()){HelpMessage="Open the optional Keybound Brawler typing tool."});
     }

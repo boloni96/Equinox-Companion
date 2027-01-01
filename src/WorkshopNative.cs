@@ -233,6 +233,10 @@ public sealed partial class Plugin
                 if(RetrievalHeld(q.PendingCollection)>=q.CollectionBefore+1){
                     var collected=q.PendingCollection;
                     var deposit = WorkshopPolicy.Collect(q,config.WorkshopDepositParts);
+                    // Pin the verified receipt immediately. A disconnect before
+                    // the next heartbeat must not restore a stale count.
+                    if(workshopLogin is {} login && ReferenceEquals(login.Queue,q))
+                        workshopLogin=new(q,login.World,login.Company);
                     if(workshopCycle is {Stage:BatchStage.TurnIn} active)
                         WorkshopBatchPolicy.FrameProjectCollected(active.FrameCoverage,collected);
                     if(workshopCycle is {Stage:BatchStage.TurnIn})RememberWorkshopBatch();

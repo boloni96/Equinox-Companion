@@ -11,7 +11,7 @@ public sealed partial class Plugin
         if(workshopHelp is not {} plan || !CanShareWorkshopHelp() || workshopHelpMessage.Length>0 ||
             supplyRetry.GetValueOrDefault(cid)>now || ventureRetry.GetValueOrDefault(cid)>now ||
             VS.Review.Contains(cid) || VS.VentureQuestNeeded.Contains(cid) || VS.BellResults.ContainsKey(cid) ||
-            VSnapshot(cid) is not {} data || data.Free<5 ||
+            VSnapshot(cid) is not {} data || data.Free<5 || VentureReturnChangesRate(cid,data) ||
             config.SharedRoster?.People.FirstOrDefault(p=>p.Id==plan.Person) is not {} person ||
             person.Characters.FirstOrDefault(c=>c.Id==cid) is not {} actor ||
             !ulong.TryParse(actor.ContentId,out var buyer) ||
@@ -68,6 +68,6 @@ public sealed partial class Plugin
         run.Visit.To(SupplyPhase.Reach,now);
         run.Go(VStage.Supplies,now,300);
         ventureStatus=run.Target.Name+" · shopping for shared workshop materials";
-        VentureNote(run.Target.Name,$"Shared workshop · checking {quote.Amount:N0} × {quote.Name} at the quartermaster");
+        VentureNote(run.Target.Name,$"Shared workshop · checking {quote.Amount:N0} × {quote.Name} at the quartermaster"+MaterialOrderLabel(quote));
     }
 }

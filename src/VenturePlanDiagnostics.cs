@@ -2,6 +2,30 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
+    // Separate the actual cost of ready assignments from the amount
+    // needed to refill the reserve after dispatch.
+    private static string ReadyVentureFunding(SupplyForecast f,SupplySettings settings,SupplyOwner? owner)
+    {
+        int reserve=f.For(settings.Reserve);
+        int replenish=f.DispatchGap(settings);
+        int shortage=Math.Max(0,f.DispatchCost-f.Tokens);
+        string result=$"Ready orders cost {f.DispatchCost} Ventures";
+        if(!settings.UseReserveForAssignments)
+            result+=$" · {reserve} protected · need {replenish} more";
+        else
+        {
+            result+=shortage>0?$" · short {shortage} for dispatch":$" · {f.Tokens-f.DispatchCost} left after dispatch";
+            result+=shortage>0?$" · {replenish} more for orders and reserve":$" · {replenish} to restore the reserve";
+        }
+        if(!settings.Buy)return result+" · purchases off";
+        if(owner is {Company:>0,Rank:>0,Max:>0,Seals:>=0} && owner.Seals<=owner.Max)
+        {
+            long missing=Math.Max(0L,200L*replenish+settings.KeepSeals-owner.Seals);
+            if(missing>0)result+=$" · {missing:N0} more seals to cover orders and reserve";
+        }
+        return result;
+    }
+
     private IEnumerable<object?> CaptureVenturePlans(AutomationReport report,DateTimeOffset now)
     {
         var run=ventureRun;
@@ -43,6 +67,7 @@ public sealed partial class Plugin
         var owner=VS.Owners.GetValueOrDefault(cid);
         var forecast=roster!=null?Forecast(cid,roster):(SupplyForecast?)null;
         bool recovering=VS.Recovering.Contains(cid);
+        bool useReserve=settings.Enabled && settings.UseReserveForAssignments;
         var today=SupplyToday(cid);
         var review=VS.ReviewMessage(cid);
         bool unlock=VS.VentureQuestNeeded.Contains(cid);
@@ -65,12 +90,15 @@ public sealed partial class Plugin
             if(roster.Hired>roster.Rows.Length)checks.Add($"{roster.Hired-roster.Rows.Length} hired but unavailable at the last bell scan");
         }
         if(forecast is {} f && settings.Enabled){
-            lines.Add($"Supply · {f.Time} · reserve {f.For(settings.Reserve)} · recovery {(f.Recovery(settings,recovering)?"needed":"off")} · resume at {f.For(settings.Resume)}");
+            string scope=useReserve?"available to orders and eligible Quick helpers":"protected";
+            lines.Add($"Supply · {f.Time} · reserve {f.For(settings.Reserve)} {scope} · recovery {(f.Recovery(settings,recovering)?"needed":"off")} · resume at {f.For(settings.Resume)}");
+            if(f.DispatchGap(settings)>0)lines.Add(ReadyVentureFunding(f,settings,owner));
             if(owner!=null)
             {
                 int total=f.PurchaseTotal(settings,owner.Seals,today);
                 lines.Add($"GC seals {owner.Seals:N0} · keep {settings.KeepSeals:N0} · purchases today {today}/{settings.Daily} · "+
-                    $"manual Venture restock capacity {total} · first batch {f.Buy(settings,owner.Seals,today)} · {owner.Seals-200*total:N0} seals left");
+                    (settings.Buy?$"manual Venture restock capacity {total} · first batch {f.Buy(settings,owner.Seals,today)} · {owner.Seals-200*total:N0} seals left":
+                        "Venture purchases off"));
             }
             if(settings.ListRewards)lines.Add($"Venture sales · above {settings.SaleLimit:N0} gil · fewer than 5 bag slots or below {settings.Restock}h · Seller rules");
             if(settings.KeepAppearances)lines.Add("First copies reserved · "+(settings.StoreRewards?
@@ -100,7 +128,8 @@ public sealed partial class Plugin
             bool helper=run?.Helpers.Contains(row.Id)==true;
             bool done=run?.Done.Contains(row.Id)==true;
             var expected=selected?run!.Task:task;
-            if(!selected && helper && task!=null && task.Id!=VenturePolicy.Quick && !VS.Locked.Contains(key) &&
+            if(!selected && helper && order.Enabled && settings.Assist && settings.Deliver && settings.Buy &&
+                owner?.Rank>=6 && task!=null && task.Id!=VenturePolicy.Quick && !VS.Locked.Contains(key) &&
                 settings.Enabled && task.Block(row)=="" && run?.Forecast is {} active && roster!=null &&
                 roster.Tokens<active.For(settings.Resume) && VInfo(VenturePolicy.Quick) is {} quick && quick.Block(row)=="")expected=quick;
             VenturePlanReport.TaskInfo? Info(VentureInfo? t)=>t==null?null:
@@ -116,7 +145,9 @@ public sealed partial class Plugin
             if(order.Enabled){
                 lines.Add($"{row.Name} · {job} · {when} · {saved} → {action}{cost}{temporary}");
                 if(prediction.Check!="" && !done && !unlock)checks.Add(row.Name+" · "+prediction.Check);
-                if(!done && prediction.Check=="" && (state is VentureState.Idle or VentureState.Complete))
+                bool reserveNotice=prediction.Check.StartsWith("Use Venture reserve",StringComparison.Ordinal) ||
+                    prediction.Check.StartsWith("Uses Venture reserve",StringComparison.Ordinal);
+                if(!done && (prediction.Check=="" || reserveNotice) && (state is VentureState.Idle or VentureState.Complete))
                     dueCost+=prediction.Assignment?.Cost??0;
             }
             var prior=VS.Overrides.GetValueOrDefault(key);
@@ -126,12 +157,14 @@ public sealed partial class Plugin
                 steps=plan?.Steps.Select(s=>new{s.Id,name=VInfo(s.Id)?.Name,s.Runs}).ToArray(),
                 lastAssignment=progress?.Last,lastAssignmentReturn=progress?.Timer,regular=Info(task),prediction,
                 selected,helper,done,activeAction=action,helperLocked=VS.Locked.Contains(key),
+                reserveAllowed=useReserve && order.Enabled && order.Mode!=VentureMode.Collect &&
+                    prediction.Assignment is {Cost:>0,Requirement:""},
                 recoveryAssignmentInFlight=prior!=null && row.Task==VenturePolicy.Quick && row.Return==prior.Timer,
                 classToPrepare=VS.Prepare.GetValueOrDefault(key),ownerLevelCap=VentureSupplyPolicy.Cap(owner,row.Job),
                 verifyAfter=ventureVerifyRetry.GetValueOrDefault(key)>now?(DateTimeOffset?)ventureVerifyRetry[key]:null});
         }
-        if(roster!=null && dueCost>0 && dueCost>roster.Tokens-(settings.Enabled?forecast?.For(settings.Reserve)??0:0))
-            checks.Add($"Due assignments cost {dueCost} Ventures together. Recheck balance and reserve at the bell.");
+        if(roster!=null && dueCost>0 && dueCost>roster.Tokens-(settings.Enabled && !useReserve?forecast?.For(settings.Reserve)??0:0))
+            checks.Add($"Due assignments cost {dueCost} Ventures together. Recheck funds at the bell.");
         if(profiles.Count>0 && !profiles.Any(p=>VOrder(VK(cid,p.Row)).Enabled))lines.Add($"{profiles.Count} known · all assignments off");
         return new(new{person,c.Account,c.Name,c.World,seen=roster?.Seen,tokens=roster?.Tokens,free=roster?.Free,
             hired=roster?.Hired,bell=bell.ToString(),questNeeded=unlock,review,rows,dueCost,
@@ -140,6 +173,9 @@ public sealed partial class Plugin
             supply=new{settings,custom=VS.Custom.ContainsKey(cid),seals=owner?.Seals,companyRank=owner?.Rank,boughtToday=today,
                 recovering,recoveryProjected=forecast?.Recovery(settings,recovering),hours=forecast is {Known:true} known?known.Hours:(double?)null,
                 unknown=forecast?.Unknown,rate=forecast?.Rate,reserve=forecast?.For(settings.Reserve),resume=forecast?.For(settings.Resume),
+                dispatchCost=forecast?.DispatchCost,
+                shortForDispatch=forecast is {Known:true} ready?Math.Max(0,ready.DispatchCost-ready.Tokens):(int?)null,
+                ordersAndReserveGap=settings.Enabled?forecast?.DispatchGap(settings):null,
                 nextReturnFunding=funding,
                 affordableBatch=owner==null?null:forecast?.Buy(settings,owner.Seals,today),
                 affordableTotal=owner==null?null:forecast?.PurchaseTotal(settings,owner.Seals,today),

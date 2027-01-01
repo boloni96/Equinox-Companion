@@ -24,6 +24,12 @@ internal static class AutomationReconnectPolicy
         return ReconnectKind.None;
     }
 
+    internal static bool KeepPin(ulong cid,ulong loaded,bool pairing,TimeSpan elapsed)=>
+        pairing && cid!=0 && cid==loaded && elapsed>=TimeSpan.Zero && elapsed<TimeSpan.FromSeconds(8);
+    internal static bool Following(bool active,bool moving,bool paused,bool busy,long generation,long original,
+        string name,string expected,uint world,uint home)=>
+        active && moving && !paused && !busy && generation>0 && generation==original &&
+        world!=0 && world==home && !string.IsNullOrWhiteSpace(expected) && name==expected;
     internal static bool Grace(bool loaded,bool intentional,TimeSpan sinceSeen)=>
         !loaded && !intentional && sinceSeen>=TimeSpan.Zero && sinceSeen<TimeSpan.FromSeconds(8);
     internal static bool ValidTarget(ulong cid,uint home,ulong expected,uint world)=>
