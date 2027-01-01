@@ -96,7 +96,9 @@ public sealed partial class Plugin
             VentureSpace()>=5 && (VentureReturnChangesRate(cid,roster) || f.UsesReserve(cfg,f.DispatchCost)))return false;
         // No approved gear, price check, exchange or officer dialog is
         // carried through an FC chest journey. Restart from live data.
-        if((cleanup || auto && !low && (tight || run.PendingDelivery || after && workshopHelp!=null)) &&
+        bool materialTrip=auto && !low && (tight || run.PendingDelivery || after && workshopHelp!=null) &&
+            CanAddMaterialTrip(run);
+        if((cleanup || materialTrip) &&
             BeginMaterialChestCheck(run,now))return true;
         int today=SupplyToday(cid);
         bool canBuy=f.Buy(cfg,balance,today)>0;
@@ -110,7 +112,7 @@ public sealed partial class Plugin
         {
             // The bell may have brought back some of the shortage. Quote
             // after the last reward, never before the first collection.
-            if(!after || gc==0 || balance>max || VentureSpace()<5 || !cfg.WorkshopMaterials ||
+            if(!after || !materialTrip || gc==0 || balance>max || VentureSpace()<5 || !cfg.WorkshopMaterials ||
                 workshopHelp is not {Id:var id} || id==Guid.Empty ||
                 NextVentureMaterial(run,balance,[],false,id) is not {} shared)return false;
             StartWorkshopShop(run,now,gc,balance,shared);
@@ -445,7 +447,7 @@ public sealed partial class Plugin
                 v.Forecast=v.Forecast with{Tokens=tokens};
                 int today=SupplyToday(cid);
                 int batch=v.Forecast.RestockBatch(cfg,funds.Balance,today);
-                if(batch==0 && PlanVentureMaterial(run,v,funds.Balance))
+                if(batch==0 && CanAddMaterialTrip(run) && PlanVentureMaterial(run,v,funds.Balance))
                 {
                     v.SwitchOfficer(false,now);return;
                 }
@@ -729,7 +731,7 @@ public sealed partial class Plugin
                 // Recheck between verified receipts at the same counter. Never
                 // switch the type of purchase while a dialog is outstanding.
                 if(!VentureInventorySettled())return;
-                if(PlanVentureMaterial(run,v,seals)){v.To(SupplyPhase.Shop,now);return;}
+                if(CanAddMaterialTrip(run) && PlanVentureMaterial(run,v,seals)){v.To(SupplyPhase.Shop,now);return;}
                 v.To(SupplyPhase.Exit,now);return;
             }
         }

@@ -2,6 +2,35 @@ namespace EquinoxCompanion;
 
 public sealed partial class Plugin
 {
+    // Sample once for the entire roster, including other characters on the
+    // same client. An idle purchase monitor can still receive helper stock.
+    private bool CanShopAhead()=>VentureRecoveryPolicy.CanShopAhead(
+        workshopSplit is {AwaitingPurchases:false} || workshopCycle!=null || workshopRejoin!=null,
+        workshopGatherOwner!=null || gcGatherRun!=null || gatherStorageTrip!=null ||
+            config.FleetGatherResumeCharacter!=0 || gatherHandoff.Holding,
+        artisanPause!=null || gcCraftRun!=null,
+        ()=>GatherBuddyLoaded() && AutoGatherEnabled(),
+        ()=>ActiveSynthesis() || ArtisanInstalled() && ReadArtisan().Task!=ArtisanTask.None);
+
+    private bool CanAddMaterialTrip(VRun run)=>
+        run.Request.Action!=SupplyAction.Normal || IsWorkshopGcTrip(run) || CanShopAhead();
+
+    private bool DeferQueuedShopping(VRun run,DateTimeOffset now)
+    {
+        if(run.Stage!=VStage.Prepare || run.Returning || run.MaterialStops.Count==0 ||
+            !run.MaterialStops.ContainsKey(run.Target.Id) || !Player.IsLoaded || run.Owner!=Player.ContentId ||
+            CanAddMaterialTrip(run))return false;
+        int removed=VentureRecoveryPolicy.DeferShopStops(run.Stops,run.MaterialStops,
+            cid=>VentureDue(cid,now,false,false,run.Verify.ContainsKey(cid),includeMaterials:false));
+        if(removed==0)return false;
+        run.Count-=removed;
+        run.Returning=run.Stops.Count==0;
+        bool home=run.Returning && CurrentSharedCharacter()?.Id==run.Origin.Id;
+        SaveVentureProgress(run,now,finished:home);
+        if(home)StopVentures("Workshop shopping deferred during gathering or crafting");
+        return home;
+    }
+
     // Only a published, still-short queue can wake an otherwise idle character.
     // Use the existing cached snapshot for scheduling. Never hit disk per
     // candidate or use a different Journal person's stock or seal balance.

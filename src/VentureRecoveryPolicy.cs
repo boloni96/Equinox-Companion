@@ -20,6 +20,30 @@ internal static class VentureRecoveryPolicy
     internal static TimeSpan ReturnDelay(int attempts)=>TimeSpan.FromSeconds(attempts switch
         { <=0=>15,1=>30,2=>60,3=>120,_=>300 });
 
+    // Spare seals and a future order do not justify interrupting production.
+    // An owned pause remains work even when the external plugin reports idle.
+    internal static bool CanShopAhead(bool batch,bool gathering,bool crafting,
+        Func<bool> autoGather,Func<bool> artisan)
+    {
+        if(batch || gathering || crafting)return false;
+        try{return !autoGather() && !artisan();}
+        catch(Exception){return false;} // Missing IPC during a reload. Retry next scheduling pass.
+    }
+
+    // Recheck only unstarted, shopping-only stops. A newly due bell keeps
+    // its position, and deferred purchases must not count as visited bells.
+    internal static int DeferShopStops(Queue<SharedCharacter> stops,Dictionary<string,Guid> shops,
+        Func<string,bool> due)
+    {
+        int count=stops.Count;
+        for(int i=0;i<count;i++)
+        {
+            var actor=stops.Dequeue();
+            if(!shops.Remove(actor.Id) || due(actor.Id))stops.Enqueue(actor);
+        }
+        return count-stops.Count;
+    }
+
     // This estimate only schedules a visit. The shop must recompute demand and
     // verify the buyer, bag capacity, stock, limits and price before each exchange.
     internal static bool ShopDue(WorkshopHelpPlan? plan,string person,ulong buyer,DateTimeOffset now,

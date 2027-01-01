@@ -37,6 +37,7 @@ public sealed partial class Plugin
     {
         var directory=VentureProfiles();
         bool watch=run==null || run.Request.Watch;
+        bool includeMaterials=workshopHelp!=null && CanShopAhead();
         var ready=new List<SharedCharacter>();
         foreach(var c in person.Characters)
         {
@@ -44,7 +45,8 @@ public sealed partial class Plugin
             if(run?.Deferred.ContainsKey(c.Id)==true && VS.Review.Contains(c.Id))continue;
             if(c.Id!=current.Id && GardenServiceAccount(c)<0 || !CanRevisit(visits,c.Id,now))continue;
             var pending=VentureChecks(directory,c.Id,now,watch);
-            if(!VentureDue(c.Id,now,watch && c.Id!=current.Id,true,pending.Length>0,materialStops:run?.MaterialStops))continue;
+            if(!VentureDue(c.Id,now,watch && c.Id!=current.Id,true,pending.Length>0,
+                materialStops:run?.MaterialStops,includeMaterials:includeMaterials))continue;
             ready.Add(c);
             if(run!=null && pending.Length>0)run.Verify[c.Id]=pending;
         }

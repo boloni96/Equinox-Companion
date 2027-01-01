@@ -197,7 +197,7 @@ public sealed partial class Plugin
         VentureSelection.VerifyAtBell(directory.For(cid),r=>VOrder(VK(cid,r)),
             r=>watch && ventureVerifyRetry.GetValueOrDefault(VK(cid,r))>now);
 
-    private bool VentureDue(string cid,DateTimeOffset now,bool group,bool automatic,bool verify,bool joint=false,Dictionary<string,Guid>? materialStops=null,bool includeMaterials=true)
+    private bool VentureDue(string cid,DateTimeOffset now,bool group,bool automatic,bool verify,bool joint=false,Dictionary<string,Guid>? materialStops=null,bool includeMaterials=false)
     {
         if(VS.BellResults.ContainsKey(cid) || automatic && VS.VentureQuestNeeded.Contains(cid))return false;
         if(automatic && ventureRetry.GetValueOrDefault(cid)>now)return false;
@@ -353,6 +353,7 @@ public sealed partial class Plugin
             return;
         }
         var directory=request.Action==SupplyAction.Normal?VentureProfiles():null;
+        bool includeMaterials=directory!=null && !request.AtBell && !request.Joint && workshopHelp!=null && CanShopAhead();
         var planned=new List<SharedCharacter>();
         var deferred=new List<SharedCharacter>();
         var materialStops=new Dictionary<string,Guid>();
@@ -391,7 +392,7 @@ public sealed partial class Plugin
             VentureRetainer[] pending=directory==null?[]:VentureChecks(directory,c.Id,now,request.Watch);
             if(parent!=null && !CanRevisit(parent.Visits,c.Id,now))continue;
             if(directory!=null && !request.AtBell && !VentureDue(c.Id,now,parent!=null && c.Id!=current.Id,
-                request.Watch || c.Id!=current.Id,pending.Length>0,request.Joint,materialStops))continue;
+                request.Watch || c.Id!=current.Id,pending.Length>0,request.Joint,materialStops,includeMaterials))continue;
             if(c.Id!=current.Id && GardenServiceAccount(c)<0)
             {
                 skipped++;
@@ -610,7 +611,9 @@ public sealed partial class Plugin
             if(VentureDuty(preparing:true)||WorkflowTravelActive()||VisibleFollowAddon("SelectYesno"))
             {Waiting(VisibleFollowAddon("SelectYesno")?"Close the open confirmation":WorkflowTravelActive()?"Waiting for travel":"Waiting for the current game activity");return;}
             var directory=VentureProfiles();
-            var ready=person.Characters.Where(x=>VentureDue(x.Id,now,x.Id!=logged.Id,true,VentureChecks(directory,x.Id,now,true).Length>0)
+            bool includeMaterials=workshopHelp!=null && CanShopAhead();
+            var ready=person.Characters.Where(x=>VentureDue(x.Id,now,x.Id!=logged.Id,true,VentureChecks(directory,x.Id,now,true).Length>0,
+                    includeMaterials:includeMaterials)
                 && (x.Id==logged.Id||GardenServiceAccount(x)>=0)).ToArray();
             Waiting(ready.Length==0?SupplyWaitReason(logged,now):$"{ready.Length} characters ready");
             if(ready.Length>0)RequestVentures(person,ready,watch:true);
@@ -700,6 +703,8 @@ public sealed partial class Plugin
             return;
         }
         if(run.Stage==VStage.WaitFleet){TickVentureFleetPause(run,now);return;}
+        // Work can start between the roster poll, sync and actual departure.
+        if(DeferQueuedShopping(run,now))return;
         if(run.Request.Daily is {} daily && !run.Returning && run.Stage!=VStage.Switch && !GcTourValid(daily,now))
         {StopVentures("GC day or pairing changed. Review the new requests.");return;}
         if(run.Request.Daily!=null && run.Stage is (VStage.Prepare or VStage.ParkGc) && nativeWorldTrip?.Owner=="gc-requests")
