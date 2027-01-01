@@ -30,6 +30,22 @@ internal static class VentureRecoveryPolicy
         catch(Exception){return false;} // Missing IPC during a reload. Retry next scheduling pass.
     }
 
+    // When production is waiting, even an approved GC hand-in only needs
+    // enough room for its reward. Keep all other quote limits in force.
+    internal static int RoomDeficit(int seals,int max,int reward)
+    {
+        if(reward is <=0 or >10000 || seals<0 || max<=0 || seals>max)return 0;
+        return Math.Max(0,VentureRewardPolicy.SealRoom(reward)-(max-seals));
+    }
+
+    internal static int RoomUnits(int count,int price,int seals,int max,int? reward)
+    {
+        if(count<=0 || price<=0)return 0;
+        if(reward==null)return count;
+        int deficit=RoomDeficit(seals,max,reward.Value);
+        return deficit<=0?0:Math.Min(count,1+(deficit-1)/price);
+    }
+
     // Recheck only unstarted, shopping-only stops. A newly due bell keeps
     // its position, and deferred purchases must not count as visited bells.
     internal static int DeferShopStops(Queue<SharedCharacter> stops,Dictionary<string,Guid> shops,

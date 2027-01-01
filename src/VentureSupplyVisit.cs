@@ -34,6 +34,7 @@ public sealed partial class Plugin
         public ulong Npc;
         public SupplyPiece? Piece,RoomFor;
         public int RoomRemaining;
+        public int? RoomRewardLimit;
         public bool RoomStarted;
         public void SwitchOfficer(bool delivery,DateTimeOffset now)
         {
@@ -430,7 +431,7 @@ public sealed partial class Plugin
                         "No seal space within purchase limits · remaining gear kept");return;
                 }
                 v.RoomFor=null;
-                v.RoomRemaining=0;v.RoomStarted=false;v.PreferMaterials=false;
+                v.RoomRemaining=0;v.RoomStarted=false;v.PreferMaterials=false;v.RoomRewardLimit=null;
                 v.SwitchOfficer(true,now);
                 VentureNote(run.Target.Name,"Seal space verified · resuming Expert Delivery");
                 return;
@@ -447,7 +448,7 @@ public sealed partial class Plugin
                 v.Forecast=v.Forecast with{Tokens=tokens};
                 int today=SupplyToday(cid);
                 int batch=v.Forecast.RestockBatch(cfg,funds.Balance,today);
-                if(batch==0 && CanAddMaterialTrip(run) && PlanVentureMaterial(run,v,funds.Balance))
+                if(batch==0 && PlanVentureMaterial(run,v,funds.Balance))
                 {
                     v.SwitchOfficer(false,now);return;
                 }
@@ -585,7 +586,7 @@ public sealed partial class Plugin
                     if(tokens<0)return;
                     var blocked=offers.MinBy(p=>p.Seals)!;
                     int amount=VentureRewardPolicy.RoomBudget(cfg,tokens,seals,max,today,blocked.Seals);
-                    bool material=PlanVentureMaterial(run,v,seals);
+                    bool material=PlanVentureMaterial(run,v,seals,blocked.Seals);
                     amount=VentureMaterialPolicy.ForSealRoom(cfg,v.Forecast with{Tokens=tokens},v.PreferMaterials,amount);
                     if((material || amount>0) && !VS.Review.Contains(cid))
                     {
@@ -731,7 +732,7 @@ public sealed partial class Plugin
                 // Recheck between verified receipts at the same counter. Never
                 // switch the type of purchase while a dialog is outstanding.
                 if(!VentureInventorySettled())return;
-                if(CanAddMaterialTrip(run) && PlanVentureMaterial(run,v,seals)){v.To(SupplyPhase.Shop,now);return;}
+                if(PlanVentureMaterial(run,v,seals)){v.To(SupplyPhase.Shop,now);return;}
                 v.To(SupplyPhase.Exit,now);return;
             }
         }

@@ -62,7 +62,8 @@ public sealed partial class Plugin
             return null;
         }
         if(!HasMaterialBudget(run,cfg))return Hold("Check Venture coverage, permissions and pending receipts.");
-        if(SupplyFunds().Rank<9)return Hold("Requires Second Lieutenant.");
+        var funds=SupplyFunds();
+        if(funds.Rank<9)return Hold("Requires Second Lieutenant.");
         if(seals-cfg.KeepSeals<200)
             return Hold($"Need at least {cfg.KeepSeals+200:N0} seals including your reserve · have {seals:N0}.");
         if(!VentureInventorySettled())return Hold("Wait for inventory to settle.");
@@ -91,6 +92,7 @@ public sealed partial class Plugin
                     if((excluded&bit)!=0)continue;
                     int shortage=currentOnly?Math.Min(order.Units,WorkshopGcUnits(run,plan,id)):order.Units;
                     int count=skipped.Contains(id)?0:VentureMaterialPolicy.Quantity(cfg,seals,spent,price,shortage,MaterialCapacity(id));
+                    count=VentureRecoveryPolicy.RoomUnits(count,price,seals,funds.Max,run.Visit?.RoomRewardLimit);
                     if(count==0){excluded|=bit;continue;}
                     int before=MaterialBagCount(id);
                     if(before<0)throw new InvalidOperationException("Waiting for inventory.");
@@ -120,10 +122,19 @@ public sealed partial class Plugin
         }
     }
 
-    private bool PlanVentureMaterial(VRun run,SupplyVisit v,int seals)
+    private bool PlanVentureMaterial(VRun run,SupplyVisit v,int seals,int? blockedReward=null)
     {
         v.PreferMaterials=HasMaterialBudget(run,SupplyFor(run.Target.Id));
         if(!v.PreferMaterials)return false;
+        // Decide only at a fresh quote or after a verified receipt. Keep
+        // the same ceiling through confirmation, including stock rechecks.
+        v.RoomRewardLimit=null;
+        if(!CanAddMaterialTrip(run))
+        {
+            v.RoomRewardLimit=blockedReward??v.RoomFor?.Seals;
+            if(v.RoomRewardLimit is not int reward || VentureRecoveryPolicy.RoomDeficit(seals,SupplyFunds().Max,reward)==0)
+                return false;
+        }
         v.Material=NextVentureMaterial(run,seals,v.UnavailableMaterials,true,v.SharedPlan);
         if(v.Material==null)return false;
         v.WorkshopKey=v.Material.WorkshopKey;

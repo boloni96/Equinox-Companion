@@ -57,6 +57,17 @@ internal static class VentureShopping1072Tests
         Check(Schedule(false),"same outstanding order can wake an idle buyer");
         order=order.Observe(3,new("Helper",now,new(){[5530]=99}));
         Check(!Schedule(false),"recheck stock after gathering instead of replaying the visit");
+        int Room(int? reward,int seals=89900,int price=200,int limit=99)=>
+            VentureRecoveryPolicy.RoomUnits(limit,price,seals,90000,reward);
+        Check(Room(null)==99,"idle, manual or dedicated split order");
+        Check(Room(1000)==7,"buy just enough for a blocked reward with 100 free seals");
+        Check(Room(1001)==8,"round a partial unit up");
+        Check(Room(1000,price:1500)==1,"use the actual exchange price");
+        Check(Room(1000,limit:3)==3,"preserve a smaller shortage or budget");
+        Check(Room(1000,89300)==4,"partially filled order only needs the difference");
+        Check(Room(1000,88500)==0 && Room(1000,88499)==0,"leave the shop once the turn-in fits");
+        Check(Room(0)==0 && Room(10001)==0 && Room(1000,90001)==0 && Room(1000,price:0)==0,
+            "reject invalid offer or balance");
         Console.WriteLine($"Venture shopping 1072 · {checks} checks passed");
     }
 }
