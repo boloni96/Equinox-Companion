@@ -12,16 +12,22 @@ internal static class VenturePopupPolicy
          MathF.Max(1,MathF.Floor(MathF.Min(font*columns,size.X*.94f))),
          MathF.Max(1,MathF.Floor(size.Y*.9f)));
 
+    internal readonly record struct StorageKey(uint Item,int Bag,int Slot,bool Hq,GearStorageDestination Destination,
+        SupplyStamp? Receipt,SupplyGearState State);
+    internal static StorageKey Key(SupplyPiece piece)=>
+        new(piece.Id,piece.Bag,piece.Slot,piece.OtherHq,piece.OtherStorage,piece.Receipt,piece.GearState);
+    internal static bool ValidStorageBatch(SupplyPiece[]? chosen)=>chosen is {Length:>0} &&
+        chosen.All(p=>p.CanStoreSelected && p.Verified==chosen[0].Verified) &&
+        chosen.DistinctBy(p=>p.Id).Count()==chosen.Length &&
+        chosen.DistinctBy(p=>(p.Bag,p.Slot)).Count()==chosen.Length;
+
     internal sealed class StorageReview(ulong owner,uint home,SupplyPiece[] chosen)
     {
         internal readonly SupplyPiece[] Pieces=chosen.ToArray();
-        private static (uint,int,int,bool,GearStorageDestination) Key(SupplyPiece piece)=>
-            (piece.Id,piece.Bag,piece.Slot,piece.OtherHq,piece.OtherStorage);
-        private readonly HashSet<(uint,int,int,bool,GearStorageDestination)> keys=
-            chosen.Where(p=>p.CanStoreOther).DistinctBy(p=>p.Id).Select(Key).ToHashSet();
+        private readonly HashSet<StorageKey> keys=ValidStorageBatch(chosen)?chosen.Select(Key).ToHashSet():[];
         internal bool Matches(ulong character,uint world,SupplyPiece[] current)=>
             owner!=0 && home!=0 && character==owner && world==home &&
             Pieces.Length>0 && keys.Count==Pieces.Length && current.Length==Pieces.Length &&
-            current.All(p=>p.CanStoreOther) && keys.SetEquals(current.Select(Key));
+            current.All(p=>p.CanStoreSelected) && keys.SetEquals(current.Select(Key));
     }
 }

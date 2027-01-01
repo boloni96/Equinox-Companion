@@ -56,7 +56,12 @@ internal static class VentureRewardPolicy
     // Manual storage is independent of delivery rarity, prices and first-copy automation.
     // Never substitute a different slot, a receipt, or a different destination.
     internal static bool OtherStorageMatch(SupplyPiece live,SupplyPiece[]? captured)=>
-        live.CanStoreOther && captured?.Any(p=>p.CanStoreOther && p.OtherStorage==live.OtherStorage && p.SameDrop(live))==true;
+        live.CanStoreOther && captured?.Any(p=>p.CanStoreOther && VenturePopupPolicy.Key(p)==VenturePopupPolicy.Key(live))==true;
+
+    internal static bool SelectedStorageMatch(SupplyPiece live,SupplyPiece[]? captured)=>
+        live.Receipt==null?OtherStorageMatch(live,captured):
+        live.CanStoreSelected && captured?.Any(p=>p.Verified && p.CanStoreSelected &&
+            VenturePopupPolicy.Key(p)==VenturePopupPolicy.Key(live))==true;
 
     internal static bool InRun(SupplyPiece piece,SupplyPiece[]? captured)=>
         piece.Verified && (captured==null || captured.Any(p=>p.Verified && p.SameDrop(piece)));

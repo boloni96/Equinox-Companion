@@ -246,6 +246,27 @@ public sealed record SupplyStamp(uint Item,int Bag,int Slot,long At,bool Quick,s
     public int Moves {get;init;}
     public string Ended {get;init;}="";
 }
+// Bind a manual wardrobe review to the condition and appearance of that copy.
+// GC and sale permissions still use their existing plain-piece checks.
+internal readonly record struct SupplyGearState(bool Hq,uint Bond,uint Dye1,uint Dye2,bool Materia,
+    bool Applied,bool Special,bool Repair)
+{
+    internal bool Dyed=>Dye1!=0 || Dye2!=0;
+    internal bool Modified=>Hq || Bond>0 || Dyed || Materia || Applied || Special;
+    internal bool CanStore(bool skipDyed)=>!Materia && !Repair && !Applied && !Special && !(Dyed && skipDyed);
+    internal string Block()
+    {
+        var reasons=new List<string>();
+        if(Hq)reasons.Add("HQ");
+        if(Bond>0)reasons.Add("spiritbond");
+        if(Dyed)reasons.Add("dyed");
+        if(Materia)reasons.Add("materia attached");
+        if(Applied)reasons.Add("glamour applied");
+        if(Special)reasons.Add("special item");
+        if(Repair)reasons.Add("needs repair");
+        return reasons.Count==0?"Check item condition":string.Join(" · ",reasons);
+    }
+}
 internal sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,SupplyStamp? Receipt,bool Market,int Index=-1,int Seals=0)
 {
     // Refreshing a preview reconstructs the locations. Compare by value so
@@ -282,9 +303,25 @@ internal sealed record SupplyPiece(uint Id,int Bag,int Slot,string Block,SupplyS
         (Bag is >=0 and <=3 && Slot is >=0 and <35 || Bag is >=3200 and <=3500 && Slot is >=0 and <100);
     internal bool SameOther(SupplyPiece p)=>CanPostOther && p.CanPostOther && OtherHq==p.OtherHq && SameDrop(p);
     internal bool StoreReward {get;init;}
+    internal SupplyGearState GearState {get;init;}
+    internal bool CollectionStored {get;init;}
     internal GearStorageDestination OtherStorage {get;init;}
-    internal bool CanStoreOther=>Receipt==null && Id!=0 && Slot>=0 && Bag is (>=0 and <=3 or >=3200 and <=3500) &&
+    // A storage-only choice never grants permission to sell or exchange a piece.
+    internal bool CanStoreSelected=>!CollectionStored && (Receipt==null || Verified) && (!OtherHq || GearState.Hq) &&
+        GearState.CanStore(false) && (!GearState.Dyed || OtherStorage==GearStorageDestination.Dresser) &&
+        VerifiedLocations is not {Length:>1} &&
+        Id!=0 && Slot>=0 && Bag is (>=0 and <=3 or >=3200 and <=3500) &&
         OtherStorage is GearStorageDestination.Armoire or GearStorageDestination.Dresser;
+    internal bool CanStoreOther=>Receipt==null && CanStoreSelected;
+    internal bool DeliveryRarity=>SupportsDelivery(Rarity);
+    internal static bool SupportsDelivery(uint rarity)=>rarity is 2 or 3;
+    internal bool NonGcStorage=>CanStoreSelected && (!DeliveryRarity || GearState.Modified || RelicProtected);
+    internal string RarityLabel=>Rarity switch{1=>"White",2=>"Green",3=>"Blue",4=>"Purple",_=>"Other"};
+    internal bool MatchesRarity(int filter)=>filter switch
+    {
+        0=>true,1=>DeliveryRarity,2=>Rarity==2,3=>Rarity==3,4=>Rarity==1,5=>Rarity==4,
+        6=>Rarity is not (1 or 2 or 3 or 4),_=>false
+    };
     internal bool SameDrop(SupplyPiece live)=>Id==live.Id && Bag==live.Bag && Slot==live.Slot && Receipt==live.Receipt;
     public bool Approves(SupplyPiece live)=>CanDeliver && live.CanDeliver && SameDrop(live);
 }

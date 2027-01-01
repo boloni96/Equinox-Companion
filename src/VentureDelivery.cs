@@ -212,7 +212,7 @@ public sealed partial class Plugin
         slot->Flags==(hq?InventoryItem.ItemFlags.HighQuality:InventoryItem.ItemFlags.None) && slot->GlamourId==0 && slot->SpiritbondOrCollectability==0 &&
         slot->GetMateriaCount()==0 && slot->GetStain(0)==0 && slot->GetStain(1)==0;
     private unsafe List<SupplyPiece> SupplyPreview(string cid,List<(uint Id,int Bag,int Slot)>? protectedGear=null,
-        VRun? delivery=null,uint onlyItem=0)
+        VRun? delivery=null,uint onlyItem=0,bool manualStorage=false)
     {
         var pieces=new List<SupplyPiece>();
         var time=DateTimeOffset.UtcNow;
@@ -251,7 +251,12 @@ public sealed partial class Plugin
             var slot=InventoryManager.Instance()->GetInventoryContainer((InventoryType)bag)->GetInventorySlot(index);
             slot=RewardSlot(slot,bag,index);
             bool listedCategory=!item.IsUntradable && item.ItemSearchCategory.RowId!=0;
-            bool hq=stamp==null && slot!=null && (slot->Flags&InventoryItem.ItemFlags.HighQuality)!=0;
+            bool high=slot!=null && (slot->Flags&InventoryItem.ItemFlags.HighQuality)!=0;
+            bool hq=stamp==null && high;
+            var traits=slot==null?default:new SupplyGearState(high,(uint)slot->SpiritbondOrCollectability,
+                (uint)slot->GetStain(0),(uint)slot->GetStain(1),slot->GetMateriaCount()!=0,slot->GlamourId!=0,
+                slot->IsSymbolic || slot->Quantity!=1 ||
+                slot->Flags!=(high?InventoryItem.ItemFlags.HighQuality:InventoryItem.ItemFlags.None),slot->Condition<30000);
             string common=sets==null?"Gear sets unavailable":
                 protection.DeliveryExclusion(id,OrganizeCategory(id),listing:!item.IsUntradable) is {} exclusion?exclusion:
                 counts[id]!=1 && (stamp==null || group==null)?"Unverified duplicate copies":
@@ -261,30 +266,41 @@ public sealed partial class Plugin
                 PlainPiece(slot,hq) && slot->Condition>=30000;
             string reason=common!=""?common:
                 stamp==null && config.Seller.MinimumPrices.ContainsKey(id)?"Seller minimum price":
-                !PlainPiece(slot)?"HQ, worn, dyed, melded or special":"";
+                !PlainPiece(slot)?traits.Block():"";
             var other=GearStorageDestination.Skip;
-            if(reason=="" && stamp==null && bag is (>=0 and <=3 or >=3200 and <=3500) &&
-                slot->Condition>=30000 && GearStorageItemAllowed(id))
-                other=armoireRows!.ContainsKey(id)?GearStorageDestination.Armoire:GearStorageDestination.Dresser;
-            if(reason=="" && !VentureReceiptPolicy.EligibleSource(cfg,bag,stamp!=null))
+            bool source=VentureReceiptPolicy.EligibleSource(cfg,bag,stamp!=null);
+            // Manual storage is independent of GC rarity, automatic first-copy
+            // settings and price verification. Never choose between duplicate copies.
+            bool selectable=manualStorage && common=="" && !config.Seller.MinimumPrices.ContainsKey(id) &&
+                counts[id]==1 && group==null && (stamp==null || source) &&
+                bag is (>=0 and <=3 or >=3200 and <=3500) && traits.CanStore(gearSkipDyed);
+            if(reason=="" && !source)
                 reason=stamp!=null?"Armoury rewards off":bag>3?"Manual Armoury delivery off":"Manual inventory delivery off";
-            bool store=false;
-            if((reason=="" || postable) && cfg.KeepAppearances && GearStorageItemAllowed(id))
+            bool store=false,stored=false;
+            bool protectAppearance=(reason=="" || postable) && cfg.KeepAppearances;
+            if((selectable || protectAppearance) && GearStorageItemAllowed(id))
             {
                 bool cabinet=armoireRows!.TryGetValue(id,out var row);
                 var ui=UIState.Instance();
                 bool? live=cabinet && ui!=null && ui->Cabinet.IsCabinetLoaded()?ui->Cabinet.IsItemInCabinet(row):null;
                 var collection=VentureRewardPolicy.CollectionBlock(saved,id,cabinet,time,live);
-                if(group!=null && collection!="")
-                    collection=group.Reserved==stamp?"Keep first copy · store after duplicates clear":"";
-                if(reason=="")reason=collection;
-                if(collection!="")postable=false;
-                store=stamp!=null && group==null && reason!="";
+                stored=manualStorage && collection=="";
+                // Unknown collections are checked live at the dresser before storage.
+                if(selectable && collection!="")
+                    other=cabinet && !traits.Dyed?GearStorageDestination.Armoire:GearStorageDestination.Dresser;
+                if(protectAppearance)
+                {
+                    if(group!=null && collection!="")
+                        collection=group.Reserved==stamp?"Keep first copy · store after duplicates clear":"";
+                    if(reason=="")reason=collection;
+                    if(collection!="")postable=false;
+                    store=stamp!=null && group==null && reason!="";
+                }
             }
             // Keep storage independent. GC and Seller never get a relic candidate,
             // even if first-copy storage is off or this appearance is already saved.
             if(relic)reason="Protected · "+(RelicGearPolicy.Series(id)??"purple gear");
-            bool deliveryRarity=item.Rarity is 2 or 3;
+            bool deliveryRarity=SupplyPiece.SupportsDelivery(item.Rarity);
             // Sale checks also cover basic gear. Do not let a missing quote
             // obscure the fact that the officer cannot take it at any price.
             bool market=reason=="" && listedCategory && (deliveryRarity || stamp!=null);
@@ -296,7 +312,7 @@ public sealed partial class Plugin
             if(reason=="" && config.Seller.MinimumPrices.ContainsKey(id))reason="Seller minimum price";
             bool relink=stamp==null && !relic && common=="" && PlainPiece(slot) && slot->Condition>=30000;
             pieces.Add(new(id,bag,index,reason,stamp,listedCategory){Rarity=item.Rarity,PriceCandidate=market,StoreReward=store,OtherStorage=other,OtherHq=hq,OtherPostable=postable,
-                VerifiedLocations=group?.Locations,Relinkable=relink,RelinkCrafter=relink?slot->CrafterContentId:0});
+                GearState=traits,CollectionStored=stored,VerifiedLocations=group?.Locations,Relinkable=relink,RelinkCrafter=relink?slot->CrafterContentId:0});
         }
         return pieces;
     }

@@ -29,7 +29,9 @@ public sealed partial class Plugin
     {
         if(ready.Length==0)throw new InvalidOperationException("The selected gear changed. Check the remaining copies.");
         var reviewed=ready.ToDictionary(p=>p.Id);
-        StartGearStorage(reviewed.Keys,false,RetrievalQuality.NqOnly,respectPlan:true);
+        bool manual=ventureRun?.Request.Action==SupplyAction.StoreOther;
+        StartGearStorage(reviewed.Keys,false,manual && ready.Any(p=>p.GearState.Hq)?
+            RetrievalQuality.Any:RetrievalQuality.NqOnly,respectPlan:true);
         ventureStorageSelection=reviewed;
     }
 
@@ -43,7 +45,7 @@ public sealed partial class Plugin
         if(!other && (!VentureRewardPolicy.StoreFirst(cfg,manual) || !manual && ventureCleanupRetry.GetValueOrDefault(cid)>now) ||
             VS.Review.Contains(cid) ||
             Player.HomeWorld.RowId!=Player.CurrentWorld.RowId)return false;
-        var ready=SingleStoragePieces(SupplyPreview(cid)).Where(p=>other?VentureRewardPolicy.OtherStorageMatch(p,run.Request.Batch):
+        var ready=SingleStoragePieces(SupplyPreview(cid,manualStorage:other)).Where(p=>other?VentureRewardPolicy.SelectedStorageMatch(p,run.Request.Batch):
             p.StoreReward && VentureRewardPolicy.InRun(p,run.Request.Batch)).ToArray();
         if(ready.Length==0)return false;
         if(!other)ventureCleanupRetry[cid]=now.AddMinutes(20);
@@ -175,7 +177,7 @@ public sealed partial class Plugin
             }
             if(run.Walking){StopIndependentWalk("At the Glamour Dresser");run.Walking=false;return;}
             if(!VentureInventorySettled() || SupplySlots()==null)return;
-            var ready=SingleStoragePieces(SupplyPreview(cid)).Where(p=>other?VentureRewardPolicy.OtherStorageMatch(p,v.Rewards):
+            var ready=SingleStoragePieces(SupplyPreview(cid,manualStorage:other)).Where(p=>other?VentureRewardPolicy.SelectedStorageMatch(p,v.Rewards):
                 p.StoreReward && VentureRewardPolicy.InRun(p,v.Rewards)).ToArray();
             if(ready.Length>0)
             {

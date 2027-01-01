@@ -302,7 +302,7 @@ public sealed partial class Plugin
         if(action==SupplyAction.Cleanup && (targets.Length!=1 || targets[0].Id!=current.Id || atBell || joint ||
             batch==null || batch.Any(p=>!p.Verified) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId))return;
         if(action==SupplyAction.StoreOther && (targets.Length!=1 || targets[0].Id!=current.Id || atBell || joint || watch ||
-            batch is not {Length:>0} || batch.Any(p=>!p.CanStoreOther) || batch.DistinctBy(p=>p.Id).Count()!=batch.Length ||
+            !VenturePopupPolicy.ValidStorageBatch(batch) ||
             Player.CurrentWorld.RowId!=Player.HomeWorld.RowId || VS.Review.Contains(current.Id)))return;
         var reviews=new Dictionary<string,VentureStarterReview>();
         var priorStarters=new Dictionary<string,int>();

@@ -26,9 +26,11 @@ public sealed partial class Plugin
     {
         if(otherLocation==1 && p.Bag>3 || otherLocation==2 && p.Bag<=3 ||
             otherLocation>=3 && p.Bag!=otherLocation-3 || otherQuality>0 && p.OtherHq!=(otherQuality==1))return false;
-        if(otherEligibility==1 && !p.OtherTradable || otherEligibility==2 && !OtherCanList(p) ||
+        // Checking storage or GC must not hide its own row and undo the check.
+        // The actual posting action still excludes both selections.
+        if(otherEligibility==1 && !p.OtherTradable || otherEligibility==2 && !p.CanPostOther ||
             otherEligibility==3 && !p.CanDeliver || otherEligibility==4 && !p.CanStoreOther ||
-            otherEligibility==5 && p.Market || otherEligibility==6 && (!p.OtherTradable || OtherCanList(p)))return false;
+            otherEligibility==5 && p.Market || otherEligibility==6 && (!p.OtherTradable || p.CanPostOther))return false;
         if(query.Length>0 && !p.Id.ToString().Contains(query) &&
             !SearchItemName(p.Id).Contains(query,StringComparison.OrdinalIgnoreCase))return false;
         if(otherPriceFilter==0)return true;
@@ -66,7 +68,8 @@ public sealed partial class Plugin
         if(otherMarketSelection.Count!=0)otherMarketSelection.IntersectWith(market.Select(OtherKey));
         ImGui.TextDisabled($"{view.Length}/{all.Length} pieces · {market.Length} marketable · home first, then {OtherDcName}");
         ImGui.BeginDisabled(market.Length==0);
-        if(ImGui.SmallButton("Select all##otherMarket"))otherMarketSelection.UnionWith(market.Select(OtherKey));
+        if(ImGui.SmallButton("Select all marketable##otherMarket"))
+            otherMarketSelection.UnionWith(market.Where(p=>!otherStorage.Contains(StorageKey(p))).Select(OtherKey));
         ImGui.EndDisabled();
         MarketHelp("Select visible marketable gear for prices and manual posting. Hidden pieces leave this selection. Delivery and storage have separate checkboxes.");
         SameLineIfFits(68);
@@ -136,11 +139,12 @@ public sealed partial class Plugin
     private void DrawOtherMarketSelection(SupplyPiece p)
     {
         bool selected=otherMarketSelection.Contains(OtherKey(p));
+        ImGui.BeginDisabled(otherStorage.Contains(StorageKey(p)));
         if(ImGui.Checkbox("Market",ref selected))
         {
             if(selected)otherMarketSelection.Add(OtherKey(p));
             else otherMarketSelection.Remove(OtherKey(p));
         }
-        ImGui.SameLine();
+        ImGui.EndDisabled();ImGui.SameLine();
     }
 }
