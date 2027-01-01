@@ -39,7 +39,7 @@ public sealed partial class Plugin
     private SplitWorkshopRun? workshopSplit;
     private sealed record SplitRead(WorkshopWindow Window,WorkshopAmounts All,WorkshopArtisanBatch? Wave,Dictionary<uint,uint>? Other,WorkshopSplitPurchases? Purchases,WorkshopAmounts Selected);
     private SplitRead ReadSplitGroup(WorkshopQueueSave q,int maxCrafts=int.MaxValue,bool checkPurchases=false,
-        bool currentOnly=false,bool automatic=false)
+        bool currentOnly=false,bool automatic=false,bool suppliedOnly=false)
     {
         if(retrievalCatalog==null || !Player.IsLoaded || Player.ContentId!=q.Character)
             throw new InvalidOperationException("Wait for the original crafter and recipe catalogue.");
@@ -75,7 +75,7 @@ public sealed partial class Plugin
         if(all.Plan.Steps.Length==0 || automatic && purchases is {BlockingTypes:>0})
             return new(window,all,null,other,purchases,full);
         var wave=WorkshopSplitPolicy.Fit(window,all,recipes,bags,a=>
-            MeasureWorkshopSpace(a,slots,stock,q,1,id=>OrganizerStackLimit(id)),maxCrafts,q.MaterialBufferPercent,other);
+            MeasureWorkshopSpace(a,slots,stock,q,1,id=>OrganizerStackLimit(id)),maxCrafts,q.MaterialBufferPercent,other,suppliedOnly);
         return new(window,all,wave,other,purchases,full);
     }
 
@@ -228,9 +228,12 @@ public sealed partial class Plugin
 
     private WorkshopArtisanBatch CheckSplitWave(WorkshopCycle cycle)
     {
-        var group=ReadSplitGroup(cycle.Queue,workshopSplit?.WaveLimit??int.MaxValue);
+        bool recovering=cycle.Recovery is {Stage:"Crafting",SplitPreparation:true};
+        var group=ReadSplitGroup(cycle.Queue,workshopSplit?.WaveLimit??int.MaxValue,suppliedOnly:recovering);
         if(group.Wave is not {} wave || !wave.Window.Remaining.SequenceEqual(cycle.Remaining))
             throw new InvalidOperationException("The group stock or projects changed. Refresh before continuing.");
+        if(recovering && workshopSplit is {} run && wave.Materials.Plan.Missing.Length==0)
+            run.WaveLimit=Math.Min(run.WaveLimit,wave.Materials.Plan.Steps.Sum(s=>s.Crafts));
         return wave;
     }
 

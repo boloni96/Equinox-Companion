@@ -11,12 +11,17 @@ public sealed partial class Plugin
     private static WeakReference<object>? workshopArtisanList;
     private const BindingFlags ArtisanBridgeStatic=BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
 
-    // Only an explicit workshop Start / Resume may release an idle Lists
-    // stop. Never invoke StartListById here. Stock planning decides what is left.
+    // An ordinary start still needs an explicit click. The only other caller
+    // is the controller that just verified its own interrupted workshop craft.
     private ArtisanActivity WorkshopStartArtisan(WorkshopQueueSave q,bool userStart)
     {
         var state=ReadArtisan();
         if(!userStart || !state.StopRequested || state.List || state.Repeat)return state;
+        return ReleaseIdleWorkshopStop(q,state,null);
+    }
+
+    private ArtisanActivity ReleaseIdleWorkshopStop(WorkshopQueueSave q,ArtisanActivity state,ArtisanPause? handoff)
+    {
         var source=ArtisanSource();
         var ui=source?.GetType("Artisan.CraftingLists.CraftingListUI");
         bool Inactive()=>ui?.GetField("Processing",ArtisanBridgeStatic)?.GetValue(null) is false &&
@@ -32,7 +37,11 @@ public sealed partial class Plugin
         bool blocked=artisanPause!=null || WorkshopResumeBlocker()!=null || Conditions[ConditionFlag.InDutyQueue] ||
             Conditions[ConditionFlag.Crafting] || ActiveSynthesis() || VisibleFollowAddon("RecipeNote") ||
             VisibleFollowAddon("SelectOk") || VisibleFollowAddon("Talk");
-        if(!state.CanReleaseIdleListStop(userStart,verified,Mode(),Craft(),Inactive(),ArtisanRead("IsBusy"),blocked) ||
+        bool authorized=handoff==null || handoff.Source==source && handoff.Owner==Player.ContentId &&
+            handoff.Confirmed && handoff.CrossedLogin && !handoff.KeepPaused && handoff.Workshop is {} held &&
+            ReferenceEquals(held.Cycle.Queue,q) && q.BatchCheckpoint is {Stage:"Crafting",ListId:>0} saved &&
+            saved.ListId==held.ListId;
+        if(!state.CanReleaseIdleListStop(authorized,verified,Mode(),Craft(),Inactive(),ArtisanRead("IsBusy"),blocked) ||
             !Pi.GetIpcSubscriber<bool,object>("Artisan.SetStopRequest").HasAction ||
             source!=ArtisanSource() || ReadArtisan()!=state)
             throw new InvalidOperationException("Artisan stop still active. Close the crafting log and finish other tasks or duty queues before resuming.");
@@ -41,7 +50,8 @@ public sealed partial class Plugin
         if(!state.IdleAfterRelease || source!=ArtisanSource() || Mode()!="Lists" || Craft()!="IdleNormal" ||
             !Inactive() || ArtisanRead("IsBusy") || ActiveSynthesis())
             throw new InvalidOperationException("Artisan did not confirm an idle state. No workshop list started.");
-        RecordTravelPrompt("Workshop idle Artisan stop released",new{q.Name,q.Completed,stage=q.BatchCheckpoint?.Stage});
+        RecordTravelPrompt("Workshop idle Artisan stop released",new{q.Name,q.Completed,stage=q.BatchCheckpoint?.Stage,
+            automatic=handoff!=null,listId=handoff?.Workshop?.ListId});
         return state;
     }
 

@@ -16,6 +16,9 @@ public sealed partial class Plugin
         internal readonly Assembly Source=assembly;
         internal readonly DateTimeOffset Requested=requested;
         internal bool CrossedLogin;
+        internal bool Confirmed;
+        internal PausedWorkshopCraft? Workshop;
+        internal DateTimeOffset ReplanDeadline;
         internal DateTimeOffset SourceMissingSince;
         internal int ReturnRetries;
         internal bool KeepPaused;
@@ -108,21 +111,34 @@ public sealed partial class Plugin
             else if(original?.Matches(actual.Mark)==true)mark=original;
         }
 
-        internal bool Unchanged()
+        internal bool SameOrClearedSelection()
+        {
+            if(Workshop==null || list==null)return false;
+            var field=Ui.GetField("selectedList",Static);
+            if(field==null)return false;
+            var selected=field.GetValue(null);
+            return selected==null || ReferenceEquals(list,selected) && SameWorkshopArtisanList(Workshop.ListId);
+        }
+
+        internal string CheckpointIssue()
         {
             if(Source.GetType("Artisan.IPC.IPC",true)!.GetField("CurrentMode",Static)!.GetValue(null)?.ToString()
-                !=(Task==ArtisanTask.List?"Lists":"Endurance"))return false;
-            if(Task==ArtisanTask.Repeat)return recipe>0 && RepeatRecipe==recipe;
-            if(Functions.GetProperty("Paused",Static)!.GetValue(null) is not true)return false;
+                !=(Task==ArtisanTask.List?"Lists":"Endurance"))return "Artisan mode changed";
+            if(Task==ArtisanTask.Repeat)return recipe>0 && RepeatRecipe==recipe?"":"Repeat recipe changed";
+            if(Functions.GetProperty("Paused",Static)!.GetValue(null) is not true)return "List pause cleared";
+            if(mark==null)return "Quick Synthesis result was not verified before departure";
+            if(Ui.GetField("selectedList",Static)?.GetValue(null)==null)return "List selection cleared";
             var current=ReadList();
-            return ReferenceEquals(list,current.List) && mark!=null && mark.Matches(current.Mark);
+            if(!ReferenceEquals(list,current.List) || current.Mark.Id!=mark.Id)return "Selected list changed";
+            if(mark.Index!=current.Mark.Index)return $"List position changed from {mark.Index} to {current.Mark.Index}";
+            return mark.Matches(current.Mark)?"":"Recipe sequence or quantities changed";
         }
 
         internal void Resume(bool running)
         {
             FieldInfo? processing=null;
             if(Task==ArtisanTask.List && !running){
-                if(!CrossedLogin || !Unchanged())throw new InvalidOperationException("List checkpoint changed");
+                if(!CrossedLogin || CheckpointIssue().Length!=0)throw new InvalidOperationException("List checkpoint changed");
                 processing=Ui.GetField("Processing",BindingFlags.Static|BindingFlags.Public);
                 if(processing?.GetValue(null) is not false)throw new InvalidOperationException("List state unavailable");
                 processing.SetValue(null,true);
@@ -252,6 +268,11 @@ public sealed partial class Plugin
                 }
                 if(ArtisanFleetOrVenture)
                 {
+                    if(current.Task==ArtisanTask.List && workshopCycle is {UserPaused:false,ListId:>0} cycle &&
+                        LiveWorkshopList(cycle) && cycle.Created!=null && cycle.Company!=0 &&
+                        cycle.FollowUp==WorkshopBatchFollowUp.Artisan)
+                        pause.Workshop=new(cycle,workshopSplit,cycle.ListId,new(cycle.Queue,cycle.World,cycle.Company),
+                            cycle.Queue.BatchCheckpoint,workshopBatchReserve);
                     ArtisanOrigin? origin=null;
                     try{origin=ReadArtisanOrigin();}
                     catch(Exception e){RecordTravelPrompt("Crafting spot unavailable",new{e.Message});}
@@ -277,6 +298,7 @@ public sealed partial class Plugin
                 if(now-artisanPause.Requested<TimeSpan.FromSeconds(1))return "Waiting for Artisan to finish closing the crafting window";
                 if(!crafting)
                 {
+                    artisanPause.Confirmed=true;
                     artisanPause.SettleQuick(current);
                     artisanStatus="Artisan paused for Companion";
                 }
@@ -335,10 +357,17 @@ public sealed partial class Plugin
             pause.SourceMissingSince=default;
             var current=ReadArtisan();
             pause.SettleQuick(current);
+            string issue=pause.CheckpointIssue();
             var step=current.After(pause.Owner,Player.ContentId,!shutdown && ArtisanWorkActive,true,
-                pause.Task,pause.Unchanged(),pause.CrossedLogin,pause.KeepPaused);
+                pause.Task,issue.Length==0,pause.CrossedLogin,pause.KeepPaused);
             if(step==ArtisanStep.Wait)return;
             if(step==ArtisanStep.KeepPaused){
+                if(!shutdown && TryReplanWorkshopHandoff(pause,current,now,issue,waiting))return;
+                if(issue.Length==0)issue=!current.StopRequested?"Artisan stop cleared":"Artisan task changed";
+                RecordTravelPrompt("Artisan checkpoint rejected",new{issue,pause.CrossedLogin,pause.Confirmed,
+                    pause.KeepPaused,listId=pause.Workshop?.ListId,current.List,current.Paused,current.Repeat,current.StopRequested});
+                if(!shutdown && !pause.KeepPaused && pause.Workshop is {} held && ReferenceEquals(workshopCycle,held.Cycle))
+                    NoteWorkshopResumeFailure(held.Cycle.Queue,held.Cycle.Queue.BatchCheckpoint,issue,"Artisan return");
                 EndArtisanMovement(pause,"Artisan state changed");
                 artisanPause=null;
                 ArtisanNotice("Artisan state changed · check the saved recipe position and resume manually.");

@@ -79,7 +79,7 @@ internal static class WorkshopSplitPolicy
     internal static WorkshopArtisanBatch Fit(WorkshopWindow window,WorkshopAmounts all,
         IReadOnlyDictionary<uint,RetrievalRecipe[]> recipes,IReadOnlyDictionary<uint,int> bags,
         Func<WorkshopAmounts,WorkshopSpace> measure,int maxCrafts=int.MaxValue,int buffer=0,
-        IReadOnlyDictionary<uint,uint>? other=null)
+        IReadOnlyDictionary<uint,uint>? other=null,bool suppliedOnly=false)
     {
         int low=1,high=Math.Min(maxCrafts,all.Plan.Steps.Sum(s=>s.Crafts));
         WorkshopArtisanBatch? best=null;
@@ -87,8 +87,11 @@ internal static class WorkshopSplitPolicy
             int n=low+(high-low)/2;
             var part=Slice(all,recipes,bags,n);
             var space=measure(ForSpace(part,buffer,other));
-            if(space.Fits || n==1)best=new(window,window.Length,part,space);
-            if(space.Fits)low=n+1;
+            // A partly crafted load freed space. Do not pull recipes from
+            // the next gathering trip into the interrupted Artisan batch.
+            bool fits=space.Fits && (!suppliedOnly || part.Plan.Missing.Length==0);
+            if(fits || n==1)best=new(window,window.Length,part,space);
+            if(fits)low=n+1;
             else high=n-1;
         }
         return best??throw new InvalidOperationException("All turn-in materials are prepared.");
