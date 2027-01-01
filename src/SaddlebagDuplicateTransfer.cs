@@ -59,7 +59,9 @@ public sealed partial class Plugin
         var premium=localStorageType is 4100 or 4101;
         if(!localStorageDuplicates)store=(premium?new uint[]{4100,4101}:new uint[]{4000,4001}).SelectMany(ReadChestContainer).ToArray();
         var withdrawing=!localStorageDuplicates&&!localStorageEntrust;
-        if(now>chestDeadline)throw new InvalidOperationException("Saddlebag transfer did not settle; stopped without retrying the item.");
+        var packing=VenturePacking && ventureRun?.Owner==chestOwner && localStorageDuplicates &&
+            localStoragePending!=null && saddleDepositSelected && saddleDepositReceipt!=null;
+        if(now>chestDeadline && !packing)throw new InvalidOperationException("Saddlebag transfer did not settle; stopped without retrying the item.");
         if(localStoragePending is not {} move){
             if(SellerAddon("ContextMenu")!=null||SellerAddon("InputNumeric")!=null)throw new InvalidOperationException("Close the open item menu before adding duplicates.");
             RefreshGearSetProtection();
@@ -96,10 +98,36 @@ public sealed partial class Plugin
             chestStatus=$"{chestMoves} confirmed · Waiting for {SearchItemName(move.Source.Item)} to settle";return;
         }
         var bagTotal=SaddleItemTotal(bags,move.Source);var saddleTotal=SaddleItemTotal(store,move.Source);
-        var result=saddleDepositReceipt!.Observe(withdrawing?saddleTotal:bagTotal,withdrawing?bagTotal:saddleTotal,now);
+        var receipt=saddleDepositReceipt!;
+        SaddlebagDepositReceipt.Result result;
+        if(packing)
+        {
+            // TickLocalStorage has checked the character, world, territory, loaded
+            // pages and all pending inventory operations before reading these slots.
+            var sameSlots=bags.Contains(move.Source) && store.Contains(move.Destination);
+            var clear=now<chestDeadline || (!VisibleFollowAddon("ContextMenu") && !VisibleFollowAddon("InputNumeric") &&
+                !VisibleFollowAddon("SelectYesno") && !VisibleFollowAddon("SelectOk") && !VisibleFollowAddon("Talk"));
+            result=receipt.ObservePacking(bagTotal,saddleTotal,sameSlots,clear,now,chestDeadline);
+            if(now>=chestDeadline || result==SaddlebagDepositReceipt.Result.Reverted)
+                TraceSaddleDeposit("packing check",new{source=move.Source,destination=move.Destination,
+                    receipt.BagsBefore,receipt.SaddleBefore,bagTotal,saddleTotal,sameSlots,clear,
+                    pages=localStorageDuplicatePages,free=bags.Count(s=>s.Item==0),result=result.ToString()});
+            if(result==SaddlebagDepositReceipt.Result.Unchanged)
+            {
+                // End this packing pass. SpaceTried remains set, so the bell uses
+                // current free space and its normal fallback without repeating this move.
+                var note=$"Skipped {SearchItemName(move.Source.Item)} · bags and saddlebag unchanged · {chestMoves} transfers confirmed";
+                StopChest(note);
+                VentureNote(ventureRun!.Target.Name,note);
+                return;
+            }
+            if(result==SaddlebagDepositReceipt.Result.Unconfirmed)
+                throw new InvalidOperationException("Could not verify both sides of the saddlebag transfer. Check inventory before resuming.");
+        }
+        else result=receipt.Observe(withdrawing?saddleTotal:bagTotal,withdrawing?bagTotal:saddleTotal,now);
         if(result==SaddlebagDepositReceipt.Result.Reverted){TraceSaddleDeposit("transfer reverted",new{source=move.Source,bagTotal,saddleTotal});throw new InvalidOperationException("The saddlebag change reverted or another inventory change interfered; stopped without retrying.");}
         if(result!=SaddlebagDepositReceipt.Result.Settled)return;
-        var amount=saddleDepositReceipt.Quantity;
+        var amount=receipt.Quantity;
         TraceSaddleDeposit("transfer settled",new{withdrawing,source=move.Source,amount,bagTotal,saddleTotal});
         if(!localStorageDuplicates){
             localStorageRemaining[move.Source.Item]-=amount;

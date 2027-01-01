@@ -1,10 +1,34 @@
 namespace EquinoxCompanion;
 internal sealed class SaddlebagDepositReceipt(long bagsBefore,long saddleBefore,int maximum)
 {
-    internal enum Result { Waiting, Settled, Reverted }
+    internal enum Result { Waiting, Settled, Reverted, Unchanged, Unconfirmed }
     private DateTimeOffset? stableAt;
+    private DateTimeOffset? unchangedAt;
+    private bool packingChanged;
     private int seenQuantity;
     internal int Quantity=>seenQuantity;
+    internal long BagsBefore=>bagsBefore;
+    internal long SaddleBefore=>saddleBefore;
+
+    // Only optional packing can abandon a confirmed no-op. A single changed
+    // observation rules that out, even if the original counts reappear.
+    internal Result ObservePacking(long bags,long saddle,bool sameSlots,bool clear,
+        DateTimeOffset now,DateTimeOffset deadline)
+    {
+        var receipt=Observe(bags,saddle,now);
+        if(receipt!=Result.Waiting)return receipt;
+        packingChanged|=bags!=bagsBefore || saddle!=saddleBefore || !sameSlots;
+        if(now<deadline)return Result.Waiting;
+        if(now>deadline.AddSeconds(2))return Result.Unconfirmed;
+        if(packingChanged || !clear)
+        {
+            unchangedAt=null;
+            return Result.Waiting;
+        }
+        unchangedAt??=now;
+        return now-unchangedAt.Value>=TimeSpan.FromMilliseconds(500)?Result.Unchanged:Result.Waiting;
+    }
+
     internal Result Observe(long bags,long saddle,DateTimeOffset now)
     {
         var removed=bagsBefore-bags;var added=saddle-saddleBefore;
