@@ -24,6 +24,7 @@ public sealed partial class Plugin
         public WorkflowLogoutGate LogoutGate=new();
         public bool PartyLeaveSent,PartyLeaveConfirmed,LogoutCommandSent,HomeReturnAcknowledged;public DateTimeOffset PartyLeaveAt;
         public bool ReturnHome,DcSelected,ContextSent,LoginSent,LoginConfirmed,GatewaySent,TransferCommitted;
+        public LoginNetworkRecovery LoginRecovery = new();
         public readonly TravelLoginListGate LoginList = new();
         public DateTimeOffset LoginRequestedAt, NextWorldSelection;
         public int StaleLoginRetries;
@@ -105,6 +106,7 @@ public sealed partial class Plugin
         trip.Source=trip.Leg;trip.Leg=trip.Destination;trip.ReturnHome=false;
         trip.ContextRecovery.Reset();
         trip.LogoutGate=new();
+        trip.LoginRecovery=new();
         trip.DcSelected=trip.ContextSent=trip.LoginSent=trip.LoginConfirmed=trip.TransferCommitted=trip.IntroSent=trip.LogoutConfirmed=trip.ServiceSent=false;
         trip.NextWorldSelection=default;trip.HomeReturnAcknowledged=false;trip.PartyLeaveSent=trip.PartyLeaveConfirmed=trip.LogoutCommandSent=false;
     }

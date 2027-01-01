@@ -8,6 +8,7 @@ public sealed partial class Plugin
 {
     private sealed record AssignedLogin(SharedCharacter Target,ulong From,int ServiceAccount,string Pairing,string World,DateTimeOffset Deadline)
     {
+        internal LoginNetworkRecovery Network { get; } = new();
         internal TravelLoginListGate ListGate { get; } = new();
         internal string DeliveryOwner { get; set; } = "";
         internal WorkflowLogoutGate? LogoutGate { get; init; }
@@ -158,6 +159,8 @@ public sealed partial class Plugin
             currentSlot=lobby==null?-1:(int)lobby->ServiceAccountIndex,
             displayedWorld=lobby==null?0:lobby->WorldId,
             lobbyCurrentWorld=lobby==null?0:lobby->LobbyData.CurrentWorldId,
+            loginRetries=assignedLogin?.Network.Attempts??nativeWorldTrip?.LoginRecovery.Attempts,
+            loginRetryAt=assignedLogin?.Network.RetryAt??nativeWorldTrip?.LoginRecovery.RetryAt,
             requestedWorld=assignedLogin?.World,waitingToLeaveDc=assignedVisitingReturnFromDc,
             displayedCharacter=lobby==null?"":lobby->HoveredCharacterContentId.ToString(),
             selectedCharacter=lobby==null?"":lobby->SelectedCharacterContentId.ToString(),
@@ -372,8 +375,9 @@ public sealed partial class Plugin
                 roundLoginProof=new(deliveryRun,activeRoundLeg,run.ServiceAccount,run.Target.Id,run.Target.ContentId);
             characterTravelStatus="Logged in as "+run.Target.Name+".";
             assignedLogin=null;characterSwitchUntil=default;characterSwitchTarget=null;return;}
-            if(assignedLoginConfirmed){characterTravelStatus=$"Login accepted for {run.Target.Name}; waiting for the queue or loading.";return;}
             if(Client.IsLoggedIn||LifestreamBusy())return;
+            if(HandleAssignedRecovery(run,now))return;
+            if(assignedLoginConfirmed){characterTravelStatus=$"Login accepted for {run.Target.Name}; waiting for the queue or loading.";return;}
             if(SellerAddon("SelectString")!=null){if(!assignedServiceSent)assignedServiceSent=SelectVerifiedServiceAccount(run.ServiceAccount);return;}
             if(SelectLoginDataCenter(run.World,ref assignedDcSent))return;
             if(SellerAddon("_TitleMenu")!=null){
@@ -381,7 +385,6 @@ public sealed partial class Plugin
                 if(ClickLoginMenuButton("_TitleMenu",5))assignedAccountReturnSent=false;
                 return;
             }
-            if(SellerAddon("SelectOk")!=null)throw new InvalidOperationException("The game reported a login message. Review it before continuing.");
             var lobby=AgentLobby.Instance();if(lobby==null)return;
             if(lobby->ServiceAccountIndex!=run.ServiceAccount){
                 if(lobby->TemporaryLocked)return;

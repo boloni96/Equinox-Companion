@@ -101,6 +101,7 @@
   <Compile Include="../src/WorkshopDeliveryBoundary.cs" />
   <Compile Include="../src/SubmarineKitSelection.cs" />
 </ItemGroup>
+ <ItemGroup><Compile Include="../src/LoginNetworkRecovery.cs" /></ItemGroup>
 </Project>
 
 

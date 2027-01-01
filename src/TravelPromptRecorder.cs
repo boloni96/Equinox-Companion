@@ -10,7 +10,7 @@ public sealed partial class Plugin
 {
     // Bounded local history, independent of FollowThem and garden recording.
     // Scan a few known UI surfaces per frame, never a recursive whole-UI dump.
-    private static readonly string[] RecordedTravelMenus=["SelectString","SelectIconString","SelectYesno","SelectOk","ContextMenu","WorldTravelSelect","WorldTravelFinderReady","WorldTravelFinderStatus","LobbyDKTCheck","LobbyDKTWorldList","LobbyDKTCheckExec","LobbyWKTCheck","LobbyWKTCheckHome","LobbyWKTWorldList","TitleDCWorldMap","_TitleMenu","_CharaSelectListMenu","_CharaSelectWorldServer","_CharaSelectReturn","Teleport","TelepotTown","TeleportHousingFriend","HousingSelectBlock","HousingSelectRoom","MansionSelectRoom","CompanyCraftRecipeNoteBook","SubmarinePartsMenu","Request","InputNumeric"];
+    private static readonly string[] RecordedTravelMenus=["SelectString","SelectIconString","SelectYesno","SelectOk","Dialogue","ContextMenu","WorldTravelSelect","WorldTravelFinderReady","WorldTravelFinderStatus","LobbyDKTCheck","LobbyDKTWorldList","LobbyDKTCheckExec","LobbyWKTCheck","LobbyWKTCheckHome","LobbyWKTWorldList","TitleDCWorldMap","_TitleMenu","_CharaSelectListMenu","_CharaSelectWorldServer","_CharaSelectReturn","Teleport","TelepotTown","TeleportHousingFriend","HousingSelectBlock","HousingSelectRoom","MansionSelectRoom","CompanyCraftRecipeNoteBook","SubmarinePartsMenu","Request","InputNumeric"];
     private readonly Queue<object> travelPromptHistory=new();
     private readonly Queue<object> workshopPromptHistory=new();
     private DateTimeOffset workshopPromptUntil;

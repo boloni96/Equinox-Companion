@@ -22,7 +22,23 @@ public sealed partial class Plugin
             if(Client.IsLoggedIn)return;
             SetNativeTravelStage(trip,NativeTravelStage.CharacterMenu,"Finding the exact character on service account "+(trip.Service+1));
         }
-        if(Player.IsLoaded||Client.IsLoggedIn||trip.LoginConfirmed)return;
+        if(Player.IsLoaded||Client.IsLoggedIn)return;
+        if(trip.Stage==NativeTravelStage.Login && !trip.NoLogin)
+        {
+            var action=CheckLoginRecovery(trip.LoginRecovery,now,trip.LoginConfirmed,trip.Service,
+                trip.Name,out var status);
+            if(status.Length>0)nativeTravelStatus=status;
+            if(action==LoginRecoveryAction.Retry)
+            {
+                // Keep the acknowledged transfer and destination. Reopen only
+                // the verified login, without replaying the travel request.
+                trip.DcSelected=trip.ServiceSent=trip.LoginSent=trip.LoginConfirmed=false;
+                trip.NextWorldSelection=trip.LoginRequestedAt=default;
+                trip.LoginList.Ready(-1,now);
+            }
+            if(action!=LoginRecoveryAction.Continue)return;
+        }
+        if(trip.LoginConfirmed)return;
         // A rejection can arrive before the final confirmation advances the stage.
         // Inspect it before selecting another data center or waiting on lobby locks.
         var failure=(AddonSelectOk*)SellerAddon("SelectOk");
