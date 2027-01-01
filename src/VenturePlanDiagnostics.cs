@@ -78,7 +78,7 @@ public sealed partial class Plugin
             if(settings.BuyMaterials)
             {
                 string target=f.Known?$"{VentureMaterialPolicy.Target(settings,f):N0} Ventures":"unknown target";
-                string source=settings.WorkshopMaterials?"workshop in queue order, then stock targets":"workshop off · personal stock only";
+                string source=settings.WorkshopMaterials?"workshop in queue order · personal targets only without a list":"workshop off · active lists hold personal purchases";
                 lines.Add($"GC materials · {source} · {target} · {MaterialSealsToday(cid):N0}/{settings.MaterialDailySeals:N0} seals today");
                 if(VentureMaterialPolicy.Covered(settings,f,recovering))
                     lines.Add("Venture target covered · keep blocked gear if no material exchange is available");

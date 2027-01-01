@@ -35,7 +35,7 @@ public sealed partial class Plugin
         var quote=NextVentureMaterial(preview,SupplyFunds().Balance,[],preview:Show);
         if(quote!=null)
         {
-            string source=quote.Order>0?$"Workshop batch {quote.Order}":quote.Plan!=Guid.Empty?"Shared workshop":"Next exchange";
+            string source=quote.Order>0?$"Workshop batch {quote.Order}":quote.WorkshopKey.Length>0?"Workshop":"Personal stock";
             Show($"{source} · {quote.Amount:N0} × {quote.Name} · {quote.Amount*quote.Price:N0} seals");
         }
     }
@@ -64,6 +64,15 @@ public sealed partial class Plugin
         try
         {
             bool currentOnly=IsWorkshopGcTrip(run);
+            var workshop=WorkshopPurchaseNeeds(currentOnly);
+            var started=run.Visit?.WorkshopKey??"";
+            var source=VentureMaterialPolicy.Source(cfg.WorkshopMaterials,workshop.Projects,workshop.Id,
+                sharedPlan,currentOnly,started.Length>0);
+            if(source==VentureMaterialPolicy.Demand.Hold)
+                return Hold(!cfg.WorkshopMaterials?"Workshop orders off · personal targets wait until the list is finished.":
+                    "Workshop list changed or ended. Recheck the queue.");
+            if(started.Length>0 && (workshop.Key!=started || workshop.Id!=sharedPlan))
+                return Hold("Workshop list changed. Recheck the queue.");
             VentureMaterialQuote? Offer(Dictionary<uint,int> needs,Guid plan,WorkshopPurchaseOrder[] orders)
             {
                 int excluded=0;
@@ -79,24 +88,24 @@ public sealed partial class Plugin
                     int before=MaterialBagCount(id);
                     if(before<0)throw new InvalidOperationException("Waiting for inventory.");
                     return new(id,SearchItemName(id),price,count,before)
-                        {Plan=plan,Order=order.Group,Ineligible=order.Group>0?excluded:0,CurrentOnly=currentOnly};
+                        {Plan=plan,WorkshopKey=workshop.Key,Order=order.Group,
+                         Ineligible=order.Group>0?excluded:0,CurrentOnly=currentOnly};
                 }
                 return null;
             }
-            if(cfg.WorkshopMaterials)
+            if(source==VentureMaterialPolicy.Demand.Workshop)
             {
-                var workshop=WorkshopPurchaseNeeds(currentOnly);
-                if(sharedPlan!=Guid.Empty && sharedPlan!=workshop.Id)return null;
                 if(Offer(workshop.Missing,workshop.Id,workshop.Orders) is {} order)return order;
+                return Hold(workshop.Missing.Values.Any(n=>n>0)?
+                    "No eligible workshop exchange within current limits. Personal targets on hold.":
+                    "Workshop GC needs covered. Personal targets wait until the list is finished.");
             }
-            if(currentOnly || sharedPlan!=Guid.Empty)return null;
-            // A helper's own FC chest is unrelated to the main queue. Read it
-            // only if there is a separate personal crafting or resale target.
+            // Use personal stock only when no shared or active local list exists.
             var targets=cfg.MaterialTargets.Desired();
             if(targets.Values.Any(n=>n>0) && Offer(VentureStockShortages(targets),Guid.Empty,[]) is {} stock)return stock;
             return Hold("No eligible shortages within the remaining seals, daily limit and bag space.");
         }
-        catch(InvalidOperationException e)
+        catch(Exception e) when(e is InvalidOperationException or ArgumentException or OverflowException)
         {
             return Hold(e.Message);
         }
@@ -108,6 +117,8 @@ public sealed partial class Plugin
         if(!v.PreferMaterials)return false;
         v.Material=NextVentureMaterial(run,seals,v.UnavailableMaterials,true,v.SharedPlan);
         if(v.Material==null)return false;
+        v.WorkshopKey=v.Material.WorkshopKey;
+        v.SharedPlan=v.Material.Plan;
         lastGcStockCheck=null;
         v.MaterialRank=v.MaterialCategory=false;
         v.Seals=seals;

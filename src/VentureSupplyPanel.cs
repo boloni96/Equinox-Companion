@@ -126,10 +126,10 @@ public sealed partial class Plugin
                 WorkshopMaterials=Toggle("Use active FC workshop shortages and buffer",s.WorkshopMaterials)};
             DrawWorkshopHelpStatus(next);
             var amounts=s.MaterialTargets??new();
-            ImGui.TextWrapped(next.WorkshopMaterials?"Workshop first, then optional stock. Purchases stay in bags.":
-                "Workshop orders off. Only personal stock targets apply.");
+            ImGui.TextWrapped(next.WorkshopMaterials?"Active workshop list only. Personal targets apply when no list is active.":
+                "Workshop orders off. Personal targets wait until there is no active list.");
             SameLineIfFits(32);
-            WorkshopInfoHint("Targets count bags and recorded storage on each character. Set a target to zero to skip extra purchases for crafting or resale.");
+            WorkshopInfoHint("An unfinished local or shared workshop list reserves the seals even when fully stocked. With no list, targets count bags and recorded storage on this character. Set a target to zero to skip it.");
             next=next with{MaterialTargets=new(Input("Coke",amounts.Coke,99999),Input("Hardened Sap",amounts.Sap,99999),
                 Input("Peacock Ore",amounts.Ore,99999),Input("Potash",amounts.Potash,99999),
                 Input("Petrified Log",amounts.Log,99999),Input("Scheelite",amounts.Scheelite,99999))};
@@ -990,8 +990,8 @@ public sealed partial class Plugin
                     "Keep first copy is off. Eligible first copies can be sold or delivered.\n")+
                 "Check home prices and compare uncertain or valuable gear at a retainer. Manual cleanup can post with auto-post off. "+GearSaleHelp+"\n"+
                 GearCleanupHelp+" Deliveries are permanent.\n"+
-                (materials?(cfg.WorkshopMaterials?"Use eligible seals for workshop batches in queue order, then personal material targets. ":
-                    "Use eligible seals for your personal material targets. ")+
+                (materials?(cfg.WorkshopMaterials?"Buy only missing workshop materials in batch order. Personal targets apply only without a list. ":
+                    "Workshop purchases are off. An active list holds personal purchases. ")+
                     "Purchases require verified stock, bag space, rank and daily budget.\n":"")+
                 (cfg.Enabled && cfg.Buy?$"Restock below {cfg.Restock}h or when dispatch would use the reserve. "+
                     (cfg.BuyMaterials?"Once covered, keep blocked gear if no material purchase is possible. ":
@@ -1002,7 +1002,7 @@ public sealed partial class Plugin
                 var rate=VSnapshot(c.Id) is {} data?DisplayForecast(c.Id,data):default;
                 var threshold=rate.Known?$"{VentureMaterialPolicy.Target(cfg,rate):N0} Ventures":"unknown rate";
                 ImGui.TextWrapped($"GC materials · {cfg.MaterialHours/24} days · {threshold} · "+
-                    (materials?(cfg.WorkshopMaterials?"workshop in queue order, then stock targets":"personal stock only"):funds.Rank<9?"requires Second Lieutenant":"Ventures first")+
+                    (materials?(cfg.WorkshopMaterials?"list only · personal targets when idle":"personal targets only without a list"):funds.Rank<9?"requires Second Lieutenant":"Ventures first")+
                     $" · {MaterialSealsToday(c.Id):N0}/{cfg.MaterialDailySeals:N0} seals spent today");
                 ImGui.BeginDisabled(VentureBusy || VS.Review.Contains(c.Id) || Player.CurrentWorld.RowId!=Player.HomeWorld.RowId);
                 if(ImGui.SmallButton("Check GC stock"))PreviewGcStock(person,c);
@@ -1014,6 +1014,18 @@ public sealed partial class Plugin
                     ImGui.TextColored(SupplyOrange,"Workshop orders off");
                     MarketHelp((VS.Custom.ContainsKey(c.Id)?"Permissions for this character":"Sustainability → Settings")+
                         " → Crafting materials with spare seals → Use active FC workshop shortages and buffer.");
+                    SameLineIfFits(180);
+                    ImGui.BeginDisabled(VentureBusy || VS.Review.Contains(c.Id) || c.ContentId!=Player.ContentId.ToString());
+                    if(ImGui.SmallButton("Enable for "+c.Name+"###enableWorkshopOrders") && !VentureBusy)
+                    {
+                        VS.Custom[c.Id]=cfg with{WorkshopMaterials=true};
+                        ventureDirty=true;
+                        lastGcStockCheck=null;
+                        rewardPoll=default;
+                        previewRefresh=0;
+                    }
+                    ImGui.EndDisabled();
+                    MarketHelp("Use character-specific settings for this character. Let GC material purchases cover active local or shared workshop lists and their buffer. Other characters keep their own settings.");
                 }
                 if(lastGcStockCheck is {} check && check.Id==c.Id && check.Settings==cfg && Environment.TickCount64<check.Until)
                     ImGui.TextWrapped("Last GC check · "+check.Text);

@@ -4,15 +4,16 @@ public sealed partial class Plugin
 {
     // A published queue is a source of demand only. The active character's
     // permissions, Venture supply, seal limits, bag space and rank still apply.
-    private (Guid Id,Dictionary<uint,int> Missing,WorkshopPurchaseOrder[] Orders) WorkshopPurchaseNeeds(bool currentOnly=false)
+    private (Guid Id,Dictionary<uint,int> Missing,WorkshopPurchaseOrder[] Orders,int Projects,string Key)
+        WorkshopPurchaseNeeds(bool currentOnly=false)
     {
-        var s=WorkshopHelpScope();
-        var plan=s==null?null:ScopedPlan(s,WorkshopHelpFile.Read<WorkshopHelpPlan>(s.Path));
-        if(s==null || plan==null)
+        var s=WorkshopHelpScope()??throw new InvalidOperationException("Waiting for character sync.");
+        var plan=ScopedPlan(s,WorkshopHelpFile.Read<WorkshopHelpPlan>(s.Path));
+        if(plan==null)
         {
-            if(s==null && workshopHelp!=null)throw new InvalidOperationException("Waiting for character sync.");
             var demand=WorkshopMaterialNeeds();
-            return (Guid.Empty,demand.Rows.ToDictionary(x=>x.Item,x=>x.Missing),demand.Orders);
+            string key=demand.Projects>0?WorkshopHelpPlan.Key(config.WorkshopQueues.First(q=>q.Character==s.Buyer)):"";
+            return (Guid.Empty,demand.Rows.ToDictionary(x=>x.Item,x=>x.Missing),demand.Orders,demand.Projects,key);
         }
         var now=DateTimeOffset.UtcNow;
         plan.Check(s.Person.Id,plan.Id,now);
@@ -29,7 +30,7 @@ public sealed partial class Plugin
             plan=plan with{Rows=demand.Rows,Orders=demand.Orders,Projects=demand.Projects};
         }
         else plan=plan.Observe(s.Buyer,HelperBags(s,plan,now));
-        return (plan.Id,plan.SealNeeds(),plan.Orders);
+        return (plan.Id,plan.SealNeeds(),plan.Orders,plan.Projects,plan.Signature);
     }
 
     // Persist a reservation only after verifying the exact game prompt. Re-read

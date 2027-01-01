@@ -18,6 +18,7 @@ public sealed partial class Plugin
         public bool RestockStarted;
         public VentureMaterialQuote? Material;
         public Guid SharedPlan;
+        public string WorkshopKey="";
         public VentureOfficerApproach Approach=new();
         public bool MaterialRank,MaterialCategory,PreferMaterials;
         public string MaterialHold="";
@@ -185,7 +186,8 @@ public sealed partial class Plugin
             VentureNote(run.Target.Name,$"Recovery · checking {approved.Length} verified venture rewards before restocking · {balance:N0} seals, {cfg.KeepSeals:N0} protected");
         run.Supplied=true;
         if(after)run.SupplyAfterPost=false;
-        run.Visit=new(gc,after,deliver,f){Material=material,PreferMaterials=material!=null,Seals=balance};
+        run.Visit=new(gc,after,deliver,f){Material=material,PreferMaterials=material!=null,Seals=balance,
+            SharedPlan=material?.Plan??Guid.Empty,WorkshopKey=material?.WorkshopKey??""};
         if(deliver)run.Visit.Approved=approved;
         run.Visit.To(SupplyPhase.Reach,now);
         run.Go(VStage.Supplies,now,300);
@@ -699,12 +701,14 @@ public sealed partial class Plugin
         else if(run.Request.Action is SupplyAction.Cleanup or SupplyAction.Normal)
             allowed=forecast.RestockBatch(cfg,seals,SupplyToday(cid),v.RestockStarted);
         else allowed=forecast.Buy(cfg,seals,SupplyToday(cid));
+        // Recovery can remain flagged until EndSupply. Cap every automatic
+        // receipt now, but keep the normal recovery gate for buying materials.
         if(run.Request.Action is (SupplyAction.Normal or SupplyAction.Cleanup) &&
-            VentureMaterialPolicy.CanPlan(cfg,forecast,VS.Recovering.Contains(cid)))
+            VentureMaterialPolicy.CanPlan(cfg,forecast,false))
         {
-            allowed=VentureMaterialPolicy.LimitVentures(cfg,forecast,false,allowed);
+            allowed=VentureMaterialPolicy.LimitVentures(cfg,forecast,allowed);
             if(v.Phase==SupplyPhase.Shop && dialog==null && now-v.Changed>=TimeSpan.FromMilliseconds(700) &&
-                VentureMaterialPolicy.Covered(cfg,forecast,false))
+                VentureMaterialPolicy.Covered(cfg,forecast,VS.Recovering.Contains(cid)))
             {
                 // Recheck between verified receipts at the same counter. Never
                 // switch the type of purchase while a dialog is outstanding.

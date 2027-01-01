@@ -6,6 +6,7 @@ namespace EquinoxCompanion;
 internal sealed record VentureMaterialQuote(uint Item,string Name,int Price,int Amount,int Before)
 {
     internal Guid Plan {get;init;}
+    internal string WorkshopKey {get;init;}="";
     internal int Order {get;init;}
     internal int Ineligible {get;init;}
     internal bool CurrentOnly {get;init;}
@@ -13,6 +14,18 @@ internal sealed record VentureMaterialQuote(uint Item,string Name,int Price,int 
 
 internal static class VentureMaterialPolicy
 {
+    internal enum Demand { Hold, Workshop, Personal }
+
+    // The queue exists even when every seal item is covered, unavailable,
+    // or claimed by helpers. Only a fresh visit without a list can top up.
+    internal static Demand Source(bool workshopEnabled,int projects,Guid plan,Guid expected,
+        bool currentOnly,bool workshopStarted)
+    {
+        if(projects<0 || expected!=Guid.Empty && plan!=expected)return Demand.Hold;
+        if(projects>0 || plan!=Guid.Empty)return workshopEnabled?Demand.Workshop:Demand.Hold;
+        return currentOnly || workshopStarted ? Demand.Hold : Demand.Personal;
+    }
+
     // Second Lieutenant, Materials. Require the same live price and rank at the counter.
     private static readonly (uint Item,int Price)[] Items=[
         (5530,200),(5532,200),(5119,200),(5501,200),(7596,1500),(7597,1500)];
@@ -32,11 +45,11 @@ internal static class VentureMaterialPolicy
     internal static IEnumerable<(uint Item,int Price,int Shortage)> Offers(
         IReadOnlyDictionary<uint,int> workshop,IReadOnlyDictionary<uint,int> stock)
     {
-        // Recompute after each receipt. A purchase for the workshop also
-        // counts towards the stock target, including a target for resale.
-        foreach(var needs in new[]{workshop,stock})
-            foreach(var (id,cost) in Items)
-                if(needs.GetValueOrDefault(id)>0)yield return (id,cost,needs[id]);
+        // Source() handles a list with no remaining lines. Never concatenate
+        // personal targets to the end of a workshop order.
+        var needs=workshop.Count>0?workshop:stock;
+        foreach(var (id,cost) in Items)
+            if(needs.GetValueOrDefault(id)>0)yield return (id,cost,needs[id]);
     }
 
     internal static int RoomMinimum(int available,int seals,int max,int reward)
@@ -63,9 +76,10 @@ internal static class VentureMaterialPolicy
         CanPlan(cfg,forecast,recovering) && forecast.DispatchCost<=forecast.Tokens && !forecast.NeedsRestock(cfg) &&
         forecast.Tokens>=Target(cfg,forecast);
 
-    // Explicit Venture restocks remain separate from automatic purchases.
-    internal static int LimitVentures(SupplySettings cfg,SupplyForecast forecast,bool recovering,int allowed)=>
-        CanPlan(cfg,forecast,recovering) ? Math.Min(allowed,Math.Max(0,Target(cfg,forecast)-forecast.Tokens)) : allowed;
+    // Recovery delays shopping for materials. Its exit flag can lag behind
+    // a verified receipt, so the automatic Venture cap always applies.
+    internal static int LimitVentures(SupplySettings cfg,SupplyForecast forecast,int allowed)=>
+        CanPlan(cfg,forecast,false) ? Math.Min(allowed,Math.Max(0,Target(cfg,forecast)-forecast.Tokens)) : allowed;
 
     // Opening up space for an officer reward is not a restock request.
     // An unavailable material quote never grants permission to buy Ventures.
@@ -75,7 +89,7 @@ internal static class VentureMaterialPolicy
         if(materialsChosen || allowed<=0)return 0;
         if(!cfg.BuyMaterials)return allowed;
         if(!CanPlan(cfg,forecast,false))return 0;
-        return LimitVentures(cfg,forecast,false,allowed);
+        return LimitVentures(cfg,forecast,allowed);
     }
 
     internal static int Quantity(SupplySettings cfg,int seals,int spent,int price,int shortage,int capacity)

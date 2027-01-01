@@ -62,7 +62,7 @@ public sealed partial class Plugin
         run.PendingDelivery=run.SupplyAfterPost=false;
         run.Visit=new(company,true,false,default)
         {
-            Material=quote,PreferMaterials=true,Seals=seals,SharedPlan=quote.Plan
+            Material=quote,PreferMaterials=true,Seals=seals,SharedPlan=quote.Plan,WorkshopKey=quote.WorkshopKey
         };
         run.Visit.To(SupplyPhase.Reach,now);
         run.Go(VStage.Supplies,now,300);
