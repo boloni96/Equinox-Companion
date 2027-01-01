@@ -77,6 +77,7 @@ public sealed class Configuration : IPluginConfiguration
     public Dictionary<ulong,List<RetainerAssignment>> RetainerAssignments { get; set; } = [];
     public HashSet<ulong> UseRetainerAssignments { get; set; } = [];
     public List<RetainerInventoryRecord> OrganizerInventories { get; set; } = [];
+    public Dictionary<string,PlanPublisher> PlanPublishers { get; set; } = [];
     public List<RetrievalPreset> RetrievalPresets { get; set; } = [];
     public bool EnableGilTrader { get; set; }
     public bool EnableTradeItemShortcut { get; set; }

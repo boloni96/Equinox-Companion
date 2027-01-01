@@ -91,7 +91,7 @@ public sealed partial class Plugin
         }
 
         if (now < shoppingRetryAfter || now < shoppingLastSync.AddSeconds(1)) return;
-        if (shoppingBook.PendingCount == 0 && (now < shoppingPollAt || (!marketWindow.IsOpen && activeShoppingList == null))) return;
+        if (shoppingBook.PendingCount == 0 && (now < shoppingPollAt || (!marketWindow.IsOpen && activeShoppingList == null && !LibraryVisible(now)))) return;
         var batch = shoppingBook.Request();
         var key = config.PairingKey;
         shoppingFlight = new(batch, Task.Run(() => sync.ShareShoppingLists(key, batch)));
@@ -114,7 +114,8 @@ public sealed partial class Plugin
 
     private void DrawShoppingSharing()
     {
-        ImGui.SameLine();
+        SameLineIfFits(ButtonWidth("Shared lists…"));DrawPlanLibraryButton("shop");
+        SameLineIfFits(ButtonWidth("Sync now"));
         if (!ShoppingPaired)
         {
             ImGui.TextDisabled(shoppingScope == "local" ? "Local" : "Sync off");

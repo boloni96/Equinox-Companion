@@ -1,5 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
  <ItemGroup>
+   <Compile Include="../src/SharedWorkshopTemplate.cs" />
+   <Compile Include="../src/OrganizerPlanTemplate.cs" />
+   <Compile Include="../src/PlanLibrary.cs" />
+ </ItemGroup>
+ <ItemGroup>
    <Compile Include="../src/AutomationReconnectPolicy.cs" />
    <Compile Include="../src/WorkshopReconnectPolicy.cs" />
    <Compile Include="../src/WorkshopSplitPause.cs" />

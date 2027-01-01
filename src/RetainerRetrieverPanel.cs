@@ -192,6 +192,7 @@ public sealed partial class Plugin
             }
             if(ImGui.BeginTabItem("Plans")){using var timing=TimeStage("Organizer: plans");
                 ImGui.SetNextItemWidth(220);ImGui.Combo("##PlansView",ref retrievalPlansView,"Add items to plan\0Saved lists / import / export\0");
+                SameLineIfFits(ButtonWidth("Shared lists…"));DrawPlanLibraryButton("plan");
                 ImGui.BeginDisabled(gearRouting||armoireRunning||craftingWithdrawalPending||retrievalRun.Running||organizeRunning||chestRunning);
                 if(retrievalPlansView==0)DrawRetrievalSources();else DrawRetrievalPresets();
                 ImGui.EndDisabled();ImGui.EndTabItem();

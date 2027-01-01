@@ -121,6 +121,7 @@ public sealed partial class Plugin
             if(ImGui.Button("Stop split batches"))StopSplitRun();
             return;
         }
+        DrawPlanLibraryButton("queue");
         var q=WorkshopSaved();
         if(workshopDisplayedQueue!=q){
             if(workshopDisplayedQueue!=null && !WorkshopInProgress && workshopCycle==null){

@@ -176,6 +176,7 @@ public sealed class WorkshopBatchCheckpoint
 }
 public sealed class WorkshopQueueSave
 {
+    public string LibraryId {get;set;}="";
     public WorkshopSplitPause? SplitPause {get;set;}
     public WorkshopBatchCheckpoint? BatchCheckpoint {get;set;}
     public string Name {get;set;}="Main";

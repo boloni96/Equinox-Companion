@@ -414,6 +414,7 @@ public sealed partial class Plugin : IDalamudPlugin
         UpdateMaintenanceNotices(now);
         UpdateTeleportTicketPrompt(now);
         ObserveSafely("Shopping: lists and inventory", () => UpdateShoppingLists(now));
+        ObserveSafely("Shared plans", () => UpdatePlanLibrary(now));
         if(now>=workshopHelpDue)ObserveSafely("Workshop materials",()=>UpdateWorkshopHelp(now));
         if(UpdateLoginBackupReminder(now))return;
         MeasureWork("Quest tools: update",()=>UpdateQuestTools(now));
@@ -1220,6 +1221,7 @@ public sealed partial class Plugin : IDalamudPlugin
                     alwaysOn=ventureWatcher!="", waiting=VentureWaitStatus, task=ventureRun?.Task?.Name,
                     supply=supplySnapshot, history=ventureBook.History.Take(100).ToArray() },
                 schemaVersion = 10, reportId, voyageHistory = config.VoyageHistory.TakeLast(200).ToArray(), routineStatus = RoutineStatusExport(), travelPrompts = TravelPromptExport(), shoppingJourney = new {active=shoppingTravel!=null,status=marketTravelStatus,trip=shoppingTravel}, fcAuthorization = CaptureDiagnosticState("FC authorization",CaptureFcAuthorizationDiagnostic), characterSync = CaptureDiagnosticState("character sync",ReadCharacterSyncStatus), characterLogin = CaptureDiagnosticState("login state",CaptureNativeLoginDiagnostic), followTravel = followTravelDiagnostics.ToArray(), pluginVersion = version, exportedAt = capturedAt,
+                planLibrary = new { publishing = planPublisher?.Enabled == true, entries = libraryIndex.Length, lastSync = libraryReceived, error = libraryError, status = libraryStatus, conflicts = libraryConflicts },
                 syncDiagnostics = new { enabled = config.SyncEnabled, paired = config.PairingKey.Length == 64, endpoint = "https://equinoxjournal.pages.dev", status = syncStatus, pending = pendingSyncRecords, eligible = readySyncRecords, held = heldSyncRecords, historicalHeld = historicalHeldSyncRecords, unsupported = unsupportedSyncRecords, acknowledgedLocal = config.SentEvents.Count, sharedProfiles = new { status=rosterStatus, failed=rosterReadFailed, receivedAt=rosterReceivedAt, inventoryStatus=sharedInventoryStatus, inventoryError=sharedInventoryError }, lastSyncReceiptAt, lastSyncBatchSize, lastSyncBatchOldest, lastSyncBatchNewest, nextAttemptAt = nextSync, inFlight = syncTask is not null },
                 gardenPickerDetails=gardenPickerCaptures.ToArray(),
                 artisanHandoff=CaptureDiagnosticState("Artisan handoff",ArtisanHandoffSnapshot),

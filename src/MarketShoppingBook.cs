@@ -71,6 +71,18 @@ internal sealed partial class MarketShoppingBook
         QueueCreation(list);
     }
 
+    // Copy only outstanding requests. Keep the shopper and their inventory
+    // baseline on the original, with an independent ID for the new list.
+    internal MarketShoppingList CopyOutstanding(MarketShoppingList source)
+    {
+        if (!lists.Contains(source)) throw new InvalidOperationException("This list has finished or was removed.");
+        var selected = Active!;
+        Add("Copy · " + source.Name, source.Items.Where(item => item.Quantity > 0));
+        var copy = Active!;
+        Select(selected);
+        return copy;
+    }
+
     internal void Select(MarketShoppingList list)
     {
         int index = lists.FindIndex(x => ReferenceEquals(x, list));
