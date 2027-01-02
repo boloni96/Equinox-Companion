@@ -41,7 +41,7 @@ public sealed partial class Plugin
 
     private void TraceGilTrade(string message)
     {
-        gilTradeDiagnostics.Enqueue($"{DateTimeOffset.Now:HH:mm:ss} · {message}");
+        gilTradeDiagnostics.Enqueue($"{DateTimeOffset.Now:HH:mm:ss.fff} · {message}");
         while (gilTradeDiagnostics.Count > 40) gilTradeDiagnostics.Dequeue();
     }
     private void ObserveGilTradeCompletion(ILogMessage message) { gilTradeCompletion.Observe(message.LogMessageId, DateTimeOffset.UtcNow); itemTradeCompletion.Observe(message.LogMessageId, DateTimeOffset.UtcNow); }
@@ -78,13 +78,17 @@ public sealed partial class Plugin
             offersReady = GilTradeNative.Offers(inv, numbers, out items, out local, out remote);
         }
         var correctName = inv != null && inv->TradePartnerNameString == gilPartnerName;
+        var inventoryBusy = false;
+        if (!open && inv != null)
+            foreach (var operation in inv->PendingOperations)
+                if (!operation.IsEmpty) { inventoryBusy = true; break; }
         return new(Player.IsLoaded ? Player.ContentId : 0, ready, nearby, partner?.EntityId ?? 0, inv == null ? 0 : inv->GetGil(),
             open, inv == null || !correctName ? 0 : inv->TradePartnerEntityId, items, local, remote,
             inv == null ? 0 : (int)inv->TradeLocalState, inv == null ? 0 : (int)inv->TradeRemoteState,
             inv == null || inv->TradeIsSyncPending, confirmation,
             yesno != null && !confirmation || SellerAddon("SelectOk") != null || SellerAddon("SelectString") != null || SellerAddon("SelectIconString") != null,
             offersReady, gilTradeCompletion.Completed(Player.IsLoaded ? Player.ContentId : 0,
-                gilTrade.PartnerEntity, gilTrade.ThisTrade, DateTimeOffset.UtcNow));
+                gilTrade.PartnerEntity, gilTrade.ThisTrade, DateTimeOffset.UtcNow), inventoryBusy);
     }
     private unsafe void StartGilTrade()
     {
@@ -131,7 +135,7 @@ public sealed partial class Plugin
     {
         UpdateItemTrader(now);
         if (!gilTrade.Running || now < gilTradePoll) return;
-        gilTradePoll = now.AddMilliseconds(150);
+        gilTradePoll = now.AddMilliseconds(gilTrade.Sending && gilTrade.Stage == GilTradeStage.Between ? 100 : 150);
         try
         {
             if (!config.EnableGilTrader) { StopGilTrade("Gil & Item Trader disabled."); return; }
@@ -139,7 +143,7 @@ public sealed partial class Plugin
             var frame = ReadGilTradeFrame(); var before = gilTrade.Stage; var trades = gilTrade.Trades;
             if (frame != gilTradeLastDiagnosticFrame)
             {
-                TraceGilTrade($"{before} · offer {frame.LocalGil:N0}/{frame.RemoteGil:N0} gil · native states {frame.LocalState}/{frame.RemoteState} · open {frame.TradeOpen} · ready {frame.TradeReady} · syncing {frame.SyncPending} · items {frame.ItemsPresent} · confirmation {frame.Confirmation} · completed receipt {frame.CompletionObserved} · wallet {frame.Wallet:N0}");
+                TraceGilTrade($"{before} · offer {frame.LocalGil:N0}/{frame.RemoteGil:N0} gil · native states {frame.LocalState}/{frame.RemoteState} · open {frame.TradeOpen} · ready {frame.TradeReady} · syncing {frame.SyncPending} · inventory busy {frame.InventoryBusy} · items {frame.ItemsPresent} · confirmation {frame.Confirmation} · completed receipt {frame.CompletionObserved} · wallet {frame.Wallet:N0}");
                 gilTradeLastDiagnosticFrame = frame;
             }
             if (frame.TradeOpen && frame.TradePartner == gilTrade.PartnerEntity && frame.Character == gilTrade.Character) gilTradeOwned = true;
@@ -154,7 +158,9 @@ public sealed partial class Plugin
                 switch (action)
                 {
                     case GilTradeAction.Request:
-                        if (GilTradePartner() is not { } target) { StopGilTrade("Selected player is no longer nearby."); return; }
+                        if (GilTradePartner() is not { } target || target.EntityId != gilTrade.PartnerEntity)
+                        { StopGilTrade("Selected player changed or moved away."); return; }
+                        gilTradePoll = now.AddMilliseconds(75);
                         Targets.Target = target; gilTradeOwned = true; inv->SendTradeRequest(target.EntityId); break;
                     case GilTradeAction.SetGil: inv->SetTradeGilAmount(gilTrade.ThisTrade); break;
                     case GilTradeAction.LockOffer:

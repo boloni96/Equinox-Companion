@@ -42,6 +42,7 @@ public sealed partial class Plugin
     private DeliverySession[] deliverySessions=[];
     private string deliverySelected="",deliverySource="",deliveryRecipient="",deliveryIntermediary="",deliveryPreferred="",deliveryMateria="",deliveryItemsText="",deliveryNotice="",deliveryAccount="",deliveryRun="",deliveryPairing="",deliveryTrip="",deliveryTrade="",deliveryResumeGarden="";
     private DateTimeOffset deliveryPoll,deliveryHeartbeat,deliveryIdentityCheck,deliveryActionDeadline,deliveryLastContact,deliveryTick;
+    private readonly DeliveryReadyPoll deliveryReadyPoll=new();
     private bool deliverySwitchRequested,deliveryMustReconcile,deliveryOpenCreate,deliveryReturning;
     private string deliveryRevisionRefresh="";
     private (string Session,string Leg,int Attempt,string Reason,bool Retry)? deliveryReconcile;
@@ -183,6 +184,19 @@ public sealed partial class Plugin
     private void UpdateItemDelivery(DateTimeOffset now)
     {
         if(deliveryRequest?.IsCompleted==true){var reply=deliveryRequest.IsCompletedSuccessfully?deliveryRequest.Result:new DeliveryReply(null,null,"Delivery request failed.");bool wasReading=deliveryReading;
+            // React to a changed handoff on this frame. The regular session,
+            // identity, inventory and receiver checks below still run first.
+            if(reply.Error.Length==0 && deliveryRun.Length>0 && !itemTrade.Running){
+                var previous=deliverySessions.FirstOrDefault(s=>s.Id==deliveryRun);
+                var updated=reply.Session??reply.Sessions?.FirstOrDefault(s=>s.Id==deliveryRun);
+                if(previous!=null && updated!=null && updated.Id==previous.Id && previous.Index==updated.Index &&
+                   previous.Plan.Legs.ElementAtOrDefault(previous.Index) is {} before &&
+                   updated.Plan.Legs.ElementAtOrDefault(updated.Index) is {} after &&
+                   before.Id==after.Id && before.Attempt==after.Attempt &&
+                   (after.Started && !before.Started || after.Armed.Count>before.Armed.Count ||
+                    after.Checked && !before.Checked || after.StockChecked && !before.StockChecked))
+                    deliveryTick=now;
+            }
             if(deliveryRequest==deliveryReconnectRead)
             {
                 deliveryReconnectRead=null;
@@ -476,6 +490,7 @@ public sealed partial class Plugin
         }
         deliverySwitchRequested=false;
         var trip=s.Id+":"+s.Index;var trade=trip+":"+leg.Attempt;
+        if(sending && tradeItemLabelsTask==null)PrepareTradeItemShortcutLabels();
         if(deliveryTrade.Length>0&&deliveryTrade!=trade){deliveryTrade="";deliveryTrip="";deliveryActionDeadline=now.AddMinutes(15);}
         // The exit owns its two confirmation dialogs. The generic handoff
         // wait would otherwise block the very prompt that needs a response.
@@ -590,11 +605,15 @@ public sealed partial class Plugin
         if(sending&&deliveryTrade!=trade){PrepareTradeItemShortcutLabels();if(tradeItemLabelsTask?.IsFaulted==true)throw new InvalidOperationException("Item trade actions could not be loaded.");if(tradeItemLabelsTask?.IsCompletedSuccessfully!=true)return;}
         if(!leg.Started){
             if(sending && s.Plan.Collection==null && leg.Armed.Count==0){
+                deliveryPoll=deliveryReadyPoll.WhileWaiting(new(s.Id,trade),now,deliveryPoll);
                 deliveryNotice="In range · waiting for the receiver's bag check.";return;
             }
             // The receiver must be listening before its readiness allows a sender to request trade.
             if(!sending&&deliveryTrade!=trade)StartDeliveryTrade(leg,false,trade);
-            if(!leg.Armed.ContainsKey(deliveryClientId))DeliveryPost(new{type="arm",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,counts=DeliveryCounts(s,leg)});return;
+            if(!leg.Armed.ContainsKey(deliveryClientId))DeliveryPost(new{type="arm",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,counts=DeliveryCounts(s,leg)});
+            if(sending && (leg.Armed.Count==0 || leg.Armed.ContainsKey(deliveryClientId)))
+                deliveryPoll=deliveryReadyPoll.WhileWaiting(new(s.Id,trade),now,deliveryPoll);
+            return;
         }
         if(deliveryTrade!=trade){StartDeliveryTrade(leg,sending,trade);return;}
         if(itemTrade.Running)return;

@@ -20,6 +20,21 @@ internal readonly record struct DeliveryTradePosition(Vector3 Self,Vector3 Partn
 }
 internal sealed record ItemTradeFrame(GilTradeFrame Context,TradeBagSlot[] Bags,TradeItemAmount[] Local,TradeItemAmount[] Remote,bool CanReceive,DeliveryTradePosition? Position=null);
 internal readonly record struct DeliveryTradeKey(string Run,string Attempt);
+// Only the sender waiting in trade range gets earlier Journal reads. A slow
+// receiver must not leave the whole delivery list polling at this frequency.
+internal sealed class DeliveryReadyPoll
+{
+    private DeliveryTradeKey? waiting;
+    private int expedited;
+    internal DateTimeOffset WhileWaiting(DeliveryTradeKey key,DateTimeOffset now,DateTimeOffset scheduled)
+    {
+        if(waiting!=key){waiting=key;expedited=0;}
+        var sooner=now.AddMilliseconds(400);
+        if(expedited>=2 || scheduled<=sooner)return scheduled;
+        expedited++;
+        return sooner;
+    }
+}
 internal sealed class ItemTradeRun
 {
     internal ItemTradeStage Stage{get;private set;}
@@ -44,17 +59,17 @@ internal sealed class ItemTradeRun
     private uint wallet;
     private int submitted;
     private bool completion,confirmed,restrictedReceive;
-    private DateTimeOffset started,stageAt,offerAt;
+    private DateTimeOffset started,stageAt,offerAt,requestAfter;
     private DeliveryTradePosition? standing;
     private DateTimeOffset standingAt;
     private int rangeRetries;
-    private bool rangeRejected,openingSeen;
+    private bool rangeRejected,openingSeen,approached;
     internal float DeliveryReach=>rangeRetries switch {0=>DeliveryTradePosition.Reach,1=>1.35f,_=>1f};
     private void ResetApproach()
     {
         standing=null;
         rangeRetries=0;
-        rangeRejected=openingSeen=false;
+        rangeRejected=openingSeen=approached=false;
     }
     internal void ObserveRangeError(string text,DateTimeOffset now)
     {
@@ -64,8 +79,7 @@ internal sealed class ItemTradeRun
             text.Trim().TrimEnd('.').Equals("Too far away",StringComparison.OrdinalIgnoreCase))
             rangeRejected=true;
     }
-    private static bool RequestBusy(GilTradeFrame f)=>
-        f.SyncPending || f.Confirmation || f.CompletionObserved || f.LocalState is >=2 and <=5 || f.RemoteState is >=2 and <=5;
+    private static bool RequestBusy(GilTradeFrame f)=>!f.CanRequest;
     private ItemTradeAction CheckDeliveryRange(ItemTradeFrame frame,DateTimeOffset now)
     {
         if(RequestBusy(frame.Context) || frame.Position is not {} position){
@@ -75,16 +89,21 @@ internal sealed class ItemTradeRun
         }
         if(!position.InRange(DeliveryReach)){
             standing=null;
+            approached=true;
             Status=rangeRetries==0?"Walking closer to trade…":"Too far away · walking closer before retrying…";
             return ItemTradeAction.Approach;
         }
         if(!frame.Context.PartnerNearby){standing=null;return ItemTradeAction.None;}
         if(standing is not {} first || !position.StableSince(first)){
+            if(standing.HasValue)approached=true;
             standing=position;
             standingAt=now;
         }
         Status=rangeRetries==0?"Checking that both players have stopped…":"Checking positions before retrying trade…";
-        return now-standingAt>=TimeSpan.FromMilliseconds(600)?ItemTradeAction.Request:ItemTradeAction.None;
+        // Already beside each other needs just a short stationary sample.
+        // Keep the full settling time after movement or a distance rejection.
+        var settle=TimeSpan.FromMilliseconds(approached || rangeRetries>0 ? 600 : 300);
+        return now-standingAt>=settle?ItemTradeAction.Request:ItemTradeAction.None;
     }
     internal bool VerifyDispatch(DeliveryTradePosition? live,DateTimeOffset now)
     {
@@ -92,6 +111,7 @@ internal sealed class ItemTradeRun
         if(live is {} position && standing is {} first && position.InRange(DeliveryReach) && position.StableSince(first))return true;
         // No native request has been sent. Sample both players again.
         standing=null;
+        approached=true;
         Move(ItemTradeStage.Waiting,now,"Rechecking trade distance…");
         return false;
     }
@@ -124,9 +144,10 @@ internal sealed class ItemTradeRun
         if(DeliveryOwned || !Running || confirmed || completion ||
             Stage is not (ItemTradeStage.Waiting or ItemTradeStage.Between or ItemTradeStage.Opening or ItemTradeStage.Filling) ||
             context.Character!=Character || context.PartnerEntity!=Partner || !context.Ready || !context.PartnerNearby ||
-            context.OtherDialog || context.TradeOpen || context.LocalState==6 || context.RemoteState==6 || RequestBusy(context) || context.Wallet!=wallet ||
+            RequestBusy(context) || context.Wallet!=wallet ||
             !DeltaMatches(frame.Bags,false) || now-started>=TimeSpan.FromMinutes(30))return false;
         Offer=[];batch=[];submitted=0;NextItem=null;ResetApproach();
+        requestAfter=now.AddSeconds(2);
         Move(ItemTradeStage.Between,now,"Reconnected · original partner and bags verified");
         return true;
     }
@@ -150,7 +171,10 @@ internal sealed class ItemTradeRun
                 if(Sending||restrictedReceive){var sent=ItemTradePlan.Counts(Offer);Remaining=Remaining.Select(x=>x with{Quantity=x.Quantity-sent.GetValueOrDefault(x.Key)}).Where(x=>x.Quantity>0).ToArray();}
                 before=ItemTradePlan.BagCounts(frame.Bags);Offer=[];batch=[];submitted=0;NextItem=null;ResetApproach();
                 if((Sending||restrictedReceive)&&Remaining.Length==0)Move(ItemTradeStage.Complete,now,$"{(Sending?"Sent":"Received")} {Done:N0} items · {Trades} completed trades.");
-                else Move(ItemTradeStage.Between,now,$"{Done:N0} items transferred · preparing next trade…");
+                else{
+                    requestAfter=now+GilTradeFrame.NextBatchDelay;
+                    Move(ItemTradeStage.Between,now,$"{Done:N0} items transferred · preparing next trade…");
+                }
             }else if(now-stageAt>TimeSpan.FromSeconds(12))return Halt("Stopped: item transfer was not confirmed. Check your bags.");
             return ItemTradeAction.None;
         }
@@ -167,7 +191,15 @@ internal sealed class ItemTradeRun
         if(f.TradeOpen&&(f.TradePartner!=Partner||f.LocalGil!=0||f.RemoteGil!=0))return Halt("Stopped: wrong partner or gil added to an items-only trade.");
         if(f.TradeOpen&&(f.LocalState is <1 or >6||f.RemoteState is <1 or >6))return Halt("Stopped: unknown trade state.");
         if(f.TradeOpen&&(Sending?frame.Remote:frame.Local).Length>0)return Halt("Stopped: items were added on the wrong side.");
-        if(Stage==ItemTradeStage.Between){if(now-stageAt<TimeSpan.FromSeconds(2))return ItemTradeAction.None;Move(ItemTradeStage.Waiting,now,"Ready for next trade.");}
+        if(Stage==ItemTradeStage.Between){
+            if(now<requestAfter){
+                // Observe positions while the previous trade clears. No movement
+                // or request can be dispatched until this interval ends.
+                if(DeliveryOwned && Sending)CheckDeliveryRange(frame,now);
+                return ItemTradeAction.None;
+            }
+            Move(ItemTradeStage.Waiting,now,"Ready for next trade.");
+        }
         if(Stage==ItemTradeStage.Opening && !f.TradeOpen && rangeRejected && !openingSeen){
             // A pending or late-opening native trade always wins over a retry.
             if(RequestBusy(f) || now-stageAt<TimeSpan.FromSeconds(1))return ItemTradeAction.None;
@@ -183,7 +215,7 @@ internal sealed class ItemTradeRun
                 if(DeliveryOwned){
                     var next=CheckDeliveryRange(frame,now);
                     if(next!=ItemTradeAction.Request)return next;
-                }
+                }else if(RequestBusy(f))return ItemTradeAction.None;
                 try{batch=ItemTradePlan.Next(Remaining,frame.Bags);}catch(Exception e){return Halt(e.Message);}
                 Offer=ItemTradePlan.Amounts(batch);
                 Move(ItemTradeStage.Opening,now,"Requesting item trade…");

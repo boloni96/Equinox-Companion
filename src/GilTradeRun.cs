@@ -6,7 +6,15 @@ internal sealed record GilTradeFrame(
     ulong Character, bool Ready, bool PartnerNearby, uint PartnerEntity, uint Wallet,
     bool TradeOpen, uint TradePartner, bool ItemsPresent, uint LocalGil, uint RemoteGil,
     int LocalState, int RemoteState, bool SyncPending, bool Confirmation, bool OtherDialog, bool TradeReady = true,
-    bool CompletionObserved = false);
+    bool CompletionObserved = false, bool InventoryBusy = false)
+{
+    // Closed windows can briefly retain the old trade state. Only a fresh,
+    // idle frame can start a request. TradeReady describes an open window.
+    internal bool CanRequest => !TradeOpen && !Confirmation && !OtherDialog &&
+        !SyncPending && !InventoryBusy && !CompletionObserved &&
+        LocalState is 0 or 1 && RemoteState is 0 or 1;
+    internal static readonly TimeSpan NextBatchDelay = TimeSpan.FromMilliseconds(500);
+}
 
 // No native pointers, persisted permission or network requests. One explicit Start
 // authorizes one direction with one player on this character, for this session.
@@ -26,7 +34,7 @@ internal sealed class GilTradeRun
     internal bool FinalConfirmationSent { get; private set; }
     private uint walletBefore, stableOffer;
     private bool bothConfirming, completionEvidence;
-    private DateTimeOffset started, stageAt, stableAt;
+    private DateTimeOffset started, stageAt, stableAt, requestAfter;
 
     internal bool Start(bool sending, uint total, GilTradeFrame frame, DateTimeOffset now)
     {
@@ -63,6 +71,7 @@ internal sealed class GilTradeRun
             f.LocalState is >=2 and <=6 || f.RemoteState is >=2 and <=6 || f.Wallet != walletBefore ||
             now-started>=TimeSpan.FromMinutes(30))return false;
         ThisTrade=stableOffer=0;
+        requestAfter=now.AddSeconds(2);
         Move(GilTradeStage.Between,now,"Reconnected · original partner and wallet verified");
         return true;
     }
@@ -106,7 +115,11 @@ internal sealed class GilTradeRun
                 if (Sending && Done == Total) Move(GilTradeStage.Complete, now, $"Sent {Done:N0} gil · {Trades} completed trades.");
                 else if (!f.Ready || !f.PartnerNearby || f.PartnerEntity != PartnerEntity || f.OtherDialog)
                     Stop("Trade completed. Stopped because the character or selected player is no longer ready.");
-                else Move(GilTradeStage.Between, now, Sending ? "Trade completed; preparing the next one…" : $"Received {Done:N0} gil · waiting for the next trade…");
+                else
+                {
+                    requestAfter = now + GilTradeFrame.NextBatchDelay;
+                    Move(GilTradeStage.Between, now, Sending ? "Preparing the next trade…" : $"Received {Done:N0} gil · waiting for the next trade…");
+                }
             }
             else if (now - stageAt > TimeSpan.FromSeconds(12)) return Halt("Stopped: completion was not confirmed.");
             return GilTradeAction.None;
@@ -129,7 +142,7 @@ internal sealed class GilTradeRun
         if (now - stageAt > TimeSpan.FromSeconds(60)) return Halt("Stopped: no trade progress for 60 seconds.");
         if (Stage == GilTradeStage.Between)
         {
-            if (now - stageAt < TimeSpan.FromSeconds(2)) return GilTradeAction.None;
+            if (now < requestAfter) return GilTradeAction.None;
             Move(GilTradeStage.Waiting, now, Sending ? "Ready for the next trade." : "Waiting for your selected player…");
         }
         if (Stage == GilTradeStage.Waiting)
@@ -141,6 +154,7 @@ internal sealed class GilTradeRun
             }
             else if (Sending)
             {
+                if (!f.CanRequest) return GilTradeAction.None;
                 ThisTrade = Math.Min(TradeLimit, Total - Done);
                 if (ThisTrade > f.Wallet) return Halt("Stopped: not enough gil for the next trade.");
                 Move(GilTradeStage.Opening, now, $"Requesting a trade for {ThisTrade:N0} gil…");
