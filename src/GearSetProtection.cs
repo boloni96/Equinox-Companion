@@ -31,11 +31,12 @@ public sealed partial class Plugin
         }
         return index==displayedGearSets.Count;
     }
-    private unsafe void RefreshGearSetProtection()
+    private void RefreshGearSetProtection()=>ReadOrganizerGearSets(false);
+    private unsafe void ReadOrganizerGearSets(bool deliveryDraft)
     {
         displayedGearSets=null;
         protectedGearSetsReady=false;protectedGearSets.Clear();
-        if(!config.ProtectOrganizerGearSets && !CollectingDelivery)return;
+        if(!deliveryDraft && !config.ProtectOrganizerGearSets && !CollectingDelivery)return;
         var module=RaptureGearsetModule.Instance();
         if(!Player.IsLoaded||module==null)return;
         var sets=new List<SavedGearSet>();

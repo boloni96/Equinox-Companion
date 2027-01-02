@@ -61,13 +61,16 @@ internal sealed class LinkedPlanIndex
     }
 
     // Read only selected plans. Never issue one download per menu item.
-    internal LibraryRead? Needed(string? pending, LinkedPlanSelection? current, HashSet<string> collection)
+    internal LibraryRead? Needed(string? pending, LinkedPlanSelection? current, HashSet<string> collection, HashSet<string>? delivery=null)
     {
         LibraryRead? Missing(string key) => Find(key) is { Plan: null, Error.Length: 0 } row ? row.Read : null;
         if (pending != null && Missing(pending) is { } choice) return choice;
         if (current != null && Missing(current.Key) is { } active) return active;
         foreach (var key in collection)
             if (Missing(key) is { } chosen) return chosen;
+        if (delivery != null)
+            foreach (var key in delivery)
+                if (Missing(key) is { } requested) return requested;
         return null;
     }
 

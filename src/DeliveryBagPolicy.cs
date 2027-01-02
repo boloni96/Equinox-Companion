@@ -28,6 +28,8 @@ internal sealed record DeliveryKitCheck(string Fc,int[] Slots);
 // Keep the original targets on every remaining stop for the live recipient check.
 internal readonly record struct DeliveryRoundStop(string Recipient, DeliveryItem[] Items, bool CheckEstate,DeliveryKitCheck? Kit=null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal DeliveryOrganizerLoad? Organizer {get;init;}
     internal static DeliveryRoundStop[] Visits(DeliveryRoundStop[] selected, bool topUp,
         Func<string, TradeItemKey, int?> onHand)
     {
@@ -120,6 +122,27 @@ internal sealed class DeliveryBagIndex
         if (stacks != null && !CompleteStacks(items,stacks)) stacks = null;
         if (existing?.At == at && stacks == null) return;
         pages[id] = new(at, stacks);
+    }
+
+    // Use the chosen supplier's four inventory pages and optional crystals.
+    // Unlike the vessel-part view, preserve both qualities and verify each
+    // mixed stack against its recorded positions. No retainer or house items.
+    internal Dictionary<TradeItemKey,int>? RecordedTradeStock(string owner)
+    {
+        HashSet<TradeItemKey> keys=[];
+        for(int i=0;i<=4;i++)
+        {
+            if(pages.GetValueOrDefault((owner,i))?.Stacks is not {} rows)
+            {
+                if(i<4)return null;
+                continue;
+            }
+            foreach(var row in rows)if(row.ItemId>1 && row.Quantity>0)keys.Add(new(row.ItemId,row.Hq));
+        }
+        Dictionary<TradeItemKey,int> result=[];
+        foreach(var key in keys)
+            if(Copies(owner,key) is {Tradable:>0} copies)result[key]=copies.Tradable;
+        return result;
     }
 
     // Evidence of a specific owned part only requires that bag page.

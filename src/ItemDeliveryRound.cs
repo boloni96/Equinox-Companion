@@ -72,11 +72,11 @@ public sealed partial class Plugin
     }
     private void DrawRoundItemPicker(string group, ref string list)
     {
-        var rows=LoadDeliveryRows(group,list);
-        bool changed=false;
         ImGui.PushID(group);
         ImGui.TextUnformatted(group);
-        ImGui.SameLine();
+        if(DrawDeliveryOrganizer(group)){ImGui.PopID();return;}
+        var rows=LoadDeliveryRows(group,list);
+        bool changed=false;
         if(ImGui.SmallButton("Add item")){
             deliveryPickBags=ReadItemTradeBags().Where(x=>x.Tradable).GroupBy(x=>(x.Item,x.Hq))
                 .Select(g=>new DeliveryItem(g.Key.Item,g.Key.Hq,g.Sum(x=>x.Quantity))).ToArray();
@@ -357,15 +357,17 @@ public sealed partial class Plugin
                     current==null || selected==null)ImGui.TextWrapped("Choose the remaining recipients on the original account and review unavailable characters.");
                 else{
                     RefreshRoundStock();
-                    DeliveryRoundStop Stop(SharedCharacter c)=>new(c.Id,RoundItems(c),roundCheckEstate && SharedCharacterGrouping.Group(c)=="Floaters");
-                    DrawManualRelay(current,targets.Select(Stop).ToArray(),reverse.Select(Stop).ToArray());
+                    var loads=RoundOrganizerLoads(targets.Concat(reverse),current.Id);
+                    DrawManualRelay(current,targets.Select(c=>RoundStop(c,loads)).ToArray(),
+                        reverse.Select(c=>RoundStop(c,loads)).ToArray(),loads);
                 }
             }else if(targets.Length>0){
                 RefreshRoundStock();
-                var requested=targets.Select(c=>new DeliveryRoundStop(c.Id,RoundItems(c),
-                    roundCheckEstate && SharedCharacterGrouping.Group(c)=="Floaters")).ToArray();
+                var loads=RoundOrganizerLoads(targets,current?.Id??"");
+                var reserve=DeliveryOrganizerPolicy.Reserves(loads.Values);
+                var requested=targets.Select(c=>RoundStop(c,loads)).ToArray();
                 var stock=ManualStock(current?.Id??"");
-                var selectedStops=stock.Allocate(requested,roundTopUp);
+                var selectedStops=stock.Allocate(requested,roundTopUp,protectedStock:reserve);
                 DrawDeliverySkips(stock);
                 if(selectedStops.Length<targets.Length)
                     ImGui.TextWrapped($"{targets.Length-selectedStops.Length} recipients skipped · nothing available for them.");
@@ -374,7 +376,7 @@ public sealed partial class Plugin
                 if(stocked>0)ImGui.TextWrapped(stops.Length==0
                     ?$"All {stocked} stocked in saved bags · no login or travel needed."
                     :$"{stops.Length} to visit · {stocked} already stocked and skipped");
-                DrawDeliveryTotals(stops.Select(s=>(s.Recipient,s.Items,roundTopUp)),true);
+                DrawDeliveryTotals(stops.Select(s=>(s.Recipient,s.Items,roundTopUp)),true,reserve);
                 if((roundTopUp || stock.Skipped.Count>0) && ImGui.TreeNode("What each recipient needs")){
                     try{
                         var visits=stops.ToDictionary(s=>s.Recipient);
@@ -394,10 +396,11 @@ public sealed partial class Plugin
                     // Recheck the sender even for fixed quantities before agreeing on both sides' load.
                     RefreshRoundStock(force:true);
                     if(roundLiveRecipient!=current.Id)throw new InvalidOperationException("Waiting for the carrier's bags.");
-                    var fresh=ManualStock(current.Id).Allocate(requested,roundTopUp);
+                    VerifyDeliveryLoads(current.Id,loads);
+                    var fresh=ManualStock(current.Id).Allocate(requested,roundTopUp,protectedStock:reserve);
                     stops=DeliveryRoundStop.Visits(fresh,roundTopUp,RoundOnHand);
                     if(stops.Length>0){
-                        StartSupplyRound(current,stops,roundTopUp);
+                        StartSupplyRound(current,stops,roundTopUp,organizer:loads);
                     }else deliveryNotice="No delivery started. Items are stocked or unavailable.";
                 }
             }else{
@@ -409,7 +412,8 @@ public sealed partial class Plugin
         ImGui.EndDisabled();
     }
 
-    private void StartSupplyRound(SharedCharacter current,DeliveryRoundStop[] stops,bool topUp,bool kits=false)
+    private void StartSupplyRound(SharedCharacter current,DeliveryRoundStop[] stops,bool topUp,bool kits=false,
+        Dictionary<string,DeliveryOrganizerLoad>? organizer=null)
     {
         if(DeliveryWriting || deliveryRun.Length!=0 || menuDelivery!=null || roundAction.Length!=0)
             throw new InvalidOperationException("Finish the active delivery first.");
@@ -417,13 +421,16 @@ public sealed partial class Plugin
         roundAction=kits?"createKits":"create";
         DeliveryPost(new {type="createSupplyRound", liveStock=true, supplyProtocol=1, plan=new {source=current.Id, stops, topUp}, clientId=deliveryClientId,
             accountKey=CurrentDeliveryAccount(), fingerprint=roundFingerprint, characterId=current.Id, contentId=current.ContentId});
+        if(organizer is {Count:>0})TrackDeliveryPlans(current.Id,organizer.Values);
     }
 
-    private DeliveryItem[] RoundItems(SharedCharacter c)
+    private DeliveryRoundStop RoundStop(SharedCharacter c,Dictionary<string,DeliveryOrganizerLoad> loads)
     {
-        var text=SharedCharacterGrouping.Group(c) switch{
-            "Floaters"=>floaterSupplies,"Regulars"=>regularSupplies,_=>otherSupplies};
-        return string.IsNullOrWhiteSpace(text)?[]:ParseDeliveryItems(text).Items;
+        string group=DeliveryItemGroup(c);
+        bool estate=roundCheckEstate && group==FloaterItems;
+        if(loads.TryGetValue(group,out var load))return new(c.Id,load.Items,estate){Organizer=load};
+        var text=group switch{FloaterItems=>floaterSupplies,RegularItems=>regularSupplies,_=>otherSupplies};
+        return new(c.Id,string.IsNullOrWhiteSpace(text)?[]:ParseDeliveryItems(text).Items,estate);
     }
 
     private readonly DeliveryStockCache deliveryStockCache=new();

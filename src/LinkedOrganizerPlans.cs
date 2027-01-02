@@ -20,7 +20,7 @@ public sealed partial class Plugin
     }
 
     private bool WatchingLinkedPlans(DateTimeOffset now) =>
-        linkedVisibleUntil > now || linkedSelected != null || linkedPending != null || linkedCollectionPlans.Count > 0;
+        linkedVisibleUntil > now || linkedSelected != null || linkedPending != null || linkedCollectionPlans.Count > 0 || deliveryLinkedKeys.Count > 0;
 
     private void ResetLinkedPlans(bool changedPairing)
     {
@@ -30,6 +30,7 @@ public sealed partial class Plugin
         linkedPending = null;
         linkedCollectionPlans.Clear();
         linkedCollectionLabels.Clear();
+        UpdateDeliveryLinks();
         if (linkedPrevious != null)
         {
             craftingWithdrawalPrevious = null;
@@ -58,7 +59,7 @@ public sealed partial class Plugin
     private LibraryRead? NextLinkedRead()
     {
         if (linkedDecode != null) return null;
-        var read = linkedPlans.Needed(linkedPending, linkedSelected, linkedCollectionPlans);
+        var read = linkedPlans.Needed(linkedPending, linkedSelected, linkedCollectionPlans, deliveryLinkedKeys);
         if (read == null || retrievalCatalog != null) return read;
         LoadRetrievalCatalog();
         return null;

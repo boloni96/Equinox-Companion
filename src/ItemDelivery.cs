@@ -233,6 +233,7 @@ public sealed partial class Plugin
                 deliveryReconnectRead=null;
                 deliveryReconnectRefresh="";
             }
+            RememberDeliveryPlans(deliveryRequest,reply);
             deliveryRequest=null;deliveryReading=false;
             if(reply.Sessions!=null)deliverySupplyProtocol=reply.SupplyProtocol;
             if(reply.Error.Length==0)deliveryLastContact=now;if(reply.Sessions!=null)deliverySessions=reply.Sessions;if(reply.Session!=null){deliverySessions=deliverySessions.Where(s=>s.Id!=reply.Session.Id).Append(reply.Session).ToArray();deliverySelected=reply.Session.Id;}if(reply.Error.Length>0)deliveryNotice=reply.Error;RoundReply(reply);
@@ -633,9 +634,16 @@ public sealed partial class Plugin
             if(s.Plan.Relay && leg.Kit is {} guard && !leg.Started && !RelayKitReady(leg,guard))return;
             if(kits!=null && !leg.Started && leg.Attempt==0 && !KitShipmentReady(kits,leg))return;
             if(s.Plan.Collection!=null && !leg.Started)CheckCollectionOffer(s,leg,bags);
+            var organizer=DeliveryGuard(s.Id,cid);
+            var protectedStock=s.Plan.Reserve(s.Index)??kits?.Reserve;
+            if(organizer!=null)
+            {
+                int Garden(uint id)=>GardenDeliveryReserve(id);
+                protectedStock=DeliveryOrganizerPolicy.LiveReserve(organizer.Keep,protectedStock,Garden);
+            }
             if(checkStock){
                 var items=DeliveryAvailability.Offer(leg.Items,bags,
-                    item=>cid==s.Plan.Carrier(s.Index)?GardenDeliveryReserve(item):0,s.Plan.Reserve(s.Index)??kits?.Reserve);
+                    item=>cid==s.Plan.Carrier(s.Index)?GardenDeliveryReserve(item):0,protectedStock);
                 DeliveryPost(new{type="checkStock",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,items});
                 return;
             }
@@ -643,7 +651,7 @@ public sealed partial class Plugin
             foreach(var i in leg.Items){
                 var have=bags.Where(b=>b.Item==i.ItemId&&b.Hq==i.Hq&&b.Tradable).Sum(b=>b.Quantity);
                 var reserve=cid==s.Plan.Carrier(s.Index)?GardenDeliveryReserve(i.ItemId):0;
-                reserve+=(s.Plan.Reserve(s.Index)??kits?.Reserve)?.FirstOrDefault(x=>x.ItemId==i.ItemId && x.Hq==i.Hq)?.Quantity??0;
+                reserve+=protectedStock?.FirstOrDefault(x=>x.ItemId==i.ItemId && x.Hq==i.Hq)?.Quantity??0;
                 if(have-reserve<i.Quantity)throw new InvalidOperationException($"Put {i.Quantity+reserve} × {SearchItemName(i.ItemId)} in bags first ({reserve} reserved on this character).");
             }
         }

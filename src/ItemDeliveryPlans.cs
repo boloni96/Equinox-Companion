@@ -14,6 +14,7 @@ public sealed partial class Plugin
             foreach(var plan in config.DeliveryPlans.Where(p=>(p.Round!=null)==round).OrderBy(p=>p.Name,StringComparer.OrdinalIgnoreCase)){
                 if(!ImGui.Selectable(plan.Name))continue;
                 name=plan.Name;
+                RestoreDeliveryChoices(round,plan.Organizer);
                 if(plan.Round is {} r){
                     roundRecipientsAccount=r.Account;
                     roundRecipients.Clear();
@@ -41,7 +42,7 @@ public sealed partial class Plugin
             DeliveryRoundDraft? r=round?new(roundRecipientsAccount,roundRecipients.ToArray(),roundGroup,roundOwner,roundSearch,
                 regularSupplies,floaterSupplies,otherSupplies,roundTopUp,roundCheckEstate,roundSecondCarrier,roundReturnRecipients.ToArray()):null;
             DeliveryHandoffDraft? h=round?null:new(deliverySource,deliveryRecipient,deliveryIntermediary,deliveryPreferred,deliveryMateria,deliveryItemsText);
-            config.SaveDeliveryPlan(new NamedDeliveryPlan(label,r,h));
+            config.SaveDeliveryPlan(new NamedDeliveryPlan(label,r,h){Organizer=SavedDeliveryChoices(round)});
             name=label;SaveConfiguration();
             deliveryNotice=(replacing?"Replaced ":"Saved ")+label+".";
         }
