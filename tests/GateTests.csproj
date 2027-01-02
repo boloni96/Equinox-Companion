@@ -4,6 +4,7 @@
    <Compile Include="../src/OrganizerPlanTemplate.cs" />
    <Compile Include="../src/PlanLibrary.cs" />
    <Compile Include="../src/LinkedPlanIndex.cs" />
+   <Compile Include="../src/DeliveryOrganizerPolicy.cs" />
  </ItemGroup>
  <ItemGroup>
    <Compile Include="../src/AutomationReconnectPolicy.cs" />

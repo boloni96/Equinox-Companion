@@ -71,11 +71,20 @@ public sealed partial class Plugin
                     ImGui.TextWrapped(participant.Name+" · "+DeliveryTeleport.Note(participant)+". Choose another character.");
                     return;
                 }
-            var items = string.IsNullOrWhiteSpace(deliveryItemsText) ? Array.Empty<DeliveryItem>() :
-                ParseDeliveryItems(deliveryItemsText).Items;
+            DeliveryOrganizerLoad? organizer=null;
+            if(deliveryOrganizer.ContainsKey(HandoffItems))
+            {
+                if(deliverySource.Length==0)return;
+                RefreshRoundStock();
+                organizer=DeliveryPlanLoad(HandoffItems,deliverySource);
+            }
+            var items = organizer?.Items ?? (string.IsNullOrWhiteSpace(deliveryItemsText) ? Array.Empty<DeliveryItem>() :
+                ParseDeliveryItems(deliveryItemsText).Items);
             DeliveryItem[] Prepare(bool launch) {
                 if (items.Length == 0 || deliverySource.Length == 0) return [];
                 RefreshRoundStock(force:launch);
+                if(launch && organizer!=null && !DeliveryPlanLoad(HandoffItems,deliverySource).Same(organizer))
+                    throw new InvalidOperationException("Supplier inventory changed. Review the updated Organizer items.");
                 if (roundLiveRecipient != deliverySource && CurrentSharedCharacter()?.Id == deliverySource)
                     throw new InvalidOperationException("Waiting for the supplier's bags.");
                 if (roundLiveRecipient != deliverySource && deliverySupplyProtocol >= 4) {
@@ -83,7 +92,7 @@ public sealed partial class Plugin
                     return items;
                 }
                 var stock = ManualStock(deliverySource);
-                var stops = stock.Allocate([new DeliveryRoundStop(deliveryRecipient,items,false)], false);
+                var stops = stock.Allocate([new DeliveryRoundStop(deliveryRecipient,items,false)], false,protectedStock:organizer?.Reserve);
                 if (!launch) {
                     if (roundLiveRecipient != deliverySource)
                         ImGui.TextWrapped("Using recorded supplier bags where available. The supplier checks live copies before trading.");
@@ -95,7 +104,7 @@ public sealed partial class Plugin
             }
 
             var preview = Prepare(false);
-            if (preview.Length == 0 && deliverySource.Length != 0 && deliveryItemsText.Length != 0)
+            if (preview.Length == 0 && deliverySource.Length != 0 && organizer==null && deliveryItemsText.Length != 0)
                 ImGui.TextDisabled("Nothing available to send.");
             ImGui.BeginDisabled(preview.Length == 0);
             bool create = ImGui.Button("Create shared delivery");
@@ -105,19 +114,23 @@ public sealed partial class Plugin
             if (fresh.Length == 0) { deliveryNotice = "Nothing available. No delivery started."; return; }
             DeliveryPost(new {type="create",liveStock=true,plan=new {source=deliverySource,recipient=deliveryRecipient,
                 intermediary=deliveryIntermediary,preferredHouse=deliveryPreferred,materiaHouse=deliveryMateria,items=fresh}});
+            if(organizer!=null && deliverySource==roundLiveRecipient)TrackDeliveryPlans(deliverySource,[organizer]);
         } catch (InvalidOperationException e) { ImGui.TextWrapped(e.Message); }
     }
 
-    private void DrawManualRelay(SharedCharacter first, DeliveryRoundStop[] outbound, DeliveryRoundStop[] returning)
+    private void DrawManualRelay(SharedCharacter first, DeliveryRoundStop[] outbound, DeliveryRoundStop[] returning,
+        Dictionary<string,DeliveryOrganizerLoad> loads)
     {
         if(DeliveryCharacter(roundSecondCarrier) is {} carrier && DeliveryTeleport.Blocked(carrier)){
             ImGui.TextWrapped(carrier.Name+" · "+DeliveryTeleport.Note(carrier)+". Choose another second carrier.");
             return;
         }
+        var reserve=DeliveryOrganizerPolicy.Reserves(loads.Values);
         DeliveryRelayPlan Build(bool preview) {
+            if(!preview)VerifyDeliveryLoads(first.Id,loads);
             var stock = ManualStock(first.Id,roundSecondCarrier);
             var plan = stock.Relay(first.Id,roundSecondCarrier,outbound,returning,roundTopUp,
-                key => ManualCopies(roundSecondCarrier,key));
+                key => ManualCopies(roundSecondCarrier,key),sourceReserve:reserve);
             if (preview) DrawDeliverySkips(stock);
             return plan;
         }
@@ -126,6 +139,6 @@ public sealed partial class Plugin
             ImGui.TextWrapped("No visits needed. Items are stocked or unavailable.");
             return;
         }
-        DrawRelayLaunch(plan, () => Build(false));
+        DrawRelayLaunch(plan, () => Build(false),organizer:loads);
     }
 }

@@ -7,7 +7,10 @@ public sealed record DeliveryRoundDraft(string Account,string[] Recipients,strin
 public sealed record DeliveryHandoffDraft(string Source,string Recipient,string Intermediary,
     string PreferredHouse,string MateriaHouse,string Items);
 
-public sealed record NamedDeliveryPlan(string Name,DeliveryRoundDraft? Round,DeliveryHandoffDraft? Handoff);
+public sealed record NamedDeliveryPlan(string Name,DeliveryRoundDraft? Round,DeliveryHandoffDraft? Handoff)
+{
+    public Dictionary<string,DeliveryOrganizerChoice>? Organizer {get;init;}
+}
 
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
@@ -18,6 +21,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool KeepEnabledGatherLists {get;set;}
     public Dictionary<string,HouseRouteBook> HouseRouteBooks { get; set; } = new();
     public bool DeliveryFriendRequests { get; set; }
+    public DeliveryOrganizerGuard[] DeliveryOrganizerGuards {get;set;}=[];
     public NamedDeliveryPlan[] DeliveryPlans { get; set; } = [];
     public void SaveDeliveryPlan(NamedDeliveryPlan plan) => DeliveryPlans=[..DeliveryPlans.Where(p=>
         (p.Round!=null)!=(plan.Round!=null) || !string.Equals(p.Name,plan.Name,StringComparison.OrdinalIgnoreCase)),plan];

@@ -122,6 +122,27 @@ internal sealed class DeliveryBagIndex
         pages[id] = new(at, stacks);
     }
 
+    // Use the chosen supplier's four inventory pages and optional crystals.
+    // Unlike the vessel-part view, preserve both qualities and verify each
+    // mixed stack against its recorded positions. No retainer or house items.
+    internal Dictionary<TradeItemKey,int>? RecordedTradeStock(string owner)
+    {
+        HashSet<TradeItemKey> keys=[];
+        for(int i=0;i<=4;i++)
+        {
+            if(pages.GetValueOrDefault((owner,i))?.Stacks is not {} rows)
+            {
+                if(i<4)return null;
+                continue;
+            }
+            foreach(var row in rows)if(row.ItemId>1 && row.Quantity>0)keys.Add(new(row.ItemId,row.Hq));
+        }
+        Dictionary<TradeItemKey,int> result=[];
+        foreach(var key in keys)
+            if(Copies(owner,key) is {Tradable:>0} copies)result[key]=copies.Tradable;
+        return result;
+    }
+
     // Evidence of a specific owned part only requires that bag page.
     // The delivery code still requires all pages before proving absence.
     internal IEnumerable<StorageStack> RecentBagItems(string owner,DateTimeOffset now)

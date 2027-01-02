@@ -28,7 +28,7 @@ public sealed partial class Plugin
     }
 
     private void DrawRelayLaunch(DeliveryRelayPlan plan,Func<DeliveryRelayPlan> rebuild,
-        Action<DeliveryRelayPlan>? prepareDirect=null)
+        Action<DeliveryRelayPlan>? prepareDirect=null,Dictionary<string,DeliveryOrganizerLoad>? organizer=null)
     {
         var first=DeliveryCharacter(plan.Source);
         if(plan.Stops.Length==0){ImGui.TextWrapped("Nothing available for these recipients.");return;}
@@ -44,7 +44,7 @@ public sealed partial class Plugin
                     throw new InvalidOperationException("Carrier or destinations changed. Review both routes.");
                 if(direct.Stops.Length==0){deliveryNotice="Nothing left to deliver.";return;}
                 prepareDirect?.Invoke(direct);
-                StartSupplyRound(first,direct.Stops,direct.TopUp,kits:prepareDirect!=null);
+                StartSupplyRound(first,direct.Stops,direct.TopUp,kits:prepareDirect!=null,organizer:organizer);
             }
             return;
         }
@@ -90,13 +90,14 @@ public sealed partial class Plugin
         if(fresh.Stops.Length==0){deliveryNotice="Nothing left to deliver.";return;}
         if(fresh.Returns.Length==0){
             prepareDirect?.Invoke(fresh);
-            StartSupplyRound(first,fresh.Stops,fresh.TopUp,kits:prepareDirect!=null);
+            StartSupplyRound(first,fresh.Stops,fresh.TopUp,kits:prepareDirect!=null,organizer:organizer);
             return;
         }
         CheckRoundClient();
         roundAction="createRelay";
         DeliveryPost(new {type="createRelayRound",liveStock=true,supplyProtocol=2,plan=fresh,clientId=deliveryClientId,
             accountKey=CurrentDeliveryAccount(),fingerprint=roundFingerprint,characterId=first.Id,contentId=first.ContentId});
+        if(organizer is {Count:>0})TrackDeliveryPlans(first.Id,organizer.Values);
     }
 
     private bool RelayShortfall(DeliveryRelayPlan plan)
