@@ -66,7 +66,7 @@ public sealed partial class Plugin
                             assignedLogin==null && !VisibleFollowAddon("Trade") && !VisibleFollowAddon("SelectYesno");
                         if(!idle){visit.Status="Waiting for the donor to finish the previous action";return;}
                         if(CollectionRetainersPolicy.SkipLockedPublicBell(visit.Entrust,visit.Location,unlocked,
-                            idle,visit.Bell,visit.Confirmed,visit.Pending!=null || visit.Crystal!=null || visit.Port!=null))
+                            idle,visit.Bell,visit.Confirmed,visit.Pending!=null || visit.Port!=null))
                         {
                             visit.SkippedPublicBell=true;
                             visit.Go(CollectionBellStep.Leave,now,"Shaded Bower locked · skipping donor retainers");

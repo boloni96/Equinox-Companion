@@ -191,7 +191,7 @@ public sealed partial class Plugin
                     leg.Offered==null && !leg.Started && leg.Armed.Count==0 && leg.Baseline.Count==0 && leg.Receipts.Count==0;
                 var idle=collectionScan==null && !TraderRunning && !WorkflowTravelActive() && !VisibleFollowAddon("Trade") &&
                     !AtSummoningBell && (collectionBell==null || collectionBell is {Step:CollectionBellStep.Home,
-                        Entrust:false,Bell:0,Pending:null,Crystal:null,Port:null,Confirmed:0} bell && ReferenceEquals(bell.Travel,trip));
+                        Entrust:false,Bell:0,Pending:null,Port:null,Confirmed:0} bell && ReferenceEquals(bell.Travel,trip));
                 if(!CollectionTravelPolicy.CanDeferHome(trip.HomeVisitDeclined,trip.VisitRetried,trip.TransferCommitted,
                     same,before,idle))
                     throw new InvalidOperationException("Donor home return ended before arrival. "+nativeTravelStatus);
