@@ -40,8 +40,8 @@ internal static class StorageAutoRoutingTests
         var merged=new Dictionary<ulong,ChestStack[]>{{0,[Item(0,0,100,20),Item(0,1,100,20)]},{1,[Item(10000,0,100,90),Empty(10000,1)]},{2,[Item(10000,0,100,10),Empty(10000,1)]}};
         var mergePlan=p with{Rules=[new(0,all,[],[100],Destinations:[1,2])]};
         var deposits=StorageRouting.Build(mergePlan,merged,_=>58,true);
-        Check("same home before another holder's partial stack",deposits.Remaining==0&&deposits.Moves.All(m=>m.Retainer==1)&&deposits.Moves.Sum(m=>m.Move.Quantity)==40);
-        Check("home partial stack filled before empty slot",deposits.Moves[0].Move.Quantity==9&&deposits.Moves[0].Move.Destination.Slot==0);
+        Check("one assigned holder can merge both bag stacks",deposits.Remaining==0&&deposits.Moves.Length==2&&deposits.Moves.All(m=>m.Retainer==2&&m.Move.Quantity==20));
+        Check("second merge sees the first deposit",deposits.Moves.Select(m=>m.Move.Destination.Quantity).SequenceEqual(new[]{10,30}));
         var consolidate=new Dictionary<ulong,ChestStack[]>{{0,[Empty(0,0),Empty(0,1),Empty(0,2)]},{1,[Item(10000,0,100,99),Empty(10000,1)]},{2,[Item(10000,0,100,20)]}};
         var flexible=mergePlan with{Rules=[new(StorageRouting.AllSources,all,[],[100],Destinations:[1,2],Flexible:true)]};
         var gathered=StorageRouting.Build(flexible,consolidate,_=>58,includeExistingBags:false);

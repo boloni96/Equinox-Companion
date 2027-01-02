@@ -12,6 +12,18 @@ internal sealed class SubmarinePartReturns
     internal int Deposited {get;private set;}
     internal ChestMove? Pending {get;private set;}
 
+    internal static IEnumerable<int> TabOrder(int first)
+    {
+        int start=Math.Clamp(first,1,5)-1;
+        for(int i=0;i<5;i++)yield return 1+(start+i)%5;
+    }
+
+    // Restrict this pass to the deposit pages already approved by StartChest.
+    // A missing tab skipped during the loot pass must stay skipped.
+    internal static uint[] DepositPages(int first,uint[] permitted,int skipped)=>
+        TabOrder(first).Where(tab=>(skipped & (1<<(tab-1)))==0)
+            .Select(tab=>(uint)(19999+tab)).Where(page=>permitted.Contains(page)).ToArray();
+
     internal void Begin(VoyageExchange plan,ChestStack[] bags)
     {
         start=plan;

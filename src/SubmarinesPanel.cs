@@ -133,6 +133,10 @@ public sealed partial class Plugin
                 config.EntrustReplacedSubmarineParts=share;SaveConfiguration();
             }
             if(ImGui.IsItemHovered())ImGui.SetTooltip("During the final loot deposit at a paired FC, share verified parts removed by this run's upgrades.\nKeeps committed parts in bags. Requires FC chest restock. No extra trip.");
+            if(share){
+                ImGui.TextDisabled("FC tabs for replaced parts · "+string.Join(" → ",SubmarinePartReturns.TabOrder(config.WorkshopChestTab)));
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("Set First FC tab in Organizer → FC workshop → Workshop options.\nSkip full or inaccessible tabs. If none can take the part, it stays in your bags.\nBorrowed swap parts still return to their original tab.");
+            }
             var deposit=config.DepositVoyageRewardsWhenFull;
             if(ImGui.Checkbox("Entrust voyage loot to paired FC chests",ref deposit)){
                 config.DepositVoyageRewardsWhenFull=deposit; SaveConfiguration();

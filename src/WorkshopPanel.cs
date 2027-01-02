@@ -296,6 +296,7 @@ public sealed partial class Plugin
             DrawWorkshopDepositSetting();
             var tab=Math.Clamp(config.WorkshopChestTab,1,5)-1;
             if(ImGui.Combo("First FC tab",ref tab,"Tab 1\0Tab 2\0Tab 3\0Tab 4\0Tab 5\0")){config.WorkshopChestTab=tab+1;SaveConfiguration();}
+            WorkshopInfoHover("Auto Submarines also starts here when returning replaced parts with voyage loot. It tries the next available tab if this one is full and wraps from Tab 5 to Tab 1.");
             var overflow=config.WorkshopRetainerOverflow;
             if(ImGui.Checkbox("Use retainers when FC tabs are full",ref overflow)){config.WorkshopRetainerOverflow=overflow;SaveConfiguration();}
             WorkshopInfoHover("Finished submarine parts try your first tab, then every other tab with deposit and withdrawal rights. Overflow uses your own retainers.");

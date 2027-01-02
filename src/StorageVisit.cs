@@ -9,7 +9,7 @@ public static class StorageVisit
             normal.All(x=>x.Slot is >=0 and <25)&&slots.Select(x=>(x.Container,x.Slot)).Distinct().Count()==slots.Length&&
             slots.Count(x=>x.Container==12001)==18&&slots.All(x=>x.Quantity>=0&&(x.Item==0?x.Quantity==0:x.Quantity<=x.Limit&&x.Limit>0));
     }
-    public static RoutedMove[] Bind(RoutedMove[] visit,ChestStack[] bags,ChestStack[] retainer,bool protectExistingBags=false,ISet<(uint,int)>? protectedSlots=null)
+    public static RoutedMove[] Bind(RoutedMove[] visit,ChestStack[] bags,ChestStack[] retainer,bool protectExistingBags=false,ISet<(uint,int)>? protectedSlots=null,bool requirePlannedMerges=false)
     {
         var b=bags.ToList();var r=retainer.ToList();var result=new List<RoutedMove>();
         bool Same(ChestStack a,ChestStack x)=>a.Item==x.Item&&a.Hq==x.Hq;
@@ -26,6 +26,10 @@ public static class StorageVisit
                 var d=targets.Where(x=>Same(x,s)&&x.Quantity<x.Limit).OrderByDescending(x=>x.Container==intent.Destination.Container&&x.Slot==intent.Destination.Slot).FirstOrDefault()
                     ??(action.Internal?null:targets.Where(x=>x.Item==0).OrderByDescending(x=>x.Container==intent.Destination.Container&&x.Slot==intent.Destination.Slot).FirstOrDefault());
                 if(d==null){if(action.Internal)break;throw new InvalidOperationException("Retainer or bag space changed; no verified space for the planned transfer.");}
+                // The caller can still replan the entire visit before any move is sent.
+                if(requirePlannedMerges && !action.Withdraw && !action.Internal &&
+                   intent.Destination.Quantity > 0 && d.Quantity == 0)
+                    throw new InvalidOperationException("The planned stack no longer has enough room. Refresh retainer storage.");
                 var qty=Math.Min(left,Math.Min(s.Quantity,(d.Item==0?s.Limit:d.Limit)-d.Quantity));
                 if(qty<=0)throw new InvalidOperationException("Invalid live stack capacity.");
                 result.Add(action with{Move=new(s,d,qty)});

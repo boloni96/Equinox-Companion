@@ -22,7 +22,7 @@ public sealed partial class Plugin
             foreach(var row in names)if(ImGui.Selectable(row.Value+"##send"+row.Key,retrievalSendTo==row.Key)){retrievalSendTo=row.Key;changed=true;}
             ImGui.EndCombo();
         }
-        MarketHelp("Assignments uses this character's saved item, plan and category homes, leaving unassigned items in bags. Shared with Use assignments in Organise retainers. A named retainer is an explicit destination. Keep and protection rules still apply.");
+        MarketHelp("Entrust fills matching stacks across eligible retainers before using empty slots. HQ and NQ stay separate. Assignments uses this character’s saved items, plans and categories and leaves unassigned items in bags. Choosing a named retainer sends only to that retainer. Keep amounts and protection rules still apply.");
         DrawMissingEntrustAssignments(retrievalSendTo);
         if(changed){SaveConfiguration();InvalidateOrganizePreview();if(retrievalEditingPreset!=null)RetrievalTry(SaveRetrievalPreset);}
         return changed;

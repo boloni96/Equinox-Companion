@@ -13,7 +13,7 @@ public sealed partial class Plugin
     private int chestTab,chestDestination=1,chestKeep,chestMode,chestMoves,chestUnmoved;
     private bool fleetChestTransfer;
     private int chestSkippedTabs;
-    private bool chestReviewOnly;
+    private bool chestReviewOnly,chestReturningParts;
     private bool chestRunning,chestWasOpen,chestDock=true,chestAllAvailable;
     private ulong chestOwner,chestCompany;private uint chestWorld;
     private bool chestDestinationRequested,chestPageReady;
@@ -125,9 +125,19 @@ public sealed partial class Plugin
             if(mode==3&&ChestAccess((uint)(19999+chestDestination))<2)throw new InvalidOperationException("Destination tab does not allow deposits.");
             if(chestPages.Length==0)throw new InvalidOperationException("No selected chest tabs permit this action.");
             chestOwner=Player.ContentId;chestWorld=Player.CurrentWorld.RowId;chestCompany=fc->Id;chestPageIndex=0;chestMoves=0;chestUnmoved=0;chestPending=null;
-            chestSkippedTabs=0;chestReviewOnly=false;
+            chestSkippedTabs=0;chestReviewOnly=false;chestReturningParts=false;
             BeginChestPage(DateTimeOffset.UtcNow);chestRunning=true;
         });
+    }
+    // Start once per loot pass. A full page advances in this order without
+    // resetting to the first tab after each confirmed part.
+    private bool StartReplacedPartPages()
+    {
+        if(chestReturningParts)return true;
+        var ordered=SubmarinePartReturns.DepositPages(config.WorkshopChestTab,chestPages,chestSkippedTabs);
+        if(ordered.Length==0)return false;
+        chestPages=ordered;chestPageIndex=0;chestReturningParts=true;
+        return true;
     }
     private unsafe void SaveFleetSurvey(FleetRun run,int read,DateTimeOffset now)
     {
@@ -339,11 +349,17 @@ public sealed partial class Plugin
                    Player.ContentId==depositing.Owner && chestCompany.ToString()==depositing.Fc &&
                    Player.CurrentWorld.RowId==Player.HomeWorld.RowId && CurrentSharedCharacter()?.FcMember!=false &&
                    depositing.ProposedExchange==null && !config.PendingVoyageExchanges.ContainsKey(depositing.Fc) &&
-                   Loans(depositing.Fc).Count==0 && FleetBagsLoaded()){
+                   Loans(depositing.Fc).Count==0 && FleetBagsLoaded() && StartReplacedPartPages()){
+                    if(chestPages[chestPageIndex]!=page){BeginChestPage(now);return;}
                     RefreshGearSetProtection();
                     var reserve=JobReservations(depositing.Fc,depositing.Owner);
-                    bool Keep(uint id)=>!fleetPartItems.Value.ContainsKey(id) || OrganizerGearProtected(id) ||
-                        (access!=3 && reserve.Local.Contains(id));
+                    bool needsFullAccess=false;
+                    bool Keep(uint id){
+                        if(!fleetPartItems.Value.ContainsKey(id) || OrganizerGearProtected(id))return true;
+                        if(access==3 || !reserve.Local.Contains(id))return false;
+                        needsFullAccess=true;
+                        return true;
+                    }
                     var part=depositing.Removed.Next(bags,chest,page,reserve.Outbound,Keep,out bool full);
                     if(part!=null){
                         InvalidatePartMove(part,now);
@@ -353,7 +369,10 @@ public sealed partial class Plugin
                             (InventoryType)part.Destination.Container,(ushort)part.Destination.Slot,1);
                         return;
                     }
-                    if(full && chestPageIndex+1<chestPages.Length){AdvanceChestPage(now);return;}
+                    if(full || needsFullAccess){
+                        if(chestPageIndex+1<chestPages.Length){AdvanceChestPage(now);return;}
+                        LogVoyage("","Replaced parts left in bags · no eligible FC chest tab had space and the required access");
+                    }
                 }
                 depositing.ChestPhaseComplete=true;
                 if(RefreshPartsAfterLoot(depositing,page,now))return;

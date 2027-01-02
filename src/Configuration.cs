@@ -66,7 +66,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool WorkshopEntrustLeftovers { get; set; } = true;
     public bool WorkshopBatchTracked { get; set; }
     public bool WorkshopRetainerOverflow { get; set; } = true;
-    public int WorkshopChestTab { get; set; } = 1;
+    public int WorkshopChestTab { get; set; } = 2;
     public bool WorkshopWithdrawAndDeliver { get; set; }
     public bool WorkshopManualDelivery { get; set; }
     public bool CraftingColors { get; set; } = true;
