@@ -19,6 +19,9 @@ public sealed partial class Plugin
         internal bool Gathering,Preparing,Waiting,StopAfter,Returning,Gathered,ReplanOnReturn;
         internal int Waves,WaveLimit=int.MaxValue,TurnLimit=int.MaxValue;
         internal long PriorCrafts=long.MaxValue;
+        internal Task<int?>? LoadForecast;
+        internal int? EstimatedLoads;
+        internal string LoadLabel=>WorkshopLoadForecast.Label(Waves,EstimatedLoads);
         internal DateTimeOffset Ready;
         internal Dictionary<uint,int> Coverage=[];
         internal WorkshopMaterialFloor[] BeforeGather=[];
@@ -38,9 +41,10 @@ public sealed partial class Plugin
             WorkshopPolicy.Next(current)?.WorkshopGroup==Group;
     }
     private SplitWorkshopRun? workshopSplit;
-    private sealed record SplitRead(WorkshopWindow Window,WorkshopAmounts All,WorkshopArtisanBatch? Wave,Dictionary<uint,uint>? Other,WorkshopSplitPurchases? Purchases,WorkshopAmounts Selected);
+    private sealed record SplitRead(WorkshopWindow Window,WorkshopAmounts All,WorkshopArtisanBatch? Wave,Dictionary<uint,uint>? Other,WorkshopSplitPurchases? Purchases,WorkshopAmounts Selected,
+        Task<int?>? Forecast=null);
     private SplitRead ReadSplitGroup(WorkshopQueueSave q,int maxCrafts=int.MaxValue,bool checkPurchases=false,
-        bool currentOnly=false,bool automatic=false,bool suppliedOnly=false)
+        bool currentOnly=false,bool automatic=false,bool suppliedOnly=false,bool forecast=false)
     {
         if(retrievalCatalog==null || !Player.IsLoaded || Player.ContentId!=q.Character)
             throw new InvalidOperationException("Wait for the original crafter and recipe catalogue.");
@@ -77,7 +81,11 @@ public sealed partial class Plugin
             return new(window,all,null,other,purchases,full);
         var wave=WorkshopSplitPolicy.Fit(window,all,recipes,bags,a=>
             MeasureWorkshopSpace(a,slots,stock,q,1,id=>OrganizerStackLimit(id)),maxCrafts,q.MaterialBufferPercent,other,suppliedOnly);
-        return new(window,all,wave,other,purchases,full);
+        // The full recipe tree here is for this group only. Selected may
+        // also include later groups that are eligible for gathering ahead.
+        var estimate=forecast?WorkshopLoadForecast.Start(all,wave,recipes,bags,slots,stock,
+            OrganizerStackLimit,workshopBatchReserve,q.MaterialBufferPercent,other,workshopWithdrawQuality):null;
+        return new(window,all,wave,other,purchases,full,estimate);
     }
 
     private string SplitProgress(SplitWorkshopRun split)
@@ -90,7 +98,7 @@ public sealed partial class Plugin
             workshopJourney!=null?"Returning to workshop":split.Returning?"Storing crafted materials":
             split.Waiting?"Rechecking stock":workshopReturn!=null?"Storing materials":
             workshopCycle?.Stage==BatchStage.TurnIn?"Turning in":
-            workshopCycle?.Stage==BatchStage.Storage?"Withdrawing":split.Preparing?$"Crafting load {Math.Max(1,split.Waves)}":"Workshop";
+            workshopCycle?.Stage==BatchStage.Storage?"Withdrawing":split.Preparing?split.LoadLabel:"Workshop";
         return split.Group+" · "+phase+(split.Through.Length==0?"":" · through "+split.Through);
     }
 
@@ -229,6 +237,8 @@ public sealed partial class Plugin
             if(remaining>=run.PriorCrafts)throw new InvalidOperationException("Crafted stock did not increase. Check stored turn-ins before resuming.");
             run.PriorCrafts=remaining;
             run.Waves++;
+            run.EstimatedLoads=null;
+            run.LoadForecast=null;
         }
         SelectWorkshopBatch(batch);
         BeginWorkshopCycle(batch,frameCoverage:run.Coverage);
@@ -238,11 +248,19 @@ public sealed partial class Plugin
     private WorkshopArtisanBatch CheckSplitWave(WorkshopCycle cycle)
     {
         bool recovering=cycle.Recovery is {Stage:"Crafting",SplitPreparation:true};
-        var group=ReadSplitGroup(cycle.Queue,workshopSplit?.WaveLimit??int.MaxValue,suppliedOnly:recovering);
+        var group=ReadSplitGroup(cycle.Queue,workshopSplit?.WaveLimit??int.MaxValue,suppliedOnly:recovering,forecast:true);
         if(group.Wave is not {} wave || !wave.Window.Remaining.SequenceEqual(cycle.Remaining))
             throw new InvalidOperationException("The group stock or projects changed. Refresh before continuing.");
-        if(recovering && workshopSplit is {} run && wave.Materials.Plan.Missing.Length==0)
-            run.WaveLimit=Math.Min(run.WaveLimit,wave.Materials.Plan.Steps.Sum(s=>s.Crafts));
+        if(workshopSplit is {} run)
+        {
+            if(recovering && wave.Materials.Plan.Missing.Length==0)
+                run.WaveLimit=Math.Min(run.WaveLimit,wave.Materials.Plan.Steps.Sum(s=>s.Crafts));
+            // Use the actual list after withdrawals or recovery. An earlier
+            // preview may have fit more crafts than this particular load.
+            run.LoadForecast=group.Forecast;
+            run.EstimatedLoads=null;
+            UpdateLoadForecast(run);
+        }
         return wave;
     }
 
@@ -262,6 +280,8 @@ public sealed partial class Plugin
     {
         if(workshopSplit is not {} run || !ReferenceEquals(run.Queue,q))return false;
         run.WaveLimit=run.TurnLimit=int.MaxValue;
+        run.LoadForecast=null;
+        run.EstimatedLoads=null;
         run.Gathered=false;
         run.BeforeGather=[];
         run.LoadLimits.Clear();
@@ -314,9 +334,24 @@ public sealed partial class Plugin
         return true;
     }
 
+    private static void UpdateLoadForecast(SplitWorkshopRun run)
+    {
+        if(run.LoadForecast is not {IsCompleted:true} job)return;
+        run.LoadForecast=null;
+        if(!run.Preparing || !job.IsCompletedSuccessfully)return;
+        run.EstimatedLoads=WorkshopLoadForecast.Total(run.Waves,job.Result);
+        // Keep the estimate with this load for the next normal save. Never
+        // schedule a save, a hand-in or a replan because a forecast finished.
+        if(run.Queue.BatchCheckpoint is {SplitPreparation:true} saved &&
+            saved.SplitWaves==run.Waves && saved.Remaining.FirstOrDefault()?.WorkshopGroup==run.Group)
+            saved.SplitEstimatedLoads=run.EstimatedLoads;
+    }
+
     private void TickSplitWorkshop(DateTimeOffset now)
     {
-        if(workshopSplit is not {} run || workshopCycle!=null || workshopJourney!=null)return;
+        if(workshopSplit is not {} run)return;
+        UpdateLoadForecast(run);
+        if(workshopCycle!=null || workshopJourney!=null)return;
         try{
             if(TickSplitGcVisit(run,now))return;
             if(splitGatherStorage!=null){
