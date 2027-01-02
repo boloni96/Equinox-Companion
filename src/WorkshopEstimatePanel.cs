@@ -184,12 +184,14 @@ public sealed partial class Plugin
                 current.Kind=="Artisan" && artisanPause?.Owner==current.Owner);
             if(held){
                 gatheringRead=null;
+                ClearWorkshopTime();
                 current!.Sample(now,current.Left,pause.Length>0?pause:"Returning");
                 return;
             }
             void ClearTimer()
             {
                 gatheringRead=null;
+                ClearWorkshopTime();
                 workshopClock=null;workshopClockKind=workshopClockHint="";
                 workshopClockOwner=0;workshopClockRead=default;
                 workshopBagsOnly=workshopOtherList=workshopSavedTotals=false;workshopCoverage=null;
@@ -224,6 +226,7 @@ public sealed partial class Plugin
                 workshopClockRead=now.AddSeconds(sample!=null?2:workshopClockHint=="List or storage changed"?1:8);
             }
             if(sample is not {} progress){
+                ClearWorkshopTime();
                 workshopClock=null;
                 if(workshopClockHint=="")workshopClockHint="List unavailable";
                 return;
@@ -232,7 +235,10 @@ public sealed partial class Plugin
                 workshopClock=current=new(owner,kind,progress.Key,progress.Left,now);
             current.Sample(now,progress.Left,pause,kind=="GBR"?workshopCoverage?.Bags:null);
             if(completed?.Split!=null)PublishSplitLiveCounts(completed,current,now);
+            try{RefreshWorkshopTime(current,now);}
+            catch(Exception){ClearWorkshopTime();}
         }catch(Exception){
+            ClearWorkshopTime();
             gatheringRead=null;workshopClock=null;workshopClockHint="Counts unavailable";
             if(kind=="")workshopClockKind="";
             workshopClockNext=now.AddSeconds(10);
@@ -250,9 +256,12 @@ public sealed partial class Plugin
             return (workshopClockKind+" · "+duration,workshopClockHint,
                 workshopClockKind+" · elapsed "+duration+" · "+workshopClockHint+". No estimate until targets are available.","");
         }
+        var view=ReadWorkshopTime();
         var remaining=clock.ActiveEta;
         string eta=clock.Pause!=""?clock.Pause:remaining is {} seconds?
             seconds==0?"Finishing…":"~"+WorkshopEstimate.Duration(seconds,true)+" active":clock.Learning;
+        if(view?.Current is {} current && (current.Added>0 || current.Partial))
+            eta=WorkshopTimeText(remaining,current);
         string units=clock.Kind=="GBR"?"units":clock.Kind=="Artisan"?"crafts":"projects";
         bool batch=clock.Kind=="Turn-ins" && clock.Key.StartsWith("batch/",StringComparison.Ordinal);
         string source=workshopSavedTotals?" · live bags + saved retainer pages":workshopBagsOnly?" · bags only":"";
@@ -260,18 +269,28 @@ public sealed partial class Plugin
         if(workshopOtherList)tip+="\nGatherBuddy fallback list";
         if(clock.PerHour is {} rate)tip+=$"\nPace · {rate:N0} {units} per active hour";
         if(remaining is >0){
-            tip+=(batch?"\nCurrent batch · ~":"\nWhole list · ~")+WorkshopEstimate.Duration(remaining.Value)+" of active work";
+            tip+=(batch?"\nCurrent batch · ~":view?.All!=null?"\nCurrent load · ~":"\nWhole list · ~")+WorkshopEstimate.Duration(remaining.Value)+" of active work";
             if(remaining<31536000 && clock.Pause=="")
                 tip+="\nWithout further pauses · "+DisplayTime.Local(DateTimeOffset.UtcNow.AddSeconds(remaining.Value));
-            if(clock.WithPausesEta is {} projected && projected is >0 and <31536000)
+            if(view?.Current!=null)tip+=WorkshopVisitDetail(view.Current,view.At);
+            else if(clock.WithPausesEta is {} projected && projected is >0 and <31536000)
                 tip+="\nAt the observed break rate · ~"+WorkshopEstimate.Duration(projected)+" · "+DisplayTime.Local(DateTimeOffset.UtcNow.AddSeconds(projected));
             else if(clock.Breaks>0 && clock.Pause=="")tip+="\nA separate estimate with pauses needs one active hour and two completed breaks.";
         }else if(remaining==null)tip+=clock.Kind=="GBR"?
             "\nLearning pace from three bag gains and two minutes of active gathering.":
             "\nTiming needs two decreases in the remaining count and 20 seconds of work.";
-        tip+="\nThe icon excludes pauses. Timed nodes and different materials can change the pace.";
+        if(view?.All!=null)tip+="\n\n"+WorkshopGroupDetail(view);
+        if(view?.Current!=null || view?.Total!=null)
+            tip+="\nUses recorded returns and past visit times on this client. Excludes the trip back and future assignments.";
+        else tip+="\nTimes on the icon exclude pauses.";
+        tip+="\nTimed nodes and different materials can change the pace.";
         string name=batch?"Batch":clock.Kind=="Turn-ins"?"Queue":workshopSavedTotals?"GBR saved":workshopBagsOnly?"GBR bags":clock.Kind;
         string extra="";
+        if(view?.All is {} all)
+        {
+            name="Load";
+            extra=all.ActiveSeconds==null?"Group · learning":"Group "+WorkshopTimeText(all.ActiveSeconds,view.Total);
+        }
         if(clock.Kind=="GBR" && workshopCoverage is {} coverage){
             tip+=$"\nMatching stock · bags {coverage.Bags:N0} · retainers {coverage.Retainers:N0}"+
                 $" · saddlebags {coverage.Saddles:N0} · FC chest {coverage.Company:N0}"+

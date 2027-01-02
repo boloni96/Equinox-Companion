@@ -55,6 +55,7 @@ public sealed partial class Plugin
             if(cycle.Stage==BatchStage.Crafting)
             {
                 saved.ListId=cycle.ListId;
+                saved.SplitLaterCrafts=saved.SplitPreparation?cycle.LaterCrafts:null;
                 saved.ListPosition=Math.Max(cycle.LastPosition,WorkshopListPosition(cycle.ListId));
                 saved.RecipeIds=cycle.RecipeIds;
                 saved.Counts=cycle.Counts;
@@ -536,6 +537,7 @@ public sealed partial class Plugin
         cycle.Outputs=full?.Outputs??saved.Outputs;
         cycle.LastCrafts=legacy?expanded.Length:Math.Max(expanded.Length,saved.Counts.Sum(c=>(long)c));
         (cycle.RecipeIds,cycle.Counts)=WorkshopResumePolicy.RecipeRuns(expanded);
+        cycle.LaterCrafts=saved.SplitPreparation?saved.SplitLaterCrafts:null;
         workshopStatus="Reconnected · "+name;
         RecordTravelPrompt("Workshop Artisan reconnected",new{cycle.ListId,name,cycle.Start,cycle.End,legacy,
             position=WorkshopListPosition(cycle.ListId),total=expanded.Length});

@@ -25,6 +25,7 @@ public sealed partial class Plugin
         internal WorkshopBatchFollowUp FollowUp=WorkshopBatchFollowUp.Artisan;
         internal BatchStage Stage;
         internal int ListId,Lists,Withdrawals;
+        internal int? LaterCrafts;
         internal bool ReusedBell,UserPaused;
         internal int LastPosition;
         internal object? Created;

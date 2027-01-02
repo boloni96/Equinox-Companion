@@ -103,6 +103,13 @@ internal static class WorkshopLoadForecast
         return null;
     }
 
+    internal static int? LaterCrafts(Step[] group,Step[] load)
+    {
+        if(load.Length==0 || Remaining(group,load) is not {} tail || tail.Any(s=>s.Crafts<=0))return null;
+        long count=tail.Sum(s=>(long)s.Crafts);
+        return count<=int.MaxValue?(int)count:null;
+    }
+
     // The current list can end in the middle of a recipe. Reject stale
     // prefixes rather than estimating another list or counting it twice.
     private static Step[]? Remaining(Step[] steps,Step[] take)

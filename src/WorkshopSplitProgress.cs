@@ -29,6 +29,19 @@ internal static class WorkshopSplitProgress
         return groups.ToArray();
     }
 
+    internal sealed record GroupReading(long Left,double? ActiveSeconds);
+
+    // Later loads can have completely different sizes. Only the active
+    // list's remaining count changes between plans, including after rejoin.
+    internal static GroupReading? GroupTime(int listId,int[] counts,WorkshopEstimate? clock,ulong owner,int? later)
+    {
+        if(later is not >=0 || clock==null || clock.Pause.Length!=0 ||
+            Artisan(listId,counts,clock,owner) is not {} current || current.Total+later.Value>int.MaxValue)return null;
+        long left=clock.Left+later.Value;
+        double? seconds=left==0?0:clock.PerHour is double pace && pace>0?left*3600d/pace:null;
+        return new(left,seconds);
+    }
+
     // ArtisanProgress samples the expanded craft list as "ID/Count". The
     // current recipe index alone cannot tell how many crafts have finished.
     internal static (long Done,long Total)? Artisan(int listId,int[] counts,WorkshopEstimate? clock,ulong owner)

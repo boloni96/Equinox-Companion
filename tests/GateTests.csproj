@@ -126,7 +126,7 @@
   <Compile Include="../src/WorkshopSplitFallbackPolicy.cs" />
   <Compile Include="../src/WorkshopSplitDeposit.cs" />
  </ItemGroup>
- <ItemGroup><Compile Include="../src/WorkshopSplitProgress.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../src/WorkshopSplitProgress.cs" /><Compile Include="../src/WorkshopSchedulePolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/WorkshopPurchaseOrders.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/WorkshopSplitGcPolicy.cs" /></ItemGroup>
  <ItemGroup><Compile Include="../src/VoyageReturnSharing.cs" /></ItemGroup>
