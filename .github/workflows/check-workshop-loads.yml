@@ -1,0 +1,51 @@
+name: Check workshop load progress
+on:
+  push:
+    branches: [test/workshop-load-progress-1097]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+          sparse-checkout: |
+            src
+            tests
+            scripts
+            native-tests
+            market-tests
+            independent-tests
+            keybound-tests
+            vendor
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Download official build references
+        shell: pwsh
+        run: |
+          $refs = Join-Path $env:RUNNER_TEMP 'dalamud'
+          $zip = Join-Path $env:RUNNER_TEMP 'dalamud.zip'
+          Invoke-WebRequest https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile $zip
+          Expand-Archive $zip -DestinationPath $refs
+          "DALAMUD_HOME=$refs" >> $env:GITHUB_ENV
+      - name: Run transition and regression tests
+        run: dotnet run --project tests/GateTests.csproj -c Release
+      - name: Verify native garden text decoding
+        run: dotnet run --project native-tests/NativeTextTests.csproj -c Release
+      - name: Verify market pricing and cancellation
+        run: dotnet run --project market-tests/SellerTests.csproj -c Release
+      - name: Verify optional Keybound input policy
+        run: dotnet run --project keybound-tests/KeyboundTests.csproj -c Release
+      - name: Build independent quest data
+        run: python scripts/import_quest_routes.py vendor/questionable-data-source src/quest-routes.zip
+      - name: Verify independent navigation and quest data
+        run: dotnet run --project independent-tests/IndependentTests.csproj -c Release -- src/quest-routes.zip
+      - name: Build plugin
+        run: dotnet build src/EquinoxCompanion.csproj -c Release -p:RestoreLockedMode=true

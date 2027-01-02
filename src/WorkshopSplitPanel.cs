@@ -17,7 +17,7 @@ public sealed partial class Plugin
         splitPreview=null;splitProposal=null;splitNotice="";
         splitPreviewSource=q.Items;splitPreviewQueue=q;
         try{
-            if(WorkshopPolicy.Next(q)?.WorkshopGroup is {Length:>0})splitPreview=ReadSplitGroup(q,checkPurchases:true);
+            if(WorkshopPolicy.Next(q)?.WorkshopGroup is {Length:>0})splitPreview=ReadSplitGroup(q,checkPurchases:true,forecast:true);
             else splitProposal=WorkshopGroupedPlan.Build(q,WeeklyItem,splitKits);
         }catch(Exception e){splitNotice=e.Message;}
     }
@@ -100,6 +100,10 @@ public sealed partial class Plugin
                 if(wave!=null){
                     ImGui.TextWrapped($"Next smaller batch · {wave.Materials.Plan.Steps.Sum(s=>s.Crafts):N0} of {planRows.Steps.Sum(s=>s.Crafts):N0} crafts · {wave.Space.Slots}/{wave.Space.Free} slots");
                     if(!wave.Space.Fits)ImGui.TextWrapped("Free more bag space or reduce the extra slots.");
+                    else if(read.Forecast is {IsCompletedSuccessfully:true} result && result.Result is int loads)
+                        ImGui.TextWrapped($"Estimated crafting loads for {label} · {loads}");
+                    else if(read.Forecast is {IsCompleted:false})
+                        ImGui.TextDisabled("Estimating crafting loads…");
                 }else ImGui.TextWrapped("No Artisan recipes left. Check turn-ins and frames.");
                 ImGui.TextWrapped("Automatic Big Split uses ready materials first. When retainer space runs low, it can keep supplies in your bags and reserve room for the next load.");
                 if(ImGui.TreeNode($"Group projects ({read.Window.GroupLength})")){

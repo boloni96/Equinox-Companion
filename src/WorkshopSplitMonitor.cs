@@ -231,6 +231,11 @@ public sealed partial class Plugin
         }
         else if(workshopCycle is {Stage:BatchStage.Crafting} cycle)
         {
+            if(run.Preparing)
+            {
+                ImGui.TextWrapped(run.LoadLabel);
+                WorkshopInfoHover("Estimated Artisan loads in this group. Recalculated for each load using remaining recipes, bag space and crystal limits. Actual yields and stored items can change the total.");
+            }
             var progress=WorkshopSplitProgress.Artisan(cycle.ListId,cycle.Counts,workshopClock,q.Character);
             if(progress is {} crafts)
             {

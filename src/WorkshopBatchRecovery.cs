@@ -35,6 +35,7 @@ public sealed partial class Plugin
             if(workshopSplit is {} split){
                 saved.SplitStopAfter=split.StopAfter;
                 saved.SplitWaves=split.Waves;
+                saved.SplitEstimatedLoads=split.Preparing?split.EstimatedLoads:null;
                 saved.SplitAheadLoads=split.AheadLoads;
                 saved.SplitWaveLimit=split.WaveLimit;
                 saved.SplitTurnLimit=split.TurnLimit;
@@ -142,7 +143,8 @@ public sealed partial class Plugin
             if(saved is {} split && (split.SplitRun || split.SplitPreparation) &&
                 split.Remaining.FirstOrDefault()?.WorkshopGroup is {Length:>0} group)
             {
-                var load=split.SplitPreparation && split.SplitWaves>0?$" · load {split.SplitWaves}":"";
+                var load=split.SplitPreparation && split.SplitWaves>0
+                    ?" · "+WorkshopLoadForecast.Label(split.SplitWaves,split.SplitEstimatedLoads):"";
                 var limit=split.SplitStopAfter?" · pause after group":split.SplitThroughGroup.Length>0?" · through "+split.SplitThroughGroup:"";
                 ImGui.TextWrapped(group+load+limit);
             }
@@ -478,6 +480,7 @@ public sealed partial class Plugin
                 Group=saved.Remaining.FirstOrDefault()?.WorkshopGroup??"",
                 Waves=saved.SplitWaves,AheadLoads=saved.SplitAheadLoads,
                 StopAfter=saved.SplitStopAfter,WaveLimit=saved.SplitWaveLimit,TurnLimit=saved.SplitTurnLimit,
+                EstimatedLoads=saved.SplitPreparation && !turnIn?saved.SplitEstimatedLoads:null,
                 Preparing=saved.SplitPreparation && !turnIn,Gathered=true,Coverage=cycle.FrameCoverage};
         }
         workshopCycle=cycle;
