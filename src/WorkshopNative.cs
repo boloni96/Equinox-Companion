@@ -57,7 +57,11 @@ public sealed partial class Plugin
             rows.Add(new((uint)id,retrievalCatalog?.Names.GetValueOrDefault((uint)id,"Item "+id)??"Item "+id,Number(60+i),Number(120+i),Number(108+i)));
         }
         var result=Number(0);if(result<=0)return null;
-        var p=new WorkshopPhase((uint)result,Number(6),Number(7),rows.ToArray());return WorkshopPolicy.Valid(p)?p:null;
+        var p=new WorkshopPhase((uint)result,Number(6),Number(7),rows.ToArray());
+        if(retrievalCatalog?.Projects.GetValueOrDefault(p.ItemId) is not {} project)
+            return !workshopQueueRun && WorkshopPolicy.Valid(p)?p:null;
+        var label=project.Components.Length>1?a->GetTextNodeById(13):null;
+        return WorkshopPolicy.ResolvePhase(p,project,label==null?"":TravelMenuText(label->NodeText.StringPtr)??"");
     }
     private void StopWorkshop(string reason)
     {
@@ -254,8 +258,11 @@ public sealed partial class Plugin
                 var expected=workshopQueueRun?WorkshopPolicy.Next(workshopActive):null;
                 var allowed=false;
                 var hqWarning=false;
-                if(workshopStage==WorkshopStage.ProjectConfirm&&expected!=null)allowed=string.Equals(prompt,$"Craft a {expected.Name.ToLowerInvariant()}?",StringComparison.OrdinalIgnoreCase)||string.Equals(prompt,$"Craft an {expected.Name.ToLowerInvariant()}?",StringComparison.OrdinalIgnoreCase);
-                else if(workshopStage==WorkshopStage.CollectConfirm&&expected!=null)allowed=string.Equals(prompt,$"Retrieve the {expected.Name.ToLowerInvariant()} from the company workshop?",StringComparison.OrdinalIgnoreCase);
+                if(expected!=null && workshopStage is WorkshopStage.ProjectConfirm or WorkshopStage.CollectConfirm)
+                {
+                    var singular=retrievalCatalog?.Projects.GetValueOrDefault(expected.ItemId)?.Singular??"";
+                    allowed=WorkshopPolicy.ProjectPrompt(prompt,expected.Name,singular,workshopStage==WorkshopStage.CollectConfirm);
+                }
                 else if(workshopStage==WorkshopStage.DeliveryConfirm&&workshopSupply!=null){
                     hqWarning=workshopHq&&!workshopHqConfirmed;
                     allowed=hqWarning?prompt=="Do you really want to trade a high-quality item?":WorkshopContributionPrompt(prompt,workshopSupply);
@@ -274,6 +281,13 @@ public sealed partial class Plugin
             if(workshopStage is WorkshopStage.ProjectConfirm or WorkshopStage.CollectConfirm or WorkshopStage.DeliveryConfirm)return;
             if(workshopStage is WorkshopStage.Request or WorkshopStage.Slot or WorkshopStage.Inserted){TickWorkshopRequest(now);return;}
             var phase=ReadWorkshopPhase();
+            // A material menu still loading its component is not a station menu
+            // or a last-set receipt. Wait for a consistent project snapshot.
+            if(phase==null && SellerAddon("SubmarinePartsMenu")!=null)
+            {
+                workshopStatus="Waiting to verify the workshop component and materials";
+                return;
+            }
             if(workshopStage==WorkshopStage.Receipt){
                 if(workshopBefore==null||workshopSupply==null)return;
                 if(phase==null){
@@ -287,7 +301,7 @@ public sealed partial class Plugin
                 if(row!=null&&row.SetsDelivered==workshopSupply.SetsDelivered+1&&RetrievalHeld(row.ItemId,workshopHq?RetrievalQuality.HqOnly:RetrievalQuality.NqOnly)==workshopBagBefore-row.SetSize){
                     if(workshopQueueRun&&workshopDeliveryQualities.TryGetValue((row.ItemId,row.SetSize),out var allocatedQuality))allocatedQuality.TryDequeue(out _);
                     workshopBefore=phase;workshopSupply=null;
-                    if(workshopQueueRun&&phase.Phase==phase.TotalPhases-1&&phase.Rows.All(r=>r.RemainingSets==0)){workshopActive.ReadyToCollect=phase.ItemId;SaveConfiguration();}
+                    if(workshopQueueRun && WorkshopPolicy.RecordCompletion(workshopActive,phase))SaveConfiguration();
                     if(workshopSingleDelivery){StopWorkshop("Turn-in complete · click the next material when ready.");return;}
                     WorkshopTransition(WorkshopStage.Browse,"Delivery confirmed",now);
                 }
@@ -340,11 +354,11 @@ public sealed partial class Plugin
                     }}
                 else if(workshopBefore!=null&&(phase.ItemId!=workshopBefore.ItemId||phase.Phase!=workshopBefore.Phase)){StopWorkshop("Selected-material delivery complete; phase changed.");return;}
                 workshopBefore=phase;
+                if(workshopQueueRun && WorkshopPolicy.RecordCompletion(workshopActive,phase))SaveConfiguration();
                 if(workshopPreparedPhaseOnly&&(phase.ItemId!=workshopPreparedProject||phase.Phase!=workshopPreparedPhase))workshopNeedsPreparation=true;
                 var row=phase.Rows.FirstOrDefault(r=>r.RemainingSets>0&&(workshopQueueRun||workshopSelection.Contains(r.ItemId)));
                 if(row==null){
                     if(!workshopQueueRun){StopWorkshop("Selected materials delivered.");return;}
-                    if(phase.Phase==phase.TotalPhases-1){workshopActive.ReadyToCollect=phase.ItemId;SaveConfiguration();}
                     SellerAddon("SubmarinePartsMenu")->FireCallbackInt(-1);workshopMenuBefore="";WorkshopTransition(WorkshopStage.MenuTransition,"Opening the next production step",now);return;
                 }
                 if(workshopNeedsPreparation&&BeginWorkshopBulkPreparation(now))return;
@@ -405,7 +419,8 @@ public sealed partial class Plugin
                 }
                 else if(workshopBefore!=null){
                     index=choices.FindIndex(s=>s.StartsWith("Contribute materials.",StringComparison.Ordinal));
-                    if(index<0&&workshopBefore.Rows.All(r=>r.RemainingSets==0))index=choices.FindIndex(s=>s.StartsWith("Advance to the next phase of production.",StringComparison.Ordinal)||s.StartsWith("Complete the construction of the "+next.Name.ToLowerInvariant()+".",StringComparison.OrdinalIgnoreCase));
+                    if(index<0 && workshopBefore.ItemId==next.ItemId && workshopBefore.Rows.All(r=>r.RemainingSets==0))
+                        index=choices.FindIndex(s=>WorkshopProductionScene.MatchesChoice(workshopBefore,next.Name,s));
                 }
                 if(index<0&&choices.Contains("Collect finished product.")){
                     // Only collect a project whose identity and completed final phase were observed in this run.

@@ -233,8 +233,16 @@ internal sealed record WorkshopSupply(uint ItemId,string Name,int SetSize,int Se
     internal int RemainingSets=>Math.Max(0,SetsRequired-SetsDelivered);
     internal int RemainingQuantity=>checked(RemainingSets*SetSize);
 }
-internal sealed record WorkshopProject(uint Sequence,uint ItemId,string Name,WorkshopSupply[][] Phases,uint Category=0,uint CraftType=0);
-internal sealed record WorkshopPhase(uint ItemId,int Phase,int TotalPhases,WorkshopSupply[] Rows);
+internal sealed record WorkshopComponent(string Name,int Length);
+internal sealed record WorkshopProject(uint Sequence,uint ItemId,string Name,WorkshopSupply[][] Phases,uint Category=0,uint CraftType=0)
+{
+    internal WorkshopComponent[] Components {get;init;}=[];
+    internal string Singular {get;init;}="";
+}
+internal sealed record WorkshopPhase(uint ItemId,int Phase,int TotalPhases,WorkshopSupply[] Rows)
+{
+    internal string ResultSingular {get;init;}="";
+}
 // The empty fabrication station can reopen after the item receipt. Keep
 // checking during the approach in case it arrives after the initial delay.
 internal sealed class WorkshopStationExit
@@ -390,6 +398,70 @@ internal static class WorkshopPolicy
         needed>0&&chest>0&&float.IsFinite(chestDistance)&&(retainers<needed||chest>=needed&&chestDistance<=bellDistance);
     internal static bool DepositReceived(int before,int after,int remaining)=>before>0&&after==before-1&&remaining==0;
     internal static bool StationNearby(float distanceSquared)=>float.IsFinite(distanceSquared)&&distanceSquared>=0&&distanceSquared<=36;
+    // Components can restart at 1/3 or 1/1. Always expose the project-wide
+    // index to planning, receipts, scene recovery and the collection gate.
+    internal static WorkshopPhase? ResolvePhase(WorkshopPhase live,WorkshopProject project,string label)
+    {
+        if(!Valid(live)||project.ItemId!=live.ItemId)return null;
+        if(project.Components.Length<=1)return live with{ResultSingular=project.Singular};
+        var part=label[(label.LastIndexOfAny([':','：'])+1)..].Trim();
+        bool known=part.Length!=0 && project.Components.Any(c=>string.Equals(c.Name,part,StringComparison.OrdinalIgnoreCase));
+        int offset=0,found=-1;
+        foreach(var component in project.Components)
+        {
+            if(component.Length<=0 || component.Length>project.Phases.Length-offset)return null;
+            int local=live.TotalPhases==project.Phases.Length ? live.Phase-offset :
+                live.TotalPhases==component.Length ? live.Phase : -1;
+            if(local>=0 && local<component.Length &&
+                (!known || string.Equals(part,component.Name,StringComparison.OrdinalIgnoreCase)) &&
+                SameSupplies(live.Rows,project.Phases[offset+local]))
+            {
+                // Several exteriors have identical window and fence materials.
+                // Wait for the component label instead of choosing the first.
+                if(found>=0)return null;
+                found=offset+local;
+            }
+            offset+=component.Length;
+        }
+        return found<0 || offset!=project.Phases.Length ? null :
+            live with{Phase=found,TotalPhases=offset,ResultSingular=project.Singular};
+    }
+
+    private static bool SameSupplies(WorkshopSupply[] live,WorkshopSupply[] recipe)
+    {
+        if(live.Length!=recipe.Length)return false;
+        // Match one-to-one without rearranging the native callback indices.
+        int used=0;
+        foreach(var row in live)
+        {
+            int i=0;
+            for(;i<recipe.Length;i++)
+                if((used&(1<<i))==0 && recipe[i].ItemId==row.ItemId && recipe[i].SetSize==row.SetSize &&
+                    recipe[i].SetsRequired==row.SetsRequired)break;
+            if(i==recipe.Length)return false;
+            used|=1<<i;
+        }
+        return true;
+    }
+
+    internal static bool RecordCompletion(WorkshopQueueSave queue,WorkshopPhase phase)
+    {
+        if(queue.ReadyToCollect!=0 && queue.ReadyToCollect!=phase.ItemId)return false;
+        uint ready=phase.Phase==phase.TotalPhases-1 && phase.Rows.All(r=>r.RemainingSets==0) ? phase.ItemId : 0;
+        if(queue.ReadyToCollect==ready)return false;
+        queue.ReadyToCollect=ready;
+        return true;
+    }
+
+    internal static bool ProjectPrompt(string prompt,string name,string singular,bool collect)
+    {
+        bool Match(string item)=>item.Length!=0 && (collect
+            ? string.Equals(prompt,$"Retrieve the {item} from the company workshop?",StringComparison.OrdinalIgnoreCase)
+            : string.Equals(prompt,$"Craft a {item}?",StringComparison.OrdinalIgnoreCase) ||
+              string.Equals(prompt,$"Craft an {item}?",StringComparison.OrdinalIgnoreCase));
+        return Match(name)||Match(singular);
+    }
+
     internal static bool FinalDeliveryMenuReceipt(WorkshopPhase before,WorkshopSupply supply,int bagBefore,int bagNow,IEnumerable<string> choices)
     {
         if(supply.RemainingSets!=1||bagNow!=bagBefore-supply.SetSize||!before.Rows.Contains(supply)||before.Rows.Any(r=>r.ItemId!=supply.ItemId&&r.RemainingSets!=0))return false;
