@@ -2,6 +2,48 @@ namespace EquinoxCompanion;
 // Bind a planned visit to current slots without changing its item/quality/quantity intent.
 public static class StorageVisit
 {
+    // RetainerList counts occupied ordinary slots. A requested crystal can
+    // still be present in the separate 18-slot crystal compartment.
+    internal static bool CheckWithdrawal(int? used,IReadOnlySet<uint> crystals,ChestStack[]? recorded)
+    {
+        if(used!=0)return true;
+        if(crystals.Count==0)return false;
+        if(recorded==null || !RecordedMatches(recorded,0))return true;
+        foreach(var s in recorded.Where(s=>s.Container==12001))
+        {
+            if(s.Slot is <0 or >=18 || s.Hq || s.Item!=(uint)s.Slot+2 || s.Limit!=9999)return true;
+            if(s.Quantity>0 && crystals.Contains(s.Item))return true;
+        }
+        return false;
+    }
+
+    internal static HashSet<uint> OutstandingCrystals(IReadOnlyDictionary<uint,int> targets,
+        Func<uint,int> held,RetrievalQuality quality)
+    {
+        HashSet<uint> needed=[];
+        if(!RetainerRetrieval.AllowsQuality(false,quality))return needed;
+        for(uint item=2;item<=19;item++)
+            if(targets.TryGetValue(item,out var goal) && held(item)<Math.Min(goal,9999))needed.Add(item);
+        return needed;
+    }
+
+    // Null means a retainer-to-retainer route, where the source can be
+    // unknown. For bag deposits, only crystals actually held can be moved.
+    internal static bool NeedsCrystalInventory(StorageRoute[] rules,Func<uint,uint> category,
+        IReadOnlySet<uint>? bagCrystals)
+    {
+        for(uint item=2;item<=19;item++){
+            if(bagCrystals!=null && !bagCrystals.Contains(item))continue;
+            foreach(var rule in rules){
+                if(!RetainerRetrieval.AllowsQuality(false,rule.Quality) ||
+                    rule.Amounts!=null && rule.Amounts.GetValueOrDefault(item)<=0)continue;
+                if(rule.AllItems || rule.Items.Contains(item) || rule.Duplicates ||
+                   rule.Categories.Length>0 && rule.Categories.Contains(category(item)))return true;
+            }
+        }
+        return false;
+    }
+
     public static bool RecordedMatches(ChestStack[] slots,int used)
     {
         var normal=slots.Where(x=>x.Container is >=10000 and <=10006).ToArray();

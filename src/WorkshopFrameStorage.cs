@@ -234,7 +234,16 @@ public sealed partial class Plugin
             if(scan && retrievalStock.Any(s=>s.Retainer>1 && !ids.Contains(s.Retainer) &&
                 j.Demand.Any(d=>s.Item==d.Recipe.Normal || s.Item==d.Recipe.Frame)))
                 throw new InvalidOperationException("A recorded retainer with relevant stock is missing. Refresh retainers before continuing.");
-            if(scan)foreach(var id in ids)j.Holders.Enqueue(id);
+            if(scan)foreach(var id in ids){
+                // Frame surveys and spare part pickups only read ordinary slots.
+                // Preserve room for parking. Deposits and restores still open
+                // and verify the actual target before submitting a transfer.
+                if(j.Storage?.Deposit!=true && EmptyOnRetainerList(id)){
+                    if(j.Storage==null)j.Room[id]=175;
+                    continue;
+                }
+                j.Holders.Enqueue(id);
+            }
             else{
                 var selected=restore?j.Parked:j.Park.Concat(j.Pulls).ToList();
                 foreach(var id in selected.Select(p=>p.Holder).Where(x=>x>1).Distinct()){

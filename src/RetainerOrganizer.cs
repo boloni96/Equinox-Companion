@@ -106,6 +106,15 @@ public sealed partial class Plugin
             organizeSources=owned.Where(id=>rules.Any(r=>r.To==StorageAutoRouting.AllRetainers||r.To==id||!bagsOnly&&(r.From==StorageRouting.AllSources||r.From==id))).ToArray();
             organizeSortEnabled=false;organizeSortRetainers=owned.ToArray();organizeSortItem=null;organizeSortMenu=null;if(organizeSortEnabled)PrepareOrganizerSort();
             organizeOwnerOrder=organizeSources.ToArray();var recorded=RecordedOrganizerInventories(organizeSources);
+            // A visible zero supplies the ordinary layout for planning. Never
+            // persist the hint. BindOrganizerVisit re-reads real destination
+            // slots before any move, including on an empty assigned retainer.
+            if(recorded.Count<organizeSources.Length &&
+               !StorageVisit.NeedsCrystalInventory(rules,OrganizeCategory,bagsOnly?
+                   OrganizerInventory(false,true).Where(s=>s.Quantity>0).Select(s=>s.Item).ToHashSet():null))
+                foreach(var owner in organizeSources)
+                    if(!recorded.ContainsKey(owner) && EmptyOnRetainerList(owner))
+                        recorded[owner]=EmptyOrganizerRetainer();
             organizePort=storageBellHandoff?retrievalPort:new(this);organizePort.Character=Player.ContentId;organizePort.World=Player.CurrentWorld.RowId;organizePort.Quality=RetrievalQuality.Any;
             organizerTransferIssues.Clear();organizerDeferredItems.Clear();organizerDeferred=0;organizerSubmission=null;organizerLastTransfer=null;organizeCarry=0;organizeTransferred=0;organizeSourceIndex=0;organizePending=null;organizeMoveIndex=0;organizeMoves=[];organizeRoutingTask=null;organizeInventories.Clear();foreach(var row in recorded)organizeInventories[row.Key]=row.Value;
             organizeSources=organizeSources.Where(id=>!recorded.ContainsKey(id)).ToArray();

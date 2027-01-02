@@ -40,6 +40,24 @@ public sealed partial class Plugin
         if(now<retrievalTick)return;retrievalTick=now.AddMilliseconds(200);TickCraftingWithdrawal(now);retrievalRun.Tick(now);
         if(retrievalLastStatus!=retrievalRun.Status){if(!retrievalRun.Running)retrievalPreviewDirty=true;retrievalLastStatus=retrievalRun.Status;Log.Information("Equinox Organizer: {Status}",retrievalLastStatus);if(retrievalLastStatus.StartsWith("Stopped:"))errorJournal.Record("retainer-retriever",retrievalLastStatus);}
     }
+    // Only a verified row on this character's open, loaded bell list can
+    // establish an empty inventory. Missing, duplicate or stale rows cannot.
+    private static unsafe bool EmptyOnRetainerList(ulong id)
+    {
+        var manager=RetainerManager.Instance();
+        if(id==0 || !Player.IsLoaded || !Conditions[ConditionFlag.OccupiedSummoningBell] ||
+           SellerAddon("RetainerList")==null || manager==null || !manager->IsReady ||
+           manager->GetRetainerCount()>10)return false;
+        bool found=false;
+        for(uint i=0;i<manager->GetRetainerCount();i++){
+            var r=manager->GetRetainerBySortedIndex(i);
+            if(r==null)return false;
+            if(r->RetainerId!=id)continue;
+            if(found || !r->Available || r->ItemCount!=0 || string.IsNullOrWhiteSpace(r->NameString))return false;
+            found=true;
+        }
+        return found;
+    }
     private sealed unsafe partial class RetrieverPort:IRetrievalPort
     {
         private readonly Plugin p;private readonly SellerPort navigation;
@@ -80,6 +98,15 @@ public sealed partial class Plugin
         public bool Prepare(){var result=prepared?Pause.Check(DateTimeOffset.UtcNow):Pause.Acquire(DateTimeOffset.UtcNow);prepared=true;if(result.Error.Length>0)throw new InvalidOperationException(result.Error);if(!result.Ready)return false;
             if(p.ArtisanDepartureWait(DateTimeOffset.UtcNow) is {} pendingCraft){InventoryStatus=pendingCraft;return false;}
             return true;}
+        public bool CheckWithdrawal(ulong id,IReadOnlyDictionary<uint,int> targets)
+        {
+            if(!EmptyOnRetainerList(id))return true;
+            var crystals=StorageVisit.OutstandingCrystals(targets,Held,Quality);
+            var stock=crystals.Count==0?null:p.RecordedOrganizerInventories([id],false,requireCrystalRecord:true).GetValueOrDefault(id);
+            if(StorageVisit.CheckWithdrawal(0,crystals,stock))return true;
+            InventoryStatus="Skipped empty inventory · "+p.StorageRetainerName(id);
+            return false;
+        }
         public bool Select(ulong id){
             if(p.WaitForRetainerDialogue(id))return false;
             var rm=RetainerManager.Instance();var current=rm==null?0:rm->LastSelectedRetainerId;

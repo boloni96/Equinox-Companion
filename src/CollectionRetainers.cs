@@ -18,7 +18,7 @@ public sealed partial class Plugin
         internal DateTimeOffset Started=now,Next,Deadline=now.AddMinutes(2),Submitted;
         internal string Status="Checking summoning bell access";
         internal int Location,Waypoint,Index,Confirmed;
-        internal bool Walking,Full;
+        internal bool Walking,Full,SkippedEmpty;
         internal object? Travel;
         internal uint Territory;
         internal ulong Bell;
@@ -112,7 +112,8 @@ public sealed partial class Plugin
                 $"{visit.Confirmed} confirmed retainer transfers";
             if(!entrust && visit.Retainers.Length==0)
             {
-                status=visit.Notice==VentureBellResult.Unknown?"No available retainers":status;
+                if(visit.Notice==VentureBellResult.Unknown)
+                    status=visit.SkippedEmpty?"All available retainers empty for this plan":"No available retainers";
                 status+=" · continuing collection";
                 Log.Information("Item collection: {Status}",status);
             }
@@ -175,20 +176,27 @@ public sealed partial class Plugin
     private unsafe bool ReadCollectionRetainers(CollectionBellVisit visit,Func<ChestStack[],DeliveryItem[]> select)
     {
         var manager=RetainerManager.Instance();
-        if(manager==null || !manager->IsReady || manager->GetRetainerCount()>10)return false;
+        if(manager==null || !manager->IsReady || manager->GetRetainerCount()>10 || SellerAddon("RetainerList")==null)return false;
         // A loaded list with no retainers is a valid donor with no stock here.
         if(manager->GetRetainerCount()==0 && (!VisibleFollowAddon("RetainerList") || visit.Entrust))return false;
-        var live=new List<ulong>();
+        var live=new Dictionary<ulong,int>();
         for(uint i=0;i<manager->GetRetainerCount();i++)
         {
             var retainer=manager->GetRetainerBySortedIndex(i);
             if(retainer==null)return false;
             if(!retainer->Available)continue;
             if(retainer->RetainerId==0 || string.IsNullOrWhiteSpace(retainer->NameString))return false;
-            live.Add(retainer->RetainerId);
+            if(!live.TryAdd(retainer->RetainerId,retainer->ItemCount))live[retainer->RetainerId]=-1;
         }
-        visit.Retainers=live.Distinct().ToArray();
-        if(visit.Entrust && live.Count>0)
+        if(!visit.Entrust)
+        {
+            visit.Retainers=CollectionRetainersPolicy.Withdrawals(live,select,ids=>RecordedOrganizerInventories(ids,false,requireCrystalRecord:true));
+            visit.SkippedEmpty=visit.Retainers.Length<live.Count;
+            if(visit.SkippedEmpty)Log.Information("Collection skipped {Count} empty retainer inventories.",live.Count-visit.Retainers.Length);
+            return true;
+        }
+        visit.Retainers=live.Keys.ToArray();
+        if(live.Count>0)
         {
             var bags=CollectionTransferStock(false);
             var wanted=select(bags);
@@ -196,7 +204,8 @@ public sealed partial class Plugin
             visit.Retainers=visit.Retainers.Where(homes.ContainsKey).ToArray();
             if(visit.Retainers.Length>0)
             {
-                visit.Deposits=new(RecordedOrganizerInventories(visit.Retainers));
+                visit.Deposits=new(CollectionRetainersPolicy.DepositHints(visit.Retainers,live,wanted,
+                    ids=>RecordedOrganizerInventories(ids),EmptyOrganizerRetainer));
                 var first=CollectionDestination(visit,bags,wanted);
                 if(first.Owner==0)visit.Retainers=[];
                 else visit.Index=Array.IndexOf(visit.Retainers,first.Owner);

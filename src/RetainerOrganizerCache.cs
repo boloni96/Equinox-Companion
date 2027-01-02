@@ -8,7 +8,7 @@ public sealed partial class Plugin
     private readonly HashSet<(uint,int)> organizerProtectedBagSlots=[];
     private int OrganizerStackLimit(uint item)=>(int)(DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(item)?.StackSize??1);
     private static ChestStack[] EmptyOrganizerRetainer()=>Enumerable.Range(0,175).Select(i=>new ChestStack((uint)(10000+i/25),i%25,0,0,false,0)).Concat(Enumerable.Range(0,18).Select(i=>new ChestStack(12001,i,(uint)(i+2),0,false,9999))).ToArray();
-    private unsafe Dictionary<ulong,ChestStack[]> RecordedOrganizerInventories(ulong[] owners,bool refreshStock=true)
+    private unsafe Dictionary<ulong,ChestStack[]> RecordedOrganizerInventories(ulong[] owners,bool refreshStock=true,bool requireCrystalRecord=false)
     {
         if(refreshStock)RefreshRetrievalStock();var result=new Dictionary<ulong,ChestStack[]>();
         var manager=RetainerManager.Instance();if(manager==null||!manager->IsReady)return result;
@@ -32,7 +32,7 @@ public sealed partial class Plugin
                 }
                 if(valid)slots=candidate;
             }
-            if(slots==null&&retrievalRawInventory.TryGetValue(owner,out var raw)){
+            if(slots==null&&!requireCrystalRecord&&retrievalRawInventory.TryGetValue(owner,out var raw)){
                 // Raw IPC records preserve each occupied stack; virtual positions are
                 // used only for planning and rebound to verified native slots on arrival.
                 var candidate=EmptyOrganizerRetainer();var valid=true;

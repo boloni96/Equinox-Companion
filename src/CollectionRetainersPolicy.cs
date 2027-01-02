@@ -2,6 +2,34 @@ namespace EquinoxCompanion;
 
 internal static class CollectionRetainersPolicy
 {
+    internal static ulong[] Withdrawals(IReadOnlyDictionary<ulong,int> live,Func<ChestStack[],DeliveryItem[]> select,
+        Func<ulong[],Dictionary<ulong,ChestStack[]>> recorded)
+    {
+        var empty=live.Where(x=>x.Value==0).Select(x=>x.Key).ToArray();
+        if(empty.Length==0)return live.Keys.ToArray();
+        // ItemCount only covers ordinary slots. Run the donor's exact plan
+        // filter on crystal IDs, including its quality and exclusion rules.
+        var probes=Enumerable.Range(0,18).Select(i=>new ChestStack(12001,i,(uint)i+2,1,false,9999)).ToArray();
+        var crystals=select(probes).Where(x=>!x.Hq && x.Quantity>0 && CrystalStorage.IsItem(x.ItemId))
+            .Select(x=>x.ItemId).ToHashSet();
+        var hints=crystals.Count==0?null:recorded(empty);
+        return live.Where(x=>StorageVisit.CheckWithdrawal(x.Value,crystals,hints?.GetValueOrDefault(x.Key)))
+            .Select(x=>x.Key).ToArray();
+    }
+
+    internal static Dictionary<ulong,ChestStack[]> DepositHints(ulong[] homes,IReadOnlyDictionary<ulong,int> live,
+        DeliveryItem[] wanted,Func<ulong[],Dictionary<ulong,ChestStack[]>> recorded,Func<ChestStack[]> emptySlots)
+    {
+        // Empty homes remain valid destinations. Their ordinary slots cannot
+        // merge an existing stack, so no scouting visit is needed.
+        if(wanted.Any(i=>i.Quantity>0 && CrystalStorage.IsItem(i.ItemId)))return recorded(homes);
+        var check=homes.Where(id=>live.GetValueOrDefault(id,-1)!=0).ToArray();
+        var hints=check.Length==0?new Dictionary<ulong,ChestStack[]>():recorded(check);
+        foreach(var id in homes)
+            if(live.GetValueOrDefault(id,-1)==0)hints[id]=emptySlots();
+        return hints;
+    }
+
     // Resolve against the live roster. Organizer's explicit item and plan assignments
     // take priority over broad category rules, including when a home is unavailable.
     internal static Dictionary<ulong,HashSet<uint>> Homes(ChestStack[] bags,DeliveryItem[] requested,
