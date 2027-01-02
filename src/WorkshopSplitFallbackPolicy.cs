@@ -6,9 +6,83 @@ internal static class WorkshopSplitFallbackPolicy
 {
     internal sealed record Load(WorkshopAmounts Materials,long Remaining);
 
+    // Estimate ordinary material capacity with the same assignments, stack order and
+    // per-quality routing as Organizer. This is a projection, never a transfer receipt.
+    // Both passes compete for the same vacancies. Crystals use their own containers.
+    internal static (Dictionary<uint,int> Normal,Dictionary<uint,int> High,bool Assigned) Project(
+        IReadOnlyDictionary<ulong,ChestStack[]> storage,Dictionary<uint,int> normal,Dictionary<uint,int> high,
+        Func<uint,int> limit,Func<uint,uint> category,RetainerAssignment[]? assignments,
+        IReadOnlyList<RetrievalPreset> presets)
+    {
+        var inventory=storage.ToDictionary(x=>x.Key,x=>x.Value);
+        var sources=new List<ChestStack>();
+        var routes=new List<StorageRoute>();
+        void Add(Dictionary<uint,int> requested,bool hq)
+        {
+            var ids=new List<uint>();
+            foreach(var (id,n) in requested)
+            {
+                if(id==0 || n<=0)continue;
+                bool crystal=CrystalStorage.IsItem(id);
+                int size=crystal?9999:limit(id);
+                if(size<=0)continue;
+                ids.Add(id);
+                // A virtual source can span several stacks. Entrust splits at
+                // each destination's limit and does not mutate real inventories.
+                sources.Add(new(crystal?2001u:0u,crystal?(int)id-2:sources.Count,id,n,hq,size));
+            }
+            if(ids.Count>0)routes.Add(new(StorageRouting.Bags,StorageAutoRouting.AllRetainers,[],ids.ToArray(),
+                Quality:hq?RetrievalQuality.HqOnly:RetrievalQuality.NqOnly,Amounts:requested));
+        }
+        Add(normal,false);
+        Add(high,true);
+        inventory[StorageRouting.Bags]=sources.ToArray();
+        var rules=assignments==null?routes.ToArray():StorageAssignments.Apply(routes.ToArray(),assignments,inventory,category,presets);
+        var projected=StorageAutoRouting.Entrust(new("Workshop capacity",0,rules),inventory,category);
+        Dictionary<uint,int> Fit(bool hq)
+        {
+            var result=new Dictionary<uint,int>();
+            foreach(var step in projected.Moves.Where(m=>m.Move.Source.Hq==hq))
+            {
+                var id=step.Move.Source.Item;
+                result[id]=checked(result.GetValueOrDefault(id)+step.Move.Quantity);
+            }
+            return result;
+        }
+        bool assigned=sources.All(s=>rules.Any(r=>r.Items.Contains(s.Item) &&
+            RetainerRetrieval.AllowsQuality(s.Hq,r.Quality) && (r.Destinations==null || r.Destinations.Length>0)));
+        return (Fit(false),Fit(true),assigned);
+    }
+
+    internal static bool ReadyPrefix(WorkshopArtisanBatch? wave,long remaining,long prior)=>
+        wave!=null && wave.Space.Fits && remaining>0 && remaining<prior &&
+        wave.Materials.Plan.Steps.Length>0 && wave.Materials.Plan.Missing.Length==0;
+
+    // Only a clean partial finish can leave ordinary gains on the crafter.
+    // An unresolved transfer, unassigned route or changed bag is not evidence of space pressure.
+    internal static bool CapacityRemainder(IReadOnlyDictionary<uint,int> requested,
+        IReadOnlyDictionary<uint,int> sent,int unmoved,int unassigned)
+    {
+        if(unassigned!=0 || unmoved<=0 || sent.Any(p=>p.Value<=0 || p.Value>requested.GetValueOrDefault(p.Key)))return false;
+        long left=0;
+        foreach(var (item,n) in requested)
+        {
+            int rest=n-sent.GetValueOrDefault(item);
+            if(n<=0 || rest<0 || rest>0 && CrystalStorage.IsItem(item))return false;
+            left+=rest;
+        }
+        return left==unmoved;
+    }
+
+    // Incoming purchases and the gathering plan already pay for their
+    // own missing stacks. Do not subtract those slots a second time.
+    internal static int KeepFree(int reserve,WorkshopSpace? first,int purchases)=>
+        checked(Math.Max(reserve+1,first==null?0:first.Slots-first.MissingSlots)+purchases);
+
     internal static Load? Next(WorkshopAmounts selected,ChestStack[] slots,IReadOnlyDictionary<uint,int> bags,
         Func<uint,int> limit,int reserve,Func<uint,bool> canGather,int buffer=0,
-        IReadOnlyDictionary<uint,uint>? other=null,long previous=long.MaxValue,ChestStack[]? storage=null)
+        IReadOnlyDictionary<uint,uint>? other=null,long previous=long.MaxValue,ChestStack[]? storage=null,
+        IReadOnlyDictionary<uint,int>? crystalLimits=null)
     {
         var needs=new List<(PreparationRow Row,int Need)>();
         long remaining=0;
@@ -43,7 +117,8 @@ internal static class WorkshopSplitFallbackPolicy
             int held=bags.GetValueOrDefault(id);
             if(CrystalStorage.IsItem(id))
             {
-                if(storage!=null)goal=Math.Min(goal,CrystalStorage.Room(id,storage));
+                if(crystalLimits!=null)goal=Math.Min(goal,crystalLimits.GetValueOrDefault(id));
+                else if(storage!=null)goal=Math.Min(goal,CrystalStorage.Room(id,storage));
                 take[id]=CrystalStorage.Withdrawable(id,held,goal);
                 return;
             }

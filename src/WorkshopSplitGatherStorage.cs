@@ -11,7 +11,7 @@ public sealed partial class Plugin
         string house,DateTimeOffset now)
     {
         internal readonly SplitWorkshopRun Run=run;
-        internal readonly WorkshopSplitDeposit Deposit=deposit;
+        internal WorkshopSplitDeposit Deposit=deposit;
         internal readonly string House=house;
         internal readonly WorkshopStationExit Exit=new();
         internal DateTimeOffset Until=now.AddMinutes(3),Next;
@@ -66,6 +66,29 @@ public sealed partial class Plugin
         // LoadLimits excludes items shared with other enabled GBR lists.
         var deposit=WorkshopSplitDeposit.Capture(run.BeforeGather,SplitGatherBags(),run.LoadLimits,excluded);
         if(deposit.Start.Length==0)return false;
+        // Restrict transfers to projected homes. Kept gains stay in Start,
+        // so the same per-quality reconciliation covers them on every pass.
+        if(run.Deferred==null && run.Resuming==null && SplitRetainers(run.Queue.Character) is {} inventory)
+        {
+            var fit=SplitFit(inventory,deposit.Normal,deposit.High);
+            // Crystal availability may have changed since planning. It must
+            // still be verified by Organizer and can never become bag overflow.
+            foreach(var p in deposit.Normal.Where(p=>CrystalStorage.IsItem(p.Key)))fit.Normal[p.Key]=p.Value;
+            var smaller=deposit.Limit(fit.Normal,fit.High);
+            int kept=deposit.Units-smaller.Units;
+            if(fit.Assigned && kept>0 && WorkshopReturnBags().Count(s=>s.Item==0)>workshopBatchReserve)
+            {
+                run.KeptInBags=kept;
+                run.CurrentGroupOnly=true;
+                deposit=smaller;
+                if(deposit.Units==0)
+                {
+                    if(!deposit.Matches(SplitGatherBags(),2))
+                        throw new InvalidOperationException("Gathered materials changed before the bag check.");
+                    return false;
+                }
+            }
+        }
         if(config.UseRetainerAssignments.Contains(Player.ContentId) &&
             !StorageAssignments.HasSelections(config.RetainerAssignments.GetValueOrDefault(Player.ContentId)??[],
                 config.RetrievalPresets))
@@ -106,15 +129,26 @@ public sealed partial class Plugin
         if(job.Port!=null)
         {
             var request=job.Deposit.Request(job.Pass);
-            if(!organizerFinished || organizerDeferred!=0 || organizerEntrusted.Count!=request.Count ||
-                request.Any(p=>organizerEntrusted.GetValueOrDefault(p.Key)!=p.Value))
-                throw new InvalidOperationException("Retainers did not confirm the entire gathered load. Check assignments and space. "+organizeStatus);
+            if(!organizerFinished || organizerDeferred!=0 || organizePending!=null ||
+                !job.Deposit.Matches(SplitGatherBags(),job.Pass,organizerEntrusted))
+                throw new InvalidOperationException("Retainers did not confirm the gathered load. Check the last transfer. "+organizeStatus);
             if(job.Port.Pause.RestorePending)return false;
             if(!VisibleFollowAddon("RetainerList") && AtSummoningBell)
             {
                 var active=CurrentRetainerIdentity();
                 if(active!=0 && RetrieverActive(active))job.Port.Close(active);
                 return false;
+            }
+            if(organizerEntrusted.Count!=request.Count || request.Any(p=>organizerEntrusted.GetValueOrDefault(p.Key)!=p.Value))
+            {
+                if(run.Deferred!=null || run.Resuming!=null ||
+                    !WorkshopSplitFallbackPolicy.CapacityRemainder(request,organizerEntrusted,organizeUnmoved,organizerUnassigned) ||
+                    WorkshopReturnBags().Count(s=>s.Item==0)<=workshopBatchReserve)
+                    throw new InvalidOperationException("Retainers did not confirm the entire gathered load. Check assignments and space. "+organizeStatus);
+                job.Deposit=job.Pass==0?job.Deposit.Limit(organizerEntrusted,job.Deposit.High):
+                    job.Deposit.Limit(job.Deposit.Normal,organizerEntrusted);
+                run.KeptInBags+=organizeUnmoved;
+                run.CurrentGroupOnly=true;
             }
             job.Pass++;
             job.Port=null;

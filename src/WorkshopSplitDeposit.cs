@@ -40,6 +40,22 @@ internal sealed record WorkshopSplitDeposit(WorkshopMaterialFloor[] Start,
 
     internal Dictionary<uint,int> Request(int pass)=>pass==0?Normal:High;
 
+    internal int Units=>checked(Normal.Values.Sum()+High.Values.Sum());
+
+    // A smaller request must still reconcile every original bag count.
+    // Copy receipts because Organizer clears them at the next quality pass.
+    internal WorkshopSplitDeposit Limit(IReadOnlyDictionary<uint,int> normal,IReadOnlyDictionary<uint,int> high)
+    {
+        static Dictionary<uint,int> Restrict(Dictionary<uint,int> plan,IReadOnlyDictionary<uint,int> fit)
+        {
+            if(fit.Any(p=>p.Value<=0 || p.Value>plan.GetValueOrDefault(p.Key)) ||
+                plan.Any(p=>CrystalStorage.IsItem(p.Key) && fit.GetValueOrDefault(p.Key)!=p.Value))
+                throw new InvalidOperationException("Gathered material quantities changed. Check the current load.");
+            return new(fit);
+        }
+        return new(Start,Restrict(Normal,normal),Restrict(High,high));
+    }
+
     // An in-flight move is checked by the Organizer. At every settled point
     // compare both qualities against the original counts and actual receipts.
     internal bool Matches(ChestStack[] bags,int pass,IReadOnlyDictionary<uint,int>? receipts=null)

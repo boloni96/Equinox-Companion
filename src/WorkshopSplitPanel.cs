@@ -101,6 +101,7 @@ public sealed partial class Plugin
                     ImGui.TextWrapped($"Next smaller batch · {wave.Materials.Plan.Steps.Sum(s=>s.Crafts):N0} of {planRows.Steps.Sum(s=>s.Crafts):N0} crafts · {wave.Space.Slots}/{wave.Space.Free} slots");
                     if(!wave.Space.Fits)ImGui.TextWrapped("Free more bag space or reduce the extra slots.");
                 }else ImGui.TextWrapped("No Artisan recipes left. Check turn-ins and frames.");
+                ImGui.TextWrapped("Automatic Big Split uses ready materials first. When retainer space runs low, it can keep supplies in your bags and reserve room for the next load.");
                 if(ImGui.TreeNode($"Group projects ({read.Window.GroupLength})")){
                     foreach(var group in read.Window.Remaining.Take(read.Window.GroupLength).GroupBy(e=>e.ItemId))
                         DrawItemLine(group.Key,$"{group.Count()} × {group.First().Name}");

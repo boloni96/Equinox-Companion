@@ -51,6 +51,7 @@ public sealed partial class Plugin
         pause.StopAfter=run.StopAfter;
         pause.Waves=run.Waves;
         pause.AheadLoads=run.AheadLoads;
+        pause.CurrentGroupOnly=run.CurrentGroupOnly;
         pause.WaveLimit=run.WaveLimit;
         pause.TurnLimit=run.TurnLimit;
         pause.Coverage=new(run.Coverage);
@@ -104,6 +105,7 @@ public sealed partial class Plugin
         run.TurnLimit=saved.TurnLimit;
         run.Waves=saved.Waves;
         run.AheadLoads=saved.AheadLoads;
+        run.CurrentGroupOnly=saved.CurrentGroupOnly;
         run.Coverage=new(saved.Coverage);
         run.Deferred=saved.Deferred?q.BatchCheckpoint:null;
         run.ExpectedStock=saved.ExpectedAfterResume(attaching);

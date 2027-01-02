@@ -55,7 +55,8 @@ public sealed partial class Plugin
     }
 
     private unsafe (ChestStack[] Slots,int Known,int Total) WorkshopCapacityRetainers(
-        ulong owner,DateTimeOffset now,Func<uint,int> limit,List<string> warnings)
+        ulong owner,DateTimeOffset now,Func<uint,int> limit,List<string> warnings,
+        Dictionary<ulong,ChestStack[]>? byRetainer=null)
     {
         var recorded=config.OrganizerInventories.Where(r=>r.Character==owner && r.Retainer>1)
             .GroupBy(r=>r.Retainer).ToDictionary(g=>g.Key,g=>g.MaxBy(r=>r.At)!);
@@ -112,7 +113,9 @@ public sealed partial class Plugin
                 all.Any(s=>s.Container==12001
                     ?s.Slot is <0 or >=18 || s.Item!=(uint)(s.Slot+2) || s.Hq || s.Quantity>9999
                     :s.Item>0 && (CrystalStorage.IsItem(s.Item) || s.Quantity<=0 || s.Quantity>limit(s.Item))))continue;
-            slots.AddRange(all.Select(s=>s with{Limit=s.Item==0?0:limit(s.Item),CanDeposit=true}));
+            var usable=all.Select(s=>s with{Limit=s.Item==0?0:limit(s.Item),CanDeposit=true}).ToArray();
+            byRetainer?.Add(id,usable);
+            slots.AddRange(usable);
             known++;
         }
         int total=Math.Max(expected,ids.Count);
