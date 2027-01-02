@@ -214,7 +214,9 @@ public sealed partial class Plugin
             }
             if(nativeWorldTrip is {Owner:"delivery-round"} trip && trip.Service==roundServiceSlot &&
                (session.Plan.Collection!=null || leg.From==session.Plan.Carrier(session.Index)) && deliveryAccount==leg.FromAccount)
-                trip.CarrierRoute=new(session.Id,session.Index,trip.Service,trip.Character,trip.Home,trip.Destination);
+                trip.CarrierRoute=new(session.Id,session.Index,trip.Service,trip.Character,trip.Home,trip.Destination){
+                    Departure=RecoveryTarget(session)
+                };
             deliveryNotice="Travelling to "+recipient.World;return false;
         }
         var roster=DeliveryCharacters().Select(x=>x.Character).Where(c=>c.World==recipient.World).ToArray();

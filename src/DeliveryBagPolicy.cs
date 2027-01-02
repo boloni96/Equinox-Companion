@@ -291,6 +291,23 @@ internal sealed record DeliveryLoginProof(string Session, int Leg, int Slot, str
 internal sealed record DeliveryCarrierRoute(string Session, int Leg, int Slot, ulong Character, uint Home,
     uint Destination, bool VerifiedLogin = false)
 {
+    // A rejected World Visit can follow a successful DC return. Retain proof
+    // of that login for the very same assignment, never as arrival at the visit.
+    internal DeliveryReconnectKey? Departure { get; init; }
+
+    internal DeliveryCarrierRoute? RejectedReturn(bool rejected, NativeTravelStage stage, bool committed,
+        uint source, uint refused) =>
+        rejected && stage == NativeTravelStage.WorldConfirm && !committed && VerifiedLogin &&
+        Home != 0 && Home == source && Home != Destination && Destination != 0 && Destination == refused &&
+        Departure is { Leg.Length: > 0, Attempt: >= 0 } key && key.Session == Session &&
+        key.Index == Leg && key.Slot == Slot && Character != 0 && key.ContentId == Character.ToString() ? this : null;
+
+    internal bool MatchesReturn(DeliveryReconnectKey current, string account, int slot, string actor,
+        ulong character, uint home, uint world, bool started, int armed, int baselines, int receipts) =>
+        VerifiedLogin && Departure == current && current.MatchesLogin(account, slot, actor, character.ToString()) &&
+        Slot == slot && Character == character && Home == home && Home == world && Home != Destination &&
+        !started && armed == 0 && baselines == 0 && receipts == 0;
+
     internal DeliveryCarrierRoute? Arrive(ulong character, uint home, uint world, NativeTravelStage stage,
         bool committed, bool confirmedLogin)
     {

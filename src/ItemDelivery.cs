@@ -403,6 +403,19 @@ public sealed partial class Plugin
     {
         int slot=CurrentLoginServiceAccount();
         if(slot!=roundServiceSlot || slot<0 || fingerprint.Length==0)return false;
+        if(PendingRejection(s,leg) is {Returned:{ } returned} rejection){
+            // Consume only the login proof. Keep the blocked World for both clients to negotiate.
+            rejectedDeliveryWorld=rejection with {Returned=null};
+            if(fingerprint!=roundObservedFingerprint && s.Status=="ready" && !s.Paused && !deliveryMustReconcile &&
+               nativeWorldTrip==null && deliveryTrade.Length==0 && !itemTrade.Running && activeRoundLeg==s.Index &&
+               WorldName(returned.Destination)==rejection.World && RecoveryTarget(s) is {} key &&
+               loaded.ContentId==Player.ContentId.ToString() &&
+               returned.MatchesReturn(key,CurrentDeliveryAccount(),slot,loaded.Id,Player.ContentId,
+                   Player.HomeWorld.RowId,Player.CurrentWorld.RowId,leg.Started,leg.Armed.Count,leg.Baseline.Count,leg.Receipts.Count)){
+                roundObservedFingerprint=fingerprint;
+                RecordTravelPrompt("Verified home return before delivery detour",new{leg=s.Index,slot,world=Player.CurrentWorld.RowId});
+            }
+        }
         if(fingerprint!=roundObservedFingerprint){
             bool sending=deliveryAccount==leg.FromAccount;
             if(s.Plan.Collection!=null){
@@ -491,7 +504,10 @@ public sealed partial class Plugin
         }
         if(now>=deliveryActionDeadline)throw new InvalidOperationException("Delivery step timed out. Review travel or bags.");
         if(!Player.IsLoaded || NavigationArrivalPending(now)){
-            if(!Player.IsLoaded)roundCarrierArrival=null;
+            if(!Player.IsLoaded){
+                roundCarrierArrival=null;
+                if(rejectedDeliveryWorld is {Returned:not null} prior)rejectedDeliveryWorld=prior with {Returned=null};
+            }
             deliveryAccountMismatchSince=default;
             deliveryNotice="Waiting for "+(DeliveryCharacter(cid)?.Name??cid)+" to finish loading.";return;
         }

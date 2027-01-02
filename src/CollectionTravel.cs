@@ -32,8 +32,12 @@ public sealed partial class Plugin
                 !itemTrade.Running)return false;
             throw new InvalidOperationException(nativeTravelStatus);
         }
-        if(nativeWorldTrip is {Owner:"delivery-round"} trip && trip.Service==roundServiceSlot)
-            trip.CarrierRoute=new(deliveryRun,activeRoundLeg,trip.Service,trip.Character,trip.Home,trip.Destination);
+        if(nativeWorldTrip is {Owner:"delivery-round"} trip && trip.Service==roundServiceSlot){
+            var session=deliverySessions.FirstOrDefault(s=>s.Id==deliveryRun && s.Index==activeRoundLeg);
+            trip.CarrierRoute=new(deliveryRun,activeRoundLeg,trip.Service,trip.Character,trip.Home,trip.Destination){
+                Departure=session==null?null:RecoveryTarget(session)
+            };
+        }
         deliveryNotice="Travelling to "+WorldName(world);
         return true;
     }

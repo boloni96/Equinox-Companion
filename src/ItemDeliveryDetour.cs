@@ -6,7 +6,8 @@ using FFXIVClientStructs.FFXIV.Client.Game.UI;
 namespace EquinoxCompanion;
 public sealed partial class Plugin
 {
-    private sealed record RejectedVisit(string Session,int Leg,string Id,int Attempt,string World,DateTimeOffset At);
+    private sealed record RejectedVisit(string Session,int Leg,string Id,int Attempt,string World,DateTimeOffset At,
+        DeliveryCarrierRoute? Returned=null);
     private RejectedVisit? rejectedDeliveryWorld;
     private sealed record PublicOffer(string Session,int Leg,string Id,int Attempt,ulong Actor,uint Source,
         DateTimeOffset At,string[] Worlds,Dictionary<string,uint> Stops);
@@ -101,7 +102,9 @@ public sealed partial class Plugin
                 session.Members.Values.FirstOrDefault(m=>m.CharacterId==leg.From)?.Location?.World:leg.Meeting.World);
             if(target!=world)return;
         }
-        rejectedDeliveryWorld=new(session.Id,session.Index,leg.Id,leg.Attempt,world,now);
+        var returned=leg.Baseline.Count==0 ?
+            route.RejectedReturn(trip.VisitRejected,trip.Stage,trip.TransferCommitted,trip.Source,trip.Leg) : null;
+        rejectedDeliveryWorld=new(session.Id,session.Index,leg.Id,leg.Attempt,world,now,returned);
         deliveryHeartbeat=default;
         deliveryDetourOffer=null;
         deliveryPublicTeleport=null;
@@ -147,6 +150,9 @@ public sealed partial class Plugin
                 (canChangeDc || UsesWorldVisit(Player.CurrentWorld.RowId,w.Id)) && WorldRestriction(w.Name)==null)
             .OrderBy(w=>DeliveryDetour.Priority(w.Name,w.Dc,(uint)w.Region,basis.Name,basis.Dc,(uint)basis.Region))
             .ThenBy(w=>w.Name,StringComparer.Ordinal).Select(w=>w.Name).Distinct().Take(128).ToArray();
+        // The heartbeat immediately after a refusal can precede the teleport list.
+        // Send the first usable offer without waiting out a second heartbeat interval.
+        if(PendingRejection(s,leg)!=null || s.Detour is {World:"",Exhausted:false})deliveryHeartbeat=default;
         return deliveryDetourOffer=new(s.Id,s.Index,leg.Id,leg.Attempt,Player.ContentId,Player.CurrentWorld.RowId,now,worlds,stops);
     }
 
