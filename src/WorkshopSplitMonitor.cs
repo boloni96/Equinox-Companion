@@ -240,7 +240,18 @@ public sealed partial class Plugin
             if(progress is {} crafts)
             {
                 SplitBar(crafts.Done,crafts.Total,"Artisan · processed");
-                if(WorkshopIndicator() is {} estimate)ImGui.TextWrapped(estimate.Units+" · "+estimate.Time);
+                if(WorkshopIndicator() is {} estimate)
+                {
+                    ImGui.TextWrapped(estimate.Units+" · "+estimate.Time);
+                    WorkshopInfoHover(estimate.Detail);
+                    if(ReadWorkshopTime() is {All:not null} view)
+                    {
+                        ImGui.TextWrapped(WorkshopGroupLine(view));
+                        WorkshopInfoHover(estimate.Detail);
+                    }
+                    else if(run.Preparing && cycle.LaterCrafts==null)
+                        ImGui.TextWrapped(run.Group+" · all loads · waiting for the next group calculation");
+                }
             }
             else ImGui.TextWrapped($"Artisan list {cycle.ListId} · waiting for verified progress");
             ImGui.TextWrapped("Next · verify output quantities and store crafted materials.");

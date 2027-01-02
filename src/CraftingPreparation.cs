@@ -133,6 +133,7 @@ public sealed class WorkshopBatchCheckpoint
     public int SplitWaves {get;set;}
     // Optional UI hint only. Older checkpoints can resume without an estimate.
     public int? SplitEstimatedLoads {get;set;}
+    public int? SplitLaterCrafts {get;set;}
     public int SplitAheadLoads {get;set;}
     public int SplitWaveLimit {get;set;}=int.MaxValue;
     public int SplitTurnLimit {get;set;}=int.MaxValue;

@@ -257,6 +257,7 @@ public sealed partial class Plugin
                 run.WaveLimit=Math.Min(run.WaveLimit,wave.Materials.Plan.Steps.Sum(s=>s.Crafts));
             // Use the actual list after withdrawals or recovery. An earlier
             // preview may have fit more crafts than this particular load.
+            cycle.LaterCrafts=WorkshopLoadForecast.LaterCrafts(group.All.Plan.Steps,wave.Materials.Plan.Steps);
             run.LoadForecast=group.Forecast;
             run.EstimatedLoads=null;
             UpdateLoadForecast(run);
