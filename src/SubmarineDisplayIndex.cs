@@ -120,7 +120,15 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
         var actors=chars.GroupBy(c=>Key(c.Name,c.World)).Where(g=>g.Count()==1).ToDictionary(g=>g.Key,g=>g.First());
         var members=chars.Where(c=>c.FcMember!=false).Select(c=>(c.Id,c.FcId)).ToHashSet();
         var direct=new Dictionary<string,SharedVoyage>();var caches=new Dictionary<string,SharedCachedVoyage>();var supplies=new Dictionary<string,SharedSubmarineSupplies>();
-        void Voyage(SharedVoyage v){if(!direct.TryGetValue(v.FcId,out var old)||v.At>old.At)direct[v.FcId]=v;}
+        // A fleet snapshot replaces timers and fittings. Sector discoveries
+        // persist across visits, including partial and legacy observations.
+        var discoveries=new Dictionary<string,HashSet<int>>();
+        void Voyage(SharedVoyage v){
+            if(!direct.TryGetValue(v.FcId,out var old)||v.At>old.At)direct[v.FcId]=v;
+            if(v.UnlockedSectors==null)return;
+            if(!discoveries.TryGetValue(v.FcId,out var found))discoveries[v.FcId]=found=[];
+            foreach(var id in v.UnlockedSectors)if(id is >0 and <=255)found.Add(id);
+        }
         var recorded=new Dictionary<string,SharedCachedVoyage>();
         void Cache(SharedCachedVoyage v){
             if(!members.Contains((v.CharacterId,v.Data.FcId)))return;
@@ -153,12 +161,13 @@ public sealed record SubmarineDisplayIndex(Dictionary<string,SharedVoyage> Direc
         foreach(var e in history){
             if(e.Storage is {} storage)ObservePage(storage.Key,e.At,storage.Items,storage.Stacks);
             if(e.Character?.FreeCompany is {} fc)names[fc.Id]=fc.Name;
-            if(e.Voyage is {} v)Voyage(new(v.FcId,"Free Company",e.At,v.Submarines,v.Slots));
+            if(e.Voyage is {} v)Voyage(new(v.FcId,"Free Company",e.At,v.Submarines,v.Slots,v.UnlockedSectors));
             if(e.CachedVoyage is null&&e.Supplies is null)continue;
             if(!actors.TryGetValue(Key(e.Actor.Name,e.Actor.HomeWorldName??""),out var c)||c.FcMember==false)continue;
             if(e.CachedVoyage is {} cv&&cv.FcId==c.FcId)Cache(new(c.Id,c.Name,c.World,c.FcId,e.At,cv));
             if(e.Supplies is {} sv&&sv.FcId==c.FcId)Supply(new(c.Id,e.At,sv));
         }
+        foreach(var (id,sectors) in discoveries)direct[id]=direct[id] with{UnlockedSectors=sectors.Order().ToArray()};
         foreach(var (id,v) in direct.ToArray())if(v.FcName=="Free Company"&&names.TryGetValue(id,out var name))direct[id]=v with {FcName=name};
         foreach(var (id,v) in caches.ToArray())if(v.FcName==v.Data.FcId&&names.TryGetValue(v.Data.FcId,out var name))caches[id]=v with {FcName=name};
         var result=new SubmarineDisplayIndex(direct,caches,supplies) { ChestPages = chest };

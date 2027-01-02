@@ -49,10 +49,13 @@ public sealed partial class Plugin
             string reason=fit!=null && exp?JobSummary(fit.Original,fit.Selected,false):r.Reason;
             lines.Add($"#{b.Slot+1} {names[i]} R{b.Rank} · {b.Mode} · {fitted} → {launch}");
             if(r.FirstRewards.Length>0)lines.Add("  Estimated · "+FormatRates(r.FirstRewards));
+            if(r.LootWarning.Length>0)lines.Add("  "+r.LootWarning);
+            if(r.First?.Discovery is {} d)lines.Add($"  Plan unreachable · unlock via {d.Stop} for {d.Child} · R{d.NeedRank}");
             if(reason!="")lines.Add("  "+reason);
             if(r.Problem!="")lines.Add("  "+r.Problem);
             return new{slot=b.Slot+1,name=names[i],b.Rank,b.Mode,fitted,launch,
                 sectors=r.First?.Points,r.SavedTraining,r.CustomFit,reason,r.Problem,
+                r.LootWarning,r.MissingSectors,r.DiscoverySteps,discovery=r.First?.Discovery,
                 waitFor=r.FirstWaitFor<0?(int?)null:r.FirstWaitFor+1,returnsAt=r.Initial.Return,
                 launchAt=r.First==null?(long?)null:r.FirstDeparture,
                 baseExpPerDay=exp && r.First is {Seconds:>0} trip?86400d*r.FirstXP/trip.Seconds:(double?)null,

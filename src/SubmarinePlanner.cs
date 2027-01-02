@@ -1,4 +1,5 @@
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Colors;
 using Lumina.Excel.Sheets;
 using SearchBuilds=EquinoxCompanion.SubmarineBuildSearch;
 
@@ -12,6 +13,16 @@ public sealed partial class Plugin
     private int plannerRank = 1, plannerTarget = 2, plannerHours, plannerFuel, plannerObservedRank;
     private long? plannerExperience;
     private ushort[] plannerParts = [3,4,1,2], plannerEquipped = [];
+    private (SubmarineDisplayIndex? Index,string Fc,byte[]? Local,byte[] Known) plannerUnlocks;
+    private byte[] PlannerSectors()
+    {
+        if(plannerFc.Length==0)return [];
+        var local=config.FleetUnlockedSectors.GetValueOrDefault(plannerFc);
+        if(GetFleetView()?.Index is not {} index)return local??[];
+        if(!ReferenceEquals(plannerUnlocks.Index,index) || plannerUnlocks.Fc!=plannerFc || plannerUnlocks.Local!=local)
+            plannerUnlocks=(index,plannerFc,local,RecordedFleetSectors(index,plannerFc,local).Order().Select(id=>(byte)id).ToArray());
+        return plannerUnlocks.Known;
+    }
     private Task<uint[]>? plannerSearch;
     private static readonly string[] PlannerSlots = ["Hull", "Stern", "Bow", "Bridge"];
     private static readonly string[] PlannerClasses = ["Shark","Unkiu","Whale","Coelacanth","Syldra","Modified Shark","Modified Unkiu","Modified Whale","Modified Coelacanth","Modified Syldra"];
@@ -121,7 +132,7 @@ public sealed partial class Plugin
             ImGui.EndCombo();
         }
         DrawSubmarineRoute(planPoints.Select(x=>(int)x),$"Selected sectors · {planPoints.Count}/5");
-        var unlocks=config.FleetUnlockedSectors.GetValueOrDefault(plannerFc);
+        var unlocks=PlannerSectors();
         if (ImGui.BeginTable("planner-sectors", 3, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV))
         {
             ImGui.TableSetupColumn("Sector");
@@ -147,7 +158,7 @@ public sealed partial class Plugin
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(row.RankReq.ToString());
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(unlocks is not {Length:>0} ? "Unknown" : unlocks.Contains((byte)row.RowId) ? "Unlocked" : "Locked");
+                ImGui.TextUnformatted(unlocks.Length==0 ? "Unknown" : unlocks.Contains((byte)row.RowId) ? "Unlocked" : "Unconfirmed");
             }
             ImGui.EndTable();
         }
@@ -229,6 +240,14 @@ public sealed partial class Plugin
             planName="";
             planPoints.Clear();
             lootTargets.Clear();
+        }
+        if(plannerFc.Length>0 && planPoints.Count>0){
+            var known=PlannerSectors();
+            var missing=planPoints.Where(id=>!known.Contains((byte)id)).ToArray();
+            if(missing.Length>0){
+                var steps=SubmarineVoyagePolicy.DiscoverySteps(missing,id=>known.Contains(id));
+                ImGui.TextColored(ImGuiColors.ParsedGold,SectorHint(missing,steps));
+            }
         }
         ImGui.BeginDisabled(planName.Trim().Length==0 || planPoints.Count==0);
         bool save=ImGui.SmallButton("Save plan");
@@ -533,9 +552,8 @@ public sealed partial class Plugin
             return;
         }
         if(plannerFc.Length>0){
-            var known=config.FleetUnlockedSectors.GetValueOrDefault(plannerFc)??[];
-            var shared=config.SharedRoster?.Voyages?.FirstOrDefault(v=>v.FcId==plannerFc)?.UnlockedSectors??[];
-            if(planPoints.Any(id=>!known.Contains((byte)id)&&!shared.Contains((int)id)))
+            var known=PlannerSectors();
+            if(planPoints.Any(id=>!known.Contains((byte)id)))
                 ImGui.TextWrapped("Preview only · some sector unlocks are unconfirmed for this FC.");
         }
         ImGui.SetNextItemWidth(ImGui.GetFontSize()*10);
@@ -617,7 +635,7 @@ public sealed partial class Plugin
         plannerFuel = Math.Clamp(plannerFuel,0,9999);
         ImGui.Checkbox("Include every sector in the draft",ref plannerMustVisit);
         ImGui.Checkbox("Include unverified or locked sectors in preview",ref plannerIgnoreUnlocks);
-        var known = config.FleetUnlockedSectors.GetValueOrDefault(plannerFc) ?? [];
+        var known = PlannerSectors();
         if (known.Length == 0 && !plannerIgnoreUnlocks) ImGui.TextWrapped("FC unlocks unavailable. Open the voyage panel or include unverified sectors for a preview.");
         var required = plannerMustVisit ? planPoints.ToArray() : [];
         var key = $"{plannerFc}/{planMap}/{plannerRank}/{speed}/{range}/{plannerHours}/{plannerFuel}/{plannerIgnoreUnlocks}/{string.Join(",",required)}/{string.Join(",",known)}";

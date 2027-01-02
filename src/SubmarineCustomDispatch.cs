@@ -11,7 +11,9 @@ public sealed partial class Plugin
 {
     private const string CustomStampPrefix="custom/";
     private const string CustomPlanPrefix="Plan · ";
-    private sealed record SavedWait(long Return,long Until,string Partner,string Order,string Other,long Released=0);
+    private sealed record SavedWait(long Return,long Until,string Partner,string Order,string Other,long Released=0,string Paths="");
+    private string WaitPaths(string first,string second)=>
+        string.Join(",",ResolveVoyagePlan(first))+"/"+string.Join(",",ResolveVoyagePlan(second));
     private readonly Dictionary<(string Fc,string Name),SavedWait> savedVoyageWaits=[];
 
     private bool CustomOrder(string fc,ShiftSub sub)=>sub.Boat.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal) &&
@@ -115,7 +117,8 @@ public sealed partial class Plugin
             var key=(run.Fc,early.Name);
             if(!savedVoyageWaits.TryGetValue(key,out var wait) && !run.Jobs.SavedDeferred.Contains(early.Name))continue;
             if(share && wait is {Released:0} && early.Return==wait.Return && early.Boat.Mode==wait.Order &&
-                CustomOrder(run.Fc,early) && wait.Until>utc &&
+                CustomOrder(run.Fc,early) && wait.Until>utc && wait.Paths==WaitPaths(wait.Order,wait.Other) &&
+                ResolveVoyagePlan(early.Boat.Mode) is {Length:>=1 and <=5} route && AvailableRoute(route,early.Boat.Rank) &&
                 crew.Any(s=>s.Name==wait.Partner && s.Return==wait.Until && s.Boat.Mode==wait.Other &&
                     WorkshopTarget(run.Fc,s.Boat)==null)){
                 run.Jobs.SavedDeferred.Add(early.Name);
@@ -145,7 +148,7 @@ public sealed partial class Plugin
             var stops=ResolveVoyagePlan(s.Boat.Mode);
             if(stops.Length is <1 or >5 || !AvailableRoute(stops,s.Boat.Rank)){
                 run.UpgradeChecked.Add(s.Name);
-                LogVoyage(s.Name,"Custom plan · Check saved sectors, rank and FC unlocks before fitting.");
+                LogVoyage(s.Name,"Custom plan · Deferring the refit while checking rank and sector access for departure.");
                 continue;
             }
             home|=1<<s.Boat.Slot;

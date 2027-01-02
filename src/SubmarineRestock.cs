@@ -26,6 +26,15 @@ public sealed partial class Plugin
             var route=ResolveVoyagePlan(mode);
             if(mode=="Redeploy")
                 route=previous;
+            else if(mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal) && rank>0 &&
+                parts.Length==4 && kits.Length==4 && kits.All(n=>n>0) && !AvailableRoute(route,(int)rank))
+            {
+                var stats=FleetStats(rank,parts);
+                if(LiveDiscovery(route,(int)rank,stats.Speed,stats.Range) is {} step){
+                    if(rank>=step.NeedRank)route=[step.Stop];
+                    else route=SuggestFleetRoute(BuildFleetSuggestions(rank,"Level up",parts),stats.Speed,stats.Range,100000,false);
+                }
+            }
             else if(mode is ("Level up" or "Level up + unlock") && rank>0 && kits.All(n=>n>0))
             {
                 var stats=FleetStats(rank,parts);

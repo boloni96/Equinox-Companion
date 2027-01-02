@@ -153,6 +153,48 @@ internal static class SubmarineVoyagePolicy
         recorded.Concat(visited.Where(id=>id is >0 and <=255).Select(id=>(byte)id))
             .Append((byte)1).Append((byte)2).Where(id=>id>0).Distinct().Order().ToArray();
 
+    // Work back from each missing stop to the nearest known sector. Plans
+    // such as Jade B+C share a parent, so show that next step only once.
+    internal static uint[] DiscoverySteps(IEnumerable<uint> missing,Func<byte,bool> unlocked)
+    {
+        var steps=new List<uint>();
+        foreach(var id in missing){
+            if(id is 0 or >255 || unlocked((byte)id))continue;
+            var step=SlotProgressStop((byte)id,uint.MaxValue,unlocked,_=>0);
+            if(step!=0 && !steps.Contains(step))steps.Add(step);
+        }
+        return steps.ToArray();
+    }
+
+    internal sealed record DiscoveryMove(uint Stop,uint Child,uint Target,int NeedRank);
+
+    // Resolve one confirmed parent on every departure. Never count an attempted
+    // trip as a discovery, mix maps on a voyage, or rewrite the saved plan.
+    internal static DiscoveryMove? NextDiscovery(uint[] saved,int rank,Func<byte,bool> unlocked,
+        Func<uint,(uint Map,int Rank)> info,Func<uint,bool> reachable)
+    {
+        if(rank<=0 || saved.Length is <1 or >5 || saved.Distinct().Count()!=saved.Length ||
+            saved.Any(id=>id is 0 or >255 || info(id).Map==0) ||
+            saved.Select(id=>info(id).Map).Distinct().Count()!=1)return null;
+        DiscoveryMove? training=null;
+        foreach(var target in saved){
+            byte child=(byte)target;
+            if(unlocked(child))continue;
+            for(int i=0;i<DiscoveryRoutes.Length;i++){
+                var parent=Array.Find(DiscoveryRoutes,edge=>edge.Child==child).Parent;
+                if(parent==0 || info(parent).Map==0)break;
+                if(!unlocked(parent)){child=parent;continue;}
+                var required=Math.Max(info(parent).Rank,info(child).Rank);
+                var move=new DiscoveryMove(parent,child,target,required);
+                if(required<=rank){
+                    if(reachable(parent))return move;
+                }else if(training==null || required<training.NeedRank)training=move;
+                break;
+            }
+        }
+        return training;
+    }
+
     internal static IEnumerable<uint> CurrentUnlockTargets(uint parent,uint rank,Func<byte,bool> unlocked,Func<uint,int> requiredRank) =>
         DiscoveryChildren(parent).Where(id=>!unlocked((byte)id) && requiredRank(id)<=rank);
 

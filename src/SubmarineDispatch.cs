@@ -69,6 +69,10 @@ public sealed partial class Plugin
         public uint DepartureTerritory;
         public DateTimeOffset? MenusClosedSince;
         public string RouteSummary = "";
+        public SubmarineVoyagePolicy.DiscoveryMove? Discovery;
+        public uint[] DiscoveryPlan=[];
+        public string DiscoveryNotice="";
+        public readonly HashSet<string> DiscoveryNotices=[];
         public int VesselSlot, RepairSlot;
         public long ReportReturn;
         public string LootReceipt="";
@@ -127,6 +131,24 @@ public sealed partial class Plugin
     private uint[] ResolveVoyagePlan(string mode) =>
         mode.StartsWith("Preset · ", StringComparison.Ordinal) ? PopularVoyagePlans.GetValueOrDefault(mode["Preset · ".Length..]) ?? [] :
         mode.StartsWith("Plan · ", StringComparison.Ordinal) ? config.VoyagePlans.GetValueOrDefault(mode["Plan · ".Length..]) ?? [] : [];
+
+    private SubmarineVoyagePolicy.DiscoveryMove? LiveDiscovery(uint[] saved,int rank,int speed,int range)
+    {
+        var sheet=DataManager.GetExcelSheet<SubmarineExploration>();
+        (uint Map,int Rank) Info(uint id)=>sheet.TryGetRow(id,out var s) && !s.StartingPoint && s.ExpReward>0?
+            (s.Map.RowId,s.RankReq):(0u,0);
+        return SubmarineVoyagePolicy.NextDiscovery(saved,rank,HousingManager.IsSubmarineExplorationUnlocked,Info,
+            id=>OrderFleetRoute([id],speed,range).Length==1);
+    }
+
+    private string DiscoveryNotice(string mode,uint[] saved,SubmarineVoyagePolicy.DiscoveryMove move,int rank)
+    {
+        string missing=string.Join(", ",saved.Where(id=>!HousingManager.IsSubmarineExplorationUnlocked((byte)id))
+            .Select(id=>Sector(id).Location.ToString()));
+        string next=rank<move.NeedRank?$"Leveling to R{move.NeedRank} before exploring {LootPlace(move.Stop)}":
+            $"Exploring {LootPlace(move.Stop)} to unlock {LootPlace(move.Child)}";
+        return $"Plan unreachable · {mode} · {Sector(move.Target).Map.Value.Name} {missing} locked. {next}. The saved route resumes when unlocked.";
+    }
 
     private HashSet<string>? fleetDialoguePause;
     private void PauseFleetDialogue(bool pause) =>
@@ -866,7 +888,9 @@ public sealed partial class Plugin
                         RecordFleetAccess(run.Fc, launch: true);
                         var actual = v.CurrentExplorationPoints.ToArray().Where(id => id > 0).Select(id => (uint)id).ToArray();
                         string Route(uint[] ids) => string.Join(" → ", ids.Select(id => Sector(id).Location.ToString()));
-                        var receipt = $"Dispatched · {run.Order} · recorded route: " + (actual.Length > 0 ? Route(actual) : "unavailable");
+                        var label=run.Discovery is {} discovery?
+                            $"Unlock attempt for {run.Order} · next goal {LootPlace(discovery.Child)}":run.Order;
+                        var receipt = $"Dispatched · {label} · recorded route: " + (actual.Length > 0 ? Route(actual) : "unavailable");
                         if (run.Points.Length > 0 && actual.Length > 0 && !run.Points.SequenceEqual(actual))
                             receipt = $"Route mismatch · planned {Route(run.Points)} · " + receipt;
                         LogVoyage(run.Vessel, receipt);
@@ -968,6 +992,9 @@ public sealed partial class Plugin
                 if (!run.RoutePrepared)
                 {
                     if (!FleetBagsLoaded()) return;
+                    // A restock can restart preparation after a paired edit or a new unlock.
+                    run.Points=[];run.Point=0;run.LastDistance="";run.RouteSummary="";
+                    run.Discovery=null;run.DiscoveryPlan=[];run.DiscoveryNotice="";
                     run.Order=LiveHandoff(run.Fc,run.Vessel,Order(run.Fc,run.Vessel),remember:true);
                     if(run.Order=="Off"){SkipFleetVessel(run,"Order turned off");return;}
                     if(run.Order==SubmarineProgression.Best){
@@ -991,10 +1018,27 @@ public sealed partial class Plugin
                             var saved = ResolveVoyagePlan(run.Order);
                             if (saved.Length is >= 1 and <= 5 && AvailableRoute(saved, active->RankId))
                                 run.Points = OrderFleetRoute(saved, stats.Speed, stats.Range);
+                            else if(run.Order.StartsWith(CustomPlanPrefix,StringComparison.Ordinal) &&
+                                LiveDiscovery(saved,active->RankId,stats.Speed,stats.Range) is {} move)
+                            {
+                                run.Discovery=move;
+                                run.DiscoveryPlan=saved.ToArray();
+                                if(active->RankId<move.NeedRank){
+                                    var options=BuildFleetSuggestions(active->RankId,"Level up",active->HullId,active->SternId,active->BowId,active->BridgeId);
+                                    if(options.Count>0 && BeginFleetRestock(run,now,10155,options.Min(s=>(int)Sector(s.Id).CeruleumTankReq)))return;
+                                    run.Points=SuggestFleetRoute(options,stats.Speed,stats.Range,tanks,false);
+                                }else run.Points=[move.Stop];
+                                run.DiscoveryNotice=DiscoveryNotice(run.Order,saved,move,active->RankId);
+                            }
                         }
                         if (run.Points.Length == 0) { SkipFleetVessel(run, "No available route for this rank, range and fuel"); return; }
                         if (BeginFleetRestock(run, now, 10155, run.Points.Sum(id => (int)Sector(id).CeruleumTankReq))) return;
                         run.RouteSummary = DescribeFleetRoute(run.Points, stats.Speed, stats.Range);
+                        if(run.Discovery!=null){
+                            run.RouteSummary=run.DiscoveryNotice+"\n"+run.RouteSummary;
+                            if(run.DiscoveryNotices.Add(run.Vessel+"\n"+run.DiscoveryNotice))
+                                LogVoyage(run.Vessel,run.DiscoveryNotice);
+                        }
                     }
                     run.RoutePrepared = true;
                 }
@@ -1139,6 +1183,15 @@ public sealed partial class Plugin
             var detail = SellerAddon("AirShipExplorationDetail");
             if (run.Step == FleetStep.Confirm && detail != null)
             {
+                if(run.Discovery is {} planned){
+                    var stats=FleetStats(active->RankId,active->HullId,active->SternId,active->BowId,active->BridgeId);
+                    if(Order(run.Fc,run.Vessel)!=run.Order || !ResolveVoyagePlan(run.Order).SequenceEqual(run.DiscoveryPlan) ||
+                        LiveDiscovery(run.DiscoveryPlan,active->RankId,stats.Speed,stats.Range)!=planned ||
+                        !AvailableRoute(run.Points,active->RankId)){
+                        SkipFleetVessel(run,"Unlock route changed before departure. Recheck the saved plan and FC sectors.");
+                        return;
+                    }
+                }
                 var fuel = FleetText(detail, 1).Split('/');
                 if (fuel.Length == 2 && int.TryParse(fuel[0], out var cost) && BeginFleetRestock(run, now, 10155, cost)) return;
                 if (!SubmarineVoyagePolicy.Fits(FleetText(detail, 1)) || !SubmarineVoyagePolicy.Fits(FleetText(detail, 2)))

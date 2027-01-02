@@ -376,7 +376,8 @@ public sealed partial class Plugin
                     LogVoyage(a.Name,"Custom plan · Partner changed, rechecking available builds.");
                     return true;
                 }
-                savedVoyageWaits[(run.Fc,a.Name)]=new(a.Return,b.Return,b.Name,a.Boat.Mode,b.Boat.Mode);
+                savedVoyageWaits[(run.Fc,a.Name)]=new(a.Return,b.Return,b.Name,a.Boat.Mode,b.Boat.Mode,
+                    Paths:WaitPaths(a.Boat.Mode,b.Boat.Mode));
                 jobs.SavedDeferred.Add(a.Name);
                 run.Attempted.Add(a.Name);
                 LogVoyage(a.Name,$"Custom plan · Waiting for {b.Name} until {DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(b.Return))} · {P.Code(change.Level.Parts)} · {result.Note}");

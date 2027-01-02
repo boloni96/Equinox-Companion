@@ -118,9 +118,9 @@ public sealed partial class Plugin
         var results=new List<(bool Verified,int Seconds,string Fc,string Name,string Boat,string Route)>();
         foreach(var fc in index.Direct.Keys.Union(index.CompanyCaches.Keys).Where(fc=>plannerFc.Length==0 || fc==plannerFc))
         {
-            var unlocked=config.FleetUnlockedSectors.GetValueOrDefault(fc);
-            bool verified=unlocked is {Length:>0};
-            if(verified && points.Any(id=>!unlocked!.Contains((byte)id))) continue;
+            var unlocked=RecordedFleetSectors(index,fc,config.FleetUnlockedSectors.GetValueOrDefault(fc));
+            bool verified=unlocked.Count>0;
+            if(verified && points.Any(id=>!unlocked.Contains((int)id))) continue;
             var live=index.Direct.GetValueOrDefault(fc);
             var cache=index.CompanyCaches.GetValueOrDefault(fc);
             foreach(var name in (live?.Submarines.Select(s=>s.Name)??[]).Union(cache?.Data.Submarines.Select(s=>s.Name)??[]))
