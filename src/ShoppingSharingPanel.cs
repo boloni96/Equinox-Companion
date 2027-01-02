@@ -81,8 +81,7 @@ public sealed partial class Plugin
                 // A new request should be easy to find, but it must never
                 // redirect a shopper's existing selection while they collect.
                 var newest = shoppingBook.NewestShared;
-                if (activeShoppingList == null && newest != null) shoppingState.CountInventory = false;
-                else if (newest != null) newSharedShoppingList = newest;
+                if (activeShoppingList != null && newest != null) newSharedShoppingList = newest;
                 if (newSharedShoppingList == shoppingBook.Active ||
                     (newSharedShoppingList != null && !shoppingBook.Lists.Contains(newSharedShoppingList)))
                     newSharedShoppingList = null;
@@ -99,17 +98,17 @@ public sealed partial class Plugin
 
     private void DrawShoppingCounter()
     {
-        bool enabled = shoppingState.CountInventory;
+        bool enabled = shoppingState.CountReceivedItems;
         if (ImGui.Checkbox("Count my items", ref enabled))
         {
             UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
-            shoppingState.CountInventory = enabled;
+            shoppingState.CountReceivedItems = enabled;
             shoppingInventory.Reset();
             UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
             SaveShoppingBook();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Reduce Needed as this client receives items.\nTurn off before accepting items another client already counted.");
+            ImGui.SetTooltip("On by default. New items reduce Needed on the selected list.\nBig Split already counts your existing stock when it creates the list.\nTurn off before accepting items another client already counted.");
     }
 
     private void DrawShoppingSharing()

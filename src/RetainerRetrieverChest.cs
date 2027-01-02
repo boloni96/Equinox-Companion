@@ -320,6 +320,8 @@ public sealed partial class Plugin
                     chestStatus="Replaced part entrusted · waiting for the chest to settle";
                     return;
                 }
+                if(WorkshopChestPull(chestOwner) && pending.Destination.Container<10000)
+                    shoppingInventory.AccountForWorkshopWithdrawal(chestOwner,shoppingBook,pending.Source.Item,pending.Quantity);
                 ReportStorageTransfer(pending.Source.Container<10000?"Entrusted":pending.Destination.Container<10000?"Withdrew":"Moved within chest",pending.Source.Item,pending.Source.Hq,pending.Quantity,"FC chest");
                 string Place(uint container)=>SubmarineLedger.Place(container,chestOwner.ToString(),chestCompany.ToString());
                 int Total(uint container)=>all.Where(s=>s.Item==pending.Source.Item && s.Hq==pending.Source.Hq &&

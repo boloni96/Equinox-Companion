@@ -159,7 +159,15 @@ public sealed partial class Plugin
             }
             return list.ToArray();
         }
-        public void Confirmed(ulong id,RetrievalSlot slot,int amount){MarkForSort(id);captureAfterTransfer=true;p.retainerCaptureStability.ConfirmTransfer(Character,id);p.ReportStorageTransfer("Withdrew",slot.ItemId,slot.Hq,amount,p.StorageRetainerName(id));}
+        public void Confirmed(ulong id,RetrievalSlot slot,int amount)
+        {
+            if(ReferenceEquals(this,p.retrievalPort) && p.WorkshopRetainerPull(Character))
+                p.shoppingInventory.AccountForWorkshopWithdrawal(Character,p.shoppingBook,slot.ItemId,amount);
+            MarkForSort(id);
+            captureAfterTransfer=true;
+            p.retainerCaptureStability.ConfirmTransfer(Character,id);
+            p.ReportStorageTransfer("Withdrew",slot.ItemId,slot.Hq,amount,p.StorageRetainerName(id));
+        }
         public int Held(uint item)=>armouryReceipt.Held(item,p.RetrievalHeld(item,Quality,TradeFilter),armouryReceipt.Tracks(item)?ArmouryHeld(item):0);
         public WithdrawalObservation? ObserveWithdrawal(ulong id,RetrievalSlot slot)
         {

@@ -241,6 +241,7 @@ internal sealed class RetrievalRun(IRetrievalPort port)
     private bool selecting;
     private WithdrawalObservation? original;
     private bool reopeningReceipt;
+    internal uint PendingWithdrawalItem=>State==Phase.Confirm || reopeningReceipt ? slot?.ItemId ?? 0 : 0;
     internal RetrievalSlot? ActiveSlot=>State is Phase.Withdraw or Phase.Confirm?slot:null;
     internal string Status{get;private set;}="Ready";
     private Func<RetrievalSlot,int>? slotLimit;
