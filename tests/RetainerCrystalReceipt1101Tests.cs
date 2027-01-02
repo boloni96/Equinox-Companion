@@ -92,6 +92,16 @@ internal static class RetainerCrystalReceipt1101Tests
             Check(p.Responses==1 && p.Receipts==1,"a one-shard prompt still works");
         }
         {
+            var p=new Port{Maximum=2};p.Stock[44]=2;
+            var run=Sent(p,1);
+            run.Tick(time);run.Tick(time);
+            Check(p.Commands==1 && p.Responses==1 && p.Receipts==0 && p.Prompt?.Move.Quantity==1,
+                "one out of two answers the prompt once, with one");
+            p.Stock[44]=1;p.HeldCount=1;
+            run.Tick(time);
+            Check(p.Receipts==1 && p.Responses==1 && p.Commands==1,"one remains on the retainer");
+        }
+        {
             var p=new Port{HeldCount=9998,Maximum=1};p.Stock[44]=30;
             var run=Sent(p,9999);
             run.Tick(time);

@@ -20,7 +20,15 @@ public sealed partial class Plugin
         }
         // Both withdrawal and entrust enter receipt verification immediately.
         // A quantity response continues the same command and is never resent.
-        internal bool CheckCrystalPrompt(ulong id,ChestMove move,bool unchanged)
+        internal bool CheckCrystalPrompt(ulong id,ChestMove move,ChestStack source,ChestStack target,OrganizerTransferState state)
+        {
+            if(state==OrganizerTransferState.Changed)return false;
+            if(state==OrganizerTransferState.Unchanged){CancelCrystalTransfer();return false;}
+            bool unchanged=state==OrganizerTransferState.Waiting && source.Quantity==move.Source.Quantity &&
+                target.Quantity==move.Destination.Quantity;
+            return CheckCrystalPrompt(id,move,unchanged);
+        }
+        private bool CheckCrystalPrompt(ulong id,ChestMove move,bool unchanged)
         {
             if(crystalPrompt is not {Waiting:true} prompt)return false;
             if(!RetrieverActive(id) || !InventoryOpen || AgentRetainer.Instance()==null || !AgentRetainer.Instance()->IsAgentActive())

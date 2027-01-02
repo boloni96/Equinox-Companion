@@ -221,13 +221,10 @@ public sealed partial class Plugin
         var now=DateTimeOffset.UtcNow;
         var elapsed=now-organizerSubmittedAt;
         var state=OrganizerTransferRecovery.CheckLive(move,src,dst,elapsed);
-        if(CrystalStorage.IsItem(move.Source.Item) && state!=OrganizerTransferState.Changed){
-            bool unchanged=state==OrganizerTransferState.Waiting && src.Quantity==move.Source.Quantity &&
-                dst.Quantity==move.Destination.Quantity;
-            if(organizePort!.CheckCrystalPrompt(organizeActiveRetainer,move,unchanged)){
-                organizerSubmittedAt=now;
-                return false;
-            }
+        if(CrystalStorage.IsItem(move.Source.Item) &&
+            organizePort!.CheckCrystalPrompt(organizeActiveRetainer,move,src,dst,state)){
+            organizerSubmittedAt=now;
+            return false;
         }
         if(state==OrganizerTransferState.Waiting && elapsed>=TimeSpan.FromSeconds(8))
             organizeStatus=$"Rechecking item {move.Source.Item} on both sides of the transfer";

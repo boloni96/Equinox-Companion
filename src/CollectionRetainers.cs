@@ -29,7 +29,7 @@ public sealed partial class Plugin
         internal CollectionEntrustRoute? Deposits;
         internal ulong NextRetainer;
         internal ulong Active=>Retainers[Index];
-        internal ChestMove? Pending,Crystal;
+        internal ChestMove? Pending;
         internal void Go(CollectionBellStep step,DateTimeOffset at,string status,int seconds=60)
         {
             Step=step;
@@ -246,7 +246,6 @@ public sealed partial class Plugin
             move=next.Move;
         }
         else move=CollectionRetainersPolicy.Next(source,target,wanted,null,out blocked);
-        if(visit.Crystal!=null && visit.Crystal!=move)throw new InvalidOperationException("Crystal stock or selection changed.");
         if(move==null)
         {
             visit.Full=!visit.Entrust && blocked;
@@ -256,11 +255,7 @@ public sealed partial class Plugin
         var manager=InventoryManager.Instance();
         if(manager==null)return;
         if(CrystalStorage.IsItem(move.Source.Item))
-        {
-            visit.Crystal=move;
-            if(!visit.Port!.TransferCrystals(visit.Active,move))return;
-            visit.Crystal=null;
-        }
+            visit.Port!.BeginCrystalTransfer(visit.Active,move);
         else
         {
             EnsureChestMove();
@@ -277,7 +272,16 @@ public sealed partial class Plugin
         var move=visit.Pending!;
         var source=ReadChestContainer(move.Source.Container).Single(s=>s.Slot==move.Source.Slot);
         var target=ReadChestContainer(move.Destination.Container).Single(s=>s.Slot==move.Destination.Slot);
-        var result=OrganizerTransferRecovery.Check(move,source,target,now-visit.Submitted);
+        var elapsed=now-visit.Submitted;
+        var crystal=CrystalStorage.IsItem(move.Source.Item);
+        var result=crystal?OrganizerTransferRecovery.CheckLive(move,source,target,elapsed):
+            OrganizerTransferRecovery.Check(move,source,target,elapsed);
+        if(crystal && visit.Port!.CheckCrystalPrompt(visit.Active,move,source,target,result))
+        {
+            visit.Submitted=now;
+            visit.Go(CollectionBellStep.Verify,now,visit.Status,20);
+            return;
+        }
         if(result==OrganizerTransferState.Waiting)return;
         if(result!=OrganizerTransferState.Confirmed)
             throw new InvalidOperationException($"Item {move.Source.Item} transfer unconfirmed. No retry sent.");
