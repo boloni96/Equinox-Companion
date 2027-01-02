@@ -225,6 +225,7 @@ internal interface IRetrievalPort
     RetrievalSlot[]? Read(ulong retainer);
     int Held(uint item);
     bool Withdraw(ulong retainer,RetrievalSlot slot,int quantity);
+    void CheckCrystalWithdrawal(WithdrawalObservation start,int amount,bool unchanged) {}
     bool Close(ulong retainer);
     void Confirmed(ulong retainer,RetrievalSlot slot,int quantity) {}
     void Release();
@@ -317,7 +318,11 @@ internal sealed class RetrievalRun(IRetrievalPort port)
             if(port is IWithdrawalObserver live)
             {
                 var current=live.ObserveWithdrawal(id,slot!);
-                if(current==null || !original!.Received(current,quantity))break;
+                if(current==null)break;
+                bool received=original!.Received(current,quantity);
+                if(original.Source.Container==12001)
+                    port.CheckCrystalWithdrawal(original,quantity,!reopeningReceipt && current==original);
+                if(!received)break;
             }
             int held=port.Held(slot!.ItemId);
             if(held==before+quantity)

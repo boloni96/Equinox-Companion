@@ -207,7 +207,8 @@ public sealed partial class Plugin
                 var source=p.ReadChestContainer(12001).First(s=>s.Slot==slot.Slot);
                 var crystalTarget=p.ReadChestContainer(2001).FirstOrDefault(s=>CrystalStorage.CanReceive(source,s));
                 if(source.Item!=slot.ItemId||crystalTarget==null)throw new InvalidOperationException("Crystal inventory changed; rebuild the preview.");
-                return TransferCrystals(id,new(source,crystalTarget,amount));
+                BeginCrystalTransfer(id,new(source,crystalTarget,amount));
+                return true;
             }
             if(pending is null){
                 if(SellerAddon("ContextMenu")!=null||SellerAddon("InputNumeric")!=null)throw new InvalidOperationException("Close the existing item menu before withdrawing.");
@@ -233,7 +234,24 @@ public sealed partial class Plugin
             if(!numericSent){var value=new AtkValue{Type=AtkValueType.Int,Int=quantity};numeric->FireCallback(1,&value,true);numericSent=true;pending=null;return true;}return false;
         }
         public bool Close(ulong id){if(p.WaitForRetainerDialogue(id,closing:true)||!SortAfterTransfers(id))return false;pending=null;inventoryRetainer=0;if(AgentRetainer.Instance()!=null&&AgentRetainer.Instance()->IsAgentActive()&&InventoryOpen){if(captureAfterTransfer&&RetrieverActive(id)&&!p.CaptureRetainerBeforeClose())return false;captureAfterTransfer=false;AgentRetainer.Instance()->Hide();return false;}var menu=(AddonSelectString*)SellerAddon("SelectString");if(RetrieverActive(id)&&menu!=null){var quit=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRow(2383).Text.ExtractText();for(var i=0;i<Math.Min(20,(int)menu->PopupMenu.PopupMenu.EntryCount);i++)if(RetainerMenuPolicy.Matches(TravelMenuText(menu->PopupMenu.PopupMenu.EntryNames[i].Value),quit)){if(DateTimeOffset.UtcNow>=inventoryMenuNext){SelectTravelChoice((AtkUnitBase*)menu,i);inventoryMenuNext=DateTimeOffset.UtcNow.AddSeconds(1);}return false;}}return navigation.CloseRetainer(id);}
-        public void Release(){ClearTransferSort();p.RequestStorageRefresh();CancelCrystalTransfer();prepared=false;if(pending is {} s){var a=AgentInventoryContext.Instance();if(a!=null&&(int)a->TargetInventoryId==s.Container&&a->TargetInventorySlotId==s.Slot){CloseSellerAddon("ContextMenu");if(contextSent)CloseSellerAddon("InputNumeric");}}pending=null;Pause.Release(DateTimeOffset.UtcNow);}
+        public void Release()
+        {
+            bool failedWorkshop=prepared && ReferenceEquals(this,p.retrievalPort) && p.workshopWithdrawalPending &&
+                p.workshopWithdrawalCharacter==Character && p.workshopWithdrawalWorld==World &&
+                p.retrievalRun.Status.StartsWith("Stopped:",StringComparison.Ordinal) &&
+                ContextMatches && inventoryRetainer!=0 && RetrieverActive(inventoryRetainer) && InventoryOpen;
+            ClearTransferSort();p.RequestStorageRefresh();CancelCrystalTransfer();prepared=false;
+            if(pending is {} s){
+                var a=AgentInventoryContext.Instance();
+                if(a!=null&&(int)a->TargetInventoryId==s.Container&&a->TargetInventorySlotId==s.Slot){
+                    CloseSellerAddon("ContextMenu");if(contextSent)CloseSellerAddon("InputNumeric");
+                }
+            }
+            pending=null;
+            var now=DateTimeOffset.UtcNow;
+            Pause.Release(now);
+            if(failedWorkshop)p.ArmWorkshopBellExit(now,inventoryRetainer);
+        }
     }
 }
 

@@ -153,7 +153,7 @@ public sealed partial class Plugin
         // withdrawal targets, armoury receipts and confirmed retainer progress.
         internal void ResetDisconnectedMenus()
         {
-            pending=null;crystalPending=null;crystalRetainer=0;quantity=0;
+            pending=null;crystalPrompt=null;quantity=0;
             contextSent=numericSent=false;inventoryRetainer=0;
             inventoryReadyAt=inventoryMenuNext=openedAt=default;
             transferSortItem=null;transferSortMenu=null;transferSortStage=0;transferSortOwner=0;
@@ -336,7 +336,7 @@ public sealed partial class Plugin
         var leg=session.Plan.Legs.ElementAtOrDefault(session.Index);
         deliveryMustReconcile|=TransferReconnectPolicy.ReviewTrade(itemTrade.DeliveryOwned || deliveryTrade.Length!=0,
             leg?.Started==true,leg?.Receipts.Count??0,
-            collectionScan?.Pending!=null || collectionBell?.Pending!=null || collectionBell?.Crystal!=null);
+            collectionScan?.Pending!=null || collectionBell?.Pending!=null);
         itemTradeOwned=false;
         HoldDeliveryWork("Checking the interrupted delivery");
         // Preserve Journal reservations, completed legs and collection receipts.
