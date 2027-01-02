@@ -84,7 +84,7 @@ public sealed partial class Plugin
     {
         string phase=split.Gc.Active?"Grand Company · restocking":
             splitGatherStorage!=null?"Storing gathered materials":
-            split.AwaitingPurchases?"Waiting for purchases":
+            split.AwaitingPurchases?"Waiting for materials":
             split.Gathering && split.Ahead?$"Gathering ahead · load {split.AheadLoads}":
             split.Gathering?$"Gathering load {split.Waves+1}":
             workshopJourney!=null?"Returning to workshop":split.Returning?"Storing crafted materials":

@@ -20,6 +20,14 @@ public sealed partial class Plugin
     private ChestStack[]? chestPageSample;
     private uint[] chestPages=[];private int chestPageIndex;
     private DateTimeOffset chestNext,chestDeadline;private ChestMove? chestPending;
+    private readonly ChestReceiptWatch chestReceipt=new();
+
+    private void TrackChestMove(ChestMove move,uint page,DateTimeOffset now)
+    {
+        chestPending=move;
+        chestDeadline=now.AddSeconds(12);
+        chestReceipt.Arm(move,page,chestDeadline);
+    }
     private Dictionary<uint,int> chestGoals=[];private RetrievalQuality chestQuality;
     private string chestStatus="Open the FC chest to use these tools.";
     private unsafe delegate int ChestQuantityMove(InventoryManager* manager,InventoryType source,ushort sourceSlot,InventoryType destination,ushort destinationSlot,int quantity);
@@ -96,6 +104,9 @@ public sealed partial class Plugin
     {
         chestDestinationRequested=chestMode!=3;chestPageReady=false;chestPageSample=null;
         chestTabRetryAt=chestTabMissingSince=default;chestNext=now;chestDeadline=now.AddSeconds(20);
+        // ResumeDisconnectedChest has already verified the same character,
+        // world and FC. Only restart the read window, never the move.
+        if(chestPending is {} sent)chestReceipt.Arm(sent,chestPages[chestPageIndex],chestDeadline);
         chestStatus="Waiting for the chest tab to be ready…";
     }
     private void EnsureChestMove()
@@ -218,6 +229,14 @@ public sealed partial class Plugin
                 FinishJobShopping(jobsRun,jobVisit,purchase,now);return;
             }
             var page=chestPages[chestPageIndex];var access=ChestAccess(page);
+            if(chestPending is {} sent && chestReceipt.Recheck(sent,now))
+            {
+                chestDeadline=chestReceipt.Deadline;
+                chestPageReady=false;
+                chestPageSample=null;
+                chestStatus=$"Rechecking both storage slots · {chestReceipt.Rechecks}/2";
+                RecordTravelPrompt("Rechecking FC chest transfer",new{page,chestReceipt.Rechecks,sent});
+            }
             if(!fleetChestTransfer && chestMode==0 && chestPending==null && chestMoves==0 &&
                collectionScan is { Pending: {} planned } chestScan && planned.Source.Container==page &&
                chestScan.Owner==chestOwner && chestScan.Company==chestCompany && chestScan.World==chestWorld &&
@@ -231,7 +250,9 @@ public sealed partial class Plugin
             }
             if(chestMode==3&&ChestAccess((uint)(19999+chestDestination))<2){StopChest("Stopped: destination access changed.");return;}
             if(access!=3&&!((chestMode==1||chestMode==4)&&access==2)){StopChest("Stopped: chest permissions changed.");return;}
-            var manager=InventoryManager.Instance();if(manager==null)throw new InvalidOperationException("Inventory unavailable.");
+            var manager=InventoryManager.Instance();
+            if(manager==null && chestPending!=null)return;
+            if(manager==null)throw new InvalidOperationException("Inventory unavailable.");
             foreach(var op in manager->PendingOperations)if(!op.IsEmpty){if(now>chestDeadline)StopChest("Stopped: inventory transaction timed out. Check the chest before retrying.");return;}
             if(!ChestPageSelected(page,now)){
                 if(fleetChestTransfer && fleetRun is {} ownerRun && chestPending==null && !chestPageReady &&
@@ -249,6 +270,7 @@ public sealed partial class Plugin
                 chestNext=now.AddSeconds(2);chestStatus="Waiting for the destination chest tab…";return;
             }
             var needed=new[]{page}.Concat(chestMode==3?new[]{(uint)(19999+chestDestination)}:Array.Empty<uint>());
+            if(chestPending!=null)needed=needed.Concat(page==22001?new uint[]{2001}:new uint[]{0,1,2,3});
             foreach(var type in needed){var container=manager->GetInventoryContainer((InventoryType)type);
                 if(container==null||!container->IsLoaded||container->Items==null||container->Size is <=0 or >200){
                     if(now>chestDeadline)StopChest("Stopped: chest tab data did not load. No transfer sent.");
@@ -264,7 +286,7 @@ public sealed partial class Plugin
                     chestPageSample=sample;chestNext=now.AddMilliseconds(750);chestStatus="Waiting for chest contents to settle…";return;
                 }
                 chestPageReady=true;chestPageSample=null;
-                RememberTransferPage(page,chest,now);
+                if(chestPending==null)RememberTransferPage(page,chest,now);
             }
             if(chestReviewOnly){AdvanceChestPage(now);return;}
             if(fleetChestTransfer && chestMode==0 && fleetRun?.RegistrationTrip is {Scanning:true} pickup){
@@ -280,7 +302,7 @@ public sealed partial class Plugin
             }
             if(chestPending is {} pending){
                 var all=chest.Concat(bags).Concat(destination).ToArray();var src=all.FirstOrDefault(s=>s.Container==pending.Source.Container&&s.Slot==pending.Source.Slot);var dst=all.FirstOrDefault(s=>s.Container==pending.Destination.Container&&s.Slot==pending.Destination.Slot);
-                if(src==null||dst==null||!ChestTransferPlanner.Confirmed(pending,src,dst)){if(now>chestDeadline)StopChest("Stopped: transfer was not confirmed. No automatic retry.");return;}
+                if(src==null || dst==null || !chestReceipt.Confirmed(pending,page,src,dst))return;
                 if(fleetChestTransfer && fleetRun?.PartSources!=null && pending.Source.Item!=SubmarineKits.Credit &&
                     pending.Source.CanDeposit!=dst.CanDeposit){
                     StopChest("Submarine part binding changed during withdrawal. Check the last transfer.");return;
@@ -339,7 +361,7 @@ public sealed partial class Plugin
                 if(spare.Remaining.Count==0){StopChest("2+2 · All spare transfers verified.");return;}
                 var loanMove=NextSpareMove(borrower,spare,page,chest,bags);
                 if(loanMove==null){AdvanceChestPage(now);return;}
-                chestPending=loanMove;chestDeadline=now.AddSeconds(12);
+                TrackChestMove(loanMove,page,now);
                 InvalidatePartMove(loanMove,now);
                 chestStatus="2+2 · Verifying "+SearchItemName(loanMove.Source.Item);
                 chestMove!(manager,(InventoryType)loanMove.Source.Container,(ushort)loanMove.Source.Slot,
@@ -368,7 +390,7 @@ public sealed partial class Plugin
                     var part=depositing.Removed.Next(bags,chest,page,reserve.Outbound,Keep,out bool full);
                     if(part!=null){
                         InvalidatePartMove(part,now);
-                        chestPending=part;chestDeadline=now.AddSeconds(12);chestNext=now.AddMilliseconds(500);
+                        TrackChestMove(part,page,now);chestNext=now.AddMilliseconds(500);
                         chestStatus="Entrusting replaced "+SearchItemName(part.Source.Item);
                         chestMove!(manager,(InventoryType)part.Source.Container,(ushort)part.Source.Slot,
                             (InventoryType)part.Destination.Container,(ushort)part.Destination.Slot,1);
@@ -418,7 +440,7 @@ public sealed partial class Plugin
             }
             ValidateCollectionMove(next);
             InvalidatePartMove(next,now);
-            chestPending=next;chestDeadline=now.AddSeconds(12);
+            TrackChestMove(next,page,now);
             chestNext=now.AddMilliseconds(withdrawing ? 100 : 500);
             if(withdrawing && collectionScan?.Pending==next)collectionChestTimings.Sent(now);
             chestMove!(manager,(InventoryType)next.Source.Container,(ushort)next.Source.Slot,(InventoryType)next.Destination.Container,(ushort)next.Destination.Slot,next.Quantity);

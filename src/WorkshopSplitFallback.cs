@@ -101,7 +101,7 @@ public sealed partial class Plugin
             return true;
         }
 
-        run.PurchaseNote=SplitPurchaseStatus(purchases);
+        run.PurchaseNote=purchases.Shortages();
         if(run.Gathered)
         {
             StoreSplitGatheredLoad(run);
@@ -262,7 +262,7 @@ public sealed partial class Plugin
     {
         run.Waiting=run.AwaitingPurchases=true;
         run.RecheckAt=DateTimeOffset.UtcNow.AddSeconds(30);
-        workshopStatus=note+" Rechecking purchases every 30s.";
+        workshopStatus=note+" Checking stock every 30s.";
     }
 
     // A purchase can disappear between the trip home and the final Artisan
@@ -283,7 +283,7 @@ public sealed partial class Plugin
             saved.Stage!=nameof(BatchStage.Review) || saved.Start!=cycle.Start ||
             !saved.Remaining.SequenceEqual(cycle.Remaining))return false;
         run.Deferred=saved;
-        run.PurchaseNote=SplitPurchaseStatus(plan);
+        run.PurchaseNote=plan.Shortages();
         workshopCycle=null;
         run.Waiting=true;
         run.Ready=DateTimeOffset.UtcNow.AddSeconds(1);

@@ -321,7 +321,21 @@ public sealed partial class Plugin
         bool blocked=!running && (busy.HasFunction && busy.InvokeFunc() || ActiveSynthesis() || gatherHandoff.Holding);
         if(blocked)return false;
         if(!running && !complete && session.StoppedAt!=default)
+        {
+            if(!restart.Standalone && restart.Split is {Automatic:true,Gathering:true} split &&
+                ReferenceEquals(workshopSplit,split) && ReferenceEquals(splitGatherSession,session))
+            {
+                // An idle list before disconnect still owes the normal stock
+                // checks. Reconnecting cannot bypass its existing retry limit.
+                session.Live=null;
+                session.Targets=goals;
+                session.Recovery.ResetSample();
+                session.StoppedAt=now;
+                workshopStatus="Reconnected · rechecking the interrupted gathering load";
+                return true;
+            }
             throw new InvalidOperationException("GatherBuddy had stopped before the disconnect. Check remaining targets.");
+        }
         if(WorkshopReconnectPolicy.RestartGathering(goals.Length>0,running,blocked,complete,session.StoppedAt==default))
         {
             session.Run.Verify(SplitGatherManager(runtime));

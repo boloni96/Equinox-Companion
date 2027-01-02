@@ -18,6 +18,7 @@ public sealed partial class Plugin
         internal bool Paused,Opened,Walking,Travel;
         internal string ListKey="";
         internal bool FullStop;
+        internal readonly WorkshopReceiptRecheck SpaceCheck=new();
         internal Dictionary<uint,uint> Before=[];
         internal Dictionary<uint,int> Moved=[];
     }
@@ -247,9 +248,9 @@ public sealed partial class Plugin
             if(j.Opened && VisibleFollowAddon("RetainerList")){CloseSellerAddon("RetainerList");return;}
             if(Conditions[ConditionFlag.OccupiedSummoningBell] || VisibleFollowAddon("SelectYesno"))return;
             gatherStorageStatus="Verifying bag space and retainer totals";
-            if(GatherStoragePolicy.MaterialDue(j.Settings,FrameBags().Count(s=>s.Item==0)) ||
-                ReadChestContainer(2001).Any(s=>GatherStoragePolicy.CrystalDue(j.Settings,s)))
-                throw new InvalidOperationException("Still at the storage limit. Check remaining space and Keep amounts.");
+            bool room=!GatherStoragePolicy.MaterialDue(j.Settings,FrameBags().Count(s=>s.Item==0)) &&
+                !ReadChestContainer(2001).Any(s=>GatherStoragePolicy.CrystalDue(j.Settings,s));
+            if(!j.SpaceCheck.Ready(room,now,"Still at the storage limit. Check remaining space and Keep amounts."))return;
             var check=WorkshopGatherRetainers(true,out _);
             if(check==null || !GatherStoragePolicy.CountsSettled(j.Before,j.Moved,check))return;
             if(TemporaryGatheringWork()!=null || ArtisanWorkActive || FollowTransitionBusy())return;

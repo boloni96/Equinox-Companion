@@ -189,6 +189,31 @@ internal static class RetainerRetrieval
     }
 }
 internal sealed record RetrievalSlot(uint ItemId,int Quantity,int Container,int Slot,bool Hq=false);
+// The game chooses the receiving stack (or the Armoury Chest). Track the raw
+// source slot and destination totals by quality, independent of plan filters.
+internal sealed record WithdrawalObservation(ulong Retainer,RetrievalSlot Source,int Matching,int Other)
+{
+    internal bool Matches(ulong id,RetrievalSlot selected)=>Retainer==id && Source.Container==selected.Container &&
+        Source.Slot==selected.Slot && Source.ItemId==selected.ItemId && Source.Hq==selected.Hq &&
+        (Source.Quantity==selected.Quantity || Source.Container==12001 && Source.Quantity>selected.Quantity);
+
+    internal bool Received(WithdrawalObservation current,int amount)
+    {
+        var seen=current.Source;
+        bool same=seen.ItemId==Source.ItemId && seen.Hq==Source.Hq;
+        int left=Source.Quantity-amount;
+        bool debited=seen.Quantity==left && (same || left==0 && seen.ItemId==0);
+        if(amount<=0 || left<0 || current.Retainer!=Retainer || seen.Container!=Source.Container ||
+            seen.Slot!=Source.Slot || !debited && (!same || seen.Quantity!=Source.Quantity) ||
+            current.Other!=Other || current.Matching!=Matching && current.Matching!=Matching+amount)
+            throw new InvalidOperationException("Withdrawal inventory changed unexpectedly. No retry sent.");
+        return debited && current.Matching==Matching+amount;
+    }
+}
+internal interface IWithdrawalObserver
+{
+    WithdrawalObservation? ObserveWithdrawal(ulong retainer,RetrievalSlot slot);
+}
 internal interface IRetrievalPort
 {
     bool ContextMatches {get;}
@@ -213,6 +238,8 @@ internal sealed class RetrievalRun(IRetrievalPort port)
     internal int HolderCount=>retainers.Length;
     internal int SkippedEmpty{get;private set;}
     private bool selecting;
+    private WithdrawalObservation? original;
+    private bool reopeningReceipt;
     internal RetrievalSlot? ActiveSlot=>State is Phase.Withdraw or Phase.Confirm?slot:null;
     internal string Status{get;private set;}="Ready";
     private Func<RetrievalSlot,int>? slotLimit;
@@ -224,21 +251,29 @@ internal sealed class RetrievalRun(IRetrievalPort port)
     internal bool ResumeRetrieval(DateTimeOffset now)
     {
         if(!Running || !port.ContextMatches)return false;
+        if(original!=null && (State==Phase.Confirm || reopeningReceipt))
+        {
+            // Reopen this same retainer even if its last stack disappeared or
+            // the bag target is already satisfied. Do not dispatch Withdraw.
+            reopeningReceipt=true;
+            Transition(Phase.Prepare,now);
+            return true;
+        }
         if(State is Phase.Withdraw or Phase.Confirm && slot is {} pending)
         {
             int held=port.Held(pending.ItemId);
-            if(held==before+quantity)port.Confirmed(retainers[index],pending,quantity);
+            if(port is not IWithdrawalObserver && held==before+quantity)port.Confirmed(retainers[index],pending,quantity);
             else if(State==Phase.Confirm || held!=before)
             {
                 Stop("Stopped: interrupted withdrawal could not be verified. Check bags before resuming.");
                 return true;
             }
         }
-        slot=null;quantity=before=0;
+        original=null;slot=null;quantity=before=0;
         Transition(Phase.Prepare,now);
         return true;
     }
-    internal void Stop(string reason){State=Phase.Idle;Status=reason;port.Release();}
+    internal void Stop(string reason){original=null;reopeningReceipt=false;State=Phase.Idle;Status=reason;port.Release();}
     private void Transition(Phase phase,DateTimeOffset now){State=phase;selecting=false;deadline=now.AddSeconds(20);Status=index<knownHolders?phase+" · known holder "+(index+1)+"/"+knownHolders:phase+" · checking missing stock "+(index-knownHolders+1)+"/"+(retainers.Length-knownHolders);}
     private void FinishSearch()
     {
@@ -250,11 +285,11 @@ internal sealed class RetrievalRun(IRetrievalPort port)
     internal void Tick(DateTimeOffset now){if(!Running)return;try{
         if(!port.ContextMatches){Stop("Stopped: character, world or bell changed.");return;}if(now>deadline){Stop("Stopped: "+State+" was not confirmed. Check the game window.");return;}
         var id=retainers[index];switch(State){
-        case Phase.Prepare:if(targets.All(x=>port.Held(x.Key)>=x.Value)){Stop("Complete · requested quantities are already available.");return;}if(port.Prepare())Transition(Phase.Select,now);break;
+        case Phase.Prepare:if(!reopeningReceipt && targets.All(x=>port.Held(x.Key)>=x.Value)){Stop("Complete · requested quantities are already available.");return;}if(port.Prepare())Transition(Phase.Select,now);break;
         case Phase.Select:
             // Use the live list before starting selection, including for a stale
             // recorded holder. Never skip an already dispatched selection.
-            while(!selecting && !port.CheckWithdrawal(id,targets)){
+            while(!reopeningReceipt && !selecting && !port.CheckWithdrawal(id,targets)){
                 SkippedEmpty++;
                 if(++index>=retainers.Length){FinishSearch();return;}
                 id=retainers[index];
@@ -263,12 +298,36 @@ internal sealed class RetrievalRun(IRetrievalPort port)
             selecting=true;
             if(port.Select(id))Transition(Phase.Open,now);
             break;
-        case Phase.Open:if(port.OpenInventory(id))Transition(Phase.Read,now);break;
+        case Phase.Open:if(port.OpenInventory(id))Transition(reopeningReceipt?Phase.Confirm:Phase.Read,now);break;
         case Phase.Read:
             var stock=port.Read(id);if(stock is null)return;slot=stock.FirstOrDefault(s=>targets.TryGetValue(s.ItemId,out var target)&&port.Held(s.ItemId)<target && (slotLimit==null||slotLimit(s)>0));
             if(slot is null){Transition(Phase.Close,now);break;}before=port.Held(slot.ItemId);quantity=Math.Min(Math.Min(slot.Quantity,slotLimit?.Invoke(slot)??slot.Quantity),targets[slot.ItemId]-before);Transition(Phase.Withdraw,now);break;
-        case Phase.Withdraw:if(port.Withdraw(id,slot!,quantity))Transition(Phase.Confirm,now);break;
-        case Phase.Confirm:if(port.Held(slot!.ItemId)>=before+quantity){Transition(Phase.Read,now);port.Confirmed(id,slot,quantity);}break;
+        case Phase.Withdraw:
+            if(port is IWithdrawalObserver observer)
+            {
+                var snapshot=observer.ObserveWithdrawal(id,slot!);
+                if(snapshot==null)break;
+                if(!snapshot.Matches(id,slot!) || original!=null && snapshot!=original || port.Held(slot!.ItemId)!=before)
+                {Stop("Stopped: withdrawal stock changed before submission.");return;}
+                original=snapshot;
+            }
+            if(port.Withdraw(id,slot!,quantity))Transition(Phase.Confirm,now);
+            break;
+        case Phase.Confirm:
+            if(port is IWithdrawalObserver live)
+            {
+                var current=live.ObserveWithdrawal(id,slot!);
+                if(current==null || !original!.Received(current,quantity))break;
+            }
+            int held=port.Held(slot!.ItemId);
+            if(held==before+quantity)
+            {
+                original=null;reopeningReceipt=false;
+                Transition(Phase.Read,now);
+                port.Confirmed(id,slot,quantity);
+            }
+            else if(held!=before)Stop("Stopped: withdrawal quantity changed unexpectedly. No retry sent.");
+            break;
         case Phase.Close:if(port.Close(id)){if(targets.All(x=>port.Held(x.Key)>=x.Value)){Stop("Complete · requested quantities received in bags / Armoury Chest.");return;}if(++index>=retainers.Length){FinishSearch();return;}Transition(Phase.Select,now);}break;
         }
     }catch(Exception e){Stop("Stopped: "+e.Message);}}

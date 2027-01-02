@@ -30,7 +30,12 @@ public sealed partial class Plugin
         public ChestStack[]? Sample;
         public ChestMove? Pending;
         public bool Parking;
-        public DateTimeOffset PendingUntil;
+        public readonly ChestReceiptWatch Receipt=new();
+        public void TrackMove(ChestMove move,ulong holder,DateTimeOffset now)
+        {
+            Pending=move;
+            Receipt.Arm(move,holder,now.AddSeconds(15));
+        }
         public ulong Supplier;
         public bool Sent,Confirmed;
         public int Originals,Bound,Frames;
@@ -186,8 +191,16 @@ public sealed partial class Plugin
     private unsafe void TickFrameRun(FrameJob j,DateTimeOffset now)
     {
         if(!config.EnableWorkshop || !config.EnableRetriever || !workshopRunning || (j.Storage==null && !j.Recycle && !j.Queue.AutoFrames) ||
-            now>j.Deadline || j.Pending!=null && now>j.PendingUntil)
+            j.Pending==null && now>j.Deadline)
             throw new InvalidOperationException("Stopped while "+workshopStatus+". Check the last action before resuming.");
+        if(j.Pending is {} sent && j.Receipt.Recheck(sent,now))
+        {
+            // Require a new stable sample from this holder, even when
+            // the previous page looked unchanged for the entire wait.
+            j.Sample=null;
+            workshopStatus=$"Rechecking workshop storage slots · {j.Receipt.Rechecks}/2";
+            RecordTravelPrompt("Rechecking workshop storage",new{j.Step,j.Receipt.Rechecks,sent});
+        }
         PauseWorkshop(true);
         if(Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51])return;
         if(!Player.IsLoaded || Player.ContentId!=j.Queue.Character || Player.CurrentWorld.RowId!=j.World || Player.HomeWorld.RowId!=j.World ||

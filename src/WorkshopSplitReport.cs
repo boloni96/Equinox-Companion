@@ -85,7 +85,8 @@ public sealed partial class Plugin
                 saved.SplitThroughGroup,saved.SplitWaves,saved.SplitAheadLoads,
                 saved.ListId,saved.ListPosition,saved.VerifyFrames}:null,
             gathering=capture==null?null:new {targets=capture.Targets.Select(t=>new {t.Id,t.Goal,t.Count}).ToArray(),
-                left=capture.Live?.Left,sample=capture.Live?.At}
+                left=capture.Live?.Left,sample=capture.Live?.At,restarts=capture.Recovery.Attempts,
+                recovery=capture.RecoveryStatus}
         };
     }
 }

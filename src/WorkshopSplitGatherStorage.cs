@@ -17,6 +17,8 @@ public sealed partial class Plugin
         internal DateTimeOffset Until=now.AddMinutes(3),Next;
         internal RetrieverPort? Port;
         internal int Attempts,Pass;
+        internal readonly WorkshopReceiptRecheck Receipt=new();
+        internal DateTimeOffset VerifyAt;
         internal bool Opened;
     }
     private SplitGatherStorage? splitGatherStorage;
@@ -101,6 +103,18 @@ public sealed partial class Plugin
             CloseSellerAddon("RetainerList");
     }
 
+    // Hold the same Organizer pass while its acknowledged slot changes
+    // reach the aggregate inventory. Never turn a mismatch into a new route.
+    private bool GatherDepositReady(SplitGatherStorage job,DateTimeOffset now,bool withReceipts)
+    {
+        if(now<job.VerifyAt)return false;
+        if(job.Receipt.Ready(job.Deposit.Matches(SplitGatherBags(),job.Pass,withReceipts?organizerEntrusted:null),now,
+            "Gathered materials disagree with the last deposit. Check NQ and HQ bag counts."))return true;
+        job.VerifyAt=now.AddMilliseconds(250);
+        workshopStatus="Rechecking gathering deposits against bag counts";
+        return false;
+    }
+
     private unsafe bool TickSplitGatherStorage(SplitWorkshopRun run,DateTimeOffset now)
     {
         var job=splitGatherStorage;
@@ -110,8 +124,7 @@ public sealed partial class Plugin
         if(organizeRunning)
         {
             if(organizePending==null && FleetBagsLoaded() && !StorageOperationsPending() &&
-                !job.Deposit.Matches(SplitGatherBags(),job.Pass,organizerEntrusted))
-                throw new InvalidOperationException("Gathered quantities changed during storage. Verify bag counts.");
+                !GatherDepositReady(job,now,true))return false;
             workshopStatus="Storing gathered materials · "+organizeStatus;
             return false;
         }
@@ -121,9 +134,9 @@ public sealed partial class Plugin
         if(job.Port!=null)
         {
             var request=job.Deposit.Request(job.Pass);
-            if(!organizerFinished || organizerDeferred!=0 || organizePending!=null ||
-                !job.Deposit.Matches(SplitGatherBags(),job.Pass,organizerEntrusted))
+            if(!organizerFinished || organizerDeferred!=0 || organizePending!=null)
                 throw new InvalidOperationException("Retainers did not confirm the gathered load. Check the last transfer. "+organizeStatus);
+            if(!GatherDepositReady(job,now,true))return false;
             if(job.Port.Pause.RestorePending)return false;
             if(!VisibleFollowAddon("RetainerList") && AtSummoningBell)
             {
@@ -146,8 +159,7 @@ public sealed partial class Plugin
             job.Port=null;
             job.Until=now.AddSeconds(25);
         }
-        if(!job.Deposit.Matches(SplitGatherBags(),job.Pass))
-            throw new InvalidOperationException("Bag quantities disagree with the gathered material receipts. Check the last deposit.");
+        if(!GatherDepositReady(job,now,false))return false;
         while(job.Pass<2 && job.Deposit.Request(job.Pass).Count==0)job.Pass++;
         if(job.Pass==2)
         {

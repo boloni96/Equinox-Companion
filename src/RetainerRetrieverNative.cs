@@ -58,7 +58,7 @@ public sealed partial class Plugin
         }
         return found;
     }
-    private sealed unsafe partial class RetrieverPort:IRetrievalPort
+    private sealed unsafe partial class RetrieverPort:IRetrievalPort,IWithdrawalObserver
     {
         private readonly Plugin p;private readonly SellerPort navigation;
         internal readonly SellerAutoRetainerPause Pause=new(new SellerAutoRetainerPort());
@@ -161,6 +161,44 @@ public sealed partial class Plugin
         }
         public void Confirmed(ulong id,RetrievalSlot slot,int amount){MarkForSort(id);captureAfterTransfer=true;p.retainerCaptureStability.ConfirmTransfer(Character,id);p.ReportStorageTransfer("Withdrew",slot.ItemId,slot.Hq,amount,p.StorageRetainerName(id));}
         public int Held(uint item)=>armouryReceipt.Held(item,p.RetrievalHeld(item,Quality,TradeFilter),armouryReceipt.Tracks(item)?ArmouryHeld(item):0);
+        public WithdrawalObservation? ObserveWithdrawal(ulong id,RetrievalSlot slot)
+        {
+            if(!RetrieverActive(id))throw new InvalidOperationException("Selected retainer changed during withdrawal.");
+            if(!InventoryOpen || StorageOperationsPending())return null;
+            var manager=InventoryManager.Instance();
+            if(manager==null)return null;
+            var page=manager->GetInventoryContainer((InventoryType)slot.Container);
+            if(page==null || !page->IsLoaded || page->Items==null)return null;
+            if(slot.Slot<0 || slot.Slot>=page->Size)throw new InvalidOperationException("Invalid withdrawal source.");
+            var item=page->Items[slot.Slot];
+            var source=new RetrievalSlot(item.ItemId,item.Quantity,slot.Container,slot.Slot,
+                (item.Flags&InventoryItem.ItemFlags.HighQuality)!=0);
+            int matching=0,other=0;
+            bool Count(InventoryType type)
+            {
+                var bag=manager->GetInventoryContainer(type);
+                if(bag==null || !bag->IsLoaded || bag->Items==null || bag->Size is <=0 or >200)return false;
+                for(int i=0;i<bag->Size;i++)
+                {
+                    var s=bag->Items[i];
+                    if(s.ItemId!=slot.ItemId)continue;
+                    if(((s.Flags&InventoryItem.ItemFlags.HighQuality)!=0)==slot.Hq)matching=checked(matching+s.Quantity);
+                    else other=checked(other+s.Quantity);
+                }
+                return true;
+            }
+            if(slot.Container==12001)
+            {
+                if(!Count(InventoryType.Crystals))return null;
+            }
+            else
+            {
+                for(int bag=0;bag<4;bag++)if(!Count((InventoryType)bag))return null;
+                if(armouryReceipt.Tracks(slot.ItemId))
+                    foreach(var type in ArmouryDestinations)if(!Count(type))return null;
+            }
+            return new(id,source,matching,other);
+        }
         public bool Withdraw(ulong id,RetrievalSlot slot,int amount)
         {
             if(p.WaitForRetainerDialogue(id))return false;

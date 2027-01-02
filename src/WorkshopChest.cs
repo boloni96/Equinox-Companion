@@ -8,7 +8,8 @@ public sealed partial class Plugin
     private uint[] workshopChestSources=[];
     private int workshopChestGoal;
     private int workshopChestBagBefore;
-    private DateTimeOffset workshopChestInteraction;
+    private DateTimeOffset workshopChestInteraction,workshopDepositCheckUntil;
+    private Dictionary<uint,int>? workshopDepositGoals;
     private void BeginWorkshopChest(DateTimeOffset now, bool deposit)
     {
         if(Player.CurrentWorld.RowId!=Player.HomeWorld.RowId){StopWorkshop("FC chest workflow requires your home world.");return;}
@@ -41,7 +42,26 @@ public sealed partial class Plugin
                 CloseSellerAddon("FreeCompanyChest");BeginWorkshopRestock(row,now,chestTried:true);return;
             }
             var id=workshopActive!.PendingDeposit;
-            if(!WorkshopPolicy.DepositReceived(workshopChestBagBefore,RetrievalHeld(id),chestGoals.GetValueOrDefault(id)))throw new InvalidOperationException("Finished part was not confirmed in the selected FC chest tab. Check capacity and permissions, then resume.");
+            // The chest must have confirmed the original one-item move.
+            // A stale bag total may settle later, but cannot replace that receipt.
+            var company=FFXIVClientStructs.FFXIV.Client.UI.Info.InfoProxyFreeCompany.Instance();
+            if(id==0 || workshopActive.DepositInFlight!=workshopChestBagBefore ||
+                !ReferenceEquals(chestGoals,workshopDepositGoals) || chestPending!=null || chestMoves!=1 ||
+                chestOwner!=Player.ContentId || chestWorld!=Player.CurrentWorld.RowId ||
+                company==null || company->Id!=chestCompany ||
+                !chestGoals.TryGetValue(id,out int remaining) || remaining!=0)
+                throw new InvalidOperationException("Finished part was not confirmed in the selected FC chest tab. Check capacity and permissions, then resume.");
+            bool settled=WorkshopStockSettled([id]);
+            int held=settled?RetrievalHeld(id):workshopChestBagBefore;
+            if(!settled || !WorkshopPolicy.DepositReceived(workshopChestBagBefore,held,remaining))
+            {
+                if(workshopDepositCheckUntil==default)workshopDepositCheckUntil=now.AddSeconds(8);
+                if(held!=workshopChestBagBefore || now>=workshopDepositCheckUntil)
+                    throw new InvalidOperationException("Finished part bag count did not match the FC chest receipt. Check storage before resuming.");
+                workshopStatus="Rechecking the finished part in bags";
+                return;
+            }
+            workshopDepositGoals=null;
             workshopActive.PendingDeposit=0;workshopActive.DepositInFlight=0;
             if(workshopActive.Items.Length==0 && workshopActive.ReadyToCollect==0 && workshopActive.PendingCollection==0)
                 WorkshopPolicy.Clear(workshopActive,0,"");
@@ -81,7 +101,13 @@ public sealed partial class Plugin
             var pages=workshopChestDeposit?new[]{(uint)(19999+Math.Clamp(config.WorkshopChestTab,1,5))}:workshopChestSources;
             retrievalError="";StartChest(workshopChestDeposit?4:0,explicitGoals:goals,explicitPages:pages,explicitQuality:quality);
             if(!chestRunning)throw new InvalidOperationException(retrievalError.Length>0?retrievalError:"FC chest transfer could not start.");
-            if(workshopChestDeposit){workshopActive!.DepositInFlight=workshopChestBagBefore;SaveConfiguration();}
+            if(workshopChestDeposit)
+            {
+                workshopDepositGoals=chestGoals;
+                workshopDepositCheckUntil=default;
+                workshopActive!.DepositInFlight=workshopChestBagBefore;
+                SaveConfiguration();
+            }
             workshopCombinedStage=5;workshopCombinedDeadline=now.AddMinutes(5);return;
         }
         var self=Objects.LocalPlayer;if(self==null)return;

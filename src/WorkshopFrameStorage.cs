@@ -298,7 +298,7 @@ public sealed partial class Plugin
         if(j.Pending is {} move){
             var src=from.Single(s=>s.Container==move.Source.Container && s.Slot==move.Source.Slot);
             var dst=to.Single(s=>s.Container==move.Destination.Container && s.Slot==move.Destination.Slot);
-            if(!ChestTransferPlanner.Confirmed(move,src,dst))return false;
+            if(!j.Receipt.Confirmed(move,holder,src,dst))return false;
             var request=requests.First(p=>p.Holder==holder && p.Item==move.Source.Item &&
                 p.Bound==(!move.Source.CanDeposit && j.Demand.Any(d=>d.Recipe.Normal==p.Item)));
             if(j.Demand.Any(d=>d.Recipe.Normal==dst.Item) && request.Bound==dst.CanDeposit)
@@ -321,7 +321,7 @@ public sealed partial class Plugin
                 ??throw new InvalidOperationException("Make room for "+ExchangeItemName(p.Item)+".");
             var count=Math.Min(Math.Min(src.Quantity,p.Quantity),dst.Item==0?src.Limit:dst.Limit-dst.Quantity);
             if(count<1 || StorageOperationsPending() || holder>1 && !RetrieverActive(holder))return false;
-            EnsureChestMove();j.Pending=new(src,dst,count);j.Parking=parking;j.PendingUntil=now.AddSeconds(15);
+            EnsureChestMove();j.TrackMove(new(src,dst,count),holder,now);j.Parking=parking;
             chestMove!(InventoryManager.Instance(),(InventoryType)src.Container,(ushort)src.Slot,(InventoryType)dst.Container,(ushort)dst.Slot,count);
             return false;
         }
