@@ -336,7 +336,7 @@ public sealed partial class Plugin
         var leg=session.Plan.Legs.ElementAtOrDefault(session.Index);
         deliveryMustReconcile|=TransferReconnectPolicy.ReviewTrade(itemTrade.DeliveryOwned || deliveryTrade.Length!=0,
             leg?.Started==true,leg?.Receipts.Count??0,
-            collectionScan?.Pending!=null || collectionBell?.Pending!=null || collectionBell?.Crystal!=null);
+            collectionScan?.Pending!=null || collectionBell?.Pending!=null);
         itemTradeOwned=false;
         HoldDeliveryWork("Checking the interrupted delivery");
         // Preserve Journal reservations, completed legs and collection receipts.
