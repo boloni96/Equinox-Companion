@@ -50,6 +50,37 @@ internal static class WorkshopCarry1095Tests
             Enumerable.Range(0,175).Select(j=>new ChestStack((uint)(10000+j/25),j%25,bar,999,false,999)).ToArray());
         var blocked=Policy.Project(full,new(){[ore]=520},[],_=>999,_=>40,null,[]);
         Check(blocked.Assigned && blocked.Normal.Count==0,"all ten retainers full");
+        Check(blocked.CanKeepWhole && !mixed.CanKeepWhole,"only capacity may skip the bell");
+        // One assigned owner has no empty slots but can merge the last
+        // matching NQ units. A different owner's free space is ineligible.
+        full[101][0]=Slot(0,ore,994);
+        full[101][1]=Slot(1,ore,993);
+        full[101][2]=Slot(2,ore,970,true);
+        full[100][0]=Slot(0,0,0);
+        RetainerAssignment[] own=[new(101,[],[ore])];
+        var partial=Policy.Project(full,new(){[ore]=20},[],_=>999,_=>40,own,[]);
+        Check(!partial.CanKeepWhole && partial.Normal[ore]==11,"fill two partial stacks before carrying nine");
+        full[0]=[Bag(ore,20)];
+        var rules=StorageAssignments.Apply([new StorageRoute(0,StorageAutoRouting.AllRetainers,[],[ore],
+            Quality:RetrievalQuality.NqOnly,Amounts:new(){{ore,20}})],own,full,_=>40);
+        var route=StorageRouting.Build(new("Workshop",42,rules),full,_=>40,true,true);
+        Check(route.Remaining==9 && route.Moves.Length==2 && route.Moves.All(m=>m.Retainer==101 &&
+            m.Move.Destination.Item==ore && !m.Move.Destination.Hq) && route.Moves.Sum(m=>m.Move.Quantity)==11,
+            "Organizer agrees with projected overflow");
+        var delivered=new Dictionary<uint,int>{{ore,11}};
+        var load=new WorkshopSplitDeposit([new(ore,20,0)],new(){[ore]=20},[]);
+        Check(Policy.CapacityRemainder(load.Normal,delivered,route.Remaining,0) &&
+            load.Limit(delivered,load.High).Matches([Bag(ore,9)],2),"nine carried units never counted as deposited");
+        var both=StorageAssignments.Apply([new StorageRoute(0,StorageAutoRouting.AllRetainers,[],[ore])],
+            [new(100,[40],[]),new(101,[40],[])],full,_=>40);
+        full[0]=[Bag(ore,4)];
+        var merged=StorageRouting.Build(new("Workshop",42,both),full,_=>40,true,true);
+        Check(merged.Moves is [{Retainer:101,Move.Quantity:4}] && merged.Moves[0].Move.Destination.Item==ore,
+            "another assigned retainer's partial stack beats the first empty slot");
+        full.Remove(0);
+        full[101][0]=Slot(0,bar,999);
+        full[101][1]=Slot(1,bar,999);
+        full[101][2]=Slot(2,bar,999);
         for(int i=0;i<32;i++)full[(ulong)(100+i%2)][i/2]=Slot(i/2,0,0);
         var tight=Policy.Project(full,new(){[ore]=999*20,[oil]=999*13},[],_=>999,_=>40,null,[]);
         Check(tight.Normal.Values.Sum()==999*32,"32 free slots shared across 33 stacks");

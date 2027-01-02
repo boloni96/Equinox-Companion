@@ -9,7 +9,13 @@ internal static class WorkshopSplitFallbackPolicy
     // Estimate ordinary material capacity with the same assignments, stack order and
     // per-quality routing as Organizer. This is a projection, never a transfer receipt.
     // Both passes compete for the same vacancies. Crystals use their own containers.
-    internal static (Dictionary<uint,int> Normal,Dictionary<uint,int> High,bool Assigned) Project(
+    internal sealed record Capacity(Dictionary<uint,int> Normal,Dictionary<uint,int> High,bool Assigned)
+    {
+        // Even one free unit on an assigned stack warrants an Organizer pass.
+        internal bool CanKeepWhole=>Assigned && Normal.Count==0 && High.Count==0;
+    }
+
+    internal static Capacity Project(
         IReadOnlyDictionary<ulong,ChestStack[]> storage,Dictionary<uint,int> normal,Dictionary<uint,int> high,
         Func<uint,int> limit,Func<uint,uint> category,RetainerAssignment[]? assignments,
         IReadOnlyList<RetrievalPreset> presets)
@@ -51,7 +57,7 @@ internal static class WorkshopSplitFallbackPolicy
         }
         bool assigned=sources.All(s=>rules.Any(r=>r.Items.Contains(s.Item) &&
             RetainerRetrieval.AllowsQuality(s.Hq,r.Quality) && (r.Destinations==null || r.Destinations.Length>0)));
-        return (Fit(false),Fit(true),assigned);
+        return new(Fit(false),Fit(true),assigned);
     }
 
     internal static bool ReadyPrefix(WorkshopArtisanBatch? wave,long remaining,long prior)=>

@@ -66,28 +66,20 @@ public sealed partial class Plugin
         // LoadLimits excludes items shared with other enabled GBR lists.
         var deposit=WorkshopSplitDeposit.Capture(run.BeforeGather,SplitGatherBags(),run.LoadLimits,excluded);
         if(deposit.Start.Length==0)return false;
-        // Restrict transfers to projected homes. Kept gains stay in Start,
-        // so the same per-quality reconciliation covers them on every pass.
-        if(run.Deferred==null && run.Resuming==null && SplitRetainers(run.Queue.Character) is {} inventory)
+        // A projection can skip a bell trip only if no ordinary gain can
+        // merge or fit. For any partial fit let Organizer use live stacks
+        // before keeping the remaining units. Crystals always need receipts.
+        if(run.Deferred==null && run.Resuming==null &&
+            !deposit.Start.Any(row=>CrystalStorage.IsItem(row.Item)) &&
+            SplitRetainers(run.Queue.Character) is {} inventory &&
+            SplitFit(inventory,deposit.Normal,deposit.High).CanKeepWhole &&
+            WorkshopReturnBags().Count(s=>s.Item==0)>workshopBatchReserve)
         {
-            var fit=SplitFit(inventory,deposit.Normal,deposit.High);
-            // Crystal availability may have changed since planning. It must
-            // still be verified by Organizer and can never become bag overflow.
-            foreach(var p in deposit.Normal.Where(p=>CrystalStorage.IsItem(p.Key)))fit.Normal[p.Key]=p.Value;
-            var smaller=deposit.Limit(fit.Normal,fit.High);
-            int kept=deposit.Units-smaller.Units;
-            if(fit.Assigned && kept>0 && WorkshopReturnBags().Count(s=>s.Item==0)>workshopBatchReserve)
-            {
-                run.KeptInBags=kept;
-                run.CurrentGroupOnly=true;
-                deposit=smaller;
-                if(deposit.Units==0)
-                {
-                    if(!deposit.Matches(SplitGatherBags(),2))
-                        throw new InvalidOperationException("Gathered materials changed before the bag check.");
-                    return false;
-                }
-            }
+            if(!deposit.Matches(SplitGatherBags(),0))
+                throw new InvalidOperationException("Gathered materials changed before the bag check.");
+            run.KeptInBags=deposit.Units;
+            run.CurrentGroupOnly=true;
+            return false;
         }
         if(config.UseRetainerAssignments.Contains(Player.ContentId) &&
             !StorageAssignments.HasSelections(config.RetainerAssignments.GetValueOrDefault(Player.ContentId)??[],

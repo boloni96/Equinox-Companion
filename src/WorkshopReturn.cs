@@ -194,9 +194,9 @@ public sealed partial class Plugin
             if(units>0 && SplitRetainers(cycle.Character) is {} storage)
             {
                 var fit=SplitFit(storage,normal,high);
-                // Keep a verified load intact if it would overflow and can
-                // feed the next step directly. No bell visit or fake receipt.
-                if(fit.Assigned && fit.Normal.Values.Sum()+fit.High.Values.Sum()<units &&
+                // A partial fit still visits the bell. Organizer fills assigned
+                // stacks first and we reconcile the exact remainder below.
+                if(fit.CanKeepWhole &&
                     WorkshopMaterialReturn.OutputsAccounted(checkpoint,slots,job.Confirmed,job.Excluded,units) &&
                     NextSplitFits(cycle))
                 {

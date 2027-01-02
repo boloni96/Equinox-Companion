@@ -37,7 +37,7 @@ public sealed partial class Plugin
         return check.Total>0 && check.Known==check.Total ? inventory : null;
     }
 
-    private (Dictionary<uint,int> Normal,Dictionary<uint,int> High,bool Assigned) SplitFit(
+    private WorkshopSplitFallbackPolicy.Capacity SplitFit(
         Dictionary<ulong,ChestStack[]> inventory,Dictionary<uint,int> normal,Dictionary<uint,int> high)
     {
         var owner=Player.ContentId;
