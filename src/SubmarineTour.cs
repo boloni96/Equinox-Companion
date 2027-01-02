@@ -268,6 +268,7 @@ public sealed partial class Plugin
                 // time until a workshop visit releases it, including cancelled waits.
                 if(wait.Released==0 && (!config.AutoFitSubmarineUpgrades || Handoff(fc)!=null ||
                     Order(fc,name)!=wait.Order || Order(fc,wait.Partner)!=wait.Other ||
+                    wait.Paths!=WaitPaths(wait.Order,wait.Other) ||
                     !timers.TryGetValue(wait.Partner,out var partnerTime) || partnerTime!=wait.Until)){
                     wait=wait with{Released=Math.Min(wait.Until,now.ToUnixTimeSeconds())};
                     if(prune)savedVoyageWaits[(fc,name)]=wait;

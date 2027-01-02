@@ -67,6 +67,7 @@ public sealed partial class Plugin
         if (!config.NotifySubmarines || !Player.IsLoaded) return;
         ushort color;
         if (message.StartsWith("Dispatched ·")) color = 35;
+        else if (message.StartsWith("Plan unreachable ·")) color = 32;
         else if (message.StartsWith("Registered ·")) color = 541;
         else if (message.StartsWith("Repaired ") || message.Contains(" · fleet run finished.")) color = 43;
         else if (message.StartsWith("Skipped") || message.StartsWith("Timed out") || message.StartsWith("Route mismatch")

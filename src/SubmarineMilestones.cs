@@ -10,6 +10,20 @@ namespace EquinoxCompanion;
 
 internal static partial class SubmarineJobOptimizer
 {
+    // Only flag a build if every explicitly targeted pool is out of reach.
+    // No observations, a T1 drop or an unknown tier is not evidence of a block.
+    internal static string TargetWarning(Chart chart,Vessel sub,LootStop[] goals)
+    {
+        int min=int.MaxValue;
+        foreach(var g in goals)
+            foreach(int tier in g.Tiers){
+                if(tier is not (2 or 3) || g.Limits.Length!=5)return "";
+                min=Math.Min(min,g.Limits[tier-2]);
+            }
+        if(min==int.MaxValue || Stats(chart,sub.Rank,sub.Parts) is not {} kit || kit.Surv>=min)return "";
+        return $"Surveillance {kit.Surv}/{min} · this build can sail but cannot find any selected loot.";
+    }
+
     // A projection uses exactly one fitted kit. Reuse the real scoring, rank,
     // distance and survey rules. Bound long-range searches on large maps.
     internal static SubmarineMilestones.Trip? EstimateTrip(Chart chart,Vessel sub,string order,uint[] assigned)
@@ -76,7 +90,10 @@ internal static class SubmarineMilestones
         !reason.StartsWith("Keep equipped",StringComparison.Ordinal)?"Check parts or route":
         !verified?"Check stock · swap uncertain":"No swap projected";
 
-    internal sealed record Trip(uint[] Points,int Seconds,string Label,uint Goal);
+    internal sealed record Trip(uint[] Points,int Seconds,string Label,uint Goal)
+    {
+        internal V.DiscoveryMove? Discovery {get;init;}
+    }
     internal static A.RewardRate[] FleetRewards(Row[] rows)=>rows.SelectMany(r=>r.FirstRewards)
         .GroupBy(r=>r.Item).OrderBy(g=>g.Key).Select(g=>new A.RewardRate(g.Key,g.Sum(r=>r.PerDay))).ToArray();
     internal sealed record Entry(P.Boat Boat,ushort[] Parts,long Return,uint[] Route,long? Experience,
@@ -102,6 +119,8 @@ internal static class SubmarineMilestones
         internal int Trips,Leveling,Unlocking,Farming,Other,Discoveries;
         internal long Waiting,Incoming;
         internal string Problem="",Reason="";
+        internal string LootWarning="";
+        internal uint[] MissingSectors=[],DiscoverySteps=[];
         internal bool CustomFit,SavedTraining;
         internal bool SavedFit=>CustomFit || SavedTraining;
         internal Transfer? Alternative;
@@ -203,7 +222,11 @@ internal static class SubmarineMilestones
                 if(xp>0){
                     row.Trips++;
                     s.XP+=xp;
-                    if(voyage.Goal!=0){
+                    if(voyage.Discovery is {} step && voyage.Goal==step.Stop){
+                        // Timers assume one success. Multiple simultaneous trips to
+                        // the same parent do not prove a second sector was found.
+                        if(!known.Contains((int)step.Child)){Unlock(step.Child);row.Discoveries++;}
+                    }else if(voyage.Goal!=0){
                         // One discovery per successful targeted voyage is an assumption,
                         // never a new unlock in the actual fleet record.
                         uint child=V.CurrentUnlockTargets(voyage.Goal,(uint)s.Boat.Rank,Open,Required)
@@ -473,22 +496,65 @@ internal static class SubmarineMilestones
             foreach(var s in ships.Where(s=>s.Time==when)){
                 var row=s.Result;
                 bool atCap=schedule==null && s.Boat.Rank>=cap;
-                if(atCap && (row.First!=null || strategy is not {Weekly:true} && !row.CustomFit)){s.Time=long.MaxValue;continue;}
                 string mode=rotation.Order(s.Boat);
+                bool named=mode.StartsWith("Plan · ",StringComparison.Ordinal);
+                if(atCap && (row.First!=null || strategy is not {Weekly:true} && !row.CustomFit && !named)){s.Time=long.MaxValue;continue;}
                 var trip=Select(s,mode);
+                if(trip==null && named){
+                    var rank=s.Boat.Rank;
+                    var vessel=s.Vessel(data.Levels);
+                    (uint Map,int Rank) Info(uint id)=>all.TryGetValue(id,out var point) && point.XP>0?
+                        (point.Map,point.Rank):(0u,0);
+                    Trip? Visit(uint stop)=>A.EstimateTrip(Chart(0),vessel,"Unlock",[stop]);
+                    var step=V.NextDiscovery(row.Initial.Saved,rank,Open,Info,id=>Visit(id)!=null);
+                    if(step!=null){
+                        var attempt=step.NeedRank>rank?Select(s,"Level up"):Visit(step.Stop);
+                        if(attempt!=null){
+                            trip=attempt with{Discovery=step,Goal=step.NeedRank>rank?0:step.Stop};
+                            if(row.First==null){
+                                row.MissingSectors=row.Initial.Saved.Where(id=>!known.Contains((int)id)).ToArray();
+                                row.DiscoverySteps=[step.Stop];
+                            }
+                        }
+                    }
+                }
                 if(trip==null || trip.Seconds<=0 || Reward(trip.Points)==0){
+                    if(named){
+                        var saved=row.Initial.Saved;
+                        if(saved.Length is <1 or >5 || saved.Distinct().Count()!=saved.Length ||
+                            saved.Any(id=>id is 0 or >255 || !all.TryGetValue(id,out var site) || site.XP<=0) ||
+                            saved.Select(id=>all[id].Map).Distinct().Count()!=1){
+                            s.Stop("Check the saved plan. Choose one to five different stops on the same map.");
+                            continue;
+                        }
+                        var missing=saved.Where(id=>!known.Contains((int)id)).ToArray();
+                        if(missing.Length>0){
+                            if(row.First==null){
+                                row.MissingSectors=missing;
+                                row.DiscoverySteps=V.DiscoverySteps(missing,Open);
+                            }
+                            s.Stop("No reachable unlock step. Check the FC voyage map, rank and range.");
+                            continue;
+                        }
+                        int required=saved.Max(Required);
+                        s.Stop(required>s.Boat.Rank?$"Rank {s.Boat.Rank}/{required} required for "+mode:
+                            "Check the fitted parts and range for "+mode);
+                        continue;
+                    }
                     s.Stop("No reachable route recorded for "+mode);
                     continue;
                 }
                 if(row.First==null){
                     row.First=trip;row.FirstXP=Reward(trip.Points);
                     row.FirstParts=s.Parts.ToArray();row.FirstDeparture=when;
-                    if(row.Initial.Loot is {} goals && trip.Label==row.Initial.Boat.Mode)
+                    if(row.Initial.Loot is {} goals && trip.Label==row.Initial.Boat.Mode){
                         row.FirstRewards=A.LaunchRewards(data.Chart,s.Vessel(data.Levels),goals,trip.Seconds);
+                        row.LootWarning=A.TargetWarning(data.Chart,s.Vessel(data.Levels),goals);
+                    }
                 }
                 if(atCap){s.Time=long.MaxValue;continue;}
-                if(mode=="Level up + unlock")row.Unlocking++;
-                else if(P.Leveling(mode))row.Leveling++;
+                if(mode=="Level up + unlock" || trip.Discovery!=null && trip.Goal!=0)row.Unlocking++;
+                else if(P.Leveling(mode) || trip.Discovery!=null)row.Leveling++;
                 else if(mode is P.OJ or P.Best)row.Farming++;
                 else row.Other++;
                 s.Sailing=trip;

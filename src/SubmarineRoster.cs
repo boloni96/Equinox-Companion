@@ -38,6 +38,17 @@ public sealed partial class Plugin
         return parts;
     }
 
+    // Planning evidence only. A live launch still checks every stop with the game.
+    private static HashSet<int> RecordedFleetSectors(SubmarineDisplayIndex index,string fc,byte[]? local)
+    {
+        var direct=index.Direct.GetValueOrDefault(fc);
+        var cache=index.CompanyCaches.GetValueOrDefault(fc);
+        return (local??[]).Select(id=>(int)id).Concat(direct?.UnlockedSectors??[])
+            .Concat((direct?.Submarines??[]).SelectMany(s=>s.Route.Select(id=>(int)id)))
+            .Concat((cache?.Data.Submarines??[]).SelectMany(s=>s.Route))
+            .Where(id=>id is >0 and <=255).ToHashSet();
+    }
+
     private RosterSub[] RosterSubs(FleetView view)=>rosterSubs.Get(view,rosterRevision.ToString(),Environment.TickCount64,()=>{
         var list=new List<RosterSub>();
         var kit=Policy.GilKit();
@@ -47,10 +58,7 @@ public sealed partial class Plugin
             var first=group.First();
             var owner=view.Roster is {} roster ? SharedHousePresentation.ResolveFleetOwner(roster,fc,first.World,first.Company) : null;
             var direct=view.Index.Direct.GetValueOrDefault(fc);
-            var cache=view.Index.CompanyCaches.GetValueOrDefault(fc);
-            var sectors=(config.FleetUnlockedSectors.GetValueOrDefault(fc)??[]).Select(id=>(int)id)
-                .Concat(direct?.UnlockedSectors??[]).Concat((direct?.Submarines??[]).SelectMany(s=>s.Route.Select(id=>(int)id)))
-                .Concat((cache?.Data.Submarines??[]).SelectMany(s=>s.Route)).ToHashSet();
+            var sectors=RecordedFleetSectors(view.Index,fc,config.FleetUnlockedSectors.GetValueOrDefault(fc));
             bool unlocked=sectors.Contains(15)&&sectors.Contains(10);
             var enabled=Handoff(fc);
             var crew=new List<RosterSub>();

@@ -271,6 +271,14 @@ public sealed partial class Plugin
 
     private SubmarineMilestones.Row[]? rewardForecastCache;
     private string rewardForecastText="";
+    private string SectorHint(uint[] missing,uint[] steps)
+    {
+        string Stops(uint[] ids)=>string.Join("\n",ids.Select(LootPlace));
+        return "FC unlocks unconfirmed\n"+Stops(missing)+(steps.Length==0?
+            "\nCheck the voyage map in the FC workshop.":"\nExplore next\n"+Stops(steps));
+    }
+    private string RouteProblem(SubmarineMilestones.Row row)=>row.MissingSectors.Length>0?
+        SectorHint(row.MissingSectors,row.DiscoverySteps)+"\n"+row.Problem:row.Problem;
 
     private void DrawFcSchedule(string fc,RosterSub[] crew,Policy.Choice? settings,long now,
         Policy.StrategyReport? report,ExchangePreview? sharing,SubmarineMilestones.Row[]? forecast,int forming,int following)
@@ -292,7 +300,10 @@ public sealed partial class Plugin
             if(rewardForecastCache!=forecast){
                 var rates=SubmarineMilestones.FleetRewards(forecast);
                 int count=forecast.Count(r=>r.FirstRewards.Length!=0);
-                rewardForecastText=rates.Length==0?"":$"Estimated · {count} "+(count==1?"sub":"subs")+" · "+RewardRateText(rates);
+                int limited=forecast.Count(r=>r.LootWarning.Length>0);
+                rewardForecastText=rates.Length==0?"":"Estimated · "+RewardRateText(rates);
+                if(limited>0)rewardForecastText+=(rewardForecastText.Length>0?" · ":"")+$"{limited} need more Surveillance";
+                else if(count>0)rewardForecastText+=" · "+count+(count==1?" sub":" subs");
                 rewardForecastCache=forecast;
             }
             bool matches=rewardForecastText.Length!=0;
@@ -355,13 +366,21 @@ public sealed partial class Plugin
                     bool changedJob=target=="Gil" && Policy.Leveling(trip.Label) ||
                         target=="EXP" && Policy.Routes.Any(r=>r.Route==trip.Label);
                     if(changedJob)ImGui.PushStyleColor(ImGuiCol.Text,ImGuiColors.ParsedGold);
-                    var launch=FcLaunchLabel(trip.Label);
+                    var launch=trip.Discovery is {} discovery?(trip.Goal==0?$"Level to R{discovery.NeedRank}":
+                        $"Unlock · {Sector(discovery.Stop).Location} → {Sector(discovery.Child).Location}"):FcLaunchLabel(trip.Label);
                     if(shifts)ImGui.TextWrapped(launch);else ImGui.TextUnformatted(launch);
                     if(changedJob)ImGui.PopStyleColor();
                     if(ImGui.IsItemHovered()){
                         ImGui.BeginTooltip();
+                        if(trip.Discovery is {} unlockGoal){
+                            ImGui.TextColored(ImGuiColors.ParsedGold,"Plan unreachable · "+boat.Mode);
+                            ImGui.TextUnformatted(SectorHint(row.MissingSectors,row.DiscoverySteps));
+                            ImGui.TextUnformatted("Next goal · "+LootPlace(unlockGoal.Child));
+                            ImGui.TextUnformatted("Discovery can take several voyages. The saved plan resumes once unlocked.");
+                        }
                         ImGui.TextUnformatted($"Expected launch · {trip.Label} · {RankDuration(trip.Seconds)} · {row.FirstXP:N0} EXP");
                         ImGui.TextUnformatted($"Launch build · {Policy.Code(row.FirstParts)} · {DisplayTime.Local(DateTimeOffset.FromUnixTimeSeconds(row.FirstDeparture))}");
+                        if(row.LootWarning.Length>0)ImGui.TextColored(ImGuiColors.ParsedGold,row.LootWarning);
                         if(row.FirstWaitFor>=0)ImGui.TextUnformatted($"Wait for #{row.FirstWaitFor+1} to return with shared parts.");
                         if(changedJob)ImGui.TextUnformatted("Different from this week's target. Gil duty follows the eligible builds at departure.");
                         ImGui.TextUnformatted("Depends on returns, refits and unlocked sectors. Dispatch checks live stock.");
@@ -371,7 +390,7 @@ public sealed partial class Plugin
                 }else if(!shifts){
                     ImGui.TextDisabled(FcLaunchLabel(sub.Effective));
                     if(ImGui.IsItemHovered())ImGui.SetTooltip("Current order · "+sub.Effective+"\n"+
-                        (row?.Problem is {Length:>0} reason?reason:"Launch estimate pending · "+rankPreview.Source));
+                        (row?.Problem is {Length:>0}?RouteProblem(row):"Launch estimate pending · "+rankPreview.Source));
                 }else if(rankPreview.Work is {IsCompleted:false})ImGui.TextDisabled("Checking…");
                 else{
                     ImGui.TextDisabled("Check route");
@@ -384,6 +403,8 @@ public sealed partial class Plugin
                     bool savedPlan=settings==null && boat.Mode.StartsWith(CustomPlanPrefix,StringComparison.Ordinal);
                     bool check=readiness?.Action==true || row?.Problem.Length>0 || sub.Effective==Policy.Best;
                     if(!Policy.Enabled(boat))ImGui.TextDisabled("Off");
+                    else if(row?.MissingSectors.Length>0)ImGui.TextColored(ImGuiColors.ParsedGold,row.First?.Discovery!=null?"Unlocking":"Check route");
+                    else if(row?.LootWarning.Length>0 && row.Fits.Count==0)ImGui.TextColored(ImGuiColors.ParsedGold,"Low surv.");
                     else if(row is {SavedFit:true}){
                         var refit=row.Fits.FirstOrDefault();
                         string wait=row.FirstWaitFor>=0?$"#{row.FirstWaitFor+1} → ":"";
@@ -401,6 +422,11 @@ public sealed partial class Plugin
                     if(ImGui.IsItemHovered()){
                         ImGui.BeginTooltip();
                         ImGui.TextUnformatted("Saved order · "+boat.Mode);
+                        if(row?.First?.Discovery is {} unlockGoal){
+                            ImGui.TextUnformatted(SectorHint(row.MissingSectors,row.DiscoverySteps));
+                            ImGui.TextUnformatted("Working toward "+LootPlace(unlockGoal.Child)+". The plan resumes once unlocked.");
+                        }
+                        if(row?.LootWarning.Length>0)ImGui.TextColored(ImGuiColors.ParsedGold,row.LootWarning);
                         if(readiness is {} stepInfo)ImGui.TextUnformatted(stepInfo.Text);
                         if(row is {SavedFit:true}){
                             ImGui.TextUnformatted(rankPreview.Source);
@@ -434,7 +460,7 @@ public sealed partial class Plugin
                                     ImGui.TextUnformatted("Check the saved sectors, loot data and workshop record.");
                             }
                         }
-                        if(row?.Problem is {Length:>0} problem)ImGui.TextUnformatted(problem);
+                        if(row?.Problem is {Length:>0})ImGui.TextUnformatted(RouteProblem(row));
                         if(sub.Effective==Policy.Best)ImGui.TextUnformatted("Verify gil build and unlocked routes.");
                         ImGui.EndTooltip();
                     }

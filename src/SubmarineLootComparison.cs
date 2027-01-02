@@ -25,7 +25,7 @@ public sealed partial class Plugin
 
     private LootOption[] SortedLootOptions(uint item)
     {
-        var known=config.FleetUnlockedSectors.GetValueOrDefault(plannerFc);
+        var known=PlannerSectors();
         var options=new List<LootOption>();
         foreach(var s in lootPlacesByItem[item])
         {
@@ -34,7 +34,7 @@ public sealed partial class Plugin
             if(i<0 || s.Records<=0) continue;
             var reason=!CanTargetSector(s) ? planPoints.Count==5 ? "No free stop in draft" : "Different sea from draft" :
                 plannerVessel.Length>0 && row.RankReq>plannerRank ? $"Needs rank {row.RankReq}" :
-                known is {Length:>0} && !known.Contains((byte)s.Sector) ? "Locked for selected FC" : "";
+                known is {Length:>0} && !known.Contains((byte)s.Sector) ? "Unlock unconfirmed for selected FC" : "";
             int fit=reason.Length>0 ? 2 : planPoints.Contains(s.Sector) ? 0 : 1;
             options.Add(new(s,s.Hits[i],s.Quantities[i],row.RankReq,row.CeruleumTankReq,fit,reason));
         }
@@ -52,7 +52,7 @@ public sealed partial class Plugin
         }
         var sorted=SortedLootOptions(lootItem);
         if(sorted.Length==0)return;
-        var known=config.FleetUnlockedSectors.GetValueOrDefault(plannerFc);
+        var known=PlannerSectors();
         var first=sorted[0];
         var price=lootSales.GetValueOrDefault(lootItem);
         bool meritTie=sorted.Skip(1).Any(o=>o.Fit==first.Fit && LootScore(o)==LootScore(first));
@@ -74,7 +74,7 @@ public sealed partial class Plugin
                 if(!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))return;
                 string comparison=close && o.Fit==first.Fit && Math.Abs(LootScore(o)-LootScore(first))<=Math.Abs(LootScore(first))*0.01 ? "\nTop options differ by at most 1% on the selected metric." : "";
                 string sale=price is {Sales:>0} ? $"\nTarget value: {o.Yield*price.Median:N0} gil per recorded reward at {price.Median:N0} gil/unit." : "";
-                string unlock=known is {Length:>0} ? (known.Contains((byte)s.Sector)?"Unlocked for selected FC":"Locked for selected FC") : "FC unlock not recorded";
+                string unlock=known is {Length:>0} ? (known.Contains((byte)s.Sector)?"Unlocked for selected FC":"Unlock unconfirmed for selected FC") : "FC unlock not recorded";
                 string parent=s.From>0 ? $" · unlock from {Sector(s.From).Destination}" : "";
                 ImGui.SetTooltip($"{o.Hits:N0} of {s.Records:N0} community rewards contained this item ({o.Frequency:P2}).\n{o.Units:N0} units recorded · {o.Yield*100:N3} units per 100 rewards.{comparison}{sale}\n{unlock}{parent}\nExisting stops and compatible sectors sort first. Rates pool different builds.");
             }
