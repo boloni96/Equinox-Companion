@@ -19,7 +19,8 @@ public sealed partial class Plugin
         internal Dictionary<TradeItemKey,int>? Untouched;
         internal string Leg="";
         internal int StoreSerial;
-        internal bool Preparing,Blocked,Depositing,HasOffer;
+        internal bool Preparing,Blocked,Depositing,HasOffer,HomeDeferred;
+        internal NativeWorldTrip? HomeVisit;
     }
     private CollectionWork? collectionWork;
     private CollectionSpaceFailure? collectionSpaceFailure;
@@ -59,6 +60,7 @@ public sealed partial class Plugin
         if(collectionWork is {} work){
             work.Preparing=work.Depositing=false;
             work.Blocked=false;
+            work.HomeVisit=null;work.HomeDeferred=false;
         }
     }
 
@@ -73,6 +75,7 @@ public sealed partial class Plugin
         }
         if(work.Leg!=leg.Id){
             work.Leg=leg.Id;
+            work.HomeVisit=null;work.HomeDeferred=false;
             work.Preparing=work.Depositing=work.Blocked=work.HasOffer=false;
             work.Withdrawn.Clear();work.Stored.Clear();work.Garden.Clear();work.Untouched=null;
             work.StoreSerial=s.StoredSerial;
@@ -174,6 +177,32 @@ public sealed partial class Plugin
         work.HasOffer=items.Length>0;
         if(cargo.Any(p=>stock.GetValueOrDefault(p.Key)<p.Value || Keep(p.Key)<0))
             throw new InvalidOperationException("Alt's confirmed cargo is missing or protected. Review bags before continuing.");
+        if(work.HomeVisit is {} trip){
+            if(nativeWorldTrip!=null || WorkflowTransitionBusy(now) || StorageOperationsPending())return;
+            work.HomeVisit=null;
+            if(!trip.Arrived || Player.CurrentWorld.RowId!=trip.Home){
+                // An explicit second refusal, before even opening a source, is
+                // the only failure that permits continuing with portable stock.
+                var owner=trip.CarrierRoute?.Departure;
+                var same=owner is {Sending:true} && owner==RecoveryTarget(s) && trip.Character==Player.ContentId &&
+                    trip.Source==Player.CurrentWorld.RowId && trip.Home==Player.HomeWorld.RowId &&
+                    trip.Home==trip.Leg && trip.Leg==trip.Destination && trip.Service==CurrentLoginServiceAccount();
+                var before=s.Status=="ready" && !s.Paused && !deliveryMustReconcile && !leg.Checked &&
+                    leg.Offered==null && !leg.Started && leg.Armed.Count==0 && leg.Baseline.Count==0 && leg.Receipts.Count==0;
+                var idle=collectionScan==null && !TraderRunning && !WorkflowTravelActive() && !VisibleFollowAddon("Trade") &&
+                    !AtSummoningBell && (collectionBell==null || collectionBell is {Step:CollectionBellStep.Home,
+                        Entrust:false,Bell:0,Pending:null,Crystal:null,Port:null,Confirmed:0} bell && ReferenceEquals(bell.Travel,trip));
+                if(!CollectionTravelPolicy.CanDeferHome(trip.HomeVisitDeclined,trip.VisitRetried,trip.TransferCommitted,
+                    same,before,idle))
+                    throw new InvalidOperationException("Donor home return ended before arrival. "+nativeTravelStatus);
+                StopCollectionRetainers();
+                work.HomeDeferred=true;
+                work.RetainersDone.Add(leg.From);
+                deliveryNotice="Donor return declined twice · keeping bag items and checking accessible storage.";
+                workflowRecovery.Record(now,"Collection",deliveryNotice);
+                return;
+            }
+        }
         // Fill remaining slots before a trip, unless this is an urgent Alt
         // handoff. Always finish and close a storage visit before offering.
         bool space=bags.Any(b=>b.Container<=3 && b.Item==0);
@@ -191,11 +220,13 @@ public sealed partial class Plugin
                 if(full && items.Length==0)Log.Information("Collection skipped remaining retainer stock. Donor has no space or transferable items.");
                 work.Blocked=full && items.Length>0;work.Preparing=false;return;
             }
-            if(plan.Storage!=CollectionStorageSource.None && !work.StorageDone.Contains(leg.From)){
-                if((plan.Sources&56)!=0 && Player.CurrentWorld.RowId!=Player.HomeWorld.RowId){
+            var storage=CollectionTravelPolicy.Accessible(plan.Storage,work.HomeDeferred);
+            if(storage!=CollectionStorageSource.None && !work.StorageDone.Contains(leg.From)){
+                if((storage&(CollectionStorageSource.FcChest|CollectionStorageSource.Indoor|CollectionStorageSource.Outdoor))!=0 &&
+                   Player.CurrentWorld.RowId!=Player.HomeWorld.RowId){
                     CollectionWorld(Player.HomeWorld.RowId,now);return;
                 }
-                var done=TickCollectionStorage(now,plan.Storage,k=>Keep(k)>=0?int.MaxValue:0,Credit,out var full,out deliveryNotice);
+                var done=TickCollectionStorage(now,storage,k=>Keep(k)>=0?int.MaxValue:0,Credit,out var full,out deliveryNotice);
                 if(!done)return;
                 if(!full)work.StorageDone.Add(leg.From);
                 work.Blocked=full;work.Preparing=false;return;

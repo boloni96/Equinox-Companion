@@ -4,6 +4,18 @@ namespace EquinoxCompanion;
 // from the checked offer, even if the donor moves during the withdrawal.
 internal static class CollectionTravelPolicy
 {
+    internal static bool CanDeferHome(bool refused,bool retried,bool committed,bool sameDonor,
+        bool beforeOffer,bool idle) => refused && retried && !committed && sameDonor && beforeOffer && idle;
+
+    internal static CollectionStorageSource Accessible(CollectionStorageSource requested,bool homeDeferred) =>
+        homeDeferred ? requested & (CollectionStorageSource.Armoury | CollectionStorageSource.Saddlebag |
+            CollectionStorageSource.PremiumSaddlebag) : requested;
+
+    internal enum TeleportReadiness { Wait, Locked, Available }
+    internal static TeleportReadiness Ready(bool? unlocked,bool pending) =>
+        pending || !unlocked.HasValue ? TeleportReadiness.Wait :
+        unlocked.Value ? TeleportReadiness.Available : TeleportReadiness.Locked;
+
     internal readonly record struct Target(string World,string Venue,uint Zone);
     internal enum Step { Wait, Visit, Estate, Market, Teleport }
 

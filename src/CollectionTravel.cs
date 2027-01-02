@@ -37,19 +37,26 @@ public sealed partial class Plugin
             trip.CarrierRoute=new(deliveryRun,activeRoundLeg,trip.Service,trip.Character,trip.Home,trip.Destination){
                 Departure=session==null?null:RecoveryTarget(session)
             };
+            if(trip.Home==trip.Destination && session?.Plan.Collection!=null &&
+               session.Plan.Legs.ElementAtOrDefault(session.Index) is {Checked:false,Offered:null} stop &&
+               stop.FromAccount==deliveryAccount && collectionWork is {} work && work.Session==session.Id &&
+               work.Leg==stop.Id)work.HomeVisit=trip;
         }
         deliveryNotice="Travelling to "+WorldName(world);
         return true;
     }
 
-    private unsafe bool CollectionTeleport(uint zone,bool begin)
+    private bool CollectionTeleport(uint zone,bool begin)=>CollectionTeleport(zone,begin,out _);
+    private unsafe bool CollectionTeleport(uint zone,bool begin,out bool waiting)
     {
         var telepo=Telepo.Instance();
-        if(telepo==null || telepo->ActiveTeleportRequest)return false;
+        waiting=true;
+        if(telepo==null || telepo->ActiveTeleportRequest || !CollectionTeleportDataReady())return false;
         telepo->UpdateAetheryteList();
         foreach(var entry in telepo->TeleportList){
-            if(entry.AetheryteId==0 || entry.SubIndex!=0 || entry.HouseId.Id!=0 ||
-               entry.TerritoryId!=zone)continue;
+            if(entry.AetheryteId==0)continue;
+            waiting=false;
+            if(entry.SubIndex!=0 || entry.HouseId.Id!=0 || entry.TerritoryId!=zone)continue;
             return !begin || telepo->Teleport(entry.AetheryteId,entry.SubIndex);
         }
         return false;
@@ -64,6 +71,18 @@ public sealed partial class Plugin
            (loc.Zone==133 || Client.TerritoryType==loc.Zone && Player.CurrentWorld.RowId!=0 &&
              WorldName(Player.CurrentWorld.RowId)==loc.World && !atOutdoorEstate || CollectionTeleport(loc.Zone,false)))return "current";
         return leg.Estate?"estate":"market";
+    }
+
+    private unsafe bool CollectionTeleportDataReady()
+    {
+        var state=UIState.Instance();
+        return Player.IsLoaded && state!=null && state->PlayerState.IsLoaded;
+    }
+
+    private static unsafe bool CollectionTeleportPending()
+    {
+        var telepo=Telepo.Instance();
+        return telepo==null || telepo->ActiveTeleportRequest;
     }
 
     private bool UnavailableCollectionVenue(DeliverySession s,DeliveryLeg route,string world,DateTimeOffset now,string reason)
@@ -107,6 +126,12 @@ public sealed partial class Plugin
         if(route.Venue=="market" && Client.TerritoryType!=133 ||
            route.Venue=="current" && visitor && location?.Zone==133 && Client.TerritoryType!=133){
             if(collectionMarketTrip)return UnavailableCollectionVenue(s,route,destination,now,"Old Gridania arrival was not confirmed. "+nativeAethernetStatus);
+            var shard=CollectionTravelPolicy.Ready(AethernetUnlocked(26),CollectionTeleportPending());
+            if(shard==CollectionTravelPolicy.TeleportReadiness.Wait){
+                deliveryNotice="Waiting for the current teleport and the Shaded Bower unlock check.";return true;
+            }
+            if(shard==CollectionTravelPolicy.TeleportReadiness.Locked)
+                return UnavailableCollectionVenue(s,route,destination,now,"Shaded Bower is locked");
             if(!RequestUnlockedAethernet(26,out var reason))return UnavailableCollectionVenue(s,route,destination,now,reason);
             collectionMarketTrip=true;
             deliveryNotice="Travelling to the Shaded Bower in Old Gridania.";
@@ -125,7 +150,10 @@ public sealed partial class Plugin
                 if(now-collectionTeleportAt>TimeSpan.FromMinutes(2))return UnavailableCollectionVenue(s,route,destination,now,"Collection teleport was not confirmed");
                 return true;
             }
-            if(!CollectionTeleport(location.Zone,true))return UnavailableCollectionVenue(s,route,destination,now,"Cannot teleport to the donor’s current zone");
+            if(!CollectionTeleport(location.Zone,true,out var waiting)){
+                if(waiting){deliveryNotice="Waiting for the teleport list to finish loading.";return true;}
+                return UnavailableCollectionVenue(s,route,destination,now,"Cannot teleport to the donor’s current zone");
+            }
             collectionTeleportAt=now;deliveryNotice="Travelling to "+donor.Name+"’s location.";return true;
         }
         var target=new Vector3(location.X,location.Y,location.Z);

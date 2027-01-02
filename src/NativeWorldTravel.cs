@@ -18,7 +18,7 @@ public sealed partial class Plugin
         public DateTimeOffset Deadline=>Started.AddMinutes(30);
         public WorldAvailability? VerifiedWorldStatus;
         public DeliveryCarrierRoute? CarrierRoute;
-        public bool VisitRejected,SelectingVisit,VisitRetried,VisitRetryPending;
+        public bool VisitRejected,SelectingVisit,VisitRetried,VisitRetryPending,HomeVisitDeclined;
         public NativeTravelStage Stage;public DateTimeOffset Next,StageAt;
         public bool NoLogin,Arrived;
         public WorkflowLogoutGate LogoutGate=new();
@@ -171,6 +171,9 @@ public sealed partial class Plugin
             }
             trip.VisitRetried=true;
             trip.VisitRetryPending=trip.VisitRejected=false;
+            // A new list defaults to the local DC. The previous selector and
+            // its timestamp belonged to the window that the game just closed.
+            trip.WorldDcRequested=false;trip.WorldDcRequestedAt=default;
             trip.ApproachAttempt=0;trip.ApproachGoal=null;
             SetNativeTravelStage(trip,NativeTravelStage.Gateway,"Retrying World Visit to "+WorldName(trip.Leg));
             return;
@@ -199,6 +202,12 @@ public sealed partial class Plugin
                 nativeTravelStatus=refusal+" · retrying the same destination in 15 seconds.";
                 workflowRecovery.Record(now,"World travel",nativeTravelStatus);
                 return;
+            }
+            // A checked meeting may move after both attempts. Unchecked donor
+            // storage keeps its own final refusal, with no reassignment of home.
+            if(trip.Owner=="delivery-round" && trip.VisitRetried && trip.Home==trip.Leg){
+                trip.HomeVisitDeclined=true;
+                RejectDeliveryWorld(trip,now);
             }
             StopNativeWorldTravel(refusal+" · World Visit was refused before the queue.");
             return;

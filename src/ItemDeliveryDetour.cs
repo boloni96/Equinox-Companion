@@ -73,6 +73,7 @@ public sealed partial class Plugin
         // queueing for DC travel. Let the moving client initiate a slow-route retry.
         var moving=deliveryAccount==(s.Plan.Collection==null?leg.FromAccount:leg.ToAccount);
         if(!moving || string.IsNullOrEmpty(target))return false;
+        if(CollectionTeleportPending() || !CollectionTeleportDataReady())return false;
         if(WorldRestriction(target)==null && age.TotalSeconds<(route==null?90:180))return false;
         RetryMeeting(s,leg,target,now,"Meeting unavailable · looking for a shared open World");
         return true;
@@ -144,7 +145,7 @@ public sealed partial class Plugin
            known.Attempt==leg.Attempt && known.Actor==Player.ContentId && known.Source==Player.CurrentWorld.RowId &&
            now-known.At<TimeSpan.FromSeconds(15))return known;
         var telepo=Telepo.Instance();
-        if(telepo==null || telepo->ActiveTeleportRequest)return null;
+        if(telepo==null || telepo->ActiveTeleportRequest || !CollectionTeleportDataReady())return null;
         telepo->UpdateAetheryteList();
         var names=DataManager.GetExcelSheet<Lumina.Excel.Sheets.Aetheryte>(Dalamud.Game.ClientLanguage.English);
         var stops=new Dictionary<string,uint>();
@@ -182,6 +183,7 @@ public sealed partial class Plugin
            member.CharacterId!=(member.AccountKey==leg.FromAccount?leg.From:leg.To) ||
            member.ContentId!=Player.ContentId.ToString() || now-options.At>=TimeSpan.FromSeconds(15) ||
            !HasRecentWorldStatus(now))return null;
+        if(CollectionTeleportPending())return null;
         var blocked=PendingRejection(s,leg)?.World??"";
         bool refresh=s.Detour is {Exhausted:true} retry && now.ToUnixTimeMilliseconds()>=retry.RetryAt;
         if(blocked.Length==0 && !refresh && (s.Detour is not {World:"",Exhausted:false} d || !d.Matches(leg.Id,leg.Attempt)))return null;
@@ -253,6 +255,7 @@ public sealed partial class Plugin
             deliveryNotice="Waiting for arrival at "+label;
             return false;
         }
+        if(CollectionTeleportPending()){deliveryNotice="Waiting for the current teleport.";return false;}
         if(!RequestNativePublicTeleport(stop)){
             deliveryUnavailableStops[route.Stop]=now.AddMinutes(3);
             RetryMeeting(s,leg,route.World,now,"Teleport to "+label+" unavailable · checking alternatives");
