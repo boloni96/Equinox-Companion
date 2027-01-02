@@ -415,6 +415,7 @@ public sealed partial class Plugin : IDalamudPlugin
         UpdateTeleportTicketPrompt(now);
         ObserveSafely("Shopping: lists and inventory", () => UpdateShoppingLists(now));
         ObserveSafely("Shared plans", () => UpdatePlanLibrary(now));
+        ObserveSafely("Submarine returns", () => UpdateVoyageReturns(now));
         if(now>=workshopHelpDue)ObserveSafely("Workshop materials",()=>UpdateWorkshopHelp(now));
         if(UpdateLoginBackupReminder(now))return;
         MeasureWork("Quest tools: update",()=>UpdateQuestTools(now));
@@ -1236,6 +1237,7 @@ public sealed partial class Plugin : IDalamudPlugin
                 organizerStorage=CaptureDiagnosticState("organizer state",GearStorageDiagnostics),
                 retainerRetriever=new { artisanConnection=retrievalArtisanConnection,artisanReadStatus=retrievalArtisanNotice,artisanReadableLists=retrievalArtisan.Length,enabled=config.EnableRetriever,state=retrievalRun.State.ToString(),status=retrievalRun.Status,mode=retrievalMode.ToString(),multiplier=retrievalMultiplier,subtractBags=retrievalSubtract,items=retrievalItems,preview=retrievalPreview,stockStatus=retrievalStockNotice, organizer=new { running=organizeRunning,stage=organizeStage,status=organizeStatus,sourceIndex=organizeSourceIndex,sourceCount=organizeSources.Length,cachedRetainers=organizeOwnerOrder.Length-organizeSources.Length,liveRefreshes=organizerReplans.ToArray(),useAssignments=config.UseRetainerAssignments.Contains(Player.ContentId),assignments=config.RetainerAssignments.GetValueOrDefault(Player.ContentId),lastTransfer=organizerLastTransfer,transfers=organizeMoves.Length,transferIndex=organizeMoveIndex,carry=organizeCarry,menu=organizePort?.InventoryStatus },inventoryCapture=retainerCaptureStatus,recordedInventories=config.OrganizerInventories.Where(x=>x.Character==Player.ContentId).Select(x=>new {retainer=x.Retainer,at=x.At,slots=x.Slots.Length}).ToArray(),inventoryMenu=retrievalPort.InventoryStatus,gil=new {running=retainerGilRunning,stage=retainerGilStage,status=retainerGilStatus,button=retainerGilButton},selectedPlan=linkedSelected?.Label ?? retrievalEditingPreset,navigation=retainerNavigation.ToArray() },
                 marketSellerDiagnostics=CaptureDiagnosticState("seller state",ReadSellerDiagnosticExport),
+                voyageReturnDiagnostics=new {status=PairedReturnsStatus,localRecords=config.VoyageHauls.Count,sharedRecords=pairedReturns?.Hauls.Length??0,cursor=pairedReturns?.Cursor??0,inFlight=returnsExchange!=null},
                 marketSharingDiagnostics=new {projectionVersion=config.SharedRoster?.MarketProjectionVersion??0,historyStatus=marketSharedStatus,historyCursor=marketSharedHistory.Cursor,sharedRecords=marketSharedHistory.Records.Length,acknowledgedRecords=marketSharedHistory.Sent.Count,historyInFlight=marketSharedTask!=null,backgroundStatus=marketWatchNotice,backgroundInFlight=marketWatchTask!=null,backgroundCachedItems=marketWatchCache.Count},
                 tradeItemShortcutDiagnostics=new {enabled=config.EnableTradeItemShortcut,actions=tradeItemShortcutActions,confirmedAdditions=tradeItemShortcutConfirmed,status=tradeItemShortcutStatus,pending=pendingTradeItemShortcut is not null,menuCleanup=tradeItemMenuCleanup is not null,awaitingOffer=tradeItemOfferWatch is not null,trace=tradeItemShortcutTrace.ToArray()},
                 itemTraderDiagnostics=new {stage=itemTrade.Stage.ToString(),itemTrade.Status,itemTrade.Sending,itemTrade.Done,itemTrade.Trades,remaining=itemTrade.Remaining,offer=itemTrade.Offer,pending=itemTradePending},
@@ -1514,6 +1516,7 @@ public sealed partial class Plugin : IDalamudPlugin
         helperRelay.Dispose();
         portalRelay.Dispose();
         quickLootBarEntry?.Remove();
+        StopVoyageReturns();
         sync.Dispose();
         upgradeHttp.Dispose();
         StopRecording();

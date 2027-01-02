@@ -38,10 +38,10 @@ public sealed partial class Plugin
     // permissions and configuration never leave the game thread as services.
     private IncomeState? IncomeUpdate(F.Report report,bool refresh)
     {
+        if(returnHistory is not {} history || !ReferenceEquals(history.LocalItems,report.Input.Items))return null;
         var ticks=Environment.TickCount64;
         string stamp=$"{rosterRevision}/{haulOlder}/{incomeCalendar}/{config.AutoFitSubmarineUpgrades}/"+
-            $"{config.RestockSubmarinesFromChest}/{report.Input.Cost}/{config.VoyageHauls.Count}/"+
-            $"{config.VoyageHauls.LastOrDefault()?.Receipt}/{config.VoyageLootReports.LastOrDefault()?.Receipt}";
+            $"{config.RestockSubmarinesFromChest}/{report.Input.Cost}/{history.Stamp}";
         if(refresh || incomeState?.Stamp!=stamp || incomeState is {Next:>0} old && ticks>=old.Next)StopIncome();
         if(incomeState==null){
             if(GetFleetView() is not {} view)return null;
@@ -63,8 +63,10 @@ public sealed partial class Plugin
             return state;
         }
         if(state.Work==null){
+            // Merged receipts provide pickup times and identify paid voyages.
+            // Only matching local reports supply actual route and sector data.
             var input=new I.Input(state.Start.ToUnixTimeSeconds(),I.Windows(state.Start,incomeCalendar),
-                report.Input,state.Companies.ToArray(),config.VoyageHauls.ToArray(),config.VoyageLootReports.ToArray(),haulOlder);
+                report.Input with{Items=history.Items},state.Companies.ToArray(),history.Hauls,config.VoyageLootReports.ToArray(),haulOlder);
             var token=state.Stop.Token;
             state.Work=Task.Run(()=>I.Calculate(input,token),token);
         }else if(state.Work.IsCompleted){
@@ -137,8 +139,8 @@ public sealed partial class Plugin
             if(ImGui.Selectable("Next calendar",incomeCalendar))incomeCalendar=true;
             ImGui.EndCombo();
         }
-        SameLineIfFits(ButtonWidth("Refresh"));
-        bool refresh=ImGui.SmallButton("Refresh");
+        SameLineIfFits(ButtonWidth("Refresh forecast"));
+        bool refresh=ImGui.SmallButton("Refresh forecast");
         SameLineIfFits(ImGui.GetFontSize()*11);
         ImGui.Checkbox("Include old reports",ref haulOlder);
         var state=IncomeUpdate(report,refresh);
@@ -178,7 +180,8 @@ public sealed partial class Plugin
         ImGui.TextWrapped("NPC gil before costs · End = final 7-day average");
         WorkshopInfoHover("Hover over a total for the forecast dates and costs.");
         if(ImGui.CollapsingHeader("How the fleet grows")){
-            ImGui.TextWrapped($"Last 8 weeks · {result.Samples} matched hauls ({result.Older} older) · {result.Timed} confirmed pickup times across the fleet.");
+            ImGui.TextWrapped($"Last 8 weeks · {result.Samples} hauls matched to local route reports ({result.Older} older) · {result.Timed} confirmed pickup times across the fleet.");
+            ImGui.TextWrapped("Paired collections help estimate pickup delays and prevent counting a voyage twice. Personal drop rates use only hauls that match route reports on this client.");
             ImGui.TextWrapped("Each return adds route EXP before the next job. Saved orders, BEST, unlocks and FC rotations are checked again. Automatic refits use recorded stock for two shifts at the start, at R77, at cap and when a part reaches its required rank.");
             ImGui.TextWrapped("Recent route or sector drops are blended with Fight Club or catalog estimates. Pickup uses the FC median with at least three samples, otherwise the fleet median or immediate pickup.");
             ImGui.TextWrapped($"Assumes continued dispatch, supplies, successful targeted discoveries and no new subs. {view.UnknownXp} unknown EXP bars start at zero. Actual drops and delays vary. Market Board sales excluded.");

@@ -60,6 +60,7 @@ public sealed partial class Plugin
 
     private void DrawVoyageReturns(SubmarineForecast.Report report)
     {
+        WatchVoyageReturns();
         var all=report.Returns;
         if(incomeOpen){
             if(ImGui.SmallButton("Back to returns")){incomeOpen=false;StopIncome();return;}
@@ -68,6 +69,10 @@ public sealed partial class Plugin
         }else{
             if(ImGui.SmallButton("Forecast · week / month / year")){incomeOpen=true;StopIncome();return;}
         }
+        SameLineIfFits(ButtonWidth("Refresh returns"));
+        if(ImGui.SmallButton("Refresh returns"))RefreshVoyageReturns();
+        ImGui.TextWrapped(PairedReturnsStatus);
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Up to 180 days of history. Each voyage counts once across paired clients.\nConfirmed collections take priority over older reports.\nReturn history does not change your inventory or sale totals.");
         var current=incomeOpen?incomeState?.Ready?.Ships??Array.Empty<SubmarineIncome.Vessel>():Array.Empty<SubmarineIncome.Vessel>();
         var today=DateOnly.FromDateTime(DateTime.Now);
         float em=ImGui.GetFontSize();
@@ -113,10 +118,12 @@ public sealed partial class Plugin
         ImGui.TextWrapped($"{t.Npc:N0} NPC gil · {t.Jewelry:N0} from jewelry · {t.Average:N0} per return · {t.Units:N0} units");
         if(view.Best is {} best)
             ImGui.TextWrapped($"Best haul · {best.Sub} · {best.Fleet} · {best.Value:N0} gil · {best.Local:dd MMM HH:mm}");
-        ImGui.TextWrapped($"{t.Trips-t.Historical:N0} confirmed · {t.Historical:N0} older reports · This installation · Local time · NPC value before costs");
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("This installation only. Weeks begin Monday. Includes sold or moved rewards once. No projections or Market Board prices.");
-        if(view.Period.From<=DateOnly.FromDateTime(config.VoyageTrackingStart.LocalDateTime) || view.Period.From<=today.AddDays(-180))
-            ImGui.TextDisabled($"Partial history · Collection tracking began {config.VoyageTrackingStart.LocalDateTime:g} · 180 days retained");
+        ImGui.TextWrapped($"{t.Trips-t.Historical:N0} confirmed · {t.Historical:N0} older reports · Local time · NPC value before costs");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("Weeks begin Monday in your local time. Sold or moved rewards still count once. Market Board prices and forecasts are excluded.");
+        if(view.Period.From<=today.AddDays(-180))
+            ImGui.TextWrapped("Partial period · Only the last 180 days of history are available.");
+        else if(config.VoyageTrackingStart!=default && view.Period.From<=DateOnly.FromDateTime(config.VoyageTrackingStart.LocalDateTime))
+            ImGui.TextWrapped($"History may be partial · Local collection tracking began {config.VoyageTrackingStart.LocalDateTime:g}. Paired records may go back further.");
         if(view.Rows.Length==0){
             ImGui.TextWrapped("No matching returns recorded in this period. Confirmed totals update after Companion collects voyage rewards.");
             return;
