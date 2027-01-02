@@ -64,6 +64,13 @@ public sealed partial class Plugin
     private void DrawManualHandoff()
     {
         try {
+            // As in Journal, a saved intermediary only participates on a same-account route.
+            var middle=RoundAccount(deliverySource)==RoundAccount(deliveryRecipient)?deliveryIntermediary:"";
+            foreach(var id in new[]{deliverySource,deliveryRecipient,middle})
+                if(id.Length!=0 && DeliveryCharacter(id) is {} participant && DeliveryTeleport.Blocked(participant)){
+                    ImGui.TextWrapped(participant.Name+" · "+DeliveryTeleport.Note(participant)+". Choose another character.");
+                    return;
+                }
             var items = string.IsNullOrWhiteSpace(deliveryItemsText) ? Array.Empty<DeliveryItem>() :
                 ParseDeliveryItems(deliveryItemsText).Items;
             DeliveryItem[] Prepare(bool launch) {
@@ -103,6 +110,10 @@ public sealed partial class Plugin
 
     private void DrawManualRelay(SharedCharacter first, DeliveryRoundStop[] outbound, DeliveryRoundStop[] returning)
     {
+        if(DeliveryCharacter(roundSecondCarrier) is {} carrier && DeliveryTeleport.Blocked(carrier)){
+            ImGui.TextWrapped(carrier.Name+" · "+DeliveryTeleport.Note(carrier)+". Choose another second carrier.");
+            return;
+        }
         DeliveryRelayPlan Build(bool preview) {
             var stock = ManualStock(first.Id,roundSecondCarrier);
             var plan = stock.Relay(first.Id,roundSecondCarrier,outbound,returning,roundTopUp,

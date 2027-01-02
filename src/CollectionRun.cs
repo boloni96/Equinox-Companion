@@ -19,7 +19,7 @@ public sealed partial class Plugin
         internal Dictionary<TradeItemKey,int>? Untouched;
         internal string Leg="";
         internal int StoreSerial;
-        internal bool Preparing,Blocked,Depositing;
+        internal bool Preparing,Blocked,Depositing,HasOffer;
     }
     private CollectionWork? collectionWork;
     private CollectionSpaceFailure? collectionSpaceFailure;
@@ -73,7 +73,7 @@ public sealed partial class Plugin
         }
         if(work.Leg!=leg.Id){
             work.Leg=leg.Id;
-            work.Preparing=work.Depositing=work.Blocked=false;
+            work.Preparing=work.Depositing=work.Blocked=work.HasOffer=false;
             work.Withdrawn.Clear();work.Stored.Clear();work.Garden.Clear();work.Untouched=null;
             work.StoreSerial=s.StoredSerial;
         }
@@ -105,6 +105,29 @@ public sealed partial class Plugin
         }
     }
 
+    // A hint is only a travel destination for this stop. The actual manifest
+    // still goes through collectOffer / collectTake once storage is closed.
+    private CollectionPreparing? PreparingCollection(DeliverySession s,CollectionLocation? location)
+    {
+        if(s.Plan.Collection==null || s.Id!=deliveryRun || !Player.IsLoaded || s.Paused || s.Stopped ||
+           s.Status!="ready" || deliveryMustReconcile || deliveryReconcile!=null ||
+           collectionWork is not {Preparing:true,HasOffer:true} work || work.Session!=s.Id ||
+           s.Plan.Legs.ElementAtOrDefault(s.Index) is not {Offered:null,Checked:false,Started:false} leg ||
+           work.Leg!=leg.Id || leg.FromAccount!=deliveryAccount || leg.FromContentId!=Player.ContentId.ToString() ||
+           leg.Armed.Count!=0 || leg.Baseline.Count!=0 || leg.Receipts.Count!=0 || WorkflowTravelActive() ||
+           (collectionScan==null && collectionBell==null))return null;
+        var home=Player.CurrentWorld.RowId==Player.HomeWorld.RowId && Player.HomeWorld.RowId!=0;
+        if(home && RecipientFcAddress() is {} estate && estate.WorldId==Player.HomeWorld.RowId &&
+           CollectionInterior(estate) is CollectionExitArea.Workshop or CollectionExitArea.Hall)
+            return new(leg.Id,leg.Attempt,"estate");
+        // An outdoor stop can change while the donor still has to visit
+        // the workshop. Travel only to the World until the destination is known.
+        var places=s.Plan.Collection.Storage & (CollectionStorageSource.FcChest|CollectionStorageSource.Indoor|CollectionStorageSource.Outdoor);
+        if(location!=null && (places==0 || collectionScan?.Open?.Source==CollectionStorageSource.FcChest))
+            return new(leg.Id,leg.Attempt,"current");
+        return home ? new(leg.Id,leg.Attempt,"world") : null;
+    }
+
     private void TickCollection(DeliverySession s,DeliveryLeg leg,bool sending,DateTimeOffset now)
     {
         if(TraderRunning)throw new InvalidOperationException("Finish trading before collection.");
@@ -112,6 +135,7 @@ public sealed partial class Plugin
         deliveryActionDeadline=now.AddMinutes(15);
         if(sending==(leg.Offered!=null)){
             deliveryNotice=sending?"Waiting for carrier capacity.":"Waiting for the donor to check bags and storage.";
+            if(!sending)TravelWhilePreparing(s,leg,now);
             return;
         }
         // No stock means no trade, no trip and no need to make carrier space.
@@ -146,6 +170,7 @@ public sealed partial class Plugin
         var credit=new Dictionary<TradeItemKey,int>(cargo);
         foreach(var (key,count) in work.Withdrawn)credit[key]=checked(credit.GetValueOrDefault(key)+count);
         var items=CollectionPolicy.Select(stock,Keep,plan.IncludesBags,credit);
+        work.HasOffer=items.Length>0;
         if(cargo.Any(p=>stock.GetValueOrDefault(p.Key)<p.Value || Keep(p.Key)<0))
             throw new InvalidOperationException("Alt's confirmed cargo is missing or protected. Review bags before continuing.");
         // Fill remaining slots before a trip, unless this is an urgent Alt

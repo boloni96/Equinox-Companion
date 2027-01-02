@@ -47,7 +47,7 @@ public sealed partial class Plugin
             legId=leg.Id,attempt=leg.Attempt,items=fit});
     }
 
-    private bool CheckDeliveryProgress(DeliverySession s,DeliveryLeg leg,DateTimeOffset now)
+    private bool CheckDeliveryProgress(DeliverySession s,DeliveryLeg leg,IPlayerCharacter? partner,DateTimeOffset now)
     {
         if(!WorkflowRecovery.MayReroute(s.Status=="ready",leg.Started,leg.Armed.Count,leg.Baseline.Count,
            leg.Receipts.Count,deliveryTrade.Length!=0||itemTrade.Running,WorkflowTravelActive()||LifestreamBusy()||
@@ -58,6 +58,13 @@ public sealed partial class Plugin
         if(route!=null && (route.World==""||!route.Matches(leg.Id,leg.Attempt)))return false;
         string target=route?.World??(s.Plan.Collection!=null && leg.Venue=="current"?
             s.Members.Values.FirstOrDefault(m=>m.CharacterId==leg.From)?.Location?.World??leg.Meeting.World:leg.Meeting.World);
+        // The World Visit succeeded. Keep local pathfinding and the normal trade
+        // range checks in charge. Restart the absence timer if the actor leaves.
+        if(partner!=null && DeliveryDetour.LocalApproach(target,WorldName(Player.CurrentWorld.RowId),
+           Objects.LocalPlayer?.Position,partner.Position)){
+            workflowRecovery.Observe(now,"Delivery meeting",false,"");
+            return false;
+        }
         var age=workflowRecovery.Observe(now,"Delivery meeting",true,
             $"{s.Id}/{leg.Id}/{leg.Attempt}/{target}/{route?.Blocked.Length}/{Player.CurrentWorld.RowId}/{Client.TerritoryType}",target);
         if(!HasRecentWorldStatus(now))return false;
@@ -88,6 +95,12 @@ public sealed partial class Plugin
            deliverySessions.FirstOrDefault(s=>s.Id==deliveryRun) is not {Status:"ready",Paused:false} session ||
            session.Index!=route.Leg || session.Plan.Legs.ElementAtOrDefault(session.Index) is not {Started:false} leg ||
            leg.Armed.Count!=0 || leg.Receipts.Count!=0 || WorldName(trip.Leg) is not {Length:>0} world)return;
+        if(session.Plan.Collection!=null){
+            if(!leg.Checked)return;
+            var target=session.Detour?.World??(leg.Venue=="current"?
+                session.Members.Values.FirstOrDefault(m=>m.CharacterId==leg.From)?.Location?.World:leg.Meeting.World);
+            if(target!=world)return;
+        }
         rejectedDeliveryWorld=new(session.Id,session.Index,leg.Id,leg.Attempt,world,now);
         deliveryHeartbeat=default;
         deliveryDetourOffer=null;
@@ -159,6 +172,13 @@ public sealed partial class Plugin
         var route=s.Detour;
         if(rejectedDeliveryWorld is {} prior && route?.Blocked.Contains(prior.World)==true)rejectedDeliveryWorld=null;
         var pending=PendingRejection(s,leg);
+        // A changed World Visit restriction cannot prevent a local meeting
+        // after both clients have already reached the selected fallback World.
+        if(pending==null && partner!=null && route is {Exhausted:false} &&
+           route.Matches(leg.Id,leg.Attempt) && !route.Blocked.Contains(route.World) &&
+           DeliveryDetour.LocalApproach(route.World,WorldName(Player.CurrentWorld.RowId),
+               Objects.LocalPlayer?.Position,partner.Position))
+            return DeliveryPartnerReady(partner,moving,now);
         if(route is {Exhausted:true} && now.ToUnixTimeMilliseconds()<route.RetryAt){
             deliveryNotice=$"No shared destination yet · checking again in {(route.RetryAt-now.ToUnixTimeMilliseconds()+999)/1000}s.";
             if(now>=deliveryOfferRefresh){deliveryDetourOffer=null;nextAvailability=now;deliveryOfferRefresh=now.AddSeconds(45);}

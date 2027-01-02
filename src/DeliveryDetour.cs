@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace EquinoxCompanion;
 
 // Journal owns the meeting decision. A detour never replaces a character's
@@ -8,6 +10,17 @@ internal sealed record DeliveryDetour(string LegId,int Attempt,string[] Blocked,
         (Blocked is {Length:>0 and <=128} || Refreshed && Blocked is {Length:0});
     internal bool ValidChoice(string[] worlds,string[] stops)=>!Exhausted && !string.IsNullOrEmpty(World) &&
         !Blocked.Contains(World) && worlds.Contains(World) && stops.Contains(Stop);
+
+    // The caller supplies the live actor matched to the current delivery partner.
+    // A visible actor can still be outside trade range or behind a fence.
+    internal static bool LocalApproach(string target,string? current,Vector3? self,Vector3? partner)=>
+        !string.IsNullOrEmpty(target) && current==target && self is {} from && partner is {} to &&
+        float.IsFinite(Vector3.DistanceSquared(from,to));
+
+    // Close to the trade partner, solve for a reachable, visible position
+    // within trade range without first detouring back to a mapped road.
+    internal static bool ShortApproach(Vector3 self,Vector3 target) =>
+        Vector3.DistanceSquared(self,target)<=16*16 && MathF.Abs(self.Y-target.Y)<1.2f;
 
     internal static bool Rejected(NativeTravelStage stage,bool selecting,bool committed,string text)=>
         !committed && (stage==NativeTravelStage.WorldConfirm || stage==NativeTravelStage.WorldList && selecting) &&

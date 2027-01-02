@@ -20,7 +20,8 @@ public sealed partial class Plugin
         internal DeliveryItem[]? Reserve(int index)=>Relay && index>HandoffIndex?SecondReserve:SourceReserve;
     }
     private sealed record CollectionLocation(string World,uint Zone,float X,float Y,float Z);
-    private sealed record DeliveryMember(string AccountKey,string CharacterId,string ContentId,DateTimeOffset Seen,string Fingerprint="",bool FriendRequests=false,CollectionLocation? Location=null,int Recovery=0);
+    private sealed record CollectionPreparing(string Leg,int Attempt,string Venue);
+    private sealed record DeliveryMember(string AccountKey,string CharacterId,string ContentId,DateTimeOffset Seen,string Fingerprint="",bool FriendRequests=false,CollectionLocation? Location=null,int Recovery=0,CollectionPreparing? Preparing=null);
     private sealed record DeliverySession(string Id,DeliveryPlan Plan,int Index,Dictionary<string,DeliveryMember> Members,string Status,long Revision,bool Stopped=false,bool Paused=false,string Reason="",Dictionary<string,bool>? Resumed=null,
         DeliveryItem[]? MainCargo=null,DeliveryItem[]? AltCargo=null,int StoredSerial=0,DeliveryDetour? Detour=null);
     private sealed record DeliveryList(DeliverySession[] Sessions,int SupplyProtocol=1);
@@ -39,6 +40,7 @@ public sealed partial class Plugin
     private static readonly JsonSerializerOptions DeliveryJson=new(JsonSerializerDefaults.Web);
     private string deliveryClientId=Guid.NewGuid().ToString("N");
     private Task<DeliveryReply>? deliveryRequest;
+    private Task<DeliveryReply>? chestRoutineRead;
     private DeliverySession[] deliverySessions=[];
     private string deliverySelected="",deliverySource="",deliveryRecipient="",deliveryIntermediary="",deliveryPreferred="",deliveryMateria="",deliveryItemsText="",deliveryNotice="",deliveryAccount="",deliveryRun="",deliveryPairing="",deliveryTrip="",deliveryTrade="",deliveryResumeGarden="";
     private DateTimeOffset deliveryPoll,deliveryHeartbeat,deliveryIdentityCheck,deliveryActionDeadline,deliveryLastContact,deliveryTick;
@@ -51,15 +53,25 @@ public sealed partial class Plugin
     private (SharedPerson Person,SharedCharacter Character)[] DeliveryCharacters()
     {
         var people=config.SharedRoster?.People;
-        return deliveryRosterView.Get(people,"",Environment.TickCount64,()=>
-            (people??[]).SelectMany(p=>p.Characters.Select(c=>(p,c))).ToArray());
+        return deliveryRosterView.Get(people,fcAccessRevision.ToString(),Environment.TickCount64,()=>
+            (people??[]).SelectMany(p=>p.Characters.Select(c=>{
+                var unlocked=CharacterTeleport(c);
+                return (p,unlocked==c.TeleportUnlocked?c:c with{TeleportUnlocked=unlocked});
+            })).ToArray());
     }
     private SharedCharacter? DeliveryCharacter(string id)=>DeliveryCharacters().FirstOrDefault(x=>x.Character.Id==id).Character;
     private string CurrentDeliveryAccount(){var c=CurrentSharedCharacter();return c==null?"":DeliveryCharacters().Where(x=>x.Character.Id==c.Id).Select(x=>x.Person.Id+"/"+c.AccountId).FirstOrDefault()??"";}
     private void DeliveryCharacterPicker(string label,ref string id)
     {
-        ImGui.SetNextItemWidth(-1);if(ImGui.BeginCombo(label,DeliveryCharacter(id) is {} c?c.Name+" @ "+c.World:"Choose character")){
-            foreach(var x in DeliveryCharacters()){if(ImGui.Selectable(x.Character.Name+" @ "+x.Character.World+" · "+x.Person.Name+" / "+x.Character.Account+"##"+x.Character.Id,x.Character.Id==id))id=x.Character.Id;}ImGui.EndCombo();}
+        static string Note(SharedCharacter row)=>DeliveryTeleport.Note(row) is {Length:>0} why?" · "+why:"";
+        ImGui.SetNextItemWidth(-1);if(ImGui.BeginCombo(label,DeliveryCharacter(id) is {} c?c.Name+" @ "+c.World+Note(c):"Choose character")){
+            foreach(var x in DeliveryCharacters()){
+                ImGui.BeginDisabled(DeliveryTeleport.Blocked(x.Character));
+                if(ImGui.Selectable($"{x.Character.Name} @ {x.Character.World} · {x.Person.Name} / {x.Character.Account}{Note(x.Character)}##{x.Character.Id}",x.Character.Id==id))id=x.Character.Id;
+                ImGui.EndDisabled();
+            }
+            ImGui.EndCombo();
+        }
     }
     private void DeliveryHousePicker(string label,ref string id,bool materia)
     {
@@ -197,6 +209,20 @@ public sealed partial class Plugin
                     after.Checked && !before.Checked || after.StockChecked && !before.StockChecked))
                     deliveryTick=now;
             }
+            if(deliveryRequest==chestRoutineRead)
+            {
+                chestRoutineRead=null;
+                var refreshed=reply.Session??reply.Sessions?.FirstOrDefault(s=>s.Id==deliveryRun);
+                if(reply.Error.Length==0 && refreshed is {Status:"ready",Stopped:false,Paused:false} &&
+                   refreshed.Id==deliveryRun && refreshed.Plan.Collection!=null && CollectingChestPage &&
+                   deliveryRevisionRefresh.Length==0 && !deliveryMustReconcile && deliveryReconcile==null &&
+                   refreshed.Plan.Legs.ElementAtOrDefault(refreshed.Index) is {Offered:null,Checked:false} current &&
+                   current.Id==collectionWork?.Leg && current.FromAccount==deliveryAccount)
+                {
+                    deliveryPoll=CollectionStoragePolicy.NextChestRead(now,deliveryHeartbeat);
+                    if(!chestRunning && collectionScan is {} scan)deliveryTick=scan.Next;
+                }
+            }
             if(deliveryRequest==deliveryReconnectRead)
             {
                 deliveryReconnectRead=null;
@@ -325,9 +351,11 @@ public sealed partial class Plugin
                 // with a successful response. Retry the current character on the new revision.
                 deliveryIdentityCheck=now.AddMilliseconds(750);
                 if(now>=deliveryHeartbeat || DeliveryLoginProof.PendingIdentity(member.CharacterId,member.ContentId,characterId,contentId)){
+                    var location=session.Plan.Collection!=null?CollectionPosition():null;
                     DeliveryPost(new{type="heartbeat",id=session.Id,revision=session.Revision,clientId=deliveryClientId,characterId,contentId,
-                        recovery=1,friendRequests=config.DeliveryFriendRequests,location=session.Plan.Collection!=null?CollectionPosition():null,
+                        recovery=1,friendRequests=config.DeliveryFriendRequests,location,preparing=PreparingCollection(session,location),
                         detour=DeliveryDetourHeartbeat(session,member,now)});
+                    if(CollectingChestPage)chestRoutineRead=deliveryRequest;
                     deliveryHeartbeat=now.AddSeconds(4);
                     return;
                 }
@@ -354,7 +382,15 @@ public sealed partial class Plugin
                 if(deliveryRequest!=null)return;
             }
         }
-        if(now>=deliveryPoll&&(deliveryWindow?.IsOpen==true||deliveryRun.Length>0||menuDelivery!=null)){deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);deliveryPoll=now.AddSeconds(deliveryRun.Length>0?2:10);}
+        if(now>=deliveryPoll&&(deliveryWindow?.IsOpen==true||deliveryRun.Length>0||menuDelivery!=null)){
+            // Overlap a regular read with the next native move if the confirmed
+            // page is about to finish settling. Explicit refreshes still run.
+            if(CollectingChestPage && deliveryPoll!=default && !chestRunning &&
+               collectionScan is {Sampled:not null} warm && now<warm.Next && now<deliveryPoll.AddMilliseconds(250))return;
+            deliveryReading=true;deliveryRequest=DeliveryRequest(null,config.PairingKey);
+            if(CollectingChestPage)chestRoutineRead=deliveryRequest;
+            deliveryPoll=now.AddSeconds(deliveryRun.Length>0?2:10);
+        }
     }
     private DateTimeOffset deliveryAccountMismatchSince;
     private DeliveryCarrierRoute? roundCarrierArrival;
@@ -504,6 +540,25 @@ public sealed partial class Plugin
                    m.ContentId==partner.ContentId && now-m.Seen<TimeSpan.FromSeconds(15))){
                 deliveryNotice="Waiting for both collection characters to be verified.";return;
             }
+            // Check an unknown unlock on the donor before opening storage.
+            // Never skip a carrier, an offered leg or an active withdrawal.
+            if(leg.Offered==null && !leg.Started && leg.Armed.Count==0 && leg.Baseline.Count==0 &&
+               leg.Receipts.Count==0 && collectionScan==null && collectionBell==null &&
+               collectionWork?.Preparing!=true && !WorkflowTravelActive() && !WorkflowTransitionBusy(now) &&
+               DeliveryCharacter(cid) is {} actor && SharedCharacterGrouping.Group(actor)=="Floaters"){
+                var canTeleport=ReadCurrentTeleport();
+                if(!canTeleport.HasValue){deliveryNotice="Checking Teleport on "+actor.Name+".";return;}
+                if(!canTeleport.Value){
+                    if(!sending || cid==s.Plan.Collection.Alt || cid==s.Plan.Source ||
+                       collectionWork is {} work && work.Leg==leg.Id && work.Withdrawn.Count>0)
+                        throw new InvalidOperationException(actor.Name+" needs Teleport before continuing this collection.");
+                    deliveryNotice="Skipping "+actor.Name+" · Teleport locked.";
+                    Log.Information("Item collection · {Skip}",deliveryNotice);
+                    DeliveryPost(new{type="collectOffer",id=s.Id,revision=s.Revision,clientId=deliveryClientId,
+                        legId=leg.Id,items=Array.Empty<DeliveryItem>(),keep=Array.Empty<DeliveryItem>(),estate=false});
+                    return;
+                }
+            }
             TickCollection(s,leg,sending,now);
             return;
         }
@@ -577,7 +632,7 @@ public sealed partial class Plugin
             return;
         }
         if(s.Plan.Round && deliveryTrade!=trade && meeting!=DeliveryMeetingRoute.Nearby &&
-           CheckDeliveryProgress(s,leg,now))return;
+           CheckDeliveryProgress(s,leg,nearby,now))return;
         bool detour=deliveryTrade!=trade && s.Plan.Round && !leg.Started && leg.Armed.Count==0 &&
             (s.Detour?.Matches(leg.Id,leg.Attempt)==true || PendingRejection(s,leg)!=null);
         if(!detour && deliveryTrade!=trade && !leg.Started && WaitForDeliveryFriend(s,leg,sending,now,nearby))return;

@@ -38,6 +38,7 @@ public sealed partial class Plugin
         internal string FocusFc="";
         internal KitShipment? Pending;
         internal List<Kits.Slot>? Slots;
+        private SharedRoster? lastRoster;
         internal Supply.Contact[] Contacts=[];
         internal Supply.Choice[] Choices=[];
         internal Supply.Target[] Rows=[];
@@ -56,7 +57,8 @@ public sealed partial class Plugin
 
         internal void Refresh(List<Kits.Slot> slots,SharedRoster roster)
         {
-            if(ReferenceEquals(Slots,slots))return;
+            if(ReferenceEquals(Slots,slots) && ReferenceEquals(lastRoster,roster))return;
+            lastRoster=roster;
             Home=null;
             if(Only!=null)SubmarineKitSelection.UpdateExclusions(Excluded,slots,Only);
             Contacts=Supply.Contacts(roster);
@@ -96,7 +98,9 @@ public sealed partial class Plugin
     {
         var c=member.Character;
         string role=c.FcMaster || PairedMasterId(c.FcId,c.World)==c.Id?"FC master":member.Floater?"Floater":"Member";
-        return $"{member.Label} · {role} · {member.AccountLabel} · {FleetOperator(c).RegistrationLabel}";
+        var note=DeliveryTeleport.Note(c);
+        return $"{member.Label} · {role} · {member.AccountLabel} · {FleetOperator(c).RegistrationLabel}"+
+            (note.Length>0?" · "+note:"");
     }
 
     private void PickKitRecipient(KitDeliveryDraft draft,(string Fc,int Number) key,Supply.Contact? member)
@@ -141,7 +145,7 @@ public sealed partial class Plugin
                 foreach(var option in draft.Contacts.Where(c=>c.Character.FcId==slot.Fc && c.Character.FcMember!=false)
                     .OrderBy(c=>c.Character.Name).ThenBy(c=>c.AccountLabel)){
                     string reason=option.Id==source.Id?" · carrier":!option.CanReceive(slot.Fc)?" · sync first":"";
-                    ImGui.BeginDisabled(reason.Length!=0);
+                    ImGui.BeginDisabled(reason.Length!=0 || DeliveryTeleport.Blocked(option.Character));
                     if(ImGui.Selectable(KitMemberLabel(option)+reason+"##"+option.Id,option.Pick==picked))
                         PickKitRecipient(draft,key,option);
                     ImGui.EndDisabled();
@@ -149,7 +153,9 @@ public sealed partial class Plugin
                 ImGui.EndCombo();
             }
             ImGui.EndDisabled();
-            if(assigned && current==null)ImGui.TextWrapped("Delivery for this slot is blocked. Choose a synced FC member or Automatic.");
+            if(assigned && draft.Contacts.FirstOrDefault(c=>c.Pick==picked) is {} saved && DeliveryTeleport.Blocked(saved.Character))
+                ImGui.TextWrapped(saved.Label+" · "+DeliveryTeleport.Note(saved.Character)+". Choose another member or Automatic.");
+            else if(assigned && current==null)ImGui.TextWrapped("Delivery for this slot is blocked. Choose a synced FC member or Automatic.");
             else if(!excluded && !slot.Supplied){
                 ImGui.TextWrapped((slot.Known?"Need · ":"Unverified bags · up to ")+string.Join(" · ",
                     slot.Missing.Select(KitPart).Concat(slot.CreditsMissing>0?[$"{slot.CreditsMissing} Dive Credits"]:Array.Empty<string>())));
@@ -170,7 +176,9 @@ public sealed partial class Plugin
         bool changed=false;
         void Select(IEnumerable<Supply.Choice> choices)
         {
-            int ambiguous=draft.Selection.SelectShown(choices);
+            // Keep an unavailable explicit assignment until the user picks a replacement.
+            int ambiguous=draft.Selection.SelectShown(choices.Where(o=>!kitRecipients.TryGetValue(o.Key,out var saved) ||
+                DeliveryCharacter(saved.Id) is not {} c || !DeliveryTeleport.Blocked(c)));
             draft.SelectionNote=ambiguous==0?"":$"Choose one member for each remaining slot with multiple matches ({ambiguous}).";
             changed=true;
         }
@@ -211,6 +219,7 @@ public sealed partial class Plugin
                             if(ImGui.IsItemHovered())ImGui.SetTooltip(KitMemberLabel(member)+"\n"+slot.Company+
                                 " · slot "+slot.Number+" · one recipient per slot");
                             ImGui.TextDisabled(FleetOperator(member.Character).RegistrationLabel);
+                            if(DeliveryTeleport.Note(member.Character) is {Length:>0} note)ImGui.TextDisabled(note);
                             ImGui.TableNextColumn();ImGui.TextWrapped($"{slot.Company} · slot {slot.Number}");
                             ImGui.TableNextColumn();ImGui.TextWrapped(fc.Person.Length>0?fc.Master+" · "+fc.Person:fc.Master);
                             ImGui.PopID();
@@ -344,6 +353,10 @@ public sealed partial class Plugin
             if(same || draft.Relay.Length>0){
                 var relay=carriers.FirstOrDefault(c=>c.Id==draft.Relay);
                 if(relay==null){ImGui.TextWrapped("Choose a synced second carrier with FC estate access.");return;}
+                if(DeliveryTeleport.Blocked(relay.Character)){
+                    ImGui.TextWrapped(relay.Label+" · "+DeliveryTeleport.Note(relay.Character)+". Choose another second carrier.");
+                    return;
+                }
                 if(!same){
                     if(draft.Back.SelectionNote.Length>0)ImGui.TextWrapped(draft.Back.SelectionNote);
                     ImGui.PushID("returnKits");

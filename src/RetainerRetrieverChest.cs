@@ -192,6 +192,7 @@ public sealed partial class Plugin
     private unsafe void TickChest(DateTimeOffset now)
     {
         UpdateLiveCompanyChest(now);
+        ObserveChestWaits(now);
         if(localStorageRunning){TickLocalStorage(now);return;}
         var open=config.EnableRetriever&&SellerAddon("FreeCompanyChest")!=null;
         if(open&&!chestWasOpen)chestToolsWindow.IsOpen=true;
@@ -210,7 +211,9 @@ public sealed partial class Plugin
             if(fleetChestTransfer && fleetRun is {Upgrades:{} upgrade} active && !UpgradeVisitCurrent(active.Fc,upgrade)){
                 StopChest("Stopped · submarine upgrade settings changed.");return;
             }
-            if(now<chestNext)return;chestNext=now.AddMilliseconds(250);
+            if(now<chestNext)return;
+            bool withdrawing=!fleetChestTransfer && chestMode==0;
+            chestNext=now.AddMilliseconds(withdrawing && chestPending!=null ? 75 : 250);
             if(fleetChestTransfer && fleetRun is {} jobsRun && jobsRun.Upgrades is {Jobs:{Shopping:not null} purchase} jobVisit){
                 FinishJobShopping(jobsRun,jobVisit,purchase,now);return;
             }
@@ -322,13 +325,15 @@ public sealed partial class Plugin
                 if(chestMode==4 && !(fleetChestTransfer && fleetRun?.SpareTrip!=null))chestGoals[pending.Source.Item]-=pending.Quantity;chestPending=null;chestMoves++;chestStatus=$"{chestMoves} transfers confirmed · waiting for the chest to settle";
                 if(!fleetChestTransfer && chestMode==0 &&
                    CollectionStoragePolicy.ConfirmedChestStep(collectionScan?.Pending,pending,chestMoves)){
+                    ObserveConfirmedChest(pending,bags,now);
                     StopChest("Collection withdrawal confirmed · checking bags.");
-                    deliveryTick=now;
+                    deliveryNotice=chestStatus;
+                    deliveryTick=collectionScan?.Next??now;
                     return;
                 }
                 // The next tick still requires unlocked controls, idle inventory
                 // and a fresh read. Leave fleet moves and deposits unchanged.
-                chestNext=now.AddMilliseconds(!fleetChestTransfer && chestMode==0 ? 300 : 1000);return;
+                chestNext=now.AddMilliseconds(withdrawing ? 200 : 1000);return;
             }
             if(fleetChestTransfer && fleetRun is {SpareTrip:{} spare} borrower){
                 if(spare.Remaining.Count==0){StopChest("2+2 · All spare transfers verified.");return;}
@@ -414,7 +419,8 @@ public sealed partial class Plugin
             ValidateCollectionMove(next);
             InvalidatePartMove(next,now);
             chestPending=next;chestDeadline=now.AddSeconds(12);
-            chestNext=now.AddMilliseconds(!fleetChestTransfer && chestMode==0 ? 250 : 500);
+            chestNext=now.AddMilliseconds(withdrawing ? 100 : 500);
+            if(withdrawing && collectionScan?.Pending==next)collectionChestTimings.Sent(now);
             chestMove!(manager,(InventoryType)next.Source.Container,(ushort)next.Source.Slot,(InventoryType)next.Destination.Container,(ushort)next.Destination.Slot,next.Quantity);
         }catch(Exception e){StopChest("Stopped: "+e.Message);}
     }

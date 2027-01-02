@@ -193,6 +193,7 @@ internal sealed record CollectionParticipants(SharedCharacter[] Donors, string[]
                 return "missing game character ID. Log in on this character with sync enabled.";
             if (string.IsNullOrWhiteSpace(c.World) || !worlds.Contains(c.World))
                 return "unrecognized home world. Check the Journal profile.";
+            if (DeliveryTeleport.Blocked(saved)) return DeliveryTeleport.Note(saved);
             if (used.Contains(id)) return "same game character as an earlier selection.";
             return "";
         }

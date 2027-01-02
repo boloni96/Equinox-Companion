@@ -126,10 +126,14 @@ public sealed partial class Plugin
                 .DistinctBy(x=>x.Character.Id).OrderBy(x=>x.Character.Name).ToArray();
             if(ImGui.BeginCombo("Alt carrier",DeliveryCharacter(collectionAlt) is {} carrier?
                 $"{carrier.Name} @ {carrier.World}":"Choose a character on another account")){
-                foreach(var (c,key) in roster.Where(x=>x.Key!=account))
-                    if(ImGui.Selectable($"{c.Name} @ {c.World} · {RoundAccountName(key)}##{c.Id}",collectionAlt==c.Id)){
+                foreach(var (c,key) in roster.Where(x=>x.Key!=account)){
+                    var note=DeliveryTeleport.Note(c);
+                    ImGui.BeginDisabled(DeliveryTeleport.Blocked(c));
+                    if(ImGui.Selectable($"{c.Name} @ {c.World} · {RoundAccountName(key)}{(note.Length>0?" · "+note:"")}##{c.Id}",collectionAlt==c.Id)){
                         collectionAlt=c.Id;collectionDonors.Clear();
                     }
+                    ImGui.EndDisabled();
+                }
                 ImGui.EndCombo();
             }
             var altAccount=RoundAccount(collectionAlt);

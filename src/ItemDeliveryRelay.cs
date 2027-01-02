@@ -11,10 +11,16 @@ public sealed partial class Plugin
         var selected=choices.FirstOrDefault(c=>c.Id==previous);
         string label=selected==null?(required?"Choose another account":previous.Length>0?"Carrier unavailable":"None · one way"):
             selected.Label+" · "+selected.AccountLabel;
+        if(selected!=null && DeliveryTeleport.Note(selected.Character) is {Length:>0} status)label+=" · "+status;
         if(ImGui.BeginCombo("Second carrier",label)){
             if(!required && ImGui.Selectable("None · one way",second.Length==0))second="";
-            foreach(var member in choices.OrderBy(c=>c.Character.Name).ThenBy(c=>c.Character.World))
-                if(ImGui.Selectable($"{member.Label} · {member.AccountLabel}##{member.Id}",member.Id==second))second=member.Id;
+            foreach(var member in choices.OrderBy(c=>c.Character.Name).ThenBy(c=>c.Character.World)){
+                var note=DeliveryTeleport.Note(member.Character);
+                ImGui.BeginDisabled(DeliveryTeleport.Blocked(member.Character));
+                if(ImGui.Selectable($"{member.Label} · {member.AccountLabel}"+(note.Length>0?" · "+note:"")+"##"+member.Id,member.Id==second))
+                    second=member.Id;
+                ImGui.EndDisabled();
+            }
             ImGui.EndCombo();
         }
         if(ImGui.IsItemHovered())ImGui.SetTooltip("Choose a character with FC estate access. They receive the return supplies last and deliver them without another start.");
@@ -43,6 +49,10 @@ public sealed partial class Plugin
             return;
         }
         var second=DeliveryCharacter(plan.SecondCarrier);
+        if(second!=null && DeliveryTeleport.Blocked(second)){
+            ImGui.TextWrapped(second.Name+" · "+DeliveryTeleport.Note(second)+". Choose another second carrier.");
+            return;
+        }
         if(first==null || second==null || first.GameAccountKey==second.GameAccountKey ||
             RoundAccount(first.Id)==RoundAccount(second.Id))
             throw new InvalidOperationException("Choose synced carriers on separate service accounts.");

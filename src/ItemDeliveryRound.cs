@@ -237,13 +237,15 @@ public sealed partial class Plugin
         var filter=DrawRecipientFilters(recipients,ref characterGroup,ref owner,ref search);
         var shown=recipients.Where(c=>filter.Matches(c,DeliveryCompany(c))).ToArray();
         var all=DeliverySelectionButtons();
-        if(all.Select)chosen.UnionWith(shown.Select(c=>c.Id));
+        if(all.Select)chosen.UnionWith(DeliveryTeleport.Eligible(shown).Select(c=>c.Id));
         if(all.Clear)chosen.Clear();
+        var locked=shown.Count(DeliveryTeleport.Blocked);
+        if(locked>0)ImGui.TextDisabled($"Teleport locked · {locked} floaters excluded from selection. Log in after unlocking Teleport to refresh.");
         foreach (var group in shown.GroupBy(SharedCharacterGrouping.Group))
         {
             ImGui.PushID(group.Key);
             var actions=DeliverySelectionButtons(group.Key);
-            if(actions.Select)chosen.UnionWith(group.Select(c=>c.Id));
+            if(actions.Select)chosen.UnionWith(DeliveryTeleport.Eligible(group).Select(c=>c.Id));
             if(actions.Clear)chosen.ExceptWith(group.Select(c=>c.Id));
             if (ImGui.TreeNode("Choose characters"))
             {
@@ -256,9 +258,13 @@ public sealed partial class Plugin
                         var fc=DeliveryCompany(character);
                         ImGui.TableNextRow();ImGui.TableNextColumn();
                         var use=chosen.Contains(character.Id);
-                        if(ImGui.Checkbox($"{character.Name} @ {character.World}##{character.Id}",ref use)){
+                        var note=DeliveryTeleport.Note(character);
+                        // A stale saved selection can still be unchecked.
+                        ImGui.BeginDisabled(!use && DeliveryTeleport.Blocked(character));
+                        if(ImGui.Checkbox($"{character.Name} @ {character.World}{(note.Length>0?" · "+note:"")}##{character.Id}",ref use)){
                             if(use)chosen.Add(character.Id);else chosen.Remove(character.Id);
                         }
+                        ImGui.EndDisabled();
                         ImGui.TableNextColumn();ImGui.TextWrapped(fc.Company);
                         ImGui.TableNextColumn();ImGui.TextWrapped(fc.Person.Length>0?fc.Master+" · "+fc.Person:fc.Master);
                     }
@@ -316,7 +322,7 @@ public sealed partial class Plugin
                 c.Synced && c.Character.GameAccountKey!=current.GameAccountKey).ToArray();
             if(DrawSecondCarrier(choices,ref roundSecondCarrier))roundReturnRecipients.Clear();
             if(roundSecondCarrier.Length!=0){
-                if(!choices.Any(c=>c.Id==roundSecondCarrier)){
+                if(!choices.Any(c=>c.Id==roundSecondCarrier && !DeliveryTeleport.Blocked(c.Character))){
                     ImGui.TextWrapped("The second carrier is unavailable. Choose a synced character on this receiving account.");ImGui.EndDisabled();return;
                 }
                 returning=DeliveryCharacters().Where(x=>x.Person.Id+"/"+x.Character.AccountId==currentAccount &&
@@ -338,12 +344,16 @@ public sealed partial class Plugin
         WorkshopInfoHover("With top-up enabled, stocked recipients are skipped. Otherwise the carrier sends up to each amount. Both modes skip unavailable items and empty stops.");
         ImGui.Checkbox("Skip floaters without FC estate teleport",ref roundCheckEstate);
         ImGui.TextWrapped(roundTopUp?"Top up in route order with available stock.":"Send up to each amount in route order.");
-        var targets = recipients.Where(c => roundRecipients.Contains(c.Id)).ToArray();
-        if(targets.Length<roundRecipients.Count)ImGui.TextWrapped($"{roundRecipients.Count-targets.Length} selected recipients are unavailable on the receiving account.");
+        var selectedTargets=recipients.Where(c=>roundRecipients.Contains(c.Id)).ToArray();
+        var targets=DeliveryTeleport.Eligible(selectedTargets).ToArray();
+        if(selectedTargets.Length<roundRecipients.Count)ImGui.TextWrapped($"{roundRecipients.Count-selectedTargets.Length} selected recipients are unavailable on the receiving account.");
+        if(selectedTargets.Length>targets.Length)ImGui.TextWrapped($"Skipping {selectedTargets.Length-targets.Length} selected recipients with Teleport locked.");
         try{
             if(roundSecondCarrier.Length>0){
-                var reverse=returning.Where(c=>roundReturnRecipients.Contains(c.Id)).ToArray();
-                if(reverse.Length==0 || reverse.Length!=roundReturnRecipients.Count || targets.Length!=roundRecipients.Count ||
+                var selectedReturn=returning.Where(c=>roundReturnRecipients.Contains(c.Id)).ToArray();
+                var reverse=DeliveryTeleport.Eligible(selectedReturn).ToArray();
+                if(selectedReturn.Length>reverse.Length)ImGui.TextWrapped($"Skipping {selectedReturn.Length-reverse.Length} return recipients with Teleport locked.");
+                if(reverse.Length==0 || selectedReturn.Length!=roundReturnRecipients.Count || selectedTargets.Length!=roundRecipients.Count ||
                     current==null || selected==null)ImGui.TextWrapped("Choose the remaining recipients on the original account and review unavailable characters.");
                 else{
                     RefreshRoundStock();

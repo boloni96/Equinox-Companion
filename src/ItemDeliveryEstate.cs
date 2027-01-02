@@ -133,7 +133,8 @@ public sealed partial class Plugin
         // Route to the live position. Passing the player as an interaction target
         // would let the generic interaction check end this walk at 3.2 yalms.
         roundWalking=true;
-        IndependentWalk(target,reach-.25f,now,allowFlight:false,objectRangeArrival:true);
+        bool local=Objects.LocalPlayer is {} player && DeliveryDetour.ShortApproach(player.Position,target);
+        IndependentWalk(target,reach-.25f,now,allowFlight:false,geometryOnly:local,objectRangeArrival:true);
     }
     private bool DeliveryPartnerReady(IPlayerCharacter? partner,bool sending,DateTimeOffset now)
     {
@@ -158,6 +159,7 @@ public sealed partial class Plugin
     }
     private void ResetRoundApproach()
     {
+        ResetEarlyCollectionTravel();
         workflowRecovery.Observe(DateTimeOffset.UtcNow,"Delivery meeting",false,"");
         deliveryOfferRefresh=default;
         deliveryUnavailableStops.Clear();

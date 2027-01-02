@@ -38,6 +38,7 @@ public sealed partial class Plugin
         internal CollectionPage? Open;
         internal EstateTrip? Trip;
         internal ChestMove? Pending;
+        internal ChestMove? Sampled;
         internal int Before;
         internal DateTimeOffset Next, OpenedAt, Deadline = now.AddMinutes(5);
         internal bool TravelAttempted, Opening, Closing, Walking, Full;
@@ -55,12 +56,48 @@ public sealed partial class Plugin
     }
 
     private CollectionScan? collectionScan;
+    private readonly CollectionChestTimings collectionChestTimings=new();
+    private bool CollectingChestPage => collectionScan is {FastPage:true,Open.Source:CollectionStorageSource.FcChest} scan &&
+        scan.Session==deliveryRun && !scan.Full && (scan.Trip==null || !ReferenceEquals(scan.Trip,estateTrip));
+
+    private unsafe void ObserveChestWaits(DateTimeOffset now)
+    {
+        if(!CollectingChestPage || collectionScan is not {Open:{} open} scan)return;
+        var tab=ChestPageButton(open.Type);
+        bool locked=!ReadyCompanyChestControls(out var company,out _,out _) || scan.Company!=company ||
+            Player.ContentId!=scan.Owner || Player.CurrentWorld.RowId!=scan.World ||
+            tab==null || !tab->IsEnabled || !tab->IsSelected || ChestAccess(open.Type)!=3;
+        collectionChestTimings.Poll(now,deliveryRequest!=null,locked);
+        if(locked && scan.Sampled!=null)
+        {
+            scan.Sampled=null;
+            scan.Gate.Reset();
+        }
+    }
+
+    private void ObserveConfirmedChest(ChestMove move,ChestStack[] bags,DateTimeOffset now)
+    {
+        collectionChestTimings.Confirmed(now);
+        if(collectionScan is not {} scan || scan.Session!=deliveryRun || scan.Owner!=chestOwner ||
+           scan.World!=chestWorld || scan.Company!=chestCompany || scan.Open?.Type!=move.Source.Container)return;
+        scan.Next=now;
+        if(!TryReadReadyCompanyChest(out var company,out var page,out var slots) || company!=scan.Company ||
+           ChestAccess(page)!=3)return;
+        var held=CollectionStoragePolicy.Count(bags,new(move.Source.Item,move.Source.Hq));
+        if(CollectionStoragePolicy.SeedChest(scan.Gate,scan.Pending,move,chestMoves,scan.Before,held,
+            scan.Owner,company,scan.World,page,slots,now))
+        {
+            scan.Sampled=move;
+            scan.Next=now.AddMilliseconds(200);
+        }
+    }
     private sealed record CollectionResume(string Session, ulong Owner, uint World, ulong Company,
         CollectionStorageSource Sources, CollectionPage Page);
     private CollectionResume? collectionResume;
 
     private unsafe CollectionScan BeginCollectionScan(CollectionStorageSource selected, DateTimeOffset now)
     {
+        collectionChestTimings.Reset();
         var scan = new CollectionScan(deliveryRun, Player.ContentId, Player.CurrentWorld.RowId, selected, now);
         foreach (var type in Enum.GetValues<InventoryType>().Select(t => (uint)t).Distinct().Order())
             if ((LocalStoragePolicy.Armoury(type) || LocalStoragePolicy.Saddle(type)) &&
@@ -370,7 +407,7 @@ public sealed partial class Plugin
         page == 22001 ? ReadChestContainer(2001) : new uint[] { 0, 1, 2, 3 }.SelectMany(ReadChestContainer).ToArray();
 
     private void BeginCollectionMove(CollectionScan scan, CollectionPage page, ChestMove move,
-        ChestStack[] slots, ChestStack[] bags)
+        ChestStack[] slots, ChestStack[] bags, DateTimeOffset now)
     {
         var item = move.Source.Item;
         var quality = move.Source.Hq ? RetrievalQuality.HqOnly : RetrievalQuality.NqOnly;
@@ -385,6 +422,8 @@ public sealed partial class Plugin
             // This exact page just passed the scan's stability check.
             // TickChest still re-reads every slot and restarts settling on any difference.
             chestPageSample = slots;
+            scan.Sampled=null;
+            collectionChestTimings.Start(now,page.Type,item);
         }
         else
         {
@@ -412,7 +451,8 @@ public sealed partial class Plugin
             throw new InvalidOperationException($"Check the donor's bags before retrying. {chestStatus}");
         scan.Pending = null;
         scan.Deadline = now.AddMinutes(5);
-        scan.Gate.AfterWithdrawal(move);
+        if(scan.Sampled!=move)scan.Gate.AfterWithdrawal(move);
+        scan.Sampled=null;
         credited(key, held - scan.Before);
     }
 
@@ -556,7 +596,7 @@ public sealed partial class Plugin
         var bags = CollectionBags(page.Type);
         var next = CollectionStoragePolicy.Next(selected, page.Type, slots, bags, remaining,
             CollectionCopyAllowed, out var blocked, out var partial);
-        if (next != null) BeginCollectionMove(scan, page, next, slots, bags);
+        if (next != null) BeginCollectionMove(scan, page, next, slots, bags, now);
         else if (blocked) scan.Full = true;
         else
         {

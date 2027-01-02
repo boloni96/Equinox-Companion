@@ -19,6 +19,7 @@ internal static class SubmarineDelivery
         internal bool Floater=>SharedCharacterGrouping.Group(Character)=="Floaters";
         internal bool CanReceive(string fc)=>Synced && Character.FcMember!=false && Character.FcId==fc &&
             !string.IsNullOrWhiteSpace(fc) && fc!="0";
+        internal bool CanDeliverTo(string fc)=>CanReceive(fc) && !DeliveryTeleport.Blocked(Character);
         internal Recipient Pick=>new(Id,Character.ContentId,Account,Character.GameAccountKey,Character.World);
     }
 
@@ -49,14 +50,14 @@ internal static class SubmarineDelivery
         var byId=contacts.ToDictionary(c=>c.Id);
         // Keep an unavailable choice explicit. Only "Automatic" removes the override.
         return picks.ToDictionary(p=>p.Key,p=>byId.TryGetValue(p.Value.Id,out var contact) &&
-            contact.CanReceive(p.Key.Fc) && contact.Pick==p.Value ? contact.Id : "");
+            contact.CanDeliverTo(p.Key.Fc) && contact.Pick==p.Value ? contact.Id : "");
     }
 
     internal sealed record Target(Contact? Receiver,string Company,string Fc,int[] Slots,bool Verified,bool Registration,
         DeliveryItem[] Goal,DeliveryItem[] Missing)
     {
         internal bool NeedsVisit=>Slots.Length>0 && Missing.Length>0;
-        internal bool Available=>Receiver?.CanReceive(Fc)==true;
+        internal bool Available=>Receiver?.CanDeliverTo(Fc)==true;
         internal DeliveryRoundStop Stop(bool checkEstate)=>new(Receiver!.Id,Goal,checkEstate && Receiver.Floater);
     }
 
@@ -80,7 +81,8 @@ internal static class SubmarineDelivery
     internal static string PreferredRelay(Contact source,Contact[] eligible,string round,string collection,
         IEnumerable<string> saved)
     {
-        bool Allowed(string id)=>eligible.Any(c=>c.Id==id && c.Synced && c.SamePerson(source) && !c.SameService(source));
+        bool Allowed(string id)=>eligible.Any(c=>c.Id==id && c.Synced && !DeliveryTeleport.Blocked(c.Character) &&
+            c.SamePerson(source) && !c.SameService(source));
         if(Allowed(round))return round;
         if(Allowed(collection))return collection;
         var candidates=saved.Where(Allowed).Distinct().Take(2).ToArray();
@@ -96,7 +98,7 @@ internal static class SubmarineDelivery
     internal static Choice[] Choices(IEnumerable<K.Slot> slots,Contact[] contacts,
         HashSet<(string Fc,int Number)> excluded,string carrierContentId)
     {
-        var members=contacts.Where(c=>c.Character.ContentId!=carrierContentId && c.CanReceive(c.Character.FcId))
+        var members=contacts.Where(c=>c.Character.ContentId!=carrierContentId && c.CanDeliverTo(c.Character.FcId))
             .ToLookup(c=>c.Character.FcId);
         return slots.DistinctBy(s=>(s.Fc,s.Number)).Where(s=>!s.Supplied && !excluded.Contains((s.Fc,s.Number)))
             .SelectMany(s=>members[s.Fc].Select(c=>new Choice(c,s))).OrderBy(o=>o.Member.Character.Name)
@@ -119,7 +121,7 @@ internal static class SubmarineDelivery
         internal void Set((string Fc,int Number) key,Contact? member)
         {
             if(member==null){selected.Remove(key);return;}
-            if(!member.CanReceive(key.Fc))throw new InvalidOperationException("Choose a synced member of this FC.");
+            if(!member.CanDeliverTo(key.Fc))throw new InvalidOperationException("Choose a synced FC member with Teleport.");
             assignments[key]=member.Pick;
             selected.Add(key);
         }
@@ -196,7 +198,7 @@ internal static class SubmarineDelivery
         Target[] all,bool checkEstate,Func<string,TradeItemKey,int?> onHand,
         ManualDeliveryStock? stock=null,Func<TradeItemKey,DeliveryCopies?>? secondStock=null)
     {
-        if(!source.Synced || !second.Synced || source.SameService(second) ||
+        if(!source.Synced || !second.Synced || DeliveryTeleport.Blocked(second.Character) || source.SameService(second) ||
             outbound.Any(t=>t.Receiver==null || t.Receiver.Account!=second.Account || t.Receiver.SameService(source)) ||
             returning.Any(t=>t.Receiver==null || t.Receiver.Account!=source.Account || t.Receiver.SameService(second)))
             throw new InvalidOperationException("Review the two carriers and their receiving accounts.");
@@ -230,7 +232,7 @@ internal static class SubmarineDelivery
             throw new InvalidOperationException("Review the receiving account and character assignments.");
         DeliveryRoundStop[] stops;
         if(selected.Any(t=>t.Receiver!.SameService(source))){
-            if(relay==null || !relay.Synced || relay.SameService(source) ||
+            if(relay==null || !relay.Synced || DeliveryTeleport.Blocked(relay.Character) || relay.SameService(source) ||
                selected.Any(t=>!t.Receiver!.SameService(source) || relay.SameService(t.Receiver)))
                 throw new InvalidOperationException("Choose a carrier on another service account.");
             var own=all.FirstOrDefault(t=>t.Receiver?.Id==relay.Id);

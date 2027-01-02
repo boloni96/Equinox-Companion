@@ -74,6 +74,24 @@ internal sealed class CollectionChestAccess
 
 internal static class CollectionStoragePolicy
 {
+    // A successful heartbeat already includes the session. Avoid queueing a
+    // second blocking read directly behind it during an active chest scan.
+    internal static DateTimeOffset NextChestRead(DateTimeOffset received,DateTimeOffset heartbeat) =>
+        heartbeat<=received.AddSeconds(3)?heartbeat:received.AddSeconds(2);
+
+    // Start the first sample as soon as the game confirms both slots and
+    // the expected bag delta. This never credits the move or sends another.
+    internal static bool SeedChest(ChestSnapshotGate gate,ChestMove? expected,ChestMove actual,int moves,
+        int before,int held,ulong owner,ulong company,uint world,uint page,ChestStack[] slots,DateTimeOffset now)
+    {
+        if(owner==0 || company==0 || world==0 || page!=actual.Source.Container ||
+           !ConfirmedChestStep(expected,actual,moves) || !Confirmed(before,held,actual.Quantity,moves,actual.Quantity))
+            return false;
+        gate.AfterWithdrawal(actual);
+        gate.Observe(owner,company,world,page,slots,now);
+        return true;
+    }
+
     // Only the scan's exact, already confirmed, single withdrawal ends the
     // chest operation early. The scan still verifies the total in the bags.
     internal static bool ConfirmedChestStep(ChestMove? expected, ChestMove actual, int moves) =>
