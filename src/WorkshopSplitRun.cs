@@ -27,7 +27,8 @@ public sealed partial class Plugin
         internal WorkshopSplitPause? Resuming;
         internal int AheadLoads;
         internal long AheadRemaining=long.MaxValue;
-        internal bool Ahead,AwaitingPurchases;
+        internal bool Ahead,AwaitingPurchases,CurrentGroupOnly;
+        internal int KeptInBags;
         internal string PurchaseNote="";
         internal DateTimeOffset RecheckAt;
         internal Dictionary<uint,long> ExpectedStock=[];
@@ -170,9 +171,17 @@ public sealed partial class Plugin
             throw new InvalidOperationException("Queue, FC or character changed. Reopen the big batch.");
         if(!FleetBagsLoaded() || StorageOperationsPending())
             throw new InvalidOperationException("Wait for inventory and storage transfers to settle.");
-        var read=ReadSplitGroup(q,run.WaveLimit,checkPurchases:true,currentOnly:!run.Automatic || run.StopAfter,automatic:run.Automatic);
+        var read=ReadSplitGroup(q,run.WaveLimit,checkPurchases:true,currentOnly:!run.Automatic || run.StopAfter || run.CurrentGroupOnly,automatic:run.Automatic);
         run.View.Observe(run,read);
-        if(run.Automatic && HandleSplitPurchases(run,read))return;
+        if(run.Automatic)
+        {
+            if(HandleSplitPurchases(run,read,out var supplied))return;
+            if(supplied!=null)
+            {
+                read=read with{Wave=supplied};
+                allowGather=false;
+            }
+        }
         if(!run.Automatic && !SplitStockReady(q,read.Purchases!,open:!run.Waiting))
         {
             // The saved queue owns all progress. No list or withdrawal has
@@ -260,7 +269,10 @@ public sealed partial class Plugin
             run.Returning=false;
             if(!run.Automatic){workshopSplit=null;return true;}
             run.Waiting=true;run.Ready=DateTimeOffset.UtcNow.AddSeconds(2);
-            workshopStatus="Stored smaller batch · checking the next recipes";
+            workshopStatus=run.KeptInBags>0
+                ? $"Kept {run.KeptInBags:N0} materials in bags · checking the next recipes"
+                : "Stored smaller batch · checking the next recipes";
+            run.KeptInBags=0;
             return true;
         }
         if(!repeat || advance==null || WorkshopPolicy.Next(q)==null){workshopSplit=null;return true;}
@@ -289,6 +301,8 @@ public sealed partial class Plugin
             {
                 run.PriorCrafts=long.MaxValue;
                 run.Waves=run.AheadLoads=0;
+                run.CurrentGroupOnly=false;
+                run.AheadRemaining=long.MaxValue;
                 run.Gathered=false;
                 run.Gc.Note=run.Gc.StoredGroup="";
             }

@@ -11,7 +11,7 @@ public sealed partial class Plugin
         string house,DateTimeOffset now)
     {
         internal readonly SplitWorkshopRun Run=run;
-        internal readonly WorkshopSplitDeposit Deposit=deposit;
+        internal WorkshopSplitDeposit Deposit=deposit;
         internal readonly string House=house;
         internal readonly WorkshopStationExit Exit=new();
         internal DateTimeOffset Until=now.AddMinutes(3),Next;
@@ -66,6 +66,21 @@ public sealed partial class Plugin
         // LoadLimits excludes items shared with other enabled GBR lists.
         var deposit=WorkshopSplitDeposit.Capture(run.BeforeGather,SplitGatherBags(),run.LoadLimits,excluded);
         if(deposit.Start.Length==0)return false;
+        // A projection can skip a bell trip only if no ordinary gain can
+        // merge or fit. For any partial fit let Organizer use live stacks
+        // before keeping the remaining units. Crystals always need receipts.
+        if(run.Deferred==null && run.Resuming==null &&
+            !deposit.Start.Any(row=>CrystalStorage.IsItem(row.Item)) &&
+            SplitRetainers(run.Queue.Character) is {} inventory &&
+            SplitFit(inventory,deposit.Normal,deposit.High).CanKeepWhole &&
+            WorkshopReturnBags().Count(s=>s.Item==0)>workshopBatchReserve)
+        {
+            if(!deposit.Matches(SplitGatherBags(),0))
+                throw new InvalidOperationException("Gathered materials changed before the bag check.");
+            run.KeptInBags=deposit.Units;
+            run.CurrentGroupOnly=true;
+            return false;
+        }
         if(config.UseRetainerAssignments.Contains(Player.ContentId) &&
             !StorageAssignments.HasSelections(config.RetainerAssignments.GetValueOrDefault(Player.ContentId)??[],
                 config.RetrievalPresets))
@@ -106,15 +121,26 @@ public sealed partial class Plugin
         if(job.Port!=null)
         {
             var request=job.Deposit.Request(job.Pass);
-            if(!organizerFinished || organizerDeferred!=0 || organizerEntrusted.Count!=request.Count ||
-                request.Any(p=>organizerEntrusted.GetValueOrDefault(p.Key)!=p.Value))
-                throw new InvalidOperationException("Retainers did not confirm the entire gathered load. Check assignments and space. "+organizeStatus);
+            if(!organizerFinished || organizerDeferred!=0 || organizePending!=null ||
+                !job.Deposit.Matches(SplitGatherBags(),job.Pass,organizerEntrusted))
+                throw new InvalidOperationException("Retainers did not confirm the gathered load. Check the last transfer. "+organizeStatus);
             if(job.Port.Pause.RestorePending)return false;
             if(!VisibleFollowAddon("RetainerList") && AtSummoningBell)
             {
                 var active=CurrentRetainerIdentity();
                 if(active!=0 && RetrieverActive(active))job.Port.Close(active);
                 return false;
+            }
+            if(organizerEntrusted.Count!=request.Count || request.Any(p=>organizerEntrusted.GetValueOrDefault(p.Key)!=p.Value))
+            {
+                if(run.Deferred!=null || run.Resuming!=null ||
+                    !WorkshopSplitFallbackPolicy.CapacityRemainder(request,organizerEntrusted,organizeUnmoved,organizerUnassigned) ||
+                    WorkshopReturnBags().Count(s=>s.Item==0)<=workshopBatchReserve)
+                    throw new InvalidOperationException("Retainers did not confirm the entire gathered load. Check assignments and space. "+organizeStatus);
+                job.Deposit=job.Pass==0?job.Deposit.Limit(organizerEntrusted,job.Deposit.High):
+                    job.Deposit.Limit(job.Deposit.Normal,organizerEntrusted);
+                run.KeptInBags+=organizeUnmoved;
+                run.CurrentGroupOnly=true;
             }
             job.Pass++;
             job.Port=null;

@@ -133,6 +133,29 @@ internal static class WorkshopMaterialReturn
         return true;
     }
 
+    // The saved pre-transfer snapshot must reconcile down to the quality.
+    // A retained output must be an eligible surplus, never protected stock.
+    internal static bool OutputsAccounted(WorkshopBatchCheckpoint saved,ChestStack[] bags,
+        IReadOnlyDictionary<uint,int> confirmed,IReadOnlySet<uint> excluded,int kept)
+    {
+        if(kept<=0)return false;
+        var moved=ResumeDeposits(saved,bags);
+        if(moved.Count!=confirmed.Count || moved.Any(p=>confirmed.GetValueOrDefault(p.Key)!=p.Value))return false;
+        var normal=Amounts(saved.MaterialFloors,bags,false,excluded);
+        var high=Amounts(saved.MaterialFloors,bags,true,excluded);
+        if((long)normal.Values.Sum()+high.Values.Sum()!=kept)return false;
+        var floors=Index(saved.MaterialFloors);
+        foreach(var output in saved.Outputs)
+        {
+            var id=output.ItemId;
+            var floor=floors[id];
+            if(excluded.Contains(id) || WorkshopFrames.IsFrame(id) || CrystalStorage.IsItem(id) ||
+                (long)moved.GetValueOrDefault(id)+normal.GetValueOrDefault(id)+high.GetValueOrDefault(id) <
+                    (long)output.Quantity-floor.Nq-floor.Hq)return false;
+        }
+        return true;
+    }
+
     internal static bool Confirmed(IReadOnlyDictionary<uint,int> requested,
         IReadOnlyDictionary<uint,int> moved,IReadOnlyDictionary<uint,int> remaining)
     {

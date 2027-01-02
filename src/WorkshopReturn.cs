@@ -13,7 +13,7 @@ public sealed partial class Plugin
         internal readonly HashSet<uint> Excluded=excluded;
         internal readonly WorkshopStationExit Exit=new();
         internal DateTimeOffset Until=now.AddMinutes(3),Next;
-        internal bool Opened;
+        internal bool Opened,CheckedCapacity,AllowCarry;
         internal int Pass,Stored,Left,Attempts;
         internal RetrieverPort? Port;
         internal Dictionary<uint,int> Requested=[];
@@ -62,6 +62,8 @@ public sealed partial class Plugin
         excluded.UnionWith(q.Items.Select(e=>e.ItemId));
         var job=new WorkshopReturn(cycle,excluded,DateTimeOffset.UtcNow);
         if(workshopSplit is {Returning:true}){
+            job.AllowCarry=workshopSplit.Automatic && cycle.Recovery is not {SplitReturning:true} &&
+                q.BatchCheckpoint is not {SplitReturning:true};
             RememberWorkshopBatch();
             if(q.BatchCheckpoint is not {SplitReturning:true} saved)
                 throw new InvalidOperationException("Could not save the workshop storage record. Check this load.");
@@ -100,6 +102,23 @@ public sealed partial class Plugin
             CloseSellerAddon("RetainerList");
     }
 
+    // Rebuild the next step against all live slots. Keeping a wave is useful
+    // only when the next craft or turn-in still fits, including the user's
+    // reserve, its withdrawals, quality splits, crystals and one finished part.
+    private bool NextSplitFits(WorkshopCycle cycle)
+    {
+        if(workshopSplit is not {Automatic:true,Returning:true} run || run.Queue!=cycle.Queue ||
+            !run.Matches(WorkshopSaved(),Player.ContentId,FrameCompany(),Player.CurrentWorld.RowId))return false;
+        try
+        {
+            var read=ReadSplitGroup(cycle.Queue);
+            if(read.Wave is {} wave)
+                return wave.Space.Fits && read.All.Plan.Steps.Sum(s=>(long)s.Crafts)<run.PriorCrafts;
+            return ReadWorkshopBatch(cycle.Queue.FrameBases>0?cycle.Queue.FrameBases:int.MaxValue,cycleReview:true).Space.Fits;
+        }
+        catch(InvalidOperationException){return false;} // retain the normal storage path
+    }
+
     private unsafe void TickWorkshopReturn(WorkshopReturn job,DateTimeOffset now)
     {
         var cycle=job.Cycle;
@@ -132,7 +151,7 @@ public sealed partial class Plugin
         // totals are per item, so an NQ move must never reduce an HQ limit.
         if(job.Port!=null)
         {
-            if(!organizerFinished || organizerDeferred!=0)
+            if(!organizerFinished || organizerDeferred!=0 || organizePending!=null)
                 throw new InvalidOperationException("Check the last retainer transfer. "+organizeStatus);
             if(job.Port.Pause.RestorePending)return;
             if(!VisibleFollowAddon("RetainerList") && AtSummoningBell)
@@ -144,6 +163,9 @@ public sealed partial class Plugin
             var left=WorkshopMaterialReturn.Amounts(cycle.MaterialFloors,WorkshopReturnBags(),job.Pass==1,job.Excluded);
             if(!WorkshopMaterialReturn.Confirmed(job.Requested,organizerEntrusted,left))
                 throw new InvalidOperationException("Bag totals differ from the confirmed deposits. Check materials before resuming.");
+            if(job.AllowCarry && left.Count>0 &&
+                !WorkshopSplitFallbackPolicy.CapacityRemainder(job.Requested,organizerEntrusted,organizeUnmoved,organizerUnassigned))
+                job.AllowCarry=false;
             foreach(var (id,quantity) in organizerEntrusted)
                 job.Confirmed[id]=checked(job.Confirmed.GetValueOrDefault(id)+quantity);
             job.Stored+=organizerEntrusted.Values.Sum();
@@ -163,6 +185,26 @@ public sealed partial class Plugin
         }
         var slots=WorkshopReturnBags();
         if(job.Saved is {} saved)WorkshopMaterialReturn.ResumeDeposits(saved,slots);
+        if(job.AllowCarry && !job.CheckedCapacity && job.Saved is {} checkpoint)
+        {
+            job.CheckedCapacity=true;
+            var normal=WorkshopMaterialReturn.Amounts(cycle.MaterialFloors,slots,false,job.Excluded);
+            var high=WorkshopMaterialReturn.Amounts(cycle.MaterialFloors,slots,true,job.Excluded);
+            int units=normal.Values.Sum()+high.Values.Sum();
+            if(units>0 && SplitRetainers(cycle.Character) is {} storage)
+            {
+                var fit=SplitFit(storage,normal,high);
+                // A partial fit still visits the bell. Organizer fills assigned
+                // stacks first and we reconcile the exact remainder below.
+                if(fit.CanKeepWhole &&
+                    WorkshopMaterialReturn.OutputsAccounted(checkpoint,slots,job.Confirmed,job.Excluded,units) &&
+                    NextSplitFits(cycle))
+                {
+                    job.Left=units;
+                    job.Pass=2;
+                }
+            }
+        }
         while(job.Pass<2)
         {
             bool high=job.Pass==1;
@@ -173,6 +215,7 @@ public sealed partial class Plugin
             if(config.UseRetainerAssignments.Contains(cycle.Character) &&
                 !StorageAssignments.HasSelections(config.RetainerAssignments.GetValueOrDefault(cycle.Character)??[],config.RetrievalPresets))
             {
+                job.AllowCarry=false;
                 job.Left+=amounts.Values.Sum();
                 job.Pass++;
                 continue;
@@ -194,6 +237,7 @@ public sealed partial class Plugin
             job.Opened=true;
             if(!ReadSellerRetainers().Any())
             {
+                job.AllowCarry=false;
                 job.Left+=amounts.Values.Sum();
                 job.Pass++;
                 continue;
@@ -213,18 +257,36 @@ public sealed partial class Plugin
             return;
         }
 
+        if(workshopSplit is {Returning:true} split)
+        {
+            if(job.Left==0)
+            {
+                if(!WorkshopMaterialReturn.OutputsStored(cycle.MaterialFloors,cycle.Outputs,slots,job.Confirmed))
+                    throw new InvalidOperationException("Check the crafted batch and storage receipts before resuming.");
+            }
+            else
+            {
+                if(!job.AllowCarry || job.Saved is not {} prior ||
+                    !WorkshopMaterialReturn.OutputsAccounted(prior,slots,job.Confirmed,job.Excluded,job.Left) ||
+                    !NextSplitFits(cycle))
+                    throw new InvalidOperationException("Storage did not accept the whole batch. Check assignments and space, then refresh.");
+                split.KeptInBags=job.Left;
+                split.CurrentGroupOnly=true;
+                // Subsequent loads see this as existing bag stock. Its original
+                // quantity cannot be swept up by a later deposit request.
+            }
+        }
         if(job.Stored>0 || job.Left>0)
         {
             var message=$"Workshop · entrusted {job.Stored:N0} unused materials · {slots.Count(s=>s.Item==0)} free bag slots";
-            if(job.Left>0)message+=$" · {job.Left:N0} still in bags. Check retainer space and assignments.";
+            if(job.Left>0)message+=workshopSplit is {Returning:true,KeptInBags:>0}
+                ? $" · kept {job.Left:N0} in bags for the next load"
+                : $" · {job.Left:N0} still in bags. Check retainer space and assignments.";
             PrintEquinox(message);
         }
         // Re-read all 140 slots and retainer stock in ReadWorkshopBatch.
         // Start the combined NQ/HQ withdrawal on this very list. No second
         // approach or interaction, even when a chest visit follows.
-        if(workshopSplit is {Returning:true} && (job.Left!=0 ||
-            !WorkshopMaterialReturn.OutputsStored(cycle.MaterialFloors,cycle.Outputs,slots,job.Confirmed)))
-            throw new InvalidOperationException("Storage did not accept the whole batch. Check assignments and space, then refresh.");
         if(job.Saved!=null){
             if(!ReferenceEquals(q.BatchCheckpoint,job.Saved))
                 throw new InvalidOperationException("The workshop storage record changed. Verify the last load.");

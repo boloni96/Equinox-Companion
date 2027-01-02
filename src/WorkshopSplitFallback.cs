@@ -27,10 +27,30 @@ public sealed partial class Plugin
         }
     }
 
+    // Never treat an unknown page as a free slot. When a page is missing the
+    // Organizer still has to check the actual retainer before any transfer.
+    private Dictionary<ulong,ChestStack[]>? SplitRetainers(ulong owner)
+    {
+        var inventory=new Dictionary<ulong,ChestStack[]>();
+        var check=WorkshopCapacityRetainers(owner,DateTimeOffset.UtcNow,
+            id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id),[],inventory);
+        return check.Total>0 && check.Known==check.Total ? inventory : null;
+    }
+
+    private WorkshopSplitFallbackPolicy.Capacity SplitFit(
+        Dictionary<ulong,ChestStack[]> inventory,Dictionary<uint,int> normal,Dictionary<uint,int> high)
+    {
+        var owner=Player.ContentId;
+        return WorkshopSplitFallbackPolicy.Project(inventory,normal,high,OrganizerStackLimit,OrganizeCategory,
+            config.UseRetainerAssignments.Contains(owner)
+                ? (config.RetainerAssignments.GetValueOrDefault(owner)??[]).ToArray():null,config.RetrievalPresets);
+    }
+
     // No project, Artisan list or turn-in is created for a gathering load.
     // A saved idle checkpoint stays on the real queue until it can resume.
-    private bool HandleSplitPurchases(SplitWorkshopRun run,SplitRead read)
+    private bool HandleSplitPurchases(SplitWorkshopRun run,SplitRead read,out WorkshopArtisanBatch? supplied)
     {
+        supplied=null;
         var q=run.Queue;
         var purchases=read.Purchases!;
         if(!config.EnableRetriever || !config.EnableWorkshop || !config.WorkshopDepositParts ||
@@ -72,6 +92,7 @@ public sealed partial class Plugin
             run.AwaitingPurchases=false;
             run.PurchaseNote="";
             run.AheadRemaining=long.MaxValue;
+            run.CurrentGroupOnly=false;
             if(run.Deferred is not {} saved)return false;
             if(!run.Gathered && GatherDeferredSplit(run,saved,read))return true;
             workshopSplit=null;
@@ -89,12 +110,59 @@ public sealed partial class Plugin
 
         if(!WorkshopStockSettled(selected.Plan.Rows.Select(r=>r.ItemId)))
             throw new InvalidOperationException("Wait for workshop bags and crystal counts to settle.");
+        // Consume a fully supplied prefix before gathering for later projects.
+        // A pending checkpoint owns its exact list and cannot be substituted.
+        bool freshLoad=run.Deferred==null && run.Resuming is not {Gathering:true} && run.LoadLimits.Count==0;
+        if(freshLoad && read.All.Plan.Steps.Length>0)
+        {
+            var ready=ReadSplitGroup(q,run.WaveLimit,suppliedOnly:true);
+            long crafts=ready.All.Plan.Steps.Sum(s=>(long)s.Crafts);
+            if(WorkshopSplitFallbackPolicy.ReadyPrefix(ready.Wave,crafts,run.PriorCrafts))
+            {
+                supplied=ready.Wave;
+                run.AwaitingPurchases=false;
+                run.Ahead=false;
+                run.AheadRemaining=long.MaxValue;
+                workshopStatus="Using available materials before gathering ahead";
+                return false;
+            }
+        }
         var can=WorkshopGatherCheck(GatherBuddyLoaded());
-        var store=WorkshopCapacityRetainers(q.Character,DateTimeOffset.UtcNow,
-            id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id),[]);
-        var next=WorkshopSplitFallbackPolicy.Next(selected,WorkshopReturnBags(),RetrievalBagTotals(),
-            id=>OrganizerStackLimit(id),workshopBatchReserve,can,q.MaterialBufferPercent,read.Other,run.AheadRemaining,
-            store.Total>0 && store.Known==store.Total?store.Slots:null);
+        var inventory=SplitRetainers(q.Character);
+        var slots=WorkshopReturnBags();
+        var bags=RetrievalBagTotals();
+        var storage=inventory?.Values.SelectMany(s=>s).ToArray();
+        var crystalRequests=selected.Plan.Missing.Where(e=>CrystalStorage.IsItem(e.ItemId))
+            .ToDictionary(e=>e.ItemId,_=>9999);
+        var crystalLimits=inventory!=null && crystalRequests.Count!=0
+            ? SplitFit(inventory,crystalRequests,[]).Normal : null;
+        int reserve=workshopBatchReserve+1; // keep a finished-item slot as well
+        WorkshopSplitFallbackPolicy.Load? Plan(WorkshopAmounts target,int keep,ChestStack[]? destinations)=>
+            WorkshopSplitFallbackPolicy.Next(target,slots,bags,OrganizerStackLimit,keep,can,
+                q.MaterialBufferPercent,read.Other,run.AheadRemaining,destinations,crystalLimits);
+        var next=Plan(selected,reserve,freshLoad?null:storage);
+        if(freshLoad && next!=null && !run.CurrentGroupOnly)
+        {
+            var request=next.Materials.Plan.Missing.ToDictionary(x=>x.ItemId,x=>x.Quantity);
+            // If the selected load would overflow, stop gathering for later
+            // groups. Keep this limit until the blocked group can proceed.
+            if(inventory==null || SplitFit(inventory,request,[]).Normal.Values.Sum()<request.Values.Sum())
+                run.CurrentGroupOnly=true;
+        }
+        if(freshLoad && run.CurrentGroupOnly)
+        {
+            // Keep space for the first recipe, its inputs and the incoming
+            // purchases. Avoid deadlocking the next load with future stock.
+            var first=read.All.Plan.Steps.Length>0?ReadSplitGroup(q,1).Wave:null;
+            int purchaseSlots=WorkshopCapacityPolicy.Extra(slots,
+                purchases.Lines.Where(x=>x.Required>0).SelectMany(x=>new[]{
+                    (x.Item,false,Math.Max(0,x.Required-x.Hq)),(x.Item,true,Math.Min(x.Hq,x.Required))}),OrganizerStackLimit);
+            int keep=WorkshopSplitFallbackPolicy.KeepFree(workshopBatchReserve,first?.Space,purchaseSlots);
+            selected=read.All;
+            next=Plan(selected,keep,null);
+        }
+        else if(freshLoad && storage!=null)
+            next=Plan(selected,reserve,storage);
         if(run.Resuming is {} paused && run.LoadLimits.Count>0 && (next==null || !paused.Gathering))
         {
             // Previously collected goods can fill the last slot. Reclaim
@@ -173,7 +241,7 @@ public sealed partial class Plugin
 
     private void SplitGatherStored(SplitWorkshopRun run,DateTimeOffset now)
     {
-        run.Gc.StoredGroup=run.Group;
+        if(run.KeptInBags==0)run.Gc.StoredGroup=run.Group;
         run.BeforeGather=[];
         run.LoadLimits.Clear();
         run.Ahead=run.Gathered=run.Preparing=false;
@@ -184,7 +252,10 @@ public sealed partial class Plugin
         run.WaveLimit=run.TurnLimit=int.MaxValue;
         run.PriorCrafts=long.MaxValue;
         ResetWorkshopMaterialPreviews();
-        workshopStatus="Gathered load accounted for · checking remaining materials";
+        workshopStatus=run.KeptInBags>0
+            ? $"Kept {run.KeptInBags:N0} gathered materials in bags · checking remaining materials"
+            : "Gathered load accounted for · checking remaining materials";
+        run.KeptInBags=0;
     }
 
     private void HoldSplitPurchases(SplitWorkshopRun run,string note)

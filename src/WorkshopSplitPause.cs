@@ -23,6 +23,7 @@ public sealed class WorkshopSplitPause
     public bool Automatic {get;set;}
     public bool StopAfter {get;set;}
     public bool Ahead {get;set;}
+    public bool CurrentGroupOnly {get;set;}
     public bool Gathering {get;set;}
     public bool Deferred {get;set;}
     public int Waves {get;set;}
