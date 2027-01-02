@@ -21,6 +21,7 @@ public sealed partial class Plugin
         internal WorkshopBatchCheckpoint? Saved;
         internal WorkshopMaterialFloor[] BeforePass=[];
         internal int PassReceipts;
+        internal readonly WorkshopReceiptRecheck Receipt=new();
     }
 
     private WorkshopReturn? workshopReturn;
@@ -161,8 +162,13 @@ public sealed partial class Plugin
                 return;
             }
             var left=WorkshopMaterialReturn.Amounts(cycle.MaterialFloors,WorkshopReturnBags(),job.Pass==1,job.Excluded);
-            if(!WorkshopMaterialReturn.Confirmed(job.Requested,organizerEntrusted,left))
-                throw new InvalidOperationException("Bag totals differ from the confirmed deposits. Check materials before resuming.");
+            if(!job.Receipt.Ready(WorkshopMaterialReturn.Confirmed(job.Requested,organizerEntrusted,left),now,
+                "Bag totals differ from the confirmed deposits. Check materials before resuming."))
+            {
+                job.Next=now.AddMilliseconds(250);
+                workshopStatus="Rechecking bags against confirmed retainer deposits";
+                return;
+            }
             if(job.AllowCarry && left.Count>0 &&
                 !WorkshopSplitFallbackPolicy.CapacityRemainder(job.Requested,organizerEntrusted,organizeUnmoved,organizerUnassigned))
                 job.AllowCarry=false;
@@ -184,7 +190,21 @@ public sealed partial class Plugin
             return;
         }
         var slots=WorkshopReturnBags();
-        if(job.Saved is {} saved)WorkshopMaterialReturn.ResumeDeposits(saved,slots);
+        if(job.Saved is {} saved)
+        {
+            try
+            {
+                WorkshopMaterialReturn.ResumeDeposits(saved,slots);
+                job.Receipt.Ready(true,now,"");
+            }
+            catch(InvalidOperationException ex) when(job.Pass>0 && job.Confirmed.Count>0)
+            {
+                job.Receipt.Ready(false,now,ex.Message);
+                job.Next=now.AddMilliseconds(250);
+                workshopStatus="Rechecking confirmed NQ and HQ deposits";
+                return;
+            }
+        }
         if(job.AllowCarry && !job.CheckedCapacity && job.Saved is {} checkpoint)
         {
             job.CheckedCapacity=true;

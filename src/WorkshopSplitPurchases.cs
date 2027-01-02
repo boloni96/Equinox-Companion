@@ -27,6 +27,19 @@ internal sealed record WorkshopSplitPurchases(int Projects,int Buffer,bool Compl
     }
     public int BlockingTypes => Lines.Count(row=>row.Required>0);
     public long RequiredUnits => Lines.Sum(row=>(long)row.Required);
+
+    // Show physical shortages, including goods still held by helpers. A
+    // reserve alone never holds the group and is not part of this message.
+    internal string Shortages()
+    {
+        var rows=Lines.Where(x=>x.Required>0).Take(3).Select(x=>
+            $"{x.Required:N0} × {x.Name}"+(x.Hq>0?$" ({x.Hq:N0} HQ)":"")).ToArray();
+        if(rows.Length==0)return "";
+        return "Still needed · "+string.Join(", ",rows)+
+            (BlockingTypes>rows.Length?$" · +{BlockingTypes-rows.Length} more":"")+
+            (Lines.Any(x=>x.Required>0 && x.Incoming>0)?" · check helpers":"")+
+            (!CompleteStock?" · partial retainer records":"");
+    }
     internal RetrievalEntry[] Shopping => Lines.Where(r=>r.Buy>0).Select(r=>new RetrievalEntry(r.Item,r.Name,r.Buy)).ToArray();
 
     // A helper's bag or reserved GC exchange can reduce the shopping list.

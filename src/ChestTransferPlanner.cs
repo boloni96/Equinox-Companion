@@ -53,3 +53,70 @@ public static class ChestTransferPlanner
         (source.Item==move.Source.Item&&source.Hq==move.Source.Hq&&source.Quantity==move.Source.Quantity-move.Quantity||source.Item==0&&move.Source.Quantity==move.Quantity)&&
         destination.Item==move.Source.Item&&destination.Hq==move.Source.Hq&&destination.Quantity==move.Destination.Quantity+move.Quantity;
 }
+
+// The native command is sent once. Extend only the observation window, scoped
+// to the same move and storage owner/page. A stalled frame cannot restart it.
+internal sealed class ChestReceiptWatch
+{
+    private ChestMove? issued;
+    private ulong holder;
+    private DateTimeOffset firstDeadline;
+    private bool lateMatch;
+    internal int Rechecks { get; private set; }
+    internal DateTimeOffset Deadline=>firstDeadline.AddSeconds(4*Rechecks);
+
+    internal void Arm(ChestMove move,ulong ownerOrPage,DateTimeOffset until)
+    {
+        if(ownerOrPage==0 || move.Source.Item==0 || move.Quantity<=0 || move.Quantity>move.Source.Quantity ||
+            move.Source.Container==move.Destination.Container && move.Source.Slot==move.Destination.Slot ||
+            move.Destination.Item!=0 && (move.Source.Item!=move.Destination.Item || move.Source.Hq!=move.Destination.Hq))
+            throw new InvalidOperationException("Invalid storage transfer.");
+        issued=move;
+        holder=ownerOrPage;
+        firstDeadline=until;
+        Rechecks=0;
+        lateMatch=false;
+    }
+
+    // One normal confirmation suffices. After the original timeout, require
+    // two fresh matching reads, never evidence spliced across different ticks.
+    internal bool Recheck(ChestMove move,DateTimeOffset now)
+    {
+        if(!ReferenceEquals(move,issued))
+            throw new InvalidOperationException("The pending storage transfer changed.");
+        if(now<=Deadline)return false;
+        if(now>firstDeadline.AddSeconds(8))
+            throw new InvalidOperationException("Transfer still unconfirmed after rechecking both slots. Check storage before resuming. No move was repeated.");
+        Rechecks=now>firstDeadline.AddSeconds(4)?2:1;
+        lateMatch=false;
+        return true;
+    }
+
+    internal bool Confirmed(ChestMove move,ulong ownerOrPage,ChestStack source,ChestStack destination)
+    {
+        static bool At(ChestStack current,ChestStack expected)=>
+            current.Container==expected.Container && current.Slot==expected.Slot;
+        static bool Same(ChestStack current,ChestStack expected)=>
+            current.Item==expected.Item && current.Quantity==expected.Quantity &&
+            (current.Item==0 || current.Hq==expected.Hq);
+        bool After(ChestStack current,int quantity)=>
+            current.Quantity==quantity && (quantity==0 && current.Item==0 ||
+                current.Item==move.Source.Item && current.Hq==move.Source.Hq);
+
+        if(!ReferenceEquals(move,issued) || holder!=ownerOrPage ||
+            !At(source,move.Source) || !At(destination,move.Destination))
+            throw new InvalidOperationException("The storage owner or transfer slots changed.");
+        bool sent=After(source,move.Source.Quantity-move.Quantity);
+        bool received=After(destination,move.Destination.Quantity+move.Quantity);
+        if(!sent && !Same(source,move.Source) || !received && !Same(destination,move.Destination))
+            throw new InvalidOperationException("Storage contents conflict with the pending transfer. Check both slots.");
+        if(!sent || !received || !ChestTransferPlanner.Confirmed(move,source,destination))
+        {
+            lateMatch=false;
+            return false;
+        }
+        if(Rechecks==0 || lateMatch)return true;
+        lateMatch=true;
+        return false;
+    }
+}

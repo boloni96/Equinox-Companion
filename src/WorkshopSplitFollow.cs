@@ -5,6 +5,13 @@ public sealed partial class Plugin
     private void TrackSplitGather(SplitWorkshopRun run)
     {
         run.Gathering=run.Gathered=true;
+        if(splitGatherSession is {} session && run.Automatic)
+        {
+            session.Guard=new(run.Queue,run.World,run.Company);
+            session.Quality=workshopWithdrawQuality;
+            session.Reserve=workshopBatchReserve;
+            session.KeepOthers=config.KeepEnabledGatherLists;
+        }
         // The active list can outlive the game plugin and its in-memory session.
         // Persist a resume button only. Loading the queue never starts anything.
         try{RememberStoppedSplit(run,tracking:true);}

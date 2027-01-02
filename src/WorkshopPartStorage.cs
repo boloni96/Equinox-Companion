@@ -46,7 +46,7 @@ public sealed partial class Plugin
             ChestStack At(ChestStack[] all,ChestStack slot)=>all.Single(s=>s.Container==slot.Container && s.Slot==slot.Slot);
             var source=At(deposit?bags:slots,pending.Source);
             var destination=At(deposit?slots:bags,pending.Destination);
-            if(!ChestTransferPlanner.Confirmed(pending,source,destination))return false;
+            if(!j.Receipt.Confirmed(pending,holder,source,destination))return false;
             if(!destination.CanDeposit)throw new InvalidOperationException("Unexpected binding on the transferred part. Check your inventory.");
             j.Pending=null;j.Sample=null;j.Deadline=now.AddMinutes(2);
             work.Confirmed+=pending.Quantity;
@@ -88,7 +88,7 @@ public sealed partial class Plugin
             j.Queue.DepositInFlight=tradable.Where(s=>s.Item==move.Source.Item).Sum(s=>s.Quantity);
             SaveConfiguration();
         }
-        j.Pending=move;j.PendingUntil=now.AddSeconds(15);
+        j.TrackMove(move,holder,now);
         chestMove!(InventoryManager.Instance(),(InventoryType)move.Source.Container,(ushort)move.Source.Slot,
             (InventoryType)move.Destination.Container,(ushort)move.Destination.Slot,move.Quantity);
         return false;

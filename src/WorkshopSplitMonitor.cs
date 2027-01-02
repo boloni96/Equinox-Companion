@@ -157,7 +157,7 @@ public sealed partial class Plugin
             WorkshopInfoHover(inspect?"Shop for any batches without changing this run.":"Wait for travel or storage to settle.");
             ImGui.TableNextColumn();
             ImGui.BeginDisabled(!inspect);
-            if(ImGui.Button(run.AwaitingPurchases?"Recheck purchases":"Refresh stock",new Vector2(-1,0)))
+            if(ImGui.Button(run.AwaitingPurchases?"Recheck materials":"Refresh stock",new Vector2(-1,0)))
             {
                 RefreshSplitMonitor(run);
                 if(run.AwaitingPurchases)run.RecheckAt=default;
@@ -219,7 +219,7 @@ public sealed partial class Plugin
         if(run.AwaitingPurchases)
         {
             int left=(int)Math.Max(0,Math.Ceiling((run.RecheckAt-DateTimeOffset.UtcNow).TotalSeconds));
-            ImGui.TextWrapped($"Next stock check in {left}s · crafting resumes when requirements are covered.");
+            ImGui.TextWrapped($"Next stock check in {left}s · bags, recorded retainers and FC chest. No automatic market purchases.");
             DrawSplitShoppingRows(run);
             return;
         }
@@ -267,6 +267,8 @@ public sealed partial class Plugin
         var sample=ReadSplitLiveCounts();
         if(sample==null)
         {
+            if(splitGatherSession is {RecoveryStatus.Length:>0} recovering)
+                ImGui.TextWrapped(recovering.RecoveryStatus);
             string hint=workshopClock is {Kind:"GBR",Pause.Length:>0} clock?clock.Pause:
                 splitGatherSession?.StoppedAt!=default(DateTimeOffset)?"Verifying the final node":"Waiting for live GBR counts";
             ImGui.TextWrapped(hint+" · requested quantities");
@@ -373,7 +375,8 @@ public sealed partial class Plugin
         foreach(var line in plan.Lines)
         {
             int seals=VentureMaterialPolicy.UnitSeals(line.Item);
-            DrawItemLine(line.Item,$"{line.Name} · {line.Required:N0} required · {line.Buy:N0} to buy"+
+            DrawItemLine(line.Item,$"{line.Name} · {line.Required:N0} required"+
+                (line.Hq>0?$" ({line.Hq:N0} HQ)":"")+$" · {line.Buy:N0} to buy"+
                 (seals>0 && WorkshopSplitGcPolicy.Required(line)>0?" · GC":""));
             WorkshopInfoHover($"{line.WithBuffer-line.Required:N0} reserve · {line.Incoming:N0} incoming · {line.Hq:N0} HQ"+
                 (seals>0?$" · {seals:N0} seals each for NQ":" · source separately"));

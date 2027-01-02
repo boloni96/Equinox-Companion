@@ -129,6 +129,7 @@ public sealed partial class Plugin
     {
         if(organizePort?.Pause.RestorePending==true&&!organizeRunning)organizePort.Pause.Release(now);
         if(gatherStorageTrip is {Reopen:GatherStop.Entrust})return;
+        if(splitGatherStorage is {Receipt.Waiting:true,Port:{} pendingPort} && pendingPort==organizePort)return;
         if(!organizeRunning||now<organizeNext)return;organizeNext=now.AddMilliseconds(250);
         try{
             if(organizePort==null||!organizePort.ContextMatches||retainerGilRunning||chestRunning||retrievalRun.Running){StopOrganize("Stopped: character, bell or active task changed.");return;}
@@ -181,7 +182,7 @@ public sealed partial class Plugin
                     organizePending=move;var submitted=chestMove!(manager,(InventoryType)src.Container,(ushort)src.Slot,(InventoryType)dst.Container,(ushort)dst.Slot,move.Quantity);organizerSubmittedAt=now;organizerLastTransfer=organizerSubmission=new {retainer=organizeActiveRetainer,action.Withdraw,action.Internal,move,nativeResult=submitted,at=now};OrganizeStage(7);break;
                 case 7:
                     if(!RetrieverActive(organizeActiveRetainer)){StopOrganize("Stopped: selected retainer changed while a transfer was unconfirmed.");return;}
-                    if(organizePort.Read(organizeActiveRetainer)==null)break;
+                    if(!FleetBagsLoaded() || organizePort.Read(organizeActiveRetainer)==null)break;
                     if(!OrganizerConfirmed())break;
                     organizePort.MarkForSort(organizeActiveRetainer);
                     var done=organizeMoves[organizeMoveIndex];if(done.Internal){}else if(done.Withdraw)organizeCarry+=done.Move.Quantity;else{if(!organizeBagsOnly)organizeCarry-=done.Move.Quantity;organizeTransferred+=done.Move.Quantity;}
@@ -218,7 +219,10 @@ public sealed partial class Plugin
         var src=ReadChestContainer(move.Source.Container).First(s=>s.Slot==move.Source.Slot);
         var dst=ReadChestContainer(move.Destination.Container).First(s=>s.Slot==move.Destination.Slot);
         var now=DateTimeOffset.UtcNow;
-        var state=OrganizerTransferRecovery.Check(move,src,dst,now-organizerSubmittedAt);
+        var elapsed=now-organizerSubmittedAt;
+        var state=OrganizerTransferRecovery.CheckLive(move,src,dst,elapsed);
+        if(state==OrganizerTransferState.Waiting && elapsed>=TimeSpan.FromSeconds(8))
+            organizeStatus=$"Rechecking item {move.Source.Item} on both sides of the transfer";
         var confirmed=state==OrganizerTransferState.Confirmed;
         organizerLastTransfer=new {retainer=organizeActiveRetainer,submission=organizerSubmission,move,sourceNow=src,destinationNow=dst,confirmed,state=state.ToString(),recentIssues=organizerTransferIssues.ToArray(),at=now};
         if(state==OrganizerTransferState.Changed){
