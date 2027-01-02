@@ -86,6 +86,7 @@ public sealed partial class Plugin
         retrievalPort?.TransferSortMenuClosed(args.Addon.Address);
         if(!ReferenceEquals(organizePort,retrievalPort))organizePort?.TransferSortMenuClosed(args.Addon.Address);
         if(saddleDepositMenu?.Menu==args.Addon.Address)saddleDepositMenu=null;
+        if(args.AddonName=="Trade" && itemTradeWindow==args.Addon.Address)itemTradeWindow=0;
         if(args.AddonName=="Trade"||itemTradeMenuSelection?.Menu==args.Addon.Address)itemTradeMenuSelection=null;
         if (pendingTradeItemShortcut is {} request &&
             (args.AddonName == "Trade" || request.MenuClosed(args.Addon.Address)))

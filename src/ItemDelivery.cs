@@ -45,6 +45,8 @@ public sealed partial class Plugin
     private string deliverySelected="",deliverySource="",deliveryRecipient="",deliveryIntermediary="",deliveryPreferred="",deliveryMateria="",deliveryItemsText="",deliveryNotice="",deliveryAccount="",deliveryRun="",deliveryPairing="",deliveryTrip="",deliveryTrade="",deliveryResumeGarden="";
     private DateTimeOffset deliveryPoll,deliveryHeartbeat,deliveryIdentityCheck,deliveryActionDeadline,deliveryLastContact,deliveryTick;
     private readonly DeliveryReadyPoll deliveryReadyPoll=new();
+    private readonly DeliveryReadyPoll deliveryCapacityPoll=new(),deliveryReceiptPoll=new();
+    private readonly DeliveryReceiptWait deliveryReceiptWait=new();
     private bool deliverySwitchRequested,deliveryMustReconcile,deliveryOpenCreate,deliveryReturning;
     private string deliveryRevisionRefresh="";
     private (string Session,string Leg,int Attempt,string Reason,bool Retry)? deliveryReconcile;
@@ -201,11 +203,14 @@ public sealed partial class Plugin
             if(reply.Error.Length==0 && deliveryRun.Length>0 && !itemTrade.Running){
                 var previous=deliverySessions.FirstOrDefault(s=>s.Id==deliveryRun);
                 var updated=reply.Session??reply.Sessions?.FirstOrDefault(s=>s.Id==deliveryRun);
-                if(previous!=null && updated!=null && updated.Id==previous.Id && previous.Index==updated.Index &&
+                if(previous!=null && updated!=null && updated.Id==previous.Id && previous.Index!=updated.Index)
+                    deliveryTick=now;
+                else if(previous!=null && updated!=null && updated.Id==previous.Id && previous.Index==updated.Index &&
                    previous.Plan.Legs.ElementAtOrDefault(previous.Index) is {} before &&
                    updated.Plan.Legs.ElementAtOrDefault(updated.Index) is {} after &&
                    before.Id==after.Id && before.Attempt==after.Attempt &&
                    (after.Started && !before.Started || after.Armed.Count>before.Armed.Count ||
+                    after.Offered!=null && before.Offered==null || after.Receipts.Count>before.Receipts.Count ||
                     after.Checked && !before.Checked || after.StockChecked && !before.StockChecked))
                     deliveryTick=now;
             }
@@ -659,7 +664,7 @@ public sealed partial class Plugin
         if(!sending&&deliveryTrade!=trade&&!ItemTradePlan.CanReceiveManifest(leg.Items.Select(i=>new TradeItemAmount(i.ItemId,i.Hq,i.Quantity)).ToArray(),bags,id=>CrystalStorage.IsItem(id)?9999:OrganizerStackLimit(id)))throw new InvalidOperationException("Free enough inventory space for the complete delivery.");
         if(sending&&deliveryTrade!=trade){PrepareTradeItemShortcutLabels();if(tradeItemLabelsTask?.IsFaulted==true)throw new InvalidOperationException("Item trade actions could not be loaded.");if(tradeItemLabelsTask?.IsCompletedSuccessfully!=true)return;}
         if(!leg.Started){
-            if(sending && s.Plan.Collection==null && leg.Armed.Count==0){
+            if(sending && leg.Armed.Count==0){
                 deliveryPoll=deliveryReadyPoll.WhileWaiting(new(s.Id,trade),now,deliveryPoll);
                 deliveryNotice="In range · waiting for the receiver's bag check.";return;
             }
@@ -678,7 +683,13 @@ public sealed partial class Plugin
                 throw new InvalidOperationException(CollectionPolicy.SpacePause);
             throw new InvalidOperationException(itemTrade.Status);
         }
-        if(!leg.Receipts.ContainsKey(deliveryClientId))DeliveryPost(new{type="receipt",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,confirmed=true,counts=DeliveryCounts(s,leg)});
+        var receiptKey=new DeliveryTradeKey(s.Id,trade);
+        if(leg.Receipts.ContainsKey(deliveryClientId) || deliveryReceiptWait.Wait(receiptKey,sending,leg.Receipts.Count,now)){
+            deliveryPoll=deliveryReceiptPoll.WhileWaiting(receiptKey,now,deliveryPoll);
+            deliveryNotice="Trade complete · checking both bag receipts.";
+            return;
+        }
+        DeliveryPost(new{type="receipt",id=s.Id,revision=s.Revision,clientId=deliveryClientId,legId=leg.Id,confirmed=true,counts=DeliveryCounts(s,leg)});
     }
     private int GardenDeliveryReserve(uint item)
     {

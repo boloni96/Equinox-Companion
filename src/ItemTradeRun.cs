@@ -35,6 +35,19 @@ internal sealed class DeliveryReadyPoll
         return sooner;
     }
 }
+// Both copies of a completed handoff often arrive on the same Journal
+// revision. Let the receiver report first, but never depend on that order.
+internal sealed class DeliveryReceiptWait
+{
+    private DeliveryTradeKey? current;
+    private DateTimeOffset until;
+    internal bool Wait(DeliveryTradeKey key,bool sending,int receipts,DateTimeOffset now)
+    {
+        if(!sending || receipts!=0)return false;
+        if(current!=key){current=key;until=now.AddMilliseconds(1600);}
+        return now<until;
+    }
+}
 internal sealed class ItemTradeRun
 {
     internal ItemTradeStage Stage{get;private set;}
@@ -138,6 +151,19 @@ internal sealed class ItemTradeRun
     private ItemTradeAction Halt(string why){Stop(why);return ItemTradeAction.None;}
     private void Move(ItemTradeStage stage,DateTimeOffset now,string status){Stage=stage;stageAt=now;Status=status;}
     private bool DeltaMatches(TradeBagSlot[] bags,bool completed){var current=ItemTradePlan.BagCounts(bags);var expected=new Dictionary<TradeItemKey,int>(before);if(completed)foreach(var (key,qty) in ItemTradePlan.Counts(Offer))expected[key]=expected.GetValueOrDefault(key)+(Sending?-qty:qty);return expected.Keys.Union(current.Keys).All(k=>expected.GetValueOrDefault(k)==current.GetValueOrDefault(k));}
+    // NextItem has already advanced submitted. A missing menu must leave the
+    // entire earlier offer intact. A receipt must also include this exact slot.
+    internal bool MatchesPending(ItemTradeFrame frame,TradeBatchSlot slot,bool included)
+    {
+        var f=frame.Context;
+        return Sending && Stage==ItemTradeStage.Filling && submitted>0 && NextItem==slot &&
+            !confirmed && !completion && f.Ready && f.Character==Character && f.Wallet==wallet &&
+            f.PartnerNearby && f.PartnerEntity==Partner && f.TradePartner==Partner && f.TradeOpen &&
+            f.TradeReady && !f.SyncPending && !f.Confirmation && !f.OtherDialog && !f.CompletionObserved &&
+            !f.InventoryBusy && f.LocalState==3 && f.RemoteState==3 && f.LocalGil==0 && f.RemoteGil==0 &&
+            frame.Remote.Length==0 && frame.Bags.Contains(slot.Source) && DeltaMatches(frame.Bags,false) &&
+            ItemTradePlan.Same(frame.Local,ItemTradePlan.Amounts(batch.Take(included?submitted:submitted-1)));
+    }
     internal bool ResumeUnsent(ItemTradeFrame frame,DateTimeOffset now)
     {
         var context=frame.Context;

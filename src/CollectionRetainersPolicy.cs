@@ -36,3 +36,67 @@ internal static class CollectionRetainersPolicy
         return null;
     }
 }
+
+// Scoped to one bell visit. Recorded inventories may contain virtual positions.
+// They can choose a retainer to open, never the slots used for a transfer.
+internal sealed class CollectionEntrustRoute(Dictionary<ulong,ChestStack[]> recorded)
+{
+    private readonly HashSet<ulong> inspected=[];
+    private readonly Dictionary<(uint Item,bool Hq),ulong> lastHolder=[];
+
+    internal void Confirmed(ulong owner,ChestMove move)=>
+        lastHolder[(move.Source.Item,move.Source.Hq)]=owner;
+
+    internal (ulong Owner,ChestMove? Move) Next(ulong[] retainers,ChestStack[] bags,DeliveryItem[] requested,
+        RetainerAssignment[] assignments,Func<uint,uint> category,IReadOnlyList<RetrievalPreset> plans,
+        ulong active=0,ChestStack[]? live=null)
+    {
+        if(active!=0)
+        {
+            if(live==null || !retainers.Contains(active))
+                throw new InvalidOperationException("Missing live retainer inventory for collection.");
+            recorded[active]=live;
+            inspected.Add(active);
+        }
+        var inventory=retainers.Where(id=>id!=0).Distinct()
+            .ToDictionary(id=>id,id=>recorded.GetValueOrDefault(id)??Array.Empty<ChestStack>());
+        inventory[StorageRouting.Bags]=bags.Where(s=>s.CanDeposit && s.Item!=0 && s.Quantity>0 && s.Limit>0).ToArray();
+
+        StorageRoute Rule(bool hq)
+        {
+            var amounts=requested.Where(i=>i.Hq==hq && i.Quantity>0).ToDictionary(i=>i.ItemId,i=>i.Quantity);
+            return new(StorageRouting.Bags,StorageAutoRouting.AllRetainers,[],amounts.Keys.ToArray(),
+                Quality:hq?RetrievalQuality.HqOnly:RetrievalQuality.NqOnly,Amounts:amounts);
+        }
+        var rules=StorageAssignments.Apply([Rule(false),Rule(true)],assignments,inventory,category,plans);
+        var eligible=rules.SelectMany(r=>r.Destinations??[]).Where(id=>id!=0).Distinct().ToArray();
+        if(eligible.Length==0)return default;
+
+        // The planner normally carries the last holder through a split. Preserve
+        // that overflow preference across replans after a confirmed deposit.
+        for(int i=0;i<rules.Length;i++)
+        {
+            var rule=rules[i];
+            var key=(rule.Items.Single(),rule.Quality==RetrievalQuality.HqOnly);
+            if(lastHolder.TryGetValue(key,out var previous) && rule.Destinations is {} owners)
+                rules[i]=rule with{Destinations=owners.OrderByDescending(id=>id==previous).ToArray()};
+        }
+        var moves=StorageAutoRouting.Entrust(new("Collection",0,rules),inventory,_=>0).Moves;
+        // Later steps can depend on simulated inventory changes. Only consider
+        // actions whose source and destination still exist exactly as planned.
+        var ready=moves.Where(m=>inventory[StorageRouting.Bags].Contains(m.Move.Source) &&
+            inventory[m.Retainer].Contains(m.Move.Destination)).ToArray();
+        var best=ready.FirstOrDefault(m=>m.Retainer==active && m.Move.Destination.Quantity>0)
+            ??ready.FirstOrDefault(m=>m.Move.Destination.Quantity>0);
+        if(best==null)
+        {
+            // Check unrecorded homes for merges before opening a fresh stack.
+            var unknown=eligible.FirstOrDefault(id=>!recorded.ContainsKey(id));
+            if(unknown!=0)return (unknown,null);
+            best=ready.FirstOrDefault(m=>m.Retainer==active)??ready.FirstOrDefault();
+        }
+        // If all recorded homes look full, check each once against live stock.
+        if(best==null)return (eligible.FirstOrDefault(id=>!inspected.Contains(id)),null);
+        return (best.Retainer,best.Retainer==active?best.Move:null);
+    }
+}

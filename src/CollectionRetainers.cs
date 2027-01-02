@@ -26,6 +26,8 @@ public sealed partial class Plugin
         internal VentureBellResult Notice;
         internal RetrieverPort? Port;
         internal ulong[] Retainers=[];
+        internal CollectionEntrustRoute? Deposits;
+        internal ulong NextRetainer;
         internal ulong Active=>Retainers[Index];
         internal ChestMove? Pending,Crystal;
         internal void Go(CollectionBellStep step,DateTimeOffset at,string status,int seconds=60)
@@ -157,8 +159,13 @@ public sealed partial class Plugin
                 break;
             case CollectionBellStep.Close:
                 if(!port.Close(visit.Active))break;
-                if(visit.Full || ++visit.Index==visit.Retainers.Length)visit.Go(CollectionBellStep.Leave,now,"Leaving the bell");
-                else visit.Go(CollectionBellStep.Select,now,"Selecting the next retainer");
+                var next=visit.Entrust?Array.IndexOf(visit.Retainers,visit.NextRetainer):visit.Index+1;
+                if(visit.Full || next<0 || next>=visit.Retainers.Length)visit.Go(CollectionBellStep.Leave,now,"Leaving the bell");
+                else
+                {
+                    visit.Index=next;
+                    visit.Go(CollectionBellStep.Select,now,"Selecting the next retainer");
+                }
                 break;
         }
         status=visit.Status;
@@ -184,8 +191,16 @@ public sealed partial class Plugin
         if(visit.Entrust && live.Count>0)
         {
             var bags=CollectionTransferStock(false);
-            var homes=CollectionHomes(bags,select(bags),visit.Retainers);
+            var wanted=select(bags);
+            var homes=CollectionHomes(bags,wanted,visit.Retainers);
             visit.Retainers=visit.Retainers.Where(homes.ContainsKey).ToArray();
+            if(visit.Retainers.Length>0)
+            {
+                visit.Deposits=new(RecordedOrganizerInventories(visit.Retainers));
+                var first=CollectionDestination(visit,bags,wanted);
+                if(first.Owner==0)visit.Retainers=[];
+                else visit.Index=Array.IndexOf(visit.Retainers,first.Owner);
+            }
         }
         return true;
     }
@@ -193,6 +208,12 @@ public sealed partial class Plugin
     private Dictionary<ulong,HashSet<uint>> CollectionHomes(ChestStack[] bags,DeliveryItem[] requested,ulong[] retainers)=>
         CollectionRetainersPolicy.Homes(bags,requested,retainers,
             (config.RetainerAssignments.GetValueOrDefault(Player.ContentId)??[]).ToArray(),OrganizeCategory,config.RetrievalPresets);
+
+    private (ulong Owner,ChestMove? Move) CollectionDestination(CollectionBellVisit visit,ChestStack[] bags,
+        DeliveryItem[] wanted,ChestStack[]? live=null)=>
+        visit.Deposits!.Next(visit.Retainers,bags,wanted,
+            (config.RetainerAssignments.GetValueOrDefault(Player.ContentId)??[]).ToArray(),OrganizeCategory,
+            config.RetrievalPresets,live==null?0:visit.Active,live);
 
     private ChestStack[] CollectionTransferStock(bool retainer)
     {
@@ -206,8 +227,15 @@ public sealed partial class Plugin
         var source=CollectionTransferStock(!visit.Entrust);
         var wanted=select(source);
         var target=OrganizerInventory(visit.Entrust,false).Concat(OrganizerInventory(visit.Entrust,true)).ToArray();
-        HashSet<uint>? assigned=visit.Entrust?CollectionHomes(source,wanted,visit.Retainers).GetValueOrDefault(visit.Active)??[]:null;
-        var move=CollectionRetainersPolicy.Next(source,target,wanted,assigned,out var blocked);
+        bool blocked=false;
+        ChestMove? move;
+        if(visit.Entrust)
+        {
+            var next=CollectionDestination(visit,source,wanted,target);
+            visit.NextRetainer=next.Owner;
+            move=next.Move;
+        }
+        else move=CollectionRetainersPolicy.Next(source,target,wanted,null,out blocked);
         if(visit.Crystal!=null && visit.Crystal!=move)throw new InvalidOperationException("Crystal stock or selection changed.");
         if(move==null)
         {
@@ -246,6 +274,7 @@ public sealed partial class Plugin
         visit.Pending=null;
         visit.Confirmed++;
         visit.Port!.CollectionChanged();
+        visit.Deposits?.Confirmed(visit.Active,move);
         moved(new(move.Source.Item,move.Source.Hq,move.Quantity));
         retainerCaptureStability.ConfirmTransfer(visit.Owner,visit.Active);
         ReportStorageTransfer(visit.Entrust?"Entrusted":"Withdrew",move.Source.Item,move.Source.Hq,

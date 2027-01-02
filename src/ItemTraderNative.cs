@@ -15,6 +15,8 @@ public sealed partial class Plugin
     private DateTimeOffset itemTradeOfferAt;
     private bool itemTradeMenuSelected,itemTradeQuantitySent;
     private nint itemTradeMenu;
+    private nint itemTradeWindow;
+    private ItemOfferProgress itemOfferProgress=new();
     private TradeItemMenuSelection? itemTradeMenuSelection;
     private long itemTradeOfferedBefore;
     private DateTimeOffset itemTradeQuantityActionAt;
@@ -100,6 +102,7 @@ public sealed partial class Plugin
         if(current!=slot.Source||!current.Tradable||slot.Quantity<=0||slot.Quantity>current.Quantity)throw new InvalidOperationException("Selected bag slot changed.");
         itemTradeOfferedBefore=ReadItemTradeOffer(false).Where(x=>x.Key==slot.Source.Key).Sum(x=>(long)x.Quantity);
         itemTradePending=slot;itemTradeOfferAt=now;itemTradeQuantityActionAt=now;itemTradeQuantityTrace="";itemTradeMenuSelected=itemTradeQuantitySent=false;itemTradeMenu=0;itemTradeMenuSelection=null;
+        itemTradeWindow=(nint)trade;itemOfferProgress=new();itemTradePoll=now.AddMilliseconds(100);
         agent->OpenForItemSlot((InventoryType)slot.Source.Container,slot.Source.Slot,0,trade->Id);
     }
     private unsafe void CaptureItemTradeMenu(AddonArgs args)
@@ -121,29 +124,53 @@ public sealed partial class Plugin
             TraceGilTrade($"Item Trade menu setup: native={native}, displayed={index}, setupValues={count}");
             if(index<0)return;
             target=target with{Character=itemTrade.Character,Partner=itemTrade.Partner,TradeAddon=(nint)trade};
+            if(itemTradeWindow!=(nint)trade)return;
             itemTradeMenuSelection=new(args.Addon.Address,target,label,index,Environment.TickCount64);
+            itemOfferProgress.Captured();
         }catch(Exception e){TraceGilTrade("Item Trade menu capture: "+e.GetType().Name);}
+    }
+    // SellerAddon filters out visible addons while they are still loading.
+    // During an offer that is neither a missing menu nor a closed editor.
+    private static unsafe AtkUnitBase* VisibleItemOfferAddon(string name)
+    {
+        var addon=(AtkUnitBase*)GardenGui.GetAddonByName(name).Address;
+        return addon!=null && addon->IsVisible?addon:null;
     }
     private unsafe void TickItemOffer(ItemTradeFrame frame,DateTimeOffset now)
     {
         var slot=itemTradePending!;var f=frame.Context;
         if(!f.Ready||f.Character!=itemTrade.Character||!f.PartnerNearby||f.PartnerEntity!=itemTrade.Partner||!f.TradeOpen||f.TradePartner!=itemTrade.Partner||f.OtherDialog||f.LocalGil!=0||f.RemoteGil!=0||frame.Remote.Length>0||f.LocalState!=3)
             throw new InvalidOperationException("Trade changed while adding an item.");
-        if(now-itemTradeOfferAt>ItemOfferQuantityPolicy.OfferTimeout)
-            throw new InvalidOperationException($"Item {slot.Source.Item}: timed out waiting for quantity {slot.Quantity}. Trade cancelled before acceptance.");
-        if(!f.TradeReady||f.SyncPending)return;
+        if(itemTradeWindow==0 || f.Confirmation || f.CompletionObserved)
+            throw new InvalidOperationException("Trade closed or changed while adding an item.");
+        if(now-itemTradeOfferAt>ItemOfferQuantityPolicy.OfferTimeout){
+            TraceGilTrade($"Item {slot.Source.Item} timeout · ready {f.TradeReady} · sync {f.SyncPending} · menu {SellerAddon("ContextMenu")!=null} · reopened {itemOfferProgress.Reopened} · selected {itemTradeMenuSelected} · submitted {itemTradeQuantitySent}");
+            var waiting=itemTradeMenuSelected?$"quantity {slot.Quantity}":"the item menu";
+            throw new InvalidOperationException($"Item {slot.Source.Item}: timed out waiting for {waiting}. Trade cancelled before acceptance.");
+        }
+        if(!f.TradeReady||f.SyncPending){itemOfferProgress.Interrupt();return;}
+        var trade=SellerAddon("Trade");
+        if((nint)trade!=itemTradeWindow)throw new InvalidOperationException("Trade window replaced while adding an item.");
         var observed=frame.Local.Where(x=>x.Key==slot.Source.Key).Sum(x=>(long)x.Quantity);
-        var numeric=SellerAddon("InputNumeric");
+        var numeric=VisibleItemOfferAddon("InputNumeric");
+        var menu=VisibleItemOfferAddon("ContextMenu");
+        if(numeric!=null && !numeric->IsReady || menu!=null && !menu->IsReady){
+            itemOfferProgress.Interrupt();return;
+        }
+        if(!itemTradeMenuSelected && numeric!=null)throw new InvalidOperationException("Unexpected quantity dialog before Trade selection.");
         var quantityState=$"Item {slot.Source.Item}: requested {slot.Quantity}, offered {observed-itemTradeOfferedBefore}, bag stack {slot.Source.Quantity}, quantity dialog {numeric!=null}, submitted {itemTradeQuantitySent}";
         if(quantityState!=itemTradeQuantityTrace){
             itemTradeQuantityTrace=quantityState;
             TraceGilTrade($"{quantityState}, {(now-itemTradeQuantityActionAt).TotalMilliseconds:0} ms since last action");
         }
+        var stable=itemOfferProgress.StableReceipt(now,numeric==null && menu==null &&
+            (itemTradeQuantitySent || slot.Source.Quantity==1) && observed-itemTradeOfferedBefore==slot.Quantity &&
+            itemTrade.MatchesPending(frame,slot,true));
         var decision=ItemOfferQuantityPolicy.Decide(itemTradeOfferedBefore,observed,slot.Quantity,slot.Source.Quantity,
-            itemTradeMenuSelected,numeric!=null,itemTradeQuantitySent,(now-itemTradeQuantityActionAt).TotalMilliseconds);
+            itemTradeMenuSelected,numeric!=null,itemTradeQuantitySent,(now-itemTradeQuantityActionAt).TotalMilliseconds,stable);
         if(decision==ItemOfferQuantityDecision.Complete){
             var oldMenu=SellerAddon("ContextMenu");if(oldMenu!=null&&(nint)oldMenu==itemTradeMenu&&SellerAddon("InputNumeric")==null)oldMenu->Hide(false,true,0);
-            itemTradePending=null;return;
+            itemTradePending=null;itemTradePoll=now.AddMilliseconds(50);return;
         }
         if(decision==ItemOfferQuantityDecision.Reject)throw new InvalidOperationException($"Item {slot.Source.Item}: requested {slot.Quantity}, but the offer contains {observed-itemTradeOfferedBefore}. Trade cancelled before acceptance.");
         var agent=AgentInventoryContext.Instance();
@@ -152,8 +179,18 @@ public sealed partial class Plugin
             target.ItemId!=slot.Source.Item||target.Quantity!=slot.Source.Quantity||((target.Flags&1)!=0)!=slot.Source.Hq)
             throw new InvalidOperationException("Item menu no longer matches selected bag slot.");
         if(!itemTradeMenuSelected){
-            if(now-itemTradeOfferAt<TimeSpan.FromMilliseconds(100))return;
-            var menu=SellerAddon("ContextMenu");if(menu==null)return;
+            // Only retry opening a verified menu that vanished before any
+            // selection. Do not resubmit an action or add another batch slot.
+            if(itemOfferProgress.TryReopen(itemTradeOfferAt,now,menu==null,
+                menu==null && itemTrade.DeliveryOwned && !itemTradeQuantitySent &&
+                observed==itemTradeOfferedBefore && itemTrade.MatchesPending(frame,slot,false))){
+                itemTradeMenu=0;itemTradeMenuSelection=null;itemTradeQuantityActionAt=now;
+                TraceGilTrade($"Item {slot.Source.Item} menu closed before selection · reopening same slot once");
+                agent->OpenForItemSlot((InventoryType)slot.Source.Container,slot.Source.Slot,0,trade->Id);
+                itemTradePoll=now.AddMilliseconds(100);
+                return;
+            }
+            if(menu==null || now-itemTradeQuantityActionAt<TimeSpan.FromMilliseconds(100))return;
             if(itemTradeMenu==0)itemTradeMenu=(nint)menu;if((nint)menu!=itemTradeMenu)throw new InvalidOperationException("Item menu replaced.");
             var labels=tradeItemLabelsTask?.IsCompletedSuccessfully==true?tradeItemLabelsTask.Result:null;
             if(labels==null)return;
@@ -162,11 +199,14 @@ public sealed partial class Plugin
             target=target with{Character=itemTrade.Character,Partner=itemTrade.Partner,TradeAddon=(nint)SellerAddon("Trade")};
             var selection=itemTradeMenuSelection;
             if(!menu->IsReady||selection==null||!selection.Matches((nint)menu,target,label,Environment.TickCount64)){
-                if(now-itemTradeOfferAt<TimeSpan.FromMilliseconds(2500))return;
+                if(now-itemTradeQuantityActionAt<TimeSpan.FromMilliseconds(2500))return;
                 TraceGilTrade(TradeItemMenuDiagnostic());
                 throw new InvalidOperationException("Could not verify Trade menu setup for the selected item. See Details.");
             }
+            if(itemOfferProgress.Reopened && !itemTrade.MatchesPending(frame,slot,false))
+                throw new InvalidOperationException("Trade changed after reopening the item menu.");
             itemTradeMenuSelected=true;itemTradeQuantityActionAt=now;itemTradeMenuSelection=null;
+            itemOfferProgress.Dispatched();
             ((AddonContextMenu*)menu)->OnMenuSelected(selection.Index,0);return;
         }
         if(decision==ItemOfferQuantityDecision.EnterQuantity){
@@ -186,7 +226,8 @@ public sealed partial class Plugin
     private unsafe void UpdateItemTrader(DateTimeOffset now)
     {
         if(!itemTrade.Running||now<itemTradePoll)return;
-        itemTradePoll=now.AddMilliseconds(itemTrade.Sending && itemTrade.Stage is (ItemTradeStage.Between or ItemTradeStage.Waiting) ? 100 : 150);
+        itemTradePoll=now.AddMilliseconds(itemTradePending!=null ? 75 :
+            itemTrade.Sending && itemTrade.Stage is (ItemTradeStage.Between or ItemTradeStage.Waiting) ? 100 : 150);
         try{
             if(!itemTrade.CanContinue(config.EnableGilTrader,gilTraderWindow.IsOpen||minimizedLaunchers.Contains("Gil Trader"),
                 new(deliveryRun,deliveryTrade))){

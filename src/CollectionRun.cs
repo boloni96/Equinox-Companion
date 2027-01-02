@@ -136,6 +136,7 @@ public sealed partial class Plugin
         if(sending==(leg.Offered!=null)){
             deliveryNotice=sending?"Waiting for carrier capacity.":"Waiting for the donor to check bags and storage.";
             if(!sending)TravelWhilePreparing(s,leg,now);
+            else deliveryPoll=deliveryCapacityPoll.WhileWaiting(new(s.Id,leg.Id+":"+leg.Attempt),now,deliveryPoll);
             return;
         }
         // No stock means no trade, no trip and no need to make carrier space.

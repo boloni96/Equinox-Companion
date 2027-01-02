@@ -79,7 +79,8 @@ public sealed partial class Plugin
         }
         var correctName = inv != null && inv->TradePartnerNameString == gilPartnerName;
         var inventoryBusy = false;
-        if (!open && inv != null)
+        // A lost item menu can be retried inside an open trade. Read live operations there too.
+        if (inv != null)
             foreach (var operation in inv->PendingOperations)
                 if (!operation.IsEmpty) { inventoryBusy = true; break; }
         return new(Player.IsLoaded ? Player.ContentId : 0, ready, nearby, partner?.EntityId ?? 0, inv == null ? 0 : inv->GetGil(),

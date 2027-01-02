@@ -90,7 +90,9 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Bags checked. Waiting for " + other + " to resume.");
         else
         {
-            if (review)
+            if (loggedIn && leg.Started && leg.Reconciliation?.ContainsKey(deliveryClientId)==true)
+                ImGui.TextWrapped("Bags checked. Waiting for "+other+" to reconcile. Keep your bags unchanged.");
+            else if (review)
                 ImGui.TextWrapped("Items may have moved. Reconcile bags on both clients before resuming.");
             else
                 ImGui.TextWrapped($"Resume here and on {other}’s client. Both inventories are checked before trading.");
