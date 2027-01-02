@@ -149,6 +149,28 @@ public sealed partial class Plugin
             if (fleetTour is {} tour && tour.Switching == run.Target.Id) tour.Deadline = now.AddMinutes(6);
             if (ventureRun is { Stage: VStage.Switch } ventures && ventures.Target.Id == run.Target.Id)
                 ventures.Deadline = now.AddMinutes(6);
+            // Renew only the task that requested this switch. A queue or a
+            // recognized network recovery never restarts an expired task.
+            if (houseEntryRun is { Phase: HouseEntryPhase.Login } houses && run.Network.OwnsAdventure(houses) &&
+                houses.Pairing == run.Pairing && houses.Queue.TryPeek(out var house) &&
+                house.Character.Id == run.Target.Id && now < houses.Deadline)
+                houses.Deadline = now.AddMinutes(6);
+            if (retainerAdventure is { Step: RetainerStep.Switch } retainers && run.Network.OwnsAdventure(retainers) &&
+                retainers.Pairing == run.Pairing && retainers.Stops.TryPeek(out var stop) &&
+                stop.Character == run.Target.Id && now < retainers.Deadline)
+                retainers.Deadline = now.AddMinutes(6);
+            if (gardenAdventureSwitchSent && gardenConnectionKey == run.Pairing && gardenTendRoute != null &&
+                gardenTendRoute.TryPeek(out var work) && run.Network.OwnsAdventure(work) &&
+                work.Character == run.Target.Id && now < gardenTendDeadline)
+                gardenTendDeadline = now.AddMinutes(10);
+            if (run.DeliveryOwner.Length > 0 && !deliveryReturning && !deliveryMustReconcile && now < deliveryActionDeadline &&
+                deliverySessions.FirstOrDefault(s => s.Id == deliveryRun) is { Stopped: false, Paused: false } session &&
+                session.Status is ("ready" or "trading") && session.Members.TryGetValue(deliveryClientId, out var member) &&
+                member.AccountKey == deliveryAccount && session.Plan.Legs.ElementAtOrDefault(session.Index) is {} leg &&
+                LoginNetworkRecovery.OwnsDeliverySwitch(run.DeliveryOwner, deliveryRun, run.Pairing, deliveryPairing,
+                    deliverySwitchRequested, run.Target.Id, member.AccountKey == leg.FromAccount ? leg.From :
+                        member.AccountKey == leg.ToAccount ? leg.To : null))
+                deliveryActionDeadline = now.AddMinutes(15);
         }
         return true;
     }

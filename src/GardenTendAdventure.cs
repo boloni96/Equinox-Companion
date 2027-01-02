@@ -139,13 +139,6 @@ public sealed partial class Plugin
             .OrderByDescending(c=>c.Id==gardenAdventureMain).ThenByDescending(c=>c.Id==assigned).FirstOrDefault();
         return substitute?.Id??assigned;
     }
-    private string GardenAdventureTender(SharedGardenPlan plan,string assigned,SharedCharacter[] characters,AdventureTaskRule rule)
-    {
-        EnsureBidWorlds();
-        int Region(string world)=>bidWorlds!.FirstOrDefault(w=>string.Equals(w.Name,world,StringComparison.OrdinalIgnoreCase)).Region;
-        var candidates=characters.Where(c=>gardenAdventureCharacters.Contains(c.Id)).Select(c=>new GardenTender(c.Id,Region(c.Id==CurrentSharedCharacter()?.Id?WorldName(Player.HomeWorld.RowId):c.World))).ToArray();
-        return GardenAdventureJobs.Tender(gardenAdventureMain,assigned,Region(plan.World),candidates,GardenAdventureJobs.NeedsAssignedWork(rule,gardenAdventurePlant,gardenAdventureHarvest));
-    }
     private bool GardenInspectionDue(SharedGardenPlan plan,AdventureTaskRule rule,DateTimeOffset now)
     {
         gardenAdventureInspected.TryGetValue(plan.HouseId+":"+plan.Batch,out var at);
@@ -190,14 +183,37 @@ public sealed partial class Plugin
                 var tasks=CurrentGardenWork(board).ToArray();
                 if(tasks.Length==0){StopTendAdventure("Adventure complete · all requested work confirmed.");return;}
                 var blocked=new List<string>(gardenDeferredPlanting.Values);
+                EnsureBidWorlds();
+                var currentId=CurrentSharedCharacter()?.Id;
+                int Region(string? world)=>bidWorlds!.FirstOrDefault(w=>string.Equals(w.Name,world,StringComparison.OrdinalIgnoreCase)).Region;
+                int Home(SharedCharacter c)=>Region(c.Id==currentId?WorldName(Player.HomeWorld.RowId):c.World);
+                var restrictions=new Dictionary<string,string?>();
+                string? Restriction(SharedCharacter c){
+                    if(!restrictions.TryGetValue(c.Id,out var reason))restrictions[c.Id]=reason=LoginRestriction(c);
+                    return reason;
+                }
+                // Resolve availability once per route. A blocked preferred visitor
+                // must not hide a reachable visitor on the same verified login.
+                GardenTender[]? visitors=null;
+                string Visitor(string assignedId,SharedGardenPlan plan,AdventureTaskRule taskRule){
+                    visitors??=chars.Where(c=>gardenAdventureCharacters.Contains(c.Id))
+                        .Select(c=>new GardenTender(c.Id,Home(c)){LoginBlocked=Restriction(c)!=null}).ToArray();
+                    return GardenAdventureJobs.Tender(gardenAdventureMain,assignedId,Region(plan.World),visitors,
+                        GardenAdventureJobs.NeedsAssignedWork(taskRule,gardenAdventurePlant,gardenAdventureHarvest));
+                }
+                var destinations=new Dictionary<(string House,int Batch),SharedGardenPlan>();
                 foreach(var task in tasks){
                     var rule=task.Rule!;var cid=AdventurePolicy.TaskCharacterId(task,chars);if(rule.Batch is <1 or >3||rule.HouseId.Length==0)continue;
                     var source=GardenPlanSources().FirstOrDefault(p=>p.HouseId==rule.HouseId&&p.Batch==rule.Batch);if(source==null){blocked.Add(rule.HouseId+" · Batch "+rule.Batch+": batch is missing from the shared garden data");continue;}
                     if(WorldRestriction(source.World) is {} unavailable){blocked.Add(unavailable);continue;}
+                    if(!GardenAdventureJobs.ValidPlot(source.District,source.Ward,source.Plot)){
+                        blocked.Add(source.HouseName+" · Check the saved district, ward and plot before resuming.");continue;
+                    }
+                    destinations[(rule.HouseId,rule.Batch)]=source;
                     var live=EffectiveGardenPlan(source);
                     cid=GardenOperator(live,cid,chars);
                     if(GardenInspectionDue(live,rule,now)){
-                        var inspector=GardenAdventureTender(live,cid,chars,rule);
+                        var inspector=Visitor(cid,live,rule);
                         if(inspector.Length==0){blocked.Add("Inspection needs a reachable character on this login for "+live.World);continue;}
                         if(!gardenTendRoute.Any(w=>w.House==rule.HouseId&&w.Batch==rule.Batch))
                             gardenTendRoute.Enqueue(new(task.Id,inspector,rule.HouseId,rule.Batch,rule,InspectOnly:true));
@@ -211,7 +227,7 @@ public sealed partial class Plugin
                     }
                     // Route dependencies gate planting, not care of crops already in this selected batch.
                     if(GardenAdventureJobs.AllowsTending(rule)&&gardenAdventureTend&&live.Beds.Any(b=>GardenCarePolicy.Eligible(live,b,GardenCareAction.Tend,now))){
-                        var tender=GardenAdventureTender(live,cid,chars,rule);
+                        var tender=Visitor(cid,live,rule);
                         if(tender.Length==0){blocked.Add("Tending needs an available character on this login for "+live.World);continue;}
                         if(!gardenTendRoute.Any(w=>w.House==rule.HouseId&&w.Batch==rule.Batch))
                             gardenTendRoute.Enqueue(new(task.Id,tender,rule.HouseId,rule.Batch,rule,TendOnly:true));
@@ -228,7 +244,16 @@ public sealed partial class Plugin
                         gardenTendRoute.Enqueue(new(task.Id,cid,rule.HouseId,rule.Batch,rule));
                     else blocked.Add(GardenAdventureJobs.NoActionReason(live,rule,gardenAdventurePlant,gardenAdventureHarvest,gardenAdventureTend,now));
                 }
-                gardenTendRoute=new Queue<GardenAdventureWork>(gardenTendRoute.Where(work=>{var ch=chars.FirstOrDefault(c=>c.Id==work.Character);if(ch!=null && LoginRestriction(ch) is {} reason){blocked.Add(reason);return false;}return true;}));
+                gardenTendRoute=new Queue<GardenAdventureWork>(gardenTendRoute.Where(work=>{
+                    var ch=chars.FirstOrDefault(c=>c.Id==work.Character);
+                    var target=destinations[(work.House,work.Batch)];
+                    if(ch==null){blocked.Add(target.HouseName+" · Gardener missing from the current roster.");return false;}
+                    if(Restriction(ch) is {} reason){blocked.Add(reason);return false;}
+                    if(GardenAdventureJobs.AssignedReachable(Home(ch),Region(target.World)))return true;
+                    blocked.Add(target.HouseName+" · "+ch.Name+" cannot reach "+target.World+" from their home region.");
+                    return false;
+                }));
+                gardenAdventureBlockedReasons=blocked.Distinct().ToArray();
                 if(gardenTendRoute.Count==0){
                     var assigned=tasks.Where(t=>gardenAdventureCharacters.Contains(AdventurePolicy.TaskCharacterId(t,chars))).ToArray();
                     var reasons=blocked.Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct().ToArray();
@@ -259,7 +284,7 @@ public sealed partial class Plugin
                 if(Player.ContentId!=gardenTendOwner)throw new InvalidOperationException("An unexpected character logged in.");
                 if(!gardenAdventureSwitch)throw new InvalidOperationException("Switch to the assigned gardener first.");
                 var target=config.SharedRoster!.People.SelectMany(p=>p.Characters).Single(c=>c.Id==work.Character);
-                if(!StartAssignedCharacterSwitch(target,allowLinkedAccounts:true))throw new InvalidOperationException(characterTravelStatus);
+                if(!StartAssignedCharacterSwitch(target,allowLinkedAccounts:true,adventureOwner:gardenTendRoute.Peek()))throw new InvalidOperationException(characterTravelStatus);
                 if(characterSwitchTarget?.Id!=target.Id)throw new InvalidOperationException(characterTravelStatus);
                 gardenAdventureSwitchSent=true;gardenTendStatus="Switching to "+target.Name;return;
             }

@@ -204,8 +204,12 @@ internal sealed class ItemTradeRun
             }else if(now-stageAt>TimeSpan.FromSeconds(12))return Halt("Stopped: item transfer was not confirmed. Check your bags.");
             return ItemTradeAction.None;
         }
-        if(Stage==ItemTradeStage.Opening && f.TradeOpen)openingSeen=true;
-        if(DeliveryOwned && Stage==ItemTradeStage.Opening && openingSeen && !f.TradeOpen)
+        // The receiver has no outbound request. Remember its first visible
+        // window too, even if the native trade arrays aren't readable yet.
+        var opening=Stage==ItemTradeStage.Opening ||
+            (DeliveryOwned && !Sending && Stage is (ItemTradeStage.Waiting or ItemTradeStage.Between));
+        if(opening && f.TradeOpen)openingSeen=true;
+        if(DeliveryOwned && opening && openingSeen && !f.TradeOpen)
             return Halt("Stopped: trade closed while opening.");
         var canApproach=DeliveryOwned && !f.TradeOpen && (Stage is ItemTradeStage.Waiting or ItemTradeStage.Between ||
             Stage==ItemTradeStage.Opening && !openingSeen && rangeRejected);
@@ -217,6 +221,17 @@ internal sealed class ItemTradeRun
         if(f.TradeOpen&&(f.TradePartner!=Partner||f.LocalGil!=0||f.RemoteGil!=0))return Halt("Stopped: wrong partner or gil added to an items-only trade.");
         if(f.TradeOpen&&(f.LocalState is <1 or >6||f.RemoteState is <1 or >6))return Halt("Stopped: unknown trade state.");
         if(f.TradeOpen&&(Sending?frame.Remote:frame.Local).Length>0)return Halt("Stopped: items were added on the wrong side.");
+        // An empty window can appear before both sides reach the editable
+        // state required by the item menu. Wait on this same request with
+        // the original deadline. Never retry or replay an item submission.
+        if(DeliveryOwned && opening && f.TradeOpen && frame.Local.Length==0 && frame.Remote.Length==0){
+            if(f.Confirmation || f.CompletionObserved || f.LocalState>3 || f.RemoteState>3)
+                return Halt("Stopped: unexpected lock or confirmation before the first item.");
+            if(f.LocalState<3 || f.RemoteState<3 || f.InventoryBusy){
+                Status="Waiting for both players and inventory to be ready…";
+                return ItemTradeAction.None;
+            }
+        }
         if(Stage==ItemTradeStage.Between){
             if(now<requestAfter){
                 // Observe positions while the previous trade clears. No movement

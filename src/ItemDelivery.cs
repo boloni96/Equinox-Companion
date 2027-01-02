@@ -403,7 +403,8 @@ public sealed partial class Plugin
     {
         int slot=CurrentLoginServiceAccount();
         if(slot!=roundServiceSlot || slot<0 || fingerprint.Length==0)return false;
-        if(PendingRejection(s,leg) is {Returned:{ } returned} rejection){
+        if(rejectedDeliveryWorld is {Returned:{ } returned} rejection && rejection.Session==s.Id &&
+           rejection.Leg==s.Index && rejection.Id==leg.Id && rejection.Attempt==leg.Attempt){
             // Consume only the login proof. Keep the blocked World for both clients to negotiate.
             rejectedDeliveryWorld=rejection with {Returned=null};
             if(fingerprint!=roundObservedFingerprint && s.Status=="ready" && !s.Paused && !deliveryMustReconcile &&
@@ -546,6 +547,7 @@ public sealed partial class Plugin
             deliverySwitchRequested=true;return;
         }
         deliverySwitchRequested=false;
+        if(s.Plan.Round && !leg.Started && deliveryTrade.Length==0 && !itemTrade.Running)RetireOldRejection(s,leg);
         var trip=s.Id+":"+s.Index;var trade=trip+":"+leg.Attempt;
         if(sending && tradeItemLabelsTask==null)PrepareTradeItemShortcutLabels();
         if(deliveryTrade.Length>0&&deliveryTrade!=trade){deliveryTrade="";deliveryTrip="";deliveryActionDeadline=now.AddMinutes(15);}

@@ -348,3 +348,34 @@ internal sealed class VentureRouteRecovery(uint quest,int sequence,int step,uint
         return true;
     }
 }
+
+// Automatic retainer adventures can change estates only before requesting
+// a list. Existing bell sessions and seller actions own their own receipts.
+internal enum MissingBellAction { Wait, TryPrivate, Skip }
+internal sealed class MissingEstateBell
+{
+    private DateTimeOffset? first;
+    private DateTimeOffset last;
+    private bool house;
+
+    internal void Reset() => first = null;
+
+    internal MissingBellAction Observe(bool privateHouse, bool idle, bool beforeInteraction,
+        ulong startBell, DateTimeOffset now)
+    {
+        if (!idle || !beforeInteraction || startBell != 0)
+        {
+            Reset();
+            return MissingBellAction.Wait;
+        }
+        if (first == null || privateHouse != house || now < last || now - last > TimeSpan.FromSeconds(2))
+        {
+            first = now;
+            house = privateHouse;
+        }
+        last = now;
+        if (now - first.Value < TimeSpan.FromSeconds(15)) return MissingBellAction.Wait;
+        Reset();
+        return privateHouse ? MissingBellAction.Skip : MissingBellAction.TryPrivate;
+    }
+}

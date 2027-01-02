@@ -15,6 +15,7 @@ public sealed partial class Plugin
         public RetainerStep Step;
         public bool BellPause, Walking, WorkshopUnavailable, PrivateFallback;
         public DateTimeOffset MissingPlotSince;
+        public readonly MissingEstateBell MissingBell = new();
         public int SkippedHousing;
         public bool UsePrivate => Private || PrivateFallback;
         public DateTimeOffset Next, Deadline;
@@ -155,7 +156,7 @@ public sealed partial class Plugin
                     var target=config.SharedRoster!.People.SelectMany(p=>p.Characters).First(c=>c.Id==stop.Character);
                     if (!HasRecentWorldStatus(now)){retainerAdventureStatus="Waiting for World status";return;}
                     if (LoginRestriction(target) is {} blocked){PrintEquinox("Skipping "+target.Name+" · "+blocked);Advance();return;}
-                    if (!StartAssignedCharacterSwitch(target,allowLinkedAccounts:true)) throw new InvalidOperationException(characterTravelStatus);
+                    if (!StartAssignedCharacterSwitch(target,allowLinkedAccounts:true,adventureOwner:run)) throw new InvalidOperationException(characterTravelStatus);
                     run.Step=RetainerStep.Switch;run.Deadline=now.AddMinutes(6);retainerAdventureStatus="Switching to "+target.Name;return;
                 }
                 if (!(SellerAddon("RetainerList")!=null && AtDestination()) && WorkflowWait(now) is {} startWait)
@@ -207,7 +208,7 @@ public sealed partial class Plugin
             {
                 var pause=sellerAutoRetainerPause.Check(now);
                 if (pause.Error.Length>0) throw new InvalidOperationException(pause.Error);
-                if (!pause.Ready) { retainerAdventureStatus=pause.Status; return; }
+                if (!pause.Ready) { run.MissingBell.Reset(); retainerAdventureStatus=pause.Status; return; }
                 if (SellerAddon("RetainerList")!=null)
                 {
                     if (ReadSellerRetainers().Length==0) { retainerAdventureStatus="Bell opened · waiting for the game to load your retainers…"; return; }
@@ -217,15 +218,41 @@ public sealed partial class Plugin
                     run.BellPause=false;run.Step=RetainerStep.Seller;retainerAdventureStatus="Seller · "+current.Name;return;
                 }
                 if (run.Step==RetainerStep.List) return;
-                if (WorkflowWait(now) is {} bellWait) { retainerAdventureStatus=bellWait;return; }
-                var self=Objects.LocalPlayer;if(self==null)return;
+                if (WorkflowWait(now) is {} bellWait) { run.MissingBell.Reset();retainerAdventureStatus=bellWait;return; }
+                var self=Objects.LocalPlayer;if(self==null){run.MissingBell.Reset();return;}
                 var bell = FindBell(self.Position);
                 if (bell == null)
                 {
+                    if (run.Walking)
+                    {
+                        StopIndependentWalk("The summoning bell disappeared.");
+                        run.Walking=false;
+                        run.MissingBell.Reset();
+                        return;
+                    }
+                    var idle=run.BellPause && !independentMoving && !AtSummoningBell && !StorageOperationsPending() &&
+                        !VisibleFollowAddon("RetainerList") && !WorkflowTravelActive() && !sellerRun.Running &&
+                        assignedLogin==null && current.Id==stop.Character;
+                    var missing=run.MissingBell.Observe(run.UsePrivate,idle,run.Step==RetainerStep.Bell,run.StartBell,now);
+                    if (missing!=MissingBellAction.Wait)
+                    {
+                        ReleaseSellerLocks();
+                        run.BellPause=false;
+                        if (missing==MissingBellAction.TryPrivate)
+                        {
+                            TryPrivate("No summoning bell in the FC workshop");
+                            return;
+                        }
+                        run.SkippedHousing++;
+                        PrintEquinox("Skipping "+current.Name+" · no summoning bell found inside the private house.");
+                        Advance();
+                        return;
+                    }
                     retainerAdventureStatus = run.UsePrivate ? "Looking for a placed Summoning Bell inside your private house…"
                         : "Looking for the Summoning Bell inside the FC workshop…";
                     return;
                 }
+                run.MissingBell.Reset();
                 var distance = Vector3.Distance(self.Position, bell.Position);
                 if (distance > 4)
                 {
@@ -274,6 +301,7 @@ public sealed partial class Plugin
                 plot.WorldId==Player.HomeWorld.RowId;
             void TryPrivate(string reason)
             {
+                run.MissingBell.Reset();
                 run.PrivateFallback=true;
                 run.MissingPlotSince=default;
                 run.Step=RetainerStep.Character;
@@ -292,12 +320,13 @@ public sealed partial class Plugin
             }
             void Advance()
             {
+                run.MissingBell.Reset();
                 run.StartBell=0;
                 run.WorkshopUnavailable=run.PrivateFallback=false;
                 run.MissingPlotSince=default;
                 run.Stops.Dequeue();
                 if (run.Stops.Count==0) { retainerAdventure=null;retainerAdventureStatus=run.SkippedHousing>0
-                    ? $"Retainer route finished · {run.SkippedHousing} skipped for missing housing."
+                    ? $"Retainer route finished · {run.SkippedHousing} skipped for missing housing or bells."
                     : "Retainer route finished. Journal confirmation follows the recorded checks.";return; }
                 run.Step=RetainerStep.Character;run.Deadline=now.AddMinutes(2);
             }

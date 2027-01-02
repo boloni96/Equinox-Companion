@@ -23,8 +23,14 @@ internal sealed record DeliveryDetour(string LegId,int Attempt,string[] Blocked,
         Vector3.DistanceSquared(self,target)<=16*16 && MathF.Abs(self.Y-target.Y)<1.2f;
 
     internal static bool Rejected(NativeTravelStage stage,bool selecting,bool committed,string text)=>
-        !committed && (stage==NativeTravelStage.WorldConfirm || stage==NativeTravelStage.WorldList && selecting) &&
-        text.Trim().Equals("This World is experiencing congestion. Character movement is limited at this time.",StringComparison.OrdinalIgnoreCase);
+        NativeTravelPolicy.VisitRefused(stage,selecting,committed,text);
+
+    internal static bool StillBlocked(string rejected,string? agreed,bool current,string? donorWorld) =>
+        agreed!=null ? agreed==rejected : !current || string.IsNullOrEmpty(donorWorld) || donorWorld==rejected;
+
+    internal static bool MayChangeVenue(bool ready,bool verified,bool paused,bool started,int armed,int baselines,
+        int receipts,bool busy) =>
+        ready && verified && !paused && !started && armed==0 && baselines==0 && receipts==0 && !busy;
 
     internal static string? PublicStop(uint id,string name)=>id switch{
         2=>"Gridania", 8=>"Limsa Lominsa", 9=>"Ul’dah",

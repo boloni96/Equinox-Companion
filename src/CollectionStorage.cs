@@ -32,6 +32,7 @@ public sealed partial class Plugin
         internal readonly ChestSnapshotGate Gate = new();
         internal readonly CollectionSaddlebagAccess Saddlebag = new();
         internal readonly Dictionary<uint, CollectionChestAccess> ChestTabs = [];
+        internal readonly CollectionChestArrival Arrival = new();
         internal DateTimeOffset ChestRequested;
         internal int ChestRequests;
         internal ulong Company;
@@ -189,6 +190,33 @@ public sealed partial class Plugin
         return button != null && button->IsEnabled;
     }
 
+    private void ObserveMissingCollectionChest(CollectionScan scan, CollectionChestObstacle issue, DateTimeOffset now)
+    {
+        // Never skip a transfer, an open chest, a moving character or a loading area.
+        bool idle = scan.Pending == null && !chestRunning && !StorageOperationsPending() &&
+            Objects.LocalPlayer != null && !independentMoving && !workshopWalking &&
+            !VisibleFollowAddon("FreeCompanyChest") && !WorkflowTravelActive() &&
+            (issue != CollectionChestObstacle.NoMembership || !WorkflowTransitionBusy(now));
+        if (!scan.Arrival.Unavailable(issue, idle, now)) return;
+        string reason = issue switch
+        {
+            CollectionChestObstacle.NoMembership => "no live FC membership",
+            CollectionChestObstacle.NoRoute => "no reachable FC chest or workshop route",
+            _ => "FC chest interaction unavailable"
+        };
+        SkipCollectionChest(scan, reason, now);
+    }
+
+    private static void SkipCollectionChest(CollectionScan scan, string reason, DateTimeOffset now)
+    {
+        if (CollectionChestArrival.SkipPages(scan.Pages, p => p.Type) == 0) return;
+        scan.Deadline = now.AddMinutes(5);
+        scan.Gate.Reset();
+        scan.Arrival.Reset();
+        scan.Skipped.Add(reason);
+        scan.Status = "Skipped FC chest · " + reason + " · continuing collection";
+    }
+
     private unsafe bool ReadyCollectionChest(CollectionScan scan, CollectionPage page, DateTimeOffset now,
         out ChestStack[] slots)
     {
@@ -199,6 +227,7 @@ public sealed partial class Plugin
             scan.ChestTabs.Clear();
             scan.Gate.Reset();
             scan.Status = "Waiting for the donor's live FC membership";
+            ObserveMissingCollectionChest(scan, CollectionChestObstacle.NoMembership, now);
             return false;
         }
         if (fc->Id != scan.Company)
@@ -209,16 +238,18 @@ public sealed partial class Plugin
             scan.ChestTabs.Clear();
             scan.Gate.Reset();
             scan.Status = "Opening the donor's FC chest";
-            if (Objects.LocalPlayer is not {} player || WorkflowTransitionBusy(now)) return false;
+            if (Objects.LocalPlayer is not {} player || WorkflowTransitionBusy(now))
+            {
+                scan.Arrival.Reset();
+                return false;
+            }
             if (scan.ChestRequests >= 2)
             {
                 if (now - scan.ChestRequested < TimeSpan.FromSeconds(10)) return false;
                 // The game accepted two interactions but never opened a chest.
                 // No move was submitted. Leave other selected storage in the queue.
-                while (scan.Pages.TryPeek(out var denied) && denied.Source == CollectionStorageSource.FcChest)
-                    scan.Advance(now);
-                scan.Skipped.Add("FC chest did not open");
-                scan.Status = "FC chest unavailable · continuing collection";
+                if (!VisibleFollowAddon("FreeCompanyChest"))
+                    SkipCollectionChest(scan, "FC chest did not open", now);
                 return false;
             }
             var chest = FindWorkshopChest(player.Position);
@@ -226,19 +257,31 @@ public sealed partial class Plugin
             if (chest != null && (workshop || TargetWithinInteractionRange(chest)))
             {
                 scan.Walking = workshop;
-                if ((!workshop || ApproachWorkshopTarget(chest, 4, now)) && HousingInteract(chest))
+                if (workshop && !ApproachWorkshopTarget(chest, 4, now))
                 {
+                    scan.Arrival.Reset();
+                    return false;
+                }
+                if (HousingInteract(chest))
+                {
+                    scan.Arrival.Reset();
                     scan.Walking = false;
                     scan.ChestRequests++;
                     scan.ChestRequested = now;
                     scan.Next = now.AddSeconds(3);
                 }
+                else ObserveMissingCollectionChest(scan, CollectionChestObstacle.FailedInteraction, now);
             }
-            else if (!workshop && AddressOf(EstateDestinationHouse(2)) is { Apartment: false } plot &&
-                     plot.WorldId == scan.World)
+            else if (!workshop && !scan.TravelAttempted &&
+                     AddressOf(EstateDestinationHouse(2)) is { Apartment: false } plot && plot.WorldId == scan.World)
+            {
+                scan.Arrival.Reset();
                 StartCollectionJourney(scan, 2, 3, "inside the FC workshop", now);
+            }
+            else ObserveMissingCollectionChest(scan, CollectionChestObstacle.NoRoute, now);
             return false;
         }
+        scan.Arrival.Reset();
         scan.ChestRequests = 0;
         scan.Status = "Checking " + page.Label;
         if (!ReadyCompanyChestControls(out var company, out _, out _))
@@ -555,6 +598,7 @@ public sealed partial class Plugin
             if (transaction.IsEmpty) continue;
             scan.ChestTabs.Clear();
             scan.Gate.Reset();
+            scan.Arrival.Reset();
             return false;
         }
 

@@ -3,6 +3,20 @@ public enum NativeTravelStage { Gateway, AetheryteMenu, WorldList, WorldConfirm,
 public enum LoginTravelRoute { Unavailable, LoginThenWorld, ReturnHome, TransferDc }
 public static class NativeTravelPolicy
 {
+    // An explicit pre-queue refusal is distinct from a slow accepted transfer.
+    internal static bool VisitRefused(NativeTravelStage stage,bool selecting,bool committed,string text)=>
+        !committed && (stage==NativeTravelStage.WorldConfirm || stage==NativeTravelStage.WorldList && selecting) &&
+        text.Trim().Equals("This World is experiencing congestion. Character movement is limited at this time.",StringComparison.OrdinalIgnoreCase);
+
+    internal static bool VisitingAnotherWorld(uint home,uint target)=>home!=0 && target!=0 && home!=target;
+
+    internal static bool RetryFixedVisit(string owner,bool refused,bool retried,bool committed,
+        uint source,uint current,ulong expected,ulong actor,int service,int active,bool returningHome=false)=>
+        (owner is ("shopping" or "house-entries" or "gc-requests" or "workshop-resume" or "event" or
+            "housing" or "estate" or "delivery" or "bring" or "follow") || owner=="delivery-round" && returningHome) &&
+        refused && !retried && !committed && source!=0 && source==current && expected!=0 && expected==actor &&
+        service is >=0 and <=15 && service==active;
+
     public static LoginTravelRoute FromCharacterList(uint source,uint home,uint destination,uint sourceDc,uint homeDc,uint destinationDc,bool noLogin,uint sourceRegion=0,uint homeRegion=0,uint destinationRegion=0){
         if(source==0||home==0||destination==0||source==destination||sourceDc==0||homeDc==0||destinationDc==0)return LoginTravelRoute.Unavailable;
         if(sourceRegion!=0&&destinationRegion!=0&&UsesWorldVisit(sourceDc,destinationDc,sourceRegion,destinationRegion))

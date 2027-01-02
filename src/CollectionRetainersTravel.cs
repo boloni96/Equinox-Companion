@@ -56,6 +56,25 @@ public sealed partial class Plugin
                     visit.Go(CollectionBellStep.Estate,now,"Looking for a summoning bell "+dest.Label,600);
                     return;
                 }
+                if(!visit.Entrust)
+                {
+                    var unlocked=AethernetUnlocked(26);
+                    if(unlocked==null){visit.Status="Waiting for the donor's Shaded Bower unlock data";return;}
+                    if(unlocked==false)
+                    {
+                        var idle=!StorageOperationsPending() && !independentMoving && !WorkflowTravelActive() &&
+                            assignedLogin==null && !VisibleFollowAddon("Trade") && !VisibleFollowAddon("SelectYesno");
+                        if(!idle){visit.Status="Waiting for the donor to finish the previous action";return;}
+                        if(CollectionRetainersPolicy.SkipLockedPublicBell(visit.Entrust,visit.Location,unlocked,
+                            idle,visit.Bell,visit.Confirmed,visit.Pending!=null || visit.Crystal!=null || visit.Port!=null))
+                        {
+                            visit.SkippedPublicBell=true;
+                            visit.Go(CollectionBellStep.Leave,now,"Shaded Bower locked · skipping donor retainers");
+                            return;
+                        }
+                        throw new InvalidOperationException("Donor bell state changed. Check the retainer visit before continuing.");
+                    }
+                }
                 if(!RequestUnlockedAethernet(26,out var reason))throw new InvalidOperationException(reason);
                 visit.Travel=nativeAethernetTrip;
                 visit.Go(CollectionBellStep.Market,now,"Travelling to the public bell in Old Gridania",300);

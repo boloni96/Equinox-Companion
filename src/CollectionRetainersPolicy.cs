@@ -2,6 +2,12 @@ namespace EquinoxCompanion;
 
 internal static class CollectionRetainersPolicy
 {
+    // A donor can give its bags or try the next storage source. Main still
+    // needs actual room, so a blocked deposit must retain its normal pause.
+    internal static bool SkipLockedPublicBell(bool entrust,int estatesChecked,bool? unlocked,
+        bool idle,ulong bell,int confirmed,bool hasOperation) =>
+        !entrust && estatesChecked==2 && unlocked==false && idle && bell==0 && confirmed==0 && !hasOperation;
+
     internal static ulong[] Withdrawals(IReadOnlyDictionary<ulong,int> live,Func<ChestStack[],DeliveryItem[]> select,
         Func<ulong[],Dictionary<ulong,ChestStack[]>> recorded)
     {

@@ -18,7 +18,7 @@ public sealed partial class Plugin
         internal DateTimeOffset Started=now,Next,Deadline=now.AddMinutes(2),Submitted;
         internal string Status="Checking summoning bell access";
         internal int Location,Waypoint,Index,Confirmed;
-        internal bool Walking,Full,SkippedEmpty;
+        internal bool Walking,Full,SkippedEmpty,SkippedPublicBell;
         internal object? Travel;
         internal uint Territory;
         internal ulong Bell;
@@ -113,7 +113,8 @@ public sealed partial class Plugin
             if(!entrust && visit.Retainers.Length==0)
             {
                 if(visit.Notice==VentureBellResult.Unknown)
-                    status=visit.SkippedEmpty?"All available retainers empty for this plan":"No available retainers";
+                    status=visit.SkippedPublicBell?"Retainers skipped · no estate bell and Shaded Bower shard locked":
+                        visit.SkippedEmpty?"All available retainers empty for this plan":"No available retainers";
                 status+=" · continuing collection";
                 Log.Information("Item collection: {Status}",status);
             }

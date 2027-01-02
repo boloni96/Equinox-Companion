@@ -1,5 +1,8 @@
 namespace EquinoxCompanion;
-public sealed record GardenTender(string Id,int Region);
+public sealed record GardenTender(string Id,int Region)
+{
+    public bool LoginBlocked { get; init; }
+}
 public static class GardenAdventureJobs
 {
     public static bool FullBatchHarvest(SharedGardenPlan plan, AdventureTaskRule rule, bool enabled, DateTimeOffset now)
@@ -72,6 +75,12 @@ public static class GardenAdventureJobs
             .SelectMany(g=>g.GroupBy(character).OrderBy(c=>c.Key==currentCharacter?0:1).SelectMany(c=>c)).ToArray();
     public static bool ReuseArrival(string visitedHouse,ulong visitedCharacter,string nextHouse,ulong currentCharacter,bool exactOutdoorPlot,bool bedInReach=false)=>
         exactOutdoorPlot && currentCharacter != 0 && (bedInReach || visitedHouse.Length>0 && visitedHouse==nextHouse && visitedCharacter==currentCharacter);
+    // Use the same address and travel checks as GO SEE before committing to
+    // a gardener switch. A failed preflight leaves every batch outstanding.
+    public static bool ValidPlot(string? district,int ward,int plot)=>
+        !string.IsNullOrWhiteSpace(district)&&NativeHousingPolicy.District(district)!=null&&NativeHousingPolicy.Address(ward,plot);
+    public static bool AssignedReachable(int home,int destination)=>
+        home>0&&destination>0&&NativeTravelPolicy.RegionReachable((uint)home,(uint)destination);
     // Candidates are already restricted to the starting person and verified login.
     // Region is the character's home region: visitors can return home from Materia.
     public static bool Reachable(int homeRegion,int destination)=>homeRegion is >=1 and <=4&&
@@ -79,7 +88,7 @@ public static class GardenAdventureJobs
     public static string Tender(string main,string assigned,int destination,IEnumerable<GardenTender> candidates,bool preferAssigned=false)
     {
         if(destination is <1 or >4)return "";
-        var reachable=candidates.Where(c=>Reachable(c.Region,destination)).ToArray();
+        var reachable=candidates.Where(c=>!c.LoginBlocked&&Reachable(c.Region,destination)).ToArray();
         if(preferAssigned&&reachable.FirstOrDefault(c=>c.Id==assigned) is {} gardener)return gardener.Id;
         return reachable.FirstOrDefault(c=>c.Id==main)?.Id??reachable.FirstOrDefault(c=>c.Id==assigned)?.Id??reachable.FirstOrDefault()?.Id??"";
     }

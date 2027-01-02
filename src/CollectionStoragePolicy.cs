@@ -36,6 +36,42 @@ internal sealed class CollectionSaddlebagAccess
     }
 }
 
+internal enum CollectionChestObstacle { None, NoMembership, NoRoute, FailedInteraction }
+
+// Only before opening the chest. A load, a change in the observed problem,
+// or a long gap without a fresh idle observation starts a new grace period.
+internal sealed class CollectionChestArrival
+{
+    private CollectionChestObstacle obstacle;
+    private DateTimeOffset since, last;
+
+    internal void Reset() => obstacle = CollectionChestObstacle.None;
+
+    internal bool Unavailable(CollectionChestObstacle issue, bool idle, DateTimeOffset now)
+    {
+        if (!idle || issue == CollectionChestObstacle.None)
+        {
+            Reset();
+            return false;
+        }
+        if (issue != obstacle || now < last || now - last > TimeSpan.FromSeconds(4))
+        {
+            obstacle = issue;
+            since = now;
+        }
+        last = now;
+        return now - since >= TimeSpan.FromSeconds(15);
+    }
+
+    internal static int SkipPages<T>(Queue<T> pages, Func<T, uint> type)
+    {
+        var before = pages.Count;
+        while (pages.TryPeek(out var page) && CollectionStoragePolicy.Source(type(page)) == CollectionStorageSource.FcChest)
+            pages.Dequeue();
+        return before - pages.Count;
+    }
+}
+
 internal enum CollectionTabAction { Wait, Select, SkipDenied, SkipUnavailable }
 
 // Only a verified, idle chest can establish permissions. A different tab or

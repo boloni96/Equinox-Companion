@@ -17,6 +17,15 @@ internal sealed class LoginNetworkRecovery
     private LoginSurface previous;
     private DateTimeOffset first, last;
 
+    // A new route can visit the same character. Never transfer a pending
+    // switch or its queue allowance to an equal-looking replacement route.
+    internal object? AdventureOwner { get; init; }
+    internal bool OwnsAdventure(object? owner) => owner != null && ReferenceEquals(AdventureOwner, owner);
+    internal static bool OwnsDeliverySwitch(string requested, string active, string loginPairing,
+        string activePairing, bool switching, string target, string? assigned) =>
+        switching && requested.Length > 0 && requested == active && loginPairing.Length > 0 &&
+        loginPairing == activePairing && target.Length > 0 && target == assigned;
+
     private static string Compact(string text) =>
         string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 

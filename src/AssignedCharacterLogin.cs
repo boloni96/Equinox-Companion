@@ -51,9 +51,10 @@ public sealed partial class Plugin
         var key=SquareEnixLoginState.TargetAccountKey(config.SharedRoster,target,to.PersonId,to.AccountId);
         return RecordedCharacterServiceSlot(target);
     }
-    private unsafe bool StartAssignedCharacterSwitch(SharedCharacter target,bool allowLinkedAccounts=false)
+    private unsafe bool StartAssignedCharacterSwitch(SharedCharacter target,bool allowLinkedAccounts=false,object? adventureOwner=null)
     {
-        if(assignedLogin!=null)return assignedLogin.Target.Id==target.Id;
+        if(assignedLogin!=null)return assignedLogin.Target.Id==target.Id &&
+            ReferenceEquals(assignedLogin.Network.AdventureOwner,adventureOwner);
         if(LoginRestriction(target) is {} blocked){characterTravelStatus=blocked;return false;}
         var current=CurrentSharedCharacter();var index=GardenServiceAccount(target);
         if(current==null||index is <0 or >15||(!allowLinkedAccounts&&current.AccountId!=target.AccountId)||!DeliveryCharacters().Any(x=>x.Character.Id==target.Id&&x.Person.Id==CharacterSwitchScope(current.Id).PersonId)){characterTravelStatus="Verify this client's current service account before automatic switching.";return false;}
@@ -62,7 +63,7 @@ public sealed partial class Plugin
             var ui=UIModule.Instance();if(ui==null)throw new InvalidOperationException("Game menu unavailable.");
             var now=DateTimeOffset.UtcNow;
             assignedLogin=new(target,Player.ContentId,index,config.PairingKey,LastLoginWorld(target),now.AddMinutes(5))
-                {LogoutGate=new(),VerifiedWorldStatus=availability?.IsFresh(now)==true?availability:null};
+                {LogoutGate=new(),Network=new(){AdventureOwner=adventureOwner},VerifiedWorldStatus=availability?.IsFresh(now)==true?availability:null};
 
             assignedVisitingReturnFromDc=0;assignedDcSent=assignedServiceSent=assignedLoginSent=assignedLoginConfirmed=assignedLogoutConfirmed=assignedAccountReturnSent=false;assignedLoginNext=default;loginWorldChecked.Clear();loginWorldNext=default;loginWorldPending=loginWorldSample=0;assignedLoginError="";
             characterSwitchFrom=Player.ContentId;characterSwitchTarget=target;characterSwitchUntil=assignedLogin.Deadline;

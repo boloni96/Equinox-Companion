@@ -66,6 +66,23 @@ public sealed partial class Plugin
         return leg.Estate?"estate":"market";
     }
 
+    private bool UnavailableCollectionVenue(DeliverySession s,DeliveryLeg route,string world,DateTimeOffset now,string reason)
+    {
+        // Only a checked, idle handoff can change its meeting. Never renegotiate
+        // after a trade is armed or during another journey or inventory action.
+        if(string.IsNullOrWhiteSpace(world) || !DeliveryDetour.MayChangeVenue(s.Status=="ready",route.Checked,
+           s.Paused || deliveryMustReconcile,route.Started,route.Armed.Count,route.Baseline.Count,route.Receipts.Count,
+           deliveryTrade.Length!=0 || itemTrade.Running || TraderRunning || VisibleFollowAddon("Trade")))
+            throw new InvalidOperationException(reason);
+        if(WorkflowTravelActive() || LifestreamBusy() || WorkflowTransitionBusy(now) || StorageOperationsPending()){
+            deliveryNotice="Waiting for the current action before checking another meeting point.";
+            return true;
+        }
+        collectionMarketTrip=false;collectionTeleportAt=default;
+        RetryMeeting(s,route,world,now,reason+" · checking shared meeting points");
+        return true;
+    }
+
     // 'route' is the walking direction (carrier -> donor), not the direction
     // of the items. Normal delivery's estate navigation handles estate stops.
     private bool CollectionRendezvous(DeliverySession s,DeliveryLeg route,SharedCharacter donor,bool visitor,DateTimeOffset now)
@@ -89,8 +106,8 @@ public sealed partial class Plugin
         if(route.Venue=="estate")return false;
         if(route.Venue=="market" && Client.TerritoryType!=133 ||
            route.Venue=="current" && visitor && location?.Zone==133 && Client.TerritoryType!=133){
-            if(collectionMarketTrip)throw new InvalidOperationException("Old Gridania arrival was not confirmed. "+nativeAethernetStatus);
-            if(!RequestUnlockedAethernet(26,out var reason))throw new InvalidOperationException(reason);
+            if(collectionMarketTrip)return UnavailableCollectionVenue(s,route,destination,now,"Old Gridania arrival was not confirmed. "+nativeAethernetStatus);
+            if(!RequestUnlockedAethernet(26,out var reason))return UnavailableCollectionVenue(s,route,destination,now,reason);
             collectionMarketTrip=true;
             deliveryNotice="Travelling to the Shaded Bower in Old Gridania.";
             return true;
@@ -105,10 +122,10 @@ public sealed partial class Plugin
         }
         if(Client.TerritoryType!=location.Zone){
             if(collectionTeleportAt!=default){
-                if(now-collectionTeleportAt>TimeSpan.FromMinutes(2))throw new InvalidOperationException("Collection teleport was not confirmed.");
+                if(now-collectionTeleportAt>TimeSpan.FromMinutes(2))return UnavailableCollectionVenue(s,route,destination,now,"Collection teleport was not confirmed");
                 return true;
             }
-            if(!CollectionTeleport(location.Zone,true))throw new InvalidOperationException("Cannot reach the donor's current zone. Meet in person to continue.");
+            if(!CollectionTeleport(location.Zone,true))return UnavailableCollectionVenue(s,route,destination,now,"Cannot teleport to the donor’s current zone");
             collectionTeleportAt=now;deliveryNotice="Travelling to "+donor.Name+"’s location.";return true;
         }
         var target=new Vector3(location.X,location.Y,location.Z);

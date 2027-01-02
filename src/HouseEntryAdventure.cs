@@ -288,7 +288,7 @@ public sealed partial class Plugin
             { StopHouseEntries("Another journey started."); return; }
             if (target.Id != current.Id)
             {
-                if (!StartAssignedCharacterSwitch(target, allowLinkedAccounts: true))
+                if (!StartAssignedCharacterSwitch(target, allowLinkedAccounts: true, adventureOwner: run))
                 { FinishHouseStop(run, now, characterTravelStatus); return; }
                 run.Phase = HouseEntryPhase.Login;
                 run.Deadline = now.AddMinutes(6);

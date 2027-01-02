@@ -18,7 +18,7 @@ public sealed partial class Plugin
         public DateTimeOffset Deadline=>Started.AddMinutes(30);
         public WorldAvailability? VerifiedWorldStatus;
         public DeliveryCarrierRoute? CarrierRoute;
-        public bool VisitRejected,SelectingVisit;
+        public bool VisitRejected,SelectingVisit,VisitRetried,VisitRetryPending;
         public NativeTravelStage Stage;public DateTimeOffset Next,StageAt;
         public bool NoLogin,Arrived;
         public WorkflowLogoutGate LogoutGate=new();
@@ -155,16 +155,52 @@ public sealed partial class Plugin
     private unsafe void UpdateNativeSameDc(NativeWorldTrip trip,DateTimeOffset now)
     {
         if(Conditions[ConditionFlag.InCombat])throw new InvalidOperationException("Combat interrupted world travel.");
+        if(trip.VisitRetryPending){
+            if(!Player.IsLoaded || !NativeTravelPolicy.RetryFixedVisit(trip.Owner,trip.VisitRejected,trip.VisitRetried,
+                trip.TransferCommitted,trip.Source,Player.CurrentWorld.RowId,trip.Character,Player.ContentId,
+                trip.Service,CurrentLoginServiceAccount(),trip.Home==trip.Leg)){
+                StopNativeWorldTravel("World Visit retry cancelled because the character, account or World changed.");
+                return;
+            }
+            if(SellerAddon("SelectYesno")!=null || SellerAddon("WorldTravelSelect")!=null ||
+               Conditions[ConditionFlag.Casting] || Conditions[ConditionFlag.BoundByDuty] || Conditions[ConditionFlag.LoggingOut] ||
+               HelperInCutscene() || LifestreamBusy() || TraderRunning || StorageOperationsPending() ||
+               VisibleFollowAddon("Trade") || assignedLogin!=null || independentUserPaused){
+                nativeTravelStatus="Waiting for the current interaction before retrying World Visit.";
+                return;
+            }
+            trip.VisitRetried=true;
+            trip.VisitRetryPending=trip.VisitRejected=false;
+            trip.ApproachAttempt=0;trip.ApproachGoal=null;
+            SetNativeTravelStage(trip,NativeTravelStage.Gateway,"Retrying World Visit to "+WorldName(trip.Leg));
+            return;
+        }
         if(trip.VisitRejected && !trip.TransferCommitted && trip.Stage==NativeTravelStage.WorldConfirm){
             if(SellerAddon("SelectYesno")!=null){
                 nativeTravelStatus="World Visit rejected · check the open confirmation.";
                 return;
             }
             if(!Player.IsLoaded || Player.CurrentWorld.RowId!=trip.Source)return;
-            RejectDeliveryWorld(trip,now);
             var listWindow=SellerAddon("WorldTravelSelect");
             if(listWindow!=null)listWindow->Close(true);
-            StopNativeWorldTravel(WorldName(trip.Leg)+" is congested · checking a shared meeting point.");
+            // A visitor refusal belongs to this route. It never makes the
+            // character's own home unavailable for storage, housing or login.
+            bool visiting=NativeTravelPolicy.VisitingAnotherWorld(trip.Home,trip.Leg);
+            var refusal=visiting?WorldName(trip.Leg)+" is congested":"Return to "+WorldName(trip.Leg)+" was declined";
+            if(trip.Owner=="delivery-round" && visiting){
+                RejectDeliveryWorld(trip,now);
+                StopNativeWorldTravel(refusal+" · checking a shared meeting point.");
+                return;
+            }
+            if(NativeTravelPolicy.RetryFixedVisit(trip.Owner,trip.VisitRejected,trip.VisitRetried,trip.TransferCommitted,
+                trip.Source,Player.CurrentWorld.RowId,trip.Character,Player.ContentId,trip.Service,CurrentLoginServiceAccount(),trip.Home==trip.Leg)){
+                trip.VisitRetryPending=true;
+                trip.Next=now.AddSeconds(15);
+                nativeTravelStatus=refusal+" · retrying the same destination in 15 seconds.";
+                workflowRecovery.Record(now,"World travel",nativeTravelStatus);
+                return;
+            }
+            StopNativeWorldTravel(refusal+" · World Visit was refused before the queue.");
             return;
         }
         if(trip.Stage is NativeTravelStage.Gateway or NativeTravelStage.WorldList or NativeTravelStage.WorldConfirm)
@@ -237,7 +273,7 @@ public sealed partial class Plugin
             bool selected;
             try{selected=TrySelectWorldVisitWorld(menu,WorldName(trip.Leg)??"",trip.Leg);}
             finally{trip.SelectingVisit=false;}
-            if(selected){
+            if(selected || trip.VisitRejected){
                 SetNativeTravelStage(trip,NativeTravelStage.WorldConfirm,"Confirming destination "+WorldName(trip.Leg));return;
             }
             trip.VisitRejected=false;

@@ -116,7 +116,23 @@ public sealed partial class Plugin
         var pending=rejectedDeliveryWorld;
         if(pending==null || pending.Session!=s.Id || pending.Leg!=s.Index || pending.Id!=leg.Id ||
            pending.Attempt!=leg.Attempt || s.Detour?.Blocked?.Contains(pending.World)==true)return null;
-        return pending;
+        // A current-location donor may finish moving between the refusal and
+        // the heartbeat. Journal accepts a refusal only for its active target.
+        bool current=s.Plan.Collection!=null && leg.Venue=="current";
+        var origin=current?s.Members.Values.FirstOrDefault(m=>m.CharacterId==leg.From &&
+            m.ContentId==leg.FromContentId)?.Location?.World:null;
+        return DeliveryDetour.StillBlocked(pending.World,s.Detour?.World,current,origin)?pending:null;
+    }
+
+    // Keep status and timer reads side-effect free. Retire an obsolete target
+    // only in the verified handoff tick, after consuming any home login proof.
+    private void RetireOldRejection(DeliverySession s,DeliveryLeg leg)
+    {
+        if(rejectedDeliveryWorld==null || PendingRejection(s,leg)!=null)return;
+        rejectedDeliveryWorld=null;
+        deliveryDetourOffer=null;
+        deliveryPublicTeleport=null;
+        collectionMarketTrip=false;collectionTeleportAt=default;
     }
 
     // Only build this on an actual rejection or a request from the other
@@ -139,7 +155,7 @@ public sealed partial class Plugin
                 stops[stop]=e.AetheryteId;
         }
         foreach(var blocked in deliveryUnavailableStops)
-            if(blocked.Value>now && stops.Count>1)stops.Remove(blocked.Key);
+            if(blocked.Value>now)stops.Remove(blocked.Key);
         EnsureBidWorlds();
         var carrier=DeliveryCharacter(s.Plan.Collection==null?leg.From:leg.To);
         var basis=bidWorlds!.FirstOrDefault(w=>w.Name==carrier?.World);
@@ -178,6 +194,7 @@ public sealed partial class Plugin
         var route=s.Detour;
         if(rejectedDeliveryWorld is {} prior && route?.Blocked.Contains(prior.World)==true)rejectedDeliveryWorld=null;
         var pending=PendingRejection(s,leg);
+        if(pending==null && route==null)return false;
         // A changed World Visit restriction cannot prevent a local meeting
         // after both clients have already reached the selected fallback World.
         if(pending==null && partner!=null && route is {Exhausted:false} &&
