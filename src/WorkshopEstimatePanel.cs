@@ -289,7 +289,7 @@ public sealed partial class Plugin
         if(view?.All is {} all)
         {
             name="Load";
-            extra="All "+WorkshopTimeText(all.ActiveSeconds,view.Total);
+            extra=all.ActiveSeconds==null?"Group · learning":"Group "+WorkshopTimeText(all.ActiveSeconds,view.Total);
         }
         if(clock.Kind=="GBR" && workshopCoverage is {} coverage){
             tip+=$"\nMatching stock · bags {coverage.Bags:N0} · retainers {coverage.Retainers:N0}"+

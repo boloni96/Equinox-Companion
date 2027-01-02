@@ -244,9 +244,9 @@ public sealed partial class Plugin
                 {
                     ImGui.TextWrapped(estimate.Units+" · "+estimate.Time);
                     WorkshopInfoHover(estimate.Detail);
-                    if(ReadWorkshopTime() is {All:not null} view)
+                    if(ReadWorkshopTime() is {All:not null} timing)
                     {
-                        ImGui.TextWrapped(WorkshopGroupLine(view));
+                        ImGui.TextWrapped(WorkshopGroupLine(timing));
                         WorkshopInfoHover(estimate.Detail);
                     }
                     else if(run.Preparing && cycle.LaterCrafts==null)
