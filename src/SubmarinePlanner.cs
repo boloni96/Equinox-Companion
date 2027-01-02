@@ -1,4 +1,5 @@
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Colors;
 using Lumina.Excel.Sheets;
 using SearchBuilds=EquinoxCompanion.SubmarineBuildSearch;
 

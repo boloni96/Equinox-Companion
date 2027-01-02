@@ -302,7 +302,8 @@ public sealed partial class Plugin
                 int count=forecast.Count(r=>r.FirstRewards.Length!=0);
                 int limited=forecast.Count(r=>r.LootWarning.Length>0);
                 rewardForecastText=rates.Length==0?"":"Estimated · "+RewardRateText(rates);
-                if(limited>0)rewardForecastText+=(rewardForecastText.Length>0?" · ":"")+$"{limited} need more Surveillance";
+                if(limited>0)rewardForecastText+=(rewardForecastText.Length>0?" · ":"")+
+                    (limited==1?"1 sub needs":$"{limited} subs need")+" more Surveillance";
                 else if(count>0)rewardForecastText+=" · "+count+(count==1?" sub":" subs");
                 rewardForecastCache=forecast;
             }

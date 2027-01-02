@@ -92,6 +92,8 @@ internal static class FleetSector1100Tests
         var open=new HashSet<byte>{47};
         var first=V.NextDiscovery(saved,74,open.Contains,Info,id=>id==47);
         Check(first is {Stop:47,Child:49,Target:55,NeedRank:67},"start with P to discover R for Jade C");
+        Check(V.NextDiscovery(saved,74,open.Contains,Info,_=>true)==first,
+            "a return without a new discovery retries P, even after a fresh planning pass");
         Check(V.NextDiscovery(saved,66,open.Contains,Info,_=>true) is {Stop:47,Child:49,Target:55,NeedRank:67},
             "level for the next child before discovery");
         Check(V.NextDiscovery(saved,74,open.Contains,Info,_=>false)==null,"parent is out of range");
@@ -136,6 +138,8 @@ internal static class FleetSector1100Tests
             "preview credits only the real first unlock trip");
         Check(start.Discoveries==4 && start.Other>0,"simulated discovery advances through both Jade branches and resumes");
         Check(Forecast(145,[47],saved).First?.Discovery is {Stop:47},"capped subs can still unlock a plan");
+        Check(Forecast(66,[47],saved).First is {Goal:0,Discovery.NeedRank:67,Label:"Level up"},
+            "level toward an inaccessible child using known sectors");
         Check(Forecast(74,[47,49,53,54],saved).First?.Discovery is {Stop:53,Child:55},"last missing sector");
         var resumed=Forecast(74,[47,49,53,54,55],saved);
         Check(resumed.First is {Discovery:null} && resumed.First.Points.SequenceEqual(saved) &&
