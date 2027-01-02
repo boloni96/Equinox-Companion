@@ -13,9 +13,15 @@ public sealed partial class Plugin
     private int shoppingSeenRevision;
     private DateTimeOffset shoppingNextCheck, shoppingRetryAt;
 
+    private bool WorkshopRetainerPull(ulong owner) =>
+        workshopWithdrawalPending && workshopWithdrawalCharacter == owner;
+    private bool WorkshopChestPull(ulong owner) =>
+        workshopCombinedStage == 5 && !workshopChestDeposit && workshopWithdrawalCharacter == owner &&
+        chestRunning && chestOwner == owner && chestMode == 0 && !fleetChestTransfer;
+
     private void UpdateShoppingInventory(DateTimeOffset now, bool force = false)
     {
-        var owner = shoppingState.CountInventory && activeShoppingList != null && Player.IsLoaded && !Conditions[ConditionFlag.LoggingOut]
+        var owner = shoppingState.CountReceivedItems && activeShoppingList != null && Player.IsLoaded && !Conditions[ConditionFlag.LoggingOut]
             ? Player.ContentId : 0;
         if (owner != shoppingInventoryOwner)
         {
@@ -24,6 +30,11 @@ public sealed partial class Plugin
             shoppingNextCheck = shoppingRetryAt = default;
         }
         if (owner == 0 || Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51]) return;
+
+        // The inventory callback can precede the transfer receipt. Keep the
+        // previous sample until the matching withdrawal has been verified.
+        if ((WorkshopRetainerPull(owner) && retrievalRun.AwaitingWithdrawalReceipt) ||
+            (WorkshopChestPull(owner) && chestPending != null)) return;
 
         // The raw inventory callback only bumps a revision. Read the final slots
         // on the framework thread, with a slow fallback for missed notifications.

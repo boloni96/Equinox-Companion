@@ -148,6 +148,16 @@ internal sealed class MarketInventoryTracker
 
     internal void Begin() => current.Clear();
 
+    // The workshop already credited these materials when pricing the batch.
+    // Advance the baseline by the verified amount only. Other gains in the
+    // same observation, including more of this item, still count.
+    internal void AccountForWorkshopWithdrawal(ulong character, MarketShoppingBook book, uint itemId, int quantity)
+    {
+        if (owner == 0 || owner != character || watching == null || !ReferenceEquals(watching, book.Active) ||
+            itemId == 0 || quantity <= 0) return;
+        previous[itemId] = previous.GetValueOrDefault(itemId) + quantity;
+    }
+
     internal void Add(uint itemId, int quantity)
     {
         if (itemId != 0 && quantity > 0)

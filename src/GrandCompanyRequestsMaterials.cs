@@ -76,7 +76,6 @@ public sealed partial class Plugin
             if(prior==null)shoppingBook.Add(name,pages[i]);
             else shoppingBook.Select(prior);
         }
-        shoppingState.CountInventory=true;
         CancelMarketSearch();
         LoadSelectedShoppingList(captureStock:true);
         marketShoppingMode=true;

@@ -7,7 +7,9 @@ public sealed class MarketShoppingState
 {
     public List<MarketShoppingList> Lists { get; set; } = [];
     public List<ShoppingChange> Pending { get; set; } = [];
-    public bool CountInventory { get; set; } = true;
+    // Older CountInventory values were written by list creation and Journal
+    // sync as well as the checkbox. Only a local user choice owns this setting.
+    public bool CountReceivedItems { get; set; } = true;
 }
 
 public sealed record ShoppingChange(string OpId, string ListId, string Action, string Name, int Quantity,

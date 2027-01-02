@@ -92,7 +92,6 @@ public sealed partial class Plugin
     {
         UpdateShoppingInventory(DateTimeOffset.UtcNow, force: true);
         shoppingBook.Add(name, requirements);
-        shoppingState.CountInventory = true;
         CancelMarketSearch();
         LoadSelectedShoppingList(captureStock: true);
         marketShoppingMode = true;
@@ -193,8 +192,9 @@ public sealed partial class Plugin
             ImGui.TextWrapped("Market board prices across NA, Europe, Japan and Oceania. Recorded listings may have changed or sold. Totals exclude tax; check your character's world access before travel.");
             ImGui.Separator();
             ImGui.TextWrapped("Each import or shortage export creates a new list. Only the selected list checks prices. Completed lists disappear automatically.");
-            ImGui.TextWrapped("Paired clients share lists, remaining quantities, edits and deletions. Each client chooses its own list and price filters. The first list received on an empty client opens with counting off.");
-            ImGui.TextWrapped("Enable Count my items to reduce Needed when you receive items, even with this window closed. Existing stock and moves between bags, equipped gear and the Armoury Chest don’t count. Turn it off before receiving items already counted by another client.");
+            ImGui.TextWrapped("Paired clients share lists, remaining quantities, edits and deletions. Each client keeps its own selection, price filters and counting preference.");
+            ImGui.TextWrapped("Count my items is on by default. Items you receive reduce Needed on the selected list, even with this window closed. Turn it off before accepting items another client already counted.");
+            ImGui.TextWrapped("Big Split checks existing stock when it creates the shopping list. Automatic workshop withdrawals from retainers and the FC chest don’t reduce Needed again.");
             ImGui.TextWrapped("Click a column header to sort, click again to reverse, and click a third time to restore the original order. Price sorting includes worlds with partial stock.");
             ImGui.TextWrapped("Shopping lists check one item at a time while open. Large lists take longer than the selected refresh interval. Up to 100 listings are returned per queried world/region.");
             ImGui.TextWrapped("Compare total spend and price per item: buying extra can lower the unit price but cost more overall. Whole stacks only; estimates are not a guaranteed lowest-cost combination.");
