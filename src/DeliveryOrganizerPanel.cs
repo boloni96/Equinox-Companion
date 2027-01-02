@@ -136,6 +136,16 @@ public sealed partial class Plugin
         if(ImGui.Checkbox("All matching copies",ref all))
             deliveryOrganizer[group]=choice=choice with{AllCopies=all};
         WorkshopInfoHover("Use all tradable copies above Keep, as in Collect items to Main. With this off, use plan quantities and multipliers. Entrust always uses Keep. Items come from supplier bags and crystals.");
+        if(group!=HandoffItems)
+        {
+            ImGui.SameLine();
+            if(ImGui.SmallButton("Use for all groups"))
+            {
+                deliveryOrganizer[RegularItems]=deliveryOrganizer[FloaterItems]=deliveryOrganizer[OtherItems]=choice;
+                UpdateDeliveryLinks();
+            }
+            WorkshopInfoHover("Use this selection for regulars, floaters and other characters in both directions. Choose Manual items to restore a group’s previous draft.");
+        }
         if(choice.Links.Length>1)ImGui.TextWrapped(string.Join(" · ",choice.Links.Select(DeliveryPlanLabel)));
         try
         {

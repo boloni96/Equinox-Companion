@@ -190,6 +190,33 @@ internal static class DeliveryOrganizer1099Tests
         Check(DeliveryOrganizerPolicy.LiveReserve([floor],null,_=>5).Length==0,"do not double reserve garden stock");
         Check(DeliveryOrganizerPolicy.LiveReserve([floor],[new(chair,true,6)],_=>0).Single().Quantity==6,
             "relay protection remains intact");
+        var target=new RetrievalPreset("Ten chairs",[new(chair,"Chair",10)]);
+        Dictionary<TradeItemKey,int> three=new(){[nq]=3};
+        DeliveryOrganizerLoad Load(RetrievalPreset plan,Dictionary<TradeItemKey,int> available)=>
+            DeliveryOrganizerPolicy.Build([plan],false,available,Category,_=>false,_=>0);
+        DeliveryRoundStop Planned(string recipient,DeliveryOrganizerLoad load)=>
+            new(recipient,load.Items,false){Organizer=load};
+        ManualDeliveryStock Pool(Dictionary<TradeItemKey,int> available,int ownedNq=0,int ownedHq=0)=>
+            new(k=>new DeliveryCopies(available.GetValueOrDefault(k),available.GetValueOrDefault(k)),
+                _=>0,(_,key)=>key.Hq?ownedHq:ownedNq);
+        var top=Load(target,three);
+        var shortTop=Pool(three,7).Allocate([Planned("a",top)],true).Single();
+        Check(shortTop.Organizer==null && shortTop.Items.Single().Quantity==10,
+            "having three to add to seven reaches a target of ten");
+        Check(Pool(three,6).Allocate([Planned("a",top)],true).Single().Items.Single().Quantity==9,
+            "a smaller supply than the gap shrinks only the top-up");
+        var mixedTop=Pool(three,1,7).Allocate([Planned("a",top)],true).Single();
+        Check(Count(mixedTop.Items,chair)==3 && Count(mixedTop.Items,chair,true)==7,
+            "Any deducts both qualities from the recipient gap");
+        var four=Load(target with{Items=[new(chair,"Chair",4)]},bags);
+        var multi=Pool(bags).Allocate([Planned("first",four),Planned("second",four)],false);
+        Check(multi.Length==2 && multi[0].Items.Single()==new DeliveryItem(chair,false,4) &&
+            multi[1].Items.Single()==new DeliveryItem(chair,true,4),"later recipients can use remaining HQ for Any");
+        Check(!System.Text.Json.JsonSerializer.Serialize(Planned("a",four)).Contains("Organizer"),
+            "wire stop cannot reveal plan details");
+        var strict=Load(target with{Quality=RetrievalQuality.NqOnly},three);
+        Check(Pool(three,7,12).Allocate([Planned("a",strict)],true).Single().Items.Single()==new DeliveryItem(chair,false,10),
+            "NQ only ignores the recipient's HQ copies");
         Console.WriteLine($"PASS Delivery Organizer · {checks} checks");
     }
 }

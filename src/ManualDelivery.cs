@@ -123,7 +123,9 @@ internal sealed class ManualDeliveryStock(
         var result = new List<DeliveryRoundStop>();
         foreach (var stop in stops) {
             var items = new List<DeliveryItem>();
-            foreach (var item in stop.Items) {
+            var requests=stop.Organizer?.AtStop(key=>Available(key,protectedStock)??0,
+                key=>topUp?onHand(stop.Recipient,key)??0:0)??stop.Items;
+            foreach (var item in requests) {
                 var key = new TradeItemKey(item.ItemId, item.Hq);
                 if (Available(key, protectedStock) is not int available) {
                     items.Add(item);
@@ -149,7 +151,7 @@ internal sealed class ManualDeliveryStock(
                         items.Add(item with { Quantity = held + grant });
                 }
             }
-            if (items.Count > 0) result.Add(stop with { Items = items.ToArray() });
+            if (items.Count > 0) result.Add(stop with { Items = items.ToArray(), Organizer=null });
         }
         return result.ToArray();
     }

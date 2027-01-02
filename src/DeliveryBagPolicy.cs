@@ -28,6 +28,8 @@ internal sealed record DeliveryKitCheck(string Fc,int[] Slots);
 // Keep the original targets on every remaining stop for the live recipient check.
 internal readonly record struct DeliveryRoundStop(string Recipient, DeliveryItem[] Items, bool CheckEstate,DeliveryKitCheck? Kit=null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal DeliveryOrganizerLoad? Organizer {get;init;}
     internal static DeliveryRoundStop[] Visits(DeliveryRoundStop[] selected, bool topUp,
         Func<string, TradeItemKey, int?> onHand)
     {

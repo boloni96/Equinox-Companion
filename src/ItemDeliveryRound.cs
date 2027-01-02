@@ -358,15 +358,14 @@ public sealed partial class Plugin
                 else{
                     RefreshRoundStock();
                     var loads=RoundOrganizerLoads(targets.Concat(reverse),current.Id);
-                    DeliveryRoundStop Stop(SharedCharacter c)=>new(c.Id,RoundItems(c,loads),roundCheckEstate && SharedCharacterGrouping.Group(c)=="Floaters");
-                    DrawManualRelay(current,targets.Select(Stop).ToArray(),reverse.Select(Stop).ToArray(),loads);
+                    DrawManualRelay(current,targets.Select(c=>RoundStop(c,loads)).ToArray(),
+                        reverse.Select(c=>RoundStop(c,loads)).ToArray(),loads);
                 }
             }else if(targets.Length>0){
                 RefreshRoundStock();
                 var loads=RoundOrganizerLoads(targets,current?.Id??"");
                 var reserve=DeliveryOrganizerPolicy.Reserves(loads.Values);
-                var requested=targets.Select(c=>new DeliveryRoundStop(c.Id,RoundItems(c,loads),
-                    roundCheckEstate && SharedCharacterGrouping.Group(c)=="Floaters")).ToArray();
+                var requested=targets.Select(c=>RoundStop(c,loads)).ToArray();
                 var stock=ManualStock(current?.Id??"");
                 var selectedStops=stock.Allocate(requested,roundTopUp,protectedStock:reserve);
                 DrawDeliverySkips(stock);
@@ -425,12 +424,13 @@ public sealed partial class Plugin
         if(organizer is {Count:>0})TrackDeliveryPlans(current.Id,organizer.Values);
     }
 
-    private DeliveryItem[] RoundItems(SharedCharacter c,Dictionary<string,DeliveryOrganizerLoad> loads)
+    private DeliveryRoundStop RoundStop(SharedCharacter c,Dictionary<string,DeliveryOrganizerLoad> loads)
     {
-        if(loads.TryGetValue(DeliveryItemGroup(c),out var load))return load.Items;
-        var text=SharedCharacterGrouping.Group(c) switch{
-            "Floaters"=>floaterSupplies,"Regulars"=>regularSupplies,_=>otherSupplies};
-        return string.IsNullOrWhiteSpace(text)?[]:ParseDeliveryItems(text).Items;
+        string group=DeliveryItemGroup(c);
+        bool estate=roundCheckEstate && group==FloaterItems;
+        if(loads.TryGetValue(group,out var load))return new(c.Id,load.Items,estate){Organizer=load};
+        var text=group switch{FloaterItems=>floaterSupplies,RegularItems=>regularSupplies,_=>otherSupplies};
+        return new(c.Id,string.IsNullOrWhiteSpace(text)?[]:ParseDeliveryItems(text).Items,estate);
     }
 
     private readonly DeliveryStockCache deliveryStockCache=new();
