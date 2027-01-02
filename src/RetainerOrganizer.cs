@@ -176,8 +176,8 @@ public sealed partial class Plugin
                     if(!OrganizerSlotMatches(move.Source,src)||!OrganizerSlotMatches(move.Destination,dst)){StopOrganize("Inventory changed after the space check. Stopped before moving another item; Check again.");return;}
                     if(organizeBagsOnly&&!InventoryTradeFilterAllows(src,organizeBagTradeFilter)){StopOrganize("Stopped: item no longer matches the selected tradability filter.");return;}
                     if(CrystalStorage.IsItem(src.Item)){
-                        if(!organizePort.TransferCrystals(organizeActiveRetainer,move))break;
-                        organizePending=move;organizerSubmittedAt=now;organizerLastTransfer=organizerSubmission=new {retainer=organizeActiveRetainer,action.Withdraw,move,command="Retainer crystal quantity",at=now};OrganizeStage(7);break;
+                        organizePort.BeginCrystalTransfer(organizeActiveRetainer,move);
+                        organizePending=move;organizerSubmittedAt=now;organizerLastTransfer=organizerSubmission=new {retainer=organizeActiveRetainer,action.Withdraw,move,command="Retainer crystal transfer",at=now};OrganizeStage(7);break;
                     }
                     organizePending=move;var submitted=chestMove!(manager,(InventoryType)src.Container,(ushort)src.Slot,(InventoryType)dst.Container,(ushort)dst.Slot,move.Quantity);organizerSubmittedAt=now;organizerLastTransfer=organizerSubmission=new {retainer=organizeActiveRetainer,action.Withdraw,action.Internal,move,nativeResult=submitted,at=now};OrganizeStage(7);break;
                 case 7:
@@ -221,6 +221,14 @@ public sealed partial class Plugin
         var now=DateTimeOffset.UtcNow;
         var elapsed=now-organizerSubmittedAt;
         var state=OrganizerTransferRecovery.CheckLive(move,src,dst,elapsed);
+        if(CrystalStorage.IsItem(move.Source.Item) && state!=OrganizerTransferState.Changed){
+            bool unchanged=state==OrganizerTransferState.Waiting && src.Quantity==move.Source.Quantity &&
+                dst.Quantity==move.Destination.Quantity;
+            if(organizePort!.CheckCrystalPrompt(organizeActiveRetainer,move,unchanged)){
+                organizerSubmittedAt=now;
+                return false;
+            }
+        }
         if(state==OrganizerTransferState.Waiting && elapsed>=TimeSpan.FromSeconds(8))
             organizeStatus=$"Rechecking item {move.Source.Item} on both sides of the transfer";
         var confirmed=state==OrganizerTransferState.Confirmed;

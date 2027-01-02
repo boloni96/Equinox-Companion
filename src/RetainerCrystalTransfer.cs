@@ -6,33 +6,47 @@ public sealed partial class Plugin
 {
     private sealed unsafe partial class RetrieverPort
     {
-        private ChestMove? crystalPending;
-        private ulong crystalRetainer;
-        internal bool TransferCrystals(ulong id,ChestMove move)
+        private RetainerCrystalTransferPolicy.Prompt? crystalPrompt;
+        internal void BeginCrystalTransfer(ulong id,ChestMove move)
         {
             if(!RetrieverActive(id)||!InventoryOpen)throw new InvalidOperationException("Selected retainer inventory changed.");
             var command=RetainerCrystalTransferPolicy.Command(move);
             var agent=AgentRetainer.Instance();
             if(agent==null||!agent->IsAgentActive())throw new InvalidOperationException("Retainer inventory is not active.");
-            if(crystalPending==null){
-                if(SellerAddon("ContextMenu")!=null||SellerAddon("InputNumeric")!=null)throw new InvalidOperationException("Close the existing item menu before transferring crystals.");
-                crystalPending=move;crystalRetainer=id;
-                // Crystals always open InputNumeric, even when transferring a single unit.
-                agent->InventoryContextEvent.HandleCallback((uint)move.Source.Slot,(InventoryType)move.Source.Container,0,command);
-                return false;
-            }
-            if(crystalRetainer!=id||crystalPending!=move)throw new InvalidOperationException("Crystal transfer target or quantities changed.");
-            var numeric=SellerAddon("InputNumeric");if(numeric==null)return false;
-            if(numeric->AtkValuesCount<=3)throw new InvalidOperationException("Crystal quantity dialog is not ready.");
-            if(!RetainerCrystalTransferPolicy.AllowsQuantity(move.Quantity,numeric->AtkValues[3].UInt))throw new InvalidOperationException("Crystal capacity changed; refresh before transferring.");
-            var value=new AtkValue{Type=AtkValueType.Int,Int=move.Quantity};numeric->FireCallback(1,&value,true);
-            crystalPending=null;crystalRetainer=0;
-            return true; // Caller confirms the observed inventory delta before advancing.
+            if(crystalPrompt is {Waiting:true} || SellerAddon("ContextMenu")!=null || SellerAddon("InputNumeric")!=null)
+                throw new InvalidOperationException("Close the existing item menu before transferring crystals.");
+            crystalPrompt=new(id,move);
+            agent->InventoryContextEvent.HandleCallback((uint)move.Source.Slot,(InventoryType)move.Source.Container,0,command);
+        }
+        // Both withdrawal and entrust enter receipt verification immediately.
+        // A quantity response continues the same command and is never resent.
+        internal bool CheckCrystalPrompt(ulong id,ChestMove move,bool unchanged)
+        {
+            if(crystalPrompt is not {Waiting:true} prompt)return false;
+            if(!RetrieverActive(id) || !InventoryOpen || AgentRetainer.Instance()==null || !AgentRetainer.Instance()->IsAgentActive())
+                throw new InvalidOperationException("Selected retainer inventory changed.");
+            var numeric=SellerAddon("InputNumeric");
+            uint? limit=numeric!=null && numeric->AtkValuesCount>3 && numeric->AtkValues!=null?
+                numeric->AtkValues[3].UInt:null;
+            if(!prompt.Answer(id,move,unchanged,limit))return false;
+            var value=new AtkValue{Type=AtkValueType.Int,Int=move.Quantity};
+            numeric->FireCallback(1,&value,true);
+            return true;
+        }
+        public void CheckCrystalWithdrawal(WithdrawalObservation start,int amount,bool unchanged)
+        {
+            if(crystalPrompt is not {Waiting:true} prompt)return;
+            var move=prompt.Move;
+            if(move.Source.Container!=12001 || move.Source.Slot!=start.Source.Slot ||
+                move.Source.Item!=start.Source.ItemId || move.Source.Quantity!=start.Source.Quantity ||
+                move.Destination.Quantity!=start.Matching || move.Quantity!=amount)
+                throw new InvalidOperationException("Crystal withdrawal no longer matches the original inventory.");
+            CheckCrystalPrompt(start.Retainer,move,unchanged);
         }
         private void CancelCrystalTransfer()
         {
-            if(crystalPending!=null&&RetrieverActive(crystalRetainer))CloseSellerAddon("InputNumeric");
-            crystalPending=null;crystalRetainer=0;
+            if(crystalPrompt is {Waiting:true} prompt && RetrieverActive(prompt.Owner))CloseSellerAddon("InputNumeric");
+            crystalPrompt=null;
         }
     }
 }

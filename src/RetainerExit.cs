@@ -1,4 +1,5 @@
 using Dalamud.Game.ClientState.Conditions;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 
 namespace EquinoxCompanion;
 public sealed partial class Plugin
@@ -12,15 +13,20 @@ public sealed partial class Plugin
         "SelectIconString","DifficultySelectYesNo","GrandCompanySupplyReward","ShopExchangeCurrencyDialog",
         "ShopExchangeItemDialog","RetainerTaskAsk","RetainerTaskResult","RetainerCharacter","Bank","Shop",
         "Talk","SelectOk","ContextMenu","ItemSearchHistory","ItemSearchResult","RetainerSell",
-        "RetainerSellList","SelectString","RetainerList"];
+        "RetainerSellList","SelectString","RetainerList","InventoryRetainer","InventoryRetainerLarge"];
 
     private bool AtSummoningBell=>Player.IsLoaded && Conditions[ConditionFlag.OccupiedSummoningBell];
 
+    private string BellExitWindow()
+    {
+        foreach(var name in bellExitWindows)
+            if(VisibleFollowAddon(name))return name;
+        return "Waiting for the bell";
+    }
+
     private void ObserveBellExit(DateTimeOffset now,ulong expected=0)
     {
-        string window="Waiting for the bell";
-        foreach(var name in bellExitWindows)
-            if(VisibleFollowAddon(name)){window=name;break;}
+        string window=BellExitWindow();
         if(bellExit.Observe(Player.ContentId,Client.TerritoryType,expected,CurrentRetainerIdentity(),window,now))
         {
             if(bellExit.Retainer!=0 && bellExitName.Length==0)
@@ -31,6 +37,7 @@ public sealed partial class Plugin
                 "Talk" or "SelectOk"=>"checking retainer dialogue · ",
                 "SelectString"=>"looking for Quit · ",
                 "RetainerList" or "RetainerSellList"=>"closing ",
+                "InventoryRetainer" or "InventoryRetainerLarge"=>"retainer inventory open · ",
                 _=>"waiting · "
             })+window;
             RecordTravelPrompt("Leaving summoning bell",new{window,bellExit.Retainer,bellExit.ChangedRetainer,bellExitStatus});
@@ -54,6 +61,14 @@ public sealed partial class Plugin
         if(action==BellExitAction.Wait || SellerAddon(bellExit.Window)==null)return;
         switch(action)
         {
+            case BellExitAction.CloseInventory:
+                var agent=AgentRetainer.Instance();
+                if(!recoveringBell || !retrievalPort.ContextMatches || BellExitWindow()!=bellExit.Window ||
+                    agent==null || !agent->IsAgentActive() || !SellerActive(id) ||
+                    !CaptureRetainerBeforeClose() || StorageOperationsPending())return;
+                agent->Hide();
+                RecordTravelPrompt("Closing interrupted workshop inventory",new{retainer=id,window=bellExit.Window});
+                break;
             case BellExitAction.Dialogue:
                 var previous=lastRetainerTalk.At;
                 WaitForRetainerDialogue(id,closing:true,departure:true);
@@ -89,6 +104,22 @@ public sealed partial class Plugin
         bellExit.Reset();
         bellExitName=bellExitStatus="";
         bellExitPoll=default;
+    }
+
+    // Called from the release of an automated workshop withdrawal only.
+    // The normal departure gate still owns all menu and dialogue actions.
+    private unsafe void ArmWorkshopBellExit(DateTimeOffset now,ulong expected)
+    {
+        var agent=AgentRetainer.Instance();
+        if(expected==0 || !AtSummoningBell || !retrievalPort.ContextMatches ||
+            CurrentRetainerIdentity()!=expected || !SellerActive(expected) ||
+            agent==null || !agent->IsAgentActive() ||
+            BellExitWindow() is not ("InventoryRetainer" or "InventoryRetainerLarge"))return;
+        ObserveBellExit(now,expected);
+        if(!bellExit.ArmInventory(Player.ContentId,Client.TerritoryType,AtSummoningBell,expected,CurrentRetainerIdentity(),now))
+            return;
+        recoveringBell=true;
+        bellExitPoll=now.AddMilliseconds(500);
     }
 
     // A timed-out automated visit may have no remaining owner or upcoming fleet.

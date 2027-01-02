@@ -153,7 +153,7 @@ public sealed partial class Plugin
         // withdrawal targets, armoury receipts and confirmed retainer progress.
         internal void ResetDisconnectedMenus()
         {
-            pending=null;crystalPending=null;crystalRetainer=0;quantity=0;
+            pending=null;crystalPrompt=null;quantity=0;
             contextSent=numericSent=false;inventoryRetainer=0;
             inventoryReadyAt=inventoryMenuNext=openedAt=default;
             transferSortItem=null;transferSortMenu=null;transferSortStage=0;transferSortOwner=0;

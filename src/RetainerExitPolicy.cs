@@ -1,6 +1,6 @@
 namespace EquinoxCompanion;
 
-internal enum BellExitAction { Wait, Dialogue, Menu, CloseWindow, CloseList }
+internal enum BellExitAction { Wait, Dialogue, Menu, CloseWindow, CloseList, CloseInventory }
 
 // Each observation describes the top window. Sending a callback is not progress.
 // Keep the identity through Quit, when the game can drop the inventory owner.
@@ -14,6 +14,7 @@ internal sealed class RetainerExitPolicy
     internal bool Warned { get; private set; }
     internal bool QuitSent { get; private set; }
     private DateTimeOffset retry;
+    private DateTimeOffset inventoryUntil;
     private bool mismatch;
     internal bool ChangedRetainer=>mismatch;
     internal bool Active=>Owner!=0;
@@ -21,7 +22,7 @@ internal sealed class RetainerExitPolicy
     internal void Reset()
     {
         Owner=Retainer=0;Territory=0;Window="";
-        Since=retry=default;Warned=QuitSent=mismatch=false;
+        Since=retry=inventoryUntil=default;Warned=QuitSent=mismatch=false;
     }
 
     internal bool SameVisit(ulong owner,uint territory,bool atBell)=>
@@ -38,6 +39,7 @@ internal sealed class RetainerExitPolicy
         if(Retainer==0)Retainer=expected!=0?expected:window=="RetainerList"?0:selected;
         bool different=(expected!=0 && Retainer!=expected) ||
             (selected!=0 && Retainer!=0 && selected!=Retainer && window!="RetainerList");
+        if(Window!=window || different || selected!=Retainer)inventoryUntil=default;
         if(Window==window && mismatch==different)return false;
         Window=window;mismatch=different;
         Since=now;retry=default;Warned=false;
@@ -53,6 +55,18 @@ internal sealed class RetainerExitPolicy
 
     internal void SentQuit()=>QuitSent=true;
 
+    // Seeing a retainer inventory while leaving the bell is never authority to
+    // close it. Bind this short-lived permission to the interrupted withdrawal
+    // and invalidate it as soon as the window, retainer or visit changes.
+    internal bool ArmInventory(ulong owner,uint territory,bool atBell,ulong expected,ulong selected,DateTimeOffset now)
+    {
+        if(!SameVisit(owner,territory,atBell) || expected==0 || expected!=selected || expected!=Retainer ||
+            mismatch || QuitSent || Window is not ("InventoryRetainer" or "InventoryRetainerLarge"))return false;
+        inventoryUntil=now.AddSeconds(20);
+        retry=now.AddMilliseconds(500);
+        return true;
+    }
+
     internal BellExitAction Next(DateTimeOffset now,ulong selected,bool pending)
     {
         if(!Active || pending || mismatch || now<retry)return BellExitAction.Wait;
@@ -63,6 +77,7 @@ internal sealed class RetainerExitPolicy
             "Talk" when same || QuitSent && selected==0=>BellExitAction.Dialogue,
             "SelectOk" when same=>BellExitAction.Dialogue,
             "SelectString" when same=>BellExitAction.Menu,
+            "InventoryRetainer" or "InventoryRetainerLarge" when same && now<inventoryUntil=>BellExitAction.CloseInventory,
             "ContextMenu" or "ItemSearchHistory" or "ItemSearchResult" or "RetainerSell" or
                 "RetainerSellList" when same=>BellExitAction.CloseWindow,
             _=>BellExitAction.Wait
