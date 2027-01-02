@@ -11,9 +11,45 @@ public sealed partial class Plugin
         var recipes=DataManager.GetExcelSheet<Recipe>().Where(r=>r.Number>0&&r.ItemResult.RowId>0&&r.AmountResult>0).Select(r=>new RetrievalRecipe(r.RowId,r.ItemResult.RowId,r.AmountResult,Enumerable.Range(0,r.Ingredient.Count).Where(i=>r.Ingredient[i].RowId>0&&r.AmountIngredient[i]>0).Select(i=>new RetrievalEntry(r.Ingredient[i].RowId,names.GetValueOrDefault(r.Ingredient[i].RowId,"Item"),r.AmountIngredient[i])).ToArray(),r.CraftType.Value.Name.ToString())).GroupBy(r=>r.ItemId).ToDictionary(g=>g.Key,g=>g.ToArray());
         var workshopOutputs=new Dictionary<RetrievalPreset,uint>(ReferenceEqualityComparer.Instance);
         var projects=new Dictionary<uint,WorkshopProject>();var workshop=new List<RetrievalPreset>();var workshopByItem=new Dictionary<uint,RetrievalEntry[]>();foreach(var project in DataManager.GetExcelSheet<CompanyCraftSequence>()){
-            if(project.ResultItem.RowId==0)continue;var rows=new List<RetrievalEntry>();var phases=new List<WorkshopSupply[]>();foreach(var part in project.CompanyCraftPart.Where(x=>x.RowId>0))foreach(var process in part.Value.CompanyCraftProcess.Where(x=>x.RowId>0)){
-                var phaseRows=new List<WorkshopSupply>();var step=process.Value;for(var i=0;i<step.SupplyItem.Count;i++){var supply=step.SupplyItem[i];if(supply.RowId==0)continue;var id=supply.Value.Item.RowId;var count=checked(step.SetQuantity[i]*step.SetsRequired[i]);if(id>0&&count>0){rows.Add(new(id,names.GetValueOrDefault(id,"Item"),count));phaseRows.Add(new(id,names.GetValueOrDefault(id,"Item"),step.SetQuantity[i],step.SetsRequired[i]));}}if(phaseRows.Count>0)phases.Add(phaseRows.ToArray());}
-            if(rows.Count>0){projects[project.ResultItem.RowId]=new(project.RowId,project.ResultItem.RowId,names.GetValueOrDefault(project.ResultItem.RowId,"Workshop project"),phases.ToArray(),project.CompanyCraftDraftCategory.RowId,project.CompanyCraftType.RowId);var supplies=RetainerRetrieval.Combine(rows).Select(e=>e with{ReadyMaterial=true}).ToArray();workshopByItem[project.ResultItem.RowId]=supplies;workshop.Add(new(names.GetValueOrDefault(project.ResultItem.RowId,"Workshop "+project.RowId)+" · turn-ins",supplies));workshopOutputs[workshop[^1]]=project.ResultItem.RowId;}}
+            var result=project.ResultItem.RowId;
+            if(result==0)continue;
+            var rows=new List<RetrievalEntry>();
+            var phases=new List<WorkshopSupply[]>();
+            var components=new List<WorkshopComponent>();
+            foreach(var part in project.CompanyCraftPart.Where(x=>x.RowId>0))
+            {
+                int first=phases.Count;
+                foreach(var process in part.Value.CompanyCraftProcess.Where(x=>x.RowId>0))
+                {
+                    var phaseRows=new List<WorkshopSupply>();
+                    var step=process.Value;
+                    for(var i=0;i<step.SupplyItem.Count;i++)
+                    {
+                        var supply=step.SupplyItem[i];
+                        if(supply.RowId==0)continue;
+                        var id=supply.Value.Item.RowId;
+                        var count=checked(step.SetQuantity[i]*step.SetsRequired[i]);
+                        if(id==0||count<=0)continue;
+                        var name=names.GetValueOrDefault(id,"Item");
+                        rows.Add(new(id,name,count));
+                        phaseRows.Add(new(id,name,step.SetQuantity[i],step.SetsRequired[i]));
+                    }
+                    if(phaseRows.Count>0)phases.Add(phaseRows.ToArray());
+                }
+                if(phases.Count>first)components.Add(new(part.Value.CompanyCraftType.Value.Name.ToString(),phases.Count-first));
+            }
+            if(rows.Count==0)continue;
+            projects[result]=new(project.RowId,result,names.GetValueOrDefault(result,"Workshop project"),
+                phases.ToArray(),project.CompanyCraftDraftCategory.RowId,project.CompanyCraftType.RowId)
+            {
+                Components=components.ToArray(),
+                Singular=WorkshopPolicy.NormalizePrompt(project.ResultItem.Value.Singular.ToString())
+            };
+            var supplies=RetainerRetrieval.Combine(rows).Select(e=>e with{ReadyMaterial=true}).ToArray();
+            workshopByItem[result]=supplies;
+            workshop.Add(new(names.GetValueOrDefault(result,"Workshop "+project.RowId)+" · turn-ins",supplies));
+            workshopOutputs[workshop[^1]]=result;
+        }
         var shark=workshop.Where(p=>p.Name.StartsWith("Shark-class ",StringComparison.OrdinalIgnoreCase)).ToArray();if(shark.Length==4)workshop.Add(new("Shark-class submarine (all 4 parts) · turn-ins",RetainerRetrieval.Combine(shark.SelectMany(p=>p.Items))));
         var outfits=new Dictionary<uint,RetrievalEntry[]>();
         foreach(var set in DataManager.GetExcelSheet<MirageStoreSetItem>()){

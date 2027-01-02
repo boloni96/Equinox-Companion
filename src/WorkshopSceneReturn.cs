@@ -54,18 +54,29 @@ internal sealed class WorkshopProductionScene
         if(zone==0||q.Character==0||q.World==0||string.IsNullOrWhiteSpace(q.House)||q.Completed<0||
            p==null||!WorkshopPolicy.Valid(p)||p.Rows.Any(r=>r.RemainingSets!=0)||
            WorkshopPolicy.Next(q) is not {} next||next.ItemId!=p.ItemId)return null;
-        var action=p.Phase+1==p.TotalPhases ? $"Complete the construction of the {next.Name}." :
-            "Advance to the next phase of production.";
-        if(!choice.StartsWith(action,StringComparison.OrdinalIgnoreCase))return null;
+        if(!MatchesChoice(p,next.Name,choice))return null;
+        return new(q,p,zone,now,choice,retried);
+    }
+
+    internal static bool MatchesChoice(WorkshopPhase p,string name,string choice)
+    {
+        var action="Advance to the next phase of production.";
+        if(p.Phase+1==p.TotalPhases)
+        {
+            action=$"Complete the construction of the {name}.";
+            if(p.ResultSingular.Length>0 && !choice.StartsWith(action,StringComparison.OrdinalIgnoreCase))
+                action=$"Complete the construction of the {p.ResultSingular}.";
+        }
+        if(!choice.StartsWith(action,StringComparison.OrdinalIgnoreCase))return false;
         var suffix=choice[action.Length..];
         const string prefix=" (Quality: ",end="/100)";
         if(suffix.Length!=0){
-            if(!suffix.StartsWith(prefix,StringComparison.Ordinal)||!suffix.EndsWith(end,StringComparison.Ordinal))return null;
+            if(!suffix.StartsWith(prefix,StringComparison.Ordinal)||!suffix.EndsWith(end,StringComparison.Ordinal))return false;
             var digits=suffix.AsSpan(prefix.Length,suffix.Length-prefix.Length-end.Length);
             if(digits.Length is <1 or >3||!int.TryParse(digits,System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture,out int quality)||quality>100)return null;
+                System.Globalization.CultureInfo.InvariantCulture,out int quality)||quality>100)return false;
         }
-        return new(q,p,zone,now,choice,retried);
+        return true;
     }
 
     internal bool Matches(WorkshopQueueSave? current,WorkshopPhase? before,uint zone)=>
