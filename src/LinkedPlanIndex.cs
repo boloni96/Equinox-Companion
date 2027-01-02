@@ -18,6 +18,8 @@ internal sealed class LinkedPlanRow(LibraryEntry entry)
 internal sealed class LinkedPlanIndex
 {
     private Dictionary<string, LinkedPlanRow> byKey = new(StringComparer.Ordinal);
+    private readonly HashSet<string> remoteNames = new(StringComparer.OrdinalIgnoreCase);
+    internal string LocalLabel(string name) => remoteNames.Contains(name) ? name + " · local" : name;
     internal LinkedPlanRow[] Rows { get; private set; } = [];
 
     internal LinkedPlanRow? Find(string key) => byKey.GetValueOrDefault(key);
@@ -42,6 +44,8 @@ internal sealed class LinkedPlanIndex
             }
             next.TryAdd(row.Key, row);
         }
+        remoteNames.Clear();
+        foreach (var row in next.Values) remoteNames.Add(row.Entry.Name);
         byKey = next;
         Rows = [.. next.Values];
     }
@@ -70,6 +74,7 @@ internal sealed class LinkedPlanIndex
     internal void Clear()
     {
         byKey.Clear();
+        remoteNames.Clear();
         Rows = [];
     }
 }

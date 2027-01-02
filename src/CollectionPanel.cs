@@ -11,7 +11,7 @@ public sealed partial class Plugin
     private int collectionSources=CollectionPlan.Bags;
     private bool collectionMainStock;
     private sealed record CollectionCheck(DateTimeOffset At, string Main, string Alt, int Selected,
-        string[] Ready, string[] Skipped, string[] Plans, int Sources, string Result);
+        string[] Ready, string[] VerifyOnLogin, string[] Skipped, string[] Plans, int Sources, string Result);
     private CollectionCheck? collectionReview, collectionAttempt;
     private HashSet<string>? collectionWorlds;
     private (SharedPerson Person, SharedCharacter Character)[]? collectionRoster;
@@ -34,7 +34,7 @@ public sealed partial class Plugin
     private CollectionCheck CaptureCollectionCheck(SharedCharacter main,SharedCharacter alt,
         CollectionParticipants review,string[] labels,string result)=>new(DateTimeOffset.UtcNow,
             $"{main.Name} @ {main.World}",$"{alt.Name} @ {alt.World}",collectionDonors.Count,
-            review.Donors.Select(c=>$"{c.Name} @ {c.World}").ToArray(),review.Skipped,
+            review.Donors.Select(c=>$"{c.Name} @ {c.World}").ToArray(),review.VerifyOnLogin,review.Skipped,
             labels,collectionSources,result);
 
     private static readonly (int Flag,string Label)[] CollectionSources=[
@@ -61,7 +61,7 @@ public sealed partial class Plugin
             bool use=collectionPlans.Contains(p.Name);
             if(use)missingLocal.Remove(p.Name);
             DrawPlanIcons(p);
-            if(ImGui.Checkbox($"{p.Name} · {p.Quality}##plan{p.PlanId}{p.Name}",ref use)){
+            if(ImGui.Checkbox($"{linkedPlans.LocalLabel(p.Name)} · {p.Quality}##plan{p.PlanId}{p.Name}",ref use)){
                 if(use)collectionPlans.Add(p.Name);else collectionPlans.Remove(p.Name);
             }
             DrawRetrievalPresetContents(p);
@@ -168,6 +168,13 @@ public sealed partial class Plugin
                !plans.Labels.SequenceEqual(collectionReview.Plans))
                 collectionReview=CaptureCollectionCheck(main,alt,review,plans.Labels,result);
             reportedParticipants=review;
+            if (review.VerifyOnLogin.Length > 0)
+            {
+                ImGui.TextDisabled($"Included · {review.VerifyOnLogin.Length} donors to verify at login");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("These donors have a different saved login record from their carrier. Companion checks the assigned account and character before moving items.\n" +
+                        string.Join("\n", review.VerifyOnLogin));
+            }
             if(review.Skipped.Length>0)
             {
                 ImGui.TextWrapped($"Skipping {review.Skipped.Length} unavailable donors · {review.Skipped[0]}");

@@ -29,6 +29,7 @@ internal static class LinkedPlans1083Tests
         var second = index.Find(goddess + "/" + id)!;
         Check(index.Needed(null, null, []) == null && index.Needed(null, null, [first.Key]) == first.Read &&
               index.Needed(second.Key, null, [first.Key]) == second.Read, "lazy reads prioritize a direct choice");
+        Check(index.LocalLabel("Ore")=="Ore · local" && index.LocalLabel("Wood")=="Wood", "distinguish existing copies in the same list");
         Check(first.Label == "Ore · Sir" && second.Label == "Ore · Goddess" && first.Key != second.Key,
             "same name and ID from two publishers");
         Check(index.Find(id) == null && first.Plan == null && first.Error == "", "no local name or ID fallback");
@@ -67,6 +68,7 @@ internal static class LinkedPlans1083Tests
         index.Update([changed, other], sir);
         Check(index.Find(first.Key) == null && index.Rows.Single().Plan == null, "changed viewer and re-added plan");
         index.Clear();
+        Check(index.LocalLabel("Ore")=="Ore", "reset local display labels");
         Check(index.Rows.Length == 0 && index.Find(second.Key) == null && !index.Resolve(second.Read, remote, ""),
             "pairing reset removes all cached entries");
         Console.WriteLine($"Linked Organizer plans · {checks} checks passed");

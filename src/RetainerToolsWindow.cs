@@ -61,13 +61,13 @@ public sealed partial class Plugin
     {
         ShowLinkedPlanLists();
         var title = linkedPending != null ? "Loading · " + (LinkedTarget?.Label ?? "shared plan")
-            : linkedSelected?.Label ?? (NoOrganizerPlan ? "No plan · all retainer items" : retrievalEditingPreset ?? retrievalName);
+            : linkedSelected?.Label ?? (NoOrganizerPlan ? "No plan · all retainer items" : retrievalEditingPreset != null ? linkedPlans.LocalLabel(retrievalEditingPreset) : retrievalName);
         ImGui.SetNextItemWidth(compact?200:220);
         if(ImGui.BeginCombo(compact?"##ToolbarPlan":"Plan",title)){
             DrawSavedPlanSearch();
             if(string.IsNullOrWhiteSpace(planNameSearch)&&ImGui.Selectable("No plan · all retainer items",NoOrganizerPlan)&&!NoOrganizerPlan)RetrievalTry(()=>{if(retrievalEditingPreset!=null)SaveRetrievalPreset();ClearRetrievalList();InvalidateOrganizePreview();});
             var plans=MatchingSavedPlans();
-            foreach(var plan in plans){DrawPlanIcons(plan);if(ImGui.Selectable(plan.Name,retrievalEditingPreset==plan.Name))OpenSavedPlan(plan,false);DrawRetrievalPresetContents(plan);}
+            foreach(var plan in plans){DrawPlanIcons(plan);if(ImGui.Selectable(linkedPlans.LocalLabel(plan.Name),retrievalEditingPreset==plan.Name))OpenSavedPlan(plan,false);DrawRetrievalPresetContents(plan);}
             var shared = DrawLinkedRows(planNameSearch, false);
             if (libraryScope != "" && libraryError.Length > 0)
             {

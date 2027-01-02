@@ -474,7 +474,7 @@ public sealed partial class Plugin
                     }
                     ImGui.EndPopup();
                 }ImGui.SameLine();
-                DrawPlanIcons(p);ImGui.TextUnformatted(p.Name);DrawRetrievalPresetContents(p);ImGui.PopID();
+                DrawPlanIcons(p);ImGui.TextUnformatted(linkedPlans.LocalLabel(p.Name));DrawRetrievalPresetContents(p);ImGui.PopID();
             }
             var linked = DrawLinkedRows(retrievalListSearch, true);
             if (libraryError.Length != 0) ImGui.TextWrapped(libraryError);

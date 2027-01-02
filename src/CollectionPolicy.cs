@@ -162,6 +162,8 @@ internal sealed class CollectionPolicy
 // asking Journal to reserve either client. Only donors can be omitted.
 internal sealed record CollectionParticipants(SharedCharacter[] Donors, string[] Skipped, string Blocked)
 {
+    internal string[] VerifyOnLogin { get; init; } = [];
+
     internal static CollectionParticipants Review((SharedPerson Person,SharedCharacter Character)[] roster,
         SharedCharacter main, SharedCharacter alt, IReadOnlySet<string> selected, IReadOnlySet<string> worlds)
     {
@@ -169,6 +171,10 @@ internal sealed record CollectionParticipants(SharedCharacter[] Donors, string[]
         var used = new HashSet<ulong>();
         List<string> skipped = [];
         List<SharedCharacter> eligible = [];
+        List<string> verifyOnLogin = [];
+        var accountsByFingerprint = roster
+            .Where(x => !string.IsNullOrWhiteSpace(x.Character.GameAccountKey) && !string.IsNullOrWhiteSpace(x.Character.AccountId))
+            .ToLookup(x => x.Character.GameAccountKey, x => x.Person.Id + "/" + x.Character.AccountId);
         string Check(SharedCharacter c)
         {
             if (string.IsNullOrWhiteSpace(c.Id) || byId[c.Id].Count() != 1)
@@ -179,6 +185,10 @@ internal sealed record CollectionParticipants(SharedCharacter[] Donors, string[]
                 return "roster changed. Refresh the synced characters.";
             if (string.IsNullOrWhiteSpace(c.AccountId) || string.IsNullOrWhiteSpace(c.GameAccountKey))
                 return "missing service account link. Log in on this character with sync enabled.";
+            if (string.IsNullOrWhiteSpace(byId[c.Id].First().Person.Id))
+                return "missing Journal owner. Refresh the synced characters.";
+            if (c.GameAccountKey.Length != 64 || !c.GameAccountKey.All(char.IsAsciiHexDigit))
+                return "invalid service account link. Log in on this character with sync enabled.";
             if (!ulong.TryParse(c.ContentId,out var id) || id == 0)
                 return "missing game character ID. Log in on this character with sync enabled.";
             if (string.IsNullOrWhiteSpace(c.World) || !worlds.Contains(c.World))
@@ -204,8 +214,17 @@ internal sealed record CollectionParticipants(SharedCharacter[] Donors, string[]
             {
                 var key = Account(c);
                 var carrier = key == first ? main : key == second ? alt : null;
-                if (carrier == null || carrier.GameAccountKey != c.GameAccountKey)
-                    problem = "service account does not match either selected carrier. Check the Journal profile.";
+                // Journal routes by person/account. A pairing-specific login observation
+                // can change between visits. Never use it to reassign a donor. The live
+                // character, content ID and service slot are checked again before work.
+                if (carrier == null)
+                    problem = "outside the two selected Journal accounts. Check the account assignment.";
+                else if (carrier.GameAccountKey != c.GameAccountKey)
+                {
+                    if (accountsByFingerprint[c.GameAccountKey].Any(account => account != key))
+                        problem = "this login is linked to another Journal account too. Check the account assignment.";
+                    else verifyOnLogin.Add($"{c.Name} @ {c.World}");
+                }
             }
             if (problem.Length != 0) skipped.Add($"{c.Name} @ {c.World} · {problem}");
             else { used.Add(ulong.Parse(c.ContentId)); eligible.Add(c); }
@@ -214,6 +233,6 @@ internal sealed record CollectionParticipants(SharedCharacter[] Donors, string[]
             if (!byId.Contains(id)) skipped.Add("A selected donor is missing from the Journal. Clear and reselect donors.");
         var blocked = selected.Count > 0 && eligible.Count == 0
             ? "No valid donors selected. Fix the selections or clear them for an Alt-only handoff." : "";
-        return new(eligible.ToArray(),skipped.ToArray(),blocked);
+        return new(eligible.ToArray(),skipped.ToArray(),blocked) { VerifyOnLogin = [..verifyOnLogin] };
     }
 }
