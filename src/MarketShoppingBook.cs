@@ -137,6 +137,7 @@ internal sealed class MarketInventoryTracker
     private Dictionary<uint, int> previous = new(640), current = new(640);
     private MarketShoppingList? watching;
     private ulong owner;
+    private uint awaitingWorkshopItem;
 
     internal void Reset()
     {
@@ -144,15 +145,19 @@ internal sealed class MarketInventoryTracker
         current.Clear();
         watching = null;
         owner = 0;
+        awaitingWorkshopItem = 0;
     }
 
     internal void Begin() => current.Clear();
+
+    internal void AwaitWorkshopWithdrawal(uint itemId) => awaitingWorkshopItem = itemId;
 
     // The workshop already credited these materials when pricing the batch.
     // Advance the baseline by the verified amount only. Other gains in the
     // same observation, including more of this item, still count.
     internal void AccountForWorkshopWithdrawal(ulong character, MarketShoppingBook book, uint itemId, int quantity)
     {
+        if (awaitingWorkshopItem == itemId) awaitingWorkshopItem = 0;
         if (owner == 0 || owner != character || watching == null || !ReferenceEquals(watching, book.Active) ||
             itemId == 0 || quantity <= 0) return;
         previous[itemId] = previous.GetValueOrDefault(itemId) + quantity;
@@ -172,11 +177,17 @@ internal sealed class MarketInventoryTracker
             return false;
         }
 
+        // A cancellation can leave the bag update visible without a verified
+        // receipt. Establish a fresh count for that item on the first settled
+        // sample. Other items and later purchases still apply normally.
+        uint interrupted = awaitingWorkshopItem;
+        awaitingWorkshopItem = 0;
         bool changed = false;
         if (owner == character && ReferenceEquals(watching, list))
         {
             foreach (var (id, total) in current)
             {
+                if (id == interrupted) continue;
                 int gained = total - previous.GetValueOrDefault(id);
                 if (gained <= 0 || !book.Purchase(list, name(id), (uint)gained)) continue;
                 changed = true;

@@ -50,6 +50,7 @@ internal static class ShoppingCounting1102Tests
         tracker.AccountForWorkshopWithdrawal(crafter, book, fire, 5507);
         tracker.AccountForWorkshopWithdrawal(crafter, book, ore, 25);
         Check(!Read(5508, 125) && book.PendingCount == 0, "multiple storage receipts create no shopping gain");
+        tracker.AwaitWorkshopWithdrawal(ore);
         tracker.AccountForWorkshopWithdrawal(crafter, book, ore, 10);
         Check(Read(5511, 142) && Need(ore) == 33 && Need(fire) == 5997,
             "credit 7 purchased ore alongside 10 stored ore and 3 new shards");
@@ -60,6 +61,13 @@ internal static class ShoppingCounting1102Tests
         Check(Read(5511, 147) && Need(ore) == 28, "other crafter cannot cancel a purchase");
         Check(!Read(4000, 10), "consumption does not increase Needed");
         Check(Read(4000, 11) && Need(ore) == 27, "new receipt after crafting");
+        tracker.AwaitWorkshopWithdrawal(ore);
+        Check(Read(4001, 20) && Need(ore) == 27 && Need(fire) == 5996,
+            "interruption after bag update only rechecks the uncertain item");
+        Check(Read(4001, 22) && Need(ore) == 25, "next purchase after interruption counts");
+        tracker.AwaitWorkshopWithdrawal(fire);
+        Check(!Read(4001, 22) && Read(4002, 22) && Need(fire) == 5995,
+            "canceled withdrawal with no inventory change does not mask the next gain");
 
         state.CountReceivedItems = false;
         book.SaveTo(state);

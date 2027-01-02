@@ -33,8 +33,14 @@ public sealed partial class Plugin
 
         // The inventory callback can precede the transfer receipt. Keep the
         // previous sample until the matching withdrawal has been verified.
-        if ((WorkshopRetainerPull(owner) && retrievalRun.AwaitingWithdrawalReceipt) ||
-            (WorkshopChestPull(owner) && chestPending != null)) return;
+        uint moving = WorkshopRetainerPull(owner) ? retrievalRun.PendingWithdrawalItem :
+            WorkshopChestPull(owner) ? chestPending?.Source.Item ?? 0 : 0;
+        if (moving != 0)
+        {
+            shoppingInventory.AwaitWorkshopWithdrawal(moving);
+            shoppingNextCheck = default;
+            return;
+        }
 
         // The raw inventory callback only bumps a revision. Read the final slots
         // on the framework thread, with a slow fallback for missed notifications.

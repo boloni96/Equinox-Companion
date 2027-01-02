@@ -241,7 +241,7 @@ internal sealed class RetrievalRun(IRetrievalPort port)
     private bool selecting;
     private WithdrawalObservation? original;
     private bool reopeningReceipt;
-    internal bool AwaitingWithdrawalReceipt=>State==Phase.Confirm || reopeningReceipt;
+    internal uint PendingWithdrawalItem=>State==Phase.Confirm || reopeningReceipt ? slot?.ItemId ?? 0 : 0;
     internal RetrievalSlot? ActiveSlot=>State is Phase.Withdraw or Phase.Confirm?slot:null;
     internal string Status{get;private set;}="Ready";
     private Func<RetrievalSlot,int>? slotLimit;
@@ -253,7 +253,7 @@ internal sealed class RetrievalRun(IRetrievalPort port)
     internal bool ResumeRetrieval(DateTimeOffset now)
     {
         if(!Running || !port.ContextMatches)return false;
-        if(original!=null && AwaitingWithdrawalReceipt)
+        if(original!=null && (State==Phase.Confirm || reopeningReceipt))
         {
             // Reopen this same retainer even if its last stack disappeared or
             // the bag target is already satisfied. Do not dispatch Withdraw.
